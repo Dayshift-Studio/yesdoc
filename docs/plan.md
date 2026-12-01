@@ -51,7 +51,7 @@ The reference store is SQLite (`node:sqlite`). The seal key has its own small in
 - [x] A service tying it together: create, revise, freeze, send a code, sign, seal, check (`packages/core/src/service.ts`)
 - [x] A real mailer behind `CodeSender`, so codes reach an inbox outside demo mode (`packages/core/src/mailer.ts`)
 - [x] `packages/verify`: hash a PDF in the browser, read the seal's byte range and digest, and check the seal's signature (RSA)
-- [ ] Demo app in plain HTML: a live page with picks, the frozen PDF at the sign step, a code, a signature pad, the sealed download, and a check page
+- [x] Demo app in plain HTML: a live page with picks, the frozen PDF at the sign step, a code, a signature pad, the sealed download, and a check page (`apps/demo`)
 - [ ] Host it and send one real Dayshift Studio proposal. Open a sealed sample in Adobe Reader first (rule 4)
 - [x] CI running the tests with `pdfsig` installed
 
@@ -69,6 +69,27 @@ The log is the only record of where a document stands. Each step reads the log, 
 | `check` | | The seal in the file first, then whether this host still agrees: version and time only. |
 
 The log names follow the node kinds in `docs/product.md` (sent, revised, signed), so later kinds (change order, invoice, paid) add lines without a migration. Who may call which step is the host's call: the service does not check it.
+
+## The demo host
+
+`apps/demo` is a plain Node server with hand-written HTML: no framework and no build step. `npm run demo` starts it. It is the first host of the service, so it is where "who may call which step" is settled:
+
+| Who | How they are known | What they may do |
+| --- | --- | --- |
+| The business | The business key (`YESDOC_BUSINESS_KEY`), kept as a cookie | Create, revise, list documents, read a document's log, email the link again |
+| A link holder | The document's address, `/d/<id>`, 128 random bits | Read the draft in force, preview picks, freeze, ask for a code, sign, download the version PDFs and the sealed PDF |
+| Anyone | | The check page |
+
+- **The link is not the signature.** Signing needs the code, which goes to the address the business set. The signer's page only ever shows that address masked.
+- **A link holder can make the host send email,** so freezes are capped at 20 and codes at 10 per document per hour, on top of the service's 5 codes per version. The counts come from the log.
+- **Pages work without scripts** except two: drawing the signature, and the check page. Picks post as a plain form and the server works out every total; the script only swaps the fresh numbers in.
+- **The check page runs `packages/verify` in the browser.** The server hands out the same source with the types taken off. The file is never uploaded: only its SHA-256 is sent to the lookup, which answers with the version and the time (rule 10).
+- **One business per install.** The list of documents is the host's own small table (`host_docs`); the store interface did not grow.
+- **The signer's link is emailed** on send and on revise when a mailer is set. That email is not in the log yet.
+- **No mailer and no demo flag: it will not start.** With a mailer set, the demo flag is ignored.
+- **A document's address is its key,** so pages send `Referrer-Policy: no-referrer`, are never cached, and load nothing from other sites.
+
+Not built here yet: declining, asking the business a question, several businesses on one install, and a record in the log of the link email.
 
 ## Slices after this one
 
