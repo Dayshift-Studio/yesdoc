@@ -281,6 +281,30 @@ test("if the log moves while sealing, nothing counts as signed", async () => {
   assert.equal((await inner.readLog(docId)).some((l) => l.kind === "signed"), false);
 });
 
+test("what changed between revisions is told in sentences", async () => {
+  const { service } = setup();
+  const { docId } = await service.create(draft, "First estimate");
+  assert.deepEqual(await service.changes(docId, 1), { from: 1, to: 1, changes: [], notes: [] });
+  await service.revise(docId, { ...draft, items: [...draft.items, { id: "valve", text: "Shut-off valves", qty: 2, unitCents: 2500 }] }, "Added the valves");
+  await service.revise(docId, { ...draft, title: "Estimate, final", items: [...draft.items, { id: "valve", text: "Shut-off valves", qty: 2, unitCents: 2000 }] }, "Better price on the valves");
+  const since1 = await service.changes(docId, 1);
+  assert.deepEqual(since1.changes.map((c) => c.say), [
+    'The title is now "Estimate, final", was "Estimate".',
+    'Added: "Shut-off valves", 2 at $20.00 each.',
+  ]);
+  assert.deepEqual(since1.notes.map((n) => [n.rev, n.note]), [[2, "Added the valves"], [3, "Better price on the valves"]]);
+  const since2 = await service.changes(docId, 2);
+  assert.deepEqual(since2.changes.map((c) => [c.at, c.say]), [
+    ["title", 'The title is now "Estimate, final", was "Estimate".'],
+    ["valve", '"Shut-off valves" is now $20.00 each, was $25.00.'],
+  ]);
+  assert.equal((await service.changes(docId, 1, 2)).changes.length, 1);
+  assert.equal((await service.revision(docId, 1)).title, "Estimate");
+  await assert.rejects(service.changes(docId, 4), fails("not_found"));
+  await assert.rejects(service.changes(docId, 0), fails("not_found"));
+  await assert.rejects(service.revision(docId, 9), fails("not_found"));
+});
+
 test("a bad draft is refused when it is sent", async () => {
   const { service } = setup();
   await assert.rejects(service.create({ ...draft, signers: [] }), fails("bad_draft"));

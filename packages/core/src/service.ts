@@ -40,7 +40,7 @@ import {
   type CodeSender,
 } from "./codes.ts";
 import { appendLog, checkLog, nextLine, type LogCheck } from "./log.ts";
-import { check, checkAnswers, type Answers, type Doc, type Problem } from "@yesdoc/schema";
+import { changes, check, checkAnswers, type Answers, type Change, type Doc, type Problem } from "@yesdoc/schema";
 
 import { money, PickError, type Draft } from "./model.ts";
 import { draftToDoc, freezeDoc, previewDoc, type FrozenDoc, type ShownDoc } from "./parts.ts";
@@ -209,6 +209,26 @@ export class SigningService {
   async doc(docId: string): Promise<{ doc: Doc; rev: number; state: DocState }> {
     const state = await this.state(docId);
     return { doc: await this.readDoc(state.draft), rev: state.rev, state };
+  }
+
+  /** The document as it stood at a revision. */
+  async revision(docId: string, rev: number): Promise<Doc> {
+    const line = (await this.store.readLog(docId)).find((l) => (l.kind === "sent" || l.kind === "revised") && l.data.rev === rev);
+    if (!line) throw new YesdocError("not_found", `No revision ${rev} of ${docId}`);
+    return this.readDoc(line.data.draft as string);
+  }
+
+  /** What changed from one revision to a later one (by default the one in
+   * force), as plain sentences, with the business's note for each revision
+   * in between. */
+  async changes(docId: string, from: number, to?: number): Promise<{ from: number; to: number; changes: Change[]; notes: { rev: number; at: string; note: string }[] }> {
+    const state = await this.state(docId);
+    const upTo = to ?? state.rev;
+    if (!Number.isInteger(from) || !Number.isInteger(upTo) || from < 1 || from > upTo || upTo > state.rev)
+      throw new YesdocError("not_found", `No revisions ${from} to ${upTo} of ${docId}`);
+    const notes = state.nodes.flatMap((node) => (node.kind === "revised" && node.rev > from && node.rev <= upTo ? [{ rev: node.rev, at: node.at, note: node.note ?? "" }] : []));
+    if (from === upTo) return { from, to: upTo, changes: [], notes };
+    return { from, to: upTo, changes: changes(await this.revision(docId, from), await this.revision(docId, upTo)), notes };
   }
 
   /** What the live page shows for these answers: the server's totals, stored

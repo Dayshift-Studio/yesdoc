@@ -108,13 +108,16 @@ The log names follow the node kinds in `docs/product.md` (sent, revised, signed)
 - **No mailer and no demo flag: it will not start.** With a mailer set, the demo flag is ignored.
 - **A document's address is its key,** so pages send `Referrer-Policy: no-referrer`, are never cached, and load nothing from other sites.
 
+- **What the reader has seen is kept in their browser,** as a cookie per document holding two revision numbers: the one they last read before the newest, and the newest they were shown. The page tells the changes between the first and the revision in force, so it survives a reload, and going on to sign marks the revision as read. A first visit to a revised document is told what the last revision changed. Nothing about reading is written to the log.
+- **The data link gives what the page gives.** Anyone holding the link can read `/d/<id>/doc.json`. It never holds the signer's full address, the log or network addresses.
+
 Not built here yet: declining, asking the business a question, several businesses on one install, and a record in the log of the link email.
 
 ## Slices
 
 1. **Slice 1 (built):** built documents, one signer, sealed and checkable. Left: host it and send one real document.
 2. **Slice 2: parts and the schema.** `packages/schema` (MIT): the parts as a published JSON schema, and a checker whose errors say what to fix. The core freezes a version from parts plus the reader's answers. Today's proposal (`Draft` in `model.ts`) becomes one arrangement of parts, so nothing built is lost.
-3. **Slice 3: one renderer, and the document as data.** The live page and the PDF are drawn from parts (done in slice 2 for the demo host, in hand-written HTML). Still to do: the link also serves the document as JSON and plain text, and "what changed" between any two revisions. Decide on json-render here.
+3. **Slice 3 (built in the demo host): one renderer, and the document as data.** The live page and the PDF are drawn from parts, in hand-written HTML. `changes(before, after)` in `@yesdoc/schema` tells what changed between two revisions as plain sentences, each with the id of the part or line it is about. The reader's page lists what changed since they last looked and flags those spots. `/d/<id>/doc.json` serves the document, where it stands, its history and what changed, with the signer's address masked as on the page. Still open: decide on json-render.
 4. **Slice 4: the connector (MCP).** Create, preview, revise, send, read status, propose a change. The preview is drawn in the chat. Agents propose and people send; anything a reader typed reaches an agent as data. Needs a sign-in per business, so several businesses on one install lands here.
 5. **Slice 5: nodes after signing.** Change orders the client initials, invoices, payment received, and the strip of nodes.
 6. **Slice 6: uploaded PDFs as a part (rule 12) and several signers.** What it takes to replace an e-sign seat for fixed forms.
@@ -130,7 +133,7 @@ Not built here yet: declining, asking the business a question, several businesse
 - [x] The business side can write or revise a document as parts (JSON, the way an agent would), with every problem listed.
 - [ ] Give the schema file an `$id` once it has a public address.
 
-What is left of the target demo is in slice 3 (what changed since the reader last looked, the document as data) and slice 5 (the stages after signing).
+What is left of the target demo is slice 5 (the stages after signing).
 
 ## The mailer
 

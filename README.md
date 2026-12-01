@@ -9,6 +9,7 @@ Send a link, not a PDF. A live document your customer can read, adjust and sign,
 ## How it works
 
 1. **Live before signing.** A document is a list of parts: text, priced lines, questions, fields and statements to tick. The reader picks options, changes allowed quantities, answers and fills in right where the document asks, and sees the total change. They can only change what the sender allows.
+   When the sender revises, the page tells the reader what changed since they last looked and flags those spots. The same link serves the document as data (`/d/<id>/doc.json`) for the reader's own AI.
 2. **Freeze before signing.** Tapping Sign locks the picks. The server works out the totals itself and freezes version N, with a fingerprint.
 3. **Sign the PDF, not the web page.** Version N is drawn as a PDF, and that PDF is what the signer sees and signs.
 4. **A one-time code first.** It goes to the address the sender set, and it is tied to version N.

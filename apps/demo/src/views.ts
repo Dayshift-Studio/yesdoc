@@ -1,7 +1,7 @@
 // The page bodies. Nothing here decides anything: each function draws what
 // the handlers in app.ts hand it.
 
-import { maskEmail, money, type Answers, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Problem, type ShownDoc } from "@yesdoc/core";
+import { maskEmail, money, type Answers, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Problem, type ShownDoc } from "@yesdoc/core";
 
 import { draftFields, type Fields } from "./draft-form.ts";
 import { html, paragraphs, when, type Html } from "./html.ts";
@@ -257,6 +257,10 @@ export function livePage(options: {
   doc: Doc;
   state: DocState;
   view: Shown;
+  /** What changed since the revision the reader last read, when there is one. */
+  changed?: { from: number; to: number; changes: Change[]; notes: { rev: number; at: string; note: string }[]; returning: boolean };
+  /** Where this document is served as data. */
+  dataUrl?: string;
   error?: string;
   info?: string;
   /** The reader tried to continue: what is still to answer is shown as wrong, not just as left to do. */
@@ -265,7 +269,12 @@ export function livePage(options: {
   const { doc, state, view } = options;
   const { shown, answers } = view;
   const currency = doc.currency;
-  const revised = state.nodes.findLast((node) => node.kind === "revised");
+  const changed = options.changed;
+  const marks = new Map<string, "New" | "Changed">();
+  for (const change of changed?.changes ?? [])
+    if (change.change !== "removed" && marks.get(change.at) !== "New") marks.set(change.at, change.change === "added" ? "New" : "Changed");
+  /** A small flag on a part or line that is new or different in this revision. */
+  const mark = (id: string) => (marks.has(id) ? html` <em class="changed">${marks.get(id)}</em>` : html``);
   const kept = new Map(shown.parts.flatMap((part) => (part.kind === "lines" ? part.lines : [])).map((line) => [line.id, line]));
   const refused = new Map(view.problems.map((p) => [p.at, p.problem]));
   const left = new Set(view.todo.map((p) => p.at));
@@ -300,12 +309,12 @@ export function livePage(options: {
     const qty = kept.get(item.id)?.qty ?? item.qty;
     if (kind === "fixed")
       return html`<li class="item">
-        <span class="what"><span class="text">${item.text}</span>${detail(item)}</span>
+        <span class="what"><span class="text">${item.text}${mark(item.id)}</span>${detail(item)}</span>
         ${amount(item.id, qty, item.unitCents)}
       </li>`;
     if (kind === "optional")
       return html`<li class="item pick">
-        <span class="what"><label class="tick"><input type="checkbox" name="on.${item.id}" value="1" ${kept.has(item.id) ? html`checked` : ""}> <span class="text">${item.text}</span> <em>optional</em></label>${detail(item)}</span>
+        <span class="what"><label class="tick"><input type="checkbox" name="on.${item.id}" value="1" ${kept.has(item.id) ? html`checked` : ""}> <span class="text">${item.text}</span> <em>optional</em>${mark(item.id)}</label>${detail(item)}</span>
         ${amount(item.id, qty, item.unitCents)}
       </li>`;
     const group = item.group ?? "";
@@ -318,7 +327,7 @@ export function livePage(options: {
         <ul>
           ${choices.map(
             (choice) => html`<li class="item pick">
-              <span class="what"><label class="tick"><input type="radio" name="group.${group}" value="${choice.id}" ${kept.has(choice.id) ? html`checked` : ""}> <span class="text">${choice.text}</span></label>${detail(choice)}</span>
+              <span class="what"><label class="tick"><input type="radio" name="group.${group}" value="${choice.id}" ${kept.has(choice.id) ? html`checked` : ""}> <span class="text">${choice.text}</span>${mark(choice.id)}</label>${detail(choice)}</span>
               ${amount(choice.id, kept.get(choice.id)?.qty ?? choice.qty, choice.unitCents)}
             </li>`,
           )}
@@ -338,11 +347,11 @@ export function livePage(options: {
   const parts = doc.parts.map((part) => {
     switch (part.kind) {
       case "heading":
-        return html`<h2 class="part-heading">${part.text}</h2>`;
+        return html`<h2 class="part-heading">${part.text}${mark(part.id)}</h2>`;
       case "text":
-        return html`<div class="part-text">${paragraphs(part.text)}</div>`;
+        return html`<div class="part-text ${marks.has(part.id) ? "flagged" : ""}">${marks.has(part.id) ? html`<p class="flag">${mark(part.id)}</p>` : ""}${paragraphs(part.text)}</div>`;
       case "notice":
-        return html`<p class="required-notice">${part.text}</p>`;
+        return html`<p class="required-notice">${part.text}${mark(part.id)}</p>`;
       case "lines":
         return html`${part.title ? html`<h3 class="lines-title">${part.title}</h3>` : ""}
           <ul class="items">${part.items.map(row)}</ul>
@@ -351,7 +360,7 @@ export function livePage(options: {
         const picked = answers.choice?.[part.id] ?? part.picked;
         const at = `choice.${part.id}`;
         return html`<fieldset class="ask ${left.has(at) ? "open" : ""}" id="p-${part.id}">
-          <legend>${part.ask}</legend>
+          <legend>${part.ask}${mark(part.id)}</legend>
           ${part.options.map(
             (option) => html`<label class="tick"><input type="radio" name="choice.${part.id}" value="${option.id}" ${picked === option.id ? html`checked` : ""} required> <span class="text">${option.text}</span></label>`,
           )}
@@ -372,14 +381,14 @@ export function livePage(options: {
               ? html`<input type="number" name="${name}" value="${value}" step="1" inputmode="numeric" ${part.min !== undefined ? html`min="${part.min}"` : ""} ${part.max !== undefined ? html`max="${part.max}"` : ""} ${needed ? html`required` : ""}>`
               : html`<input type="date" name="${name}" value="${value}" ${part.min ? html`min="${part.min}"` : ""} ${part.max ? html`max="${part.max}"` : ""} ${needed ? html`required` : ""}>`;
         return html`<div class="ask ${left.has(at) ? "open" : ""}" id="p-${part.id}">
-          <label class="field"><span>${part.ask}${needed ? "" : html` <em>optional</em>`}</span>${control}</label>
+          <label class="field"><span>${part.ask}${needed ? "" : html` <em>optional</em>`}${mark(part.id)}</span>${control}</label>
           ${wrong(at, "Fill this in to continue.")}
         </div>`;
       }
       case "acknowledge": {
         const at = `ack.${part.id}`;
         return html`<div class="ask ack ${left.has(at) ? "open" : ""}" id="p-${part.id}">
-          <label class="check"><input type="checkbox" name="ack.${part.id}" value="1" ${answers.ack?.[part.id] ? html`checked` : ""} required> <span>${part.text}</span></label>
+          <label class="check"><input type="checkbox" name="ack.${part.id}" value="1" ${answers.ack?.[part.id] ? html`checked` : ""} required> <span>${part.text}${mark(part.id)}</span></label>
           ${wrong(at, "Tick this to continue.")}
         </div>`;
       }
@@ -391,7 +400,20 @@ export function livePage(options: {
 
   return html`<article class="paper">
     ${docHeader(doc, state.rev > 1 ? `revision ${state.rev}` : "not signed yet")}
-    ${revised && revised.kind === "revised" ? html`<p class="notice info"><strong>Revised ${when(revised.at)}.</strong> ${doc.from.name} says: ${revised.note}</p>` : ""}
+    ${
+      changed
+        ? html`<section class="notice info whats-new" aria-label="What changed">
+            <p><strong>${changed.returning ? "This changed since you last looked." : html`Revised ${when(changed.notes.at(-1)?.at ?? state.head.at)}.`}</strong>
+              ${changed.notes.length === 1 ? html`${doc.from.name} says: ${changed.notes[0]!.note}` : ""}</p>
+            ${changed.notes.length > 1 ? html`<p>${doc.from.name} says:</p><ul class="said">${changed.notes.map((n) => html`<li>${n.note}</li>`)}</ul>` : ""}
+            ${
+              changed.changes.length
+                ? html`<ul class="changes">${changed.changes.map((c) => html`<li class="${c.change}">${c.say}</li>`)}</ul>`
+                : html`<p>Nothing in the document itself reads differently.</p>`
+            }
+          </section>`
+        : ""
+    }
     ${notice("info", options.info)}${notice("error", options.error)}
     <form method="get" action="/d/${state.docId}" id="picks" data-live>
       <input type="hidden" name="picked" value="1">
@@ -412,6 +434,7 @@ export function livePage(options: {
         <button formmethod="post" formaction="/d/${state.docId}/freeze">Continue to sign</button>
       </div>
     </form>
+    ${options.dataUrl ? html`<p class="hint for-ai">Using an AI assistant? It can read this document, and what changed, as data at <a href="${options.dataUrl}">${options.dataUrl}</a>. Only share the link with an assistant you trust: anyone with it can read the document.</p>` : ""}
   </article>`;
 }
 

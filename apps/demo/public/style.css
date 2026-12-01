@@ -274,3 +274,15 @@ fieldset.ask legend { font-weight: 600; padding: 0 .3rem; }
 #todo:empty { display: none; }
 textarea.code { font: .82rem/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; width: 100%; white-space: pre; overflow: auto; }
 .notice ul { margin: .3rem 0 0; padding-left: 1.2rem; }
+
+/* What changed since the reader last looked. */
+.whats-new p { margin: 0 0 .4rem; }
+.whats-new ul { margin: .2rem 0 0; padding-left: 1.2rem; }
+.whats-new .changes li { margin: .15rem 0; }
+.whats-new .changes .removed { color: var(--soft); }
+em.changed { font-style: normal; font-size: .7rem; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: #7a4b00; background: #fdf0cf; border: 1px solid #ecd28f; border-radius: 99px; padding: .05rem .45rem; vertical-align: middle; white-space: nowrap; }
+.part-text.flagged { border-left: 3px solid #ecd28f; padding-left: .8rem; }
+.part-text .flag { margin: 0 0 .2rem; }
+.for-ai { margin-top: 1.4rem; overflow-wrap: anywhere; }
+@media print { .for-ai, em.changed { display: none; } }
+.whats-new { margin-bottom: 1.2rem; }

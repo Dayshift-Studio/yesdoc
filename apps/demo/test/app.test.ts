@@ -335,3 +335,77 @@ test("a document written as parts: the signer answers in place, and the answers 
   const sealed = new Uint8Array(await (await get(`/d/${docId}/sealed.pdf`)).arrayBuffer());
   assert.equal((await verifyPdf(sealed)).status, "intact");
 });
+
+test("a returning reader is told what changed since they last looked, and the link serves the document as data", async (t) => {
+  const { base, post, signIn } = await start(t);
+  await signIn();
+  const docId = docIdOf(await post("/business/new", sample(), "business"));
+
+  // A reader with a browser that keeps cookies.
+  let jar = "";
+  const read = async (path = "") => {
+    const response = await fetch(`${base}/d/${docId}${path}`, { redirect: "manual", headers: jar ? { cookie: jar } : {} });
+    const set = response.headers.get("set-cookie");
+    if (set) jar = set.split(";")[0]!;
+    return response;
+  };
+
+  // Revision 1: nothing has changed yet.
+  let page = await (await read()).text();
+  assert.doesNotMatch(page, /whats-new/);
+  assert.equal(jar, "yesdoc_seen=1.1");
+  assert.match(page, new RegExp(`<link rel="alternate" type="application/json" href="/d/${docId}/doc\\.json">`));
+
+  // The business revises twice before the reader comes back.
+  await post(`/business/d/${docId}/revise`, { ...sample(), i0_price: "3000.00", note: "Took $200 off the build" }, "business");
+  await post(`/business/d/${docId}/revise`, { ...sample(), i0_price: "3000.00", i3_text: "Online booking and reminders", terms: "Half now, half at launch.", note: "Booking now sends reminders" }, "business");
+  page = await (await read()).text();
+  assert.match(page, /This changed since you last looked\./);
+  assert.match(page, /Took \$200 off the build/);
+  assert.match(page, /Booking now sends reminders/);
+  assert.match(page, /&quot;Design and build, five pages&quot; is now \$3,000\.00, was \$3,200\.00\./);
+  assert.match(page, /&quot;Online booking form&quot; now reads &quot;Online booking and reminders&quot;\./);
+  assert.match(page, /This wording changed: &quot;Half now, half at launch\.&quot;/);
+  // The changed spots are flagged where they are.
+  assert.match(page, /Design and build, five pages <em class="changed">Changed<\/em>/);
+  assert.equal(jar, "yesdoc_seen=1.3");
+  // It is still there on a reload, and while they answer.
+  assert.match(await (await read("?picked=1&rev=3&on.booking=1")).text(), /This changed since you last looked\./);
+
+  // One more revision: now only what is new since revision 3 is told.
+  await post(`/business/d/${docId}/revise`, { ...sample(), i0_price: "2900.00", i3_text: "Online booking and reminders", terms: "Half now, half at launch.", note: "Another $100 off" }, "business");
+  page = await (await read()).text();
+  assert.equal(jar, "yesdoc_seen=3.4");
+  assert.match(page, /is now \$2,900\.00, was \$3,000\.00/);
+  assert.doesNotMatch(page, /Took \$200 off the build/);
+  assert.doesNotMatch(page, /now reads/);
+
+  // Going on to sign means it has been read: coming back shows no changes.
+  const frozen = await fetch(`${base}/d/${docId}/freeze`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie: jar }, body: new URLSearchParams({ rev: "4" }) });
+  assert.equal(frozen.headers.get("set-cookie")!.split(";")[0], "yesdoc_seen=4.4");
+  jar = "yesdoc_seen=4.4";
+  assert.doesNotMatch(await (await read("?edit=1")).text(), /whats-new/);
+
+  // A first-time reader of a revised document is told what the last revision changed.
+  const fresh = await (await fetch(`${base}/d/${docId}?edit=1`)).text();
+  assert.match(fresh, /Revised <time/);
+  assert.match(fresh, /Another \$100 off/);
+
+  // The same link as data: the document, what changed, and where it stands.
+  const response = await read("/doc.json?since=1");
+  assert.match(response.headers.get("content-type")!, /application\/json/);
+  const data = (await response.json()) as any;
+  assert.equal(data.status, "frozen");
+  assert.equal(data.revision, 4);
+  assert.equal(data.document.title, "Website refresh proposal");
+  assert.equal(data.document.parts.find((p: any) => p.kind === "lines").items.length, 5);
+  assert.equal(data.document.signers[0].email, "s•••@example.com");
+  assert.doesNotMatch(JSON.stringify(data), /sam@example\.com/);
+  assert.deepEqual(data.changed.notes.map((n: any) => n.note), ["Took $200 off the build", "Booking now sends reminders", "Another $100 off"]);
+  assert.equal(data.changed.changes[0].say, '"Design and build, five pages" is now $2,900.00, was $3,200.00.');
+  assert.equal(data.asItStarts.totalCents, (290000 + 30000 + 30000) * 1.05);
+  assert.deepEqual(data.history.map((h: any) => h.kind), ["sent", "revised", "revised", "revised"]);
+  // Without `since`, it is what the last revision changed.
+  assert.equal(((await (await read("/doc.json")).json()) as any).changed.from, 3);
+  assert.equal((await read("/doc.json?since=9")).status, 404);
+});
