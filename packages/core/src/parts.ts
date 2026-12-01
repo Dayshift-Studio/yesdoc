@@ -34,6 +34,23 @@ export type FrozenDoc = {
   taxCents: number;
   totalCents: number;
   signers: Signer[];
+  /** Set when this version is a change order to a signed version: what it
+   * changes, in sentences, so the pages the signer reads say it themselves. */
+  change?: ChangeOrder;
+};
+
+/** A change to a signed agreement, as the signer of the change reads it. */
+export type ChangeOrder = {
+  /** Change order number, from 1. */
+  k: number;
+  /** The signed version it changes. */
+  since: number;
+  /** The business's line on why. */
+  note: string;
+  /** What changed, one sentence each. */
+  changes: string[];
+  /** The total of the signed version, to set beside the new one. */
+  wasTotalCents: number;
 };
 
 /** Today's proposal as parts: the intro, the lines, the terms, the notices. */
@@ -177,13 +194,13 @@ export function previewDoc(doc: Doc, answers: Answers = {}, n = 1): { shown: Sho
 /** Checks the document and the answers, works out the totals and freezes
  * version `n`. Nothing the page worked out is trusted. Throws a `PickError`
  * that says what to fix, including anything the reader has still to answer. */
-export function freezeDoc(doc: Doc, answers: Answers, n: number): { frozen: FrozenDoc; fingerprint: string } {
+export function freezeDoc(doc: Doc, answers: Answers, n: number, change?: ChangeOrder): { frozen: FrozenDoc; fingerprint: string } {
   const wrong = check(doc);
   if (wrong.length) throw new PickError(first(wrong));
   const unanswered = checkAnswers(doc, answers, { complete: true });
   if (unanswered.length) throw new PickError(first(unanswered));
   // Complete answers leave no choice open and no acknowledgement unticked.
-  const frozen = settle(doc, answers, n) as FrozenDoc;
+  const frozen = { ...settle(doc, answers, n), ...(change ? { change } : {}) } as FrozenDoc;
   return { frozen, fingerprint: fingerprint(frozen) };
 }
 

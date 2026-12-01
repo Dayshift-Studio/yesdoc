@@ -20,6 +20,14 @@
 //   sign     "signed"     the code checks out: the shown pages plus a
 //                         signature page are sealed
 //
+// After signing, a change is a change order. The signed version stands
+// until the signer signs the change, through the same freeze, code and sign:
+//
+//   proposeChange  "change.proposed"   the business proposes change order k
+//   revise         "revised"           the business revises the open change
+//   withdrawChange "change.withdrawn"  the business takes it back
+//   sign           "signed"            carrying `change: k`
+//
 // Who may call which step (the business, the signer, a link holder) is the
 // host's call; the service does not check it.
 
@@ -68,7 +76,7 @@ export class YesdocError extends Error {
 }
 
 export type DocStatus =
-  /** Sent or revised; the signer is reading and picking. */
+  /** Sent or revised, or a change order is proposed; the signer is reading and picking. */
   | "open"
   /** The signer tapped Sign and version N waits for a signature. */
   | "frozen"
@@ -77,7 +85,12 @@ export type DocStatus =
 /** A point on the strip of nodes (docs/product.md). */
 export type DocNode =
   | { kind: "sent" | "revised"; seq: number; at: string; rev: number; note?: string }
-  | { kind: "signed"; seq: number; at: string; n: number; sealed: string };
+  | { kind: "signed"; seq: number; at: string; n: number; sealed: string }
+  /** A change order the business proposed, or took back. */
+  | { kind: "proposed"; seq: number; at: string; k: number; rev: number; note: string }
+  | { kind: "withdrawn"; seq: number; at: string; k: number }
+  /** A change order the signer signed: version n replaces the one before. */
+  | { kind: "change"; seq: number; at: string; k: number; n: number; sealed: string };
 
 export type DocState = {
   docId: string;
@@ -85,13 +98,20 @@ export type DocState = {
   /** The draft revision in force, and the hash of its blob. */
   rev: number;
   draft: string;
+  /** The highest revision number used so far. */
+  lastRev: number;
   /** The version waiting for a signature, or the one that was signed. */
   version?: { n: number; fingerprint: string; pdf: string; rev: number };
   /** The highest version number used so far, thrown away or not. */
   lastN: number;
   /** Codes sent for the current version. */
   codes: number;
-  signed?: { n: number; fingerprint: string; sealed: string; at: string };
+  /** The signed version that stands. While a change order is open, this is
+   * still the agreement: the change counts only once it is signed. */
+  signed?: { n: number; fingerprint: string; sealed: string; at: string; rev: number; draft: string };
+  /** The change order waiting for the signer, and how many there have been. */
+  change?: { k: number; note: string; rev: number; proposedRev: number };
+  changes: number;
   nodes: DocNode[];
   head: LogLine;
 };
@@ -185,10 +205,12 @@ export class SigningService {
       throw new YesdocError("note_needed", "Say in a line what changed, so the signer knows why there is a new revision.");
     const state = await this.state(docId);
     if (state.status === "signed")
-      throw new YesdocError("signed", "This document is signed. A change after signing is a change order, which is not built yet.");
+      throw new YesdocError("signed", "This document is signed. A change after signing is a change order: propose one instead.");
     const draft = await this.keepDraft(docId, input);
     if (draft === state.draft) throw new YesdocError("unchanged", "This revision is the same as the one in force.");
-    const rev = state.rev + 1;
+    if (state.change && draft === state.signed?.draft)
+      throw new YesdocError("unchanged", "This is the same as the signed agreement. Withdraw the change order instead.");
+    const rev = state.lastRev + 1;
     await this.append(state, "revised", {
       rev,
       draft,
@@ -196,6 +218,40 @@ export class SigningService {
       ...(state.version ? { discards: state.version.n } : {}),
     });
     return { rev };
+  }
+
+  /** The business proposes a change to a signed document. The signed
+   * version stands until the signer signs the change. */
+  async proposeChange(docId: string, input: DocInput | DraftInput, note: string): Promise<{ k: number; rev: number }> {
+    if (typeof note !== "string" || !note.trim())
+      throw new YesdocError("note_needed", "Say in a line what the change is for, so the signer knows why they are asked to sign again.");
+    const state = await this.state(docId);
+    if (!state.signed) throw new YesdocError("not_signed", "This document is not signed yet. Revise it instead.");
+    if (state.change) throw new YesdocError("change_open", `Change order ${state.change.k} is still waiting. Revise it or withdraw it first.`);
+    const draft = await this.keepDraft(docId, input);
+    if (draft === state.signed.draft) throw new YesdocError("unchanged", "This is the same as the signed agreement.");
+    const k = state.changes + 1;
+    const rev = state.lastRev + 1;
+    await this.append(state, "change.proposed", { k, rev, draft, note: note.trim(), changes: state.signed.n });
+    return { k, rev };
+  }
+
+  /** The business takes an unsigned change order back. The signed version stands as it did. */
+  async withdrawChange(docId: string): Promise<void> {
+    const state = await this.state(docId);
+    if (!state.change) throw new YesdocError("no_change", "There is no change order waiting.");
+    await this.append(state, "change.withdrawn", { k: state.change.k, ...(state.version ? { discards: state.version.n } : {}) });
+  }
+
+  /** The open change order as the signer reads it: what it changes from the
+   * signed version, in sentences. */
+  async changeOrder(docId: string): Promise<{ k: number; note: string; since: number; changes: Change[]; notes: { rev: number; at: string; note: string }[] } | undefined> {
+    const state = await this.state(docId);
+    if (!state.change || !state.signed) return undefined;
+    const told = await this.changes(docId, state.signed.rev);
+    // Notes for this change order only, not for one that was withdrawn before it.
+    const from = state.change.proposedRev;
+    return { k: state.change.k, note: state.change.note, since: state.signed.n, changes: told.changes, notes: told.notes.filter((entry) => entry.rev >= from) };
   }
 
   /** Where the document stands, worked out from its log. */
@@ -213,7 +269,7 @@ export class SigningService {
 
   /** The document as it stood at a revision. */
   async revision(docId: string, rev: number): Promise<Doc> {
-    const line = (await this.store.readLog(docId)).find((l) => (l.kind === "sent" || l.kind === "revised") && l.data.rev === rev);
+    const line = (await this.store.readLog(docId)).find((l) => (l.kind === "sent" || l.kind === "revised" || l.kind === "change.proposed") && l.data.rev === rev);
     if (!line) throw new YesdocError("not_found", `No revision ${rev} of ${docId}`);
     return this.readDoc(line.data.draft as string);
   }
@@ -226,7 +282,9 @@ export class SigningService {
     const upTo = to ?? state.rev;
     if (!Number.isInteger(from) || !Number.isInteger(upTo) || from < 1 || from > upTo || upTo > state.rev)
       throw new YesdocError("not_found", `No revisions ${from} to ${upTo} of ${docId}`);
-    const notes = state.nodes.flatMap((node) => (node.kind === "revised" && node.rev > from && node.rev <= upTo ? [{ rev: node.rev, at: node.at, note: node.note ?? "" }] : []));
+    const notes = state.nodes.flatMap((node) =>
+      (node.kind === "revised" || node.kind === "proposed") && node.rev > from && node.rev <= upTo ? [{ rev: node.rev, at: node.at, note: node.note ?? "" }] : [],
+    );
     if (from === upTo) return { from, to: upTo, changes: [], notes };
     return { from, to: upTo, changes: changes(await this.revision(docId, from), await this.revision(docId, upTo)), notes };
   }
@@ -259,7 +317,16 @@ export class SigningService {
     if (wrong.length) throw new YesdocError("bad_pick", wrong[0]!.problem, { problems: wrong });
     const todo = checkAnswers(doc, answers, { complete: true });
     if (todo.length) throw new YesdocError("unanswered", todo[0]!.problem, { todo });
-    const { frozen, fingerprint: print } = picked(() => freezeDoc(doc, answers, n));
+    // A change order's own pages say what it changes, so the signature covers that too.
+    const order = state.change && state.signed ? await this.changeOrder(docId) : undefined;
+    const change = order && {
+      k: order.k,
+      since: order.since,
+      note: [...order.notes.map((entry) => entry.note)].join(" "),
+      changes: order.changes.map((entry) => entry.say),
+      wasTotalCents: (await this.version(docId, order.since)).totalCents,
+    };
+    const { frozen, fingerprint: print } = picked(() => freezeDoc(doc, answers, n, change));
     if (frozen.signers.length !== 1)
       throw new YesdocError("one_signer", "Several signers come in a later slice. Set one signer.");
     await this.store.putVersion({ docId, n, bytes: canonical(frozen), fingerprint: print });
@@ -373,7 +440,7 @@ export class SigningService {
     });
     const sealed = await saveSealedPdf(doc, await this.sealKey.identity(), {
       name: this.sealedBy,
-      reason: `${frozen.title}, version ${version.n}, signed`,
+      reason: frozen.change ? `${frozen.title}, change order ${frozen.change.k}, version ${version.n}, signed` : `${frozen.title}, version ${version.n}, signed`,
       signingTime: now,
     });
     const sha = await this.store.putBlob(sealed);
@@ -388,6 +455,7 @@ export class SigningService {
       to: challenge.to,
       typedName,
       demo: this.demo,
+      ...(frozen.change ? { change: frozen.change.k } : {}),
       ...(input.client?.ip ? { ip: String(input.client.ip) } : {}),
       ...(input.client?.userAgent ? { userAgent: String(input.client.userAgent).slice(0, 500) } : {}),
     }, now);
@@ -395,11 +463,15 @@ export class SigningService {
     return { n: version.n, sealed: sha };
   }
 
-  /** The sealed PDF of a signed document. */
-  async sealedPdf(docId: string): Promise<Uint8Array> {
+  /** The sealed PDF of a signed document: the version that stands, or with
+   * `n` an earlier signed version, as it stood then. */
+  async sealedPdf(docId: string, n?: number): Promise<Uint8Array> {
     const state = await this.state(docId);
     if (!state.signed) throw new YesdocError("not_signed", "This document is not signed yet.");
-    return this.blob(state.signed.sealed);
+    if (n === undefined || n === state.signed.n) return this.blob(state.signed.sealed);
+    const node = state.nodes.find((entry) => (entry.kind === "signed" || entry.kind === "change") && entry.n === n);
+    if (!node || (node.kind !== "signed" && node.kind !== "change")) throw new YesdocError("not_found", `Version ${n} of ${docId} was not signed`);
+    return this.blob(node.sealed);
   }
 
   /** The check page: the seal inside the file first, then whether this host
@@ -491,22 +563,47 @@ export function fold(docId: string, lines: LogLine[]): DocState {
   const check = checkLog(lines);
   if (!check.ok) throw new Error(`The log of ${docId} is broken at line ${check.seq}: ${check.problem}`);
   let state: Omit<DocState, "head"> | undefined;
+  /** The draft of each revision, so a signed version remembers its own. */
+  const drafts = new Map<number, string>();
+  /** The version that was signed, to go back to when a change is withdrawn. */
+  let signedVersion: DocState["version"];
   for (const line of lines) {
     const d = line.data;
     if (line.kind === "sent") {
-      state = { docId, status: "open", rev: 1, draft: d.draft as string, lastN: 0, codes: 0, nodes: [] };
+      state = { docId, status: "open", rev: 1, draft: d.draft as string, lastRev: 1, lastN: 0, codes: 0, changes: 0, nodes: [] };
+      drafts.set(1, state.draft);
       state.nodes.push({ kind: "sent", seq: line.seq, at: line.at, rev: 1, ...(d.note ? { note: d.note as string } : {}) });
       continue;
     }
     if (!state) throw new Error(`The log of ${docId} does not start with "sent"`);
     switch (line.kind) {
       case "revised":
-        state.rev = d.rev as number;
+      case "change.proposed":
+        state.rev = state.lastRev = d.rev as number;
         state.draft = d.draft as string;
+        drafts.set(state.rev, state.draft);
         state.status = "open";
         state.version = undefined;
         state.codes = 0;
-        state.nodes.push({ kind: "revised", seq: line.seq, at: line.at, rev: state.rev, note: d.note as string });
+        if (line.kind === "revised") {
+          if (state.change) state.change.rev = state.rev;
+          state.nodes.push({ kind: "revised", seq: line.seq, at: line.at, rev: state.rev, note: d.note as string });
+        } else {
+          state.changes = d.k as number;
+          state.change = { k: state.changes, note: d.note as string, rev: state.rev, proposedRev: state.rev };
+          state.nodes.push({ kind: "proposed", seq: line.seq, at: line.at, k: state.changes, rev: state.rev, note: d.note as string });
+        }
+        break;
+      case "change.withdrawn":
+        // Back to the signed version, exactly as it stood.
+        if (!state.signed) throw new Error(`The log of ${docId} withdraws a change with nothing signed`);
+        state.rev = state.signed.rev;
+        state.draft = state.signed.draft;
+        state.status = "signed";
+        state.version = signedVersion;
+        state.change = undefined;
+        state.codes = 0;
+        state.nodes.push({ kind: "withdrawn", seq: line.seq, at: line.at, k: d.k as number });
         break;
       case "frozen":
         state.lastN = d.n as number;
@@ -517,11 +614,16 @@ export function fold(docId: string, lines: LogLine[]): DocState {
       case "code.sent":
         state.codes += 1;
         break;
-      case "signed":
+      case "signed": {
+        const rev = state.version?.rev ?? state.rev;
+        signedVersion = state.version;
         state.status = "signed";
-        state.signed = { n: d.n as number, fingerprint: d.fingerprint as string, sealed: d.sealed as string, at: line.at };
-        state.nodes.push({ kind: "signed", seq: line.seq, at: line.at, n: d.n as number, sealed: d.sealed as string });
+        state.signed = { n: d.n as number, fingerprint: d.fingerprint as string, sealed: d.sealed as string, at: line.at, rev, draft: drafts.get(rev) ?? state.draft };
+        if (state.change) state.nodes.push({ kind: "change", seq: line.seq, at: line.at, k: state.change.k, n: d.n as number, sealed: d.sealed as string });
+        else state.nodes.push({ kind: "signed", seq: line.seq, at: line.at, n: d.n as number, sealed: d.sealed as string });
+        state.change = undefined;
         break;
+      }
       // "code.wrong", "code.unsent" and kinds from later slices don't move the
       // state. A code that failed to send still counts toward the limit.
     }
@@ -530,13 +632,15 @@ export function fold(docId: string, lines: LogLine[]): DocState {
 }
 
 /** The sentence the signer agrees to, written by the server, not the page. */
-export function consent(frozen: Pick<FrozenDoc, "title" | "n" | "totalCents" | "currency" | "parts">): string {
+export function consent(frozen: Pick<FrozenDoc, "title" | "n" | "totalCents" | "currency" | "parts" | "change">): string {
+  const what = frozen.change
+    ? `change order ${frozen.change.k} to ${frozen.title}, which replaces version ${frozen.change.since} with version ${frozen.n}`
+    : `${frozen.title}, version ${frozen.n}`;
   // A document with no priced lines has no total to agree to.
-  if (!frozen.parts.some((part) => part.kind === "lines"))
-    return `I agree to ${frozen.title}, version ${frozen.n}, and to sign it electronically.`;
+  if (!frozen.parts.some((part) => part.kind === "lines")) return `I agree to ${what}, and to sign it electronically.`;
   const total = money(frozen.totalCents, frozen.currency);
   const named = frozen.currency === "CAD" || frozen.currency === "USD" ? `${total} ${frozen.currency}` : total;
-  return `I agree to ${frozen.title}, version ${frozen.n}, for a total of ${named}, and to sign it electronically.`;
+  return `I agree to ${what}, for a ${frozen.change ? "new total" : "total"} of ${named}, and to sign it electronically.`;
 }
 
 function picked<T>(work: () => T): T {

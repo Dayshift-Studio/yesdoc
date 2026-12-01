@@ -409,3 +409,80 @@ test("a returning reader is told what changed since they last looked, and the li
   assert.equal(((await (await read("/doc.json")).json()) as any).changed.from, 3);
   assert.equal((await read("/doc.json?since=9")).status, 404);
 });
+
+test("after signing, the business proposes a change and the signer signs it on the same link", async (t) => {
+  const { get, post, signIn, lastCode, mailer, service } = await start(t);
+  await signIn();
+  const docId = docIdOf(await post("/business/new", { json: JSON.stringify(sampleDoc("2026-12-01")), send: "1" }, "business"));
+  const answers = {
+    picked: "1", "group.Package": "pkg-premium", "choice.open-house": "no", "field.list-date": "2026-12-10", "field.keys": "2", "ack.ack-costs": "1",
+  };
+  const signVersion = async (n: number) => {
+    const step = await post(`/d/${docId}/code`, { n: String(n) });
+    const challenge = /\?c=([\w-]+)$/.exec(step.headers.get("location")!)![1]!;
+    return post(`/d/${docId}/sign`, { challenge, name: "Sam Rivera", mark, agree: "1", code: lastCode() });
+  };
+  await post(`/d/${docId}/freeze`, { ...answers, rev: "1" });
+  await signVersion(1);
+  const first = (await service.state(docId)).signed!.sealed;
+
+  // The business side now offers a change, starting from the signed document.
+  let page = await (await get(`/business/d/${docId}`, "business")).text();
+  assert.match(page, /Propose a change/);
+  assert.equal((await get(`/business/d/${docId}/revise`, "business")).headers.get("location"), `/business/d/${docId}`);
+  page = await (await get(`/business/d/${docId}/change`, "business")).text();
+  assert.match(page, /Send change order/);
+  assert.match(page, /the signed version stands/);
+
+  const doc = sampleDoc("2026-12-01");
+  const lines = doc.parts.find((part) => part.kind === "lines")!;
+  assert.ok(lines.kind === "lines");
+  lines.items.push({ id: "drone", text: "Drone footage of the lot", qty: 1, unitCents: 25000 });
+  let step = await post(`/business/d/${docId}/change`, { json: JSON.stringify(doc), note: "The lot shows best from above", send: "1" }, "business");
+  assert.match(step.headers.get("location")!, /did=proposed-mailed/);
+  assert.match(mailer.sent.at(-1)!.subject, /asks to change/);
+  assert.match(mailer.sent.at(-1)!.text, /Nothing changes unless you sign it/);
+  page = await (await get(`/business/d/${docId}`, "business")).text();
+  assert.match(page, /Change order 1 is waiting for the signer\. Version 1 stands until they sign it\./);
+  assert.match(page, /Withdraw the change/);
+
+  // The signer's link asks them to sign the change, with their earlier answers kept.
+  page = await (await get(`/d/${docId}`)).text();
+  assert.match(page, /is asking to change what you signed\.<\/strong> The lot shows best from above/);
+  assert.match(page, /Added: &quot;Drone footage of the lot&quot;, \$250\.00\./);
+  assert.match(page, /The total you signed was <strong>\$1,732\.50<\/strong>/);
+  assert.match(page, new RegExp(`href="/d/${docId}/signed/1\\.pdf">version 1, which you signed</a>, stands`));
+  assert.match(page, /Drone footage of the lot <em class="changed">New<\/em>/);
+  assert.match(page, /value="pkg-premium" checked/);
+  assert.match(page, /name="field\.keys" value="2"/);
+  assert.match(page, /\$1,995\.00/);
+  assert.match(page, /Continue to sign the change/);
+  // Version 1 is still the sealed agreement.
+  assert.equal(sha256(new Uint8Array(await (await get(`/d/${docId}/sealed.pdf`)).arrayBuffer())), first);
+  const data = (await (await get(`/d/${docId}/doc.json`)).json()) as any;
+  assert.deepEqual([data.status, data.changeOrder.number, data.changeOrder.changes[0].at, data.signed.version], ["open", 1, "drone", 1]);
+
+  // Withdrawn: the link is back to the signed agreement. Proposed again: change order 2.
+  assert.match((await post(`/business/d/${docId}/withdraw`, {}, "business")).headers.get("location")!, /did=withdrawn/);
+  assert.match(await (await get(`/d/${docId}`)).text(), /This document is signed\./);
+  await post(`/business/d/${docId}/change`, { json: JSON.stringify(doc), note: "The lot shows best from above", send: "1" }, "business");
+
+  // The signer signs the change: version 2 replaces version 1, and both sealed files are kept.
+  const rev = String((await service.state(docId)).rev);
+  step = await post(`/d/${docId}/freeze`, { ...answers, rev });
+  assert.equal(step.headers.get("location"), `/d/${docId}/sign`);
+  page = await (await get(`/d/${docId}/sign`)).text();
+  assert.match(page, /Read the change you&#39;re signing/);
+  assert.match(page, /Send me a code/);
+  step = await signVersion(2);
+  assert.equal(step.headers.get("location"), `/d/${docId}?signed=1`);
+  page = await (await get(`/d/${docId}`)).text();
+  assert.match(page, /Change order 2 is signed\.<\/strong> Version 2 replaces version 1\./);
+  assert.match(page, /Change order 2 signed, version 2/);
+  assert.match(page, new RegExp(`/d/${docId}/signed/1\\.pdf">Sealed PDF of version 1`));
+  const second = new Uint8Array(await (await get(`/d/${docId}/sealed.pdf`)).arrayBuffer());
+  assert.equal((await verifyPdf(second)).status, "intact");
+  assert.equal(sha256(new Uint8Array(await (await get(`/d/${docId}/signed/1.pdf`)).arrayBuffer())), first);
+  assert.notEqual(sha256(second), first);
+  assert.match(await (await get(`/business/d/${docId}`, "business")).text(), /Change order 2 signed as &quot;Sam Rivera&quot;/);
+});

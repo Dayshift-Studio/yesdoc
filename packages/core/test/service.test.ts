@@ -281,6 +281,84 @@ test("if the log moves while sealing, nothing counts as signed", async () => {
   assert.equal((await inner.readLog(docId)).some((l) => l.kind === "signed"), false);
 });
 
+test("after signing, a change is a change order: the signed version stands until the change is signed", async () => {
+  const { service, lastCode } = setup();
+  const signIt = async (docId: string, n: number) => {
+    const request = await service.requestCode(docId, n);
+    return service.sign(docId, { challengeId: request.challengeId, code: lastCode(), typedName: "Sam Rivera", mark, agree: true });
+  };
+  const { docId } = await service.create(draft, "First estimate");
+  await assert.rejects(service.proposeChange(docId, draft, "Too early"), fails("not_signed"));
+  await service.freeze(docId, 1, { group: { heater: "tankless" } });
+  const first = await signIt(docId, 1);
+  const total1 = (await service.version(docId, 1)).totalCents;
+
+  // A signed document can't be revised, only changed by a change order.
+  const more = { ...draft, items: [...draft.items, { id: "valve", text: "Shut-off valves", qty: 2, unitCents: 2500 }] };
+  await assert.rejects(service.revise(docId, more, "Valves"), fails("signed"));
+  await assert.rejects(service.proposeChange(docId, more, " "), fails("note_needed"));
+  await assert.rejects(service.proposeChange(docId, draft, "Nothing"), fails("unchanged"));
+  await assert.rejects(service.withdrawChange(docId), fails("no_change"));
+  assert.equal(await service.changeOrder(docId), undefined);
+
+  // Proposed: the reader is asked again, and version 1 still stands.
+  assert.deepEqual(await service.proposeChange(docId, more, "The old valves are seized"), { k: 1, rev: 2 });
+  let state = await service.state(docId);
+  assert.equal(state.status, "open");
+  assert.deepEqual([state.change?.k, state.signed?.n, state.signed?.rev, state.rev], [1, 1, 1, 2]);
+  assert.equal(sha256(await service.sealedPdf(docId)), first.sealed);
+  await assert.rejects(service.proposeChange(docId, more, "Again"), fails("change_open"));
+  let order = (await service.changeOrder(docId))!;
+  assert.deepEqual([order.k, order.since, order.changes.map((c) => c.say)], [1, 1, ['Added: "Shut-off valves", 2 at $25.00 each.']]);
+
+  // Withdrawn: back to version 1 exactly, and nothing can be frozen.
+  await service.withdrawChange(docId);
+  state = await service.state(docId);
+  assert.deepEqual([state.status, state.rev, state.change, state.version?.n], ["signed", 1, undefined, 1]);
+  await assert.rejects(service.freeze(docId, 1, {}), fails("signed"));
+
+  // Proposed again, revised while open, then signed through the same steps.
+  assert.deepEqual(await service.proposeChange(docId, more, "The old valves are seized"), { k: 2, rev: 3 });
+  const cheaper = { ...draft, items: [...draft.items, { id: "valve", text: "Shut-off valves", qty: 2, unitCents: 2000 }] };
+  await assert.rejects(service.revise(docId, draft, "Never mind"), fails("unchanged"));
+  assert.deepEqual(await service.revise(docId, cheaper, "Found them cheaper"), { rev: 4 });
+  // The reader's earlier pick is theirs to make again; here they keep the tankless heater.
+  await assert.rejects(service.freeze(docId, 3, {}), fails("revised"));
+  const v2 = await service.freeze(docId, 4, { group: { heater: "tankless" } });
+  assert.equal(v2.n, 2);
+  const frozen = await service.version(docId, 2);
+  assert.deepEqual(frozen.change, {
+    k: 2,
+    since: 1,
+    note: "The old valves are seized Found them cheaper",
+    changes: ['Added: "Shut-off valves", 2 at $20.00 each.'],
+    wasTotalCents: total1,
+  });
+  assert.equal(frozen.totalCents, total1 + 4000 * 1.05);
+  const pages = await text(await service.versionPdf(docId, 2));
+  for (const words of ["Change order 2", "This changes version 1, which was signed.", "Found them cheaper", 'Added: "Shut-off valves", 2 at $20.00 each.', "was $3,654.00 in version 1"])
+    assert.ok(pages.includes(words), `the change order PDF is missing "${words}"`);
+  assert.equal(sha256(await service.sealedPdf(docId)), first.sealed);
+
+  const second = await signIt(docId, 2);
+  state = await service.state(docId);
+  assert.deepEqual([state.status, state.signed?.n, state.signed?.rev, state.change, state.changes], ["signed", 2, 4, undefined, 2]);
+  assert.deepEqual(state.nodes.map((node) => node.kind), ["sent", "signed", "proposed", "withdrawn", "proposed", "revised", "change"]);
+  // Both sealed files are kept: the agreement as it stands, and as it stood.
+  assert.equal(sha256(await service.sealedPdf(docId)), second.sealed);
+  assert.equal(sha256(await service.sealedPdf(docId, 1)), first.sealed);
+  await assert.rejects(service.sealedPdf(docId, 3), fails("not_found"));
+  const sealed = await service.sealedPdf(docId);
+  assert.equal((await service.check(sealed)).seal, "intact");
+  // Nothing is drawn on the pages the signer was shown: only the signature page carries its footer.
+  const footed = (await text(sealed)).split("\f").filter((pageText) => pageText.includes("signature page · page"));
+  assert.equal(footed.length, 1);
+  assert.match(await text(sealed), /I agree to change order 2 to Estimate, which replaces version 1 with version 2, for a new total of/);
+  assert.match(await pdfsig(sealed), /Signature is Valid|Signature Validation: Signature is Valid/);
+  // A third change order is numbered on from the withdrawn one.
+  assert.deepEqual(await service.proposeChange(docId, more, "Back to the first valves"), { k: 3, rev: 5 });
+});
+
 test("what changed between revisions is told in sentences", async () => {
   const { service } = setup();
   const { docId } = await service.create(draft, "First estimate");
