@@ -22,7 +22,7 @@ Status as of 2026-12-01. This file is the handoff for whoever picks the work up.
 9. **Anchor the log.** Print the log head on each signature page.
 10. **The check page gives two answers.** The seal inside the PDF is the check that doesn't depend on the host. A match in the host's store only shows the host still agrees. It returns "version N, sealed at time T", never names or contents.
 11. **Say only what is true:** "tamper-evident", "sealed by this install". Never "legally binding", and no PAdES level above what the independent check confirms.
-12. **Uploaded PDFs (slice 2):** never change the sender's file. Refuse encrypted or already-signed files. Set limits on size and pages. Draw values into page content, not form fields. Render with scripting off.
+12. **Uploaded PDFs (slice 4):** never change the sender's file. Refuse encrypted or already-signed files. Set limits on size and pages. Draw values into page content, not form fields. Render with scripting off.
 13. **Payments stay out** of the open slices for now.
 
 ## Store interface (to build)
@@ -46,12 +46,34 @@ The reference store is SQLite (`node:sqlite`). The seal key has its own small in
 - [x] PDF drawing of a version, and a signature page after the shown pages (`packages/core/src/pdf.ts`)
 - [x] Store interface and SQLite reference store (`packages/core/src/store.ts`, `store-sqlite.ts`)
 - [x] Seal key made on first run, kept outside the repo (`packages/core/src/seal-key.ts`)
-- [ ] One-time codes, with the demo mode fenced
+- [x] One-time codes, with the demo mode fenced (`packages/core/src/codes.ts`)
 - [x] Hash-chained log with atomic append (`packages/core/src/log.ts`)
-- [ ] A service tying it together: create, freeze, start signing, sign, seal, check
+- [x] A service tying it together: create, revise, freeze, send a code, sign, seal, check (`packages/core/src/service.ts`)
+- [ ] A real mailer behind `CodeSender`, so codes reach an inbox outside demo mode
 - [x] `packages/verify`: hash a PDF in the browser, read the seal's byte range and digest, and check the seal's signature (RSA)
-- [ ] Demo app: a live page with picks, the frozen PDF at the sign step, a code, a signature pad, the sealed download, and a check page
-- [ ] The live page drawn with json-render (Apache-2.0, compatible with AGPL)
+- [ ] Demo app in plain HTML: a live page with picks, the frozen PDF at the sign step, a code, a signature pad, the sealed download, and a check page
+- [ ] Host it and send one real Dayshift Studio proposal. Open a sealed sample in Adobe Reader first (rule 4)
 - [x] CI running the tests with `pdfsig` installed
 
-Slice 2 is uploaded PDFs. Slice 3 is several signers and a certificate from an authority.
+## The signing service
+
+The log is the only record of where a document stands. Each step reads the log, works out the state from it (`fold` in `service.ts`), and appends on top of the head it read, so a step never acts on a stale picture. Drafts are kept as blobs that the log names by hash, so the chain covers them too; the store needed no new table.
+
+| Step | Log line | Notes |
+| --- | --- | --- |
+| `create` | `sent` | Revision 1. The draft is checked here, not when the signer taps Sign. One signer for now. |
+| `revise` | `revised` | Needs a one-line note. Throws away a version waiting for a signature. Refused after signing (that is a change order). |
+| `freeze` | `frozen` | Takes the revision the signer was reading; if the business revised since, nothing is frozen. Picking again freezes N+1. |
+| `requestCode` | `code.sent` | Tied to version N. At most 5 codes per version. |
+| `sign` | `code.wrong` or `signed` | The `signed` line must follow the log head printed on the signature page; if anything was appended while sealing, nothing counts as signed. |
+| `check` | | The seal in the file first, then whether this host still agrees: version and time only. |
+
+The log names follow the node kinds in `docs/product.md` (sent, revised, signed), so later kinds (change order, invoice, paid) add lines without a migration. Who may call which step is the host's call: the service does not check it.
+
+## Slices after this one
+
+1. **Slice 1 (this one):** built documents, one signer, sealed and checkable.
+2. **Slice 2: the agent surface.** The document parts as a published JSON schema, the API and a connector (MCP), plain errors. It comes before uploaded PDFs because agents are the headline, and live picks only work on structured documents anyway. Decide on json-render once the schema is published.
+3. **Slice 3: nodes after signing.** Change orders the client initials, invoices, payment received.
+4. **Slice 4: uploaded PDFs** (rule 12).
+5. **Slice 5: several signers** and a certificate from an authority.

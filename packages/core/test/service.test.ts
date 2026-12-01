@@ -1,0 +1,298 @@
+// The whole flow, end to end: send, revise, freeze, code, sign, seal, check.
+// The sealed file is checked three ways: @yesdoc/verify, this host's store,
+// and pdfsig from poppler as the independent check.
+
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { promisify } from "node:util";
+
+import { PDFDocument } from "pdf-lib";
+
+import { sha256 } from "../src/canonical.ts";
+import { CODE_TRIES, CODE_TTL_MS, CODES_PER_VERSION, demoFromEnv, maskEmail, type CodeMessage } from "../src/codes.ts";
+import { fileSealKey } from "../src/seal-key.ts";
+import { SigningService, YesdocError, type DraftInput } from "../src/service.ts";
+import { SqliteStore } from "../src/store-sqlite.ts";
+import { GENESIS, LogConflict, type Store } from "../src/store.ts";
+import { appendLog } from "../src/log.ts";
+
+const run = promisify(execFile);
+
+const draft: DraftInput = {
+  title: "Estimate",
+  from: { name: "Northwind Plumbing", address: "12 Example St", email: "office@example.com" },
+  to: { name: "Sam Rivera", address: "40 Sample Ave" },
+  date: "2026-12-01",
+  intro: "Replace the water heater in the basement.",
+  items: [
+    { id: "labour", text: "Labour", qty: 4, unit: "hr", unitCents: 9500 },
+    { id: "tank", text: "40 gal tank heater", qty: 1, unitCents: 140000, kind: "choice", group: "heater", on: true },
+    { id: "tankless", text: "Tankless heater", qty: 1, unitCents: 310000, kind: "choice", group: "heater" },
+    { id: "pan", text: "Drain pan", qty: 1, unitCents: 6000, kind: "optional", on: false },
+  ],
+  taxBps: 500,
+  taxLabel: "GST",
+  currency: "CAD",
+  terms: "Valid for 30 days.",
+  signers: [{ id: "s1", name: "Sam Rivera", email: "sam@example.com" }],
+};
+
+const mark = [[[10, 10], [200, 120], [400, 40]]];
+
+// One key for the whole file: making a 3072-bit key takes a moment.
+const home = mkdtempSync(join(tmpdir(), "yesdoc-service-"));
+test.after(() => rmSync(home, { recursive: true, force: true }));
+const sealKey = fileSealKey({ dir: join(home, "key") });
+
+function setup(options: { demo?: boolean; store?: Store; clock?: { t: number } } = {}) {
+  const store = options.store ?? new SqliteStore(":memory:");
+  const sent: CodeMessage[] = [];
+  const clock = options.clock ?? { t: Date.parse("2026-12-01T18:00:00Z") };
+  const service = new SigningService({
+    store,
+    sealKey,
+    sender: options.demo ? undefined : { send: async (m) => void sent.push(m) },
+    demo: options.demo,
+    sealedBy: "the test install",
+    verifyUrl: "https://example.com/check",
+    now: () => new Date(clock.t),
+  });
+  return { store, service, sent, clock, lastCode: () => sent.at(-1)!.code };
+}
+
+const fails = (code: string) => (error: unknown) => error instanceof YesdocError && error.code === code;
+
+async function text(pdf: Uint8Array) {
+  const dir = mkdtempSync(join(tmpdir(), "yesdoc-text-"));
+  try {
+    writeFileSync(join(dir, "f.pdf"), pdf);
+    return (await run("pdftotext", ["-layout", join(dir, "f.pdf"), "-"])).stdout;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+async function pdfsig(pdf: Uint8Array) {
+  const dir = mkdtempSync(join(tmpdir(), "yesdoc-sig-"));
+  try {
+    writeFileSync(join(dir, "f.pdf"), pdf);
+    return await run("pdfsig", ["-nocert", join(dir, "f.pdf")]).then(
+      (r) => r.stdout,
+      (e: { stdout?: string }) => e.stdout ?? "",
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("send, revise, freeze, sign, seal and check, end to end", async (t) => {
+  const { service, sent, lastCode } = setup();
+
+  // The business sends revision 1, and the signer picks on the live page.
+  const { docId, rev } = await service.create(draft, "First estimate");
+  assert.equal(rev, 1);
+  const live = await service.preview(docId, { choice: { heater: "tankless" } });
+  assert.equal(live.frozen.totalCents, (38000 + 310000) * 1.05);
+
+  // The signer taps Sign: version 1 is frozen and drawn.
+  const v1 = await service.freeze(docId, 1, { choice: { heater: "tankless" } });
+  assert.equal(v1.n, 1);
+  assert.equal(sha256(await service.versionPdf(docId, 1)), v1.pdf);
+  await service.requestCode(docId, 1);
+  const staleCode = lastCode();
+
+  // The business revises: version 1 is thrown away.
+  await assert.rejects(service.revise(docId, draft, "Nothing"), fails("unchanged"));
+  const revised = { ...draft, items: [...draft.items, { id: "valve", text: "Shut-off valves", qty: 2, unitCents: 2500 }] };
+  assert.equal((await service.revise(docId, revised, "Added shut-off valves")).rev, 2);
+  let state = await service.state(docId);
+  assert.equal(state.status, "open");
+  assert.equal(state.version, undefined);
+  await assert.rejects(service.requestCode(docId, 1), fails("not_frozen"));
+
+  // A signer still looking at revision 1 can't freeze it.
+  await assert.rejects(service.freeze(docId, 1, {}), fails("revised"));
+
+  // Version 2 from revision 2. The code sent for version 1 no longer signs.
+  const v2 = await service.freeze(docId, 2, { on: { pan: true } });
+  assert.equal(v2.n, 2);
+  await assert.rejects(service.requestCode(docId, 1), fails("superseded"));
+  const request = await service.requestCode(docId, 2);
+  assert.equal(request.sentTo, "s•••@example.com");
+  assert.equal(request.demoCode, undefined);
+  assert.equal(sent.at(-1)!.to, "sam@example.com");
+  assert.equal(sent.at(-1)!.n, 2);
+
+  const signing = { challengeId: request.challengeId, typedName: "Sam Rivera", mark, agree: true, client: { ip: "203.0.113.7" } };
+  await assert.rejects(service.sign(docId, { ...signing, code: staleCode === lastCode() ? "000000" : staleCode }), fails("code_wrong"));
+  await assert.rejects(service.sign(docId, { ...signing, code: lastCode(), agree: false }), fails("not_agreed"));
+  await assert.rejects(service.sign(docId, { ...signing, code: lastCode(), mark: "a squiggle" }), fails("bad_mark"));
+
+  state = await service.state(docId);
+  const headBefore = state.head;
+  const signed = await service.sign(docId, { ...signing, code: lastCode() });
+  assert.equal(signed.n, 2);
+
+  // The log: the nodes, an intact chain, and "signed" right on the head the page names.
+  const { lines, check } = await service.audit(docId);
+  assert.ok(check.ok);
+  assert.deepEqual(lines.map((l) => l.kind), ["sent", "frozen", "code.sent", "revised", "frozen", "code.sent", "code.wrong", "signed"]);
+  assert.equal(lines.at(-1)!.prev, headBefore.hash);
+  assert.equal(lines[3]!.data.discards, 1);
+  state = await service.state(docId);
+  assert.equal(state.status, "signed");
+  assert.deepEqual(state.nodes.map((n) => n.kind), ["sent", "revised", "signed"]);
+
+  // The sealed file: the shown pages unchanged, plus a signature page.
+  const sealed = await service.sealedPdf(docId);
+  assert.equal(sha256(sealed), signed.sealed);
+  const shown = await service.versionPdf(docId, 2);
+  assert.equal(
+    (await PDFDocument.load(sealed)).getPageCount(),
+    (await PDFDocument.load(shown)).getPageCount() + 1,
+  );
+  const words = await text(sealed);
+  assert.match(words, /Signature page/);
+  assert.match(words, /A code sent to s•••@example\.com/);
+  assert.match(words, new RegExp(headBefore.hash));
+  assert.match(words, /I agree to Estimate, version 2, for a total of \$1,984\.50 CAD/);
+  assert.doesNotMatch(words, /DEMO/);
+  assert.doesNotMatch(words, /legally binding|identity verified/i);
+
+  // The check page: the seal holds, it is this install's, and the host agrees.
+  const ok = await service.check(sealed);
+  assert.equal(ok.seal, "intact");
+  assert.ok(ok.sealedByThisInstall);
+  assert.deepEqual(ok.host, { n: 2, sealedAt: "2026-12-01T18:00:00.000Z" });
+  assert.equal(ok.certificate, await service.sealCertificate());
+  assert.deepEqual(Object.keys(ok.host!), ["n", "sealedAt"]);
+
+  // A changed file: the seal breaks and the host doesn't know it.
+  const changed = Buffer.from(sealed);
+  changed[200] = changed[200] === 0x41 ? 0x42 : 0x41;
+  const bad = await service.check(changed);
+  assert.equal(bad.seal, "broken");
+  assert.equal(bad.host, null);
+
+  // After signing, nothing more is frozen, revised or signed.
+  await assert.rejects(service.revise(docId, { ...revised, title: "Estimate B" }, "Change"), fails("signed"));
+  await assert.rejects(service.freeze(docId, 2, {}), fails("signed"));
+  await assert.rejects(service.requestCode(docId, 2), fails("signed"));
+
+  // The independent check.
+  try {
+    await run("pdfsig", ["-v"]);
+  } catch {
+    t.diagnostic("pdfsig is not installed; skipped the poppler check");
+    return;
+  }
+  const out = await pdfsig(sealed);
+  assert.match(out, /Signature Validation: Signature is Valid\./);
+  assert.match(out, /Total document signed/);
+  assert.doesNotMatch(await pdfsig(changed), /Signature is Valid/);
+});
+
+test("a code is used once, expires, and locks after five wrong tries", async () => {
+  const { service, clock, lastCode } = setup();
+  const { docId } = await service.create(draft);
+  await service.freeze(docId, 1);
+  const base = { typedName: "Sam Rivera", mark, agree: true };
+
+  // Expired.
+  const late = await service.requestCode(docId, 1);
+  clock.t += CODE_TTL_MS;
+  await assert.rejects(service.sign(docId, { ...base, challengeId: late.challengeId, code: lastCode() }), fails("code_expired"));
+
+  // Locked after the last wrong try, even with the right code.
+  const locked = await service.requestCode(docId, 1);
+  const right = lastCode();
+  const wrong = right === "000000" ? "000001" : "000000";
+  for (let i = CODE_TRIES - 1; i >= 0; i -= 1)
+    await assert.rejects(service.sign(docId, { ...base, challengeId: locked.challengeId, code: wrong }), (e: unknown) => fails("code_wrong")(e) && (e as YesdocError).details.triesLeft === i);
+  await assert.rejects(service.sign(docId, { ...base, challengeId: locked.challengeId, code: right }), fails("code_locked"));
+  await assert.rejects(service.sign(docId, { ...base, challengeId: "nope", code: right }), fails("code_missing"));
+
+  // Picking again freezes version 2: a code for version 1 no longer signs.
+  const old = await service.requestCode(docId, 1);
+  const oldCode = lastCode();
+  await service.freeze(docId, 1, { on: { pan: true } });
+  await assert.rejects(service.sign(docId, { ...base, challengeId: old.challengeId, code: oldCode }), fails("code_superseded"));
+
+  // A code that worked can't be used again.
+  const good = await service.requestCode(docId, 2);
+  const code = lastCode();
+  await service.sign(docId, { ...base, challengeId: good.challengeId, code });
+  await assert.rejects(service.sign(docId, { ...base, challengeId: good.challengeId, code }), fails("signed"));
+});
+
+test("only so many codes per version", async () => {
+  const { service } = setup();
+  const { docId } = await service.create(draft);
+  await service.freeze(docId, 1);
+  for (let i = 0; i < CODES_PER_VERSION; i += 1) await service.requestCode(docId, 1);
+  await assert.rejects(service.requestCode(docId, 1), fails("too_many_codes"));
+  // Tapping Sign again freezes a new version, with a fresh allowance.
+  await service.freeze(docId, 1);
+  await service.requestCode(docId, 2);
+});
+
+test("demo mode shows the code and says the page proves nothing", async () => {
+  assert.equal(demoFromEnv({}), false);
+  assert.equal(demoFromEnv({ YESDOC_DEMO_SHOW_CODE: "1" }), true);
+  assert.throws(() => new SigningService({ store: new SqliteStore(":memory:"), sealKey }), fails("no_sender"));
+
+  const { service } = setup({ demo: true });
+  const { docId } = await service.create(draft);
+  await service.freeze(docId, 1);
+  const request = await service.requestCode(docId, 1);
+  assert.match(request.demoCode!, /^\d{6}$/);
+  await service.sign(docId, { challengeId: request.challengeId, code: request.demoCode!, typedName: "Sam Rivera", mark, agree: true });
+  const words = await text(await service.sealedPdf(docId));
+  assert.match(words, /DEMO: the code was shown on screen/);
+  assert.match(words, /Nothing: demo mode showed the code on screen/);
+  assert.equal((await service.audit(docId)).lines.at(-1)!.data.demo, true);
+});
+
+test("if the log moves while sealing, nothing counts as signed", async () => {
+  const inner = new SqliteStore(":memory:");
+  let race = false;
+  // A store that lets another writer append right after the code is used.
+  const store: Store = Object.assign(Object.create(inner) as Store, {
+    consumeChallenge: async (...args: Parameters<Store["consumeChallenge"]>) => {
+      const result = await inner.consumeChallenge(...args);
+      if (race) await appendLog(inner, docId, { kind: "code.wrong", data: { challenge: "elsewhere", triesLeft: 4 } });
+      return result;
+    },
+  });
+  const { service, lastCode } = setup({ store });
+  const { docId } = await service.create(draft);
+  await service.freeze(docId, 1);
+  const request = await service.requestCode(docId, 1);
+  race = true;
+  await assert.rejects(
+    service.sign(docId, { challengeId: request.challengeId, code: lastCode(), typedName: "Sam Rivera", mark, agree: true }),
+    LogConflict,
+  );
+  assert.equal((await service.state(docId)).status, "frozen");
+  assert.equal((await inner.readLog(docId)).some((l) => l.kind === "signed"), false);
+});
+
+test("a bad draft is refused when it is sent", async () => {
+  const { service } = setup();
+  await assert.rejects(service.create({ ...draft, signers: [] }), fails("bad_draft"));
+  await assert.rejects(service.create({ ...draft, signers: [...draft.signers, { id: "s2", name: "B", email: "b@example.com" }] }), fails("bad_draft"));
+  await assert.rejects(service.create({ ...draft, signers: [{ id: "s1", name: "Sam", email: "not an email" }] }), fails("bad_draft"));
+  await assert.rejects(service.create({ ...draft, date: "1 Dec" }), fails("bad_draft"));
+  await assert.rejects(service.create({ ...draft, items: [{ id: "a", text: "A", qty: 1, unitCents: 10.5 }] }), fails("bad_draft"));
+  await assert.rejects(service.create({ ...draft, items: [draft.items[0]!, draft.items[0]!] }), fails("bad_draft"));
+  await assert.rejects(service.state("nope"), fails("not_found"));
+  const { docId } = await service.create(draft);
+  await assert.rejects(service.preview(docId, { on: { labour: false } }), fails("bad_pick"));
+  await assert.rejects(service.revise(docId, { ...draft, title: "B" }, "  "), fails("note_needed"));
+  assert.equal((await service.state(docId)).head.prev, GENESIS);
+  assert.equal(maskEmail("jo@example.com"), "j•••@example.com");
+});
