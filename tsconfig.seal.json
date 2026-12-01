@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noUncheckedIndexedAccess": false
+  },
+  "include": [
+    "packages/core/src/seal",
+    "packages/core/test/pdf-seal.test.ts"
+  ],
+  "exclude": []
+}

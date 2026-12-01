@@ -1,0 +1,20 @@
+{
+  "name": "yesdoc",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "npm test --workspaces --if-present",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.seal.json",
+    "demo": "node --no-warnings apps/demo/server.ts"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,270 @@
+// Draws a frozen version as a PDF, and adds the signature page after
+// signing. The signer is shown the version PDF itself, so the pages they
+// read are the pages that get sealed: the signature page is added after
+// them and the pages before it are copied as they were.
+import { PDFDocument, type PDFFont, type PDFPage, rgb, StandardFonts } from "pdf-lib";
+
+import { money, type Frozen } from "./model.ts";
+
+const LETTER: [number, number] = [612, 792];
+const MARGIN = 54;
+const INK = rgb(0.1, 0.1, 0.12);
+const SOFT = rgb(0.42, 0.42, 0.46);
+const RULE = rgb(0.82, 0.82, 0.85);
+const RED = rgb(0.72, 0.1, 0.1);
+
+/** A fixed date so the same version always gives the same bytes. */
+const FIXED_DATE = new Date("2000-01-01T00:00:00Z");
+
+type Pen = {
+  doc: PDFDocument;
+  page: PDFPage;
+  y: number;
+  regular: PDFFont;
+  bold: PDFFont;
+  footer: string;
+};
+
+/** Text the standard fonts can draw; anything else becomes "?". */
+function safe(font: PDFFont, text: string) {
+  const known = new Set(font.getCharacterSet());
+  return [...text.normalize("NFC")]
+    .map((ch) => (ch === "\n" ? " " : known.has(ch.codePointAt(0)!) ? ch : "?"))
+    .join("");
+}
+
+function wrap(font: PDFFont, text: string, size: number, width: number) {
+  const lines: string[] = [];
+  for (const para of text.split(/\n/)) {
+    let line = "";
+    for (const word of safe(font, para).split(/\s+/).filter(Boolean)) {
+      const next = line ? `${line} ${word}` : word;
+      if (font.widthOfTextAtSize(next, size) <= width || !line) line = next;
+      else {
+        lines.push(line);
+        line = word;
+      }
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
+function newPage(pen: Pen) {
+  pen.page = pen.doc.addPage(LETTER);
+  pen.y = LETTER[1] - MARGIN;
+}
+
+function room(pen: Pen, needed: number) {
+  if (pen.y - needed < MARGIN + 24) newPage(pen);
+}
+
+function text(pen: Pen, value: string, opts: { size?: number; bold?: boolean; x?: number; width?: number; color?: ReturnType<typeof rgb>; gap?: number } = {}) {
+  const size = opts.size ?? 10;
+  const font = opts.bold ? pen.bold : pen.regular;
+  const x = opts.x ?? MARGIN;
+  const width = opts.width ?? LETTER[0] - MARGIN - x;
+  for (const line of wrap(font, value, size, width)) {
+    room(pen, size * 1.4);
+    pen.page.drawText(line, { x, y: pen.y - size, size, font, color: opts.color ?? INK });
+    pen.y -= size * 1.4;
+  }
+  pen.y -= opts.gap ?? 0;
+}
+
+function rule(pen: Pen, gap = 8) {
+  room(pen, gap * 2);
+  pen.y -= gap;
+  pen.page.drawLine({ start: { x: MARGIN, y: pen.y }, end: { x: LETTER[0] - MARGIN, y: pen.y }, thickness: 0.6, color: RULE });
+  pen.y -= gap;
+}
+
+function right(pen: Pen, value: string, x: number, size = 10, bold = false) {
+  const font = bold ? pen.bold : pen.regular;
+  const s = safe(font, value);
+  pen.page.drawText(s, { x: x - font.widthOfTextAtSize(s, size), y: pen.y - size, size, font, color: INK });
+}
+
+function footers(pen: Pen) {
+  const pages = pen.doc.getPages();
+  pages.forEach((page, i) => {
+    const label = safe(pen.regular, `${pen.footer} · page ${i + 1} of ${pages.length}`);
+    page.drawText(label, { x: MARGIN, y: MARGIN - 20, size: 7, font: pen.regular, color: SOFT });
+  });
+}
+
+async function start(footer: string) {
+  const doc = await PDFDocument.create({ updateMetadata: false });
+  doc.setCreationDate(FIXED_DATE);
+  doc.setModificationDate(FIXED_DATE);
+  doc.setProducer("yesdoc");
+  doc.setCreator("yesdoc");
+  const regular = await doc.embedFont(StandardFonts.Helvetica);
+  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const pen: Pen = { doc, page: doc.addPage(LETTER), y: LETTER[1] - MARGIN, regular, bold, footer };
+  return pen;
+}
+
+/** The version as the signer will read it. Same version, same bytes. */
+export async function drawVersion(frozen: Frozen, versionFingerprint: string): Promise<Uint8Array> {
+  const pen = await start(`${frozen.title} · version ${frozen.n} · ${versionFingerprint.slice(0, 16)}`);
+  pen.doc.setTitle(safe(pen.regular, `${frozen.title} (version ${frozen.n})`));
+
+  text(pen, frozen.from.name, { size: 16, bold: true });
+  for (const part of [frozen.from.address, frozen.from.phone, frozen.from.email]) if (part) text(pen, part, { color: SOFT });
+  pen.y -= 14;
+  text(pen, frozen.title, { size: 20, bold: true, gap: 2 });
+  text(pen, `${frozen.date} · version ${frozen.n}`, { color: SOFT, gap: 10 });
+  text(pen, "For", { size: 8, bold: true, color: SOFT });
+  text(pen, frozen.to.name, { bold: true });
+  if (frozen.to.address) text(pen, frozen.to.address);
+  pen.y -= 8;
+  if (frozen.intro) text(pen, frozen.intro, { gap: 6 });
+
+  const col = { qty: 380, unit: 460, total: LETTER[0] - MARGIN };
+  rule(pen);
+  room(pen, 14);
+  text(pen, "Work", { size: 8, bold: true, color: SOFT, gap: -8 * 1.4 });
+  right(pen, "Qty", col.qty, 8, true);
+  right(pen, "Each", col.unit, 8, true);
+  right(pen, "Amount", col.total, 8, true);
+  pen.y -= 8 * 1.4;
+  rule(pen, 4);
+  for (const line of frozen.lines) {
+    const lines = wrap(pen.regular, line.text, 10, 300);
+    room(pen, lines.length * 14 + 4);
+    const top = pen.y;
+    right(pen, `${line.qty}${line.unit ? ` ${line.unit}` : ""}`, col.qty);
+    right(pen, money(line.unitCents, frozen.currency), col.unit);
+    right(pen, money(line.cents, frozen.currency), col.total);
+    pen.y = top;
+    text(pen, line.text, { width: 300, gap: 4 });
+  }
+  rule(pen, 4);
+  const sum = (label: string, cents: number, bold = false) => {
+    room(pen, 16);
+    right(pen, label, col.unit, 10, bold);
+    right(pen, money(cents, frozen.currency), col.total, 10, bold);
+    pen.y -= 16;
+  };
+  sum("Subtotal", frozen.subtotalCents);
+  sum(`${frozen.taxLabel ?? "Tax"} (${(frozen.taxBps / 100).toFixed(2).replace(/\.?0+$/, "")}%)`, frozen.taxCents);
+  sum("Total", frozen.totalCents, true);
+
+  if (frozen.left.length) {
+    pen.y -= 6;
+    text(pen, "Offered and left off", { size: 8, bold: true, color: SOFT });
+    for (const item of frozen.left) text(pen, item.text, { color: SOFT });
+  }
+  if (frozen.terms) {
+    pen.y -= 10;
+    text(pen, "Terms", { size: 8, bold: true, color: SOFT });
+    text(pen, frozen.terms);
+  }
+  for (const notice of frozen.notices) {
+    pen.y -= 10;
+    // Required notices are set at 12 points or more.
+    text(pen, notice, { size: 12, bold: true });
+  }
+  footers(pen);
+  return pen.doc.save({ useObjectStreams: false });
+}
+
+/** A drawn mark: strokes of points in a 1000 x 300 box, top left origin. */
+export type Mark = number[][][];
+
+export function checkMark(mark: unknown): Mark {
+  if (!Array.isArray(mark) || mark.length === 0 || mark.length > 200) throw new Error("A signature needs 1 to 200 strokes");
+  let points = 0;
+  for (const stroke of mark) {
+    if (!Array.isArray(stroke) || stroke.length === 0) throw new Error("A stroke needs points");
+    for (const point of stroke) {
+      if (!Array.isArray(point) || point.length !== 2) throw new Error("A point is two numbers");
+      const [x, y] = point as unknown[];
+      if (!Number.isInteger(x) || !Number.isInteger(y) || (x as number) < 0 || (x as number) > 1000 || (y as number) < 0 || (y as number) > 300)
+        throw new Error("Points are whole numbers inside the pad");
+      points += 1;
+    }
+  }
+  if (points < 2 || points > 20000) throw new Error("A signature needs 2 to 20,000 points");
+  return mark as Mark;
+}
+
+export type SignatureFacts = {
+  title: string;
+  n: number;
+  versionFingerprint: string;
+  shownPdfSha256: string;
+  shownPages: number;
+  signerName: string;
+  typedName: string;
+  proof: string;
+  signedAt: string;
+  consent: string;
+  logHead: string;
+  logLength: number;
+  sealedBy: string;
+  verifyUrl?: string;
+  demo: boolean;
+  mark: Mark;
+};
+
+/** The pages the signer was shown, unchanged, then the signature page. */
+export async function addSignaturePage(shown: Uint8Array, facts: SignatureFacts): Promise<PDFDocument> {
+  const source = await PDFDocument.load(shown, { updateMetadata: false });
+  const pen = await start(`${facts.title} · version ${facts.n} · signature page`);
+  pen.doc.removePage(0);
+  const copied = await pen.doc.copyPages(source, source.getPageIndices());
+  for (const page of copied) pen.doc.addPage(page);
+  pen.doc.setTitle(safe(pen.regular, `${facts.title} (version ${facts.n}, signed)`));
+  newPage(pen);
+
+  if (facts.demo) {
+    text(pen, "DEMO: the code was shown on screen. This page carries no proof of who signed.", { size: 11, bold: true, color: RED, gap: 8 });
+  }
+  text(pen, "Signature page", { size: 18, bold: true, gap: 6 });
+  text(pen, `${facts.title}, version ${facts.n}. The ${facts.shownPages === 1 ? "page" : `${facts.shownPages} pages`} before this one ${facts.shownPages === 1 ? "is" : "are"} the version the signer was shown, unchanged.`, { gap: 10 });
+
+  text(pen, "Signed by", { size: 8, bold: true, color: SOFT });
+  text(pen, facts.typedName, { size: 14, bold: true });
+  if (facts.typedName.trim().toLowerCase() !== facts.signerName.trim().toLowerCase())
+    text(pen, `Sent to: ${facts.signerName}`, { color: SOFT });
+
+  const box = { x: MARGIN, w: 300, h: 90 };
+  room(pen, box.h + 20);
+  const top = pen.y - 6;
+  pen.page.drawRectangle({ x: box.x, y: top - box.h, width: box.w, height: box.h, borderColor: RULE, borderWidth: 0.6 });
+  const scale = box.w / 1000;
+  for (const stroke of facts.mark) {
+    for (let i = 1; i < stroke.length; i += 1) {
+      const a = stroke[i - 1]!;
+      const b = stroke[i]!;
+      pen.page.drawLine({
+        start: { x: box.x + a[0]! * scale, y: top - a[1]! * scale },
+        end: { x: box.x + b[0]! * scale, y: top - b[1]! * scale },
+        thickness: 1.4,
+        color: INK,
+      });
+    }
+    if (stroke.length === 1) {
+      const p = stroke[0]!;
+      pen.page.drawCircle({ x: box.x + p[0]! * scale, y: top - p[1]! * scale, size: 0.8, color: INK });
+    }
+  }
+  pen.y = top - box.h - 14;
+
+  const fact = (label: string, value: string) => {
+    text(pen, label, { size: 8, bold: true, color: SOFT });
+    text(pen, value, { size: 9, gap: 4 });
+  };
+  fact("Confirmed by", facts.proof);
+  fact("Signed at", facts.signedAt);
+  fact("What the signer agreed to", facts.consent);
+  fact("Version fingerprint (SHA-256 of the frozen version)", facts.versionFingerprint);
+  fact("Shown pages fingerprint (SHA-256 of the PDF the signer was shown)", facts.shownPdfSha256);
+  fact(`Log head before signing (${facts.logLength} ${facts.logLength === 1 ? "entry" : "entries"})`, facts.logHead);
+  pen.y -= 6;
+  text(pen, `This file is sealed by ${facts.sealedBy}. The seal makes it tamper-evident: any change after sealing shows in a PDF reader as a broken seal.${facts.verifyUrl ? ` Check it at ${facts.verifyUrl}.` : ""}`, { size: 9, color: SOFT });
+  footers(pen);
+  return pen.doc;
+}
