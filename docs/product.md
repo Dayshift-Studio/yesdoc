@@ -1,5 +1,7 @@
 # What yesdoc is
 
+The living agreement for the agent economy. When agents act for both sides, they need one shared, structured record of what was offered, agreed and changed, with a sealed PDF at every step for the people.
+
 yesdoc replaces the PDF back-and-forth between a business and its client.
 
 Today someone writes an agreement (often with an AI), exports a PDF, emails it, and maybe gets a signature through an e-sign service. Each change starts the round again. Most businesses don't host anything themselves.
