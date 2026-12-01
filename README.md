@@ -2,7 +2,7 @@
 
 Send a link, not a PDF. A live document your customer can read, adjust and sign, sealed as a PDF anyone can verify.
 
-> Early work. Nothing here is ready to use yet. See [docs/plan.md](docs/plan.md).
+> Early work. Nothing here is ready to use yet. See [docs/product.md](docs/product.md) for what it is and [docs/plan.md](docs/plan.md) for the build plan.
 
 ## How it works
 
