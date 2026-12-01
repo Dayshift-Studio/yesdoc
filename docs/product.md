@@ -24,3 +24,13 @@ Built in November 2026, so agents are first-class users, not an afterthought:
 
 - The code is open: AGPL core, MIT schema and checker.
 - Most businesses use the hosted version: it sends, confirms signers, seals, keeps the log, and stores the PDFs for both sides.
+
+## Who moves the document
+
+The business leads. Every node is made by the business; the client only answers the node in front of them.
+
+- **The business makes a node** in its chat ("add the thermostat, $240, send it to Dave"), by dropping in a revised PDF with a one-line note of what changed, or on the business side of the link. Each way gives the same result.
+- **Node kinds:** sent, revised, change order, work done, invoice, payment received, closed. Each is the whole document as it stands plus the business's note, sealed as a PDF for both sides.
+- **The client can** pick options, opt in or out of extras, sign, decline, pay, or ask a question. A question goes to the business and never changes the document.
+- **Before signing,** the business revises freely. The link shows the newest version and older ones stay on the strip.
+- **After signing,** a change is a change order. It counts only once the client initials it, and until then the signed node stands.
