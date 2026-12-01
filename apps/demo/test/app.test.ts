@@ -250,6 +250,7 @@ test("pages can't be posted to from another site, and unknown documents are not 
   assert.equal(cross.status, 403);
   assert.equal((await get(`/d/${"x".repeat(22)}`)).status, 404);
   assert.equal((await get("/nope")).status, 404);
+  assert.equal(await (await get("/health")).text(), "ok");
   const script = await (await get("/static/verify/index.js")).text();
   assert.match(script, /from "\.\/cms\.js"/);
   assert.doesNotMatch(script, /: Promise</);
