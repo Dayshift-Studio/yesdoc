@@ -524,6 +524,7 @@ export function createApp(options: AppOptions) {
 
     // Open to anyone.
     if (method === "GET") {
+      if (path === "/health") return send(ctx, 200, "text/plain; charset=utf-8", "ok");
       if (path === "/") return show(ctx, 200, { title: "Send a link, not a PDF", side: "public", body: views.home() });
       if ((m = at("/static/([a-z.]+)")) && STATIC[m[1]!]) {
         const body = await readFile(new URL(`../public/${m[1]}`, import.meta.url));
