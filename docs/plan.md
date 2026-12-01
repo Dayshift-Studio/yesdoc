@@ -11,6 +11,8 @@ Slice 1 built the floor every e-sign tool has: a frozen version, a sealed PDF, a
 3. **Either side's AI can read it.** The link serves the same document as data. The sender makes and revises it from ChatGPT or Claude through the connector, and sees it drawn in the chat. The reader can hand the link to their own AI and ask what they are agreeing to and what changed since last time, because a revision is a list of changed parts, not a new file to compare by eye.
 4. **It keeps living after the signature.** Change order, invoice and paid are nodes on the same link, each sealed.
 
+**The demo to build toward** (Zach, 2026-12-01): a hosted agreement with UI at every place that makes signing easier for the client, and an updated living version at each stage. In practice: the reader picks, fills in and ticks right where the document asks; the page says what is still to answer before they can sign and what changed since they last looked; and after each stage (sent, revised, signed, change order, invoice, paid) the same link shows the document as it now stands. Fixed board forms are not the first demo.
+
 **Who it is for:** anyone who sends agreements and already works in ChatGPT or Claude, such as a realtor, a consultant or a contractor paying for an e-sign seat. Not one trade.
 
 **Keep:** everything in slice 1, as it is. It is what lets a living document end in something people trust.
@@ -120,7 +122,13 @@ Not built here yet: declining, asking the business a question, several businesse
 
 ### First step of slice 2
 
-One pull request: `packages/schema` with the schema file, the checker and its tests; the part kinds `heading`, `text`, `lines` (today's items), `choice`, `field`, `acknowledge` and `notice`; and a function that turns today's `Draft` into parts, with a test that it freezes to the same totals. The service and the demo do not change in this step.
+- [x] `packages/schema`: the schema file (`yesdoc.schema.json`), the checker (`check`, `checkAnswers`) and tests that run every sample through both. Part kinds: `heading`, `text`, `notice`, `lines` (today's items), `choice`, `field`, `acknowledge`.
+- [x] `packages/core/src/parts.ts`: `draftToDoc` turns today's `Draft` into parts, and `freezeDoc` freezes parts plus answers, with a test that it gives the same lines and totals as `freeze`.
+- [ ] The service takes a document of parts: `create`, `revise` and `freeze` on `Doc` and `Answers`, with the old proposal going through `draftToDoc`.
+- [ ] Give the schema file an `$id` once it has a public address.
+- [ ] The PDF is drawn from frozen parts (`FrozenDoc`), so choices, fields and acknowledgements appear on the signed pages.
+
+Then slice 3 draws the live page from the same parts, which is the first thing the target demo needs.
 
 ## The mailer
 

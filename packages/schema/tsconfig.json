@@ -1,0 +1,9 @@
+// The checker runs anywhere: no Node types.
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "types": []
+  },
+  "include": ["src"],
+  "exclude": []
+}
