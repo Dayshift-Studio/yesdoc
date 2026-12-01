@@ -25,6 +25,7 @@
   ],
   "exclude": [
     "packages/core/src/seal",
-    "packages/core/test/pdf-seal.test.ts"
+    "packages/core/test/pdf-seal.test.ts",
+    "packages/verify/test"
   ]
 }

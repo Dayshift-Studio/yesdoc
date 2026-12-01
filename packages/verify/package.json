@@ -1,0 +1,9 @@
+{
+  "name": "@yesdoc/verify",
+  "version": "0.1.0",
+  "description": "Check a sealed PDF in the browser: hash it, read the seal's byte range and digest, and check the seal's signature with WebCrypto.",
+  "license": "MIT",
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "test": "node --test --no-warnings test/*.test.ts" }
+}
