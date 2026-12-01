@@ -28,7 +28,7 @@ Send a link, not a PDF. A live document your customer can read, adjust and sign,
 | --- | --- | --- |
 | `packages/core` | Freeze, PDF drawing, codes, seal, log, store | AGPL-3.0-only |
 | `packages/verify` | Checks a sealed PDF in the browser | MIT |
-| `apps/demo` | A small server to try it | AGPL-3.0-only |
+| `apps/demo` | A small server to try it (not built yet) | AGPL-3.0-only |
 
 ## Develop
 
@@ -40,6 +40,8 @@ npm test
 ```
 
 The seal tests use `pdfsig` (from poppler-utils) as an independent check.
+
+The seal key is made on first use at `~/.yesdoc/seal.pem`, outside the repo. Set `YESDOC_HOME` to keep it somewhere else.
 
 ## Licence and contributing
 

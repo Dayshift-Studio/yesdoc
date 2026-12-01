@@ -20,7 +20,9 @@ under SignuDoc's MIT License:
   packages/core/test/pdf-seal.test.ts         (src/lib/services/pdf-seal.test.ts)
 
 Local changes: a header naming the source on each file; import paths
-adjusted; the seal's appName is "yesdoc".
+adjusted; the seal's appName is "yesdoc"; non-null assertions on three
+forge OID lookups in sealIdentityFromPkcs12, so the file type-checks with
+noUncheckedIndexedAccess when other core code imports it.
 
 MIT License
 

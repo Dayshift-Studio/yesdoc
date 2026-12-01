@@ -31,11 +31,12 @@ Status as of 2026-12-01. This file is the handoff for whoever picks the work up.
 | --- | --- |
 | `putVersion` / `getVersion` | A frozen version: number, canonical bytes, fingerprint. Never changed. |
 | `appendEvent(docId, event, expectedHead)` | Adds a log line only if the head is still `expectedHead`. Must be atomic. |
+| `readLog` / `logHead` | The log of a document, and its newest line. |
 | `putBlob` / `getBlob` | PDFs keyed by SHA-256. |
-| `createChallenge` / `consumeChallenge` | One-time codes. Consuming counts tries and succeeds once, in one step. Must be atomic. |
-| `findSealByHash` | For the check page. |
+| `createChallenge` / `consumeChallenge` | One-time codes. Consuming counts tries and succeeds once, in one step. Must be atomic. The store sees only the code's hash. |
+| `recordSeal` / `findSealByHash` | For the check page. |
 
-The reference store is SQLite (`node:sqlite`). The seal key has its own small interface, so a host can keep it in a secret manager.
+The reference store is SQLite (`node:sqlite`). The seal key has its own small interface (`SealKey`), so a host can keep it in a secret manager. By default the key is made on first use at `~/.yesdoc/seal.pem` (or `$YESDOC_HOME/seal.pem`), readable by its owner only, and refused if that folder is inside a git repository.
 
 ## Slice 1 steps
 
@@ -43,14 +44,14 @@ The reference store is SQLite (`node:sqlite`). The seal key has its own small in
 - [x] Seal lifted from SignuDoc, its tests passing, with `pdfsig` as the independent check
 - [x] Document model: picks checked against what the sender allowed, totals worked out, frozen version and fingerprint (`packages/core/src/model.ts`)
 - [x] PDF drawing of a version, and a signature page after the shown pages (`packages/core/src/pdf.ts`)
-- [ ] Store interface and SQLite reference store
-- [ ] Seal key made on first run, kept outside the repo
+- [x] Store interface and SQLite reference store (`packages/core/src/store.ts`, `store-sqlite.ts`)
+- [x] Seal key made on first run, kept outside the repo (`packages/core/src/seal-key.ts`)
 - [ ] One-time codes, with the demo mode fenced
-- [ ] Hash-chained log with atomic append
+- [x] Hash-chained log with atomic append (`packages/core/src/log.ts`)
 - [ ] A service tying it together: create, freeze, start signing, sign, seal, check
 - [ ] `packages/verify`: hash a PDF in the browser, read the seal's byte range and digest
 - [ ] Demo app: a live page with picks, the frozen PDF at the sign step, a code, a signature pad, the sealed download, and a check page
 - [ ] The live page drawn with json-render (Apache-2.0, compatible with AGPL)
-- [ ] CI running the tests with `pdfsig` installed
+- [x] CI running the tests with `pdfsig` installed
 
 Slice 2 is uploaded PDFs. Slice 3 is several signers and a certificate from an authority.
