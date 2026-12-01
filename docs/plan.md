@@ -49,7 +49,7 @@ The reference store is SQLite (`node:sqlite`). The seal key has its own small in
 - [ ] One-time codes, with the demo mode fenced
 - [x] Hash-chained log with atomic append (`packages/core/src/log.ts`)
 - [ ] A service tying it together: create, freeze, start signing, sign, seal, check
-- [ ] `packages/verify`: hash a PDF in the browser, read the seal's byte range and digest
+- [x] `packages/verify`: hash a PDF in the browser, read the seal's byte range and digest, and check the seal's signature (RSA)
 - [ ] Demo app: a live page with picks, the frozen PDF at the sign step, a code, a signature pad, the sealed download, and a check page
 - [ ] The live page drawn with json-render (Apache-2.0, compatible with AGPL)
 - [x] CI running the tests with `pdfsig` installed
