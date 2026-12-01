@@ -1,6 +1,23 @@
-# yesdoc plan: slice 1
+# yesdoc plan
 
 Status as of 2026-12-01. This file is the handoff for whoever picks the work up.
+
+## Direction: build the living document, not another e-sign tool
+
+Slice 1 built the floor every e-sign tool has: a frozen version, a sealed PDF, a code, a log, a check page. None of that is new, and it is done. From here the work goes to the parts no one else has. A step earns its place if it makes one of these four true:
+
+1. **The document is parts, not a file.** A document is a list of parts from a published schema: text, price lines, choices, fields the reader fills, things to acknowledge, an attached PDF. One renderer draws the same parts as the live page, the PDF and the preview in a chat. This is the generative UI: an agent writes parts, never markup, so anything it writes is valid, looks right and is safe to put in front of a signer.
+2. **The reader answers inside it.** They pick, fill in and acknowledge within what the sender allowed, and the server works out the result. No "please send a new version" for anything the sender already allowed.
+3. **Either side's AI can read it.** The link serves the same document as data. The sender makes and revises it from ChatGPT or Claude through the connector, and sees it drawn in the chat. The reader can hand the link to their own AI and ask what they are agreeing to and what changed since last time, because a revision is a list of changed parts, not a new file to compare by eye.
+4. **It keeps living after the signature.** Change order, invoice and paid are nodes on the same link, each sealed.
+
+**Who it is for:** anyone who sends agreements and already works in ChatGPT or Claude, such as a realtor, a consultant or a contractor paying for an e-sign seat. Not one trade.
+
+**Keep:** everything in slice 1, as it is. It is what lets a living document end in something people trust.
+
+**Park:** more work on the seal (authority certificate, timestamp, long-term validation), payments, and polish on the plain-HTML demo pages, which the renderer replaces.
+
+**Open question: which document comes first for a realtor.** The contracts a realtor sends through DocuSign today are mostly their board's fixed forms with several signers. Those need slice 6, and the rules for signing property documents electronically differ by place, so check them before pitching. The living document shows best first on what a realtor writes themselves: a listing proposal with marketing packages, a fee or referral agreement, a staging quote.
 
 ## Decisions
 
@@ -38,7 +55,7 @@ Status as of 2026-12-01. This file is the handoff for whoever picks the work up.
 
 The reference store is SQLite (`node:sqlite`). The seal key has its own small interface (`SealKey`), so a host can keep it in a secret manager. By default the key is made on first use at `~/.yesdoc/seal.pem` (or `$YESDOC_HOME/seal.pem`), readable by its owner only, and refused if that folder is inside a git repository.
 
-## Slice 1 steps
+## Slice 1 steps (the floor)
 
 - [x] Fresh repo, licences, NOTICE, contributor agreement draft
 - [x] Seal lifted from SignuDoc, its tests passing, with `pdfsig` as the independent check
@@ -91,13 +108,19 @@ The log names follow the node kinds in `docs/product.md` (sent, revised, signed)
 
 Not built here yet: declining, asking the business a question, several businesses on one install, and a record in the log of the link email.
 
-## Slices after this one
+## Slices
 
-1. **Slice 1 (this one):** built documents, one signer, sealed and checkable.
-2. **Slice 2: the agent surface.** The document parts as a published JSON schema, the API and a connector (MCP), plain errors. It comes before uploaded PDFs because agents are the headline, and live picks only work on structured documents anyway. Decide on json-render once the schema is published.
-3. **Slice 3: nodes after signing.** Change orders the client initials, invoices, payment received.
-4. **Slice 4: uploaded PDFs** (rule 12).
-5. **Slice 5: several signers** and a certificate from an authority.
+1. **Slice 1 (built):** built documents, one signer, sealed and checkable. Left: host it and send one real document.
+2. **Slice 2: parts and the schema.** `packages/schema` (MIT): the parts as a published JSON schema, and a checker whose errors say what to fix. The core freezes a version from parts plus the reader's answers. Today's proposal (`Draft` in `model.ts`) becomes one arrangement of parts, so nothing built is lost.
+3. **Slice 3: one renderer, and the document as data.** The live page and the PDF are drawn from parts. The link also serves the document as JSON and plain text, and "what changed" between any two revisions. Decide on json-render here.
+4. **Slice 4: the connector (MCP).** Create, preview, revise, send, read status, propose a change. The preview is drawn in the chat. Agents propose and people send; anything a reader typed reaches an agent as data. Needs a sign-in per business, so several businesses on one install lands here.
+5. **Slice 5: nodes after signing.** Change orders the client initials, invoices, payment received, and the strip of nodes.
+6. **Slice 6: uploaded PDFs as a part (rule 12) and several signers.** What it takes to replace an e-sign seat for fixed forms.
+7. **Later:** a certificate from an authority, payments.
+
+### First step of slice 2
+
+One pull request: `packages/schema` with the schema file, the checker and its tests; the part kinds `heading`, `text`, `lines` (today's items), `choice`, `field`, `acknowledge` and `notice`; and a function that turns today's `Draft` into parts, with a test that it freezes to the same totals. The service and the demo do not change in this step.
 
 ## The mailer
 
