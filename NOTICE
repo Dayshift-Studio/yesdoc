@@ -2,8 +2,9 @@ yesdoc
 Copyright (c) 2026 Dayshift Studio
 
 The core of yesdoc (packages/core, apps/) is licensed under the GNU Affero
-General Public License, version 3 only (see LICENSE). packages/verify is
-licensed under the MIT License (see packages/verify/LICENSE).
+General Public License, version 3 only (see LICENSE). packages/schema and
+packages/verify are licensed under the MIT License (see the LICENSE file in
+each).
 
 -------------------------------------------------------------------------------
 Third-party code

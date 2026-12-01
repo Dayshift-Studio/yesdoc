@@ -11,7 +11,7 @@
   },
   "scripts": {
     "test": "npm test --workspaces --if-present",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.seal.json && tsc -p packages/verify/tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.seal.json && tsc -p packages/verify/tsconfig.json && tsc -p packages/schema/tsconfig.json",
     "demo": "node --no-warnings apps/demo/server.ts"
   },
   "devDependencies": {

@@ -1,0 +1,93 @@
+// The shape of a yesdoc document. `yesdoc.schema.json` says the same thing for
+// tools that read JSON Schema; the tests keep the two in step.
+
+export type Party = { name: string; address?: string; email?: string; phone?: string };
+
+export type Signer = {
+  id: string;
+  name: string;
+  /** Where the one-time code goes. Set by the sender, never typed by the signer. */
+  email: string;
+};
+
+/** A priced line. Money is in cents.
+ *  - "fixed": always on.
+ *  - "optional": the reader can tick it on or off; `on` is where it starts.
+ *  - "choice": one line of a `group`; the reader picks exactly one per group,
+ *    and `on` marks the one picked to start with. */
+export type Item = {
+  id: string;
+  text: string;
+  qty: number;
+  unit?: string;
+  unitCents: number;
+  kind?: "fixed" | "optional" | "choice";
+  group?: string;
+  on?: boolean;
+  /** When set, the reader may change the quantity within these bounds. */
+  qtyRange?: { min: number; max: number };
+};
+
+/** A title above the parts that follow. */
+export type HeadingPart = { kind: "heading"; id: string; text: string };
+/** Words to read. Blank lines split paragraphs. */
+export type TextPart = { kind: "text"; id: string; text: string };
+/** Words the sender is required to show, such as a cancellation right. */
+export type NoticePart = { kind: "notice"; id: string; text: string };
+/** Priced lines. All the lines of a document add up to its total. */
+export type LinesPart = { kind: "lines"; id: string; title?: string; items: Item[] };
+/** A question with set answers and no price, such as a start date. The reader
+ * picks one. `picked` is where it starts; without it the reader must pick. */
+export type ChoicePart = {
+  kind: "choice";
+  id: string;
+  ask: string;
+  options: { id: string; text: string }[];
+  picked?: string;
+};
+/** Something the reader fills in. It must be filled unless `required` is false. */
+export type FieldPart =
+  | { kind: "field"; id: string; ask: string; type: "text"; required?: boolean; maxLength?: number }
+  | { kind: "field"; id: string; ask: string; type: "number"; required?: boolean; min?: number; max?: number }
+  | { kind: "field"; id: string; ask: string; type: "date"; required?: boolean; min?: string; max?: string };
+/** A statement the reader must tick before they can sign. */
+export type AcknowledgePart = { kind: "acknowledge"; id: string; text: string };
+
+export type Part = HeadingPart | TextPart | NoticePart | LinesPart | ChoicePart | FieldPart | AcknowledgePart;
+
+/** What the sender writes. Nothing here is a total: totals are worked out. */
+export type Doc = {
+  /** The schema version. */
+  yesdoc: 1;
+  id: string;
+  title: string;
+  from: Party;
+  to: Party;
+  /** The document's own date, as the sender gives it (YYYY-MM-DD). */
+  date: string;
+  /** Three capital letters, such as CAD. */
+  currency: string;
+  /** Tax on the lines, in basis points (500 = 5%). */
+  tax?: { bps: number; label?: string };
+  parts: Part[];
+  signers: Signer[];
+};
+
+/** What the reader changed or filled in. Keys are ids from the document. */
+export type Answers = {
+  /** Optional lines ticked on or off, by line id. */
+  on?: Record<string, boolean>;
+  /** The line picked in each group of "choice" lines, by group. */
+  group?: Record<string, string>;
+  /** Quantities, by line id, where the sender set a `qtyRange`. */
+  qty?: Record<string, number>;
+  /** The option picked in each choice part, by part id. */
+  choice?: Record<string, string>;
+  /** What was typed in each field part, by part id. */
+  field?: Record<string, string | number>;
+  /** Acknowledge parts that were ticked, by part id. */
+  ack?: Record<string, boolean>;
+};
+
+/** One thing to fix: where it is, and what to do about it. */
+export type Problem = { at: string; problem: string };

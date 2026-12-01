@@ -1,0 +1,619 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://yesdoc.dev/schema/1/yesdoc.schema.json",
+  "title": "yesdoc document",
+  "description": "A document a sender or an agent writes: who it is from and to, the parts it is made of, and who signs. Nothing here is a total: the server works totals out. Rules this schema cannot say are checked by `check` in @yesdoc/schema: ids are used once across parts and lines, `picked` names an option, a line's `qty` starts inside its `qtyRange`, a group of choice lines starts with at most one line on, and dates are real dates.",
+  "type": "object",
+  "required": [
+    "yesdoc",
+    "id",
+    "title",
+    "from",
+    "to",
+    "date",
+    "currency",
+    "parts",
+    "signers"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "yesdoc": {
+      "const": 1,
+      "description": "The schema version."
+    },
+    "id": {
+      "$ref": "#/$defs/id"
+    },
+    "title": {
+      "type": "string",
+      "pattern": "\\S",
+      "maxLength": 200
+    },
+    "from": {
+      "$ref": "#/$defs/party"
+    },
+    "to": {
+      "$ref": "#/$defs/party"
+    },
+    "date": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "description": "The document's own date, YYYY-MM-DD."
+    },
+    "currency": {
+      "type": "string",
+      "pattern": "^[A-Z]{3}$",
+      "description": "Three capital letters, such as CAD."
+    },
+    "tax": {
+      "description": "Tax on the lines.",
+      "type": "object",
+      "required": [
+        "bps"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "bps": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000,
+          "description": "The rate in hundredths of a percent: 500 for 5%."
+        },
+        "label": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 32
+        }
+      }
+    },
+    "parts": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "items": {
+        "$ref": "#/$defs/part"
+      }
+    },
+    "signers": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": {
+        "$ref": "#/$defs/signer"
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,64}$",
+      "description": "Letters, digits, dots, dashes and underscores. Parts and lines share one set of ids."
+    },
+    "party": {
+      "description": "A business or a person.",
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 500
+        },
+        "address": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 500
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 254,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "phone": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 64
+        }
+      }
+    },
+    "signer": {
+      "description": "Someone who signs. The one-time code goes to `email`.",
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "email"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 500
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 254,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        }
+      }
+    },
+    "item": {
+      "description": "A priced line. Money is in cents.",
+      "type": "object",
+      "required": [
+        "id",
+        "text",
+        "qty",
+        "unitCents"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "text": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 500
+        },
+        "qty": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "unit": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 32
+        },
+        "unitCents": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "The price of one, in cents: 24000 for $240.00."
+        },
+        "kind": {
+          "enum": [
+            "fixed",
+            "optional",
+            "choice"
+          ],
+          "description": "fixed (the default): always on. optional: the reader ticks it on or off. choice: the reader picks one line of its group."
+        },
+        "group": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 64
+        },
+        "on": {
+          "type": "boolean",
+          "description": "Where an optional or choice line starts."
+        },
+        "qtyRange": {
+          "description": "When set, the reader may change the quantity within these bounds.",
+          "type": "object",
+          "required": [
+            "min",
+            "max"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "min": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "choice"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "required": [
+          "group"
+        ]
+      },
+      "else": {
+        "properties": {
+          "group": false
+        }
+      }
+    },
+    "part": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/heading"
+        },
+        {
+          "$ref": "#/$defs/text"
+        },
+        {
+          "$ref": "#/$defs/notice"
+        },
+        {
+          "$ref": "#/$defs/lines"
+        },
+        {
+          "$ref": "#/$defs/choice"
+        },
+        {
+          "$ref": "#/$defs/textField"
+        },
+        {
+          "$ref": "#/$defs/numberField"
+        },
+        {
+          "$ref": "#/$defs/dateField"
+        },
+        {
+          "$ref": "#/$defs/acknowledge"
+        }
+      ]
+    },
+    "heading": {
+      "description": "A title above the parts that follow.",
+      "type": "object",
+      "required": [
+        "kind",
+        "id",
+        "text"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "heading"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "text": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 500
+        }
+      }
+    },
+    "text": {
+      "description": "Words to read. Blank lines split paragraphs.",
+      "type": "object",
+      "required": [
+        "kind",
+        "id",
+        "text"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "text"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "text": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 20000
+        }
+      }
+    },
+    "notice": {
+      "description": "Words the sender is required to show, such as a cancellation right.",
+      "type": "object",
+      "required": [
+        "kind",
+        "id",
+        "text"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "notice"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "text": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 20000
+        }
+      }
+    },
+    "acknowledge": {
+      "description": "A statement the reader must tick before they can sign.",
+      "type": "object",
+      "required": [
+        "kind",
+        "id",
+        "text"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "acknowledge"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "text": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 20000
+        }
+      }
+    },
+    "lines": {
+      "description": "Priced lines. All the lines of a document add up to its total.",
+      "type": "object",
+      "required": [
+        "kind",
+        "id",
+        "items"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "lines"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "title": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 500
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/item"
+          }
+        }
+      }
+    },
+    "choice": {
+      "description": "A question with set answers and no price. The reader picks one. Without `picked` the reader must pick before signing.",
+      "type": "object",
+      "required": [
+        "kind",
+        "id",
+        "ask",
+        "options"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "choice"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "ask": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 500
+        },
+        "picked": {
+          "$ref": "#/$defs/id"
+        },
+        "options": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 50,
+          "items": {
+            "description": "One answer.",
+            "type": "object",
+            "required": [
+              "id",
+              "text"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/id"
+              },
+              "text": {
+                "type": "string",
+                "pattern": "\\S",
+                "maxLength": 500
+              }
+            }
+          }
+        }
+      }
+    },
+    "textField": {
+      "description": "Something the reader writes in.",
+      "type": "object",
+      "required": [
+        "kind",
+        "id",
+        "ask",
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "field"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "ask": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 500
+        },
+        "type": {
+          "const": "text"
+        },
+        "required": {
+          "type": "boolean",
+          "description": "Defaults to true."
+        },
+        "maxLength": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2000
+        }
+      }
+    },
+    "numberField": {
+      "description": "A whole number the reader fills in.",
+      "type": "object",
+      "required": [
+        "kind",
+        "id",
+        "ask",
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "field"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "ask": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 500
+        },
+        "type": {
+          "const": "number"
+        },
+        "required": {
+          "type": "boolean",
+          "description": "Defaults to true."
+        },
+        "min": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "max": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "dateField": {
+      "description": "A date the reader fills in, YYYY-MM-DD.",
+      "type": "object",
+      "required": [
+        "kind",
+        "id",
+        "ask",
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "field"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "ask": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 500
+        },
+        "type": {
+          "const": "date"
+        },
+        "required": {
+          "type": "boolean",
+          "description": "Defaults to true."
+        },
+        "min": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "max": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        }
+      }
+    },
+    "answers": {
+      "description": "What the reader changed or filled in. Keys are ids from the document.",
+      "type": "object",
+      "required": [],
+      "additionalProperties": false,
+      "properties": {
+        "on": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "description": "Optional lines ticked on or off, by line id."
+        },
+        "group": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The line picked in each group of choice lines, by group."
+        },
+        "qty": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "description": "Quantities, by line id."
+        },
+        "choice": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The option picked in each choice part, by part id."
+        },
+        "field": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "description": "What was filled in each field part, by part id."
+        },
+        "ack": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "description": "Acknowledge parts ticked, by part id."
+        }
+      }
+    }
+  }
+}

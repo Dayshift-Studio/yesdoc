@@ -27,6 +27,7 @@ Send a link, not a PDF. A live document your customer can read, adjust and sign,
 | Path | What | Licence |
 | --- | --- | --- |
 | `packages/core` | Freeze, PDF drawing, codes, seal, log, store | AGPL-3.0-only |
+| `packages/schema` | The parts a document is made of, as a JSON schema, and a checker with plain errors | MIT |
 | `packages/verify` | Checks a sealed PDF in the browser | MIT |
 | `apps/demo` | A small plain-HTML host: the business side, the signer's link and the check page | AGPL-3.0-only |
 
@@ -79,6 +80,6 @@ YESDOC_RESEND_API_KEY="re_..."                            # Resend, over HTTPS
 
 ## Licence and contributing
 
-The core is AGPL-3.0-only and `packages/verify` is MIT. See [NOTICE](NOTICE) for code lifted from [SignuDoc](https://github.com/NYLLON-SOFTWARE/SignuDoc) under MIT.
+The core is AGPL-3.0-only. `packages/schema` and `packages/verify` are MIT. See [NOTICE](NOTICE) for code lifted from [SignuDoc](https://github.com/NYLLON-SOFTWARE/SignuDoc) under MIT.
 
 Contributions need the [contributor agreement](CLA.md).

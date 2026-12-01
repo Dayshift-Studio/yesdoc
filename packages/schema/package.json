@@ -1,0 +1,13 @@
+{
+  "name": "@yesdoc/schema",
+  "version": "0.1.0",
+  "description": "The parts a yesdoc document is made of, as a JSON schema, with a checker whose errors say what to fix.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./yesdoc.schema.json": "./yesdoc.schema.json"
+  },
+  "scripts": { "test": "node --test --no-warnings test/*.test.ts" },
+  "devDependencies": { "ajv": "8.20.0" }
+}

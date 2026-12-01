@@ -1,0 +1,7 @@
+// @yesdoc/schema: the parts a document is made of, and a checker whose errors
+// say what to fix. No dependencies; runs in a browser, a server or an agent's
+// sandbox.
+
+export * from "./types.ts";
+export { check, checkAnswers, isDoc } from "./check.ts";
+export { PART_KINDS, SCHEMA_VERSION } from "./check.ts";
