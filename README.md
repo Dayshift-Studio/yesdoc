@@ -8,7 +8,7 @@ Send a link, not a PDF. A live document your customer can read, adjust and sign,
 
 ## How it works
 
-1. **Live before signing.** The reader picks options, ticks extras, changes allowed quantities and sees the total change. They can only change what the sender allows.
+1. **Live before signing.** A document is a list of parts: text, priced lines, questions, fields and statements to tick. The reader picks options, changes allowed quantities, answers and fills in right where the document asks, and sees the total change. They can only change what the sender allows.
 2. **Freeze before signing.** Tapping Sign locks the picks. The server works out the totals itself and freezes version N, with a fingerprint.
 3. **Sign the PDF, not the web page.** Version N is drawn as a PDF, and that PDF is what the signer sees and signs.
 4. **A one-time code first.** It goes to the address the sender set, and it is tied to version N.
@@ -50,7 +50,7 @@ The seal key is made on first use at `~/.yesdoc/seal.pem`, outside the repo. Set
 YESDOC_DEMO_SHOW_CODE=1 npm run demo
 ```
 
-Open http://localhost:8787/business and sign in with the business key the server prints. "Fill in a sample" gives you a proposal to send. Open the signer's link in another window to pick, sign and download the sealed PDF, then drop that PDF on the check page.
+Open http://localhost:8787/business and sign in with the business key the server prints. "Fill in a sample" gives you a proposal to send, and "Write it as parts" gives you a document with questions, fields and a statement to tick, written the way an agent would write it. Open the signer's link in another window to pick, sign and download the sealed PDF, then drop that PDF on the check page.
 
 Demo mode shows codes on screen, and says on every page and signature page that it proves nothing. With a mailer set (below), codes and the signer's link go out by email instead, and the server refuses to start with neither.
 

@@ -256,3 +256,21 @@ summary { cursor: pointer; font-weight: 600; margin-bottom: .6rem; }
   .top, .foot, .demo-banner, .next, .update { display: none; }
   body { background: #fff; }
 }
+
+/* Parts the reader answers. */
+.part-heading { font-size: 1.15rem; margin: 1.8rem 0 .4rem; }
+.lines-title { font-size: .78rem; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--soft); margin: 1.4rem 0 -.6rem; }
+.ask { margin: 1.2rem 0 0; padding: .9rem 1rem; border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
+.ask.open { border-left: 4px solid var(--ink); }
+fieldset.ask legend { font-weight: 600; padding: 0 .3rem; }
+.ask .tick { margin: .45rem 0 0; }
+.ask .field { margin: 0; }
+.ask .field em { font-style: normal; font-size: .75rem; color: var(--soft); border: 1px solid var(--line); border-radius: 99px; padding: 0 .45rem; }
+.ask textarea, .ask input:not([type="radio"]):not([type="checkbox"]) { width: 100%; max-width: 28rem; }
+.ask input[type="number"], .ask input[type="date"] { max-width: 12rem; }
+.problem { color: #a11; font-size: .9rem; margin: .5rem 0 0; }
+.next > div { flex: 1 1 16rem; }
+.next > div p + p { margin-top: .3rem; }
+#todo:empty { display: none; }
+textarea.code { font: .82rem/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; width: 100%; white-space: pre; overflow: auto; }
+.notice ul { margin: .3rem 0 0; padding-left: 1.2rem; }

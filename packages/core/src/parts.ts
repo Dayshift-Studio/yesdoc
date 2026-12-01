@@ -2,10 +2,12 @@
 // proposal in `model.ts` is one arrangement of parts: `draftToDoc` turns it
 // into them, and `freezeDoc` works out the same totals `freeze` does.
 
-import { check, checkAnswers, type Answers, type Doc, type Part } from "@yesdoc/schema";
+import { check, checkAnswers, type Answers, type Doc, type Part, type Problem } from "@yesdoc/schema";
 
 import { fingerprint } from "./canonical.ts";
 import { linesFor, PickError, type Draft, type FrozenLine, type Party, type Picks, type Signer } from "./model.ts";
+
+export type { Answers, Doc, Part, Problem } from "@yesdoc/schema";
 
 /** A part as it will be signed: the reader's answers are written in. */
 export type FrozenPart =
@@ -74,24 +76,27 @@ export function picksToAnswers(picks: Picks = {}): Answers {
   };
 }
 
-const first = (problems: { at: string; problem: string }[]) => `${problems[0]!.at}: ${problems[0]!.problem}`;
+/** A part as the live page shows it: like a frozen part, but a choice may
+ * still be open and an acknowledgement may not be ticked yet. */
+export type ShownPart =
+  | Exclude<FrozenPart, { kind: "choice" | "acknowledge" }>
+  | { kind: "choice"; id: string; ask: string; picked?: { id: string; text: string }; left: { id: string; text: string }[] }
+  | { kind: "acknowledge"; id: string; text: string; ticked: boolean };
 
-/** Checks the document and the answers, works out the totals and freezes
- * version `n`. Nothing the page worked out is trusted. Throws a `PickError`
- * that says what to fix, including anything the reader has still to answer. */
-export function freezeDoc(doc: Doc, answers: Answers, n: number): { frozen: FrozenDoc; fingerprint: string } {
-  const wrong = check(doc);
-  if (wrong.length) throw new PickError(first(wrong));
-  const unanswered = checkAnswers(doc, answers, { complete: true });
-  if (unanswered.length) throw new PickError(first(unanswered));
+export type ShownDoc = Omit<FrozenDoc, "parts"> & { parts: ShownPart[] };
 
+const first = (problems: Problem[]) => `${problems[0]!.at}: ${problems[0]!.problem}`;
+
+/** Writes the answers into the parts and works out the totals. The answers
+ * must already have passed `checkAnswers`. */
+function settle(doc: Doc, answers: Answers, n: number): ShownDoc {
   // Every line in the document is priced together, by the same rules as a proposal.
   const items = doc.parts.flatMap((part) => (part.kind === "lines" ? part.items : []));
   const { kept, left } = linesFor({ items } as Draft, { on: answers.on, choice: answers.group, qty: answers.qty });
   const keptById = new Map(kept.map((line) => [line.id, line]));
   const leftById = new Map(left.map((line) => [line.id, line]));
 
-  const parts = doc.parts.map((part): FrozenPart => {
+  const parts = doc.parts.map((part): ShownPart => {
     switch (part.kind) {
       case "heading":
       case "text":
@@ -111,7 +116,7 @@ export function freezeDoc(doc: Doc, answers: Answers, n: number): { frozen: Froz
           kind: "choice",
           id: part.id,
           ask: part.ask,
-          picked: part.options.find((option) => option.id === id)!,
+          picked: part.options.find((option) => option.id === id),
           left: part.options.filter((option) => option.id !== id),
         };
       }
@@ -121,7 +126,7 @@ export function freezeDoc(doc: Doc, answers: Answers, n: number): { frozen: Froz
         return { kind: "field", id: part.id, ask: part.ask, type: part.type, value: blank ? undefined : value };
       }
       case "acknowledge":
-        return { kind: "acknowledge", id: part.id, text: part.text, ticked: true };
+        return { kind: "acknowledge", id: part.id, text: part.text, ticked: answers.ack?.[part.id] === true };
     }
   });
 
@@ -129,7 +134,7 @@ export function freezeDoc(doc: Doc, answers: Answers, n: number): { frozen: Froz
   const taxBps = doc.tax?.bps ?? 0;
   // Rounded half up to the cent.
   const taxCents = Math.floor((subtotalCents * taxBps + 5000) / 10000);
-  const frozen: FrozenDoc = {
+  return {
     yesdoc: 1,
     docId: doc.id,
     n,
@@ -146,5 +151,60 @@ export function freezeDoc(doc: Doc, answers: Answers, n: number): { frozen: Froz
     totalCents: subtotalCents + taxCents,
     signers: doc.signers,
   };
+}
+
+/** What the live page shows for these answers, stored nowhere. An answer the
+ * sender did not allow is set aside and listed in `problems`, so one bad
+ * field does not lose the rest. `todo` lists what is still to answer before
+ * the document can be frozen. `doc` must already have passed `check`. */
+export function previewDoc(doc: Doc, answers: Answers = {}, n = 1): { shown: ShownDoc; answers: Answers; problems: Problem[]; todo: Problem[] } {
+  const problems = checkAnswers(doc, answers);
+  const clean: Record<string, Record<string, unknown>> = {};
+  if (answers && typeof answers === "object")
+    for (const key of ["on", "group", "qty", "choice", "field", "ack"] as const) {
+      const given = (answers as Record<string, unknown>)[key];
+      if (given && typeof given === "object" && !Array.isArray(given)) clean[key] = { ...(given as Record<string, unknown>) };
+    }
+  for (const { at } of problems) {
+    const dot = at.indexOf(".");
+    if (dot < 0) delete clean[at];
+    else delete clean[at.slice(0, dot)]?.[at.slice(dot + 1)];
+  }
+  const kept = clean as Answers;
+  return { shown: settle(doc, kept, n), answers: kept, problems, todo: checkAnswers(doc, kept, { complete: true }) };
+}
+
+/** Checks the document and the answers, works out the totals and freezes
+ * version `n`. Nothing the page worked out is trusted. Throws a `PickError`
+ * that says what to fix, including anything the reader has still to answer. */
+export function freezeDoc(doc: Doc, answers: Answers, n: number): { frozen: FrozenDoc; fingerprint: string } {
+  const wrong = check(doc);
+  if (wrong.length) throw new PickError(first(wrong));
+  const unanswered = checkAnswers(doc, answers, { complete: true });
+  if (unanswered.length) throw new PickError(first(unanswered));
+  // Complete answers leave no choice open and no acknowledgement unticked.
+  const frozen = settle(doc, answers, n) as FrozenDoc;
   return { frozen, fingerprint: fingerprint(frozen) };
+}
+
+/** The answers that gave a frozen version, so "change your choices" starts from them. */
+export function answersOf(doc: Doc, frozen: FrozenDoc): Answers {
+  const answers: Required<Answers> = { on: {}, group: {}, qty: {}, choice: {}, field: {}, ack: {} };
+  const byId = new Map(frozen.parts.map((part) => [part.id, part]));
+  for (const part of doc.parts) {
+    const was = byId.get(part.id);
+    if (!was || was.kind !== part.kind) continue;
+    if (part.kind === "lines" && was.kind === "lines") {
+      const kept = new Map(was.lines.map((line) => [line.id, line]));
+      for (const item of part.items) {
+        const line = kept.get(item.id);
+        if (item.kind === "optional") answers.on[item.id] = Boolean(line);
+        if (item.kind === "choice" && item.group && line) answers.group[item.group] = item.id;
+        if (item.qtyRange && line) answers.qty[item.id] = line.qty;
+      }
+    } else if (was.kind === "choice") answers.choice[part.id] = was.picked.id;
+    else if (was.kind === "field" && was.value !== undefined) answers.field[part.id] = was.value;
+    else if (was.kind === "acknowledge") answers.ack[part.id] = true;
+  }
+  return answers;
 }

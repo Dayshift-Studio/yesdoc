@@ -10,12 +10,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { fileSealKey, memoryMailer, mailCodeSender, sha256, SigningService, SqliteStore } from "@yesdoc/core";
+import { draftToDoc, fileSealKey, memoryMailer, mailCodeSender, sha256, SigningService, SqliteStore } from "@yesdoc/core";
+import { check } from "@yesdoc/schema";
 import { verifyPdf } from "@yesdoc/verify";
 
 import { CODES_PER_HOUR, createApp } from "../src/app.ts";
 import { memoryDocIndex } from "../src/docs.ts";
-import { fieldsOf, readDraft, sampleFields } from "../src/draft-form.ts";
+import { docToDraft, fieldsOf, readDraft, sampleDoc, sampleFields } from "../src/draft-form.ts";
 
 const KEY = "a-long-business-key";
 const home = mkdtempSync(join(tmpdir(), "yesdoc-demo-"));
@@ -84,6 +85,11 @@ test("the draft form reads back what it wrote", () => {
   assert.equal(draft.taxBps, 500);
   assert.throws(() => readDraft({ ...sampleFields("2026-12-01"), i0_price: "lots" }), /amount/);
   assert.throws(() => readDraft({ ...sampleFields("2026-12-01"), i1_group: "" }), /group/);
+  // A proposal sent as parts comes back into the form for revising; other documents don't.
+  const withNotice = { ...draft, notices: ["You may cancel within 10 days."] };
+  assert.deepEqual(docToDraft(draftToDoc({ ...withNotice, id: "d1" })), withNotice);
+  assert.equal(docToDraft({ ...sampleDoc("2026-12-01"), id: "d1" }), undefined);
+  assert.deepEqual(check({ ...sampleDoc("2026-12-01"), id: "d1" }), []);
 });
 
 test("the business sends and revises, the signer picks, signs and downloads", async (t) => {
@@ -117,12 +123,14 @@ test("the business sends and revises, the signer picks, signs and downloads", as
 
   // Picking: managed hosting, the booking form, three hours of photos.
   // 3200 + 12 x 60 + 450 + 3 x 150 = 4820, plus 5% = 5061.
-  const picks = { picked: "1", rev: "1", "choice.Hosting": "host-managed", "on.booking": "1", "on.photos": "1", "qty.photos": "3" };
+  const picks = { picked: "1", rev: "1", "group.Hosting": "host-managed", "on.booking": "1", "on.photos": "1", "qty.photos": "3" };
   page = await (await get(`/d/${docId}?${new URLSearchParams(picks)}`)).text();
   assert.match(page, /\$5,061\.00/);
   // A quantity the business didn't allow is refused, and the page says so.
   page = await (await get(`/d/${docId}?${new URLSearchParams({ ...picks, "qty.photos": "60" })}`)).text();
-  assert.match(page, /must be 1 to 6/);
+  assert.match(page, /whole number from 1 to 6/);
+  // The other answers are kept: managed hosting and the booking form, with photos back at 2 hours.
+  assert.match(page, /value="host-managed" checked/);
 
   // The link holder can't reach the business side of the same document.
   assert.equal((await get(`/business/d/${docId}`)).headers.get("location"), "/business/signin");
@@ -254,4 +262,76 @@ test("pages can't be posted to from another site, and unknown documents are not 
   const script = await (await get("/static/verify/index.js")).text();
   assert.match(script, /from "\.\/cms\.js"/);
   assert.doesNotMatch(script, /: Promise</);
+});
+
+test("a document written as parts: the signer answers in place, and the answers are on the signed pages", async (t) => {
+  const { get, post, signIn, lastCode, service } = await start(t);
+  await signIn();
+
+  // The business side offers the sample as JSON, and says what to fix in a bad one.
+  let page = await (await get("/business/new?parts=sample", "business")).text();
+  assert.match(page, /&quot;kind&quot;: &quot;acknowledge&quot;/);
+  const doc = sampleDoc("2026-12-01");
+  const broken = { ...doc, currency: "dollars", parts: [...doc.parts, { kind: "field", id: "notes", ask: "Again?", type: "text" }] };
+  let step = await post("/business/new", { json: JSON.stringify(broken), send: "1" }, "business");
+  assert.equal(step.status, 400);
+  page = await step.text();
+  assert.match(page, /2 things to fix/);
+  assert.match(page, /currency: &quot;currency&quot; must be three capital letters/);
+  assert.match(page, /parts\[11\]\.id: The id &quot;notes&quot; is already used at parts\[7\]/);
+  assert.match(await (await post("/business/new", { json: "{ nope", send: "1" }, "business")).text(), /not JSON yet/);
+
+  const docId = docIdOf(await post("/business/new", { json: JSON.stringify(doc), note: "Listing", send: "1" }, "business"));
+  // It is revised as parts, since the proposal form has no boxes for its questions.
+  assert.match(await (await get(`/business/d/${docId}/revise`, "business")).text(), /Document, as JSON/);
+
+  // The signer's page asks in place and counts what is left: 450 plus 5%.
+  page = await (await get(`/d/${docId}`)).text();
+  assert.match(page, /Would you like an open house/);
+  assert.match(page, /<input type="date" name="field\.list-date" value="" min="2026-12-01"\s+required>/);
+  assert.match(page, /4 things left to answer/);
+  assert.match(page, /\$472\.50/);
+  assert.doesNotMatch(page, /class="problem"/);
+
+  // Continuing too early changes nothing and marks what is missing.
+  step = await post(`/d/${docId}/freeze`, { picked: "1", rev: "1", "choice.open-house": "yes", "group.Package": "pkg-premium" });
+  assert.equal(step.status, 400);
+  page = await step.text();
+  assert.match(page, /still need your answer/);
+  assert.match(page, /2 things left to answer|3 things left to answer/);
+  assert.match(page, /Fill this in to continue\./);
+  assert.match(page, /Tick this to continue\./);
+  assert.match(page, /value="yes" checked/);
+  assert.match(page, /value="pkg-premium" checked/);
+  assert.equal((await service.state(docId)).status, "open");
+
+  // An answer outside what was allowed is named; the others are kept.
+  const answers = {
+    picked: "1", rev: "1", "group.Package": "pkg-premium", "on.staging": "1", "qty.staging": "3",
+    "choice.open-house": "no", "field.list-date": "2026-12-10", "field.keys": "2", "field.notes": "The dog is friendly.", "ack.ack-costs": "1",
+  };
+  page = await (await get(`/d/${docId}?${new URLSearchParams({ ...answers, "field.keys": "9" })}`)).text();
+  assert.match(page, /whole number of 1 or more and 5 or less/);
+  assert.match(page, /1 thing left to answer/);
+  assert.match(page, /The dog is friendly\./);
+
+  // Answered in full: 450 + 1200 + 3 x 300 = 2550, plus 5%.
+  page = await (await get(`/d/${docId}?${new URLSearchParams(answers)}`)).text();
+  assert.match(page, /Everything is answered/);
+  assert.match(page, /\$2,677\.50/);
+  step = await post(`/d/${docId}/freeze`, answers);
+  assert.equal(step.headers.get("location"), `/d/${docId}/sign`);
+  const frozen = await service.version(docId, 1);
+  assert.deepEqual(frozen.parts.filter((p) => p.kind === "field").map((p) => p.kind === "field" && p.value), ["2026-12-10", 2, "The dog is friendly."]);
+  // "Change your answers" starts from what was frozen.
+  page = await (await get(`/d/${docId}?edit=1`)).text();
+  assert.match(page, /name="field\.keys" value="2"/);
+  assert.match(page, /name="ack\.ack-costs" value="1" checked/);
+
+  step = await post(`/d/${docId}/code`, { n: "1" });
+  const challenge = /\?c=([\w-]+)$/.exec(step.headers.get("location")!)![1]!;
+  step = await post(`/d/${docId}/sign`, { challenge, name: "Sam Rivera", mark, agree: "1", code: lastCode() });
+  assert.equal(step.headers.get("location"), `/d/${docId}?signed=1`);
+  const sealed = new Uint8Array(await (await get(`/d/${docId}/sealed.pdf`)).arrayBuffer());
+  assert.equal((await verifyPdf(sealed)).status, "intact");
 });

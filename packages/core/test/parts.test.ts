@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
+import { promisify } from "node:util";
 
 import { check, type Doc } from "@yesdoc/schema";
 
 import { freeze, PickError, type Draft, type Picks } from "../src/model.ts";
-import { draftToDoc, freezeDoc, picksToAnswers } from "../src/parts.ts";
+import { sha256 } from "../src/canonical.ts";
+import { answersOf, draftToDoc, freezeDoc, picksToAnswers, previewDoc } from "../src/parts.ts";
+import { drawVersion } from "../src/pdf.ts";
 
 const draft: Draft = {
   id: "d1",
@@ -109,4 +116,49 @@ test("nothing is frozen while something is wrong or unanswered", () => {
   assert.throws(() => freezeDoc(listing, { ...answered, qty: { staging: 7 } }, 1), /from 1 to 6/);
   assert.throws(() => freezeDoc({ ...listing, currency: "dollars" }, answered, 1), /three capital letters/);
   assert.doesNotThrow(() => freezeDoc(listing, answered, 1));
+});
+
+test("the live page keeps good answers when one is refused, and lists what is left", () => {
+  const { shown, answers, problems, todo } = previewDoc(listing, {
+    choice: { "open-house": "maybe" },
+    field: { "list-date": "2026-12-01", notes: "The dog is friendly." },
+    on: { staging: true },
+    qty: { staging: 9 },
+  });
+  assert.deepEqual(problems.map((p) => p.at), ["qty.staging", "choice.open-house", "field.list-date"]);
+  assert.deepEqual(answers, { on: { staging: true }, qty: {}, choice: {}, field: { notes: "The dog is friendly." } });
+  assert.deepEqual(todo.map((p) => p.at), ["choice.open-house", "field.list-date", "ack.ack-fee"]);
+  assert.equal(shown.totalCents, 45000 + 60000);
+  const open = shown.parts.find((p) => p.id === "open-house");
+  assert.ok(open?.kind === "choice" && open.picked === undefined && open.left.length === 2);
+  const ack = shown.parts.find((p) => p.id === "ack-fee");
+  assert.ok(ack?.kind === "acknowledge" && ack.ticked === false);
+  assert.deepEqual(previewDoc(listing).todo.length, 3);
+});
+
+test("the answers behind a frozen version can be read back", () => {
+  const given = { choice: { "open-house": "no" }, field: { "list-date": "2026-12-15" }, ack: { "ack-fee": true }, on: { staging: true }, qty: { staging: 3 } };
+  const { frozen, fingerprint } = freezeDoc(listing, given, 1);
+  const back = answersOf(listing, frozen);
+  assert.deepEqual(back, { on: { staging: true }, group: {}, qty: { staging: 3 }, choice: { "open-house": "no", sign: "yes" }, field: { "list-date": "2026-12-15" }, ack: { "ack-fee": true } });
+  assert.equal(freezeDoc(listing, back, 1).fingerprint, fingerprint);
+});
+
+test("every kind of part is drawn on the PDF", async () => {
+  const doc: Doc = { ...listing, parts: [{ kind: "heading", id: "h", text: "Plan" }, { kind: "text", id: "t", text: "Here is the plan." }, ...listing.parts, { kind: "notice", id: "n", text: "You may cancel within 10 days." }] };
+  const { frozen, fingerprint } = freezeDoc(doc, { choice: { "open-house": "no" }, field: { "list-date": "2026-12-15" }, ack: { "ack-fee": true } }, 2);
+  const bytes = await drawVersion(frozen, fingerprint);
+  assert.equal(sha256(bytes), sha256(await drawVersion(frozen, fingerprint)));
+  const dir = mkdtempSync(join(tmpdir(), "yesdoc-parts-"));
+  try {
+    writeFileSync(join(dir, "v.pdf"), bytes);
+    const { stdout } = await promisify(execFile)("pdftotext", ["-layout", join(dir, "v.pdf"), "-"]);
+    for (const words of ["Plan", "Here is the plan.", "Photography", "Total", "$450.00", "Open house in the first week?", "No", "Not chosen: Yes",
+      "When would you like to list?", "2026-12-15", "Anything I should know?", "Left blank", "I understand the fee is due on closing.", "Ticked by the signer", "You may cancel within 10 days.", "Staging"])
+      assert.ok(stdout.includes(words), `the PDF is missing "${words}"`);
+    // No tax is set, so no tax line is drawn.
+    assert.ok(!/Tax/.test(stdout));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
