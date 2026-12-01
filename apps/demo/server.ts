@@ -1,0 +1,75 @@
+// Starts the demo host. Settings come from the environment:
+//
+//   PORT                   where to listen (default 8787)
+//   YESDOC_PUBLIC_URL      where people reach this install, e.g. https://sign.example.com
+//   YESDOC_BUSINESS_KEY    what the business types to sign in (made up and printed if unset)
+//   YESDOC_HOME            where the seal key and the database live (default ~/.yesdoc)
+//   YESDOC_SEALED_BY       how signature pages name this install
+//   YESDOC_TRUST_PROXY=1   behind one reverse proxy: read the client address from X-Forwarded-For
+//   YESDOC_MAIL_FROM, YESDOC_SMTP_URL / YESDOC_RESEND_API_KEY   the mailer (see the README)
+//   YESDOC_DEMO_SHOW_CODE=1   demo mode: codes on screen, signatures that prove nothing
+
+import { randomBytes } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { createServer } from "node:http";
+import { join } from "node:path";
+
+import { codeSenderFromEnv, defaultHome, demoFromEnv, fileSealKey, mailerFromEnv, SigningService, SqliteStore } from "@yesdoc/core";
+
+import { createApp } from "./src/app.ts";
+import { sqliteDocIndex } from "./src/docs.ts";
+
+const env = process.env;
+const port = Number(env.PORT ?? 8787);
+const publicUrl = (env.YESDOC_PUBLIC_URL?.trim() || `http://localhost:${port}`).replace(/\/+$/, "");
+const sender = codeSenderFromEnv(env);
+// A mailer wins: codes are shown on screen only when there is no way to send them.
+const demo = !sender && demoFromEnv(env);
+if (!sender && !demo) {
+  console.error(
+    [
+      "yesdoc has no way to send one-time codes, so it will not start.",
+      "Set YESDOC_MAIL_FROM with YESDOC_SMTP_URL or YESDOC_RESEND_API_KEY to email them (see the README),",
+      "or set YESDOC_DEMO_SHOW_CODE=1 to try it with codes shown on screen. Demo signatures prove nothing.",
+    ].join("\n"),
+  );
+  process.exit(1);
+}
+
+const home = defaultHome(env);
+mkdirSync(home, { recursive: true, mode: 0o700 });
+const store = new SqliteStore(join(home, "yesdoc.sqlite"));
+const sealedBy = env.YESDOC_SEALED_BY?.trim() || `the yesdoc install at ${new URL(publicUrl).host}`;
+const service = new SigningService({ store, sealKey: fileSealKey({ dir: home }), sender, demo, sealedBy, verifyUrl: `${publicUrl}/check` });
+
+let businessKey = env.YESDOC_BUSINESS_KEY?.trim();
+if (businessKey && businessKey.length < 12) {
+  console.error("YESDOC_BUSINESS_KEY is too short to keep anyone out. Use 12 characters or more.");
+  process.exit(1);
+}
+if (!businessKey) {
+  businessKey = randomBytes(18).toString("base64url");
+  console.log(`No YESDOC_BUSINESS_KEY is set. For this run the business key is: ${businessKey}`);
+}
+
+const mailer = mailerFromEnv(env);
+const from = env.YESDOC_MAIL_FROM?.trim();
+const app = createApp({
+  service,
+  store,
+  docs: sqliteDocIndex(store.db),
+  businessKey,
+  publicUrl,
+  demo,
+  sealedBy,
+  links: mailer && from ? { mailer, from } : undefined,
+  trustProxy: env.YESDOC_TRUST_PROXY === "1",
+});
+
+// Make the seal key now, so the first signature doesn't wait for it.
+await service.sealCertificate();
+
+createServer((req, res) => void app(req, res)).listen(port, () => {
+  console.log(`yesdoc is at ${publicUrl} (business side: ${publicUrl}/business)`);
+  if (demo) console.log("Demo mode: codes are shown on screen and signatures carry no proof of who signed.");
+});

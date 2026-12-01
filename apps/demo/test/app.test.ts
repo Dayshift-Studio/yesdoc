@@ -1,0 +1,256 @@
+// Walks the demo host over HTTP, the way a browser would with scripts off:
+// the business signs in, sends and revises; the signer picks, freezes, gets
+// a code, signs and downloads; the check page's lookup answers.
+
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import { fileSealKey, memoryMailer, mailCodeSender, sha256, SigningService, SqliteStore } from "@yesdoc/core";
+import { verifyPdf } from "@yesdoc/verify";
+
+import { CODES_PER_HOUR, createApp } from "../src/app.ts";
+import { memoryDocIndex } from "../src/docs.ts";
+import { fieldsOf, readDraft, sampleFields } from "../src/draft-form.ts";
+
+const KEY = "a-long-business-key";
+const home = mkdtempSync(join(tmpdir(), "yesdoc-demo-"));
+test.after(() => rmSync(home, { recursive: true, force: true }));
+const sealKey = fileSealKey({ dir: join(home, "key") });
+
+const mark = JSON.stringify([[[10, 10], [200, 120], [400, 40]]]);
+
+async function start(t: { after(fn: () => unknown): void }, options: { demo?: boolean } = {}) {
+  const store = new SqliteStore(":memory:");
+  const mailer = memoryMailer();
+  const clock = { t: Date.parse("2026-12-01T18:00:00Z") };
+  const now = () => new Date(clock.t);
+  const from = "Dayshift Studio <sign@example.com>";
+  const service = new SigningService({
+    store,
+    sealKey,
+    sender: options.demo ? undefined : mailCodeSender(mailer, { from }),
+    demo: options.demo,
+    verifyUrl: "http://yesdoc.test/check",
+    now,
+  });
+  const server: Server = createServer((req, res) => void app(req, res));
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const app = createApp({
+    service,
+    store,
+    docs: memoryDocIndex(),
+    businessKey: KEY,
+    publicUrl: base,
+    demo: options.demo ?? false,
+    links: options.demo ? undefined : { mailer, from },
+    now,
+    log: () => {},
+  });
+  t.after(() => server.close());
+
+  let cookie = "";
+  const get = (path: string, as: "business" | "anyone" = "anyone") =>
+    fetch(base + path, { redirect: "manual", headers: as === "business" ? { cookie } : {} });
+  const post = (path: string, fields: Record<string, string>, as: "business" | "anyone" = "anyone") =>
+    fetch(base + path, {
+      method: "POST",
+      redirect: "manual",
+      headers: { "content-type": "application/x-www-form-urlencoded", ...(as === "business" ? { cookie } : {}) },
+      body: new URLSearchParams(fields),
+    });
+  const signIn = async () => {
+    const response = await post("/business/signin", { key: KEY });
+    assert.equal(response.status, 303);
+    cookie = response.headers.get("set-cookie")!.split(";")[0]!;
+  };
+  /** The last code emailed, read out of the email's text. */
+  const lastCode = () => /^\s{4}(\d{6})$/m.exec(mailer.sent.findLast((mail) => mail.subject.includes("code"))!.text)![1]!;
+  return { base, get, post, signIn, mailer, service, store, clock, lastCode };
+}
+
+const sample = () => ({ ...sampleFields("2026-12-01"), note: "First proposal", send: "1" });
+const docIdOf = (response: Response) => /\/business\/d\/([\w-]{22})/.exec(response.headers.get("location") ?? "")![1]!;
+
+test("the draft form reads back what it wrote", () => {
+  const draft = readDraft(sampleFields("2026-12-01"));
+  assert.deepEqual(readDraft(fieldsOf(draft)), draft);
+  assert.equal(draft.items.length, 5);
+  assert.equal(draft.taxBps, 500);
+  assert.throws(() => readDraft({ ...sampleFields("2026-12-01"), i0_price: "lots" }), /amount/);
+  assert.throws(() => readDraft({ ...sampleFields("2026-12-01"), i1_group: "" }), /group/);
+});
+
+test("the business sends and revises, the signer picks, signs and downloads", async (t) => {
+  const { get, post, signIn, mailer, lastCode, service } = await start(t);
+
+  // The business side is closed until the key is typed.
+  assert.equal((await get("/business")).headers.get("location"), "/business/signin");
+  assert.equal((await post("/business/new", sample())).status, 403);
+  assert.equal((await post("/business/signin", { key: "wrong" })).status, 401);
+  await signIn();
+
+  // Send: the signer is emailed the link, and the document is listed.
+  const created = await post("/business/new", sample(), "business");
+  assert.equal(created.status, 303);
+  const docId = docIdOf(created);
+  assert.match(created.headers.get("location")!, /did=sent-mailed/);
+  assert.equal(mailer.sent.length, 1);
+  assert.equal(mailer.sent[0]!.to, "sam@example.com");
+  assert.match(mailer.sent[0]!.text, new RegExp(`/d/${docId}`));
+  assert.match(await (await get("/business", "business")).text(), /Website refresh proposal/);
+  const businessPage = await (await get(`/business/d/${docId}`, "business")).text();
+  assert.match(businessPage, /Sent revision 1: First proposal/);
+  assert.match(businessPage, /The chain holds/);
+
+  // The signer's link shows the document with the starting total:
+  // 3200 + 12 x 25 + 2 x 150 = 3800, plus 5%.
+  let page = await (await get(`/d/${docId}`)).text();
+  assert.match(page, /Website refresh proposal/);
+  assert.match(page, /\$3,990\.00/);
+  assert.doesNotMatch(page, /sam@example\.com/);
+
+  // Picking: managed hosting, the booking form, three hours of photos.
+  // 3200 + 12 x 60 + 450 + 3 x 150 = 4820, plus 5% = 5061.
+  const picks = { picked: "1", rev: "1", "choice.Hosting": "host-managed", "on.booking": "1", "on.photos": "1", "qty.photos": "3" };
+  page = await (await get(`/d/${docId}?${new URLSearchParams(picks)}`)).text();
+  assert.match(page, /\$5,061\.00/);
+  // A quantity the business didn't allow is refused, and the page says so.
+  page = await (await get(`/d/${docId}?${new URLSearchParams({ ...picks, "qty.photos": "60" })}`)).text();
+  assert.match(page, /must be 1 to 6/);
+
+  // The link holder can't reach the business side of the same document.
+  assert.equal((await get(`/business/d/${docId}`)).headers.get("location"), "/business/signin");
+  assert.equal((await post(`/business/d/${docId}/revise`, { ...sample(), note: "Mine now" })).status, 403);
+
+  // Continue to sign: version 1 is frozen and shown as a PDF.
+  let step = await post(`/d/${docId}/freeze`, picks);
+  assert.equal(step.headers.get("location"), `/d/${docId}/sign`);
+  const shown = await get(`/d/${docId}/v/1.pdf`);
+  assert.equal(shown.headers.get("content-type"), "application/pdf");
+  assert.equal(sha256(new Uint8Array(await shown.arrayBuffer())), (await service.state(docId)).version!.pdf);
+  page = await (await get(`/d/${docId}/sign`)).text();
+  assert.match(page, /s•••@example\.com/);
+  assert.match(page, /Send me a code/);
+
+  // The business revises: version 1 is thrown away and the signer starts again.
+  const revised = { ...sample(), i0_price: "3000.00", note: "Took $200 off the build" };
+  assert.match((await post(`/business/d/${docId}/revise`, revised, "business")).headers.get("location")!, /did=revised-mailed/);
+  assert.match(mailer.sent.at(-1)!.subject, /revised/);
+  assert.equal((await get(`/d/${docId}/sign`)).headers.get("location"), `/d/${docId}`);
+  page = await (await get(`/d/${docId}`)).text();
+  assert.match(page, /Took \$200 off the build/);
+  // A page still showing revision 1 can't be frozen.
+  step = await post(`/d/${docId}/freeze`, picks);
+  assert.equal(step.status, 409);
+  assert.match(await step.text(), /was revised while you were reading/);
+
+  // Version 2 from revision 2: 4620 plus 5% = 4851.
+  step = await post(`/d/${docId}/freeze`, { ...picks, rev: "2" });
+  assert.equal(step.status, 303);
+  // "Change your choices" starts from the picks that were frozen.
+  page = await (await get(`/d/${docId}?edit=1`)).text();
+  assert.match(page, /\$4,851\.00/);
+  assert.match(page, /value="host-managed" checked/);
+
+  step = await post(`/d/${docId}/code`, { n: "2" });
+  const challenge = /\?c=([\w-]+)$/.exec(step.headers.get("location")!)![1]!;
+  page = await (await get(`/d/${docId}/sign?c=${challenge}`)).text();
+  assert.match(page, /I agree to Website refresh proposal, version 2, for a total of \$4,851\.00 CAD/);
+  assert.doesNotMatch(page, new RegExp(lastCode()));
+
+  // A wrong code, then no drawn signature: the form comes back with the name kept.
+  const signing = { challenge, name: "Sam Rivera", mark, agree: "1" };
+  step = await post(`/d/${docId}/sign`, { ...signing, code: lastCode() === "000000" ? "000001" : "000000" });
+  assert.equal(step.status, 400);
+  page = await step.text();
+  assert.match(page, /That code is not right\. 4 tries left/);
+  assert.match(page, /value="Sam Rivera"/);
+  step = await post(`/d/${docId}/sign`, { ...signing, mark: "", code: lastCode() });
+  assert.match(await step.text(), /Draw your signature/);
+
+  // Signed. The code may be typed with a space in the middle.
+  step = await post(`/d/${docId}/sign`, { ...signing, code: `${lastCode().slice(0, 3)} ${lastCode().slice(3)}` });
+  assert.equal(step.headers.get("location"), `/d/${docId}?signed=1`);
+  page = await (await get(`/d/${docId}?signed=1`)).text();
+  assert.match(page, /Signed\. Thank you\./);
+
+  // The sealed PDF downloads, its seal is intact, and the check page's lookup knows it.
+  const sealed = new Uint8Array(await (await get(`/d/${docId}/sealed.pdf?download=1`)).arrayBuffer());
+  const checked = await verifyPdf(sealed);
+  assert.equal(checked.status, "intact");
+  assert.deepEqual(await (await get(`/check/lookup?sha256=${checked.sha256}`)).json(), { found: true, n: 2, sealedAt: "2026-12-01T18:00:00.000Z" });
+  assert.deepEqual(await (await get(`/check/lookup?sha256=${"0".repeat(64)}`)).json(), { found: false });
+
+  // After signing: no more freezing or revising, and the business sees it signed.
+  assert.equal((await post(`/d/${docId}/freeze`, { ...picks, rev: "2" })).headers.get("location"), `/d/${docId}`);
+  step = await post(`/business/d/${docId}/revise`, { ...revised, note: "One more" }, "business");
+  assert.match(await step.text(), /change order/);
+  const after = await (await get(`/business/d/${docId}`, "business")).text();
+  assert.match(after, /Signed as &quot;Sam Rivera&quot; from 127\.0\.0\.1/);
+  assert.match(after, /signed for \$4,851\.00/);
+});
+
+test("demo mode shows the code on screen and says so on every page", async (t) => {
+  const { get, post, signIn } = await start(t, { demo: true });
+  await signIn();
+  for (const path of ["/", "/check", "/business/signin"]) assert.match(await (await get(path)).text(), /Demo mode\./);
+
+  const created = await post("/business/new", sample(), "business");
+  assert.match(created.headers.get("location")!, /did=sent$/);
+  const docId = docIdOf(created);
+  await post(`/d/${docId}/freeze`, { rev: "1" });
+  const step = await post(`/d/${docId}/code`, { n: "1" });
+  const page = await (await get(step.headers.get("location")!)).text();
+  const code = /class="code">(\d{6})</.exec(page)![1]!;
+  const challenge = /name="challenge" value="([\w-]+)"/.exec(page)![1]!;
+  const signed = await post(`/d/${docId}/sign`, { challenge, code, name: "Sam Rivera", mark, agree: "1" });
+  assert.equal(signed.headers.get("location"), `/d/${docId}?signed=1`);
+});
+
+test("a link holder can only make the host send so many codes an hour", async (t) => {
+  const { post, signIn, mailer, clock } = await start(t);
+  await signIn();
+  const docId = docIdOf(await post("/business/new", sample(), "business"));
+  let n = 0;
+  let codes = 0;
+  // Each version allows 5 codes, so the hourly cap is reached on the third version.
+  while (codes < CODES_PER_HOUR) {
+    if (codes % 5 === 0) {
+      assert.equal((await post(`/d/${docId}/freeze`, { rev: "1" })).status, 303);
+      n += 1;
+    }
+    assert.equal((await post(`/d/${docId}/code`, { n: String(n) })).status, 303);
+    codes += 1;
+  }
+  await post(`/d/${docId}/freeze`, { rev: "1" });
+  const refused = await post(`/d/${docId}/code`, { n: String(n + 1) });
+  assert.equal(refused.status, 400);
+  assert.match(await refused.text(), /too many times in the last hour/);
+  assert.equal(mailer.sent.filter((mail) => mail.subject.includes("code")).length, CODES_PER_HOUR);
+
+  clock.t += 61 * 60 * 1000;
+  assert.equal((await post(`/d/${docId}/code`, { n: String(n + 1) })).status, 303);
+});
+
+test("pages can't be posted to from another site, and unknown documents are not found", async (t) => {
+  const { base, get, signIn } = await start(t);
+  await signIn();
+  const cross = await fetch(`${base}/business/signin`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin: "https://evil.example" },
+    body: new URLSearchParams({ key: KEY }),
+  });
+  assert.equal(cross.status, 403);
+  assert.equal((await get(`/d/${"x".repeat(22)}`)).status, 404);
+  assert.equal((await get("/nope")).status, 404);
+  const script = await (await get("/static/verify/index.js")).text();
+  assert.match(script, /from "\.\/cms\.js"/);
+  assert.doesNotMatch(script, /: Promise</);
+});

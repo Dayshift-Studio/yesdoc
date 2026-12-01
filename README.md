@@ -28,7 +28,7 @@ Send a link, not a PDF. A live document your customer can read, adjust and sign,
 | --- | --- | --- |
 | `packages/core` | Freeze, PDF drawing, codes, seal, log, store | AGPL-3.0-only |
 | `packages/verify` | Checks a sealed PDF in the browser | MIT |
-| `apps/demo` | A small server to try it (not built yet) | AGPL-3.0-only |
+| `apps/demo` | A small plain-HTML host: the business side, the signer's link and the check page | AGPL-3.0-only |
 
 ## Develop
 
@@ -42,6 +42,27 @@ npm test
 The seal tests use `pdfsig` (from poppler-utils) as an independent check.
 
 The seal key is made on first use at `~/.yesdoc/seal.pem`, outside the repo. Set `YESDOC_HOME` to keep it somewhere else.
+
+## Try it
+
+```sh
+YESDOC_DEMO_SHOW_CODE=1 npm run demo
+```
+
+Open http://localhost:8787/business and sign in with the business key the server prints. "Fill in a sample" gives you a proposal to send. Open the signer's link in another window to pick, sign and download the sealed PDF, then drop that PDF on the check page.
+
+Demo mode shows codes on screen, and says on every page and signature page that it proves nothing. With a mailer set (below), codes and the signer's link go out by email instead, and the server refuses to start with neither.
+
+| Setting | Meaning |
+| --- | --- |
+| `PORT` | Where to listen. Default 8787. |
+| `YESDOC_PUBLIC_URL` | Where people reach the install, e.g. `https://sign.example.com`. Emailed links and the check address on signature pages start with it. |
+| `YESDOC_BUSINESS_KEY` | What the business types to sign in, 12 characters or more. If unset, one is made up and printed at each start. |
+| `YESDOC_HOME` | Where the seal key and `yesdoc.sqlite` live. Default `~/.yesdoc`. |
+| `YESDOC_SEALED_BY` | How signature pages name the install. |
+| `YESDOC_TRUST_PROXY=1` | Behind one reverse proxy: take the signer's address from `X-Forwarded-For`. |
+
+Who may do what: the business key opens creating, revising, the list and each document's log. A document's link (128 random bits) opens reading, picking, the sign step and the PDFs. Signing also needs the code sent to the address the business set. The check page is open to anyone and only ever answers "version N, sealed at time T".
 
 ## Sending codes
 

@@ -1,0 +1,412 @@
+// The page bodies. Nothing here decides anything: each function draws what
+// the handlers in app.ts hand it.
+
+import { maskEmail, money, type DocNode, type DocState, type Draft, type Frozen, type LogCheck, type LogLine } from "@yesdoc/core";
+
+import { draftFields, type Fields } from "./draft-form.ts";
+import { html, paragraphs, when, type Html } from "./html.ts";
+
+const notice = (kind: "error" | "ok" | "info", text: string | undefined | null) =>
+  text ? html`<p class="notice ${kind}" role="${kind === "error" ? "alert" : "status"}">${text}</p>` : html``;
+
+const STATUS: Record<DocState["status"], string> = {
+  open: "Sent, not signed yet",
+  frozen: "At the sign step",
+  signed: "Signed",
+};
+
+const badge = (status: DocState["status"]) => html`<span class="badge ${status}">${STATUS[status]}</span>`;
+
+/** The strip of nodes: where the document has been. */
+export function strip(nodes: DocNode[]): Html {
+  return html`<ol class="strip">
+    ${nodes.map(
+      (node) => html`<li class="${node.kind}">
+        <strong>${node.kind === "sent" ? "Sent" : node.kind === "revised" ? `Revision ${node.rev}` : `Signed, version ${node.n}`}</strong>
+        ${when(node.at)}
+        ${node.kind !== "signed" && node.note ? html`<span class="note">${node.note}</span>` : ""}
+      </li>`,
+    )}
+  </ol>`;
+}
+
+// The landing and sign-in pages.
+
+export function home(): Html {
+  return html`<section class="card narrow">
+    <h1>Send a link, not a PDF.</h1>
+    <p>This is a yesdoc install. A business writes a document here and sends its client one link. The client reads it, makes their choices, signs with a one-time code, and both sides keep a sealed PDF.</p>
+    <p class="actions">
+      <a class="button" href="/business">I'm the business</a>
+      <a class="button quiet" href="/check">Check a sealed PDF</a>
+    </p>
+    <p class="hint">Got a link from a business? Open that link to read and sign your document.</p>
+  </section>`;
+}
+
+export function signIn(error?: string): Html {
+  return html`<section class="card narrow">
+    <h1>Business sign-in</h1>
+    ${notice("error", error)}
+    <form method="post" action="/business/signin">
+      <label class="field"><span>Business key</span><input name="key" type="password" autocomplete="current-password" required autofocus></label>
+      <p class="hint">The key is set where this install runs (YESDOC_BUSINESS_KEY), or printed when it starts.</p>
+      <p><button>Sign in</button></p>
+    </form>
+  </section>`;
+}
+
+export function message(title: string, text: string, back?: { href: string; label: string }): Html {
+  return html`<section class="card narrow">
+    <h1>${title}</h1>
+    <p>${text}</p>
+    ${back ? html`<p><a class="button quiet" href="${back.href}">${back.label}</a></p>` : ""}
+  </section>`;
+}
+
+// The business side.
+
+export type ListRow = { docId: string; title: string; to: string; status: DocState["status"]; rev: number; at: string };
+
+export function businessList(rows: ListRow[], broken: number): Html {
+  return html`<div class="head">
+      <h1>Documents</h1>
+      <a class="button" href="/business/new">New document</a>
+    </div>
+    ${notice("error", broken ? `${broken} ${broken === 1 ? "document" : "documents"} could not be read and ${broken === 1 ? "is" : "are"} not listed.` : null)}
+    ${
+      rows.length === 0
+        ? html`<section class="card"><p>Nothing sent yet. <a href="/business/new?sample=1">Start from a sample proposal</a> to see the whole flow.</p></section>`
+        : html`<table class="list">
+            <thead><tr><th>Document</th><th>Client</th><th>Where it stands</th><th>Last step</th></tr></thead>
+            <tbody>
+              ${rows.map(
+                (row) => html`<tr>
+                  <td><a href="/business/d/${row.docId}">${row.title}</a>${row.rev > 1 ? html` <small>revision ${row.rev}</small>` : ""}</td>
+                  <td>${row.to}</td>
+                  <td>${badge(row.status)}</td>
+                  <td>${when(row.at)}</td>
+                </tr>`,
+              )}
+            </tbody>
+          </table>`
+    }`;
+}
+
+export function draftForm(options: { fields: Fields; error?: string; revise?: { docId: string; title: string; rev: number }; mails: boolean }): Html {
+  const { fields, revise } = options;
+  return html`<div class="head">
+      <h1>${revise ? `Revise ${revise.title}` : "New document"}</h1>
+      ${revise ? html`<a class="button quiet" href="/business/d/${revise.docId}">Back</a>` : html`<a class="button quiet" href="/business/new?sample=1">Fill in a sample</a>`}
+    </div>
+    ${notice("error", options.error)}
+    <form method="post" action="${revise ? `/business/d/${revise.docId}/revise` : "/business/new"}" class="draft">
+      ${draftFields(fields)}
+      <section class="card">
+        <h2>${revise ? "Send the revision" : "Send"}</h2>
+        ${
+          revise
+            ? html`<label class="field"><span>What changed, in a line</span><input name="note" value="${fields.note ?? ""}" required placeholder="Added the booking form you asked about"></label>
+                <p class="hint">The signer sees this line at the top of the document. If they were at the sign step, they start again from revision ${revise.rev + 1}.</p>`
+            : html`<label class="field"><span>Note for your own record</span><input name="note" value="${fields.note ?? ""}" placeholder="First proposal"></label>`
+        }
+        <p class="hint">${
+          options.mails
+            ? "The signer gets an email with their link. You also get the link to share yourself."
+            : "No mail service is set, so nothing is emailed. You get the link to share yourself."
+        }</p>
+        <p><button name="send" value="1">${revise ? "Send revision" : "Send"}</button></p>
+      </section>
+    </form>`;
+}
+
+function describe(line: LogLine): string {
+  const d = line.data;
+  switch (line.kind) {
+    case "sent":
+      return `Sent revision 1${d.note ? `: ${d.note}` : ""}`;
+    case "revised":
+      return `Revised to revision ${d.rev}: ${d.note}${d.discards ? ` (version ${d.discards} thrown away)` : ""}`;
+    case "frozen":
+      return `The signer went to sign revision ${d.rev}: version ${d.n} frozen${d.discards ? ` (version ${d.discards} thrown away)` : ""}`;
+    case "code.sent":
+      return d.demo ? "Code shown on screen (demo mode)" : `Code sent to ${d.to}`;
+    case "code.unsent":
+      return `That code could not be delivered: ${d.error}`;
+    case "code.wrong":
+      return `A wrong code was typed, ${d.triesLeft} tries left`;
+    case "signed":
+      return `Signed as "${d.typedName}"${d.ip ? ` from ${d.ip}` : ""}: version ${d.n} sealed${d.demo ? " (demo mode, no proof of who signed)" : ""}`;
+    default:
+      return line.kind;
+  }
+}
+
+export function businessDoc(options: {
+  draft: Draft;
+  state: DocState;
+  link: string;
+  /** The total in words, e.g. "$4,200.00 as it starts". */
+  amount: string;
+  lines: LogLine[];
+  check: LogCheck;
+  mails: boolean;
+  ok?: string;
+  error?: string;
+}): Html {
+  const { draft, state, lines, check } = options;
+  const id = state.docId;
+  return html`<div class="head">
+      <div>
+        <h1>${draft.title}</h1>
+        <p class="sub">For ${draft.to.name} · revision ${state.rev} · ${options.amount} · ${badge(state.status)}</p>
+      </div>
+      ${state.status !== "signed" ? html`<a class="button" href="/business/d/${id}/revise">Revise</a>` : html`<a class="button" href="/d/${id}/sealed.pdf">Download the sealed PDF</a>`}
+    </div>
+    ${notice("ok", options.ok)}${notice("error", options.error)}
+
+    <section class="card">
+      <h2>The signer's link</h2>
+      <p>Anyone with this link can read the document, make the choices you allowed, and go to sign. Signing still needs the code sent to ${draft.signers[0]?.email}.</p>
+      <label class="field"><span>Link for ${draft.signers[0]?.name}</span><input class="copy" readonly value="${options.link}"></label>
+      <div class="actions">
+        <a class="button quiet" href="/d/${id}">Open it as the signer</a>
+        ${
+          options.mails && state.status !== "signed"
+            ? html`<form method="post" action="/business/d/${id}/send"><button class="quiet">Email the link again</button></form>`
+            : ""
+        }
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Where it has been</h2>
+      ${strip(state.nodes)}
+      ${
+        state.status === "frozen" && state.version
+          ? html`<p>The signer is at the sign step with <a href="/d/${id}/v/${state.version.n}.pdf">version ${state.version.n}</a>. Revising now throws that version away.</p>`
+          : ""
+      }
+      ${state.signed ? html`<p>Sealed file: <code class="hash">${state.signed.sealed}</code></p>` : ""}
+    </section>
+
+    <section class="card">
+      <h2>The log</h2>
+      <p class="hint">Every step is a line, and each line's hash covers the one before. This log holds email and network addresses: keep it to yourself.</p>
+      ${
+        check.ok
+          ? html`<p class="notice ok">The chain holds: ${check.length} ${check.length === 1 ? "line" : "lines"}, head <code class="hash">${check.head}</code></p>`
+          : html`<p class="notice error">The chain is broken at line ${check.seq}: ${check.problem}</p>`
+      }
+      <table class="log">
+        <thead><tr><th>#</th><th>When</th><th>What happened</th></tr></thead>
+        <tbody>
+          ${lines.map((line) => html`<tr><td>${line.seq}</td><td>${when(line.at)}</td><td>${describe(line)}</td></tr>`)}
+        </tbody>
+      </table>
+    </section>`;
+}
+
+// The signer's side.
+
+function docHeader(draft: Pick<Draft, "title" | "from" | "to" | "date">, sub: string): Html {
+  return html`<header class="doc-head">
+    <p class="from">${draft.from.name}</p>
+    <h1>${draft.title}</h1>
+    <p class="sub">${draft.date} · for ${draft.to.name} · ${sub}</p>
+  </header>`;
+}
+
+export type Shown = {
+  /** The server's totals for the picks on screen. */
+  frozen: Frozen;
+};
+
+export function livePage(options: {
+  draft: Draft;
+  state: DocState;
+  shown: Shown;
+  error?: string;
+  info?: string;
+}): Html {
+  const { draft, state } = options;
+  const { frozen } = options.shown;
+  const kept = new Map(frozen.lines.map((line) => [line.id, line]));
+  const currency = draft.currency;
+  const revised = state.nodes.findLast((node) => node.kind === "revised");
+  const seen = new Set<string>();
+
+  const amount = (id: string, qty: number, unitCents: number) => {
+    const line = kept.get(id);
+    return html`<span class="amount ${line ? "" : "off"}">${money(line ? line.cents : qty * unitCents, currency)}</span>`;
+  };
+  const detail = (item: Draft["items"][number]) => {
+    const qty = kept.get(item.id)?.qty ?? item.qty;
+    const each = `${money(item.unitCents, currency)} each`;
+    if (item.qtyRange)
+      return html`<span class="detail"><label>How many${item.unit ? html` ${item.unit}` : ""}
+        <input type="number" name="qty.${item.id}" value="${qty}" min="${item.qtyRange.min}" max="${item.qtyRange.max}" step="1" inputmode="numeric"></label>
+        <span>${item.qtyRange.min} to ${item.qtyRange.max}, ${each}</span></span>`;
+    return item.qty === 1 && !item.unit ? html`` : html`<span class="detail">${item.qty}${item.unit ? ` ${item.unit}` : ""} at ${each}</span>`;
+  };
+
+  const rows = draft.items.map((item) => {
+    const kind = item.kind ?? "fixed";
+    const qty = kept.get(item.id)?.qty ?? item.qty;
+    if (kind === "fixed")
+      return html`<li class="item">
+        <span class="what"><span class="text">${item.text}</span>${detail(item)}</span>
+        ${amount(item.id, qty, item.unitCents)}
+      </li>`;
+    if (kind === "optional")
+      return html`<li class="item pick">
+        <span class="what"><label class="tick"><input type="checkbox" name="on.${item.id}" value="1" ${kept.has(item.id) ? html`checked` : ""}> <span class="text">${item.text}</span> <em>optional</em></label>${detail(item)}</span>
+        ${amount(item.id, qty, item.unitCents)}
+      </li>`;
+    const group = item.group ?? "";
+    if (seen.has(group)) return html``;
+    seen.add(group);
+    const choices = draft.items.filter((other) => other.kind === "choice" && other.group === group);
+    return html`<li class="item group">
+      <fieldset>
+        <legend>${group}: pick one</legend>
+        <ul>
+          ${choices.map(
+            (choice) => html`<li class="item pick">
+              <span class="what"><label class="tick"><input type="radio" name="choice.${group}" value="${choice.id}" ${kept.has(choice.id) ? html`checked` : ""}> <span class="text">${choice.text}</span></label>${detail(choice)}</span>
+              ${amount(choice.id, kept.get(choice.id)?.qty ?? choice.qty, choice.unitCents)}
+            </li>`,
+          )}
+        </ul>
+      </fieldset>
+    </li>`;
+  });
+  const canPick = draft.items.some((item) => (item.kind ?? "fixed") !== "fixed" || item.qtyRange);
+  const taxRate = (draft.taxBps / 100).toFixed(2).replace(/\.?0+$/, "");
+
+  return html`<article class="paper">
+    ${docHeader(draft, state.rev > 1 ? `revision ${state.rev}` : "not signed yet")}
+    ${revised && revised.kind === "revised" ? html`<p class="notice info"><strong>Revised ${when(revised.at)}.</strong> ${draft.from.name} says: ${revised.note}</p>` : ""}
+    ${notice("info", options.info)}${notice("error", options.error)}
+    ${paragraphs(draft.intro)}
+    <form method="get" action="/d/${state.docId}" id="picks" data-live>
+      <input type="hidden" name="picked" value="1">
+      <input type="hidden" name="rev" value="${state.rev}">
+      <ul class="items">${rows}</ul>
+      <div id="totals" aria-live="polite">
+        <dl class="totals">
+          <div><dt>Subtotal</dt><dd>${money(frozen.subtotalCents, currency)}</dd></div>
+          <div><dt>${draft.taxLabel ?? "Tax"} (${taxRate}%)</dt><dd>${money(frozen.taxCents, currency)}</dd></div>
+          <div class="total"><dt>Total${currency === "CAD" || currency === "USD" ? ` (${currency})` : ""}</dt><dd>${money(frozen.totalCents, currency)}</dd></div>
+        </dl>
+      </div>
+      ${canPick ? html`<p class="update"><button class="quiet" data-update>Update the total</button></p>` : ""}
+      ${draft.terms ? html`<section class="terms"><h2>Terms</h2>${paragraphs(draft.terms)}</section>` : ""}
+      ${(draft.notices ?? []).map((text) => html`<p class="required-notice">${text}</p>`)}
+      <div class="next">
+        <p>${canPick ? "Happy with your choices? " : ""}Next you'll see this document as a PDF, exactly as you'll sign it. Nothing is signed until you enter a code and sign.</p>
+        <button formmethod="post" formaction="/d/${state.docId}/freeze">Continue to sign</button>
+      </div>
+    </form>
+  </article>`;
+}
+
+export function signPage(options: {
+  frozen: Frozen;
+  state: DocState;
+  consent: string;
+  challengeId?: string;
+  expiresAt?: string;
+  demoCode?: string;
+  typedName?: string;
+  mark?: string;
+  error?: string;
+  info?: string;
+}): Html {
+  const { frozen, state } = options;
+  const id = state.docId;
+  const n = frozen.n;
+  const to = maskEmail(frozen.signers[0]?.email ?? "");
+  const pdf = `/d/${id}/v/${n}.pdf`;
+  return html`<article class="paper">
+    ${docHeader(frozen, `version ${n}`)}
+    ${notice("info", options.info)}${notice("error", options.error)}
+    <ol class="steps">
+      <li>
+        <h2>Read what you're signing</h2>
+        <p>This PDF is version ${n}, with your choices and a total of <strong>${money(frozen.totalCents, frozen.currency)}</strong>. These pages are what gets sealed. <a href="${pdf}" target="_blank" rel="noopener">Open the PDF in a new tab</a> or <a href="/d/${id}?edit=1">change your choices</a>.</p>
+        <iframe class="pdf" src="${pdf}" title="${frozen.title}, version ${n}"></iframe>
+      </li>
+      <li>
+        <h2>Get your code</h2>
+        ${
+          options.challengeId
+            ? html`<p>A code was sent to <strong>${to}</strong>. It works for 10 minutes and only for version ${n}.</p>
+                ${
+                  options.demoCode
+                    ? html`<p class="notice demo">Demo mode: your code is <strong class="code">${options.demoCode}</strong>. On a real install it arrives by email.</p>`
+                    : ""
+                }
+                <form method="post" action="/d/${id}/code"><input type="hidden" name="n" value="${n}"><button class="link">Send a new code</button></form>`
+            : html`<p>We'll send a one-time code to <strong>${to}</strong>, the address ${frozen.from.name} set for ${frozen.signers[0]?.name}.</p>
+                <form method="post" action="/d/${id}/code"><input type="hidden" name="n" value="${n}"><button>Send me a code</button></form>`
+        }
+      </li>
+      <li class="${options.challengeId ? "" : "later"}">
+        <h2>Sign</h2>
+        ${
+          options.challengeId
+            ? html`<form method="post" action="/d/${id}/sign" id="sign">
+                <input type="hidden" name="challenge" value="${options.challengeId}">
+                <label class="field code-field"><span>Code</span><input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,8}" maxlength="8" required></label>
+                <label class="field"><span>Your full name</span><input name="name" autocomplete="name" value="${options.typedName ?? ""}" maxlength="200" required></label>
+                <div class="field">
+                  <span id="pad-label">Draw your signature</span>
+                  <canvas class="pad" width="1000" height="300" data-pad aria-labelledby="pad-label" tabindex="0"></canvas>
+                  <input type="hidden" name="mark" value="${options.mark ?? ""}">
+                  <noscript><p class="notice error">Drawing a signature needs JavaScript. Turn it on to sign.</p></noscript>
+                  <p><button type="button" class="link" data-clear>Clear and draw again</button></p>
+                </div>
+                <label class="check agree"><input type="checkbox" name="agree" value="1" required> <span>${options.consent}</span></label>
+                <p><button>Sign version ${n}</button></p>
+              </form>`
+            : html`<p class="hint">Once you have your code, you'll type it here with your name and draw your signature.</p>`
+        }
+      </li>
+    </ol>
+  </article>`;
+}
+
+export function signedPage(options: { frozen: Frozen; state: DocState; justSigned: boolean }): Html {
+  const { frozen, state } = options;
+  const signed = state.signed!;
+  const pdf = `/d/${state.docId}/sealed.pdf`;
+  return html`<article class="paper">
+    ${docHeader(frozen, `version ${signed.n}, signed`)}
+    <p class="notice ok"><strong>${options.justSigned ? "Signed. Thank you." : "This document is signed."}</strong> Version ${signed.n} was signed ${when(signed.at)} for a total of ${money(frozen.totalCents, frozen.currency)}.</p>
+    <p>The sealed PDF holds the pages that were shown and a signature page. Keep a copy: any change to the file after sealing shows as a broken seal.</p>
+    <p class="actions">
+      <a class="button" href="${pdf}?download=1">Download the sealed PDF</a>
+      <a class="button quiet" href="/check">Check a PDF</a>
+    </p>
+    <iframe class="pdf" src="${pdf}" title="${frozen.title}, sealed"></iframe>
+    <h2>Where it has been</h2>
+    ${strip(state.nodes)}
+  </article>`;
+}
+
+export function checkPage(options: { certificate: string; sealedBy: string }): Html {
+  return html`<section class="card narrow" id="check" data-certificate="${options.certificate}">
+    <h1>Check a sealed PDF</h1>
+    <p>Pick a PDF and your browser checks its seal. The file stays on your device: only its fingerprint (a SHA-256 hash) is sent, to ask whether ${options.sealedBy} sealed it.</p>
+    <label class="drop"><span>Choose a PDF, or drop one here</span><input type="file" accept="application/pdf,.pdf" data-file></label>
+    <noscript><p class="notice error">Checking a file in your browser needs JavaScript.</p></noscript>
+    <div id="result" aria-live="polite"></div>
+    <details>
+      <summary>What the two answers mean</summary>
+      <p><strong>The seal in the file</strong> is checked by your browser alone. A pass means the file is byte for byte what was sealed. It is the answer that doesn't depend on this site.</p>
+      <p><strong>What this install says</strong> only shows that this install still has a record of sealing that exact file. It gives the version and the time, never names or contents.</p>
+      <p>This install's seal certificate has the SHA-256 fingerprint <code class="hash">${options.certificate}</code>. Each install makes its own certificate, so a PDF reader shows the sealer as unknown. A seal makes a file tamper-evident. It does not prove who signed, and it does not make a document legally binding.</p>
+    </details>
+  </section>`;
+}
