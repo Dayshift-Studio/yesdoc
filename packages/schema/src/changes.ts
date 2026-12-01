@@ -1,0 +1,148 @@
+// What changed between two revisions of a document, as plain sentences. A
+// revision is a list of changed parts, not a new file to compare by eye.
+
+import type { Doc, Item, Part } from "./types.ts";
+
+/** One change. `at` is the id of the part or line it is about, or the name
+ * of a top-level key such as "title". `say` is a sentence for the reader. */
+export type Change = { at: string; change: "added" | "removed" | "changed"; say: string };
+
+/** "$1,250.50", from whole cents. */
+export function money(cents: number, currency = "CAD"): string {
+  const sign = cents < 0 ? "-" : "";
+  const abs = Math.abs(cents);
+  const whole = Math.floor(abs / 100).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${sign}$${whole}.${String(abs % 100).padStart(2, "0")}${currency === "CAD" || currency === "USD" ? "" : ` ${currency}`}`;
+}
+
+const short = (text: string, max = 80) => {
+  const one = text.replace(/\s+/g, " ").trim();
+  return one.length > max ? `${one.slice(0, max - 1).trimEnd()}…` : one;
+};
+const q = (text: string) => `"${short(text)}"`;
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const percent = (bps: number) => `${(bps / 100).toFixed(2).replace(/\.?0+$/, "")}%`;
+
+function priced(item: Item, currency: string) {
+  const each = money(item.unitCents, currency);
+  return item.qty === 1 && !item.unit ? each : `${item.qty}${item.unit ? ` ${item.unit}` : ""} at ${each} each`;
+}
+
+const NAMES: Record<Part["kind"], string> = {
+  heading: "heading",
+  text: "wording",
+  notice: "notice",
+  lines: "price list",
+  choice: "question",
+  field: "question",
+  acknowledge: "statement to tick",
+};
+
+const label = (part: Part) => q(part.kind === "choice" || part.kind === "field" ? part.ask : part.kind === "lines" ? (part.title ?? "the price list") : part.text);
+
+function itemChanges(before: Item, after: Item, currency: string, out: Change[]) {
+  const say = (text: string) => out.push({ at: after.id, change: "changed", say: text });
+  const name = q(after.text);
+  if (before.text !== after.text) say(`${q(before.text)} now reads ${name}.`);
+  if (before.unitCents !== after.unitCents) say(`${name} is now ${money(after.unitCents, currency)}${after.qty === 1 && !after.unit ? "" : " each"}, was ${money(before.unitCents, currency)}.`);
+  if (before.qty !== after.qty || (before.unit ?? "") !== (after.unit ?? ""))
+    say(`${name} is now ${after.qty}${after.unit ? ` ${after.unit}` : ""}, was ${before.qty}${before.unit ? ` ${before.unit}` : ""}.`);
+  const kind = (item: Item) => item.kind ?? "fixed";
+  if (kind(before) !== kind(after) || (before.group ?? "") !== (after.group ?? ""))
+    say(
+      kind(after) === "optional"
+        ? `${name} is now optional.`
+        : kind(after) === "choice"
+          ? `${name} is now one of the choices for ${after.group}.`
+          : `${name} is now always included.`,
+    );
+  else if (Boolean(before.on) !== Boolean(after.on) && kind(after) !== "fixed") say(`${name} now starts ${after.on ? "picked" : "not picked"}.`);
+  if (!same(before.qtyRange, after.qtyRange))
+    say(after.qtyRange ? `You can now choose ${after.qtyRange.min} to ${after.qtyRange.max} of ${name}.` : `The quantity of ${name} is now set.`);
+}
+
+function partChanges(before: Part, after: Part, out: Change[]) {
+  const say = (text: string) => out.push({ at: after.id, change: "changed", say: text });
+  if (before.kind !== after.kind) return say(`A ${NAMES[before.kind]} was replaced by a ${NAMES[after.kind]}: ${label(after)}.`);
+  switch (after.kind) {
+    case "heading":
+      if ((before as typeof after).text !== after.text) say(`The heading ${q((before as typeof after).text)} is now ${q(after.text)}.`);
+      break;
+    case "text":
+    case "notice":
+    case "acknowledge":
+      if ((before as typeof after).text !== after.text)
+        say(`${after.kind === "text" ? "This wording" : after.kind === "notice" ? "This notice" : "This statement to tick"} changed: ${q(after.text)}`);
+      break;
+    case "lines":
+      if (((before as typeof after).title ?? "") !== (after.title ?? "") && after.title) say(`A price list is now titled ${q(after.title)}.`);
+      break;
+    case "choice": {
+      const was = before as typeof after;
+      if (was.ask !== after.ask) say(`The question ${q(was.ask)} now reads ${q(after.ask)}.`);
+      const old = new Map(was.options.map((o) => [o.id, o.text]));
+      const now = new Map(after.options.map((o) => [o.id, o.text]));
+      for (const o of after.options) {
+        if (!old.has(o.id)) say(`${q(after.ask)} has a new answer: ${q(o.text)}.`);
+        else if (old.get(o.id) !== o.text) say(`An answer to ${q(after.ask)} now reads ${q(o.text)}.`);
+      }
+      for (const o of was.options) if (!now.has(o.id)) say(`${q(after.ask)} no longer offers ${q(o.text)}.`);
+      if ((was.picked ?? "") !== (after.picked ?? "") && after.picked) say(`${q(after.ask)} now starts on ${q(now.get(after.picked) ?? after.picked)}.`);
+      break;
+    }
+    case "field": {
+      const was = before as typeof after;
+      if (was.ask !== after.ask) say(`The question ${q(was.ask)} now reads ${q(after.ask)}.`);
+      if ((was.required !== false) !== (after.required !== false)) say(`${q(after.ask)} is now ${after.required !== false ? "needed" : "optional"}.`);
+      const { ask: _a, required: _r, ...oldRest } = was;
+      const { ask: _b, required: _s, ...newRest } = after;
+      if (!same(oldRest, newRest)) say(`What you can enter for ${q(after.ask)} changed.`);
+      break;
+    }
+  }
+}
+
+/** The changes from `before` to `after`, in the order the reader meets them:
+ * the document's own details, then each part top to bottom, then what was
+ * taken out. Both must already have passed `check`. An empty list means the
+ * two read the same. Moving a part without changing it is not listed. */
+export function changes(before: Doc, after: Doc): Change[] {
+  const out: Change[] = [];
+  const top = (at: string, text: string) => out.push({ at, change: "changed", say: text });
+  if (before.title !== after.title) top("title", `The title is now ${q(after.title)}, was ${q(before.title)}.`);
+  if (before.date !== after.date) top("date", `The date is now ${after.date}, was ${before.date}.`);
+  if (!same(before.from, after.from)) top("from", `The details of ${after.from.name} changed.`);
+  if (!same(before.to, after.to)) top("to", before.to.name !== after.to.name ? `It is now for ${after.to.name}, was for ${before.to.name}.` : `The details of ${after.to.name} changed.`);
+  if (before.currency !== after.currency) top("currency", `Prices are now in ${after.currency}, were in ${before.currency}.`);
+  if (!same(before.tax, after.tax)) {
+    const name = after.tax?.label ?? before.tax?.label ?? "Tax";
+    top("tax", after.tax ? `${name} is now ${percent(after.tax.bps)}${before.tax ? `, was ${percent(before.tax.bps)}` : ""}.` : `${name} is no longer added.`);
+  }
+  if (!same(before.signers, after.signers)) top("signers", "Who signs changed.");
+
+  const itemsOf = (doc: Doc) => new Map(doc.parts.flatMap((part) => (part.kind === "lines" ? part.items : [])).map((item) => [item.id, item]));
+  const oldItems = itemsOf(before);
+  const newItems = itemsOf(after);
+  const oldParts = new Map(before.parts.map((part) => [part.id, part]));
+  const newParts = new Map(after.parts.map((part) => [part.id, part]));
+
+  for (const part of after.parts) {
+    const was = oldParts.get(part.id);
+    if (!was) {
+      // A new price list is told line by line below.
+      if (part.kind !== "lines") out.push({ at: part.id, change: "added", say: `New ${NAMES[part.kind]}: ${label(part)}${part.kind === "text" || part.kind === "notice" ? "" : "."}` });
+    } else partChanges(was, part, out);
+    if (part.kind !== "lines") continue;
+    for (const item of part.items) {
+      const old = oldItems.get(item.id);
+      if (!old) out.push({ at: item.id, change: "added", say: `Added: ${q(item.text)}, ${priced(item, after.currency)}${(item.kind ?? "fixed") === "optional" ? ", optional" : ""}.` });
+      else itemChanges(old, item, after.currency, out);
+    }
+  }
+  for (const part of before.parts) {
+    if (part.kind === "lines") {
+      for (const item of part.items) if (!newItems.has(item.id)) out.push({ at: item.id, change: "removed", say: `Removed: ${q(item.text)}, ${priced(item, before.currency)}.` });
+    } else if (!newParts.has(part.id)) out.push({ at: part.id, change: "removed", say: `Removed ${NAMES[part.kind]}: ${label(part)}${part.kind === "text" || part.kind === "notice" ? "" : "."}` });
+  }
+  return out;
+}

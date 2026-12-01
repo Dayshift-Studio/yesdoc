@@ -5,7 +5,7 @@
 //   The business (signed in with the business key)
 //     create, revise, list documents, read a document's log, email the link
 //   Anyone holding a document's link (/d/<id>, 128 random bits)
-//     read the document in force, preview answers, freeze, ask for a code, sign,
+//     read the document in force (as a page or as data), preview answers, freeze, ask for a code, sign,
 //     and download the version PDFs and the sealed PDF
 //   Anyone
 //     the check page, which answers only "version N, sealed at time T"
@@ -22,6 +22,7 @@ import { stripTypeScriptTypes } from "node:module";
 import {
   answersOf,
   consent,
+  maskEmail,
   LogConflict,
   YesdocError,
   money,
@@ -132,8 +133,26 @@ export function createApp(options: AppOptions) {
     ctx.res.end(ctx.req.method === "HEAD" ? undefined : body);
   }
 
-  function show(ctx: Ctx, status: number, options_: Omit<PageOptions, "demo" | "signedIn">) {
-    send(ctx, status, "text/html; charset=utf-8", page({ ...options_, demo: options.demo, signedIn: ctx.signedIn }));
+  function show(ctx: Ctx, status: number, options_: Omit<PageOptions, "demo" | "signedIn">, extra: Record<string, string> = {}) {
+    send(ctx, status, "text/html; charset=utf-8", page({ ...options_, demo: options.demo, signedIn: ctx.signedIn }), extra);
+  }
+
+  // What the reader has seen, kept in their browser per document as two
+  // revision numbers: the one they last read before the newest, and the
+  // newest they were shown. "What changed since you last looked" is the
+  // difference between the first and the revision in force.
+  const SEEN = "yesdoc_seen";
+  const seenCookie = (docId: string, base: number, latest: number) => ({
+    "Set-Cookie": `${SEEN}=${base}.${latest}; Path=/d/${docId}; HttpOnly; SameSite=Lax; Max-Age=31536000${secure ? "; Secure" : ""}`,
+  });
+  function seenBy(ctx: Ctx, rev: number): { base: number; latest: number; returning: boolean } {
+    const kept = new RegExp(`(?:^|;\\s*)${SEEN}=(\\d{1,6})\\.(\\d{1,6})`).exec(String(ctx.req.headers.cookie ?? ""));
+    // A first visit to a revised document is told what the last revision changed.
+    if (!kept) return { base: Math.max(1, rev - 1), latest: rev, returning: false };
+    let base = Number(kept[1]);
+    let latest = Number(kept[2]);
+    if (rev > latest) [base, latest] = [latest, rev];
+    return { base: Math.min(Math.max(1, base), rev), latest: rev, returning: true };
   }
 
   function redirect(ctx: Ctx, to: string, extra: Record<string, string> = {}) {
@@ -260,12 +279,20 @@ export function createApp(options: AppOptions) {
     const answers = asked ?? (state.status === "frozen" && state.version ? answersOf(doc, await frozenOf(docId, state.version.n)) : {});
     // An answer the business didn't allow is set aside and named on the page; the rest are kept.
     const view = await service.preview(docId, answers);
-    show(ctx, status, {
-      title: doc.title,
-      side: "signer",
-      scripts: ["/static/live.js"],
-      body: views.livePage({ doc, state, view, error: said.error, info: said.info, pressed: said.pressed }),
-    });
+    const seen = seenBy(ctx, state.rev);
+    const changed = seen.base < state.rev ? { ...(await service.changes(docId, seen.base)), returning: seen.returning } : undefined;
+    show(
+      ctx,
+      status,
+      {
+        title: doc.title,
+        side: "signer",
+        scripts: ["/static/live.js"],
+        data: `/d/${docId}/doc.json`,
+        body: views.livePage({ doc, state, view, changed, dataUrl: `${linkOf(docId)}/doc.json`, error: said.error, info: said.info, pressed: said.pressed }),
+      },
+      seenCookie(docId, seen.base, seen.latest),
+    );
   }
 
   async function signStep(
@@ -315,7 +342,35 @@ export function createApp(options: AppOptions) {
         return live(ctx, docId, { error: "One of your answers can't be used. It is marked below.", answers, pressed: true }, 400);
       return live(ctx, docId, { error: problem.message, answers }, 400);
     }
-    redirect(ctx, `/d/${docId}/sign`);
+    // Going on to sign means this revision has been read.
+    const rev = Number(body.get("rev"));
+    redirect(ctx, `/d/${docId}/sign`, seenCookie(docId, rev, rev));
+  }
+
+  /** The document as data, for the reader's own AI or any other program:
+   * what the page shows, and nothing the page keeps back. */
+  async function asData(ctx: Ctx, docId: string) {
+    const { doc, state } = await service.doc(docId);
+    const since = Number(ctx.url.searchParams.get("since") ?? Math.max(1, state.rev - 1));
+    const changed = await service.changes(docId, since);
+    const body = {
+      about: "A yesdoc document: an agreement the reader can answer and sign at `page`. `document` follows the yesdoc schema (@yesdoc/schema). Totals are worked out by the server. Signing is done by the person, on the page, with a code sent to them.",
+      page: linkOf(docId),
+      status: state.status,
+      revision: state.rev,
+      // The page only ever shows the signer's address masked, so this does too.
+      document: { ...doc, signers: doc.signers.map((signer) => ({ ...signer, email: maskEmail(signer.email) })) },
+      asItStarts: await (async () => {
+        const { shown, todo } = await service.preview(docId);
+        return { subtotalCents: shown.subtotalCents, taxCents: shown.taxCents, totalCents: shown.totalCents, stillToAnswer: todo };
+      })(),
+      changed,
+      history: state.nodes.map((node) =>
+        node.kind === "signed" ? { kind: node.kind, at: node.at, version: node.n } : { kind: node.kind, at: node.at, revision: node.rev, ...(node.note && node.kind === "revised" ? { note: node.note } : {}) },
+      ),
+      ...(state.signed ? { signed: { version: state.signed.n, at: state.signed.at, sealedPdf: `${linkOf(docId)}/sealed.pdf`, sha256: state.signed.sealed } } : {}),
+    };
+    send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(body, null, 2));
   }
 
   async function codeStep(ctx: Ctx, docId: string) {
@@ -589,6 +644,7 @@ export function createApp(options: AppOptions) {
 
     // Open to anyone holding the document's link.
     if ((m = at(`/d/(${DOC_ID})`)) && method === "GET") return live(ctx, m[1]!);
+    if ((m = at(`/d/(${DOC_ID})/doc\\.json`)) && method === "GET") return asData(ctx, m[1]!);
     if ((m = at(`/d/(${DOC_ID})/sign`))) return method === "GET" ? signStep(ctx, m[1]!) : signNow(ctx, m[1]!);
     if ((m = at(`/d/(${DOC_ID})/freeze`)) && method === "POST") return freezeStep(ctx, m[1]!);
     if ((m = at(`/d/(${DOC_ID})/code`)) && method === "POST") return codeStep(ctx, m[1]!);

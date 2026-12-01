@@ -65,6 +65,8 @@ export type PageOptions = {
   signedIn?: boolean;
   scripts?: string[];
   wide?: boolean;
+  /** The same page as data, for an agent to read. */
+  data?: string;
 };
 
 export function page(options: PageOptions): string {
@@ -86,6 +88,7 @@ export function page(options: PageOptions): string {
 <meta name="referrer" content="no-referrer">
 <title>${options.title} · yesdoc</title>
 <link rel="stylesheet" href="/static/style.css">
+${options.data ? html`<link rel="alternate" type="application/json" href="${options.data}">` : ""}
 </head>
 <body>
 ${
