@@ -125,6 +125,7 @@ Not built here yet: declining, asking the business a question, several businesse
 - [x] `packages/schema`: the schema file (`yesdoc.schema.json`), the checker (`check`, `checkAnswers`) and tests that run every sample through both. Part kinds: `heading`, `text`, `notice`, `lines` (today's items), `choice`, `field`, `acknowledge`.
 - [x] `packages/core/src/parts.ts`: `draftToDoc` turns today's `Draft` into parts, and `freezeDoc` freezes parts plus answers, with a test that it gives the same lines and totals as `freeze`.
 - [ ] The service takes a document of parts: `create`, `revise` and `freeze` on `Doc` and `Answers`, with the old proposal going through `draftToDoc`.
+- [ ] Give the schema file an `$id` once it has a public address.
 - [ ] The PDF is drawn from frozen parts (`FrozenDoc`), so choices, fields and acknowledgements appear on the signed pages.
 
 Then slice 3 draws the live page from the same parts, which is the first thing the target demo needs.
