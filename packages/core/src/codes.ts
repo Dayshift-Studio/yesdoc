@@ -11,7 +11,7 @@ export const CODE_TRIES = 5;
 /** Codes one signer may ask for on one version before they must wait for a new one. */
 export const CODES_PER_VERSION = 5;
 
-/** What a sender needs to deliver a code. The real mailer is a later step. */
+/** What a sender needs to deliver a code. */
 export type CodeMessage = {
   to: string;
   code: string;
@@ -22,7 +22,7 @@ export type CodeMessage = {
 };
 
 /** Delivers a code to the signer. Kept small, like SealKey, so a host can
- * plug in its own mail or text service. */
+ * plug in its own mail or text service. mailer.ts has the email one. */
 export interface CodeSender {
   send(message: CodeMessage): Promise<void>;
 }

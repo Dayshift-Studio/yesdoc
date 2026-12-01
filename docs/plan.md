@@ -49,7 +49,7 @@ The reference store is SQLite (`node:sqlite`). The seal key has its own small in
 - [x] One-time codes, with the demo mode fenced (`packages/core/src/codes.ts`)
 - [x] Hash-chained log with atomic append (`packages/core/src/log.ts`)
 - [x] A service tying it together: create, revise, freeze, send a code, sign, seal, check (`packages/core/src/service.ts`)
-- [ ] A real mailer behind `CodeSender`, so codes reach an inbox outside demo mode
+- [x] A real mailer behind `CodeSender`, so codes reach an inbox outside demo mode (`packages/core/src/mailer.ts`)
 - [x] `packages/verify`: hash a PDF in the browser, read the seal's byte range and digest, and check the seal's signature (RSA)
 - [ ] Demo app in plain HTML: a live page with picks, the frozen PDF at the sign step, a code, a signature pad, the sealed download, and a check page
 - [ ] Host it and send one real Dayshift Studio proposal. Open a sealed sample in Adobe Reader first (rule 4)
@@ -64,7 +64,7 @@ The log is the only record of where a document stands. Each step reads the log, 
 | `create` | `sent` | Revision 1. The draft is checked here, not when the signer taps Sign. One signer for now. |
 | `revise` | `revised` | Needs a one-line note. Throws away a version waiting for a signature. Refused after signing (that is a change order). |
 | `freeze` | `frozen` | Takes the revision the signer was reading; if the business revised since, nothing is frozen. Picking again freezes N+1. |
-| `requestCode` | `code.sent` | Tied to version N. At most 5 codes per version. |
+| `requestCode` | `code.sent`, then `code.unsent` if delivery failed | Tied to version N. At most 5 codes per version, and a failed delivery counts. The signer hears only that the code could not be sent; the reason stays in the log. |
 | `sign` | `code.wrong` or `signed` | The `signed` line must follow the log head printed on the signature page; if anything was appended while sealing, nothing counts as signed. |
 | `check` | | The seal in the file first, then whether this host still agrees: version and time only. |
 
@@ -77,3 +77,21 @@ The log names follow the node kinds in `docs/product.md` (sent, revised, signed)
 3. **Slice 3: nodes after signing.** Change orders the client initials, invoices, payment received.
 4. **Slice 4: uploaded PDFs** (rule 12).
 5. **Slice 5: several signers** and a certificate from an authority.
+
+## The mailer
+
+`CodeSender` is what the service calls. `mailCodeSender(mailer, { from })` writes the code email and hands it to a `Mailer`, which delivers one plain email. Two mailers are built in, and a host can write its own in a few lines.
+
+| Setting | Meaning |
+| --- | --- |
+| `YESDOC_MAIL_FROM` | The address codes come from, e.g. `Northwind Plumbing <sign@example.com>`. Needed with either mailer. |
+| `YESDOC_SMTP_URL` | `smtp://user:pass@host:587` (STARTTLS) or `smtps://user:pass@host:465`. Works with any mail service. |
+| `YESDOC_RESEND_API_KEY` | Sends through Resend's HTTP API, for hosts that block SMTP ports. |
+| `YESDOC_MAIL` | `smtp` or `resend`. Only needed when both of the above are set. |
+
+`codeSenderFromEnv()` reads these and throws at startup if they are wrong. It returns nothing when no mailer is set, so the host decides whether to fall back to demo mode or refuse to start.
+
+- **Encrypted or not at all.** `smtp://` insists on STARTTLS. Only a server on localhost, such as a mail catcher, may be plain.
+- **No "print the code to the log" setting.** A code nobody received must never reach a signature page as "a code sent to j•••@example.com". On-screen codes stay the fenced demo mode (rule 8). Tests use `memoryMailer()`, which the environment can't select.
+- **The email holds no link.** The code is typed by the signer, never clicked.
+- **A delivery gets 15 seconds**, then it counts as failed.

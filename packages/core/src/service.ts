@@ -15,6 +15,7 @@
 //   freeze   "frozen"     the signer taps Sign: their picks become version N,
 //                         drawn as a PDF (picking again freezes N+1)
 //   code     "code.sent"  a one-time code tied to version N goes out
+//            "code.unsent" the sender could not deliver it
 //            "code.wrong" a wrong code was typed
 //   sign     "signed"     the code checks out: the shown pages plus a
 //                         signature page are sealed
@@ -262,7 +263,16 @@ export class SigningService {
       maxTries: CODE_TRIES,
     });
     await this.append(state, "code.sent", { n: version.n, challenge: challengeId, to: signer.email, demo: this.demo });
-    if (this.sender) await this.sender.send({ to: signer.email, code, title: frozen.title, n: version.n, expiresAt });
+    if (this.sender) {
+      try {
+        await this.sender.send({ to: signer.email, code, title: frozen.title, n: version.n, expiresAt });
+      } catch (error) {
+        // The log says a code went out, so it must also say this one didn't.
+        // The reason stays in the log; the signer only hears that it failed.
+        await this.note(docId, "code.unsent", { challenge: challengeId, error: String((error as Error)?.message ?? error).slice(0, 300) });
+        throw new YesdocError("code_not_sent", "The code could not be sent. Try again in a moment.");
+      }
+    }
     return {
       challengeId,
       sentTo: maskEmail(signer.email),
@@ -475,7 +485,8 @@ export function fold(docId: string, lines: LogLine[]): DocState {
         state.signed = { n: d.n as number, fingerprint: d.fingerprint as string, sealed: d.sealed as string, at: line.at };
         state.nodes.push({ kind: "signed", seq: line.seq, at: line.at, n: d.n as number, sealed: d.sealed as string });
         break;
-      // "code.wrong" and kinds from later slices don't move the state.
+      // "code.wrong", "code.unsent" and kinds from later slices don't move the
+      // state. A code that failed to send still counts toward the limit.
     }
   }
   return { ...state!, head: lines.at(-1)! };

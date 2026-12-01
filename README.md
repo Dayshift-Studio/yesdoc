@@ -43,6 +43,19 @@ The seal tests use `pdfsig` (from poppler-utils) as an independent check.
 
 The seal key is made on first use at `~/.yesdoc/seal.pem`, outside the repo. Set `YESDOC_HOME` to keep it somewhere else.
 
+## Sending codes
+
+Codes go out by email. Set where they come from, and one way to send:
+
+```sh
+YESDOC_MAIL_FROM="Northwind Plumbing <sign@example.com>"
+YESDOC_SMTP_URL="smtp://user:pass@smtp.example.com:587"   # any mail service
+# or
+YESDOC_RESEND_API_KEY="re_..."                            # Resend, over HTTPS
+```
+
+`codeSenderFromEnv()` in `@yesdoc/core` turns these into the sender the signing service takes. For your own mail or text service, implement `Mailer` or `CodeSender`. With `YESDOC_DEMO_SHOW_CODE=1` and no mailer, the code is shown on screen and every signature page says it proves nothing.
+
 ## Licence and contributing
 
 The core is AGPL-3.0-only and `packages/verify` is MIT. See [NOTICE](NOTICE) for code lifted from [SignuDoc](https://github.com/NYLLON-SOFTWARE/SignuDoc) under MIT.
