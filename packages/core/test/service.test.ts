@@ -95,11 +95,11 @@ test("send, revise, freeze, sign, seal and check, end to end", async (t) => {
   // The business sends revision 1, and the signer picks on the live page.
   const { docId, rev } = await service.create(draft, "First estimate");
   assert.equal(rev, 1);
-  const live = await service.preview(docId, { choice: { heater: "tankless" } });
-  assert.equal(live.frozen.totalCents, (38000 + 310000) * 1.05);
+  const live = await service.preview(docId, { group: { heater: "tankless" } });
+  assert.equal(live.shown.totalCents, (38000 + 310000) * 1.05);
 
   // The signer taps Sign: version 1 is frozen and drawn.
-  const v1 = await service.freeze(docId, 1, { choice: { heater: "tankless" } });
+  const v1 = await service.freeze(docId, 1, { group: { heater: "tankless" } });
   assert.equal(v1.n, 1);
   assert.equal(sha256(await service.versionPdf(docId, 1)), v1.pdf);
   await service.requestCode(docId, 1);
@@ -291,7 +291,12 @@ test("a bad draft is refused when it is sent", async () => {
   await assert.rejects(service.create({ ...draft, items: [draft.items[0]!, draft.items[0]!] }), fails("bad_draft"));
   await assert.rejects(service.state("nope"), fails("not_found"));
   const { docId } = await service.create(draft);
-  await assert.rejects(service.preview(docId, { on: { labour: false } }), fails("bad_pick"));
+  // The live page sets a refused answer aside and says so; freezing refuses it.
+  const refused = await service.preview(docId, { on: { labour: false, pan: true } });
+  assert.deepEqual(refused.problems.map((p) => p.at), ["on.labour"]);
+  assert.deepEqual(refused.answers, { on: { pan: true } });
+  await assert.rejects(service.freeze(docId, 1, { on: { labour: false } }), fails("bad_pick"));
+  await assert.rejects(service.freeze(docId, 1, { choice: { heater: "tankless" } }), fails("bad_pick"));
   await assert.rejects(service.revise(docId, { ...draft, title: "B" }, "  "), fails("note_needed"));
   assert.equal((await service.state(docId)).head.prev, GENESIS);
   assert.equal(maskEmail("jo@example.com"), "j•••@example.com");

@@ -80,9 +80,9 @@ The log is the only record of where a document stands. Each step reads the log, 
 
 | Step | Log line | Notes |
 | --- | --- | --- |
-| `create` | `sent` | Revision 1. The draft is checked here, not when the signer taps Sign. One signer for now. |
+| `create` | `sent` | Revision 1. The document is checked here (`check` from `@yesdoc/schema`), not when the signer taps Sign. One signer for now. |
 | `revise` | `revised` | Needs a one-line note. Throws away a version waiting for a signature. Refused after signing (that is a change order). |
-| `freeze` | `frozen` | Takes the revision the signer was reading; if the business revised since, nothing is frozen. Picking again freezes N+1. |
+| `freeze` | `frozen` | Takes the revision the signer was reading and their answers; if the business revised since, or an answer is wrong or missing, nothing is frozen. Answering again freezes N+1. |
 | `requestCode` | `code.sent`, then `code.unsent` if delivery failed | Tied to version N. At most 5 codes per version, and a failed delivery counts. The signer hears only that the code could not be sent; the reason stays in the log. |
 | `sign` | `code.wrong` or `signed` | The `signed` line must follow the log head printed on the signature page; if anything was appended while sealing, nothing counts as signed. |
 | `check` | | The seal in the file first, then whether this host still agrees: version and time only. |
@@ -114,7 +114,7 @@ Not built here yet: declining, asking the business a question, several businesse
 
 1. **Slice 1 (built):** built documents, one signer, sealed and checkable. Left: host it and send one real document.
 2. **Slice 2: parts and the schema.** `packages/schema` (MIT): the parts as a published JSON schema, and a checker whose errors say what to fix. The core freezes a version from parts plus the reader's answers. Today's proposal (`Draft` in `model.ts`) becomes one arrangement of parts, so nothing built is lost.
-3. **Slice 3: one renderer, and the document as data.** The live page and the PDF are drawn from parts. The link also serves the document as JSON and plain text, and "what changed" between any two revisions. Decide on json-render here.
+3. **Slice 3: one renderer, and the document as data.** The live page and the PDF are drawn from parts (done in slice 2 for the demo host, in hand-written HTML). Still to do: the link also serves the document as JSON and plain text, and "what changed" between any two revisions. Decide on json-render here.
 4. **Slice 4: the connector (MCP).** Create, preview, revise, send, read status, propose a change. The preview is drawn in the chat. Agents propose and people send; anything a reader typed reaches an agent as data. Needs a sign-in per business, so several businesses on one install lands here.
 5. **Slice 5: nodes after signing.** Change orders the client initials, invoices, payment received, and the strip of nodes.
 6. **Slice 6: uploaded PDFs as a part (rule 12) and several signers.** What it takes to replace an e-sign seat for fixed forms.
@@ -124,11 +124,13 @@ Not built here yet: declining, asking the business a question, several businesse
 
 - [x] `packages/schema`: the schema file (`yesdoc.schema.json`), the checker (`check`, `checkAnswers`) and tests that run every sample through both. Part kinds: `heading`, `text`, `notice`, `lines` (today's items), `choice`, `field`, `acknowledge`.
 - [x] `packages/core/src/parts.ts`: `draftToDoc` turns today's `Draft` into parts, and `freezeDoc` freezes parts plus answers, with a test that it gives the same lines and totals as `freeze`.
-- [ ] The service takes a document of parts: `create`, `revise` and `freeze` on `Doc` and `Answers`, with the old proposal going through `draftToDoc`.
+- [x] The service takes a document of parts: `create`, `revise`, `preview` and `freeze` work on `Doc` and `Answers`, and the older proposal shape goes through `draftToDoc`. Freezing refuses a wrong answer (`bad_pick`) and anything still unanswered (`unanswered`).
+- [x] The PDF is drawn from frozen parts (`FrozenDoc`), so choices, fields and ticked statements are on the signed pages.
+- [x] The demo's live page is drawn from parts: the reader picks, fills in and ticks in place, sees how many things are left, and a refused answer is named under its part while the rest are kept.
+- [x] The business side can write or revise a document as parts (JSON, the way an agent would), with every problem listed.
 - [ ] Give the schema file an `$id` once it has a public address.
-- [ ] The PDF is drawn from frozen parts (`FrozenDoc`), so choices, fields and acknowledgements appear on the signed pages.
 
-Then slice 3 draws the live page from the same parts, which is the first thing the target demo needs.
+What is left of the target demo is in slice 3 (what changed since the reader last looked, the document as data) and slice 5 (the stages after signing).
 
 ## The mailer
 

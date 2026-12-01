@@ -5,7 +5,7 @@
 
 import { randomBytes } from "node:crypto";
 
-import type { Draft, DraftInput, Item } from "@yesdoc/core";
+import type { Doc, DocInput, Draft, DraftInput, Item } from "@yesdoc/core";
 
 import { html, type Html } from "./html.ts";
 
@@ -272,4 +272,78 @@ export function draftFields(fields: Fields): Html {
       ${area(fields, "terms", "Terms")}
       ${area(fields, "notices", "Required notices", "One per line, such as a cancellation right. They are printed in full on the PDF.")}
     </section>`;
+}
+
+/** The proposal a document of parts came from, when the form could have
+ * written it: an opening note, one set of lines, terms, then notices. Any
+ * other document is revised as parts instead. */
+export function docToDraft(doc: Doc): DraftInput | undefined {
+  const parts = [...doc.parts];
+  const draft: DraftInput = {
+    title: doc.title,
+    from: doc.from,
+    to: doc.to,
+    date: doc.date,
+    items: [],
+    taxBps: doc.tax?.bps ?? 0,
+    currency: doc.currency,
+    signers: doc.signers,
+  };
+  if (doc.tax?.label) draft.taxLabel = doc.tax.label;
+  if (parts[0]?.kind === "text") draft.intro = (parts.shift() as { text: string }).text;
+  const lines = parts.shift();
+  if (lines?.kind !== "lines" || lines.title) return undefined;
+  draft.items = lines.items;
+  if (parts[0]?.kind === "heading" && parts[0].text === "Terms" && parts[1]?.kind === "text") {
+    draft.terms = parts[1].text;
+    parts.splice(0, 2);
+  }
+  if (parts.some((part) => part.kind !== "notice" || part.text.includes("\n"))) return undefined;
+  if (parts.length) draft.notices = parts.map((part) => (part as { text: string }).text);
+  return draft;
+}
+
+/** A filled-in document of parts, with a question, fields and a statement to
+ * tick: the kinds of part the proposal form has no boxes for. */
+export function sampleDoc(today: string): DocInput {
+  return {
+    yesdoc: 1,
+    title: "Listing proposal: 12 Elm Street",
+    from: { name: "Dana Okafor Realty", email: "dana@example.com" },
+    to: { name: "Sam Rivera", address: "12 Elm Street" },
+    date: today,
+    currency: "CAD",
+    tax: { bps: 500, label: "GST" },
+    parts: [
+      { kind: "text", id: "intro", text: "Thanks for showing me the house. Here is how I would bring it to market. Pick what suits you and fill in the few things I need from you." },
+      { kind: "heading", id: "h-marketing", text: "Marketing" },
+      {
+        kind: "lines",
+        id: "marketing",
+        items: [
+          { id: "photos", text: "Professional photography", qty: 1, unitCents: 45000 },
+          { id: "pkg-standard", text: "Standard listing package", qty: 1, unitCents: 0, kind: "choice", group: "Package", on: true },
+          { id: "pkg-premium", text: "Premium package with video and a floor plan", qty: 1, unitCents: 120000, kind: "choice", group: "Package" },
+          { id: "staging", text: "Staging", qty: 2, unit: "rooms", unitCents: 30000, kind: "optional", qtyRange: { min: 1, max: 6 } },
+        ],
+      },
+      { kind: "heading", id: "h-you", text: "What I need from you" },
+      {
+        kind: "choice",
+        id: "open-house",
+        ask: "Would you like an open house in the first week?",
+        options: [
+          { id: "yes", text: "Yes, on the first weekend" },
+          { id: "no", text: "No open house" },
+        ],
+      },
+      { kind: "field", id: "list-date", ask: "What day would you like to list?", type: "date", min: today },
+      { kind: "field", id: "keys", ask: "How many keys can you leave with me?", type: "number", min: 1, max: 5 },
+      { kind: "field", id: "notes", ask: "Anything I should know about the house?", type: "text", required: false, maxLength: 500 },
+      { kind: "heading", id: "h-terms", text: "Terms" },
+      { kind: "text", id: "terms", text: "Marketing costs are billed when the listing goes live. This proposal is good for 30 days." },
+      { kind: "acknowledge", id: "ack-costs", text: "I understand the marketing costs are due whether or not the house sells." },
+    ],
+    signers: [{ id: "s1", name: "Sam Rivera", email: "sam@example.com" }],
+  };
 }

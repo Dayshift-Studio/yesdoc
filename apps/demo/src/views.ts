@@ -1,7 +1,7 @@
 // The page bodies. Nothing here decides anything: each function draws what
 // the handlers in app.ts hand it.
 
-import { maskEmail, money, type DocNode, type DocState, type Draft, type Frozen, type LogCheck, type LogLine } from "@yesdoc/core";
+import { maskEmail, money, type Answers, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Problem, type ShownDoc } from "@yesdoc/core";
 
 import { draftFields, type Fields } from "./draft-form.ts";
 import { html, paragraphs, when, type Html } from "./html.ts";
@@ -97,7 +97,7 @@ export function draftForm(options: { fields: Fields; error?: string; revise?: { 
   const { fields, revise } = options;
   return html`<div class="head">
       <h1>${revise ? `Revise ${revise.title}` : "New document"}</h1>
-      ${revise ? html`<a class="button quiet" href="/business/d/${revise.docId}">Back</a>` : html`<a class="button quiet" href="/business/new?sample=1">Fill in a sample</a>`}
+      ${revise ? html`<a class="button quiet" href="/business/d/${revise.docId}">Back</a>` : html`<span class="actions"><a class="button quiet" href="/business/new?sample=1">Fill in a sample</a> <a class="button quiet" href="/business/new?parts=sample">Write it as parts</a></span>`}
     </div>
     ${notice("error", options.error)}
     <form method="post" action="${revise ? `/business/d/${revise.docId}/revise` : "/business/new"}" class="draft">
@@ -142,8 +142,39 @@ function describe(line: LogLine): string {
   }
 }
 
+/** The page for writing a document as parts, the way an agent would. */
+export function jsonForm(options: { json: string; note?: string; problems?: string[]; revise?: { docId: string; title: string; rev: number }; mails: boolean }): Html {
+  const { revise } = options;
+  return html`<div class="head">
+      <h1>${revise ? `Revise ${revise.title}` : "New document from parts"}</h1>
+      ${revise ? html`<a class="button quiet" href="/business/d/${revise.docId}">Back</a>` : html`<a class="button quiet" href="/business/new">Use the proposal form</a>`}
+    </div>
+    ${
+      options.problems?.length
+        ? html`<div class="notice error" role="alert"><p>${options.problems.length === 1 ? "One thing to fix:" : `${options.problems.length} things to fix:`}</p><ul>${options.problems.map((p) => html`<li>${p}</li>`)}</ul></div>`
+        : ""
+    }
+    <form method="post" action="${revise ? `/business/d/${revise.docId}/revise` : "/business/new"}" class="draft">
+      <section class="card">
+        <h2>The document</h2>
+        <p class="hint">This is what an agent writes: a list of parts from the yesdoc schema. Parts can be a heading, text, a notice, priced lines, a choice, a field to fill in, or a statement to acknowledge. Leave out "id": it is set when you send.</p>
+        <label class="field"><span>Document, as JSON</span><textarea name="json" rows="28" class="code" spellcheck="false" required>${options.json}</textarea></label>
+      </section>
+      <section class="card">
+        <h2>${revise ? "Send the revision" : "Send"}</h2>
+        ${
+          revise
+            ? html`<label class="field"><span>What changed, in a line</span><input name="note" value="${options.note ?? ""}" required></label>`
+            : html`<label class="field"><span>Note for your own record</span><input name="note" value="${options.note ?? ""}"></label>`
+        }
+        <p class="hint">${options.mails ? "The signer gets an email with their link." : "No mail service is set, so nothing is emailed. You get the link to share yourself."}</p>
+        <p><button name="send" value="1">${revise ? "Send revision" : "Send"}</button></p>
+      </section>
+    </form>`;
+}
+
 export function businessDoc(options: {
-  draft: Draft;
+  draft: Pick<Doc, "title" | "to" | "signers">;
   state: DocState;
   link: string;
   /** The total in words, e.g. "$4,200.00 as it starts". */
@@ -209,48 +240,62 @@ export function businessDoc(options: {
 
 // The signer's side.
 
-function docHeader(draft: Pick<Draft, "title" | "from" | "to" | "date">, sub: string): Html {
+function docHeader(doc: Pick<Doc, "title" | "from" | "to" | "date">, sub: string): Html {
   return html`<header class="doc-head">
-    <p class="from">${draft.from.name}</p>
-    <h1>${draft.title}</h1>
-    <p class="sub">${draft.date} · for ${draft.to.name} · ${sub}</p>
+    <p class="from">${doc.from.name}</p>
+    <h1>${doc.title}</h1>
+    <p class="sub">${doc.date} · for ${doc.to.name} · ${sub}</p>
   </header>`;
 }
 
-export type Shown = {
-  /** The server's totals for the picks on screen. */
-  frozen: Frozen;
-};
+const hasLines = (doc: { parts: { kind: string }[] }) => doc.parts.some((part) => part.kind === "lines");
+
+/** What the live page was handed by the service's preview. */
+export type Shown = { shown: ShownDoc; answers: Answers; problems: Problem[]; todo: Problem[] };
 
 export function livePage(options: {
-  draft: Draft;
+  doc: Doc;
   state: DocState;
-  shown: Shown;
+  view: Shown;
   error?: string;
   info?: string;
+  /** The reader tried to continue: what is still to answer is shown as wrong, not just as left to do. */
+  pressed?: boolean;
 }): Html {
-  const { draft, state } = options;
-  const { frozen } = options.shown;
-  const kept = new Map(frozen.lines.map((line) => [line.id, line]));
-  const currency = draft.currency;
+  const { doc, state, view } = options;
+  const { shown, answers } = view;
+  const currency = doc.currency;
   const revised = state.nodes.findLast((node) => node.kind === "revised");
+  const kept = new Map(shown.parts.flatMap((part) => (part.kind === "lines" ? part.lines : [])).map((line) => [line.id, line]));
+  const refused = new Map(view.problems.map((p) => [p.at, p.problem]));
+  const left = new Set(view.todo.map((p) => p.at));
+  const lastLines = doc.parts.findLast((part) => part.kind === "lines");
   const seen = new Set<string>();
+
+  /** What is wrong with an answer, under the part it belongs to. */
+  const wrong = (at: string, todo: string) =>
+    refused.has(at)
+      ? html`<p class="problem" role="alert">${refused.get(at)}</p>`
+      : options.pressed && left.has(at)
+        ? html`<p class="problem" role="alert">${todo}</p>`
+        : html``;
 
   const amount = (id: string, qty: number, unitCents: number) => {
     const line = kept.get(id);
     return html`<span class="amount ${line ? "" : "off"}">${money(line ? line.cents : qty * unitCents, currency)}</span>`;
   };
-  const detail = (item: Draft["items"][number]) => {
+  type Item = Extract<Doc["parts"][number], { kind: "lines" }>["items"][number];
+  const detail = (item: Item) => {
     const qty = kept.get(item.id)?.qty ?? item.qty;
     const each = `${money(item.unitCents, currency)} each`;
     if (item.qtyRange)
       return html`<span class="detail"><label>How many${item.unit ? html` ${item.unit}` : ""}
         <input type="number" name="qty.${item.id}" value="${qty}" min="${item.qtyRange.min}" max="${item.qtyRange.max}" step="1" inputmode="numeric"></label>
-        <span>${item.qtyRange.min} to ${item.qtyRange.max}, ${each}</span></span>`;
+        <span>${item.qtyRange.min} to ${item.qtyRange.max}, ${each}</span>${wrong(`qty.${item.id}`, "")}</span>`;
     return item.qty === 1 && !item.unit ? html`` : html`<span class="detail">${item.qty}${item.unit ? ` ${item.unit}` : ""} at ${each}</span>`;
   };
-
-  const rows = draft.items.map((item) => {
+  const allItems = doc.parts.flatMap((part) => (part.kind === "lines" ? part.items : []));
+  const row = (item: Item) => {
     const kind = item.kind ?? "fixed";
     const qty = kept.get(item.id)?.qty ?? item.qty;
     if (kind === "fixed")
@@ -266,45 +311,104 @@ export function livePage(options: {
     const group = item.group ?? "";
     if (seen.has(group)) return html``;
     seen.add(group);
-    const choices = draft.items.filter((other) => other.kind === "choice" && other.group === group);
+    const choices = allItems.filter((other) => other.kind === "choice" && other.group === group);
     return html`<li class="item group">
       <fieldset>
         <legend>${group}: pick one</legend>
         <ul>
           ${choices.map(
             (choice) => html`<li class="item pick">
-              <span class="what"><label class="tick"><input type="radio" name="choice.${group}" value="${choice.id}" ${kept.has(choice.id) ? html`checked` : ""}> <span class="text">${choice.text}</span></label>${detail(choice)}</span>
+              <span class="what"><label class="tick"><input type="radio" name="group.${group}" value="${choice.id}" ${kept.has(choice.id) ? html`checked` : ""}> <span class="text">${choice.text}</span></label>${detail(choice)}</span>
               ${amount(choice.id, kept.get(choice.id)?.qty ?? choice.qty, choice.unitCents)}
             </li>`,
           )}
         </ul>
       </fieldset>
     </li>`;
+  };
+  const taxRate = ((doc.tax?.bps ?? 0) / 100).toFixed(2).replace(/\.?0+$/, "");
+  const totals = html`<div id="totals" aria-live="polite">
+    <dl class="totals">
+      <div><dt>Subtotal</dt><dd>${money(shown.subtotalCents, currency)}</dd></div>
+      ${doc.tax ? html`<div><dt>${doc.tax.label ?? "Tax"} (${taxRate}%)</dt><dd>${money(shown.taxCents, currency)}</dd></div>` : ""}
+      <div class="total"><dt>Total${currency === "CAD" || currency === "USD" ? ` (${currency})` : ""}</dt><dd>${money(shown.totalCents, currency)}</dd></div>
+    </dl>
+  </div>`;
+
+  const parts = doc.parts.map((part) => {
+    switch (part.kind) {
+      case "heading":
+        return html`<h2 class="part-heading">${part.text}</h2>`;
+      case "text":
+        return html`<div class="part-text">${paragraphs(part.text)}</div>`;
+      case "notice":
+        return html`<p class="required-notice">${part.text}</p>`;
+      case "lines":
+        return html`${part.title ? html`<h3 class="lines-title">${part.title}</h3>` : ""}
+          <ul class="items">${part.items.map(row)}</ul>
+          ${part === lastLines ? totals : ""}`;
+      case "choice": {
+        const picked = answers.choice?.[part.id] ?? part.picked;
+        const at = `choice.${part.id}`;
+        return html`<fieldset class="ask ${left.has(at) ? "open" : ""}" id="p-${part.id}">
+          <legend>${part.ask}</legend>
+          ${part.options.map(
+            (option) => html`<label class="tick"><input type="radio" name="choice.${part.id}" value="${option.id}" ${picked === option.id ? html`checked` : ""} required> <span class="text">${option.text}</span></label>`,
+          )}
+          ${wrong(at, "Pick one to continue.")}
+        </fieldset>`;
+      }
+      case "field": {
+        const at = `field.${part.id}`;
+        const value = answers.field?.[part.id] ?? "";
+        const needed = part.required !== false;
+        const name = `field.${part.id}`;
+        const control =
+          part.type === "text"
+            ? (part.maxLength ?? 2000) > 120
+              ? html`<textarea name="${name}" rows="3" maxlength="${part.maxLength ?? 2000}" ${needed ? html`required` : ""}>${value}</textarea>`
+              : html`<input name="${name}" value="${value}" maxlength="${part.maxLength ?? 2000}" ${needed ? html`required` : ""}>`
+            : part.type === "number"
+              ? html`<input type="number" name="${name}" value="${value}" step="1" inputmode="numeric" ${part.min !== undefined ? html`min="${part.min}"` : ""} ${part.max !== undefined ? html`max="${part.max}"` : ""} ${needed ? html`required` : ""}>`
+              : html`<input type="date" name="${name}" value="${value}" ${part.min ? html`min="${part.min}"` : ""} ${part.max ? html`max="${part.max}"` : ""} ${needed ? html`required` : ""}>`;
+        return html`<div class="ask ${left.has(at) ? "open" : ""}" id="p-${part.id}">
+          <label class="field"><span>${part.ask}${needed ? "" : html` <em>optional</em>`}</span>${control}</label>
+          ${wrong(at, "Fill this in to continue.")}
+        </div>`;
+      }
+      case "acknowledge": {
+        const at = `ack.${part.id}`;
+        return html`<div class="ask ack ${left.has(at) ? "open" : ""}" id="p-${part.id}">
+          <label class="check"><input type="checkbox" name="ack.${part.id}" value="1" ${answers.ack?.[part.id] ? html`checked` : ""} required> <span>${part.text}</span></label>
+          ${wrong(at, "Tick this to continue.")}
+        </div>`;
+      }
+    }
   });
-  const canPick = draft.items.some((item) => (item.kind ?? "fixed") !== "fixed" || item.qtyRange);
-  const taxRate = (draft.taxBps / 100).toFixed(2).replace(/\.?0+$/, "");
+  const canPick = allItems.some((item) => (item.kind ?? "fixed") !== "fixed" || item.qtyRange);
+  const asks = doc.parts.filter((part) => part.kind === "choice" || part.kind === "field" || part.kind === "acknowledge").length;
+  const todo = view.todo.length;
 
   return html`<article class="paper">
-    ${docHeader(draft, state.rev > 1 ? `revision ${state.rev}` : "not signed yet")}
-    ${revised && revised.kind === "revised" ? html`<p class="notice info"><strong>Revised ${when(revised.at)}.</strong> ${draft.from.name} says: ${revised.note}</p>` : ""}
+    ${docHeader(doc, state.rev > 1 ? `revision ${state.rev}` : "not signed yet")}
+    ${revised && revised.kind === "revised" ? html`<p class="notice info"><strong>Revised ${when(revised.at)}.</strong> ${doc.from.name} says: ${revised.note}</p>` : ""}
     ${notice("info", options.info)}${notice("error", options.error)}
-    ${paragraphs(draft.intro)}
     <form method="get" action="/d/${state.docId}" id="picks" data-live>
       <input type="hidden" name="picked" value="1">
       <input type="hidden" name="rev" value="${state.rev}">
-      <ul class="items">${rows}</ul>
-      <div id="totals" aria-live="polite">
-        <dl class="totals">
-          <div><dt>Subtotal</dt><dd>${money(frozen.subtotalCents, currency)}</dd></div>
-          <div><dt>${draft.taxLabel ?? "Tax"} (${taxRate}%)</dt><dd>${money(frozen.taxCents, currency)}</dd></div>
-          <div class="total"><dt>Total${currency === "CAD" || currency === "USD" ? ` (${currency})` : ""}</dt><dd>${money(frozen.totalCents, currency)}</dd></div>
-        </dl>
-      </div>
-      ${canPick ? html`<p class="update"><button class="quiet" data-update>Update the total</button></p>` : ""}
-      ${draft.terms ? html`<section class="terms"><h2>Terms</h2>${paragraphs(draft.terms)}</section>` : ""}
-      ${(draft.notices ?? []).map((text) => html`<p class="required-notice">${text}</p>`)}
+      ${parts}
+      ${canPick ? html`<p class="update"><button class="quiet" data-update formnovalidate>Update the total</button></p>` : ""}
       <div class="next">
-        <p>${canPick ? "Happy with your choices? " : ""}Next you'll see this document as a PDF, exactly as you'll sign it. Nothing is signed until you enter a code and sign.</p>
+        <div>
+          <p id="todo" aria-live="polite">${
+            asks === 0
+              ? ""
+              : todo === 0
+                ? html`<strong>Everything is answered.</strong> `
+                : html`<strong>${todo} ${todo === 1 ? "thing" : "things"} left to answer</strong> before you can continue. `
+          }</p>
+          <p>${canPick && asks === 0 ? "Happy with your choices? " : ""}Next you'll see this document as a PDF, exactly as you'll sign it. Nothing is signed until you enter a code and sign.</p>
+        </div>
         <button formmethod="post" formaction="/d/${state.docId}/freeze">Continue to sign</button>
       </div>
     </form>
@@ -312,7 +416,7 @@ export function livePage(options: {
 }
 
 export function signPage(options: {
-  frozen: Frozen;
+  frozen: FrozenDoc;
   state: DocState;
   consent: string;
   challengeId?: string;
@@ -334,7 +438,7 @@ export function signPage(options: {
     <ol class="steps">
       <li>
         <h2>Read what you're signing</h2>
-        <p>This PDF is version ${n}, with your choices and a total of <strong>${money(frozen.totalCents, frozen.currency)}</strong>. These pages are what gets sealed. <a href="${pdf}" target="_blank" rel="noopener">Open the PDF in a new tab</a> or <a href="/d/${id}?edit=1">change your choices</a>.</p>
+        <p>This PDF is version ${n}, with your answers${hasLines(frozen) ? html` and a total of <strong>${money(frozen.totalCents, frozen.currency)}</strong>` : ""}. These pages are what gets sealed. <a href="${pdf}" target="_blank" rel="noopener">Open the PDF in a new tab</a> or <a href="/d/${id}?edit=1">change your answers</a>.</p>
         <iframe class="pdf" src="${pdf}" title="${frozen.title}, version ${n}"></iframe>
       </li>
       <li>
@@ -377,13 +481,13 @@ export function signPage(options: {
   </article>`;
 }
 
-export function signedPage(options: { frozen: Frozen; state: DocState; justSigned: boolean }): Html {
+export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSigned: boolean }): Html {
   const { frozen, state } = options;
   const signed = state.signed!;
   const pdf = `/d/${state.docId}/sealed.pdf`;
   return html`<article class="paper">
     ${docHeader(frozen, `version ${signed.n}, signed`)}
-    <p class="notice ok"><strong>${options.justSigned ? "Signed. Thank you." : "This document is signed."}</strong> Version ${signed.n} was signed ${when(signed.at)} for a total of ${money(frozen.totalCents, frozen.currency)}.</p>
+    <p class="notice ok"><strong>${options.justSigned ? "Signed. Thank you." : "This document is signed."}</strong> Version ${signed.n} was signed ${when(signed.at)}${hasLines(frozen) ? ` for a total of ${money(frozen.totalCents, frozen.currency)}` : ""}.</p>
     <p>The sealed PDF holds the pages that were shown and a signature page. Keep a copy: any change to the file after sealing shows as a broken seal.</p>
     <p class="actions">
       <a class="button" href="${pdf}?download=1">Download the sealed PDF</a>

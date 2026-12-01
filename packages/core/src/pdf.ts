@@ -4,7 +4,8 @@
 // them and the pages before it are copied as they were.
 import { PDFDocument, type PDFFont, type PDFPage, rgb, StandardFonts } from "pdf-lib";
 
-import { money, type Frozen } from "./model.ts";
+import { money } from "./model.ts";
+import type { FrozenDoc } from "./parts.ts";
 
 const LETTER: [number, number] = [612, 792];
 const MARGIN = 54;
@@ -106,7 +107,7 @@ async function start(footer: string) {
 }
 
 /** The version as the signer will read it. Same version, same bytes. */
-export async function drawVersion(frozen: Frozen, versionFingerprint: string): Promise<Uint8Array> {
+export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string): Promise<Uint8Array> {
   const pen = await start(`${frozen.title} · version ${frozen.n} · ${versionFingerprint.slice(0, 16)}`);
   pen.doc.setTitle(safe(pen.regular, `${frozen.title} (version ${frozen.n})`));
 
@@ -119,52 +120,96 @@ export async function drawVersion(frozen: Frozen, versionFingerprint: string): P
   text(pen, frozen.to.name, { bold: true });
   if (frozen.to.address) text(pen, frozen.to.address);
   pen.y -= 8;
-  if (frozen.intro) text(pen, frozen.intro, { gap: 6 });
 
   const col = { qty: 380, unit: 460, total: LETTER[0] - MARGIN };
-  rule(pen);
-  room(pen, 14);
-  text(pen, "Work", { size: 8, bold: true, color: SOFT, gap: -8 * 1.4 });
-  right(pen, "Qty", col.qty, 8, true);
-  right(pen, "Each", col.unit, 8, true);
-  right(pen, "Amount", col.total, 8, true);
-  pen.y -= 8 * 1.4;
-  rule(pen, 4);
-  for (const line of frozen.lines) {
-    const lines = wrap(pen.regular, line.text, 10, 300);
-    room(pen, lines.length * 14 + 4);
-    const top = pen.y;
-    right(pen, `${line.qty}${line.unit ? ` ${line.unit}` : ""}`, col.qty);
-    right(pen, money(line.unitCents, frozen.currency), col.unit);
-    right(pen, money(line.cents, frozen.currency), col.total);
-    pen.y = top;
-    text(pen, line.text, { width: 300, gap: 4 });
-  }
-  rule(pen, 4);
   const sum = (label: string, cents: number, bold = false) => {
     room(pen, 16);
     right(pen, label, col.unit, 10, bold);
     right(pen, money(cents, frozen.currency), col.total, 10, bold);
     pen.y -= 16;
   };
-  sum("Subtotal", frozen.subtotalCents);
-  sum(`${frozen.taxLabel ?? "Tax"} (${(frozen.taxBps / 100).toFixed(2).replace(/\.?0+$/, "")}%)`, frozen.taxCents);
-  sum("Total", frozen.totalCents, true);
+  const label = (value: string) => text(pen, value, { size: 8, bold: true, color: SOFT });
+  // The totals go under the last priced lines, since they cover all of them.
+  const lastLines = frozen.parts.findLast((part) => part.kind === "lines");
 
-  if (frozen.left.length) {
-    pen.y -= 6;
-    text(pen, "Offered and left off", { size: 8, bold: true, color: SOFT });
-    for (const item of frozen.left) text(pen, item.text, { color: SOFT });
-  }
-  if (frozen.terms) {
-    pen.y -= 10;
-    text(pen, "Terms", { size: 8, bold: true, color: SOFT });
-    text(pen, frozen.terms);
-  }
-  for (const notice of frozen.notices) {
-    pen.y -= 10;
-    // Required notices are set at 12 points or more.
-    text(pen, notice, { size: 12, bold: true });
+  for (const part of frozen.parts) {
+    switch (part.kind) {
+      case "heading":
+        pen.y -= 10;
+        room(pen, 40);
+        text(pen, part.text, { size: 13, bold: true, gap: 2 });
+        break;
+      case "text":
+        text(pen, part.text, { gap: 6 });
+        break;
+      case "notice":
+        pen.y -= 10;
+        // Required notices are set at 12 points or more.
+        text(pen, part.text, { size: 12, bold: true });
+        break;
+      case "lines": {
+        rule(pen);
+        room(pen, 14);
+        text(pen, part.title ?? "Item", { size: 8, bold: true, color: SOFT, gap: -8 * 1.4 });
+        right(pen, "Qty", col.qty, 8, true);
+        right(pen, "Each", col.unit, 8, true);
+        right(pen, "Amount", col.total, 8, true);
+        pen.y -= 8 * 1.4;
+        rule(pen, 4);
+        for (const line of part.lines) {
+          const lines = wrap(pen.regular, line.text, 10, 300);
+          room(pen, lines.length * 14 + 4);
+          const top = pen.y;
+          right(pen, `${line.qty}${line.unit ? ` ${line.unit}` : ""}`, col.qty);
+          right(pen, money(line.unitCents, frozen.currency), col.unit);
+          right(pen, money(line.cents, frozen.currency), col.total);
+          pen.y = top;
+          text(pen, line.text, { width: 300, gap: 4 });
+        }
+        rule(pen, 4);
+        if (part === lastLines) {
+          sum("Subtotal", frozen.subtotalCents);
+          if (frozen.taxBps > 0 || frozen.taxLabel)
+            sum(`${frozen.taxLabel ?? "Tax"} (${(frozen.taxBps / 100).toFixed(2).replace(/\.?0+$/, "")}%)`, frozen.taxCents);
+          sum("Total", frozen.totalCents, true);
+        }
+        if (part.left.length) {
+          pen.y -= 6;
+          label("Offered and left off");
+          for (const item of part.left) text(pen, item.text, { color: SOFT });
+        }
+        pen.y -= 6;
+        break;
+      }
+      case "choice":
+        pen.y -= 4;
+        room(pen, 40);
+        label(part.ask);
+        text(pen, part.picked.text, { bold: true });
+        if (part.left.length) text(pen, `Not chosen: ${part.left.map((option) => option.text).join("; ")}`, { size: 8, color: SOFT });
+        pen.y -= 4;
+        break;
+      case "field":
+        pen.y -= 4;
+        room(pen, 40);
+        label(part.ask);
+        if (part.value === undefined) text(pen, "Left blank", { color: SOFT });
+        else text(pen, String(part.value), { bold: true });
+        pen.y -= 4;
+        break;
+      case "acknowledge": {
+        pen.y -= 4;
+        room(pen, 30);
+        // A ticked box, drawn, since the standard fonts have no check mark.
+        const top = pen.y - 2;
+        pen.page.drawRectangle({ x: MARGIN, y: top - 9, width: 9, height: 9, borderColor: INK, borderWidth: 0.8 });
+        pen.page.drawLine({ start: { x: MARGIN + 2, y: top - 5 }, end: { x: MARGIN + 4, y: top - 7.5 }, thickness: 1.2, color: INK });
+        pen.page.drawLine({ start: { x: MARGIN + 4, y: top - 7.5 }, end: { x: MARGIN + 7.5, y: top - 1.5 }, thickness: 1.2, color: INK });
+        text(pen, part.text, { x: MARGIN + 16 });
+        text(pen, "Ticked by the signer", { size: 8, color: SOFT, x: MARGIN + 16, gap: 4 });
+        break;
+      }
+    }
   }
   footers(pen);
   return pen.doc.save({ useObjectStreams: false });

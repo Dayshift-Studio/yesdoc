@@ -40,13 +40,18 @@ import {
   type CodeSender,
 } from "./codes.ts";
 import { appendLog, checkLog, nextLine, type LogCheck } from "./log.ts";
-import { freeze, money, PickError, type Draft, type Frozen, type Picks } from "./model.ts";
+import { check, checkAnswers, type Answers, type Doc, type Problem } from "@yesdoc/schema";
+
+import { money, PickError, type Draft } from "./model.ts";
+import { draftToDoc, freezeDoc, previewDoc, type FrozenDoc, type ShownDoc } from "./parts.ts";
 import { addSignaturePage, checkMark, drawVersion } from "./pdf.ts";
 import type { SealKey } from "./seal-key.ts";
 import { saveSealedPdf } from "./seal/pdf-seal.ts";
 import { LogConflict, type LogLine, type Store } from "./store.ts";
 
-/** A draft as the business writes it. The service gives it its id. */
+/** A document as the business or its agent writes it. The service gives it its id. */
+export type DocInput = Omit<Doc, "id">;
+/** A proposal in the older shape. It is turned into parts when it is sent. */
 export type DraftInput = Omit<Draft, "id">;
 
 /** A step that can't go ahead, with a code an agent can act on and a
@@ -143,9 +148,6 @@ export type ServiceOptions = {
   now?: () => Date;
 };
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
 export class SigningService {
   private readonly store: Store;
   private readonly sealKey: SealKey;
@@ -168,7 +170,7 @@ export class SigningService {
   }
 
   /** The business sends a new document. Returns its id, which is also what the link names. */
-  async create(input: DraftInput, note?: string): Promise<{ docId: string; rev: number }> {
+  async create(input: DocInput | DraftInput, note?: string): Promise<{ docId: string; rev: number }> {
     const docId = randomBytes(16).toString("base64url");
     const draft = await this.keepDraft(docId, input);
     const line = nextLine(docId, undefined, { kind: "sent", data: { rev: 1, draft, ...(note ? { note } : {}) }, at: this.now() });
@@ -178,7 +180,7 @@ export class SigningService {
 
   /** The business sends a new revision before signing. A version frozen
    * from the old revision is thrown away: the signer starts again. */
-  async revise(docId: string, input: DraftInput, note: string): Promise<{ rev: number }> {
+  async revise(docId: string, input: DocInput | DraftInput, note: string): Promise<{ rev: number }> {
     if (typeof note !== "string" || !note.trim())
       throw new YesdocError("note_needed", "Say in a line what changed, so the signer knows why there is a new revision.");
     const state = await this.state(docId);
@@ -203,28 +205,41 @@ export class SigningService {
     return fold(docId, lines);
   }
 
-  /** The draft in force. */
-  async draft(docId: string): Promise<{ draft: Draft; rev: number; state: DocState }> {
+  /** The document in force. */
+  async doc(docId: string): Promise<{ doc: Doc; rev: number; state: DocState }> {
     const state = await this.state(docId);
-    return { draft: await this.readDraft(state.draft), rev: state.rev, state };
+    return { doc: await this.readDoc(state.draft), rev: state.rev, state };
   }
 
-  /** What the live page shows for these picks: the server's totals, stored nowhere. */
-  async preview(docId: string, picks: Picks = {}): Promise<{ frozen: Frozen; fingerprint: string }> {
-    const { draft, state } = await this.draft(docId);
-    return picked(() => freeze(draft, picks, state.lastN + 1));
+  /** What the live page shows for these answers: the server's totals, stored
+   * nowhere. Answers the sender did not allow are set aside and listed in
+   * `problems`; `todo` lists what is still to answer before signing. */
+  async preview(docId: string, answers: Answers = {}): Promise<{ shown: ShownDoc; answers: Answers; problems: Problem[]; todo: Problem[] }> {
+    const { doc, state } = await this.doc(docId);
+    return previewDoc(doc, answers, state.lastN + 1);
+  }
+
+  /** A frozen version, as it was or will be signed. */
+  async version(docId: string, n: number): Promise<FrozenDoc> {
+    const stored = await this.store.getVersion(docId, n);
+    if (!stored) throw new YesdocError("not_found", `No version ${n} of ${docId}`);
+    return this.frozen(docId, n, stored.fingerprint);
   }
 
   /** The signer taps Sign. The picks become version N, drawn as the PDF the
    * signer will read and sign. `rev` is the revision the signer was looking
    * at: if the business revised since, nothing is frozen. */
-  async freeze(docId: string, rev: number, picks: Picks = {}): Promise<{ n: number; fingerprint: string; pdf: string }> {
-    const { draft, state } = await this.draft(docId);
+  async freeze(docId: string, rev: number, answers: Answers = {}): Promise<{ n: number; fingerprint: string; pdf: string }> {
+    const { doc, state } = await this.doc(docId);
     if (state.status === "signed") throw new YesdocError("signed", "This document is already signed.");
     if (rev !== state.rev)
       throw new YesdocError("revised", `The business sent revision ${state.rev}. Read it before signing.`, { rev: state.rev });
     const n = state.lastN + 1;
-    const { frozen, fingerprint: print } = picked(() => freeze(draft, picks, n));
+    const wrong = checkAnswers(doc, answers);
+    if (wrong.length) throw new YesdocError("bad_pick", wrong[0]!.problem, { problems: wrong });
+    const todo = checkAnswers(doc, answers, { complete: true });
+    if (todo.length) throw new YesdocError("unanswered", todo[0]!.problem, { todo });
+    const { frozen, fingerprint: print } = picked(() => freezeDoc(doc, answers, n));
     if (frozen.signers.length !== 1)
       throw new YesdocError("one_signer", "Several signers come in a later slice. Set one signer.");
     await this.store.putVersion({ docId, n, bytes: canonical(frozen), fingerprint: print });
@@ -399,13 +414,15 @@ export class SigningService {
 
   // Helpers.
 
-  private async keepDraft(docId: string, input: DraftInput): Promise<string> {
-    const draft = checkDraft({ ...input, id: docId });
-    return this.store.putBlob(new TextEncoder().encode(canonical(draft)));
+  private async keepDraft(docId: string, input: DocInput | DraftInput): Promise<string> {
+    const doc = checkDoc(asDoc(input, docId));
+    return this.store.putBlob(new TextEncoder().encode(canonical(doc)));
   }
 
-  private async readDraft(sha: string): Promise<Draft> {
-    return JSON.parse(new TextDecoder().decode(await this.blob(sha))) as Draft;
+  private async readDoc(sha: string): Promise<Doc> {
+    const kept = JSON.parse(new TextDecoder().decode(await this.blob(sha))) as Doc | Draft;
+    // Documents sent before parts were kept as proposals.
+    return "parts" in kept ? kept : draftToDoc(kept);
   }
 
   private async blob(sha: string): Promise<Uint8Array> {
@@ -414,10 +431,10 @@ export class SigningService {
     return bytes;
   }
 
-  private async frozen(docId: string, n: number, print: string): Promise<Frozen> {
+  private async frozen(docId: string, n: number, print: string): Promise<FrozenDoc> {
     const stored = await this.store.getVersion(docId, n);
     if (!stored || stored.fingerprint !== print) throw new Error(`Version ${n} of ${docId} is missing or changed`);
-    const frozen = JSON.parse(stored.bytes) as Frozen;
+    const frozen = JSON.parse(stored.bytes) as FrozenDoc;
     if (fingerprint(frozen) !== print) throw new Error(`Version ${n} of ${docId} does not match its fingerprint`);
     return frozen;
   }
@@ -493,7 +510,10 @@ export function fold(docId: string, lines: LogLine[]): DocState {
 }
 
 /** The sentence the signer agrees to, written by the server, not the page. */
-export function consent(frozen: Frozen): string {
+export function consent(frozen: Pick<FrozenDoc, "title" | "n" | "totalCents" | "currency" | "parts">): string {
+  // A document with no priced lines has no total to agree to.
+  if (!frozen.parts.some((part) => part.kind === "lines"))
+    return `I agree to ${frozen.title}, version ${frozen.n}, and to sign it electronically.`;
   const total = money(frozen.totalCents, frozen.currency);
   const named = frozen.currency === "CAD" || frozen.currency === "USD" ? `${total} ${frozen.currency}` : total;
   return `I agree to ${frozen.title}, version ${frozen.n}, for a total of ${named}, and to sign it electronically.`;
@@ -508,42 +528,36 @@ function picked<T>(work: () => T): T {
   }
 }
 
-/** Checks a draft's shape, so a bad draft is refused when it is sent, not
- * when the signer taps Sign. */
-export function checkDraft(draft: Draft): Draft {
-  const bad = (message: string): never => {
-    throw new YesdocError("bad_draft", message);
-  };
-  const text = (value: unknown, name: string, max = 2000) => {
-    if (typeof value !== "string" || !value.trim() || value.length > max) bad(`${name} must be text, 1 to ${max} characters`);
-  };
-  const party = (value: unknown, name: string) => {
-    if (!value || typeof value !== "object") bad(`${name} is needed`);
-    text((value as { name?: unknown }).name, `${name}.name`, 200);
-  };
-  if (!draft || typeof draft !== "object") bad("A draft is an object");
-  text(draft.title, "title", 200);
-  party(draft.from, "from");
-  party(draft.to, "to");
-  if (typeof draft.date !== "string" || !DATE.test(draft.date)) bad("date must be YYYY-MM-DD");
-  if (typeof draft.currency !== "string" || !/^[A-Z]{3}$/.test(draft.currency)) bad("currency must be a three-letter code, such as CAD");
-  if (!Array.isArray(draft.items) || draft.items.length === 0 || draft.items.length > 200) bad("items must hold 1 to 200 lines");
-  if (new Set(draft.items.map((i) => i?.id)).size !== draft.items.length) bad("Each line needs its own id");
-  for (const item of draft.items) {
-    text(item?.id, "items[].id", 64);
-    text(item?.text, `items.${item.id}.text`);
+/** A proposal in the older shape becomes parts; a document of parts gets its id. */
+function asDoc(input: DocInput | DraftInput, docId: string): Doc {
+  if (input && typeof input === "object" && !("parts" in input) && "items" in input) {
+    const draft = { ...input, id: docId } as Draft;
+    // Enough of the shape to turn it into parts; `check` says the rest.
+    if (!Array.isArray(draft.items) || (draft.notices !== undefined && !Array.isArray(draft.notices)))
+      throw new YesdocError("bad_draft", "A proposal needs a list of items.");
+    return draftToDoc(draft);
   }
-  if (!Array.isArray(draft.signers) || draft.signers.length !== 1) bad("Set exactly one signer. Several signers come in a later slice.");
-  for (const signer of draft.signers) {
-    text(signer?.name, "signers[].name", 200);
-    if (typeof signer.email !== "string" || !EMAIL.test(signer.email)) bad(`signers.${signer.id}.email must be an email address`);
+  return { ...(input as DocInput), id: docId };
+}
+
+/** Checks a document, so a bad one is refused when it is sent, not when the
+ * signer taps Sign. The error says the first thing to fix and carries all of
+ * them in `details.problems`. */
+export function checkDoc(doc: Doc): Doc {
+  const problems = check(doc);
+  if (!problems.length && doc.signers.length !== 1)
+    problems.push({ at: "signers", problem: "Set exactly one signer. Several signers come in a later slice." });
+  if (!problems.length) {
+    try {
+      // Prices and quantities must stay whole numbers when they are added up.
+      canonical(previewDoc(doc).shown);
+    } catch (error) {
+      problems.push({ at: "parts", problem: (error as Error).message });
+    }
   }
-  try {
-    // Checks the lines, groups and numbers the same way signing will.
-    canonical(draft);
-    freeze(draft, {}, 1);
-  } catch (error) {
-    bad((error as Error).message);
+  if (problems.length) {
+    const { at, problem } = problems[0]!;
+    throw new YesdocError("bad_draft", at === "(document)" ? problem : `${at}: ${problem}`, { problems });
   }
-  return draft;
+  return doc;
 }

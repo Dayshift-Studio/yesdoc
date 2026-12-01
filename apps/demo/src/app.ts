@@ -5,7 +5,7 @@
 //   The business (signed in with the business key)
 //     create, revise, list documents, read a document's log, email the link
 //   Anyone holding a document's link (/d/<id>, 128 random bits)
-//     read the draft in force, preview picks, freeze, ask for a code, sign,
+//     read the document in force, preview answers, freeze, ask for a code, sign,
 //     and download the version PDFs and the sealed PDF
 //   Anyone
 //     the check page, which answers only "version N, sealed at time T"
@@ -20,21 +20,24 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { stripTypeScriptTypes } from "node:module";
 
 import {
+  answersOf,
   consent,
   LogConflict,
   YesdocError,
   money,
-  type Draft,
-  type Frozen,
+  type Answers,
+  type Doc,
+  type DocInput,
+  type DraftInput,
   type LogLine,
   type Mailer,
-  type Picks,
+  type Problem,
   type SigningService,
   type Store,
 } from "@yesdoc/core";
 
 import type { DocIndex } from "./docs.ts";
-import { fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, sampleFields, type Fields } from "./draft-form.ts";
+import { docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, sampleDoc, sampleFields, type Fields } from "./draft-form.ts";
 import { page, type PageOptions } from "./html.ts";
 import * as views from "./views.ts";
 
@@ -168,11 +171,7 @@ export function createApp(options: AppOptions) {
   const today = () => now().toISOString().slice(0, 10);
   const linkOf = (docId: string) => `${publicUrl}/d/${docId}`;
 
-  async function frozenOf(docId: string, n: number): Promise<Frozen> {
-    const stored = await store.getVersion(docId, n);
-    if (!stored) throw new YesdocError("not_found", `No version ${n} of this document`);
-    return JSON.parse(stored.bytes) as Frozen;
-  }
+  const frozenOf = (docId: string, n: number) => service.version(docId, n);
 
   /** How many lines of a kind the log gained in the last hour. */
   const recent = (lines: LogLine[], kind: string) => {
@@ -186,39 +185,37 @@ export function createApp(options: AppOptions) {
       throw new YesdocError("slow_down", "That was asked too many times in the last hour. Wait a while, then try again.");
   }
 
-  /** The picks a submitted live page asks for. Only what the draft offers is read. */
-  function picksFrom(draft: Draft, q: URLSearchParams): Picks {
+  /** The answers a submitted live page gives. Only what the document asks is read. */
+  function answersFrom(doc: Doc, q: URLSearchParams): Answers {
     if (q.get("picked") !== "1") return {};
-    const picks: Required<Picks> = { on: {}, choice: {}, qty: {} };
-    for (const item of draft.items) {
-      const kind = item.kind ?? "fixed";
-      if (kind === "optional") picks.on[item.id] = q.get(`on.${item.id}`) === "1";
-      if (kind === "choice" && item.group) {
-        const picked = q.get(`choice.${item.group}`);
-        if (picked !== null) picks.choice[item.group] = picked;
-      }
-      if (item.qtyRange) {
-        const qty = q.get(`qty.${item.id}`);
-        if (qty !== null && qty.trim() !== "") picks.qty[item.id] = Number(qty);
-      }
+    const answers: Required<Answers> = { on: {}, group: {}, qty: {}, choice: {}, field: {}, ack: {} };
+    for (const part of doc.parts) {
+      if (part.kind === "lines")
+        for (const item of part.items) {
+          const kind = item.kind ?? "fixed";
+          if (kind === "optional") answers.on[item.id] = q.get(`on.${item.id}`) === "1";
+          if (kind === "choice" && item.group) {
+            const picked = q.get(`group.${item.group}`);
+            if (picked !== null) answers.group[item.group] = picked;
+          }
+          if (item.qtyRange) {
+            const qty = q.get(`qty.${item.id}`);
+            if (qty !== null && qty.trim() !== "") answers.qty[item.id] = Number(qty);
+          }
+        }
+      else if (part.kind === "choice") {
+        const picked = q.get(`choice.${part.id}`);
+        if (picked !== null) answers.choice[part.id] = picked;
+      } else if (part.kind === "field") {
+        const typed = q.get(`field.${part.id}`);
+        if (typed !== null && typed.trim() !== "")
+          answers.field[part.id] = part.type === "number" ? Number(typed) : part.type === "date" ? typed.trim() : typed.replace(/\r\n/g, "\n");
+      } else if (part.kind === "acknowledge" && q.get(`ack.${part.id}`) === "1") answers.ack[part.id] = true;
     }
-    return picks;
+    return answers;
   }
 
-  /** The picks that gave a frozen version, so "change your choices" starts from them. */
-  function picksOf(draft: Draft, frozen: Frozen): Picks {
-    const kept = new Map(frozen.lines.map((line) => [line.id, line]));
-    const picks: Required<Picks> = { on: {}, choice: {}, qty: {} };
-    for (const item of draft.items) {
-      const line = kept.get(item.id);
-      if (item.kind === "optional") picks.on[item.id] = Boolean(line);
-      if (item.kind === "choice" && item.group && line) picks.choice[item.group] = item.id;
-      if (item.qtyRange && line) picks.qty[item.id] = line.qty;
-    }
-    return picks;
-  }
-
-  async function mailLink(draft: Draft, docId: string, revisedNote?: string): Promise<boolean> {
+  async function mailLink(draft: Pick<Doc, "title" | "from" | "signers">, docId: string, revisedNote?: string): Promise<boolean> {
     if (!options.links) return false;
     const signer = draft.signers[0]!;
     const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -251,31 +248,23 @@ export function createApp(options: AppOptions) {
 
   // The signer's side.
 
-  async function live(ctx: Ctx, docId: string, said: { error?: string; info?: string; picks?: Picks } = {}, status = 200) {
-    const { draft, state } = await service.draft(docId);
+  async function live(ctx: Ctx, docId: string, said: { error?: string; info?: string; answers?: Answers; pressed?: boolean } = {}, status = 200) {
+    const { doc, state } = await service.doc(docId);
     const q = ctx.url.searchParams;
     if (state.status === "signed" && state.signed) {
       const frozen = await frozenOf(docId, state.signed.n);
-      return show(ctx, 200, { title: draft.title, side: "signer", body: views.signedPage({ frozen, state, justSigned: q.has("signed") }) });
+      return show(ctx, 200, { title: doc.title, side: "signer", body: views.signedPage({ frozen, state, justSigned: q.has("signed") }) });
     }
-    const asked = said.picks ?? (q.get("picked") === "1" ? picksFrom(draft, q) : undefined);
+    const asked = said.answers ?? (q.get("picked") === "1" ? answersFrom(doc, q) : undefined);
     if (state.status === "frozen" && !asked && !q.has("edit") && !said.error) return redirect(ctx, `/d/${docId}/sign`);
-    let picks = asked ?? (state.status === "frozen" && state.version ? picksOf(draft, await frozenOf(docId, state.version.n)) : {});
-    let error = said.error;
-    let shown;
-    try {
-      shown = await service.preview(docId, picks);
-    } catch (problem) {
-      if (!(problem instanceof YesdocError) || problem.code !== "bad_pick") throw problem;
-      error ??= `${problem.message}. The choices below are back to how they started.`;
-      picks = {};
-      shown = await service.preview(docId, picks);
-    }
+    const answers = asked ?? (state.status === "frozen" && state.version ? answersOf(doc, await frozenOf(docId, state.version.n)) : {});
+    // An answer the business didn't allow is set aside and named on the page; the rest are kept.
+    const view = await service.preview(docId, answers);
     show(ctx, status, {
-      title: draft.title,
+      title: doc.title,
       side: "signer",
       scripts: ["/static/live.js"],
-      body: views.livePage({ draft, state, shown, error, info: said.info }),
+      body: views.livePage({ doc, state, view, error: said.error, info: said.info, pressed: said.pressed }),
     });
   }
 
@@ -310,17 +299,21 @@ export function createApp(options: AppOptions) {
 
   async function freezeStep(ctx: Ctx, docId: string) {
     const body = await form(ctx);
-    const { draft } = await service.draft(docId);
-    const picks = picksFrom(draft, body);
+    const { doc } = await service.doc(docId);
+    const answers = answersFrom(doc, body);
     try {
       await limit(docId, "frozen", FREEZES_PER_HOUR);
-      await service.freeze(docId, Number(body.get("rev")), picks);
+      await service.freeze(docId, Number(body.get("rev")), answers);
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
       if (problem.code === "signed") return redirect(ctx, `/d/${docId}`);
       if (problem.code === "revised")
         return live(ctx, docId, { error: "This document was revised while you were reading. Here is the newest revision: check it, then continue." }, 409);
-      return live(ctx, docId, { error: problem.message, picks: problem.code === "bad_pick" ? {} : picks }, 400);
+      if (problem.code === "unanswered")
+        return live(ctx, docId, { error: "A few things still need your answer before you continue. They are marked below.", answers, pressed: true }, 400);
+      if (problem.code === "bad_pick")
+        return live(ctx, docId, { error: "One of your answers can't be used. It is marked below.", answers, pressed: true }, 400);
+      return live(ctx, docId, { error: problem.message, answers }, 400);
     }
     redirect(ctx, `/d/${docId}/sign`);
   }
@@ -378,8 +371,8 @@ export function createApp(options: AppOptions) {
     let broken = 0;
     for (const docId of await docs.list(200)) {
       try {
-        const { draft, state } = await service.draft(docId);
-        rows.push({ docId, title: draft.title, to: draft.to.name, status: state.status, rev: state.rev, at: state.head.at });
+        const { doc, state } = await service.doc(docId);
+        rows.push({ docId, title: doc.title, to: doc.to.name, status: state.status, rev: state.rev, at: state.head.at });
       } catch (problem) {
         broken += 1;
         log(`Document ${docId} could not be read: ${(problem as Error)?.message ?? problem}`);
@@ -394,8 +387,8 @@ export function createApp(options: AppOptions) {
     if (!latest) return fields;
     try {
       // The business's own details rarely change: start from the last ones used.
-      const { from, taxBps, taxLabel, currency } = (await service.draft(latest)).draft;
-      const last = fieldsOf({ title: "", from, to: { name: "" }, date: today(), items: [], taxBps, taxLabel, currency, signers: [] });
+      const { from, tax, currency } = (await service.doc(latest)).doc;
+      const last = fieldsOf({ title: "", from, to: { name: "" }, date: today(), items: [], taxBps: tax?.bps ?? 0, taxLabel: tax?.label, currency, signers: [] });
       for (const name of ["from_name", "from_address", "from_email", "from_phone", "tax", "tax_label", "currency"]) fields[name] = last[name] ?? "";
     } catch {
       // A fresh form is fine.
@@ -412,17 +405,51 @@ export function createApp(options: AppOptions) {
     });
   }
 
-  /** Reads a submitted draft form. Draws the form again, and returns nothing, when it can't be sent yet. */
-  async function submitted(ctx: Ctx, revise?: { docId: string; title: string; rev: number }) {
+  type Revise = { docId: string; title: string; rev: number };
+  type Sent = { input: DocInput | DraftInput; note: string; again: (status: number, problems: string[]) => void };
+
+  function partsPage(ctx: Ctx, status: number, json: string, revise?: Revise, problems?: string[], note?: string) {
+    show(ctx, status, {
+      title: revise ? `Revise ${revise.title}` : "New document",
+      side: "business",
+      wide: true,
+      body: views.jsonForm({ json, revise, problems, note, mails: Boolean(options.links) }),
+    });
+  }
+
+  const asJson = (doc: Doc | DocInput) => JSON.stringify({ ...doc, id: undefined }, null, 2);
+
+  /** Reads a submitted document, from the proposal form or as parts. Draws
+   * the form again, and returns nothing, when it can't be sent yet. */
+  async function submitted(ctx: Ctx, revise?: Revise): Promise<Sent | undefined> {
     const body = await form(ctx);
     const fields: Fields = Object.fromEntries(body);
+    const note = (fields.note ?? "").trim();
+    if (body.has("json")) {
+      const json = fields.json ?? "";
+      const again = (status: number, problems: string[]) => partsPage(ctx, status, json, revise, problems, note);
+      let input: unknown;
+      try {
+        input = JSON.parse(json);
+      } catch (problem) {
+        again(400, [`This is not JSON yet: ${(problem as Error).message}`]);
+        return undefined;
+      }
+      if (!input || typeof input !== "object" || Array.isArray(input)) {
+        again(400, ["A document is one JSON object, starting with { and ending with }."]);
+        return undefined;
+      }
+      // The id is the document's address, which the service sets.
+      const { id: _id, ...rest } = input as Record<string, unknown>;
+      return { input: { parts: [], ...rest } as unknown as DocInput, note, again };
+    }
     if (body.has("more")) {
       fields.rows = String(Math.min(rowCount(fields) + 5, MAX_ROWS));
       draftPage(ctx, 200, fields, revise);
       return undefined;
     }
     try {
-      return { draft: readDraft(fields), note: (fields.note ?? "").trim(), fields };
+      return { input: readDraft(fields), note, again: (status, problems) => draftPage(ctx, status, fields, revise, problems[0]) };
     } catch (problem) {
       if (!(problem instanceof FormError)) throw problem;
       draftPage(ctx, 400, fields, revise, problem.message);
@@ -430,33 +457,38 @@ export function createApp(options: AppOptions) {
     }
   }
 
+  /** Everything the service found wrong with a document, each as a line that says where. */
+  const problemsOf = (problem: YesdocError) => {
+    const all = problem.details.problems as Problem[] | undefined;
+    return all?.length ? all.map((p) => (p.at === "(document)" ? p.problem : `${p.at}: ${p.problem}`)) : [problem.message];
+  };
+
   async function createDoc(ctx: Ctx) {
     const sent = await submitted(ctx);
     if (!sent) return;
     let docId: string;
     try {
-      ({ docId } = await service.create(sent.draft, sent.note || undefined));
+      ({ docId } = await service.create(sent.input, sent.note || undefined));
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
-      return draftPage(ctx, 400, sent.fields, undefined, problem.message);
+      return sent.again(400, problemsOf(problem));
     }
     await docs.add(docId, now().toISOString());
-    const mailed = await mailLink({ ...sent.draft, id: docId }, docId);
+    const mailed = await mailLink((await service.doc(docId)).doc, docId);
     redirect(ctx, `/business/d/${docId}?did=${options.links ? (mailed ? "sent-mailed" : "sent-unmailed") : "sent"}`);
   }
 
   async function reviseDoc(ctx: Ctx, docId: string) {
-    const { draft, state } = await service.draft(docId);
-    const revise = { docId, title: draft.title, rev: state.rev };
-    const sent = await submitted(ctx, revise);
+    const { doc, state } = await service.doc(docId);
+    const sent = await submitted(ctx, { docId, title: doc.title, rev: state.rev });
     if (!sent) return;
     try {
-      await service.revise(docId, sent.draft, sent.note);
+      await service.revise(docId, sent.input, sent.note);
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
-      return draftPage(ctx, 400, sent.fields, revise, problem.message);
+      return sent.again(400, problemsOf(problem));
     }
-    const mailed = await mailLink({ ...sent.draft, id: docId }, docId, sent.note);
+    const mailed = await mailLink((await service.doc(docId)).doc, docId, sent.note);
     redirect(ctx, `/business/d/${docId}?did=${options.links ? (mailed ? "revised-mailed" : "revised-unmailed") : "revised"}`);
   }
 
@@ -472,11 +504,16 @@ export function createApp(options: AppOptions) {
   };
 
   async function businessDoc(ctx: Ctx, docId: string) {
-    const { draft, state } = await service.draft(docId);
+    const { doc: draft, state } = await service.doc(docId);
     const { lines, check } = await service.audit(docId);
+    const priced = draft.parts.some((part) => part.kind === "lines");
     const amount = state.signed
-      ? `signed for ${money((await frozenOf(docId, state.signed.n)).totalCents, draft.currency)}`
-      : `${money((await service.preview(docId)).frozen.totalCents, draft.currency)} as it starts`;
+      ? priced
+        ? `signed for ${money((await frozenOf(docId, state.signed.n)).totalCents, draft.currency)}`
+        : "signed"
+      : priced
+        ? `${money((await service.preview(docId)).shown.totalCents, draft.currency)} as it starts`
+        : "no prices";
     show(ctx, 200, {
       title: draft.title,
       side: "business",
@@ -556,12 +593,12 @@ export function createApp(options: AppOptions) {
     if ((m = at(`/d/(${DOC_ID})/freeze`)) && method === "POST") return freezeStep(ctx, m[1]!);
     if ((m = at(`/d/(${DOC_ID})/code`)) && method === "POST") return codeStep(ctx, m[1]!);
     if ((m = at(`/d/(${DOC_ID})/v/(\\d{1,6})\\.pdf`)) && method === "GET") {
-      const { draft } = await service.draft(m[1]!);
-      return pdf(ctx, await service.versionPdf(m[1]!, Number(m[2])), `${draft.title} version ${m[2]}`);
+      const { doc } = await service.doc(m[1]!);
+      return pdf(ctx, await service.versionPdf(m[1]!, Number(m[2])), `${doc.title} version ${m[2]}`);
     }
     if ((m = at(`/d/(${DOC_ID})/sealed\\.pdf`)) && method === "GET") {
-      const { draft } = await service.draft(m[1]!);
-      return pdf(ctx, await service.sealedPdf(m[1]!), `${draft.title} signed`);
+      const { doc } = await service.doc(m[1]!);
+      return pdf(ctx, await service.sealedPdf(m[1]!), `${doc.title} signed`);
     }
 
     // The business.
@@ -579,18 +616,22 @@ export function createApp(options: AppOptions) {
       if (path === "/business" && method === "GET") return list(ctx);
       if (path === "/business/new") {
         if (method === "POST") return createDoc(ctx);
+        if (url.searchParams.has("parts")) return partsPage(ctx, 200, asJson(sampleDoc(today())));
         return draftPage(ctx, 200, url.searchParams.has("sample") ? sampleFields(today()) : await startFields());
       }
       if ((m = at(`/business/d/(${DOC_ID})`)) && method === "GET") return businessDoc(ctx, m[1]!);
       if ((m = at(`/business/d/(${DOC_ID})/revise`))) {
         if (method === "POST") return reviseDoc(ctx, m[1]!);
-        const { draft, state } = await service.draft(m[1]!);
+        const { doc, state } = await service.doc(m[1]!);
         if (state.status === "signed") return redirect(ctx, `/business/d/${m[1]}`);
-        return draftPage(ctx, 200, fieldsOf(draft), { docId: m[1]!, title: draft.title, rev: state.rev });
+        const revise = { docId: m[1]!, title: doc.title, rev: state.rev };
+        // A document the proposal form could have written goes back into the form; any other is revised as parts.
+        const draft = url.searchParams.has("parts") ? undefined : docToDraft(doc);
+        return draft ? draftPage(ctx, 200, fieldsOf(draft), revise) : partsPage(ctx, 200, asJson(doc), revise);
       }
       if ((m = at(`/business/d/(${DOC_ID})/send`)) && method === "POST") {
-        const { draft } = await service.draft(m[1]!);
-        return redirect(ctx, `/business/d/${m[1]}?did=${(await mailLink(draft, m[1]!)) ? "mailed" : "unmailed"}`);
+        const { doc } = await service.doc(m[1]!);
+        return redirect(ctx, `/business/d/${m[1]}?did=${(await mailLink(doc, m[1]!)) ? "mailed" : "unmailed"}`);
       }
     }
     throw new HttpError(404, "There is no such page.");
