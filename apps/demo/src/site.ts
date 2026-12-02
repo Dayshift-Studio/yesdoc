@@ -81,6 +81,7 @@ function livingDocument(host: string): Html {
           <div class="line added" data-stages="3 4 5" hidden>
             <span>Drone footage of the lot <em data-stages="4 5" hidden>added Dec 20</em></span>
             <span class="amount">$250.00</span>
+            <span class="note" data-stages="3" hidden><b>Sam’s assistant</b> This is the aerial video you asked Dana about on Dec 18. With GST it adds $262.50. Nothing else in the agreement changes.</span>
           </div>
         </div>
         <dl class="totals">
@@ -93,7 +94,7 @@ function livingDocument(host: string): Html {
         <label class="ask">
           <input type="checkbox" name="demo-ack">
           <span>I understand the marketing costs are due whether or not the house sells.</span>
-          <span class="note flagged"><b>Sam’s assistant</b> <i>Look at this</i> You owe this total even if the house never sells. Your last agent only charged on a sale, so this is new for you.</span>
+          <span class="note flagged" data-stages="0 1"><b>Sam’s assistant</b> <i>Look at this</i> You owe this total even if the house never sells. Your last agent only charged on a sale, so this is new for you.</span>
         </label>
 
         <div class="doc-foot" data-stages="0 1">
@@ -102,17 +103,18 @@ function livingDocument(host: string): Html {
         </div>
         <div class="signedby" data-stages="2 3 4 5" hidden>
           <p class="sig">Sam Rivera</p>
-          <p>Signed Dec 2, 2026<span data-stages="4 5" hidden>, change signed Dec 20</span> <span class="file" data-stages="2 3" hidden>Sealed PDF, version 2</span><span class="file" data-stages="4 5" hidden>Sealed PDF, version 3</span></p>
+          <p>Signed Dec 2, 2026<span data-stages="4 5" hidden>, change signed Dec 20</span> <button type="button" class="file" data-file="sealed2" data-stages="2 3" hidden>Sealed PDF, version 2</button><button type="button" class="file" data-file="sealed3" data-stages="4 5" hidden>Sealed PDF, version 3</button></p>
         </div>
         <div class="billing" data-stages="4 5" hidden>
           <h3>Billing</h3>
           <div class="lines">
             <div class="line">
-              <span>Invoice 1 <em data-stages="4" hidden>due Jan 15</em><em data-stages="5" hidden>paid Jan 9</em> <span class="file">Invoice PDF</span></span>
+              <span>Invoice 1 <em data-stages="4" hidden>due Jan 15</em><em data-stages="5" hidden>paid Jan 9</em> <button type="button" class="file" data-file="invoice">Invoice PDF</button></span>
               <span class="amount" data-n="total">$472.50</span>
+              <span class="note" data-stages="4" hidden><b>Sam’s assistant</b> This matches what you signed, drone footage included. It is due Jan 15, five days after your pay lands.</span>
             </div>
             <div class="line" data-stages="5" hidden>
-              <span>Payment recorded by Dana <span class="file">Receipt PDF</span></span>
+              <span>Payment recorded by Dana <button type="button" class="file" data-file="receipt">Receipt PDF</button></span>
               <span class="amount">−<span data-n="total">$472.50</span></span>
             </div>
           </div>
@@ -127,6 +129,10 @@ function livingDocument(host: string): Html {
         </div>
       </article>
     </div>
+    <dialog class="sheet" data-sheet aria-label="Example PDF">
+      <div class="paper" data-paper></div>
+      <form method="dialog" class="sheet-foot"><span>An example of the PDF this document keeps.</span><button class="doc-button">Close</button></form>
+    </dialog>
     <p class="demo-next">
       <span data-hint>This is a working copy. Answer as Sam, then follow the agreement through.</span>
       <button type="button" class="next" data-next>Next: Dana revises it</button>
@@ -144,27 +150,27 @@ function partsSection(): Html {
       </div>
       <div class="pairs">
         <div class="pair">
-          <p class="said"><span>You say</span>“Make staging optional, and let Sam choose how many rooms, up to six.”</p>
+          <p class="said"><span>You say</span>“Make the heated floor optional, and let Priya choose how many square feet, up to 120.”</p>
           <div class="becomes">
-            <span class="gets">Sam gets</span>
-            <label><input type="checkbox" checked> Staging <em>optional</em></label>
-            <label class="rooms">How many rooms <input type="number" min="1" max="6" value="2"></label>
+            <span class="gets">Priya gets</span>
+            <label><input type="checkbox" checked> Heated floor <em>optional</em></label>
+            <label class="rooms">How many square feet <input type="number" min="20" max="120" value="60"></label>
           </div>
         </div>
         <div class="pair">
-          <p class="said"><span>You say</span>“Ask if he wants an open house in the first week.”</p>
+          <p class="said"><span>You say</span>“Ask if she wants us to haul away the old cabinets.”</p>
           <div class="becomes">
-            <span class="gets">Sam gets</span>
-            <p>An open house in week one?</p>
-            <label><input type="radio" name="pair-open" checked> Yes, please</label>
-            <label><input type="radio" name="pair-open"> No open house</label>
+            <span class="gets">Priya gets</span>
+            <p>Haul away the old cabinets?</p>
+            <label><input type="radio" name="pair-open" checked> Yes, take them</label>
+            <label><input type="radio" name="pair-open"> No, I’m keeping them</label>
           </div>
         </div>
         <div class="pair">
-          <p class="said"><span>You say</span>“I need to know what day he wants to list.”</p>
+          <p class="said"><span>You say</span>“I need to know what day we can start.”</p>
           <div class="becomes">
-            <span class="gets">Sam gets</span>
-            <label class="stack">What day should we list? <input type="date"></label>
+            <span class="gets">Priya gets</span>
+            <label class="stack">What day can we start? <input type="date"></label>
           </div>
         </div>
       </div>
@@ -186,19 +192,19 @@ function chatSection({ connector, publicUrl }: SiteFacts): Html {
             : ""
         }
       </div>
-      <div class="thread" role="img" aria-label="A chat where an assistant drafts a listing proposal and shows it as a document to review and send">
-        <p class="bubble you">Write Sam Rivera a listing proposal for 12 Elm Street. Photography is $450. Let him choose the standard or premium package, and make staging optional.</p>
-        <p class="bubble them">Here’s the proposal for Sam. He can pick his package and choose how many rooms to stage. Want anything changed before it goes out?</p>
+      <div class="thread" role="img" aria-label="A chat where an assistant drafts a website proposal and shows it as a document to review and send">
+        <p class="bubble you">Write Northside Dental a proposal for their new website. $4,800 for the design and build. Let them choose a care plan or none, and make the photo shoot optional.</p>
+        <p class="bubble them">Here’s the proposal for Northside Dental. They can pick a care plan and add the photo shoot if they want it. Want anything changed before it goes out?</p>
         <div class="preview">
-          <p class="from">Dana Okafor Realty</p>
-          <p class="preview-title">Listing proposal: 12 Elm Street</p>
+          <p class="from">Maya Chen Design</p>
+          <p class="preview-title">Website proposal: Northside Dental</p>
           <ul>
-            <li><span>Professional photography</span><span>$450.00</span></li>
-            <li><span>Standard listing package <i>one of Package</i></span><span>$0.00</span></li>
-            <li><span>Premium package <i>one of Package</i></span><span>$1,200.00</span></li>
-            <li><span>Staging <i>optional</i> <i>client sets 1 to 6</i></span><span>2 rooms at $300.00</span></li>
+            <li><span>Website design and build</span><span>$4,800.00</span></li>
+            <li><span>No care plan <i>one of Care plan</i></span><span>$0.00</span></li>
+            <li><span>Care plan, first year <i>one of Care plan</i></span><span>$1,800.00</span></li>
+            <li><span>Team photo shoot <i>optional</i></span><span>$650.00</span></li>
           </ul>
-          <p class="preview-foot"><span>Total as it starts <b>$472.50</b></span><span class="fake-button">Review and send</span></p>
+          <p class="preview-foot"><span>Total as it starts <b>$5,040.00</b></span><span class="fake-button">Review and send</span></p>
         </div>
       </div>
     </div>
@@ -210,16 +216,16 @@ function notesSection(): Html {
     <div class="wrap split flip">
       <div class="margin" role="img" aria-label="An agreement with the reader's assistant's private notes beside three clauses">
         <div class="clause">
-          <p>The listing runs for 180 days from the day you sign. It renews for a further 90 days unless you give written notice at least 30 days before it ends.</p>
-          <p class="note flagged"><b>Your assistant</b> <i>Look at this</i> <span class="says">You start in Calgary on June 1 and wanted to be sold by then. This holds you until September, then renews itself. Ask for 90 days and no renewal.</span></p>
+          <p>A deposit of 50% is due on signing and is non-refundable. The balance is due 30 days before the event.</p>
+          <p class="note flagged"><b>Your assistant</b> <i>Look at this</i> <span class="says">The church has not confirmed June 14 yet. If your date moves, this $4,250 is gone. Ask for the deposit to carry over to a new date.</span></p>
         </div>
         <div class="clause">
-          <p>On a sale you pay a commission of 5% of the first $100,000 of the sale price and 3% of the balance, plus GST.</p>
-          <p class="note"><b>Your assistant</b> <span class="says">At your $640,000 asking price that is $21,200 plus GST. The proposal from Hale Realty last week came to $17,900 for the same services.</span></p>
+          <p>The price is based on 120 guests. Final numbers are due 21 days before the event and cannot be reduced below 120.</p>
+          <p class="note"><b>Your assistant</b> <span class="says">You have 96 yeses with replies nearly all in. You would pay for 24 empty seats, about $1,700. Ask them to set the minimum at 100.</span></p>
         </div>
         <div class="clause">
-          <p>If the property sells within 90 days after this agreement ends to anyone who viewed it during the listing, the commission is still payable.</p>
-          <p class="note flagged"><b>Your assistant</b> <i>Look at this</i> <span class="says">Your neighbours, the Lees, have already asked about buying. If they view it during the listing, you owe the full commission even if they buy after you leave. Ask to have them named as an exception.</span></p>
+          <p>The venue may substitute a comparable room if the booked room is unavailable on the day.</p>
+          <p class="note flagged"><b>Your assistant</b> <i>Look at this</i> <span class="says">You picked this place for the garden room. This lets them move you indoors with no refund. Ask for the right to cancel in full if they do.</span></p>
         </div>
       </div>
       <div class="lede">

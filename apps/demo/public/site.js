@@ -107,6 +107,76 @@ if (demo) {
     draw(true);
   });
 
+  // The PDFs the document keeps, shown as an example page instead of a download.
+  const sheet = demo.querySelector("[data-sheet]");
+  const paper = demo.querySelector("[data-paper]");
+  const el = (tag, text, cls) => {
+    const node = document.createElement(tag);
+    if (text) node.textContent = text;
+    if (cls) node.className = cls;
+    return node;
+  };
+  function rows(withDrone) {
+    const values = sums();
+    const list = [["Professional photography", show(values.photo)]];
+    if (demo.querySelector('[name="demo-package"]:checked')?.value === "premium") list.push(["Premium package with video and a floor plan", "$1,200.00"]);
+    else list.push(["Standard listing package", "$0.00"]);
+    if (demo.querySelector('[name="demo-staging"]').checked) list.push([`Staging, ${rooms.value} rooms`, show(values.staging)]);
+    if (withDrone) list.push(["Drone footage of the lot", "$250.00"]);
+    const cents = list.reduce((sum, [, amount]) => sum + Math.round(Number(amount.replace(/[$,]/g, "")) * 100), 0);
+    const tax = Math.round(cents * 0.05);
+    return { list, subtotal: show(cents), tax: show(tax), total: show(cents + tax) };
+  }
+  function table(data, last) {
+    const box = el("div", "", "paper-rows");
+    for (const [what, amount] of [...data.list, ["Subtotal", data.subtotal], ["GST (5%)", data.tax], ...last]) {
+      const row = el("p");
+      row.append(el("span", what), el("span", amount));
+      box.append(row);
+    }
+    box.lastChild.className = "sum";
+    return box;
+  }
+  const SHEETS = {
+    sealed2: () => sealed(false, "Version 2", "Signed by Sam Rivera on Dec 2, 2026"),
+    sealed3: () => sealed(true, "Version 3", "Signed Dec 2, 2026. Change signed Dec 20, 2026"),
+    invoice() {
+      const data = rows(true);
+      return [el("p", "Dana Okafor Realty", "paper-from"), el("h3", "Invoice 1"), el("p", "To Sam Rivera, for 12 Elm Street. Issued Jan 4, 2027. Due Jan 15, 2027.", "paper-meta"), table(data, [["Amount due", data.total]])];
+    },
+    receipt() {
+      const data = rows(true);
+      const box = el("div", "", "paper-rows");
+      for (const [what, amount] of [["Invoice 1", data.total], ["Paid Jan 9, 2027", "−" + data.total], ["Balance", "$0.00"]]) {
+        const row = el("p");
+        row.append(el("span", what), el("span", amount));
+        box.append(row);
+      }
+      box.lastChild.className = "sum";
+      return [el("p", "Dana Okafor Realty", "paper-from"), el("h3", "Receipt"), el("p", "For Sam Rivera, 12 Elm Street. Payment recorded by Dana Okafor Realty.", "paper-meta"), box, el("p", "Paid in full", "stamp")];
+    },
+  };
+  function sealed(withDrone, version, signedLine) {
+    const data = rows(withDrone);
+    return [
+      el("p", "Dana Okafor Realty", "paper-from"),
+      el("h3", "Listing proposal: 12 Elm Street"),
+      el("p", `For Sam Rivera. ${version}.`, "paper-meta"),
+      table(data, [["Total (CAD)", data.total]]),
+      el("p", "☑ I understand the marketing costs are due whether or not the house sells.", "paper-ack"),
+      el("p", "Sam Rivera", "sig"),
+      el("p", signedLine + ", with a one-time code sent to his email.", "paper-meta"),
+      el("p", "Sealed. Any change to this file breaks the seal.", "stamp"),
+    ];
+  }
+  demo.addEventListener("click", (event) => {
+    const file = event.target.closest("[data-file]");
+    if (file) {
+      paper.replaceChildren(...SHEETS[file.dataset.file]());
+      sheet.showModal();
+    } else if (event.target === sheet) sheet.close();
+  });
+
   steps[0].classList.add("now");
   draw(false);
 }
