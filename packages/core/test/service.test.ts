@@ -759,3 +759,32 @@ test("a form is signed on its own pages: each signer's marks at their places, th
   assert.match(words.split("\f")[1]!, /Dec 1, 2026/);
   assert.match(words.split("\f")[1]!, /Pat Olson · signed with yesdoc/);
 });
+
+test("a fillable form signs and seals cleanly, with its filled-in fields kept", async () => {
+  const { service, lastCode } = setup();
+  const { fillableForm } = await import("./form-fixture.ts");
+  const up = await service.upload(await fillableForm());
+  const spot = (name: string) => {
+    const { page, x, y, w, h } = up.spots.find((one) => one.field === name)!;
+    return { page, x, y, w, h };
+  };
+  const { docId } = await service.create({
+    yesdoc: 1,
+    title: "Purchase contract",
+    from: { name: "Northwind Realty" },
+    to: { name: "Sam Rivera" },
+    date: "2026-12-02",
+    currency: "CAD",
+    parts: [{ kind: "text", id: "what", text: "You offer $450,000 for 40 Sample Avenue." }],
+    signers: [{ id: "sam", name: "Sam Rivera", email: "sam@example.com" }],
+    form: { pdf: up.pdf, places: [{ signer: "sam", kind: "signature", ...spot("Buyer1Signature") }, { signer: "sam", kind: "date", ...spot("Buyer1_Date_Signed") }] },
+  });
+  await service.freeze(docId, 1, {});
+  const request = await service.requestCode(docId, 1);
+  await service.sign(docId, { challengeId: request.challengeId, code: lastCode(), typedName: "Sam Rivera", mark, agree: true });
+  const sealed = await service.sealedPdf(docId);
+  assert.equal((await service.check(sealed)).seal, "intact");
+  const words = await text(sealed);
+  assert.match(words, /\$450,000\.00/);
+  assert.match(words, /Sam Rivera · signed with yesdoc/);
+});
