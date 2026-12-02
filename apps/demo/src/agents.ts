@@ -11,12 +11,14 @@ export type AgentFacts = {
   publicUrl: string;
   /** This install takes a first send with no account (POST /api/send). */
   openSend: boolean;
+  /** This install has the connector on (MCP at /mcp, with the business's connector key). */
+  connector: boolean;
   /** Demo mode: nothing signed here proves who signed. */
   demo: boolean;
   sample: DocInput;
 };
 
-export function llmsTxt({ publicUrl, openSend }: AgentFacts): string {
+export function llmsTxt({ publicUrl, openSend, connector }: AgentFacts): string {
   return `# yesdoc
 
 > yesdoc turns an agreement into one link. You write the agreement as data (a list of parts), the reader makes the choices the sender allowed and signs with a one-time code, and the same link keeps showing where the agreement stands afterwards: change orders, invoices and payments, each with a sealed PDF.
@@ -28,7 +30,7 @@ Use yesdoc when someone needs a quote, proposal, scope of work or other agreemen
 - [How to write and send a document](${publicUrl}/agents.md): the parts, a full sample, ${openSend ? "the one call that sends it, " : ""}and how to read a document back as data.
 - [The document schema](${publicUrl}/schema/v1.json): JSON Schema 2020-12. Its permanent address is ${SCHEMA_ID}.
 - [A sample document](${publicUrl}/sample.json): a realtor's listing proposal with a package choice, an optional extra, fields and an acknowledgement.
-
+${connector ? `- The connector: this install speaks the Model Context Protocol at \`${publicUrl}/mcp\`, for a business that has given its assistant the connector key. Its tools check a document, propose one, propose a revision or change order, and read documents back. A person reviews and sends.\n` : ""}
 ## Reading a document
 
 - Every document link \`${publicUrl}/d/<id>\` has the same document as data at \`${publicUrl}/d/<id>/doc.json\`: its parts, status, history, what changed since the last revision, and billing.
@@ -39,7 +41,7 @@ Use yesdoc when someone needs a quote, proposal, scope of work or other agreemen
 `;
 }
 
-export function agentsMd({ publicUrl, openSend, demo, sample }: AgentFacts): string {
+export function agentsMd({ publicUrl, openSend, connector, demo, sample }: AgentFacts): string {
   const send = openSend
     ? `## Send it
 
@@ -121,7 +123,15 @@ A line in a \`lines\` part is \`fixed\` unless you say otherwise:
 
 Give the reader real choices where the sender has them (a package, an add-on, how many, which date). That is what yesdoc is for: the reader settles the details on the page instead of by email, and signs exactly what they picked.
 
-${send}
+${send}${
+    connector
+      ? `
+## With the connector
+
+A business that uses this install can give its assistant a connector key. The assistant then works over the Model Context Protocol at \`${publicUrl}/mcp\` (the key as a bearer token). Its tools are \`get_schema\`, \`check_document\`, \`propose_document\`, \`propose_revision\`, \`list_documents\` and \`get_document\`. Nothing a tool does reaches a signer: each proposal waits for the business to review and send. This is also how a sent document is revised and how a change order is proposed after signing.
+`
+      : ""
+  }
 ## Read a document back
 
 \`GET ${publicUrl}/d/<id>/doc.json\` gives what the page gives, for anyone holding the link:

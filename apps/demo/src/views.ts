@@ -4,6 +4,7 @@
 import { maskEmail, money, type Answers, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Problem, type ShownDoc } from "@yesdoc/core";
 
 import { dollars, draftFields, type Fields } from "./draft-form.ts";
+import type { Proposal } from "./proposals.ts";
 import { html, paragraphs, when, type Html } from "./html.ts";
 
 const notice = (kind: "error" | "ok" | "info", text: string | undefined | null) =>
@@ -206,12 +207,25 @@ export function message(title: string, text: string, back?: { href: string; labe
 
 export type ListRow = { docId: string; title: string; to: string; status: DocState["status"]; rev: number; at: string };
 
-export function businessList(rows: ListRow[], broken: number): Html {
+export type WaitingRow = { id: string; kind: string; title: string; at: string };
+
+export function businessList(rows: ListRow[], broken: number, waiting: WaitingRow[] = [], connector = false): Html {
   return html`<div class="head">
       <h1>Documents</h1>
       <a class="button" href="/business/new">New document</a>
     </div>
     ${notice("error", broken ? `${broken} ${broken === 1 ? "document" : "documents"} could not be read and ${broken === 1 ? "is" : "are"} not listed.` : null)}
+    ${
+      waiting.length
+        ? html`<section class="card waiting">
+            <h2>From your assistant, waiting for you</h2>
+            <p class="hint">Your assistant wrote these. Nothing goes to a client until you review it and press Send.</p>
+            <ul>
+              ${waiting.map((row) => html`<li><a href="/business/proposed/${row.id}">${row.title}</a> <span class="badge">${row.kind}</span> <small>${when(row.at)}</small></li>`)}
+            </ul>
+          </section>`
+        : ""
+    }
     ${
       rows.length === 0
         ? html`<section class="card"><p>Nothing sent yet. <a href="/business/new?sample=1">Start from a sample proposal</a> to see the whole flow.</p></section>`
@@ -228,7 +242,113 @@ export function businessList(rows: ListRow[], broken: number): Html {
               )}
             </tbody>
           </table>`
-    }`;
+    }
+    ${connector ? html`<p class="hint">The connector is on: an assistant holding the connector key can read these documents and propose new ones at <code>/mcp</code>. It cannot send.</p>` : ""}`;
+}
+
+/** A document as its sender wrote it, to read before sending: what the
+ * client will see and what they will be asked. */
+function preview(doc: Doc, shown: ShownDoc): Html {
+  const cash = (amount: number) => money(amount, doc.currency);
+  const asked = (text: string) => html`<p class="asked"><span class="badge">The client answers</span> ${text}</p>`;
+  return html`<article class="paper preview">
+    ${docHeader(doc, `signed by ${doc.signers.map((signer) => `${signer.name} (${signer.email})`).join(", ")}`)}
+    ${doc.parts.map((part) => {
+      switch (part.kind) {
+        case "heading":
+          return html`<h2>${part.text}</h2>`;
+        case "text":
+          return paragraphs(part.text);
+        case "notice":
+          return html`<div class="notice info">${paragraphs(part.text)}</div>`;
+        case "lines":
+          return html`${part.title ? html`<h3>${part.title}</h3>` : ""}
+            <table class="log">
+              <tbody>
+                ${part.items.map(
+                  (item) => html`<tr>
+                    <td></td>
+                    <td>${item.qty}${item.unit ? ` ${item.unit}` : ""} at ${cash(item.unitCents)}</td>
+                    <td>
+                      ${item.text}
+                      ${item.kind === "optional" ? html`<span class="badge">Optional, starts ${item.on ? "on" : "off"}</span>` : ""}
+                      ${item.kind === "choice" ? html`<span class="badge">One of ${item.group}${item.on ? ", picked to start" : ""}</span>` : ""}
+                      ${item.qtyRange ? html`<span class="badge">Client sets ${item.qtyRange.min} to ${item.qtyRange.max}</span>` : ""}
+                    </td>
+                  </tr>`,
+                )}
+              </tbody>
+            </table>`;
+        case "choice":
+          return asked(`${part.ask} (${part.options.map((option) => (option.id === part.picked ? `${option.text}, picked to start` : option.text)).join(" / ")})`);
+        case "field":
+          return asked(`${part.ask} (${part.type}${part.required === false ? ", optional" : ""})`);
+        case "acknowledge":
+          return html`<p class="asked"><span class="badge">The client must tick</span> ${part.text}</p>`;
+      }
+    })}
+    ${
+      hasLines(doc)
+        ? html`<dl class="totals">
+            <div><dt>Subtotal</dt><dd>${cash(shown.subtotalCents)}</dd></div>
+            ${doc.tax ? html`<div><dt>${doc.tax.label ?? "Tax"}</dt><dd>${cash(shown.taxCents)}</dd></div>` : ""}
+            <div class="total"><dt>Total as it starts</dt><dd>${cash(shown.totalCents)}</dd></div>
+          </dl>`
+        : ""
+    }
+  </article>`;
+}
+
+/** What the assistant proposed, for a person to send or dismiss. */
+export function proposedPage(options: {
+  proposal: Proposal;
+  doc?: Doc;
+  view?: { shown: ShownDoc; todo: Problem[] };
+  problems: string[];
+  changed?: Change[];
+  moved: boolean;
+  mails: boolean;
+  error?: string;
+}): Html {
+  const { proposal, doc, view, changed } = options;
+  const what = { new: "a new document", revise: "a revision", change: "a change order" }[proposal.kind];
+  const send = { new: "Send to the client", revise: "Send the revision", change: "Send the change order" }[proposal.kind];
+  const waiting = proposal.status === "waiting";
+  const blocked = options.problems.length > 0 || (changed !== undefined && changed.length === 0);
+  return html`<div class="head">
+      <div>
+        <h1>${proposal.input.title}</h1>
+        <p class="sub">Your assistant proposed ${what} ${when(proposal.at)} · <a href="/business">All documents</a>${proposal.docId ? html` · <a href="/business/d/${proposal.docId}">The document it changes</a>` : ""}</p>
+      </div>
+      ${
+        waiting
+          ? html`<div class="actions">
+              ${blocked ? "" : html`<form method="post" action="/business/proposed/${proposal.id}/send"><button>${send}</button></form>`}
+              <form method="post" action="/business/proposed/${proposal.id}/dismiss"><button class="quiet">Dismiss</button></form>
+            </div>`
+          : ""
+      }
+    </div>
+    ${notice("error", options.error)}
+    ${
+      proposal.status === "sent"
+        ? html`<p class="notice ok">This was sent. <a href="/business/d/${proposal.sentDocId ?? proposal.docId}">Open the document</a>.</p>`
+        : proposal.status === "dismissed"
+          ? notice("info", "This was dismissed. Nothing was sent.")
+          : html`<p class="notice info"><strong>Nothing has been sent.</strong> Read it as the client will. ${proposal.kind === "change" ? "The signed version stands until the client signs the change. " : ""}${options.mails ? "When you send it, the client is emailed their link." : "When you send it, you get the link to share."}</p>`
+    }
+    ${options.moved && waiting ? notice("error", "The document changed after your assistant read it. Check what would change below before sending.") : ""}
+    ${options.problems.length ? html`<div class="notice error"><strong>It can't be sent as it is:</strong><ul>${options.problems.map((problem) => html`<li>${problem}</li>`)}</ul></div>` : ""}
+    ${proposal.note ? html`<section class="card"><h2>${proposal.kind === "new" ? "Note" : "What the client is told"}</h2><p>${proposal.note}</p></section>` : ""}
+    ${
+      changed
+        ? html`<section class="card">
+            <h2>What would change</h2>
+            ${changed.length ? html`<ul>${changed.map((change) => html`<li>${change.say}</li>`)}</ul>` : html`<p>Nothing: this is the same as the document in force.</p>`}
+          </section>`
+        : ""
+    }
+    ${doc && view ? html`${preview(doc, view.shown)}<p class="hint">${view.todo.length ? `The client has ${view.todo.length} ${view.todo.length === 1 ? "thing" : "things"} to answer before they can sign.` : "The client can sign without answering anything."}</p>` : ""}`;
 }
 
 /** What a form is for when it isn't a new document: a revision, or a change order to a signed one. */

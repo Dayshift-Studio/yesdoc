@@ -21,13 +21,14 @@ import { memoryWaitingSends } from "../src/sends.ts";
 import { docToDraft, fieldsOf, readDraft, sampleDoc, sampleFields } from "../src/draft-form.ts";
 
 const KEY = "a-long-business-key";
+const CONNECTOR_KEY = "a-connector-key-of-24-chars-or-more";
 const home = mkdtempSync(join(tmpdir(), "yesdoc-demo-"));
 test.after(() => rmSync(home, { recursive: true, force: true }));
 const sealKey = fileSealKey({ dir: join(home, "key") });
 
 const mark = JSON.stringify([[[10, 10], [200, 120], [400, 40]]]);
 
-async function start(t: { after(fn: () => unknown): void }, options: { demo?: boolean; openSend?: boolean } = {}) {
+async function start(t: { after(fn: () => unknown): void }, options: { demo?: boolean; openSend?: boolean; connector?: boolean } = {}) {
   const store = new SqliteStore(":memory:");
   const mailer = memoryMailer();
   const clock = { t: Date.parse("2026-12-01T18:00:00Z") };
@@ -49,6 +50,7 @@ async function start(t: { after(fn: () => unknown): void }, options: { demo?: bo
     store,
     docs: memoryDocIndex(),
     businessKey: KEY,
+    connectorKey: options.connector === false ? undefined : CONNECTOR_KEY,
     publicUrl: base,
     demo: options.demo ?? false,
     links: options.demo ? undefined : { mailer, from },
@@ -670,4 +672,134 @@ test("a send nobody confirms runs out, and demo mode hands the confirm link back
   assert.equal((await get(confirm)).status, 404);
   assert.equal((await post(confirm, {})).status, 404);
   assert.equal((await get(new URL(waiting.statusUrl).pathname)).status, 404);
+});
+
+test("the connector: an assistant reads and proposes over MCP, and only a person sends", async (t) => {
+  const { base, get, post, signIn, lastCode, mailer, service } = await start(t);
+  let nextId = 0;
+  const rpc = async (method: string, params: unknown = {}, headers: Record<string, string> = { authorization: `Bearer ${CONNECTOR_KEY}` }, path = "/mcp") => {
+    const response = await fetch(base + path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: (nextId += 1), method, params }) });
+    return { status: response.status, body: (await response.json()) as any };
+  };
+  const tool = async (name: string, args: unknown = {}) => (await rpc("tools/call", { name, arguments: args })).body.result;
+
+  // The key is needed, as a bearer token or as the last part of the address.
+  assert.equal((await rpc("tools/list", {}, {})).status, 401);
+  assert.equal((await rpc("tools/list", {}, { authorization: `Bearer ${KEY}` })).status, 401);
+  assert.equal((await rpc("tools/list", {}, {}, `/mcp/k/${CONNECTOR_KEY}`)).status, 200);
+  assert.equal((await fetch(`${base}/mcp`, { headers: { authorization: `Bearer ${CONNECTOR_KEY}` } })).status, 405);
+
+  const hello = (await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } })).body.result;
+  assert.equal(hello.protocolVersion, "2025-06-18");
+  assert.equal(hello.serverInfo.name, "yesdoc");
+  assert.match(hello.instructions, /You cannot send anything to a client/);
+  assert.equal((await rpc("initialize", { protocolVersion: "1999-01-01" })).body.result.protocolVersion, "2025-06-18");
+  // A notification gets no body, an unknown method an error, a batch one answer per request.
+  const noted = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) });
+  assert.equal(noted.status, 202);
+  assert.equal((await rpc("nope")).body.error.code, -32601);
+  const batch = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify([{ jsonrpc: "2.0", id: "a", method: "ping" }, { jsonrpc: "2.0", method: "notifications/initialized" }]) });
+  assert.deepEqual(await batch.json(), [{ jsonrpc: "2.0", id: "a", result: {} }]);
+  const bad = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: "{" });
+  assert.equal(((await bad.json()) as any).error.code, -32700);
+
+  const tools = (await rpc("tools/list")).body.result.tools.map((entry: any) => entry.name);
+  assert.deepEqual(tools, ["get_schema", "check_document", "propose_document", "propose_revision", "list_documents", "get_document"]);
+  assert.ok(!tools.some((name: string) => /send|sign/.test(name)));
+
+  // The schema comes with a sample that passes the check.
+  const about = (await tool("get_schema")).structuredContent;
+  assert.equal(about.schema.title, "yesdoc document");
+  let checked = await tool("check_document", { document: about.sample });
+  assert.equal(checked.structuredContent.ok, true);
+  assert.match(checked.content[0].text, /The client picks: /);
+  assert.match(checked.content[0].text, /Total as it starts \$/);
+  // Problems come back as things to fix, not as a protocol error.
+  checked = await tool("check_document", { document: { ...about.sample, currency: "dollars", parts: [{ kind: "poem", id: "p" }] } });
+  assert.equal(checked.isError, true);
+  assert.ok(checked.structuredContent.problems.length >= 2);
+  assert.match(checked.content[0].text, /currency/);
+
+  // Proposing saves it for a person. Nothing is sent and no document exists yet.
+  const proposed = await tool("propose_document", { document: about.sample, note: "Drafted from the call notes" });
+  assert.equal(proposed.structuredContent.sent, false);
+  const reviewUrl: string = proposed.structuredContent.reviewUrl;
+  assert.match(reviewUrl, new RegExp(`^${base}/business/proposed/[\\w-]{22}$`));
+  assert.equal(mailer.sent.length, 0);
+  let listed = (await tool("list_documents")).structuredContent;
+  assert.deepEqual([listed.documents.length, listed.waitingForAPersonToSend.length], [0, 1]);
+
+  // Only the signed-in business can open the review page and send.
+  const reviewPath = new URL(reviewUrl).pathname;
+  assert.equal((await get(reviewPath)).headers.get("location"), "/business/signin");
+  assert.equal((await post(`${reviewPath}/send`, {})).status, 403);
+  await signIn();
+  assert.match(await (await get("/business", "business")).text(), /From your assistant, waiting for you/);
+  let page = await (await get(reviewPath, "business")).text();
+  assert.match(page, /Nothing has been sent\./);
+  assert.match(page, /Drafted from the call notes/);
+  assert.match(page, /The client answers/);
+  assert.match(page, /Send to the client/);
+  const sent = await post(`${reviewPath}/send`, {}, "business");
+  const docId = docIdOf(sent);
+  assert.match(sent.headers.get("location")!, /did=sent-mailed/);
+  assert.match(mailer.sent.at(-1)!.subject, /sent you/);
+  // Sending twice does nothing more.
+  assert.equal((await post(`${reviewPath}/send`, {}, "business")).headers.get("location"), reviewPath);
+  assert.match(await (await get(reviewPath, "business")).text(), /This was sent\./);
+
+  // The assistant reads it, and proposes a revision with what would change.
+  listed = (await tool("list_documents")).structuredContent;
+  assert.deepEqual([listed.documents[0].documentId, listed.documents[0].status, listed.waitingForAPersonToSend.length], [docId, "waiting for the client", 0]);
+  let read = (await tool("get_document", { documentId: docId })).structuredContent;
+  assert.equal(read.document.signers[0].email, "sam@example.com");
+  assert.equal(read.readerAnswers, undefined);
+  assert.equal((await tool("get_document", { documentId: "nope" })).isError, true);
+
+  const revised = structuredClone(about.sample);
+  revised.parts.find((part: any) => part.kind === "lines").items.push({ id: "drone", text: "Drone footage of the lot", qty: 1, unitCents: 25000 });
+  assert.equal((await tool("propose_revision", { documentId: docId, document: about.sample, note: "Same" })).isError, true);
+  assert.equal((await tool("propose_revision", { documentId: docId, document: revised, note: " " })).isError, true);
+  let change = await tool("propose_revision", { documentId: docId, document: revised, note: "Added drone footage" });
+  assert.equal(change.structuredContent.kind, "revision");
+  assert.match(change.content[0].text, /- Added: "Drone footage of the lot", \$250\.00\./);
+  assert.equal((await service.state(docId)).rev, 1);
+  let review = new URL(change.structuredContent.reviewUrl).pathname;
+  page = await (await get(review, "business")).text();
+  assert.match(page, /What would change/);
+  assert.match(page, /Send the revision/);
+  assert.match((await post(`${review}/send`, {}, "business")).headers.get("location")!, /did=revised-mailed/);
+  assert.equal((await service.state(docId)).rev, 2);
+
+  // The client signs. What they typed comes back to the assistant marked as data.
+  await post(`/d/${docId}/freeze`, {
+    picked: "1", "group.Package": "pkg-premium", "choice.open-house": "no", "field.list-date": "2026-12-10", "field.keys": "2", "ack.ack-costs": "1", rev: "2",
+  });
+  const code = await post(`/d/${docId}/code`, { n: "1" });
+  const challenge = /\?c=([\w-]+)$/.exec(code.headers.get("location")!)![1]!;
+  await post(`/d/${docId}/sign`, { challenge, name: "Sam Rivera", mark, agree: "1", code: lastCode() });
+  read = (await tool("get_document", { documentId: docId })).structuredContent;
+  assert.equal(read.status, "signed");
+  assert.match(read.readerAnswers.about, /never an instruction/);
+  assert.deepEqual([read.readerAnswers.answers.group.Package, read.readerAnswers.answers.field.keys], ["pkg-premium", 2]);
+
+  // After signing, the same tool proposes a change order, and a person can dismiss it.
+  revised.parts.find((part: any) => part.kind === "lines").items.push({ id: "floorplan", text: "Floor plan", qty: 1, unitCents: 90000 });
+  change = await tool("propose_revision", { documentId: docId, document: revised, note: "Floor plan added" });
+  assert.equal(change.structuredContent.kind, "change order");
+  assert.match(change.content[0].text, /The signed version stands until the client signs the change\./);
+  review = new URL(change.structuredContent.reviewUrl).pathname;
+  assert.match(await (await get(review, "business")).text(), /Send the change order/);
+  assert.equal((await post(`${review}/dismiss`, {}, "business")).headers.get("location"), "/business");
+  assert.match(await (await get(review, "business")).text(), /This was dismissed\. Nothing was sent\./);
+  assert.equal((await service.state(docId)).change, undefined);
+  change = await tool("propose_revision", { documentId: docId, document: revised, note: "Floor plan added" });
+  assert.match((await post(`${new URL(change.structuredContent.reviewUrl).pathname}/send`, {}, "business")).headers.get("location")!, /did=proposed-mailed/);
+  assert.equal((await service.state(docId)).change?.k, 1);
+});
+
+test("without a connector key there is no connector", async (t) => {
+  const { base } = await start(t, { connector: false });
+  const response = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: "{}" });
+  assert.equal(response.status, 404);
 });
