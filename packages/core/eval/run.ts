@@ -12,6 +12,7 @@ import { evalForms, type EvalForm } from "./forms.ts";
 import { score, totals, type Score } from "./score.ts";
 import { signAndCheck } from "./sign.ts";
 import { decideFromEnv } from "../src/jev.ts";
+import { readForm } from "../src/form.ts";
 
 const pct = (n: number) => `${Math.round(n * 100)}%`;
 const at = (one: { page: number; kind: string; x: number; y: number }) => `${one.kind} p${one.page} (${Math.round(one.x)},${Math.round(one.y)})`;
@@ -33,17 +34,29 @@ show(scores);
 const readable = totals(scores.filter((one) => !one.needsEyes && !one.needsModel));
 console.log(`\nBy our own rules, forms in English with text and lines: found ${pct(readable.recall)} of ${readable.expected} places; ${pct(readable.precision)} of what was found is a real place.`);
 
-// With YESDOC_JEV=1 and AI_GATEWAY_API_KEY set, the same forms again with the decision model saying what each line is.
+// With YESDOC_JEV=1 and a key set (TYPESAFE_AI_API_KEY, or AI_GATEWAY_API_KEY), the same forms again with the decision model saying what each line is.
 const decide = decideFromEnv(process.env);
 if (decide) {
+  // One question first, said out loud: if the model can't be reached, readForm falls back to the rules without a word.
+  try {
+    const probe = await decide({ state: "A line on a form with the words \"Signature of Buyer\" under it.", questions: { probe: { type: "choice", instructions: "What does a person put on the line?", options: { signature: "A person signs here.", other: "Anything else." } } } });
+    console.log(`\nThe decision model answers: ${JSON.stringify(probe)}`);
+  } catch (error) {
+    console.log(`\nThe decision model could not be asked: ${error instanceof Error ? error.message : String(error)}`);
+  }
   const withModel: Score[] = [];
-  for (const form of made) withModel.push(await score(form, decide));
+  let byModel = 0;
+  for (const form of made) {
+    withModel.push(await score(form, decide));
+    if ((await readForm(form.bytes, { decide })).decidedBy === "model") byModel += 1;
+  }
+  console.log(`${byModel} of ${made.length} forms were read with the model; the rest fell back to the rules.`);
   console.log("\nThe same forms, with the decision model:");
   show(withModel);
   const all = totals(withModel.filter((one) => !one.needsEyes));
   const before = totals(scores.filter((one) => !one.needsEyes));
   console.log(`\nEvery form with text and lines: the model found ${pct(all.recall)} of ${all.expected} places (${pct(all.precision)} right); the rules alone found ${pct(before.recall)} (${pct(before.precision)} right).`);
-} else console.log("No decision model: set YESDOC_JEV=1 and AI_GATEWAY_API_KEY to score it beside the rules.");
+} else console.log("No decision model: set YESDOC_JEV=1 and TYPESAFE_AI_API_KEY (or AI_GATEWAY_API_KEY) to score it beside the rules.");
 
 console.log("\nSigning each form and checking the PDF that comes out:");
 let bad = 0;

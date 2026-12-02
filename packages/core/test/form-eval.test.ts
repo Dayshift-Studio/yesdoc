@@ -99,7 +99,18 @@ test("Jev is asked through the gateway, only when a host turns it on", async () 
   assert.deepEqual(answers, { q0: { choice: "signature", probability: 0.9 }, q1: { choice: "date", probability: 0.7 } });
   assert.equal(sent[0]!.url, "https://ai-gateway.vercel.sh/v1/evaluate");
   assert.equal((sent[0]!.init.headers as Record<string, string>).authorization, "Bearer key");
-  assert.equal(JSON.parse(String(sent[0]!.init.body)).model, "typesafe-ai/jev");
+  const body = JSON.parse(String(sent[0]!.init.body));
+  assert.equal(body.model, "typesafe-ai/jev");
+  assert.deepEqual(body.questions.q0, { type: "choice", instructions: "i", criteria: { signature: "x" } });
+  // A TypeSafe key goes to TypeSafe's own API, never to the gateway, and wins when both are set.
+  const own = decideFromEnv({ YESDOC_JEV: "1", TYPESAFE_AI_API_KEY: "ts", AI_GATEWAY_API_KEY: "key" }, (async (url: string, init: RequestInit) => {
+    sent.push({ url, init });
+    return new Response(JSON.stringify({ model: "jev-1.13.0", answers: { q0: { type: "choice", choice: "date", confidence: 1, probabilities: { date: 0.82, other: 0.18 } } } }));
+  }) as typeof fetch)!;
+  assert.deepEqual(await own({ state: "s", questions: {} }), { q0: { choice: "date", probability: 0.82 } });
+  assert.equal(sent[1]!.url, "https://api.typesafe.ai/v1/systemone");
+  assert.equal((sent[1]!.init.headers as Record<string, string>).authorization, "Bearer ts");
+  assert.equal(JSON.parse(String(sent[1]!.init.body)).model, "jev-latest");
   assert.deepEqual(readAnswer({ answer: "name" }), { choice: "name", probability: 1 });
   await assert.rejects(jevDecide({ apiKey: "k", fetch: (async () => new Response("no", { status: 500 })) as typeof fetch })({ state: "", questions: {} }));
 });
