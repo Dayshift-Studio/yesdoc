@@ -12,7 +12,7 @@ if (demo) {
   const status = demo.querySelector("[data-status]");
   const answers = [...demo.querySelectorAll(".doc input")];
   const rooms = demo.querySelector('[name="demo-rooms"]');
-  const NEXT = ["Next: Dana revises it", "Next: Sam signs", "Next: three weeks later", "Next: Sam signs the change", "Next: Sam pays", "Start again"];
+  const NEXT = ["Next: Sam asks for a change", "Next: Sam signs", "Next: three weeks later", "Next: Sam signs the change", "Next: Sam pays", "Start again"];
   const STATUS = ["not signed yet", "not signed yet", "signed Dec 2", "signed Dec 2, a change is waiting", "signed Dec 2, changed Dec 20", "signed Dec 2, changed Dec 20, paid Jan 9"];
   const hint = demo.querySelector("[data-hint]");
   const HINT = hint.textContent;
@@ -92,7 +92,7 @@ if (demo) {
     const button = event.target.closest("[data-go], [data-next]");
     if (!button) return;
     // As on a real document, the reader answers everything before signing.
-    if (button.classList.contains("doc-button") && stage < 2 && !ack.checked) {
+    if (button.classList.contains("doc-button") && button.dataset.go !== "1" && stage < 2 && !ack.checked) {
       const ask = ack.closest(".ask");
       ask.classList.remove("nudge");
       void ask.offsetWidth;
@@ -180,6 +180,17 @@ if (demo) {
   steps[0].classList.add("now");
   draw(false);
 }
+
+// A payment schedule works its dates out from the day the reader gives.
+const start = document.querySelector("[data-start]");
+start?.addEventListener("input", () => {
+  const finish = document.querySelector("[data-finish]");
+  const day = start.valueAsDate;
+  if (!day) return (finish.textContent = "21 days after the day you give");
+  day.setUTCDate(day.getUTCDate() + 21);
+  const date = day.toLocaleDateString("en-CA", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+  finish.textContent = `${date}, 21 days after the day you give`;
+});
 
 const copy = document.querySelector("[data-copy]");
 copy?.addEventListener("click", async () => {
