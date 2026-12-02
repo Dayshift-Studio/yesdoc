@@ -179,7 +179,7 @@ function chatSection({ connector, publicUrl }: SiteFacts): Html {
       <div class="lede">
         <h2>Write it where you already work.</h2>
         <p>Ask Claude or ChatGPT for an agreement the way you would ask a colleague. The draft shows up in the chat as the real document, with every option your client will see, not as a description of one.</p>
-        <p>Your assistant can propose. Only you can send. Nothing reaches a client until you have read it over and pressed the button.</p>
+        <p>Your assistant can propose. Only you can send. Nothing reaches a client until you’ve read it.</p>
         ${
           connector
             ? html`<p class="address-line">Connector address <code>${publicUrl}/mcp</code></p>`
