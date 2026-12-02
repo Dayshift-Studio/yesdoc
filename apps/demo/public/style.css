@@ -286,3 +286,9 @@ em.changed { font-style: normal; font-size: .7rem; font-weight: 600; letter-spac
 .for-ai { margin-top: 1.4rem; overflow-wrap: anywhere; }
 @media print { .for-ai, em.changed { display: none; } }
 .whats-new { margin-bottom: 1.2rem; }
+
+/* Change orders on the strip, and each signed node's sealed PDF. */
+.strip li.change { border-left-color: var(--yes); }
+.strip li.proposed { border-left-color: #ecd28f; }
+.strip li.withdrawn { opacity: .7; }
+.strip .as-it-stood { display: block; font-size: .8rem; margin-top: .15rem; }

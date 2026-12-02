@@ -234,7 +234,7 @@ export function createApp(options: AppOptions) {
     return answers;
   }
 
-  async function mailLink(draft: Pick<Doc, "title" | "from" | "signers">, docId: string, revisedNote?: string): Promise<boolean> {
+  async function mailLink(draft: Pick<Doc, "title" | "from" | "signers">, docId: string, revisedNote?: string, change = false): Promise<boolean> {
     if (!options.links) return false;
     const signer = draft.signers[0]!;
     const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -244,11 +244,15 @@ export function createApp(options: AppOptions) {
       await options.links.mailer.send({
         from: options.links.from,
         to: signer.email,
-        subject: revisedNote ? `${from} revised ${title}` : `${from} sent you ${title}`,
+        subject: change ? `${from} asks to change ${title}` : revisedNote ? `${from} revised ${title}` : `${from} sent you ${title}`,
         text: [
           `Hello ${oneLine(signer.name)},`,
           "",
-          revisedNote ? `${from} revised "${title}": ${oneLine(revisedNote)}` : `${from} sent you "${title}" to read and sign.`,
+          change
+            ? `${from} is asking to change "${title}", which you signed: ${oneLine(revisedNote ?? "")}\n\nThe link shows exactly what would change. Nothing changes unless you sign it.`
+            : revisedNote
+              ? `${from} revised "${title}": ${oneLine(revisedNote)}`
+              : `${from} sent you "${title}" to read and sign.`,
           "",
           "Open it here:",
           linkOf(docId),
@@ -276,9 +280,15 @@ export function createApp(options: AppOptions) {
     }
     const asked = said.answers ?? (q.get("picked") === "1" ? answersFrom(doc, q) : undefined);
     if (state.status === "frozen" && !asked && !q.has("edit") && !said.error) return redirect(ctx, `/d/${docId}/sign`);
-    const answers = asked ?? (state.status === "frozen" && state.version ? answersOf(doc, await frozenOf(docId, state.version.n)) : {});
+    // A change order starts from the answers the reader signed, where they still fit.
+    const before = state.status === "frozen" && state.version ? state.version.n : state.change && state.signed ? state.signed.n : undefined;
+    const answers = asked ?? (before ? answersOf(doc, await frozenOf(docId, before)) : {});
+    const told = state.change && state.signed ? await service.changeOrder(docId) : undefined;
+    const order = told && { ...told, wasTotalCents: (await frozenOf(docId, told.since)).totalCents };
     // An answer the business didn't allow is set aside and named on the page; the rest are kept.
     const view = await service.preview(docId, answers);
+    // Answers carried over from the signed version that no longer fit are dropped quietly: the reader didn't just give them.
+    if (!asked) view.problems = [];
     const seen = seenBy(ctx, state.rev);
     const changed = seen.base < state.rev ? { ...(await service.changes(docId, seen.base)), returning: seen.returning } : undefined;
     show(
@@ -289,7 +299,7 @@ export function createApp(options: AppOptions) {
         side: "signer",
         scripts: ["/static/live.js"],
         data: `/d/${docId}/doc.json`,
-        body: views.livePage({ doc, state, view, changed, dataUrl: `${linkOf(docId)}/doc.json`, error: said.error, info: said.info, pressed: said.pressed }),
+        body: views.livePage({ doc, state, view, changed, order, dataUrl: `${linkOf(docId)}/doc.json`, error: said.error, info: said.info, pressed: said.pressed }),
       },
       seenCookie(docId, seen.base, seen.latest),
     );
@@ -366,8 +376,19 @@ export function createApp(options: AppOptions) {
       })(),
       changed,
       history: state.nodes.map((node) =>
-        node.kind === "signed" ? { kind: node.kind, at: node.at, version: node.n } : { kind: node.kind, at: node.at, revision: node.rev, ...(node.note && node.kind === "revised" ? { note: node.note } : {}) },
+        node.kind === "signed"
+          ? { kind: node.kind, at: node.at, version: node.n }
+          : node.kind === "change"
+            ? { kind: "change order signed", at: node.at, changeOrder: node.k, version: node.n }
+            : node.kind === "withdrawn"
+              ? { kind: "change order withdrawn", at: node.at, changeOrder: node.k }
+              : node.kind === "proposed"
+                ? { kind: "change order proposed", at: node.at, changeOrder: node.k, revision: node.rev, note: node.note }
+                : { kind: node.kind, at: node.at, revision: node.rev, ...(node.note && node.kind === "revised" ? { note: node.note } : {}) },
       ),
+      ...(state.change && state.signed
+        ? { changeOrder: { number: state.change.k, changes: `version ${state.signed.n}`, standsUntilSigned: true, ...(await service.changeOrder(docId)) } }
+        : {}),
       ...(state.signed ? { signed: { version: state.signed.n, at: state.signed.at, sealedPdf: `${linkOf(docId)}/sealed.pdf`, sha256: state.signed.sealed } } : {}),
     };
     send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(body, null, 2));
@@ -460,7 +481,7 @@ export function createApp(options: AppOptions) {
     });
   }
 
-  type Revise = { docId: string; title: string; rev: number };
+  type Revise = views.Revise;
   type Sent = { input: DocInput | DraftInput; note: string; again: (status: number, problems: string[]) => void };
 
   function partsPage(ctx: Ctx, status: number, json: string, revise?: Revise, problems?: string[], note?: string) {
@@ -533,18 +554,20 @@ export function createApp(options: AppOptions) {
     redirect(ctx, `/business/d/${docId}?did=${options.links ? (mailed ? "sent-mailed" : "sent-unmailed") : "sent"}`);
   }
 
-  async function reviseDoc(ctx: Ctx, docId: string) {
+  async function reviseDoc(ctx: Ctx, docId: string, change = false) {
     const { doc, state } = await service.doc(docId);
-    const sent = await submitted(ctx, { docId, title: doc.title, rev: state.rev });
+    const sent = await submitted(ctx, { docId, title: doc.title, rev: state.rev, change });
     if (!sent) return;
     try {
-      await service.revise(docId, sent.input, sent.note);
+      if (change) await service.proposeChange(docId, sent.input, sent.note);
+      else await service.revise(docId, sent.input, sent.note);
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
       return sent.again(400, problemsOf(problem));
     }
-    const mailed = await mailLink((await service.doc(docId)).doc, docId, sent.note);
-    redirect(ctx, `/business/d/${docId}?did=${options.links ? (mailed ? "revised-mailed" : "revised-unmailed") : "revised"}`);
+    const mailed = await mailLink((await service.doc(docId)).doc, docId, sent.note, change);
+    const did = change ? "proposed" : "revised";
+    redirect(ctx, `/business/d/${docId}?did=${options.links ? (mailed ? `${did}-mailed` : `${did}-unmailed`) : did}`);
   }
 
   const DID: Record<string, { ok?: string; error?: string }> = {
@@ -554,6 +577,10 @@ export function createApp(options: AppOptions) {
     revised: { ok: "Revision sent. The same link now shows it." },
     "revised-mailed": { ok: "Revision sent. The signer was emailed that it changed." },
     "revised-unmailed": { error: "The revision is live on the same link, but the email about it could not be sent." },
+    proposed: { ok: "Change order sent. The same link now asks the signer to sign the change." },
+    "proposed-mailed": { ok: "Change order sent. The signer was emailed that there is a change to sign." },
+    "proposed-unmailed": { error: "The change order is live on the same link, but the email about it could not be sent." },
+    withdrawn: { ok: "Change order withdrawn. The signed version stands as it did." },
     mailed: { ok: "The signer was emailed their link." },
     unmailed: { error: "The email with the link could not be sent. Share the link below yourself." },
   };
@@ -652,6 +679,10 @@ export function createApp(options: AppOptions) {
       const { doc } = await service.doc(m[1]!);
       return pdf(ctx, await service.versionPdf(m[1]!, Number(m[2])), `${doc.title} version ${m[2]}`);
     }
+    if ((m = at(`/d/(${DOC_ID})/signed/(\\d{1,6})\\.pdf`)) && method === "GET") {
+      const { doc } = await service.doc(m[1]!);
+      return pdf(ctx, await service.sealedPdf(m[1]!, Number(m[2])), `${doc.title} version ${m[2]} signed`);
+    }
     if ((m = at(`/d/(${DOC_ID})/sealed\\.pdf`)) && method === "GET") {
       const { doc } = await service.doc(m[1]!);
       return pdf(ctx, await service.sealedPdf(m[1]!), `${doc.title} signed`);
@@ -684,6 +715,18 @@ export function createApp(options: AppOptions) {
         // A document the proposal form could have written goes back into the form; any other is revised as parts.
         const draft = url.searchParams.has("parts") ? undefined : docToDraft(doc);
         return draft ? draftPage(ctx, 200, fieldsOf(draft), revise) : partsPage(ctx, 200, asJson(doc), revise);
+      }
+      if ((m = at(`/business/d/(${DOC_ID})/change`))) {
+        if (method === "POST") return reviseDoc(ctx, m[1]!, true);
+        const { doc, state } = await service.doc(m[1]!);
+        if (state.status !== "signed") return redirect(ctx, `/business/d/${m[1]}`);
+        const revise = { docId: m[1]!, title: doc.title, rev: state.rev, change: true };
+        const draft = url.searchParams.has("parts") ? undefined : docToDraft(doc);
+        return draft ? draftPage(ctx, 200, fieldsOf(draft), revise) : partsPage(ctx, 200, asJson(doc), revise);
+      }
+      if ((m = at(`/business/d/(${DOC_ID})/withdraw`)) && method === "POST") {
+        await service.withdrawChange(m[1]!);
+        return redirect(ctx, `/business/d/${m[1]}?did=withdrawn`);
       }
       if ((m = at(`/business/d/(${DOC_ID})/send`)) && method === "POST") {
         const { doc } = await service.doc(m[1]!);

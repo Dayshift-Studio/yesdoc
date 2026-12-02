@@ -81,7 +81,7 @@ The log is the only record of where a document stands. Each step reads the log, 
 | Step | Log line | Notes |
 | --- | --- | --- |
 | `create` | `sent` | Revision 1. The document is checked here (`check` from `@yesdoc/schema`), not when the signer taps Sign. One signer for now. |
-| `revise` | `revised` | Needs a one-line note. Throws away a version waiting for a signature. Refused after signing (that is a change order). |
+| `revise` | `revised` | Needs a one-line note. Throws away a version waiting for a signature. Refused after signing: that is a change order (below). |
 | `freeze` | `frozen` | Takes the revision the signer was reading and their answers; if the business revised since, or an answer is wrong or missing, nothing is frozen. Answering again freezes N+1. |
 | `requestCode` | `code.sent`, then `code.unsent` if delivery failed | Tied to version N. At most 5 codes per version, and a failed delivery counts. The signer hears only that the code could not be sent; the reason stays in the log. |
 | `sign` | `code.wrong` or `signed` | The `signed` line must follow the log head printed on the signature page; if anything was appended while sealing, nothing counts as signed. |
@@ -119,7 +119,7 @@ Not built here yet: declining, asking the business a question, several businesse
 2. **Slice 2: parts and the schema.** `packages/schema` (MIT): the parts as a published JSON schema, and a checker whose errors say what to fix. The core freezes a version from parts plus the reader's answers. Today's proposal (`Draft` in `model.ts`) becomes one arrangement of parts, so nothing built is lost.
 3. **Slice 3 (built in the demo host): one renderer, and the document as data.** The live page and the PDF are drawn from parts, in hand-written HTML. `changes(before, after)` in `@yesdoc/schema` tells what changed between two revisions as plain sentences, each with the id of the part or line it is about. The reader's page lists what changed since they last looked and flags those spots. `/d/<id>/doc.json` serves the document, where it stands, its history and what changed, with the signer's address masked as on the page. Still open: decide on json-render.
 4. **Slice 4: the connector (MCP).** Create, preview, revise, send, read status, propose a change. The preview is drawn in the chat. Agents propose and people send; anything a reader typed reaches an agent as data. Needs a sign-in per business, so several businesses on one install lands here.
-5. **Slice 5: nodes after signing.** Change orders the client initials, invoices, payment received, and the strip of nodes.
+5. **Slice 5: nodes after signing.** Change orders are built (below). Still to do: invoices and payment received.
 6. **Slice 6: uploaded PDFs as a part (rule 12) and several signers.** What it takes to replace an e-sign seat for fixed forms.
 7. **Later:** a certificate from an authority, payments.
 
@@ -134,6 +134,23 @@ Not built here yet: declining, asking the business a question, several businesse
 - [ ] Give the schema file an `$id` once it has a public address.
 
 What is left of the target demo is slice 5 (the stages after signing).
+
+## Change orders
+
+After signing, the business can't revise. It proposes a change order, and the signed version stands until the signer signs the change.
+
+| Step | Log line | Notes |
+| --- | --- | --- |
+| `proposeChange` | `change.proposed` | Needs a signed document, no change already open, a one-line note, and a document that differs from the signed one. Numbered from 1; a withdrawn one keeps its number. |
+| `revise` | `revised` | Works on the open change as it does before signing. |
+| `withdrawChange` | `change.withdrawn` | Back to the signed version exactly. A version frozen from the change is thrown away. |
+| `freeze`, `requestCode`, `sign` | as before; `signed` carries `change: k` | The same steps as the first signature, with a fresh code. |
+
+- **The change order's pages say what it changes.** The frozen version carries `change`: the number, the version it changes, the business's notes, the changes as sentences (`changes` from `@yesdoc/schema`, signed revision to this one) and the old total. They are drawn at the top of the PDF, before the whole document as changed, so the fingerprint and the seal cover them.
+- **The consent sentence names it:** "I agree to change order 1 to X, which replaces version 1 with version 2, for a new total of ...".
+- **Every signed version keeps its sealed PDF.** `sealedPdf(docId)` is the one that stands; `sealedPdf(docId, n)` is an earlier one. The demo host serves them at `/d/<id>/signed/<n>.pdf` and links each from the strip of nodes.
+- **The reader's page** opens with what the business is asking to change, the total they signed, and a link to the version that stands. It starts from the answers they signed, where those still fit.
+- The signature page's footer is drawn only on the signature page. The pages the signer was shown are copied with nothing drawn on them (rule 2).
 
 ## The mailer
 

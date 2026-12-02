@@ -86,9 +86,11 @@ function right(pen: Pen, value: string, x: number, size = 10, bold = false) {
   pen.page.drawText(s, { x: x - font.widthOfTextAtSize(s, size), y: pen.y - size, size, font, color: INK });
 }
 
-function footers(pen: Pen) {
+/** Numbers the pages from `first` on. Pages before it are left as they are. */
+function footers(pen: Pen, first = 0) {
   const pages = pen.doc.getPages();
   pages.forEach((page, i) => {
+    if (i < first) return;
     const label = safe(pen.regular, `${pen.footer} · page ${i + 1} of ${pages.length}`);
     page.drawText(label, { x: MARGIN, y: MARGIN - 20, size: 7, font: pen.regular, color: SOFT });
   });
@@ -120,6 +122,32 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string)
   text(pen, frozen.to.name, { bold: true });
   if (frozen.to.address) text(pen, frozen.to.address);
   pen.y -= 8;
+
+  if (frozen.change) {
+    // A change order opens with what it changes, so the signed pages say it themselves.
+    const { k, since, note, changes, wasTotalCents } = frozen.change;
+    rule(pen, 6);
+    text(pen, `Change order ${k}`, { size: 14, bold: true, gap: 2 });
+    text(pen, `This changes version ${since}, which was signed. Version ${since} stands until this change order is signed. Signing it makes this document, version ${frozen.n}, the agreement.`, { gap: 6 });
+    if (note) {
+      text(pen, `${frozen.from.name} says`, { size: 8, bold: true, color: SOFT });
+      text(pen, note, { gap: 6 });
+    }
+    text(pen, "What changes", { size: 8, bold: true, color: SOFT });
+    if (changes.length === 0) text(pen, "Nothing in the document itself reads differently.");
+    for (const change of changes) {
+      room(pen, 14);
+      text(pen, "-", { x: MARGIN });
+      pen.y += 14;
+      text(pen, change, { x: MARGIN + 12 });
+    }
+    if (frozen.parts.some((part) => part.kind === "lines")) {
+      pen.y -= 4;
+      text(pen, `Total: ${money(frozen.totalCents, frozen.currency)}, was ${money(wasTotalCents, frozen.currency)} in version ${since}.`, { bold: true });
+    }
+    rule(pen, 6);
+    text(pen, `The whole document as changed (version ${frozen.n})`, { size: 8, bold: true, color: SOFT, gap: 4 });
+  }
 
   const col = { qty: 380, unit: 460, total: LETTER[0] - MARGIN };
   const sum = (label: string, cents: number, bold = false) => {
@@ -310,6 +338,7 @@ export async function addSignaturePage(shown: Uint8Array, facts: SignatureFacts)
   fact(`Log head before signing (${facts.logLength} ${facts.logLength === 1 ? "entry" : "entries"})`, facts.logHead);
   pen.y -= 6;
   text(pen, `This file is sealed by ${facts.sealedBy}. The seal makes it tamper-evident: any change after sealing shows in a PDF reader as a broken seal.${facts.verifyUrl ? ` Check it at ${facts.verifyUrl}.` : ""}`, { size: 9, color: SOFT });
-  footers(pen);
+  // The shown pages keep the footer they were read with: nothing is drawn on them.
+  footers(pen, copied.length);
   return pen.doc;
 }

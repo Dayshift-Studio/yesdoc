@@ -17,14 +17,32 @@ const STATUS: Record<DocState["status"], string> = {
 
 const badge = (status: DocState["status"]) => html`<span class="badge ${status}">${STATUS[status]}</span>`;
 
-/** The strip of nodes: where the document has been. */
-export function strip(nodes: DocNode[]): Html {
+/** The strip of nodes: where the document has been. Each signed node links
+ * to its sealed PDF, the document as it stood then. */
+export function strip(nodes: DocNode[], docId: string): Html {
+  const label = (node: DocNode) => {
+    switch (node.kind) {
+      case "sent":
+        return "Sent";
+      case "revised":
+        return `Revision ${node.rev}`;
+      case "signed":
+        return `Signed, version ${node.n}`;
+      case "proposed":
+        return `Change order ${node.k} proposed`;
+      case "withdrawn":
+        return `Change order ${node.k} withdrawn`;
+      case "change":
+        return `Change order ${node.k} signed, version ${node.n}`;
+    }
+  };
   return html`<ol class="strip">
     ${nodes.map(
       (node) => html`<li class="${node.kind}">
-        <strong>${node.kind === "sent" ? "Sent" : node.kind === "revised" ? `Revision ${node.rev}` : `Signed, version ${node.n}`}</strong>
+        <strong>${label(node)}</strong>
         ${when(node.at)}
-        ${node.kind !== "signed" && node.note ? html`<span class="note">${node.note}</span>` : ""}
+        ${"note" in node && node.note ? html`<span class="note">${node.note}</span>` : ""}
+        ${node.kind === "signed" || node.kind === "change" ? html`<a class="as-it-stood" href="/d/${docId}/signed/${node.n}.pdf">Sealed PDF of version ${node.n}</a>` : ""}
       </li>`,
     )}
   </ol>`;
@@ -93,17 +111,21 @@ export function businessList(rows: ListRow[], broken: number): Html {
     }`;
 }
 
-export function draftForm(options: { fields: Fields; error?: string; revise?: { docId: string; title: string; rev: number }; mails: boolean }): Html {
+/** What a form is for when it isn't a new document: a revision, or a change order to a signed one. */
+export type Revise = { docId: string; title: string; rev: number; change?: boolean };
+
+export function draftForm(options: { fields: Fields; error?: string; revise?: Revise; mails: boolean }): Html {
   const { fields, revise } = options;
   return html`<div class="head">
-      <h1>${revise ? `Revise ${revise.title}` : "New document"}</h1>
+      <h1>${revise ? `${revise.change ? "Change" : "Revise"} ${revise.title}` : "New document"}</h1>
       ${revise ? html`<a class="button quiet" href="/business/d/${revise.docId}">Back</a>` : html`<span class="actions"><a class="button quiet" href="/business/new?sample=1">Fill in a sample</a> <a class="button quiet" href="/business/new?parts=sample">Write it as parts</a></span>`}
     </div>
     ${notice("error", options.error)}
-    <form method="post" action="${revise ? `/business/d/${revise.docId}/revise` : "/business/new"}" class="draft">
+    ${revise?.change ? notice("info", "This document is signed. Change it below and send: the signer sees exactly what changed and signs the change. Until they do, the signed version stands.") : ""}
+    <form method="post" action="${revise ? `/business/d/${revise.docId}/${revise.change ? "change" : "revise"}` : "/business/new"}" class="draft">
       ${draftFields(fields)}
       <section class="card">
-        <h2>${revise ? "Send the revision" : "Send"}</h2>
+        <h2>${revise ? (revise.change ? "Send the change order" : "Send the revision") : "Send"}</h2>
         ${
           revise
             ? html`<label class="field"><span>What changed, in a line</span><input name="note" value="${fields.note ?? ""}" required placeholder="Added the booking form you asked about"></label>
@@ -115,7 +137,7 @@ export function draftForm(options: { fields: Fields; error?: string; revise?: { 
             ? "The signer gets an email with their link. You also get the link to share yourself."
             : "No mail service is set, so nothing is emailed. You get the link to share yourself."
         }</p>
-        <p><button name="send" value="1">${revise ? "Send revision" : "Send"}</button></p>
+        <p><button name="send" value="1">${revise ? (revise.change ? "Send change order" : "Send revision") : "Send"}</button></p>
       </section>
     </form>`;
 }
@@ -136,17 +158,21 @@ function describe(line: LogLine): string {
     case "code.wrong":
       return `A wrong code was typed, ${d.triesLeft} tries left`;
     case "signed":
-      return `Signed as "${d.typedName}"${d.ip ? ` from ${d.ip}` : ""}: version ${d.n} sealed${d.demo ? " (demo mode, no proof of who signed)" : ""}`;
+      return `${d.change ? `Change order ${d.change} signed` : "Signed"} as "${d.typedName}"${d.ip ? ` from ${d.ip}` : ""}: version ${d.n} sealed${d.demo ? " (demo mode, no proof of who signed)" : ""}`;
+    case "change.proposed":
+      return `Change order ${d.k} proposed as revision ${d.rev}: ${d.note}`;
+    case "change.withdrawn":
+      return `Change order ${d.k} withdrawn${d.discards ? ` (version ${d.discards} thrown away)` : ""}`;
     default:
       return line.kind;
   }
 }
 
 /** The page for writing a document as parts, the way an agent would. */
-export function jsonForm(options: { json: string; note?: string; problems?: string[]; revise?: { docId: string; title: string; rev: number }; mails: boolean }): Html {
+export function jsonForm(options: { json: string; note?: string; problems?: string[]; revise?: Revise; mails: boolean }): Html {
   const { revise } = options;
   return html`<div class="head">
-      <h1>${revise ? `Revise ${revise.title}` : "New document from parts"}</h1>
+      <h1>${revise ? `${revise.change ? "Change" : "Revise"} ${revise.title}` : "New document from parts"}</h1>
       ${revise ? html`<a class="button quiet" href="/business/d/${revise.docId}">Back</a>` : html`<a class="button quiet" href="/business/new">Use the proposal form</a>`}
     </div>
     ${
@@ -154,21 +180,22 @@ export function jsonForm(options: { json: string; note?: string; problems?: stri
         ? html`<div class="notice error" role="alert"><p>${options.problems.length === 1 ? "One thing to fix:" : `${options.problems.length} things to fix:`}</p><ul>${options.problems.map((p) => html`<li>${p}</li>`)}</ul></div>`
         : ""
     }
-    <form method="post" action="${revise ? `/business/d/${revise.docId}/revise` : "/business/new"}" class="draft">
+    ${revise?.change ? notice("info", "This document is signed. Change it below and send: the signer sees exactly what changed and signs the change. Until they do, the signed version stands.") : ""}
+    <form method="post" action="${revise ? `/business/d/${revise.docId}/${revise.change ? "change" : "revise"}` : "/business/new"}" class="draft">
       <section class="card">
         <h2>The document</h2>
         <p class="hint">This is what an agent writes: a list of parts from the yesdoc schema. Parts can be a heading, text, a notice, priced lines, a choice, a field to fill in, or a statement to acknowledge. Leave out "id": it is set when you send.</p>
         <label class="field"><span>Document, as JSON</span><textarea name="json" rows="28" class="code" spellcheck="false" required>${options.json}</textarea></label>
       </section>
       <section class="card">
-        <h2>${revise ? "Send the revision" : "Send"}</h2>
+        <h2>${revise ? (revise.change ? "Send the change order" : "Send the revision") : "Send"}</h2>
         ${
           revise
             ? html`<label class="field"><span>What changed, in a line</span><input name="note" value="${options.note ?? ""}" required></label>`
             : html`<label class="field"><span>Note for your own record</span><input name="note" value="${options.note ?? ""}"></label>`
         }
         <p class="hint">${options.mails ? "The signer gets an email with their link." : "No mail service is set, so nothing is emailed. You get the link to share yourself."}</p>
-        <p><button name="send" value="1">${revise ? "Send revision" : "Send"}</button></p>
+        <p><button name="send" value="1">${revise ? (revise.change ? "Send change order" : "Send revision") : "Send"}</button></p>
       </section>
     </form>`;
 }
@@ -192,9 +219,22 @@ export function businessDoc(options: {
         <h1>${draft.title}</h1>
         <p class="sub">For ${draft.to.name} · revision ${state.rev} · ${options.amount} · ${badge(state.status)}</p>
       </div>
-      ${state.status !== "signed" ? html`<a class="button" href="/business/d/${id}/revise">Revise</a>` : html`<a class="button" href="/d/${id}/sealed.pdf">Download the sealed PDF</a>`}
+      <div class="actions">
+        ${
+          state.status !== "signed"
+            ? html`<a class="button" href="/business/d/${id}/revise">${state.change ? "Revise the change" : "Revise"}</a>`
+            : html`<a class="button" href="/business/d/${id}/change">Propose a change</a>`
+        }
+        ${state.change ? html`<form method="post" action="/business/d/${id}/withdraw"><button class="quiet">Withdraw the change</button></form>` : ""}
+        ${state.signed ? html`<a class="button quiet" href="/d/${id}/sealed.pdf">Sealed PDF, version ${state.signed.n}</a>` : ""}
+      </div>
     </div>
     ${notice("ok", options.ok)}${notice("error", options.error)}
+    ${
+      state.change && state.signed
+        ? notice("info", `Change order ${state.change.k} is waiting for the signer. Version ${state.signed.n} stands until they sign it.`)
+        : ""
+    }
 
     <section class="card">
       <h2>The signer's link</h2>
@@ -212,7 +252,7 @@ export function businessDoc(options: {
 
     <section class="card">
       <h2>Where it has been</h2>
-      ${strip(state.nodes)}
+      ${strip(state.nodes, state.docId)}
       ${
         state.status === "frozen" && state.version
           ? html`<p>The signer is at the sign step with <a href="/d/${id}/v/${state.version.n}.pdf">version ${state.version.n}</a>. Revising now throws that version away.</p>`
@@ -259,6 +299,8 @@ export function livePage(options: {
   view: Shown;
   /** What changed since the revision the reader last read, when there is one. */
   changed?: { from: number; to: number; changes: Change[]; notes: { rev: number; at: string; note: string }[]; returning: boolean };
+  /** A change order to the signed version, waiting for the reader. */
+  order?: { k: number; since: number; changes: Change[]; notes: { rev: number; at: string; note: string }[]; wasTotalCents: number };
   /** Where this document is served as data. */
   dataUrl?: string;
   error?: string;
@@ -269,9 +311,11 @@ export function livePage(options: {
   const { doc, state, view } = options;
   const { shown, answers } = view;
   const currency = doc.currency;
-  const changed = options.changed;
+  const { order } = options;
+  // A change order is always set against the signed version, whatever the reader last saw.
+  const changed = order ? undefined : options.changed;
   const marks = new Map<string, "New" | "Changed">();
-  for (const change of changed?.changes ?? [])
+  for (const change of (order ?? changed)?.changes ?? [])
     if (change.change !== "removed" && marks.get(change.at) !== "New") marks.set(change.at, change.change === "added" ? "New" : "Changed");
   /** A small flag on a part or line that is new or different in this revision. */
   const mark = (id: string) => (marks.has(id) ? html` <em class="changed">${marks.get(id)}</em>` : html``);
@@ -399,7 +443,21 @@ export function livePage(options: {
   const todo = view.todo.length;
 
   return html`<article class="paper">
-    ${docHeader(doc, state.rev > 1 ? `revision ${state.rev}` : "not signed yet")}
+    ${docHeader(doc, order ? `change order ${order.k}` : state.rev > 1 ? `revision ${state.rev}` : "not signed yet")}
+    ${
+      order
+        ? html`<section class="notice info whats-new" aria-label="Change order">
+            <p><strong>${doc.from.name} is asking to change what you signed.</strong> ${order.notes.map((n) => n.note).join(" ")}</p>
+            ${
+              order.changes.length
+                ? html`<ul class="changes">${order.changes.map((c) => html`<li class="${c.change}">${c.say}</li>`)}</ul>`
+                : html`<p>Nothing in the document itself reads differently.</p>`
+            }
+            ${hasLines(doc) ? html`<p>The total you signed was <strong>${money(order.wasTotalCents, currency)}</strong>. The new total is shown below.</p>` : ""}
+            <p>Nothing changes unless you sign this. Until then, <a href="/d/${state.docId}/signed/${order.since}.pdf">version ${order.since}, which you signed</a>, stands.</p>
+          </section>`
+        : ""
+    }
     ${
       changed
         ? html`<section class="notice info whats-new" aria-label="What changed">
@@ -431,7 +489,7 @@ export function livePage(options: {
           }</p>
           <p>${canPick && asks === 0 ? "Happy with your choices? " : ""}Next you'll see this document as a PDF, exactly as you'll sign it. Nothing is signed until you enter a code and sign.</p>
         </div>
-        <button formmethod="post" formaction="/d/${state.docId}/freeze">Continue to sign</button>
+        <button formmethod="post" formaction="/d/${state.docId}/freeze">${order ? "Continue to sign the change" : "Continue to sign"}</button>
       </div>
     </form>
     ${options.dataUrl ? html`<p class="hint for-ai">Using an AI assistant? It can read this document, and what changed, as data at <a href="${options.dataUrl}">${options.dataUrl}</a>. Only share the link with an assistant you trust: anyone with it can read the document.</p>` : ""}
@@ -460,7 +518,8 @@ export function signPage(options: {
     ${notice("info", options.info)}${notice("error", options.error)}
     <ol class="steps">
       <li>
-        <h2>Read what you're signing</h2>
+        <h2>${frozen.change ? "Read the change you're signing" : "Read what you're signing"}</h2>
+        ${frozen.change ? html`<p>This is change order ${frozen.change.k}. It opens with what changes from version ${frozen.change.since}, which you signed, and then shows the whole document as changed.</p>` : ""}
         <p>This PDF is version ${n}, with your answers${hasLines(frozen) ? html` and a total of <strong>${money(frozen.totalCents, frozen.currency)}</strong>` : ""}. These pages are what gets sealed. <a href="${pdf}" target="_blank" rel="noopener">Open the PDF in a new tab</a> or <a href="/d/${id}?edit=1">change your answers</a>.</p>
         <iframe class="pdf" src="${pdf}" title="${frozen.title}, version ${n}"></iframe>
       </li>
@@ -495,7 +554,7 @@ export function signPage(options: {
                   <p><button type="button" class="link" data-clear>Clear and draw again</button></p>
                 </div>
                 <label class="check agree"><input type="checkbox" name="agree" value="1" required> <span>${options.consent}</span></label>
-                <p><button>Sign version ${n}</button></p>
+                <p><button>${frozen.change ? `Sign change order ${frozen.change.k}` : `Sign version ${n}`}</button></p>
               </form>`
             : html`<p class="hint">Once you have your code, you'll type it here with your name and draw your signature.</p>`
         }
@@ -510,7 +569,7 @@ export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSi
   const pdf = `/d/${state.docId}/sealed.pdf`;
   return html`<article class="paper">
     ${docHeader(frozen, `version ${signed.n}, signed`)}
-    <p class="notice ok"><strong>${options.justSigned ? "Signed. Thank you." : "This document is signed."}</strong> Version ${signed.n} was signed ${when(signed.at)}${hasLines(frozen) ? ` for a total of ${money(frozen.totalCents, frozen.currency)}` : ""}.</p>
+    <p class="notice ok"><strong>${options.justSigned ? "Signed. Thank you." : frozen.change ? `Change order ${frozen.change.k} is signed.` : "This document is signed."}</strong> ${frozen.change ? `Version ${signed.n} replaces version ${frozen.change.since}. It` : `Version ${signed.n}`} was signed ${when(signed.at)}${hasLines(frozen) ? ` for a total of ${money(frozen.totalCents, frozen.currency)}` : ""}.</p>
     <p>The sealed PDF holds the pages that were shown and a signature page. Keep a copy: any change to the file after sealing shows as a broken seal.</p>
     <p class="actions">
       <a class="button" href="${pdf}?download=1">Download the sealed PDF</a>
@@ -518,7 +577,7 @@ export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSi
     </p>
     <iframe class="pdf" src="${pdf}" title="${frozen.title}, sealed"></iframe>
     <h2>Where it has been</h2>
-    ${strip(state.nodes)}
+    ${strip(state.nodes, state.docId)}
   </article>`;
 }
 
