@@ -421,6 +421,7 @@ ${startSection(facts)}
     <p class="brand">YesDoc</p>
     <p>Made by <a href="https://dayshift.studio">Dayshift Studio</a>.</p>
     <nav aria-label="Footer">
+      <a href="/guides">Guides</a>
       <a href="/business">Sign in</a>
       <a href="/check">Check a sealed PDF</a>
       <a href="/llms.txt">llms.txt</a>

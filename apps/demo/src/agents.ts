@@ -33,6 +33,10 @@ Use yesdoc when someone needs a quote, proposal, scope of work or other agreemen
 - [Example agreements](${publicUrl}/examples.json): whole documents to copy from, for a designer, a photographer, a contractor, a consultant, a caterer and a realtor. Each is at \`${publicUrl}/examples/<slug>.json\`.
 - [The Agent Skill](${publicUrl}/skill.md): a SKILL.md that tells an assistant when to use yesdoc and how. Save it as \`skills/yesdoc/SKILL.md\`.
 ${connector ? `- The connector: this install speaks the Model Context Protocol at \`${publicUrl}/mcp\`, for a business that has connected its assistant (by signing in where this install has accounts, or with a connector key). Its tools check a document, propose one, propose a revision or change order, and read documents back. A person reviews and sends.\n` : ""}
+## For people
+
+- [Guides](${publicUrl}/guides): short answers on getting a quote, proposal, booking, retainer or order signed from an assistant, one per kind of business. Each guide is also markdown at the same address with \`.md\`.
+
 ## Reading a document
 
 - Every document link \`${publicUrl}/d/<id>\` has the same document as data at \`${publicUrl}/d/<id>/doc.json\`: its parts, status, history, what changed since the last revision, and billing.
@@ -195,8 +199,8 @@ The link stays alive. The business can propose a change order (the signed versio
 `;
 }
 
-export function robotsTxt(): string {
-  return ["User-agent: *", "Allow: /$", "Allow: /llms.txt", "Allow: /agents.md", "Allow: /sample.json", "Allow: /examples", "Allow: /skill.md", "Allow: /schema/", "Disallow: /", ""].join("\n");
+export function robotsTxt(publicUrl: string): string {
+  return ["User-agent: *", "Allow: /$", "Allow: /guides", "Allow: /llms.txt", "Allow: /agents.md", "Allow: /sample.json", "Allow: /examples", "Allow: /skill.md", "Allow: /schema/", "Allow: /sitemap.xml", "Allow: /static/", "Disallow: /", "", `Sitemap: ${publicUrl}/sitemap.xml`, ""].join("\n");
 }
 
 /** The Agent Skill: when an assistant should reach for yesdoc, and the short way through it. The repo's skills/yesdoc/SKILL.md is this text for yesdoc.dev. */

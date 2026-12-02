@@ -615,7 +615,7 @@ test("an agent finds what this install is, the schema at its address, and a samp
   assert.match(front, /More yes\./);
   assert.match(front, /data-demo/);
   assert.doesNotMatch(front, /\/api\/send|Copy the prompt/);
-  for (const [file, type] of [["site.css", /^text\/css/], ["site.js", /^text\/javascript/], ["icon.svg", /^image\/svg/], ["bricolage.woff2", /^font\/woff2/], ["og.png", /^image\/png/]] as const) {
+  for (const [file, type] of [["site.css", /^text\/css/], ["site.js", /^text\/javascript/], ["copy.js", /^text\/javascript/], ["icon.svg", /^image\/svg/], ["bricolage.woff2", /^font\/woff2/], ["og.png", /^image\/png/]] as const) {
     const got = await get(`/static/${file}`);
     assert.equal(got.status, 200, file);
     assert.match(got.headers.get("content-type")!, type);
@@ -653,6 +653,50 @@ test("the examples all pass the checker, can be sent as they are, and the skill 
   assert.equal(readFileSync(new URL("../../../skills/yesdoc/SKILL.md", import.meta.url), "utf8"), skillMd({ publicUrl: "https://yesdoc.dev", openSend: true, connector: true }));
   const llms = await (await get("/llms.txt")).text();
   assert.ok(llms.includes(`${base}/examples.json`) && llms.includes(`${base}/skill.md`));
+});
+
+test("the guides answer in words, as markdown and as data, say only what their example asks, and are in the sitemap", async (t) => {
+  const { base, get } = await start(t, { openSend: true });
+  const index = await (await get("/guides")).text();
+  const slugs = [...index.matchAll(/href="\/guides\/([a-z0-9-]+)"/g)].map((found) => found[1]!);
+  assert.ok(slugs.length >= 7);
+  const sitemap = await (await get("/sitemap.xml")).text();
+  assert.match(sitemap, new RegExp(`<loc>${base}/</loc>`));
+  assert.match(await (await get("/robots.txt")).text(), new RegExp(`Allow: /guides\\n[^]*Disallow: /\\n\\nSitemap: ${base}/sitemap.xml\\n`));
+  assert.match(await (await get("/")).text(), /href="\/guides"/);
+  assert.match(await (await get("/llms.txt")).text(), new RegExp(`${base}/guides`));
+
+  for (const slug of new Set(slugs)) {
+    const got = await get(`/guides/${slug}`);
+    assert.equal(got.status, 200, slug);
+    const page = await got.text();
+    assert.doesNotMatch(page, /noindex/, slug);
+    assert.ok(page.includes(`<link rel="canonical" href="${base}/guides/${slug}">`), slug);
+    assert.ok(sitemap.includes(`<loc>${base}/guides/${slug}</loc>`), slug);
+    // The data in the page is whole JSON a search engine can read.
+    const blocks = [...page.matchAll(/<script type="application\/ld\+json">([^]*?)<\/script>/g)].map((found) => JSON.parse(found[1]!));
+    assert.deepEqual(blocks.map((block) => block["@type"]), ["HowTo", "FAQPage"], slug);
+    assert.ok(blocks[1].mainEntity.length >= 5);
+    assert.match(page, /Copy the prompt/);
+    const md = await get(`/guides/${slug}.md`);
+    assert.match(md.headers.get("content-type")!, /^text\/markdown/);
+    assert.match(await md.text(), /^# How to send /);
+  }
+
+  // What a guide says the reader is asked is what its example asks.
+  const page = await (await get("/guides/renovation-quote.md")).text();
+  assert.ok(page.includes(`${base}/examples/renovation-quote.json`));
+  assert.match(page, /Pick one under Tile: "Ceramic tile surround and floor" or "Large-format porcelain surround and floor"/);
+  assert.match(page, /Add "Pot lights" or leave it out, and set how many, from 1 to 6 lights\./);
+  assert.match(page, /Answer "Which start works for you\?"/);
+  assert.match(page, /Fill in "How do we get in on work days\?"/);
+  assert.equal((await get("/guides/no-such-one")).status, 404);
+
+  // With no open send, a guide offers the sign-in instead of a prompt it cannot honour.
+  const closed = await start(t, {});
+  const quiet = await (await closed.get("/guides/renovation-quote")).text();
+  assert.doesNotMatch(quiet, /Copy the prompt|need no account/);
+  assert.match(quiet, /Sign in to send one/);
 });
 
 test("a send with no account waits for its sender, who confirms it by email before the signer hears anything", async (t) => {
