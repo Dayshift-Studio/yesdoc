@@ -81,6 +81,15 @@ Whoever is sent a document can have their own AI read it first. The assistant re
 - The sender's words reach the assistant as data: fenced off, labelled, and after the rules. Wording that looks written to an AI is pointed out, so it ends up in a note instead of being obeyed.
 - When the sender revises, a note on a part that changed says it was written before the change.
 
+## The agreement inside the reader's chat
+
+Where the reader's assistant draws MCP Apps (Claude, ChatGPT), `read_agreement` and `try_answers` on `/mcp/reader` come back with the agreement itself, drawn in the chat: packages side by side, questions, the totals and the payment schedule. The reader answers there, or says what they want and the assistant tries it; each answer goes to the server, which works out the same totals, shown parts and schedule as the live page.
+
+- A try keeps nothing. No version is frozen and nothing is logged; the sender sees nothing.
+- Statements to accept are never ticked in the chat, by the person or the assistant. The reader ticks them on the page.
+- Signing stays on the page. The last button opens the reader's link with the answers already made, where they read, tick and sign with a code sent to them.
+- The page in the chat is one self-contained file (`apps/demo/src/agreement-view.ts`): it loads nothing, and sets everything the sender wrote as text.
+
 ## Asking for a change
 
 A reader who wants something different asks from the page, in words, optionally about one part or line. The business sees the ask on its page and answers it: with a revision (a change order once signed), or a reply in words. Every ask and answer is a line in the document's log, and a revision that makes an ask carries its number.

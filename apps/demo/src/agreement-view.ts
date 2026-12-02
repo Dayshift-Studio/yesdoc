@@ -1,0 +1,493 @@
+// The agreement inside the reader's chat. Where the reader's assistant
+// (Claude, ChatGPT) draws MCP Apps, `read_agreement` and `try_answers` come
+// back with this page: the same parts as the live page, which the reader
+// answers right there. Each answer goes to the server, which works out the
+// totals, what shows and what is left, exactly as the live page does.
+//
+// Signing does not happen here. The last button opens the reader's own page
+// with their answers already made, where they sign with a code sent to them.
+//
+// Everything the sender wrote is set as text, never as markup.
+
+import { money, type Answers, type Doc, type Problem, type ShownDoc } from "@yesdoc/core";
+
+export const AGREEMENT_URI = "ui://yesdoc/agreement.html";
+
+/** What the page draws. Built by the server for one set of answers. */
+export type AgreementView = {
+  /** The document's own link, which the tool calls carry. */
+  link: string;
+  title: string;
+  from: string;
+  sub: string;
+  /** Set when there is nothing to answer here, e.g. "Signed." */
+  closed?: string;
+  parts: ViewPart[];
+  totals?: { label: string; value: string; total?: boolean }[];
+  /** What is still to answer, in sentences. */
+  todo: string[];
+  /** Statements still to tick, which the person does on the page. */
+  toTick: number;
+  /** Answers the sender does not allow, in sentences. */
+  problems: string[];
+  /** The answers as the server kept them. The page sends them back, changed. */
+  answers: Answers;
+  /** The reader's page with these answers made. */
+  signUrl: string;
+};
+
+type Hidden = { hidden?: true };
+export type ViewPart = Hidden &
+  (
+    | { kind: "heading" | "text" | "notice"; id: string; text: string }
+    | {
+        kind: "lines";
+        id: string;
+        title?: string;
+        items: { id: string; text: string; detail?: string; amount: string; on: boolean; pick: "none" | "tick" | "one"; group?: string; qty?: { min: number; max: number; value: number; unit?: string }; features?: string[] }[];
+      }
+    | { kind: "choice"; id: string; ask: string; options: { id: string; text: string }[]; picked?: string }
+    | { kind: "field"; id: string; ask: string; type: "text" | "number" | "date"; value?: string | number; required: boolean; min?: string | number; max?: string | number; maxLength?: number }
+    | { kind: "ack"; id: string; text: string }
+    | { kind: "schedule"; id: string; title: string; steps: { text: string; due?: string; amount?: string }[] }
+  );
+
+/** The view of a document for these answers, from the server's own preview. */
+export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; problems: Problem[]; link: string; signUrl: string; closed?: string }): AgreementView {
+  const { doc, shown, answers } = o;
+  const cash = (cents: number) => money(cents, doc.currency);
+  const drawn = new Map(shown.parts.map((part) => [part.id, part]));
+  const kept = new Map(shown.parts.flatMap((part) => (part.kind === "lines" ? part.lines : [])).map((line) => [line.id, line]));
+  const parts = doc.parts.map((part): ViewPart => {
+    const hidden: Hidden = drawn.get(part.id)?.hidden ? { hidden: true } : {};
+    switch (part.kind) {
+      case "heading":
+      case "text":
+      case "notice":
+        return { kind: part.kind, id: part.id, text: part.text, ...hidden };
+      case "lines":
+        return {
+          kind: "lines",
+          id: part.id,
+          ...(part.title ? { title: part.title } : {}),
+          items: part.items.map((item) => {
+            const line = kept.get(item.id);
+            const qty = line?.qty ?? answers.qty?.[item.id] ?? item.qty;
+            const kind = item.kind ?? "fixed";
+            return {
+              id: item.id,
+              text: item.text,
+              ...(qty === 1 && !item.unit && !item.qtyRange ? {} : { detail: `${qty}${item.unit ? ` ${item.unit}` : ""} at ${cash(item.unitCents)} each` }),
+              amount: cash(line ? line.cents : qty * item.unitCents),
+              on: Boolean(line),
+              pick: kind === "optional" ? ("tick" as const) : kind === "choice" ? ("one" as const) : ("none" as const),
+              ...(item.group ? { group: item.group } : {}),
+              ...(item.qtyRange ? { qty: { ...item.qtyRange, value: qty, ...(item.unit ? { unit: item.unit } : {}) } } : {}),
+              ...(item.features?.length ? { features: item.features } : {}),
+            };
+          }),
+        };
+      case "choice":
+        return { kind: "choice", id: part.id, ask: part.ask, options: part.options, ...(answers.choice?.[part.id] ?? part.picked ? { picked: answers.choice?.[part.id] ?? part.picked } : {}), ...hidden };
+      case "field": {
+        const value = answers.field?.[part.id];
+        return {
+          kind: "field",
+          id: part.id,
+          ask: part.ask,
+          type: part.type,
+          ...(value !== undefined ? { value } : {}),
+          required: part.required !== false,
+          ...("min" in part && part.min !== undefined ? { min: part.min } : {}),
+          ...("max" in part && part.max !== undefined ? { max: part.max } : {}),
+          ...("maxLength" in part && part.maxLength !== undefined ? { maxLength: part.maxLength } : {}),
+          ...hidden,
+        };
+      }
+      case "acknowledge":
+        return { kind: "ack", id: part.id, text: part.text, ...hidden };
+      case "schedule": {
+        const settled = drawn.get(part.id);
+        return {
+          kind: "schedule",
+          id: part.id,
+          title: part.title ?? "Schedule",
+          steps: (settled?.kind === "schedule" ? settled.steps : []).map((step) => ({
+            text: step.text,
+            ...(step.due ? { due: step.date && step.date !== step.due ? `${step.date} · ${step.due}` : step.due } : {}),
+            ...(step.cents !== undefined ? { amount: cash(step.cents) } : {}),
+          })),
+          ...hidden,
+        };
+      }
+    }
+  });
+  const priced = doc.parts.some((part) => part.kind === "lines");
+  return {
+    link: o.link,
+    title: doc.title,
+    from: doc.from.name,
+    sub: `for ${doc.to.name} · ${doc.date}`,
+    ...(o.closed ? { closed: o.closed } : {}),
+    parts,
+    ...(priced
+      ? {
+          totals: [
+            { label: "Subtotal", value: cash(shown.subtotalCents) },
+            ...(doc.tax ? [{ label: doc.tax.label ?? "Tax", value: cash(shown.taxCents) }] : []),
+            { label: "Total", value: cash(shown.totalCents), total: true },
+          ],
+        }
+      : {}),
+    todo: o.todo.map((p) => p.problem),
+    toTick: o.toTick,
+    problems: o.problems.map((p) => p.problem),
+    answers,
+    signUrl: o.signUrl,
+  };
+}
+
+const STYLE = `
+:root { color-scheme: light dark; }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 16px; font: 14px/1.5 var(--font-sans, system-ui, sans-serif); color: var(--color-text-primary, light-dark(#16203a, #ecebe6)); background: var(--color-background-primary, light-dark(#fffdf8, #1c1c1c)); }
+.soft { color: var(--color-text-secondary, light-dark(#646a7a, #a5a49e)); }
+.from { font-weight: 600; margin: 0; }
+h1 { font-size: 20px; line-height: 1.25; margin: 2px 0; }
+h2 { font-size: 15px; margin: 18px 0 6px; }
+h3 { font-size: 12px; margin: 14px 0 4px; text-transform: uppercase; letter-spacing: .04em; }
+p { margin: 0 0 8px; white-space: pre-wrap; }
+.head { border-bottom: 2px solid currentColor; padding-bottom: 10px; margin-bottom: 12px; }
+.notice, .closed, .problems { border-radius: var(--border-radius-md, 8px); padding: 8px 12px; margin: 0 0 12px; background: var(--color-background-secondary, light-dark(#f3f0e8, #2a2a28)); }
+.problems { background: var(--color-background-danger, light-dark(#fdece4, #3d2219)); }
+.row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--color-border-secondary, light-dark(#e4e0d5, #333330)); }
+.row label, .ask label { display: flex; gap: 8px; align-items: baseline; cursor: pointer; }
+.row .amount { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.row .off { opacity: .55; }
+.detail, .due { display: block; font-size: 12px; }
+.features { margin: 2px 0 0 22px; padding-left: 14px; font-size: 12px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin: 6px 0 10px; }
+.card { display: block; border: 1px solid var(--color-border-secondary, light-dark(#d9d5c9, #3a3a37)); border-radius: var(--border-radius-md, 8px); padding: 10px 12px; cursor: pointer; }
+.card.on { border-color: currentColor; box-shadow: inset 0 0 0 1px currentColor; }
+.card .name { font-weight: 600; display: flex; gap: 8px; align-items: baseline; }
+.card .amount { font-size: 16px; font-weight: 700; display: block; margin: 2px 0; }
+.card .features { margin-left: 0; }
+.ask { border-left: 3px solid var(--color-border-warning, #d9b657); padding: 4px 0 4px 10px; margin: 10px 0; }
+.ask.done { border-left-color: var(--color-border-success, #2f8f62); }
+.ask .q { font-weight: 600; margin-bottom: 4px; }
+input[type=text], input[type=number], input[type=date], textarea { font: inherit; width: 100%; max-width: 320px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--color-border-secondary, light-dark(#c9c4b6, #4a4a46)); background: transparent; color: inherit; }
+input.qty { width: 70px; }
+.totals { margin: 12px 0 0 auto; max-width: 260px; font-variant-numeric: tabular-nums; }
+.totals div { display: flex; justify-content: space-between; gap: 16px; padding: 2px 0; }
+.totals .total { border-top: 2px solid currentColor; margin-top: 4px; padding-top: 6px; font-weight: 700; font-size: 16px; }
+.foot { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+button { font: inherit; font-weight: 600; cursor: pointer; border: 0; border-radius: var(--border-radius-md, 8px); padding: 8px 14px; color: var(--color-text-inverse, light-dark(#fff, #16203a)); background: var(--color-background-inverse, light-dark(#16203a, #ecebe6)); }
+button[disabled] { opacity: .45; cursor: default; }
+.busy { opacity: .6; }
+`;
+
+// Plain script, no build step: it runs as written inside the host's frame.
+const SCRIPT = `
+(function () {
+  var root = document.getElementById("root");
+  var pending = {};
+  var nextId = 1;
+  var view = null;
+  var asking = 0;
+  function post(message) { window.parent.postMessage(message, "*"); }
+  function request(method, params) {
+    var id = nextId++;
+    return new Promise(function (resolve) {
+      pending[id] = resolve;
+      post({ jsonrpc: "2.0", id: id, method: method, params: params });
+    });
+  }
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+  function input(type, name, value) {
+    var node = document.createElement("input");
+    node.type = type;
+    node.name = name;
+    if (value !== undefined) node.value = String(value);
+    return node;
+  }
+  function features(points) {
+    var ul = el("ul", "features");
+    points.forEach(function (point) { ul.appendChild(el("li", "", point)); });
+    return ul;
+  }
+  /** The answers, with one changed. */
+  function answer(kind, id, value) {
+    var next = JSON.parse(JSON.stringify(view.answers || {}));
+    next[kind] = next[kind] || {};
+    if (value === undefined) delete next[kind][id];
+    else next[kind][id] = value;
+    send(next);
+  }
+  function send(answers) {
+    var mine = ++asking;
+    root.classList.add("busy");
+    var args = { link: view.link, answers: answers };
+    var call = window.openai && typeof window.openai.callTool === "function"
+      ? window.openai.callTool("try_answers", args)
+      : request("tools/call", { name: "try_answers", arguments: args }).then(function (reply) { return reply.result; });
+    Promise.resolve(call).then(function (result) {
+      if (mine !== asking) return;
+      root.classList.remove("busy");
+      var data = result && result.structuredContent;
+      if (data && data.view) draw(data.view);
+    }, function () { root.classList.remove("busy"); });
+  }
+  function lines(part) {
+    var box = el("div");
+    if (part.title) box.appendChild(el("h3", "soft", part.title));
+    var groups = {};
+    part.items.forEach(function (item) {
+      if (item.pick === "one" && item.group) {
+        var compare = part.items.some(function (other) { return other.group === item.group && other.features; });
+        if (compare) {
+          if (groups[item.group]) return groups[item.group].appendChild(card(item));
+          box.appendChild(el("p", "soft", item.group + ": pick one"));
+          groups[item.group] = el("div", "cards");
+          box.appendChild(groups[item.group]);
+          return groups[item.group].appendChild(card(item));
+        }
+      }
+      box.appendChild(row(item));
+    });
+    return box;
+  }
+  function picker(item) {
+    if (item.pick === "tick") {
+      var tick = input("checkbox", "on." + item.id);
+      tick.checked = item.on;
+      tick.addEventListener("change", function () { answer("on", item.id, tick.checked); });
+      return tick;
+    }
+    if (item.pick === "one") {
+      var one = input("radio", "group." + item.group);
+      one.checked = item.on;
+      one.addEventListener("change", function () { answer("group", item.group, item.id); });
+      return one;
+    }
+    return null;
+  }
+  function qty(item) {
+    var wrap = el("span", "detail soft");
+    var box = input("number", "qty." + item.id, item.qty.value);
+    box.className = "qty";
+    box.min = item.qty.min;
+    box.max = item.qty.max;
+    box.addEventListener("change", function () {
+      var n = Number(box.value);
+      if (box.value !== "" && n >= item.qty.min && n <= item.qty.max && Math.floor(n) === n) answer("qty", item.id, n);
+    });
+    wrap.appendChild(box);
+    wrap.appendChild(document.createTextNode(" " + (item.qty.unit || "") + " (" + item.qty.min + " to " + item.qty.max + ")"));
+    return wrap;
+  }
+  function row(item) {
+    var line = el("div", "row");
+    var what = el("div");
+    var label = el("label");
+    var pick = picker(item);
+    if (pick) label.appendChild(pick);
+    label.appendChild(el("span", "", item.text));
+    what.appendChild(label);
+    if (item.qty) what.appendChild(qty(item));
+    else if (item.detail) what.appendChild(el("span", "detail soft", item.detail));
+    if (item.features) what.appendChild(features(item.features));
+    line.appendChild(what);
+    line.appendChild(el("span", "amount" + (item.on ? "" : " off"), item.amount));
+    return line;
+  }
+  function card(item) {
+    var box = el("label", "card" + (item.on ? " on" : ""));
+    var name = el("span", "name");
+    name.appendChild(picker(item));
+    name.appendChild(el("span", "", item.text));
+    box.appendChild(name);
+    box.appendChild(el("span", "amount", item.amount));
+    if (item.features) box.appendChild(features(item.features));
+    return box;
+  }
+  function ask(part) {
+    var closed = Boolean(view.closed);
+    var done = part.kind === "choice" ? Boolean(part.picked) : part.value !== undefined || !part.required;
+    var box = el("div", "ask" + (done ? " done" : ""));
+    if (part.kind === "ack") {
+      box.className = "ask";
+      box.appendChild(el("div", "", part.text));
+      box.appendChild(el("div", "detail soft", closed ? "" : "You tick this yourself on the page, before you sign."));
+      return box;
+    }
+    box.appendChild(el("div", "q", part.ask + (part.kind === "field" && !part.required ? " (optional)" : "")));
+    if (part.kind === "choice") {
+      part.options.forEach(function (option) {
+        var label = el("label");
+        var one = input("radio", "choice." + part.id);
+        one.checked = part.picked === option.id;
+        one.addEventListener("change", function () { answer("choice", part.id, option.id); });
+        label.appendChild(one);
+        label.appendChild(el("span", "", option.text));
+        box.appendChild(label);
+      });
+      return box;
+    }
+    var field = input(part.type === "number" ? "number" : part.type === "date" ? "date" : "text", "field." + part.id, part.value);
+    if (part.min !== undefined) field.min = part.min;
+    if (part.max !== undefined) field.max = part.max;
+    if (part.maxLength) field.maxLength = part.maxLength;
+    field.addEventListener("change", function () {
+      var raw = field.value.trim();
+      answer("field", part.id, raw === "" ? undefined : part.type === "number" ? Number(raw) : raw);
+    });
+    box.appendChild(field);
+    return box;
+  }
+  function schedule(part) {
+    var box = el("div");
+    box.appendChild(el("h3", "soft", part.title));
+    part.steps.forEach(function (step) {
+      var line = el("div", "row");
+      var what = el("div");
+      what.appendChild(el("span", "", step.text));
+      if (step.due) what.appendChild(el("span", "due soft", step.due));
+      line.appendChild(what);
+      line.appendChild(el("span", "amount", step.amount || ""));
+      box.appendChild(line);
+    });
+    return box;
+  }
+  function draw(v) {
+    if (!v || typeof v !== "object" || !Array.isArray(v.parts)) return;
+    view = v;
+    var focused = document.activeElement && document.activeElement.name;
+    root.textContent = "";
+    var head = el("div", "head");
+    head.appendChild(el("p", "from", v.from));
+    head.appendChild(el("h1", "", v.title));
+    head.appendChild(el("p", "soft", v.sub));
+    root.appendChild(head);
+    if (v.closed) root.appendChild(el("p", "closed", v.closed));
+    if (Array.isArray(v.problems) && v.problems.length) {
+      var wrong = el("div", "problems");
+      v.problems.forEach(function (line) { wrong.appendChild(el("p", "", line)); });
+      root.appendChild(wrong);
+    }
+    var lastLines = null;
+    v.parts.forEach(function (part) { if (part.kind === "lines") lastLines = part; });
+    v.parts.forEach(function (part) {
+      if (part.hidden) return;
+      if (part.kind === "heading") root.appendChild(el("h2", "", part.text));
+      else if (part.kind === "text") root.appendChild(el("p", "", part.text));
+      else if (part.kind === "notice") root.appendChild(el("p", "notice", part.text));
+      else if (part.kind === "lines") {
+        root.appendChild(lines(part));
+        if (part === lastLines && Array.isArray(v.totals)) {
+          var totals = el("div", "totals");
+          v.totals.forEach(function (rowOf) {
+            var line = el("div", rowOf.total ? "total" : "");
+            line.appendChild(el("span", "", rowOf.label));
+            line.appendChild(el("span", "", rowOf.value));
+            totals.appendChild(line);
+          });
+          root.appendChild(totals);
+        }
+      } else if (part.kind === "schedule") root.appendChild(schedule(part));
+      else root.appendChild(ask(part));
+    });
+    if (v.closed) {
+      Array.prototype.forEach.call(root.querySelectorAll("input"), function (node) { node.disabled = true; });
+    }
+    var foot = el("div", "foot");
+    var left = Array.isArray(v.todo) ? v.todo.length : 0;
+    var ticks = v.toTick ? " There " + (v.toTick === 1 ? "is 1 statement" : "are " + v.toTick + " statements") + " to tick on the page." : "";
+    foot.appendChild(el("span", "soft", v.closed ? "" : (left ? left + (left === 1 ? " question" : " questions") + " left to answer." : "Every question is answered.") + ticks + " You sign on your own page, with a code sent to you."));
+    if (typeof v.signUrl === "string" && /^https?:\\/\\//.test(v.signUrl)) {
+      var open = el("button", "", v.closed ? "Open the page" : left ? "Open the page with these answers" : "Continue to sign");
+      open.type = "button";
+      open.addEventListener("click", function () {
+        if (window.openai && typeof window.openai.openExternal === "function") window.openai.openExternal({ href: v.signUrl });
+        else request("ui/open-link", { url: v.signUrl });
+      });
+      foot.appendChild(open);
+    }
+    root.appendChild(foot);
+    if (focused) {
+      var again = root.querySelector('[name="' + focused.replace(/"/g, "") + '"]');
+      if (again && again.type !== "radio" && again.type !== "checkbox") again.focus();
+    }
+    size();
+  }
+  function result(params) {
+    var data = params && params.structuredContent;
+    if (data && data.view) draw(data.view);
+  }
+  function context(ctx) {
+    if (!ctx || typeof ctx !== "object") return;
+    if (ctx.theme === "light" || ctx.theme === "dark") document.documentElement.style.colorScheme = ctx.theme;
+    var vars = ctx.styles && ctx.styles.variables;
+    if (vars && typeof vars === "object")
+      Object.keys(vars).forEach(function (name) {
+        if (/^--[a-z0-9-]+$/.test(name) && typeof vars[name] === "string") document.documentElement.style.setProperty(name, vars[name]);
+      });
+  }
+  var last = "";
+  var ready = false;
+  function size() {
+    if (!ready) return;
+    var box = document.documentElement.getBoundingClientRect();
+    var width = Math.ceil(box.width);
+    var height = Math.ceil(document.documentElement.scrollHeight);
+    if (width + "x" + height === last) return;
+    last = width + "x" + height;
+    post({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { width: width, height: height } });
+  }
+  window.addEventListener("message", function (event) {
+    if (event.source !== window.parent) return;
+    var message = event.data;
+    if (!message || message.jsonrpc !== "2.0") return;
+    if (message.method === "ui/notifications/tool-result") result(message.params);
+    else if (message.method === "ui/notifications/host-context-changed") context(message.params);
+    else if (message.method === "ui/resource-teardown" && message.id !== undefined) post({ jsonrpc: "2.0", id: message.id, result: {} });
+    else if (message.method === "ping" && message.id !== undefined) post({ jsonrpc: "2.0", id: message.id, result: {} });
+    else if (message.id !== undefined && message.method === undefined && pending[message.id]) {
+      var done = pending[message.id];
+      delete pending[message.id];
+      done(message);
+    }
+  });
+  if (typeof ResizeObserver === "function") new ResizeObserver(size).observe(document.documentElement);
+  var given = window.openai && window.openai.toolOutput;
+  if (given && given.view) draw(given.view);
+  window.addEventListener("openai:set_globals", function () {
+    var now = window.openai && window.openai.toolOutput;
+    if (now && now.view && !view) draw(now.view);
+  });
+  request("ui/initialize", { appInfo: { name: "yesdoc agreement", version: "0.1.0" }, appCapabilities: {}, protocolVersion: "2026-01-26" }).then(function (reply) {
+    if (reply.result) context(reply.result.hostContext);
+    post({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} });
+    ready = true;
+    size();
+  });
+})();
+`;
+
+export const AGREEMENT_HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>yesdoc agreement</title>
+<style>${STYLE}</style>
+</head>
+<body>
+<div id="root"><p class="soft">Waiting for the agreement.</p></div>
+<script>${SCRIPT.replace(/<\/script/gi, "<\\/script")}</script>
+</body>
+</html>`;
