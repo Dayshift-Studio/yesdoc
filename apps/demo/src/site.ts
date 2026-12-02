@@ -357,12 +357,12 @@ export function sitePage(facts: SiteFacts): string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>yesdoc: the agreement that keeps going after it is signed</title>
+<title>YesDoc: less back and forth, more yes</title>
 <meta name="description" content="${description}">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#ffe45c">
 <meta property="og:type" content="website">
-<meta property="og:title" content="yesdoc: the agreement that keeps going after it is signed">
+<meta property="og:title" content="YesDoc: less back and forth, more yes">
 <meta property="og:description" content="${description}">
 <meta property="og:url" content="${facts.publicUrl}/">
 <meta property="og:image" content="${facts.publicUrl}/static/og.png">
@@ -393,7 +393,7 @@ ${
   </header>
   <main id="main">
     <div class="wrap intro">
-      <h1>The agreement doesn’t end at the signature.</h1>
+      <h1><span>Less back</span> <span>and forth.</span> <span>More yes.</span></h1>
       <div class="pitch">
         <p><strong class="wordmark">YesDoc</strong> sends your client one link. Every choice you need from them is a clean control right where it matters, and their own assistant can explain what they are agreeing to beside it. After they sign, the same link carries the change order, the invoice and the receipt.</p>
         <p class="ctas">
