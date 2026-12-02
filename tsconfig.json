@@ -9,6 +9,7 @@
     "verbatimModuleSyntax": true,
     "erasableSyntaxOnly": true,
     "skipLibCheck": true,
+    "resolveJsonModule": true,
     "noEmit": true,
     "lib": [
       "ES2024",

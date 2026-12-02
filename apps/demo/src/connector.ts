@@ -17,8 +17,6 @@
 // no server-sent events, because no tool here takes long or calls back.
 
 import { randomBytes } from "node:crypto";
-import { createRequire } from "node:module";
-
 import { changes, checkDoc, money, previewDoc, YesdocError, type Doc, type DocInput, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
 
 import { OWNER } from "./accounts.ts";
@@ -27,7 +25,9 @@ import { sampleDoc } from "./draft-form.ts";
 import { PREVIEW_HTML, PREVIEW_MIME, PREVIEW_URI, type Preview } from "./preview-view.ts";
 import { MAX_WAITING, type Proposal, type Proposals } from "./proposals.ts";
 
-const schema = createRequire(import.meta.url)("@yesdoc/schema/yesdoc.schema.json") as Record<string, unknown>;
+import schemaFile from "@yesdoc/schema/yesdoc.schema.json" with { type: "json" };
+
+const schema = schemaFile as Record<string, unknown>;
 
 /** The protocol versions this speaks, newest first. */
 export const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];

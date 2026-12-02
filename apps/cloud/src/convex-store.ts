@@ -1,0 +1,191 @@
+// What yesdoc keeps, kept in Convex: the core's `Store` and the demo host's
+// three lists, each a thin call to a function in ../convex/store.ts. The
+// atomic steps are single Convex mutations, which run as transactions.
+
+import { createHash } from "node:crypto";
+
+import { anyApi, type FunctionReference } from "convex/server";
+
+import {
+  canonical,
+  LogConflict,
+  VersionConflict,
+  type Challenge,
+  type ConsumeResult,
+  type DocInput,
+  type LogLine,
+  type SealRecord,
+  type Store,
+  type StoredVersion,
+} from "@yesdoc/core";
+import { OWNER, type Account, type Accounts } from "@yesdoc/demo/src/accounts.ts";
+import type { DocIndex } from "@yesdoc/demo/src/docs.ts";
+import type { Proposal, Proposals } from "@yesdoc/demo/src/proposals.ts";
+import type { WaitingSend, WaitingSends } from "@yesdoc/demo/src/sends.ts";
+
+/** How Convex is reached: `ConvexHttpClient` from "convex/browser" fits, and so does convex-test in the tests. */
+export type ConvexCalls = {
+  query(fn: FunctionReference<"query">, args: Record<string, unknown>): Promise<unknown>;
+  mutation(fn: FunctionReference<"mutation">, args: Record<string, unknown>): Promise<unknown>;
+};
+
+const fns = anyApi.store!;
+/** Under Convex's 1 MiB a document, with room to spare. */
+const PIECE = 512 * 1024;
+
+/** Convex has no `undefined`: an absent optional field is left out. */
+const lean = <T extends Record<string, unknown>>(row: T): T => Object.fromEntries(Object.entries(row).filter(([, value]) => value !== undefined)) as T;
+
+export class ConvexStore implements Store {
+  private readonly convex: ConvexCalls;
+  private readonly key: string;
+
+  /** `key` is YESDOC_STORE_KEY, the same value set on the Convex deployment. */
+  constructor(convex: ConvexCalls, key: string) {
+    if (key.length < 24) throw new Error("The store key is too short to keep anyone out. Use 24 characters or more.");
+    this.convex = convex;
+    this.key = key;
+  }
+
+  private ask<T>(name: string, args: Record<string, unknown> = {}) {
+    return this.convex.query(fns[name] as FunctionReference<"query">, { key: this.key, ...args }) as Promise<T>;
+  }
+  private tell<T>(name: string, args: Record<string, unknown> = {}) {
+    return this.convex.mutation(fns[name] as FunctionReference<"mutation">, { key: this.key, ...args }) as Promise<T>;
+  }
+
+  async putVersion(version: StoredVersion) {
+    const { docId, n, bytes, fingerprint } = version;
+    if ((await this.tell<string>("putVersion", { docId, n, bytes, fingerprint })) === "conflict") throw new VersionConflict(docId, n);
+  }
+
+  async getVersion(docId: string, n: number) {
+    return (await this.ask<StoredVersion | null>("getVersion", { docId, n })) ?? undefined;
+  }
+
+  async appendEvent(docId: string, line: LogLine, expectedHead: string) {
+    if (line.docId !== docId) throw new Error(`Line belongs to ${line.docId}, not ${docId}`);
+    if (line.prev !== expectedHead) throw new Error("A line's prev must be the expected head");
+    const said = await this.tell<{ ok: true } | { ok: false; actual?: string; wantSeq?: number }>("appendEvent", {
+      line: { ...line, data: canonical(line.data) },
+      expectedHead,
+    });
+    if (said.ok) return;
+    if (said.actual !== undefined) throw new LogConflict(docId, expectedHead, said.actual);
+    throw new Error(`Line ${line.seq} of ${docId} should be ${said.wantSeq}`);
+  }
+
+  async readLog(docId: string) {
+    return (await this.ask<StoredLine[]>("readLog", { docId })).map(toLine);
+  }
+
+  async logHead(docId: string) {
+    const row = await this.ask<StoredLine | null>("logHead", { docId });
+    return row ? toLine(row) : undefined;
+  }
+
+  async putBlob(bytes: Uint8Array) {
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const parts = Math.max(1, Math.ceil(bytes.length / PIECE));
+    // The last piece goes first, so a blob whose piece 0 is there is whole.
+    for (let part = parts - 1; part >= 0; part--) {
+      const piece = bytes.slice(part * PIECE, (part + 1) * PIECE);
+      await this.tell("putBlobPart", { sha256, part, parts, bytes: piece.buffer.slice(piece.byteOffset, piece.byteOffset + piece.byteLength) });
+    }
+    return sha256;
+  }
+
+  async getBlob(sha256: string) {
+    type Piece = { parts: number; bytes: ArrayBuffer };
+    const first = await this.ask<Piece | null>("getBlobPart", { sha256, part: 0 });
+    if (!first) return undefined;
+    const pieces = [new Uint8Array(first.bytes)];
+    for (let part = 1; part < first.parts; part++) {
+      const next = await this.ask<Piece | null>("getBlobPart", { sha256, part });
+      if (!next) throw new Error(`Blob ${sha256} is missing piece ${part} of ${first.parts}`);
+      pieces.push(new Uint8Array(next.bytes));
+    }
+    const whole = new Uint8Array(pieces.reduce((size, piece) => size + piece.length, 0));
+    let at = 0;
+    for (const piece of pieces) {
+      whole.set(piece, at);
+      at += piece.length;
+    }
+    if (createHash("sha256").update(whole).digest("hex") !== sha256) throw new Error(`Blob ${sha256} does not match its hash`);
+    return whole;
+  }
+
+  async createChallenge(c: Omit<Challenge, "tries">) {
+    if (!Number.isSafeInteger(c.maxTries) || c.maxTries < 1) throw new Error("A code needs at least one try");
+    const { id, docId, n, fingerprint, to, codeHash, expiresAt, maxTries } = c;
+    if (!(await this.tell<boolean>("createChallenge", { challenge: { id, docId, n, fingerprint, to, codeHash, expiresAt, maxTries } })))
+      throw new Error(`Challenge ${id} already exists`);
+  }
+
+  consumeChallenge(id: string, codeHash: string, now: number) {
+    return this.tell<ConsumeResult>("consumeChallenge", { id, codeHash, now });
+  }
+
+  async recordSeal(seal: SealRecord) {
+    const { sha256, docId, n, sealedAt } = seal;
+    if (!(await this.tell<boolean>("recordSeal", { sha256, docId, n, sealedAt }))) throw new Error(`Seal ${sha256} is already recorded`);
+  }
+
+  async findSealByHash(sha256: string) {
+    return (await this.ask<SealRecord | null>("findSealByHash", { sha256 })) ?? undefined;
+  }
+
+  // The demo host's own lists, on the same deployment.
+
+  docIndex(): DocIndex {
+    return {
+      add: async (docId, at, owner = OWNER) => void (await this.tell("addDoc", { docId, createdAt: at, owner })),
+      list: (limit, owner) => this.ask<string[]>("listDocs", lean({ limit, owner })),
+      ownerOf: async (docId) => (await this.ask<string | null>("ownerOfDoc", { docId })) ?? undefined,
+    };
+  }
+
+  accounts(): Accounts {
+    return {
+      get: async (id) => (await this.ask<Account | null>("getAccount", { id })) ?? undefined,
+      ensure: ({ id, email, createdAt }) => this.tell<Account>("ensureAccount", { fresh: { id, email, createdAt } }),
+      putLink: async ({ hash, email, createdAt, expiresAt }) => void (await this.tell("putSignInLink", { link: { hash, email, createdAt, expiresAt } })),
+      peekLink: async (hash, now) => (await this.ask<string | null>("peekSignInLink", { hash, now })) ?? undefined,
+      useLink: async (hash, now) => (await this.tell<string | null>("useSignInLink", { hash, now })) ?? undefined,
+      countLinksSince: (since, email) => this.ask<number>("countSignInLinks", lean({ since, email })),
+    };
+  }
+
+  proposals(): Proposals {
+    // The owner is kept beside the proposal to list by, and is not part of what is read back unless it was given.
+    type Kept = Omit<Proposal, "input" | "owner"> & { input: string; owner: string; };
+    const read = (row: Kept | null): Proposal | undefined => {
+      if (!row) return undefined;
+      const { owner, ...rest } = row;
+      return { ...rest, input: JSON.parse(row.input) as DocInput, ...(owner === OWNER ? {} : { owner }) };
+    };
+    return {
+      add: async (proposal) => void (await this.tell("addProposal", { proposal: lean({ ...proposal, owner: proposal.owner ?? OWNER, input: JSON.stringify(proposal.input) }) })),
+      get: async (id) => read(await this.ask<Kept | null>("getProposal", { id })),
+      waiting: async (limit, owner) => (await this.ask<Kept[]>("waitingProposals", { limit, owner })).map((row) => read(row)!),
+      settle: (id, status, sentDocId) => this.tell<boolean>("settleProposal", lean({ id, status, sentDocId })),
+    };
+  }
+
+  waitingSends(): WaitingSends {
+    return {
+      add: async ({ docId: _docId, ...send }) => void (await this.tell("addWaitingSend", { send })),
+      byStatus: async (hash) => (await this.ask<WaitingSend | null>("waitingSendByStatus", { hash })) ?? undefined,
+      byConfirm: async (hash) => (await this.ask<WaitingSend | null>("waitingSendByConfirm", { hash })) ?? undefined,
+      sent: async (hash, docId) => void (await this.tell("claimWaitingSend", { hash, docId })),
+      countSince: (since, senderEmail) => this.ask<number>("countWaitingSends", lean({ since, senderEmail })),
+      clear: async (before) => void (await this.tell("clearWaitingSends", { before })),
+    };
+  }
+}
+
+type StoredLine = Omit<LogLine, "data"> & { data: string };
+
+function toLine(row: StoredLine): LogLine {
+  return { ...row, data: JSON.parse(row.data) as Record<string, unknown> };
+}

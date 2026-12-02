@@ -1,0 +1,76 @@
+// What yesdoc keeps, as Convex tables. The first five are the core's `Store`
+// (packages/core/src/store.ts); the last three are the demo host's own lists.
+// Anything a sender or a reader wrote is kept as a JSON string, never as a
+// Convex object: their ids may start with "_" or "$", which Convex field
+// names may not.
+
+import { defineSchema, defineTable } from "convex/server";
+import { v } from "convex/values";
+
+export default defineSchema({
+  versions: defineTable({ docId: v.string(), n: v.number(), bytes: v.string(), fingerprint: v.string() }).index("by_doc", ["docId", "n"]),
+  log: defineTable({
+    docId: v.string(),
+    seq: v.number(),
+    at: v.string(),
+    kind: v.string(),
+    /** The line's data as canonical JSON. */
+    data: v.string(),
+    prev: v.string(),
+    hash: v.string(),
+  }).index("by_doc", ["docId", "seq"]),
+  /** A blob is kept in pieces, since one Convex document holds at most 1 MiB. */
+  blobs: defineTable({ sha256: v.string(), part: v.number(), parts: v.number(), bytes: v.bytes() }).index("by_sha", ["sha256", "part"]),
+  challenges: defineTable({
+    id: v.string(),
+    docId: v.string(),
+    n: v.number(),
+    fingerprint: v.string(),
+    to: v.string(),
+    codeHash: v.string(),
+    expiresAt: v.number(),
+    maxTries: v.number(),
+    tries: v.number(),
+    usedAt: v.optional(v.number()),
+  }).index("by_challenge", ["id"]),
+  seals: defineTable({ sha256: v.string(), docId: v.string(), n: v.number(), sealedAt: v.string() }).index("by_sha", ["sha256"]),
+
+  hostDocs: defineTable({ docId: v.string(), createdAt: v.string(), owner: v.string() })
+    .index("by_doc", ["docId"])
+    .index("by_created", ["createdAt"])
+    .index("by_owner", ["owner", "createdAt"]),
+  hostAccounts: defineTable({ id: v.string(), email: v.string(), createdAt: v.string() }).index("by_account", ["id"]).index("by_email", ["email"]),
+  hostSignInLinks: defineTable({ hash: v.string(), email: v.string(), createdAt: v.string(), expiresAt: v.string(), used: v.boolean() })
+    .index("by_hash", ["hash"])
+    .index("by_created", ["createdAt"])
+    .index("by_email", ["email", "createdAt"]),
+  hostProposals: defineTable({
+    id: v.string(),
+    kind: v.string(),
+    docId: v.optional(v.string()),
+    baseRev: v.optional(v.number()),
+    /** The proposed document as JSON. */
+    input: v.string(),
+    note: v.string(),
+    at: v.string(),
+    status: v.string(),
+    sentDocId: v.optional(v.string()),
+    owner: v.string(),
+  })
+    .index("by_proposal", ["id"])
+    .index("by_owner", ["owner", "status", "at"]),
+  hostWaitingSends: defineTable({
+    statusHash: v.string(),
+    confirmHash: v.string(),
+    /** The posted document as JSON. */
+    input: v.string(),
+    senderEmail: v.string(),
+    createdAt: v.string(),
+    expiresAt: v.string(),
+    docId: v.optional(v.string()),
+  })
+    .index("by_status", ["statusHash"])
+    .index("by_confirm", ["confirmHash"])
+    .index("by_created", ["createdAt"])
+    .index("by_sender", ["senderEmail", "createdAt"]),
+});
