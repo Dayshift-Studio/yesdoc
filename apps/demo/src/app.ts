@@ -61,6 +61,7 @@ import * as notesView from "./notes-view.ts";
 import { cents, docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, sampleDoc, sampleFields, type Fields } from "./draft-form.ts";
 import { page, type PageOptions } from "./html.ts";
 import type { WaitingSends } from "./sends.ts";
+import { guideMd, guidePage, guides, guidesIndex, sitemapXml } from "./guides.ts";
 import { sitePage } from "./site.ts";
 import * as views from "./views.ts";
 
@@ -140,6 +141,7 @@ export const STATIC: Record<string, string> = {
   "check.js": "text/javascript; charset=utf-8",
   "site.css": "text/css; charset=utf-8",
   "site.js": "text/javascript; charset=utf-8",
+  "copy.js": "text/javascript; charset=utf-8",
   "icon.svg": "image/svg+xml",
 };
 
@@ -1356,7 +1358,7 @@ export function createApp(options: AppOptions) {
       if (path === "/") return send(ctx, 200, "text/html; charset=utf-8", sitePage(facts()));
       if (path === "/llms.txt") return send(ctx, 200, "text/plain; charset=utf-8", llmsTxt(facts()), PUBLIC);
       if (path === "/agents.md") return send(ctx, 200, "text/markdown; charset=utf-8", agentsMd(facts()), PUBLIC);
-      if (path === "/robots.txt") return send(ctx, 200, "text/plain; charset=utf-8", robotsTxt(), PUBLIC);
+      if (path === "/robots.txt") return send(ctx, 200, "text/plain; charset=utf-8", robotsTxt(publicUrl), PUBLIC);
       if (path === "/sample.json") return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(sampleDoc(today()), null, 2), PUBLIC);
       if (path === "/skill.md") return send(ctx, 200, "text/markdown; charset=utf-8", skillMd(facts()), PUBLIC);
       if (path === "/examples.json") {
@@ -1366,6 +1368,12 @@ export function createApp(options: AppOptions) {
       if ((m = at("/examples/([a-z0-9-]{1,60})\\.json"))) {
         const found = examples(today()).find((one) => one.slug === m![1]);
         if (found) return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(found.doc, null, 2), PUBLIC);
+      }
+      if (path === "/sitemap.xml") return send(ctx, 200, "application/xml; charset=utf-8", sitemapXml(facts(), guides(facts(), examples(today()))), PUBLIC);
+      if (path === "/guides") return send(ctx, 200, "text/html; charset=utf-8", guidesIndex(facts(), guides(facts(), examples(today()))));
+      if ((m = at("/guides/([a-z0-9-]{1,80})(\\.md)?"))) {
+        const guide = guides(facts(), examples(today())).find((one) => one.slug === m![1]);
+        if (guide) return m[2] ? send(ctx, 200, "text/markdown; charset=utf-8", guideMd(facts(), guide), PUBLIC) : send(ctx, 200, "text/html; charset=utf-8", guidePage(facts(), guide));
       }
       if (path === "/schema/v1.json") return send(ctx, 200, "application/schema+json; charset=utf-8", await schemaFile, PUBLIC);
       if ((m = at(`/api/send/(${TOKEN})`))) return openSendStatus(ctx, m[1]!);
