@@ -5,6 +5,7 @@
 //   node run.ts --limit 2 --trials 1  two cases once each, to check and price a run
 //   node run.ts                       everything; each vendor stops at --cap dollars (default 5)
 //   node run.ts --vendors anthropic   one vendor only
+//   node run.ts --env ../../.env      read the API keys from a KEY=value file instead of the environment
 //
 // Every call costs money. Results go to out/results.jsonl, one line per call.
 
@@ -31,6 +32,14 @@ const dry = process.argv.includes("--dry");
 const limit = Number(arg("limit") ?? Infinity);
 const cap = Number(arg("cap") ?? 5);
 const trials = Number(arg("trials") ?? 3);
+const envFile = arg("env");
+if (envFile) {
+  // Later lines win, as they do when a shell sources the file.
+  for (const line of readFileSync(envFile, "utf8").split("\n")) {
+    const found = /^(ANTHROPIC_API_KEY|OPENAI_API_KEY|GEMINI_API_KEY)=(.*)$/.exec(line.trim());
+    if (found) process.env[found[1]!] = found[2]!.replace(/^(["'])(.*)\1$/, "$2");
+  }
+}
 const vendors = (arg("vendors") ?? Object.keys(VENDORS).join(",")).split(",");
 
 const all = JSON.parse(readFileSync(here("cases.json"), "utf8")) as Case[];
