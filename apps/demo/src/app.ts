@@ -49,7 +49,8 @@ import {
   type Store,
 } from "@yesdoc/core";
 
-import { agentsMd, llmsTxt, robotsTxt, SCHEMA_ID } from "./agents.ts";
+import { agentsMd, llmsTxt, robotsTxt, SCHEMA_ID, skillMd } from "./agents.ts";
+import { examples } from "./examples.ts";
 import { normalEmail, OWNER, type Accounts } from "./accounts.ts";
 import { createOAuth, SCOPE, type ConnectRequest, type OAuthStore } from "./oauth.ts";
 import { createConnector } from "./connector.ts";
@@ -1349,6 +1350,15 @@ export function createApp(options: AppOptions) {
       if (path === "/agents.md") return send(ctx, 200, "text/markdown; charset=utf-8", agentsMd(facts()), PUBLIC);
       if (path === "/robots.txt") return send(ctx, 200, "text/plain; charset=utf-8", robotsTxt(), PUBLIC);
       if (path === "/sample.json") return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(sampleDoc(today()), null, 2), PUBLIC);
+      if (path === "/skill.md") return send(ctx, 200, "text/markdown; charset=utf-8", skillMd(facts()), PUBLIC);
+      if (path === "/examples.json") {
+        const list = examples(today()).map(({ slug, title, about }) => ({ slug, title, about, document: `${publicUrl}/examples/${slug}.json` }));
+        return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ about: "Example yesdoc documents to copy from. Names and addresses are made up.", examples: list }, null, 2), PUBLIC);
+      }
+      if ((m = at("/examples/([a-z0-9-]{1,60})\\.json"))) {
+        const found = examples(today()).find((one) => one.slug === m![1]);
+        if (found) return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(found.doc, null, 2), PUBLIC);
+      }
       if (path === "/schema/v1.json") return send(ctx, 200, "application/schema+json; charset=utf-8", await schemaFile, PUBLIC);
       if ((m = at(`/api/send/(${TOKEN})`))) return openSendStatus(ctx, m[1]!);
       if ((m = at("/static/([a-z0-9.]+)")) && BINARY[m[1]!]) {

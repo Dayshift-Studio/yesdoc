@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -16,7 +16,7 @@ import { check } from "@yesdoc/schema";
 import { verifyPdf } from "@yesdoc/verify";
 
 import { CODES_PER_HOUR, createApp, OPEN_SENDS_PER_SENDER_PER_HOUR } from "../src/app.ts";
-import { SCHEMA_ID } from "../src/agents.ts";
+import { SCHEMA_ID, skillMd } from "../src/agents.ts";
 import { memoryOAuth } from "../src/oauth.ts";
 import { memoryAccounts } from "../src/accounts.ts";
 import { memoryDocIndex } from "../src/docs.ts";
@@ -614,6 +614,32 @@ test("an agent finds what this install is, the schema at its address, and a samp
   assert.match(await (await get("/check")).text(), /noindex/);
   assert.match(await (await get("/robots.txt")).text(), /Allow: \/llms\.txt\n[^]*Disallow: \/\n/);
   assert.equal((await fetch(`${base}/api/send`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status, 404);
+});
+
+test("the examples all pass the checker, can be sent as they are, and the skill in the repo is the one served", async (t) => {
+  const { base, get } = await start(t, { openSend: true });
+  const list = (await (await get("/examples.json")).json()) as { examples: { slug: string; title: string; about: string; document: string }[] };
+  assert.ok(list.examples.length >= 6);
+  for (const { slug, document } of list.examples) {
+    assert.equal(document, `${base}/examples/${slug}.json`);
+    const doc = (await (await get(`/examples/${slug}.json`)).json()) as any;
+    assert.deepEqual(check({ ...doc, id: slug }), [], slug);
+    // Each shows the point of yesdoc: something for the reader to decide.
+    assert.ok(
+      doc.parts.some((part: any) => part.kind === "choice" || part.kind === "field" || (part.kind === "lines" && part.items.some((item: any) => item.kind === "choice" || item.kind === "optional" || item.qtyRange))),
+      slug,
+    );
+    const sent = await fetch(`${base}/api/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ document: doc }) });
+    assert.equal(sent.status, 202, slug);
+  }
+  assert.equal((await get("/examples/no-such-one.json")).status, 404);
+
+  const skill = await (await get("/skill.md")).text();
+  assert.match(skill, /^---\nname: yesdoc\ndescription: .{80,1024}\n---\n/);
+  assert.ok(skill.includes(`${base}/examples.json`) && skill.includes(`POST ${base}/api/send`));
+  assert.equal(readFileSync(new URL("../../../skills/yesdoc/SKILL.md", import.meta.url), "utf8"), skillMd({ publicUrl: "https://yesdoc.dev", openSend: true, connector: true }));
+  const llms = await (await get("/llms.txt")).text();
+  assert.ok(llms.includes(`${base}/examples.json`) && llms.includes(`${base}/skill.md`));
 });
 
 test("a send with no account waits for its sender, who confirms it by email before the signer hears anything", async (t) => {
