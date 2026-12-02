@@ -2,12 +2,12 @@
 // proposal in `model.ts` is one arrangement of parts: `draftToDoc` turns it
 // into them, and `freezeDoc` works out the same totals `freeze` does.
 
-import { check, checkAnswers, hidden, settleSchedule, type Answers, type SettledStep, type Doc, type Part, type Problem } from "@yesdoc/schema";
+import { check, checkAnswers, hidden, settleSchedule, type Answers, type SettledStep, type Doc, type Form, type Part, type Problem } from "@yesdoc/schema";
 
 import { fingerprint } from "./canonical.ts";
 import { linesFor, PickError, type Draft, type FrozenLine, type Party, type Picks, type Signer } from "./model.ts";
 
-export type { Answers, Change, Doc, Part, Problem } from "@yesdoc/schema";
+export type { Answers, Change, Doc, Form, Part, Problem } from "@yesdoc/schema";
 export { changes, check, hidden, settleSchedule, stepSays, whenSays } from "@yesdoc/schema";
 export type { SettledStep } from "@yesdoc/schema";
 export type { When } from "@yesdoc/schema";
@@ -40,6 +40,8 @@ export type FrozenDoc = {
   taxCents: number;
   totalCents: number;
   signers: Signer[];
+  /** The uploaded form this version is signed on, with who signs where. */
+  form?: Form;
   /** Set when this version is a change order to a signed version: what it
    * changes, in sentences, so the pages the signer reads say it themselves. */
   change?: ChangeOrder;
@@ -184,6 +186,7 @@ function settle(doc: Doc, answers: Answers, n: number): ShownDoc {
     taxCents,
     totalCents,
     signers: doc.signers,
+    ...(doc.form ? { form: doc.form } : {}),
   };
 }
 

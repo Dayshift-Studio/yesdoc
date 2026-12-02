@@ -335,6 +335,8 @@ export type SignatureFacts = {
   signatures: SignatureMark[];
   /** Signers still to sign this version, by name. */
   waiting?: string[];
+  /** Set when the pages before are an uploaded form, signed on its own pages. */
+  form?: { name?: string; sha256: string };
   consent: string;
   logHead: string;
   logLength: number;
@@ -346,7 +348,7 @@ export type SignatureFacts = {
 /** The pages the signer was shown, unchanged, then the signature page. */
 export async function addSignaturePage(shown: Uint8Array, facts: SignatureFacts): Promise<PDFDocument> {
   const source = await PDFDocument.load(shown, { updateMetadata: false });
-  const pen = await start(`${facts.title} · version ${facts.n} · signature page`);
+  const pen = await start(`${facts.title} · version ${facts.n} · ${facts.form ? "signing certificate" : "signature page"}`);
   pen.doc.removePage(0);
   const copied = await pen.doc.copyPages(source, source.getPageIndices());
   for (const page of copied) pen.doc.addPage(page);
@@ -356,21 +358,30 @@ export async function addSignaturePage(shown: Uint8Array, facts: SignatureFacts)
   if (facts.demo) {
     text(pen, "DEMO: the code was shown on screen. This page carries no proof of who signed.", { size: 11, bold: true, color: RED, gap: 8 });
   }
-  text(pen, "Signature page", { size: 18, bold: true, gap: 6 });
-  text(pen, `${facts.title}, version ${facts.n}. The ${facts.shownPages === 1 ? "page" : `${facts.shownPages} pages`} before this one ${facts.shownPages === 1 ? "is" : "are"} the version ${facts.signatures.length + (facts.waiting?.length ?? 0) > 1 ? "every signer was" : "the signer was"} shown, unchanged.`, { gap: 10 });
+  text(pen, facts.form ? "Signing certificate" : "Signature page", { size: 18, bold: true, gap: 6 });
+  const pages = facts.shownPages === 1 ? "page" : `${facts.shownPages} pages`;
+  const are = facts.shownPages === 1 ? "is" : "are";
+  text(
+    pen,
+    facts.form
+      ? `${facts.title}, version ${facts.n}. The ${pages} before this one ${are} the form ${facts.form.name ? `"${facts.form.name}" ` : ""}as uploaded, with each signature, set of initials, name and date drawn at the place marked for that signer. Nothing else on ${facts.shownPages === 1 ? "it" : "them"} was changed.`
+      : `${facts.title}, version ${facts.n}. The ${pages} before this one ${are} the version ${facts.signatures.length + (facts.waiting?.length ?? 0) > 1 ? "every signer was" : "the signer was"} shown, unchanged.`,
+    { gap: 10 },
+  );
 
   const fact = (label: string, value: string) => {
     text(pen, label, { size: 8, bold: true, color: SOFT });
     text(pen, value, { size: 9, gap: 4 });
   };
   for (const one of facts.signatures) {
-    room(pen, 190);
+    room(pen, facts.signatures.length + (facts.waiting?.length ?? 0) > 1 ? 160 : 190);
     text(pen, "Signed by", { size: 8, bold: true, color: SOFT });
     text(pen, one.typedName, { size: 14, bold: true });
     if (one.typedName.trim().toLowerCase() !== one.signerName.trim().toLowerCase())
       text(pen, `Sent to: ${one.signerName}`, { color: SOFT });
 
-    const box = { x: MARGIN, w: 300, h: 90 };
+    // With several signers the boxes are smaller, so the certificate stays on one page.
+    const box = facts.signatures.length + (facts.waiting?.length ?? 0) > 1 ? { x: MARGIN, w: 200, h: 60 } : { x: MARGIN, w: 300, h: 90 };
     room(pen, box.h + 20);
     const top = pen.y - 6;
     pen.page.drawRectangle({ x: box.x, y: top - box.h, width: box.w, height: box.h, borderColor: RULE, borderWidth: 0.6 });
@@ -399,7 +410,7 @@ export async function addSignaturePage(shown: Uint8Array, facts: SignatureFacts)
   if (facts.waiting?.length) fact("Still to sign", facts.waiting.join(", "));
   fact(facts.signatures.length + (facts.waiting?.length ?? 0) > 1 ? "What each signer agreed to" : "What the signer agreed to", facts.consent);
   fact("Version fingerprint (SHA-256 of the frozen version)", facts.versionFingerprint);
-  fact("Shown pages fingerprint (SHA-256 of the PDF the signer was shown)", facts.shownPdfSha256);
+  fact(facts.form ? "Form fingerprint (SHA-256 of the PDF as uploaded, before signing)" : "Shown pages fingerprint (SHA-256 of the PDF the signer was shown)", facts.shownPdfSha256);
   fact(`Log head before ${facts.signatures.length > 1 ? "the last signature" : "signing"} (${facts.logLength} ${facts.logLength === 1 ? "entry" : "entries"})`, facts.logHead);
   pen.y -= 6;
   text(pen, `This file is sealed by ${facts.sealedBy}. The seal makes it tamper-evident: any change after sealing shows in a PDF reader as a broken seal.${facts.verifyUrl ? ` Check it at ${facts.verifyUrl}.` : ""}`, { size: 9, color: SOFT });

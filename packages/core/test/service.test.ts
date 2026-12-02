@@ -687,3 +687,75 @@ test("a revision throws away the signatures gathered so far", async () => {
   await service.freeze(docId, 2, {});
   assert.equal((await service.state(docId)).version!.signatures.length, 0);
 });
+
+test("a form is signed on its own pages: each signer's marks at their places, then a certificate", async () => {
+  const { service, lastCode } = setup();
+  const { sampleForm } = await import("./form-fixture.ts");
+  const original = await sampleForm();
+  await assert.rejects(service.upload(new TextEncoder().encode("not a pdf at all")), fails("not_pdf"));
+  const up = await service.upload(original);
+  assert.equal(up.pdf, sha256(original));
+  assert.equal(up.pages.length, 2);
+  assert.match(up.pages[0]!.text, /commission of 7%/);
+  const sigs = up.spots.filter((spot) => spot.kind === "signature" && spot.page === 2);
+  const dates = up.spots.filter((spot) => spot.kind === "date" && spot.page === 2);
+  assert.equal(sigs.length, 2);
+  const initials = up.spots.filter((spot) => spot.kind === "initials");
+  assert.equal(initials.length, 4);
+
+  const at = ({ page, x, y, w, h }: { page: number; x: number; y: number; w: number; h: number }) => ({ page, x, y, w, h });
+  const form = {
+    pdf: up.pdf,
+    name: "Exclusive Seller Listing Agreement",
+    places: [
+      { signer: "pat", kind: "signature" as const, ...at(sigs[0]!) },
+      { signer: "pat", kind: "date" as const, ...at(dates[0]!) },
+      { signer: "jo", kind: "signature" as const, ...at(sigs[1]!) },
+      { signer: "jo", kind: "date" as const, ...at(dates[1]!) },
+      ...initials.map((spot, i) => ({ signer: i % 2 ? "jo" : "pat", kind: "initials" as const, ...at(spot) })),
+    ],
+  };
+  const doc: DocInput = {
+    yesdoc: 1,
+    title: "Listing agreement, 40 Sample Avenue",
+    from: { name: "Northwind Realty" },
+    to: { name: "Pat and Jo Olson" },
+    date: "2026-12-02",
+    currency: "CAD",
+    parts: [
+      { kind: "text", id: "what", text: "You list 40 Sample Avenue with Northwind Realty until March 31, 2027." },
+      { kind: "notice", id: "fee", text: "Commission: 7% on the first $100,000 and 3% on the rest." },
+    ],
+    signers: [{ id: "pat", name: "Pat Olson", email: "pat@example.com" }, { id: "jo", name: "Jo Olson", email: "jo@example.com" }],
+    form,
+  };
+  // A form with parts to answer, a missing upload, or a place off the page is refused.
+  await assert.rejects(service.create({ ...doc, parts: [{ kind: "acknowledge", id: "ok", text: "I agree" }] }), fails("bad_draft"));
+  await assert.rejects(service.create({ ...doc, form: { ...form, pdf: "0".repeat(64) } }), fails("bad_draft"));
+  await assert.rejects(service.create({ ...doc, form: { ...form, places: [...form.places, { signer: "pat", kind: "initials", page: 3, x: 10, y: 10, w: 20, h: 10 }] } }), fails("bad_draft"));
+  await assert.rejects(service.create({ ...doc, form: { ...form, places: form.places.filter((p) => p.signer !== "jo" || p.kind !== "signature") } }), fails("bad_draft"));
+
+  const { docId } = await service.create(doc);
+  const v = await service.freeze(docId, 1, {});
+  // What the signers read is the form as uploaded.
+  assert.equal(v.pdf, up.pdf);
+  for (const [id, name] of [["pat", "Pat Olson"], ["jo", "Jo Olson"]] as const) {
+    const request = await service.requestCode(docId, 1, id);
+    await service.sign(docId, { challengeId: request.challengeId, code: lastCode(), typedName: name, mark, agree: true });
+  }
+  const sealed = await service.sealedPdf(docId);
+  assert.equal((await PDFDocument.load(sealed)).getPageCount(), 3);
+  assert.equal((await service.check(sealed)).seal, "intact");
+  const words = await text(sealed);
+  assert.match(words, /commission of 7%/);
+  assert.match(words, /Signing certificate/);
+  assert.match(words.replace(/\s+/g, " "), /the form "Exclusive Seller Listing Agreement" as uploaded/);
+  if (process.env.YESDOC_KEEP_FORM) writeFileSync(process.env.YESDOC_KEEP_FORM, sealed);
+  assert.match(words, new RegExp(up.pdf));
+  // Initials and dates are drawn on the form's own pages.
+  const pageOne = words.split("\f")[0]!;
+  assert.match(pageOne, /PO/);
+  assert.match(pageOne, /JO/);
+  assert.match(words.split("\f")[1]!, /Dec 1, 2026/);
+  assert.match(words.split("\f")[1]!, /Pat Olson · signed with yesdoc/);
+});

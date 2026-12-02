@@ -81,6 +81,34 @@
       "items": {
         "$ref": "#/$defs/signer"
       }
+    },
+    "form": {
+      "type": "object",
+      "description": "A PDF the sender already uses (such as a board form), signed on its own pages. Upload it first; the upload gives `pdf` and the spots to copy into `places`. The parts then say, in plain words, what the form agrees to and what comes next.",
+      "required": [
+        "pdf",
+        "places"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "pdf": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The id the upload gave (SHA-256 of the file)."
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "places": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 400,
+          "items": {
+            "$ref": "#/$defs/place"
+          }
+        }
+      }
     }
   },
   "$defs": {
@@ -829,6 +857,54 @@
               ]
             }
           }
+        }
+      }
+    },
+    "place": {
+      "type": "object",
+      "description": "Where one signer signs, initials, dates or prints their name. Points from the bottom left of the page; `y` is the line the mark sits on. Every signer needs at least one place of kind signature.",
+      "required": [
+        "signer",
+        "kind",
+        "page",
+        "x",
+        "y",
+        "w",
+        "h"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "signer": {
+          "type": "string",
+          "description": "A signer's id."
+        },
+        "kind": {
+          "enum": [
+            "signature",
+            "initials",
+            "date",
+            "name"
+          ]
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "x": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "y": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "w": {
+          "type": "integer",
+          "minimum": 8
+        },
+        "h": {
+          "type": "integer",
+          "minimum": 6
         }
       }
     }

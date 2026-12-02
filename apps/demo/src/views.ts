@@ -323,7 +323,7 @@ export type AssistantRow = { grant: string; clientName: string; since: string };
 export function businessList(rows: ListRow[], broken: number, waiting: WaitingRow[] = [], connector = false, assistants?: { mcpUrl: string; grants: AssistantRow[]; done?: boolean }): Html {
   return html`<div class="head">
       <h1>Documents</h1>
-      <a class="button" href="/business/new">New document</a>
+      <span class="actions"><a class="button quiet" href="/business/upload">Upload a form</a> <a class="button" href="/business/new">New document</a></span>
     </div>
     ${notice("error", broken ? `${broken} ${broken === 1 ? "document" : "documents"} could not be read and ${broken === 1 ? "is" : "are"} not listed.` : null)}
     ${
@@ -485,6 +485,7 @@ export function proposedPage(options: {
           </section>`
         : ""
     }
+    ${doc?.form ? formBlock({ form: doc.form, signers: doc.signers, href: `/business/proposed/${proposal.id}/form.pdf`, who: "business" }) : ""}
     ${doc && view ? html`${preview(doc, view.shown)}<p class="hint">${view.todo.length ? `The client has ${view.todo.length} ${view.todo.length === 1 ? "thing" : "things"} to answer before they can sign.` : "The client can sign without answering anything."}</p>` : ""}`;
 }
 
@@ -715,6 +716,20 @@ export function businessDoc(options: {
 
 // The signer's side.
 
+/** An uploaded form shown on the page: the pages themselves, with each signer's places marked. */
+export function formBlock(o: { form: NonNullable<Doc["form"]>; signers: Doc["signers"]; href: string; who?: "reader" | "business" }): Html {
+  const pages = [...new Set(o.form.places.map((place) => place.page))].sort((a, b) => a - b);
+  const count = (id: string) => o.form.places.filter((place) => place.signer === id).length;
+  return html`<section class="form-block" id="form">
+    <h2>${o.who === "business" ? "The form they sign" : "The form you sign"}</h2>
+    <p>${o.form.name ? html`<strong>${o.form.name}</strong>. ` : ""}This is the agreement: its own pages, unchanged. Signing puts each person's signature, initials and date where they are marked on ${pages.length === 1 ? `page ${pages[0]}` : `pages ${pages.join(", ")}`}, and adds a signing certificate at the end.</p>
+    <ul class="form-places">${o.signers.map((signer) => html`<li>${signer.name}: ${count(signer.id)} ${count(signer.id) === 1 ? "place" : "places"}</li>`)}</ul>
+    <div class="form-pages" data-form="${o.href}" aria-label="The form's pages"><noscript><p><a href="${o.href}">Open the form</a> to read it.</p></noscript></div>
+    <p><a class="button quiet" href="${o.href}" target="_blank" rel="noopener">Open the form (PDF)</a></p>
+    ${o.who === "business" ? "" : html`<p class="hint">Below, ${"in plain words"}: what the sender says the form agrees to. If the two ever differ, the form is what you sign.</p>`}
+  </section>`;
+}
+
 function docHeader(doc: Pick<Doc, "title" | "from" | "to" | "date">, sub: string): Html {
   return html`<header class="doc-head">
     <p class="from">${doc.from.name}</p>
@@ -936,6 +951,7 @@ export function livePage(options: {
   return html`<article class="paper ${noted.some(Boolean) ? "has-notes" : ""}">
     ${docHeader(doc, order ? `change order ${order.k}` : state.rev > 1 ? `revision ${state.rev}` : "not signed yet")}
     ${options.assistant?.panel ?? ""}
+    ${doc.form ? formBlock({ form: doc.form, signers: doc.signers, href: `/d/${state.docId}/form.pdf` }) : ""}
     ${
       changed
         ? html`<section class="notice info whats-new" aria-label="What changed">
@@ -1077,6 +1093,7 @@ export function signPage(options: {
   return html`<article class="paper">
     ${docHeader(frozen, order ? `change order ${order.k}, ready to sign` : "ready to sign")}
     ${options.assistant ?? ""}
+    ${frozen.form ? formBlock({ form: frozen.form, signers: frozen.signers, href: `/d/${id}/form.pdf` }) : ""}
     ${settled(frozen, `/d/${id}?edit=1`, options.changes)}
     <section class="sign-here" id="sign">
       <h2>${order ? `Sign change order ${order.k}` : "Sign"}</h2>
@@ -1193,4 +1210,18 @@ export function checkPage(options: { certificate: string; sealedBy: string }): H
       <p>This install's seal certificate has the SHA-256 fingerprint <code class="hash">${options.certificate}</code>. Each install makes its own certificate, so a PDF reader shows the sealer as unknown. A seal makes a file tamper-evident. It does not prove who signed, and it does not make a document legally binding.</p>
     </details>
   </section>`;
+}
+
+/** The business uploads a PDF form for its assistant to send for signing. */
+export function uploadPage(o: { mcpUrl?: string }): Html {
+  return html`<div class="head"><h1>Upload a form</h1><a class="button quiet" href="/business">Back</a></div>
+    <section class="card narrow">
+      <p>Upload a PDF agreement or form you already use. It is kept exactly as it is: people sign on its own pages, and a signing certificate is added at the end.</p>
+      <p class="hint">In ChatGPT you can attach the PDF in the chat instead, and it hands it over itself. Use this page when your assistant can't.</p>
+      <form data-upload>
+        <label class="field"><span>The form, as a PDF (up to 4 MB here)</span><input type="file" accept="application/pdf,.pdf" required></label>
+        <p><button>Upload</button></p>
+      </form>
+      <div data-result aria-live="polite"></div>
+    </section>`;
 }

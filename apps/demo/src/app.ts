@@ -33,6 +33,8 @@ import {
   changes,
   checkDoc,
   consent,
+  FORM_BYTES,
+  markForm,
   previewDoc,
   maskEmail,
   LogConflict,
@@ -93,6 +95,8 @@ export type AppOptions = {
   demo: boolean;
   /** How pages name this install, as on the signature page. */
   sealedBy?: string;
+  /** Fetches files an assistant hands over, such as a PDF attached in ChatGPT. Tests pass their own. */
+  fetch?: typeof fetch;
   /** Emails the signer their link. Without it the business shares the link itself. */
   links?: { mailer: Mailer; from: string };
   /** The app sits behind one reverse proxy, so the client address is in X-Forwarded-For. */
@@ -148,6 +152,8 @@ export const STATIC: Record<string, string> = {
   "site.css": "text/css; charset=utf-8",
   "site.js": "text/javascript; charset=utf-8",
   "copy.js": "text/javascript; charset=utf-8",
+  "upload.js": "text/javascript; charset=utf-8",
+  "form.js": "text/javascript; charset=utf-8",
   "icon.svg": "image/svg+xml",
 };
 
@@ -172,7 +178,11 @@ export async function verifyModules(): Promise<Map<string, string>> {
 }
 
 /** Everything the app would otherwise read from disk as it runs. */
-export type Assets = { static: Record<string, string>; verify: Record<string, string>; schema: string; /** The files in BINARY, as base64. */ binary?: Record<string, string> };
+export type Assets = { static: Record<string, string>; verify: Record<string, string>; schema: string; /** The files in BINARY, as base64. */ binary?: Record<string, string>; /** pdf.js, which draws an uploaded form's pages on the page. */ pdfjs?: Record<string, string> };
+
+/** pdf.js as the browser loads it, to draw an uploaded form's pages on any phone: not every browser shows a PDF in a frame. */
+const PDFJS = { "pdf.min.mjs": "pdfjs-dist/legacy/build/pdf.min.mjs", "pdf.worker.min.mjs": "pdfjs-dist/legacy/build/pdf.worker.min.mjs" } as Record<string, string>;
+const readPdfjs = async () => Object.fromEntries(await Promise.all(Object.entries(PDFJS).map(async ([name, path]) => [name, await readFile(new URL(import.meta.resolve(path)), "utf8")] as const)));
 
 export async function readAssets(): Promise<Assets> {
   const files: Record<string, string> = {};
@@ -182,6 +192,7 @@ export async function readAssets(): Promise<Assets> {
   return {
     static: files,
     binary,
+    pdfjs: await readPdfjs(),
     verify: Object.fromEntries(await verifyModules()),
     schema: await readFile(new URL(import.meta.resolve("@yesdoc/schema/yesdoc.schema.json")), "utf8"),
   };
@@ -276,12 +287,12 @@ export function createApp(options: AppOptions) {
     });
   }
 
-  async function read(ctx: Ctx): Promise<Buffer> {
+  async function read(ctx: Ctx, limit = BODY_LIMIT): Promise<Buffer> {
     const chunks: Buffer[] = [];
     let size = 0;
     for await (const chunk of ctx.req as AsyncIterable<Buffer>) {
       size += chunk.length;
-      if (size > BODY_LIMIT) throw new HttpError(413, "That is too much to send at once.");
+      if (size > limit) throw new HttpError(413, "That is too much to send at once.");
       chunks.push(chunk);
     }
     return Buffer.concat(chunks);
@@ -463,7 +474,7 @@ export function createApp(options: AppOptions) {
       {
         title: doc.title,
         side: "signer",
-        scripts: ["/static/live.js"],
+        scripts: ["/static/live.js", ...(doc.form ? ["/static/form.js"] : [])],
         data: `/d/${docId}/doc.json`,
         body: views.livePage({
           doc,
@@ -504,7 +515,7 @@ export function createApp(options: AppOptions) {
     show(ctx, status, {
       title: `Sign ${frozen.title}`,
       side: "signer",
-      scripts: ["/static/sign.js"],
+      scripts: ["/static/sign.js", ...(frozen.form ? ["/static/form.js"] : [])],
       body: views.signPage({
         frozen,
         state,
@@ -1023,9 +1034,31 @@ export function createApp(options: AppOptions) {
     unmailed: { error: "The email with the link could not be sent. Share the link below yourself." },
   };
 
+  /** An uploaded form with each signer's places outlined and named. */
+  async function markedForm(doc: Doc): Promise<Uint8Array> {
+    const names = Object.fromEntries(doc.signers.map((signer) => [signer.id, signer.name]));
+    return markForm(await service.formPdf(doc.form!.pdf), doc.form!.places, names);
+  }
+
+  /** The business uploads a PDF form from the browser, for an assistant that can't hand files over. */
+  async function uploadForm(ctx: Ctx) {
+    const reply = (status: number, body: unknown) => send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body));
+    if (!String(ctx.req.headers["content-type"] ?? "").startsWith("application/pdf")) return reply(415, { error: "Send the form as a PDF." });
+    // The same origin only: this changes what the business holds.
+    if (ctx.req.headers.origin && ctx.req.headers.origin !== new URL(publicUrl).origin) return reply(403, { error: "Upload from this site." });
+    try {
+      const got = await service.upload(new Uint8Array(await read(ctx, FORM_BYTES)));
+      reply(200, { pdf: got.pdf, pageCount: got.pages.length, spots: got.spots });
+    } catch (problem) {
+      if (problem instanceof HttpError) return reply(413, { error: `A form is up to ${FORM_BYTES / 1024 / 1024} MB.` });
+      if (!(problem instanceof YesdocError)) throw problem;
+      reply(400, { error: problem.message });
+    }
+  }
+
   // The connector, and what it proposed.
 
-  const connector = createConnector({ service, docs, proposals, publicUrl, now, read: (docId, since) => dataOf(docId, since, true), tried: (docId, answers) => readerNotes.tried(docId, answers, "sender") });
+  const connector = createConnector({ service, docs, proposals, publicUrl, now, fetch: options.fetch, read: (docId, since) => dataOf(docId, since, true), tried: (docId, answers) => readerNotes.tried(docId, answers, "sender") });
 
   /** One POST of the Model Context Protocol. The key is a bearer token, or
    * the last part of the address for clients that can't send one. */
@@ -1089,6 +1122,7 @@ export function createApp(options: AppOptions) {
       title: `Review: ${proposal.input.title}`,
       side: "business",
       wide: true,
+      ...(doc?.form ? { scripts: ["/static/form.js"] } : {}),
       body: views.proposedPage({
         proposal,
         doc,
@@ -1544,6 +1578,10 @@ export function createApp(options: AppOptions) {
         const body = assets?.binary ? Buffer.from(assets.binary[m[1]!]!, "base64") : await readFile(new URL(`../public/${m[1]}`, import.meta.url));
         return send(ctx, 200, BINARY[m[1]!]!, body, { "Cache-Control": "public, max-age=604800" });
       }
+      if ((m = at("/static/pdfjs/([a-z.]+)")) && PDFJS[m[1]!]) {
+        const body = assets?.pdfjs?.[m[1]!] ?? (await readFile(new URL(import.meta.resolve(PDFJS[m[1]!]!)), "utf8"));
+        return send(ctx, 200, "text/javascript; charset=utf-8", body, { "Cache-Control": "public, max-age=86400" });
+      }
       if ((m = at("/static/([a-z.]+)")) && STATIC[m[1]!]) {
         const body = assets ? assets.static[m[1]!]! : await readFile(new URL(`../public/${m[1]}`, import.meta.url));
         return send(ctx, 200, STATIC[m[1]!]!, body, { "Cache-Control": "no-cache" });
@@ -1587,6 +1625,11 @@ export function createApp(options: AppOptions) {
     if ((m = at(`/d/(${DOC_ID})/sign`))) return method === "GET" ? signStep(ctx, m[1]!) : signNow(ctx, m[1]!);
     if ((m = at(`/d/(${DOC_ID})/freeze`)) && method === "POST") return freezeStep(ctx, m[1]!);
     if ((m = at(`/d/(${DOC_ID})/code`)) && method === "POST") return codeStep(ctx, m[1]!);
+    if ((m = at(`/d/(${DOC_ID})/form\\.pdf`)) && method === "GET") {
+      const { doc } = await service.doc(m[1]!);
+      if (!doc.form) throw new HttpError(404, "This document is not signed on an uploaded form.");
+      return pdf(ctx, await markedForm(doc), doc.form.name ?? doc.title);
+    }
     if ((m = at(`/d/(${DOC_ID})/v/(\\d{1,6})\\.pdf`)) && method === "GET") {
       const { doc } = await service.doc(m[1]!);
       return pdf(ctx, await service.versionPdf(m[1]!, Number(m[2])), `${doc.title} version ${m[2]}`);
@@ -1639,6 +1682,14 @@ export function createApp(options: AppOptions) {
         return redirect(ctx, "/business?did=disconnected");
       }
       if ((m = at(`/business/proposed/(${DOC_ID})`)) && method === "GET") return proposedPage(ctx, m[1]!);
+      if ((m = at(`/business/proposed/(${DOC_ID})/form\\.pdf`)) && method === "GET") {
+        const proposal = await proposalOf(ctx, m[1]!);
+        const doc = { ...proposal.input, id: "proposed" } as Doc;
+        if (!doc.form) throw new HttpError(404, "This proposal is not on an uploaded form.");
+        return pdf(ctx, await markedForm(doc), doc.form.name ?? doc.title);
+      }
+      if (path === "/business/upload" && method === "GET") return show(ctx, 200, { title: "Upload a form", side: "business", scripts: ["/static/upload.js"], body: views.uploadPage({}) });
+      if (path === "/business/upload" && method === "POST") return uploadForm(ctx);
       if ((m = at(`/business/proposed/(${DOC_ID})/(send|dismiss)`)) && method === "POST") return settleProposed(ctx, m[1]!, m[2] as "send" | "dismiss");
       if ((m = at(`/business/d/(${DOC_ID})`)) && method === "GET") return businessDoc(ctx, m[1]!);
       if ((m = at(`/business/d/(${DOC_ID})/revise`))) {

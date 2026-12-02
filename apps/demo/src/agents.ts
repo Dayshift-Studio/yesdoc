@@ -112,6 +112,7 @@ The rules that matter:
 - **Never write a total.** Money is whole cents (\`45000\` is $450.00). The server adds the lines up, with tax from \`tax.bps\` (500 is 5%).
 - **Every part and every line has an \`id\`,** used once in the document: letters, digits, \`.\`, \`-\` and \`_\`.
 - **Everyone who signs is in \`signers\`**, each with their own email: that is where their one-time code goes. They never type it and the page only shows it masked. Each signs the same version; the first to sign settles the answers.
+- **A PDF the person already uses** (a board or brokerage form, a contract) is not rewritten. Over the connector, call \`upload_form\` with it, then set \`form\`: { \`pdf\`, \`name\`, \`places\` } on the document, one place per signature, initials or date, copied from the spots the upload found. It is signed on the form's own pages with a signing certificate added. Its parts only say in plain words what it agrees to and what comes next (headings, text, notices, a schedule).
 - **Dates are \`YYYY-MM-DD\`.** \`currency\` is three capital letters.
 
 ### Parts

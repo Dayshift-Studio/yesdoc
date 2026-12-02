@@ -95,6 +95,25 @@ export type Doc = {
   tax?: { bps: number; label?: string };
   parts: Part[];
   signers: Signer[];
+  /** A PDF the sender already uses (such as a board form), signed on its own
+   * pages. The parts then say what the form agrees to and what comes next;
+   * the form's pages are what is signed. */
+  form?: Form;
+};
+
+/** What a signer puts at a place on the form. */
+export type PlaceKind = "signature" | "initials" | "date" | "name";
+
+/** Where one signer signs, initials, dates or prints their name. Points
+ * from the bottom left of the page; `y` is the line the mark sits on. */
+export type Place = { signer: string; kind: PlaceKind; page: number; x: number; y: number; w: number; h: number };
+
+export type Form = {
+  /** SHA-256 of the uploaded PDF, as the upload gave it. */
+  pdf: string;
+  /** The file's name, for people. */
+  name?: string;
+  places: Place[];
 };
 
 /** What the reader changed or filled in. Keys are ids from the document. */
