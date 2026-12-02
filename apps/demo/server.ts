@@ -3,6 +3,7 @@
 //   PORT                   where to listen (default 8787)
 //   YESDOC_PUBLIC_URL      where people reach this install, e.g. https://sign.example.com
 //   YESDOC_BUSINESS_KEY    what the business types to sign in (made up and printed if unset)
+//   YESDOC_ACCOUNTS=1      businesses sign in by a link emailed to them, and each sees only its own documents
 //   YESDOC_CONNECTOR_KEY   what the business's assistant presents at /mcp (no connector if unset)
 //   YESDOC_HOME            where the seal key and the database live (default ~/.yesdoc)
 //   YESDOC_SEALED_BY       how signature pages name this install
@@ -19,6 +20,7 @@ import { join } from "node:path";
 import { codeSenderFromEnv, defaultHome, demoFromEnv, fileSealKey, mailerFromEnv, SigningService, SqliteStore } from "@yesdoc/core";
 
 import { createApp } from "./src/app.ts";
+import { sqliteAccounts } from "./src/accounts.ts";
 import { sqliteDocIndex } from "./src/docs.ts";
 import { sqliteWaitingSends } from "./src/sends.ts";
 import { sqliteProposals } from "./src/proposals.ts";
@@ -70,6 +72,7 @@ const app = createApp({
   store,
   docs: sqliteDocIndex(store.db),
   businessKey,
+  accounts: env.YESDOC_ACCOUNTS === "1" ? sqliteAccounts(store.db) : undefined,
   connectorKey,
   proposals: sqliteProposals(store.db),
   readerNotes: sqliteReaderNotes(store.db),

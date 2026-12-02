@@ -121,7 +121,7 @@ Not built here yet: declining, asking the business a question, several businesse
 1. **Slice 1 (built):** built documents, one signer, sealed and checkable. Left: host it and send one real document.
 2. **Slice 2: parts and the schema.** `packages/schema` (MIT): the parts as a published JSON schema, and a checker whose errors say what to fix. The core freezes a version from parts plus the reader's answers. Today's proposal (`Draft` in `model.ts`) becomes one arrangement of parts, so nothing built is lost.
 3. **Slice 3 (built in the demo host): one renderer, and the document as data.** The live page and the PDF are drawn from parts, in hand-written HTML. `changes(before, after)` in `@yesdoc/schema` tells what changed between two revisions as plain sentences, each with the id of the part or line it is about. The reader's page lists what changed since they last looked and flags those spots. `/d/<id>/doc.json` serves the document, where it stands, its history and what changed, with the signer's address masked as on the page. Still open: decide on json-render.
-4. **Slice 4: the connector (MCP).** Built in the demo host (below): check, propose a document, propose a revision or change order, list, read. Built: the preview drawn in the chat. Still to do: seeing it inside Claude and ChatGPT once the host is public, sign-in per business with OAuth (so it can be added in ChatGPT and Claude without a key in the address), and several businesses on one install.
+4. **Slice 4: the connector (MCP).** Built in the demo host (below): check, propose a document, propose a revision or change order, list, read. Built: the preview drawn in the chat. Still to do: seeing it inside Claude and ChatGPT once the host is public, and OAuth so an assistant signs in to one business's account without a key in the address (accounts themselves are built, below).
 5. **Slice 5: nodes after signing.** Built: change orders, invoices and payment received (both below). Not built: work done and closed nodes.
 6. **Slice 6: uploaded PDFs as a part (rule 12) and several signers.** What it takes to replace an e-sign seat for fixed forms.
 7. **Later:** a certificate from an authority, payments.
@@ -170,6 +170,29 @@ A signed document is billed on the same link. Nobody signs these: the business i
 - `statementPdf(docId, "invoice" | "receipt", number)` returns the sealed file. The demo host serves them at `/d/<id>/invoice/<i>.pdf` and `/d/<id>/receipt/<p>.pdf`.
 - **Demo host:** the business page gets "Send an invoice", "Record payment" and "Void". The reader's page shows what is invoiced, received and owing, each invoice with its sealed PDF and receipts, and the strip of nodes carries them. `doc.json` has the same under `billing`. The client is emailed about an invoice and a payment when a mailer is set.
 - Not handled yet: a change order that lowers the total below what is already invoiced, and refunds.
+
+## Accounts
+
+Several businesses can share one install (`apps/demo/src/accounts.ts`). Off unless `YESDOC_ACCOUNTS=1`; without it only the business key signs in, as before.
+
+- **Sign-in is a link emailed to the business's address.** No passwords. The first sign-in makes the account. The link works once, for 15 minutes. Opening it only asks; pressing the button signs in, so a mail scanner that opens links can't use it up. The page says the same whether or not the address has an account. At most 5 links an hour per address.
+- **A session is a signed cookie:** the account, when it runs out (30 days), and an HMAC over both with a key derived from the business key. Nothing about sessions is kept on the server, so it works when the app runs as separate short-lived processes.
+- **Each business sees only its own documents and proposals.** The document list (`DocIndex`) and the proposals carry an owner. Every `/business/d/<id>` page and step answers 404 for another business's document. The signer's link needs no account, as before.
+- **The business key is still an account** (`owner`): it owns everything sent before accounts, and the connector key acts for it. A connector tool can't read or change another business's document.
+- **A document sent with no account** (`POST /api/send`) belongs to the address that confirmed it. Signing in with that address finds it, so its sender can revise and invoice it.
+- The stores have one method per step (`ensure`, `useLink`), so each can run as a single transaction in a hosted database.
+- Next: OAuth for the connector, so an assistant connects to one business's account by signing in.
+
+## Templates
+
+An agreement the business sends again and again is kept as a template: a document of parts with the client left out (`apps/demo/src/templates.ts`). Built so far: the shape, the checks, filling and the store. Not built yet: pages, connector tools, and the upload page.
+
+- **Blanks.** What changes per client is written in the wording as `{{property_address}}` and listed with a question, a type (text, number, date, money) and an example. A string that is nothing but a number or money blank becomes that number, so a price or quantity can differ per client. `{{client.name}}`, `{{client.address}}`, `{{signer.name}}` and `{{date}}` are built in. A blank can't stand in an id, a kind or an email.
+- **Using one** (`fill`) takes the client, the signer, the date and the blank values and gives an ordinary document, checked as any document is. Nothing after that knows it came from a template.
+- **A template is checked** (`checkTemplate`) by filling it with its examples: it must be a document that could be sent.
+- **Word for word** (`apps/demo/src/wording.ts`). A template made from an existing agreement keeps that agreement's text. `checkWording` compares them as text, never by asking a model: every text, notice and statement to tick must be in the agreement exactly (spacing, quote marks and dash styles aside), questions and labels the conversion added are listed as added, and runs of the agreement that ended up nowhere are listed as left out. A conversion by an assistant or by the upload page is to be refused when wording is not in the source; what was left out is for the person to judge, since a signature line is meant to go.
+- **Draft, then ready.** A template made by an assistant or an upload starts as a draft, and only a person marks it ready.
+- **The store** (`Templates`) has memory and SQLite versions and one method per step, the limit per business included, for the move to a hosted database.
 
 ## The connector
 

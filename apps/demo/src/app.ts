@@ -2,7 +2,8 @@
 // HTML. It is also where "who may call which step" is decided, which the
 // service leaves to its host:
 //
-//   The business (signed in with the business key)
+//   A business (signed in by a link emailed to its address, or with the
+//   install's business key; each sees only its own documents)
 //     create, revise, list documents, read a document's log, email the link
 //   Anyone holding a document's link (/d/<id>, 128 random bits)
 //     read the document in force (as a page or as data), preview answers, freeze, ask for a code, sign,
@@ -49,6 +50,7 @@ import {
 } from "@yesdoc/core";
 
 import { agentsMd, llmsTxt, robotsTxt, SCHEMA_ID } from "./agents.ts";
+import { normalEmail, OWNER, type Accounts } from "./accounts.ts";
 import { createConnector } from "./connector.ts";
 import type { DocIndex } from "./docs.ts";
 import { memoryProposals, type Proposals } from "./proposals.ts";
@@ -65,6 +67,8 @@ export type AppOptions = {
   docs: DocIndex;
   /** What the business types to sign in. */
   businessKey: string;
+  /** The businesses that sign in by email. Without it, only the business key signs in. */
+  accounts?: Accounts;
   /** What the business's assistant presents at /mcp. Without it there is no connector. */
   connectorKey?: string;
   /** What the assistant proposed and a person has not sent yet. */
@@ -81,6 +85,8 @@ export type AppOptions = {
   links?: { mailer: Mailer; from: string };
   /** The app sits behind one reverse proxy, so the client address is in X-Forwarded-For. */
   trustProxy?: boolean;
+  /** The files the pages are served from, already read, for a host with no files beside it (see `readAssets`). */
+  assets?: Assets;
   /** Take a first send with no account (POST /api/send). The sender confirms it from their email before anything reaches the signer. */
   openSend?: { sends: WaitingSends };
   now?: () => Date;
@@ -92,6 +98,10 @@ const HOUR = 60 * 60 * 1000;
 export const FREEZES_PER_HOUR = 20;
 export const CODES_PER_HOUR = 10;
 const SIGN_IN_TRIES_PER_MINUTE = 10;
+/** A sign-in link works once, for this long. */
+const SIGN_IN_LINK_MS = 15 * 60 * 1000;
+export const SIGN_IN_LINKS_PER_ADDRESS_PER_HOUR = 5;
+const SIGN_IN_LINKS_PER_HOUR = 200;
 /** Sends with no account: how many one sender address may start in an hour, how many this install takes in all, and how long the sender has to confirm. */
 export const OPEN_SENDS_PER_SENDER_PER_HOUR = 5;
 export const OPEN_SENDS_PER_HOUR = 200;
@@ -118,7 +128,7 @@ const HEADERS = {
   "Cache-Control": "no-store",
 };
 
-const STATIC: Record<string, string> = {
+export const STATIC: Record<string, string> = {
   "style.css": "text/css; charset=utf-8",
   "live.js": "text/javascript; charset=utf-8",
   "sign.js": "text/javascript; charset=utf-8",
@@ -127,7 +137,7 @@ const STATIC: Record<string, string> = {
 
 /** @yesdoc/verify as the browser loads it: the same source, with the types
  * taken off and the imports pointed at the .js names. No build step. */
-async function verifyModules(): Promise<Map<string, string>> {
+export async function verifyModules(): Promise<Map<string, string>> {
   const dir = new URL("./", import.meta.resolve("@yesdoc/verify"));
   const out = new Map<string, string>();
   for (const name of ["index", "cms", "der"]) {
@@ -137,6 +147,19 @@ async function verifyModules(): Promise<Map<string, string>> {
   return out;
 }
 
+/** Everything the app would otherwise read from disk as it runs. */
+export type Assets = { static: Record<string, string>; verify: Record<string, string>; schema: string };
+
+export async function readAssets(): Promise<Assets> {
+  const files: Record<string, string> = {};
+  for (const name of Object.keys(STATIC)) files[name] = await readFile(new URL(`../public/${name}`, import.meta.url), "utf8");
+  return {
+    static: files,
+    verify: Object.fromEntries(await verifyModules()),
+    schema: await readFile(new URL(import.meta.resolve("@yesdoc/schema/yesdoc.schema.json")), "utf8"),
+  };
+}
+
 export function createApp(options: AppOptions) {
   const { service, store, docs } = options;
   const now = options.now ?? (() => new Date());
@@ -144,8 +167,23 @@ export function createApp(options: AppOptions) {
   const publicUrl = options.publicUrl.replace(/\/+$/, "");
   const secure = publicUrl.startsWith("https://");
   const sealedBy = options.sealedBy ?? "this yesdoc install";
-  const session = createHmac("sha256", options.businessKey).update("yesdoc-business-session").digest("hex");
-  const verify = verifyModules();
+  // A session is the account, when it runs out, and a signature over both
+  // made with a key only this install has. Nothing is kept on the server.
+  const SESSION_MS = 30 * 24 * HOUR;
+  const sessionKey = createHmac("sha256", options.businessKey).update("yesdoc-business-session").digest();
+  const signed = (account: string, until: number) => createHmac("sha256", sessionKey).update(`${account}.${until}`).digest("hex");
+  const sessionCookie = (account: string) => {
+    const until = now().getTime() + SESSION_MS;
+    return { "Set-Cookie": `${COOKIE}=${account}.${until}.${signed(account, until)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MS / 1000}${secure ? "; Secure" : ""}` };
+  };
+  /** The account a request's cookie signs in, if it holds. */
+  function accountOf(req: IncomingMessage): string | undefined {
+    const cookie = new RegExp(`(?:^|;\\s*)${COOKIE}=([A-Za-z0-9_-]{1,40})\\.(\\d{1,15})\\.([0-9a-f]{64})`).exec(String(req.headers.cookie ?? ""));
+    if (!cookie || Number(cookie[2]) < now().getTime() || !same(cookie[3]!, signed(cookie[1]!, Number(cookie[2])))) return undefined;
+    return cookie[1];
+  }
+  const assets = options.assets;
+  const verify = assets ? Promise.resolve(new Map(Object.entries(assets.verify))) : verifyModules();
   const failedSignIns: number[] = [];
   const proposals = options.proposals ?? memoryProposals();
   /** Demo codes waiting to be shown once the page reloads. Demo mode only. */
@@ -157,7 +195,8 @@ export function createApp(options: AppOptions) {
     return timingSafeEqual(x, y);
   };
 
-  type Ctx = { req: IncomingMessage; res: ServerResponse; url: URL; signedIn: boolean };
+  /** `account` is the business signed in, if any. */
+  type Ctx = { req: IncomingMessage; res: ServerResponse; url: URL; signedIn: boolean; account?: string };
 
   function send(ctx: Ctx, status: number, type: string, body: string | Uint8Array, extra: Record<string, string> = {}) {
     ctx.res.writeHead(status, { ...HEADERS, "Content-Type": type, ...extra });
@@ -663,7 +702,7 @@ export function createApp(options: AppOptions) {
   async function list(ctx: Ctx) {
     const rows: views.ListRow[] = [];
     let broken = 0;
-    for (const docId of await docs.list(200)) {
+    for (const docId of await docs.list(200, ctx.account!)) {
       try {
         const { doc, state } = await service.doc(docId);
         rows.push({ docId, title: doc.title, to: doc.to.name, status: state.status, rev: state.rev, at: state.head.at });
@@ -672,13 +711,13 @@ export function createApp(options: AppOptions) {
         log(`Document ${docId} could not be read: ${(problem as Error)?.message ?? problem}`);
       }
     }
-    const waiting = (await proposals.waiting(50)).map((proposal) => ({ id: proposal.id, kind: KIND[proposal.kind], title: proposal.input.title, at: proposal.at }));
+    const waiting = (await proposals.waiting(50, ctx.account!)).map((proposal) => ({ id: proposal.id, kind: KIND[proposal.kind], title: proposal.input.title, at: proposal.at }));
     show(ctx, 200, { title: "Documents", side: "business", wide: true, body: views.businessList(rows, broken, waiting, Boolean(options.connectorKey)) });
   }
 
-  async function startFields(): Promise<Fields> {
+  async function startFields(account: string): Promise<Fields> {
     const fields: Fields = { date: today(), currency: "CAD" };
-    const [latest] = await docs.list(1);
+    const [latest] = await docs.list(1, account);
     if (!latest) return fields;
     try {
       // The business's own details rarely change: start from the last ones used.
@@ -768,7 +807,7 @@ export function createApp(options: AppOptions) {
       if (!(problem instanceof YesdocError)) throw problem;
       return sent.again(400, problemsOf(problem));
     }
-    await docs.add(docId, now().toISOString());
+    await docs.add(docId, now().toISOString(), ctx.account);
     const mailed = await mailLink((await service.doc(docId)).doc, docId);
     redirect(ctx, `/business/d/${docId}?did=${options.links ? (mailed ? "sent-mailed" : "sent-unmailed") : "sent"}`);
   }
@@ -836,7 +875,7 @@ export function createApp(options: AppOptions) {
     } catch {
       return json(400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "The body is not JSON." } });
     }
-    const reply = await connector.handle(body);
+    const reply = await connector.handle(body, OWNER);
     if (reply === undefined) {
       ctx.res.writeHead(202, HEADERS);
       return void ctx.res.end();
@@ -846,9 +885,15 @@ export function createApp(options: AppOptions) {
 
   const KIND = { new: "new document", revise: "revision", change: "change order" } as const;
 
-  async function proposedPage(ctx: Ctx, id: string, error?: string, status = 200) {
+  /** A proposal made for the business signed in. Another business's is not there at all. */
+  async function proposalOf(ctx: Ctx, id: string) {
     const proposal = await proposals.get(id);
-    if (!proposal) throw new HttpError(404, "There is no such proposal.");
+    if (!proposal || (proposal.owner ?? OWNER) !== ctx.account) throw new HttpError(404, "There is no such proposal.");
+    return proposal;
+  }
+
+  async function proposedPage(ctx: Ctx, id: string, error?: string, status = 200) {
+    const proposal = await proposalOf(ctx, id);
     const docId = proposal.docId;
     let doc: Doc | undefined;
     let problems: string[] = [];
@@ -880,8 +925,7 @@ export function createApp(options: AppOptions) {
   /** A person presses Send on what the assistant proposed, or dismisses it. */
   async function settleProposed(ctx: Ctx, id: string, step: "send" | "dismiss") {
     await form(ctx);
-    const proposal = await proposals.get(id);
-    if (!proposal) throw new HttpError(404, "There is no such proposal.");
+    const proposal = await proposalOf(ctx, id);
     if (proposal.status !== "waiting") return redirect(ctx, `/business/proposed/${id}`);
     if (step === "dismiss") {
       await proposals.settle(id, "dismissed");
@@ -892,7 +936,7 @@ export function createApp(options: AppOptions) {
     try {
       if (proposal.kind === "new") {
         ({ docId } = await service.create(proposal.input, proposal.note || undefined));
-        await docs.add(docId, now().toISOString());
+        await docs.add(docId, now().toISOString(), proposal.owner ?? OWNER);
         did = "sent";
       } else {
         // A document signed, or a change order settled, since it was proposed changes what this is.
@@ -964,24 +1008,77 @@ export function createApp(options: AppOptions) {
     });
   }
 
+  const signInPage = (ctx: Ctx, status: number, said: { error?: string; sentTo?: string; demoLink?: string } = {}) =>
+    show(ctx, status, { title: "Sign in", side: "business", body: views.signIn({ ...said, byEmail: Boolean(options.accounts) }) });
+
   async function signIn(ctx: Ctx) {
     const since = now().getTime() - 60_000;
     while (failedSignIns.length && failedSignIns[0]! < since) failedSignIns.shift();
-    if (failedSignIns.length >= SIGN_IN_TRIES_PER_MINUTE)
-      return show(ctx, 429, { title: "Sign in", side: "business", body: views.signIn("Too many wrong keys. Wait a minute, then try again.") });
-    const key = (await form(ctx)).get("key") ?? "";
+    if (failedSignIns.length >= SIGN_IN_TRIES_PER_MINUTE) return signInPage(ctx, 429, { error: "Too many wrong keys. Wait a minute, then try again." });
+    const body = await form(ctx);
+    if (body.has("email")) return emailSignIn(ctx, body.get("email") ?? "");
+    const key = body.get("key") ?? "";
     if (!same(key, options.businessKey)) {
       failedSignIns.push(now().getTime());
-      return show(ctx, 401, { title: "Sign in", side: "business", body: views.signIn("That key is not right.") });
+      return signInPage(ctx, 401, { error: "That key is not right." });
     }
-    redirect(ctx, "/business", { "Set-Cookie": `${COOKIE}=${session}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${secure ? "; Secure" : ""}` });
+    redirect(ctx, "/business", sessionCookie(OWNER));
+  }
+
+  /** Emails a sign-in link. The page says the same whether or not the address has an account. */
+  async function emailSignIn(ctx: Ctx, typed: string) {
+    const accounts = options.accounts;
+    if (!accounts) throw new HttpError(404, "There is no such page.");
+    const email = normalEmail(typed);
+    if (!/^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/.test(email)) return signInPage(ctx, 400, { error: "That does not look like an email address." });
+    const at = now();
+    const hourAgo = new Date(at.getTime() - HOUR).toISOString();
+    if ((await accounts.countLinksSince(hourAgo, email)) >= SIGN_IN_LINKS_PER_ADDRESS_PER_HOUR || (await accounts.countLinksSince(hourAgo)) >= SIGN_IN_LINKS_PER_HOUR)
+      return signInPage(ctx, 429, { error: "Too many sign-in links were asked for. Use the one already sent, or try again in an hour." });
+    const token = randomBytes(16).toString("base64url");
+    await accounts.putLink({ hash: hashOf(token), email, createdAt: at.toISOString(), expiresAt: new Date(at.getTime() + SIGN_IN_LINK_MS).toISOString() });
+    const link = `${publicUrl}/business/signin/${token}`;
+    // With no mailer, demo mode shows the link on screen, as it does codes.
+    if (!options.links) {
+      if (!options.demo) throw new HttpError(503, "This install can't send email, so it can't send a sign-in link.");
+      return signInPage(ctx, 200, { sentTo: email, demoLink: link });
+    }
+    try {
+      await options.links.mailer.send({
+        from: options.links.from,
+        to: email,
+        subject: "Your yesdoc sign-in link",
+        text: ["Open this link to sign in to yesdoc:", "", link, "", "It works once, for 15 minutes. If you did not ask for it, ignore this email: nobody can sign in without it."].join("\n"),
+      });
+    } catch (error) {
+      log(`A sign-in link could not be emailed: ${(error as Error)?.message ?? error}`);
+      return signInPage(ctx, 502, { error: "The sign-in link could not be sent. Try again in a moment." });
+    }
+    signInPage(ctx, 200, { sentTo: email });
+  }
+
+  /** The link from the email. Opening it only asks; pressing the button signs in, so a mail scanner can't use the link up. */
+  async function linkSignIn(ctx: Ctx, token: string, press: boolean) {
+    const accounts = options.accounts;
+    if (!accounts) throw new HttpError(404, "There is no such page.");
+    const at = now().toISOString();
+    const gone = () => signInPage(ctx, 410, { error: "That sign-in link was already used or has run out. Ask for a new one." });
+    if (!press) {
+      const email = await accounts.peekLink(hashOf(token), at);
+      return email ? show(ctx, 200, { title: "Sign in", side: "business", body: views.signInConfirm(email, token) }) : gone();
+    }
+    await form(ctx);
+    const email = await accounts.useLink(hashOf(token), at);
+    if (!email) return gone();
+    const account = await accounts.ensure({ id: randomBytes(16).toString("base64url"), email, createdAt: at });
+    redirect(ctx, "/business", sessionCookie(account.id));
   }
 
   // For agents: what this install is, the schema, and a send with no account.
 
   const facts = () => ({ publicUrl, openSend: Boolean(options.openSend), connector: Boolean(options.connectorKey), demo: options.demo, sample: sampleDoc(today()) });
   const PUBLIC = { "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" };
-  const schemaFile = readFile(new URL(import.meta.resolve("@yesdoc/schema/yesdoc.schema.json")), "utf8").then((text) =>
+  const schemaFile = (assets ? Promise.resolve(assets.schema) : readFile(new URL(import.meta.resolve("@yesdoc/schema/yesdoc.schema.json")), "utf8")).then((text) =>
     JSON.stringify({ ...JSON.parse(text), $id: SCHEMA_ID }, null, 2),
   );
   const json = (ctx: Ctx, status: number, body: unknown) => send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body, null, 2));
@@ -1109,7 +1206,10 @@ export function createApp(options: AppOptions) {
     try {
       const { docId } = await service.create(input, "Sent from an assistant and confirmed by the sender by email");
       await sends.sent(hash, docId);
-      await docs.add(docId, now().toISOString());
+      // With accounts on, the document belongs to its sender: signing in with that address finds it.
+      const sender = normalEmail(waiting.senderEmail);
+      const owner = options.accounts ? (await options.accounts.ensure({ id: randomBytes(16).toString("base64url"), email: sender, createdAt: now().toISOString() })).id : OWNER;
+      await docs.add(docId, now().toISOString(), owner);
       await mailLink((await service.doc(docId)).doc, docId);
     } finally {
       confirming.delete(hash);
@@ -1152,7 +1252,7 @@ export function createApp(options: AppOptions) {
       if (path === "/schema/v1.json") return send(ctx, 200, "application/schema+json; charset=utf-8", await schemaFile, PUBLIC);
       if ((m = at(`/api/send/(${TOKEN})`))) return openSendStatus(ctx, m[1]!);
       if ((m = at("/static/([a-z.]+)")) && STATIC[m[1]!]) {
-        const body = await readFile(new URL(`../public/${m[1]}`, import.meta.url));
+        const body = assets ? assets.static[m[1]!]! : await readFile(new URL(`../public/${m[1]}`, import.meta.url));
         return send(ctx, 200, STATIC[m[1]!]!, body, { "Cache-Control": "no-cache" });
       }
       if ((m = at("/static/verify/([a-z]+\\.js)"))) {
@@ -1216,8 +1316,9 @@ export function createApp(options: AppOptions) {
     // The business.
     if (path === "/business/signin") {
       if (method === "POST") return signIn(ctx);
-      return ctx.signedIn ? redirect(ctx, "/business") : show(ctx, 200, { title: "Sign in", side: "business", body: views.signIn() });
+      return ctx.signedIn ? redirect(ctx, "/business") : signInPage(ctx, 200);
     }
+    if ((m = at(`/business/signin/(${TOKEN})`))) return linkSignIn(ctx, m[1]!, method === "POST");
     if (path.startsWith("/business")) {
       if (!ctx.signedIn) {
         if (method === "GET") return redirect(ctx, "/business/signin");
@@ -1225,11 +1326,13 @@ export function createApp(options: AppOptions) {
       }
       if (path === "/business/signout" && method === "POST")
         return redirect(ctx, "/", { "Set-Cookie": `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure ? "; Secure" : ""}` });
+      // A document of another business is, to this one, not there at all.
+      if ((m = at(`/business/d/(${DOC_ID})(?:/.*)?`)) && (await docs.ownerOf(m[1]!)) !== ctx.account) throw new HttpError(404, "There is no such page.");
       if (path === "/business" && method === "GET") return list(ctx);
       if (path === "/business/new") {
         if (method === "POST") return createDoc(ctx);
         if (url.searchParams.has("parts")) return partsPage(ctx, 200, asJson(sampleDoc(today())));
-        return draftPage(ctx, 200, url.searchParams.has("sample") ? sampleFields(today()) : await startFields());
+        return draftPage(ctx, 200, url.searchParams.has("sample") ? sampleFields(today()) : await startFields(ctx.account!));
       }
       if ((m = at(`/business/proposed/(${DOC_ID})`)) && method === "GET") return proposedPage(ctx, m[1]!);
       if ((m = at(`/business/proposed/(${DOC_ID})/(send|dismiss)`)) && method === "POST") return settleProposed(ctx, m[1]!, m[2] as "send" | "dismiss");
@@ -1267,8 +1370,8 @@ export function createApp(options: AppOptions) {
 
   return async function handle(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? "/", "http://host");
-    const cookie = new RegExp(`(?:^|;\\s*)${COOKIE}=([0-9a-f]{64})`).exec(String(req.headers.cookie ?? ""));
-    const ctx: Ctx = { req, res, url, signedIn: Boolean(cookie && same(cookie[1]!, session)) };
+    const account = accountOf(req);
+    const ctx: Ctx = { req, res, url, signedIn: Boolean(account), account };
     const side = url.pathname.startsWith("/business") ? "business" : url.pathname.startsWith("/d/") ? "signer" : "public";
     const sorry = (status: number, title: string, text: string) => {
       if (res.headersSent) return res.end();

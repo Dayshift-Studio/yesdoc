@@ -63,6 +63,7 @@ Demo mode shows codes on screen, and says on every page and signature page that 
 | `PORT` | Where to listen. Default 8787. |
 | `YESDOC_PUBLIC_URL` | Where people reach the install, e.g. `https://sign.example.com`. Emailed links and the check address on signature pages start with it. |
 | `YESDOC_BUSINESS_KEY` | What the business types to sign in, 12 characters or more. If unset, one is made up and printed at each start. |
+| `YESDOC_ACCOUNTS` | Set to `1` to let businesses sign in by a link emailed to them. Each sees only its own documents. Needs a mailer, or demo mode. |
 | `YESDOC_CONNECTOR_KEY` | What the business's assistant presents at `/mcp`, 24 characters or more, and not the business key. If unset, there is no connector. |
 | `YESDOC_HOME` | Where the seal key and `yesdoc.sqlite` live. Default `~/.yesdoc`. |
 | `YESDOC_SEALED_BY` | How signature pages name the install. |

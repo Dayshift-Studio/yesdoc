@@ -1,0 +1,22 @@
+{
+  "name": "@yesdoc/cloud",
+  "version": "0.1.0",
+  "private": true,
+  "description": "yesdoc with no disk: what the demo host keeps, kept in Convex.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "test": "node --test --no-warnings test/*.test.ts",
+    "build": "node --no-warnings build.ts"
+  },
+  "dependencies": {
+    "@yesdoc/core": "0.1.0",
+    "@yesdoc/demo": "0.1.0",
+    "convex": "1.51.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.1",
+    "convex-test": "0.0.75",
+    "esbuild": "0.27.0"
+  }
+}
