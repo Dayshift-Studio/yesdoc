@@ -14,6 +14,9 @@ const INK = rgb(0.1, 0.1, 0.12);
 const SOFT = rgb(0.42, 0.42, 0.46);
 const RULE = rgb(0.82, 0.82, 0.85);
 const RED = rgb(0.72, 0.1, 0.1);
+// The colours of the page: answers carry the same green rule, lines not taken the same grey.
+const YES = rgb(0.09, 0.41, 0.29);
+const OFF = rgb(0.6, 0.63, 0.68);
 
 /** A fixed date so the same version always gives the same bytes. */
 const FIXED_DATE = new Date("2000-01-01T00:00:00Z");
@@ -24,6 +27,8 @@ type Pen = {
   y: number;
   regular: PDFFont;
   bold: PDFFont;
+  /** The page sets its titles in a serif; so does the printout. */
+  serif: PDFFont;
   footer: string;
 };
 
@@ -61,9 +66,9 @@ function room(pen: Pen, needed: number) {
   if (pen.y - needed < MARGIN + 24) newPage(pen);
 }
 
-function text(pen: Pen, value: string, opts: { size?: number; bold?: boolean; x?: number; width?: number; color?: ReturnType<typeof rgb>; gap?: number } = {}) {
+function text(pen: Pen, value: string, opts: { size?: number; bold?: boolean; serif?: boolean; x?: number; width?: number; color?: ReturnType<typeof rgb>; gap?: number } = {}) {
   const size = opts.size ?? 10;
-  const font = opts.bold ? pen.bold : pen.regular;
+  const font = opts.serif ? pen.serif : opts.bold ? pen.bold : pen.regular;
   const x = opts.x ?? MARGIN;
   const width = opts.width ?? LETTER[0] - MARGIN - x;
   for (const line of wrap(font, value, size, width)) {
@@ -81,10 +86,10 @@ function rule(pen: Pen, gap = 8) {
   pen.y -= gap;
 }
 
-function right(pen: Pen, value: string, x: number, size = 10, bold = false) {
-  const font = bold ? pen.bold : pen.regular;
+function right(pen: Pen, value: string, x: number, size = 10, bold = false, color = INK, serif = false) {
+  const font = serif ? pen.serif : bold ? pen.bold : pen.regular;
   const s = safe(font, value);
-  pen.page.drawText(s, { x: x - font.widthOfTextAtSize(s, size), y: pen.y - size, size, font, color: INK });
+  pen.page.drawText(s, { x: x - font.widthOfTextAtSize(s, size), y: pen.y - size, size, font, color });
 }
 
 /** Numbers the pages from `first` on. Pages before it are left as they are. */
@@ -105,7 +110,8 @@ async function start(footer: string) {
   doc.setCreator("yesdoc");
   const regular = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
-  const pen: Pen = { doc, page: doc.addPage(LETTER), y: LETTER[1] - MARGIN, regular, bold, footer };
+  const serif = await doc.embedFont(StandardFonts.TimesRomanBold);
+  const pen: Pen = { doc, page: doc.addPage(LETTER), y: LETTER[1] - MARGIN, regular, bold, serif, footer };
   return pen;
 }
 
@@ -114,10 +120,11 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string)
   const pen = await start(`${frozen.title} · version ${frozen.n} · ${versionFingerprint.slice(0, 16)}`);
   pen.doc.setTitle(safe(pen.regular, `${frozen.title} (version ${frozen.n})`));
 
-  text(pen, frozen.from.name, { size: 16, bold: true });
+  // The same order as the page: who it is from, the title, then the date and who it is for.
+  text(pen, frozen.from.name, { size: 11, bold: true });
   for (const part of [frozen.from.address, frozen.from.phone, frozen.from.email]) if (part) text(pen, part, { color: SOFT });
-  pen.y -= 14;
-  text(pen, frozen.title, { size: 20, bold: true, gap: 2 });
+  pen.y -= 10;
+  text(pen, frozen.title, { size: 22, serif: true, gap: 2 });
   text(pen, `${frozen.date} · version ${frozen.n}`, { color: SOFT, gap: 10 });
   text(pen, "For", { size: 8, bold: true, color: SOFT });
   text(pen, frozen.to.name, { bold: true });
@@ -153,11 +160,21 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string)
   const col = { qty: 380, unit: 460, total: LETTER[0] - MARGIN };
   const sum = (label: string, cents: number, bold = false) => {
     room(pen, 16);
-    right(pen, label, col.unit, 10, bold);
-    right(pen, money(cents, frozen.currency), col.total, 10, bold);
-    pen.y -= 16;
+    right(pen, label, col.unit, bold ? 12 : 10, bold, INK, bold);
+    right(pen, money(cents, frozen.currency), col.total, bold ? 12 : 10, bold, INK, bold);
+    pen.y -= bold ? 18 : 16;
   };
   const label = (value: string) => text(pen, value, { size: 8, bold: true, color: SOFT });
+  /** An answer, set in from a green rule as on the page. The rule is left off if the answer runs over a page. */
+  const answered = (draw: (x: number) => void) => {
+    pen.y -= 6;
+    room(pen, 40);
+    const page = pen.page;
+    const top = pen.y;
+    draw(MARGIN + 12);
+    if (pen.page === page) page.drawLine({ start: { x: MARGIN + 1, y: top + 1 }, end: { x: MARGIN + 1, y: pen.y + 3 }, thickness: 2.4, color: YES });
+    pen.y -= 6;
+  };
   // The totals go under the last priced lines, since they cover all of them.
   const lastLines = frozen.parts.findLast((part) => part.kind === "lines");
 
@@ -166,7 +183,7 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string)
       case "heading":
         pen.y -= 10;
         room(pen, 40);
-        text(pen, part.text, { size: 13, bold: true, gap: 2 });
+        text(pen, part.text, { size: 14, serif: true, gap: 2 });
         break;
       case "text":
         text(pen, part.text, { gap: 6 });
@@ -195,6 +212,18 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string)
           pen.y = top;
           text(pen, line.text, { width: 300, gap: 4 });
         }
+        // A line the signer did not take stays where it was offered, struck through, as on the page.
+        for (const item of part.left) {
+          const lines = wrap(pen.regular, item.text, 10, 300);
+          room(pen, lines.length * 14 + 4);
+          const top = pen.y;
+          right(pen, "not taken", col.total, 10, false, OFF);
+          lines.forEach((line, i) => {
+            const y = top - i * 14 - 6.5;
+            pen.page.drawLine({ start: { x: MARGIN, y }, end: { x: MARGIN + pen.regular.widthOfTextAtSize(line, 10), y }, thickness: 0.6, color: OFF });
+          });
+          text(pen, item.text, { width: 300, gap: 4, color: OFF });
+        }
         rule(pen, 4);
         if (part === lastLines) {
           sum("Subtotal", frozen.subtotalCents);
@@ -202,42 +231,32 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string)
             sum(`${frozen.taxLabel ?? "Tax"} (${(frozen.taxBps / 100).toFixed(2).replace(/\.?0+$/, "")}%)`, frozen.taxCents);
           sum("Total", frozen.totalCents, true);
         }
-        if (part.left.length) {
-          pen.y -= 6;
-          label("Offered and left off");
-          for (const item of part.left) text(pen, item.text, { color: SOFT });
-        }
         pen.y -= 6;
         break;
       }
       case "choice":
-        pen.y -= 4;
-        room(pen, 40);
-        label(part.ask);
-        text(pen, part.picked.text, { bold: true });
-        if (part.left.length) text(pen, `Not chosen: ${part.left.map((option) => option.text).join("; ")}`, { size: 8, color: SOFT });
-        pen.y -= 4;
+        answered((x) => {
+          text(pen, part.ask, { size: 9, bold: true, color: SOFT, x });
+          text(pen, part.picked.text, { bold: true, x });
+          if (part.left.length) text(pen, `Not chosen: ${part.left.map((option) => option.text).join("; ")}`, { size: 8, color: SOFT, x });
+        });
         break;
       case "field":
-        pen.y -= 4;
-        room(pen, 40);
-        label(part.ask);
-        if (part.value === undefined) text(pen, "Left blank", { color: SOFT });
-        else text(pen, String(part.value), { bold: true });
-        pen.y -= 4;
+        answered((x) => {
+          text(pen, part.ask, { size: 9, bold: true, color: SOFT, x });
+          if (part.value === undefined) text(pen, "Left blank", { size: 8, color: SOFT, x });
+          else text(pen, String(part.value), { bold: true, x });
+        });
         break;
-      case "acknowledge": {
-        pen.y -= 4;
-        room(pen, 30);
-        // A ticked box, drawn, since the standard fonts have no check mark.
-        const top = pen.y - 2;
-        pen.page.drawRectangle({ x: MARGIN, y: top - 9, width: 9, height: 9, borderColor: INK, borderWidth: 0.8 });
-        pen.page.drawLine({ start: { x: MARGIN + 2, y: top - 5 }, end: { x: MARGIN + 4, y: top - 7.5 }, thickness: 1.2, color: INK });
-        pen.page.drawLine({ start: { x: MARGIN + 4, y: top - 7.5 }, end: { x: MARGIN + 7.5, y: top - 1.5 }, thickness: 1.2, color: INK });
-        text(pen, part.text, { x: MARGIN + 16 });
-        text(pen, "Ticked by the signer", { size: 8, color: SOFT, x: MARGIN + 16, gap: 4 });
+      case "acknowledge":
+        answered((x) => {
+          // A tick, drawn, since the standard fonts have no check mark.
+          const top = pen.y - 2;
+          pen.page.drawLine({ start: { x: x + 1, y: top - 5 }, end: { x: x + 3.5, y: top - 8 }, thickness: 1.3, color: YES });
+          pen.page.drawLine({ start: { x: x + 3.5, y: top - 8 }, end: { x: x + 8, y: top - 1.5 }, thickness: 1.3, color: YES });
+          text(pen, part.text, { x: x + 16 });
+        });
         break;
-      }
     }
   }
   footers(pen);

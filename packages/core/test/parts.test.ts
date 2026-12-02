@@ -154,7 +154,7 @@ test("every kind of part is drawn on the PDF", async () => {
     writeFileSync(join(dir, "v.pdf"), bytes);
     const { stdout } = await promisify(execFile)("pdftotext", ["-layout", join(dir, "v.pdf"), "-"]);
     for (const words of ["Plan", "Here is the plan.", "Photography", "Total", "$450.00", "Open house in the first week?", "No", "Not chosen: Yes",
-      "When would you like to list?", "2026-12-15", "Anything I should know?", "Left blank", "I understand the fee is due on closing.", "Ticked by the signer", "You may cancel within 10 days.", "Staging"])
+      "When would you like to list?", "2026-12-15", "Anything I should know?", "Left blank", "I understand the fee is due on closing.", "not taken", "You may cancel within 10 days.", "Staging"])
       assert.ok(stdout.includes(words), `the PDF is missing "${words}"`);
     // No tax is set, so no tax line is drawn.
     assert.ok(!/Tax/.test(stdout));
