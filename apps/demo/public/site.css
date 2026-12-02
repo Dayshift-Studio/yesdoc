@@ -235,7 +235,7 @@ h1 { font-size: clamp(3.2rem, 8.7vw, 8.1rem); text-wrap: balance; font-weight: 7
 .note i { font-style: normal; font-size: .72rem; font-weight: 650; background: var(--note-ink); color: #fff; border-radius: 999px; padding: .05rem .5rem; float: right; margin-top: -1.1rem; }
 
 .compare { background: var(--desk); }
-.compare h2 { max-width: 20ch; }
+.compare h2 { max-width: none; }
 .compare table { width: 100%; border-collapse: collapse; margin-top: 2rem; font-size: 1.08rem; }
 .compare th, .compare td { text-align: left; vertical-align: top; padding: 1.05rem 1.25rem 1.05rem 0; border-bottom: 1px solid var(--line); }
 .compare thead th { font-size: .95rem; font-weight: 650; color: var(--soft); border-bottom: 2px solid var(--ink); }

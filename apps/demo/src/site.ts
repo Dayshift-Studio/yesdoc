@@ -241,7 +241,7 @@ function compareSection(): Html {
   ];
   return html`<section class="section compare" id="compare">
     <div class="wrap">
-      <h2>If you are paying for a signature box on a PDF</h2>
+      <h2>More than a signature box on a PDF.</h2>
       <table>
         <thead><tr><td></td><th scope="col">A PDF to sign</th><th scope="col">A YesDoc link</th></tr></thead>
         <tbody>
