@@ -427,6 +427,7 @@ export function createConnector(options: ConnectorOptions) {
           next: [
             "Ask the person who signs (name and email for each), if they have not said.",
             "Call propose_document with `form`: { pdf, name, places }. Each place is { signer, kind, page, x, y, w, h }, copied from a spot. Every signer needs at least one `signature` place. Give each signer's initials spots on every page if the form asks for initials.",
+            "Spots with a `field` are the form's own fillable fields, named by whoever made the form: the surest places. Spots without one were found from printed lines and labels: check their labels.",
             "Spots marked `suggested` are not printed on the form: use them only when the form has nowhere else for initials.",
             "Parts say in plain words what the form agrees to: price, dates, conditions and what happens next, with a schedule part for deadlines. Only heading, text, notice and schedule parts. Quote numbers exactly as the form has them.",
           ],
@@ -436,7 +437,7 @@ export function createConnector(options: ConnectorOptions) {
           [
             `Uploaded: ${read.pages.length} ${read.pages.length === 1 ? "page" : "pages"}, form id ${read.pdf}.`,
             found.length
-              ? `Places to sign, initial or date found on it:\n${found.map((spot) => `- ${spot.id}: page ${spot.page}, ${spot.kind}, "${spot.label}"`).join("\n")}`
+              ? `Places to sign, initial or date found on it:\n${found.map((spot) => `- ${spot.id}: page ${spot.page}, ${spot.kind}, "${spot.label}"${spot.field ? ` (fillable field ${spot.field})` : ""}`).join("\n")}`
               : "No printed places to sign were found (it may be a scan). Ask the person where each signer signs, and give places by page and position.",
             "",
             ...body.next,

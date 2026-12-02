@@ -40,3 +40,25 @@ export async function sampleForm(): Promise<Uint8Array> {
   }
   return doc.save();
 }
+
+/** A fillable form, as a board's forms software exports it: named fields to sign, initial and date, and one already filled in. */
+export async function fillableForm(): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const page = doc.addPage([612, 792]);
+  page.drawText("RESIDENTIAL PURCHASE CONTRACT", { x: 50, y: 740, size: 14, font });
+  page.drawText("Purchase price:", { x: 50, y: 700, size: 9, font });
+  const form = doc.getForm();
+  const price = form.createTextField("PurchasePrice");
+  price.setText("$450,000.00");
+  price.addToPage(page, { x: 130, y: 694, width: 120, height: 16 });
+  const fields: [string, number, number, number][] = [
+    ["Buyer1Signature", 50, 200, 220],
+    ["Buyer1_Date_Signed", 300, 200, 100],
+    ["BUYER_2_SIG", 50, 150, 220],
+    ["Buyer1Initials", 420, 40, 40],
+    ["Buyer2Initials", 470, 40, 40],
+  ];
+  for (const [name, x, y, width] of fields) form.createTextField(name).addToPage(page, { x, y, width, height: 18 });
+  return doc.save();
+}

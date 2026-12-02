@@ -33,6 +33,8 @@ export type Spot = {
   h: number;
   /** Not found on the page: a suggested spot, such as initials in the bottom margin. */
   suggested?: true;
+  /** Found as a fillable field in the PDF, by this name: the surest kind of spot. */
+  field?: string;
 };
 
 export type FormPage = { page: number; width: number; height: number; text: string };
@@ -87,8 +89,11 @@ export async function readForm(bytes: Uint8Array): Promise<ReadForm> {
         items.push({ text: item.str, x: e! - x0, y: f! - y0, w: item.width, h: Math.abs(item.height || d!) || 8 });
       }
       const lines = joinLines(items);
+      // Fillable fields first: a form made to be signed says exactly where, by name.
+      const fields = fieldSpots(n, await page.getAnnotations({ intent: "display" }), x0, y0);
       const rules = [...underscores(items), ...drawnRules(lib, await page.getOperatorList(), x0, y0)];
-      const found = spotsOn(n, rules, items, width);
+      const drawn = spotsOn(n, rules, items, width).filter((spot) => !fields.some((field) => overlap(field, spot)));
+      const found = [...fields, ...drawn].map((spot, at) => ({ ...spot, id: `p${n}-${at + 1}` }));
       spots.push(...found);
       // Initials on every page are usual on contracts. Where the page has no place for them, suggest the bottom right.
       if (!found.some((spot) => spot.kind === "initials"))
@@ -100,6 +105,50 @@ export async function readForm(bytes: Uint8Array): Promise<ReadForm> {
   } finally {
     await task.destroy();
   }
+}
+
+type Annotation = { subtype?: string; fieldType?: string; fieldName?: string; alternativeText?: string; rect?: number[]; readOnly?: boolean; hidden?: boolean };
+
+/** What a field's name or tooltip says goes in it. Names are often run together: Buyer1Initials, SELLER_SIG_2. */
+function fieldKind(type: string | undefined, words: string): PlaceKind | undefined {
+  if (type === "Sig") return "signature";
+  if (type !== "Tx") return undefined;
+  const spaced = words.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_\-.\d]+/g, " ");
+  if (/initial|\binit\b|\bini\b/i.test(spaced)) return "initials";
+  // "Date Signed" is a date, not a signature.
+  if (/\bdate\b|\bdated\b/i.test(spaced) && !/birth/i.test(spaced)) return "date";
+  if (/\bsig(n|nature|ned)?\b|signature/i.test(spaced)) return "signature";
+  return undefined;
+}
+
+/** Signature, initials and date fields of a fillable PDF, as spots. A field already filled in is left out. */
+function fieldSpots(page: number, annotations: unknown[], x0: number, y0: number): Spot[] {
+  const spots: Spot[] = [];
+  for (const one of annotations as (Annotation & { fieldValue?: unknown })[]) {
+    if (one.subtype !== "Widget" || !one.rect || one.rect.length !== 4 || one.hidden) continue;
+    const words = `${one.fieldName ?? ""} ${one.alternativeText ?? ""}`.trim();
+    const kind = fieldKind(one.fieldType, words);
+    if (!kind) continue;
+    if (one.fieldType === "Tx" && typeof one.fieldValue === "string" && one.fieldValue.trim()) continue;
+    const [a, b, c, d] = one.rect as [number, number, number, number];
+    spots.push({
+      id: "",
+      page,
+      kind,
+      label: (one.alternativeText || one.fieldName || kind).slice(0, 120),
+      x: round(Math.min(a, c) - x0),
+      y: round(Math.min(b, d) - y0),
+      w: round(Math.abs(c - a)),
+      h: round(Math.abs(d - b)),
+      field: (one.fieldName ?? "").slice(0, 120),
+    });
+  }
+  return spots;
+}
+
+/** Two boxes on a page share some area. */
+function overlap(a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
 
 export function isPdf(bytes: Uint8Array): boolean {
@@ -235,6 +284,7 @@ const SOFT = rgb(0.35, 0.38, 0.45);
 /** The original pages, with each signer's mark, initials, name and date at their places. */
 export async function stampForm(original: Uint8Array, places: Place[], signatures: FormSignature[], options: { timeZone?: string } = {}): Promise<PDFDocument> {
   const doc = await PDFDocument.load(original, { updateMetadata: false, ignoreEncryption: false });
+  clearFieldsAt(doc, places.filter((place) => signatures.some((one) => one.signer === place.signer)));
   const fonts = { roman: await doc.embedFont(StandardFonts.Helvetica), italic: await doc.embedFont(StandardFonts.TimesRomanItalic) };
   const pages = doc.getPages();
   for (const signature of signatures) {
@@ -261,6 +311,29 @@ export async function stampForm(original: Uint8Array, places: Place[], signature
     }
   }
   return doc;
+}
+
+/** A fillable field where a mark is drawn would sit on top of it, and could be typed over later: it goes, and only it. */
+function clearFieldsAt(doc: PDFDocument, places: Place[]) {
+  let form;
+  try {
+    form = doc.getForm();
+  } catch {
+    return;
+  }
+  const pages = doc.getPages();
+  for (const field of form.getFields()) {
+    const hit = field.acroField.getWidgets().some((widget) => {
+      const rect = widget.getRectangle();
+      const at = widget.P() ? pages.findIndex((page) => page.ref === widget.P()) : -1;
+      return places.some((place) => {
+        if (at >= 0 && at !== place.page - 1) return false;
+        const { x, y } = origin(pages[place.page - 1]!, place);
+        return overlap({ x, y, w: place.w, h: place.h }, { x: rect.x, y: rect.y, w: rect.width, h: rect.height });
+      });
+    });
+    if (hit) form.removeField(field);
+  }
 }
 
 /** The original pages with each place outlined and named, for the business to check before sending and the signer to see where they sign. */
