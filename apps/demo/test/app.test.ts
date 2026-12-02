@@ -19,6 +19,7 @@ import { CODES_PER_HOUR, createApp, OPEN_SENDS_PER_SENDER_PER_HOUR } from "../sr
 import { SCHEMA_ID, skillMd } from "../src/agents.ts";
 import { memoryOAuth } from "../src/oauth.ts";
 import { memoryAccounts } from "../src/accounts.ts";
+import { examples } from "../src/examples.ts";
 import { memoryDocIndex } from "../src/docs.ts";
 import { memoryWaitingSends } from "../src/sends.ts";
 import { docToDraft, fieldsOf, readDraft, sampleDoc, sampleFields } from "../src/draft-form.ts";
@@ -1137,4 +1138,55 @@ test("an assistant connects by OAuth and then speaks for the business that allow
   assert.equal((await form(disconnect, {}, dana.cookie)).headers.get("location"), "/business?did=disconnected");
   assert.equal((await call(second.body.access_token, "list_documents")).status, 401);
   assert.equal((await trade({ grant_type: "refresh_token", refresh_token: second.body.refresh_token })).body.error, "invalid_grant");
+});
+
+test("after signing, the link says what is next in the schedule, and the business moves it along", async (t) => {
+  const { get, post, signIn, lastCode, mailer } = await start(t);
+  await signIn();
+  const booking = examples("2026-12-01").find((example) => example.slug === "photography-booking")!.doc;
+  const docId = docIdOf(await post("/business/new", { json: JSON.stringify(booking), send: "1" }, "business"));
+  const froze = await post(`/d/${docId}/freeze`, { rev: "1", picked: "1", "group.Coverage": "pkg-full", "field.wedding-date": "2027-06-12", "field.venue": "The Old Mill", "ack.ack-cancel": "1" });
+  assert.equal(froze.headers.get("location"), `/d/${docId}#sign`, (await froze.text()).replace(/\s+/g, " ").match(/class="notice error"[^<]*<[^<]*/)?.[0]);
+  const step = await post(`/d/${docId}/code`, { n: "1" });
+  const challenge = /\?c=([\w-]+)#sign$/.exec(step.headers.get("location")!)![1]!;
+  await post(`/d/${docId}/sign`, { challenge, name: "Alex Kim", mark, agree: "1", code: lastCode() });
+  const flat = async (path: string, as?: "business") => (await (await get(path, as)).text()).replace(/\s+/g, " ");
+
+  // The reader: what is next, and every step with where it stands. No buttons.
+  let page = await flat(`/d/${docId}`);
+  assert.match(page, /What happens next/);
+  assert.match(page, /<strong>Next:<\/strong> Deposit, which holds the date, \$1,140\.00, due today\./);
+  assert.match(page, /2027-05-29 · Due in 179 days/);
+  assert.doesNotMatch(page, /Mark done|\/step\//);
+
+  // The business invoices the step with one press, and records the payment: the deposit is settled.
+  let mine = await flat(`/business/d/${docId}`, "business");
+  assert.match(mine, /<input type="hidden" name="amount" value="1140\.00"> <input type="hidden" name="due" value="2026-12-01"> <input type="hidden" name="note" value="Deposit, which holds the date"> <button class="quiet">Invoice \$1,140\.00<\/button>/);
+  await post(`/business/d/${docId}/invoice`, { amount: "1140.00", due: "2026-12-01", note: "Deposit, which holds the date" }, "business");
+  await post(`/business/d/${docId}/invoice/1/paid`, {}, "business");
+  page = await flat(`/d/${docId}`);
+  assert.match(page, /<strong>Next:<\/strong> Balance, \$2,660\.00, due 2027-05-29 \(in 179 days\)\./);
+  assert.match(page, /class="due-step paid"/);
+
+  // A delivery is done when the business says so. The reader is told, and sees it.
+  assert.equal((await post(`/business/d/${docId}/step/balance/done`, {}, "business")).status, 400);
+  const done = await post(`/business/d/${docId}/step/delivery/done`, { note: "Gallery link is in your inbox" }, "business");
+  assert.equal(done.headers.get("location"), `/business/d/${docId}?did=step-done#due`);
+  assert.match(mailer.sent.at(-1)!.subject, /Done: Edited photos delivered/);
+  assert.match(mailer.sent.at(-1)!.text, /Gallery link is in your inbox/);
+  assert.match(mailer.sent.at(-1)!.text, /Next: Balance, \$2,660\.00/);
+  page = await flat(`/d/${docId}`);
+  assert.match(page, /Done 2026-12-01: Gallery link is in your inbox/);
+  // Only the business can.
+  assert.notEqual((await post(`/business/d/${docId}/step/delivery/reopen`, {})).headers.get("location"), `/business/d/${docId}?did=step-reopened#due`);
+
+  // The same standing is in the document as data, for either side's assistant.
+  const data = (await (await get(`/d/${docId}/doc.json`)).json()) as any;
+  assert.equal(data.schedule.next, "Balance, $2,660.00, due 2027-05-29 (in 179 days).");
+  assert.deepEqual(data.schedule.steps.map((one: any) => [one.id, one.status]), [["deposit", "paid"], ["balance", "upcoming"], ["delivery", "done"]]);
+
+  mine = await flat(`/business/d/${docId}`, "business");
+  assert.match(mine, /Not done after all/);
+  await post(`/business/d/${docId}/step/delivery/reopen`, {}, "business");
+  assert.equal(((await (await get(`/d/${docId}/doc.json`)).json()) as any).schedule.steps[2].status, "upcoming");
 });

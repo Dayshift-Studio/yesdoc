@@ -28,7 +28,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
-import { answersOf, changes, maskEmail, YesdocError, type Answers, type Doc, type Problem, type SigningService } from "@yesdoc/core";
+import { answersOf, changes, maskEmail, nextSays, YesdocError, type Answers, type Doc, type Problem, type SigningService } from "@yesdoc/core";
 import { room } from "@yesdoc/schema";
 
 import { AGREEMENT_HTML, AGREEMENT_URI, agreementView, type AgreementView } from "./agreement-view.ts";
@@ -494,7 +494,10 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       problems: signed ? [] : view.problems,
       link: `${publicUrl}/d/${docId}`,
       signUrl: signed ? `${publicUrl}/d/${docId}` : answersLink(docId, doc, view.answers),
-      ...(signed ? { closed: "This agreement is signed. Open the page to see what was signed and where it stands." } : {}),
+      ...(signed ? { closed: `This agreement is signed. ${await (async () => {
+        const next = (await service.obligations(docId))?.next;
+        return next ? `Next: ${nextSays(next, doc.currency)} ` : "";
+      })()}Open the page to see what was signed and where it stands.` } : {}),
     });
   }
 

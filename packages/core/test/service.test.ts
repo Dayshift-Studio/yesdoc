@@ -15,7 +15,8 @@ import { PDFDocument } from "pdf-lib";
 import { sha256 } from "../src/canonical.ts";
 import { CODE_TRIES, CODE_TTL_MS, CODES_PER_VERSION, demoFromEnv, maskEmail, type CodeMessage } from "../src/codes.ts";
 import { fileSealKey } from "../src/seal-key.ts";
-import { SigningService, YesdocError, type DraftInput } from "../src/service.ts";
+import { nextSays, standingSays } from "../src/obligations.ts";
+import { SigningService, YesdocError, type DocInput, type DraftInput } from "../src/service.ts";
 import { SqliteStore } from "../src/store-sqlite.ts";
 import { GENESIS, LogConflict, type Store } from "../src/store.ts";
 import { appendLog } from "../src/log.ts";
@@ -551,4 +552,81 @@ test("only a few asks can wait at once", async () => {
   await assert.rejects(service.ask(docId, { text: "One more" }), fails("asks_waiting"));
   await service.replyToAsk(docId, 1, "No.");
   assert.deepEqual(await service.ask(docId, { text: "One more" }), { r: 6 });
+});
+
+test("a signed schedule says what is next: payments settle in order as they are recorded, other steps when the business says so", async () => {
+  const { service, lastCode, clock } = setup();
+  const booking: DocInput = {
+    yesdoc: 1,
+    title: "Wedding photography booking",
+    from: { name: "Half Light Photo" },
+    to: { name: "Alex Kim" },
+    date: "2026-12-01",
+    currency: "USD",
+    parts: [
+      { kind: "lines" as const, id: "coverage", items: [{ id: "full", text: "Full day", qty: 1, unitCents: 400000 }, { id: "album", text: "Album", qty: 1, unitCents: 80000, kind: "optional" as const }] },
+      { kind: "field" as const, id: "wedding-date", ask: "What is the wedding date?", type: "date" as const },
+      {
+        kind: "schedule" as const,
+        id: "payments",
+        steps: [
+          { id: "deposit", text: "Deposit", percent: 3000, due: { afterSigning: 0 } },
+          { id: "balance", text: "Balance", rest: true, due: { field: "wedding-date", days: -14 } },
+          { id: "delivery", text: "Photos delivered", due: { field: "wedding-date", days: 42 } },
+        ],
+      },
+      { kind: "schedule" as const, id: "album-steps", steps: [{ id: "proofs", text: "Album proofs sent" }], when: { line: "album" } },
+    ],
+    signers: [{ id: "s1", name: "Alex Kim", email: "alex@example.com" }],
+  };
+  const { docId } = await service.create(booking);
+  assert.equal(await service.obligations(docId), undefined);
+  await service.freeze(docId, 1, { field: { "wedding-date": "2027-06-12" } });
+  const request = await service.requestCode(docId, 1);
+  await service.sign(docId, { challengeId: request.challengeId, code: lastCode(), typedName: "Alex Kim", mark, agree: true });
+
+  // Signed on 2026-12-01: the deposit is due that day. The album was not taken, so its steps are not owed.
+  let due = (await service.obligations(docId))!;
+  assert.deepEqual(
+    due.steps.map((step) => [step.id, step.status, step.date, step.leftCents, step.days]),
+    [
+      ["deposit", "today", "2026-12-01", 120000, 0],
+      ["balance", "upcoming", "2027-05-29", 280000, 179],
+      ["delivery", "upcoming", "2027-07-24", undefined, 235],
+    ],
+  );
+  assert.equal(due.next!.id, "deposit");
+  assert.equal(nextSays(due.next!, "USD"), "Deposit, $1,200.00, due today.");
+
+  // Three days on, nothing paid: it is overdue.
+  clock.t += 3 * 86_400_000;
+  due = (await service.obligations(docId))!;
+  assert.equal(due.next!.status, "overdue");
+  assert.equal(standingSays(due.next!, "USD"), "Was due 3 days ago");
+
+  // Part of the deposit, then more than the rest of it: money settles the steps in order.
+  const { i } = await service.invoice(docId, { amountCents: 150000 });
+  await service.recordPayment(docId, i, { amountCents: 50000 });
+  due = (await service.obligations(docId))!;
+  assert.equal(due.next!.id, "deposit");
+  assert.equal(standingSays(due.next!, "USD"), "$700.00 still to pay, was due 3 days ago");
+  await service.recordPayment(docId, i, { amountCents: 100000 });
+  due = (await service.obligations(docId))!;
+  assert.deepEqual(due.steps.map((step) => [step.status, step.leftCents]), [["paid", 0], ["upcoming", 250000], ["upcoming", undefined]]);
+  assert.equal(due.next!.id, "balance");
+  assert.equal(nextSays(due.next!, "USD"), "Balance, $2,500.00, due 2027-05-29 (in 176 days).");
+
+  // A payment is not marked done by hand; a delivery is, once, and can be taken back.
+  await assert.rejects(service.markStep(docId, "balance"), fails("is_payment"));
+  await assert.rejects(service.markStep(docId, "proofs"), fails("not_found"));
+  await service.markStep(docId, "delivery", "Gallery link sent by email");
+  await assert.rejects(service.markStep(docId, "delivery"), fails("step_done"));
+  due = (await service.obligations(docId))!;
+  assert.equal(standingSays(due.steps[2]!, "USD"), "Done 2026-12-04: Gallery link sent by email");
+  await service.reopenStep(docId, "delivery");
+  assert.equal((await service.obligations(docId))!.steps[2]!.status, "upcoming");
+  await assert.rejects(service.reopenStep(docId, "delivery"), fails("not_found"));
+  const { lines, check } = await service.audit(docId);
+  assert.equal(check.ok, true);
+  assert.deepEqual(lines.slice(-2).map((line) => line.kind), ["step.done", "step.reopened"]);
 });

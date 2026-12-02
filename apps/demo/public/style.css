@@ -455,3 +455,22 @@ dl.facts dd { margin: 0; }
 .step-due strong { color: var(--ink); font-weight: 600; }
 .sched-step .amount small { font-weight: 400; color: var(--soft); margin-left: .25rem; }
 .schedule .lines-title { margin-bottom: .5rem; }
+
+/* What the signed schedule still asks: what is next, then every step. */
+.due { margin: 1.25rem 0; }
+.due-next { border-left: 4px solid var(--ink); padding: .5rem .9rem; background: color-mix(in srgb, var(--ink) 5%, transparent); border-radius: 0 6px 6px 0; }
+.due-next.overdue { border-left-color: #b3261e; }
+.due-steps { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.due-step { display: flex; gap: .75rem; align-items: flex-start; padding: .6rem 0; border-bottom: 1px solid var(--line); }
+.due-mark { flex: none; width: 1.3rem; height: 1.3rem; margin-top: .1rem; border-radius: 50%; border: 1px solid var(--soft); font-size: .8rem; font-weight: 700; display: grid; place-items: center; }
+.due-step.paid .due-mark, .due-step.done .due-mark { background: var(--yes); border-color: var(--yes); color: #fff; }
+.due-step.due-now .due-mark { border: 2px solid var(--ink); }
+.due-what { flex: 1; min-width: 0; }
+.due-text { display: block; font-weight: 600; }
+.due-step.paid .due-text, .due-step.done .due-text { font-weight: 400; color: var(--soft); }
+.due-when { display: block; font-size: .875rem; color: var(--soft); }
+.due-step.overdue .due-when { color: #b3261e; font-weight: 600; }
+.due-step.today .due-when { color: var(--ink); font-weight: 600; }
+.due-amount { white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; }
+.due-act { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .4rem; }
+.due-act input[name=note] { flex: 1; min-width: 10rem; }
