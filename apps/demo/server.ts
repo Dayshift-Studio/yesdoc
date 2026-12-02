@@ -3,6 +3,7 @@
 //   PORT                   where to listen (default 8787)
 //   YESDOC_PUBLIC_URL      where people reach this install, e.g. https://sign.example.com
 //   YESDOC_BUSINESS_KEY    what the business types to sign in (made up and printed if unset)
+//   YESDOC_CONNECTOR_KEY   what the business's assistant presents at /mcp (no connector if unset)
 //   YESDOC_HOME            where the seal key and the database live (default ~/.yesdoc)
 //   YESDOC_SEALED_BY       how signature pages name this install
 //   YESDOC_TRUST_PROXY=1   behind one reverse proxy: read the client address from X-Forwarded-For
@@ -18,6 +19,7 @@ import { codeSenderFromEnv, defaultHome, demoFromEnv, fileSealKey, mailerFromEnv
 
 import { createApp } from "./src/app.ts";
 import { sqliteDocIndex } from "./src/docs.ts";
+import { sqliteProposals } from "./src/proposals.ts";
 
 const env = process.env;
 const port = Number(env.PORT ?? 8787);
@@ -52,6 +54,12 @@ if (!businessKey) {
   console.log(`No YESDOC_BUSINESS_KEY is set. For this run the business key is: ${businessKey}`);
 }
 
+const connectorKey = env.YESDOC_CONNECTOR_KEY?.trim() || undefined;
+if (connectorKey && (connectorKey.length < 24 || connectorKey === businessKey)) {
+  console.error("YESDOC_CONNECTOR_KEY must be 24 characters or more, and not the business key.");
+  process.exit(1);
+}
+
 const mailer = mailerFromEnv(env);
 const from = env.YESDOC_MAIL_FROM?.trim();
 const app = createApp({
@@ -59,6 +67,8 @@ const app = createApp({
   store,
   docs: sqliteDocIndex(store.db),
   businessKey,
+  connectorKey,
+  proposals: sqliteProposals(store.db),
   publicUrl,
   demo,
   sealedBy,
@@ -71,5 +81,6 @@ await service.sealCertificate();
 
 createServer((req, res) => void app(req, res)).listen(port, () => {
   console.log(`yesdoc is at ${publicUrl} (business side: ${publicUrl}/business)`);
+  if (connectorKey) console.log(`The connector is on at ${publicUrl}/mcp`);
   if (demo) console.log("Demo mode: codes are shown on screen and signatures carry no proof of who signed.");
 });

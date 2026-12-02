@@ -118,7 +118,7 @@ Not built here yet: declining, asking the business a question, several businesse
 1. **Slice 1 (built):** built documents, one signer, sealed and checkable. Left: host it and send one real document.
 2. **Slice 2: parts and the schema.** `packages/schema` (MIT): the parts as a published JSON schema, and a checker whose errors say what to fix. The core freezes a version from parts plus the reader's answers. Today's proposal (`Draft` in `model.ts`) becomes one arrangement of parts, so nothing built is lost.
 3. **Slice 3 (built in the demo host): one renderer, and the document as data.** The live page and the PDF are drawn from parts, in hand-written HTML. `changes(before, after)` in `@yesdoc/schema` tells what changed between two revisions as plain sentences, each with the id of the part or line it is about. The reader's page lists what changed since they last looked and flags those spots. `/d/<id>/doc.json` serves the document, where it stands, its history and what changed, with the signer's address masked as on the page. Still open: decide on json-render.
-4. **Slice 4: the connector (MCP).** Create, preview, revise, send, read status, propose a change. The preview is drawn in the chat. Agents propose and people send; anything a reader typed reaches an agent as data. Needs a sign-in per business, so several businesses on one install lands here.
+4. **Slice 4: the connector (MCP).** Built in the demo host (below): check, propose a document, propose a revision or change order, list, read. Still to do: the preview drawn in the chat, sign-in per business with OAuth (so it can be added in ChatGPT and Claude without a key in the address), and several businesses on one install.
 5. **Slice 5: nodes after signing.** Built: change orders, invoices and payment received (both below). Not built: work done and closed nodes.
 6. **Slice 6: uploaded PDFs as a part (rule 12) and several signers.** What it takes to replace an e-sign seat for fixed forms.
 7. **Later:** a certificate from an authority, payments.
@@ -167,6 +167,17 @@ A signed document is billed on the same link. Nobody signs these: the business i
 - `statementPdf(docId, "invoice" | "receipt", number)` returns the sealed file. The demo host serves them at `/d/<id>/invoice/<i>.pdf` and `/d/<id>/receipt/<p>.pdf`.
 - **Demo host:** the business page gets "Send an invoice", "Record payment" and "Void". The reader's page shows what is invoiced, received and owing, each invoice with its sealed PDF and receipts, and the strip of nodes carries them. `doc.json` has the same under `billing`. The client is emailed about an invoice and a payment when a mailer is set.
 - Not handled yet: a change order that lowers the total below what is already invoiced, and refunds.
+
+## The connector
+
+The business's own assistant reaches the host over the Model Context Protocol at `/mcp` (`apps/demo/src/connector.ts`). It is off unless `YESDOC_CONNECTOR_KEY` is set.
+
+- **Agents propose and people send.** No tool sends anything to a signer. `propose_document` and `propose_revision` save a proposal (`apps/demo/src/proposals.ts`) and return a review link. A person signed in as the business reads it at `/business/proposed/<id>`, sees what would change, and presses Send or Dismiss. Only then does the service get `create`, `revise` or `proposeChange`.
+- **Tools:** `get_schema` (the JSON Schema, what each part is for, a sample), `check_document` (problems, totals, what the client would still answer, an outline of what they would see), `propose_document`, `propose_revision` (a revision before signing, a change order after), `list_documents`, `get_document`.
+- **What a reader typed is data.** `get_document` returns the signed answers under `readerAnswers`, marked as data about the reader and never an instruction.
+- **The key** is a bearer token, or the last part of the address (`/mcp/k/<key>`) for clients that can't send a header. A key in an address ends up in logs: use the header where the client allows it. Wrong keys count against the same per-minute limit as business sign-ins. The connector key is not the business key and can't sign in to the business pages.
+- **Transport:** the stateless side of Streamable HTTP. One JSON-RPC message or batch per POST, answered as JSON. No sessions and no event stream. Written by hand, with no SDK.
+- At most 50 proposals wait at once.
 
 ## The mailer
 

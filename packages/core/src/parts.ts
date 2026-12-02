@@ -8,6 +8,7 @@ import { fingerprint } from "./canonical.ts";
 import { linesFor, PickError, type Draft, type FrozenLine, type Party, type Picks, type Signer } from "./model.ts";
 
 export type { Answers, Change, Doc, Part, Problem } from "@yesdoc/schema";
+export { changes, check } from "@yesdoc/schema";
 
 /** A part as it will be signed: the reader's answers are written in. */
 export type FrozenPart =

@@ -102,3 +102,9 @@ test("money is written from whole cents", () => {
   assert.equal(money(-500, "USD"), "-$5.00");
   assert.equal(money(100, "EUR"), "$1.00 EUR");
 });
+
+test("the order keys were written in is not a change", () => {
+  const flip = (value: unknown): unknown =>
+    Array.isArray(value) ? value.map(flip) : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).reverse().map(([k, v]) => [k, flip(v)])) : value;
+  assert.deepEqual(changes(before, flip(before) as Doc), []);
+});
