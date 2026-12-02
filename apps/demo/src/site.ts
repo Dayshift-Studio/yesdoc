@@ -21,7 +21,7 @@ const REPO = "https://github.com/Dayshift-Studio/yesdoc";
 
 const STAGES: { name: string; who: string; what: string }[] = [
   { name: "Sent", who: "Dec 1", what: "Dana asks her assistant for a listing proposal and presses send. Sam gets one link." },
-  { name: "Revised", who: "Dec 1", what: "Dana drops a price. The page tells Sam what changed since he last looked." },
+  { name: "Revised", who: "Dec 1", what: "Sam asks for a lower price, right under the document. Dana makes the change in one tap, and the page shows Sam what moved." },
   { name: "Signed", who: "Dec 2", what: "Sam signs right on the page. His answers settle into ink, and both sides keep a sealed printout." },
   { name: "Change order", who: "Dec 20", what: "Dana adds drone footage. The signed version stands until Sam signs the change." },
   { name: "Invoice", who: "Jan 4", what: "Dana bills against the signed total, on the same link." },
@@ -57,7 +57,7 @@ function livingDocument(host: string): Html {
         <h3>Marketing</h3>
         <div class="lines">
           <div class="line photo">
-            <span>Professional photography <em data-stages="1 2 3 4 5" hidden>was $450.00, changed Dec 1</em></span>
+            <span>Professional photography <em data-stages="1 2 3 4 5" hidden>was $450.00, changed Dec 1 after you asked</em></span>
             <span class="amount" data-n="photo">$450.00</span>
           </div>
           <p class="group">Package, pick one</p>
@@ -103,6 +103,12 @@ function livingDocument(host: string): Html {
           <p><strong data-left>1 thing left to answer.</strong> You can change any answer until you sign. Signing happens right here, with a one-time code by email.</p>
           <button type="button" class="doc-button" data-go="2">Sign</button>
         </div>
+        <div class="wish" data-stages="0">
+          <p><strong>Want something different? Ask Dana.</strong></p>
+          <p class="wish-words">“Could the photography be $400? That’s what you charged next door.”</p>
+          <button type="button" class="wish-button" data-go="1">Ask</button>
+          <span class="note"><b>Sam’s assistant</b> I wrote this out for Dana as one change: photography $400.00, was $450.00. Nothing goes to her until you press Ask.</span>
+        </div>
         <div class="signedby" data-stages="2 3 4 5" hidden>
           <p class="sig">Sam Rivera</p>
           <p>Signed Dec 2, 2026 <button type="button" class="file" data-file="sealed2" data-stages="2 3" hidden>Sealed PDF, version 2</button><button type="button" class="file" data-file="sealed3" data-stages="4 5" hidden>Sealed PDF, version 3</button></p>
@@ -133,7 +139,7 @@ function livingDocument(host: string): Html {
     </dialog>
     <p class="demo-next">
       <span data-hint>This is a working copy. Answer as Sam, then follow the agreement through.</span>
-      <button type="button" class="next" data-next>Next: Dana revises it</button>
+      <button type="button" class="next" data-next>Next: Sam asks for a change</button>
     </p>
   </div>`;
 }
@@ -143,7 +149,7 @@ function partsSection(): Html {
     <div class="wrap">
       <div class="lede">
         <h2>Everything you need from your client, asked right where it matters.</h2>
-        <p>Wherever you need a decision, your client gets a clean place to give it: a box to tick, a package to pick, a number to change, a date to choose. The total follows along, the page counts what is left to answer, and what they sign is exactly what they picked. They sign on the same page, with no separate PDF to open first.</p>
+        <p>Wherever you need a decision, your client gets a clean place to give it: a box to tick, a package to pick, a number to change, a date to choose. Packages sit side by side, a follow-up question shows up only when it applies, and payment dates work themselves out from the answers. The total follows along, the page counts what is left to answer, and what they sign is exactly what they picked. They sign on the same page, with no separate PDF to open first.</p>
         <p>That ends the email that says “can you resend it with the premium package instead?”</p>
       </div>
       <div class="pairs">
@@ -156,19 +162,34 @@ function partsSection(): Html {
           </div>
         </div>
         <div class="pair">
-          <p class="said"><span>You say</span>“Ask if she wants us to haul away the old cabinets.”</p>
+          <p class="said"><span>You say</span>“Show her the two cabinet options side by side so she can compare.”</p>
+          <div class="becomes">
+            <span class="gets">Priya gets</span>
+            <div class="cards">
+              <label class="card"><span class="card-name"><input type="radio" name="pair-cabinets" checked> Reface the cabinets</span><b>$6,400.00</b><small>New doors and drawer fronts</small><small>Soft-close hinges</small><small>Done in 2 weeks</small></label>
+              <label class="card"><span class="card-name"><input type="radio" name="pair-cabinets"> New cabinets</span><b>$14,900.00</b><small>Built to fit the room</small><small>Full-height pantry</small><small>Done in 5 weeks</small></label>
+            </div>
+          </div>
+        </div>
+        <div class="pair">
+          <p class="said"><span>You say</span>“Ask if she wants the old cabinets hauled away. If she’s keeping them, ask where to leave them.”</p>
           <div class="becomes">
             <span class="gets">Priya gets</span>
             <p>Haul away the old cabinets?</p>
             <label><input type="radio" name="pair-open" checked> Yes, take them</label>
-            <label><input type="radio" name="pair-open"> No, I’m keeping them</label>
+            <label><input type="radio" name="pair-open" data-shows> No, I’m keeping them</label>
+            <label class="stack shown">Where should we leave them? <input type="text" placeholder="Garage, basement, side of the house"></label>
           </div>
         </div>
         <div class="pair">
-          <p class="said"><span>You say</span>“I need to know what day we can start.”</p>
+          <p class="said"><span>You say</span>“30% down when she signs. The balance is due the day we finish, three weeks after we start.”</p>
           <div class="becomes">
             <span class="gets">Priya gets</span>
-            <label class="stack">What day can we start? <input type="date"></label>
+            <label class="stack">What day can we start? <input type="date" data-start></label>
+            <ol class="schedule">
+              <li><span>Deposit <small>On signing</small></span><b>$5,580.00 <small>30%</small></b></li>
+              <li><span>Balance <small data-finish>21 days after the day you give</small></span><b>$13,020.00</b></li>
+            </ol>
           </div>
         </div>
       </div>
@@ -212,7 +233,7 @@ function chatSection({ connector, publicUrl }: SiteFacts): Html {
 function notesSection(): Html {
   return html`<section class="section reader" id="reader">
     <div class="wrap split flip">
-      <div class="margin" role="img" aria-label="An agreement with the reader's assistant's private notes beside three clauses">
+      <div class="margin" role="img" aria-label="An agreement with the reader's assistant's private notes beside three clauses, and a request for a change that the assistant has written out">
         <div class="clause">
           <p>A deposit of 50% is due on signing and is non-refundable. The balance is due 30 days before the event.</p>
           <p class="note flagged"><b>Your assistant</b> <i>Look at this</i> <span class="says">The church has not confirmed June 14 yet. If your date moves, this $4,250 is gone. Ask for the deposit to carry over to a new date.</span></p>
@@ -225,10 +246,19 @@ function notesSection(): Html {
           <p>The venue may substitute a comparable room if the booked room is unavailable on the day.</p>
           <p class="note flagged"><b>Your assistant</b> <i>Look at this</i> <span class="says">You picked this place for the garden room. This lets them move you indoors with no refund. Ask for the right to cancel in full if they do.</span></p>
         </div>
+        <div class="clause wishing">
+          <div class="wish">
+            <p><strong>Want something different? Ask Lakeside Hall.</strong></p>
+            <p class="wish-words">“Can the minimum be 100 guests, and can the deposit move with us if our date changes?”</p>
+            <span class="wish-button">Ask</span>
+          </div>
+          <p class="note"><b>Your assistant</b> <span class="says">I wrote that out as two changes: minimum guests 100, was 120, and the deposit carries over to a new date. Press Ask and the venue sees exactly what would change.</span></p>
+        </div>
       </div>
       <div class="lede">
         <h2>Your client sees what they are agreeing to, beside the part that asks for it.</h2>
         <p>People already paste contracts into a chatbot and ask what they mean. <strong class="wordmark">YesDoc</strong> gives that a proper place. The client’s own assistant reads the agreement and leaves plain notes next to the clauses and tick boxes that deserve a second look.</p>
+        <p>When they want something different, they ask on the same page. Their assistant writes out the exact change, and you make it with one tap instead of retyping the agreement.</p>
         <p>The notes belong to the reader. The sender never sees them, and they are never part of what gets signed. A client who understands the agreement signs sooner and is not surprised by it later.</p>
       </div>
     </div>
@@ -238,6 +268,8 @@ function notesSection(): Html {
 function compareSection(): Html {
   const rows: [string, string, string][] = [
     ["Changing an option", "Email back and forth, then a new PDF", "The client picks on the page and the total updates"],
+    ["Asking for a change", "A phone call, then you retype the contract", "They ask on the page, and you make the change in one tap"],
+    ["Payment dates", "Typed in by hand, and wrong when the date moves", "Worked out from the total and the date they give"],
     ["Signing", "Open a PDF and hunt for the boxes", "Sign on the page they just answered, and the answers settle into ink"],
     ["After signing", "A file in two inboxes", "The same link carries the change order, the invoice and the receipt"],
     ["Writing it", "A template you fill in by hand", "A sentence to the assistant you already use"],
@@ -269,7 +301,7 @@ function agentsSection({ publicUrl, openSend, connector }: SiteFacts): Html {
           <li><span>The document format (JSON Schema, MIT)</span> <a href="/schema/v1.json">/schema/v1.json</a></li>
           <li><span>A full sample to start from</span> <a href="/sample.json">/sample.json</a></li>
           ${connector ? html`<li><span>The connector for a business, with a preview in the chat</span> <code>${publicUrl}/mcp</code></li>` : ""}
-          <li><span>The connector for a client’s assistant: read an agreement and leave private notes, no key needed</span> <code>${publicUrl}/mcp/reader</code></li>
+          <li><span>The connector for a client’s assistant: read an agreement, leave private notes and write out a change, no key needed</span> <code>${publicUrl}/mcp/reader</code></li>
         </ul>
       </div>
       <div class="call">
