@@ -253,15 +253,15 @@ function agentsSection({ publicUrl, openSend, connector }: SiteFacts): Html {
   return html`<section class="section agents" id="agents">
     <div class="wrap split">
       <div class="lede">
-        <h2>For agents, and the people who build them.</h2>
-        <p><strong class="wordmark">YesDoc</strong> is meant to be what an agent reaches for when someone needs an agreement accepted. Everything a model needs is one fetch away, in plain text.</p>
+        <h2>Agents can use it without being taught.</h2>
+        <p>When someone asks their assistant to get an agreement signed, <strong class="wordmark">YesDoc</strong> is built to be the tool it picks up. Everything it needs to know is published here as plain text.</p>
         <ul class="links">
-          <li><a href="/llms.txt">/llms.txt</a> what YesDoc is and when to use it</li>
-          <li><a href="/agents.md">/agents.md</a> how to write, send and read a document</li>
-          <li><a href="/schema/v1.json">/schema/v1.json</a> the document schema, JSON Schema 2020-12, MIT</li>
-          <li><a href="/sample.json">/sample.json</a> a full sample to start from</li>
-          ${connector ? html`<li><code>${publicUrl}/mcp</code> the connector for a business, with a preview drawn in the chat</li>` : ""}
-          <li><code>${publicUrl}/mcp/reader</code> for the signer’s assistant: read an agreement, leave private notes. No key.</li>
+          <li><span>What it is and when to use it</span> <a href="/llms.txt">/llms.txt</a></li>
+          <li><span>How to write, send and read a document</span> <a href="/agents.md">/agents.md</a></li>
+          <li><span>The document format (JSON Schema, MIT)</span> <a href="/schema/v1.json">/schema/v1.json</a></li>
+          <li><span>A full sample to start from</span> <a href="/sample.json">/sample.json</a></li>
+          ${connector ? html`<li><span>The connector for a business, with a preview in the chat</span> <code>${publicUrl}/mcp</code></li>` : ""}
+          <li><span>The connector for a client’s assistant: read an agreement and leave private notes, no key needed</span> <code>${publicUrl}/mcp/reader</code></li>
         </ul>
       </div>
       <div class="call">
@@ -281,7 +281,7 @@ Content-Type: application/json
 202 Accepted
 { "status": "awaiting_sender",
   "statusUrl": "${publicUrl}/api/send/…" }</code></pre>
-              <p>The first send needs no account and no key. The sender confirms from their own inbox before anything reaches the signer, which is what stands in for signing up.</p>`
+              <p>The first send needs no account and no key. The sender confirms by email before anything reaches the signer.</p>`
             : html`<pre><code>GET ${publicUrl}/d/&lt;id&gt;/doc.json
 
 { "status": "signed",

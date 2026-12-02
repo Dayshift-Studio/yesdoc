@@ -243,8 +243,8 @@ h1 { font-size: clamp(2.9rem, 1rem + 6.4vw, 6rem); text-wrap: pretty; font-weigh
 .agents .split { align-items: start; }
 .agents h2 { color: #fff; }
 .links { list-style: none; padding: 0; margin: 1.6rem 0 0; font-size: .98rem; }
-.links li { padding: .7rem 0; border-top: 1px solid rgb(255 255 255 / .16); color: #b9bfe6; }
-.links a, .links code { font-family: var(--mono); font-size: .88rem; color: var(--mark); margin-right: .6rem; overflow-wrap: anywhere; }
+.links li { padding: .7rem 0; border-top: 1px solid rgb(255 255 255 / .16); color: #fff; display: flex; flex-direction: column; gap: .15rem; }
+.links a, .links code { font-family: var(--mono); font-size: .88rem; color: var(--mark); overflow-wrap: anywhere; }
 .call pre { margin: 0 0 1rem; background: #060a22; border: 1px solid rgb(255 255 255 / .14); border-radius: 14px; padding: 1.3rem 1.4rem; font-size: .82rem; line-height: 1.65; color: #dfe3ff; overflow-x: auto; }
 .call p { color: #b9bfe6; font-size: 1rem; max-width: 34rem; }
 
