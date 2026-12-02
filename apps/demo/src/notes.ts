@@ -478,7 +478,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
 
   /** The agreement for these answers, as the chat draws it: the server's own
    * totals, what shows, and what is left. Nothing is kept. */
-  async function tried(docId: string, answers: Answers = {}): Promise<AgreementView> {
+  async function tried(docId: string, answers: Answers = {}, side: "reader" | "sender" = "reader"): Promise<AgreementView> {
     const { doc, state } = await service.doc(docId);
     const signed = state.status === "signed" && state.signed && !state.change ? state.signed : undefined;
     // Statements to accept are ticked by the person on the page, never here.
@@ -491,6 +491,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       answers: view.answers,
       todo: signed ? [] : view.todo.filter((p) => !p.at.startsWith("ack.")),
       toTick: signed ? 0 : ticks.length,
+      ...(side === "sender" ? { sender: true as const } : {}),
       problems: signed ? [] : view.problems,
       link: `${publicUrl}/d/${docId}`,
       signUrl: signed ? `${publicUrl}/d/${docId}` : answersLink(docId, doc, view.answers),

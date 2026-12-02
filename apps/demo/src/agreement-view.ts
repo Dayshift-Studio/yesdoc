@@ -28,6 +28,8 @@ export type AgreementView = {
   todo: string[];
   /** Statements still to tick, which the person does on the page. */
   toTick: number;
+  /** Set when the sender is looking: the page is then a preview of what their client sees. */
+  sender?: true;
   /** Answers the sender does not allow, in sentences. */
   problems: string[];
   /** The answers as the server kept them. The page sends them back, changed. */
@@ -53,7 +55,7 @@ export type ViewPart = Hidden &
   );
 
 /** The view of a document for these answers, from the server's own preview. */
-export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; problems: Problem[]; link: string; signUrl: string; closed?: string }): AgreementView {
+export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; problems: Problem[]; link: string; signUrl: string; closed?: string }): AgreementView {
   const { doc, shown, answers } = o;
   const cash = (cents: number) => money(cents, doc.currency);
   const drawn = new Map(shown.parts.map((part) => [part.id, part]));
@@ -141,6 +143,7 @@ export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; 
       : {}),
     todo: o.todo.map((p) => p.problem),
     toTick: o.toTick,
+    ...(o.sender ? { sender: true as const } : {}),
     problems: o.problems.map((p) => p.problem),
     answers,
     signUrl: o.signUrl,
@@ -322,7 +325,7 @@ const SCRIPT = `
     if (part.kind === "ack") {
       box.className = "ask";
       box.appendChild(el("div", "", part.text));
-      box.appendChild(el("div", "detail soft", closed ? "" : "You tick this yourself on the page, before you sign."));
+      box.appendChild(el("div", "detail soft", closed ? "" : view.sender ? "Your client ticks this on their page, before they sign." : "You tick this yourself on the page, before you sign."));
       return box;
     }
     box.appendChild(el("div", "q", part.ask + (part.kind === "field" && !part.required ? " (optional)" : "")));
@@ -407,9 +410,14 @@ const SCRIPT = `
     var foot = el("div", "foot");
     var left = Array.isArray(v.todo) ? v.todo.length : 0;
     var ticks = v.toTick ? " There " + (v.toTick === 1 ? "is 1 statement" : "are " + v.toTick + " statements") + " to tick on the page." : "";
-    foot.appendChild(el("span", "soft", v.closed ? "" : (left ? left + (left === 1 ? " question" : " questions") + " left to answer." : "Every question is answered.") + ticks + " You sign on your own page, with a code sent to you."));
+    var said = v.closed
+      ? ""
+      : v.sender
+        ? "This is what your client sees. Try their choices here: nothing is kept, and nothing is answered for them."
+        : (left ? left + (left === 1 ? " question" : " questions") + " left to answer." : "Every question is answered.") + ticks + " You sign on your own page, with a code sent to you.";
+    foot.appendChild(el("span", "soft", said));
     if (typeof v.signUrl === "string" && /^https?:\\/\\//.test(v.signUrl)) {
-      var open = el("button", "", v.closed ? "Open the page" : left ? "Open the page with these answers" : "Continue to sign");
+      var open = el("button", "", v.closed ? "Open the page" : v.sender ? "Open the client's page like this" : left ? "Open the page with these answers" : "Continue to sign");
       open.type = "button";
       open.addEventListener("click", function () {
         if (window.openai && typeof window.openai.openExternal === "function") window.openai.openExternal({ href: v.signUrl });

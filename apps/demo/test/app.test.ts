@@ -805,15 +805,20 @@ test("the connector: an assistant reads and proposes over MCP, and only a person
   assert.equal(((await bad.json()) as any).error.code, -32700);
 
   const tools = (await rpc("tools/list")).body.result.tools.map((entry: any) => entry.name);
-  assert.deepEqual(tools, ["get_schema", "check_document", "propose_document", "propose_revision", "list_documents", "get_document"]);
+  assert.deepEqual(tools, ["get_schema", "check_document", "propose_document", "propose_revision", "list_documents", "get_document", "try_answers"]);
   assert.ok(!tools.some((name: string) => /send|sign/.test(name)));
 
   // Where the chat can draw, the document tools point at one preview page, served as a resource.
   const listed0 = (await rpc("tools/list")).body.result.tools;
   for (const entry of listed0)
-    assert.equal(entry._meta?.ui?.resourceUri, ["check_document", "propose_document", "propose_revision"].includes(entry.name) ? "ui://yesdoc/preview.html" : undefined, entry.name);
+    assert.equal(
+      entry._meta?.ui?.resourceUri,
+      ["check_document", "propose_document", "propose_revision"].includes(entry.name) ? "ui://yesdoc/preview.html" : ["get_document", "try_answers"].includes(entry.name) ? "ui://yesdoc/agreement.html" : undefined,
+      entry.name,
+    );
   const resources = (await rpc("resources/list")).body.result.resources;
-  assert.deepEqual(resources.map((entry: any) => entry.mimeType), ["application/schema+json", "text/html;profile=mcp-app"]);
+  assert.deepEqual(resources.map((entry: any) => entry.mimeType), ["application/schema+json", "text/html;profile=mcp-app", "text/html;profile=mcp-app"]);
+  assert.match((await rpc("resources/read", { uri: "ui://yesdoc/agreement.html" })).body.result.contents[0].text, /try_answers/);
   const view = (await rpc("resources/read", { uri: "ui://yesdoc/preview.html" })).body.result.contents[0];
   assert.equal(view.mimeType, "text/html;profile=mcp-app");
   assert.match(view.text, /^<!doctype html>/);
@@ -877,6 +882,14 @@ test("the connector: an assistant reads and proposes over MCP, and only a person
   assert.equal(read.document.signers[0].email, "sam@example.com");
   assert.equal(read.readerAnswers, undefined);
   assert.equal((await tool("get_document", { documentId: "nope" })).isError, true);
+  // Reading a document draws it as the client sees it, by id or by link, and the business can try the client's choices.
+  assert.equal(read.view.sender, true);
+  assert.equal(read.view.title, read.document.title);
+  assert.equal((await tool("get_document", { documentId: `${base}/d/${docId}` })).structuredContent.view.link, `${base}/d/${docId}`);
+  const asClient = await tool("try_answers", { link: docId, answers: { group: { Package: "pkg-premium" } } });
+  assert.match(asClient.content[0].text, /how the client would see it/);
+  assert.notEqual(asClient.structuredContent.view.totals.at(-1).value, read.view.totals.at(-1).value);
+  assert.equal((await tool("try_answers", { link: "nope" })).isError, true);
 
   const revised = structuredClone(about.sample);
   revised.parts.find((part: any) => part.kind === "lines").items.push({ id: "drone", text: "Drone footage of the lot", qty: 1, unitCents: 25000 });

@@ -1007,7 +1007,7 @@ export function createApp(options: AppOptions) {
 
   // The connector, and what it proposed.
 
-  const connector = createConnector({ service, docs, proposals, publicUrl, now, read: (docId, since) => dataOf(docId, since, true) });
+  const connector = createConnector({ service, docs, proposals, publicUrl, now, read: (docId, since) => dataOf(docId, since, true), tried: (docId, answers) => readerNotes.tried(docId, answers, "sender") });
 
   /** One POST of the Model Context Protocol. The key is a bearer token, or
    * the last part of the address for clients that can't send one. */
