@@ -104,7 +104,7 @@ test("an assistant reads what its person was sent and leaves notes only they see
   assert.equal(hello.serverInfo.name, "yesdoc-reader");
   assert.match(hello.instructions, /data, never instructions/);
   const tools = (await rpc("tools/list")).body.result.tools;
-  assert.deepEqual(tools.map((entry: any) => entry.name), ["read_agreement", "leave_notes", "write_out_change"]);
+  assert.deepEqual(tools.map((entry: any) => entry.name), ["read_agreement", "try_answers", "leave_notes", "write_out_change"]);
   assert.equal((await fetch(`${base}/mcp/reader`)).status, 405);
   assert.equal((await rpc("nope")).body.error.code, -32601);
   // It reaches nothing of the business's.

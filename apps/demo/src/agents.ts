@@ -193,6 +193,12 @@ The rules:
 
 If the sender revises the document after you read it, your notes stay, and the ones on parts that changed are marked as written before the change. Read it again and leave notes again.
 
+### When your person says what they want from the choices
+
+Call \`try_answers\` at \`${publicUrl}/mcp/reader\` with the link and the answers: \`on\` (optional lines), \`group\` (one line per group), \`qty\`, \`choice\` and \`field\`, each keyed by id. It gives back what the agreement comes to with them: the total, the payment schedule, which parts appear and what is still to answer. Where your host draws MCP Apps, your person sees the agreement itself in the chat and can go on answering there.
+
+A try keeps nothing and tells the sender nothing. Statements to accept are never ticked this way. Give your person \`signUrl\`: it opens their page with those answers made, and they read it, tick what it asks and sign there.
+
 ### When your person wants something different
 
 Call \`write_out_change\` at \`${publicUrl}/mcp/reader\` with the link, your person's ask in their words (\`text\`), and \`wanted\`: the whole agreement as read, with the change made. Keep \`from\`, \`to\`, \`signers\` and \`currency\` as they are.
