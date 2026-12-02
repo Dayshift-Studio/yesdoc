@@ -46,7 +46,7 @@ export const FORM_PAGES = 60;
 export const FORM_BYTES = 15 * 1024 * 1024;
 
 type Line = { text: string; x: number; y: number; w: number; h: number };
-type Rule = { x: number; y: number; w: number; label?: string };
+type Rule = { x: number; y: number; w: number; label?: string; /** A run of underscores in the text. */ inText?: true };
 
 let loading: Promise<typeof import("pdfjs-dist/legacy/build/pdf.mjs")> | undefined;
 
@@ -89,10 +89,11 @@ export async function readForm(bytes: Uint8Array): Promise<ReadForm> {
         items.push({ text: item.str, x: e! - x0, y: f! - y0, w: item.width, h: Math.abs(item.height || d!) || 8 });
       }
       const lines = joinLines(items);
-      // Fillable fields first: a form made to be signed says exactly where, by name.
-      const fields = fieldSpots(n, await page.getAnnotations({ intent: "display" }), x0, y0);
-      const rules = [...underscores(items), ...drawnRules(lib, await page.getOperatorList(), x0, y0)];
-      const drawn = spotsOn(n, rules, items, width).filter((spot) => !fields.some((field) => overlap(field, spot)));
+      // Fillable fields first: a form made to be signed says exactly where, by name or by the words printed beside it.
+      const { rules, boxes } = drawnShapes(lib, await page.getOperatorList(), x0, y0);
+      rules.push(...underscores(items));
+      const fields = fieldSpots(n, await page.getAnnotations({ intent: "display" }), x0, y0, items, rules);
+      const drawn = [...spotsOn(n, rules, items, width), ...boxSpots(n, boxes, items)].filter((spot) => !fields.some((field) => overlap(field, spot)));
       const found = [...fields, ...drawn].map((spot, at) => ({ ...spot, id: `p${n}-${at + 1}` }));
       spots.push(...found);
       // Initials on every page are usual on contracts. Where the page has no place for them, suggest the bottom right.
@@ -113,35 +114,45 @@ type Annotation = { subtype?: string; fieldType?: string; fieldName?: string; al
 function fieldKind(type: string | undefined, words: string): PlaceKind | undefined {
   if (type === "Sig") return "signature";
   if (type !== "Tx") return undefined;
-  const spaced = words.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_\-.\d]+/g, " ");
+  const spaced = words.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_\-.\d]+/g, " ").replace(/\s+/g, " ").trim();
   if (/initial|\binit\b|\bini\b/i.test(spaced)) return "initials";
-  // "Date Signed" is a date, not a signature.
-  if (/\bdate\b|\bdated\b/i.test(spaced) && !/birth/i.test(spaced)) return "date";
+  if (/\bprint(ed)? ?name\b/i.test(spaced)) return "name";
+  // "Date Signed" is the day of signing. "Possession Date" is a date to fill in, and not for a signer.
+  if (/\bdate\b|\bdated\b/i.test(spaced)) return /\bsig(n|ned|nature|ning)?\b|signature/i.test(spaced) || new RegExp(`^((${PARTY}) )?dated?( (${PARTY}))?$`, "i").test(spaced) ? "date" : undefined;
   if (/\bsig(n|nature|ned)?\b|signature/i.test(spaced)) return "signature";
   return undefined;
 }
 
-/** Signature, initials and date fields of a fillable PDF, as spots. A field already filled in is left out. */
-function fieldSpots(page: number, annotations: unknown[], x0: number, y0: number): Spot[] {
+/** Signature, initials, name and date fields of a fillable PDF, as spots. A field already filled in is left out. */
+function fieldSpots(page: number, annotations: unknown[], x0: number, y0: number, items: Line[], rules: Rule[]): Spot[] {
   const spots: Spot[] = [];
-  for (const one of annotations as (Annotation & { fieldValue?: unknown })[]) {
-    if (one.subtype !== "Widget" || !one.rect || one.rect.length !== 4 || one.hidden) continue;
-    const words = `${one.fieldName ?? ""} ${one.alternativeText ?? ""}`.trim();
-    const kind = fieldKind(one.fieldType, words);
-    if (!kind) continue;
+  const widgets = (annotations as (Annotation & { fieldValue?: unknown })[]).filter((one) => one.subtype === "Widget" && one.rect?.length === 4 && !one.hidden);
+  const sorted = widgets
+    .map((one) => {
+      const [a, b, c, d] = one.rect as [number, number, number, number];
+      return { one, x: Math.min(a, c) - x0, y: Math.min(b, d) - y0, w: Math.abs(c - a), h: Math.abs(d - b) };
+    })
+    .sort((m, n) => n.y - m.y || m.x - n.x);
+  let last: { kind: PlaceKind; x: number; y: number; w: number; named: boolean } | undefined;
+  for (const { one, x, y, w, h } of sorted) {
+    if (one.fieldType !== "Sig" && one.fieldType !== "Tx") continue;
     if (one.fieldType === "Tx" && typeof one.fieldValue === "string" && one.fieldValue.trim()) continue;
-    const [a, b, c, d] = one.rect as [number, number, number, number];
-    spots.push({
-      id: "",
-      page,
-      kind,
-      label: (one.alternativeText || one.fieldName || kind).slice(0, 120),
-      x: round(Math.min(a, c) - x0),
-      y: round(Math.min(b, d) - y0),
-      w: round(Math.abs(c - a)),
-      h: round(Math.abs(d - b)),
-      field: (one.fieldName ?? "").slice(0, 120),
-    });
+    const words = `${one.fieldName ?? ""} ${one.alternativeText ?? ""}`.trim();
+    let kind = fieldKind(one.fieldType, words);
+    let label = one.alternativeText || one.fieldName || "";
+    // A field named only "Text7" is what the words printed beside it say it is.
+    const numbered = !kind && !/[a-z]{3,}/i.test(words.replace(/text|field|untitled|undefined|form|page|topmostsubform/gi, ""));
+    if (numbered) {
+      const said = labelled({ x, y, w, h }, items, rules);
+      // The second of two boxes side by side takes the first one's label.
+      const beside = last && !last.named && Math.abs(last.y - y) < 3 && x - (last.x + last.w) < 16 && x > last.x ? last.kind : undefined;
+      kind = said?.kind ?? beside;
+      if (said) label = said.label;
+      else if (beside) label = beside;
+    }
+    if (!kind) continue;
+    last = { kind, x, y, w, named: !numbered };
+    spots.push({ id: "", page, kind, label: label.slice(0, 120), x: round(x), y: round(y), w: round(w), h: round(h), field: (one.fieldName ?? "").slice(0, 120) });
   }
   return spots;
 }
@@ -193,7 +204,7 @@ function underscores(items: Line[]): Rule[] {
       from = match.index + match[0].length;
       const at = [...item.text.slice(0, match.index)].length;
       const per = item.w / Math.max(chars.length, 1);
-      rules.push({ x: item.x + per * at, y: item.y, w: per * match[0].length, ...(label ? { label } : {}) });
+      rules.push({ x: item.x + per * at, y: item.y, w: per * match[0].length, inText: true, ...(label ? { label } : {}) });
     }
   }
   return rules;
@@ -210,10 +221,14 @@ const times = (m: Matrix, n: Matrix): Matrix => [
 ];
 const apply = (m: Matrix, x: number, y: number) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]] as const;
 
-/** Thin horizontal lines and boxes drawn on the page, as rules. */
-function drawnRules(lib: { OPS: Record<string, number> }, list: { fnArray: number[]; argsArray: unknown[] }, x0: number, y0: number): Rule[] {
+type Box = { x: number; y: number; w: number; h: number };
+
+/** Thin horizontal lines drawn on the page, as rules, and the small boxes people initial in. */
+function drawnShapes(lib: { OPS: Record<string, number> }, list: { fnArray: number[]; argsArray: unknown[] }, x0: number, y0: number): { rules: Rule[]; boxes: Box[] } {
   const { OPS } = lib;
   const rules: Rule[] = [];
+  const boxes: Box[] = [];
+  const dashes: Rule[] = [];
   let ctm: Matrix = [1, 0, 0, 1, 0, 0];
   const stack: Matrix[] = [];
   for (let i = 0; i < list.fnArray.length; i += 1) {
@@ -230,44 +245,121 @@ function drawnRules(lib: { OPS: Record<string, number> }, list: { fnArray: numbe
       const [bx, by] = apply(ctm, bounds[2]!, bounds[3]!);
       const w = Math.abs(bx - ax);
       const h = Math.abs(by - ay);
-      if (w >= 40 && h <= 2.5) rules.push({ x: Math.min(ax, bx) - x0, y: Math.min(ay, by) - y0, w });
+      if (w < 40 && w >= 1 && h <= 2.5) dashes.push({ x: Math.min(ax, bx) - x0, y: Math.min(ay, by) - y0, w });
+      else if (w >= 40 && h <= 2.5) rules.push({ x: Math.min(ax, bx) - x0, y: Math.min(ay, by) - y0, w });
+      // Smaller than this is a tick box; larger is a table cell or a frame.
+      else if (w >= 16 && w <= 90 && h >= 12 && h <= 40) boxes.push({ x: Math.min(ax, bx) - x0, y: Math.min(ay, by) - y0, w, h });
     }
   }
-  // The same rule drawn twice (stroke and fill) counts once.
-  return rules.filter((rule, at) => !rules.slice(0, at).some((one) => Math.abs(one.x - rule.x) < 2 && Math.abs(one.y - rule.y) < 2 && Math.abs(one.w - rule.w) < 4));
+  // A dashed or dotted rule is drawn as many short strokes in a row.
+  dashes.sort((a, b) => a.y - b.y || a.x - b.x);
+  let run: Rule | undefined;
+  for (const dash of dashes) {
+    if (run && Math.abs(run.y - dash.y) < 0.6 && dash.x - (run.x + run.w) < 8) run.w = Math.max(run.w, dash.x + dash.w - run.x);
+    else {
+      if (run && run.w >= 40) rules.push(run);
+      run = { ...dash };
+    }
+  }
+  if (run && run.w >= 40) rules.push(run);
+  // The same shape drawn twice (stroke and fill) counts once.
+  const once = <T extends { x: number; y: number; w: number }>(all: T[]) => all.filter((one, at) => !all.slice(0, at).some((other) => Math.abs(other.x - one.x) < 2 && Math.abs(other.y - one.y) < 2 && Math.abs(other.w - one.w) < 4));
+  return { rules: once(rules), boxes: once(boxes) };
 }
 
-const KINDS: [RegExp, PlaceKind][] = [
-  [/initial/i, "initials"],
-  [/\bdate\b|\bdated\b/i, "date"],
-  [/sign|signature|witness/i, "signature"],
-  [/print(ed)? name|\bname\b/i, "name"],
-  // A line labelled only with a party ("Buyer: ______") is most often where that party signs.
-  [/\b(buyer|seller|purchaser|vendor|landlord|tenant|lessor|lessee|client|owner|borrower|guarantor)s?('s)?\b/i, "signature"],
-];
+/** Who signs: a line labelled only with one of these ("Buyer: ______", "(Seller)") is where that party signs. */
+const PARTY =
+  "buyer|seller|purchaser|vendor|landlord|tenant|lessor|lessee|client|owner|borrower|lender|guarantor|witness|spouse|applicant|agent|broker|brokerage|representative|salesperson|licensee|associate|contractor|customer|employee|employer|member|officer|director|trustee|grantor|grantee|mortgagor|mortgagee|co-?buyer|co-?seller|co-?applicant|co-?borrower";
+const NAME = new RegExp(`\\bprint(ed)? (full |legal )?name\\b|\\bname \\(?(please )?print|^(full |legal |printed )?name( of (the )?(${PARTY}))?( \\d)?$|^(${PARTY})('?s)? (full |printed |legal )?name$`);
+const DATE = new RegExp(`^dated?( signed| of (signature|signing|execution|acceptance))?$|^(signature|signing) date$|^(${PARTY})('?s)? date$|^date (${PARTY})$`);
+const ONLY_PARTY = new RegExp(`^(the )?(${PARTY})s?('?s)?( ?\\d| [a-d])?$`);
+
+/** What the words beside a line say goes on it. A sentence, or a label for something to fill in ("Date of birth",
+ * "Address of Seller"), says nothing: most lines on a form are not for signing. */
+export function kindOf(label: string): PlaceKind | undefined {
+  const text = label
+    .toLowerCase()
+    .replace(/_{2,}/g, " ")
+    // "Date (mm/dd/yyyy)" is a date.
+    .replace(/\b[mdy]{1,4}([/\-. ][mdy]{1,4}){1,2}\b/g, " ")
+    .replace(/[()[\]:*.,#]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!text || text.length > 70) return undefined;
+  if (/\binitial(s|ed)?\b/.test(text)) return "initials";
+  if (NAME.test(text)) return "name";
+  if (DATE.test(text)) return "date";
+  // "Signed and dated at ______" asks for a town.
+  if (/\bat$/.test(text) || (/\bdated?\b/.test(text) && !/\bsignature\b/.test(text))) return undefined;
+  if (/\bsignature\b|\bsign here\b|\bsigned by\b|^sign$|^by$|\bauthori[sz]ed signatory\b/.test(text)) return "signature";
+  if (ONLY_PARTY.test(text)) return "signature";
+  return undefined;
+}
+
+const worded = (line: Line) => line.text.replace(/_{2,}/g, " ").replace(/\s+/g, " ").trim();
+
+/** The label of a line or a box: the words under it, as on most signature blocks, else just before it, else above it. */
+function labelled(at: { x: number; y: number; w: number; h?: number }, items: Line[], rules: Rule[]): { kind: PlaceKind; label: string } | undefined {
+  const top = at.y + (at.h ?? 0);
+  const overlaps = (line: Line) => line.x < at.x + at.w - 2 && line.x + line.w > at.x + 2;
+  const row = (lines: Line[]) => {
+    if (!lines.length) return "";
+    const first = Math.max(...lines.map((line) => line.y));
+    return lines.filter((line) => first - line.y < 2.5).sort((a, b) => a.x - b.x).map(worded).join(" ");
+  };
+  const under = row(items.filter((line) => overlaps(line) && worded(line) && at.y - line.y > 0 && at.y - line.y < 16));
+  const before = items
+    .filter((line) => worded(line) && line.y > at.y - 6 && line.y < (at.h ? top - 3 : at.y + 6) && line.x + line.w <= at.x + 2 && at.x - (line.x + line.w) < 120)
+    .sort((a, b) => b.x - a.x)[0];
+  const tried = [under, before ? worded(before) : ""];
+  // Words above name it only when nothing under or before does, and they are not the label under another line.
+  if (!tried.some(Boolean)) {
+    const above = items.filter((line) => overlaps(line) && worded(line) && line.y - top > -2 && line.y - top < 40).sort((a, b) => a.y - b.y)[0];
+    const owned = above && rules.some((rule) => rule.y > above.y && rule.y - above.y < 16 && rule.x < above.x + above.w && above.x < rule.x + rule.w);
+    if (above && !owned) tried.push(row(items.filter((line) => overlaps(line) && worded(line) && Math.abs(line.y - above.y) < 2.5)));
+  }
+  for (const label of tried) {
+    const kind = label ? kindOf(label) : undefined;
+    if (kind) return { kind, label: label.slice(0, 120) };
+  }
+  return undefined;
+}
 
 /** Rules with a label that says what goes on them. A rule with no such label is left out: it is for something to fill in. */
 function spotsOn(page: number, rules: Rule[], items: Line[], width: number): Spot[] {
   const spots: Spot[] = [];
   const sorted = [...rules].sort((a, b) => b.y - a.y || a.x - b.x);
-  const words = (line: Line) => line.text.replace(/_{2,}/g, " ").replace(/\s+/g, " ").trim();
   for (const rule of sorted) {
     if (rule.w > width * 0.95) continue;
-    const overlaps = (line: Line) => line.x < rule.x + rule.w - 2 && line.x + line.w > rule.x + 2;
-    // A label under the line, as on most signature blocks.
-    const below = items.filter((line) => overlaps(line) && words(line) && rule.y - line.y > 0 && rule.y - line.y < 16);
-    const top = below.length ? Math.max(...below.map((line) => line.y)) : 0;
-    const under = below.filter((line) => top - line.y < 2.5).sort((a, b) => a.x - b.x).map(words).join(" ");
-    // Else the words just before it on the same line.
-    const before = items
-      .filter((line) => Math.abs(line.y - rule.y) < 6 && words(line) && line.x + line.w <= rule.x + 2 && rule.x - (line.x + line.w) < 120)
-      .sort((a, b) => b.x - a.x)[0];
-    let label = rule.label ?? (under || (before ? words(before) : ""));
-    const kind = KINDS.find(([pattern]) => pattern.test(label))?.[1];
-    if (!kind) continue;
-    label = label.slice(0, 120);
-    const h = kind === "signature" ? 28 : 16;
-    spots.push({ id: `p${page}-${spots.length + 1}`, page, kind, label, x: round(rule.x), y: round(rule.y + 1), w: round(rule.w), h });
+    // A run of underscores is named by the words before it in its own text, and by nothing else.
+    const inline = rule.label !== undefined || rule.inText;
+    const kind = inline ? (rule.label ? kindOf(rule.label) : undefined) : undefined;
+    const said = inline ? (kind ? { kind, label: rule.label!.slice(0, 120) } : undefined) : labelled(rule, items, rules);
+    if (!said) continue;
+    // As tall as the room above the line allows: on a tight block, a mark must not run into the line above.
+    const over = (one: { x: number; y: number; w: number }) => one.x < rule.x + rule.w - 2 && one.x + one.w > rule.x + 2 && one.y > rule.y + 3;
+    const room = Math.min(...items.filter(over).map((one) => one.y - rule.y - 2), ...rules.filter(over).map((one) => one.y - rule.y - 2), 28);
+    const h = Math.round(Math.max(said.kind === "signature" ? Math.min(28, room) : Math.min(16, room), 10));
+    spots.push({ id: "", page, kind: said.kind, label: said.label, x: round(rule.x), y: round(rule.y + 1), w: round(rule.w), h });
+  }
+  return spots;
+}
+
+/** Small boxes labelled for initials. The boxes after the first in a row take its label. */
+function boxSpots(page: number, boxes: Box[], items: Line[]): Spot[] {
+  const spots: Spot[] = [];
+  const sorted = [...boxes].sort((a, b) => b.y - a.y || a.x - b.x);
+  let last: (Box & { label: string }) | undefined;
+  for (const box of sorted) {
+    const said = labelled(box, items, []);
+    const beside = last && Math.abs(last.y - box.y) < 3 && box.x - (last.x + last.w) < 16 && box.x > last.x ? last.label : undefined;
+    const label = said?.kind === "initials" ? said.label : beside;
+    if (!label) {
+      last = undefined;
+      continue;
+    }
+    last = { ...box, label };
+    spots.push({ id: "", page, kind: "initials", label, x: round(box.x), y: round(box.y), w: round(box.w), h: round(box.h) });
   }
   return spots;
 }
@@ -332,7 +424,17 @@ function clearFieldsAt(doc: PDFDocument, places: Place[]) {
         return overlap({ x, y, w: place.w, h: place.h }, { x: rect.x, y: rect.y, w: rect.width, h: rect.height });
       });
     });
-    if (hit) form.removeField(field);
+    if (!hit) continue;
+    // Taken off its page and out of the form, but not deleted from the file: pdf-lib's own removeField deletes
+    // the objects and leaves a cross-reference table that strict readers report as damaged.
+    for (const widget of field.acroField.getWidgets()) {
+      const ref = doc.context.getObjectRef(widget.dict);
+      for (const page of pages) {
+        if (ref) page.node.removeAnnot(ref);
+        page.node.removeAnnot(field.ref);
+      }
+    }
+    form.acroForm.removeField(field.acroField);
   }
 }
 
