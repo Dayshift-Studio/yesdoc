@@ -1,7 +1,7 @@
 // The page bodies. Nothing here decides anything: each function draws what
 // the handlers in app.ts hand it.
 
-import { maskEmail, money, stepSays, whenSays, type Answers, type SettledStep, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Problem, type ShownDoc } from "@yesdoc/core";
+import { maskEmail, money, nextSays, standingSays, stepSays, whenSays, type Answers, type SettledStep, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
 
 import { dollars, draftFields, type Fields } from "./draft-form.ts";
 import type { Proposal } from "./proposals.ts";
@@ -55,6 +55,57 @@ export function strip(nodes: DocNode[], docId: string): Html {
       </li>`,
     )}
   </ol>`;
+}
+
+/** What the signed schedule still asks, as either side reads it: what is
+ * next, then every step with where it stands. The business also gets the
+ * steps it can take: invoice a payment, or say a step is done. */
+export function obligationsList(state: DocState, due: Obligations | undefined, currency: string, options: { business?: boolean; canInvoiceCents?: number } = {}): Html {
+  if (!due?.steps.length) return html``;
+  const id = state.docId;
+  const next = due.next;
+  return html`<section class="${options.business ? "card " : ""}due" id="due">
+    <h2>${next ? "What happens next" : "Everything in the schedule is done"}</h2>
+    ${next ? html`<p class="due-next ${next.status}"><strong>Next:</strong> ${nextSays(next, currency)}</p>` : ""}
+    <ol class="due-steps">
+      ${due.steps.map((step) => {
+        const settled = step.status === "paid" || step.status === "done";
+        const invoice = options.business && step.leftCents && options.canInvoiceCents ? Math.min(step.leftCents, options.canInvoiceCents) : 0;
+        return html`<li class="due-step ${step.status}${step === next ? " due-now" : ""}">
+          <span class="due-mark" aria-hidden="true">${settled ? "✓" : ""}</span>
+          <div class="due-what">
+            <span class="due-text">${step.text}</span>
+            <span class="due-when">${step.date && !settled ? html`${step.date} · ` : ""}${standingSays(step, currency)}</span>
+            ${
+              options.business && !settled && step.cents === undefined
+                ? html`<form class="due-act" method="post" action="/business/d/${id}/step/${step.id}/done">
+                    <input name="note" maxlength="200" placeholder="A line for the client (optional)" aria-label="A line for the client (optional)">
+                    <button class="quiet">Mark done</button>
+                  </form>`
+                : ""
+            }
+            ${
+              options.business && step.status === "done"
+                ? html`<form class="due-act" method="post" action="/business/d/${id}/step/${step.id}/reopen"><button class="link">Not done after all</button></form>`
+                : ""
+            }
+            ${
+              invoice
+                ? html`<form class="due-act" method="post" action="/business/d/${id}/invoice">
+                    <input type="hidden" name="amount" value="${dollars(invoice)}">
+                    ${step.date ? html`<input type="hidden" name="due" value="${step.date}">` : ""}
+                    <input type="hidden" name="note" value="${step.text}">
+                    <button class="quiet">Invoice ${money(invoice, currency)}</button>
+                  </form>`
+                : ""
+            }
+          </div>
+          <span class="due-amount">${step.cents !== undefined ? money(step.cents, currency) : ""}</span>
+        </li>`;
+      })}
+    </ol>
+    ${options.business ? html`<p class="hint">Payments are settled in order as you record them on invoices. Your client sees this list on their link.</p>` : ""}
+  </section>`;
 }
 
 // The landing and sign-in pages.
@@ -497,6 +548,10 @@ function describe(line: LogLine, currency: string): string {
       return `The signer asked for a change (ask ${d.r})${d.draft ? ", written out" : ""}: ${d.text}`;
     case "ask.replied":
       return `Replied to ask ${d.r}: ${d.note}`;
+    case "step.done":
+      return `Step "${d.step}" marked done${d.note ? `: ${d.note}` : ""}`;
+    case "step.reopened":
+      return `Step "${d.step}" marked not done`;
     case "change.withdrawn":
       return `Change order ${d.k} withdrawn${d.discards ? ` (version ${d.discards} thrown away)` : ""}`;
     default:
@@ -550,6 +605,8 @@ export function businessDoc(options: {
   mails: boolean;
   /** What the signer asked to change. */
   asks?: Html;
+  /** Where the signed schedule stands. */
+  due?: Obligations;
   ok?: string;
   error?: string;
 }): Html {
@@ -593,6 +650,7 @@ export function businessDoc(options: {
       </div>
     </section>
 
+    ${obligationsList(state, options.due, draft.currency, { business: true, canInvoiceCents: options.signedTotal !== undefined ? Math.max(0, options.signedTotal - state.invoicedCents) : undefined })}
     ${
       state.signed
         ? html`<section class="card">
@@ -1050,13 +1108,14 @@ export function signPage(options: {
   </article>`;
 }
 
-export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSigned: boolean; signedBy?: string; asks?: Html }): Html {
+export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSigned: boolean; signedBy?: string; asks?: Html; due?: Obligations }): Html {
   const { frozen, state } = options;
   const signed = state.signed!;
   const pdf = `/d/${state.docId}/sealed.pdf`;
   return html`<article class="paper">
     ${docHeader(frozen, `version ${signed.n}, signed`)}
     <p class="notice ok"><strong>${options.justSigned ? "Signed. Thank you." : frozen.change ? `Change order ${frozen.change.k} is signed.` : "This document is signed."}</strong> ${frozen.change ? `Version ${signed.n} replaces version ${frozen.change.since}. It` : `Version ${signed.n}`} was signed ${when(signed.at)}${hasLines(frozen) ? ` for a total of ${money(frozen.totalCents, frozen.currency)}` : ""}.</p>
+    ${obligationsList(state, options.due, frozen.currency)}
     ${settled(frozen)}
     <section class="signed-by">
       <p class="sig">${options.signedBy ?? frozen.signers[0]?.name ?? ""}</p>

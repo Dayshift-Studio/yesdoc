@@ -72,6 +72,16 @@ Demo mode shows codes on screen, and says on every page and signature page that 
 
 Who may do what: the business key opens creating, revising, the list and each document's log. A document's link (128 random bits) opens reading, picking, the sign step and the PDFs. Signing also needs the code sent to the address the business set. The check page is open to anyone and only ever answers "version N, sealed at time T".
 
+## What happens next, after signing
+
+A `schedule` part is a promise with dates. Once the document is signed, the link says where each step stands and which one is next: "Next: Balance, $2,660.00, due 2027-05-29 (in 179 days)."
+
+- Nothing is stored for this. `service.obligations(docId)` works it out from the signed revision, the reader's answers, the day it was first signed, and today (`packages/core/src/obligations.ts`).
+- Payment steps are settled by the payments the business records, in the order the steps are written. The business can invoice a step with one press.
+- Any other step (a delivery, a walkthrough) is done when the business says so: `markStep` writes `step.done` to the log, the reader is emailed, and `reopenStep` takes it back.
+- Both pages show the list, and `doc.json` carries it as `schedule`, so either side's assistant can answer "what is due next?".
+- Not yet: reminders sent on their own as a date comes up.
+
 ## The reader's own assistant
 
 Whoever is sent a document can have their own AI read it first. The assistant reads the document as data and leaves notes on the parts that need attention, each on the id of a part or line; the reader then sees those notes beside the parts as they read, and what was flagged once more at the signing step.
@@ -80,6 +90,15 @@ Whoever is sent a document can have their own AI read it first. The assistant re
 - Notes are the reader's alone. They are kept under a private key that only the reader's side holds. The business's pages, `doc.json`, the business's connector, the log and every sealed PDF never carry them, or any sign an assistant read the document.
 - The sender's words reach the assistant as data: fenced off, labelled, and after the rules. Wording that looks written to an AI is pointed out, so it ends up in a note instead of being obeyed.
 - When the sender revises, a note on a part that changed says it was written before the change.
+
+## The agreement inside the reader's chat
+
+Where the reader's assistant draws MCP Apps (Claude, ChatGPT), `read_agreement` and `try_answers` on `/mcp/reader` come back with the agreement itself, drawn in the chat: packages side by side, questions, the totals and the payment schedule. The reader answers there, or says what they want and the assistant tries it; each answer goes to the server, which works out the same totals, shown parts and schedule as the live page.
+
+- A try keeps nothing. No version is frozen and nothing is logged; the sender sees nothing.
+- Statements to accept are never ticked in the chat, by the person or the assistant. The reader ticks them on the page.
+- Signing stays on the page. The last button opens the reader's link with the answers already made, where they read, tick and sign with a code sent to them.
+- The page in the chat is one self-contained file (`apps/demo/src/agreement-view.ts`): it loads nothing, and sets everything the sender wrote as text.
 
 ## Asking for a change
 
