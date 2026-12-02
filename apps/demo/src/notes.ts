@@ -31,7 +31,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { answersOf, changes, maskEmail, nextSays, YesdocError, type Answers, type Doc, type Problem, type SigningService } from "@yesdoc/core";
 import { room } from "@yesdoc/schema";
 
-import { AGREEMENT_HTML, AGREEMENT_URI, agreementView, type AgreementView } from "./agreement-view.ts";
+import { AGREEMENT_HTML, AGREEMENT_URI, agreementView, isAgreementUri, type AgreementView } from "./agreement-view.ts";
 import { jsonRpc, RpcError, type ToolResult } from "./rpc.ts";
 
 export type Note = {
@@ -771,7 +771,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       case "resources/templates/list":
         return { resourceTemplates: [] };
       case "resources/read":
-        if (params.uri === AGREEMENT_URI) return { contents: [{ uri: AGREEMENT_URI, mimeType: AGREEMENT_MIME, text: AGREEMENT_HTML, _meta: { ui: { prefersBorder: true } } }] };
+        if (isAgreementUri(params.uri)) return { contents: [{ uri: params.uri, mimeType: AGREEMENT_MIME, text: AGREEMENT_HTML, _meta: { ui: { prefersBorder: true } } }] };
         throw new RpcError(-32002, `There is no resource ${String(params.uri)}.`);
       default:
         throw new RpcError(-32601, `This connector has no method ${method}.`);

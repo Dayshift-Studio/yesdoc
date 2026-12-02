@@ -811,11 +811,14 @@ test("the connector: an assistant reads and proposes over MCP, and only a person
   // Where the chat can draw, the document tools point at one preview page, served as a resource.
   const listed0 = (await rpc("tools/list")).body.result.tools;
   for (const entry of listed0)
-    assert.equal(
-      entry._meta?.ui?.resourceUri,
-      ["check_document", "propose_document", "propose_revision"].includes(entry.name) ? "ui://yesdoc/preview.html" : ["get_document", "try_answers"].includes(entry.name) ? "ui://yesdoc/agreement.html" : undefined,
+    assert.match(
+      entry._meta?.ui?.resourceUri ?? "none",
+      ["check_document", "propose_document", "propose_revision"].includes(entry.name) ? /^ui:\/\/yesdoc\/preview-[0-9a-f]{10}\.html$/ : ["get_document", "try_answers"].includes(entry.name) ? /^ui:\/\/yesdoc\/agreement-[0-9a-f]{10}\.html$/ : /^none$/,
       entry.name,
     );
+  // The address carries a mark of the page, so a chat fetches a changed page again; older addresses still answer.
+  const drawnAt = listed0.find((entry: any) => entry.name === "get_document")._meta.ui.resourceUri;
+  assert.equal((await rpc("resources/read", { uri: drawnAt })).body.result.contents[0].uri, drawnAt);
   const resources = (await rpc("resources/list")).body.result.resources;
   assert.deepEqual(resources.map((entry: any) => entry.mimeType), ["application/schema+json", "text/html;profile=mcp-app", "text/html;profile=mcp-app"]);
   assert.match((await rpc("resources/read", { uri: "ui://yesdoc/agreement.html" })).body.result.contents[0].text, /try_answers/);

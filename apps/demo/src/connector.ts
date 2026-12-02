@@ -22,8 +22,8 @@ import { changes, checkDoc, money, previewDoc, stepSays, whenSays, YesdocError, 
 import { OWNER } from "./accounts.ts";
 import type { DocIndex } from "./docs.ts";
 import { sampleDoc } from "./draft-form.ts";
-import { AGREEMENT_HTML, AGREEMENT_URI, type AgreementView } from "./agreement-view.ts";
-import { PREVIEW_HTML, PREVIEW_MIME, PREVIEW_URI, type Preview } from "./preview-view.ts";
+import { AGREEMENT_HTML, AGREEMENT_URI, isAgreementUri, type AgreementView } from "./agreement-view.ts";
+import { isPreviewUri, PREVIEW_HTML, PREVIEW_MIME, PREVIEW_URI, type Preview } from "./preview-view.ts";
 import { MAX_WAITING, type Proposal, type Proposals } from "./proposals.ts";
 
 import schemaFile from "@yesdoc/schema/yesdoc.schema.json" with { type: "json" };
@@ -509,8 +509,8 @@ export function createConnector(options: ConnectorOptions) {
         };
       case "resources/read":
         // The preview loads nothing from anywhere, so it asks for no domains.
-        if (params.uri === PREVIEW_URI) return { contents: [{ uri: PREVIEW_URI, mimeType: PREVIEW_MIME, text: PREVIEW_HTML, _meta: { ui: { prefersBorder: true } } }] };
-        if (params.uri === AGREEMENT_URI) return { contents: [{ uri: AGREEMENT_URI, mimeType: PREVIEW_MIME, text: AGREEMENT_HTML, _meta: { ui: { prefersBorder: true } } }] };
+        if (isPreviewUri(params.uri)) return { contents: [{ uri: params.uri, mimeType: PREVIEW_MIME, text: PREVIEW_HTML, _meta: { ui: { prefersBorder: true } } }] };
+        if (isAgreementUri(params.uri)) return { contents: [{ uri: params.uri, mimeType: PREVIEW_MIME, text: AGREEMENT_HTML, _meta: { ui: { prefersBorder: true } } }] };
         if (params.uri !== "yesdoc://schema") throw new RpcError(-32002, `There is no resource ${String(params.uri)}.`);
         return { contents: [{ uri: "yesdoc://schema", mimeType: "application/schema+json", text: JSON.stringify(schema, null, 2) }] };
       default:

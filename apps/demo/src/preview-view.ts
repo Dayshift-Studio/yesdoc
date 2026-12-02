@@ -7,6 +7,8 @@
 // amount and sentence (`Preview` below); the page only lays them out, and
 // writes them with textContent, never as HTML.
 
+import { createHash } from "node:crypto";
+
 /** What the page draws. Every string is ready to show. */
 export type Preview = {
   title: string;
@@ -28,7 +30,6 @@ export type Preview = {
   reviewUrl?: string;
 };
 
-export const PREVIEW_URI = "ui://yesdoc/preview.html";
 export const PREVIEW_MIME = "text/html;profile=mcp-app";
 
 const STYLE = `
@@ -221,3 +222,10 @@ export const PREVIEW_HTML = `<!doctype html>
 </body>
 </html>
 `;
+
+// A chat keeps the page it fetched for an address, so the address carries a
+// mark of the page's contents: when the page changes, hosts fetch it again.
+export const PREVIEW_URI = `ui://yesdoc/preview-${createHash("sha256").update(PREVIEW_HTML).digest("hex").slice(0, 10)}.html`;
+
+/** Any address this page was ever served at. */
+export const isPreviewUri = (uri: unknown) => typeof uri === "string" && /^ui:\/\/yesdoc\/preview(-[0-9a-f]{10})?\.html$/.test(uri);
