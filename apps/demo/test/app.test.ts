@@ -607,6 +607,20 @@ test("the connector: an assistant reads and proposes over MCP, and only a person
   assert.deepEqual(tools, ["get_schema", "check_document", "propose_document", "propose_revision", "list_documents", "get_document"]);
   assert.ok(!tools.some((name: string) => /send|sign/.test(name)));
 
+  // Where the chat can draw, the document tools point at one preview page, served as a resource.
+  const listed0 = (await rpc("tools/list")).body.result.tools;
+  for (const entry of listed0)
+    assert.equal(entry._meta?.ui?.resourceUri, ["check_document", "propose_document", "propose_revision"].includes(entry.name) ? "ui://yesdoc/preview.html" : undefined, entry.name);
+  const resources = (await rpc("resources/list")).body.result.resources;
+  assert.deepEqual(resources.map((entry: any) => entry.mimeType), ["application/schema+json", "text/html;profile=mcp-app"]);
+  const view = (await rpc("resources/read", { uri: "ui://yesdoc/preview.html" })).body.result.contents[0];
+  assert.equal(view.mimeType, "text/html;profile=mcp-app");
+  assert.match(view.text, /^<!doctype html>/);
+  assert.match(view.text, /ui\/initialize/);
+  // The page is self-contained: it loads nothing from anywhere.
+  assert.doesNotMatch(view.text, /<(script|link|img)[^>]+(src|href)=/);
+  assert.equal((await rpc("resources/read", { uri: "ui://nope" })).body.error.code, -32002);
+
   // The schema comes with a sample that passes the check.
   const about = (await tool("get_schema")).structuredContent;
   assert.equal(about.schema.title, "yesdoc document");
@@ -614,6 +628,11 @@ test("the connector: an assistant reads and proposes over MCP, and only a person
   assert.equal(checked.structuredContent.ok, true);
   assert.match(checked.content[0].text, /The client picks: /);
   assert.match(checked.content[0].text, /Total as it starts \$/);
+  const drawn = checked.structuredContent.preview;
+  assert.equal(drawn.title, about.sample.title);
+  assert.deepEqual(drawn.totals.at(-1), { label: "Total as it starts", value: "$472.50", total: true });
+  assert.ok(drawn.blocks.some((block: any) => block.kind === "ask" && block.label === "The client picks" && block.options.length === 2));
+  assert.equal(drawn.reviewUrl, undefined);
   // Problems come back as things to fix, not as a protocol error.
   checked = await tool("check_document", { document: { ...about.sample, currency: "dollars", parts: [{ kind: "poem", id: "p" }] } });
   assert.equal(checked.isError, true);
@@ -623,6 +642,8 @@ test("the connector: an assistant reads and proposes over MCP, and only a person
   // Proposing saves it for a person. Nothing is sent and no document exists yet.
   const proposed = await tool("propose_document", { document: about.sample, note: "Drafted from the call notes" });
   assert.equal(proposed.structuredContent.sent, false);
+  assert.equal(proposed.structuredContent.preview.reviewUrl, proposed.structuredContent.reviewUrl);
+  assert.match(proposed.structuredContent.preview.status, /^Not sent\./);
   const reviewUrl: string = proposed.structuredContent.reviewUrl;
   assert.match(reviewUrl, new RegExp(`^${base}/business/proposed/[\\w-]{22}$`));
   assert.equal(mailer.sent.length, 0);
@@ -662,6 +683,7 @@ test("the connector: an assistant reads and proposes over MCP, and only a person
   assert.equal((await tool("propose_revision", { documentId: docId, document: revised, note: " " })).isError, true);
   let change = await tool("propose_revision", { documentId: docId, document: revised, note: "Added drone footage" });
   assert.equal(change.structuredContent.kind, "revision");
+  assert.deepEqual(change.structuredContent.preview.changes, ['Added: "Drone footage of the lot", $250.00.']);
   assert.match(change.content[0].text, /- Added: "Drone footage of the lot", \$250\.00\./);
   assert.equal((await service.state(docId)).rev, 1);
   let review = new URL(change.structuredContent.reviewUrl).pathname;
