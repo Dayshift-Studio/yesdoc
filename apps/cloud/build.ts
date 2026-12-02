@@ -18,9 +18,10 @@ await rm(out, { recursive: true, force: true });
 await mkdir(fn, { recursive: true });
 await mkdir(here(".build/"), { recursive: true });
 await writeFile(here(".build/assets.json"), JSON.stringify(await readAssets()));
+await writeFile(here(".build/entry.ts"), 'import assets from "./assets.json";\nimport { vercelHandler } from "../src/vercel.ts";\n\nexport default vercelHandler(assets);\n');
 
 await build({
-  entryPoints: [here("src/vercel.ts").pathname],
+  entryPoints: [here(".build/entry.ts").pathname],
   outfile: new URL("index.js", fn).pathname,
   bundle: true,
   platform: "node",
