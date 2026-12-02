@@ -80,15 +80,8 @@ if (demo) {
 
   const ack = demo.querySelector('[name="demo-ack"]');
   const left = demo.querySelector("[data-left]");
-  const notes = demo.querySelector("[data-notes]");
   const count = () => (left.textContent = ack.checked ? "Nothing left to answer." : "1 thing left to answer.");
   ack.addEventListener("change", count);
-  notes.addEventListener("click", () => {
-    const on = demo.classList.toggle("notes-on");
-    notes.setAttribute("aria-pressed", String(on));
-    notes.textContent = on ? "Hide the notes from Sam’s assistant" : "Show the notes from Sam’s assistant";
-  });
-  demo.classList.add("notes-on");
 
   demo.addEventListener("click", (event) => {
     const button = event.target.closest("[data-go], [data-next]");

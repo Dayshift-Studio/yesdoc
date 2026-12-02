@@ -67,7 +67,8 @@ h1 { font-size: clamp(2.9rem, 1rem + 6.4vw, 6rem); text-wrap: pretty; font-weigh
 .ctas { display: flex; flex-wrap: wrap; align-items: center; gap: .9rem 1.4rem; margin: 1.6rem 0 0; }
 .cta { display: inline-block; background: var(--ink); color: #fff; font-weight: 650; text-decoration: none; padding: .85rem 1.35rem; border-radius: 999px; }
 .cta:hover { background: var(--blue); }
-.quiet { font-size: 1rem; }
+/* The product's name in running copy, set like the wordmark so it does not read as an ordinary word. */
+.wordmark { font-weight: 800; font-size: 1.2em; line-height: 1; letter-spacing: -.035em; }
 
 /* The working document */
 .demo { background: var(--paper); color: var(--ink); border-radius: 14px; box-shadow: 0 0 0 2px var(--ink), 10px 10px 0 var(--ink); overflow: hidden; }
@@ -142,15 +143,11 @@ h1 { font-size: clamp(2.9rem, 1rem + 6.4vw, 6rem); text-wrap: pretty; font-weigh
 .doc-button:hover { background: var(--blue); }
 
 /* The reader's assistant's notes sit in the margin beside what they are about. */
-.notes-switch { margin: -.2rem 0 .9rem; }
-.notes-switch button { font: 600 .86rem var(--sans); color: var(--note-ink); background: var(--note); border: 1px dashed #b9a8ee; border-radius: 999px; padding: .3rem .85rem; cursor: pointer; }
-.notes-switch button:hover { border-style: solid; }
 .doc .line, .doc .ask { position: relative; }
 .doc .note { pointer-events: none; font-family: var(--sans); }
 .doc .note b, .doc .note i { float: none; display: inline-block; margin: 0 .3rem .15rem 0; }
-.demo:not(.notes-on) .doc .note { display: none; }
 @media (min-width: 60.01rem) {
-  .demo.notes-on .doc { padding-right: 19rem; }
+  .doc { padding-right: 19rem; }
   .doc .note { position: absolute; left: calc(100% + 1.5rem); top: .35rem; width: 15.5rem; z-index: 1; }
   .doc .ask .note { left: calc(100% + 1.5rem + 1px); top: -.1rem; }
   .doc .staging .note { top: 4.4rem; }
@@ -188,11 +185,13 @@ h1 { font-size: clamp(2.9rem, 1rem + 6.4vw, 6rem); text-wrap: pretty; font-weigh
 .split.flip { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
 
 .parts { background: var(--desk); }
-.parts .wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: clamp(2rem, 5vw, 4.5rem); align-items: start; }
+.parts .wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 1rem clamp(2rem, 5vw, 4.5rem); align-items: start; }
 .parts .lede { position: sticky; top: 2rem; grid-row: 1 / span 2; }
 .pairs { display: grid; gap: 1rem; }
-.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); border-radius: 14px; overflow: hidden; background: var(--paper); box-shadow: 0 1px 0 rgb(12 18 51 / .08); }
-.pair pre { margin: 0; padding: 1.2rem 1.25rem; background: var(--ink); color: #dfe3ff; font-size: .78rem; line-height: 1.6; overflow-x: auto; }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); border-radius: 14px; overflow: hidden; background: var(--paper); box-shadow: 0 1px 0 rgb(12 18 51 / .08); }
+.said { margin: 0; padding: 1.2rem 1.4rem; background: var(--ink); color: #fff; font-size: 1.05rem; line-height: 1.45; display: flex; flex-direction: column; justify-content: center; gap: .45rem; }
+.said span, .gets { font-size: .8rem; font-weight: 600; color: #aab1dc; }
+.gets { color: var(--soft); }
 .becomes { padding: 1.2rem 1.4rem; display: flex; flex-direction: column; justify-content: center; gap: .55rem; font-size: 1rem; }
 .becomes p { margin: 0; font-weight: 600; }
 .becomes label { display: flex; align-items: baseline; gap: .6rem; }

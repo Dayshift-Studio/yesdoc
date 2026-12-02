@@ -53,7 +53,6 @@ function livingDocument(host: string): Html {
         <p class="from">Dana Okafor Realty</p>
         <h2 class="doc-title">Listing proposal: 12 Elm Street</h2>
         <p class="doc-meta">For Sam Rivera, <span data-status>not signed yet</span></p>
-        <p class="notes-switch"><button type="button" data-notes aria-pressed="true">Hide the notes from Sam’s assistant</button></p>
 
         <div class="event changed" data-stages="1" hidden>
           <strong>Changed since you last looked</strong>
@@ -142,38 +141,31 @@ function partsSection(): Html {
       </div>
       <div class="pairs">
         <div class="pair">
+          <p class="said"><span>You say</span>“Make staging optional, and let Sam choose how many rooms, up to six.”</p>
           <div class="becomes">
+            <span class="gets">Sam gets</span>
             <label><input type="checkbox" checked> Staging <em>optional</em></label>
             <label class="rooms">How many rooms <input type="number" min="1" max="6" value="2"></label>
           </div>
-          <pre><code>{ "id": "staging", "text": "Staging",
-  "kind": "optional",
-  "qty": 2, "unit": "rooms",
-  "unitCents": 30000,
-  "qtyRange": { "min": 1, "max": 6 } }</code></pre>
         </div>
         <div class="pair">
+          <p class="said"><span>You say</span>“Ask if he wants an open house in the first week.”</p>
           <div class="becomes">
+            <span class="gets">Sam gets</span>
             <p>An open house in week one?</p>
             <label><input type="radio" name="pair-open" checked> Yes, please</label>
             <label><input type="radio" name="pair-open"> No open house</label>
           </div>
-          <pre><code>{ "kind": "choice", "id": "open-house",
-  "ask": "An open house in week one?",
-  "options": [
-    { "id": "yes", "text": "Yes, please" },
-    { "id": "no", "text": "No open house" } ] }</code></pre>
         </div>
         <div class="pair">
+          <p class="said"><span>You say</span>“I need to know what day he wants to list.”</p>
           <div class="becomes">
+            <span class="gets">Sam gets</span>
             <label class="stack">What day should we list? <input type="date"></label>
           </div>
-          <pre><code>{ "kind": "field", "id": "list-date",
-  "type": "date",
-  "ask": "What day should we list?" }</code></pre>
         </div>
       </div>
-      <p class="aside">On the right is all it takes to make each one. You never write it yourself: your assistant does, and yesdoc checks it and adds up every total.</p>
+      <p class="aside">You describe it in plain words to the assistant you already use. It builds the page, and yesdoc checks it and adds up every total.</p>
     </div>
   </section>`;
 }
@@ -230,7 +222,7 @@ function notesSection(): Html {
       </div>
       <div class="lede">
         <h2>Your client sees what they are agreeing to, beside the part that asks for it.</h2>
-        <p>People already paste contracts into a chatbot and ask what they mean. yesdoc gives that a proper place. The client’s own assistant reads the agreement and leaves plain notes next to the clauses and tick boxes that deserve a second look.</p>
+        <p>People already paste contracts into a chatbot and ask what they mean. <strong class="wordmark">yesdoc</strong> gives that a proper place. The client’s own assistant reads the agreement and leaves plain notes next to the clauses and tick boxes that deserve a second look.</p>
         <p>The notes belong to the reader. The sender never sees them, and they are never part of what gets signed. A client who understands the agreement signs sooner and is not surprised by it later.</p>
       </div>
     </div>
@@ -263,7 +255,7 @@ function agentsSection({ publicUrl, openSend, connector }: SiteFacts): Html {
     <div class="wrap split">
       <div class="lede">
         <h2>For agents, and the people who build them.</h2>
-        <p>yesdoc is meant to be what an agent reaches for when someone needs an agreement accepted. Everything a model needs is one fetch away, in plain text.</p>
+        <p><strong class="wordmark">yesdoc</strong> is meant to be what an agent reaches for when someone needs an agreement accepted. Everything a model needs is one fetch away, in plain text.</p>
         <ul class="links">
           <li><a href="/llms.txt">/llms.txt</a> what yesdoc is and when to use it</li>
           <li><a href="/agents.md">/agents.md</a> how to write, send and read a document</li>
@@ -401,10 +393,9 @@ ${
     <div class="wrap intro">
       <h1>The agreement doesn’t end at the signature.</h1>
       <div class="pitch">
-        <p>yesdoc sends your client one link. Every choice you need from them is a clean control right where it matters, and their own assistant can explain what they are agreeing to beside it. After they sign, the same link carries the change order, the invoice and the receipt.</p>
+        <p><strong class="wordmark">yesdoc</strong> sends your client one link. Every choice you need from them is a clean control right where it matters, and their own assistant can explain what they are agreeing to beside it. After they sign, the same link carries the change order, the invoice and the receipt.</p>
         <p class="ctas">
           <a class="cta" href="#start">${facts.openSend ? "Send one from your assistant" : "Send your first one"}</a>
-          <a class="quiet" href="#agents">I am an agent</a>
         </p>
       </div>
     </div>
