@@ -72,6 +72,8 @@ export type AppOptions = {
   links?: { mailer: Mailer; from: string };
   /** The app sits behind one reverse proxy, so the client address is in X-Forwarded-For. */
   trustProxy?: boolean;
+  /** The files the pages are served from, already read, for a host with no files beside it (see `readAssets`). */
+  assets?: Assets;
   /** Take a first send with no account (POST /api/send). The sender confirms it from their email before anything reaches the signer. */
   openSend?: { sends: WaitingSends };
   now?: () => Date;
@@ -109,7 +111,7 @@ const HEADERS = {
   "Cache-Control": "no-store",
 };
 
-const STATIC: Record<string, string> = {
+export const STATIC: Record<string, string> = {
   "style.css": "text/css; charset=utf-8",
   "live.js": "text/javascript; charset=utf-8",
   "sign.js": "text/javascript; charset=utf-8",
@@ -118,7 +120,7 @@ const STATIC: Record<string, string> = {
 
 /** @yesdoc/verify as the browser loads it: the same source, with the types
  * taken off and the imports pointed at the .js names. No build step. */
-async function verifyModules(): Promise<Map<string, string>> {
+export async function verifyModules(): Promise<Map<string, string>> {
   const dir = new URL("./", import.meta.resolve("@yesdoc/verify"));
   const out = new Map<string, string>();
   for (const name of ["index", "cms", "der"]) {
@@ -126,6 +128,19 @@ async function verifyModules(): Promise<Map<string, string>> {
     out.set(`${name}.js`, stripTypeScriptTypes(source).replace(/(from\s+"\.\/[\w-]+)\.ts"/g, '$1.js"'));
   }
   return out;
+}
+
+/** Everything the app would otherwise read from disk as it runs. */
+export type Assets = { static: Record<string, string>; verify: Record<string, string>; schema: string };
+
+export async function readAssets(): Promise<Assets> {
+  const files: Record<string, string> = {};
+  for (const name of Object.keys(STATIC)) files[name] = await readFile(new URL(`../public/${name}`, import.meta.url), "utf8");
+  return {
+    static: files,
+    verify: Object.fromEntries(await verifyModules()),
+    schema: await readFile(new URL(import.meta.resolve("@yesdoc/schema/yesdoc.schema.json")), "utf8"),
+  };
 }
 
 export function createApp(options: AppOptions) {
@@ -136,7 +151,8 @@ export function createApp(options: AppOptions) {
   const secure = publicUrl.startsWith("https://");
   const sealedBy = options.sealedBy ?? "this yesdoc install";
   const session = createHmac("sha256", options.businessKey).update("yesdoc-business-session").digest("hex");
-  const verify = verifyModules();
+  const assets = options.assets;
+  const verify = assets ? Promise.resolve(new Map(Object.entries(assets.verify))) : verifyModules();
   const failedSignIns: number[] = [];
   const proposals = options.proposals ?? memoryProposals();
   /** Demo codes waiting to be shown once the page reloads. Demo mode only. */
@@ -862,7 +878,7 @@ export function createApp(options: AppOptions) {
 
   const facts = () => ({ publicUrl, openSend: Boolean(options.openSend), connector: Boolean(options.connectorKey), demo: options.demo, sample: sampleDoc(today()) });
   const PUBLIC = { "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" };
-  const schemaFile = readFile(new URL(import.meta.resolve("@yesdoc/schema/yesdoc.schema.json")), "utf8").then((text) =>
+  const schemaFile = (assets ? Promise.resolve(assets.schema) : readFile(new URL(import.meta.resolve("@yesdoc/schema/yesdoc.schema.json")), "utf8")).then((text) =>
     JSON.stringify({ ...JSON.parse(text), $id: SCHEMA_ID }, null, 2),
   );
   const json = (ctx: Ctx, status: number, body: unknown) => send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body, null, 2));
@@ -1033,7 +1049,7 @@ export function createApp(options: AppOptions) {
       if (path === "/schema/v1.json") return send(ctx, 200, "application/schema+json; charset=utf-8", await schemaFile, PUBLIC);
       if ((m = at(`/api/send/(${TOKEN})`))) return openSendStatus(ctx, m[1]!);
       if ((m = at("/static/([a-z.]+)")) && STATIC[m[1]!]) {
-        const body = await readFile(new URL(`../public/${m[1]}`, import.meta.url));
+        const body = assets ? assets.static[m[1]!]! : await readFile(new URL(`../public/${m[1]}`, import.meta.url));
         return send(ctx, 200, STATIC[m[1]!]!, body, { "Cache-Control": "no-cache" });
       }
       if ((m = at("/static/verify/([a-z]+\\.js)"))) {

@@ -1,0 +1,69 @@
+// The demo host with no disk: everything it keeps is in Convex, the seal key
+// is a secret setting, and the files its pages need are handed in already
+// read. Settings come from the environment:
+//
+//   CONVEX_URL             the Convex deployment, e.g. https://happy-otter-123.convex.cloud
+//   YESDOC_STORE_KEY       the same value set on that deployment (24 characters or more)
+//   YESDOC_SEAL_PEM        the seal key and its certificate (make one with make-seal-key.ts)
+//   YESDOC_PUBLIC_URL      where people reach this install, e.g. https://yesdoc.dev
+//   YESDOC_BUSINESS_KEY    what the business types to sign in (12 characters or more)
+//   YESDOC_CONNECTOR_KEY, YESDOC_OPEN_SEND, YESDOC_SEALED_BY, YESDOC_TRUST_PROXY,
+//   YESDOC_MAIL_FROM, YESDOC_RESEND_API_KEY / YESDOC_SMTP_URL, YESDOC_DEMO_SHOW_CODE
+//                          as in apps/demo/server.ts
+
+import type { IncomingMessage, ServerResponse } from "node:http";
+
+import { ConvexHttpClient } from "convex/browser";
+
+import { codeSenderFromEnv, demoFromEnv, mailerFromEnv, pemSealKey, SigningService } from "@yesdoc/core";
+import { createApp, type Assets } from "@yesdoc/demo/src/app.ts";
+
+import { ConvexStore, type ConvexCalls } from "./convex-store.ts";
+
+export class SettingError extends Error {}
+
+export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexCalls): (req: IncomingMessage, res: ServerResponse) => Promise<unknown> {
+  const need = (name: string, why: string) => {
+    const value = env[name]?.trim();
+    if (!value) throw new SettingError(`${name} is not set. ${why}`);
+    return value;
+  };
+  const publicUrl = need("YESDOC_PUBLIC_URL", "Set it to where people reach this install, such as https://yesdoc.dev.").replace(/\/+$/, "");
+  const businessKey = need("YESDOC_BUSINESS_KEY", "Set it to what the business types to sign in.");
+  if (businessKey.length < 12) throw new SettingError("YESDOC_BUSINESS_KEY is too short to keep anyone out. Use 12 characters or more.");
+  const connectorKey = env.YESDOC_CONNECTOR_KEY?.trim() || undefined;
+  if (connectorKey && (connectorKey.length < 24 || connectorKey === businessKey))
+    throw new SettingError("YESDOC_CONNECTOR_KEY must be 24 characters or more, and not the business key.");
+
+  const sender = codeSenderFromEnv(env);
+  // A mailer wins: codes are shown on screen only when there is no way to send them.
+  const demo = !sender && demoFromEnv(env);
+  if (!sender && !demo)
+    throw new SettingError("yesdoc has no way to send one-time codes. Set YESDOC_MAIL_FROM with YESDOC_RESEND_API_KEY or YESDOC_SMTP_URL, or YESDOC_DEMO_SHOW_CODE=1 to try it with codes on screen.");
+
+  const store = new ConvexStore(
+    calls ?? (new ConvexHttpClient(need("CONVEX_URL", "Set it to the Convex deployment's address.")) as unknown as ConvexCalls),
+    need("YESDOC_STORE_KEY", "Set it to the same value as on the Convex deployment."),
+  );
+  // In a setting, a PEM's line breaks often arrive as the two characters \n.
+  const sealKey = pemSealKey(need("YESDOC_SEAL_PEM", "Make one with apps/cloud/make-seal-key.ts.").replace(/\\n/g, "\n"));
+  const sealedBy = env.YESDOC_SEALED_BY?.trim() || `the yesdoc install at ${new URL(publicUrl).host}`;
+  const service = new SigningService({ store, sealKey, sender, demo, sealedBy, verifyUrl: `${publicUrl}/check` });
+  const mailer = mailerFromEnv(env);
+  const from = env.YESDOC_MAIL_FROM?.trim();
+  return createApp({
+    service,
+    store,
+    docs: store.docIndex(),
+    businessKey,
+    connectorKey,
+    proposals: store.proposals(),
+    publicUrl,
+    demo,
+    sealedBy,
+    links: mailer && from ? { mailer, from } : undefined,
+    trustProxy: env.YESDOC_TRUST_PROXY === "1",
+    openSend: env.YESDOC_OPEN_SEND === "1" ? { sends: store.waitingSends() } : undefined,
+    assets,
+  });
+}
