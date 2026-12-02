@@ -6,6 +6,7 @@ import { PDFDocument, type PDFFont, type PDFPage, rgb, StandardFonts } from "pdf
 
 import { money } from "./model.ts";
 import type { FrozenDoc } from "./parts.ts";
+import type { Party } from "@yesdoc/schema";
 
 const LETTER: [number, number] = [612, 792];
 const MARGIN = 54;
@@ -340,5 +341,100 @@ export async function addSignaturePage(shown: Uint8Array, facts: SignatureFacts)
   text(pen, `This file is sealed by ${facts.sealedBy}. The seal makes it tamper-evident: any change after sealing shows in a PDF reader as a broken seal.${facts.verifyUrl ? ` Check it at ${facts.verifyUrl}.` : ""}`, { size: 9, color: SOFT });
   // The shown pages keep the footer they were read with: nothing is drawn on them.
   footers(pen, copied.length);
+  return pen.doc;
+}
+
+/** What an invoice or a receipt says. Neither is signed by anyone: the
+ * business issues it, and the install seals it. */
+export type StatementFacts = {
+  kind: "invoice" | "receipt";
+  /** The invoice's number within the document. */
+  i: number;
+  /** The document it belongs to. */
+  title: string;
+  from: Party;
+  to: Party;
+  currency: string;
+  /** When it was issued, or when the payment was recorded. */
+  at: string;
+  /** The amount invoiced, or the amount received. */
+  amountCents: number;
+  /** An invoice's due date (YYYY-MM-DD). */
+  due?: string;
+  note?: string;
+  /** The signed version it is under. `totalCents` is left out when the document has no priced lines. */
+  version: { n: number; signedAt: string; fingerprint: string; totalCents?: number };
+  /** For a receipt: the invoice's amount and what has been received on it, this payment included. */
+  invoice?: { amountCents: number; paidCents: number };
+  /** Across the document, this one included. */
+  invoicedCents: number;
+  paidCents: number;
+  logHead: string;
+  logLength: number;
+  sealedBy: string;
+  verifyUrl?: string;
+};
+
+/** One page: an invoice under a signed agreement, or the receipt for a payment on one. */
+export async function drawStatement(facts: StatementFacts): Promise<PDFDocument> {
+  const name = facts.kind === "invoice" ? `Invoice ${facts.i}` : `Receipt for invoice ${facts.i}`;
+  const pen = await start(`${facts.title} · ${name.toLowerCase()}`);
+  pen.doc.setTitle(safe(pen.regular, `${facts.title} (${name.toLowerCase()})`));
+  const cash = (cents: number) => money(cents, facts.currency);
+
+  text(pen, name, { size: 18, bold: true, gap: 2 });
+  text(pen, `${facts.title}, version ${facts.version.n}, signed ${facts.version.signedAt.slice(0, 10)}`, { color: SOFT, gap: 10 });
+
+  const party = (label: string, who: Party) => {
+    text(pen, label, { size: 8, bold: true, color: SOFT });
+    text(pen, who.name, { bold: true });
+    if (who.address) text(pen, who.address);
+    if (who.email) text(pen, who.email);
+    pen.y -= 6;
+  };
+  party("From", facts.from);
+  party(facts.kind === "invoice" ? "Bill to" : "Received from", facts.to);
+  rule(pen);
+
+  const row = (label: string, value: string, bold = false) => {
+    room(pen, 16);
+    right(pen, value, LETTER[0] - MARGIN, bold ? 12 : 10, bold);
+    text(pen, label, { size: bold ? 12 : 10, bold, width: 320, gap: 3 });
+  };
+  if (facts.kind === "invoice") {
+    row("Amount due", cash(facts.amountCents), true);
+    if (facts.due) row("Due", facts.due);
+  } else {
+    row("Payment received", cash(facts.amountCents), true);
+    if (facts.invoice) {
+      row(`Invoice ${facts.i}`, cash(facts.invoice.amountCents));
+      row(`Still owing on invoice ${facts.i}`, cash(facts.invoice.amountCents - facts.invoice.paidCents));
+    }
+  }
+  row(facts.kind === "invoice" ? "Issued" : "Recorded", facts.at);
+  if (facts.note) {
+    pen.y -= 4;
+    text(pen, "Note", { size: 8, bold: true, color: SOFT });
+    text(pen, facts.note, { gap: 4 });
+  }
+  rule(pen);
+
+  text(pen, "Where the agreement stands", { size: 8, bold: true, color: SOFT, gap: 2 });
+  if (facts.version.totalCents !== undefined) row(`Signed total (version ${facts.version.n})`, cash(facts.version.totalCents));
+  row("Invoiced so far", cash(facts.invoicedCents));
+  row("Received so far", cash(facts.paidCents));
+  if (facts.version.totalCents !== undefined) row("Not yet invoiced", cash(facts.version.totalCents - facts.invoicedCents));
+  rule(pen);
+
+  const fact = (label: string, value: string) => {
+    text(pen, label, { size: 8, bold: true, color: SOFT });
+    text(pen, value, { size: 9, gap: 4 });
+  };
+  fact("Version fingerprint (SHA-256 of the signed version)", facts.version.fingerprint);
+  fact(`Log head before this ${facts.kind} (${facts.logLength} ${facts.logLength === 1 ? "entry" : "entries"})`, facts.logHead);
+  pen.y -= 6;
+  const who = facts.kind === "invoice" ? "This invoice was issued by the business" : "This payment was recorded by the business";
+  text(pen, `${who}, not signed by the client. The file is sealed by ${facts.sealedBy}, so any change after sealing shows in a PDF reader as a broken seal.${facts.verifyUrl ? ` Check it at ${facts.verifyUrl}.` : ""}`, { size: 9, color: SOFT });
+  footers(pen);
   return pen.doc;
 }

@@ -15,7 +15,8 @@ Send a link, not a PDF. A live document your customer can read, adjust and sign,
 4. **A one-time code first.** It goes to the address the sender set, and it is tied to version N.
 5. **Sealed.** The pages the signer saw, unchanged, plus a signature page are sealed (PAdES baseline). Any change afterwards shows as a broken seal in a PDF reader.
 6. **Changed only by a signed change order.** After signing, the business proposes a change on the same link. The reader sees what would change and the total they signed, and signs the change with a fresh code. Until they do, the signed version stands, and each signed version keeps its own sealed PDF.
-7. **Logged and checkable.** Every step is a line in a hash-chained log. The log head is printed on each signature page. A public check page hashes a PDF in your browser.
+7. **Invoiced and paid on the same link.** The business sends an invoice under the signed agreement and records the payment when it arrives. Each is its own sealed PDF, and the reader's page shows what is invoiced, received and owing. No money moves through yesdoc.
+8. **Logged and checkable.** Every step is a line in a hash-chained log. The log head is printed on each signature page. A public check page hashes a PDF in your browser.
 
 ## What yesdoc says, and what it does not
 

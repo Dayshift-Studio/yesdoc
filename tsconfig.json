@@ -21,7 +21,9 @@
   "include": [
     "packages/*/src",
     "packages/*/test",
-    "apps/*"
+    "apps/*/src",
+    "apps/*/test",
+    "apps/*/*.ts"
   ],
   "exclude": [
     "packages/core/src/seal",

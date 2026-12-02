@@ -403,3 +403,94 @@ test("a bad draft is refused when it is sent", async () => {
   assert.equal((await service.state(docId)).head.prev, GENESIS);
   assert.equal(maskEmail("jo@example.com"), "j•••@example.com");
 });
+
+test("a signed document is invoiced and paid on the same log, each as its own sealed PDF", async () => {
+  const { service, lastCode } = setup();
+  const { docId } = await service.create(draft, "First estimate");
+  await assert.rejects(service.invoice(docId, { amountCents: 1000 }), fails("not_signed"));
+  await service.freeze(docId, 1, { group: { heater: "tankless" } });
+  const request = await service.requestCode(docId, 1);
+  const signed = await service.sign(docId, { challengeId: request.challengeId, code: lastCode(), typedName: "Sam Rivera", mark, agree: true });
+  const total = (await service.version(docId, 1)).totalCents;
+  assert.equal(total, 365400);
+
+  // A deposit, then the rest. Amounts are whole cents, and together they can't pass the signed total.
+  for (const amountCents of [0, -5, 10.5, "100" as unknown as number])
+    await assert.rejects(service.invoice(docId, { amountCents }), fails("bad_amount"));
+  await assert.rejects(service.invoice(docId, { amountCents: 1000, due: "next week" }), fails("bad_date"));
+  await assert.rejects(service.invoice(docId, { amountCents: total + 1 }), fails("over_total"));
+  const deposit = await service.invoice(docId, { amountCents: 100000, due: "2026-12-15", note: "Deposit before we order the heater" });
+  assert.equal(deposit.i, 1);
+  await assert.rejects(service.invoice(docId, { amountCents: total - 100000 + 1 }), fails("over_total"));
+
+  const invoicePdf = await service.statementPdf(docId, "invoice", 1);
+  assert.equal(sha256(invoicePdf), deposit.sealed);
+  const invoiceText = await text(invoicePdf);
+  for (const words of ["Invoice 1", "Estimate, version 1, signed 2026-12-01", "Northwind Plumbing", "Sam Rivera", "$1,000.00", "2026-12-15", "Deposit before we order the heater", "$3,654.00", "$2,654.00", "not signed by the client"])
+    assert.ok(invoiceText.includes(words), `the invoice is missing "${words}"`);
+  assert.match(await pdfsig(invoicePdf), /Signature Validation: Signature is Valid\./);
+  const checked = await service.check(invoicePdf);
+  assert.equal(checked.seal, "intact");
+  assert.equal(checked.sealedByThisInstall, true);
+  assert.equal(checked.host?.n, 1);
+
+  // The signed agreement is untouched.
+  let state = await service.state(docId);
+  assert.equal(state.status, "signed");
+  assert.equal(state.signed?.sealed, signed.sealed);
+  assert.equal(state.invoicedCents, 100000);
+
+  // Part of it is paid, then the rest. A payment can't pass what is owing.
+  await assert.rejects(service.recordPayment(docId, 2), fails("not_found"));
+  await assert.rejects(service.recordPayment(docId, 1, { amountCents: 100001 }), fails("over_invoice"));
+  const part = await service.recordPayment(docId, 1, { amountCents: 40000, note: "E-transfer" });
+  assert.deepEqual([part.p, part.owingCents], [1, 60000]);
+  await assert.rejects(service.voidInvoice(docId, 1, "Mistake"), fails("paid"));
+  const rest = await service.recordPayment(docId, 1);
+  assert.deepEqual([rest.p, rest.owingCents], [2, 0]);
+  await assert.rejects(service.recordPayment(docId, 1), fails("paid"));
+  const receipt = await text(await service.statementPdf(docId, "receipt", 2));
+  for (const words of ["Receipt for invoice 1", "Payment received", "$600.00", "Still owing on invoice 1", "$0.00"])
+    assert.ok(receipt.includes(words), `the receipt is missing "${words}"`);
+  assert.match(await pdfsig(await service.statementPdf(docId, "receipt", 1)), /Signature Validation: Signature is Valid\./);
+
+  // An unpaid invoice can be voided with a reason; its amount can be invoiced again.
+  const wrong = await service.invoice(docId, { amountCents: total - 100000 });
+  await assert.rejects(service.invoice(docId, { amountCents: 1 }), fails("over_total"));
+  await assert.rejects(service.voidInvoice(docId, wrong.i, " "), fails("note_needed"));
+  await service.voidInvoice(docId, wrong.i, "Wrong amount");
+  await assert.rejects(service.recordPayment(docId, wrong.i), fails("voided"));
+  await service.invoice(docId, { amountCents: 5000 });
+
+  state = await service.state(docId);
+  assert.deepEqual([state.invoicedCents, state.paidCents, state.invoices.length], [105000, 100000, 3]);
+  assert.deepEqual(state.nodes.map((node) => node.kind), ["sent", "signed", "invoice", "paid", "paid", "invoice", "voided", "invoice"]);
+  assert.equal((await service.audit(docId)).check.ok, true);
+
+  // Billing more than the signed total takes a change order, which raises the limit once it is signed.
+  const more = { ...draft, items: [...draft.items, { id: "valve", text: "Shut-off valves", qty: 2, unitCents: 2500 }] };
+  await service.proposeChange(docId, more, "Valves");
+  await service.invoice(docId, { amountCents: 1000 });
+  assert.equal((await service.state(docId)).status, "open");
+});
+
+test("a document with no priced lines can be invoiced for any amount", async () => {
+  const { service, lastCode } = setup();
+  const { docId } = await service.create({
+    yesdoc: 1,
+    title: "Listing agreement",
+    from: { name: "Harbour Realty" },
+    to: { name: "Sam Rivera" },
+    date: "2026-12-01",
+    currency: "CAD",
+    parts: [{ kind: "text", id: "t", text: "We list your home." }],
+    signers: [{ id: "s1", name: "Sam Rivera", email: "sam@example.com" }],
+  });
+  await service.freeze(docId, 1);
+  const request = await service.requestCode(docId, 1);
+  await service.sign(docId, { challengeId: request.challengeId, code: lastCode(), typedName: "Sam Rivera", mark, agree: true });
+  const { i } = await service.invoice(docId, { amountCents: 50000 });
+  const words = await text(await service.statementPdf(docId, "invoice", i));
+  assert.ok(!words.includes("Signed total"));
+  assert.ok(words.includes("Invoiced so far"));
+});
