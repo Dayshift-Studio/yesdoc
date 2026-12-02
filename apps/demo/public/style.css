@@ -366,3 +366,28 @@ dl.facts dd { margin: 0; }
   .paper.has-notes .agent-notes { margin: 0 0 .6rem; }
 }
 @media print { .assistant, .agent-notes { display: none; } }
+
+/* Answered and signed: the same parts as the live page, with the answers in ink. */
+@font-face {
+  font-family: "Signature";
+  src: url("/static/signature.woff2") format("woff2");
+  font-display: swap;
+}
+.ask.answered { border-left: 4px solid var(--yes); }
+.ask.answered p { margin: 0; }
+.ask.answered .asked { font-weight: 600; font-size: .9rem; color: var(--soft); display: flex; justify-content: space-between; gap: 1rem; }
+.ask.answered .answer { font-weight: 600; margin-top: .25rem; }
+.ask.answered .answer.ticked { display: flex; gap: .6rem; font-weight: 500; margin-top: 0; }
+.ask.answered .answer.ticked::before { content: "✓"; color: var(--yes); font-weight: 700; }
+.ask.answered .answer.ticked .change-answer { margin-left: auto; padding-left: 1rem; }
+.change-answer { font-weight: 500; font-size: .85rem; white-space: nowrap; }
+.item.left-off .text { text-decoration: line-through; color: #98a0ad; }
+.item.left-off .amount { color: #98a0ad; font-weight: 400; }
+.sign-here { margin-top: 2rem; padding-top: 1.4rem; border-top: 2px solid var(--ink); }
+.sign-here form { margin: .8rem 0; }
+.signed-by { margin-top: 2rem; }
+.signed-by p { margin: 0; }
+.signed-by .sig { font: 400 3.2rem/1 "Signature", cursive; color: #1d2f8f; border-bottom: 1.5px solid var(--ink); width: min(100%, 16rem); padding: .4rem .3rem 0; margin-bottom: .45rem; }
+@media print {
+  .change-answer, .sign-here { display: none; }
+}

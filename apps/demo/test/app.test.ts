@@ -146,15 +146,20 @@ test("the business sends and revises, the signer picks, signs and downloads", as
   assert.equal((await get(`/business/d/${docId}`)).headers.get("location"), "/business/signin");
   assert.equal((await post(`/business/d/${docId}/revise`, { ...sample(), note: "Mine now" })).status, 403);
 
-  // Continue to sign: version 1 is frozen and shown as a PDF.
+  // Continue to sign: version 1 is frozen and the same page shows it with the answers in ink.
   let step = await post(`/d/${docId}/freeze`, picks);
-  assert.equal(step.headers.get("location"), `/d/${docId}/sign`);
+  assert.equal(step.headers.get("location"), `/d/${docId}#sign`);
   const shown = await get(`/d/${docId}/v/1.pdf`);
   assert.equal(shown.headers.get("content-type"), "application/pdf");
   assert.equal(sha256(new Uint8Array(await shown.arrayBuffer())), (await service.state(docId)).version!.pdf);
-  page = await (await get(`/d/${docId}/sign`)).text();
+  page = await (await get(`/d/${docId}`)).text();
   assert.match(page, /s•••@example\.com/);
   assert.match(page, /Send me a code/);
+  // The document is on the page itself, answers in ink, with a way back: no PDF to read first.
+  assert.doesNotMatch(page, /<iframe/);
+  assert.match(page, /class="totals"/);
+  assert.match(page, new RegExp(`href="/d/${docId}\\?edit=1"`));
+  assert.equal((await get(`/d/${docId}/sign`)).headers.get("location"), `/d/${docId}#sign`);
 
   // The business revises: version 1 is thrown away and the signer starts again.
   const revised = { ...sample(), i0_price: "3000.00", note: "Took $200 off the build" };
@@ -177,8 +182,8 @@ test("the business sends and revises, the signer picks, signs and downloads", as
   assert.match(page, /value="host-managed" checked/);
 
   step = await post(`/d/${docId}/code`, { n: "2" });
-  const challenge = /\?c=([\w-]+)$/.exec(step.headers.get("location")!)![1]!;
-  page = await (await get(`/d/${docId}/sign?c=${challenge}`)).text();
+  const challenge = /\?c=([\w-]+)#sign$/.exec(step.headers.get("location")!)![1]!;
+  page = await (await get(`/d/${docId}?c=${challenge}`)).text();
   assert.match(page, /I agree to Website refresh proposal, version 2, for a total of \$4,851\.00 CAD/);
   assert.doesNotMatch(page, new RegExp(lastCode()));
 
@@ -197,6 +202,10 @@ test("the business sends and revises, the signer picks, signs and downloads", as
   assert.equal(step.headers.get("location"), `/d/${docId}?signed=1`);
   page = await (await get(`/d/${docId}?signed=1`)).text();
   assert.match(page, /Signed\. Thank you\./);
+  // The signed page is still the document, with the signature in it and the PDF as a link.
+  assert.doesNotMatch(page, /<iframe/);
+  assert.match(page, /class="sig">Sam Rivera</);
+  assert.match(page, /class="totals"/);
 
   // The sealed PDF downloads, its seal is intact, and the check page's lookup knows it.
   const sealed = new Uint8Array(await (await get(`/d/${docId}/sealed.pdf?download=1`)).arrayBuffer());
@@ -330,7 +339,7 @@ test("a document written as parts: the signer answers in place, and the answers 
   assert.match(page, /Everything is answered/);
   assert.match(page, /\$2,677\.50/);
   step = await post(`/d/${docId}/freeze`, answers);
-  assert.equal(step.headers.get("location"), `/d/${docId}/sign`);
+  assert.equal(step.headers.get("location"), `/d/${docId}#sign`);
   const frozen = await service.version(docId, 1);
   assert.deepEqual(frozen.parts.filter((p) => p.kind === "field").map((p) => p.kind === "field" && p.value), ["2026-12-10", 2, "The dog is friendly."]);
   // "Change your answers" starts from what was frozen.
@@ -339,7 +348,7 @@ test("a document written as parts: the signer answers in place, and the answers 
   assert.match(page, /name="ack\.ack-costs" value="1" checked/);
 
   step = await post(`/d/${docId}/code`, { n: "1" });
-  const challenge = /\?c=([\w-]+)$/.exec(step.headers.get("location")!)![1]!;
+  const challenge = /\?c=([\w-]+)#sign$/.exec(step.headers.get("location")!)![1]!;
   step = await post(`/d/${docId}/sign`, { challenge, name: "Sam Rivera", mark, agree: "1", code: lastCode() });
   assert.equal(step.headers.get("location"), `/d/${docId}?signed=1`);
   const sealed = new Uint8Array(await (await get(`/d/${docId}/sealed.pdf`)).arrayBuffer());
@@ -429,7 +438,7 @@ test("after signing, the business proposes a change and the signer signs it on t
   };
   const signVersion = async (n: number) => {
     const step = await post(`/d/${docId}/code`, { n: String(n) });
-    const challenge = /\?c=([\w-]+)$/.exec(step.headers.get("location")!)![1]!;
+    const challenge = /\?c=([\w-]+)#sign$/.exec(step.headers.get("location")!)![1]!;
     return post(`/d/${docId}/sign`, { challenge, name: "Sam Rivera", mark, agree: "1", code: lastCode() });
   };
   await post(`/d/${docId}/freeze`, { ...answers, rev: "1" });
@@ -480,9 +489,9 @@ test("after signing, the business proposes a change and the signer signs it on t
   // The signer signs the change: version 2 replaces version 1, and both sealed files are kept.
   const rev = String((await service.state(docId)).rev);
   step = await post(`/d/${docId}/freeze`, { ...answers, rev });
-  assert.equal(step.headers.get("location"), `/d/${docId}/sign`);
-  page = await (await get(`/d/${docId}/sign`)).text();
-  assert.match(page, /Read the change you&#39;re signing/);
+  assert.equal(step.headers.get("location"), `/d/${docId}#sign`);
+  page = await (await get(`/d/${docId}`)).text();
+  assert.match(page, /Sign change order 2/);
   assert.match(page, /Send me a code/);
   step = await signVersion(2);
   assert.equal(step.headers.get("location"), `/d/${docId}?signed=1`);
@@ -508,7 +517,7 @@ test("after signing, the business invoices and records the payment, and the same
     picked: "1", "group.Package": "pkg-premium", "choice.open-house": "no", "field.list-date": "2026-12-10", "field.keys": "2", "ack.ack-costs": "1", rev: "1",
   });
   const code = await post(`/d/${docId}/code`, { n: "1" });
-  const challenge = /\?c=([\w-]+)$/.exec(code.headers.get("location")!)![1]!;
+  const challenge = /\?c=([\w-]+)#sign$/.exec(code.headers.get("location")!)![1]!;
   await post(`/d/${docId}/sign`, { challenge, name: "Sam Rivera", mark, agree: "1", code: lastCode() });
   const sealed = (await service.state(docId)).signed!.sealed;
 
@@ -841,7 +850,7 @@ test("the connector: an assistant reads and proposes over MCP, and only a person
     picked: "1", "group.Package": "pkg-premium", "choice.open-house": "no", "field.list-date": "2026-12-10", "field.keys": "2", "ack.ack-costs": "1", rev: "2",
   });
   const code = await post(`/d/${docId}/code`, { n: "1" });
-  const challenge = /\?c=([\w-]+)$/.exec(code.headers.get("location")!)![1]!;
+  const challenge = /\?c=([\w-]+)#sign$/.exec(code.headers.get("location")!)![1]!;
   await post(`/d/${docId}/sign`, { challenge, name: "Sam Rivera", mark, agree: "1", code: lastCode() });
   read = (await tool("get_document", { documentId: docId })).structuredContent;
   assert.equal(read.status, "signed");
