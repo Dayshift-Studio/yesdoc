@@ -16,6 +16,7 @@ import { verifyPdf } from "@yesdoc/verify";
 
 import { CODES_PER_HOUR, createApp, OPEN_SENDS_PER_SENDER_PER_HOUR } from "../src/app.ts";
 import { SCHEMA_ID } from "../src/agents.ts";
+import { memoryAccounts } from "../src/accounts.ts";
 import { memoryDocIndex } from "../src/docs.ts";
 import { memoryWaitingSends } from "../src/sends.ts";
 import { docToDraft, fieldsOf, readDraft, sampleDoc, sampleFields } from "../src/draft-form.ts";
@@ -28,7 +29,7 @@ const sealKey = fileSealKey({ dir: join(home, "key") });
 
 const mark = JSON.stringify([[[10, 10], [200, 120], [400, 40]]]);
 
-async function start(t: { after(fn: () => unknown): void }, options: { demo?: boolean; openSend?: boolean; connector?: boolean } = {}) {
+async function start(t: { after(fn: () => unknown): void }, options: { demo?: boolean; openSend?: boolean; connector?: boolean; accounts?: boolean } = {}) {
   const store = new SqliteStore(":memory:");
   const mailer = memoryMailer();
   const clock = { t: Date.parse("2026-12-01T18:00:00Z") };
@@ -50,6 +51,7 @@ async function start(t: { after(fn: () => unknown): void }, options: { demo?: bo
     store,
     docs: memoryDocIndex(),
     businessKey: KEY,
+    accounts: options.accounts ? memoryAccounts() : undefined,
     connectorKey: options.connector === false ? undefined : CONNECTOR_KEY,
     publicUrl: base,
     demo: options.demo ?? false,
@@ -824,4 +826,90 @@ test("without a connector key there is no connector", async (t) => {
   const { base } = await start(t, { connector: false });
   const response = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: "{}" });
   assert.equal(response.status, 404);
+});
+
+test("with accounts, each business signs in by an emailed link and sees only its own documents", async (t) => {
+  const { base, post, mailer, service } = await start(t, { accounts: true, openSend: true });
+  const as = (cookie: string) => ({
+    get: (path: string) => fetch(base + path, { redirect: "manual", headers: { cookie } }),
+    post: (path: string, fields: Record<string, string>) =>
+      fetch(base + path, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie }, body: new URLSearchParams(fields) }),
+  });
+  const signInAs = async (email: string) => {
+    const asked = await post("/business/signin", { email });
+    assert.equal(asked.status, 200);
+    assert.match(await asked.text(), /a sign-in link is on its way/);
+    const mail = mailer.sent.at(-1)!;
+    assert.equal(mail.to, email.trim().toLowerCase());
+    const path = new URL(/https?:\/\/\S+\/business\/signin\/[\w-]{22}/.exec(mail.text)![0]).pathname;
+    // Opening the link only asks. Pressing signs in, once.
+    const opened = await fetch(base + path);
+    assert.match(await opened.text(), new RegExp(`Sign in to yesdoc as <strong>${email.trim().toLowerCase()}</strong>`));
+    const pressed = await post(path, {});
+    assert.equal(pressed.headers.get("location"), "/business");
+    assert.equal((await post(path, {})).status, 410);
+    assert.equal((await fetch(base + path)).status, 410);
+    return as(pressed.headers.get("set-cookie")!.split(";")[0]!);
+  };
+
+  assert.match(await (await fetch(`${base}/business/signin`)).text(), /Email me a sign-in link/);
+  assert.equal((await post("/business/signin", { email: "not an address" })).status, 400);
+  const dana = await signInAs("Dana@Example.com ");
+  const lee = await signInAs("lee@example.com");
+
+  // Each sends a document, and sees only their own.
+  const danaDoc = docIdOf(await dana.post("/business/new", { json: JSON.stringify(sampleDoc("2026-12-01")), send: "1" }));
+  const leeDoc = docIdOf(await lee.post("/business/new", { ...sample() }));
+  let page = await (await dana.get("/business")).text();
+  assert.ok(page.includes(danaDoc) && !page.includes(leeDoc));
+  page = await (await lee.get("/business")).text();
+  assert.ok(page.includes(leeDoc) && !page.includes(danaDoc));
+  assert.equal((await dana.get(`/business/d/${danaDoc}`)).status, 200);
+  // Another business's document is not there at all, whatever the step.
+  for (const path of ["", "/revise", "/change"]) assert.equal((await lee.get(`/business/d/${danaDoc}${path}`)).status, 404, path);
+  for (const path of ["/revise", "/withdraw", "/invoice", "/invoice/1/paid", "/send"]) assert.equal((await lee.post(`/business/d/${danaDoc}${path}`, { note: "x" })).status, 404, path);
+  assert.equal((await service.state(danaDoc)).rev, 1);
+  // The signer's link is still the link: it needs no account.
+  assert.equal((await fetch(`${base}/d/${danaDoc}`)).status, 200);
+
+  // Signing in again with the same address, in any case, is the same account.
+  const danaAgain = await signInAs("dana@example.com");
+  assert.ok((await (await danaAgain.get("/business")).text()).includes(danaDoc));
+
+  // A cookie that was changed, or for another account, signs nobody in.
+  const forged = lee.get("/business").then(() => as("yesdoc_business=owner.99999999999999." + "0".repeat(64)).get("/business"));
+  assert.equal((await forged).headers.get("location"), "/business/signin");
+
+  // The install's key still signs in, as its own account with its own documents.
+  const keyed = await post("/business/signin", { key: KEY });
+  const owner = as(keyed.headers.get("set-cookie")!.split(";")[0]!);
+  page = await (await owner.get("/business")).text();
+  assert.ok(!page.includes(danaDoc) && !page.includes(leeDoc));
+  assert.equal((await owner.get(`/business/d/${danaDoc}`)).status, 404);
+
+  // The connector key acts for the key holder, so it can't read or change another business's document.
+  const rpc = async (name: string, args: unknown) => {
+    const response = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
+    return ((await response.json()) as any).result;
+  };
+  assert.equal((await rpc("get_document", { documentId: danaDoc })).isError, true);
+  assert.equal((await rpc("propose_revision", { documentId: danaDoc, document: sampleDoc("2026-12-02"), note: "x" })).isError, true);
+  assert.deepEqual((await rpc("list_documents", {})).structuredContent.documents, []);
+
+  // Too many links for one address are refused.
+  for (let i = 0; i < 3; i += 1) await post("/business/signin", { email: "dana@example.com" });
+  assert.equal((await post("/business/signin", { email: "dana@example.com" })).status, 429);
+});
+
+test("with accounts, a document sent with no account belongs to its sender once they sign in", async (t) => {
+  const { base, post, mailer } = await start(t, { accounts: true, openSend: true });
+  const sent = await fetch(`${base}/api/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ document: sampleDoc("2026-12-01"), senderEmail: "Dana@example.com" }) });
+  assert.equal(sent.status, 202, await sent.clone().text());
+  const confirm = new URL(/https?:\/\/\S+\/confirm\/[\w-]{22}/.exec(mailer.sent.at(-1)!.text)![0]).pathname;
+  await post(confirm, {});
+  await post("/business/signin", { email: "dana@example.com" });
+  const path = new URL(/https?:\/\/\S+\/business\/signin\/[\w-]{22}/.exec(mailer.sent.at(-1)!.text)![0]).pathname;
+  const cookie = (await post(path, {})).headers.get("set-cookie")!.split(";")[0]!;
+  const page = await (await fetch(`${base}/business`, { headers: { cookie } })).text();
+  assert.match(page, /Listing proposal: 12 Elm Street/);
 });

@@ -1,32 +1,48 @@
-// Which documents this host has sent. The signing service keeps each
-// document's log but has no list of documents: that is the host's to keep.
+// Which documents this host has sent, and which business each belongs to.
+// The signing service keeps each document's log but has no list of
+// documents and no idea of an owner: both are the host's to keep.
 
 import type { DatabaseSync } from "node:sqlite";
 
+import { OWNER } from "./accounts.ts";
+
 export interface DocIndex {
-  add(docId: string, at: string): Promise<void>;
-  /** The newest documents first. */
-  list(limit: number): Promise<string[]>;
+  /** Without an owner, the document belongs to the holder of the business key. */
+  add(docId: string, at: string, owner?: string): Promise<void>;
+  /** The newest documents first: one business's, or with no owner given, all of them. */
+  list(limit: number, owner?: string): Promise<string[]>;
+  /** Whose document it is, if this host sent it. */
+  ownerOf(docId: string): Promise<string | undefined>;
 }
 
 export function memoryDocIndex(): DocIndex {
-  const ids: string[] = [];
+  const rows: { docId: string; owner: string }[] = [];
   return {
-    add: async (docId) => void ids.unshift(docId),
-    list: async (limit) => ids.slice(0, limit),
+    add: async (docId, _at, owner = OWNER) => void rows.unshift({ docId, owner }),
+    list: async (limit, owner) => rows.filter((row) => !owner || row.owner === owner).slice(0, limit).map((row) => row.docId),
+    ownerOf: async (docId) => rows.find((row) => row.docId === docId)?.owner,
   };
 }
 
 /** Keeps the list in the same SQLite file as the reference store. */
 export function sqliteDocIndex(db: DatabaseSync): DocIndex {
   db.exec("CREATE TABLE IF NOT EXISTS host_docs (doc_id TEXT PRIMARY KEY, created_at TEXT NOT NULL) STRICT");
+  // Lists made before accounts have no owner column: those documents are the key holder's.
+  if (!db.prepare("PRAGMA table_info(host_docs)").all().some((column) => column.name === "owner"))
+    db.exec(`ALTER TABLE host_docs ADD COLUMN owner TEXT NOT NULL DEFAULT '${OWNER}'`);
   return {
-    async add(docId, at) {
-      db.prepare("INSERT OR IGNORE INTO host_docs (doc_id, created_at) VALUES (?, ?)").run(docId, at);
+    async add(docId, at, owner = OWNER) {
+      db.prepare("INSERT OR IGNORE INTO host_docs (doc_id, created_at, owner) VALUES (?, ?, ?)").run(docId, at, owner);
     },
-    async list(limit) {
-      const rows = db.prepare("SELECT doc_id FROM host_docs ORDER BY created_at DESC, rowid DESC LIMIT ?").all(limit);
+    async list(limit, owner) {
+      const rows = owner
+        ? db.prepare("SELECT doc_id FROM host_docs WHERE owner = ? ORDER BY created_at DESC, rowid DESC LIMIT ?").all(owner, limit)
+        : db.prepare("SELECT doc_id FROM host_docs ORDER BY created_at DESC, rowid DESC LIMIT ?").all(limit);
       return rows.map((row) => String(row.doc_id));
+    },
+    async ownerOf(docId) {
+      const row = db.prepare("SELECT owner FROM host_docs WHERE doc_id = ?").get(docId);
+      return row ? String(row.owner) : undefined;
     },
   };
 }

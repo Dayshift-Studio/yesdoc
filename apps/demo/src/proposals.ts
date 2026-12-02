@@ -6,8 +6,12 @@ import type { DatabaseSync } from "node:sqlite";
 
 import type { DocInput } from "@yesdoc/core";
 
+import { OWNER } from "./accounts.ts";
+
 export type Proposal = {
   id: string;
+  /** The business it was proposed for. Without one, the holder of the business key. */
+  owner?: string;
   /** A new document, a revision before signing, or a change order after it. */
   kind: "new" | "revise" | "change";
   /** The document it revises or changes. */
@@ -26,8 +30,8 @@ export type Proposal = {
 export interface Proposals {
   add(proposal: Proposal): Promise<void>;
   get(id: string): Promise<Proposal | undefined>;
-  /** Those still waiting for a person, newest first. */
-  waiting(limit: number): Promise<Proposal[]>;
+  /** Those still waiting for a person at one business, newest first. */
+  waiting(limit: number, owner: string): Promise<Proposal[]>;
   /** Marks a waiting proposal sent or dismissed. False when it was already settled. */
   settle(id: string, status: "sent" | "dismissed", sentDocId?: string): Promise<boolean>;
 }
@@ -40,7 +44,7 @@ export function memoryProposals(): Proposals {
   return {
     add: async (proposal) => void all.set(proposal.id, proposal),
     get: async (id) => all.get(id),
-    waiting: async (limit) => [...all.values()].filter((proposal) => proposal.status === "waiting").reverse().slice(0, limit),
+    waiting: async (limit, owner) => [...all.values()].filter((proposal) => proposal.status === "waiting" && (proposal.owner ?? OWNER) === owner).reverse().slice(0, limit),
     async settle(id, status, sentDocId) {
       const proposal = all.get(id);
       if (!proposal || proposal.status !== "waiting") return false;
@@ -53,16 +57,18 @@ export function memoryProposals(): Proposals {
 /** Keeps them in the same SQLite file as the reference store. */
 export function sqliteProposals(db: DatabaseSync): Proposals {
   db.exec("CREATE TABLE IF NOT EXISTS host_proposals (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, status TEXT NOT NULL, body TEXT NOT NULL) STRICT");
+  if (!db.prepare("PRAGMA table_info(host_proposals)").all().some((column) => column.name === "owner"))
+    db.exec(`ALTER TABLE host_proposals ADD COLUMN owner TEXT NOT NULL DEFAULT '${OWNER}'`);
   const read = (row: Record<string, unknown> | undefined) => (row ? ({ ...JSON.parse(String(row.body)), status: String(row.status) } as Proposal) : undefined);
   return {
     async add(proposal) {
-      db.prepare("INSERT INTO host_proposals (id, created_at, status, body) VALUES (?, ?, ?, ?)").run(proposal.id, proposal.at, proposal.status, JSON.stringify(proposal));
+      db.prepare("INSERT INTO host_proposals (id, created_at, status, body, owner) VALUES (?, ?, ?, ?, ?)").run(proposal.id, proposal.at, proposal.status, JSON.stringify(proposal), proposal.owner ?? OWNER);
     },
     async get(id) {
       return read(db.prepare("SELECT status, body FROM host_proposals WHERE id = ?").get(id));
     },
-    async waiting(limit) {
-      const rows = db.prepare("SELECT status, body FROM host_proposals WHERE status = 'waiting' ORDER BY created_at DESC, rowid DESC LIMIT ?").all(limit);
+    async waiting(limit, owner) {
+      const rows = db.prepare("SELECT status, body FROM host_proposals WHERE status = 'waiting' AND owner = ? ORDER BY created_at DESC, rowid DESC LIMIT ?").all(owner, limit);
       return rows.map((row) => read(row)!);
     },
     async settle(id, status, sentDocId) {
