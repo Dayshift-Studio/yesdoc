@@ -115,7 +115,6 @@ h1 { font-size: clamp(2.9rem, 1rem + 6.4vw, 6rem); text-wrap: pretty; font-weigh
 .event.changed { background: #fff6c4; border-color: #d9b400; }
 .event.signed, .event.paid { background: var(--yes-bg); border-color: var(--yes); }
 .event.signed strong, .event.paid strong { color: var(--yes); }
-.event.change { background: #e6e9fd; border-color: var(--blue); }
 .file { display: inline-block; font-size: .85rem; font-weight: 600; background: var(--paper); border: 1px solid rgb(12 18 51 / .2); border-radius: 6px; padding: .08rem .5rem; white-space: nowrap; }
 
 .lines { border-top: 1px solid var(--line); }
@@ -139,6 +138,11 @@ h1 { font-size: clamp(2.9rem, 1rem + 6.4vw, 6rem); text-wrap: pretty; font-weigh
 .totals div { display: flex; justify-content: space-between; padding: .2rem 0; color: var(--soft); }
 .totals dd { margin: 0; }
 .totals .total { color: var(--ink); font: 600 1.2rem var(--serif); border-top: 2px solid var(--ink); margin-top: .4rem; padding-top: .55rem; }
+.totals .proposed { color: var(--ink); font-weight: 650; }
+.totals .proposed dd, .demo[data-stage="3"] .line.added { background: var(--mark); }
+.totals .proposed dd { padding: 0 .3rem; border-radius: 3px; }
+.demo[data-stage="3"] .line.added { border-radius: 6px; box-shadow: -.6rem 0 0 var(--mark), .6rem 0 0 var(--mark); }
+.next[hidden] { display: none; }
 .totals .balance { color: var(--yes); font-weight: 650; }
 
 .ask { display: flex; gap: .7rem; align-items: baseline; padding: .85rem 1rem; border: 1px solid var(--line); border-left: 4px solid var(--ink); border-radius: 10px; background: #fff9d6; cursor: pointer; }

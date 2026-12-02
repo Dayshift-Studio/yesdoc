@@ -14,6 +14,8 @@ if (demo) {
   const rooms = demo.querySelector('[name="demo-rooms"]');
   const NEXT = ["Next: Dana revises it", "Next: Sam signs", "Next: three weeks later", "Next: Sam signs the change", "Next: Sam pays", "Start again"];
   const STATUS = ["not signed yet", "not signed yet", "signed Dec 2", "signed Dec 2, a change is waiting", "signed Dec 2, changed Dec 20", "signed Dec 2, changed Dec 20, paid Jan 9"];
+  const hint = demo.querySelector("[data-hint]");
+  const HINT = hint.textContent;
   let stage = 0;
 
   function sums() {
@@ -73,6 +75,10 @@ if (demo) {
     demo.querySelector("[data-what]").textContent = steps[stage].querySelector(".what").textContent;
     status.textContent = STATUS[stage];
     next.textContent = NEXT[stage];
+    // Where the document has its own sign button, that is the way forward.
+    const signs = stage === 1 || stage === 3;
+    next.hidden = signs;
+    hint.textContent = signs ? "Your turn: sign as Sam in the document." : HINT;
     draw(true);
     // On a phone the rail scrolls sideways: keep the current step in view.
     steps[stage].scrollIntoView({ block: "nearest", inline: "center" });
