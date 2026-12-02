@@ -182,6 +182,17 @@ Several businesses can share one install (`apps/demo/src/accounts.ts`). Off unle
 - **A document sent with no account** (`POST /api/send`) belongs to the address that confirmed it. Signing in with that address finds it, so its sender can revise and invoice it.
 - The stores have one method per step (`ensure`, `useLink`), so each can run as a single transaction in a hosted database.
 
+## Templates
+
+An agreement the business sends again and again is kept as a template: a document of parts with the client left out (`apps/demo/src/templates.ts`). Built so far: the shape, the checks, filling and the store. Not built yet: pages, connector tools, and the upload page.
+
+- **Blanks.** What changes per client is written in the wording as `{{property_address}}` and listed with a question, a type (text, number, date, money) and an example. A string that is nothing but a number or money blank becomes that number, so a price or quantity can differ per client. `{{client.name}}`, `{{client.address}}`, `{{signer.name}}` and `{{date}}` are built in. A blank can't stand in an id, a kind or an email.
+- **Using one** (`fill`) takes the client, the signer, the date and the blank values and gives an ordinary document, checked as any document is. Nothing after that knows it came from a template.
+- **A template is checked** (`checkTemplate`) by filling it with its examples: it must be a document that could be sent.
+- **Word for word** (`apps/demo/src/wording.ts`). A template made from an existing agreement keeps that agreement's text. `checkWording` compares them as text, never by asking a model: every text, notice and statement to tick must be in the agreement exactly (spacing, quote marks and dash styles aside), questions and labels the conversion added are listed as added, and runs of the agreement that ended up nowhere are listed as left out. A conversion by an assistant or by the upload page is to be refused when wording is not in the source; what was left out is for the person to judge, since a signature line is meant to go.
+- **Draft, then ready.** A template made by an assistant or an upload starts as a draft, and only a person marks it ready.
+- **The store** (`Templates`) has memory and SQLite versions and one method per step, the limit per business included, for the move to a hosted database.
+
 ## The connector
 
 The business's own assistant reaches the host over the Model Context Protocol at `/mcp` (`apps/demo/src/connector.ts`). It is off unless `YESDOC_CONNECTOR_KEY` is set.

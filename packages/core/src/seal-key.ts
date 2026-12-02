@@ -72,6 +72,13 @@ export function fileSealKey(options: { dir?: string; commonName?: string; organi
   };
 }
 
+/** A key and its certificate as PEM text, the way `seal.pem` holds them. For a
+ * host with no disk, which keeps the text as a secret setting. */
+export function pemSealKey(pem: string): SealKey {
+  const identity = parse(pem, "The seal key");
+  return { identity: async () => identity };
+}
+
 /** A key and certificate from a certificate authority, as a PKCS#12 bundle. */
 export function pkcs12SealKey(p12: Uint8Array, passphrase: string): SealKey {
   const identity = sealIdentityFromPkcs12(p12, passphrase);

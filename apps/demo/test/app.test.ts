@@ -936,6 +936,9 @@ test("an assistant connects by OAuth and then speaks for the business that allow
   assert.equal(meta.issuer, base);
   assert.deepEqual(meta.code_challenge_methods_supported, ["S256"]);
 
+  // The reader's connector asks for no sign-in, with OAuth on or off.
+  assert.equal((await json("/mcp/reader", { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } })).status, 200);
+
   // The assistant registers itself. It gets an id and no secret.
   const redirectUri = "https://assistant.example/callback";
   assert.equal((await json(new URL(meta.registration_endpoint!).pathname, { client_name: "x", redirect_uris: ["http://elsewhere.example/cb"] })).status, 400);

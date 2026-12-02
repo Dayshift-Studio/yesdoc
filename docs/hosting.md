@@ -1,5 +1,7 @@
 # Hosting the demo host
 
+There are two ways to run it. **Convex and Vercel** is how Dayshift Studio runs it at yesdoc.dev, with nothing kept on a disk: see [`apps/cloud/README.md`](../apps/cloud/README.md). The rest of this page is the other way, **one machine with a disk**, which is what a self-hoster with a single box wants.
+
 `apps/demo` is one Node process with one folder of state (`YESDOC_HOME`: the seal key and `yesdoc.sqlite`). Any host that gives it a disk that persists will do. The repo carries a `Dockerfile` and a `fly.toml` for Fly, which is where Dayshift Studio runs its other services that need a disk.
 
 Nothing is deployed yet. These are the steps when it is time:

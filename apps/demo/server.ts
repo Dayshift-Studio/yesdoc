@@ -26,6 +26,7 @@ import { sqliteDocIndex } from "./src/docs.ts";
 import { sqliteOAuth } from "./src/oauth.ts";
 import { sqliteWaitingSends } from "./src/sends.ts";
 import { sqliteProposals } from "./src/proposals.ts";
+import { sqliteReaderNotes } from "./src/notes.ts";
 
 const env = process.env;
 const port = Number(env.PORT ?? 8787);
@@ -78,6 +79,7 @@ const app = createApp({
   // With accounts on, an assistant connects by OAuth: each business signs in and allows its own.
   oauth: env.YESDOC_ACCOUNTS === "1" ? sqliteOAuth(store.db) : undefined,
   proposals: sqliteProposals(store.db),
+  readerNotes: sqliteReaderNotes(store.db),
   publicUrl,
   demo,
   sealedBy,
@@ -92,5 +94,6 @@ await service.sealCertificate();
 createServer((req, res) => void app(req, res)).listen(port, () => {
   console.log(`yesdoc is at ${publicUrl} (business side: ${publicUrl}/business)`);
   if (connectorKey || env.YESDOC_ACCOUNTS === "1") console.log(`The connector is on at ${publicUrl}/mcp`);
+  console.log(`The reader's connector is at ${publicUrl}/mcp/reader`);
   if (demo) console.log("Demo mode: codes are shown on screen and signatures carry no proof of who signed.");
 });

@@ -654,6 +654,8 @@ export function livePage(options: {
   info?: string;
   /** The reader tried to continue: what is still to answer is shown as wrong, not just as left to do. */
   pressed?: boolean;
+  /** The reader's own assistant: what goes above the document, and its notes beside a part. Never the sender's. */
+  assistant?: { panel: Html; beside: (partId: string) => Html | undefined };
 }): Html {
   const { doc, state, view } = options;
   const { shown, answers } = view;
@@ -785,12 +787,16 @@ export function livePage(options: {
       }
     }
   });
+  // A part with notes from the reader's assistant is laid out with them beside it.
+  const noted = doc.parts.map((part) => options.assistant?.beside(part.id));
+  const laid = parts.map((drawn, i) => (noted[i] ? html`<div class="noted" id="note-${doc.parts[i]!.id}"><div class="noted-part">${drawn}</div>${noted[i]}</div>` : drawn));
   const canPick = allItems.some((item) => (item.kind ?? "fixed") !== "fixed" || item.qtyRange);
   const asks = doc.parts.filter((part) => part.kind === "choice" || part.kind === "field" || part.kind === "acknowledge").length;
   const todo = view.todo.length;
 
-  return html`<article class="paper">
+  return html`<article class="paper ${noted.some(Boolean) ? "has-notes" : ""}">
     ${docHeader(doc, order ? `change order ${order.k}` : state.rev > 1 ? `revision ${state.rev}` : "not signed yet")}
+    ${options.assistant?.panel ?? ""}
     ${
       order
         ? html`<section class="notice info whats-new" aria-label="Change order">
@@ -823,7 +829,7 @@ export function livePage(options: {
     <form method="get" action="/d/${state.docId}" id="picks" data-live>
       <input type="hidden" name="picked" value="1">
       <input type="hidden" name="rev" value="${state.rev}">
-      ${parts}
+      ${laid}
       ${canPick ? html`<p class="update"><button class="quiet" data-update formnovalidate>Update the total</button></p>` : ""}
       <div class="next">
         <div>
@@ -862,6 +868,8 @@ export function signPage(options: {
   mark?: string;
   error?: string;
   info?: string;
+  /** What the reader's own assistant flagged, shown once more before they sign. */
+  assistant?: Html;
 }): Html {
   const { frozen, state } = options;
   const id = state.docId;
@@ -870,6 +878,7 @@ export function signPage(options: {
   const pdf = `/d/${id}/v/${n}.pdf`;
   return html`<article class="paper">
     ${docHeader(frozen, `version ${n}`)}
+    ${options.assistant ?? ""}
     ${notice("info", options.info)}${notice("error", options.error)}
     <ol class="steps">
       <li>

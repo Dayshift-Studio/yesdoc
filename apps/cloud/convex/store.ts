@@ -1,0 +1,543 @@
+// The functions the yesdoc server calls. Convex functions are reachable by
+// anyone who knows the deployment's address, so every one of them takes the
+// store key and refuses a call without it. The key is YESDOC_STORE_KEY, set
+// on the Convex deployment and on the server, and nowhere else.
+//
+// Each mutation is one Convex transaction, which is what makes appendEvent,
+// consumeChallenge, settleProposal and the others atomic.
+
+import { mutationGeneric, queryGeneric, type DataModelFromSchemaDefinition, type MutationBuilder, type QueryBuilder } from "convex/server";
+import { v } from "convex/values";
+
+import type schema from "./schema.ts";
+
+// No generated code: the builders are typed straight from the schema.
+type DataModel = DataModelFromSchemaDefinition<typeof schema>;
+const mutation = mutationGeneric as MutationBuilder<DataModel, "public">;
+const query = queryGeneric as QueryBuilder<DataModel, "public">;
+
+const GENESIS = "0".repeat(64);
+
+function guard(key: string) {
+  const want = process.env.YESDOC_STORE_KEY ?? "";
+  let differ = want.length < 24 || key.length !== want.length ? 1 : 0;
+  for (let i = 0; i < key.length; i++) differ |= key.charCodeAt(i) ^ want.charCodeAt(i % (want.length || 1));
+  if (differ) throw new Error("This store is not open to you.");
+}
+
+const same = (a: string, b: string) => {
+  let differ = a.length === b.length ? 0 : 1;
+  for (let i = 0; i < a.length; i++) differ |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1));
+  return differ === 0;
+};
+
+/** Convex adds _id and _creationTime to every document; callers never see them. */
+const plain = <T extends Record<string, unknown>>(row: T | null) => {
+  if (!row) return null;
+  const { _id, _creationTime, ...rest } = row;
+  return rest;
+};
+
+// Versions.
+
+export const putVersion = mutation({
+  args: { key: v.string(), docId: v.string(), n: v.number(), bytes: v.string(), fingerprint: v.string() },
+  handler: async (ctx, { key, ...version }) => {
+    guard(key);
+    const found = await ctx.db
+      .query("versions")
+      .withIndex("by_doc", (q) => q.eq("docId", version.docId).eq("n", version.n))
+      .unique();
+    if (found) return found.bytes === version.bytes && found.fingerprint === version.fingerprint ? "same" : "conflict";
+    await ctx.db.insert("versions", version);
+    return "stored";
+  },
+});
+
+export const getVersion = query({
+  args: { key: v.string(), docId: v.string(), n: v.number() },
+  handler: async (ctx, { key, docId, n }) => {
+    guard(key);
+    return plain(
+      await ctx.db
+        .query("versions")
+        .withIndex("by_doc", (q) => q.eq("docId", docId).eq("n", n))
+        .unique(),
+    );
+  },
+});
+
+// The log.
+
+const line = { docId: v.string(), seq: v.number(), at: v.string(), kind: v.string(), data: v.string(), prev: v.string(), hash: v.string() };
+
+export const appendEvent = mutation({
+  args: { key: v.string(), line: v.object(line), expectedHead: v.string() },
+  handler: async (ctx, args) => {
+    guard(args.key);
+    const head = await ctx.db
+      .query("log")
+      .withIndex("by_doc", (q) => q.eq("docId", args.line.docId))
+      .order("desc")
+      .first();
+    const actual = head?.hash ?? GENESIS;
+    if (actual !== args.expectedHead) return { ok: false as const, actual };
+    const seq = (head?.seq ?? 0) + 1;
+    if (args.line.seq !== seq) return { ok: false as const, wantSeq: seq };
+    await ctx.db.insert("log", args.line);
+    return { ok: true as const };
+  },
+});
+
+export const readLog = query({
+  args: { key: v.string(), docId: v.string() },
+  handler: async (ctx, { key, docId }) => {
+    guard(key);
+    const rows = await ctx.db
+      .query("log")
+      .withIndex("by_doc", (q) => q.eq("docId", docId))
+      .collect();
+    return rows.map((row) => plain(row)!);
+  },
+});
+
+export const logHead = query({
+  args: { key: v.string(), docId: v.string() },
+  handler: async (ctx, { key, docId }) => {
+    guard(key);
+    return plain(
+      await ctx.db
+        .query("log")
+        .withIndex("by_doc", (q) => q.eq("docId", docId))
+        .order("desc")
+        .first(),
+    );
+  },
+});
+
+// Blobs, in pieces.
+
+export const putBlobPart = mutation({
+  args: { key: v.string(), sha256: v.string(), part: v.number(), parts: v.number(), bytes: v.bytes() },
+  handler: async (ctx, { key, ...piece }) => {
+    guard(key);
+    const found = await ctx.db
+      .query("blobs")
+      .withIndex("by_sha", (q) => q.eq("sha256", piece.sha256).eq("part", piece.part))
+      .unique();
+    if (!found) await ctx.db.insert("blobs", piece);
+    return null;
+  },
+});
+
+export const getBlobPart = query({
+  args: { key: v.string(), sha256: v.string(), part: v.number() },
+  handler: async (ctx, { key, sha256, part }) => {
+    guard(key);
+    const found = await ctx.db
+      .query("blobs")
+      .withIndex("by_sha", (q) => q.eq("sha256", sha256).eq("part", part))
+      .unique();
+    return found ? { parts: found.parts, bytes: found.bytes } : null;
+  },
+});
+
+// One-time codes.
+
+export const createChallenge = mutation({
+  args: {
+    key: v.string(),
+    challenge: v.object({ id: v.string(), docId: v.string(), n: v.number(), fingerprint: v.string(), to: v.string(), codeHash: v.string(), expiresAt: v.number(), maxTries: v.number() }),
+  },
+  handler: async (ctx, { key, challenge }) => {
+    guard(key);
+    const taken = await ctx.db
+      .query("challenges")
+      .withIndex("by_challenge", (q) => q.eq("id", challenge.id))
+      .unique();
+    if (taken) return false;
+    await ctx.db.insert("challenges", { ...challenge, tries: 0 });
+    return true;
+  },
+});
+
+export const consumeChallenge = mutation({
+  args: { key: v.string(), id: v.string(), codeHash: v.string(), now: v.number() },
+  handler: async (ctx, { key, id, codeHash, now }) => {
+    guard(key);
+    const row = await ctx.db
+      .query("challenges")
+      .withIndex("by_challenge", (q) => q.eq("id", id))
+      .unique();
+    if (!row) return { ok: false as const, reason: "missing" as const };
+    if (row.usedAt !== undefined) return { ok: false as const, reason: "used" as const };
+    if (now >= row.expiresAt) return { ok: false as const, reason: "expired" as const };
+    if (row.tries >= row.maxTries) return { ok: false as const, reason: "locked" as const };
+    if (!same(row.codeHash, codeHash)) {
+      await ctx.db.patch(row._id, { tries: row.tries + 1 });
+      return { ok: false as const, reason: "wrong" as const, triesLeft: row.maxTries - row.tries - 1 };
+    }
+    await ctx.db.patch(row._id, { usedAt: now });
+    const { _id, _creationTime, usedAt, ...challenge } = row;
+    return { ok: true as const, challenge };
+  },
+});
+
+// Seals.
+
+export const recordSeal = mutation({
+  args: { key: v.string(), sha256: v.string(), docId: v.string(), n: v.number(), sealedAt: v.string() },
+  handler: async (ctx, { key, ...seal }) => {
+    guard(key);
+    const taken = await ctx.db
+      .query("seals")
+      .withIndex("by_sha", (q) => q.eq("sha256", seal.sha256))
+      .unique();
+    if (taken) return false;
+    await ctx.db.insert("seals", seal);
+    return true;
+  },
+});
+
+export const findSealByHash = query({
+  args: { key: v.string(), sha256: v.string() },
+  handler: async (ctx, { key, sha256 }) => {
+    guard(key);
+    return plain(
+      await ctx.db
+        .query("seals")
+        .withIndex("by_sha", (q) => q.eq("sha256", sha256))
+        .unique(),
+    );
+  },
+});
+
+// The host's list of documents.
+
+export const addDoc = mutation({
+  args: { key: v.string(), docId: v.string(), createdAt: v.string(), owner: v.string() },
+  handler: async (ctx, { key, docId, createdAt, owner }) => {
+    guard(key);
+    const found = await ctx.db
+      .query("hostDocs")
+      .withIndex("by_doc", (q) => q.eq("docId", docId))
+      .unique();
+    if (!found) await ctx.db.insert("hostDocs", { docId, createdAt, owner });
+    return null;
+  },
+});
+
+export const listDocs = query({
+  args: { key: v.string(), limit: v.number(), owner: v.optional(v.string()) },
+  handler: async (ctx, { key, limit, owner }) => {
+    guard(key);
+    const rows = owner
+      ? await ctx.db
+          .query("hostDocs")
+          .withIndex("by_owner", (q) => q.eq("owner", owner))
+          .order("desc")
+          .take(limit)
+      : await ctx.db.query("hostDocs").withIndex("by_created").order("desc").take(limit);
+    return rows.map((row) => row.docId);
+  },
+});
+
+export const ownerOfDoc = query({
+  args: { key: v.string(), docId: v.string() },
+  handler: async (ctx, { key, docId }) => {
+    guard(key);
+    const found = await ctx.db
+      .query("hostDocs")
+      .withIndex("by_doc", (q) => q.eq("docId", docId))
+      .unique();
+    return found?.owner ?? null;
+  },
+});
+
+// The businesses on this install, and the links they sign in with.
+
+export const getAccount = query({
+  args: { key: v.string(), id: v.string() },
+  handler: async (ctx, { key, id }) => {
+    guard(key);
+    return plain(
+      await ctx.db
+        .query("hostAccounts")
+        .withIndex("by_account", (q) => q.eq("id", id))
+        .unique(),
+    );
+  },
+});
+
+/** The account for this address, made from `fresh` if there is none. One step, so two sign-ins at once make one account. */
+export const ensureAccount = mutation({
+  args: { key: v.string(), fresh: v.object({ id: v.string(), email: v.string(), createdAt: v.string() }) },
+  handler: async (ctx, { key, fresh }) => {
+    guard(key);
+    const kept = await ctx.db
+      .query("hostAccounts")
+      .withIndex("by_email", (q) => q.eq("email", fresh.email))
+      .unique();
+    if (kept) return plain(kept)!;
+    await ctx.db.insert("hostAccounts", fresh);
+    return fresh;
+  },
+});
+
+export const putSignInLink = mutation({
+  args: { key: v.string(), link: v.object({ hash: v.string(), email: v.string(), createdAt: v.string(), expiresAt: v.string() }) },
+  handler: async (ctx, { key, link }) => {
+    guard(key);
+    await ctx.db.insert("hostSignInLinks", { ...link, used: false });
+    return null;
+  },
+});
+
+export const peekSignInLink = query({
+  args: { key: v.string(), hash: v.string(), now: v.string() },
+  handler: async (ctx, { key, hash, now }) => {
+    guard(key);
+    const link = await ctx.db
+      .query("hostSignInLinks")
+      .withIndex("by_hash", (q) => q.eq("hash", hash))
+      .unique();
+    return link && !link.used && link.expiresAt >= now ? link.email : null;
+  },
+});
+
+/** Uses a link up and returns its address. One step, so a link signs in once. */
+export const useSignInLink = mutation({
+  args: { key: v.string(), hash: v.string(), now: v.string() },
+  handler: async (ctx, { key, hash, now }) => {
+    guard(key);
+    const link = await ctx.db
+      .query("hostSignInLinks")
+      .withIndex("by_hash", (q) => q.eq("hash", hash))
+      .unique();
+    if (!link || link.used || link.expiresAt < now) return null;
+    await ctx.db.patch(link._id, { used: true });
+    return link.email;
+  },
+});
+
+export const countSignInLinks = query({
+  args: { key: v.string(), since: v.string(), email: v.optional(v.string()) },
+  handler: async (ctx, { key, since, email }) => {
+    guard(key);
+    // The caller caps both counts well under this, so a full page is never read.
+    const rows = email
+      ? await ctx.db
+          .query("hostSignInLinks")
+          .withIndex("by_email", (q) => q.eq("email", email).gt("createdAt", since))
+          .take(1000)
+      : await ctx.db
+          .query("hostSignInLinks")
+          .withIndex("by_created", (q) => q.gt("createdAt", since))
+          .take(1000);
+    return rows.length;
+  },
+});
+
+// What an assistant proposed and a person has not sent yet.
+
+const proposal = {
+  id: v.string(),
+  kind: v.string(),
+  docId: v.optional(v.string()),
+  baseRev: v.optional(v.number()),
+  input: v.string(),
+  note: v.string(),
+  at: v.string(),
+  status: v.string(),
+  sentDocId: v.optional(v.string()),
+  owner: v.string(),
+};
+
+export const addProposal = mutation({
+  args: { key: v.string(), proposal: v.object(proposal) },
+  handler: async (ctx, args) => {
+    guard(args.key);
+    const found = await ctx.db
+      .query("hostProposals")
+      .withIndex("by_proposal", (q) => q.eq("id", args.proposal.id))
+      .unique();
+    if (found) await ctx.db.replace(found._id, args.proposal);
+    else await ctx.db.insert("hostProposals", args.proposal);
+    return null;
+  },
+});
+
+export const getProposal = query({
+  args: { key: v.string(), id: v.string() },
+  handler: async (ctx, { key, id }) => {
+    guard(key);
+    return plain(
+      await ctx.db
+        .query("hostProposals")
+        .withIndex("by_proposal", (q) => q.eq("id", id))
+        .unique(),
+    );
+  },
+});
+
+export const waitingProposals = query({
+  args: { key: v.string(), limit: v.number(), owner: v.string() },
+  handler: async (ctx, { key, limit, owner }) => {
+    guard(key);
+    const rows = await ctx.db
+      .query("hostProposals")
+      .withIndex("by_owner", (q) => q.eq("owner", owner).eq("status", "waiting"))
+      .order("desc")
+      .take(limit);
+    return rows.map((row) => plain(row)!);
+  },
+});
+
+export const settleProposal = mutation({
+  args: { key: v.string(), id: v.string(), status: v.string(), sentDocId: v.optional(v.string()) },
+  handler: async (ctx, { key, id, status, sentDocId }) => {
+    guard(key);
+    const found = await ctx.db
+      .query("hostProposals")
+      .withIndex("by_proposal", (q) => q.eq("id", id))
+      .unique();
+    if (!found || found.status !== "waiting") return false;
+    await ctx.db.patch(found._id, { status, ...(sentDocId ? { sentDocId } : {}) });
+    return true;
+  },
+});
+
+// Sends waiting for their sender.
+
+const waitingSend = { statusHash: v.string(), confirmHash: v.string(), input: v.string(), senderEmail: v.string(), createdAt: v.string(), expiresAt: v.string() };
+
+export const addWaitingSend = mutation({
+  args: { key: v.string(), send: v.object(waitingSend) },
+  handler: async (ctx, args) => {
+    guard(args.key);
+    await ctx.db.insert("hostWaitingSends", args.send);
+    return null;
+  },
+});
+
+export const waitingSendByStatus = query({
+  args: { key: v.string(), hash: v.string() },
+  handler: async (ctx, { key, hash }) => {
+    guard(key);
+    return plain(
+      await ctx.db
+        .query("hostWaitingSends")
+        .withIndex("by_status", (q) => q.eq("statusHash", hash))
+        .unique(),
+    );
+  },
+});
+
+export const waitingSendByConfirm = query({
+  args: { key: v.string(), hash: v.string() },
+  handler: async (ctx, { key, hash }) => {
+    guard(key);
+    return plain(
+      await ctx.db
+        .query("hostWaitingSends")
+        .withIndex("by_confirm", (q) => q.eq("confirmHash", hash))
+        .unique(),
+    );
+  },
+});
+
+/** Marks a waiting send as sent. False when it already was, so two presses make one document. */
+export const claimWaitingSend = mutation({
+  args: { key: v.string(), hash: v.string(), docId: v.string() },
+  handler: async (ctx, { key, hash, docId }) => {
+    guard(key);
+    const found = await ctx.db
+      .query("hostWaitingSends")
+      .withIndex("by_confirm", (q) => q.eq("confirmHash", hash))
+      .unique();
+    if (!found || found.docId) return false;
+    await ctx.db.patch(found._id, { docId });
+    return true;
+  },
+});
+
+export const countWaitingSends = query({
+  args: { key: v.string(), since: v.string(), senderEmail: v.optional(v.string()) },
+  handler: async (ctx, { key, since, senderEmail }) => {
+    guard(key);
+    // The caller caps both counts well under this, so a full page is never read.
+    const rows = senderEmail
+      ? await ctx.db
+          .query("hostWaitingSends")
+          .withIndex("by_sender", (q) => q.eq("senderEmail", senderEmail).gt("createdAt", since))
+          .take(1000)
+      : await ctx.db
+          .query("hostWaitingSends")
+          .withIndex("by_created", (q) => q.gt("createdAt", since))
+          .take(1000);
+    return rows.length;
+  },
+});
+
+export const clearWaitingSends = mutation({
+  args: { key: v.string(), before: v.string() },
+  handler: async (ctx, { key, before }) => {
+    guard(key);
+    // Oldest first, a batch at a time: the rest go on the next call.
+    const rows = await ctx.db.query("hostWaitingSends").withIndex("by_created").take(200);
+    for (const row of rows) if (!row.docId && row.expiresAt < before) await ctx.db.delete(row._id);
+    return null;
+  },
+});
+
+// Notes a reader's own assistant left for them.
+
+const readerNotes = (ctx: { db: any }, keyHash: string) =>
+  ctx.db
+    .query("hostReaderNotes")
+    .withIndex("by_key", (q: any) => q.eq("keyHash", keyHash))
+    .unique();
+
+/** Starts an empty set unless `most` were started on the document since `since`. One transaction, so two calls can't both slip under the cap. */
+export const startReaderNotes = mutation({
+  args: { key: v.string(), keyHash: v.string(), docId: v.string(), createdAt: v.string(), body: v.string(), since: v.string(), most: v.number() },
+  handler: async (ctx, { key, keyHash, docId, createdAt, body, since, most }) => {
+    guard(key);
+    const lately = await ctx.db
+      .query("hostReaderNotes")
+      .withIndex("by_doc", (q) => q.eq("docId", docId).gt("createdAt", since))
+      .take(most);
+    if (lately.length >= most || (await readerNotes(ctx, keyHash))) return false;
+    await ctx.db.insert("hostReaderNotes", { keyHash, docId, createdAt, body });
+    return true;
+  },
+});
+
+export const getReaderNotes = query({
+  args: { key: v.string(), keyHash: v.string() },
+  handler: async (ctx, { key, keyHash }) => {
+    guard(key);
+    return ((await readerNotes(ctx, keyHash))?.body as string | undefined) ?? null;
+  },
+});
+
+export const leaveReaderNotes = mutation({
+  args: { key: v.string(), keyHash: v.string(), body: v.string() },
+  handler: async (ctx, { key, keyHash, body }) => {
+    guard(key);
+    const found = await readerNotes(ctx, keyHash);
+    if (!found) return false;
+    await ctx.db.patch(found._id, { body });
+    return true;
+  },
+});
+
+export const forgetReaderNotes = mutation({
+  args: { key: v.string(), keyHash: v.string() },
+  handler: async (ctx, { key, keyHash }) => {
+    guard(key);
+    const found = await readerNotes(ctx, keyHash);
+    if (found) await ctx.db.delete(found._id);
+    return null;
+  },
+});
