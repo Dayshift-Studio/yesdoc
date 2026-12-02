@@ -22,8 +22,8 @@ function show(scores: Score[]) {
     const mark = one.right === one.expected && !one.extra.length ? "ok  " : one.needsEyes ? "eyes" : one.needsModel ? "lang" : "FAIL";
     console.log(`${mark} ${one.name.padEnd(18)} ${String(one.right).padStart(3)}/${String(one.expected).padEnd(3)} right, ${one.extra.length} extra   ${one.about}`);
     for (const miss of one.missed) console.log(`       missed      ${at(miss)}`);
-    for (const wrong of one.wrongKind) console.log(`       wrong kind  ${at(wrong.truth)} read as ${wrong.found.kind} ("${wrong.found.label}")`);
-    for (const extra of one.extra) console.log(`       extra       ${at(extra)} "${extra.label}"`);
+    for (const wrong of one.wrongKind) console.log(`       wrong kind  ${at(wrong.truth)} read as ${wrong.found.kind} ("${wrong.found.label}")${wrong.found.sure === undefined ? "" : ` sure ${wrong.found.sure}`}`);
+    for (const extra of one.extra) console.log(`       extra       ${at(extra)} "${extra.label}"${extra.sure === undefined ? "" : ` sure ${extra.sure}`}`);
   }
 }
 
