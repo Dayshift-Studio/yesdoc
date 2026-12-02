@@ -2,13 +2,14 @@
 // proposal in `model.ts` is one arrangement of parts: `draftToDoc` turns it
 // into them, and `freezeDoc` works out the same totals `freeze` does.
 
-import { check, checkAnswers, type Answers, type Doc, type Part, type Problem } from "@yesdoc/schema";
+import { check, checkAnswers, hidden, type Answers, type Doc, type Part, type Problem } from "@yesdoc/schema";
 
 import { fingerprint } from "./canonical.ts";
 import { linesFor, PickError, type Draft, type FrozenLine, type Party, type Picks, type Signer } from "./model.ts";
 
 export type { Answers, Change, Doc, Part, Problem } from "@yesdoc/schema";
-export { changes, check } from "@yesdoc/schema";
+export { changes, check, hidden, whenSays } from "@yesdoc/schema";
+export type { When } from "@yesdoc/schema";
 
 /** A part as it will be signed: the reader's answers are written in. */
 export type FrozenPart =
@@ -101,7 +102,9 @@ export type ShownPart =
   | { kind: "choice"; id: string; ask: string; picked?: { id: string; text: string }; left: { id: string; text: string }[] }
   | { kind: "acknowledge"; id: string; text: string; ticked: boolean };
 
-export type ShownDoc = Omit<FrozenDoc, "parts"> & { parts: ShownPart[] };
+/** On the live page a part can be there but not shown, because its "when"
+ * doesn't hold for the answers given. A frozen version leaves it out. */
+export type ShownDoc = Omit<FrozenDoc, "parts"> & { parts: (ShownPart & { hidden?: true })[] };
 
 const first = (problems: Problem[]) => `${problems[0]!.at}: ${problems[0]!.problem}`;
 
@@ -114,7 +117,12 @@ function settle(doc: Doc, answers: Answers, n: number): ShownDoc {
   const keptById = new Map(kept.map((line) => [line.id, line]));
   const leftById = new Map(left.map((line) => [line.id, line]));
 
-  const parts = doc.parts.map((part): ShownPart => {
+  const away = hidden(doc, answers);
+  const parts = doc.parts.map((part): ShownPart & { hidden?: true } => {
+    const drawn = draw(part);
+    return away.has(part.id) ? { ...drawn, hidden: true } : drawn;
+  });
+  function draw(part: Doc["parts"][number]): ShownPart {
     switch (part.kind) {
       case "heading":
       case "text":
@@ -146,7 +154,7 @@ function settle(doc: Doc, answers: Answers, n: number): ShownDoc {
       case "acknowledge":
         return { kind: "acknowledge", id: part.id, text: part.text, ticked: answers.ack?.[part.id] === true };
     }
-  });
+  }
 
   const subtotalCents = kept.reduce((sum, line) => sum + line.cents, 0);
   const taxBps = doc.tax?.bps ?? 0;
@@ -201,7 +209,9 @@ export function freezeDoc(doc: Doc, answers: Answers, n: number, change?: Change
   const unanswered = checkAnswers(doc, answers, { complete: true });
   if (unanswered.length) throw new PickError(first(unanswered));
   // Complete answers leave no choice open and no acknowledgement unticked.
-  const frozen = { ...settle(doc, answers, n), ...(change ? { change } : {}) } as FrozenDoc;
+  // A part that isn't shown for these answers isn't part of what is signed.
+  const shown = settle(doc, answers, n);
+  const frozen = { ...shown, parts: shown.parts.filter((part) => !part.hidden), ...(change ? { change } : {}) } as FrozenDoc;
   return { frozen, fingerprint: fingerprint(frozen) };
 }
 

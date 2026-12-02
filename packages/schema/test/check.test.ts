@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 
-import { check, checkAnswers, isDoc, type Doc } from "../src/index.ts";
+import { check, checkAnswers, hidden, isDoc, type Doc } from "../src/index.ts";
 
 const require = createRequire(import.meta.url);
 const Ajv2020 = require("ajv/dist/2020");
@@ -94,6 +94,9 @@ const refusedByBoth: [string, (doc: any) => void, RegExp][] = [
   ["a text limit on a date field", (d) => (d.parts[4].maxLength = 5), /no key "maxLength"/],
   ["a date bound on a number field", (d) => (d.parts[5].min = "2026-01-01"), /whole number/],
   ["an empty acknowledgement", (d) => (d.parts[8].text = ""), /not empty/],
+  ["a when of no known shape", (d) => (d.parts[4].when = { picked: "pkg-plus" }), /"when" is/],
+  ["a when on a question with no answer named", (d) => (d.parts[4].when = { choice: "open-house" }), /missing "is"/],
+  ["a when on a price list", (d) => (d.parts[2].when = { line: "photos" }), /no key "when"/],
 ];
 
 for (const [name, change, says] of refusedByBoth)
@@ -114,6 +117,10 @@ const refusedByChecker: [string, (doc: any) => void, RegExp][] = [
   ["two lines of a group on", (d) => (d.parts[2].items[2].on = true), /Only one line of a group/],
   ["a date that does not exist", (d) => (d.date = "2026-02-30"), /real date/],
   ["two signers with one id", (d) => d.signers.push({ id: "s1", name: "Lee Rivera", email: "lee@example.com" }), /Two signers/],
+  ["a when on a line that isn't there", (d) => (d.parts[4].when = { line: "drone" }), /not a line above this part/],
+  ["a when on a line below", (d) => (d.parts[0].when = { line: "photos" }), /not a line above this part/],
+  ["a when on a question below", (d) => (d.parts[1].when = { choice: "open-house", is: "yes" }), /not a question above this part/],
+  ["a when on an answer the question doesn't have", (d) => (d.parts[4].when = { choice: "open-house", is: "maybe" }), /not one of the answers to "open-house": yes, no/],
 ];
 
 for (const [name, change, says] of refusedByChecker)
@@ -124,6 +131,35 @@ for (const [name, change, says] of refusedByChecker)
     assert.match(problems[0]!.problem, says);
     assert.equal(bySchema(doc), true, JSON.stringify(ajv.errors));
   });
+
+test("a part with a when passes both", () => {
+  const doc = good();
+  (doc.parts[4] as any).when = { choice: "open-house", is: "yes" };
+  (doc.parts[5] as any).when = { line: "photos" };
+  (doc.parts[8] as any).when = { line: "pkg-plus" };
+  assert.deepEqual(check(doc), []);
+  assert.equal(bySchema(doc), true, JSON.stringify(ajv.errors));
+});
+
+test("a part that isn't shown asks nothing", () => {
+  const doc = good();
+  (doc.parts[4] as any).when = { choice: "open-house", is: "yes" };
+  (doc.parts[8] as any).when = { line: "pkg-plus" };
+  assert.deepEqual([...hidden(doc)].sort(), ["ack-fee", "list-date"]);
+  assert.deepEqual(checkAnswers(doc, { choice: { "open-house": "no" } }, { complete: true }), []);
+  assert.deepEqual(
+    checkAnswers(doc, { choice: { "open-house": "yes" }, group: { package: "pkg-plus" } }, { complete: true }).map((p) => p.at),
+    ["field.list-date", "ack.ack-fee"],
+  );
+});
+
+test("a part below a question that isn't shown isn't shown either", () => {
+  const doc = good();
+  (doc.parts[3] as any).when = { line: "staging" };
+  (doc.parts[4] as any).when = { choice: "open-house", is: "yes" };
+  assert.deepEqual([...hidden(doc, { choice: { "open-house": "yes" } })].sort(), ["list-date", "open-house"]);
+  assert.deepEqual([...hidden(doc, { on: { staging: true }, choice: { "open-house": "yes" } })], []);
+});
 
 test("a problem says where it is", () => {
   const problems = check(bad((d) => (d.parts[2].items[0].unitCents = "450")));

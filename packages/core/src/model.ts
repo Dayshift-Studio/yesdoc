@@ -16,6 +16,8 @@ export type Item = {
   on?: boolean;
   /** When set, the reader may change the quantity within these bounds. */
   qtyRange?: { min: number; max: number };
+  /** What the line includes (documents of parts only). */
+  features?: string[];
 };
 
 export type Signer = {
@@ -61,6 +63,8 @@ export type FrozenLine = {
   unit?: string;
   unitCents: number;
   cents: number;
+  /** What the line includes, when the sender listed it. */
+  features?: string[];
 };
 
 /** One version of the document, as it will be signed. Never changed. */
@@ -139,7 +143,7 @@ export function linesFor(draft: Draft, picks: Picks = {}) {
     if (!Number.isSafeInteger(qty) || qty < 0 || !Number.isSafeInteger(item.unitCents))
       throw new PickError(`Line ${item.id} needs whole numbers`);
     if (on)
-      kept.push({ id: item.id, text: item.text, qty, unit: item.unit, unitCents: item.unitCents, cents: qty * item.unitCents });
+      kept.push({ id: item.id, text: item.text, qty, unit: item.unit, unitCents: item.unitCents, cents: qty * item.unitCents, ...(item.features?.length ? { features: item.features } : {}) });
     else left.push({ id: item.id, text: item.text });
   }
   return { kept, left };

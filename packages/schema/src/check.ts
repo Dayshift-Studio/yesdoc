@@ -1,3 +1,4 @@
+import { hidden } from "./when.ts";
 import type { Answers, Doc, Item, Part, Problem } from "./types.ts";
 
 export const SCHEMA_VERSION = 1;
@@ -85,7 +86,7 @@ function party(w: Walk, v: unknown, at: string) {
 }
 
 function item(w: Walk, v: unknown, at: string) {
-  const o = w.rec(v, at, "A line", ["id", "text", "qty", "unitCents"], ["unit", "kind", "group", "on", "qtyRange"]);
+  const o = w.rec(v, at, "A line", ["id", "text", "qty", "unitCents"], ["unit", "kind", "group", "on", "qtyRange", "features"]);
   if (!o) return;
   w.id(o, at);
   w.str(o, "text", at);
@@ -101,6 +102,14 @@ function item(w: Walk, v: unknown, at: string) {
     if (!w.has(o, "group")) w.say(at, `A "choice" line needs a "group": give the same group to every line the reader picks between.`);
   } else if (w.has(o, "group")) w.say(`${at}.group`, `Only "choice" lines have a "group". Remove it, or set "kind" to "choice".`);
   w.str(o, "group", at, 64);
+  if (w.has(o, "features")) {
+    if (!Array.isArray(o.features) || o.features.length === 0 || o.features.length > 8)
+      w.say(`${at}.features`, `"features" is a list of 1 to 8 short points: what this line includes.`);
+    else
+      o.features.forEach((point, i) => {
+        if (typeof point !== "string" || !point.trim() || point.length > 120) w.say(`${at}.features[${i}]`, `Each point is text, not empty, up to 120 characters.`);
+      });
+  }
   if (w.has(o, "qtyRange")) {
     const r = w.rec(o.qtyRange, `${at}.qtyRange`, `"qtyRange"`, ["min", "max"]);
     if (r) {
@@ -123,17 +132,19 @@ function part(w: Walk, v: unknown, at: string) {
   const what = `A "${v.kind}" part`;
   switch (v.kind) {
     case "heading": {
-      const o = w.rec(v, at, what, ["kind", "id", "text"])!;
+      const o = w.rec(v, at, what, ["kind", "id", "text"], ["when"])!;
       w.id(o, at);
       w.str(o, "text", at);
+      whenShape(w, o, at);
       break;
     }
     case "text":
     case "notice":
     case "acknowledge": {
-      const o = w.rec(v, at, what, ["kind", "id", "text"])!;
+      const o = w.rec(v, at, what, ["kind", "id", "text"], ["when"])!;
       w.id(o, at);
       w.str(o, "text", at, MAX_TEXT);
+      whenShape(w, o, at);
       break;
     }
     case "lines": {
@@ -147,9 +158,10 @@ function part(w: Walk, v: unknown, at: string) {
       break;
     }
     case "choice": {
-      const o = w.rec(v, at, what, ["kind", "id", "ask", "options"], ["picked"])!;
+      const o = w.rec(v, at, what, ["kind", "id", "ask", "options"], ["picked", "when"])!;
       w.id(o, at);
       w.str(o, "ask", at);
+      whenShape(w, o, at);
       w.id(o, at, "picked");
       if (!w.has(o, "options")) break;
       if (!Array.isArray(o.options) || o.options.length < 2 || o.options.length > 50) {
@@ -178,9 +190,10 @@ function part(w: Walk, v: unknown, at: string) {
         break;
       }
       const extra = type === "text" ? ["maxLength"] : ["min", "max"];
-      const o = w.rec(v, at, `A ${type} field`, ["kind", "id", "ask", "type"], ["required", ...extra])!;
+      const o = w.rec(v, at, `A ${type} field`, ["kind", "id", "ask", "type"], ["required", "when", ...extra])!;
       w.id(o, at);
       w.str(o, "ask", at);
+      whenShape(w, o, at);
       w.bool(o, "required", at);
       if (type === "text") w.int(o, "maxLength", at, 1, 2000);
       else if (type === "number") {
@@ -195,6 +208,22 @@ function part(w: Walk, v: unknown, at: string) {
       break;
     }
   }
+}
+
+/** The shape of a part's "when". What it points at is checked in `across`. */
+function whenShape(w: Walk, o: Rec, at: string) {
+  if (!w.has(o, "when")) return;
+  const v = o.when;
+  if (isRec(v) && "line" in v) {
+    const c = w.rec(v, `${at}.when`, `"when"`, ["line"]);
+    if (c) w.id(c, `${at}.when`, "line");
+  } else if (isRec(v) && "choice" in v) {
+    const c = w.rec(v, `${at}.when`, `"when"`, ["choice", "is"]);
+    if (c) {
+      w.id(c, `${at}.when`, "choice");
+      w.id(c, `${at}.when`, "is");
+    }
+  } else w.say(`${at}.when`, `"when" is { "line": "<id of a line>" } or { "choice": "<id of a question>", "is": "<id of one of its answers>" }.`);
 }
 
 /** Checks a document a sender or an agent wrote. An empty list means it is
@@ -258,14 +287,32 @@ function across(w: Walk, parts: unknown[]) {
     else ids.set(id, at);
   };
   const groupOn = new Map<string, string>();
+  // What a "when" may point at: lines and questions above it.
+  const linesAbove = new Set<string>();
+  const questionsAbove = new Map<string, Set<string>>();
   parts.forEach((p, i) => {
     if (!isRec(p)) return;
     claim(p.id, `parts[${i}]`);
+    const when = p.when;
+    if (isRec(when)) {
+      const at = `parts[${i}].when`;
+      if (typeof when.line === "string" && ID.test(when.line) && !linesAbove.has(when.line))
+        w.say(`${at}.line`, `"${when.line}" is not a line above this part. "when" can only point at a line that comes before it.`);
+      if (typeof when.choice === "string" && ID.test(when.choice)) {
+        const answers = questionsAbove.get(when.choice);
+        if (!answers) w.say(`${at}.choice`, `"${when.choice}" is not a question above this part. "when" can only point at a question that comes before it.`);
+        else if (typeof when.is === "string" && ID.test(when.is) && !answers.has(when.is))
+          w.say(`${at}.is`, `"${when.is}" is not one of the answers to "${when.choice}": ${[...answers].join(", ")}.`);
+      }
+    }
+    if (p.kind === "choice" && typeof p.id === "string" && Array.isArray(p.options))
+      questionsAbove.set(p.id, new Set(p.options.flatMap((o) => (isRec(o) && typeof o.id === "string" ? [o.id] : []))));
     if (p.kind !== "lines" || !Array.isArray(p.items)) return;
     p.items.forEach((it, j) => {
       if (!isRec(it)) return;
       const at = `parts[${i}].items[${j}]`;
       claim(it.id, at);
+      if (typeof it.id === "string") linesAbove.add(it.id);
       if (it.kind === "choice" && typeof it.group === "string" && it.on === true) {
         const first = groupOn.get(it.group);
         if (first) w.say(`${at}.on`, `The group "${it.group}" already starts with ${first} picked. Only one line of a group can have "on": true.`);
@@ -351,6 +398,12 @@ export function checkAnswers(doc: Doc, value: unknown, opts: { complete?: boolea
   }
 
   if (opts.complete) {
+    const away = hidden(doc, a);
+    for (const id of away) {
+      choices.delete(id);
+      fields.delete(id);
+      acks.delete(id);
+    }
     for (const p of choices.values())
       if (p.picked === undefined && a.choice?.[p.id] === undefined) w.say(`choice.${p.id}`, `Still to answer: ${p.ask}`);
     for (const p of fields.values()) {

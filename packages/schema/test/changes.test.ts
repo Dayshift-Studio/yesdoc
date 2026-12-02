@@ -108,3 +108,14 @@ test("the order keys were written in is not a change", () => {
     Array.isArray(value) ? value.map(flip) : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).reverse().map(([k, v]) => [k, flip(v)])) : value;
   assert.deepEqual(changes(before, flip(before) as Doc), []);
 });
+
+test("a part that now shows only when something is picked says so", () => {
+  const after = structuredClone(before);
+  (after.parts[4] as any).when = { choice: "open-house", is: "yes" };
+  (after.parts[5] as any).when = { line: "staging" };
+  assert.deepEqual(changes(before, after).map((c) => c.say), [
+    '"You may cancel within 10 days." now shows only if the answer to "Open house in the first week?" is "Yes".',
+    '"I understand the costs are due either way." now shows only if "Staging" is picked.',
+  ]);
+  assert.deepEqual(changes(after, before).map((c) => c.say), ['"You may cancel within 10 days." now always shows.', '"I understand the costs are due either way." now always shows.']);
+});

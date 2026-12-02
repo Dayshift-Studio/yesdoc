@@ -210,7 +210,10 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string)
           right(pen, money(line.unitCents, frozen.currency), col.unit);
           right(pen, money(line.cents, frozen.currency), col.total);
           pen.y = top;
-          text(pen, line.text, { width: 300, gap: 4 });
+          text(pen, line.text, { width: 300, gap: line.features?.length ? 0 : 4 });
+          // What the line includes, as the page lists it.
+          for (const point of line.features ?? []) text(pen, `- ${point}`, { size: 8.5, x: MARGIN + 10, width: 290, color: SOFT });
+          if (line.features?.length) pen.y -= 4;
         }
         // A line the signer did not take stays where it was offered, struck through, as on the page.
         for (const item of part.left) {

@@ -17,7 +17,7 @@
 // no server-sent events, because no tool here takes long or calls back.
 
 import { randomBytes } from "node:crypto";
-import { changes, checkDoc, money, previewDoc, YesdocError, type Doc, type DocInput, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
+import { changes, checkDoc, money, previewDoc, whenSays, YesdocError, type Doc, type DocInput, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
 
 import { OWNER } from "./accounts.ts";
 import type { DocIndex } from "./docs.ts";
@@ -192,6 +192,10 @@ export function outline(doc: Doc, shown: ShownDoc, todo: Problem[]): string {
 export function previewOf(doc: Doc, shown: ShownDoc, todo: Problem[], extra: Pick<Preview, "status" | "changes" | "reviewUrl"> = {}): Preview {
   const cash = (cents: number) => money(cents, doc.currency);
   const blocks: Preview["blocks"] = doc.parts.map((part) => {
+    const block = blockOf(part);
+    return "when" in part && part.when ? { ...block, when: `Shown ${whenSays(part.when, doc)}` } : block;
+  });
+  function blockOf(part: Doc["parts"][number]): Preview["blocks"][number] {
     switch (part.kind) {
       case "heading":
       case "text":
@@ -218,7 +222,7 @@ export function previewOf(doc: Doc, shown: ShownDoc, todo: Problem[], extra: Pic
       case "acknowledge":
         return { kind: "ask", label: "The client must tick", text: part.text };
     }
-  });
+  }
   return {
     title: doc.title,
     from: doc.from.name,

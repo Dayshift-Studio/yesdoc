@@ -63,7 +63,7 @@ export function examples(today: string): Example[] {
     {
       slug: "photography-booking",
       title: "A wedding photographer's booking",
-      about: "A photographer books a wedding. Shows a package choice, extra hours with a range, a required notice about cancelling, and fields for the day itself.",
+      about: "A photographer books a wedding. Shows packages laid side by side with what each includes, extra hours with a range, a question that appears only when the album is picked, a required notice about cancelling, and fields for the day itself.",
       doc: {
         yesdoc: 1,
         title: "Wedding photography booking",
@@ -78,12 +78,31 @@ export function examples(today: string): Example[] {
             id: "coverage",
             title: "Coverage",
             items: [
-              { id: "pkg-half", text: "Half day: ceremony and portraits, 4 hours", qty: 1, unitCents: 220000, kind: "choice", group: "Coverage" },
-              { id: "pkg-full", text: "Full day: getting ready to first dance, 8 hours", qty: 1, unitCents: 380000, kind: "choice", group: "Coverage", on: true },
+              { id: "pkg-half", text: "Half day: ceremony and portraits, 4 hours", qty: 1, unitCents: 220000, kind: "choice", group: "Coverage", features: ["Ceremony and family portraits", "Couple's portraits", "300 edited photos"] },
+              {
+                id: "pkg-full",
+                text: "Full day: getting ready to first dance, 8 hours",
+                qty: 1,
+                unitCents: 380000,
+                kind: "choice",
+                group: "Coverage",
+                on: true,
+                features: ["Getting ready, ceremony and reception", "Couple's portraits at golden hour", "700 edited photos", "Online gallery for guests"],
+              },
               { id: "extra-hours", text: "Extra hours", qty: 1, unit: "hours", unitCents: 35000, kind: "optional", qtyRange: { min: 1, max: 4 } },
               { id: "second", text: "Second photographer", qty: 1, unitCents: 60000, kind: "optional" },
               { id: "album", text: "Printed album, 30 pages", qty: 1, unitCents: 75000, kind: "optional" },
             ],
+          },
+          {
+            kind: "choice",
+            id: "album-cover",
+            ask: "Which cover for the album?",
+            options: [
+              { id: "linen", text: "Linen" },
+              { id: "leather", text: "Leather" },
+            ],
+            when: { line: "album" },
           },
           { kind: "heading", id: "h-day", text: "Your day" },
           { kind: "field", id: "wedding-date", ask: "What is the wedding date?", type: "date", min: today },

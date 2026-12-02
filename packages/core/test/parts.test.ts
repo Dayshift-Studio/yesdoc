@@ -162,3 +162,39 @@ test("every kind of part is drawn on the PDF", async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a part shown only while something is picked asks nothing when it isn't, and is left out of what is signed", async () => {
+  const doc: Doc = structuredClone(listing);
+  const marketing = doc.parts[0] as Extract<Doc["parts"][number], { kind: "lines" }>;
+  marketing.items.push(
+    { id: "basic", text: "Standard package", qty: 1, unitCents: 0, kind: "choice", group: "package", on: true, features: ["Listed on MLS", "Lawn sign"] },
+    { id: "premium", text: "Premium package", qty: 1, unitCents: 120000, kind: "choice", group: "package", features: ["Everything in Standard", "Walk-through video"] },
+  );
+  doc.parts.splice(2, 0,
+    { kind: "field", id: "video-day", ask: "Which day suits the video shoot?", type: "date", when: { line: "premium" } },
+    { kind: "text", id: "oh-plan", text: "Signs go up the Thursday before.", when: { choice: "open-house", is: "yes" } },
+  );
+  assert.deepEqual(check(doc), []);
+  const base = { field: { "list-date": "2026-12-15" }, ack: { "ack-fee": true } };
+
+  // Standard, no open house: neither follow-up is asked or signed.
+  const plain = freezeDoc(doc, { ...base, choice: { "open-house": "no" } }, 1).frozen;
+  assert.deepEqual(plain.parts.map((part) => part.id).filter((id) => id === "video-day" || id === "oh-plan"), []);
+  assert.deepEqual((plain.parts[0] as any).lines.find((line: any) => line.id === "basic").features, ["Listed on MLS", "Lawn sign"]);
+  const shown = previewDoc(doc, { choice: { "open-house": "no" } });
+  assert.deepEqual(shown.shown.parts.filter((part) => part.hidden).map((part) => part.id), ["video-day", "oh-plan"]);
+
+  // Premium and an open house: the date must be given, and both are on the signed pages.
+  assert.throws(() => freezeDoc(doc, { ...base, group: { package: "premium" }, choice: { "open-house": "yes" } }, 2), /Which day suits the video shoot/);
+  const full = freezeDoc(doc, { ...base, group: { package: "premium" }, choice: { "open-house": "yes" }, field: { ...base.field, "video-day": "2026-12-10" } }, 2);
+  assert.deepEqual(full.frozen.parts.slice(1, 4).map((part) => part.id), ["open-house", "video-day", "oh-plan"]);
+  const dir = mkdtempSync(join(tmpdir(), "yesdoc-when-"));
+  try {
+    writeFileSync(join(dir, "v.pdf"), await drawVersion(full.frozen, full.fingerprint));
+    const { stdout } = await promisify(execFile)("pdftotext", ["-layout", join(dir, "v.pdf"), "-"]);
+    for (const words of ["Which day suits the video shoot?", "2026-12-10", "Signs go up the Thursday before.", "- Walk-through video"])
+      assert.ok(stdout.includes(words), `the PDF is missing "${words}"`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -26,6 +26,12 @@ if (form) {
     const fresh = next.querySelectorAll("form[data-live] .amount");
     if (amounts.length !== fresh.length) return reload();
     amounts.forEach((amount, i) => amount.replaceWith(fresh[i]));
+    // A part shown only while something is picked appears or goes, and asks nothing while it is gone.
+    for (const box of form.querySelectorAll(".when[id]")) {
+      const off = next.getElementById(box.id)?.hasAttribute("hidden") ?? true;
+      box.toggleAttribute("hidden", off);
+      box.querySelector("fieldset.when-box")?.toggleAttribute("disabled", off);
+    }
     // The mark on a question goes once it is answered.
     for (const ask of form.querySelectorAll(".ask[id]"))
       ask.classList.toggle("open", Boolean(next.getElementById(ask.id)?.classList.contains("open")));
