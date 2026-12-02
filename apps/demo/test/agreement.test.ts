@@ -58,13 +58,13 @@ test("the reader's connector offers the agreement as a page the host can draw", 
   assert.ok(init.capabilities.resources);
   assert.ok(init.capabilities.extensions["io.modelcontextprotocol/ui"]);
   const tools = (await rpc("tools/list")).result.tools;
-  for (const name of ["read_agreement", "try_answers"]) {
+  for (const name of ["leave_notes", "try_answers"]) {
     const entry = tools.find((one: any) => one.name === name);
     assert.equal(entry._meta.ui.resourceUri, AGREEMENT_URI);
     assert.equal(entry._meta["openai/outputTemplate"], AGREEMENT_URI);
-    assert.equal(entry.annotations.readOnlyHint, true);
   }
-  assert.equal(tools.find((one: any) => one.name === "leave_notes")._meta, undefined);
+  // Reading draws nothing by itself: the first thing the person sees already has the notes.
+  assert.equal(tools.find((one: any) => one.name === "read_agreement")._meta, undefined);
   assert.deepEqual((await rpc("resources/list")).result.resources.map((one: any) => one.uri), [AGREEMENT_URI]);
   const read = (await rpc("resources/read", { uri: AGREEMENT_URI })).result.contents[0];
   assert.equal(read.mimeType, "text/html;profile=mcp-app");
@@ -79,8 +79,7 @@ test("trying answers works out the total, the schedule, what appears and what is
   const id = await send(booking());
   const link = `${base}/d/${id}`;
 
-  const read = await tool("read_agreement", { link });
-  const first = read.structuredContent.view;
+  const first = (await tool("try_answers", { link })).structuredContent.view;
   assert.equal(first.title, "Wedding photography booking");
   assert.equal(first.totals.at(-1).value, "$3,800.00");
   assert.equal(part(first, "album-cover").hidden, true);
@@ -131,6 +130,46 @@ test("trying answers works out the total, the schedule, what appears and what is
   assert.equal((await service.audit(id)).lines.length, 1);
 });
 
+test("the first read ends with the agreement drawn once, the notes beside the parts, and the notes follow to the page with the answers", async (t) => {
+  const { send, tool, base } = await start(t);
+  const id = await send(booking());
+  const link = `${base}/d/${id}`;
+  const read = await tool("read_agreement", { link });
+  assert.equal(read.structuredContent.view, undefined);
+  const left = await tool("leave_notes", { link, summary: "A standard booking. One date to watch.", notes: [{ at: "cancel", flag: "attention", note: "Inside 90 days of the wedding the deposit is gone the moment you sign." }, { at: "album", note: "The album adds $750 and a cover question." }] });
+  assert.equal(left.isError, undefined, left.content[0].text);
+  const view = left.structuredContent.view;
+  assert.equal(view.notes.summary, "A standard booking. One date to watch.");
+  assert.deepEqual(view.notes.at.cancel, [{ flag: "attention", note: "Inside 90 days of the wedding the deposit is gone the moment you sign." }]);
+  assert.equal(view.notes.at.album.length, 1);
+  // The card keeps calling with the private link, so the notes stay through every answer.
+  const key = left.structuredContent.privateLink;
+  assert.equal(view.link, key);
+  const again = (await tool("try_answers", { link: key, answers: { on: { album: true }, field: { venue: "The Old Mill" } } })).structuredContent.view;
+  assert.equal(again.notes.at.cancel.length, 1);
+  const sign = new URL(again.signUrl);
+  assert.equal(sign.pathname, new URL(key).pathname);
+  assert.equal(sign.searchParams.get("on.album"), "1");
+  // Nothing worth a note still shows the agreement, and the plain link shows no notes.
+  assert.equal((await tool("try_answers", { link })).structuredContent.view.notes, undefined);
+  const none = (await tool("leave_notes", { link, notes: [] })).structuredContent;
+  assert.equal(none.view.title, "Wedding photography booking");
+  assert.equal(none.view.notes, undefined);
+  assert.equal(none.privateLink, undefined);
+
+  // Opening the sign link asks once whether to show the notes, then lands on the page with the notes and the answers.
+  const ask = await fetch(again.signUrl, { headers: { accept: "text/html" } });
+  const asked = await ask.text();
+  const action = /action="([^"]+\/show[^"]*)"/.exec(asked)![1]!.replace(/&amp;/g, "&");
+  assert.match(action, /on\.album=1/);
+  const shown = await fetch(base + action, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "" });
+  const to = shown.headers.get("location")!;
+  assert.match(to, new RegExp(`^/d/${id}\\?picked=1`));
+  const page = await (await fetch(base + to, { headers: { accept: "text/html", cookie: shown.headers.get("set-cookie")!.split(";")[0]! } })).text();
+  assert.match(page, /Inside 90 days of the wedding the deposit is gone/);
+  assert.match(page, />The Old Mill</);
+});
+
 test("in a browser, the page draws the agreement, asks the host for new totals on each answer, and opens the reader's page to sign", async (t) => {
   let chromium;
   try {
@@ -143,7 +182,7 @@ test("in a browser, the page draws the agreement, asks the host for new totals o
   const { send, tool, base } = await start(t);
   const id = await send(booking());
   const link = `${base}/d/${id}`;
-  const first = (await tool("read_agreement", { link })).structuredContent.view;
+  const first = (await tool("try_answers", { link })).structuredContent.view;
 
   const browser = await chromium.launch();
   t.after(() => browser.close());

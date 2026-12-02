@@ -95,6 +95,8 @@ Whoever is sent a document can have their own AI read it first. The assistant re
 
 Where the reader's assistant draws MCP Apps (Claude, ChatGPT), `read_agreement` and `try_answers` on `/mcp/reader` come back with the agreement itself, drawn in the chat: packages side by side, questions, the totals and the payment schedule. The reader answers there, or says what they want and the assistant tries it; each answer goes to the server, which works out the same totals, shown parts and schedule as the live page.
 
+- The first read is one step: the assistant reads, then leaves its notes, and that is what draws the agreement, with the notes beside the parts. The notes are meant to be few (none to four) and never a recap. Reading alone draws nothing.
+- Answers made in the chat and the notes both follow to the page: the sign button opens the private notes link with the answers on it.
 - A try keeps nothing. No version is frozen and nothing is logged; the sender sees nothing.
 - Statements to accept are never ticked in the chat, by the person or the assistant. The reader ticks them on the page.
 - Signing stays on the page. The last button opens the reader's link with the answers already made, where they read, tick and sign with a code sent to them.

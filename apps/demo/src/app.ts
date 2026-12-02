@@ -639,20 +639,23 @@ export function createApp(options: AppOptions) {
   async function notesOpen(ctx: Ctx, docId: string, key: string, asJson: boolean, press = false) {
     const set = await readerNotes.held(docId, key);
     if (!set) throw new HttpError(404, "There are no notes at this address. They may have been removed.");
+    // Answers made in the chat ride along on the link, and land on the page with the notes.
+    const carried = new URLSearchParams([...ctx.url.searchParams].filter(([name]) => /^(picked$|on\.|group\.|qty\.|choice\.|field\.)/.test(name))).toString();
+    const page = carried ? `/d/${docId}?${carried}` : `/d/${docId}?edit=1#assistant`;
     if (press) {
       await form(ctx);
-      return redirect(ctx, `/d/${docId}?edit=1#assistant`, notesCookie(docId, key));
+      return redirect(ctx, page, notesCookie(docId, key));
     }
     if (asJson || !String(ctx.req.headers.accept ?? "").includes("text/html"))
       return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(await readerNotes.forAssistant(docId, key), null, 2));
-    if (notesKey(ctx) === key) return redirect(ctx, `/d/${docId}?edit=1#assistant`);
+    if (notesKey(ctx) === key) return redirect(ctx, page);
     const { doc } = await service.doc(docId);
     const jsonUrl = `${readerNotes.linkOf(docId, key)}.json`;
     show(ctx, 200, {
       title: "Open your assistant's notes?",
       side: "signer",
       data: jsonUrl,
-      body: notesView.openPage({ docId, noteKey: key, title: doc.title, from: doc.from.name, leftAt: set.leftAt, by: set.by, count: set.notes.length, jsonUrl }),
+      body: notesView.openPage({ docId, noteKey: key, title: doc.title, from: doc.from.name, leftAt: set.leftAt, by: set.by, count: set.notes.length, jsonUrl, carried }),
     });
   }
 
@@ -1007,7 +1010,7 @@ export function createApp(options: AppOptions) {
 
   // The connector, and what it proposed.
 
-  const connector = createConnector({ service, docs, proposals, publicUrl, now, read: (docId, since) => dataOf(docId, since, true) });
+  const connector = createConnector({ service, docs, proposals, publicUrl, now, read: (docId, since) => dataOf(docId, since, true), tried: (docId, answers) => readerNotes.tried(docId, answers, "sender") });
 
   /** One POST of the Model Context Protocol. The key is a bearer token, or
    * the last part of the address for clients that can't send one. */

@@ -17,11 +17,12 @@
 // no server-sent events, because no tool here takes long or calls back.
 
 import { randomBytes } from "node:crypto";
-import { changes, checkDoc, money, previewDoc, stepSays, whenSays, YesdocError, type Doc, type DocInput, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
+import { changes, checkDoc, money, previewDoc, stepSays, whenSays, YesdocError, type Answers, type Doc, type DocInput, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
 
 import { OWNER } from "./accounts.ts";
 import type { DocIndex } from "./docs.ts";
 import { sampleDoc } from "./draft-form.ts";
+import { AGREEMENT_HTML, AGREEMENT_URI, type AgreementView } from "./agreement-view.ts";
 import { PREVIEW_HTML, PREVIEW_MIME, PREVIEW_URI, type Preview } from "./preview-view.ts";
 import { MAX_WAITING, type Proposal, type Proposals } from "./proposals.ts";
 
@@ -40,6 +41,8 @@ export type ConnectorOptions = {
   publicUrl: string;
   /** A document as data, for the business's own assistant. The connector has already checked it is theirs. */
   read: (docId: string, since?: number) => Promise<Record<string, unknown>>;
+  /** A document as the client sees it for a set of answers, to draw in the chat. Nothing is kept. */
+  tried: (docId: string, answers?: Answers) => Promise<AgreementView>;
   now?: () => Date;
 };
 
@@ -57,6 +60,9 @@ const INSTRUCTIONS = [
 
 /** Tools whose result the chat can draw. The flat key is the older spelling some hosts still read. */
 const DRAWN = { _meta: { ui: { resourceUri: PREVIEW_URI }, "ui/resourceUri": PREVIEW_URI, "openai/outputTemplate": PREVIEW_URI } };
+
+/** Tools whose result the chat draws as the agreement itself, as the client sees it. */
+const DRAWN_WHOLE = { _meta: { ui: { resourceUri: AGREEMENT_URI }, "ui/resourceUri": AGREEMENT_URI, "openai/outputTemplate": AGREEMENT_URI, "openai/widgetAccessible": true } };
 
 const DOCUMENT = {
   type: "object",
@@ -119,7 +125,7 @@ const TOOLS = [
   {
     name: "get_document",
     title: "Read a document",
-    description: "Reads one document: its parts, where it stands (sent, signed, change order waiting), its history, what changed since a revision, what the client answered when they signed, and its invoices and payments.",
+    description: "Reads one document: its parts, where it stands (sent, signed, change order waiting), its history, what changed since a revision, what the client answered when they signed, and its invoices and payments. Where the chat draws it, the person sees the document as their client does. Takes the document's id or its link.",
     inputSchema: {
       type: "object",
       properties: { documentId: { type: "string" }, since: { type: "integer", minimum: 1, description: "List what changed since this revision. By default, since the revision before the one in force." } },
@@ -127,8 +133,39 @@ const TOOLS = [
       additionalProperties: false,
     },
     annotations: { readOnlyHint: true },
+    ...DRAWN_WHOLE,
+  },
+  {
+    name: "try_answers",
+    title: "See a document as the client would, with answers",
+    description: "Shows what one of this business's documents comes to for a set of the client's answers: the total, the payment schedule, which parts appear and what would still be left to answer. Use it for \"what does the client see if they pick the premium package?\". Where the chat draws it, the person can click through the document themselves. Nothing is kept or sent, and it answers nothing for the client.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        link: { type: "string", description: "The document's id or its link." },
+        answers: {
+          type: "object",
+          description: "By id: on (optional lines, true or false), group (group name to the line picked), qty (line to quantity), choice (question to option), field (field to value).",
+          properties: {
+            on: { type: "object", additionalProperties: { type: "boolean" } },
+            group: { type: "object", additionalProperties: { type: "string" } },
+            qty: { type: "object", additionalProperties: { type: "integer" } },
+            choice: { type: "object", additionalProperties: { type: "string" } },
+            field: { type: "object", additionalProperties: { type: ["string", "number"] } },
+          },
+          additionalProperties: false,
+        },
+      },
+      required: ["link"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, idempotentHint: true },
+    ...DRAWN_WHOLE,
   },
 ];
+
+/** A document's id, from the id itself or from its link. */
+const idOf = (value: unknown) => /(?:\/d\/)?([\w-]{22})(?:[/?#.]|$)/.exec(String(value ?? "").trim())?.[1] ?? String(value ?? "");
 
 const NOT_SENT = "Not sent. A person at the business reviews it and presses Send.";
 
@@ -410,9 +447,26 @@ export function createConnector(options: ConnectorOptions) {
       }
       case "get_document": {
         const since = args.since === undefined ? undefined : Number(args.since);
-        await theirs(String(args.documentId ?? ""), owner);
-        const body = await options.read(String(args.documentId ?? ""), since);
-        return said(JSON.stringify(body, null, 2), body);
+        const id = idOf(args.documentId);
+        await theirs(id, owner);
+        const body = await options.read(id, since);
+        return said(JSON.stringify(body, null, 2), { ...body, view: await options.tried(id) });
+      }
+      case "try_answers": {
+        const id = idOf(args.link);
+        await theirs(id, owner);
+        const given = args.answers && typeof args.answers === "object" && !Array.isArray(args.answers) ? (args.answers as Answers) : {};
+        const view = await options.tried(id, given);
+        const total = view.totals?.find((row) => row.total)?.value;
+        return said(
+          [
+            view.closed ?? `With these answers${total ? ` the total is ${total}` : ""}. Nothing is kept: this is how the client would see it.`,
+            ...(view.problems.length ? ["", "Not allowed by the document as written:", ...view.problems.map((line) => `- ${line}`)] : []),
+            ...view.parts.flatMap((part) => (part.kind === "schedule" && !part.hidden ? ["", `${part.title}:`, ...part.steps.map((step) => `- ${[step.text, step.amount, step.due].filter(Boolean).join(", ")}`)] : [])),
+            ...(view.closed ? [] : ["", ...(view.todo.length ? ["The client would still have to answer:", ...view.todo.map((line) => `- ${line}`)] : ["Every question is answered."])]),
+          ].join("\n"),
+          { ok: true, view },
+        );
       }
       default:
         throw new RpcError(-32602, `There is no tool named ${String(name)}.`);
@@ -450,11 +504,13 @@ export function createConnector(options: ConnectorOptions) {
           resources: [
             { uri: "yesdoc://schema", name: "yesdoc document schema", mimeType: "application/schema+json" },
             { uri: PREVIEW_URI, name: "yesdoc document preview", mimeType: PREVIEW_MIME },
+            { uri: AGREEMENT_URI, name: "yesdoc agreement", mimeType: PREVIEW_MIME },
           ],
         };
       case "resources/read":
         // The preview loads nothing from anywhere, so it asks for no domains.
         if (params.uri === PREVIEW_URI) return { contents: [{ uri: PREVIEW_URI, mimeType: PREVIEW_MIME, text: PREVIEW_HTML, _meta: { ui: { prefersBorder: true } } }] };
+        if (params.uri === AGREEMENT_URI) return { contents: [{ uri: AGREEMENT_URI, mimeType: PREVIEW_MIME, text: AGREEMENT_HTML, _meta: { ui: { prefersBorder: true } } }] };
         if (params.uri !== "yesdoc://schema") throw new RpcError(-32002, `There is no resource ${String(params.uri)}.`);
         return { contents: [{ uri: "yesdoc://schema", mimeType: "application/schema+json", text: JSON.stringify(schema, null, 2) }] };
       default:
