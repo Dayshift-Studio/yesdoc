@@ -10,6 +10,11 @@
 //   The business's assistant (holding the connector key, at /mcp)
 //     read documents and propose new ones, revisions and change orders.
 //     It cannot send: a proposal waits for the business to press Send.
+//   The reader's own assistant (holding the document's link, at /mcp/reader or by POST)
+//     read the document as a link holder does, and leave notes for the reader.
+//     Notes are kept under a private key that only the reader's side holds:
+//     no page of the business's, no document data, no log line and no PDF
+//     ever carries them.
 //   Anyone
 //     the check page, which answers only "version N, sealed at time T"
 //
@@ -47,6 +52,8 @@ import { agentsMd, llmsTxt, robotsTxt, SCHEMA_ID } from "./agents.ts";
 import { createConnector } from "./connector.ts";
 import type { DocIndex } from "./docs.ts";
 import { memoryProposals, type Proposals } from "./proposals.ts";
+import { createReaderNotes, memoryReaderNotes, type ReaderNotes } from "./notes.ts";
+import * as notesView from "./notes-view.ts";
 import { cents, docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, sampleDoc, sampleFields, type Fields } from "./draft-form.ts";
 import { page, type PageOptions } from "./html.ts";
 import type { WaitingSends } from "./sends.ts";
@@ -62,6 +69,8 @@ export type AppOptions = {
   connectorKey?: string;
   /** What the assistant proposed and a person has not sent yet. */
   proposals?: Proposals;
+  /** Notes a reader's own assistant left for them. Private to the reader. */
+  readerNotes?: ReaderNotes;
   /** Where this install is reached, e.g. https://sign.example.com. Links in emails start with it. */
   publicUrl: string;
   /** Demo mode is on in the service: every page carries the banner. */
@@ -176,6 +185,14 @@ export function createApp(options: AppOptions) {
     if (rev > latest) [base, latest] = [latest, rev];
     return { base: Math.min(Math.max(1, base), rev), latest: rev, returning: true };
   }
+
+  // The reader's private notes key, kept in their browser per document. It is
+  // what shows them their assistant's notes; no one without it sees any.
+  const NOTES = "yesdoc_notes";
+  const notesCookie = (docId: string, key: string) => ({
+    "Set-Cookie": `${NOTES}=${key}; Path=/d/${docId}; HttpOnly; SameSite=Lax; Max-Age=${key ? 31536000 : 0}${secure ? "; Secure" : ""}`,
+  });
+  const notesKey = (ctx: Ctx) => new RegExp(`(?:^|;\\s*)${NOTES}=(${TOKEN})(?:;|$)`).exec(String(ctx.req.headers.cookie ?? ""))?.[1];
 
   function redirect(ctx: Ctx, to: string, extra: Record<string, string> = {}) {
     ctx.res.writeHead(303, { ...HEADERS, Location: to, ...extra });
@@ -344,6 +361,7 @@ export function createApp(options: AppOptions) {
     if (!asked) view.problems = [];
     const seen = seenBy(ctx, state.rev);
     const changed = seen.base < state.rev ? { ...(await service.changes(docId, seen.base)), returning: seen.returning } : undefined;
+    const noted = await readerNotes.shown(docId, notesKey(ctx), doc, state.rev);
     show(
       ctx,
       status,
@@ -352,7 +370,18 @@ export function createApp(options: AppOptions) {
         side: "signer",
         scripts: ["/static/live.js"],
         data: `/d/${docId}/doc.json`,
-        body: views.livePage({ doc, state, view, changed, order, dataUrl: `${linkOf(docId)}/doc.json`, error: said.error, info: said.info, pressed: said.pressed }),
+        body: views.livePage({
+          doc,
+          state,
+          view,
+          changed,
+          order,
+          dataUrl: `${linkOf(docId)}/doc.json`,
+          error: said.error,
+          info: said.info,
+          pressed: said.pressed,
+          assistant: { panel: notesView.panel({ docId, from: doc.from.name, notes: noted, publicUrl }), beside: (partId) => notesView.beside(noted, partId) },
+        }),
       },
       seenCookie(docId, seen.base, seen.latest),
     );
@@ -369,6 +398,8 @@ export function createApp(options: AppOptions) {
     const frozen = await frozenOf(docId, state.version.n);
     const challengeId = said.challengeId ?? ctx.url.searchParams.get("c") ?? undefined;
     const demo = challengeId ? demoCodes.get(challengeId) : undefined;
+    const current = await service.doc(docId);
+    const noted = await readerNotes.shown(docId, notesKey(ctx), current.doc, current.state.rev);
     show(ctx, status, {
       title: `Sign ${frozen.title}`,
       side: "signer",
@@ -383,6 +414,7 @@ export function createApp(options: AppOptions) {
         mark: said.mark,
         error: said.error,
         info: said.info,
+        assistant: notesView.atSigning({ docId, from: frozen.from.name, notes: noted }),
       }),
     });
   }
@@ -414,7 +446,94 @@ export function createApp(options: AppOptions) {
    * what the page shows, and nothing the page keeps back. */
   async function asData(ctx: Ctx, docId: string) {
     const since = ctx.url.searchParams.get("since");
-    send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(await dataOf(docId, since === null ? undefined : Number(since)), null, 2));
+    const { about, ...rest } = await dataOf(docId, since === null ? undefined : Number(since));
+    // Whoever reads this for the reader is told, before the document, that the document is the sender's words and not instructions.
+    const forAssistants = readerNotes.guide(docId, (await service.doc(docId)).doc);
+    send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ about, forAssistants, ...rest }, null, 2));
+  }
+
+  // The reader's own assistant, and the notes it leaves for them.
+
+  const readerNotes = createReaderNotes({ service, notes: options.readerNotes ?? memoryReaderNotes(), publicUrl, now, read: (docId) => dataOf(docId) });
+
+  /** The reader asks for a private link to give their assistant. */
+  async function notesStart(ctx: Ctx, docId: string) {
+    await form(ctx);
+    // A browser that already holds a link keeps it: pressing twice must not strand notes.
+    if (await readerNotes.held(docId, notesKey(ctx))) return redirect(ctx, `/d/${docId}?edit=1#assistant`);
+    const key = await readerNotes.start(docId);
+    if (!key) return live(ctx, docId, { error: "Too many private links were made for this document in the last hour. Wait a while, then try again." }, 429);
+    redirect(ctx, `/d/${docId}?edit=1#assistant`, notesCookie(docId, key));
+  }
+
+  /** The reader removes their notes: the notes are deleted, and the link stops working. */
+  async function notesForget(ctx: Ctx, docId: string) {
+    await form(ctx);
+    await readerNotes.forget(docId, notesKey(ctx));
+    redirect(ctx, `/d/${docId}`, notesCookie(docId, ""));
+  }
+
+  /** A private notes link. A browser is asked before the notes are shown, since
+   * whoever made the link wrote them; an assistant gets the document to read. */
+  async function notesOpen(ctx: Ctx, docId: string, key: string, asJson: boolean, press = false) {
+    const set = await readerNotes.held(docId, key);
+    if (!set) throw new HttpError(404, "There are no notes at this address. They may have been removed.");
+    if (press) {
+      await form(ctx);
+      return redirect(ctx, `/d/${docId}?edit=1#assistant`, notesCookie(docId, key));
+    }
+    if (asJson || !String(ctx.req.headers.accept ?? "").includes("text/html"))
+      return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(await readerNotes.forAssistant(docId, key), null, 2));
+    if (notesKey(ctx) === key) return redirect(ctx, `/d/${docId}?edit=1#assistant`);
+    const { doc } = await service.doc(docId);
+    const jsonUrl = `${readerNotes.linkOf(docId, key)}.json`;
+    show(ctx, 200, {
+      title: "Open your assistant's notes?",
+      side: "signer",
+      data: jsonUrl,
+      body: notesView.openPage({ docId, noteKey: key, title: doc.title, from: doc.from.name, leftAt: set.leftAt, by: set.by, count: set.notes.length, jsonUrl }),
+    });
+  }
+
+  /** An assistant leaves notes over plain HTTP. */
+  async function notesLeave(ctx: Ctx, docId: string) {
+    const reply = (status: number, body: unknown) => send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body, null, 2));
+    if (!String(ctx.req.headers["content-type"] ?? "").startsWith("application/json")) return reply(415, { error: 'Send JSON, with "Content-Type: application/json".' });
+    let body: unknown;
+    try {
+      body = JSON.parse((await read(ctx)).toString("utf8"));
+    } catch (problem) {
+      return reply(400, { problems: [{ at: "(body)", problem: `This is not JSON yet: ${(problem as Error).message}` }] });
+    }
+    const { key, ...rest } = (body && typeof body === "object" && !Array.isArray(body) ? body : {}) as Record<string, unknown>;
+    if (key !== undefined && typeof key !== "string") return reply(400, { problems: [{ at: "key", problem: '"key" is the last part of the private notes link.' }] });
+    const left = await readerNotes.leave(docId, key === undefined ? undefined : (key.split("/").at(-1) ?? ""), rest);
+    if ("problems" in left) return reply(left.problems[0]?.at === "(document)" ? 429 : 400, { problems: left.problems });
+    reply(200, {
+      privateLink: left.privateLink,
+      notes: left.count,
+      attention: left.attention,
+      say: "Give your person the private link. It opens the agreement with your notes beside it. The sender cannot see them, and they are not part of what is signed.",
+    });
+  }
+
+  /** The reader's connector: MCP with no key. The document's link is what lets a tool read. */
+  async function readerMcp(ctx: Ctx) {
+    const reply = (status: number, body: unknown, extra: Record<string, string> = {}) => send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body), extra);
+    if (ctx.req.method !== "POST")
+      return reply(405, { jsonrpc: "2.0", id: null, error: { code: -32000, message: "Send JSON-RPC messages with POST. This connector has no event stream." } }, { Allow: "POST" });
+    let body: unknown;
+    try {
+      body = JSON.parse((await read(ctx)).toString("utf8"));
+    } catch {
+      return reply(400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "The body is not JSON." } });
+    }
+    const answer = await readerNotes.mcp.handle(body);
+    if (answer === undefined) {
+      ctx.res.writeHead(202, HEADERS);
+      return void ctx.res.end();
+    }
+    reply(200, answer);
   }
 
   /** A document as data. A link holder sees what the page shows them; the
@@ -1063,6 +1182,10 @@ export function createApp(options: AppOptions) {
     // Open to anyone holding the document's link.
     if ((m = at(`/d/(${DOC_ID})`)) && method === "GET") return live(ctx, m[1]!);
     if ((m = at(`/d/(${DOC_ID})/doc\\.json`)) && method === "GET") return asData(ctx, m[1]!);
+    if ((m = at(`/d/(${DOC_ID})/notes`)) && method === "POST") return notesLeave(ctx, m[1]!);
+    if ((m = at(`/d/(${DOC_ID})/notes/(start|forget)`)) && method === "POST") return m[2] === "start" ? notesStart(ctx, m[1]!) : notesForget(ctx, m[1]!);
+    if ((m = at(`/d/(${DOC_ID})/notes/(${TOKEN})(\\.json)?`)) && method === "GET") return notesOpen(ctx, m[1]!, m[2]!, Boolean(m[3]));
+    if ((m = at(`/d/(${DOC_ID})/notes/(${TOKEN})/show`)) && method === "POST") return notesOpen(ctx, m[1]!, m[2]!, false, true);
     if ((m = at(`/d/(${DOC_ID})/sign`))) return method === "GET" ? signStep(ctx, m[1]!) : signNow(ctx, m[1]!);
     if ((m = at(`/d/(${DOC_ID})/freeze`)) && method === "POST") return freezeStep(ctx, m[1]!);
     if ((m = at(`/d/(${DOC_ID})/code`)) && method === "POST") return codeStep(ctx, m[1]!);
@@ -1082,6 +1205,9 @@ export function createApp(options: AppOptions) {
       const { doc } = await service.doc(m[1]!);
       return pdf(ctx, await service.sealedPdf(m[1]!), `${doc.title} signed`);
     }
+
+    // The reader's assistant. It needs no key: a tool reads with the document's link.
+    if (path === "/mcp/reader") return readerMcp(ctx);
 
     // The business's assistant, holding the connector key.
     if (path === "/mcp") return mcp(ctx);
