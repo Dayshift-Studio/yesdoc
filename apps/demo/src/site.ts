@@ -54,27 +54,10 @@ function livingDocument(host: string): Html {
         <h2 class="doc-title">Listing proposal: 12 Elm Street</h2>
         <p class="doc-meta">For Sam Rivera, <span data-status>not signed yet</span></p>
 
-        <div class="event changed" data-stages="1" hidden>
-          <strong>Changed since you last looked</strong>
-          <p>Professional photography is now $400.00. It was $450.00.</p>
-        </div>
-        <div class="event signed" data-stages="2" hidden>
-          <strong>Signed by Sam Rivera on Dec 2, 2026</strong>
-          <p>This is the agreement in force. <span class="file">Sealed PDF, version 2</span></p>
-        </div>
-        <div class="event invoice" data-stages="4" hidden>
-          <strong>Invoice 1 is due Jan 15</strong>
-          <p><span data-n="total">$472.50</span> for the work as signed, with the change of Dec 20. <span class="file">Invoice PDF</span></p>
-        </div>
-        <div class="event paid" data-stages="5" hidden>
-          <strong>Paid in full</strong>
-          <p>Dana recorded <span data-n="total">$472.50</span> on Jan 9. <span class="file">Receipt PDF</span> <span class="file">Sealed PDF, version 3</span></p>
-        </div>
-
         <h3>Marketing</h3>
         <div class="lines">
-          <div class="line">
-            <span>Professional photography</span>
+          <div class="line photo">
+            <span>Professional photography <em data-stages="1" hidden>changed, was $450.00</em></span>
             <span class="amount" data-n="photo">$450.00</span>
           </div>
           <p class="group">Package, pick one</p>
@@ -105,7 +88,6 @@ function livingDocument(host: string): Html {
           <div><dt>GST (5%)</dt><dd data-n="tax">$22.50</dd></div>
           <div class="total"><dt>Total (CAD)</dt><dd data-n="total">$472.50</dd></div>
           <div class="proposed" data-stages="3" hidden><dt>Total with the change</dt><dd data-n="withDrone">$735.00</dd></div>
-          <div class="balance" data-stages="5" hidden><dt>Balance</dt><dd>$0.00</dd></div>
         </dl>
 
         <label class="ask">
@@ -117,6 +99,27 @@ function livingDocument(host: string): Html {
         <div class="doc-foot" data-stages="0 1">
           <p><strong data-left>1 thing left to answer.</strong> Then Sam sees this as a PDF, exactly as he will sign it, and gets a one-time code by email.</p>
           <button type="button" class="doc-button" data-go="2">Continue to sign</button>
+        </div>
+        <div class="signedby" data-stages="2 3 4 5" hidden>
+          <p class="sig">Sam Rivera</p>
+          <p>Signed Dec 2, 2026<span data-stages="4 5" hidden>, change signed Dec 20</span> <span class="file" data-stages="2 3" hidden>Sealed PDF, version 2</span><span class="file" data-stages="4 5" hidden>Sealed PDF, version 3</span></p>
+        </div>
+        <div class="billing" data-stages="4 5" hidden>
+          <h3>Billing</h3>
+          <div class="lines">
+            <div class="line">
+              <span>Invoice 1 <em data-stages="4" hidden>due Jan 15</em><em data-stages="5" hidden>paid Jan 9</em> <span class="file">Invoice PDF</span></span>
+              <span class="amount" data-n="total">$472.50</span>
+            </div>
+            <div class="line" data-stages="5" hidden>
+              <span>Payment recorded by Dana <span class="file">Receipt PDF</span></span>
+              <span class="amount">−<span data-n="total">$472.50</span></span>
+            </div>
+          </div>
+          <dl class="totals">
+            <div class="total" data-stages="4" hidden><dt>Balance due</dt><dd data-n="total">$472.50</dd></div>
+            <div class="total balance" data-stages="5" hidden><dt>Paid in full</dt><dd>$0.00</dd></div>
+          </dl>
         </div>
         <div class="doc-foot" data-stages="3" hidden>
           <p><strong>Dana added one line on Dec 20.</strong> What Sam signed on Dec 2 stands until he signs the change.</p>

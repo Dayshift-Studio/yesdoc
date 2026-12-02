@@ -59,7 +59,6 @@ if (demo) {
     });
     for (const block of demo.querySelectorAll("[data-stages]")) {
       const on = block.dataset.stages.split(" ").includes(String(stage));
-      block.classList.toggle("arrive", on && block.hidden && block.classList.contains("event"));
       block.hidden = !on;
     }
     // Signing takes the acknowledgement with it; starting again gives it back.
