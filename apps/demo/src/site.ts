@@ -79,7 +79,7 @@ function livingDocument(host: string): Html {
             <span class="note"><b>Sam’s assistant</b> Only the living room and main bedroom are empty, so two rooms covers it.</span>
           </div>
           <div class="line added" data-stages="3 4 5" hidden>
-            <span>Drone footage of the lot <em data-stages="3" hidden>new, waiting for Sam’s signature</em><em data-stages="4 5" hidden>added Dec 20</em></span>
+            <span>Drone footage of the lot <em data-stages="4 5" hidden>added Dec 20</em></span>
             <span class="amount">$250.00</span>
           </div>
         </div>
