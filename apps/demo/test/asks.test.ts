@@ -1,0 +1,166 @@
+// Asking for a change from the page. The reader asks in words; their own
+// assistant can write the change out, but only the reader sends it; the
+// business makes it with one press, or replies.
+
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import { fileSealKey, memoryMailer, mailCodeSender, SigningService, SqliteStore, type DocInput } from "@yesdoc/core";
+
+import { createApp } from "../src/app.ts";
+import { memoryDocIndex } from "../src/docs.ts";
+import { sampleDoc } from "../src/draft-form.ts";
+
+const KEY = "a-long-business-key";
+const CONNECTOR_KEY = "a-connector-key-of-24-chars-or-more";
+const home = mkdtempSync(join(tmpdir(), "yesdoc-asks-"));
+test.after(() => rmSync(home, { recursive: true, force: true }));
+const sealKey = fileSealKey({ dir: join(home, "key") });
+const mark = JSON.stringify([[[10, 10], [200, 120], [400, 40]]]);
+
+async function start(t: { after(fn: () => unknown): void }) {
+  const store = new SqliteStore(":memory:");
+  const mailer = memoryMailer();
+  const clock = { t: Date.parse("2026-12-01T18:00:00Z") };
+  const now = () => new Date(clock.t);
+  const from = "Dayshift Studio <sign@example.com>";
+  const service = new SigningService({ store, sealKey, sender: mailCodeSender(mailer, { from }), verifyUrl: "http://yesdoc.test/check", now });
+  const server: Server = createServer((req, res) => void app(req, res));
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const app = createApp({ service, store, docs: memoryDocIndex(), businessKey: KEY, connectorKey: CONNECTOR_KEY, publicUrl: base, demo: false, links: { mailer, from }, now, log: () => {} });
+  t.after(() => server.close());
+
+  let business = "";
+  const signedIn = await fetch(`${base}/business/signin`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ key: KEY }) });
+  business = signedIn.headers.get("set-cookie")!.split(";")[0]!;
+
+  /** A browser: it keeps the cookies it is given, and asks for pages. */
+  const browser = (cookie = "") => {
+    const jar = new Map<string, string>(cookie ? [cookie.split("=") as [string, string]] : []);
+    const headers = () => ({ accept: "text/html", ...(jar.size ? { cookie: [...jar].map(([name, value]) => `${name}=${value}`).join("; ") } : {}) });
+    const keep = (response: Response) => {
+      for (const set of response.headers.getSetCookie()) {
+        const [name, value] = set.split(";")[0]!.split("=") as [string, string];
+        if (/Max-Age=0/.test(set)) jar.delete(name);
+        else jar.set(name, value);
+      }
+      return response;
+    };
+    return {
+      jar,
+      get: async (path: string) => keep(await fetch(base + path, { redirect: "manual", headers: headers() })),
+      post: async (path: string, fields: Record<string, string> = {}) =>
+        keep(await fetch(base + path, { method: "POST", redirect: "manual", headers: { ...headers(), "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(fields) })),
+    };
+  };
+  const sender = browser(business);
+  const send = async (doc: DocInput) => /\/business\/d\/([\w-]{22})/.exec((await sender.post("/business/new", { json: JSON.stringify(doc), send: "1" })).headers.get("location") ?? "")![1]!;
+
+  /** An assistant: no cookies, no browser headers. */
+  let nextId = 0;
+  const rpc = async (method: string, params: unknown = {}, path = "/mcp/reader", headers: Record<string, string> = {}) => {
+    const response = await fetch(base + path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: (nextId += 1), method, params }) });
+    return { status: response.status, body: (await response.json()) as any };
+  };
+  const tool = async (name: string, args: unknown = {}) => (await rpc("tools/call", { name, arguments: args })).body.result;
+  const postJson = async (path: string, body: unknown) => {
+    const response = await fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    return { status: response.status, body: (await response.json()) as any };
+  };
+  const lastCode = () => /^\s{4}(\d{6})$/m.exec(mailer.sent.findLast((mail) => mail.subject.includes("code"))!.text)![1]!;
+  return { base, browser, sender, send, rpc, tool, postJson, service, store, clock, lastCode, mailer };
+}
+
+const doc = (): DocInput => sampleDoc("2026-12-01");
+const htmlOf = async (response: Response) => (await response.text()).replace(/\s+/g, " ");
+
+test("the reader asks in words; the business replies, and the reader sees the answer", async (t) => {
+  const { send, browser, sender, mailer } = await start(t);
+  const id = await send(doc());
+  const reader = browser();
+  const page = await htmlOf(await reader.get(`/d/${id}`));
+  assert.match(page, /Want something different\? Ask Dana/);
+
+  const empty = await reader.post(`/d/${id}/ask`, { text: " " });
+  assert.equal(empty.status, 400);
+  assert.match(await htmlOf(empty), /Say in words what you would like changed/);
+
+  const asked = await reader.post(`/d/${id}/ask`, { text: "Could the photos be done on a weekend?", about: "photos" });
+  assert.equal(asked.status, 303);
+  assert.match(asked.headers.get("location")!, /asked=1/);
+  const after = await htmlOf(await reader.get(asked.headers.get("location")!));
+  assert.match(after, /On “Professional photography”:<\/span> Could the photos be done on a weekend\?/);
+  assert.match(after, /Waiting for Dana/);
+
+  const mine = await htmlOf(await sender.get(`/business/d/${id}`));
+  assert.match(mine, /Sam Rivera asks for a change/);
+  assert.match(mine, /In words only/);
+  assert.doesNotMatch(mine, /Make this change/);
+
+  const mails = mailer.sent.length;
+  assert.equal((await sender.post(`/business/d/${id}/ask/1/reply`, { note: "Yes, Saturday morning works." })).status, 303);
+  assert.equal(mailer.sent.length, mails);
+  assert.match(await htmlOf(await reader.get(`/d/${id}`)), /replied .*:<\/span> Yes, Saturday morning works\./);
+  assert.equal((await sender.post(`/business/d/${id}/ask/1/reply`, { note: "Again" })).status, 400);
+});
+
+test("the reader's assistant writes a change out; within the room it is a link with answers, outside it the reader sends it and the business makes it", async (t) => {
+  const { send, browser, sender, tool, service } = await start(t);
+  const id = await send(doc());
+  const reader = browser();
+  const read = await tool("read_agreement", { link: `/d/${id}` });
+  assert.ok(read.structuredContent.writeOutAChange);
+  const agreement = read.structuredContent.agreement.document;
+
+  // Inside the room: premium package and three rooms of staging.
+  const roomy = structuredClone(agreement);
+  const lines = roomy.parts.find((part: any) => part.id === "marketing").items;
+  lines.find((item: any) => item.id === "pkg-standard").on = false;
+  lines.find((item: any) => item.id === "pkg-premium").on = true;
+  Object.assign(lines.find((item: any) => item.id === "staging"), { on: true, qty: 3 });
+  const fits = await tool("write_out_change", { link: `/d/${id}`, text: "Premium, and stage three rooms.", wanted: roomy });
+  assert.equal(fits.isError, undefined, fits.content[0].text);
+  assert.equal(fits.structuredContent.fits, true);
+  const link = new URL(fits.structuredContent.link);
+  assert.equal(link.searchParams.get("group.Package"), "pkg-premium");
+  assert.equal(link.searchParams.get("on.staging"), "1");
+  assert.equal(link.searchParams.get("qty.staging"), "3");
+  assert.equal((await service.state(id)).asks.length, 0);
+  const applied = await htmlOf(await reader.get(link.pathname + link.search));
+  assert.match(applied, /value="pkg-premium" checked/);
+
+  // Outside it: cheaper photos. Nothing is asked until the reader presses Ask.
+  const cheaper = structuredClone(agreement);
+  cheaper.parts.find((part: any) => part.id === "marketing").items.find((item: any) => item.id === "photos").unitCents = 30000;
+  const changed = await tool("write_out_change", { link: `/d/${id}`, text: "Could photography be $300?", about: "photos", wanted: cheaper });
+  assert.equal(changed.structuredContent.fits, false);
+  assert.deepEqual(changed.structuredContent.outside, ['"Professional photography" is now $300.00, was $450.00.']);
+  assert.equal((await service.state(id)).asks.length, 0);
+  const review = new URL(changed.structuredContent.link);
+  const reviewPage = await htmlOf(await reader.get(review.pathname + review.search));
+  assert.match(reviewPage, /Ask Dana Okafor Realty for this change\?|Ask .* for this change\?/);
+  assert.match(reviewPage, /is now \$300\.00, was \$450\.00/);
+  const sha = review.searchParams.get("wanted")!;
+  assert.equal((await reader.post(`/d/${id}/ask`, { text: "Could photography be $300?", about: "photos", wanted: sha })).status, 303);
+
+  // A changed party is refused, and a made-up hash is gone.
+  const other = { ...structuredClone(agreement), to: { name: "Someone else" } };
+  assert.equal((await tool("write_out_change", { link: `/d/${id}`, text: "Me", wanted: other })).isError, true);
+  assert.equal((await reader.get(`/d/${id}/ask?wanted=${"0".repeat(64)}&text=x`)).status, 400);
+
+  // The business sees what would change and makes it with one press: revision 2, ask answered.
+  const mine = await htmlOf(await sender.get(`/business/d/${id}`));
+  assert.match(mine, /What would change, as they wrote it out/);
+  assert.equal((await sender.post(`/business/d/${id}/ask/1/accept`)).status, 303);
+  const state = await service.state(id);
+  assert.deepEqual([state.rev, state.asks[0]?.answered?.how], [2, "revised"]);
+  assert.match(await htmlOf(await reader.get(`/d/${id}`)), /made this change/);
+  const data = await tool("read_agreement", { link: `/d/${id}` });
+  assert.deepEqual(data.structuredContent.yourPersonAsked[0].answer, { madeInRevision: 2 });
+});

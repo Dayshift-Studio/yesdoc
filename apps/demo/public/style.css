@@ -404,3 +404,25 @@ dl.facts dd { margin: 0; }
 .agreed-change ul { margin: .2rem 0 .4rem; padding-left: 1.2rem; }
 .ask.answered .asked > span, .ask.answered .answer.ticked > span { flex: 1; }
 @media print { .agree-row button { display: none; } }
+
+/* Asks: the reader asks the sender for a change, under the document. */
+.asks { margin: 2rem 0 0; padding-top: 1.25rem; border-top: 1px solid var(--line); }
+.asks h2 { font: 600 1.05rem/1.3 var(--serif); margin: 0 0 .6rem; }
+.ask-list { list-style: none; margin: 0 0 .9rem; padding: 0; display: grid; gap: .6rem; }
+.ask-list li { border: 1px solid var(--line); border-left: 3px solid var(--ink); border-radius: 8px; padding: .55rem .75rem; background: var(--paper); overflow-wrap: anywhere; }
+.ask-list li.answered { border-left-color: var(--line); }
+.ask-text { margin: 0 0 .25rem; white-space: pre-line; }
+.ask-text .about { color: var(--soft); }
+.ask-meta { margin: 0; font-size: .85rem; color: var(--soft); }
+.ask-state { font-weight: 600; }
+.ask-state.waiting { color: var(--demo); }
+.ask-state.made { color: var(--yes); }
+.ask-state.replied { color: var(--ink); }
+.ask-new summary { cursor: pointer; font-weight: 600; }
+.ask-new form { margin-top: .6rem; }
+.ask-new select { max-width: 100%; }
+.asks-business .ask-waiting { border-top: 1px solid var(--line); padding: .8rem 0; }
+.asks-business .ask-waiting:first-of-type { border-top: 0; padding-top: 0; }
+.asks-business .ask-text { font-size: 1.05rem; }
+.ask-reply summary { cursor: pointer; }
+.ask-review .changes li { margin: .15rem 0; }

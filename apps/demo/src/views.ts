@@ -446,7 +446,7 @@ function describe(line: LogLine, currency: string): string {
     case "sent":
       return `Sent revision 1${d.note ? `: ${d.note}` : ""}`;
     case "revised":
-      return `Revised to revision ${d.rev}: ${d.note}${d.discards ? ` (version ${d.discards} thrown away)` : ""}`;
+      return `Revised to revision ${d.rev}${d.answers ? `, as asked in ask ${d.answers}` : ""}: ${d.note}${d.discards ? ` (version ${d.discards} thrown away)` : ""}`;
     case "frozen":
       return `The signer went to sign revision ${d.rev}: version ${d.n} frozen${d.discards ? ` (version ${d.discards} thrown away)` : ""}`;
     case "code.sent":
@@ -458,13 +458,17 @@ function describe(line: LogLine, currency: string): string {
     case "signed":
       return `${d.change ? `Change order ${d.change} signed` : "Signed"} as "${d.typedName}"${d.ip ? ` from ${d.ip}` : ""}: version ${d.n} sealed${d.demo ? " (demo mode, no proof of who signed)" : ""}`;
     case "change.proposed":
-      return `Change order ${d.k} proposed as revision ${d.rev}: ${d.note}`;
+      return `Change order ${d.k} proposed as revision ${d.rev}${d.answers ? `, as asked in ask ${d.answers}` : ""}: ${d.note}`;
     case "invoice.sent":
       return `Invoice ${d.i} sent for ${money(d.amountCents as number, currency)} under version ${d.n}${d.due ? `, due ${d.due}` : ""}${d.note ? `: ${d.note}` : ""}`;
     case "invoice.voided":
       return `Invoice ${d.i} voided: ${d.note}`;
     case "payment.received":
       return `Payment of ${money(d.amountCents as number, currency)} recorded on invoice ${d.i}${d.note ? `: ${d.note}` : ""}`;
+    case "asked":
+      return `The signer asked for a change (ask ${d.r})${d.draft ? ", written out" : ""}: ${d.text}`;
+    case "ask.replied":
+      return `Replied to ask ${d.r}: ${d.note}`;
     case "change.withdrawn":
       return `Change order ${d.k} withdrawn${d.discards ? ` (version ${d.discards} thrown away)` : ""}`;
     default:
@@ -516,6 +520,8 @@ export function businessDoc(options: {
   lines: LogLine[];
   check: LogCheck;
   mails: boolean;
+  /** What the signer asked to change. */
+  asks?: Html;
   ok?: string;
   error?: string;
 }): Html {
@@ -542,6 +548,8 @@ export function businessDoc(options: {
         ? notice("info", `Change order ${state.change.k} is waiting for the signer. Version ${state.signed.n} stands until they sign it.`)
         : ""
     }
+
+    ${options.asks ?? ""}
 
     <section class="card">
       <h2>The signer's link</h2>
@@ -643,6 +651,8 @@ export function livePage(options: {
   pressed?: boolean;
   /** The reader's own assistant: what goes above the document, and its notes beside a part. Never the sender's. */
   assistant?: { panel: Html; beside: (partId: string) => Html | undefined };
+  /** The reader's asks for a change, and the way to ask. */
+  asks?: Html;
 }): Html {
   const { doc, state, view } = options;
   const { shown, answers } = view;
@@ -841,6 +851,7 @@ export function livePage(options: {
       </div>`
       }
     </form>
+    ${options.asks ?? ""}
     ${
       state.invoices.length
         ? html`<section class="billing">
@@ -979,7 +990,7 @@ export function signPage(options: {
   </article>`;
 }
 
-export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSigned: boolean; signedBy?: string }): Html {
+export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSigned: boolean; signedBy?: string; asks?: Html }): Html {
   const { frozen, state } = options;
   const signed = state.signed!;
   const pdf = `/d/${state.docId}/sealed.pdf`;
@@ -1000,6 +1011,7 @@ export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSi
           : ""
       }
     </section>
+    ${options.asks ?? ""}
     ${
       state.invoices.length
         ? html`<section class="billing">

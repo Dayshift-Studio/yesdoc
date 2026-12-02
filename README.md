@@ -81,6 +81,14 @@ Whoever is sent a document can have their own AI read it first. The assistant re
 - The sender's words reach the assistant as data: fenced off, labelled, and after the rules. Wording that looks written to an AI is pointed out, so it ends up in a note instead of being obeyed.
 - When the sender revises, a note on a part that changed says it was written before the change.
 
+## Asking for a change
+
+A reader who wants something different asks from the page, in words, optionally about one part or line. The business sees the ask on its page and answers it: with a revision (a change order once signed), or a reply in words. Every ask and answer is a line in the document's log, and a revision that makes an ask carries its number.
+
+- The reader's assistant can write the change out as the whole document (`write_out_change` on `/mcp/reader`). `room(doc, wanted)` in `@yesdoc/schema` splits it: choices the sender already allows come back as a link with those answers made; the rest is kept by hash, and the reader reads exactly what would change and presses Ask themselves. An assistant never sends an ask.
+- When the ask came written out, the business makes it with one press ("Make this change"), and the reader reads and signs the new revision as usual.
+- An ask can't change who the document is from, to or signed by. Five can wait at once.
+
 ## Sending codes
 
 Codes go out by email. Set where they come from, and one way to send:
