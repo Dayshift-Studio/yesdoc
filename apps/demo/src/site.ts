@@ -22,7 +22,7 @@ const REPO = "https://github.com/Dayshift-Studio/yesdoc";
 const STAGES: { name: string; who: string; what: string }[] = [
   { name: "Sent", who: "Dec 1", what: "Dana asks her assistant for a listing proposal and presses send. Sam gets one link." },
   { name: "Revised", who: "Dec 1", what: "Dana drops a price. The page tells Sam what changed since he last looked." },
-  { name: "Signed", who: "Dec 2", what: "Sam signs with a one-time code. Both sides keep a sealed PDF of exactly what he picked." },
+  { name: "Signed", who: "Dec 2", what: "Sam signs right on the page. His answers settle into ink, and both sides keep a sealed printout." },
   { name: "Change order", who: "Dec 20", what: "Dana adds drone footage. The signed version stands until Sam signs the change." },
   { name: "Invoice", who: "Jan 4", what: "Dana bills against the signed total, on the same link." },
   { name: "Paid", who: "Jan 9", what: "Dana records the payment. The receipt is sealed like everything before it." },
@@ -100,8 +100,8 @@ function livingDocument(host: string): Html {
         </label>
 
         <div class="doc-foot" data-stages="0 1">
-          <p><strong data-left>1 thing left to answer.</strong> You sign right here, with a one-time code sent to your email.</p>
-          <button type="button" class="doc-button" data-go="2">Continue to sign</button>
+          <p><strong data-left>1 thing left to answer.</strong> You can change any answer until you sign. Signing happens right here, with a one-time code by email.</p>
+          <button type="button" class="doc-button" data-go="2">Sign</button>
         </div>
         <div class="signedby" data-stages="2 3 4 5" hidden>
           <p class="sig">Sam Rivera</p>
@@ -129,7 +129,7 @@ function livingDocument(host: string): Html {
     </div>
     <dialog class="sheet" data-sheet aria-label="Example PDF">
       <div class="paper" data-paper></div>
-      <form method="dialog" class="sheet-foot"><span>An example of the PDF this document keeps.</span><button class="doc-button">Close</button></form>
+      <form method="dialog" class="sheet-foot"><span>The printout: a sealed PDF of this page, kept as the record.</span><button class="doc-button">Close</button></form>
     </dialog>
     <p class="demo-next">
       <span data-hint>This is a working copy. Answer as Sam, then follow the agreement through.</span>
@@ -143,7 +143,7 @@ function partsSection(): Html {
     <div class="wrap">
       <div class="lede">
         <h2>Everything you need from your client, asked right where it matters.</h2>
-        <p>Wherever you need a decision, your client gets a clean place to give it: a box to tick, a package to pick, a number to change, a date to choose. The total follows along, the page counts what is left to answer, and what they sign is exactly what they picked.</p>
+        <p>Wherever you need a decision, your client gets a clean place to give it: a box to tick, a package to pick, a number to change, a date to choose. The total follows along, the page counts what is left to answer, and what they sign is exactly what they picked. They sign on the same page, with no separate PDF to open first.</p>
         <p>That ends the email that says “can you resend it with the premium package instead?”</p>
       </div>
       <div class="pairs">
@@ -238,10 +238,11 @@ function notesSection(): Html {
 function compareSection(): Html {
   const rows: [string, string, string][] = [
     ["Changing an option", "Email back and forth, then a new PDF", "The client picks on the page and the total updates"],
+    ["Signing", "Open a PDF and hunt for the boxes", "Sign on the page they just answered, and the answers settle into ink"],
     ["After signing", "A file in two inboxes", "The same link carries the change order, the invoice and the receipt"],
     ["Writing it", "A template you fill in by hand", "A sentence to the assistant you already use"],
     ["Reading it", "The client is on their own", "Their assistant leaves private notes beside the clauses"],
-    ["Proof", "A signed PDF", "A sealed PDF of every version, which anyone can check in a browser"],
+    ["Proof", "A signed PDF", "A sealed printout of every version, which anyone can check in a browser"],
   ];
   return html`<section class="section compare" id="compare">
     <div class="wrap">
