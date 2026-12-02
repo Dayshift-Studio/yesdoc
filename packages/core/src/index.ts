@@ -3,6 +3,7 @@
 
 export * from "./canonical.ts";
 export * from "./form.ts";
+export * from "./jev.ts";
 export * from "./codes.ts";
 export * from "./log.ts";
 export * from "./mailer.ts";

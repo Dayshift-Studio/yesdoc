@@ -1,12 +1,13 @@
 // Scores what readForm finds on a form against the truth.
 
-import { readForm, type Spot } from "../src/form.ts";
+import { readForm, type Decide, type Spot } from "../src/form.ts";
 import type { EvalForm, Truth } from "./forms.ts";
 
 export type Score = {
   name: string;
   about: string;
   needsEyes: boolean;
+  needsModel: boolean;
   expected: number;
   /** Found, at the right place, as the right kind. */
   right: number;
@@ -26,10 +27,10 @@ export function sameSpot(truth: Truth, spot: { page: number; x: number; y: numbe
   return Math.abs(truth.y - spot.y) <= 8;
 }
 
-export async function score(form: EvalForm): Promise<Score> {
-  const spots = (await readForm(form.bytes)).spots.filter((spot) => !spot.suggested);
+export async function score(form: EvalForm, decide?: Decide): Promise<Score> {
+  const spots = (await readForm(form.bytes, { decide })).spots.filter((spot) => !spot.suggested);
   const taken = new Set<Spot>();
-  const result: Score = { name: form.name, about: form.about, needsEyes: Boolean(form.needsEyes), expected: form.truth.length, right: 0, wrongKind: [], missed: [], extra: [] };
+  const result: Score = { name: form.name, about: form.about, needsEyes: Boolean(form.needsEyes), needsModel: Boolean(form.needsModel), expected: form.truth.length, right: 0, wrongKind: [], missed: [], extra: [] };
   for (const truth of form.truth) {
     const at = spots.filter((spot) => !taken.has(spot) && sameSpot(truth, spot));
     const found = at.find((spot) => spot.kind === truth.kind) ?? at[0];

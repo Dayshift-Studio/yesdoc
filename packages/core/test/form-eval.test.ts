@@ -7,10 +7,11 @@ import test from "node:test";
 import { evalForms } from "../eval/forms.ts";
 import { score, totals } from "../eval/score.ts";
 import { signAndCheck } from "../eval/sign.ts";
-import { kindOf } from "../src/form.ts";
+import { kindOf, readForm, type Decide } from "../src/form.ts";
+import { decideFromEnv, jevDecide, readAnswer } from "../src/jev.ts";
 
 test("the forms eval: every place is found, and nothing that is not one", async () => {
-  const forms = (await evalForms()).filter((form) => !form.needsEyes);
+  const forms = (await evalForms()).filter((form) => !form.needsEyes && !form.needsModel);
   const scores = [];
   for (const form of forms) scores.push(await score(form));
   for (const one of scores) {
@@ -24,7 +25,7 @@ test("the forms eval: every place is found, and nothing that is not one", async 
 });
 
 test("the forms eval: each form signs into a clean PDF with every place filled", async () => {
-  for (const form of (await evalForms()).filter((one) => !one.needsEyes)) assert.deepEqual((await signAndCheck(form)).problems, [], form.name);
+  for (const form of (await evalForms()).filter((one) => !one.needsEyes && !one.needsModel)) assert.deepEqual((await signAndCheck(form)).problems, [], form.name);
 });
 
 test("a label says what goes on a line only when it is for a signer", () => {
@@ -47,4 +48,58 @@ test("a label says what goes on a line only when it is for a signer", () => {
     ["Owner occupied since:", undefined],
   ] as const)
     assert.equal(kindOf(label), kind, label);
+});
+
+// A stand-in for the decision model: it knows French, and reads the nearest words of each question.
+const french: Decide = async ({ questions }) => {
+  const answers: Record<string, { choice: string; probability: number }> = {};
+  for (const [name, question] of Object.entries(questions)) {
+    const nearest = /nearest first: "([^"]*)"/.exec(question.instructions)?.[1] ?? "";
+    const choice = /paraphe/i.test(nearest) ? "initials" : /signature|^vendeur/i.test(nearest) ? "signature" : /^date$|fait le/i.test(nearest) ? "date" : /^nom /i.test(nearest) ? "name" : "other";
+    answers[name] = { choice, probability: 0.93 };
+  }
+  return answers;
+};
+
+test("a decision model says what the lines are where our rules can't, and the rules stand where it is unsure or away", async () => {
+  const form = (await evalForms()).find((one) => one.name === "french")!;
+  // By rule, "Fait le", "Vendeur 2", "Nom en lettres moulees" and the box of "Paraphes" are missed.
+  const byRule = await score(form);
+  assert.equal(byRule.right, 2);
+  assert.equal((await readForm(form.bytes)).decidedBy, "rules");
+  const byModel = await score(form, french);
+  assert.deepEqual([byModel.right, byModel.expected, byModel.extra.length], [6, 6, 0]);
+  assert.equal((await readForm(form.bytes, { decide: french })).decidedBy, "model");
+  // It can also say a line our rules took is not for signing.
+  const none = await score(form, async ({ questions }) => Object.fromEntries(Object.keys(questions).map((name) => [name, { choice: "other", probability: 0.9 }])));
+  assert.equal(none.right + none.extra.length, 0);
+  // Unsure, answering nonsense, or failing: the rules' reading stands.
+  for (const weak of [
+    async ({ questions }: Parameters<Decide>[0]) => Object.fromEntries(Object.keys(questions).map((name) => [name, { choice: "other", probability: 0.4 }])),
+    async ({ questions }: Parameters<Decide>[0]) => Object.fromEntries(Object.keys(questions).map((name) => [name, { choice: "stamp", probability: 0.99 }])),
+    async () => {
+      throw new Error("down");
+    },
+  ] as Decide[]) {
+    const read = await readForm(form.bytes, { decide: weak });
+    assert.deepEqual(read.spots, (await readForm(form.bytes)).spots);
+  }
+  assert.equal((await readForm(form.bytes, { decide: async () => { throw new Error("down"); } })).decidedBy, "rules");
+});
+
+test("Jev is asked through the gateway, only when a host turns it on", async () => {
+  assert.equal(decideFromEnv({ AI_GATEWAY_API_KEY: "k" }), undefined);
+  assert.equal(decideFromEnv({ YESDOC_JEV: "1" }), undefined);
+  const sent: { url: string; init: RequestInit }[] = [];
+  const decide = decideFromEnv({ YESDOC_JEV: "1", AI_GATEWAY_API_KEY: "key" }, (async (url: string, init: RequestInit) => {
+    sent.push({ url, init });
+    return new Response(JSON.stringify({ answers: { q0: { type: "choice", choice: "signature", probability: 0.9 }, q1: { type: "choice", value: "date", probabilities: { date: 0.7 } }, q2: { nothing: true } } }));
+  }) as typeof fetch)!;
+  const answers = await decide({ state: "s", questions: { q0: { type: "choice", instructions: "i", options: { signature: "x" } } } });
+  assert.deepEqual(answers, { q0: { choice: "signature", probability: 0.9 }, q1: { choice: "date", probability: 0.7 } });
+  assert.equal(sent[0]!.url, "https://ai-gateway.vercel.sh/v1/evaluate");
+  assert.equal((sent[0]!.init.headers as Record<string, string>).authorization, "Bearer key");
+  assert.equal(JSON.parse(String(sent[0]!.init.body)).model, "typesafe-ai/jev");
+  assert.deepEqual(readAnswer({ answer: "name" }), { choice: "name", probability: 1 });
+  await assert.rejects(jevDecide({ apiKey: "k", fetch: (async () => new Response("no", { status: 500 })) as typeof fetch })({ state: "", questions: {} }));
 });

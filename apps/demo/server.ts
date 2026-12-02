@@ -18,7 +18,7 @@ import { mkdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 
-import { codeSenderFromEnv, defaultHome, demoFromEnv, fileSealKey, mailerFromEnv, SigningService, SqliteStore } from "@yesdoc/core";
+import { codeSenderFromEnv, decideFromEnv, defaultHome, demoFromEnv, fileSealKey, mailerFromEnv, SigningService, SqliteStore } from "@yesdoc/core";
 
 import { createApp } from "./src/app.ts";
 import { sqliteAccounts } from "./src/accounts.ts";
@@ -49,7 +49,7 @@ const home = defaultHome(env);
 mkdirSync(home, { recursive: true, mode: 0o700 });
 const store = new SqliteStore(join(home, "yesdoc.sqlite"));
 const sealedBy = env.YESDOC_SEALED_BY?.trim() || `the yesdoc install at ${new URL(publicUrl).host}`;
-const service = new SigningService({ store, sealKey: fileSealKey({ dir: home }), sender, demo, sealedBy, verifyUrl: `${publicUrl}/check` });
+const service = new SigningService({ store, sealKey: fileSealKey({ dir: home }), sender, demo, sealedBy, verifyUrl: `${publicUrl}/check`, decide: decideFromEnv(env) });
 
 let businessKey = env.YESDOC_BUSINESS_KEY?.trim();
 if (businessKey && businessKey.length < 12) {

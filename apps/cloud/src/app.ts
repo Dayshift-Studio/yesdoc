@@ -15,7 +15,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { ConvexHttpClient } from "convex/browser";
 
-import { codeSenderFromEnv, demoFromEnv, mailerFromEnv, pemSealKey, SigningService } from "@yesdoc/core";
+import { codeSenderFromEnv, decideFromEnv, demoFromEnv, mailerFromEnv, pemSealKey, SigningService } from "@yesdoc/core";
 import { createApp, type Assets } from "@yesdoc/demo/src/app.ts";
 
 import { ConvexStore, type ConvexCalls } from "./convex-store.ts";
@@ -48,7 +48,7 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
   // In a setting, a PEM's line breaks often arrive as the two characters \n.
   const sealKey = pemSealKey(need("YESDOC_SEAL_PEM", "Make one with apps/cloud/make-seal-key.ts.").replace(/\\n/g, "\n"));
   const sealedBy = env.YESDOC_SEALED_BY?.trim() || `the yesdoc install at ${new URL(publicUrl).host}`;
-  const service = new SigningService({ store, sealKey, sender, demo, sealedBy, verifyUrl: `${publicUrl}/check` });
+  const service = new SigningService({ store, sealKey, sender, demo, sealedBy, verifyUrl: `${publicUrl}/check`, decide: decideFromEnv(env) });
   const mailer = mailerFromEnv(env);
   const from = env.YESDOC_MAIL_FROM?.trim();
   return createApp({
