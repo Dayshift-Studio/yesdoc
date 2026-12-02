@@ -163,6 +163,8 @@ async function decided(decide: Decide, page: number, text: string, candidates: C
     batch.forEach((one, at) => {
       const answer = answers[`q${from + at}`];
       if (!answer || !(answer.choice in OPTIONS)) return;
+      // A line with no words by it is a divider or a blank to fill: the model has nothing to go on, so it is not asked to make one a place.
+      if (!one.kind && !one.words.length) return;
       // Where our rules read the label, they are right about which kind it is (the eval holds them to that): the
       // model can only say, and only when very sure, that it is not a place at all.
       if (one.kind) {
