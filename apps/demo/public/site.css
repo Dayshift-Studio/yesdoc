@@ -140,6 +140,7 @@ h1 { font-size: clamp(3.2rem, 8.7vw, 8.1rem); text-wrap: balance; font-weight: 7
 .totals .proposed dd { padding: 0 .3rem; border-radius: 3px; }
 .demo[data-stage="3"] .line.added, .demo[data-stage="1"] .line.photo { border-radius: 6px; box-shadow: -.6rem 0 0 var(--mark), .6rem 0 0 var(--mark); }
 .next[hidden] { display: none; }
+.says { display: block; margin-top: .2rem; }
 .signedby { margin-top: 1.4rem; width: min(100%, 22rem); }
 .signedby p { margin: 0; font-size: .92rem; color: var(--soft); }
 .signedby .sig { font: italic 600 1.9rem var(--serif); color: var(--blue); border-bottom: 1.5px solid var(--ink); padding: 0 .2rem .2rem; margin-bottom: .45rem; }

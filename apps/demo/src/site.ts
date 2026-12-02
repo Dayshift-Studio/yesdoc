@@ -93,7 +93,7 @@ function livingDocument(host: string): Html {
         <label class="ask">
           <input type="checkbox" name="demo-ack">
           <span>I understand the marketing costs are due whether or not the house sells.</span>
-          <span class="note flagged"><b>Sam’s assistant</b> <i>Look at this</i> Ticking this means the total above is yours to pay even if the house never sells.</span>
+          <span class="note flagged"><b>Sam’s assistant</b> <i>Look at this</i> You owe this total even if the house never sells. Your last agent only charged on a sale, so this is new for you.</span>
         </label>
 
         <div class="doc-foot" data-stages="0 1">
@@ -208,18 +208,18 @@ function chatSection({ connector, publicUrl }: SiteFacts): Html {
 function notesSection(): Html {
   return html`<section class="section reader" id="reader">
     <div class="wrap split flip">
-      <div class="margin" role="img" aria-label="An agreement with the reader's assistant's private notes beside two clauses">
+      <div class="margin" role="img" aria-label="An agreement with the reader's assistant's private notes beside three clauses">
         <div class="clause">
           <p>The listing runs for 180 days from the day you sign. It renews for a further 90 days unless you give written notice at least 30 days before it ends.</p>
-          <p class="note flagged"><b>Your assistant</b> <i>Look at this</i> You said you wanted to try for three months. This is six, and it renews itself unless you write to them a month before it ends.</p>
+          <p class="note flagged"><b>Your assistant</b> <i>Look at this</i> <span class="says">You start in Calgary on June 1 and wanted to be sold by then. This holds you until September, then renews itself. Ask for 90 days and no renewal.</span></p>
         </div>
         <div class="clause">
           <p>On a sale you pay a commission of 5% of the first $100,000 of the sale price and 3% of the balance, plus GST.</p>
-          <p class="note"><b>Your assistant</b> On a $400,000 sale this comes to $14,000 plus GST. It comes out of the sale money, not out of pocket.</p>
+          <p class="note"><b>Your assistant</b> <span class="says">At your $640,000 asking price that is $21,200 plus GST. The proposal from Hale Realty last week came to $17,900 for the same services.</span></p>
         </div>
         <div class="clause">
-          <p>You may cancel this agreement within 2 business days of signing by telling the brokerage in writing.</p>
-          <p class="note"><b>Your assistant</b> Two business days is the only no-cost way out.</p>
+          <p>If the property sells within 90 days after this agreement ends to anyone who viewed it during the listing, the commission is still payable.</p>
+          <p class="note flagged"><b>Your assistant</b> <i>Look at this</i> <span class="says">Your neighbours, the Lees, have already asked about buying. If they view it during the listing, you owe the full commission even if they buy after you leave. Ask to have them named as an exception.</span></p>
         </div>
       </div>
       <div class="lede">
