@@ -187,10 +187,16 @@ input.qty { width: 70px; }
 .totals { margin: 12px 0 0 auto; max-width: 260px; font-variant-numeric: tabular-nums; }
 .totals div { display: flex; justify-content: space-between; gap: 16px; padding: 2px 0; }
 .totals .total { border-top: 2px solid currentColor; margin-top: 4px; padding-top: 6px; font-weight: 700; font-size: 16px; }
-.note { margin: 6px 0 10px; padding: 6px 10px; border-radius: var(--border-radius-md, 8px); font-size: 13px; background: var(--color-background-info, light-dark(#eaf1fb, #1f2a3a)); }
-.note.attention { background: var(--color-background-warning, light-dark(#fdf3d7, #3a3018)); }
-.note .who { display: block; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 2px; }
+.note { margin: 4px 0 8px; padding: 2px 0 2px 10px; font-size: 12.5px; line-height: 1.4; border-left: 2px solid var(--color-border-secondary, light-dark(#c9c4b6, #55554f)); color: var(--color-text-secondary, light-dark(#4d5361, #b9b8b2)); }
+.note.attention { border-left-color: var(--color-border-warning, #d9a441); color: inherit; }
+.note .who { display: block; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 1px; }
+.note .on { font-weight: 600; }
 .note p { margin: 0; }
+/* On a wide card the notes sit in the margin beside their part, like comments. */
+@media (min-width: 620px) {
+  .noted .block { display: grid; grid-template-columns: minmax(0, 1fr) 190px; column-gap: 18px; align-items: start; }
+  .noted .block .side .note { margin-top: 2px; }
+}
 .foot { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
 button { font: inherit; font-weight: 600; cursor: pointer; border: 0; border-radius: var(--border-radius-md, 8px); padding: 8px 14px; color: var(--color-text-inverse, light-dark(#fff, #16203a)); background: var(--color-background-inverse, light-dark(#16203a, #ecebe6)); }
 button[disabled] { opacity: .45; cursor: default; }
@@ -231,15 +237,18 @@ const SCRIPT = `
     points.forEach(function (point) { ul.appendChild(el("li", "", point)); });
     return ul;
   }
-  /** The reader's assistant's notes on a part or line, to set under it. */
-  function notesOn(id) {
+  /** The reader's assistant's notes on a part or line. "about" names a line inside a part. */
+  function notesOn(id, about) {
     var list = view && view.notes && view.notes.at && view.notes.at[id];
     var box = document.createDocumentFragment();
     if (!Array.isArray(list)) return box;
     list.forEach(function (one) {
       var note = el("div", "note" + (one.flag === "attention" ? " attention" : ""));
-      note.appendChild(el("span", "who", one.flag === "attention" ? "Your assistant · look at this" : "Your assistant"));
-      note.appendChild(el("p", "", one.note));
+      note.appendChild(el("span", "who", one.flag === "attention" ? "Look at this" : "Note"));
+      var words = el("p");
+      if (about) words.appendChild(el("span", "on", about + ": "));
+      words.appendChild(document.createTextNode(one.note));
+      note.appendChild(words);
       box.appendChild(note);
     });
     return box;
@@ -282,9 +291,7 @@ const SCRIPT = `
         }
       }
       box.appendChild(row(item));
-      box.appendChild(notesOn(item.id));
     });
-    part.items.forEach(function (item) { if (groups[item.group] && item.pick === "one") box.insertBefore(notesOn(item.id), groups[item.group].nextSibling); });
     return box;
   }
   function picker(item) {
@@ -407,19 +414,23 @@ const SCRIPT = `
     }
     var lastLines = null;
     v.parts.forEach(function (part) { if (part.kind === "lines") lastLines = part; });
+    root.classList.toggle("noted", Boolean(v.notes));
     if (v.notes && v.notes.summary) {
       var sum = el("div", "note");
-      sum.appendChild(el("span", "who", "Your assistant · private to you"));
+      sum.appendChild(el("span", "who", "Your assistant, private to you"));
       sum.appendChild(el("p", "", v.notes.summary));
       root.appendChild(sum);
     }
     v.parts.forEach(function (part) {
       if (part.hidden) return;
-      if (part.kind === "heading") root.appendChild(el("h2", "", part.text));
-      else if (part.kind === "text") root.appendChild(el("p", "", part.text));
-      else if (part.kind === "notice") root.appendChild(el("p", "notice", part.text));
+      var block = el("div", "block");
+      var main = el("div", "main");
+      var side = el("div", "side");
+      if (part.kind === "heading") main.appendChild(el("h2", "", part.text));
+      else if (part.kind === "text") main.appendChild(el("p", "", part.text));
+      else if (part.kind === "notice") main.appendChild(el("p", "notice", part.text));
       else if (part.kind === "lines") {
-        root.appendChild(lines(part));
+        main.appendChild(lines(part));
         if (part === lastLines && Array.isArray(v.totals)) {
           var totals = el("div", "totals");
           v.totals.forEach(function (rowOf) {
@@ -428,11 +439,15 @@ const SCRIPT = `
             line.appendChild(el("span", "", rowOf.value));
             totals.appendChild(line);
           });
-          root.appendChild(totals);
+          main.appendChild(totals);
         }
-      } else if (part.kind === "schedule") root.appendChild(schedule(part));
-      else root.appendChild(ask(part));
-      root.appendChild(notesOn(part.id));
+        part.items.forEach(function (item) { side.appendChild(notesOn(item.id, item.text.split(":")[0])); });
+      } else if (part.kind === "schedule") main.appendChild(schedule(part));
+      else main.appendChild(ask(part));
+      side.appendChild(notesOn(part.id));
+      block.appendChild(main);
+      block.appendChild(side);
+      root.appendChild(block);
     });
     if (v.closed) {
       Array.prototype.forEach.call(root.querySelectorAll("input"), function (node) { node.disabled = true; });
