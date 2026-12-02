@@ -481,6 +481,7 @@ export function createApp(options: AppOptions) {
         error: said.error,
         info: said.info,
         assistant: notesView.atSigning({ docId, from: frozen.from.name, notes: noted }),
+        changes: state.change && state.signed ? (await service.changeOrder(docId))?.changes : undefined,
       }),
     });
   }

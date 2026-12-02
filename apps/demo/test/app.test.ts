@@ -472,10 +472,14 @@ test("after signing, the business proposes a change and the signer signs it on t
   assert.match(page, /The total you signed was <strong>\$1,732\.50<\/strong>/);
   assert.match(page, new RegExp(`href="/d/${docId}/signed/1\\.pdf">version 1, which you signed</a>, stands`));
   assert.match(page, /Drone footage of the lot <em class="changed">New<\/em>/);
+  // The ask is part of the document, under the change, with one button: no banner, no second bar.
+  assert.doesNotMatch(page, /whats-new|class="next"/);
+  assert.ok(page.indexOf('class="agree-change"') > page.indexOf("Drone footage of the lot"));
+  assert.equal(page.split("Agree and sign").length, 2);
   assert.match(page, /value="pkg-premium" checked/);
   assert.match(page, /name="field\.keys" value="2"/);
   assert.match(page, /\$1,995\.00/);
-  assert.match(page, /Continue to sign the change/);
+  assert.match(page, /Agree and sign/);
   // Version 1 is still the sealed agreement.
   assert.equal(sha256(new Uint8Array(await (await get(`/d/${docId}/sealed.pdf`)).arrayBuffer())), first);
   const data = (await (await get(`/d/${docId}/doc.json`)).json()) as any;
@@ -587,7 +591,7 @@ test("after signing, the business invoices and records the payment, and the same
   lines.items.push({ id: "drone", text: "Drone footage of the lot", qty: 1, unitCents: 25000 });
   await post(`/business/d/${docId}/change`, { json: JSON.stringify(doc), note: "From above", send: "1" }, "business");
   page = await (await get(`/d/${docId}`)).text();
-  assert.match(page, /Continue to sign the change/);
+  assert.match(page, /Agree and sign/);
   assert.match(page, /Invoices and payments/);
 });
 
