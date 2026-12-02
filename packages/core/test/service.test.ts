@@ -494,3 +494,61 @@ test("a document with no priced lines can be invoiced for any amount", async () 
   assert.ok(!words.includes("Signed total"));
   assert.ok(words.includes("Invoiced so far"));
 });
+
+test("the reader asks for a change; the business makes it as asked, or replies in words", async () => {
+  const { service, lastCode } = setup();
+  const { docId } = await service.create(draft, "First estimate");
+  const { doc } = await service.doc(docId);
+  await assert.rejects(service.ask(docId, { text: "  " }), fails("ask_empty"));
+  await assert.rejects(service.ask(docId, { text: "Cheaper?", about: "nope" }), fails("ask_about"));
+  await assert.rejects(service.ask(docId, { text: "Me instead", wanted: { ...doc, to: { name: "Someone else" } } }), fails("ask_parties"));
+  await assert.rejects(service.ask(docId, { text: "Same", wanted: doc }), fails("unchanged"));
+
+  // Words only: the business can't accept it as is, only revise or decline.
+  assert.deepEqual(await service.ask(docId, { text: "Can you start on a Saturday?" }), { r: 1 });
+  await assert.rejects(service.acceptAsk(docId, 1), fails("ask_words"));
+  await assert.rejects(service.replyToAsk(docId, 1, ""), fails("note_needed"));
+  await service.replyToAsk(docId, 1, "We don't work weekends.");
+  await assert.rejects(service.replyToAsk(docId, 1, "Again"), fails("ask_answered"));
+
+  // With the document as wanted: accepted, it becomes the next revision.
+  const wanted = structuredClone(doc);
+  const lines = wanted.parts.find((part) => part.kind === "lines")!;
+  if (lines.kind === "lines") lines.items[0]!.unitCents = 8500;
+  assert.deepEqual(await service.ask(docId, { text: "Could labour be $85 an hour?", about: "labour", wanted }), { r: 2 });
+  const asked = await service.asked(docId, 2);
+  assert.deepEqual(asked.changes?.map((c) => c.at), ["labour"]);
+  assert.deepEqual(await service.acceptAsk(docId, 2), { rev: 2 });
+  let state = await service.state(docId);
+  assert.deepEqual(
+    state.asks.map((one) => [one.r, one.about, one.answered?.how]),
+    [
+      [1, undefined, "replied"],
+      [2, "labour", "revised"],
+    ],
+  );
+  const last = state.nodes.at(-1);
+  assert.equal(last?.kind === "revised" ? last.note : undefined, "Changed as you asked: Could labour be $85 an hour?");
+  await assert.rejects(service.acceptAsk(docId, 2), fails("ask_answered"));
+
+  // After signing, accepting an ask proposes a change order.
+  await service.freeze(docId, 2, {});
+  const request = await service.requestCode(docId, 1);
+  await service.sign(docId, { challengeId: request.challengeId, code: lastCode(), typedName: "Sam Rivera", mark, agree: true });
+  const now = (await service.doc(docId)).doc;
+  const plus = structuredClone(now);
+  plus.parts.push({ kind: "text", id: "warranty", text: "Two years on parts." });
+  assert.deepEqual(await service.ask(docId, { text: "Please put the warranty in writing.", wanted: plus }), { r: 3 });
+  assert.deepEqual(await service.acceptAsk(docId, 3, "Added the warranty."), { rev: 3, k: 1 });
+  state = await service.state(docId);
+  assert.deepEqual([state.change?.k, state.asks.at(-1)?.answered?.how], [1, "proposed"]);
+});
+
+test("only a few asks can wait at once", async () => {
+  const { service } = setup();
+  const { docId } = await service.create(draft);
+  for (let i = 1; i <= 5; i++) await service.ask(docId, { text: `Ask ${i}` });
+  await assert.rejects(service.ask(docId, { text: "One more" }), fails("asks_waiting"));
+  await service.replyToAsk(docId, 1, "No.");
+  assert.deepEqual(await service.ask(docId, { text: "One more" }), { r: 6 });
+});

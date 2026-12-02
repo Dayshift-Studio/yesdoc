@@ -35,6 +35,15 @@
 //   voidInvoice    "invoice.voided"    the business takes back an unpaid invoice
 //   recordPayment  "payment.received"  the business records a payment on invoice i
 //
+// Either before or after signing, the reader can ask for a change. An ask is
+// words, and may carry the document as the reader (or their assistant)
+// would have it. Only the business can make the change.
+//
+//   ask            "asked"             the reader asks for change r
+//   acceptAsk      "revised" or "change.proposed", carrying `answers: r`
+//   replyToAsk     "ask.replied"       the business answers in words instead:
+//                                      no, or what it did about it
+//
 // Who may call which step (the business, the signer, a link holder) is the
 // host's call; the service does not check it.
 
@@ -120,6 +129,24 @@ export type Invoice = {
   payments: { p: number; at: string; amountCents: number; note?: string; sealed: string }[];
 };
 
+/** A change the reader asked for. */
+export type Ask = {
+  r: number;
+  at: string;
+  text: string;
+  /** The id of the part or line it is about. */
+  about?: string;
+  /** The document as the reader would have it, kept as a blob. */
+  draft?: string;
+  /** The revision it was asked against. */
+  rev: number;
+  /** How the business answered: by a revision or change order, or no. */
+  answered?: { at: string; how: "revised" | "proposed"; rev: number } | { at: string; how: "replied"; note: string };
+};
+
+/** At most this many asks can wait for an answer at once. */
+export const OPEN_ASKS = 5;
+
 export type DocState = {
   docId: string;
   status: DocStatus;
@@ -146,6 +173,8 @@ export type DocState = {
   paidCents: number;
   payments: number;
   nodes: DocNode[];
+  /** Every change the reader asked for, answered or not. */
+  asks: Ask[];
   head: LogLine;
 };
 
@@ -233,7 +262,7 @@ export class SigningService {
 
   /** The business sends a new revision before signing. A version frozen
    * from the old revision is thrown away: the signer starts again. */
-  async revise(docId: string, input: DocInput | DraftInput, note: string): Promise<{ rev: number }> {
+  async revise(docId: string, input: DocInput | DraftInput, note: string, answering?: number): Promise<{ rev: number }> {
     if (typeof note !== "string" || !note.trim())
       throw new YesdocError("note_needed", "Say in a line what changed, so the signer knows why there is a new revision.");
     const state = await this.state(docId);
@@ -249,13 +278,14 @@ export class SigningService {
       draft,
       note: note.trim(),
       ...(state.version ? { discards: state.version.n } : {}),
+      ...openAsk(state, answering),
     });
     return { rev };
   }
 
   /** The business proposes a change to a signed document. The signed
    * version stands until the signer signs the change. */
-  async proposeChange(docId: string, input: DocInput | DraftInput, note: string): Promise<{ k: number; rev: number }> {
+  async proposeChange(docId: string, input: DocInput | DraftInput, note: string, answering?: number): Promise<{ k: number; rev: number }> {
     if (typeof note !== "string" || !note.trim())
       throw new YesdocError("note_needed", "Say in a line what the change is for, so the signer knows why they are asked to sign again.");
     const state = await this.state(docId);
@@ -265,8 +295,89 @@ export class SigningService {
     if (draft === state.signed.draft) throw new YesdocError("unchanged", "This is the same as the signed agreement.");
     const k = state.changes + 1;
     const rev = state.lastRev + 1;
-    await this.append(state, "change.proposed", { k, rev, draft, note: note.trim(), changes: state.signed.n });
+    await this.append(state, "change.proposed", { k, rev, draft, note: note.trim(), changes: state.signed.n, ...openAsk(state, answering) });
     return { k, rev };
+  }
+
+  /** The reader asks the business for a change, in words, optionally with
+   * the document as they would have it. Answers the reader can give on the
+   * page are not asks: the host should apply those instead (see `room`). */
+  async ask(docId: string, input: { text: string; about?: string; wanted?: Doc | string }): Promise<{ r: number }> {
+    const text = typeof input?.text === "string" ? input.text.replace(/\r\n/g, "\n").trim() : "";
+    if (!text) throw new YesdocError("ask_empty", "Say in words what you would like changed.");
+    if (text.length > 2000) throw new YesdocError("ask_long", "An ask is up to 2,000 characters.");
+    const { doc, state } = await this.doc(docId);
+    if (state.asks.filter((one) => !one.answered).length >= OPEN_ASKS)
+      throw new YesdocError("asks_waiting", `${OPEN_ASKS} asks are already waiting for ${doc.from.name}. Wait for an answer before asking again.`);
+    const about = input.about === undefined || input.about === "" ? undefined : String(input.about);
+    if (about !== undefined && !anchorIds(doc).has(about)) throw new YesdocError("ask_about", `There is no part or line "${about}" in this document.`);
+    const draft = input.wanted === undefined || input.wanted === "" ? undefined : await this.keepWanted(docId, input.wanted);
+    const r = state.asks.length + 1;
+    await this.append(state, "asked", { r, text, rev: state.rev, ...(about ? { about } : {}), ...(draft ? { draft } : {}) });
+    return { r };
+  }
+
+  /** Keeps the document as the reader would have it, without asking for it
+   * yet, so the reader can look it over and send the ask themselves. Takes
+   * the document, or the hash an earlier call returned. Returns the hash. */
+  async keepWanted(docId: string, wanted: Doc | string): Promise<string> {
+    const { doc, state } = await this.doc(docId);
+    let want: Doc;
+    if (typeof wanted === "string") {
+      if (!/^[0-9a-f]{64}$/.test(wanted) || !(await this.store.getBlob(wanted))) throw new YesdocError("ask_gone", "That written-out change is not here any more. Ask your assistant to write it again.");
+      want = await this.readDoc(wanted);
+      if (want.id !== docId) throw new YesdocError("ask_gone", "That written-out change is for another document.");
+    } else want = { ...wanted, id: docId };
+    // A reader can ask about the terms, not about who the document is from, to, or signed by.
+    for (const key of ["from", "to", "signers", "currency"] as const)
+      if (JSON.stringify(want[key]) !== JSON.stringify(doc[key]))
+        throw new YesdocError("ask_parties", `An ask can't change "${key}". Only the parts, the title, the date and the tax can be asked about.`);
+    const draft = await this.keepDraft(docId, want);
+    if (draft === state.draft) throw new YesdocError("unchanged", "That is the document as it already reads.");
+    return draft;
+  }
+
+  /** A written-out change kept by keepWanted, and what it changes. */
+  async wanted(docId: string, sha: string): Promise<{ wanted: Doc; changes: Change[] }> {
+    await this.keepWanted(docId, sha);
+    const { doc } = await this.doc(docId);
+    const wanted = await this.readDoc(sha);
+    return { wanted, changes: changes(doc, wanted) };
+  }
+
+  /** The document as the reader asked for it in ask r, if they gave one. */
+  async asked(docId: string, r: number): Promise<{ ask: Ask; wanted?: Doc; changes?: Change[] }> {
+    const { doc, state } = await this.doc(docId);
+    const ask = state.asks.find((one) => one.r === r);
+    if (!ask) throw new YesdocError("not_found", `No ask ${r} on ${docId}`);
+    if (!ask.draft) return { ask };
+    const wanted = await this.readDoc(ask.draft);
+    return { ask, wanted, changes: changes(doc, wanted) };
+  }
+
+  /** The business makes the change the reader asked for, as they asked
+   * for it: a revision before signing, a change order after. */
+  async acceptAsk(docId: string, r: number, note?: string): Promise<{ rev: number; k?: number }> {
+    const { ask, wanted } = await this.asked(docId, r);
+    if (ask.answered) throw new YesdocError("ask_answered", `Ask ${r} was already answered.`);
+    if (!wanted) throw new YesdocError("ask_words", "This ask is in words only. Revise the document to answer it.");
+    const said = oneLine(note) ?? `Changed as you asked: ${ask.text.replace(/\s+/g, " ").slice(0, 200)}`;
+    const state = await this.state(docId);
+    if (state.status === "signed") return this.proposeChange(docId, wanted, said, r);
+    if (state.change) throw new YesdocError("change_open", `Change order ${state.change.k} is waiting. Revise it instead.`);
+    return this.revise(docId, wanted, said, r);
+  }
+
+  /** The business answers ask r in words instead of making the change as
+   * asked: no, or what it did instead. The reader sees the reply. */
+  async replyToAsk(docId: string, r: number, note: string): Promise<void> {
+    const reason = oneLine(note);
+    if (!reason) throw new YesdocError("note_needed", "Say in a line what you did about it, or why not, so the reader knows where they stand.");
+    const state = await this.state(docId);
+    const ask = state.asks.find((one) => one.r === r);
+    if (!ask) throw new YesdocError("not_found", `No ask ${r} on ${docId}`);
+    if (ask.answered) throw new YesdocError("ask_answered", `Ask ${r} was already answered.`);
+    await this.append(state, "ask.replied", { r, note: reason });
   }
 
   /** The business takes an unsigned change order back. The signed version stands as it did. */
@@ -728,7 +839,7 @@ export function fold(docId: string, lines: LogLine[]): DocState {
   for (const line of lines) {
     const d = line.data;
     if (line.kind === "sent") {
-      state = { docId, status: "open", rev: 1, draft: d.draft as string, lastRev: 1, lastN: 0, codes: 0, changes: 0, invoices: [], invoicedCents: 0, paidCents: 0, payments: 0, nodes: [] };
+      state = { docId, status: "open", rev: 1, draft: d.draft as string, lastRev: 1, lastN: 0, codes: 0, changes: 0, invoices: [], invoicedCents: 0, paidCents: 0, payments: 0, nodes: [], asks: [] };
       drafts.set(1, state.draft);
       state.nodes.push({ kind: "sent", seq: line.seq, at: line.at, rev: 1, ...(d.note ? { note: d.note as string } : {}) });
       continue;
@@ -743,6 +854,10 @@ export function fold(docId: string, lines: LogLine[]): DocState {
         state.status = "open";
         state.version = undefined;
         state.codes = 0;
+        if (typeof d.answers === "number") {
+          const ask = state.asks.find((one) => one.r === d.answers);
+          if (ask) ask.answered = { at: line.at, how: line.kind === "revised" ? "revised" : "proposed", rev: state.rev };
+        }
         if (line.kind === "revised") {
           if (state.change) state.change.rev = state.rev;
           state.nodes.push({ kind: "revised", seq: line.seq, at: line.at, rev: state.rev, note: d.note as string });
@@ -763,6 +878,21 @@ export function fold(docId: string, lines: LogLine[]): DocState {
         state.codes = 0;
         state.nodes.push({ kind: "withdrawn", seq: line.seq, at: line.at, k: d.k as number });
         break;
+      case "asked":
+        state.asks.push({
+          r: d.r as number,
+          at: line.at,
+          text: d.text as string,
+          rev: d.rev as number,
+          ...(d.about ? { about: d.about as string } : {}),
+          ...(d.draft ? { draft: d.draft as string } : {}),
+        });
+        break;
+      case "ask.replied": {
+        const ask = state.asks.find((one) => one.r === d.r);
+        if (ask) ask.answered = { at: line.at, how: "replied", note: d.note as string };
+        break;
+      }
       case "frozen":
         state.lastN = d.n as number;
         state.version = { n: d.n as number, fingerprint: d.fingerprint as string, pdf: d.pdf as string, rev: d.rev as number };
@@ -845,6 +975,20 @@ function cents(value: unknown, what: string): number {
 }
 
 /** A note of one line, or nothing. */
+/** `answers: r` for a log line, if r is an ask still waiting. */
+function openAsk(state: DocState, r: number | undefined): { answers?: number } {
+  if (r === undefined) return {};
+  const ask = state.asks.find((one) => one.r === r);
+  if (!ask) throw new YesdocError("not_found", `No ask ${r} on ${state.docId}`);
+  if (ask.answered) throw new YesdocError("ask_answered", `Ask ${r} was already answered.`);
+  return { answers: r };
+}
+
+/** The ids an ask can be about: parts, and the lines inside them. */
+function anchorIds(doc: Doc): Set<string> {
+  return new Set(doc.parts.flatMap((part) => [part.id, ...(part.kind === "lines" ? part.items.map((item) => item.id) : [])]));
+}
+
 function oneLine(value: unknown): string | undefined {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== "string" || value.length > 500) throw new YesdocError("bad_note", "A note is up to 500 characters.");

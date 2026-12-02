@@ -189,6 +189,13 @@ The rules:
 
 If the sender revises the document after you read it, your notes stay, and the ones on parts that changed are marked as written before the change. Read it again and leave notes again.
 
+### When your person wants something different
+
+Call \`write_out_change\` at \`${publicUrl}/mcp/reader\` with the link, your person's ask in their words (\`text\`), and \`wanted\`: the whole agreement as read, with the change made. Keep \`from\`, \`to\`, \`signers\` and \`currency\` as they are.
+
+- If the change only makes choices the sender already allows (an optional line on or off, one line of a group, a quantity in range, an answer to a question), you get a link that opens the agreement with those choices made. There is nothing to ask.
+- Otherwise you get a link where your person reads exactly what would change and decides whether to ask the sender for it. **You never send the ask.** If the sender makes the change, it comes back as a new revision for your person to read and sign.
+
 ## After signing
 
 The link stays alive. The business can propose a change order (the signed version stands until the signer signs the change), send invoices under the signed total and record payments. Each step has its own sealed PDF, and \`doc.json\` shows all of it. Anyone can check a sealed PDF at ${publicUrl}/check.
