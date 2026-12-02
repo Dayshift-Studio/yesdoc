@@ -48,7 +48,9 @@ export const search: Search = async (model, { system, say }): Promise<Found> => 
       if (block.type === "text") found.text += block.text;
       if (block.type === "web_search_tool_result" && Array.isArray(block.content)) for (const result of block.content) found.urls.push(result.url);
     }
-    found.searches += response.usage.server_tool_use?.web_search_requests ?? 0;
+    // Counted from the calls themselves, or from usage where that says more.
+    const calls = response.content.filter((block) => block.type === "server_tool_use" && block.name === "web_search").length;
+    found.searches += Math.max(calls, response.usage.server_tool_use?.web_search_requests ?? 0);
     found.inTokens += response.usage.input_tokens;
     found.outTokens += response.usage.output_tokens;
     found.stop = response.stop_reason;
