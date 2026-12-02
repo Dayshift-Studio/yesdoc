@@ -20,6 +20,7 @@ import {
 } from "@yesdoc/core";
 import { OWNER, type Account, type Accounts } from "@yesdoc/demo/src/accounts.ts";
 import type { DocIndex } from "@yesdoc/demo/src/docs.ts";
+import type { OAuthClient, OAuthCode, OAuthGrant, OAuthStore, OAuthToken } from "@yesdoc/demo/src/oauth.ts";
 import type { Proposal, Proposals } from "@yesdoc/demo/src/proposals.ts";
 import type { NoteSet, ReaderNotes } from "@yesdoc/demo/src/notes.ts";
 import type { WaitingSend, WaitingSends } from "@yesdoc/demo/src/sends.ts";
@@ -170,6 +171,23 @@ export class ConvexStore implements Store {
       get: async (id) => read(await this.ask<Kept | null>("getProposal", { id })),
       waiting: async (limit, owner) => (await this.ask<Kept[]>("waitingProposals", { limit, owner })).map((row) => read(row)!),
       settle: (id, status, sentDocId) => this.tell<boolean>("settleProposal", lean({ id, status, sentDocId })),
+    };
+  }
+
+  oauth(): OAuthStore {
+    return {
+      addClient: async ({ id, name, redirectUris, createdAt }) => void (await this.tell("addOAuthClient", { client: { id, name, redirectUris, createdAt } })),
+      client: async (id) => (await this.ask<OAuthClient | null>("getOAuthClient", { id })) ?? undefined,
+      countClientsSince: (since) => this.ask<number>("countOAuthClients", { since }),
+      putCode: async ({ hash, clientId, account, redirectUri, challenge, resource, expiresAt }) =>
+        void (await this.tell("putOAuthCode", { code: lean({ hash, clientId, account, redirectUri, challenge, resource, expiresAt }) })),
+      useCode: async (hash, now) => (await this.tell<OAuthCode | null>("useOAuthCode", { hash, now })) ?? undefined,
+      putToken: async ({ hash, kind, clientId, account, grant, createdAt, expiresAt }) =>
+        void (await this.tell("putOAuthToken", { token: { hash, kind, clientId, account, grant, createdAt, expiresAt } })),
+      access: async (hash, now) => (await this.ask<OAuthToken | null>("getOAuthAccess", { hash, now })) ?? undefined,
+      useRefresh: async (hash, now) => (await this.tell<OAuthToken | null>("useOAuthRefresh", { hash, now })) ?? undefined,
+      grants: (account, now) => this.ask<OAuthGrant[]>("listOAuthGrants", { account, now }),
+      endGrant: async (account, grant) => void (await this.tell("endOAuthGrant", { account, grant })),
     };
   }
 

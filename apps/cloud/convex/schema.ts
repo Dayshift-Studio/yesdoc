@@ -83,4 +83,28 @@ export default defineSchema({
   })
     .index("by_key", ["keyHash"])
     .index("by_doc", ["docId", "createdAt"]),
+  /** The connector's OAuth side: assistants that registered, codes a business approved, and tokens. Only hashes of codes and tokens. */
+  hostOAuthClients: defineTable({ id: v.string(), name: v.string(), redirectUris: v.array(v.string()), createdAt: v.string() })
+    .index("by_client", ["id"])
+    .index("by_created", ["createdAt"]),
+  hostOAuthCodes: defineTable({
+    hash: v.string(),
+    clientId: v.string(),
+    account: v.string(),
+    redirectUri: v.string(),
+    challenge: v.string(),
+    resource: v.optional(v.string()),
+    expiresAt: v.string(),
+  }).index("by_hash", ["hash"]),
+  hostOAuthTokens: defineTable({
+    hash: v.string(),
+    kind: v.union(v.literal("access"), v.literal("refresh")),
+    clientId: v.string(),
+    account: v.string(),
+    grant: v.string(),
+    createdAt: v.string(),
+    expiresAt: v.string(),
+  })
+    .index("by_hash", ["hash"])
+    .index("by_account", ["account", "grant"]),
 });
