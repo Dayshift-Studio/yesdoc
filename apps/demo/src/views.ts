@@ -112,19 +112,6 @@ export function billing(state: DocState, currency: string, options: { business?:
     </ol>`;
 }
 
-export function home(): Html {
-  return html`<section class="card narrow">
-    <h1>Send a link, not a PDF.</h1>
-    <p>This is a yesdoc install. A business writes a document here and sends its client one link. The client reads it, makes their choices, signs with a one-time code, and both sides keep a sealed PDF.</p>
-    <p class="actions">
-      <a class="button" href="/business">I'm the business</a>
-      <a class="button quiet" href="/check">Check a sealed PDF</a>
-    </p>
-    <p class="hint">Got a link from a business? Open that link to read and sign your document.</p>
-    <p class="hint">Working with an AI assistant? Point it at <a href="/llms.txt">/llms.txt</a>: it can write the document for you.</p>
-  </section>`;
-}
-
 /** One part in plain words, for the sender reading it over. */
 function readOver(part: Doc["parts"][number], currency: string): Html {
   switch (part.kind) {

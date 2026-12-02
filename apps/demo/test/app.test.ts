@@ -594,6 +594,18 @@ test("an agent finds what this install is, the schema at its address, and a samp
   const sample = (await (await get("/sample.json")).json()) as any;
   assert.deepEqual(check({ ...sample, id: "sample" }), []);
 
+  // The front page says what yesdoc is, serves its own files, and offers only what this install does.
+  const front = await (await get("/")).text();
+  assert.match(front, /The agreement doesn’t end at the signature\./);
+  assert.match(front, /data-demo/);
+  assert.doesNotMatch(front, /\/api\/send|Copy the prompt/);
+  for (const [file, type] of [["site.css", /^text\/css/], ["site.js", /^text\/javascript/], ["icon.svg", /^image\/svg/], ["bricolage.woff2", /^font\/woff2/], ["og.png", /^image\/png/]] as const) {
+    const got = await get(`/static/${file}`);
+    assert.equal(got.status, 200, file);
+    assert.match(got.headers.get("content-type")!, type);
+    assert.ok((await got.arrayBuffer()).byteLength > 200, file);
+  }
+
   // Only the front page may be listed by a search engine. A document's page never is.
   assert.doesNotMatch(await (await get("/")).text(), /noindex/);
   assert.match(await (await get("/check")).text(), /noindex/);

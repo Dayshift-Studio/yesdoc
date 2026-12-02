@@ -59,6 +59,7 @@ import * as notesView from "./notes-view.ts";
 import { cents, docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, sampleDoc, sampleFields, type Fields } from "./draft-form.ts";
 import { page, type PageOptions } from "./html.ts";
 import type { WaitingSends } from "./sends.ts";
+import { sitePage } from "./site.ts";
 import * as views from "./views.ts";
 
 export type AppOptions = {
@@ -121,7 +122,7 @@ class HttpError extends Error {
 
 const HEADERS = {
   "Content-Security-Policy":
-    "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'self'",
+    "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'self'",
   "X-Content-Type-Options": "nosniff",
   // A document's address is its key, so it must never travel in a Referer.
   "Referrer-Policy": "no-referrer",
@@ -133,6 +134,15 @@ export const STATIC: Record<string, string> = {
   "live.js": "text/javascript; charset=utf-8",
   "sign.js": "text/javascript; charset=utf-8",
   "check.js": "text/javascript; charset=utf-8",
+  "site.css": "text/css; charset=utf-8",
+  "site.js": "text/javascript; charset=utf-8",
+  "icon.svg": "image/svg+xml",
+};
+
+/** Files that are not text: the front page's typeface and the picture shown when its link is shared. */
+export const BINARY: Record<string, string> = {
+  "bricolage.woff2": "font/woff2",
+  "og.png": "image/png",
 };
 
 /** @yesdoc/verify as the browser loads it: the same source, with the types
@@ -148,13 +158,16 @@ export async function verifyModules(): Promise<Map<string, string>> {
 }
 
 /** Everything the app would otherwise read from disk as it runs. */
-export type Assets = { static: Record<string, string>; verify: Record<string, string>; schema: string };
+export type Assets = { static: Record<string, string>; verify: Record<string, string>; schema: string; /** The files in BINARY, as base64. */ binary?: Record<string, string> };
 
 export async function readAssets(): Promise<Assets> {
   const files: Record<string, string> = {};
   for (const name of Object.keys(STATIC)) files[name] = await readFile(new URL(`../public/${name}`, import.meta.url), "utf8");
+  const binary: Record<string, string> = {};
+  for (const name of Object.keys(BINARY)) binary[name] = await readFile(new URL(`../public/${name}`, import.meta.url), "base64");
   return {
     static: files,
+    binary,
     verify: Object.fromEntries(await verifyModules()),
     schema: await readFile(new URL(import.meta.resolve("@yesdoc/schema/yesdoc.schema.json")), "utf8"),
   };
@@ -1244,13 +1257,17 @@ export function createApp(options: AppOptions) {
     // Open to anyone.
     if (method === "GET") {
       if (path === "/health") return send(ctx, 200, "text/plain; charset=utf-8", "ok");
-      if (path === "/") return show(ctx, 200, { title: "Send a link, not a PDF", side: "public", index: true, body: views.home() });
+      if (path === "/") return send(ctx, 200, "text/html; charset=utf-8", sitePage(facts()));
       if (path === "/llms.txt") return send(ctx, 200, "text/plain; charset=utf-8", llmsTxt(facts()), PUBLIC);
       if (path === "/agents.md") return send(ctx, 200, "text/markdown; charset=utf-8", agentsMd(facts()), PUBLIC);
       if (path === "/robots.txt") return send(ctx, 200, "text/plain; charset=utf-8", robotsTxt(), PUBLIC);
       if (path === "/sample.json") return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(sampleDoc(today()), null, 2), PUBLIC);
       if (path === "/schema/v1.json") return send(ctx, 200, "application/schema+json; charset=utf-8", await schemaFile, PUBLIC);
       if ((m = at(`/api/send/(${TOKEN})`))) return openSendStatus(ctx, m[1]!);
+      if ((m = at("/static/([a-z0-9.]+)")) && BINARY[m[1]!]) {
+        const body = assets?.binary ? Buffer.from(assets.binary[m[1]!]!, "base64") : await readFile(new URL(`../public/${m[1]}`, import.meta.url));
+        return send(ctx, 200, BINARY[m[1]!]!, body, { "Cache-Control": "public, max-age=604800" });
+      }
       if ((m = at("/static/([a-z.]+)")) && STATIC[m[1]!]) {
         const body = assets ? assets.static[m[1]!]! : await readFile(new URL(`../public/${m[1]}`, import.meta.url));
         return send(ctx, 200, STATIC[m[1]!]!, body, { "Cache-Control": "no-cache" });
