@@ -15,6 +15,7 @@ import { appendLog, canonical, fileSealKey, fingerprint, GENESIS, LogConflict, n
 import { OWNER } from "@yesdoc/demo/src/accounts.ts";
 import { sampleDoc } from "@yesdoc/demo/src/draft-form.ts";
 import type { Proposal } from "@yesdoc/demo/src/proposals.ts";
+import { holdsNotes } from "@yesdoc/demo/test/notes-store.ts";
 import { verifyPdf } from "@yesdoc/verify";
 
 import schema from "../convex/schema.ts";
@@ -205,6 +206,8 @@ test("documents and proposals are listed per business, and waiting sends are kep
   assert.equal((await sends.byStatus(sha("s")))!.docId, "d1");
   assert.equal(await sends.byStatus(sha("s2")), undefined);
 });
+
+test("notes a reader's assistant left are started under a cap, kept, replaced and forgotten", () => holdsNotes(fresh().readerNotes()));
 
 test("a whole document on Convex: sent, answered, signed and sealed", async (t) => {
   const home = mkdtempSync(join(tmpdir(), "yesdoc-cloud-"));

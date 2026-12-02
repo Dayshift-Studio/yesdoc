@@ -324,3 +324,45 @@ dl.facts dd { margin: 0; }
 .waiting li { margin: .2rem 0; }
 .preview .asked { border-left: 3px solid #ecd28f; padding-left: .7rem; }
 .preview table.log td:nth-child(2) { white-space: nowrap; }
+
+/* The reader's own assistant. Its notes are the reader's, not the sender's and
+   not the document's, so they never look like either: their own colour, a
+   dashed edge, and a label on every one. */
+.assistant, .agent-note { --mine: #4a3a8c; --mine-bg: #f3f0fb; --mine-line: #b9aee0; }
+.assistant { background: var(--mine-bg); border: 1px dashed var(--mine-line); border-radius: 10px; padding: .9rem 1rem; margin: 0 0 1.2rem; }
+.assistant h2 { font-size: 1.1rem; }
+.assistant > :last-child, .assistant-summary > :last-child { margin-bottom: 0; }
+.assistant.offer { padding: .6rem 1rem; }
+.assistant.offer summary, .assistant-manage summary { cursor: pointer; font-weight: 600; color: var(--mine); }
+.assistant.offer[open] summary { margin-bottom: .7rem; }
+.assistant form { margin: 0 0 .6rem; }
+.assistant .field { margin-bottom: .7rem; }
+.assistant input[readonly], .assistant textarea[readonly] { font: .8rem/1.4 ui-monospace, Menlo, Consolas, monospace; background: var(--paper); }
+.assistant-tag, .agent-note .who { margin: 0 0 .3rem; font-size: .72rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--mine); }
+.assistant-flags { margin: 0 0 .9rem; padding-left: 1.2rem; }
+.assistant-flags li { margin-bottom: .2rem; }
+.assistant-flags.full li { margin-bottom: .5rem; }
+.assistant-gone { font-size: .9rem; }
+.assistant-gone ul { margin: 0 0 .9rem; padding-left: 1.2rem; }
+.assistant-manage { font-size: .9rem; }
+.assistant-manage[open] summary { margin-bottom: .7rem; }
+.assistant em.stale, .agent-note .stale { font-style: normal; font-size: .8rem; color: var(--demo); }
+
+.noted { scroll-margin-top: 1rem; }
+.agent-notes { margin: .5rem 0 1rem; display: grid; gap: .5rem; align-content: start; }
+.agent-note { background: var(--mine-bg); border: 1px dashed var(--mine-line); border-left: 3px solid var(--mine-line); border-radius: 8px; padding: .55rem .7rem; font-size: .875rem; line-height: 1.45; overflow-wrap: anywhere; }
+.agent-note.attention { border-left: 3px solid var(--mine); }
+.agent-note p { margin: 0 0 .4rem; }
+.agent-note p:last-child { margin-bottom: 0; }
+.agent-note .who em { font-style: normal; letter-spacing: 0; text-transform: none; color: #fff; background: var(--mine); border-radius: 99px; padding: .05rem .45rem; margin-left: .3rem; white-space: nowrap; }
+.agent-note .about { color: var(--soft); font-size: .8rem; }
+.noted:target .agent-note { box-shadow: 0 0 0 2px var(--mine-line); }
+
+/* With room to spare, the notes sit in the margin beside the part they are about. */
+@media (min-width: 70rem) {
+  main:has(.paper.has-notes) { max-width: 67.6rem; }
+  .paper.has-notes { margin-right: 21.6rem; }
+  .paper.has-notes .noted { display: grid; grid-template-columns: minmax(0, 1fr) 19rem; column-gap: 2.6rem; margin-right: -21.6rem; }
+  .paper.has-notes .agent-notes { margin: 0 0 .6rem; }
+}
+@media print { .assistant, .agent-notes { display: none; } }

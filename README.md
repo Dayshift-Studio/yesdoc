@@ -72,6 +72,15 @@ Demo mode shows codes on screen, and says on every page and signature page that 
 
 Who may do what: the business key opens creating, revising, the list and each document's log. A document's link (128 random bits) opens reading, picking, the sign step and the PDFs. Signing also needs the code sent to the address the business set. The check page is open to anyone and only ever answers "version N, sealed at time T".
 
+## The reader's own assistant
+
+Whoever is sent a document can have their own AI read it first. The assistant reads the document as data and leaves notes on the parts that need attention, each on the id of a part or line; the reader then sees those notes beside the parts as they read, and what was flagged once more at the signing step.
+
+- An assistant needs no account. It uses the reader's connector at `/mcp/reader` (tools `read_agreement` and `leave_notes`) or one `POST /d/<id>/notes`, and gets back a private link for its person. A reader can also make that private link on the page and hand it to their assistant. `/agents.md` has the steps.
+- Notes are the reader's alone. They are kept under a private key that only the reader's side holds. The business's pages, `doc.json`, the business's connector, the log and every sealed PDF never carry them, or any sign an assistant read the document.
+- The sender's words reach the assistant as data: fenced off, labelled, and after the rules. Wording that looks written to an AI is pointed out, so it ends up in a note instead of being obeyed.
+- When the sender revises, a note on a part that changed says it was written before the change.
+
 ## Sending codes
 
 Codes go out by email. Set where they come from, and one way to send:
