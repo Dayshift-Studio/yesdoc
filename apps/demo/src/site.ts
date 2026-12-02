@@ -100,7 +100,7 @@ function livingDocument(host: string): Html {
         </label>
 
         <div class="doc-foot" data-stages="0 1">
-          <p><strong data-left>1 thing left to answer.</strong> Next you’ll see the exact PDF you’re signing, and get a one-time code by email.</p>
+          <p><strong data-left>1 thing left to answer.</strong> You sign right here, with a one-time code sent to your email.</p>
           <button type="button" class="doc-button" data-go="2">Continue to sign</button>
         </div>
         <div class="signedby" data-stages="2 3 4 5" hidden>
