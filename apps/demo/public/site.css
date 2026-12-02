@@ -211,7 +211,13 @@ button.file:hover { border-color: var(--blue); color: var(--blue); }
 .demo.locked .group { display: none; }
 .demo.locked .ask { background: var(--paper); }
 .demo.locked .doc label, .demo.locked .doc input { pointer-events: none; }
-.demo.locked input[type="number"] { background: var(--desk); border-color: var(--line); }
+/* Signed: the answers are no longer controls. They sit in the page as ink. */
+.demo.locked .doc input[type="radio"], .demo.locked .doc input[type="checkbox"] { appearance: none; -webkit-appearance: none; border: 0; background: none; accent-color: auto; top: 0; }
+.demo.locked .doc input[type="radio"]::before, .demo.locked .doc input[type="checkbox"]::before { content: "✓"; display: block; color: var(--blue); font: 700 1.15rem/1 var(--sans); }
+.demo.locked input[type="number"] { border-color: transparent; background: none; padding-inline: 0; width: 1.4rem; margin-left: .2rem; font-weight: 650; -moz-appearance: textfield; }
+.demo.locked input[type="number"]::-webkit-inner-spin-button { display: none; }
+.demo.locked .doc .note:not([data-stages]) { display: none; }
+.demo.locked .ask { border-color: transparent; box-shadow: none; padding-inline: 0; }
 
 .demo-next { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 0; padding: .9rem 1.25rem; border-top: 1px solid var(--line); background: #f8f9fd; font-size: .95rem; color: var(--soft); }
 .next { font: 650 1rem var(--sans); color: #fff; background: var(--blue); border: 0; border-radius: 999px; padding: .7rem 1.3rem; cursor: pointer; white-space: nowrap; }
