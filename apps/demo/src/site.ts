@@ -81,7 +81,7 @@ function livingDocument(host: string): Html {
           <div class="line added" data-stages="3 4 5" hidden>
             <span>Drone footage of the lot <em>added Dec 20</em></span>
             <span class="amount">$250.00</span>
-            <span class="agree" data-stages="3" hidden><span>What Sam signed on Dec 2 stands until he agrees to this line.</span> <button type="button" class="doc-button" data-go="4">Agree and sign</button></span>
+            <span class="agree" data-stages="3" hidden><span>What you signed on Dec 2 stands until you agree to this line.</span> <button type="button" class="doc-button" data-go="4">Agree and sign</button></span>
             <span class="agreed" data-stages="4 5" hidden><span class="sig">Sam Rivera</span> agreed Dec 20, 2026</span>
             <span class="note" data-stages="3" hidden><b>Sam’s assistant</b> This is the aerial video you asked Dana about on Dec 18. With GST it adds $262.50. Nothing else in the agreement changes.</span>
           </div>
@@ -100,7 +100,7 @@ function livingDocument(host: string): Html {
         </label>
 
         <div class="doc-foot" data-stages="0 1">
-          <p><strong data-left>1 thing left to answer.</strong> Then Sam sees this as a PDF, exactly as he will sign it, and gets a one-time code by email.</p>
+          <p><strong data-left>1 thing left to answer.</strong> Next you’ll see the exact PDF you’re signing, and get a one-time code by email.</p>
           <button type="button" class="doc-button" data-go="2">Continue to sign</button>
         </div>
         <div class="signedby" data-stages="2 3 4 5" hidden>
