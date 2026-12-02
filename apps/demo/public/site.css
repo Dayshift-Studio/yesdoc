@@ -8,6 +8,12 @@
   font-weight: 200 800;
   font-display: swap;
 }
+@font-face {
+  font-family: "Martian Mono";
+  src: url("/static/martianmono.woff2") format("woff2");
+  font-weight: 100 800;
+  font-display: swap;
+}
 
 :root {
   --ink: #0c1233;
@@ -54,7 +60,7 @@ code, pre { font-family: var(--mono); }
 /* Hero */
 .hero { background: linear-gradient(var(--mark) 0, var(--mark) calc(100% - 9rem), var(--desk) calc(100% - 9rem)); color: var(--ink); }
 .top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: 1.4rem; }
-.brand { font-weight: 800; font-size: 1.5rem; letter-spacing: -.04em; text-decoration: none; margin: 0; }
+.brand { font-family: "Martian Mono", var(--mono); font-weight: 700; font-size: 1.3rem; letter-spacing: -.06em; text-decoration: none; margin: 0; }
 .top nav { display: flex; align-items: center; gap: 1.75rem; font-size: .98rem; }
 .top nav a { text-decoration: none; }
 .top nav a:hover { text-decoration: underline; }
@@ -68,7 +74,7 @@ h1 { font-size: clamp(2.9rem, 1rem + 6.4vw, 6rem); text-wrap: pretty; font-weigh
 .cta { display: inline-block; background: var(--ink); color: #fff; font-weight: 650; text-decoration: none; padding: .85rem 1.35rem; border-radius: 999px; }
 .cta:hover { background: var(--blue); }
 /* The product's name in running copy, set like the wordmark so it does not read as an ordinary word. */
-.wordmark { font-weight: 800; font-size: 1.2em; line-height: 1; letter-spacing: -.035em; }
+.wordmark { font-family: "Martian Mono", var(--mono); font-weight: 700; font-size: 1.02em; line-height: 1; letter-spacing: -.06em; }
 
 /* The working document */
 .demo { background: var(--paper); color: var(--ink); border-radius: 14px; box-shadow: 0 0 0 2px var(--ink), 10px 10px 0 var(--ink); overflow: hidden; }

@@ -145,6 +145,7 @@ export const STATIC: Record<string, string> = {
 /** Files that are not text: the front page's typeface and the picture shown when its link is shared. */
 export const BINARY: Record<string, string> = {
   "bricolage.woff2": "font/woff2",
+  "martianmono.woff2": "font/woff2",
   "og.png": "image/png",
 };
 

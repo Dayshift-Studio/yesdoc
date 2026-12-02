@@ -165,7 +165,7 @@ function partsSection(): Html {
           </div>
         </div>
       </div>
-      <p class="aside">You describe it in plain words to the assistant you already use. It builds the page, and yesdoc checks it and adds up every total.</p>
+      <p class="aside">You describe it in plain words to the assistant you already use. It builds the page, and YesDoc checks it and adds up every total.</p>
     </div>
   </section>`;
 }
@@ -221,7 +221,7 @@ function notesSection(): Html {
       </div>
       <div class="lede">
         <h2>Your client sees what they are agreeing to, beside the part that asks for it.</h2>
-        <p>People already paste contracts into a chatbot and ask what they mean. <strong class="wordmark">yesdoc</strong> gives that a proper place. The client’s own assistant reads the agreement and leaves plain notes next to the clauses and tick boxes that deserve a second look.</p>
+        <p>People already paste contracts into a chatbot and ask what they mean. <strong class="wordmark">YesDoc</strong> gives that a proper place. The client’s own assistant reads the agreement and leaves plain notes next to the clauses and tick boxes that deserve a second look.</p>
         <p>The notes belong to the reader. The sender never sees them, and they are never part of what gets signed. A client who understands the agreement signs sooner and is not surprised by it later.</p>
       </div>
     </div>
@@ -240,7 +240,7 @@ function compareSection(): Html {
     <div class="wrap">
       <h2>If you are paying for a signature box on a PDF</h2>
       <table>
-        <thead><tr><td></td><th scope="col">A PDF to sign</th><th scope="col">A yesdoc link</th></tr></thead>
+        <thead><tr><td></td><th scope="col">A PDF to sign</th><th scope="col">A YesDoc link</th></tr></thead>
         <tbody>
           ${rows.map(([what, pdf, link]) => html`<tr><th scope="row">${what}</th><td>${pdf}</td><td>${link}</td></tr>`)}
         </tbody>
@@ -254,9 +254,9 @@ function agentsSection({ publicUrl, openSend, connector }: SiteFacts): Html {
     <div class="wrap split">
       <div class="lede">
         <h2>For agents, and the people who build them.</h2>
-        <p><strong class="wordmark">yesdoc</strong> is meant to be what an agent reaches for when someone needs an agreement accepted. Everything a model needs is one fetch away, in plain text.</p>
+        <p><strong class="wordmark">YesDoc</strong> is meant to be what an agent reaches for when someone needs an agreement accepted. Everything a model needs is one fetch away, in plain text.</p>
         <ul class="links">
-          <li><a href="/llms.txt">/llms.txt</a> what yesdoc is and when to use it</li>
+          <li><a href="/llms.txt">/llms.txt</a> what YesDoc is and when to use it</li>
           <li><a href="/agents.md">/agents.md</a> how to write, send and read a document</li>
           <li><a href="/schema/v1.json">/schema/v1.json</a> the document schema, JSON Schema 2020-12, MIT</li>
           <li><a href="/sample.json">/sample.json</a> a full sample to start from</li>
@@ -380,7 +380,7 @@ ${
 <a class="skip" href="#main">Skip to the page</a>
 <div class="hero">
   <header class="top wrap">
-    <a class="brand" href="/" aria-label="yesdoc home">yesdoc</a>
+    <a class="brand" href="/" aria-label="YesDoc home">YesDoc</a>
     <nav aria-label="Sections">
       <a href="#parts">For your business</a>
       <a href="#reader">For your client</a>
@@ -392,7 +392,7 @@ ${
     <div class="wrap intro">
       <h1>The agreement doesn’t end at the signature.</h1>
       <div class="pitch">
-        <p><strong class="wordmark">yesdoc</strong> sends your client one link. Every choice you need from them is a clean control right where it matters, and their own assistant can explain what they are agreeing to beside it. After they sign, the same link carries the change order, the invoice and the receipt.</p>
+        <p><strong class="wordmark">YesDoc</strong> sends your client one link. Every choice you need from them is a clean control right where it matters, and their own assistant can explain what they are agreeing to beside it. After they sign, the same link carries the change order, the invoice and the receipt.</p>
         <p class="ctas">
           <a class="cta" href="#start">${facts.openSend ? "Send one from your assistant" : "Send your first one"}</a>
         </p>
@@ -410,7 +410,7 @@ ${proofSection()}
 ${startSection(facts)}
 <footer class="foot">
   <div class="wrap">
-    <p class="brand">yesdoc</p>
+    <p class="brand">YesDoc</p>
     <p>Made by <a href="https://dayshift.studio">Dayshift Studio</a>.</p>
     <nav aria-label="Footer">
       <a href="/business">Sign in</a>
