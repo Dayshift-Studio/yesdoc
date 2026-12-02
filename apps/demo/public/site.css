@@ -269,6 +269,7 @@ button.wish-button:hover { background: var(--ink); color: #fff; }
 .schedule li > span { display: flex; flex-direction: column; }
 .schedule b { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .schedule li > span small { color: var(--ink); font-weight: 600; }
+.becomes .after { font-weight: 400; font-size: .9rem; background: var(--desk); border-left: 3px solid var(--ink); border-radius: 6px; padding: .5rem .7rem; margin-top: .3rem; }
 .becomes .stack { flex-direction: column; gap: 0; font-weight: 600; }
 .aside { grid-column: 2; margin: .5rem 0 0; color: var(--soft); font-size: 1rem; max-width: 36rem; }
 

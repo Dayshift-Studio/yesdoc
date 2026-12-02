@@ -190,6 +190,7 @@ function partsSection(): Html {
               <li><span>Deposit <small>On signing</small></span><b>$5,580.00 <small>30%</small></b></li>
               <li><span>Balance <small data-finish>21 days after the day you give</small></span><b>$13,020.00</b></li>
             </ol>
+            <p class="after">Once she signs, the same page follows it: <b>Next:</b> Deposit, $5,580.00, due today.</p>
           </div>
         </div>
       </div>
@@ -271,7 +272,7 @@ function compareSection(): Html {
     ["Asking for a change", "A phone call, then you retype the contract", "They ask on the page, and you make the change in one tap"],
     ["Payment dates", "Typed in by hand, and wrong when the date moves", "Worked out from the total and the date they give"],
     ["Signing", "Open a PDF and hunt for the boxes", "Sign on the page they just answered, and the answers settle into ink"],
-    ["After signing", "A file in two inboxes", "The same link carries the change order, the invoice and the receipt"],
+    ["After signing", "A file in two inboxes", "The same link carries the change order, the invoice and the receipt, and says what is due next"],
     ["Writing it", "A template you fill in by hand", "A sentence to the assistant you already use"],
     ["Reading it", "The client is on their own", "Their assistant leaves private notes beside the clauses"],
     ["Proof", "A signed PDF", "A sealed printout of every version, which anyone can check in a browser"],
