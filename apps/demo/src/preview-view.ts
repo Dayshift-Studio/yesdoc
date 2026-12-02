@@ -79,18 +79,38 @@ p { margin: 0 0 8px; white-space: pre-wrap; }
 .foot { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
 button { font: inherit; font-weight: 600; cursor: pointer; border: 0; border-radius: var(--border-radius-md, 8px); padding: 8px 14px; color: var(--color-text-inverse, light-dark(#fff, #16203a)); background: var(--color-background-inverse, light-dark(#16203a, #ecebe6)); }
 button.quiet { color: inherit; background: var(--color-background-tertiary, light-dark(#ebe7dc, #343431)); }
-button.on { outline: 2px solid currentColor; outline-offset: 1px; }
-.form { margin: 14px 0; }
-.legend, .tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
-.legend span { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
-.legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
-.pages { display: grid; gap: 10px; max-height: 70vh; overflow-y: auto; padding: 8px; border-radius: 8px; background: var(--color-background-tertiary, light-dark(#ebe7dc, #2a2a28)); }
-.sheet { position: relative; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.2); }
+.form { margin: 16px 0 0; }
+.people { display: flex; flex-wrap: wrap; gap: 8px; }
+.person { display: inline-flex; align-items: baseline; gap: 8px; padding: 6px 12px 6px 10px; border-radius: 99px; font: inherit; font-weight: 600; color: inherit; background: none; border: 1.5px solid var(--color-border-secondary, light-dark(#d9d5c9, #3a3a37)); }
+.person::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--ink); align-self: center; }
+.person .count { font-weight: 400; font-size: 12px; opacity: .7; }
+.person.lacking .count { opacity: 1; color: light-dark(#a04a00, #f0b36a); }
+button.person { cursor: pointer; }
+button.person.on { border-color: var(--ink); background: color-mix(in srgb, var(--ink) 12%, transparent); box-shadow: inset 0 0 0 1px var(--ink); }
+.say { margin: 10px 0 0; font-size: 13px; }
+.say.warn { color: light-dark(#a04a00, #f0b36a); font-weight: 600; }
+.add { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 6px 0 0; font-size: 13px; }
+button.kind { padding: 1px 8px; font-weight: 500; color: inherit; background: none; border-radius: 6px; text-decoration: underline dotted; text-underline-offset: 3px; }
+button.kind.on { text-decoration: none; font-weight: 700; background: var(--color-background-tertiary, light-dark(#ebe7dc, #343431)); }
+.pages { display: grid; gap: 8px; margin: 12px 0 0; }
+.page { border-radius: 10px; overflow: hidden; background: var(--color-background-tertiary, light-dark(#eceae4, #2a2a28)); }
+button.pagebar { display: flex; justify-content: space-between; width: 100%; padding: 6px 12px; font-size: 12px; font-weight: 600; text-align: left; color: var(--color-text-secondary, light-dark(#646a7a, #a5a49e)); background: none; border-radius: 0; }
+button.pagebar::after { content: "Hide"; font-weight: 400; }
+.page.shut button.pagebar::after { content: "Show"; }
+.page.shut .sheet { display: none; }
+.sheet { position: relative; margin: 0 8px 8px; background: #fff; box-shadow: 0 1px 2px rgba(20,24,40,.18), 0 6px 18px rgba(20,24,40,.08); }
 .sheet canvas { display: block; width: 100%; height: auto; }
 .sheet .blank { aspect-ratio: var(--ratio); }
-.box { position: absolute; border: 2px solid; border-radius: 3px; font: 600 10px/1.1 system-ui, sans-serif; color: #111; padding: 0 2px; overflow: hidden; white-space: nowrap; cursor: pointer; }
-.box.spot { border-style: dashed; border-color: #8a8a8a; background: rgba(140,140,140,.12); color: #555; }
-.box .n { position: absolute; top: -1px; left: 2px; }
+.place { position: absolute; display: flex; align-items: flex-end; padding: 0 3px; margin: 0; min-height: 13px; overflow: hidden; white-space: nowrap; border: 0; border-radius: 2px; font: 500 11px/1.15 var(--font-sans, system-ui, sans-serif); color: var(--ink); background: color-mix(in srgb, var(--ink) 13%, transparent); border-bottom: 2px solid var(--ink); }
+.place.signature span, .place.initials span { font: italic 600 15px/1 "Snell Roundhand", "Apple Chancery", "Segoe Script", "URW Chancery L", Georgia, serif; }
+.place.initials { justify-content: center; }
+.place.initials span { font-size: 13px; }
+.place.open { color: #5d6170; background: repeating-linear-gradient(135deg, rgba(93,97,112,.10) 0 4px, transparent 4px 8px); border: 1.5px dashed #8b8f9c; }
+.place.open.faint { opacity: .55; }
+button.place { cursor: pointer; }
+button.place:hover, button.place:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+[hidden] { display: none !important; }
 .hint { font-size: 12px; }
 `;
 
@@ -175,6 +195,7 @@ const SCRIPT = `
     if (typeof p.reviewUrl === "string" && /^https?:\\/\\//.test(p.reviewUrl)) {
       var open = el("button", "", "Review and send");
       open.type = "button";
+      open.id = "review";
       open.addEventListener("click", function () {
         if (window.openai && typeof window.openai.openExternal === "function") window.openai.openExternal({ href: p.reviewUrl });
         else request("ui/open-link", { url: p.reviewUrl });
@@ -184,170 +205,210 @@ const SCRIPT = `
     root.appendChild(foot);
     size();
   }
-  var COLORS = ["#d97706", "#2563eb", "#059669", "#db2777", "#7c3aed", "#0891b2"];
-  var KINDS = { signature: "Sign", initials: "Initials", date: "Date", name: "Name" };
+  // One ink per signer, as if each signed with their own pen.
+  var COLORS = ["#2747d4", "#a3277a", "#0b7f6e", "#b06a00", "#6b3fd4", "#c2362b"];
+  var KINDS = { signature: "Signature", initials: "Initials", date: "Date", name: "Name" };
   var SIZES = { signature: [170, 26], initials: [44, 18], date: [90, 16], name: [150, 16] };
   var formState = null;
-  /** The form's pages with every place and spot on them. With a proposal, taps change the places. */
+  function initialsOf(name) {
+    return name.split(/\\s+/).filter(Boolean).map(function (word) { return word.charAt(0).toUpperCase(); }).join("").slice(0, 3);
+  }
+  /** The form's pages as they will look signed: each place shows whose it is, in that person's ink. With a proposal, taps change the places. */
   function drawForm(f, into) {
     var box = el("div", "form");
     into.appendChild(box);
     var editable = typeof f.proposalId === "string" && f.signers.length > 0;
-    formState = { f: f, places: f.places.slice(), brush: { signer: f.signers[0] && f.signers[0].id, kind: "signature" }, sheets: {} };
-    box.appendChild(el("h2", "", editable ? "Who signs where" : "Places found on the form"));
-    var legend = el("div", "legend");
-    f.signers.forEach(function (s, i) {
-      var tag = el("span");
-      var dot = el("i");
-      dot.style.background = COLORS[i % COLORS.length];
-      tag.appendChild(dot);
-      tag.appendChild(document.createTextNode(s.name));
-      legend.appendChild(tag);
-    });
-    if (f.spots.length) {
-      var spotTag = el("span");
-      var spotDot = el("i");
-      spotDot.style.border = "2px dashed #8a8a8a";
-      spotTag.appendChild(spotDot);
-      spotTag.appendChild(document.createTextNode("Found, nobody yet"));
-      legend.appendChild(spotTag);
+    formState = { f: f, places: f.places.slice(), brush: { signer: f.signers[0] && f.signers[0].id, kind: "signature" }, sheets: {}, open: {}, dirty: false };
+    var state = formState;
+    function color(id) {
+      var i = f.signers.findIndex(function (s) { return s.id === id; });
+      return COLORS[(i < 0 ? 0 : i) % COLORS.length];
     }
-    box.appendChild(legend);
-    var save = null;
-    if (editable) {
-      var tools = el("div", "tools");
-      var who = [];
-      f.signers.forEach(function (s) {
-        var b = el("button", "quiet", s.name);
-        b.type = "button";
-        b.addEventListener("click", function () { formState.brush.signer = s.id; mark(); });
-        who.push([b, s.id]);
-        tools.appendChild(b);
-      });
-      var what = [];
-      ["signature", "initials", "date"].forEach(function (k) {
-        var b = el("button", "quiet", KINDS[k]);
-        b.type = "button";
-        b.addEventListener("click", function () { formState.brush.kind = k; mark(); });
-        what.push([b, k]);
-        tools.appendChild(b);
-      });
-      function mark() {
-        who.forEach(function (one) { one[0].className = "quiet" + (one[1] === formState.brush.signer ? " on" : ""); });
-        what.forEach(function (one) { one[0].className = "quiet" + (one[1] === formState.brush.kind ? " on" : ""); });
+    function signer(id) { return f.signers.find(function (one) { return one.id === id; }); }
+    function covered(spot) {
+      return state.places.some(function (p) { return p.page === spot.page && p.x < spot.x + spot.w && spot.x < p.x + p.w && p.y < spot.y + spot.h && spot.y < p.y + p.h; });
+    }
+    function open(spotsOnly) { return f.spots.filter(function (spot) { return !spot.suggested && !covered(spot); }); }
+
+    // Who signs: one chip each, in their ink, with how many places they have. In edit mode the chips pick whose turn it is.
+    var people = el("div", "people");
+    box.appendChild(people);
+    var chips = [];
+    f.signers.forEach(function (s) {
+      var chip = el(editable ? "button" : "div", "person");
+      if (editable) {
+        chip.type = "button";
+        chip.addEventListener("click", function () { state.brush.signer = s.id; refresh(); });
       }
-      mark();
-      box.appendChild(tools);
-      box.appendChild(el("p", "soft hint", "Pick a person, then tap a dashed box to give it to them. To add a place the form doesn't mark, pick what they do and tap the page. Tap a coloured box to take it away. Save when it looks right."));
+      chip.style.setProperty("--ink", color(s.id));
+      var name = el("span", "who", s.name);
+      var count = el("span", "count", "");
+      chip.appendChild(name);
+      chip.appendChild(count);
+      people.appendChild(chip);
+      chips.push({ node: chip, count: count, id: s.id });
+    });
+    var say = el("p", "say", "");
+    box.appendChild(say);
+
+    var kinds = [];
+    if (editable) {
+      var add = el("div", "add");
+      add.appendChild(el("span", "soft", "Tap the page to add a"));
+      ["signature", "initials", "date"].forEach(function (k) {
+        var b = el("button", "kind", KINDS[k].toLowerCase());
+        b.type = "button";
+        b.addEventListener("click", function () { state.brush.kind = k; refresh(); });
+        kinds.push([b, k]);
+        add.appendChild(b);
+      });
+      box.appendChild(add);
     }
+
     var pages = el("div", "pages");
     box.appendChild(pages);
     f.pages.forEach(function (pg) {
+      var wrap = el("div", "page");
+      var bar = el("button", "pagebar");
+      bar.type = "button";
       var sheet = el("div", "sheet");
       var blank = el("div", "blank");
       blank.style.setProperty("--ratio", pg.width + " / " + pg.height);
       sheet.appendChild(blank);
-      pages.appendChild(sheet);
-      formState.sheets[pg.page] = { node: sheet, pg: pg };
+      wrap.appendChild(bar);
+      wrap.appendChild(sheet);
+      pages.appendChild(wrap);
+      state.sheets[pg.page] = { node: sheet, wrap: wrap, bar: bar, pg: pg, drawn: false };
+      bar.addEventListener("click", function () { state.open[pg.page] = wrap.classList.contains("shut"); refresh(); });
       if (editable) sheet.addEventListener("click", function (event) {
         if (event.target !== sheet && event.target.tagName !== "CANVAS" && !event.target.classList.contains("blank")) return;
         var r = sheet.getBoundingClientRect();
-        var size = SIZES[formState.brush.kind];
+        var size = SIZES[state.brush.kind];
         var x = ((event.clientX - r.left) / r.width) * pg.width - size[0] / 2;
         var y = (1 - (event.clientY - r.top) / r.height) * pg.height - size[1] / 2;
-        add({ page: pg.page, x: Math.max(0, Math.round(x)), y: Math.max(0, Math.round(y)), w: size[0], h: size[1] });
+        state.places.push({ signer: state.brush.signer, kind: state.brush.kind, page: pg.page, x: Math.max(0, Math.round(x)), y: Math.max(0, Math.round(y)), w: size[0], h: size[1] });
+        changed();
       });
     });
+
+    // One button at the end: save while there are changes, else on to review.
+    var foot = el("div", "foot");
+    var said = el("span", "soft", "");
+    foot.appendChild(said);
+    var save = null;
     if (editable) {
-      var foot = el("div", "foot");
-      var said = el("span", "soft", "");
       save = el("button", "", "Save places");
       save.type = "button";
-      save.disabled = true;
+      save.hidden = true;
       save.addEventListener("click", function () {
         save.disabled = true;
-        said.textContent = "Saving…";
-        var args = { proposalId: formState.f.proposalId, places: formState.places };
+        said.textContent = "Saving";
+        var args = { proposalId: f.proposalId, places: state.places };
         var call = window.openai && typeof window.openai.callTool === "function"
           ? window.openai.callTool("set_places", args)
           : request("tools/call", { name: "set_places", arguments: args }).then(function (reply) { return reply.result; });
         Promise.resolve(call).then(function (res) {
           var data = res && res.structuredContent;
-          if (res && res.isError) { said.textContent = (res.content && res.content[0] && res.content[0].text) || "That didn't save."; save.disabled = false; return; }
+          if (res && res.isError) { said.textContent = (res.content && res.content[0] && res.content[0].text) || "The places were not saved."; save.disabled = false; return; }
           if (data && data.preview) draw(data.preview);
-          else said.textContent = "Saved.";
-        }, function () { said.textContent = "That didn't save. Try again."; save.disabled = false; });
+          else { state.dirty = false; refresh(); said.textContent = "Places saved."; }
+        }, function () { said.textContent = "The places were not saved. Try again."; save.disabled = false; });
       });
-      foot.appendChild(said);
       foot.appendChild(save);
       box.appendChild(foot);
     }
-    function add(at) {
-      formState.places.push({ signer: formState.brush.signer, kind: formState.brush.kind, page: at.page, x: at.x, y: at.y, w: at.w, h: at.h });
-      changed();
-    }
-    function changed() { if (save) save.disabled = false; boxes(); }
-    function color(id) {
-      var i = formState.f.signers.findIndex(function (s) { return s.id === id; });
-      return COLORS[(i < 0 ? 0 : i) % COLORS.length];
-    }
-    function nameOf(id) {
-      var s = formState.f.signers.find(function (one) { return one.id === id; });
-      return s ? s.name.split(" ")[0] : id;
-    }
-    function covered(spot) {
-      return formState.places.some(function (p) { return p.page === spot.page && p.x < spot.x + spot.w && spot.x < p.x + p.w && p.y < spot.y + spot.h && spot.y < p.y + p.h; });
-    }
-    function put(sheet, pg, b, cls, text) {
-      var node = el("div", "box " + cls, text);
-      node.style.left = (b.x / pg.width) * 100 + "%";
-      node.style.bottom = (b.y / pg.height) * 100 + "%";
-      node.style.width = (b.w / pg.width) * 100 + "%";
-      node.style.height = Math.max((b.h / pg.height) * 100, 1.2) + "%";
-      sheet.appendChild(node);
+    function changed() { state.dirty = true; said.textContent = ""; refresh(); }
+
+    function put(s, b, cls) {
+      var node = el(editable ? "button" : "div", "place " + cls);
+      if (editable) node.type = "button";
+      node.style.left = (b.x / s.pg.width) * 100 + "%";
+      node.style.bottom = (b.y / s.pg.height) * 100 + "%";
+      node.style.width = (b.w / s.pg.width) * 100 + "%";
+      node.style.height = Math.max((b.h / s.pg.height) * 100, 1.4) + "%";
+      s.node.appendChild(node);
       return node;
     }
-    function boxes() {
-      Object.keys(formState.sheets).forEach(function (n) {
-        var s = formState.sheets[n];
-        Array.prototype.slice.call(s.node.querySelectorAll(".box")).forEach(function (node) { node.remove(); });
+    function refresh() {
+      var left = open();
+      chips.forEach(function (chip) {
+        var mine = state.places.filter(function (p) { return p.signer === chip.id; });
+        var signs = mine.some(function (p) { return p.kind === "signature"; });
+        chip.count.textContent = mine.length ? mine.length + (mine.length === 1 ? " place" : " places") : "no places yet";
+        chip.node.className = "person" + (editable && chip.id === state.brush.signer ? " on" : "") + (signs ? "" : " lacking");
       });
-      formState.f.spots.forEach(function (spot, i) {
-        var s = formState.sheets[spot.page];
-        if (!s || covered(spot)) return;
-        var node = put(s.node, s.pg, spot, "spot", (i + 1) + " " + KINDS[spot.kind]);
-        node.title = spot.label + (spot.field ? " (form field " + spot.field + ")" : "");
+      kinds.forEach(function (one) { one[0].className = "kind" + (one[1] === state.brush.kind ? " on" : ""); });
+      var lacking = f.signers.filter(function (s) { return !state.places.some(function (p) { return p.signer === s.id && p.kind === "signature"; }); });
+      var picked = signer(state.brush.signer);
+      if (lacking.length) say.textContent = lacking.map(function (s) { return s.name; }).join(" and ") + (lacking.length === 1 ? " has" : " have") + " nowhere to sign yet." + (editable ? " Pick them, then tap a dashed box." : "");
+      else if (left.length) say.textContent = left.length + (left.length === 1 ? " place on the form has" : " places on the form have") + " nobody yet." + (editable && picked ? " Tap a dashed box to give it to " + picked.name.split(" ")[0] + "." : "");
+      else if (!f.signers.length) say.textContent = f.spots.length ? "These are the places found on the form. Say who signs and they can be given out." : "No places to sign were found on this form.";
+      else say.textContent = editable ? "Every place on the form has someone. Tap a place to change whose it is." : "Every place on the form has someone.";
+      say.className = "say" + (lacking.length ? " warn" : "");
+
+      Object.keys(state.sheets).forEach(function (n) {
+        var s = state.sheets[n];
+        Array.prototype.slice.call(s.node.querySelectorAll(".place")).forEach(function (node) { node.remove(); });
+        var here = state.places.filter(function (p) { return p.page === s.pg.page; }).length;
+        var waiting = left.filter(function (spot) { return spot.page === s.pg.page; }).length;
+        // A page with nothing on it folds away, so a long form is not a long scroll.
+        var shut = state.open[n] === undefined ? !here && !waiting && f.pages.length > 1 : !state.open[n];
+        s.wrap.className = "page" + (shut ? " shut" : "");
+        s.bar.textContent = "Page " + s.pg.page + (here || waiting ? "" : ", nothing to sign") + (waiting ? ", " + waiting + " with nobody yet" : "");
+        s.bar.setAttribute("aria-expanded", String(!shut));
+        if (!shut) render(s);
+      });
+      f.spots.forEach(function (spot) {
+        var s = state.sheets[spot.page];
+        if (!s || covered(spot) || (spot.suggested && !editable)) return;
+        var node = put(s, spot, "open" + (spot.suggested ? " faint" : ""));
+        node.appendChild(el("span", "", KINDS[spot.kind].toLowerCase()));
+        node.title = spot.label;
         if (editable) node.addEventListener("click", function (event) {
           event.stopPropagation();
-          formState.places.push({ signer: formState.brush.signer, kind: spot.kind, page: spot.page, x: spot.x, y: spot.y, w: spot.w, h: spot.h });
+          state.places.push({ signer: state.brush.signer, kind: spot.kind, page: spot.page, x: spot.x, y: spot.y, w: spot.w, h: spot.h });
           changed();
         });
       });
-      formState.places.forEach(function (p, i) {
-        var s = formState.sheets[p.page];
+      state.places.forEach(function (p, i) {
+        var s = state.sheets[p.page];
         if (!s) return;
-        var node = put(s.node, s.pg, p, "", nameOf(p.signer) + " " + KINDS[p.kind]);
-        var c = color(p.signer);
-        node.style.borderColor = c;
-        node.style.background = c + "33";
+        var who = signer(p.signer);
+        var node = put(s, p, p.kind);
+        node.style.setProperty("--ink", color(p.signer));
+        // Drawn as it will read once signed: the name in a hand for a signature, initials, the word "date".
+        node.appendChild(el("span", "", p.kind === "initials" ? initialsOf(who ? who.name : p.signer) : p.kind === "date" ? "date" : who ? who.name : p.signer));
+        node.title = (who ? who.name : p.signer) + ": " + KINDS[p.kind].toLowerCase();
+        // A tap gives it to the person picked; a tap on their own takes it away.
         if (editable) node.addEventListener("click", function (event) {
           event.stopPropagation();
-          formState.places.splice(i, 1);
+          if (p.signer === state.brush.signer) state.places.splice(i, 1);
+          else state.places[i] = { signer: state.brush.signer, kind: p.kind, page: p.page, x: p.x, y: p.y, w: p.w, h: p.h };
           changed();
         });
       });
+      if (save) { save.hidden = !state.dirty; save.disabled = false; }
+      var review = document.getElementById("review");
+      if (review) review.hidden = state.dirty;
       size();
     }
-    boxes();
-    // The pages themselves, drawn by pdf.js from the same install. The boxes already show without them.
-    (async function () {
-      var lib = await import(f.pdfjs);
-      globalThis.pdfjsWorker = await import(f.worker);
-      var doc = await lib.getDocument({ url: f.pdfUrl, isEvalSupported: false }).promise;
-      for (var n = 1; n <= doc.numPages; n++) {
-        var s = formState.sheets[n];
-        if (!s) continue;
-        var page = await doc.getPage(n);
+
+    // The pages themselves, drawn by pdf.js from the same install, each when it is first opened. The places show without them.
+    var loading = null;
+    function pdf() {
+      loading = loading || (async function () {
+        var lib = await import(f.pdfjs);
+        globalThis.pdfjsWorker = await import(f.worker);
+        return lib.getDocument({ url: f.pdfUrl, isEvalSupported: false }).promise;
+      })();
+      return loading;
+    }
+    var failed = false;
+    function render(s) {
+      if (s.drawn) return;
+      s.drawn = true;
+      pdf().then(async function (doc) {
+        var page = await doc.getPage(s.pg.page);
         var width = s.node.clientWidth || 600;
         var view = page.getViewport({ scale: (width / page.getViewport({ scale: 1 }).width) * Math.min(window.devicePixelRatio || 1, 2) });
         var canvas = document.createElement("canvas");
@@ -357,10 +418,14 @@ const SCRIPT = `
         var blank = s.node.querySelector(".blank");
         if (blank) blank.replaceWith(canvas);
         size();
-      }
-    })().catch(function () {
-      box.insertBefore(el("p", "soft hint", "The pages couldn't be drawn here, so only the boxes show. The review page shows the form itself."), pages);
-    });
+      }).catch(function () {
+        if (failed) return;
+        failed = true;
+        box.insertBefore(el("p", "soft hint", "The form's pages can't be drawn in this chat, so only the places show. Open the review page to see them on the form."), pages);
+        size();
+      });
+    }
+    refresh();
   }
   function result(params) {
     var data = params && params.structuredContent;
