@@ -9,9 +9,10 @@
 //
 // Everything the sender wrote is set as text, never as markup.
 
+import { createHash } from "node:crypto";
+
 import { money, type Answers, type Doc, type Problem, type ShownDoc } from "@yesdoc/core";
 
-export const AGREEMENT_URI = "ui://yesdoc/agreement.html";
 
 /** What the page draws. Built by the server for one set of answers. */
 export type AgreementView = {
@@ -528,3 +529,10 @@ export const AGREEMENT_HTML = `<!doctype html>
 <script>${SCRIPT.replace(/<\/script/gi, "<\\/script")}</script>
 </body>
 </html>`;
+
+// A chat keeps the page it fetched for an address, so the address carries a
+// mark of the page's contents: when the page changes, hosts fetch it again.
+export const AGREEMENT_URI = `ui://yesdoc/agreement-${createHash("sha256").update(AGREEMENT_HTML).digest("hex").slice(0, 10)}.html`;
+
+/** Any address this page was ever served at, so a chat holding an older tool list still gets a page. */
+export const isAgreementUri = (uri: unknown) => typeof uri === "string" && /^ui:\/\/yesdoc\/agreement(-[0-9a-f]{10})?\.html$/.test(uri);
