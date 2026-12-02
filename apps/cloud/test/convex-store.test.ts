@@ -16,6 +16,7 @@ import { OWNER } from "@yesdoc/demo/src/accounts.ts";
 import { sampleDoc } from "@yesdoc/demo/src/draft-form.ts";
 import type { Proposal } from "@yesdoc/demo/src/proposals.ts";
 import { holdsNotes } from "@yesdoc/demo/test/notes-store.ts";
+import { holdsOAuth } from "@yesdoc/demo/test/oauth-store.ts";
 import { verifyPdf } from "@yesdoc/verify";
 
 import schema from "../convex/schema.ts";
@@ -208,6 +209,8 @@ test("documents and proposals are listed per business, and waiting sends are kep
 });
 
 test("notes a reader's assistant left are started under a cap, kept, replaced and forgotten", () => holdsNotes(fresh().readerNotes()));
+
+test("OAuth codes and refresh tokens work once, and a grant ends for its own business only", () => holdsOAuth(fresh().oauth()));
 
 test("a whole document on Convex: sent, answered, signed and sealed", async (t) => {
   const home = mkdtempSync(join(tmpdir(), "yesdoc-cloud-"));

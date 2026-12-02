@@ -541,3 +541,161 @@ export const forgetReaderNotes = mutation({
     return null;
   },
 });
+
+// The connector's OAuth side. Using a code or a refresh token up is one mutation, so it works once.
+
+const oauthClient = v.object({ id: v.string(), name: v.string(), redirectUris: v.array(v.string()), createdAt: v.string() });
+const oauthCode = v.object({
+  hash: v.string(),
+  clientId: v.string(),
+  account: v.string(),
+  redirectUri: v.string(),
+  challenge: v.string(),
+  resource: v.optional(v.string()),
+  expiresAt: v.string(),
+});
+const oauthToken = v.object({
+  hash: v.string(),
+  kind: v.union(v.literal("access"), v.literal("refresh")),
+  clientId: v.string(),
+  account: v.string(),
+  grant: v.string(),
+  createdAt: v.string(),
+  expiresAt: v.string(),
+});
+
+export const addOAuthClient = mutation({
+  args: { key: v.string(), client: oauthClient },
+  handler: async (ctx, { key, client }) => {
+    guard(key);
+    const there = await ctx.db
+      .query("hostOAuthClients")
+      .withIndex("by_client", (q) => q.eq("id", client.id))
+      .unique();
+    if (there) throw new Error(`Client ${client.id} already exists`);
+    await ctx.db.insert("hostOAuthClients", client);
+    return null;
+  },
+});
+
+export const getOAuthClient = query({
+  args: { key: v.string(), id: v.string() },
+  handler: async (ctx, { key, id }) => {
+    guard(key);
+    const row = await ctx.db
+      .query("hostOAuthClients")
+      .withIndex("by_client", (q) => q.eq("id", id))
+      .unique();
+    return plain(row);
+  },
+});
+
+export const countOAuthClients = query({
+  args: { key: v.string(), since: v.string() },
+  handler: async (ctx, { key, since }) => {
+    guard(key);
+    // Counted to hold a cap, so no more than a cap's worth is read.
+    const rows = await ctx.db
+      .query("hostOAuthClients")
+      .withIndex("by_created", (q) => q.gt("createdAt", since))
+      .take(1000);
+    return rows.length;
+  },
+});
+
+export const putOAuthCode = mutation({
+  args: { key: v.string(), code: oauthCode },
+  handler: async (ctx, { key, code }) => {
+    guard(key);
+    await ctx.db.insert("hostOAuthCodes", code);
+    return null;
+  },
+});
+
+export const useOAuthCode = mutation({
+  args: { key: v.string(), hash: v.string(), now: v.string() },
+  handler: async (ctx, { key, hash, now }) => {
+    guard(key);
+    const row = await ctx.db
+      .query("hostOAuthCodes")
+      .withIndex("by_hash", (q) => q.eq("hash", hash))
+      .first();
+    if (!row) return null;
+    await ctx.db.delete(row._id);
+    return row.expiresAt >= now ? plain(row) : null;
+  },
+});
+
+export const putOAuthToken = mutation({
+  args: { key: v.string(), token: oauthToken },
+  handler: async (ctx, { key, token }) => {
+    guard(key);
+    await ctx.db.insert("hostOAuthTokens", token);
+    return null;
+  },
+});
+
+export const getOAuthAccess = query({
+  args: { key: v.string(), hash: v.string(), now: v.string() },
+  handler: async (ctx, { key, hash, now }) => {
+    guard(key);
+    const row = await ctx.db
+      .query("hostOAuthTokens")
+      .withIndex("by_hash", (q) => q.eq("hash", hash))
+      .first();
+    return row && row.kind === "access" && row.expiresAt >= now ? plain(row) : null;
+  },
+});
+
+export const useOAuthRefresh = mutation({
+  args: { key: v.string(), hash: v.string(), now: v.string() },
+  handler: async (ctx, { key, hash, now }) => {
+    guard(key);
+    const row = await ctx.db
+      .query("hostOAuthTokens")
+      .withIndex("by_hash", (q) => q.eq("hash", hash))
+      .first();
+    if (!row || row.kind !== "refresh") return null;
+    await ctx.db.delete(row._id);
+    return row.expiresAt >= now ? plain(row) : null;
+  },
+});
+
+export const listOAuthGrants = query({
+  args: { key: v.string(), account: v.string(), now: v.string() },
+  handler: async (ctx, { key, account, now }) => {
+    guard(key);
+    const rows = await ctx.db
+      .query("hostOAuthTokens")
+      .withIndex("by_account", (q) => q.eq("account", account))
+      .take(2000);
+    const first = new Map<string, (typeof rows)[number]>();
+    for (const row of rows) {
+      if (row.kind !== "refresh" || row.expiresAt < now) continue;
+      const kept = first.get(row.grant);
+      if (!kept || kept.createdAt > row.createdAt) first.set(row.grant, row);
+    }
+    const grants = [];
+    for (const row of first.values()) {
+      const client = await ctx.db
+        .query("hostOAuthClients")
+        .withIndex("by_client", (q) => q.eq("id", row.clientId))
+        .unique();
+      grants.push({ grant: row.grant, clientId: row.clientId, clientName: client?.name ?? "An assistant", since: row.createdAt });
+    }
+    return grants.sort((a, b) => (a.since < b.since ? 1 : -1));
+  },
+});
+
+export const endOAuthGrant = mutation({
+  args: { key: v.string(), account: v.string(), grant: v.string() },
+  handler: async (ctx, { key, account, grant }) => {
+    guard(key);
+    const rows = await ctx.db
+      .query("hostOAuthTokens")
+      .withIndex("by_account", (q) => q.eq("account", account).eq("grant", grant))
+      .collect();
+    for (const row of rows) await ctx.db.delete(row._id);
+    return null;
+  },
+});
