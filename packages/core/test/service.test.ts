@@ -387,7 +387,7 @@ test("what changed between revisions is told in sentences", async () => {
 test("a bad draft is refused when it is sent", async () => {
   const { service } = setup();
   await assert.rejects(service.create({ ...draft, signers: [] }), fails("bad_draft"));
-  await assert.rejects(service.create({ ...draft, signers: [...draft.signers, { id: "s2", name: "B", email: "b@example.com" }] }), fails("bad_draft"));
+  await assert.rejects(service.create({ ...draft, signers: [...draft.signers, { id: "s2", name: "B", email: "Sam@example.com" }] }), fails("bad_draft"));
   await assert.rejects(service.create({ ...draft, signers: [{ id: "s1", name: "Sam", email: "not an email" }] }), fails("bad_draft"));
   await assert.rejects(service.create({ ...draft, date: "1 Dec" }), fails("bad_draft"));
   await assert.rejects(service.create({ ...draft, items: [{ id: "a", text: "A", qty: 1, unitCents: 10.5 }] }), fails("bad_draft"));
@@ -629,4 +629,61 @@ test("a signed schedule says what is next: payments settle in order as they are 
   const { lines, check } = await service.audit(docId);
   assert.equal(check.ok, true);
   assert.deepEqual(lines.slice(-2).map((line) => line.kind), ["step.done", "step.reopened"]);
+});
+
+test("two signers sign the same version, each with a code to their own address", async () => {
+  const { service, sent, lastCode } = setup();
+  const both = { ...draft, signers: [{ id: "buyer1", name: "Sam Rivera", email: "sam@example.com" }, { id: "buyer2", name: "Alex Rivera", email: "alex@example.com" }] };
+  const { docId } = await service.create(both);
+  await service.freeze(docId, 1, { on: { pan: true } });
+
+  // With two signers, the code must say whose it is.
+  await assert.rejects(service.requestCode(docId, 1), fails("which_signer"));
+  await assert.rejects(service.requestCode(docId, 1, "nobody"), fails("which_signer"));
+  const first = await service.requestCode(docId, 1, "buyer2");
+  assert.equal(sent.at(-1)!.to, "alex@example.com");
+  const one = await service.sign(docId, { challengeId: first.challengeId, code: lastCode(), typedName: "Alex Rivera", mark, agree: true });
+  assert.deepEqual(one.waiting, [{ id: "buyer1", name: "Sam Rivera" }]);
+
+  // Still waiting: nothing is signed, the answers are settled, and Alex can't sign twice.
+  let state = await service.state(docId);
+  assert.equal(state.status, "frozen");
+  assert.equal(state.version!.signatures.length, 1);
+  assert.equal(state.signed, undefined);
+  await assert.rejects(service.freeze(docId, 1, {}), fails("signing_started"));
+  await assert.rejects(service.requestCode(docId, 1, "buyer2"), fails("already_signed"));
+  const partly = await service.check(await PDFDocument.load(await service.versionPdf(docId, 1)).then(() => (service as unknown as { store: Store }).store.getBlob(one.sealed)).then((bytes) => bytes!));
+  assert.equal(partly.seal, "intact");
+  assert.match(await text((await (service as unknown as { store: Store }).store.getBlob(one.sealed))!), /Still to sign\s+Sam Rivera/);
+
+  // The second signer finishes it.
+  const second = await service.requestCode(docId, 1, "buyer1");
+  assert.equal(sent.at(-1)!.to, "sam@example.com");
+  const done = await service.sign(docId, { challengeId: second.challengeId, code: lastCode(), typedName: "Sam Rivera", mark, agree: true });
+  assert.deepEqual(done.waiting, []);
+  state = await service.state(docId);
+  assert.equal(state.status, "signed");
+  assert.deepEqual(state.version!.signatures.map((s) => s.signer), ["buyer2", "buyer1"]);
+  const words = await text(await service.sealedPdf(docId));
+  assert.match(words, /Alex Rivera[\s\S]*Sam Rivera/);
+  assert.match(words, /A code sent to a•••@example\.com[\s\S]*A code sent to s•••@example\.com/);
+  assert.doesNotMatch(words, /Still to sign/);
+  assert.equal((await service.check(await service.sealedPdf(docId))).seal, "intact");
+  const { lines } = await service.audit(docId);
+  assert.deepEqual(lines.map((l) => l.kind), ["sent", "frozen", "code.sent", "signature", "code.sent", "signed"]);
+});
+
+test("a revision throws away the signatures gathered so far", async () => {
+  const { service, lastCode } = setup();
+  const both = { ...draft, signers: [{ id: "a", name: "Sam Rivera", email: "sam@example.com" }, { id: "b", name: "Alex Rivera", email: "alex@example.com" }] };
+  const { docId } = await service.create(both);
+  await service.freeze(docId, 1, {});
+  const request = await service.requestCode(docId, 1, "a");
+  await service.sign(docId, { challengeId: request.challengeId, code: lastCode(), typedName: "Sam Rivera", mark, agree: true });
+  await service.revise(docId, { ...both, terms: "Valid for 14 days." }, "Shorter validity");
+  const state = await service.state(docId);
+  assert.equal(state.status, "open");
+  assert.equal(state.version, undefined);
+  await service.freeze(docId, 2, {});
+  assert.equal((await service.state(docId)).version!.signatures.length, 0);
 });

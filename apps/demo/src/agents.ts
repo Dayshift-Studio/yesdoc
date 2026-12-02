@@ -111,7 +111,7 @@ The rules that matter:
 
 - **Never write a total.** Money is whole cents (\`45000\` is $450.00). The server adds the lines up, with tax from \`tax.bps\` (500 is 5%).
 - **Every part and every line has an \`id\`,** used once in the document: letters, digits, \`.\`, \`-\` and \`_\`.
-- **One signer for now.** \`signers[0].email\` is where the one-time code goes. The signer never types it and the page only shows it masked.
+- **Everyone who signs is in \`signers\`**, each with their own email: that is where their one-time code goes. They never type it and the page only shows it masked. Each signs the same version; the first to sign settles the answers.
 - **Dates are \`YYYY-MM-DD\`.** \`currency\` is three capital letters.
 
 ### Parts

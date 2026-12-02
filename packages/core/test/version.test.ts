@@ -68,16 +68,12 @@ test("the signature page follows the shown pages", async () => {
     versionFingerprint: fingerprint,
     shownPdfSha256: sha256(shown),
     shownPages,
-    signerName: "Sam Rivera",
-    typedName: "Sam Rivera",
-    proof: "A code sent to s••@example.com",
-    signedAt: "2026-12-01T18:00:00Z",
+    signatures: [{ signerName: "Sam Rivera", typedName: "Sam Rivera", proof: "A code sent to s••@example.com", signedAt: "2026-12-01T18:00:00Z", mark: checkMark([[[10, 10], [200, 120], [400, 40]]]) }],
     consent: "I agree to version 1, total $1,550.25.",
     logHead: "0".repeat(64),
     logLength: 3,
     sealedBy: "a test install",
     demo: false,
-    mark: checkMark([[[10, 10], [200, 120], [400, 40]]]),
   });
   assert.equal(doc.getPageCount(), shownPages + 1);
 });
