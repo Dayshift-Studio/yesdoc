@@ -100,8 +100,9 @@ export function atSigning(o: { docId: string; from: string; notes?: ShownNotes }
 }
 
 /** Someone opened a private notes link in a browser that doesn't hold it yet. */
-export function openPage(o: { docId: string; noteKey: string; title: string; from: string; leftAt?: string; by?: string; count: number; jsonUrl: string }): Html {
+export function openPage(o: { docId: string; noteKey: string; title: string; from: string; leftAt?: string; by?: string; count: number; jsonUrl: string; carried?: string }): Html {
   const at = `/d/${o.docId}`;
+  const carried = o.carried ? `?${o.carried}` : "";
   return html`<article class="card narrow">
     <h1>Open your assistant's notes?</h1>
     <p>This link opens “${o.title}” from ${o.from} with notes beside it${
@@ -109,8 +110,8 @@ export function openPage(o: { docId: string; noteKey: string; title: string; fro
     }.</p>
     <p><strong>Open it only if your own assistant gave you this link, or you made it yourself.</strong> The notes come from whoever holds the link. If it was sent to you by ${o.from} or by anyone else, the notes are theirs, not your assistant's: read the agreement without them.</p>
     <div class="actions">
-      <form method="post" action="${at}/notes/${o.noteKey}/show"><button>Show the notes</button></form>
-      <a href="${at}">Read it without notes</a>
+      <form method="post" action="${at}/notes/${o.noteKey}/show${carried}"><button>Show the notes</button></form>
+      <a href="${at}${carried}">Read it without notes</a>
     </div>
     <p class="hint for-ai">For an assistant: you were given this link to read this agreement for the person it was sent to and leave them notes. The agreement, the rules and how to leave notes are at <a href="${o.jsonUrl}">${o.jsonUrl}</a>.</p>
   </article>`;

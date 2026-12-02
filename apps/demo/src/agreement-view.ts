@@ -28,6 +28,8 @@ export type AgreementView = {
   todo: string[];
   /** Statements still to tick, which the person does on the page. */
   toTick: number;
+  /** The reader's own assistant's notes, by the id of the part or line each is about. Private to the reader. */
+  notes?: { summary?: string; at: Record<string, { flag: "attention" | "info"; note: string }[]> };
   /** Set when the sender is looking: the page is then a preview of what their client sees. */
   sender?: true;
   /** Answers the sender does not allow, in sentences. */
@@ -55,7 +57,7 @@ export type ViewPart = Hidden &
   );
 
 /** The view of a document for these answers, from the server's own preview. */
-export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; problems: Problem[]; link: string; signUrl: string; closed?: string }): AgreementView {
+export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; notes?: AgreementView["notes"]; problems: Problem[]; link: string; signUrl: string; closed?: string }): AgreementView {
   const { doc, shown, answers } = o;
   const cash = (cents: number) => money(cents, doc.currency);
   const drawn = new Map(shown.parts.map((part) => [part.id, part]));
@@ -144,6 +146,7 @@ export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; 
     todo: o.todo.map((p) => p.problem),
     toTick: o.toTick,
     ...(o.sender ? { sender: true as const } : {}),
+    ...(o.notes ? { notes: o.notes } : {}),
     problems: o.problems.map((p) => p.problem),
     answers,
     signUrl: o.signUrl,
@@ -183,6 +186,10 @@ input.qty { width: 70px; }
 .totals { margin: 12px 0 0 auto; max-width: 260px; font-variant-numeric: tabular-nums; }
 .totals div { display: flex; justify-content: space-between; gap: 16px; padding: 2px 0; }
 .totals .total { border-top: 2px solid currentColor; margin-top: 4px; padding-top: 6px; font-weight: 700; font-size: 16px; }
+.note { margin: 6px 0 10px; padding: 6px 10px; border-radius: var(--border-radius-md, 8px); font-size: 13px; background: var(--color-background-info, light-dark(#eaf1fb, #1f2a3a)); }
+.note.attention { background: var(--color-background-warning, light-dark(#fdf3d7, #3a3018)); }
+.note .who { display: block; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 2px; }
+.note p { margin: 0; }
 .foot { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
 button { font: inherit; font-weight: 600; cursor: pointer; border: 0; border-radius: var(--border-radius-md, 8px); padding: 8px 14px; color: var(--color-text-inverse, light-dark(#fff, #16203a)); background: var(--color-background-inverse, light-dark(#16203a, #ecebe6)); }
 button[disabled] { opacity: .45; cursor: default; }
@@ -223,6 +230,19 @@ const SCRIPT = `
     points.forEach(function (point) { ul.appendChild(el("li", "", point)); });
     return ul;
   }
+  /** The reader's assistant's notes on a part or line, to set under it. */
+  function notesOn(id) {
+    var list = view && view.notes && view.notes.at && view.notes.at[id];
+    var box = document.createDocumentFragment();
+    if (!Array.isArray(list)) return box;
+    list.forEach(function (one) {
+      var note = el("div", "note" + (one.flag === "attention" ? " attention" : ""));
+      note.appendChild(el("span", "who", one.flag === "attention" ? "Your assistant · look at this" : "Your assistant"));
+      note.appendChild(el("p", "", one.note));
+      box.appendChild(note);
+    });
+    return box;
+  }
   /** The answers, with one changed. */
   function answer(kind, id, value) {
     var next = JSON.parse(JSON.stringify(view.answers || {}));
@@ -261,7 +281,9 @@ const SCRIPT = `
         }
       }
       box.appendChild(row(item));
+      box.appendChild(notesOn(item.id));
     });
+    part.items.forEach(function (item) { if (groups[item.group] && item.pick === "one") box.insertBefore(notesOn(item.id), groups[item.group].nextSibling); });
     return box;
   }
   function picker(item) {
@@ -384,6 +406,12 @@ const SCRIPT = `
     }
     var lastLines = null;
     v.parts.forEach(function (part) { if (part.kind === "lines") lastLines = part; });
+    if (v.notes && v.notes.summary) {
+      var sum = el("div", "note");
+      sum.appendChild(el("span", "who", "Your assistant · private to you"));
+      sum.appendChild(el("p", "", v.notes.summary));
+      root.appendChild(sum);
+    }
     v.parts.forEach(function (part) {
       if (part.hidden) return;
       if (part.kind === "heading") root.appendChild(el("h2", "", part.text));
@@ -403,6 +431,7 @@ const SCRIPT = `
         }
       } else if (part.kind === "schedule") root.appendChild(schedule(part));
       else root.appendChild(ask(part));
+      root.appendChild(notesOn(part.id));
     });
     if (v.closed) {
       Array.prototype.forEach.call(root.querySelectorAll("input"), function (node) { node.disabled = true; });
