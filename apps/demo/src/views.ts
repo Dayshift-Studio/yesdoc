@@ -1,7 +1,7 @@
 // The page bodies. Nothing here decides anything: each function draws what
 // the handlers in app.ts hand it.
 
-import { maskEmail, money, nextSays, standingSays, stepSays, whenSays, type Answers, type SettledStep, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
+import { maskEmail, money, stillToSign, nextSays, standingSays, stepSays, whenSays, type Answers, type SettledStep, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
 
 import { dollars, draftFields, type Fields } from "./draft-form.ts";
 import type { Proposal } from "./proposals.ts";
@@ -213,14 +213,14 @@ function onlyIf(part: Doc["parts"][number], doc: Pick<Doc, "parts">): Html {
 
 /** The sender reads over a document an assistant wrote for them, before it goes anywhere. */
 export function confirmSend(o: { input: Pick<Doc, "title" | "from" | "to" | "signers" | "currency" | "parts">; token: string; totalCents: number; priced: boolean }): Html {
-  const signer = o.input.signers[0]!;
+  const signer = { name: o.input.signers.map((one) => one.name).join(" and ") };
   const asks = o.input.parts.filter((part) => part.kind !== "heading" && part.kind !== "text" && part.kind !== "notice").length;
   return html`<section class="card narrow">
     <h1>Send “${o.input.title}”?</h1>
     <p>This document was written for you and names you, ${o.input.from.name}, as the sender. Nothing has been sent yet.</p>
     <dl class="facts">
       <dt>To</dt><dd>${o.input.to.name}</dd>
-      <dt>Signs</dt><dd>${signer.name}, with a one-time code sent to ${signer.email}</dd>
+      <dt>Signs</dt><dd>${o.input.signers.map((one) => `${one.name}, with a one-time code sent to ${one.email}`).join("; ")}</dd>
       ${o.priced ? html`<dt>Total as it starts</dt><dd>${money(o.totalCents, o.input.currency)}</dd>` : ""}
       <dt>In it</dt><dd>${o.input.parts.length} ${o.input.parts.length === 1 ? "part" : "parts"}, ${asks} for the reader to answer</dd>
     </dl>
@@ -233,7 +233,7 @@ export function confirmSend(o: { input: Pick<Doc, "title" | "from" | "to" | "sig
 }
 
 export function confirmSent(o: { input: Pick<Doc, "title" | "signers">; link: string; mails: boolean }): Html {
-  const signer = o.input.signers[0]!;
+  const signer = { name: o.input.signers.map((one) => one.name).join(" and ") };
   return html`<section class="card narrow">
     <h1>Sent.</h1>
     ${notice("ok", o.mails ? `${signer.name} was emailed their link.` : `Share the link below with ${signer.name}.`)}
@@ -534,8 +534,10 @@ function describe(line: LogLine, currency: string): string {
       return `That code could not be delivered: ${d.error}`;
     case "code.wrong":
       return `A wrong code was typed, ${d.triesLeft} tries left`;
+    case "signature":
+      return `Signed as "${d.typedName}"${d.ip ? ` from ${d.ip}` : ""}, others still to sign: version ${d.n} sealed so far${d.demo ? " (demo mode, no proof of who signed)" : ""}`;
     case "signed":
-      return `${d.change ? `Change order ${d.change} signed` : "Signed"} as "${d.typedName}"${d.ip ? ` from ${d.ip}` : ""}: version ${d.n} sealed${d.demo ? " (demo mode, no proof of who signed)" : ""}`;
+      return `${d.change ? `Change order ${d.change} signed` : "Signed"}${d.signer ? " by the last signer" : ""} as "${d.typedName}"${d.ip ? ` from ${d.ip}` : ""}: version ${d.n} sealed${d.demo ? " (demo mode, no proof of who signed)" : ""}`;
     case "change.proposed":
       return `Change order ${d.k} proposed as revision ${d.rev}${d.answers ? `, as asked in ask ${d.answers}` : ""}: ${d.note}`;
     case "invoice.sent":
@@ -637,9 +639,14 @@ export function businessDoc(options: {
     ${options.asks ?? ""}
 
     <section class="card">
-      <h2>The signer's link</h2>
-      <p>Anyone with this link can read the document, make the choices you allowed, and go to sign. Signing still needs the code sent to ${draft.signers[0]?.email}.</p>
-      <label class="field"><span>Link for ${draft.signers[0]?.name}</span><input class="copy" readonly value="${options.link}"></label>
+      <h2>${draft.signers.length > 1 ? "The signers' link" : "The signer's link"}</h2>
+      <p>Anyone with this link can read the document, make the choices you allowed, and go to sign. Signing still needs the code sent to ${draft.signers.map((one) => `${one.name} at ${one.email}`).join(" or ")}${draft.signers.length > 1 ? ", and everyone signs" : ""}.</p>
+      ${
+        state.status === "frozen" && state.version?.signatures.length
+          ? html`<p class="notice info">Signed so far by ${state.version.signatures.map((one) => draft.signers.find((s) => s.id === one.signer)?.name ?? one.signer).join(", ")}. Still to sign: ${stillToSign(draft.signers, state.version).map((one) => one.name).join(", ")}.</p>`
+          : ""
+      }
+      <label class="field"><span>Link for ${draft.signers.map((one) => one.name).join(" and ")}</span><input class="copy" readonly value="${options.link}"></label>
       <div class="actions">
         <a class="button quiet" href="/d/${id}">Open it as the signer</a>
         ${
@@ -1057,7 +1064,14 @@ export function signPage(options: {
   const { frozen, state } = options;
   const id = state.docId;
   const n = frozen.n;
-  const to = maskEmail(frozen.signers[0]?.email ?? "");
+  const done = state.version?.signatures ?? [];
+  const pending = stillToSign(frozen.signers, state.version);
+  const nameOf = (signerId: string) => frozen.signers.find((one) => one.id === signerId)?.name ?? signerId;
+  // Who the code on screen was sent for, or who is left when only one is.
+  const coded = options.challengeId ? state.codeFor[options.challengeId] : undefined;
+  const signer = frozen.signers.find((one) => one.id === coded) ?? (pending.length === 1 ? pending[0] : undefined);
+  const to = maskEmail(signer?.email ?? "");
+  const several = frozen.signers.length > 1;
   const pdf = `/d/${id}/v/${n}.pdf`;
   const order = frozen.change;
   return html`<article class="paper">
@@ -1078,14 +1092,22 @@ export function signPage(options: {
       }
       ${notice("info", options.info)}${notice("error", options.error)}
       ${
+        done.length
+          ? html`<ul class="signed-so-far">${done.map((one) => html`<li><strong>${nameOf(one.signer)}</strong> signed ${when(one.at)}.</li>`)}</ul>
+              <p>Still to sign: ${pending.map((one) => one.name).join(", ")}. Everyone signs the document exactly as it reads above.</p>`
+          : several
+            ? html`<p>${frozen.signers.length} people sign this: ${frozen.signers.map((one) => one.name).join(", ")}. Each gets their own code and signs the same document.</p>`
+            : ""
+      }
+      ${
         options.challengeId
-          ? html`<p>A code was sent to <strong>${to}</strong>. It works for 10 minutes and only for the document as it reads above.</p>
+          ? html`<p>A code was sent${several && signer ? html` for <strong>${signer.name}</strong>` : ""} to <strong>${to}</strong>. It works for 10 minutes and only for the document as it reads above.</p>
               ${
                 options.demoCode
                   ? html`<p class="notice demo">Demo mode: your code is <strong class="code">${options.demoCode}</strong>. On a real install it arrives by email.</p>`
                   : ""
               }
-              <form method="post" action="/d/${id}/code"><input type="hidden" name="n" value="${n}"><button class="link">Send a new code</button></form>
+              <form method="post" action="/d/${id}/code"><input type="hidden" name="n" value="${n}">${signer ? html`<input type="hidden" name="signer" value="${signer.id}">` : ""}<button class="link">Send a new code</button></form>
               <form method="post" action="/d/${id}/sign" id="sign-form">
                 <input type="hidden" name="challenge" value="${options.challengeId}">
                 <label class="field code-field"><span>Code</span><input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,8}" maxlength="8" required></label>
@@ -1100,15 +1122,23 @@ export function signPage(options: {
                 <label class="check agree"><input type="checkbox" name="agree" value="1" required> <span>${options.consent}</span></label>
                 <p><button>${order ? `Sign change order ${order.k}` : "Sign"}</button></p>
               </form>`
-          : html`<p>To sign, we send a one-time code to <strong>${to}</strong>, the address ${frozen.from.name} set for ${frozen.signers[0]?.name}. You type it here with your name and draw your signature.</p>
-              <form method="post" action="/d/${id}/code"><input type="hidden" name="n" value="${n}"><button>Send me a code</button></form>`
+          : signer
+            ? html`<p>To sign, we send a one-time code to <strong>${to}</strong>, the address ${frozen.from.name} set for ${signer.name}. You type it here with your name and draw your signature.</p>
+              <form method="post" action="/d/${id}/code"><input type="hidden" name="n" value="${n}"><input type="hidden" name="signer" value="${signer.id}"><button>Send me a code</button></form>`
+            : html`<form method="post" action="/d/${id}/code"><input type="hidden" name="n" value="${n}">
+                <fieldset class="field"><legend>Who is signing now?</legend>
+                  ${pending.map((one, at) => html`<label class="check"><input type="radio" name="signer" value="${one.id}" ${at === 0 ? "checked" : ""} required> <span>${one.name}, code to ${maskEmail(one.email)}</span></label>`)}
+                </fieldset>
+                <p>We send a one-time code to the address ${frozen.from.name} set for that person. You type it here with your name and draw your signature.</p>
+                <p><button>Send me a code</button></p>
+              </form>`
       }
-      <p class="hint">Your answers are above, and you can still <a href="/d/${id}?edit=1">change them</a>. What you sign is this document as it reads here. The sealed copy is <a href="${pdf}" target="_blank" rel="noopener">a PDF printout of it</a>.</p>
+      <p class="hint">${done.length ? "" : html`Your answers are above, and you can still <a href="/d/${id}?edit=1">change them</a>. `} What you sign is this document as it reads here. The sealed copy is <a href="${pdf}" target="_blank" rel="noopener">a PDF printout of it</a>.</p>
     </section>
   </article>`;
 }
 
-export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSigned: boolean; signedBy?: string; asks?: Html; due?: Obligations }): Html {
+export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSigned: boolean; signedBy?: string[]; asks?: Html; due?: Obligations }): Html {
   const { frozen, state } = options;
   const signed = state.signed!;
   const pdf = `/d/${state.docId}/sealed.pdf`;
@@ -1118,7 +1148,7 @@ export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSi
     ${obligationsList(state, options.due, frozen.currency)}
     ${settled(frozen)}
     <section class="signed-by">
-      <p class="sig">${options.signedBy ?? frozen.signers[0]?.name ?? ""}</p>
+      ${(options.signedBy?.length ? options.signedBy : frozen.signers.map((one) => one.name)).map((name) => html`<p class="sig">${name}</p>`)}
       <p>Signed ${when(signed.at)} · <a href="${pdf}">Sealed PDF, version ${signed.n}</a></p>
       ${
         frozen.change

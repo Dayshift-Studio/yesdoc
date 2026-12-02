@@ -338,7 +338,7 @@ export function createConnector(options: ConnectorOptions) {
     switch (name) {
       case "get_schema": {
         const sample = sampleDoc(now().toISOString().slice(0, 10));
-        const about = { schema, parts: PARTS, sample, notes: ["Leave `id` out: the server sets it.", "Money is in whole cents.", "Ids are short, and used once across parts and lines.", "Set exactly one signer for now."] };
+        const about = { schema, parts: PARTS, sample, notes: ["Leave `id` out: the server sets it.", "Money is in whole cents.", "Ids are short, and used once across parts and lines.", "List everyone who must sign in `signers`, each with their own email: each gets a one-time code there and signs the same version. The first to sign settles the answers."] };
         return said(JSON.stringify(about, null, 2), about);
       }
       case "check_document": {

@@ -20,6 +20,14 @@
 //   sign     "signed"     the code checks out: the shown pages plus a
 //                         signature page are sealed
 //
+// With several signers, each one asks for a code to their own address and
+// signs the same version. Every signature but the last writes "signature"
+// and seals the pages with the signatures so far; the last writes "signed".
+// Once one person has signed a version, its answers can no longer change:
+// only a revision from the business starts again.
+//
+//            "signature"  one of several signers signed version N
+//
 // After signing, a change is a change order. The signed version stands
 // until the signer signs the change, through the same freeze, code and sign:
 //
@@ -151,6 +159,18 @@ export type Ask = {
   answered?: { at: string; how: "revised" | "proposed"; rev: number } | { at: string; how: "replied"; note: string };
 };
 
+/** One signer's signature on a version that has several. */
+export type Signature = {
+  signer: string;
+  at: string;
+  typedName: string;
+  /** The sealed file with the signatures up to and including this one. */
+  sealed: string;
+  /** The drawn mark, kept as a blob. */
+  mark?: string;
+  proof: string;
+};
+
 /** At most this many asks can wait for an answer at once. */
 export const OPEN_ASKS = 5;
 
@@ -162,8 +182,11 @@ export type DocState = {
   draft: string;
   /** The highest revision number used so far. */
   lastRev: number;
-  /** The version waiting for a signature, or the one that was signed. */
-  version?: { n: number; fingerprint: string; pdf: string; rev: number };
+  /** The version waiting for a signature, or the one that was signed, with
+   * the signatures it has so far when there are several signers. */
+  version?: { n: number; fingerprint: string; pdf: string; rev: number; signatures: Signature[] };
+  /** Which signer each code of the current version was sent for. */
+  codeFor: Record<string, string>;
   /** The highest version number used so far, thrown away or not. */
   lastN: number;
   /** Codes sent for the current version. */
@@ -596,6 +619,8 @@ export class SigningService {
     if (state.status === "signed") throw new YesdocError("signed", "This document is already signed.");
     if (rev !== state.rev)
       throw new YesdocError("revised", `The business sent revision ${state.rev}. Read it before signing.`, { rev: state.rev });
+    if (state.version?.signatures.length)
+      throw new YesdocError("signing_started", `Version ${state.version.n} already has a signature, so its answers stay as they are. Sign it as it reads, or ask the business for a change.`, { n: state.version.n });
     const n = state.lastN + 1;
     const wrong = checkAnswers(doc, answers);
     if (wrong.length) throw new YesdocError("bad_pick", wrong[0]!.problem, { problems: wrong });
@@ -611,8 +636,6 @@ export class SigningService {
       wasTotalCents: (await this.version(docId, order.since)).totalCents,
     };
     const { frozen, fingerprint: print } = picked(() => freezeDoc(doc, answers, n, change));
-    if (frozen.signers.length !== 1)
-      throw new YesdocError("one_signer", "Several signers come in a later slice. Set one signer.");
     await this.store.putVersion({ docId, n, bytes: canonical(frozen), fingerprint: print });
     const pdf = await this.store.putBlob(await drawVersion(frozen, print));
     await this.append(state, "frozen", { n, fingerprint: print, pdf, rev, ...(state.version ? { discards: state.version.n } : {}) });
@@ -626,14 +649,18 @@ export class SigningService {
     return this.blob(line.data.pdf as string);
   }
 
-  /** Sends a one-time code for version N to the address the business set. */
-  async requestCode(docId: string, n: number): Promise<CodeRequest> {
+  /** Sends a one-time code for version N to the address the business set
+   * for the signer. With several signers, `signerId` says who is signing. */
+  async requestCode(docId: string, n: number, signerId?: string): Promise<CodeRequest> {
     const state = await this.state(docId);
     const version = this.waiting(state, n);
-    if (state.codes >= CODES_PER_VERSION)
-      throw new YesdocError("too_many_codes", `${CODES_PER_VERSION} codes were already sent for this version. Tap Sign again to start over.`);
     const frozen = await this.frozen(docId, version.n, version.fingerprint);
-    const signer = frozen.signers[0]!;
+    const signer = signerId ? frozen.signers.find((one) => one.id === signerId) : frozen.signers.length === 1 ? frozen.signers[0] : undefined;
+    if (!signer) throw new YesdocError("which_signer", "Say who is signing.", { signers: stillToSign(frozen.signers, version).map((one) => ({ id: one.id, name: one.name })) });
+    if (version.signatures.some((one) => one.signer === signer.id)) throw new YesdocError("already_signed", `${signer.name} already signed this version.`);
+    const cap = CODES_PER_VERSION * frozen.signers.length;
+    if (state.codes >= cap)
+      throw new YesdocError("too_many_codes", `${cap} codes were already sent for this version. Ask the business to send it again.`);
     const challengeId = newChallengeId();
     const code = newCode();
     const now = this.now();
@@ -648,7 +675,7 @@ export class SigningService {
       expiresAt: expiresAt.getTime(),
       maxTries: CODE_TRIES,
     });
-    await this.append(state, "code.sent", { n: version.n, challenge: challengeId, to: signer.email, demo: this.demo });
+    await this.append(state, "code.sent", { n: version.n, challenge: challengeId, to: signer.email, signer: signer.id, demo: this.demo });
     if (this.sender) {
       try {
         await this.sender.send({ to: signer.email, code, title: frozen.title, n: version.n, expiresAt });
@@ -669,7 +696,7 @@ export class SigningService {
 
   /** The signer types the code and signs. Seals the version's pages plus a
    * signature page, and returns the sealed file's hash. */
-  async sign(docId: string, input: SignInput): Promise<{ n: number; sealed: string }> {
+  async sign(docId: string, input: SignInput): Promise<{ n: number; sealed: string; waiting: { id: string; name: string }[] }> {
     const state = await this.state(docId);
     if (state.status === "signed") throw new YesdocError("signed", "This document is already signed.");
     if (input.agree !== true) throw new YesdocError("not_agreed", "Tick that you agree before signing.");
@@ -699,52 +726,68 @@ export class SigningService {
       throw new YesdocError("code_superseded", "That code was for another version. Ask for a new one.");
 
     const frozen = await this.frozen(docId, version.n, version.fingerprint);
+    // Codes sent before there were several signers name no signer: they were for the only one.
+    const signer = frozen.signers.find((one) => one.id === (state.codeFor[challenge.id] ?? frozen.signers[0]!.id));
+    if (!signer || signer.email !== challenge.to) throw new YesdocError("code_superseded", "That code was for another version. Ask for a new one.");
+    if (version.signatures.some((one) => one.signer === signer.id)) throw new YesdocError("already_signed", `${signer.name} already signed this version.`);
     const shown = await this.blob(version.pdf);
     const shownPages = (await PDFDocument.load(shown, { updateMetadata: false })).getPageCount();
     const signedAt = now.toISOString();
+    const proof = this.demo ? "Nothing: demo mode showed the code on screen" : `A code sent to ${maskEmail(challenge.to)}`;
+    const nameOf = (id: string) => frozen.signers.find((one) => one.id === id)?.name ?? id;
+    const before = await Promise.all(
+      version.signatures.map(async (one) => ({
+        signerName: nameOf(one.signer),
+        typedName: one.typedName,
+        proof: one.proof,
+        signedAt: one.at,
+        mark: one.mark ? checkMark(JSON.parse(new TextDecoder().decode(await this.blob(one.mark)))) : [[[0, 150], [1000, 150]]],
+      })),
+    );
+    const done = new Set([...version.signatures.map((one) => one.signer), signer.id]);
+    const waiting = frozen.signers.filter((one) => !done.has(one.id));
     const doc = await addSignaturePage(shown, {
       title: frozen.title,
       n: version.n,
       versionFingerprint: version.fingerprint,
       shownPdfSha256: version.pdf,
       shownPages,
-      signerName: frozen.signers[0]!.name,
-      typedName,
-      proof: this.demo
-        ? "Nothing: demo mode showed the code on screen"
-        : `A code sent to ${maskEmail(challenge.to)}`,
-      signedAt,
+      signatures: [...before, { signerName: signer.name, typedName, proof, signedAt, mark }],
+      waiting: waiting.map((one) => one.name),
       consent: consent(frozen),
       logHead: state.head.hash,
       logLength: state.head.seq,
       sealedBy: this.sealedBy,
       verifyUrl: this.verifyUrl,
       demo: this.demo,
-      mark,
     });
+    const what = frozen.change ? `${frozen.title}, change order ${frozen.change.k}, version ${version.n}` : `${frozen.title}, version ${version.n}`;
     const sealed = await saveSealedPdf(doc, await this.sealKey.identity(), {
       name: this.sealedBy,
-      reason: frozen.change ? `${frozen.title}, change order ${frozen.change.k}, version ${version.n}, signed` : `${frozen.title}, version ${version.n}, signed`,
+      reason: waiting.length ? `${what}, signed by ${signer.name}` : `${what}, signed`,
       signingTime: now,
     });
     const sha = await this.store.putBlob(sealed);
+    const several = frozen.signers.length > 1;
+    const markSha = several ? await this.store.putBlob(new TextEncoder().encode(JSON.stringify(mark))) : undefined;
     // The signature page names the head it was drawn on, so "signed" must
     // follow that head directly. If anything was appended since, this
     // throws and nothing counts as signed.
-    await this.append(state, "signed", {
+    await this.append(state, waiting.length ? "signature" : "signed", {
       n: version.n,
       fingerprint: version.fingerprint,
       sealed: sha,
       challenge: challenge.id,
       to: challenge.to,
       typedName,
+      ...(several ? { signer: signer.id, mark: markSha, proof } : {}),
       demo: this.demo,
       ...(frozen.change ? { change: frozen.change.k } : {}),
       ...(input.client?.ip ? { ip: String(input.client.ip) } : {}),
       ...(input.client?.userAgent ? { userAgent: String(input.client.userAgent).slice(0, 500) } : {}),
     }, now);
     await this.store.recordSeal({ sha256: sha, docId, n: version.n, sealedAt: signedAt });
-    return { n: version.n, sealed: sha };
+    return { n: version.n, sealed: sha, waiting: waiting.map((one) => ({ id: one.id, name: one.name })) };
   }
 
   /** The sealed PDF of a signed document: the version that stands, or with
@@ -888,7 +931,7 @@ export function fold(docId: string, lines: LogLine[]): DocState {
   for (const line of lines) {
     const d = line.data;
     if (line.kind === "sent") {
-      state = { docId, status: "open", rev: 1, draft: d.draft as string, lastRev: 1, lastN: 0, codes: 0, changes: 0, invoices: [], invoicedCents: 0, paidCents: 0, payments: 0, nodes: [], asks: [], done: {} };
+      state = { docId, status: "open", rev: 1, draft: d.draft as string, lastRev: 1, lastN: 0, codes: 0, codeFor: {}, changes: 0, invoices: [], invoicedCents: 0, paidCents: 0, payments: 0, nodes: [], asks: [], done: {} };
       drafts.set(1, state.draft);
       state.nodes.push({ kind: "sent", seq: line.seq, at: line.at, rev: 1, ...(d.note ? { note: d.note as string } : {}) });
       continue;
@@ -903,6 +946,7 @@ export function fold(docId: string, lines: LogLine[]): DocState {
         state.status = "open";
         state.version = undefined;
         state.codes = 0;
+        state.codeFor = {};
         if (typeof d.answers === "number") {
           const ask = state.asks.find((one) => one.r === d.answers);
           if (ask) ask.answered = { at: line.at, how: line.kind === "revised" ? "revised" : "proposed", rev: state.rev };
@@ -925,6 +969,7 @@ export function fold(docId: string, lines: LogLine[]): DocState {
         state.version = signedVersion;
         state.change = undefined;
         state.codes = 0;
+        state.codeFor = {};
         state.nodes.push({ kind: "withdrawn", seq: line.seq, at: line.at, k: d.k as number });
         break;
       case "asked":
@@ -950,14 +995,28 @@ export function fold(docId: string, lines: LogLine[]): DocState {
       }
       case "frozen":
         state.lastN = d.n as number;
-        state.version = { n: d.n as number, fingerprint: d.fingerprint as string, pdf: d.pdf as string, rev: d.rev as number };
+        state.version = { n: d.n as number, fingerprint: d.fingerprint as string, pdf: d.pdf as string, rev: d.rev as number, signatures: [] };
         state.status = "frozen";
         state.codes = 0;
+        state.codeFor = {};
         break;
       case "code.sent":
         state.codes += 1;
+        if (typeof d.signer === "string") state.codeFor[d.challenge as string] = d.signer;
+        break;
+      case "signature":
+        state.version?.signatures.push({
+          signer: d.signer as string,
+          at: line.at,
+          typedName: d.typedName as string,
+          sealed: d.sealed as string,
+          proof: d.proof as string,
+          ...(typeof d.mark === "string" ? { mark: d.mark } : {}),
+        });
         break;
       case "signed": {
+        if (state.version && typeof d.signer === "string")
+          state.version.signatures.push({ signer: d.signer, at: line.at, typedName: d.typedName as string, sealed: d.sealed as string, proof: d.proof as string, ...(typeof d.mark === "string" ? { mark: d.mark } : {}) });
         const rev = state.version?.rev ?? state.rev;
         signedVersion = state.version;
         state.status = "signed";
@@ -1022,6 +1081,11 @@ export function consent(frozen: Pick<FrozenDoc, "title" | "n" | "totalCents" | "
   return `I agree to ${what}, for a ${frozen.change ? "new total" : "total"} of ${named}, and to sign it electronically.`;
 }
 
+/** The signers who have not signed this version yet, in the order the business listed them. */
+export function stillToSign<T extends { id: string }>(signers: T[], version: { signatures: Signature[] } | undefined): T[] {
+  return signers.filter((one) => !version?.signatures.some((done) => done.signer === one.id));
+}
+
 /** A whole number of cents above zero. */
 function cents(value: unknown, what: string): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0)
@@ -1076,8 +1140,11 @@ function asDoc(input: DocInput | DraftInput, docId: string): Doc {
  * them in `details.problems`. */
 export function checkDoc(doc: Doc): Doc {
   const problems = check(doc);
-  if (!problems.length && doc.signers.length !== 1)
-    problems.push({ at: "signers", problem: "Set exactly one signer. Several signers come in a later slice." });
+  if (!problems.length) {
+    const emails = doc.signers.map((one) => one.email.trim().toLowerCase());
+    const twice = emails.findIndex((email, at) => emails.indexOf(email) !== at);
+    if (twice >= 0) problems.push({ at: `signers[${twice}].email`, problem: "Each signer needs their own email address: the one-time code that proves who signed goes there." });
+  }
   if (!problems.length) {
     try {
       // Prices and quantities must stay whole numbers when they are added up.

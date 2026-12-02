@@ -1206,3 +1206,42 @@ test("after signing, the link says what is next in the schedule, and the busines
   await post(`/business/d/${docId}/step/delivery/reopen`, {}, "business");
   assert.equal(((await (await get(`/d/${docId}/doc.json`)).json()) as any).schedule.steps[2].status, "upcoming");
 });
+
+test("two signers each sign the same document on the one link", async (t) => {
+  const { get, post, lastCode, service, mailer } = await start(t);
+  const { id: _id, ...base } = { ...sampleDoc("2026-12-01"), id: "" };
+  const doc = { ...base, parts: [{ kind: "text" as const, id: "terms", text: "The sellers list the house with the brokerage." }], signers: [{ id: "seller1", name: "Pat Olson", email: "pat@example.com" }, { id: "seller2", name: "Jo Olson", email: "jo@example.com" }] };
+  const { docId } = await service.create(doc);
+  assert.equal((await post(`/d/${docId}/freeze`, { rev: "1" })).status, 303);
+
+  // Two people sign: the page asks who is signing now, and sends that person's code to their own address.
+  let page = await (await get(`/d/${docId}`)).text();
+  assert.match(page, /2 people sign this: Pat Olson, Jo Olson/);
+  assert.match(page, /Who is signing now\?/);
+  let step = await post(`/d/${docId}/code`, { n: "1", signer: "seller2" });
+  let challenge = /\?c=([\w-]+)#sign$/.exec(step.headers.get("location")!)![1]!;
+  assert.equal(mailer.sent.at(-1)!.to, "jo@example.com");
+  page = await (await get(`/d/${docId}?c=${challenge}`)).text();
+  assert.match(page, /A code was sent for <strong>Jo Olson<\/strong> to <strong>j•••@example\.com/);
+  step = await post(`/d/${docId}/sign`, { challenge, code: lastCode(), name: "Jo Olson", mark, agree: "1" });
+  assert.equal(step.headers.get("location"), `/d/${docId}?one=1#sign`);
+
+  // Jo signed. The page says so, keeps the answers settled, and offers Pat the code.
+  page = await (await get(`/d/${docId}?one=1`)).text();
+  assert.match(page, /Signed\. Thank you\. Pat Olson still signs/);
+  assert.match(page, /<strong>Jo Olson<\/strong> signed/);
+  assert.match(page, /value="seller1"/);
+  assert.doesNotMatch(page, /value="seller2"/);
+  assert.doesNotMatch(page, /change them<\/a>/);
+  page = await (await get(`/d/${docId}?edit=1`)).text();
+  assert.match(page, /Still to sign: Pat Olson/);
+
+  step = await post(`/d/${docId}/code`, { n: "1", signer: "seller1" });
+  challenge = /\?c=([\w-]+)#sign$/.exec(step.headers.get("location")!)![1]!;
+  assert.equal(mailer.sent.at(-1)!.to, "pat@example.com");
+  step = await post(`/d/${docId}/sign`, { challenge, code: lastCode(), name: "Pat Olson", mark, agree: "1" });
+  assert.equal(step.headers.get("location"), `/d/${docId}?signed=1`);
+  page = await (await get(`/d/${docId}?signed=1`)).text();
+  assert.match(page, /<p class="sig">Jo Olson<\/p>\s*<p class="sig">Pat Olson<\/p>/);
+  assert.equal((await service.state(docId)).status, "signed");
+});

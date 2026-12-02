@@ -42,6 +42,7 @@ import {
   money,
   nextSays,
   standingSays,
+  stillToSign,
   type Answers,
   type Doc,
   type DocInput,
@@ -346,12 +347,12 @@ export function createApp(options: AppOptions) {
 
   async function mailLink(draft: Pick<Doc, "title" | "from" | "signers">, docId: string, revisedNote?: string, change = false): Promise<boolean> {
     if (!options.links) return false;
-    const signer = draft.signers[0]!;
     const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
     const title = oneLine(draft.title);
     const from = oneLine(draft.from.name);
+    const others = (signer: Doc["signers"][number]) => draft.signers.filter((one) => one.id !== signer.id).map((one) => oneLine(one.name));
     try {
-      await options.links.mailer.send({
+      for (const signer of draft.signers) await options.links.mailer.send({
         from: options.links.from,
         to: signer.email,
         subject: change ? `${from} asks to change ${title}` : revisedNote ? `${from} revised ${title}` : `${from} sent you ${title}`,
@@ -367,7 +368,9 @@ export function createApp(options: AppOptions) {
           "Open it here:",
           linkOf(docId),
           "",
-          "You can make the choices it offers and see the total change. When you sign, a one-time code is sent to this address.",
+          others(signer).length
+            ? `${others(signer).join(" and ")} ${others(signer).length === 1 ? "signs" : "sign"} it too, on the same link. Each of you gets your own one-time code when you sign, sent to your own address.`
+            : "You can make the choices it offers and see the total change. When you sign, a one-time code is sent to this address.",
           "",
           "Anyone with this link can read the document, so pass it only to people who should see it.",
         ].join("\n"),
@@ -382,11 +385,10 @@ export function createApp(options: AppOptions) {
   /** Tells the client about an invoice or a payment. Best effort: the page is the record. */
   async function mailBill(draft: Pick<Doc, "title" | "from" | "signers">, docId: string, subject: string, say: string[]): Promise<boolean> {
     if (!options.links) return false;
-    const signer = draft.signers[0]!;
     const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
     const from = oneLine(draft.from.name);
     try {
-      await options.links.mailer.send({
+      for (const signer of draft.signers) await options.links.mailer.send({
         from: options.links.from,
         to: signer.email,
         subject: oneLine(`${from}: ${subject}`),
@@ -428,13 +430,21 @@ export function createApp(options: AppOptions) {
     if (state.status === "signed" && state.signed) {
       const frozen = await frozenOf(docId, state.signed.n);
       // The name as the signer typed it, from the log line that records the signature.
-      const line = (await service.audit(docId)).lines.findLast((one) => one.kind === "signed" && one.data.n === state.signed!.n);
-      const signedBy = typeof line?.data.typedName === "string" ? line.data.typedName : undefined;
+      const lines = (await service.audit(docId)).lines;
+      const last = lines.findLastIndex((one) => one.kind === "signed" && one.data.n === state.signed!.n);
+      // Every signature on that version: earlier ones are "signature" lines since it was frozen.
+      const frozenAt = lines.findLastIndex((one, at) => at < last && one.kind === "frozen" && one.data.n === state.signed!.n);
+      const signedBy = lines
+        .slice(frozenAt + 1, last + 1)
+        .filter((one) => (one.kind === "signature" || one.kind === "signed") && one.data.n === state.signed!.n && typeof one.data.typedName === "string")
+        .map((one) => one.data.typedName as string);
       return show(ctx, 200, { title: doc.title, side: "signer", body: views.signedPage({ frozen, state, justSigned: q.has("signed"), signedBy, due: await service.obligations(docId), asks: askSection(docId, doc, state, said, q) }) });
     }
     const asked = said.answers ?? (q.get("picked") === "1" ? answersFrom(doc, q) : undefined);
     // Answered and ready to sign: the same page, with the answers in ink and the signature under them.
     if (state.status === "frozen" && !asked && !q.has("edit") && !said.error && !said.askError && !q.has("asked")) return signStep(ctx, docId);
+    // Once someone has signed, the answers are settled for everyone else.
+    if (state.status === "frozen" && state.version?.signatures.length && !said.askError && !q.has("asked")) return signStep(ctx, docId, { error: said.error });
     // A change order starts from the answers the reader signed, where they still fit.
     const before = state.status === "frozen" && state.version ? state.version.n : state.change && state.signed ? state.signed.n : undefined;
     const answers = asked ?? (before ? answersOf(doc, await frozenOf(docId, before)) : {});
@@ -485,6 +495,9 @@ export function createApp(options: AppOptions) {
     if (ctx.url.pathname.endsWith("/sign") && ctx.req.method !== "POST") return redirect(ctx, `/d/${docId}${ctx.url.search}#sign`);
     const frozen = await frozenOf(docId, state.version.n);
     const challengeId = said.challengeId ?? ctx.url.searchParams.get("c") ?? undefined;
+    const waiting = stillToSign(frozen.signers, state.version);
+    if (ctx.url.searchParams.has("one") && !said.info && !said.error && state.version.signatures.length)
+      said = { ...said, info: `Signed. Thank you. ${waiting.map((one) => one.name).join(" and ")} still ${waiting.length === 1 ? "signs" : "sign"} on this same link, with a code sent to their own address.` };
     const demo = challengeId ? demoCodes.get(challengeId) : undefined;
     const current = await service.doc(docId);
     const noted = await readerNotes.shown(docId, notesKey(ctx), current.doc, current.state.rev);
@@ -811,7 +824,7 @@ export function createApp(options: AppOptions) {
     const body = await form(ctx);
     try {
       await limit(docId, "code.sent", CODES_PER_HOUR);
-      const request = await service.requestCode(docId, Number(body.get("n")));
+      const request = await service.requestCode(docId, Number(body.get("n")), body.get("signer") || undefined);
       if (request.demoCode) {
         for (const [id, kept] of demoCodes) if (kept.until < now().getTime()) demoCodes.delete(id);
         demoCodes.set(request.challengeId, { code: request.demoCode, until: Date.parse(request.expiresAt) });
@@ -834,15 +847,16 @@ export function createApp(options: AppOptions) {
     } catch {
       mark = undefined;
     }
+    let waiting: { id: string; name: string }[] = [];
     try {
-      await service.sign(docId, {
+      ({ waiting } = await service.sign(docId, {
         challengeId,
         code: (body.get("code") ?? "").replace(/\s+/g, ""),
         typedName,
         mark,
         agree: body.get("agree") === "1",
         client: clientOf(ctx.req),
-      });
+      }));
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
       // A code that can no longer be used: back to "Get your code".
@@ -850,6 +864,7 @@ export function createApp(options: AppOptions) {
       const error = problem.code === "bad_mark" ? "Draw your signature in the box before signing." : problem.message;
       return signStep(ctx, docId, { error, challengeId: spent ? "" : challengeId, typedName, mark: mark ? drawn : undefined }, 400);
     }
+    if (waiting.length) return redirect(ctx, `/d/${docId}?one=1#sign`);
     redirect(ctx, `/d/${docId}?signed=1`);
   }
 
@@ -1399,7 +1414,7 @@ export function createApp(options: AppOptions) {
           text: [
             `Hello ${oneLine(input.from.name)},`,
             "",
-            `"${oneLine(input.title)}" is ready to go to ${oneLine(input.signers[0]!.name)} for signing. It was written for you, by an assistant or another program, and names this address as the sender.`,
+            `"${oneLine(input.title)}" is ready to go to ${oneLine(input.signers.map((one) => one.name).join(" and "))} for signing. It was written for you, by an assistant or another program, and names this address as the sender.`,
             "",
             "Read it over and send it here:",
             confirmUrl,

@@ -80,7 +80,7 @@ The log is the only record of where a document stands. Each step reads the log, 
 
 | Step | Log line | Notes |
 | --- | --- | --- |
-| `create` | `sent` | Revision 1. The document is checked here (`check` from `@yesdoc/schema`), not when the signer taps Sign. One signer for now. |
+| `create` | `sent` | Revision 1. The document is checked here (`check` from `@yesdoc/schema`), not when the signer taps Sign. Several signers sign the same version, each with a code to their own address. |
 | `revise` | `revised` | Needs a one-line note. Throws away a version waiting for a signature. Refused after signing: that is a change order (below). |
 | `freeze` | `frozen` | Takes the revision the signer was reading and their answers; if the business revised since, or an answer is wrong or missing, nothing is frozen. Answering again freezes N+1. |
 | `requestCode` | `code.sent`, then `code.unsent` if delivery failed | Tied to version N. At most 5 codes per version, and a failed delivery counts. The signer hears only that the code could not be sent; the reason stays in the log. |

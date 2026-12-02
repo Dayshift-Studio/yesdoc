@@ -315,23 +315,32 @@ export function checkMark(mark: unknown): Mark {
   return mark as Mark;
 }
 
+/** One person's signature on a version. */
+export type SignatureMark = {
+  /** The signer as the business named them. */
+  signerName: string;
+  typedName: string;
+  proof: string;
+  signedAt: string;
+  mark: Mark;
+};
+
 export type SignatureFacts = {
   title: string;
   n: number;
   versionFingerprint: string;
   shownPdfSha256: string;
   shownPages: number;
-  signerName: string;
-  typedName: string;
-  proof: string;
-  signedAt: string;
+  /** Everyone who has signed this version so far, in the order they signed. */
+  signatures: SignatureMark[];
+  /** Signers still to sign this version, by name. */
+  waiting?: string[];
   consent: string;
   logHead: string;
   logLength: number;
   sealedBy: string;
   verifyUrl?: string;
   demo: boolean;
-  mark: Mark;
 };
 
 /** The pages the signer was shown, unchanged, then the signature page. */
@@ -348,46 +357,50 @@ export async function addSignaturePage(shown: Uint8Array, facts: SignatureFacts)
     text(pen, "DEMO: the code was shown on screen. This page carries no proof of who signed.", { size: 11, bold: true, color: RED, gap: 8 });
   }
   text(pen, "Signature page", { size: 18, bold: true, gap: 6 });
-  text(pen, `${facts.title}, version ${facts.n}. The ${facts.shownPages === 1 ? "page" : `${facts.shownPages} pages`} before this one ${facts.shownPages === 1 ? "is" : "are"} the version the signer was shown, unchanged.`, { gap: 10 });
-
-  text(pen, "Signed by", { size: 8, bold: true, color: SOFT });
-  text(pen, facts.typedName, { size: 14, bold: true });
-  if (facts.typedName.trim().toLowerCase() !== facts.signerName.trim().toLowerCase())
-    text(pen, `Sent to: ${facts.signerName}`, { color: SOFT });
-
-  const box = { x: MARGIN, w: 300, h: 90 };
-  room(pen, box.h + 20);
-  const top = pen.y - 6;
-  pen.page.drawRectangle({ x: box.x, y: top - box.h, width: box.w, height: box.h, borderColor: RULE, borderWidth: 0.6 });
-  const scale = box.w / 1000;
-  for (const stroke of facts.mark) {
-    for (let i = 1; i < stroke.length; i += 1) {
-      const a = stroke[i - 1]!;
-      const b = stroke[i]!;
-      pen.page.drawLine({
-        start: { x: box.x + a[0]! * scale, y: top - a[1]! * scale },
-        end: { x: box.x + b[0]! * scale, y: top - b[1]! * scale },
-        thickness: 1.4,
-        color: INK,
-      });
-    }
-    if (stroke.length === 1) {
-      const p = stroke[0]!;
-      pen.page.drawCircle({ x: box.x + p[0]! * scale, y: top - p[1]! * scale, size: 0.8, color: INK });
-    }
-  }
-  pen.y = top - box.h - 14;
+  text(pen, `${facts.title}, version ${facts.n}. The ${facts.shownPages === 1 ? "page" : `${facts.shownPages} pages`} before this one ${facts.shownPages === 1 ? "is" : "are"} the version ${facts.signatures.length + (facts.waiting?.length ?? 0) > 1 ? "every signer was" : "the signer was"} shown, unchanged.`, { gap: 10 });
 
   const fact = (label: string, value: string) => {
     text(pen, label, { size: 8, bold: true, color: SOFT });
     text(pen, value, { size: 9, gap: 4 });
   };
-  fact("Confirmed by", facts.proof);
-  fact("Signed at", facts.signedAt);
-  fact("What the signer agreed to", facts.consent);
+  for (const one of facts.signatures) {
+    room(pen, 190);
+    text(pen, "Signed by", { size: 8, bold: true, color: SOFT });
+    text(pen, one.typedName, { size: 14, bold: true });
+    if (one.typedName.trim().toLowerCase() !== one.signerName.trim().toLowerCase())
+      text(pen, `Sent to: ${one.signerName}`, { color: SOFT });
+
+    const box = { x: MARGIN, w: 300, h: 90 };
+    room(pen, box.h + 20);
+    const top = pen.y - 6;
+    pen.page.drawRectangle({ x: box.x, y: top - box.h, width: box.w, height: box.h, borderColor: RULE, borderWidth: 0.6 });
+    const scale = box.w / 1000;
+    for (const stroke of one.mark) {
+      for (let i = 1; i < stroke.length; i += 1) {
+        const a = stroke[i - 1]!;
+        const b = stroke[i]!;
+        pen.page.drawLine({
+          start: { x: box.x + a[0]! * scale, y: top - a[1]! * scale },
+          end: { x: box.x + b[0]! * scale, y: top - b[1]! * scale },
+          thickness: 1.4,
+          color: INK,
+        });
+      }
+      if (stroke.length === 1) {
+        const p = stroke[0]!;
+        pen.page.drawCircle({ x: box.x + p[0]! * scale, y: top - p[1]! * scale, size: 0.8, color: INK });
+      }
+    }
+    pen.y = top - box.h - 14;
+    fact("Confirmed by", one.proof);
+    fact("Signed at", one.signedAt);
+    pen.y -= 8;
+  }
+  if (facts.waiting?.length) fact("Still to sign", facts.waiting.join(", "));
+  fact(facts.signatures.length + (facts.waiting?.length ?? 0) > 1 ? "What each signer agreed to" : "What the signer agreed to", facts.consent);
   fact("Version fingerprint (SHA-256 of the frozen version)", facts.versionFingerprint);
   fact("Shown pages fingerprint (SHA-256 of the PDF the signer was shown)", facts.shownPdfSha256);
-  fact(`Log head before signing (${facts.logLength} ${facts.logLength === 1 ? "entry" : "entries"})`, facts.logHead);
+  fact(`Log head before ${facts.signatures.length > 1 ? "the last signature" : "signing"} (${facts.logLength} ${facts.logLength === 1 ? "entry" : "entries"})`, facts.logHead);
   pen.y -= 6;
   text(pen, `This file is sealed by ${facts.sealedBy}. The seal makes it tamper-evident: any change after sealing shows in a PDF reader as a broken seal.${facts.verifyUrl ? ` Check it at ${facts.verifyUrl}.` : ""}`, { size: 9, color: SOFT });
   // The shown pages keep the footer they were read with: nothing is drawn on them.
