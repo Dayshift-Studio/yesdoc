@@ -46,10 +46,12 @@ export const search: Search = async (model, { system, say }): Promise<Found> => 
     const response = await client.messages.create({ model, max_tokens: 4000, system, tools: [tool], messages });
     for (const block of response.content) {
       if (block.type === "text") found.text += block.text;
-      if (block.type === "web_search_tool_result" && Array.isArray(block.content)) for (const result of block.content) found.urls.push(result.url);
+      // The newer search tool searches from code it runs, so its results are not
+      // always plain search-result blocks. Take every address in anything that is not the answer.
+      else if (block.type !== "thinking" && block.type !== "redacted_thinking") found.urls.push(...(JSON.stringify(block).match(/https?:\/\/[^\s"\\<>)]+/g) ?? []));
     }
-    // Counted from the calls themselves, or from usage where that says more.
-    const calls = response.content.filter((block) => block.type === "server_tool_use" && block.name === "web_search").length;
+    // Any server tool call counts as a search: this request offers no other tool.
+    const calls = response.content.filter((block) => block.type === "server_tool_use").length;
     found.searches += Math.max(calls, response.usage.server_tool_use?.web_search_requests ?? 0);
     found.inTokens += response.usage.input_tokens;
     found.outTokens += response.usage.output_tokens;
