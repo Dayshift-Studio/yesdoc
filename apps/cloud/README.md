@@ -2,7 +2,7 @@
 
 The demo host (`apps/demo`) with nothing kept on the machine it runs on:
 
-- **Convex** keeps everything: versions, the log, sealed PDFs, one-time codes, and the host's lists (documents, proposals, sends waiting for their sender). `convex/schema.ts` is the tables and `convex/store.ts` the functions. `src/convex-store.ts` is the core's `Store` on top of them.
+- **Convex** keeps everything: versions, the log, sealed PDFs, one-time codes, and the host's lists (documents, proposals, accounts and sign-in links, sends waiting for their sender). `convex/schema.ts` is the tables and `convex/store.ts` the functions. `src/convex-store.ts` is the core's `Store` on top of them.
 - **Vercel** runs the same app as `apps/demo`, as one function that takes every request. `build.ts` bundles it, with the pages' files read in, into Vercel's Build Output.
 - **The seal key** is a secret setting instead of a file.
 
@@ -20,7 +20,7 @@ On Vercel:
 | `YESDOC_PUBLIC_URL` | Where people reach the install, e.g. `https://yesdoc.dev`. |
 | `YESDOC_BUSINESS_KEY` | What the business types to sign in. 12 characters or more. |
 | `YESDOC_MAIL_FROM`, `YESDOC_RESEND_API_KEY` | The mailer, as in the main README. |
-| `YESDOC_OPEN_SEND=1`, `YESDOC_CONNECTOR_KEY`, `YESDOC_SEALED_BY`, `YESDOC_TRUST_PROXY=1` | As in the main README. Set `YESDOC_TRUST_PROXY=1` on Vercel. |
+| `YESDOC_OPEN_SEND=1`, `YESDOC_ACCOUNTS=1`, `YESDOC_CONNECTOR_KEY`, `YESDOC_SEALED_BY`, `YESDOC_TRUST_PROXY=1` | As in the main README. Set `YESDOC_TRUST_PROXY=1` on Vercel. |
 
 ## Deploy
 

@@ -18,6 +18,7 @@ import {
   type Store,
   type StoredVersion,
 } from "@yesdoc/core";
+import { OWNER, type Account, type Accounts } from "@yesdoc/demo/src/accounts.ts";
 import type { DocIndex } from "@yesdoc/demo/src/docs.ts";
 import type { Proposal, Proposals } from "@yesdoc/demo/src/proposals.ts";
 import type { WaitingSend, WaitingSends } from "@yesdoc/demo/src/sends.ts";
@@ -138,18 +139,35 @@ export class ConvexStore implements Store {
 
   docIndex(): DocIndex {
     return {
-      add: async (docId, at) => void (await this.tell("addDoc", { docId, createdAt: at })),
-      list: (limit) => this.ask<string[]>("listDocs", { limit }),
+      add: async (docId, at, owner = OWNER) => void (await this.tell("addDoc", { docId, createdAt: at, owner })),
+      list: (limit, owner) => this.ask<string[]>("listDocs", lean({ limit, owner })),
+      ownerOf: async (docId) => (await this.ask<string | null>("ownerOfDoc", { docId })) ?? undefined,
+    };
+  }
+
+  accounts(): Accounts {
+    return {
+      get: async (id) => (await this.ask<Account | null>("getAccount", { id })) ?? undefined,
+      ensure: ({ id, email, createdAt }) => this.tell<Account>("ensureAccount", { fresh: { id, email, createdAt } }),
+      putLink: async ({ hash, email, createdAt, expiresAt }) => void (await this.tell("putSignInLink", { link: { hash, email, createdAt, expiresAt } })),
+      peekLink: async (hash, now) => (await this.ask<string | null>("peekSignInLink", { hash, now })) ?? undefined,
+      useLink: async (hash, now) => (await this.tell<string | null>("useSignInLink", { hash, now })) ?? undefined,
+      countLinksSince: (since, email) => this.ask<number>("countSignInLinks", lean({ since, email })),
     };
   }
 
   proposals(): Proposals {
-    type Kept = Omit<Proposal, "input"> & { input: string };
-    const read = (row: Kept | null): Proposal | undefined => (row ? { ...row, input: JSON.parse(row.input) as DocInput } : undefined);
+    // The owner is kept beside the proposal to list by, and is not part of what is read back unless it was given.
+    type Kept = Omit<Proposal, "input" | "owner"> & { input: string; owner: string; };
+    const read = (row: Kept | null): Proposal | undefined => {
+      if (!row) return undefined;
+      const { owner, ...rest } = row;
+      return { ...rest, input: JSON.parse(row.input) as DocInput, ...(owner === OWNER ? {} : { owner }) };
+    };
     return {
-      add: async (proposal) => void (await this.tell("addProposal", { proposal: lean({ ...proposal, input: JSON.stringify(proposal.input) }) })),
+      add: async (proposal) => void (await this.tell("addProposal", { proposal: lean({ ...proposal, owner: proposal.owner ?? OWNER, input: JSON.stringify(proposal.input) }) })),
       get: async (id) => read(await this.ask<Kept | null>("getProposal", { id })),
-      waiting: async (limit) => (await this.ask<Kept[]>("waitingProposals", { limit })).map((row) => read(row)!),
+      waiting: async (limit, owner) => (await this.ask<Kept[]>("waitingProposals", { limit, owner })).map((row) => read(row)!),
       settle: (id, status, sentDocId) => this.tell<boolean>("settleProposal", lean({ id, status, sentDocId })),
     };
   }

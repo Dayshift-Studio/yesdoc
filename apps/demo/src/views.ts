@@ -183,15 +183,45 @@ export function confirmSent(o: { input: Pick<Doc, "title" | "signers">; link: st
   </section>`;
 }
 
-export function signIn(error?: string): Html {
+export function signIn(options: { error?: string; byEmail?: boolean; sentTo?: string; demoLink?: string } = {}): Html {
   return html`<section class="card narrow">
     <h1>Business sign-in</h1>
-    ${notice("error", error)}
-    <form method="post" action="/business/signin">
-      <label class="field"><span>Business key</span><input name="key" type="password" autocomplete="current-password" required autofocus></label>
-      <p class="hint">The key is set where this install runs (YESDOC_BUSINESS_KEY), or printed when it starts.</p>
-      <p><button>Sign in</button></p>
-    </form>
+    ${notice("error", options.error)}
+    ${
+      options.sentTo
+        ? html`<p class="notice ok">If ${options.sentTo} can receive mail, a sign-in link is on its way. It works once, for 15 minutes.</p>
+            ${options.demoLink ? html`<p class="notice info">Demo mode shows the link here instead of emailing it: <a href="${options.demoLink}">sign in as ${options.sentTo}</a></p>` : ""}`
+        : ""
+    }
+    ${
+      options.byEmail
+        ? html`<form method="post" action="/business/signin">
+            <label class="field"><span>Your work email</span><input name="email" type="email" autocomplete="email" required autofocus></label>
+            <p class="hint">We email you a link. There is no password. The first time, this also makes your account.</p>
+            <p><button>Email me a sign-in link</button></p>
+          </form>
+          <details>
+            <summary>Sign in with this install's business key</summary>
+            <form method="post" action="/business/signin">
+              <label class="field"><span>Business key</span><input name="key" type="password" autocomplete="current-password" required></label>
+              <p><button class="quiet">Sign in</button></p>
+            </form>
+          </details>`
+        : html`<form method="post" action="/business/signin">
+            <label class="field"><span>Business key</span><input name="key" type="password" autocomplete="current-password" required autofocus></label>
+            <p class="hint">The key is set where this install runs (YESDOC_BUSINESS_KEY), or printed when it starts.</p>
+            <p><button>Sign in</button></p>
+          </form>`
+    }
+  </section>`;
+}
+
+/** The page a sign-in link opens. Signing in takes a press, so a mail scanner that opens links can't use it up. */
+export function signInConfirm(email: string, token: string): Html {
+  return html`<section class="card narrow">
+    <h1>Sign in</h1>
+    <p>Sign in to yesdoc as <strong>${email}</strong>?</p>
+    <form method="post" action="/business/signin/${token}"><p><button>Sign in</button></p></form>
   </section>`;
 }
 

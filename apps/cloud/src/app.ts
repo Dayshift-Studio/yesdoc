@@ -7,7 +7,7 @@
 //   YESDOC_SEAL_PEM        the seal key and its certificate (make one with make-seal-key.ts)
 //   YESDOC_PUBLIC_URL      where people reach this install, e.g. https://yesdoc.dev
 //   YESDOC_BUSINESS_KEY    what the business types to sign in (12 characters or more)
-//   YESDOC_CONNECTOR_KEY, YESDOC_OPEN_SEND, YESDOC_SEALED_BY, YESDOC_TRUST_PROXY,
+//   YESDOC_CONNECTOR_KEY, YESDOC_OPEN_SEND, YESDOC_ACCOUNTS, YESDOC_SEALED_BY, YESDOC_TRUST_PROXY,
 //   YESDOC_MAIL_FROM, YESDOC_RESEND_API_KEY / YESDOC_SMTP_URL, YESDOC_DEMO_SHOW_CODE
 //                          as in apps/demo/server.ts
 
@@ -58,6 +58,7 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
     businessKey,
     connectorKey,
     proposals: store.proposals(),
+    accounts: env.YESDOC_ACCOUNTS === "1" ? store.accounts() : undefined,
     publicUrl,
     demo,
     sealedBy,

@@ -215,24 +215,126 @@ export const findSealByHash = query({
 // The host's list of documents.
 
 export const addDoc = mutation({
-  args: { key: v.string(), docId: v.string(), createdAt: v.string() },
-  handler: async (ctx, { key, docId, createdAt }) => {
+  args: { key: v.string(), docId: v.string(), createdAt: v.string(), owner: v.string() },
+  handler: async (ctx, { key, docId, createdAt, owner }) => {
     guard(key);
     const found = await ctx.db
       .query("hostDocs")
       .withIndex("by_doc", (q) => q.eq("docId", docId))
       .unique();
-    if (!found) await ctx.db.insert("hostDocs", { docId, createdAt });
+    if (!found) await ctx.db.insert("hostDocs", { docId, createdAt, owner });
     return null;
   },
 });
 
 export const listDocs = query({
-  args: { key: v.string(), limit: v.number() },
-  handler: async (ctx, { key, limit }) => {
+  args: { key: v.string(), limit: v.number(), owner: v.optional(v.string()) },
+  handler: async (ctx, { key, limit, owner }) => {
     guard(key);
-    const rows = await ctx.db.query("hostDocs").withIndex("by_created").order("desc").take(limit);
+    const rows = owner
+      ? await ctx.db
+          .query("hostDocs")
+          .withIndex("by_owner", (q) => q.eq("owner", owner))
+          .order("desc")
+          .take(limit)
+      : await ctx.db.query("hostDocs").withIndex("by_created").order("desc").take(limit);
     return rows.map((row) => row.docId);
+  },
+});
+
+export const ownerOfDoc = query({
+  args: { key: v.string(), docId: v.string() },
+  handler: async (ctx, { key, docId }) => {
+    guard(key);
+    const found = await ctx.db
+      .query("hostDocs")
+      .withIndex("by_doc", (q) => q.eq("docId", docId))
+      .unique();
+    return found?.owner ?? null;
+  },
+});
+
+// The businesses on this install, and the links they sign in with.
+
+export const getAccount = query({
+  args: { key: v.string(), id: v.string() },
+  handler: async (ctx, { key, id }) => {
+    guard(key);
+    return plain(
+      await ctx.db
+        .query("hostAccounts")
+        .withIndex("by_account", (q) => q.eq("id", id))
+        .unique(),
+    );
+  },
+});
+
+/** The account for this address, made from `fresh` if there is none. One step, so two sign-ins at once make one account. */
+export const ensureAccount = mutation({
+  args: { key: v.string(), fresh: v.object({ id: v.string(), email: v.string(), createdAt: v.string() }) },
+  handler: async (ctx, { key, fresh }) => {
+    guard(key);
+    const kept = await ctx.db
+      .query("hostAccounts")
+      .withIndex("by_email", (q) => q.eq("email", fresh.email))
+      .unique();
+    if (kept) return plain(kept)!;
+    await ctx.db.insert("hostAccounts", fresh);
+    return fresh;
+  },
+});
+
+export const putSignInLink = mutation({
+  args: { key: v.string(), link: v.object({ hash: v.string(), email: v.string(), createdAt: v.string(), expiresAt: v.string() }) },
+  handler: async (ctx, { key, link }) => {
+    guard(key);
+    await ctx.db.insert("hostSignInLinks", { ...link, used: false });
+    return null;
+  },
+});
+
+export const peekSignInLink = query({
+  args: { key: v.string(), hash: v.string(), now: v.string() },
+  handler: async (ctx, { key, hash, now }) => {
+    guard(key);
+    const link = await ctx.db
+      .query("hostSignInLinks")
+      .withIndex("by_hash", (q) => q.eq("hash", hash))
+      .unique();
+    return link && !link.used && link.expiresAt >= now ? link.email : null;
+  },
+});
+
+/** Uses a link up and returns its address. One step, so a link signs in once. */
+export const useSignInLink = mutation({
+  args: { key: v.string(), hash: v.string(), now: v.string() },
+  handler: async (ctx, { key, hash, now }) => {
+    guard(key);
+    const link = await ctx.db
+      .query("hostSignInLinks")
+      .withIndex("by_hash", (q) => q.eq("hash", hash))
+      .unique();
+    if (!link || link.used || link.expiresAt < now) return null;
+    await ctx.db.patch(link._id, { used: true });
+    return link.email;
+  },
+});
+
+export const countSignInLinks = query({
+  args: { key: v.string(), since: v.string(), email: v.optional(v.string()) },
+  handler: async (ctx, { key, since, email }) => {
+    guard(key);
+    // The caller caps both counts well under this, so a full page is never read.
+    const rows = email
+      ? await ctx.db
+          .query("hostSignInLinks")
+          .withIndex("by_email", (q) => q.eq("email", email).gt("createdAt", since))
+          .take(1000)
+      : await ctx.db
+          .query("hostSignInLinks")
+          .withIndex("by_created", (q) => q.gt("createdAt", since))
+          .take(1000);
+    return rows.length;
   },
 });
 
@@ -248,6 +350,7 @@ const proposal = {
   at: v.string(),
   status: v.string(),
   sentDocId: v.optional(v.string()),
+  owner: v.string(),
 };
 
 export const addProposal = mutation({
@@ -278,12 +381,12 @@ export const getProposal = query({
 });
 
 export const waitingProposals = query({
-  args: { key: v.string(), limit: v.number() },
-  handler: async (ctx, { key, limit }) => {
+  args: { key: v.string(), limit: v.number(), owner: v.string() },
+  handler: async (ctx, { key, limit, owner }) => {
     guard(key);
     const rows = await ctx.db
       .query("hostProposals")
-      .withIndex("by_status", (q) => q.eq("status", "waiting"))
+      .withIndex("by_owner", (q) => q.eq("owner", owner).eq("status", "waiting"))
       .order("desc")
       .take(limit);
     return rows.map((row) => plain(row)!);

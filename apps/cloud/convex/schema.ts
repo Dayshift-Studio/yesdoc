@@ -35,7 +35,15 @@ export default defineSchema({
   }).index("by_challenge", ["id"]),
   seals: defineTable({ sha256: v.string(), docId: v.string(), n: v.number(), sealedAt: v.string() }).index("by_sha", ["sha256"]),
 
-  hostDocs: defineTable({ docId: v.string(), createdAt: v.string() }).index("by_doc", ["docId"]).index("by_created", ["createdAt"]),
+  hostDocs: defineTable({ docId: v.string(), createdAt: v.string(), owner: v.string() })
+    .index("by_doc", ["docId"])
+    .index("by_created", ["createdAt"])
+    .index("by_owner", ["owner", "createdAt"]),
+  hostAccounts: defineTable({ id: v.string(), email: v.string(), createdAt: v.string() }).index("by_account", ["id"]).index("by_email", ["email"]),
+  hostSignInLinks: defineTable({ hash: v.string(), email: v.string(), createdAt: v.string(), expiresAt: v.string(), used: v.boolean() })
+    .index("by_hash", ["hash"])
+    .index("by_created", ["createdAt"])
+    .index("by_email", ["email", "createdAt"]),
   hostProposals: defineTable({
     id: v.string(),
     kind: v.string(),
@@ -47,9 +55,10 @@ export default defineSchema({
     at: v.string(),
     status: v.string(),
     sentDocId: v.optional(v.string()),
+    owner: v.string(),
   })
     .index("by_proposal", ["id"])
-    .index("by_status", ["status", "at"]),
+    .index("by_owner", ["owner", "status", "at"]),
   hostWaitingSends: defineTable({
     statusHash: v.string(),
     confirmHash: v.string(),

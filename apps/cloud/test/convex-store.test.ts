@@ -12,7 +12,9 @@ import test from "node:test";
 import { convexTest } from "convex-test";
 
 import { appendLog, canonical, fileSealKey, fingerprint, GENESIS, LogConflict, nextLine, SigningService, VersionConflict } from "@yesdoc/core";
+import { OWNER } from "@yesdoc/demo/src/accounts.ts";
 import { sampleDoc } from "@yesdoc/demo/src/draft-form.ts";
+import type { Proposal } from "@yesdoc/demo/src/proposals.ts";
 import { verifyPdf } from "@yesdoc/verify";
 
 import schema from "../convex/schema.ts";
@@ -131,26 +133,60 @@ test("a sealed PDF is found by its hash", async () => {
   assert.equal(await store.findSealByHash(sha("other")), undefined);
 });
 
-test("the host's lists: documents, proposals and waiting sends", async () => {
+// The next two mirror apps/demo/test/stores.test.ts, which holds the memory and SQLite versions to the same behaviour.
+
+test("accounts are one per address, and a sign-in link works once", async () => {
+  const accounts = fresh().accounts();
+  const dana = await accounts.ensure({ id: "a1", email: "dana@example.com", createdAt: "2026-12-01T00:00:00.000Z" });
+  assert.equal(dana.id, "a1");
+  assert.equal((await accounts.ensure({ id: "a2", email: "dana@example.com", createdAt: "2026-12-02T00:00:00.000Z" })).id, "a1");
+  assert.deepEqual(await accounts.get("a1"), { id: "a1", email: "dana@example.com", createdAt: "2026-12-01T00:00:00.000Z" });
+  assert.equal(await accounts.get("a2"), undefined);
+
+  await accounts.putLink({ hash: "h1", email: "dana@example.com", createdAt: "2026-12-01T10:00:00.000Z", expiresAt: "2026-12-01T10:15:00.000Z" });
+  await accounts.putLink({ hash: "h2", email: "lee@example.com", createdAt: "2026-12-01T10:05:00.000Z", expiresAt: "2026-12-01T10:20:00.000Z" });
+  assert.equal(await accounts.peekLink("h1", "2026-12-01T10:01:00.000Z"), "dana@example.com");
+  assert.equal(await accounts.useLink("h1", "2026-12-01T10:16:00.000Z"), undefined);
+  assert.equal(await accounts.useLink("h1", "2026-12-01T10:01:00.000Z"), "dana@example.com");
+  assert.equal(await accounts.useLink("h1", "2026-12-01T10:02:00.000Z"), undefined);
+  assert.equal(await accounts.peekLink("h1", "2026-12-01T10:02:00.000Z"), undefined);
+  assert.equal(await accounts.useLink("nope", "2026-12-01T10:02:00.000Z"), undefined);
+  assert.equal(await accounts.countLinksSince("2026-12-01T09:00:00.000Z"), 2);
+  assert.equal(await accounts.countLinksSince("2026-12-01T09:00:00.000Z", "lee@example.com"), 1);
+  assert.equal(await accounts.countLinksSince("2026-12-01T10:03:00.000Z"), 1);
+  // Two sign-ins at once with one link: one gets in.
+  const race = await Promise.all([accounts.useLink("h2", "2026-12-01T10:06:00.000Z"), accounts.useLink("h2", "2026-12-01T10:06:00.000Z")]);
+  assert.deepEqual(race.filter(Boolean), ["lee@example.com"]);
+});
+
+test("documents and proposals are listed per business, and waiting sends are kept", async () => {
   const store = fresh();
   const docs = store.docIndex();
-  await docs.add("d1", "2026-12-01T10:00:00.000Z");
-  await docs.add("d2", "2026-12-01T11:00:00.000Z");
-  await docs.add("d1", "2026-12-01T12:00:00.000Z");
-  assert.deepEqual(await docs.list(10), ["d2", "d1"]);
-  assert.deepEqual(await docs.list(1), ["d2"]);
+  await docs.add("d1", "2026-12-01T00:00:00.000Z");
+  await docs.add("d2", "2026-12-01T00:00:01.000Z", "a1");
+  await docs.add("d3", "2026-12-01T00:00:02.000Z", "a1");
+  await docs.add("d3", "2026-12-01T00:00:09.000Z", "a2");
+  assert.deepEqual(await docs.list(10, "a1"), ["d3", "d2"]);
+  assert.deepEqual(await docs.list(1, "a1"), ["d3"]);
+  assert.deepEqual(await docs.list(10, OWNER), ["d1"]);
+  assert.deepEqual(await docs.list(10), ["d3", "d2", "d1"]);
+  assert.deepEqual([await docs.ownerOf("d1"), await docs.ownerOf("d2"), await docs.ownerOf("nope")], [OWNER, "a1", undefined]);
 
   const proposals = store.proposals();
   const input = sampleDoc("2026-12-01");
-  await proposals.add({ id: "p1", kind: "new", input, note: "", at: "2026-12-01T10:00:00.000Z", status: "waiting" });
-  await proposals.add({ id: "p2", kind: "revise", docId: "d1", baseRev: 1, input, note: "Added a line", at: "2026-12-01T11:00:00.000Z", status: "waiting" });
-  assert.deepEqual((await proposals.waiting(10)).map((proposal) => proposal.id), ["p2", "p1"]);
-  assert.deepEqual(await proposals.get("p2"), { id: "p2", kind: "revise", docId: "d1", baseRev: 1, input, note: "Added a line", at: "2026-12-01T11:00:00.000Z", status: "waiting" });
+  const proposal = (id: string, owner?: string): Proposal => ({ id, ...(owner ? { owner } : {}), kind: "new", input, note: "", at: `2026-12-01T00:00:0${id.slice(1)}.000Z`, status: "waiting" });
+  await proposals.add(proposal("p1"));
+  await proposals.add(proposal("p2", "a1"));
+  await proposals.add({ ...proposal("p3", "a1"), kind: "revise", docId: "d2", baseRev: 1, note: "Added a line" });
+  assert.deepEqual((await proposals.waiting(10, OWNER)).map((p) => p.id), ["p1"]);
+  assert.deepEqual((await proposals.waiting(10, "a1")).map((p) => p.id), ["p3", "p2"]);
+  assert.deepEqual(await proposals.get("p1"), proposal("p1"));
+  assert.deepEqual(await proposals.get("p3"), { ...proposal("p3", "a1"), kind: "revise", docId: "d2", baseRev: 1, note: "Added a line" });
   assert.equal(await proposals.get("nope"), undefined);
-  assert.equal(await proposals.settle("p1", "sent", "d9"), true);
-  assert.equal(await proposals.settle("p1", "dismissed"), false);
-  assert.equal((await proposals.get("p1"))!.sentDocId, "d9");
-  assert.deepEqual((await proposals.waiting(10)).map((proposal) => proposal.id), ["p2"]);
+  assert.equal(await proposals.settle("p2", "sent", "d9"), true);
+  assert.equal(await proposals.settle("p2", "dismissed"), false);
+  assert.equal((await proposals.get("p2"))!.sentDocId, "d9");
+  assert.deepEqual((await proposals.waiting(10, "a1")).map((p) => p.id), ["p3"]);
 
   const sends = store.waitingSends();
   const send = { statusHash: sha("s"), confirmHash: sha("c"), input: JSON.stringify(input), senderEmail: "dana@example.com", createdAt: "2026-12-01T10:00:00.000Z", expiresAt: "2026-12-03T10:00:00.000Z" };

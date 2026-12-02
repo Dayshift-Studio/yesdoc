@@ -19,6 +19,7 @@
 import { randomBytes } from "node:crypto";
 import { changes, checkDoc, money, previewDoc, YesdocError, type Doc, type DocInput, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
 
+import { OWNER } from "./accounts.ts";
 import type { DocIndex } from "./docs.ts";
 import { sampleDoc } from "./draft-form.ts";
 import { PREVIEW_HTML, PREVIEW_MIME, PREVIEW_URI, type Preview } from "./preview-view.ts";
@@ -37,7 +38,7 @@ export type ConnectorOptions = {
   proposals: Proposals;
   /** Where this install is reached. Links in tool results start with it. */
   publicUrl: string;
-  /** A document as data, for the business's own assistant. */
+  /** A document as data, for the business's own assistant. The connector has already checked it is theirs. */
   read: (docId: string, since?: number) => Promise<Record<string, unknown>>;
   now?: () => Date;
 };
@@ -263,15 +264,20 @@ export function createConnector(options: ConnectorOptions) {
   const fix = (problems: Problem[]) =>
     refused(`The document has ${problems.length} ${problems.length === 1 ? "problem" : "problems"} to fix:\n${problems.map((p) => `- ${p.at}: ${p.problem}`).join("\n")}`, { ok: false, problems });
 
-  async function keep(proposal: Omit<Proposal, "id" | "at" | "status">): Promise<Proposal | ToolResult> {
-    if ((await proposals.waiting(MAX_WAITING)).length >= MAX_WAITING)
+  /** A document of another business is, to this one, not there at all. */
+  async function theirs(docId: string, owner: string) {
+    if ((await docs.ownerOf(docId)) !== owner) throw new YesdocError("not_found", `No document ${docId}`);
+  }
+
+  async function keep(proposal: Omit<Proposal, "id" | "at" | "status"> & { owner: string }): Promise<Proposal | ToolResult> {
+    if ((await proposals.waiting(MAX_WAITING, proposal.owner)).length >= MAX_WAITING)
       return refused(`${MAX_WAITING} proposals are already waiting for a person. Ask them to send or dismiss some at ${publicUrl}/business first.`);
     const kept: Proposal = { ...proposal, id: randomBytes(16).toString("base64url"), at: now().toISOString(), status: "waiting" };
     await proposals.add(kept);
     return kept;
   }
 
-  async function call(name: unknown, args: Record<string, unknown>): Promise<ToolResult> {
+  async function call(name: unknown, args: Record<string, unknown>, owner: string): Promise<ToolResult> {
     switch (name) {
       case "get_schema": {
         const sample = sampleDoc(now().toISOString().slice(0, 10));
@@ -296,7 +302,7 @@ export function createConnector(options: ConnectorOptions) {
         const got = read(args.document);
         if ("problems" in got) return fix(got.problems);
         if (args.note !== undefined && (typeof args.note !== "string" || args.note.length > 500)) return refused("A note is up to 500 characters.");
-        const kept = await keep({ kind: "new", input: got.input, note: String(args.note ?? "").trim() });
+        const kept = await keep({ owner, kind: "new", input: got.input, note: String(args.note ?? "").trim() });
         if ("content" in kept) return kept;
         const { shown, todo } = previewDoc(got.doc);
         return said(
@@ -315,6 +321,7 @@ export function createConnector(options: ConnectorOptions) {
         const docId = String(args.documentId ?? "");
         const note = typeof args.note === "string" ? args.note.trim() : "";
         if (!note || note.length > 500) return refused("Say in one line, up to 500 characters, why this changed. The client is shown it.");
+        await theirs(docId, owner);
         const { doc: current, state } = await service.doc(docId);
         const got = read(args.document, docId);
         if ("problems" in got) return fix(got.problems);
@@ -322,7 +329,7 @@ export function createConnector(options: ConnectorOptions) {
         if (!changed.length) return refused("This is the same as the document in force. Nothing to propose.");
         // After signing, a change is a change order. One already waiting is revised, like a document before signing.
         const kind = state.status === "signed" && !state.change ? "change" : "revise";
-        const kept = await keep({ kind, docId, baseRev: state.rev, input: got.input, note });
+        const kept = await keep({ owner, kind, docId, baseRev: state.rev, input: got.input, note });
         if ("content" in kept) return kept;
         const { shown, todo } = previewDoc(got.doc);
         const what = kind === "change" ? "change order" : state.change ? `revision of change order ${state.change.k}` : "revision";
@@ -353,7 +360,7 @@ export function createConnector(options: ConnectorOptions) {
       case "list_documents": {
         const limit = Number.isInteger(args.limit) ? Math.min(Math.max(args.limit as number, 1), 100) : 25;
         const rows = [];
-        for (const docId of await docs.list(limit)) {
+        for (const docId of await docs.list(limit, owner)) {
           try {
             const { doc, state } = await service.doc(docId);
             rows.push({
@@ -370,7 +377,7 @@ export function createConnector(options: ConnectorOptions) {
             // A document that can't be read is left out, as on the business's own list.
           }
         }
-        const waiting = (await proposals.waiting(MAX_WAITING)).map((proposal) => ({
+        const waiting = (await proposals.waiting(MAX_WAITING, owner)).map((proposal) => ({
           proposalId: proposal.id,
           kind: proposal.kind === "new" ? "new document" : proposal.kind === "change" ? "change order" : "revision",
           title: proposal.input.title,
@@ -383,6 +390,7 @@ export function createConnector(options: ConnectorOptions) {
       }
       case "get_document": {
         const since = args.since === undefined ? undefined : Number(args.since);
+        await theirs(String(args.documentId ?? ""), owner);
         const body = await options.read(String(args.documentId ?? ""), since);
         return said(JSON.stringify(body, null, 2), body);
       }
@@ -391,7 +399,7 @@ export function createConnector(options: ConnectorOptions) {
     }
   }
 
-  async function answer(message: Rpc): Promise<unknown> {
+  async function answer(message: Rpc, owner: string): Promise<unknown> {
     const params = (message.params && typeof message.params === "object" ? message.params : {}) as Record<string, unknown>;
     switch (message.method) {
       case "initialize": {
@@ -410,7 +418,7 @@ export function createConnector(options: ConnectorOptions) {
       case "tools/call": {
         const args = (params.arguments && typeof params.arguments === "object" ? params.arguments : {}) as Record<string, unknown>;
         try {
-          return await call(params.name, args);
+          return await call(params.name, args, owner);
         } catch (problem) {
           // What the service refuses is for the assistant to read and act on, not a protocol failure.
           if (problem instanceof YesdocError) return refused(problem.message, { code: problem.code, ...problem.details });
@@ -435,7 +443,7 @@ export function createConnector(options: ConnectorOptions) {
   }
 
   /** Answers one JSON-RPC message. A notification gets no answer. */
-  async function one(message: unknown): Promise<Reply | undefined> {
+  async function one(message: unknown, owner: string): Promise<Reply | undefined> {
     const rpc = (message && typeof message === "object" && !Array.isArray(message) ? message : {}) as Rpc;
     const id = typeof rpc.id === "string" || typeof rpc.id === "number" ? rpc.id : null;
     if (rpc.jsonrpc !== "2.0" || typeof rpc.method !== "string") {
@@ -445,7 +453,7 @@ export function createConnector(options: ConnectorOptions) {
     }
     if (rpc.id === undefined) return undefined;
     try {
-      return { jsonrpc: "2.0", id, result: await answer(rpc) };
+      return { jsonrpc: "2.0", id, result: await answer(rpc, owner) };
     } catch (problem) {
       if (problem instanceof RpcError) return { jsonrpc: "2.0", id, error: { code: problem.code, message: problem.message } };
       throw problem;
@@ -453,14 +461,14 @@ export function createConnector(options: ConnectorOptions) {
   }
 
   return {
-    /** Answers a POST body: one message or a batch. Nothing to answer comes back as undefined. */
-    async handle(body: unknown): Promise<Reply | Reply[] | undefined> {
-      if (!Array.isArray(body)) return one(body);
+    /** Answers a POST body, one message or a batch, on behalf of one business. Nothing to answer comes back as undefined. */
+    async handle(body: unknown, owner: string = OWNER): Promise<Reply | Reply[] | undefined> {
+      if (!Array.isArray(body)) return one(body, owner);
       if (body.length === 0 || body.length > 50) return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "A batch holds 1 to 50 messages." } };
       const replies: Reply[] = [];
       // One at a time: a batch may propose and then list.
       for (const message of body) {
-        const reply = await one(message);
+        const reply = await one(message, owner);
         if (reply) replies.push(reply);
       }
       return replies.length ? replies : undefined;
