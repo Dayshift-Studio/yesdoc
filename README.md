@@ -72,6 +72,16 @@ Demo mode shows codes on screen, and says on every page and signature page that 
 
 Who may do what: the business key opens creating, revising, the list and each document's log. A document's link (128 random bits) opens reading, picking, the sign step and the PDFs. Signing also needs the code sent to the address the business set. The check page is open to anyone and only ever answers "version N, sealed at time T".
 
+## What happens next, after signing
+
+A `schedule` part is a promise with dates. Once the document is signed, the link says where each step stands and which one is next: "Next: Balance, $2,660.00, due 2027-05-29 (in 179 days)."
+
+- Nothing is stored for this. `service.obligations(docId)` works it out from the signed revision, the reader's answers, the day it was first signed, and today (`packages/core/src/obligations.ts`).
+- Payment steps are settled by the payments the business records, in the order the steps are written. The business can invoice a step with one press.
+- Any other step (a delivery, a walkthrough) is done when the business says so: `markStep` writes `step.done` to the log, the reader is emailed, and `reopenStep` takes it back.
+- Both pages show the list, and `doc.json` carries it as `schedule`, so either side's assistant can answer "what is due next?".
+- Not yet: reminders sent on their own as a date comes up.
+
 ## The reader's own assistant
 
 Whoever is sent a document can have their own AI read it first. The assistant reads the document as data and leaves notes on the parts that need attention, each on the id of a part or line; the reader then sees those notes beside the parts as they read, and what was flagged once more at the signing step.

@@ -44,6 +44,12 @@
 //   replyToAsk     "ask.replied"       the business answers in words instead:
 //                                      no, or what it did about it
 //
+// A signed schedule is followed on the same link. Payment steps are settled
+// by the payments recorded; any other step is done when the business says so.
+//
+//   markStep       "step.done"         the business says a step is done
+//   reopenStep     "step.reopened"     the business takes that back
+//
 // Who may call which step (the business, the signer, a link holder) is the
 // host's call; the service does not check it.
 
@@ -67,7 +73,8 @@ import { appendLog, checkLog, nextLine, type LogCheck } from "./log.ts";
 import { changes, check, checkAnswers, type Answers, type Change, type Doc, type Problem } from "@yesdoc/schema";
 
 import { money, PickError, type Draft } from "./model.ts";
-import { draftToDoc, freezeDoc, previewDoc, type FrozenDoc, type ShownDoc } from "./parts.ts";
+import { obligations, type Obligations } from "./obligations.ts";
+import { answersOf, draftToDoc, freezeDoc, previewDoc, type FrozenDoc, type ShownDoc } from "./parts.ts";
 import { addSignaturePage, checkMark, drawStatement, drawVersion, type StatementFacts } from "./pdf.ts";
 import type { SealKey } from "./seal-key.ts";
 import { saveSealedPdf } from "./seal/pdf-seal.ts";
@@ -175,6 +182,8 @@ export type DocState = {
   nodes: DocNode[];
   /** Every change the reader asked for, answered or not. */
   asks: Ask[];
+  /** Steps of the schedule the business marked done, by step id. */
+  done: Record<string, { at: string; note?: string }>;
   head: LogLine;
 };
 
@@ -378,6 +387,46 @@ export class SigningService {
     if (!ask) throw new YesdocError("not_found", `No ask ${r} on ${docId}`);
     if (ask.answered) throw new YesdocError("ask_answered", `Ask ${r} was already answered.`);
     await this.append(state, "ask.replied", { r, note: reason });
+  }
+
+  /** Where every step of the signed schedule stands today, and which is
+   * next. Nothing when the document is not signed or has no schedule. */
+  async obligations(docId: string): Promise<Obligations | undefined> {
+    const state = await this.state(docId);
+    if (!state.signed) return undefined;
+    const doc = await this.revision(docId, state.signed.rev);
+    if (!doc.parts.some((part) => part.kind === "schedule")) return undefined;
+    const frozen = await this.version(docId, state.signed.n);
+    const kept = new Set(frozen.parts.map((part) => part.id));
+    // Dates counted from signing count from the first signature: a change order does not move them.
+    const first = state.nodes.find((node) => node.kind === "signed")?.at ?? state.signed.at;
+    return obligations(doc, answersOf(doc, frozen), {
+      totalCents: frozen.totalCents,
+      signedOn: first.slice(0, 10),
+      today: this.now().toISOString().slice(0, 10),
+      paidCents: state.paidCents,
+      done: state.done,
+      shown: (partId) => kept.has(partId),
+    });
+  }
+
+  /** The business says a step of the signed schedule is done. Payment steps
+   * are not marked: recording the payment settles them. */
+  async markStep(docId: string, stepId: string, note?: string): Promise<void> {
+    const state = await this.state(docId);
+    const step = (await this.obligations(docId))?.steps.find((one) => one.id === stepId);
+    if (!step) throw new YesdocError("not_found", `The signed document has no step "${stepId}".`);
+    if (step.cents !== undefined) throw new YesdocError("is_payment", "This step is a payment. Record the payment on an invoice and it is settled.");
+    if (step.status === "done") throw new YesdocError("step_done", "That step is already marked done.");
+    const said = oneLine(note);
+    await this.append(state, "step.done", { step: stepId, ...(said ? { note: said } : {}) });
+  }
+
+  /** The business takes back that a step was done. */
+  async reopenStep(docId: string, stepId: string): Promise<void> {
+    const state = await this.state(docId);
+    if (!state.done[stepId]) throw new YesdocError("not_found", `Step "${stepId}" is not marked done.`);
+    await this.append(state, "step.reopened", { step: stepId });
   }
 
   /** The business takes an unsigned change order back. The signed version stands as it did. */
@@ -839,7 +888,7 @@ export function fold(docId: string, lines: LogLine[]): DocState {
   for (const line of lines) {
     const d = line.data;
     if (line.kind === "sent") {
-      state = { docId, status: "open", rev: 1, draft: d.draft as string, lastRev: 1, lastN: 0, codes: 0, changes: 0, invoices: [], invoicedCents: 0, paidCents: 0, payments: 0, nodes: [], asks: [] };
+      state = { docId, status: "open", rev: 1, draft: d.draft as string, lastRev: 1, lastN: 0, codes: 0, changes: 0, invoices: [], invoicedCents: 0, paidCents: 0, payments: 0, nodes: [], asks: [], done: {} };
       drafts.set(1, state.draft);
       state.nodes.push({ kind: "sent", seq: line.seq, at: line.at, rev: 1, ...(d.note ? { note: d.note as string } : {}) });
       continue;
@@ -887,6 +936,12 @@ export function fold(docId: string, lines: LogLine[]): DocState {
           ...(d.about ? { about: d.about as string } : {}),
           ...(d.draft ? { draft: d.draft as string } : {}),
         });
+        break;
+      case "step.done":
+        state.done[d.step as string] = { at: line.at, ...(d.note ? { note: d.note as string } : {}) };
+        break;
+      case "step.reopened":
+        delete state.done[d.step as string];
         break;
       case "ask.replied": {
         const ask = state.asks.find((one) => one.r === d.r);
