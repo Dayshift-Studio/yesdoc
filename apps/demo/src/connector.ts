@@ -23,7 +23,7 @@ import { OWNER } from "./accounts.ts";
 import type { DocIndex } from "./docs.ts";
 import { sampleDoc } from "./draft-form.ts";
 import { AGREEMENT_HTML, AGREEMENT_URI, isAgreementUri, type AgreementView } from "./agreement-view.ts";
-import { isPreviewUri, PREVIEW_HTML, PREVIEW_MIME, PREVIEW_URI, type Preview } from "./preview-view.ts";
+import { isPreviewUri, PREVIEW_HTML, PREVIEW_MIME, PREVIEW_URI, type FormView, type Preview } from "./preview-view.ts";
 import { MAX_WAITING, type Proposal, type Proposals } from "./proposals.ts";
 
 import schemaFile from "@yesdoc/schema/yesdoc.schema.json" with { type: "json" };
@@ -94,8 +94,33 @@ const TOOLS = [
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true, idempotentHint: true },
-    // ChatGPT hands an attached file to a tool through the parameters named here.
-    _meta: { "openai/fileParams": ["file"] },
+    // ChatGPT hands an attached file to a tool through the parameters named here. Where the chat draws, it shows the pages with the spots found.
+    _meta: { ...DRAWN._meta, "openai/fileParams": ["file"] },
+  },
+  {
+    name: "set_places",
+    title: "Change who signs where on a proposed form",
+    description:
+      "Replaces the places on a proposed document that is signed on an uploaded form: who signs, initials or dates where. The chat's form view calls this when the person moves places by hand; call it yourself when they say what to change (\"Jo initials page 3 too\"). Give every place, not only the changed ones. Nothing is sent. Returns the new proposal id and review link: the old proposal is set aside.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        proposalId: { type: "string" },
+        places: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: { signer: { type: "string" }, kind: { enum: ["signature", "initials", "date", "name"] }, page: { type: "integer" }, x: { type: "integer" }, y: { type: "integer" }, w: { type: "integer" }, h: { type: "integer" } },
+            required: ["signer", "kind", "page", "x", "y", "w", "h"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["proposalId", "places"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    ...DRAWN,
   },
   {
     name: "get_schema",
@@ -392,6 +417,21 @@ export function createConnector(options: ConnectorOptions) {
     return bytes;
   }
 
+  /** An uploaded form as the chat draws it. With a proposal, the person can move places and save. */
+  async function formView(form: NonNullable<Doc["form"]>, signers: Doc["signers"], proposalId?: string): Promise<FormView> {
+    const { pages, spots } = await service.readUpload(form.pdf);
+    return {
+      pdfUrl: `${publicUrl}/form/${form.pdf}.pdf`,
+      pdfjs: `${publicUrl}/static/pdfjs/pdf.min.mjs`,
+      worker: `${publicUrl}/static/pdfjs/pdf.worker.min.mjs`,
+      pages: pages.map(({ page, width, height }) => ({ page, width, height })),
+      signers: signers.map((one) => ({ id: one.id, name: one.name })),
+      places: form.places,
+      spots: spots.filter((spot) => !spot.suggested),
+      ...(proposalId ? { proposalId } : {}),
+    };
+  }
+
   /** A form's places must be on its pages: checked here, so a proposal doesn't wait to fail at Send. */
   async function formProblems(doc: Doc): Promise<Problem[]> {
     try {
@@ -433,6 +473,14 @@ export function createConnector(options: ConnectorOptions) {
           ],
         };
         const found = read.spots.filter((spot) => !spot.suggested);
+        const preview: Preview = {
+          title: "Uploaded form",
+          from: "",
+          sub: `${read.pages.length} ${read.pages.length === 1 ? "page" : "pages"} · ${found.length} ${found.length === 1 ? "place" : "places"} found to sign, initial or date`,
+          blocks: [],
+          footer: "Next: say who signs. Your assistant proposes it, and you check who signs where before it goes out.",
+          form: await formView({ pdf: read.pdf, places: [] }, []),
+        };
         return said(
           [
             `Uploaded: ${read.pages.length} ${read.pages.length === 1 ? "page" : "pages"}, form id ${read.pdf}.`,
@@ -446,7 +494,7 @@ export function createConnector(options: ConnectorOptions) {
             "",
             JSON.stringify(body, null, 2),
           ].join("\n"),
-          body,
+          { ...body, preview },
         );
       }
       case "get_schema": {
@@ -487,9 +535,35 @@ export function createConnector(options: ConnectorOptions) {
             reviewUrl: reviewUrl(kept.id),
             totalCents: shown.totalCents,
             currency: got.doc.currency,
-            preview: previewOf(got.doc, shown, todo, { status: NOT_SENT, reviewUrl: reviewUrl(kept.id) }),
+            preview: {
+              ...previewOf(got.doc, shown, todo, { status: NOT_SENT, reviewUrl: reviewUrl(kept.id) }),
+              ...(got.doc.form ? { form: await formView(got.doc.form, got.doc.signers, kept.id) } : {}),
+            },
           },
         );
+      }
+      case "set_places": {
+        const proposal = await proposals.get(String(args.proposalId ?? ""));
+        if (!proposal || (proposal.owner ?? OWNER) !== owner) return refused("There is no such proposal.");
+        if (proposal.status !== "waiting") return refused(proposal.status === "sent" ? "That proposal was already sent, so its places can't change here." : "That proposal was set aside. Use the newest one.");
+        if (!proposal.input.form) return refused("That proposal is not signed on an uploaded form.");
+        const input = { ...proposal.input, form: { ...proposal.input.form, places: args.places } } as DocInput;
+        const got = read(input, proposal.docId ?? "proposed");
+        if ("problems" in got) return fix(got.problems);
+        const onForm = await formProblems(got.doc);
+        if (onForm.length) return fix(onForm);
+        // The old proposal is set aside first, so the new one fits under the cap.
+        if (!(await proposals.settle(proposal.id, "dismissed"))) return refused("That proposal was just sent or set aside. Use the newest one.");
+        const kept = await keep({ owner, kind: proposal.kind, ...(proposal.docId ? { docId: proposal.docId } : {}), ...(proposal.baseRev !== undefined ? { baseRev: proposal.baseRev } : {}), input: got.input, note: proposal.note });
+        if ("content" in kept) return kept;
+        const { shown, todo } = previewDoc(got.doc);
+        return said(`Places saved, not sent. ${formSays(got.doc)} A person at the business reviews it and presses Send here: ${reviewUrl(kept.id)}`, {
+          proposalId: kept.id,
+          replaces: proposal.id,
+          sent: false,
+          reviewUrl: reviewUrl(kept.id),
+          preview: { ...previewOf(got.doc, shown, todo, { status: NOT_SENT, reviewUrl: reviewUrl(kept.id) }), form: await formView(got.doc.form!, got.doc.signers, kept.id) },
+        });
       }
       case "propose_revision": {
         const docId = String(args.documentId ?? "");
@@ -626,7 +700,21 @@ export function createConnector(options: ConnectorOptions) {
         };
       case "resources/read":
         // The preview loads nothing from anywhere, so it asks for no domains.
-        if (isPreviewUri(params.uri)) return { contents: [{ uri: params.uri, mimeType: PREVIEW_MIME, text: PREVIEW_HTML, _meta: { ui: { prefersBorder: true } } }] };
+        // The preview loads a form's pages, and pdf.js to draw them, from this install and nowhere else.
+        if (isPreviewUri(params.uri))
+          return {
+            contents: [
+              {
+                uri: params.uri,
+                mimeType: PREVIEW_MIME,
+                text: PREVIEW_HTML,
+                _meta: {
+                  ui: { prefersBorder: true, csp: { connectDomains: [new URL(publicUrl).origin], resourceDomains: [new URL(publicUrl).origin] } },
+                  "openai/widgetCSP": { connect_domains: [new URL(publicUrl).origin], resource_domains: [new URL(publicUrl).origin] },
+                },
+              },
+            ],
+          };
         if (isAgreementUri(params.uri)) return { contents: [{ uri: params.uri, mimeType: PREVIEW_MIME, text: AGREEMENT_HTML, _meta: { ui: { prefersBorder: true } } }] };
         if (params.uri !== "yesdoc://schema") throw new RpcError(-32002, `There is no resource ${String(params.uri)}.`);
         return { contents: [{ uri: "yesdoc://schema", mimeType: "application/schema+json", text: JSON.stringify(schema, null, 2) }] };
