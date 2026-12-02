@@ -185,9 +185,8 @@ function chatSection({ connector, publicUrl }: SiteFacts): Html {
       </div>
       <div class="thread" role="img" aria-label="A chat where an assistant drafts a listing proposal and shows it as a document to review and send">
         <p class="bubble you">Write Sam Rivera a listing proposal for 12 Elm Street. Photography is $450. Let him choose the standard or premium package, and make staging optional.</p>
-        <p class="bubble them">Here it is. Sam can pick the package and set how many rooms to stage. It is not sent yet.</p>
+        <p class="bubble them">Here’s the proposal for Sam. He can pick his package and choose how many rooms to stage. Want anything changed before it goes out?</p>
         <div class="preview">
-          <p class="waiting">Not sent. You review it and press send.</p>
           <p class="from">Dana Okafor Realty</p>
           <p class="preview-title">Listing proposal: 12 Elm Street</p>
           <ul>
@@ -232,7 +231,7 @@ function notesSection(): Html {
 function compareSection(): Html {
   const rows: [string, string, string][] = [
     ["Changing an option", "Email back and forth, then a new PDF", "The client picks on the page and the total updates"],
-    ["After it is signed", "A file in two inboxes", "The same link carries the change order, the invoice and the receipt"],
+    ["After signing", "A file in two inboxes", "The same link carries the change order, the invoice and the receipt"],
     ["Writing it", "A template you fill in by hand", "A sentence to the assistant you already use"],
     ["Reading it", "The client is on their own", "Their assistant leaves private notes beside the clauses"],
     ["Proof", "A signed PDF", "A sealed PDF of every version, which anyone can check in a browser"],
