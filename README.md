@@ -99,3 +99,7 @@ YESDOC_RESEND_API_KEY="re_..."                            # Resend, over HTTPS
 The core is AGPL-3.0-only. `packages/schema` and `packages/verify` are MIT. See [NOTICE](NOTICE) for code lifted from [SignuDoc](https://github.com/NYLLON-SOFTWARE/SignuDoc) under MIT.
 
 Contributions need the [contributor agreement](CLA.md).
+
+## For assistants
+
+There is an Agent Skill in [`skills/yesdoc`](skills/yesdoc/SKILL.md) (every install serves its own at `/skill.md`), and example agreements for several kinds of business at `/examples.json`, written in [`apps/demo/src/examples.ts`](apps/demo/src/examples.ts).

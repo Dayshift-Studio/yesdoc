@@ -19,12 +19,6 @@ export type Example = {
 export function examples(today: string): Example[] {
   return [
     {
-      slug: "realtor-listing",
-      title: "A realtor's listing proposal",
-      about: "A realtor proposes how to market a house. Shows a package choice, an optional extra with a quantity, fields the seller fills in, and an acknowledgement.",
-      doc: sampleDoc(today),
-    },
-    {
       slug: "design-proposal",
       title: "A freelance designer's proposal",
       about: "A designer quotes a brand identity. Shows a choice between scopes, optional add-ons, a choice of start, and a field for the client's own deadline.",
@@ -230,6 +224,12 @@ export function examples(today: string): Example[] {
         ],
         signers: [{ id: "s1", name: "Jamie Hartwell", email: "jamie@example.com" }],
       },
+    },
+    {
+      slug: "realtor-listing",
+      title: "A realtor's listing proposal",
+      about: "A realtor proposes how to market a house. Shows a package choice, an optional extra with a quantity, fields the seller fills in, and an acknowledgement.",
+      doc: sampleDoc(today),
     },
   ];
 }

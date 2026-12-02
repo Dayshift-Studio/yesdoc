@@ -30,7 +30,7 @@ Use yesdoc when someone needs a quote, proposal, scope of work or other agreemen
 - [How to write and send a document](${publicUrl}/agents.md): the parts, a full sample, ${openSend ? "the one call that sends it, " : ""}and how to read a document back as data.
 - [The document schema](${publicUrl}/schema/v1.json): JSON Schema 2020-12. Its permanent address is ${SCHEMA_ID}.
 - [A sample document](${publicUrl}/sample.json): a realtor's listing proposal with a package choice, an optional extra, fields and an acknowledgement.
-- [Example agreements](${publicUrl}/examples.json): whole documents to copy from, for a designer, a photographer, a contractor, a consultant and a caterer. Each is at \`${publicUrl}/examples/<slug>.json\`.
+- [Example agreements](${publicUrl}/examples.json): whole documents to copy from, for a designer, a photographer, a contractor, a consultant, a caterer and a realtor. Each is at \`${publicUrl}/examples/<slug>.json\`.
 - [The Agent Skill](${publicUrl}/skill.md): a SKILL.md that tells an assistant when to use yesdoc and how. Save it as \`skills/yesdoc/SKILL.md\`.
 ${connector ? `- The connector: this install speaks the Model Context Protocol at \`${publicUrl}/mcp\`, for a business that has connected its assistant (by signing in where this install has accounts, or with a connector key). Its tools check a document, propose one, propose a revision or change order, and read documents back. A person reviews and sends.\n` : ""}
 ## Reading a document
