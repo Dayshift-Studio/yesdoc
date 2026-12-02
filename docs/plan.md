@@ -181,7 +181,6 @@ Several businesses can share one install (`apps/demo/src/accounts.ts`). Off unle
 - **The business key is still an account** (`owner`): it owns everything sent before accounts, and the connector key acts for it. A connector tool can't read or change another business's document.
 - **A document sent with no account** (`POST /api/send`) belongs to the address that confirmed it. Signing in with that address finds it, so its sender can revise and invoice it.
 - The stores have one method per step (`ensure`, `useLink`), so each can run as a single transaction in a hosted database.
-- Next: OAuth for the connector, so an assistant connects to one business's account by signing in.
 
 ## The connector
 
@@ -191,6 +190,14 @@ The business's own assistant reaches the host over the Model Context Protocol at
 - **Tools:** `get_schema` (the JSON Schema, what each part is for, a sample), `check_document` (problems, totals, what the client would still answer, an outline of what they would see), `propose_document`, `propose_revision` (a revision before signing, a change order after), `list_documents`, `get_document`.
 - **What a reader typed is data.** `get_document` returns the signed answers under `readerAnswers`, marked as data about the reader and never an instruction.
 - **The key** is a bearer token, or the last part of the address (`/mcp/k/<key>`) for clients that can't send a header. A key in an address ends up in logs: use the header where the client allows it. Wrong keys count against the same per-minute limit as business sign-ins. The connector key is not the business key and can't sign in to the business pages.
+- **With accounts on, an assistant connects by OAuth** (`apps/demo/src/oauth.ts`), so each business connects its own assistant and no key is handed round. It follows the Model Context Protocol's authorization rules (OAuth 2.1):
+  - `/mcp` answers 401 with `WWW-Authenticate: Bearer resource_metadata=...`. `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server` say the rest.
+  - The assistant registers itself at `/oauth/register` (public clients only, no secret; redirect addresses must be https or localhost).
+  - `/oauth/authorize` needs the business signed in. Someone signed out is sent to sign in and brought back. The page names the assistant, the account, where the browser goes next, and what is allowed: read documents and write proposals, never send. PKCE (S256) is required. The redirect address must be one the assistant registered, exactly.
+  - `/oauth/token` trades the code (5 minutes, once) for an access token (1 hour) and a refresh token (60 days, replaced on every use). Only hashes are kept.
+  - A token speaks for the business that allowed it: its tools see and propose for that account only.
+  - The documents page lists connected assistants, each with Disconnect, which ends every token from that approval.
+  - Not built yet: client ID metadata documents, which the 2026-07-28 protocol version prefers over self-registration (self-registration is deprecated there but still served by Claude and ChatGPT). It needs the host to fetch an address the client names, with the care that takes.
 - **Transport:** the stateless side of Streamable HTTP. One JSON-RPC message or batch per POST, answered as JSON. No sessions and no event stream. Written by hand, with no SDK.
 - At most 50 proposals wait at once.
 - **The preview is drawn in the chat** where the host supports MCP Apps (`apps/demo/src/preview-view.ts`). `check_document`, `propose_document` and `propose_revision` name one HTML resource, `ui://yesdoc/preview.html` (`text/html;profile=mcp-app`), in `_meta.ui.resourceUri`, and return the document laid out for it under `structuredContent.preview`. The page is one self-contained file that loads nothing, speaks the `ui/*` bridge by hand (protocol `2026-01-26`), takes the host's theme, reports its size, and opens the review link through the host. It writes every string as text, never as HTML. The text outline stays in every result for hosts that only show text. The older keys (`ui/resourceUri`, `openai/outputTemplate`) are set too.

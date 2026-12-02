@@ -3,6 +3,7 @@
 // a code, signs and downloads; the check page's lookup answers.
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -16,6 +17,7 @@ import { verifyPdf } from "@yesdoc/verify";
 
 import { CODES_PER_HOUR, createApp, OPEN_SENDS_PER_SENDER_PER_HOUR } from "../src/app.ts";
 import { SCHEMA_ID } from "../src/agents.ts";
+import { memoryOAuth } from "../src/oauth.ts";
 import { memoryAccounts } from "../src/accounts.ts";
 import { memoryDocIndex } from "../src/docs.ts";
 import { memoryWaitingSends } from "../src/sends.ts";
@@ -29,7 +31,7 @@ const sealKey = fileSealKey({ dir: join(home, "key") });
 
 const mark = JSON.stringify([[[10, 10], [200, 120], [400, 40]]]);
 
-async function start(t: { after(fn: () => unknown): void }, options: { demo?: boolean; openSend?: boolean; connector?: boolean; accounts?: boolean } = {}) {
+async function start(t: { after(fn: () => unknown): void }, options: { demo?: boolean; openSend?: boolean; connector?: boolean; accounts?: boolean; oauth?: boolean } = {}) {
   const store = new SqliteStore(":memory:");
   const mailer = memoryMailer();
   const clock = { t: Date.parse("2026-12-01T18:00:00Z") };
@@ -53,6 +55,7 @@ async function start(t: { after(fn: () => unknown): void }, options: { demo?: bo
     businessKey: KEY,
     accounts: options.accounts ? memoryAccounts() : undefined,
     connectorKey: options.connector === false ? undefined : CONNECTOR_KEY,
+    oauth: options.oauth ? memoryOAuth() : undefined,
     publicUrl: base,
     demo: options.demo ?? false,
     links: options.demo ? undefined : { mailer, from },
@@ -912,4 +915,128 @@ test("with accounts, a document sent with no account belongs to its sender once 
   const cookie = (await post(path, {})).headers.get("set-cookie")!.split(";")[0]!;
   const page = await (await fetch(`${base}/business`, { headers: { cookie } })).text();
   assert.match(page, /Listing proposal: 12 Elm Street/);
+});
+
+test("an assistant connects by OAuth and then speaks for the business that allowed it", async (t) => {
+  const { base, post, mailer, clock } = await start(t, { accounts: true, oauth: true, connector: false });
+  const json = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+    fetch(base + path, { method: "POST", redirect: "manual", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  const form = (path: string, fields: Record<string, string>, cookie = "") =>
+    fetch(base + path, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie }, body: new URLSearchParams(fields) });
+  const call = (token: string, name: string, args: unknown = {}) => json("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, token ? { authorization: `Bearer ${token}` } : {});
+
+  // With no token, the connector says where to find out how to sign in.
+  const refused = await call("", "list_documents");
+  assert.equal(refused.status, 401);
+  const metaUrl = /resource_metadata="([^"]+)"/.exec(refused.headers.get("www-authenticate")!)![1]!;
+  const resource = (await (await fetch(metaUrl)).json()) as { resource: string; authorization_servers: string[] };
+  assert.equal(resource.resource, `${base}/mcp`);
+  assert.deepEqual(resource.authorization_servers, [base]);
+  const meta = (await (await fetch(`${base}/.well-known/oauth-authorization-server`)).json()) as Record<string, string & string[]>;
+  assert.equal(meta.issuer, base);
+  assert.deepEqual(meta.code_challenge_methods_supported, ["S256"]);
+
+  // The assistant registers itself. It gets an id and no secret.
+  const redirectUri = "https://assistant.example/callback";
+  assert.equal((await json(new URL(meta.registration_endpoint!).pathname, { client_name: "x", redirect_uris: ["http://elsewhere.example/cb"] })).status, 400);
+  const registered = await json("/oauth/register", { client_name: "Claude", redirect_uris: [redirectUri], token_endpoint_auth_method: "none" });
+  assert.equal(registered.status, 201);
+  const client = (await registered.json()) as { client_id: string; client_secret?: string };
+  assert.equal(client.client_secret, undefined);
+
+  const verifier = "v".repeat(50);
+  const ask = new URLSearchParams({
+    response_type: "code",
+    client_id: client.client_id,
+    redirect_uri: redirectUri,
+    state: "st4te",
+    code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+    code_challenge_method: "S256",
+    resource: `${base}/mcp`,
+  });
+
+  // Signed out, the business is sent to sign in, and brought back afterwards.
+  const sentToSignIn = await fetch(`${base}/oauth/authorize?${ask}`, { redirect: "manual" });
+  assert.equal(sentToSignIn.headers.get("location"), "/business/signin");
+  const next = sentToSignIn.headers.get("set-cookie")!.split(";")[0]!;
+  const signInAs = async (email: string, extraCookie = "") => {
+    await post("/business/signin", { email });
+    const path = new URL(/https?:\/\/\S+\/business\/signin\/[\w-]{22}/.exec(mailer.sent.at(-1)!.text)![0]).pathname;
+    const pressed = await form(path, {}, extraCookie);
+    return { cookie: pressed.headers.getSetCookie()[0]!.split(";")[0]!, to: pressed.headers.get("location")! };
+  };
+  const dana = await signInAs("dana@example.com", next);
+  assert.equal(dana.to, `/oauth/authorize?${ask}`);
+
+  // The page names the assistant and the account, and allows the one press to leave for the assistant.
+  const consent = await fetch(base + dana.to, { headers: { cookie: dana.cookie } });
+  assert.equal(consent.status, 200);
+  const page = await consent.text();
+  assert.match(page, /<strong>Claude<\/strong> is asking/);
+  assert.match(page, /dana@example\.com/);
+  assert.match(page, /It cannot send anything to a client/);
+  assert.match(consent.headers.get("content-security-policy")!, /form-action 'self' https:\/\/assistant\.example;/);
+
+  // A request for an address the assistant never registered is not sent anywhere.
+  const elsewhere = new URLSearchParams(ask);
+  elsewhere.set("redirect_uri", "https://evil.example/callback");
+  const stopped = await fetch(`${base}/oauth/authorize?${elsewhere}`, { headers: { cookie: dana.cookie }, redirect: "manual" });
+  assert.equal(stopped.status, 400);
+  assert.equal(stopped.headers.get("location"), null);
+  // Without PKCE the assistant is told so, at its own address.
+  const bare = new URLSearchParams(ask);
+  bare.delete("code_challenge");
+  assert.match((await fetch(`${base}/oauth/authorize?${bare}`, { headers: { cookie: dana.cookie }, redirect: "manual" })).headers.get("location")!, /^https:\/\/assistant\.example\/callback\?error=invalid_request/);
+  // Nobody signed out can press Allow, and "Don't allow" says so to the assistant.
+  assert.equal((await form("/oauth/authorize", { ...Object.fromEntries(ask), answer: "allow" })).status, 403);
+  assert.match((await form("/oauth/authorize", { ...Object.fromEntries(ask), answer: "deny" }, dana.cookie)).headers.get("location")!, /error=access_denied/);
+
+  const allow = async (cookie: string) => {
+    const allowed = new URL((await form("/oauth/authorize", { ...Object.fromEntries(ask), answer: "allow" }, cookie)).headers.get("location")!);
+    assert.equal(allowed.origin + allowed.pathname, redirectUri);
+    assert.equal(allowed.searchParams.get("state"), "st4te");
+    assert.equal(allowed.searchParams.get("iss"), base);
+    return allowed.searchParams.get("code")!;
+  };
+  const trade = async (fields: Record<string, string>) => {
+    const response = await form("/oauth/token", { client_id: client.client_id, ...fields });
+    return { status: response.status, body: (await response.json()) as { access_token: string; refresh_token: string; error?: string } };
+  };
+
+  // The code needs the verifier, and works once.
+  assert.equal((await trade({ grant_type: "authorization_code", code: await allow(dana.cookie), redirect_uri: redirectUri, code_verifier: "w".repeat(50) })).body.error, "invalid_grant");
+  const code = await allow(dana.cookie);
+  const first = await trade({ grant_type: "authorization_code", code, redirect_uri: redirectUri, code_verifier: verifier, resource: `${base}/mcp` });
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.equal((await trade({ grant_type: "authorization_code", code, redirect_uri: redirectUri, code_verifier: verifier })).body.error, "invalid_grant");
+
+  // The token speaks for Dana: what it proposes waits for Dana, and nobody else.
+  const proposed = await call(first.body.access_token, "propose_document", { document: sampleDoc("2026-12-01") });
+  assert.equal(proposed.status, 200);
+  const result = ((await proposed.json()) as { result: { isError?: boolean } }).result;
+  assert.notEqual(result.isError, true, JSON.stringify(result));
+  const lee = await signInAs("lee@example.com");
+  assert.match(await (await fetch(`${base}/business`, { headers: { cookie: dana.cookie } })).text(), /waiting for you/);
+  assert.doesNotMatch(await (await fetch(`${base}/business`, { headers: { cookie: lee.cookie } })).text(), /waiting for you/);
+  assert.equal((await call("not-a-token", "list_documents")).status, 401);
+
+  // An access token lasts an hour. The refresh token gets the next pair, once.
+  clock.t += 61 * 60_000;
+  const late = await call(first.body.access_token, "list_documents");
+  assert.equal(late.status, 401);
+  assert.match(late.headers.get("www-authenticate")!, /error="invalid_token"/);
+  const second = await trade({ grant_type: "refresh_token", refresh_token: first.body.refresh_token });
+  assert.equal(second.status, 200);
+  assert.equal((await trade({ grant_type: "refresh_token", refresh_token: first.body.refresh_token })).body.error, "invalid_grant");
+  assert.equal((await call(second.body.access_token, "list_documents")).status, 200);
+
+  // Dana sees the assistant on the documents page and can disconnect it. Lee cannot.
+  const list = await (await fetch(`${base}/business`, { headers: { cookie: dana.cookie } })).text();
+  const disconnect = /\/business\/assistants\/[\w-]+\/disconnect/.exec(list)![0];
+  assert.match(list, /Claude <small>connected/);
+  await form(disconnect, {}, lee.cookie);
+  assert.equal((await call(second.body.access_token, "list_documents")).status, 200);
+  assert.equal((await form(disconnect, {}, dana.cookie)).headers.get("location"), "/business?did=disconnected");
+  assert.equal((await call(second.body.access_token, "list_documents")).status, 401);
+  assert.equal((await trade({ grant_type: "refresh_token", refresh_token: second.body.refresh_token })).body.error, "invalid_grant");
 });
