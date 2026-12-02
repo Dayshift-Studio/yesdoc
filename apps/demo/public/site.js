@@ -14,6 +14,8 @@ if (demo) {
   const rooms = demo.querySelector('[name="demo-rooms"]');
   const NEXT = ["Next: Dana revises it", "Next: Sam signs", "Next: three weeks later", "Next: Sam signs the change", "Next: Sam pays", "Start again"];
   const STATUS = ["not signed yet", "not signed yet", "signed Dec 2", "signed Dec 2, a change is waiting", "signed Dec 2, changed Dec 20", "signed Dec 2, changed Dec 20, paid Jan 9"];
+  const hint = demo.querySelector("[data-hint]");
+  const HINT = hint.textContent;
   let stage = 0;
 
   function sums() {
@@ -57,7 +59,6 @@ if (demo) {
     });
     for (const block of demo.querySelectorAll("[data-stages]")) {
       const on = block.dataset.stages.split(" ").includes(String(stage));
-      block.classList.toggle("arrive", on && block.hidden && block.classList.contains("event"));
       block.hidden = !on;
     }
     // Signing takes the acknowledgement with it; starting again gives it back.
@@ -73,6 +74,10 @@ if (demo) {
     demo.querySelector("[data-what]").textContent = steps[stage].querySelector(".what").textContent;
     status.textContent = STATUS[stage];
     next.textContent = NEXT[stage];
+    // Where the document has its own sign button, that is the way forward.
+    const signs = stage === 1 || stage === 3;
+    next.hidden = signs;
+    hint.textContent = signs ? "Your turn: sign as Sam in the document." : HINT;
     draw(true);
     // On a phone the rail scrolls sideways: keep the current step in view.
     steps[stage].scrollIntoView({ block: "nearest", inline: "center" });
@@ -80,15 +85,8 @@ if (demo) {
 
   const ack = demo.querySelector('[name="demo-ack"]');
   const left = demo.querySelector("[data-left]");
-  const notes = demo.querySelector("[data-notes]");
   const count = () => (left.textContent = ack.checked ? "Nothing left to answer." : "1 thing left to answer.");
   ack.addEventListener("change", count);
-  notes.addEventListener("click", () => {
-    const on = demo.classList.toggle("notes-on");
-    notes.setAttribute("aria-pressed", String(on));
-    notes.textContent = on ? "Hide the notes from Sam’s assistant" : "Show the notes from Sam’s assistant";
-  });
-  demo.classList.add("notes-on");
 
   demo.addEventListener("click", (event) => {
     const button = event.target.closest("[data-go], [data-next]");

@@ -599,7 +599,7 @@ test("an agent finds what this install is, the schema at its address, and a samp
 
   // The front page says what yesdoc is, serves its own files, and offers only what this install does.
   const front = await (await get("/")).text();
-  assert.match(front, /The agreement doesn’t end at the signature\./);
+  assert.match(front, /More yes\./);
   assert.match(front, /data-demo/);
   assert.doesNotMatch(front, /\/api\/send|Copy the prompt/);
   for (const [file, type] of [["site.css", /^text\/css/], ["site.js", /^text\/javascript/], ["icon.svg", /^image\/svg/], ["bricolage.woff2", /^font\/woff2/], ["og.png", /^image\/png/]] as const) {
