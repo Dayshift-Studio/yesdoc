@@ -366,7 +366,7 @@ export function sitePage(facts: SiteFacts): string {
 <title>yesdoc: the agreement that keeps going after it is signed</title>
 <meta name="description" content="${description}">
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#2438d6">
+<meta name="theme-color" content="#ffe45c">
 <meta property="og:type" content="website">
 <meta property="og:title" content="yesdoc: the agreement that keeps going after it is signed">
 <meta property="og:description" content="${description}">

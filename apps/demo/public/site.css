@@ -1,5 +1,6 @@
 /* The front page. It shares nothing with style.css: the app's pages are quiet
-   paper, and this page is the one place yesdoc raises its voice. */
+   paper, and this page is the one place yesdoc raises its voice: highlighter
+   yellow, ink, and a document with a hard edge. */
 
 @font-face {
   font-family: "Bricolage Grotesque";
@@ -10,10 +11,10 @@
 
 :root {
   --ink: #0c1233;
-  --blue: #2438d6;
+  --blue: #1b2bd0;
   --blue-deep: #1a2aa8;
   --paper: #ffffff;
-  --desk: #edeff7;
+  --desk: #f3f1e9;
   --line: #d6d9e8;
   --soft: #586083;
   --mark: #ffe45c;
@@ -41,9 +42,9 @@ p { margin: 0 0 1em; }
 h1, h2, h3 { margin: 0; font-weight: 700; letter-spacing: -.03em; line-height: 1.02; text-wrap: balance; }
 h2 { font-size: clamp(1.9rem, 1.2rem + 2.6vw, 3.1rem); margin-bottom: 1.25rem; }
 code, pre { font-family: var(--mono); }
-:focus-visible { outline: 3px solid var(--mark); outline-offset: 3px; border-radius: 4px; }
+:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; border-radius: 4px; }
 .section :focus-visible, .demo :focus-visible { outline-color: var(--blue); }
-.agents :focus-visible, .start :focus-visible, .foot :focus-visible { outline-color: var(--mark); }
+.agents :focus-visible, .foot :focus-visible { outline-color: var(--mark); }
 
 .wrap { width: min(100% - 2.5rem, 74rem); margin-inline: auto; }
 .skip { position: absolute; left: -999px; top: .5rem; background: var(--mark); color: var(--ink); padding: .5rem .9rem; border-radius: 6px; z-index: 5; }
@@ -51,31 +52,30 @@ code, pre { font-family: var(--mono); }
 .demo-banner { margin: 0; padding: .55rem 1rem; background: #fff1c9; color: #6b4200; font-size: .875rem; text-align: center; }
 
 /* Hero */
-.hero { background: linear-gradient(var(--blue) 0, var(--blue) calc(100% - 9rem), var(--desk) calc(100% - 9rem)); color: #fff; }
+.hero { background: linear-gradient(var(--mark) 0, var(--mark) calc(100% - 9rem), var(--desk) calc(100% - 9rem)); color: var(--ink); }
 .top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: 1.4rem; }
 .brand { font-weight: 800; font-size: 1.5rem; letter-spacing: -.04em; text-decoration: none; margin: 0; }
 .top nav { display: flex; align-items: center; gap: 1.75rem; font-size: .98rem; }
 .top nav a { text-decoration: none; }
 .top nav a:hover { text-decoration: underline; }
-.top .signin { border: 1.5px solid rgb(255 255 255 / .55); padding: .4rem .95rem; border-radius: 999px; }
-.top .signin:hover { background: #fff; color: var(--blue); text-decoration: none; }
+.top .signin { border: 1.5px solid var(--ink); padding: .4rem .95rem; border-radius: 999px; }
+.top .signin:hover { background: var(--ink); color: #fff; text-decoration: none; }
 
 .intro { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); gap: 2.5rem; align-items: end; padding-block: clamp(2.5rem, 7vw, 5.5rem) clamp(2.5rem, 5vw, 4rem); }
 h1 { font-size: clamp(2.9rem, 1rem + 6.4vw, 6rem); text-wrap: pretty; font-weight: 750; letter-spacing: -.045em; line-height: .92; }
 .pitch { font-size: 1.16rem; line-height: 1.5; max-width: 27rem; }
-.pitch p:first-child { color: rgb(255 255 255 / .92); }
 .ctas { display: flex; flex-wrap: wrap; align-items: center; gap: .9rem 1.4rem; margin: 1.6rem 0 0; }
-.cta { display: inline-block; background: var(--mark); color: var(--ink); font-weight: 650; text-decoration: none; padding: .85rem 1.35rem; border-radius: 999px; }
-.cta:hover { background: #fff; }
+.cta { display: inline-block; background: var(--ink); color: #fff; font-weight: 650; text-decoration: none; padding: .85rem 1.35rem; border-radius: 999px; }
+.cta:hover { background: var(--blue); }
 .quiet { font-size: 1rem; }
 
 /* The working document */
-.demo { background: var(--paper); color: var(--ink); border-radius: 18px; box-shadow: 0 2px 0 rgb(12 18 51 / .06), 0 40px 90px -30px rgb(12 18 51 / .55); overflow: hidden; }
+.demo { background: var(--paper); color: var(--ink); border-radius: 14px; box-shadow: 0 0 0 2px var(--ink), 10px 10px 0 var(--ink); overflow: hidden; }
 .bar { display: flex; align-items: center; gap: .7rem; padding: .7rem 1rem; background: #f5f6fb; border-bottom: 1px solid var(--line); font-size: .86rem; }
 .lock { width: .6rem; height: .5rem; border-radius: 2px; background: var(--soft); position: relative; flex: none; }
 .lock::before { content: ""; position: absolute; left: .1rem; bottom: .42rem; width: .4rem; height: .36rem; border: 1.5px solid var(--soft); border-bottom: 0; border-radius: .25rem .25rem 0 0; box-sizing: border-box; }
 .address { font-family: var(--mono); font-size: .8rem; color: var(--soft); background: var(--paper); border: 1px solid var(--line); border-radius: 999px; padding: .28rem .85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
-.same { margin-left: auto; background: var(--mark); padding: .2rem .6rem; border-radius: 4px; font-weight: 600; white-space: nowrap; }
+.same { margin-left: auto; background: var(--ink); color: #fff; padding: .2rem .6rem; border-radius: 4px; font-weight: 600; white-space: nowrap; }
 
 .stagebox { display: grid; grid-template-columns: 19.5rem minmax(0, 1fr); }
 .rail { list-style: none; margin: 0; padding: 1.4rem 1rem 1.4rem 1.25rem; background: #f8f9fd; border-right: 1px solid var(--line); }
@@ -153,7 +153,7 @@ h1 { font-size: clamp(2.9rem, 1rem + 6.4vw, 6rem); text-wrap: pretty; font-weigh
   .demo.notes-on .doc { padding-right: 19rem; }
   .doc .note { position: absolute; left: calc(100% + 1.5rem); top: .35rem; width: 15.5rem; z-index: 1; }
   .doc .ask .note { left: calc(100% + 1.5rem + 1px); top: -.1rem; }
-  .doc .staging .note { top: 3.8rem; }
+  .doc .staging .note { top: 4.4rem; }
   .doc .note::before { content: ""; position: absolute; right: 100%; top: 1.05rem; width: 1.5rem; border-top: 1px dashed #b9a8ee; }
 }
 @media (max-width: 60rem) {
@@ -250,14 +250,14 @@ h1 { font-size: clamp(2.9rem, 1rem + 6.4vw, 6rem); text-wrap: pretty; font-weigh
 .three h3 { font-size: 1.3rem; letter-spacing: -.02em; margin-bottom: .5rem; }
 .three p { margin: 0; color: #2c3358; }
 
-.start { background: var(--blue); color: #fff; }
+.start { background: var(--mark); color: var(--ink); }
 .start h2 { font-size: clamp(2.2rem, 1rem + 4.6vw, 4.4rem); letter-spacing: -.04em; line-height: .96; max-width: 17ch; margin-bottom: 1.5rem; }
 .start p { max-width: 36rem; font-size: 1.12rem; }
-.prompt { display: flex; align-items: center; gap: 1.25rem; background: var(--paper); color: var(--ink); border-radius: 16px; padding: 1.2rem 1.2rem 1.2rem 1.5rem; margin: 1.75rem 0 1.25rem; max-width: 54rem; box-shadow: 0 30px 60px -30px rgb(12 18 51 / .6); }
+.prompt { display: flex; align-items: center; gap: 1.25rem; background: var(--paper); color: var(--ink); border-radius: 16px; padding: 1.2rem 1.2rem 1.2rem 1.5rem; margin: 1.75rem 0 1.25rem; max-width: 54rem; box-shadow: 0 0 0 2px var(--ink), 8px 8px 0 var(--ink); }
 .prompt p { margin: 0; font-size: clamp(1.02rem, .9rem + .5vw, 1.25rem); line-height: 1.4; max-width: none; flex: 1; overflow-wrap: anywhere; }
 .prompt button { font: 650 1rem var(--sans); background: var(--ink); color: #fff; border: 0; border-radius: 999px; padding: .85rem 1.3rem; cursor: pointer; white-space: nowrap; min-width: 10.5rem; }
 .prompt button:hover { background: var(--blue-deep); }
-.or { color: rgb(255 255 255 / .85); }
+.or { color: var(--ink); }
 
 .foot { background: var(--ink); color: #b9bfe6; padding-block: 2.5rem; font-size: .95rem; }
 .foot .wrap { display: flex; flex-wrap: wrap; align-items: baseline; gap: .75rem 2rem; }
