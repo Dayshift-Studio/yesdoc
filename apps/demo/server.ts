@@ -3,7 +3,8 @@
 //   PORT                   where to listen (default 8787)
 //   YESDOC_PUBLIC_URL      where people reach this install, e.g. https://sign.example.com
 //   YESDOC_BUSINESS_KEY    what the business types to sign in (made up and printed if unset)
-//   YESDOC_ACCOUNTS=1      businesses sign in by a link emailed to them, and each sees only its own documents
+//   YESDOC_ACCOUNTS=1      businesses sign in by a link emailed to them, and each sees only its own documents;
+//                          an assistant then connects at /mcp by OAuth, as the business that allows it
 //   YESDOC_CONNECTOR_KEY   what the business's assistant presents at /mcp (no connector if unset)
 //   YESDOC_HOME            where the seal key and the database live (default ~/.yesdoc)
 //   YESDOC_SEALED_BY       how signature pages name this install
@@ -22,6 +23,7 @@ import { codeSenderFromEnv, defaultHome, demoFromEnv, fileSealKey, mailerFromEnv
 import { createApp } from "./src/app.ts";
 import { sqliteAccounts } from "./src/accounts.ts";
 import { sqliteDocIndex } from "./src/docs.ts";
+import { sqliteOAuth } from "./src/oauth.ts";
 import { sqliteWaitingSends } from "./src/sends.ts";
 import { sqliteProposals } from "./src/proposals.ts";
 import { sqliteReaderNotes } from "./src/notes.ts";
@@ -74,6 +76,8 @@ const app = createApp({
   businessKey,
   accounts: env.YESDOC_ACCOUNTS === "1" ? sqliteAccounts(store.db) : undefined,
   connectorKey,
+  // With accounts on, an assistant connects by OAuth: each business signs in and allows its own.
+  oauth: env.YESDOC_ACCOUNTS === "1" ? sqliteOAuth(store.db) : undefined,
   proposals: sqliteProposals(store.db),
   readerNotes: sqliteReaderNotes(store.db),
   publicUrl,
@@ -89,7 +93,7 @@ await service.sealCertificate();
 
 createServer((req, res) => void app(req, res)).listen(port, () => {
   console.log(`yesdoc is at ${publicUrl} (business side: ${publicUrl}/business)`);
-  if (connectorKey) console.log(`The connector is on at ${publicUrl}/mcp`);
+  if (connectorKey || env.YESDOC_ACCOUNTS === "1") console.log(`The connector is on at ${publicUrl}/mcp`);
   console.log(`The reader's connector is at ${publicUrl}/mcp/reader`);
   if (demo) console.log("Demo mode: codes are shown on screen and signatures carry no proof of who signed.");
 });

@@ -239,7 +239,28 @@ export type ListRow = { docId: string; title: string; to: string; status: DocSta
 
 export type WaitingRow = { id: string; kind: string; title: string; at: string };
 
-export function businessList(rows: ListRow[], broken: number, waiting: WaitingRow[] = [], connector = false): Html {
+/** The page where a business allows an assistant to connect. `fields` go back with the answer. */
+export function connectAssistant(options: { name: string; backTo: string; as?: string; fields: [string, string][] }): Html {
+  return html`<section class="card narrow">
+    <h1>Connect an assistant</h1>
+    <p><strong>${options.name}</strong> is asking to work with ${options.as ? html`the yesdoc account of <strong>${options.as}</strong>` : "this yesdoc install's documents"}.</p>
+    <p>If you allow it, it can:</p>
+    <ul>
+      <li>read your documents and where each one stands</li>
+      <li>write new documents, revisions and change orders for you to review</li>
+    </ul>
+    <p>It cannot send anything to a client. Whatever it writes waits here until you review it and press Send.</p>
+    <p class="hint">You will be sent back to <strong>${options.backTo}</strong>. Only allow this if you started it from your own assistant. You can disconnect it from your documents page at any time.</p>
+    <form method="post" action="/oauth/authorize">
+      ${options.fields.map(([name, value]) => html`<input type="hidden" name="${name}" value="${value}">`)}
+      <p><button name="answer" value="allow">Allow</button> <button class="quiet" name="answer" value="deny">Don't allow</button></p>
+    </form>
+  </section>`;
+}
+
+export type AssistantRow = { grant: string; clientName: string; since: string };
+
+export function businessList(rows: ListRow[], broken: number, waiting: WaitingRow[] = [], connector = false, assistants?: { mcpUrl: string; grants: AssistantRow[]; done?: boolean }): Html {
   return html`<div class="head">
       <h1>Documents</h1>
       <a class="button" href="/business/new">New document</a>
@@ -273,7 +294,27 @@ export function businessList(rows: ListRow[], broken: number, waiting: WaitingRo
             </tbody>
           </table>`
     }
-    ${connector ? html`<p class="hint">The connector is on: an assistant holding the connector key can read these documents and propose new ones at <code>/mcp</code>. It cannot send.</p>` : ""}`;
+    ${
+      assistants
+        ? html`<section class="card">
+            <h2>Your assistant</h2>
+            ${notice("ok", assistants.done ? "Disconnected. That assistant can no longer read or write here." : null)}
+            <p class="hint">To let Claude or ChatGPT read these documents and write new ones for you to review, add a custom connector there with this address: <code>${assistants.mcpUrl}</code>. It will send you here to sign in and allow it. It cannot send anything to a client.</p>
+            ${
+              assistants.grants.length
+                ? html`<ul>
+                    ${assistants.grants.map(
+                      (row) => html`<li>
+                        <form method="post" action="/business/assistants/${row.grant}/disconnect">${row.clientName} <small>connected ${when(row.since)}</small> <button class="quiet">Disconnect</button></form>
+                      </li>`,
+                    )}
+                  </ul>`
+                : ""
+            }
+          </section>`
+        : ""
+    }
+    ${connector && !assistants ? html`<p class="hint">The connector is on: an assistant holding the connector key can read these documents and propose new ones at <code>/mcp</code>. It cannot send.</p>` : ""}`;
 }
 
 /** A document as its sender wrote it, to read before sending: what the

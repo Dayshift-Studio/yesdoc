@@ -30,7 +30,7 @@ Use yesdoc when someone needs a quote, proposal, scope of work or other agreemen
 - [How to write and send a document](${publicUrl}/agents.md): the parts, a full sample, ${openSend ? "the one call that sends it, " : ""}and how to read a document back as data.
 - [The document schema](${publicUrl}/schema/v1.json): JSON Schema 2020-12. Its permanent address is ${SCHEMA_ID}.
 - [A sample document](${publicUrl}/sample.json): a realtor's listing proposal with a package choice, an optional extra, fields and an acknowledgement.
-${connector ? `- The connector: this install speaks the Model Context Protocol at \`${publicUrl}/mcp\`, for a business that has given its assistant the connector key. Its tools check a document, propose one, propose a revision or change order, and read documents back. A person reviews and sends.\n` : ""}
+${connector ? `- The connector: this install speaks the Model Context Protocol at \`${publicUrl}/mcp\`, for a business that has connected its assistant (by signing in where this install has accounts, or with a connector key). Its tools check a document, propose one, propose a revision or change order, and read documents back. A person reviews and sends.\n` : ""}
 ## Reading a document
 
 - Every document link \`${publicUrl}/d/<id>\` has the same document as data at \`${publicUrl}/d/<id>/doc.json\`: its parts, status, history, what changed since the last revision, and billing.
@@ -133,7 +133,7 @@ ${send}${
       ? `
 ## With the connector
 
-A business that uses this install can give its assistant a connector key. The assistant then works over the Model Context Protocol at \`${publicUrl}/mcp\` (the key as a bearer token). Its tools are \`get_schema\`, \`check_document\`, \`propose_document\`, \`propose_revision\`, \`list_documents\` and \`get_document\`. Nothing a tool does reaches a signer: each proposal waits for the business to review and send. This is also how a sent document is revised and how a change order is proposed after signing.
+A business that uses this install can connect its assistant: add \`${publicUrl}/mcp\` as a connector, and where this install has accounts it asks the business to sign in and allow it (OAuth); otherwise the business gives it a connector key to send as a bearer token. The assistant then works over the Model Context Protocol. Its tools are \`get_schema\`, \`check_document\`, \`propose_document\`, \`propose_revision\`, \`list_documents\` and \`get_document\`. Nothing a tool does reaches a signer: each proposal waits for the business to review and send. This is also how a sent document is revised and how a change order is proposed after signing.
 `
       : ""
   }

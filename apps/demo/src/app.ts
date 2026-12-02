@@ -51,6 +51,7 @@ import {
 
 import { agentsMd, llmsTxt, robotsTxt, SCHEMA_ID } from "./agents.ts";
 import { normalEmail, OWNER, type Accounts } from "./accounts.ts";
+import { createOAuth, SCOPE, type ConnectRequest, type OAuthStore } from "./oauth.ts";
 import { createConnector } from "./connector.ts";
 import type { DocIndex } from "./docs.ts";
 import { memoryProposals, type Proposals } from "./proposals.ts";
@@ -69,8 +70,10 @@ export type AppOptions = {
   businessKey: string;
   /** The businesses that sign in by email. Without it, only the business key signs in. */
   accounts?: Accounts;
-  /** What the business's assistant presents at /mcp. Without it there is no connector. */
+  /** What the business's assistant presents at /mcp. Without it, and without `oauth`, there is no connector. */
   connectorKey?: string;
+  /** Lets an assistant connect at /mcp by OAuth: the business signs in and allows it. */
+  oauth?: OAuthStore;
   /** What the assistant proposed and a person has not sent yet. */
   proposals?: Proposals;
   /** Notes a reader's own assistant left for them. Private to the reader. */
@@ -186,6 +189,8 @@ export function createApp(options: AppOptions) {
   const verify = assets ? Promise.resolve(new Map(Object.entries(assets.verify))) : verifyModules();
   const failedSignIns: number[] = [];
   const proposals = options.proposals ?? memoryProposals();
+  const oauth = options.oauth ? createOAuth({ store: options.oauth, publicUrl, now }) : undefined;
+  const connectorOn = Boolean(options.connectorKey || oauth);
   /** Demo codes waiting to be shown once the page reloads. Demo mode only. */
   const demoCodes = new Map<string, { code: string; until: number }>();
 
@@ -233,7 +238,7 @@ export function createApp(options: AppOptions) {
   });
   const notesKey = (ctx: Ctx) => new RegExp(`(?:^|;\\s*)${NOTES}=(${TOKEN})(?:;|$)`).exec(String(ctx.req.headers.cookie ?? ""))?.[1];
 
-  function redirect(ctx: Ctx, to: string, extra: Record<string, string> = {}) {
+  function redirect(ctx: Ctx, to: string, extra: Record<string, string | string[]> = {}) {
     ctx.res.writeHead(303, { ...HEADERS, Location: to, ...extra });
     ctx.res.end();
   }
@@ -712,7 +717,7 @@ export function createApp(options: AppOptions) {
       }
     }
     const waiting = (await proposals.waiting(50, ctx.account!)).map((proposal) => ({ id: proposal.id, kind: KIND[proposal.kind], title: proposal.input.title, at: proposal.at }));
-    show(ctx, 200, { title: "Documents", side: "business", wide: true, body: views.businessList(rows, broken, waiting, Boolean(options.connectorKey)) });
+    show(ctx, 200, { title: "Documents", side: "business", wide: true, body: views.businessList(rows, broken, waiting, connectorOn, oauth ? { mcpUrl: oauth.resource, grants: await oauth.grants(ctx.account!), done: ctx.url.searchParams.get("did") === "disconnected" } : undefined) });
   }
 
   async function startFields(account: string): Promise<Fields> {
@@ -856,7 +861,7 @@ export function createApp(options: AppOptions) {
   /** One POST of the Model Context Protocol. The key is a bearer token, or
    * the last part of the address for clients that can't send one. */
   async function mcp(ctx: Ctx, keyInPath?: string) {
-    if (!options.connectorKey) throw new HttpError(404, "There is no such page.");
+    if (!connectorOn) throw new HttpError(404, "There is no such page.");
     const since = now().getTime() - 60_000;
     while (failedSignIns.length && failedSignIns[0]! < since) failedSignIns.shift();
     const json = (status: number, body: unknown, extra: Record<string, string> = {}) => send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body), extra);
@@ -864,9 +869,16 @@ export function createApp(options: AppOptions) {
     if (failedSignIns.length >= SIGN_IN_TRIES_PER_MINUTE) return refuse(429, "Too many wrong keys. Wait a minute, then try again.");
     const bearer = /^Bearer\s+(\S+)$/i.exec(String(ctx.req.headers.authorization ?? ""))?.[1];
     const key = keyInPath ?? bearer ?? "";
-    if (!same(key, options.connectorKey)) {
-      failedSignIns.push(now().getTime());
-      return refuse(401, "The connector key is missing or wrong.", { "WWW-Authenticate": "Bearer" });
+    // The connector key speaks for the business-key holder; an OAuth token for the business that allowed it.
+    let owner: string | undefined;
+    if (options.connectorKey && same(key, options.connectorKey)) owner = OWNER;
+    else if (oauth && !keyInPath && bearer) owner = await oauth.accountFor(bearer);
+    if (!owner) {
+      // An assistant's token that ran out is ordinary (it refreshes), and too long to guess, so only other wrong keys count.
+      if (key && !(oauth && !keyInPath && /^[A-Za-z0-9_-]{43}$/.test(key))) failedSignIns.push(now().getTime());
+      // With OAuth on, the answer says where an assistant finds out how to sign in.
+      const challenge = oauth ? `Bearer resource_metadata="${publicUrl}/.well-known/oauth-protected-resource/mcp", scope="${SCOPE}"${bearer ? ', error="invalid_token"' : ""}` : "Bearer";
+      return refuse(401, oauth ? "Sign in to use this connector." : "The connector key is missing or wrong.", { "WWW-Authenticate": challenge });
     }
     if (ctx.req.method !== "POST") return refuse(405, "Send JSON-RPC messages with POST. This connector has no event stream.", { Allow: "POST" });
     let body: unknown;
@@ -875,7 +887,7 @@ export function createApp(options: AppOptions) {
     } catch {
       return json(400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "The body is not JSON." } });
     }
-    const reply = await connector.handle(body, OWNER);
+    const reply = await connector.handle(body, owner);
     if (reply === undefined) {
       ctx.res.writeHead(202, HEADERS);
       return void ctx.res.end();
@@ -1008,6 +1020,80 @@ export function createApp(options: AppOptions) {
     });
   }
 
+  // Someone sent to sign in on the way to connecting an assistant goes on to
+  // that page afterwards. Where they were headed waits in their browser.
+  const NEXT = "yesdoc_next";
+  const nextCookie = (to: string) => `${NEXT}=${encodeURIComponent(to)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${to ? 1800 : 0}${secure ? "; Secure" : ""}`;
+  function signedInAs(ctx: Ctx, account: string) {
+    const kept = new RegExp(`(?:^|;\\s*)${NEXT}=([^;]{1,3000})`).exec(String(ctx.req.headers.cookie ?? ""))?.[1];
+    let next = "";
+    try {
+      next = decodeURIComponent(kept ?? "");
+    } catch {}
+    if (!next.startsWith("/oauth/authorize?")) return redirect(ctx, "/business", sessionCookie(account));
+    redirect(ctx, next, { "Set-Cookie": [sessionCookie(account)["Set-Cookie"], nextCookie("")] });
+  }
+
+  // OAuth for the connector: an assistant registers itself, the business
+  // signs in and allows it, and the assistant's token then speaks for that
+  // business at /mcp.
+
+  const OPEN = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Content-Type, Authorization, MCP-Protocol-Version", "Access-Control-Allow-Methods": "GET, POST, OPTIONS" };
+  const openJson = (ctx: Ctx, status: number, body: unknown) => send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body), OPEN);
+
+  async function oauthRoute(ctx: Ctx, auth: NonNullable<typeof oauth>, path: string, method: string): Promise<boolean> {
+    if (path === "/oauth/authorize") return (await authorize(ctx, auth, method === "POST")), true;
+    const known =
+      path === "/.well-known/oauth-protected-resource" || path === "/.well-known/oauth-protected-resource/mcp"
+        ? "resource"
+        : path === "/.well-known/oauth-authorization-server"
+          ? "server"
+          : path === "/oauth/register" || path === "/oauth/token"
+            ? path
+            : undefined;
+    if (!known) return false;
+    if (method === "OPTIONS") {
+      ctx.res.writeHead(204, { ...HEADERS, ...OPEN });
+      return ctx.res.end(), true;
+    }
+    if (known === "resource" || known === "server") {
+      if (method !== "GET" && method !== "HEAD") throw new HttpError(405, "Read this with GET.");
+      return openJson(ctx, 200, known === "resource" ? auth.resourceMetadata() : auth.serverMetadata()), true;
+    }
+    if (method !== "POST") throw new HttpError(405, "Send this with POST.");
+    if (known === "/oauth/register") {
+      let body: unknown;
+      try {
+        body = JSON.parse((await read(ctx)).toString("utf8"));
+      } catch {
+        return openJson(ctx, 400, { error: "invalid_client_metadata", error_description: "The body is not JSON." }), true;
+      }
+      const reply = await auth.register(body);
+      return openJson(ctx, reply.status, reply.body), true;
+    }
+    const reply = await auth.token(await form(ctx));
+    return openJson(ctx, reply.status, reply.body), true;
+  }
+
+  /** The page where a business allows an assistant, and the press that does. */
+  async function authorize(ctx: Ctx, auth: NonNullable<typeof oauth>, press: boolean) {
+    const params = press ? await form(ctx) : ctx.url.searchParams;
+    if (!ctx.account) {
+      if (press) throw new HttpError(403, "Sign in as the business first.");
+      return redirect(ctx, "/business/signin", { "Set-Cookie": nextCookie(`/oauth/authorize?${ctx.url.searchParams}`.slice(0, 2500)) });
+    }
+    const read_ = await auth.connect(params);
+    if ("problem" in read_) return show(ctx, 400, { title: "Not connected", side: "business", body: views.message("Not connected", read_.problem, { href: "/business", label: "Back to documents" }) });
+    if ("redirect" in read_) return redirect(ctx, read_.redirect);
+    const request: ConnectRequest = read_.request;
+    if (press) return redirect(ctx, params.get("answer") === "allow" ? await auth.approve(request, ctx.account) : auth.deny(request));
+    const as = ctx.account === OWNER ? undefined : (await options.accounts?.get(ctx.account))?.email;
+    const fields = ["client_id", "redirect_uri", "response_type", "state", "code_challenge", "code_challenge_method", "resource", "scope"].flatMap((name) => (params.has(name) ? [[name, params.get(name)!] as [string, string]] : []));
+    // The press sends the browser on to the assistant, which the page policy must allow for this one page.
+    const csp = HEADERS["Content-Security-Policy"].replace("form-action 'self'", `form-action 'self' ${new URL(request.redirectUri).origin}`);
+    show(ctx, 200, { title: "Connect an assistant", side: "business", body: views.connectAssistant({ name: request.client.name, backTo: new URL(request.redirectUri).host, as, fields }) }, { "Content-Security-Policy": csp });
+  }
+
   const signInPage = (ctx: Ctx, status: number, said: { error?: string; sentTo?: string; demoLink?: string } = {}) =>
     show(ctx, status, { title: "Sign in", side: "business", body: views.signIn({ ...said, byEmail: Boolean(options.accounts) }) });
 
@@ -1022,7 +1108,7 @@ export function createApp(options: AppOptions) {
       failedSignIns.push(now().getTime());
       return signInPage(ctx, 401, { error: "That key is not right." });
     }
-    redirect(ctx, "/business", sessionCookie(OWNER));
+    signedInAs(ctx, OWNER);
   }
 
   /** Emails a sign-in link. The page says the same whether or not the address has an account. */
@@ -1071,12 +1157,12 @@ export function createApp(options: AppOptions) {
     const email = await accounts.useLink(hashOf(token), at);
     if (!email) return gone();
     const account = await accounts.ensure({ id: randomBytes(16).toString("base64url"), email, createdAt: at });
-    redirect(ctx, "/business", sessionCookie(account.id));
+    signedInAs(ctx, account.id);
   }
 
   // For agents: what this install is, the schema, and a send with no account.
 
-  const facts = () => ({ publicUrl, openSend: Boolean(options.openSend), connector: Boolean(options.connectorKey), demo: options.demo, sample: sampleDoc(today()) });
+  const facts = () => ({ publicUrl, openSend: Boolean(options.openSend), connector: connectorOn, demo: options.demo, sample: sampleDoc(today()) });
   const PUBLIC = { "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" };
   const schemaFile = (assets ? Promise.resolve(assets.schema) : readFile(new URL(import.meta.resolve("@yesdoc/schema/yesdoc.schema.json")), "utf8")).then((text) =>
     JSON.stringify({ ...JSON.parse(text), $id: SCHEMA_ID }, null, 2),
@@ -1309,7 +1395,8 @@ export function createApp(options: AppOptions) {
     // The reader's assistant. It needs no key: a tool reads with the document's link.
     if (path === "/mcp/reader") return readerMcp(ctx);
 
-    // The business's assistant, holding the connector key.
+    // The business's assistant, holding the connector key or a token the business allowed.
+    if (oauth && (await oauthRoute(ctx, oauth, path, method))) return;
     if (path === "/mcp") return mcp(ctx);
     if ((m = at("/mcp/k/([A-Za-z0-9_-]{16,200})"))) return mcp(ctx, m[1]!);
 
@@ -1333,6 +1420,11 @@ export function createApp(options: AppOptions) {
         if (method === "POST") return createDoc(ctx);
         if (url.searchParams.has("parts")) return partsPage(ctx, 200, asJson(sampleDoc(today())));
         return draftPage(ctx, 200, url.searchParams.has("sample") ? sampleFields(today()) : await startFields(ctx.account!));
+      }
+      if ((m = at("/business/assistants/([A-Za-z0-9_-]{8,40})/disconnect")) && method === "POST" && oauth) {
+        await form(ctx);
+        await oauth.endGrant(ctx.account!, m[1]!);
+        return redirect(ctx, "/business?did=disconnected");
       }
       if ((m = at(`/business/proposed/(${DOC_ID})`)) && method === "GET") return proposedPage(ctx, m[1]!);
       if ((m = at(`/business/proposed/(${DOC_ID})/(send|dismiss)`)) && method === "POST") return settleProposed(ctx, m[1]!, m[2] as "send" | "dismiss");
