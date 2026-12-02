@@ -8,3 +8,4 @@ export { PART_KINDS, SCHEMA_VERSION } from "./check.ts";
 export { changes, money, type Change } from "./changes.ts";
 export { room, type Room } from "./room.ts";
 export { hidden, whenSays } from "./when.ts";
+export { settleSchedule, stepSays, type SettledStep } from "./schedule.ts";

@@ -167,6 +167,10 @@ export function anchorsOf(doc: Doc): Anchor[] {
       case "acknowledge":
         out.push({ id: part.id, partId: part.id, kind: part.kind, label: short(part.text), asks: true });
         break;
+      case "schedule":
+        out.push({ id: part.id, partId: part.id, kind: "schedule", label: short(part.title ?? "Schedule") });
+        for (const step of part.steps) out.push({ id: step.id, partId: part.id, kind: "line", label: short(step.text) });
+        break;
     }
   }
   return out;
@@ -195,6 +199,9 @@ export function aimedAtAssistant(doc: Doc): { at: string; text: string }[] {
     else if (part.kind === "lines") {
       look(part.id, part.title);
       for (const item of part.items) look(item.id, item.text);
+    } else if (part.kind === "schedule") {
+      look(part.id, part.title);
+      for (const step of part.steps) look(step.id, step.text);
     } else {
       look(part.id, part.ask);
       if (part.kind === "choice") for (const option of part.options) look(part.id, option.text);

@@ -63,7 +63,7 @@ export function examples(today: string): Example[] {
     {
       slug: "photography-booking",
       title: "A wedding photographer's booking",
-      about: "A photographer books a wedding. Shows packages laid side by side with what each includes, extra hours with a range, a question that appears only when the album is picked, a required notice about cancelling, and fields for the day itself.",
+      about: "A photographer books a wedding. Shows packages laid side by side with what each includes, extra hours with a range, a question that appears only when the album is picked, a payment schedule worked out from the total and the wedding date, a required notice about cancelling, and fields for the day itself.",
       doc: {
         yesdoc: 1,
         title: "Wedding photography booking",
@@ -109,7 +109,17 @@ export function examples(today: string): Example[] {
           { kind: "field", id: "venue", ask: "Where is it?", type: "text", maxLength: 200 },
           { kind: "field", id: "guests", ask: "About how many guests?", type: "number", min: 2, max: 600, required: false },
           { kind: "heading", id: "h-terms", text: "Terms" },
-          { kind: "text", id: "terms", text: "A deposit of 30% holds the date and is invoiced once you sign. The balance is due two weeks before the wedding. Edited photos are delivered within six weeks." },
+          {
+            kind: "schedule",
+            id: "payments",
+            title: "Payments and delivery",
+            steps: [
+              { id: "deposit", text: "Deposit, which holds the date", percent: 3000, due: { afterSigning: 0 } },
+              { id: "balance", text: "Balance", rest: true, due: { field: "wedding-date", days: -14 } },
+              { id: "delivery", text: "Edited photos delivered", due: { field: "wedding-date", days: 42 } },
+            ],
+          },
+          { kind: "text", id: "terms", text: "The deposit is invoiced once you sign. Travel within 50 miles is included." },
           { kind: "notice", id: "cancel", text: "If you cancel more than 90 days before the wedding, the deposit is returned in full. Inside 90 days the deposit is kept." },
           { kind: "acknowledge", id: "ack-cancel", text: "We have read the cancellation terms." },
         ],

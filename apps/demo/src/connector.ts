@@ -17,7 +17,7 @@
 // no server-sent events, because no tool here takes long or calls back.
 
 import { randomBytes } from "node:crypto";
-import { changes, checkDoc, money, previewDoc, whenSays, YesdocError, type Doc, type DocInput, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
+import { changes, checkDoc, money, previewDoc, stepSays, whenSays, YesdocError, type Doc, type DocInput, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
 
 import { OWNER } from "./accounts.ts";
 import type { DocIndex } from "./docs.ts";
@@ -176,6 +176,10 @@ export function outline(doc: Doc, shown: ShownDoc, todo: Problem[]): string {
       case "acknowledge":
         out.push(`The client must tick: ${part.text}`);
         break;
+      case "schedule":
+        out.push(`${part.title ?? "Schedule"}:`);
+        for (const step of part.steps) out.push(`- ${stepSays(step, doc.currency)}`);
+        break;
     }
     out.push("");
   }
@@ -221,6 +225,18 @@ export function previewOf(doc: Doc, shown: ShownDoc, todo: Problem[], extra: Pic
         return { kind: "ask", label: "The client fills in", text: `${part.ask} (${part.type}${part.required === false ? ", optional" : ""})` };
       case "acknowledge":
         return { kind: "ask", label: "The client must tick", text: part.text };
+      case "schedule": {
+        const settled = shown.parts.find((one) => one.id === part.id);
+        return {
+          kind: "lines",
+          title: part.title ?? "Schedule",
+          items: (settled?.kind === "schedule" ? settled.steps : []).map((step) => ({
+            text: step.text,
+            amount: step.cents !== undefined ? cash(step.cents) : "",
+            tags: [...(step.percent !== undefined ? [`${(step.percent / 100).toFixed(2).replace(/\.?0+$/, "")}% of the total`] : []), ...(step.due ? [step.date && step.date !== step.due ? `${step.date} (${step.due})` : step.due] : [])],
+          })),
+        };
+      }
     }
   }
   return {

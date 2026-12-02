@@ -63,7 +63,21 @@ export type FieldPart =
 /** A statement the reader must tick before they can sign. */
 export type AcknowledgePart = { kind: "acknowledge"; id: string; text: string; when?: When };
 
-export type Part = HeadingPart | TextPart | NoticePart | LinesPart | ChoicePart | FieldPart | AcknowledgePart;
+/** When a step of a schedule falls due: on a set date, a number of days
+ * after signing, or a number of days before (negative) or after a date the
+ * reader fills in. */
+export type Due = { date: string } | { afterSigning: number } | { field: string; days: number };
+
+/** One step of a schedule: a payment, a milestone, or both. Money is a share
+ * of the total in basis points (`percent`, 3000 = 30%), a set amount in cents
+ * (`cents`), or what is left of the total once the other steps are paid
+ * (`rest`). A step with none is a date to keep, with nothing to pay. */
+export type Step = { id: string; text: string; due?: Due; percent?: number; cents?: number; rest?: true };
+
+/** Dates and payments, worked out from the total and the reader's answers. */
+export type SchedulePart = { kind: "schedule"; id: string; title?: string; steps: Step[]; when?: When };
+
+export type Part = HeadingPart | TextPart | NoticePart | LinesPart | ChoicePart | FieldPart | AcknowledgePart | SchedulePart;
 
 /** What the sender writes. Nothing here is a total: totals are worked out. */
 export type Doc = {

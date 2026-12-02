@@ -119,3 +119,17 @@ test("a part that now shows only when something is picked says so", () => {
   ]);
   assert.deepEqual(changes(after, before).map((c) => c.say), ['"You may cancel within 10 days." now always shows.', '"I understand the costs are due either way." now always shows.']);
 });
+
+test("changes to a schedule are told step by step", () => {
+  const first = structuredClone(before);
+  first.parts.push({ kind: "schedule", id: "pay", steps: [{ id: "dep", text: "Deposit", percent: 3000, due: { afterSigning: 0 } }, { id: "bal", text: "Balance", rest: true }] });
+  const second = structuredClone(first);
+  const pay = second.parts.at(-1) as Extract<Doc["parts"][number], { kind: "schedule" }>;
+  pay.steps[0]!.percent = 2000;
+  pay.steps.push({ id: "walk", text: "Walk-through", due: { date: "2027-01-10" } });
+  assert.deepEqual(changes(before, first).map((c) => c.say), ['New schedule: "the schedule".']);
+  assert.deepEqual(changes(first, second).map((c) => c.say), [
+    'A step in the schedule is now: "Deposit", 20% of the total, on signing. It was: "Deposit", 30% of the total, on signing.',
+    'New step in the schedule: "Walk-through", on 2027-01-10.',
+  ]);
+});

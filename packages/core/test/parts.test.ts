@@ -198,3 +198,40 @@ test("a part shown only while something is picked asks nothing when it isn't, an
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a schedule is worked out from the total and the answers, and printed", async () => {
+  const doc: Doc = structuredClone(listing);
+  doc.parts.push({
+    kind: "schedule",
+    id: "pay",
+    title: "Payments",
+    steps: [
+      { id: "dep", text: "Deposit", percent: 2500, due: { afterSigning: 0 } },
+      { id: "bal", text: "Balance", rest: true, due: { field: "list-date", days: 7 } },
+    ],
+  });
+  assert.deepEqual(check(doc), []);
+  const answers = { choice: { "open-house": "no" }, field: { "list-date": "2026-12-15" }, ack: { "ack-fee": true }, on: { staging: true }, qty: { staging: 3 } };
+  const { frozen, fingerprint } = freezeDoc(doc, answers, 1);
+  assert.deepEqual(frozen.parts.at(-1), {
+    kind: "schedule",
+    id: "pay",
+    title: "Payments",
+    steps: [
+      { id: "dep", text: "Deposit", cents: 33750, percent: 2500, due: "On signing" },
+      { id: "bal", text: "Balance", cents: 101250, date: "2026-12-22", due: '7 days after the date you give for "When would you like to list"' },
+    ],
+  });
+  // Fewer rooms, smaller payments: the page's preview follows the answers.
+  const fewer = previewDoc(doc, { on: { staging: false } }).shown.parts.at(-1);
+  assert.deepEqual(fewer?.kind === "schedule" && fewer.steps.map((step) => step.cents), [11250, 33750]);
+  const dir = mkdtempSync(join(tmpdir(), "yesdoc-schedule-"));
+  try {
+    writeFileSync(join(dir, "v.pdf"), await drawVersion(frozen, fingerprint));
+    const { stdout } = await promisify(execFile)("pdftotext", ["-layout", join(dir, "v.pdf"), "-"]);
+    for (const words of ["Payments", "Deposit", "On signing", "$337.50", "Balance", "2026-12-22", "$1,012.50", "7 days after the date you give"])
+      assert.ok(stdout.includes(words), `the PDF is missing "${words}"`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

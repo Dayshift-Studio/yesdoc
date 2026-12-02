@@ -1,7 +1,7 @@
 // The page bodies. Nothing here decides anything: each function draws what
 // the handlers in app.ts hand it.
 
-import { maskEmail, money, whenSays, type Answers, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Problem, type ShownDoc } from "@yesdoc/core";
+import { maskEmail, money, stepSays, whenSays, type Answers, type SettledStep, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Problem, type ShownDoc } from "@yesdoc/core";
 
 import { dollars, draftFields, type Fields } from "./draft-form.ts";
 import type { Proposal } from "./proposals.ts";
@@ -135,7 +135,24 @@ function readOver(part: Doc["parts"][number], currency: string): Html {
       return html`<p>${part.ask} <span class="hint">(the reader fills in ${part.type === "text" ? "text" : `a ${part.type}`}${part.required === false ? ", if they like" : ""})</span></p>`;
     case "acknowledge":
       return html`<p>${part.text} <span class="hint">(the reader ticks this before signing)</span></p>`;
+    case "schedule":
+      return html`<h3>${part.title ?? "Schedule"}</h3><ul>${part.steps.map((step) => html`<li>${stepSays(step, currency)}</li>`)}</ul>`;
   }
+}
+
+/** A schedule as the reader sees it: each step, when it falls due, and what is to pay. */
+function scheduleTable(title: string | undefined, steps: SettledStep[], currency: string, mark: (id: string) => Html = () => html``): Html {
+  const share = (bps: number) => `${(bps / 100).toFixed(2).replace(/\.?0+$/, "")}%`;
+  return html`<h3 class="lines-title">${title ?? "Schedule"}</h3>
+    <ol class="sched">
+      ${steps.map(
+        (step) => html`<li class="sched-step">
+          <span class="step-what"><span class="text">${step.text}${mark(step.id)}</span>
+            ${step.due ? html`<span class="step-due">${step.date && step.date !== step.due ? html`<strong>${step.date}</strong> · ${step.due}` : html`<strong>${step.due}</strong>`}</span>` : ""}</span>
+          ${step.cents !== undefined ? html`<span class="amount">${money(step.cents, currency)}${step.percent !== undefined ? html` <small>${share(step.percent)}</small>` : ""}</span>` : ""}
+        </li>`,
+      )}
+    </ol>`;
 }
 
 /** "Shown only if …", above a part with a "when", on the sender's pages. */
@@ -360,6 +377,10 @@ function preview(doc: Doc, shown: ShownDoc): Html {
           return asked(`${part.ask} (${part.type}${part.required === false ? ", optional" : ""})`);
         case "acknowledge":
           return html`<p class="asked"><span class="badge">The client must tick</span> ${part.text}</p>`;
+        case "schedule": {
+          const settled = shown.parts.find((one) => one.id === part.id);
+          return scheduleTable(part.title, settled?.kind === "schedule" ? settled.steps : [], doc.currency);
+        }
       }
   }
 }
@@ -807,6 +828,10 @@ export function livePage(options: {
           ${wrong(at, "Tick this to continue.")}
         </div>`;
       }
+      case "schedule": {
+        const settled = shown.parts.find((one) => one.id === part.id);
+        return html`<div class="schedule ${marks.has(part.id) ? "flagged" : ""}" id="s-${part.id}">${marks.has(part.id) ? html`<p class="flag">${mark(part.id)}</p>` : ""}${scheduleTable(part.title, settled?.kind === "schedule" ? settled.steps : [], currency, mark)}</div>`;
+      }
     }
   });
   // A part with notes from the reader's assistant is laid out with them beside it.
@@ -949,6 +974,8 @@ function settled(frozen: FrozenDoc, changeHref?: string, changes: Change[] = [])
         return html`<div class="ask answered ack">
           <p class="answer ticked"><span>${part.text}${mark(part.id)}</span>${change(part.id)}</p>
         </div>`;
+      case "schedule":
+        return html`<div class="schedule">${scheduleTable(part.title, part.steps, currency, mark)}</div>`;
     }
   })}`;
 }

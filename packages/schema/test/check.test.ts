@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 
-import { check, checkAnswers, hidden, isDoc, type Doc } from "../src/index.ts";
+import { check, checkAnswers, hidden, isDoc, settleSchedule, type Doc } from "../src/index.ts";
 
 const require = createRequire(import.meta.url);
 const Ajv2020 = require("ajv/dist/2020");
@@ -219,3 +219,47 @@ test("the schema file describes answers too", () => {
   assert.equal(answers({ on: { staging: true }, qty: { staging: 2 }, field: { notes: "hi", lockbox: 2 } }), true);
   assert.equal(answers({ total: 1 }), false);
 });
+
+const withSchedule = (): Doc => {
+  const doc = good();
+  doc.parts.push({
+    kind: "schedule",
+    id: "payments",
+    title: "Payments",
+    steps: [
+      { id: "deposit", text: "Deposit", percent: 3000, due: { afterSigning: 0 } },
+      { id: "balance", text: "Balance", rest: true, due: { field: "list-date", days: -14 } },
+      { id: "sign-up", text: "Sign goes up", due: { date: "2026-12-20" } },
+    ],
+  });
+  return doc;
+};
+
+test("a schedule passes both, and its amounts and dates are worked out", () => {
+  const doc = withSchedule();
+  assert.deepEqual(check(doc), []);
+  assert.equal(bySchema(doc), true, JSON.stringify(ajv.errors));
+  const part = doc.parts.at(-1) as Extract<Doc["parts"][number], { kind: "schedule" }>;
+  assert.deepEqual(settleSchedule(part, doc, 100001), [
+    { id: "deposit", text: "Deposit", cents: 30000, percent: 3000, due: "On signing" },
+    { id: "balance", text: "Balance", cents: 70001, due: '14 days before the date you give for "When would you like to list"' },
+    { id: "sign-up", text: "Sign goes up", date: "2026-12-20", due: "2026-12-20" },
+  ]);
+  const dated = settleSchedule(part, doc, 100001, { field: { "list-date": "2026-03-10" } }, "2026-12-02");
+  assert.deepEqual(dated.map((step) => step.date), ["2026-12-02", "2026-02-24", "2026-12-20"]);
+});
+
+for (const [name, change, says, schemaToo] of [
+  ["a step paid two ways", (d: any) => (d.parts.at(-1).steps[0].cents = 5), /not "percent" and "cents"/, true],
+  ["a due of no known shape", (d: any) => (d.parts.at(-1).steps[0].due = { in: 3 }), /"due" is/, true],
+  ["a schedule with no steps", (d: any) => (d.parts.at(-1).steps = []), /1 to 24 steps/, true],
+  ["two steps taking the rest", (d: any) => (d.parts.at(-1).steps[2].rest = true), /Only one step can be "rest"/, false],
+  ["due from a field that is not a date", (d: any) => (d.parts.at(-1).steps[1].due.field = "lockbox"), /not a date field/, false],
+  ["a step id already used", (d: any) => (d.parts.at(-1).steps[0].id = "photos"), /already used/, false],
+] as [string, (d: any) => void, RegExp, boolean][])
+  test(`a schedule is refused: ${name}`, () => {
+    const doc = structuredClone(withSchedule());
+    change(doc);
+    assert.ok(check(doc).some((p) => says.test(p.problem)), JSON.stringify(check(doc)));
+    assert.equal(bySchema(doc), !schemaToo, name);
+  });

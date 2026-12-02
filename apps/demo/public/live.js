@@ -22,6 +22,11 @@ if (form) {
       if (Boolean(from) !== Boolean(to)) return reload();
       if (from && to) to.replaceChildren(...from.childNodes);
     }
+    // A schedule's amounts and dates follow the answers.
+    for (const schedule of form.querySelectorAll(".schedule[id]")) {
+      const fresh = next.getElementById(schedule.id);
+      if (fresh) schedule.replaceChildren(...fresh.cloneNode(true).childNodes);
+    }
     const amounts = form.querySelectorAll(".amount");
     const fresh = next.querySelectorAll("form[data-live] .amount");
     if (amounts.length !== fresh.length) return reload();

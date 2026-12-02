@@ -2,7 +2,7 @@ import { hidden } from "./when.ts";
 import type { Answers, Doc, Item, Part, Problem } from "./types.ts";
 
 export const SCHEMA_VERSION = 1;
-export const PART_KINDS = ["heading", "text", "notice", "lines", "choice", "field", "acknowledge"] as const;
+export const PART_KINDS = ["heading", "text", "notice", "lines", "choice", "field", "acknowledge", "schedule"] as const;
 
 const ID = /^[A-Za-z0-9._-]{1,64}$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -183,6 +183,52 @@ function part(w: Walk, v: unknown, at: string) {
         w.say(`${at}.picked`, `"picked" is "${o.picked}", which is not one of the options: ${[...seen].join(", ")}.`);
       break;
     }
+    case "schedule": {
+      const o = w.rec(v, at, what, ["kind", "id", "steps"], ["title", "when"])!;
+      w.id(o, at);
+      w.str(o, "title", at);
+      whenShape(w, o, at);
+      if (!w.has(o, "steps")) break;
+      if (!Array.isArray(o.steps) || o.steps.length === 0 || o.steps.length > 24) {
+        w.say(`${at}.steps`, `"steps" must be a list of 1 to 24 steps, each with an "id" and "text".`);
+        break;
+      }
+      let rest = -1;
+      o.steps.forEach((s, i) => {
+        const sat = `${at}.steps[${i}]`;
+        const p = w.rec(s, sat, "A step", ["id", "text"], ["due", "percent", "cents", "rest"]);
+        if (!p) return;
+        w.id(p, sat);
+        w.str(p, "text", sat);
+        w.int(p, "percent", sat, 1, 10000);
+        w.int(p, "cents", sat, 0);
+        if (w.has(p, "rest") && p.rest !== true) w.say(`${sat}.rest`, `"rest" is true, or left out.`);
+        const money = ["percent", "cents", "rest"].filter((k) => w.has(p, k));
+        if (money.length > 1) w.say(sat, `A step is paid by "percent", "cents" or "rest", not ${money.map((k) => `"${k}"`).join(" and ")}.`);
+        if (p.rest === true) {
+          if (rest >= 0) w.say(`${sat}.rest`, `Only one step can be "rest": it is what is left of the total.`);
+          rest = i;
+        }
+        if (w.has(p, "due")) {
+          const d = p.due;
+          const dat = `${sat}.due`;
+          if (isRec(d) && "date" in d) {
+            const c = w.rec(d, dat, `"due"`, ["date"]);
+            if (c) w.date(c, "date", dat);
+          } else if (isRec(d) && "afterSigning" in d) {
+            const c = w.rec(d, dat, `"due"`, ["afterSigning"]);
+            if (c) w.int(c, "afterSigning", dat, 0, 3650);
+          } else if (isRec(d) && "field" in d) {
+            const c = w.rec(d, dat, `"due"`, ["field", "days"]);
+            if (c) {
+              w.id(c, dat, "field");
+              w.int(c, "days", dat, -3650, 3650);
+            }
+          } else w.say(dat, `"due" is { "date": "YYYY-MM-DD" }, { "afterSigning": days } or { "field": "<id of a date field>", "days": days before (negative) or after }.`);
+        }
+      });
+      break;
+    }
     case "field": {
       const type = v.type;
       if (type !== "text" && type !== "number" && type !== "date") {
@@ -290,6 +336,8 @@ function across(w: Walk, parts: unknown[]) {
   // What a "when" may point at: lines and questions above it.
   const linesAbove = new Set<string>();
   const questionsAbove = new Map<string, Set<string>>();
+  const dateFields = new Set<string>();
+  const dueFields: [string, string][] = [];
   parts.forEach((p, i) => {
     if (!isRec(p)) return;
     claim(p.id, `parts[${i}]`);
@@ -305,6 +353,13 @@ function across(w: Walk, parts: unknown[]) {
           w.say(`${at}.is`, `"${when.is}" is not one of the answers to "${when.choice}": ${[...answers].join(", ")}.`);
       }
     }
+    if (p.kind === "schedule" && Array.isArray(p.steps))
+      p.steps.forEach((step, j) => {
+        if (!isRec(step)) return;
+        claim(step.id, `parts[${i}].steps[${j}]`);
+        if (isRec(step.due) && typeof step.due.field === "string" && ID.test(step.due.field)) dueFields.push([step.due.field, `parts[${i}].steps[${j}].due.field`]);
+      });
+    if (p.kind === "field" && p.type === "date" && typeof p.id === "string") dateFields.add(p.id);
     if (p.kind === "choice" && typeof p.id === "string" && Array.isArray(p.options))
       questionsAbove.set(p.id, new Set(p.options.flatMap((o) => (isRec(o) && typeof o.id === "string" ? [o.id] : []))));
     if (p.kind !== "lines" || !Array.isArray(p.items)) return;
@@ -320,6 +375,8 @@ function across(w: Walk, parts: unknown[]) {
       }
     });
   });
+  for (const [field, at] of dueFields)
+    if (!dateFields.has(field)) w.say(at, `"${field}" is not a date field in this document. A step can fall due from a field of "type": "date".`);
 }
 
 export function isDoc(value: unknown): value is Doc {

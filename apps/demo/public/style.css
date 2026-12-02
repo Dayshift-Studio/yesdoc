@@ -445,3 +445,13 @@ dl.facts dd { margin: 0; }
 .card-pick .amount.off { color: var(--soft); text-decoration: none; }
 .card-pick .features { color: var(--ink); }
 .card-pick .amount.off::before { content: none; }
+
+/* A schedule: steps, when each falls due, what is to pay. */
+.sched { list-style: none; margin: 0 0 1rem; padding: 0; border-top: 1px solid var(--line); counter-reset: sched; }
+.sched-step { display: flex; justify-content: space-between; gap: 1rem; padding: .6rem 0 .6rem 2rem; border-bottom: 1px solid var(--line); position: relative; counter-increment: sched; }
+.sched-step::before { content: counter(sched); position: absolute; left: 0; top: .6rem; width: 1.4rem; height: 1.4rem; border-radius: 50%; border: 1px solid var(--ink); font-size: .75rem; font-weight: 700; display: grid; place-items: center; }
+.step-what { display: flex; flex-direction: column; gap: .15rem; min-width: 0; }
+.step-due { font-size: .86rem; color: var(--soft); }
+.step-due strong { color: var(--ink); font-weight: 600; }
+.sched-step .amount small { font-weight: 400; color: var(--soft); margin-left: .25rem; }
+.schedule .lines-title { margin-bottom: .5rem; }

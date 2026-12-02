@@ -2,6 +2,7 @@
 // revision is a list of changed parts, not a new file to compare by eye.
 
 import type { Doc, Item, Part } from "./types.ts";
+import { stepSays } from "./schedule.ts";
 import { whenSays } from "./when.ts";
 
 const capital = (text: string) => text.replace(/^"?(.)/, (m) => m.toUpperCase());
@@ -46,9 +47,11 @@ const NAMES: Record<Part["kind"], string> = {
   choice: "question",
   field: "question",
   acknowledge: "statement to tick",
+  schedule: "schedule",
 };
 
-const label = (part: Part) => q(part.kind === "choice" || part.kind === "field" ? part.ask : part.kind === "lines" ? (part.title ?? "the price list") : part.text);
+const label = (part: Part) =>
+  q(part.kind === "choice" || part.kind === "field" ? part.ask : part.kind === "lines" ? (part.title ?? "the price list") : part.kind === "schedule" ? (part.title ?? "the schedule") : part.text);
 
 function itemChanges(before: Item, after: Item, currency: string, out: Change[]) {
   const say = (text: string) => out.push({ at: after.id, change: "changed", say: text });
@@ -102,6 +105,19 @@ function partChanges(before: Part, after: Part, out: Change[], doc: Doc) {
       }
       for (const o of was.options) if (!now.has(o.id)) say(`${q(after.ask)} no longer offers ${q(o.text)}.`);
       if ((was.picked ?? "") !== (after.picked ?? "") && after.picked) say(`${q(after.ask)} now starts on ${q(now.get(after.picked) ?? after.picked)}.`);
+      break;
+    }
+    case "schedule": {
+      const was = before as typeof after;
+      if ((was.title ?? "") !== (after.title ?? "") && after.title) say(`A schedule is now titled ${q(after.title)}.`);
+      const old = new Map(was.steps.map((step) => [step.id, step]));
+      const now = new Set(after.steps.map((step) => step.id));
+      for (const step of after.steps) {
+        const prior = old.get(step.id);
+        if (!prior) say(`New step in the schedule: ${stepSays(step, doc.currency)}.`);
+        else if (!same(prior, step)) say(`A step in the schedule is now: ${stepSays(step, doc.currency)}. It was: ${stepSays(prior, doc.currency)}.`);
+      }
+      for (const step of was.steps) if (!now.has(step.id)) say(`Removed from the schedule: ${q(step.text)}.`);
       break;
     }
     case "field": {
