@@ -35,6 +35,8 @@ export type Spot = {
   suggested?: true;
   /** Found as a fillable field in the PDF, by this name: the surest kind of spot. */
   field?: string;
+  /** How sure a decision model was that this is what goes here, from 0 to 1, where one was asked and agreed or decided. */
+  sure?: number;
 };
 
 export type FormPage = { page: number; width: number; height: number; text: string };
@@ -51,7 +53,8 @@ export type Decide = (ask: { state: string; questions: Record<string, Question> 
 type Candidate = Omit<Spot, "kind"> & { kind?: PlaceKind; shape: "line" | "box" | "field"; words: string[] };
 
 /** A model's answer counts from here up; under it, our own reading of the label stands. */
-export const SURE = 0.6;
+export const SURE = 0.8;
+export const VERY_SURE = 0.95;
 const ASK_AT_ONCE = 20;
 
 /** At most this many pages, and this many bytes, in an uploaded form. */
@@ -135,11 +138,11 @@ export async function readForm(bytes: Uint8Array, options: { decide?: Decide } =
 }
 
 const OPTIONS = {
-  signature: "A person signs here.",
-  initials: "A person writes their initials here.",
-  date: "The day a person signs, written beside their signature.",
-  name: "A signer prints their own name here.",
-  other: "Anything else: a price, an address, a term, a date that is not the day of signing, a tick box, or nothing at all.",
+  signature: "The line or box where a person writes their signature. Lines labelled Signature, By, or with only a party such as Buyer, Seller, Tenant or Witness.",
+  initials: "A small space where a person writes their initials.",
+  date: "A space for the date of signing and nothing else, labelled Date or Dated. Never a space labelled Signature or with a party's name.",
+  name: "A space where a signer prints their own name in letters.",
+  other: "Anything else: a price, an address, a town, a time, a term, a date that is not the day of signing, a tick box, or nothing at all.",
 };
 
 /** Asks the model what each line, box and field on a page is for. Where it is unsure, our own reading of the label stands. */
@@ -159,10 +162,18 @@ async function decided(decide: Decide, page: number, text: string, candidates: C
     const answers = await decide({ state: `Page ${page} of a form sent for signing. Its text:\n\n${text.slice(0, 12000)}`, questions });
     batch.forEach((one, at) => {
       const answer = answers[`q${from + at}`];
-      if (!answer || !(answer.choice in OPTIONS) || !(answer.probability >= SURE)) return;
-      if (answer.choice === "other") delete one.kind;
-      else {
+      if (!answer || !(answer.choice in OPTIONS)) return;
+      // Where our rules read the label, they are right about which kind it is (the eval holds them to that): the
+      // model can only say, and only when very sure, that it is not a place at all.
+      if (one.kind) {
+        if (answer.choice === "other" && answer.probability >= VERY_SURE) delete one.kind;
+        else if (answer.choice === one.kind) one.sure = answer.probability;
+        return;
+      }
+      // Where the rules are silent, as with words in another language, the model's choice stands when it is sure.
+      if (answer.choice !== "other" && answer.probability >= SURE) {
         one.kind = answer.choice as PlaceKind;
+        one.sure = answer.probability;
         one.label = one.label || one.words[0] || answer.choice;
       }
     });

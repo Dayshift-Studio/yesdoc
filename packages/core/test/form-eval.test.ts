@@ -70,9 +70,14 @@ test("a decision model says what the lines are where our rules can't, and the ru
   const byModel = await score(form, french);
   assert.deepEqual([byModel.right, byModel.expected, byModel.extra.length], [6, 6, 0]);
   assert.equal((await readForm(form.bytes, { decide: french })).decidedBy, "model");
-  // It can also say a line our rules took is not for signing.
-  const none = await score(form, async ({ questions }) => Object.fromEntries(Object.keys(questions).map((name) => [name, { choice: "other", probability: 0.9 }])));
+  // It can also say a line our rules took is not for signing, but only when very sure.
+  const none = await score(form, async ({ questions }) => Object.fromEntries(Object.keys(questions).map((name) => [name, { choice: "other", probability: 0.97 }])));
   assert.equal(none.right + none.extra.length, 0);
+  const doubt = await score(form, async ({ questions }) => Object.fromEntries(Object.keys(questions).map((name) => [name, { choice: "other", probability: 0.9 }])));
+  assert.equal(doubt.right, 2);
+  // And it can't turn a signature our rules read into a date, however sure it says it is.
+  const swapped = await score(form, async ({ questions }) => Object.fromEntries(Object.keys(questions).map((name) => [name, { choice: "date", probability: 1 }])));
+  assert.equal(swapped.wrongKind.filter((wrong) => /Signature du vendeur/.test(wrong.found.label)).length, 0);
   // Unsure, answering nonsense, or failing: the rules' reading stands.
   for (const weak of [
     async ({ questions }: Parameters<Decide>[0]) => Object.fromEntries(Object.keys(questions).map((name) => [name, { choice: "other", probability: 0.4 }])),
