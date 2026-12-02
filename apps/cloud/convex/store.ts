@@ -489,3 +489,55 @@ export const clearWaitingSends = mutation({
     return null;
   },
 });
+
+// Notes a reader's own assistant left for them.
+
+const readerNotes = (ctx: { db: any }, keyHash: string) =>
+  ctx.db
+    .query("hostReaderNotes")
+    .withIndex("by_key", (q: any) => q.eq("keyHash", keyHash))
+    .unique();
+
+/** Starts an empty set unless `most` were started on the document since `since`. One transaction, so two calls can't both slip under the cap. */
+export const startReaderNotes = mutation({
+  args: { key: v.string(), keyHash: v.string(), docId: v.string(), createdAt: v.string(), body: v.string(), since: v.string(), most: v.number() },
+  handler: async (ctx, { key, keyHash, docId, createdAt, body, since, most }) => {
+    guard(key);
+    const lately = await ctx.db
+      .query("hostReaderNotes")
+      .withIndex("by_doc", (q) => q.eq("docId", docId).gt("createdAt", since))
+      .take(most);
+    if (lately.length >= most || (await readerNotes(ctx, keyHash))) return false;
+    await ctx.db.insert("hostReaderNotes", { keyHash, docId, createdAt, body });
+    return true;
+  },
+});
+
+export const getReaderNotes = query({
+  args: { key: v.string(), keyHash: v.string() },
+  handler: async (ctx, { key, keyHash }) => {
+    guard(key);
+    return ((await readerNotes(ctx, keyHash))?.body as string | undefined) ?? null;
+  },
+});
+
+export const leaveReaderNotes = mutation({
+  args: { key: v.string(), keyHash: v.string(), body: v.string() },
+  handler: async (ctx, { key, keyHash, body }) => {
+    guard(key);
+    const found = await readerNotes(ctx, keyHash);
+    if (!found) return false;
+    await ctx.db.patch(found._id, { body });
+    return true;
+  },
+});
+
+export const forgetReaderNotes = mutation({
+  args: { key: v.string(), keyHash: v.string() },
+  handler: async (ctx, { key, keyHash }) => {
+    guard(key);
+    const found = await readerNotes(ctx, keyHash);
+    if (found) await ctx.db.delete(found._id);
+    return null;
+  },
+});

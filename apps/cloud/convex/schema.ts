@@ -1,5 +1,5 @@
 // What yesdoc keeps, as Convex tables. The first five are the core's `Store`
-// (packages/core/src/store.ts); the last three are the demo host's own lists.
+// (packages/core/src/store.ts); the rest are the demo host's own lists.
 // Anything a sender or a reader wrote is kept as a JSON string, never as a
 // Convex object: their ids may start with "_" or "$", which Convex field
 // names may not.
@@ -73,4 +73,14 @@ export default defineSchema({
     .index("by_confirm", ["confirmHash"])
     .index("by_created", ["createdAt"])
     .index("by_sender", ["senderEmail", "createdAt"]),
+  /** Notes a reader's own assistant left for them. Found only by the hash of the reader's private key. */
+  hostReaderNotes: defineTable({
+    keyHash: v.string(),
+    docId: v.string(),
+    createdAt: v.string(),
+    /** The whole set as JSON: its notes name part and line ids the sender chose. */
+    body: v.string(),
+  })
+    .index("by_key", ["keyHash"])
+    .index("by_doc", ["docId", "createdAt"]),
 });

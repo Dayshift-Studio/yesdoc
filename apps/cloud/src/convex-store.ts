@@ -21,6 +21,7 @@ import {
 import { OWNER, type Account, type Accounts } from "@yesdoc/demo/src/accounts.ts";
 import type { DocIndex } from "@yesdoc/demo/src/docs.ts";
 import type { Proposal, Proposals } from "@yesdoc/demo/src/proposals.ts";
+import type { NoteSet, ReaderNotes } from "@yesdoc/demo/src/notes.ts";
 import type { WaitingSend, WaitingSends } from "@yesdoc/demo/src/sends.ts";
 
 /** How Convex is reached: `ConvexHttpClient` from "convex/browser" fits, and so does convex-test in the tests. */
@@ -180,6 +181,24 @@ export class ConvexStore implements Store {
       sent: async (hash, docId) => void (await this.tell("claimWaitingSend", { hash, docId })),
       countSince: (since, senderEmail) => this.ask<number>("countWaitingSends", lean({ since, senderEmail })),
       clear: async (before) => void (await this.tell("clearWaitingSends", { before })),
+    };
+  }
+
+  readerNotes(): ReaderNotes {
+    const get = async (keyHash: string) => {
+      const body = await this.ask<string | null>("getReaderNotes", { keyHash });
+      return body ? (JSON.parse(body) as NoteSet) : undefined;
+    };
+    return {
+      start: (set, cap) => this.tell<boolean>("startReaderNotes", { keyHash: set.keyHash, docId: set.docId, createdAt: set.createdAt, body: JSON.stringify(set), since: cap.since, most: cap.most }),
+      get,
+      leave: async (keyHash, left) => {
+        const set = await get(keyHash);
+        if (!set) return false;
+        const body: NoteSet = { keyHash, docId: set.docId, createdAt: set.createdAt, ...left };
+        return this.tell<boolean>("leaveReaderNotes", { keyHash, body: JSON.stringify(body) });
+      },
+      forget: async (keyHash) => void (await this.tell("forgetReaderNotes", { keyHash })),
     };
   }
 }
