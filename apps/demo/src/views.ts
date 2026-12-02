@@ -827,7 +827,7 @@ export function livePage(options: {
                 ? html`<strong>Everything is answered.</strong> `
                 : html`<strong>${todo} ${todo === 1 ? "thing" : "things"} left to answer</strong> before you can continue. `
           }</p>
-          <p>${canPick && asks === 0 ? "Happy with your choices? " : ""}Next you'll see this document as a PDF, exactly as you'll sign it. Nothing is signed until you enter a code and sign.</p>
+          <p>${canPick && asks === 0 ? "Happy with your choices? " : ""}You sign right here, on this page, and you can change an answer until you do. Nothing is signed until you enter a code and sign.</p>
         </div>
         <button formmethod="post" formaction="/d/${state.docId}/freeze">${order ? "Continue to sign the change" : "Continue to sign"}</button>
       </div>
@@ -842,6 +842,59 @@ export function livePage(options: {
     }
     ${options.dataUrl ? html`<p class="hint for-ai">Using an AI assistant? It can read this document, and what changed, as data at <a href="${options.dataUrl}">${options.dataUrl}</a>. Only share the link with an assistant you trust: anyone with it can read the document.</p>` : ""}
   </article>`;
+}
+
+/** A frozen version drawn on the page the way the reader left it: the same
+ * parts in the same places as the live page, with the answers in ink. With
+ * `changeHref`, each answer has a way back to change it. */
+function settled(frozen: FrozenDoc, changeHref?: string): Html {
+  const currency = frozen.currency;
+  const change = (id?: string) => (changeHref ? html` <a class="change-answer" href="${changeHref}${id ? `#p-${id}` : ""}">Change</a>` : html``);
+  const lastLines = frozen.parts.findLast((part) => part.kind === "lines");
+  const taxRate = (frozen.taxBps / 100).toFixed(2).replace(/\.?0+$/, "");
+  const totals = html`<dl class="totals">
+    <div><dt>Subtotal</dt><dd>${money(frozen.subtotalCents, currency)}</dd></div>
+    ${frozen.taxBps > 0 || frozen.taxLabel ? html`<div><dt>${frozen.taxLabel ?? "Tax"} (${taxRate}%)</dt><dd>${money(frozen.taxCents, currency)}</dd></div>` : ""}
+    <div class="total"><dt>Total${currency === "CAD" || currency === "USD" ? ` (${currency})` : ""}</dt><dd>${money(frozen.totalCents, currency)}</dd></div>
+  </dl>`;
+  return html`${frozen.parts.map((part) => {
+    switch (part.kind) {
+      case "heading":
+        return html`<h2 class="part-heading">${part.text}</h2>`;
+      case "text":
+        return html`<div class="part-text">${paragraphs(part.text)}</div>`;
+      case "notice":
+        return html`<p class="required-notice">${part.text}</p>`;
+      case "lines":
+        return html`${part.title ? html`<h3 class="lines-title">${part.title}</h3>` : ""}
+          <ul class="items">
+            ${part.lines.map(
+              (line) => html`<li class="item">
+                <span class="what"><span class="text">${line.text}</span>${line.qty === 1 && !line.unit ? "" : html`<span class="detail">${line.qty}${line.unit ? ` ${line.unit}` : ""} at ${money(line.unitCents, currency)} each</span>`}</span>
+                <span class="amount">${money(line.cents, currency)}</span>
+              </li>`,
+            )}
+            ${part.left.map((line) => html`<li class="item left-off"><span class="what"><span class="text">${line.text}</span></span><span class="amount">not taken</span></li>`)}
+          </ul>
+          ${part.left.length && changeHref ? html`<p class="hint">${change()} what you picked</p>` : ""}
+          ${part === lastLines ? totals : ""}`;
+      case "choice":
+        return html`<div class="ask answered">
+          <p class="asked">${part.ask}${change(part.id)}</p>
+          <p class="answer">${part.picked.text}</p>
+          ${part.left.length ? html`<p class="hint">Not chosen: ${part.left.map((option) => option.text).join("; ")}</p>` : ""}
+        </div>`;
+      case "field":
+        return html`<div class="ask answered">
+          <p class="asked">${part.ask}${change(part.id)}</p>
+          ${part.value === undefined ? html`<p class="hint">Left blank</p>` : html`<p class="answer">${String(part.value)}</p>`}
+        </div>`;
+      case "acknowledge":
+        return html`<div class="ask answered ack">
+          <p class="answer ticked">${part.text}${change(part.id)}</p>
+        </div>`;
+    }
+  })}`;
 }
 
 export function signPage(options: {
@@ -863,37 +916,34 @@ export function signPage(options: {
   const n = frozen.n;
   const to = maskEmail(frozen.signers[0]?.email ?? "");
   const pdf = `/d/${id}/v/${n}.pdf`;
+  const order = frozen.change;
   return html`<article class="paper">
-    ${docHeader(frozen, `version ${n}`)}
+    ${docHeader(frozen, order ? `change order ${order.k}, ready to sign` : "ready to sign")}
     ${options.assistant ?? ""}
-    ${notice("info", options.info)}${notice("error", options.error)}
-    <ol class="steps">
-      <li>
-        <h2>${frozen.change ? "Read the change you're signing" : "Read what you're signing"}</h2>
-        ${frozen.change ? html`<p>This is change order ${frozen.change.k}. It opens with what changes from version ${frozen.change.since}, which you signed, and then shows the whole document as changed.</p>` : ""}
-        <p>This PDF is version ${n}, with your answers${hasLines(frozen) ? html` and a total of <strong>${money(frozen.totalCents, frozen.currency)}</strong>` : ""}. These pages are what gets sealed. <a href="${pdf}" target="_blank" rel="noopener">Open the PDF in a new tab</a> or <a href="/d/${id}?edit=1">change your answers</a>.</p>
-        <iframe class="pdf" src="${pdf}" title="${frozen.title}, version ${n}"></iframe>
-      </li>
-      <li>
-        <h2>Get your code</h2>
-        ${
-          options.challengeId
-            ? html`<p>A code was sent to <strong>${to}</strong>. It works for 10 minutes and only for version ${n}.</p>
-                ${
-                  options.demoCode
-                    ? html`<p class="notice demo">Demo mode: your code is <strong class="code">${options.demoCode}</strong>. On a real install it arrives by email.</p>`
-                    : ""
-                }
-                <form method="post" action="/d/${id}/code"><input type="hidden" name="n" value="${n}"><button class="link">Send a new code</button></form>`
-            : html`<p>We'll send a one-time code to <strong>${to}</strong>, the address ${frozen.from.name} set for ${frozen.signers[0]?.name}.</p>
-                <form method="post" action="/d/${id}/code"><input type="hidden" name="n" value="${n}"><button>Send me a code</button></form>`
-        }
-      </li>
-      <li class="${options.challengeId ? "" : "later"}">
-        <h2>Sign</h2>
-        ${
-          options.challengeId
-            ? html`<form method="post" action="/d/${id}/sign" id="sign">
+    ${
+      order
+        ? html`<section class="notice info whats-new" aria-label="Change order">
+            <p><strong>${frozen.from.name} is asking to change what you signed.</strong> ${order.note}</p>
+            ${order.changes.length ? html`<ul class="changes">${order.changes.map((say) => html`<li>${say}</li>`)}</ul>` : html`<p>Nothing in the document itself reads differently.</p>`}
+            ${hasLines(frozen) ? html`<p>The total you signed was <strong>${money(order.wasTotalCents, frozen.currency)}</strong>. With the change it is <strong>${money(frozen.totalCents, frozen.currency)}</strong>.</p>` : ""}
+            <p>Nothing changes unless you sign this. Until then, <a href="/d/${id}/signed/${order.since}.pdf">version ${order.since}, which you signed</a>, stands.</p>
+          </section>`
+        : ""
+    }
+    ${settled(frozen, `/d/${id}?edit=1`)}
+    <section class="sign-here" id="sign">
+      <h2>${order ? `Sign change order ${order.k}` : "Sign"}</h2>
+      ${notice("info", options.info)}${notice("error", options.error)}
+      ${
+        options.challengeId
+          ? html`<p>A code was sent to <strong>${to}</strong>. It works for 10 minutes and only for the document as it reads above.</p>
+              ${
+                options.demoCode
+                  ? html`<p class="notice demo">Demo mode: your code is <strong class="code">${options.demoCode}</strong>. On a real install it arrives by email.</p>`
+                  : ""
+              }
+              <form method="post" action="/d/${id}/code"><input type="hidden" name="n" value="${n}"><button class="link">Send a new code</button></form>
+              <form method="post" action="/d/${id}/sign" id="sign-form">
                 <input type="hidden" name="challenge" value="${options.challengeId}">
                 <label class="field code-field"><span>Code</span><input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,8}" maxlength="8" required></label>
                 <label class="field"><span>Your full name</span><input name="name" autocomplete="name" value="${options.typedName ?? ""}" maxlength="200" required></label>
@@ -905,22 +955,28 @@ export function signPage(options: {
                   <p><button type="button" class="link" data-clear>Clear and draw again</button></p>
                 </div>
                 <label class="check agree"><input type="checkbox" name="agree" value="1" required> <span>${options.consent}</span></label>
-                <p><button>${frozen.change ? `Sign change order ${frozen.change.k}` : `Sign version ${n}`}</button></p>
+                <p><button>${order ? `Sign change order ${order.k}` : "Sign"}</button></p>
               </form>`
-            : html`<p class="hint">Once you have your code, you'll type it here with your name and draw your signature.</p>`
-        }
-      </li>
-    </ol>
+          : html`<p>To sign, we send a one-time code to <strong>${to}</strong>, the address ${frozen.from.name} set for ${frozen.signers[0]?.name}. You type it here with your name and draw your signature.</p>
+              <form method="post" action="/d/${id}/code"><input type="hidden" name="n" value="${n}"><button>Send me a code</button></form>`
+      }
+      <p class="hint">Your answers are above, and you can still <a href="/d/${id}?edit=1">change them</a>. What you sign is this document as it reads here. The sealed copy is <a href="${pdf}" target="_blank" rel="noopener">a PDF printout of it</a>.</p>
+    </section>
   </article>`;
 }
 
-export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSigned: boolean }): Html {
+export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSigned: boolean; signedBy?: string }): Html {
   const { frozen, state } = options;
   const signed = state.signed!;
   const pdf = `/d/${state.docId}/sealed.pdf`;
   return html`<article class="paper">
     ${docHeader(frozen, `version ${signed.n}, signed`)}
     <p class="notice ok"><strong>${options.justSigned ? "Signed. Thank you." : frozen.change ? `Change order ${frozen.change.k} is signed.` : "This document is signed."}</strong> ${frozen.change ? `Version ${signed.n} replaces version ${frozen.change.since}. It` : `Version ${signed.n}`} was signed ${when(signed.at)}${hasLines(frozen) ? ` for a total of ${money(frozen.totalCents, frozen.currency)}` : ""}.</p>
+    ${settled(frozen)}
+    <section class="signed-by">
+      <p class="sig">${options.signedBy ?? frozen.signers[0]?.name ?? ""}</p>
+      <p>Signed ${when(signed.at)} · <a href="${pdf}">Sealed PDF, version ${signed.n}</a></p>
+    </section>
     ${
       state.invoices.length
         ? html`<section class="billing">
@@ -929,12 +985,11 @@ export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSi
           </section>`
         : ""
     }
-    <p>The sealed PDF holds the pages that were shown and a signature page. Keep a copy: any change to the file after sealing shows as a broken seal.</p>
+    <p class="hint">The sealed PDF is a printout of this document with a signature page. Keep a copy: any change to the file after sealing shows as a broken seal.</p>
     <p class="actions">
       <a class="button" href="${pdf}?download=1">Download the sealed PDF</a>
       <a class="button quiet" href="/check">Check a PDF</a>
     </p>
-    <iframe class="pdf" src="${pdf}" title="${frozen.title}, sealed"></iframe>
     <h2>Where it has been</h2>
     ${strip(state.nodes, state.docId)}
   </article>`;

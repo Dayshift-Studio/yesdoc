@@ -95,7 +95,7 @@ export function atSigning(o: { docId: string; from: string; notes?: ShownNotes }
     <h2>${flagged.length ? `Your assistant flagged ${count(flagged.length, "thing")}` : "Your assistant flagged nothing"}</h2>
     ${notes.summary ? html`<div class="assistant-summary">${paragraphs(notes.summary)}</div>` : ""}
     ${flagged.length ? html`<ul class="assistant-flags full">${flagged.map((note) => html`<li><strong>${note.label}:</strong> ${note.note}${note.stale ? html` <em class="stale">${note.stale === "gone" ? "no longer in the document" : "written before this part changed"}</em>` : ""}</li>`)}</ul>` : ""}
-    <p class="hint"><a href="/d/${o.docId}?edit=1">Go back to read the notes beside the document.</a> ${o.from} can't see them, and they are not in the PDF below or in anything that gets sealed.</p>
+    <p class="hint"><a href="/d/${o.docId}?edit=1">Go back to read the notes beside the document.</a> ${o.from} can't see them, and they are not in the document or in anything that gets sealed.</p>
   </section>`;
 }
 

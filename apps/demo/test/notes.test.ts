@@ -201,16 +201,16 @@ test("an assistant reads what its person was sent and leaves notes only they see
   assert.equal(mailer.sent.filter((mail) => /note|assistant/i.test(mail.text)).length, 0);
 
   // At the signing step the reader sees what was flagged once more.
-  assert.equal((await reader.post(`/d/${docId}/freeze`, answers)).headers.get("location"), `/d/${docId}/sign`);
-  page = await (await reader.get(`/d/${docId}/sign`)).text();
+  assert.equal((await reader.post(`/d/${docId}/freeze`, answers)).headers.get("location"), `/d/${docId}#sign`);
+  page = await (await reader.get(`/d/${docId}`)).text();
   assert.match(page, /Your assistant flagged 1 thing/);
   assert.ok(page.includes(SECRET));
-  assert.match(page, /not in the PDF below or in anything that gets sealed/);
-  assert.doesNotMatch(await (await browser().get(`/d/${docId}/sign`)).text(), /Your assistant|owe the marketing/);
+  assert.match(page, /not in the document or in anything that gets sealed/);
+  assert.doesNotMatch(await (await browser().get(`/d/${docId}`)).text(), /Your assistant|owe the marketing/);
 
   // Signed: neither the version nor the sealed PDF carries a word of the notes.
   const step = await reader.post(`/d/${docId}/code`, { n: "1" });
-  const challenge = /\?c=([\w-]+)$/.exec(step.headers.get("location")!)![1]!;
+  const challenge = /\?c=([\w-]+)#sign$/.exec(step.headers.get("location")!)![1]!;
   assert.equal((await reader.post(`/d/${docId}/sign`, { challenge, name: "Sam Rivera", mark, agree: "1", code: lastCode() })).headers.get("location"), `/d/${docId}?signed=1`);
   for (const name of ["sealed.pdf", "v/1.pdf"]) {
     const file = join(home, name.replace("/", "-"));

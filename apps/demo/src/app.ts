@@ -406,10 +406,14 @@ export function createApp(options: AppOptions) {
     const q = ctx.url.searchParams;
     if (state.status === "signed" && state.signed) {
       const frozen = await frozenOf(docId, state.signed.n);
-      return show(ctx, 200, { title: doc.title, side: "signer", body: views.signedPage({ frozen, state, justSigned: q.has("signed") }) });
+      // The name as the signer typed it, from the log line that records the signature.
+      const line = (await service.audit(docId)).lines.findLast((one) => one.kind === "signed" && one.data.n === state.signed!.n);
+      const signedBy = typeof line?.data.typedName === "string" ? line.data.typedName : undefined;
+      return show(ctx, 200, { title: doc.title, side: "signer", body: views.signedPage({ frozen, state, justSigned: q.has("signed"), signedBy }) });
     }
     const asked = said.answers ?? (q.get("picked") === "1" ? answersFrom(doc, q) : undefined);
-    if (state.status === "frozen" && !asked && !q.has("edit") && !said.error) return redirect(ctx, `/d/${docId}/sign`);
+    // Answered and ready to sign: the same page, with the answers in ink and the signature under them.
+    if (state.status === "frozen" && !asked && !q.has("edit") && !said.error) return signStep(ctx, docId);
     // A change order starts from the answers the reader signed, where they still fit.
     const before = state.status === "frozen" && state.version ? state.version.n : state.change && state.signed ? state.signed.n : undefined;
     const answers = asked ?? (before ? answersOf(doc, await frozenOf(docId, before)) : {});
@@ -455,6 +459,8 @@ export function createApp(options: AppOptions) {
   ) {
     const state = await service.state(docId);
     if (state.status !== "frozen" || !state.version) return redirect(ctx, `/d/${docId}`);
+    // Signing has no page of its own: the old address goes to the document.
+    if (ctx.url.pathname.endsWith("/sign") && ctx.req.method !== "POST") return redirect(ctx, `/d/${docId}${ctx.url.search}#sign`);
     const frozen = await frozenOf(docId, state.version.n);
     const challengeId = said.challengeId ?? ctx.url.searchParams.get("c") ?? undefined;
     const demo = challengeId ? demoCodes.get(challengeId) : undefined;
@@ -499,7 +505,7 @@ export function createApp(options: AppOptions) {
     }
     // Going on to sign means this revision has been read.
     const rev = Number(body.get("rev"));
-    redirect(ctx, `/d/${docId}/sign`, seenCookie(docId, rev, rev));
+    redirect(ctx, `/d/${docId}#sign`, seenCookie(docId, rev, rev));
   }
 
   /** The document as data, for the reader's own AI or any other program:
@@ -681,7 +687,7 @@ export function createApp(options: AppOptions) {
         for (const [id, kept] of demoCodes) if (kept.until < now().getTime()) demoCodes.delete(id);
         demoCodes.set(request.challengeId, { code: request.demoCode, until: Date.parse(request.expiresAt) });
       }
-      redirect(ctx, `/d/${docId}/sign?c=${request.challengeId}`);
+      redirect(ctx, `/d/${docId}?c=${request.challengeId}#sign`);
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
       await signStep(ctx, docId, { error: problem.message }, 400);
