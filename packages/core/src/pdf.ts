@@ -210,7 +210,10 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string)
           right(pen, money(line.unitCents, frozen.currency), col.unit);
           right(pen, money(line.cents, frozen.currency), col.total);
           pen.y = top;
-          text(pen, line.text, { width: 300, gap: 4 });
+          text(pen, line.text, { width: 300, gap: line.features?.length ? 0 : 4 });
+          // What the line includes, as the page lists it.
+          for (const point of line.features ?? []) text(pen, `- ${point}`, { size: 8.5, x: MARGIN + 10, width: 290, color: SOFT });
+          if (line.features?.length) pen.y -= 4;
         }
         // A line the signer did not take stays where it was offered, struck through, as on the page.
         for (const item of part.left) {
@@ -248,6 +251,35 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string)
           else text(pen, String(part.value), { bold: true, x });
         });
         break;
+      case "schedule": {
+        rule(pen);
+        room(pen, 14);
+        text(pen, part.title ?? "Schedule", { size: 8, bold: true, color: SOFT, gap: -8 * 1.4 });
+        right(pen, "Due", col.unit, 8, true);
+        right(pen, "Amount", col.total, 8, true);
+        pen.y -= 8 * 1.4;
+        rule(pen, 4);
+        for (const step of part.steps) {
+          const lines = wrap(pen.regular, step.text, 10, 230);
+          const when = step.date ?? step.due ?? "";
+          const whenLines = when ? wrap(pen.regular, when, 9, 170) : [];
+          room(pen, Math.max(lines.length, whenLines.length) * 14 + 4);
+          const top = pen.y;
+          whenLines.forEach((line, i) => {
+            pen.y = top - i * 12.6;
+            right(pen, line, col.unit, 9);
+          });
+          pen.y = top;
+          if (step.cents !== undefined) right(pen, money(step.cents, frozen.currency), col.total);
+          text(pen, step.text, { width: 230 });
+          // The rule behind a worked-out date, so the page says how it was reached.
+          if (step.date && step.due && step.due !== step.date) text(pen, step.due, { size: 8, color: SOFT, width: 230 });
+          pen.y = Math.min(pen.y, top - whenLines.length * 12.6) - 4;
+        }
+        rule(pen, 4);
+        pen.y -= 6;
+        break;
+      }
       case "acknowledge":
         answered((x) => {
           // A tick, drawn, since the standard fonts have no check mark.

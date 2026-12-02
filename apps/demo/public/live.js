@@ -22,10 +22,21 @@ if (form) {
       if (Boolean(from) !== Boolean(to)) return reload();
       if (from && to) to.replaceChildren(...from.childNodes);
     }
+    // A schedule's amounts and dates follow the answers.
+    for (const schedule of form.querySelectorAll(".schedule[id]")) {
+      const fresh = next.getElementById(schedule.id);
+      if (fresh) schedule.replaceChildren(...fresh.cloneNode(true).childNodes);
+    }
     const amounts = form.querySelectorAll(".amount");
     const fresh = next.querySelectorAll("form[data-live] .amount");
     if (amounts.length !== fresh.length) return reload();
     amounts.forEach((amount, i) => amount.replaceWith(fresh[i]));
+    // A part shown only while something is picked appears or goes, and asks nothing while it is gone.
+    for (const box of form.querySelectorAll(".when[id]")) {
+      const off = next.getElementById(box.id)?.hasAttribute("hidden") ?? true;
+      box.toggleAttribute("hidden", off);
+      box.querySelector("fieldset.when-box")?.toggleAttribute("disabled", off);
+    }
     // The mark on a question goes once it is answered.
     for (const ask of form.querySelectorAll(".ask[id]"))
       ask.classList.toggle("open", Boolean(next.getElementById(ask.id)?.classList.contains("open")));

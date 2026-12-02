@@ -1,7 +1,7 @@
 // The page bodies. Nothing here decides anything: each function draws what
 // the handlers in app.ts hand it.
 
-import { maskEmail, money, type Answers, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Problem, type ShownDoc } from "@yesdoc/core";
+import { maskEmail, money, stepSays, whenSays, type Answers, type SettledStep, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Problem, type ShownDoc } from "@yesdoc/core";
 
 import { dollars, draftFields, type Fields } from "./draft-form.ts";
 import type { Proposal } from "./proposals.ts";
@@ -135,7 +135,29 @@ function readOver(part: Doc["parts"][number], currency: string): Html {
       return html`<p>${part.ask} <span class="hint">(the reader fills in ${part.type === "text" ? "text" : `a ${part.type}`}${part.required === false ? ", if they like" : ""})</span></p>`;
     case "acknowledge":
       return html`<p>${part.text} <span class="hint">(the reader ticks this before signing)</span></p>`;
+    case "schedule":
+      return html`<h3>${part.title ?? "Schedule"}</h3><ul>${part.steps.map((step) => html`<li>${stepSays(step, currency)}</li>`)}</ul>`;
   }
+}
+
+/** A schedule as the reader sees it: each step, when it falls due, and what is to pay. */
+function scheduleTable(title: string | undefined, steps: SettledStep[], currency: string, mark: (id: string) => Html = () => html``): Html {
+  const share = (bps: number) => `${(bps / 100).toFixed(2).replace(/\.?0+$/, "")}%`;
+  return html`<h3 class="lines-title">${title ?? "Schedule"}</h3>
+    <ol class="sched">
+      ${steps.map(
+        (step) => html`<li class="sched-step">
+          <span class="step-what"><span class="text">${step.text}${mark(step.id)}</span>
+            ${step.due ? html`<span class="step-due">${step.date && step.date !== step.due ? html`<strong>${step.date}</strong> · ${step.due}` : html`<strong>${step.due}</strong>`}</span>` : ""}</span>
+          ${step.cents !== undefined ? html`<span class="amount">${money(step.cents, currency)}${step.percent !== undefined ? html` <small>${share(step.percent)}</small>` : ""}</span>` : ""}
+        </li>`,
+      )}
+    </ol>`;
+}
+
+/** "Shown only if …", above a part with a "when", on the sender's pages. */
+function onlyIf(part: Doc["parts"][number], doc: Pick<Doc, "parts">): Html {
+  return "when" in part && part.when ? html`<p class="when-note">Shown ${whenSays(part.when, doc as Doc)}</p>` : html``;
 }
 
 /** The sender reads over a document an assistant wrote for them, before it goes anywhere. */
@@ -151,7 +173,7 @@ export function confirmSend(o: { input: Pick<Doc, "title" | "from" | "to" | "sig
       ${o.priced ? html`<dt>Total as it starts</dt><dd>${money(o.totalCents, o.input.currency)}</dd>` : ""}
       <dt>In it</dt><dd>${o.input.parts.length} ${o.input.parts.length === 1 ? "part" : "parts"}, ${asks} for the reader to answer</dd>
     </dl>
-    <details open><summary>What the reader will see</summary>${o.input.parts.map((part) => readOver(part, o.input.currency))}</details>
+    <details open><summary>What the reader will see</summary>${o.input.parts.map((part) => html`${onlyIf(part, o.input)}${readOver(part, o.input.currency)}`)}</details>
     <form method="post" action="/confirm/${o.token}">
       <p><button>Send it</button></p>
     </form>
@@ -311,7 +333,19 @@ function preview(doc: Doc, shown: ShownDoc): Html {
   const asked = (text: string) => html`<p class="asked"><span class="badge">The client answers</span> ${text}</p>`;
   return html`<article class="paper preview">
     ${docHeader(doc, `signed by ${doc.signers.map((signer) => `${signer.name} (${signer.email})`).join(", ")}`)}
-    ${doc.parts.map((part) => {
+    ${doc.parts.map((part) => html`${onlyIf(part, doc)}${previewPart(part)}`)}
+    ${
+      hasLines(doc)
+        ? html`<dl class="totals">
+            <div><dt>Subtotal</dt><dd>${cash(shown.subtotalCents)}</dd></div>
+            ${doc.tax ? html`<div><dt>${doc.tax.label ?? "Tax"}</dt><dd>${cash(shown.taxCents)}</dd></div>` : ""}
+            <div class="total"><dt>Total as it starts</dt><dd>${cash(shown.totalCents)}</dd></div>
+          </dl>`
+        : ""
+    }
+  </article>`;
+
+  function previewPart(part: Doc["parts"][number]): Html {
       switch (part.kind) {
         case "heading":
           return html`<h2>${part.text}</h2>`;
@@ -343,18 +377,12 @@ function preview(doc: Doc, shown: ShownDoc): Html {
           return asked(`${part.ask} (${part.type}${part.required === false ? ", optional" : ""})`);
         case "acknowledge":
           return html`<p class="asked"><span class="badge">The client must tick</span> ${part.text}</p>`;
+        case "schedule": {
+          const settled = shown.parts.find((one) => one.id === part.id);
+          return scheduleTable(part.title, settled?.kind === "schedule" ? settled.steps : [], doc.currency);
+        }
       }
-    })}
-    ${
-      hasLines(doc)
-        ? html`<dl class="totals">
-            <div><dt>Subtotal</dt><dd>${cash(shown.subtotalCents)}</dd></div>
-            ${doc.tax ? html`<div><dt>${doc.tax.label ?? "Tax"}</dt><dd>${cash(shown.taxCents)}</dd></div>` : ""}
-            <div class="total"><dt>Total as it starts</dt><dd>${cash(shown.totalCents)}</dd></div>
-          </dl>`
-        : ""
-    }
-  </article>`;
+  }
 }
 
 /** What the assistant proposed, for a person to send or dismiss. */
@@ -694,23 +722,41 @@ export function livePage(options: {
     return item.qty === 1 && !item.unit ? html`` : html`<span class="detail">${item.qty}${item.unit ? ` ${item.unit}` : ""} at ${each}</span>`;
   };
   const allItems = doc.parts.flatMap((part) => (part.kind === "lines" ? part.items : []));
+  const features = (item: Item) => (item.features?.length ? html`<ul class="features">${item.features.map((point) => html`<li>${point}</li>`)}</ul>` : html``);
   const row = (item: Item) => {
     const kind = item.kind ?? "fixed";
     const qty = kept.get(item.id)?.qty ?? item.qty;
     if (kind === "fixed")
       return html`<li class="item">
-        <span class="what"><span class="text">${item.text}${mark(item.id)}</span>${detail(item)}</span>
+        <span class="what"><span class="text">${item.text}${mark(item.id)}</span>${detail(item)}${features(item)}</span>
         ${amount(item.id, qty, item.unitCents)}
       </li>`;
     if (kind === "optional")
       return html`<li class="item pick">
-        <span class="what"><label class="tick"><input type="checkbox" name="on.${item.id}" value="1" ${kept.has(item.id) ? html`checked` : ""}> <span class="text">${item.text}</span> <em>optional</em>${mark(item.id)}</label>${detail(item)}</span>
+        <span class="what"><label class="tick"><input type="checkbox" name="on.${item.id}" value="1" ${kept.has(item.id) ? html`checked` : ""}> <span class="text">${item.text}</span> <em>optional</em>${mark(item.id)}</label>${detail(item)}${features(item)}</span>
         ${amount(item.id, qty, item.unitCents)}
       </li>`;
     const group = item.group ?? "";
     if (seen.has(group)) return html``;
     seen.add(group);
     const choices = allItems.filter((other) => other.kind === "choice" && other.group === group);
+    // Lines that list what they include are laid side by side, to compare.
+    if (choices.some((choice) => choice.features?.length))
+      return html`<li class="item group compare">
+        <fieldset>
+          <legend>${group}: pick one</legend>
+          <div class="cards">
+            ${choices.map(
+              (choice) => html`<label class="card-pick ${kept.has(choice.id) ? "picked" : ""}">
+                <span class="card-top"><input type="radio" name="group.${group}" value="${choice.id}" ${kept.has(choice.id) ? html`checked` : ""}> <span class="text">${choice.text}</span>${mark(choice.id)}</span>
+                ${amount(choice.id, kept.get(choice.id)?.qty ?? choice.qty, choice.unitCents)}
+                ${choice.features?.length ? html`<ul class="features">${choice.features.map((point) => html`<li>${point}</li>`)}</ul>` : ""}
+                ${detail(choice)}
+              </label>`,
+            )}
+          </div>
+        </fieldset>
+      </li>`;
     return html`<li class="item group">
       <fieldset>
         <legend>${group}: pick one</legend>
@@ -782,11 +828,23 @@ export function livePage(options: {
           ${wrong(at, "Tick this to continue.")}
         </div>`;
       }
+      case "schedule": {
+        const settled = shown.parts.find((one) => one.id === part.id);
+        return html`<div class="schedule ${marks.has(part.id) ? "flagged" : ""}" id="s-${part.id}">${marks.has(part.id) ? html`<p class="flag">${mark(part.id)}</p>` : ""}${scheduleTable(part.title, settled?.kind === "schedule" ? settled.steps : [], currency, mark)}</div>`;
+      }
     }
   });
   // A part with notes from the reader's assistant is laid out with them beside it.
   const noted = doc.parts.map((part) => options.assistant?.beside(part.id));
-  const laid = parts.map((drawn, i) => (noted[i] ? html`<div class="noted" id="note-${doc.parts[i]!.id}"><div class="noted-part">${drawn}</div>${noted[i]}</div>` : drawn));
+  // A part with a "when" sits in its own box, hidden and switched off (so it asks nothing) while the "when" doesn't hold.
+  const away = new Set(shown.parts.flatMap((part) => (part.hidden ? [part.id] : [])));
+  const boxed = parts.map((drawn, i) => {
+    const part = doc.parts[i]!;
+    if (!("when" in part) || !part.when) return drawn;
+    const off = away.has(part.id);
+    return html`<div class="when" id="w-${part.id}" ${off ? html`hidden` : ""}><fieldset class="when-box" ${off ? html`disabled` : ""}>${drawn}</fieldset></div>`;
+  });
+  const laid = boxed.map((drawn, i) => (noted[i] ? html`<div class="noted" id="note-${doc.parts[i]!.id}"><div class="noted-part">${drawn}</div>${noted[i]}</div>` : drawn));
   // A change order asks for its signature right under the last thing it changes: the same document, the change marked in place, one button.
   const touched = (part: Doc["parts"][number]) => marks.has(part.id) || (part.kind === "lines" && part.items.some((item) => marks.has(item.id)));
   const agreeAt = order ? doc.parts.findLastIndex(touched) : -1;
@@ -893,7 +951,7 @@ function settled(frozen: FrozenDoc, changeHref?: string, changes: Change[] = [])
           <ul class="items">
             ${part.lines.map(
               (line) => html`<li class="item">
-                <span class="what"><span class="text">${line.text}${mark(line.id)}</span>${line.qty === 1 && !line.unit ? "" : html`<span class="detail">${line.qty}${line.unit ? ` ${line.unit}` : ""} at ${money(line.unitCents, currency)} each</span>`}</span>
+                <span class="what"><span class="text">${line.text}${mark(line.id)}</span>${line.qty === 1 && !line.unit ? "" : html`<span class="detail">${line.qty}${line.unit ? ` ${line.unit}` : ""} at ${money(line.unitCents, currency)} each</span>`}${line.features?.length ? html`<ul class="features">${line.features.map((point) => html`<li>${point}</li>`)}</ul>` : ""}</span>
                 <span class="amount">${money(line.cents, currency)}</span>
               </li>`,
             )}
@@ -916,6 +974,8 @@ function settled(frozen: FrozenDoc, changeHref?: string, changes: Change[] = [])
         return html`<div class="ask answered ack">
           <p class="answer ticked"><span>${part.text}${mark(part.id)}</span>${change(part.id)}</p>
         </div>`;
+      case "schedule":
+        return html`<div class="schedule">${scheduleTable(part.title, part.steps, currency, mark)}</div>`;
     }
   })}`;
 }

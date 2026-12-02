@@ -2,6 +2,10 @@
 // revision is a list of changed parts, not a new file to compare by eye.
 
 import type { Doc, Item, Part } from "./types.ts";
+import { stepSays } from "./schedule.ts";
+import { whenSays } from "./when.ts";
+
+const capital = (text: string) => text.replace(/^"?(.)/, (m) => m.toUpperCase());
 
 /** One change. `at` is the id of the part or line it is about, or the name
  * of a top-level key such as "title". `say` is a sentence for the reader. */
@@ -43,9 +47,11 @@ const NAMES: Record<Part["kind"], string> = {
   choice: "question",
   field: "question",
   acknowledge: "statement to tick",
+  schedule: "schedule",
 };
 
-const label = (part: Part) => q(part.kind === "choice" || part.kind === "field" ? part.ask : part.kind === "lines" ? (part.title ?? "the price list") : part.text);
+const label = (part: Part) =>
+  q(part.kind === "choice" || part.kind === "field" ? part.ask : part.kind === "lines" ? (part.title ?? "the price list") : part.kind === "schedule" ? (part.title ?? "the schedule") : part.text);
 
 function itemChanges(before: Item, after: Item, currency: string, out: Change[]) {
   const say = (text: string) => out.push({ at: after.id, change: "changed", say: text });
@@ -64,13 +70,17 @@ function itemChanges(before: Item, after: Item, currency: string, out: Change[])
           : `${name} is now always included.`,
     );
   else if (Boolean(before.on) !== Boolean(after.on) && kind(after) !== "fixed") say(`${name} now starts ${after.on ? "picked" : "not picked"}.`);
+  if (!same(before.features ?? [], after.features ?? [])) say(after.features?.length ? `What ${name} includes changed: ${after.features.join("; ")}.` : `${name} no longer lists what it includes.`);
   if (!same(before.qtyRange, after.qtyRange))
     say(after.qtyRange ? `You can now choose ${after.qtyRange.min} to ${after.qtyRange.max} of ${name}.` : `The quantity of ${name} is now set.`);
 }
 
-function partChanges(before: Part, after: Part, out: Change[]) {
+function partChanges(before: Part, after: Part, out: Change[], doc: Doc) {
   const say = (text: string) => out.push({ at: after.id, change: "changed", say: text });
   if (before.kind !== after.kind) return say(`A ${NAMES[before.kind]} was replaced by a ${NAMES[after.kind]}: ${label(after)}.`);
+  const was = "when" in before ? before.when : undefined;
+  const now = "when" in after ? after.when : undefined;
+  if (!same(was, now)) say(now ? `${capital(label(after))} now shows ${whenSays(now, doc)}.` : `${capital(label(after))} now always shows.`);
   switch (after.kind) {
     case "heading":
       if ((before as typeof after).text !== after.text) say(`The heading ${q((before as typeof after).text)} is now ${q(after.text)}.`);
@@ -97,12 +107,25 @@ function partChanges(before: Part, after: Part, out: Change[]) {
       if ((was.picked ?? "") !== (after.picked ?? "") && after.picked) say(`${q(after.ask)} now starts on ${q(now.get(after.picked) ?? after.picked)}.`);
       break;
     }
+    case "schedule": {
+      const was = before as typeof after;
+      if ((was.title ?? "") !== (after.title ?? "") && after.title) say(`A schedule is now titled ${q(after.title)}.`);
+      const old = new Map(was.steps.map((step) => [step.id, step]));
+      const now = new Set(after.steps.map((step) => step.id));
+      for (const step of after.steps) {
+        const prior = old.get(step.id);
+        if (!prior) say(`New step in the schedule: ${stepSays(step, doc.currency)}.`);
+        else if (!same(prior, step)) say(`A step in the schedule is now: ${stepSays(step, doc.currency)}. It was: ${stepSays(prior, doc.currency)}.`);
+      }
+      for (const step of was.steps) if (!now.has(step.id)) say(`Removed from the schedule: ${q(step.text)}.`);
+      break;
+    }
     case "field": {
       const was = before as typeof after;
       if (was.ask !== after.ask) say(`The question ${q(was.ask)} now reads ${q(after.ask)}.`);
       if ((was.required !== false) !== (after.required !== false)) say(`${q(after.ask)} is now ${after.required !== false ? "needed" : "optional"}.`);
-      const { ask: _a, required: _r, ...oldRest } = was;
-      const { ask: _b, required: _s, ...newRest } = after;
+      const { ask: _a, required: _r, when: _w, ...oldRest } = was;
+      const { ask: _b, required: _s, when: _v, ...newRest } = after;
       if (!same(oldRest, newRest)) say(`What you can enter for ${q(after.ask)} changed.`);
       break;
     }
@@ -138,7 +161,7 @@ export function changes(before: Doc, after: Doc): Change[] {
     if (!was) {
       // A new price list is told line by line below.
       if (part.kind !== "lines") out.push({ at: part.id, change: "added", say: `New ${NAMES[part.kind]}: ${label(part)}${part.kind === "text" || part.kind === "notice" ? "" : "."}` });
-    } else partChanges(was, part, out);
+    } else partChanges(was, part, out, after);
     if (part.kind !== "lines") continue;
     for (const item of part.items) {
       const old = oldItems.get(item.id);

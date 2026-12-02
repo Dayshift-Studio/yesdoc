@@ -297,7 +297,7 @@ test("a document written as parts: the signer answers in place, and the answers 
   page = await step.text();
   assert.match(page, /2 things to fix/);
   assert.match(page, /currency: &quot;currency&quot; must be three capital letters/);
-  assert.match(page, /parts\[11\]\.id: The id &quot;notes&quot; is already used at parts\[7\]/);
+  assert.match(page, /parts\[12\]\.id: The id &quot;notes&quot; is already used at parts\[8\]/);
   assert.match(await (await post("/business/new", { json: "{ nope", send: "1" }, "business")).text(), /not JSON yet/);
 
   const docId = docIdOf(await post("/business/new", { json: JSON.stringify(doc), note: "Listing", send: "1" }, "business"));

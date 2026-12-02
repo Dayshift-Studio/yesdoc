@@ -164,3 +164,16 @@ test("the reader's assistant writes a change out; within the room it is a link w
   const data = await tool("read_agreement", { link: `/d/${id}` });
   assert.deepEqual(data.structuredContent.yourPersonAsked[0].answer, { madeInRevision: 2 });
 });
+
+test("on the live page, a part shown only when something is picked is hidden and switched off until it is, and packages sit side by side", async (t) => {
+  const { send, browser } = await start(t);
+  const id = await send(doc());
+  const reader = browser();
+  let page = await htmlOf(await reader.get(`/d/${id}`));
+  assert.match(page, /<div class="when" id="w-open-house-plan" hidden><fieldset class="when-box" disabled>/);
+  assert.match(page, /class="item group compare"/);
+  assert.match(page, /<li>Walk-through video<\/li>/);
+  page = await htmlOf(await reader.get(`/d/${id}?picked=1&group.Package=pkg-premium&choice.open-house=yes`));
+  assert.match(page, /<div class="when" id="w-open-house-plan" ><fieldset class="when-box" >/);
+  assert.match(page, /I&#39;ll put up signs on the Thursday before/);
+});

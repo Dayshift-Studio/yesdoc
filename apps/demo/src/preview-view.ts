@@ -17,11 +17,11 @@ export type Preview = {
   status?: string;
   /** What would change from the document in force, in sentences. */
   changes?: string[];
-  blocks: (
+  blocks: ((
     | { kind: "heading" | "text" | "notice"; text: string }
     | { kind: "lines"; title?: string; items: { text: string; amount: string; tags: string[] }[] }
     | { kind: "ask"; label: string; text: string; options?: string[] }
-  )[];
+  ) & { /** "Shown only if …", for a part with a "when". */ when?: string })[];
   totals?: { label: string; value: string; total?: boolean }[];
   footer: string;
   /** Where a person reviews and sends it. */
@@ -54,6 +54,7 @@ p { margin: 0 0 8px; white-space: pre-wrap; }
 .ask { border-left: 3px solid var(--color-border-warning, #d9b657); padding-left: 10px; margin: 0 0 8px; }
 .ask .tag { margin: 0 6px 0 0; }
 .ask ul { margin: 2px 0 0; padding-left: 18px; }
+.when { margin: 10px 0 2px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--color-text-secondary, #6b7280); }
 .totals { margin: 12px 0 0 auto; max-width: 260px; font-variant-numeric: tabular-nums; }
 .totals div { display: flex; justify-content: space-between; gap: 16px; padding: 2px 0; }
 .totals .total { border-top: 2px solid currentColor; margin-top: 4px; padding-top: 6px; font-weight: 700; font-size: 16px; }
@@ -102,6 +103,7 @@ const SCRIPT = `
       root.appendChild(changes);
     }
     p.blocks.forEach(function (block) {
+      if (block.when) root.appendChild(el("p", "when", block.when));
       if (block.kind === "heading") root.appendChild(el("h2", "", block.text));
       else if (block.kind === "text") root.appendChild(el("p", "", block.text));
       else if (block.kind === "notice") root.appendChild(el("p", "notice", block.text));

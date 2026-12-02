@@ -26,14 +26,23 @@ export type Item = {
   on?: boolean;
   /** When set, the reader may change the quantity within these bounds. */
   qtyRange?: { min: number; max: number };
+  /** What this line includes, a few short points. Lines of a group that
+   * have them are laid side by side for the reader to compare. */
+  features?: string[];
 };
 
+/** Shows a part only while something earlier is picked: a priced line
+ * (always on if fixed, ticked if optional, picked if one of a group), or one
+ * answer to an earlier question. A part that isn't shown asks nothing and is
+ * left out of what is signed. */
+export type When = { line: string } | { choice: string; is: string };
+
 /** A title above the parts that follow. */
-export type HeadingPart = { kind: "heading"; id: string; text: string };
+export type HeadingPart = { kind: "heading"; id: string; text: string; when?: When };
 /** Words to read. Blank lines split paragraphs. */
-export type TextPart = { kind: "text"; id: string; text: string };
+export type TextPart = { kind: "text"; id: string; text: string; when?: When };
 /** Words the sender is required to show, such as a cancellation right. */
-export type NoticePart = { kind: "notice"; id: string; text: string };
+export type NoticePart = { kind: "notice"; id: string; text: string; when?: When };
 /** Priced lines. All the lines of a document add up to its total. */
 export type LinesPart = { kind: "lines"; id: string; title?: string; items: Item[] };
 /** A question with set answers and no price, such as a start date. The reader
@@ -44,16 +53,31 @@ export type ChoicePart = {
   ask: string;
   options: { id: string; text: string }[];
   picked?: string;
+  when?: When;
 };
 /** Something the reader fills in. It must be filled unless `required` is false. */
 export type FieldPart =
-  | { kind: "field"; id: string; ask: string; type: "text"; required?: boolean; maxLength?: number }
-  | { kind: "field"; id: string; ask: string; type: "number"; required?: boolean; min?: number; max?: number }
-  | { kind: "field"; id: string; ask: string; type: "date"; required?: boolean; min?: string; max?: string };
+  | { kind: "field"; id: string; ask: string; type: "text"; required?: boolean; maxLength?: number; when?: When }
+  | { kind: "field"; id: string; ask: string; type: "number"; required?: boolean; min?: number; max?: number; when?: When }
+  | { kind: "field"; id: string; ask: string; type: "date"; required?: boolean; min?: string; max?: string; when?: When };
 /** A statement the reader must tick before they can sign. */
-export type AcknowledgePart = { kind: "acknowledge"; id: string; text: string };
+export type AcknowledgePart = { kind: "acknowledge"; id: string; text: string; when?: When };
 
-export type Part = HeadingPart | TextPart | NoticePart | LinesPart | ChoicePart | FieldPart | AcknowledgePart;
+/** When a step of a schedule falls due: on a set date, a number of days
+ * after signing, or a number of days before (negative) or after a date the
+ * reader fills in. */
+export type Due = { date: string } | { afterSigning: number } | { field: string; days: number };
+
+/** One step of a schedule: a payment, a milestone, or both. Money is a share
+ * of the total in basis points (`percent`, 3000 = 30%), a set amount in cents
+ * (`cents`), or what is left of the total once the other steps are paid
+ * (`rest`). A step with none is a date to keep, with nothing to pay. */
+export type Step = { id: string; text: string; due?: Due; percent?: number; cents?: number; rest?: true };
+
+/** Dates and payments, worked out from the total and the reader's answers. */
+export type SchedulePart = { kind: "schedule"; id: string; title?: string; steps: Step[]; when?: When };
+
+export type Part = HeadingPart | TextPart | NoticePart | LinesPart | ChoicePart | FieldPart | AcknowledgePart | SchedulePart;
 
 /** What the sender writes. Nothing here is a total: totals are worked out. */
 export type Doc = {

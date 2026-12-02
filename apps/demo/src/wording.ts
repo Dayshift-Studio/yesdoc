@@ -71,6 +71,10 @@ function strings(body: Record<string, unknown>): (Said & { wording: boolean })[]
       case "heading":
         say(at, part.text, false);
         break;
+      case "schedule":
+        say(`${at}.title`, part.title, false);
+        for (const step of Array.isArray(part.steps) ? part.steps : []) if (step && typeof step === "object") say(`${at}.${String((step as Record<string, unknown>).id)}`, (step as Record<string, unknown>).text, true);
+        break;
       case "lines":
         say(`${at}.title`, part.title, false);
         for (const item of Array.isArray(part.items) ? part.items : [])
