@@ -28,6 +28,13 @@
 //   withdrawChange "change.withdrawn"  the business takes it back
 //   sign           "signed"            carrying `change: k`
 //
+// A signed document is billed on the same link. Nobody signs these: the
+// business issues them and the install seals each as its own PDF.
+//
+//   invoice        "invoice.sent"      invoice i, under the signed version
+//   voidInvoice    "invoice.voided"    the business takes back an unpaid invoice
+//   recordPayment  "payment.received"  the business records a payment on invoice i
+//
 // Who may call which step (the business, the signer, a link holder) is the
 // host's call; the service does not check it.
 
@@ -52,7 +59,7 @@ import { changes, check, checkAnswers, type Answers, type Change, type Doc, type
 
 import { money, PickError, type Draft } from "./model.ts";
 import { draftToDoc, freezeDoc, previewDoc, type FrozenDoc, type ShownDoc } from "./parts.ts";
-import { addSignaturePage, checkMark, drawVersion } from "./pdf.ts";
+import { addSignaturePage, checkMark, drawStatement, drawVersion, type StatementFacts } from "./pdf.ts";
 import type { SealKey } from "./seal-key.ts";
 import { saveSealedPdf } from "./seal/pdf-seal.ts";
 import { LogConflict, type LogLine, type Store } from "./store.ts";
@@ -90,7 +97,28 @@ export type DocNode =
   | { kind: "proposed"; seq: number; at: string; k: number; rev: number; note: string }
   | { kind: "withdrawn"; seq: number; at: string; k: number }
   /** A change order the signer signed: version n replaces the one before. */
-  | { kind: "change"; seq: number; at: string; k: number; n: number; sealed: string };
+  | { kind: "change"; seq: number; at: string; k: number; n: number; sealed: string }
+  /** An invoice the business issued, or took back. */
+  | { kind: "invoice"; seq: number; at: string; i: number; amountCents: number; sealed: string }
+  | { kind: "voided"; seq: number; at: string; i: number; note: string }
+  /** A payment the business recorded on invoice i. */
+  | { kind: "paid"; seq: number; at: string; i: number; p: number; amountCents: number; sealed: string };
+
+/** An invoice under a signed document. */
+export type Invoice = {
+  i: number;
+  amountCents: number;
+  /** Received on it so far. */
+  paidCents: number;
+  at: string;
+  /** The signed version it was issued under. */
+  n: number;
+  due?: string;
+  note?: string;
+  sealed: string;
+  voided?: { at: string; note: string };
+  payments: { p: number; at: string; amountCents: number; note?: string; sealed: string }[];
+};
 
 export type DocState = {
   docId: string;
@@ -112,6 +140,11 @@ export type DocState = {
   /** The change order waiting for the signer, and how many there have been. */
   change?: { k: number; note: string; rev: number; proposedRev: number };
   changes: number;
+  /** Every invoice, voided or not. The totals leave voided ones out. */
+  invoices: Invoice[];
+  invoicedCents: number;
+  paidCents: number;
+  payments: number;
   nodes: DocNode[];
   head: LogLine;
 };
@@ -252,6 +285,97 @@ export class SigningService {
     // Notes for this change order only, not for one that was withdrawn before it.
     const from = state.change.proposedRev;
     return { k: state.change.k, note: state.change.note, since: state.signed.n, changes: told.changes, notes: told.notes.filter((entry) => entry.rev >= from) };
+  }
+
+  /** The business invoices under the signed agreement. The invoice is its
+   * own sealed PDF; the signed version is not touched. With priced lines,
+   * the invoices together can't pass the signed total. */
+  async invoice(docId: string, input: { amountCents: number; due?: string; note?: string }): Promise<{ i: number; sealed: string }> {
+    const state = await this.state(docId);
+    if (!state.signed) throw new YesdocError("not_signed", "This document is not signed yet. An invoice goes out under a signed agreement.");
+    const amountCents = cents(input?.amountCents, "The invoice amount");
+    const due = input.due === undefined || input.due === "" ? undefined : input.due;
+    if (due !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(due)) throw new YesdocError("bad_date", "Give the due date as YYYY-MM-DD.");
+    const note = oneLine(input.note);
+    const version = await this.version(docId, state.signed.n);
+    const priced = version.parts.some((part) => part.kind === "lines");
+    if (priced && state.invoicedCents + amountCents > version.totalCents) {
+      const left = version.totalCents - state.invoicedCents;
+      throw new YesdocError(
+        "over_total",
+        left > 0
+          ? `Only ${money(left, version.currency)} of the signed total is not invoiced yet. To bill more, propose a change order.`
+          : "The signed total is already invoiced. To bill more, propose a change order.",
+        { leftCents: left },
+      );
+    }
+    const i = state.invoices.length + 1;
+    const now = this.now();
+    const sealed = await this.seal(state, version, now, {
+      kind: "invoice",
+      i,
+      at: now.toISOString(),
+      amountCents,
+      due,
+      note,
+      invoicedCents: state.invoicedCents + amountCents,
+      paidCents: state.paidCents,
+    }, priced);
+    await this.append(state, "invoice.sent", { i, amountCents, n: state.signed.n, sealed, ...(due ? { due } : {}), ...(note ? { note } : {}) }, now);
+    await this.store.recordSeal({ sha256: sealed, docId, n: state.signed.n, sealedAt: now.toISOString() });
+    return { i, sealed };
+  }
+
+  /** The business takes back an invoice nothing was paid on. Its PDF stays in the log. */
+  async voidInvoice(docId: string, i: number, note: string): Promise<void> {
+    const state = await this.state(docId);
+    const invoice = this.open(state, i);
+    if (invoice.paidCents > 0) throw new YesdocError("paid", `A payment is recorded on invoice ${i}, so it can't be voided.`);
+    const why = oneLine(note);
+    if (!why) throw new YesdocError("note_needed", "Say in a line why the invoice is voided.");
+    await this.append(state, "invoice.voided", { i, note: why });
+  }
+
+  /** The business records a payment on an invoice: by default all that is
+   * still owing on it. No money moves here; this is the business saying it
+   * was paid, with a sealed receipt for both sides. */
+  async recordPayment(docId: string, i: number, input: { amountCents?: number; note?: string } = {}): Promise<{ p: number; sealed: string; owingCents: number }> {
+    const state = await this.state(docId);
+    const invoice = this.open(state, i);
+    const owing = invoice.amountCents - invoice.paidCents;
+    if (owing === 0) throw new YesdocError("paid", `Invoice ${i} is already paid in full.`);
+    const amountCents = input.amountCents === undefined ? owing : cents(input.amountCents, "The payment");
+    const version = await this.version(docId, invoice.n);
+    if (amountCents > owing)
+      throw new YesdocError("over_invoice", `Only ${money(owing, version.currency)} is still owing on invoice ${i}.`, { owingCents: owing });
+    const note = oneLine(input.note);
+    const p = state.payments + 1;
+    const now = this.now();
+    const signed = await this.version(docId, state.signed!.n);
+    const sealed = await this.seal(state, signed, now, {
+      kind: "receipt",
+      i,
+      at: now.toISOString(),
+      amountCents,
+      note,
+      invoice: { amountCents: invoice.amountCents, paidCents: invoice.paidCents + amountCents },
+      invoicedCents: state.invoicedCents,
+      paidCents: state.paidCents + amountCents,
+    }, signed.parts.some((part) => part.kind === "lines"));
+    await this.append(state, "payment.received", { i, p, amountCents, sealed, ...(note ? { note } : {}) }, now);
+    await this.store.recordSeal({ sha256: sealed, docId, n: state.signed!.n, sealedAt: now.toISOString() });
+    return { p, sealed, owingCents: owing - amountCents };
+  }
+
+  /** The sealed PDF of invoice i, or of payment p's receipt. */
+  async statementPdf(docId: string, kind: "invoice" | "receipt", number: number): Promise<Uint8Array> {
+    const state = await this.state(docId);
+    const found =
+      kind === "invoice"
+        ? state.invoices.find((invoice) => invoice.i === number)
+        : state.invoices.flatMap((invoice) => invoice.payments).find((payment) => payment.p === number);
+    if (!found) throw new YesdocError("not_found", `No ${kind} ${number} of ${docId}`);
+    return this.blob(found.sealed);
   }
 
   /** Where the document stands, worked out from its log. */
@@ -531,6 +655,40 @@ export class SigningService {
     return frozen;
   }
 
+  /** Invoice i, which must exist and not be voided. */
+  private open(state: DocState, i: number): Invoice {
+    const invoice = state.invoices.find((entry) => entry.i === i);
+    if (!invoice) throw new YesdocError("not_found", `No invoice ${i} of ${state.docId}`);
+    if (invoice.voided) throw new YesdocError("voided", `Invoice ${i} was voided.`);
+    return invoice;
+  }
+
+  /** Draws an invoice or a receipt on top of the head this step read, and seals it. */
+  private async seal(
+    state: DocState,
+    version: FrozenDoc,
+    now: Date,
+    facts: Pick<StatementFacts, "kind" | "i" | "at" | "amountCents" | "due" | "note" | "invoice" | "invoicedCents" | "paidCents">,
+    priced: boolean,
+  ): Promise<string> {
+    const signed = state.signed!;
+    const doc = await drawStatement({
+      ...facts,
+      title: version.title,
+      from: version.from,
+      to: version.to,
+      currency: version.currency,
+      version: { n: signed.n, signedAt: signed.at, fingerprint: signed.fingerprint, ...(priced ? { totalCents: version.totalCents } : {}) },
+      logHead: state.head.hash,
+      logLength: state.head.seq,
+      sealedBy: this.sealedBy,
+      verifyUrl: this.verifyUrl,
+    });
+    const what = facts.kind === "invoice" ? `invoice ${facts.i}` : `receipt for invoice ${facts.i}`;
+    const sealed = await saveSealedPdf(doc, await this.sealKey.identity(), { name: this.sealedBy, reason: `${version.title}, ${what}`, signingTime: now });
+    return this.store.putBlob(sealed);
+  }
+
   /** The version waiting for a signature, which must be version n. */
   private waiting(state: DocState, n: number) {
     if (state.status === "signed") throw new YesdocError("signed", "This document is already signed.");
@@ -570,7 +728,7 @@ export function fold(docId: string, lines: LogLine[]): DocState {
   for (const line of lines) {
     const d = line.data;
     if (line.kind === "sent") {
-      state = { docId, status: "open", rev: 1, draft: d.draft as string, lastRev: 1, lastN: 0, codes: 0, changes: 0, nodes: [] };
+      state = { docId, status: "open", rev: 1, draft: d.draft as string, lastRev: 1, lastN: 0, codes: 0, changes: 0, invoices: [], invoicedCents: 0, paidCents: 0, payments: 0, nodes: [] };
       drafts.set(1, state.draft);
       state.nodes.push({ kind: "sent", seq: line.seq, at: line.at, rev: 1, ...(d.note ? { note: d.note as string } : {}) });
       continue;
@@ -624,6 +782,42 @@ export function fold(docId: string, lines: LogLine[]): DocState {
         state.change = undefined;
         break;
       }
+      case "invoice.sent": {
+        const amountCents = d.amountCents as number;
+        state.invoices.push({
+          i: d.i as number,
+          amountCents,
+          paidCents: 0,
+          at: line.at,
+          n: d.n as number,
+          ...(d.due ? { due: d.due as string } : {}),
+          ...(d.note ? { note: d.note as string } : {}),
+          sealed: d.sealed as string,
+          payments: [],
+        });
+        state.invoicedCents += amountCents;
+        state.nodes.push({ kind: "invoice", seq: line.seq, at: line.at, i: d.i as number, amountCents, sealed: d.sealed as string });
+        break;
+      }
+      case "invoice.voided": {
+        const invoice = state.invoices.find((entry) => entry.i === d.i);
+        if (!invoice) throw new Error(`The log of ${docId} voids an invoice it never sent`);
+        invoice.voided = { at: line.at, note: d.note as string };
+        state.invoicedCents -= invoice.amountCents;
+        state.nodes.push({ kind: "voided", seq: line.seq, at: line.at, i: invoice.i, note: d.note as string });
+        break;
+      }
+      case "payment.received": {
+        const invoice = state.invoices.find((entry) => entry.i === d.i);
+        if (!invoice) throw new Error(`The log of ${docId} records a payment on an invoice it never sent`);
+        const amountCents = d.amountCents as number;
+        state.payments = d.p as number;
+        invoice.paidCents += amountCents;
+        invoice.payments.push({ p: state.payments, at: line.at, amountCents, ...(d.note ? { note: d.note as string } : {}), sealed: d.sealed as string });
+        state.paidCents += amountCents;
+        state.nodes.push({ kind: "paid", seq: line.seq, at: line.at, i: invoice.i, p: state.payments, amountCents, sealed: d.sealed as string });
+        break;
+      }
       // "code.wrong", "code.unsent" and kinds from later slices don't move the
       // state. A code that failed to send still counts toward the limit.
     }
@@ -641,6 +835,20 @@ export function consent(frozen: Pick<FrozenDoc, "title" | "n" | "totalCents" | "
   const total = money(frozen.totalCents, frozen.currency);
   const named = frozen.currency === "CAD" || frozen.currency === "USD" ? `${total} ${frozen.currency}` : total;
   return `I agree to ${what}, for a ${frozen.change ? "new total" : "total"} of ${named}, and to sign it electronically.`;
+}
+
+/** A whole number of cents above zero. */
+function cents(value: unknown, what: string): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0)
+    throw new YesdocError("bad_amount", `${what} must be a whole number of cents above zero.`);
+  return value;
+}
+
+/** A note of one line, or nothing. */
+function oneLine(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string" || value.length > 500) throw new YesdocError("bad_note", "A note is up to 500 characters.");
+  return value.trim() || undefined;
 }
 
 function picked<T>(work: () => T): T {

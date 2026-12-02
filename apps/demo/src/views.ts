@@ -3,7 +3,7 @@
 
 import { maskEmail, money, type Answers, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Problem, type ShownDoc } from "@yesdoc/core";
 
-import { draftFields, type Fields } from "./draft-form.ts";
+import { dollars, draftFields, type Fields } from "./draft-form.ts";
 import { html, paragraphs, when, type Html } from "./html.ts";
 
 const notice = (kind: "error" | "ok" | "info", text: string | undefined | null) =>
@@ -34,6 +34,12 @@ export function strip(nodes: DocNode[], docId: string): Html {
         return `Change order ${node.k} withdrawn`;
       case "change":
         return `Change order ${node.k} signed, version ${node.n}`;
+      case "invoice":
+        return `Invoice ${node.i} sent`;
+      case "voided":
+        return `Invoice ${node.i} voided`;
+      case "paid":
+        return `Payment on invoice ${node.i}`;
     }
   };
   return html`<ol class="strip">
@@ -43,12 +49,67 @@ export function strip(nodes: DocNode[], docId: string): Html {
         ${when(node.at)}
         ${"note" in node && node.note ? html`<span class="note">${node.note}</span>` : ""}
         ${node.kind === "signed" || node.kind === "change" ? html`<a class="as-it-stood" href="/d/${docId}/signed/${node.n}.pdf">Sealed PDF of version ${node.n}</a>` : ""}
+        ${node.kind === "invoice" ? html`<a class="as-it-stood" href="/d/${docId}/invoice/${node.i}.pdf">Sealed invoice</a>` : ""}
+        ${node.kind === "paid" ? html`<a class="as-it-stood" href="/d/${docId}/receipt/${node.p}.pdf">Sealed receipt</a>` : ""}
       </li>`,
     )}
   </ol>`;
 }
 
 // The landing and sign-in pages.
+
+/** Invoices and payments under a signed document, as either side reads
+ * them. The business also gets the steps: record a payment, or void. */
+export function billing(state: DocState, currency: string, options: { business?: boolean; signedTotal?: number } = {}): Html {
+  const id = state.docId;
+  const cash = (amount: number) => money(amount, currency);
+  const owing = state.invoicedCents - state.paidCents;
+  const summary = [
+    options.signedTotal !== undefined ? `${cash(state.invoicedCents)} of the ${cash(options.signedTotal)} signed is invoiced.` : `${cash(state.invoicedCents)} is invoiced.`,
+    `${cash(state.paidCents)} is received.`,
+    owing > 0 ? `${cash(owing)} is owing.` : state.invoicedCents > 0 ? "Nothing is owing." : "",
+  ];
+  return html`<p class="bill-sum">${summary.filter(Boolean).join(" ")}</p>
+    <ol class="bill">
+      ${state.invoices.map((invoice) => {
+        const left = invoice.amountCents - invoice.paidCents;
+        const status = invoice.voided ? "voided" : left === 0 ? "paid" : invoice.paidCents ? "part" : "owing";
+        const badge = { voided: "Voided", paid: "Paid", part: `${cash(left)} still owing`, owing: "Owing" }[status];
+        return html`<li class="${status}">
+          <p class="bill-head">
+            <strong>Invoice ${invoice.i}</strong>
+            <span class="bill-amount">${cash(invoice.amountCents)}</span>
+            <span class="badge ${status}">${badge}</span>
+          </p>
+          <p class="hint">Sent ${when(invoice.at)}${invoice.due ? html` · due ${invoice.due}` : ""} · <a href="/d/${id}/invoice/${invoice.i}.pdf">Sealed invoice</a></p>
+          ${invoice.note ? html`<p>${invoice.note}</p>` : ""}
+          ${invoice.voided ? html`<p class="hint">Voided ${when(invoice.voided.at)}: ${invoice.voided.note}</p>` : ""}
+          ${invoice.payments.map(
+            (payment) => html`<p class="hint">${cash(payment.amountCents)} received ${when(payment.at)}${payment.note ? `: ${payment.note}` : ""} · <a href="/d/${id}/receipt/${payment.p}.pdf">Sealed receipt</a></p>`,
+          )}
+          ${
+            options.business && !invoice.voided && left > 0
+              ? html`<div class="bill-steps">
+                  <form method="post" action="/business/d/${id}/invoice/${invoice.i}/paid">
+                    <label class="field"><span>Amount received</span><input name="amount" inputmode="decimal" value="${dollars(left)}"></label>
+                    <label class="field"><span>Note (optional)</span><input name="note" maxlength="500" placeholder="E-transfer, cheque 114"></label>
+                    <button>Record payment</button>
+                  </form>
+                  ${
+                    invoice.paidCents === 0
+                      ? html`<form method="post" action="/business/d/${id}/invoice/${invoice.i}/void">
+                          <label class="field"><span>Why void it</span><input name="note" maxlength="500" required></label>
+                          <button class="quiet">Void invoice ${invoice.i}</button>
+                        </form>`
+                      : ""
+                  }
+                </div>`
+              : ""
+          }
+        </li>`;
+      })}
+    </ol>`;
+}
 
 export function home(): Html {
   return html`<section class="card narrow">
@@ -142,7 +203,7 @@ export function draftForm(options: { fields: Fields; error?: string; revise?: Re
     </form>`;
 }
 
-function describe(line: LogLine): string {
+function describe(line: LogLine, currency: string): string {
   const d = line.data;
   switch (line.kind) {
     case "sent":
@@ -161,6 +222,12 @@ function describe(line: LogLine): string {
       return `${d.change ? `Change order ${d.change} signed` : "Signed"} as "${d.typedName}"${d.ip ? ` from ${d.ip}` : ""}: version ${d.n} sealed${d.demo ? " (demo mode, no proof of who signed)" : ""}`;
     case "change.proposed":
       return `Change order ${d.k} proposed as revision ${d.rev}: ${d.note}`;
+    case "invoice.sent":
+      return `Invoice ${d.i} sent for ${money(d.amountCents as number, currency)} under version ${d.n}${d.due ? `, due ${d.due}` : ""}${d.note ? `: ${d.note}` : ""}`;
+    case "invoice.voided":
+      return `Invoice ${d.i} voided: ${d.note}`;
+    case "payment.received":
+      return `Payment of ${money(d.amountCents as number, currency)} recorded on invoice ${d.i}${d.note ? `: ${d.note}` : ""}`;
     case "change.withdrawn":
       return `Change order ${d.k} withdrawn${d.discards ? ` (version ${d.discards} thrown away)` : ""}`;
     default:
@@ -201,11 +268,14 @@ export function jsonForm(options: { json: string; note?: string; problems?: stri
 }
 
 export function businessDoc(options: {
-  draft: Pick<Doc, "title" | "to" | "signers">;
+  draft: Pick<Doc, "title" | "to" | "signers" | "currency">;
   state: DocState;
   link: string;
   /** The total in words, e.g. "$4,200.00 as it starts". */
   amount: string;
+  /** The signed total, when the document is signed and has priced lines. */
+  signedTotal?: number;
+  
   lines: LogLine[];
   check: LogCheck;
   mails: boolean;
@@ -250,6 +320,33 @@ export function businessDoc(options: {
       </div>
     </section>
 
+    ${
+      state.signed
+        ? html`<section class="card">
+            <h2>Invoices and payments</h2>
+            ${
+              state.invoices.length
+                ? billing(state, draft.currency, { business: true, signedTotal: options.signedTotal })
+                : html`<p>Nothing is invoiced yet. An invoice goes out on the same link, as its own sealed PDF. The signed agreement is not touched.</p>`
+            }
+            ${
+              options.signedTotal !== undefined && options.signedTotal - state.invoicedCents <= 0
+                ? html`<p class="hint">The signed total is fully invoiced. To bill more, propose a change.</p>`
+                : html`<form class="bill-new" method="post" action="/business/d/${id}/invoice">
+                    <h3>Send an invoice</h3>
+                    <div class="bill-fields">
+                      <label class="field"><span>Amount (${draft.currency})</span><input name="amount" inputmode="decimal" required value="${options.signedTotal !== undefined ? dollars(options.signedTotal - state.invoicedCents) : ""}"></label>
+                      <label class="field"><span>Due (optional)</span><input name="due" type="date"></label>
+                    </div>
+                    <label class="field"><span>Note to the client (optional)</span><input name="note" maxlength="500" placeholder="Deposit before we order materials"></label>
+                    <p class="hint">${options.signedTotal !== undefined ? `Up to ${money(options.signedTotal - state.invoicedCents, draft.currency)} of the signed total is not invoiced yet. ` : ""}${options.mails ? "The client is emailed that there is an invoice. " : ""}You record the payment here when it arrives; no money moves through this page.</p>
+                    <button>Send the invoice</button>
+                  </form>`
+            }
+          </section>`
+        : ""
+    }
+
     <section class="card">
       <h2>Where it has been</h2>
       ${strip(state.nodes, state.docId)}
@@ -272,7 +369,7 @@ export function businessDoc(options: {
       <table class="log">
         <thead><tr><th>#</th><th>When</th><th>What happened</th></tr></thead>
         <tbody>
-          ${lines.map((line) => html`<tr><td>${line.seq}</td><td>${when(line.at)}</td><td>${describe(line)}</td></tr>`)}
+          ${lines.map((line) => html`<tr><td>${line.seq}</td><td>${when(line.at)}</td><td>${describe(line, draft.currency)}</td></tr>`)}
         </tbody>
       </table>
     </section>`;
@@ -492,6 +589,14 @@ export function livePage(options: {
         <button formmethod="post" formaction="/d/${state.docId}/freeze">${order ? "Continue to sign the change" : "Continue to sign"}</button>
       </div>
     </form>
+    ${
+      state.invoices.length
+        ? html`<section class="billing">
+            <h2>Invoices and payments</h2>
+            ${billing(state, doc.currency)}
+          </section>`
+        : ""
+    }
     ${options.dataUrl ? html`<p class="hint for-ai">Using an AI assistant? It can read this document, and what changed, as data at <a href="${options.dataUrl}">${options.dataUrl}</a>. Only share the link with an assistant you trust: anyone with it can read the document.</p>` : ""}
   </article>`;
 }
@@ -570,6 +675,14 @@ export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSi
   return html`<article class="paper">
     ${docHeader(frozen, `version ${signed.n}, signed`)}
     <p class="notice ok"><strong>${options.justSigned ? "Signed. Thank you." : frozen.change ? `Change order ${frozen.change.k} is signed.` : "This document is signed."}</strong> ${frozen.change ? `Version ${signed.n} replaces version ${frozen.change.since}. It` : `Version ${signed.n}`} was signed ${when(signed.at)}${hasLines(frozen) ? ` for a total of ${money(frozen.totalCents, frozen.currency)}` : ""}.</p>
+    ${
+      state.invoices.length
+        ? html`<section class="billing">
+            <h2>Invoices and payments</h2>
+            ${billing(state, frozen.currency, { signedTotal: hasLines(frozen) ? frozen.totalCents : undefined })}
+          </section>`
+        : ""
+    }
     <p>The sealed PDF holds the pages that were shown and a signature page. Keep a copy: any change to the file after sealing shows as a broken seal.</p>
     <p class="actions">
       <a class="button" href="${pdf}?download=1">Download the sealed PDF</a>

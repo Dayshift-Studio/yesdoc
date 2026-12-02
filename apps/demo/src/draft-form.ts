@@ -22,7 +22,7 @@ const SPARE_ROWS = 3;
 export const MAX_ROWS = 200;
 
 /** "1,250.50" or "-40" as cents. */
-function cents(text: string, what: string): number {
+export function cents(text: string, what: string): number {
   const clean = text.replace(/[$,\s]/g, "");
   const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(clean);
   if (!match) throw new FormError(`${what} must be an amount like 1250 or 1250.50`);
@@ -36,7 +36,7 @@ function whole(text: string, what: string): number {
   return Number(text.trim());
 }
 
-function dollars(value: number): string {
+export function dollars(value: number): string {
   const sign = value < 0 ? "-" : "";
   const abs = Math.abs(value);
   return `${sign}${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, "0")}`;

@@ -38,7 +38,7 @@ import {
 } from "@yesdoc/core";
 
 import type { DocIndex } from "./docs.ts";
-import { docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, sampleDoc, sampleFields, type Fields } from "./draft-form.ts";
+import { cents, docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, sampleDoc, sampleFields, type Fields } from "./draft-form.ts";
 import { page, type PageOptions } from "./html.ts";
 import * as views from "./views.ts";
 
@@ -269,6 +269,33 @@ export function createApp(options: AppOptions) {
     }
   }
 
+  /** Tells the client about an invoice or a payment. Best effort: the page is the record. */
+  async function mailBill(draft: Pick<Doc, "title" | "from" | "signers">, docId: string, subject: string, say: string[]): Promise<boolean> {
+    if (!options.links) return false;
+    const signer = draft.signers[0]!;
+    const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+    const from = oneLine(draft.from.name);
+    try {
+      await options.links.mailer.send({
+        from: options.links.from,
+        to: signer.email,
+        subject: oneLine(`${from}: ${subject}`),
+        text: [
+          `Hello ${oneLine(signer.name)},`,
+          "",
+          ...say.filter(Boolean).map((text, at) => oneLine(at === 0 ? `${from} ${text}` : text)),
+          "",
+          "It is on the same link as the agreement, with a sealed PDF to keep:",
+          linkOf(docId),
+        ].join("\n"),
+      });
+      return true;
+    } catch (error) {
+      log(`The email about ${docId} could not be sent: ${(error as Error)?.message ?? error}`);
+      return false;
+    }
+  }
+
   // The signer's side.
 
   async function live(ctx: Ctx, docId: string, said: { error?: string; info?: string; answers?: Answers; pressed?: boolean } = {}, status = 200) {
@@ -375,21 +402,51 @@ export function createApp(options: AppOptions) {
         return { subtotalCents: shown.subtotalCents, taxCents: shown.taxCents, totalCents: shown.totalCents, stillToAnswer: todo };
       })(),
       changed,
-      history: state.nodes.map((node) =>
-        node.kind === "signed"
-          ? { kind: node.kind, at: node.at, version: node.n }
-          : node.kind === "change"
-            ? { kind: "change order signed", at: node.at, changeOrder: node.k, version: node.n }
-            : node.kind === "withdrawn"
-              ? { kind: "change order withdrawn", at: node.at, changeOrder: node.k }
-              : node.kind === "proposed"
-                ? { kind: "change order proposed", at: node.at, changeOrder: node.k, revision: node.rev, note: node.note }
-                : { kind: node.kind, at: node.at, revision: node.rev, ...(node.note && node.kind === "revised" ? { note: node.note } : {}) },
-      ),
+      history: state.nodes.map((node) => {
+        switch (node.kind) {
+          case "signed":
+            return { kind: node.kind, at: node.at, version: node.n };
+          case "change":
+            return { kind: "change order signed", at: node.at, changeOrder: node.k, version: node.n };
+          case "withdrawn":
+            return { kind: "change order withdrawn", at: node.at, changeOrder: node.k };
+          case "proposed":
+            return { kind: "change order proposed", at: node.at, changeOrder: node.k, revision: node.rev, note: node.note };
+          case "invoice":
+            return { kind: "invoice sent", at: node.at, invoice: node.i, amountCents: node.amountCents };
+          case "voided":
+            return { kind: "invoice voided", at: node.at, invoice: node.i, note: node.note };
+          case "paid":
+            return { kind: "payment received", at: node.at, invoice: node.i, amountCents: node.amountCents };
+          default:
+            return { kind: node.kind, at: node.at, revision: node.rev, ...(node.note && node.kind === "revised" ? { note: node.note } : {}) };
+        }
+      }),
       ...(state.change && state.signed
         ? { changeOrder: { number: state.change.k, changes: `version ${state.signed.n}`, standsUntilSigned: true, ...(await service.changeOrder(docId)) } }
         : {}),
       ...(state.signed ? { signed: { version: state.signed.n, at: state.signed.at, sealedPdf: `${linkOf(docId)}/sealed.pdf`, sha256: state.signed.sealed } } : {}),
+      // Invoices are issued by the business and payments recorded by it; no money moves through this page.
+      ...(state.invoices.length
+        ? {
+            billing: {
+              invoicedCents: state.invoicedCents,
+              receivedCents: state.paidCents,
+              owingCents: state.invoicedCents - state.paidCents,
+              invoices: state.invoices.map((invoice) => ({
+                number: invoice.i,
+                at: invoice.at,
+                amountCents: invoice.amountCents,
+                receivedCents: invoice.paidCents,
+                ...(invoice.due ? { due: invoice.due } : {}),
+                ...(invoice.note ? { note: invoice.note } : {}),
+                status: invoice.voided ? "voided" : invoice.paidCents >= invoice.amountCents ? "paid" : invoice.paidCents ? "partly paid" : "owing",
+                sealedPdf: `${linkOf(docId)}/invoice/${invoice.i}.pdf`,
+                payments: invoice.payments.map((payment) => ({ at: payment.at, amountCents: payment.amountCents, receipt: `${linkOf(docId)}/receipt/${payment.p}.pdf` })),
+              })),
+            },
+          }
+        : {}),
     };
     send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(body, null, 2));
   }
@@ -581,26 +638,66 @@ export function createApp(options: AppOptions) {
     "proposed-mailed": { ok: "Change order sent. The signer was emailed that there is a change to sign." },
     "proposed-unmailed": { error: "The change order is live on the same link, but the email about it could not be sent." },
     withdrawn: { ok: "Change order withdrawn. The signed version stands as it did." },
+    invoiced: { ok: "Invoice sent. The same link now shows it, with its sealed PDF." },
+    "invoiced-mailed": { ok: "Invoice sent. The client was emailed that there is an invoice." },
+    "invoiced-unmailed": { error: "The invoice is live on the same link, but the email about it could not be sent." },
+    paid: { ok: "Payment recorded. The invoice is paid in full, and the link shows the sealed receipt." },
+    "part-paid": { ok: "Payment recorded. The link shows the sealed receipt and what is still owing." },
+    voided: { ok: "Invoice voided. Its amount can be invoiced again." },
     mailed: { ok: "The signer was emailed their link." },
     unmailed: { error: "The email with the link could not be sent. Share the link below yourself." },
   };
 
-  async function businessDoc(ctx: Ctx, docId: string) {
+  /** The business sends an invoice, records a payment on one, or voids one. */
+  async function billStep(ctx: Ctx, docId: string, step: "invoice" | "paid" | "void", i = 0) {
+    const body = await form(ctx);
+    const said = (name: string) => (body.get(name) ?? "").trim();
+    let did: string;
+    try {
+      const { doc } = await service.doc(docId);
+      if (step === "invoice") {
+        const amountCents = cents(said("amount") || "0", "Amount");
+        const sent = await service.invoice(docId, { amountCents, due: said("due") || undefined, note: said("note") || undefined });
+        const mailed = await mailBill(doc, docId, `Invoice ${sent.i} for ${money(amountCents, doc.currency)}`, [
+          `sent you invoice ${sent.i} for ${money(amountCents, doc.currency)} under "${doc.title}"${said("due") ? `, due ${said("due")}` : ""}.`,
+          said("note"),
+        ]);
+        did = options.links ? (mailed ? "invoiced-mailed" : "invoiced-unmailed") : "invoiced";
+      } else if (step === "paid") {
+        const amount = said("amount");
+        const paid = await service.recordPayment(docId, i, { amountCents: amount ? cents(amount, "Amount") : undefined, note: said("note") || undefined });
+        await mailBill(doc, docId, `Payment received on invoice ${i}`, [
+          `recorded your payment on invoice ${i} under "${doc.title}". ${paid.owingCents ? `${money(paid.owingCents, doc.currency)} is still owing on it.` : "It is paid in full."}`,
+        ]);
+        did = paid.owingCents ? "part-paid" : "paid";
+      } else {
+        await service.voidInvoice(docId, i, said("note"));
+        did = "voided";
+      }
+    } catch (problem) {
+      if (!(problem instanceof YesdocError) && !(problem instanceof FormError)) throw problem;
+      return businessDoc(ctx, docId, { error: problem.message }, 400);
+    }
+    redirect(ctx, `/business/d/${docId}?did=${did}`);
+  }
+
+  async function businessDoc(ctx: Ctx, docId: string, said: { ok?: string; error?: string } = DID[ctx.url.searchParams.get("did") ?? ""] ?? {}, status = 200) {
     const { doc: draft, state } = await service.doc(docId);
     const { lines, check } = await service.audit(docId);
     const priced = draft.parts.some((part) => part.kind === "lines");
+    const signedTotal = state.signed && priced ? (await frozenOf(docId, state.signed.n)).totalCents : undefined;
     const amount = state.signed
-      ? priced
-        ? `signed for ${money((await frozenOf(docId, state.signed.n)).totalCents, draft.currency)}`
+      ? signedTotal !== undefined
+        ? `signed for ${money(signedTotal, draft.currency)}`
         : "signed"
       : priced
         ? `${money((await service.preview(docId)).shown.totalCents, draft.currency)} as it starts`
         : "no prices";
-    show(ctx, 200, {
+    show(ctx, status, {
       title: draft.title,
       side: "business",
       wide: true,
-      body: views.businessDoc({ draft, state, link: linkOf(docId), amount, lines, check, mails: Boolean(options.links), ...DID[ctx.url.searchParams.get("did") ?? ""] }),
+      body: views.businessDoc({ draft, state, link: linkOf(docId), amount, signedTotal, lines, check, mails: Boolean(options.links), ...said }),
     });
   }
 
@@ -683,6 +780,10 @@ export function createApp(options: AppOptions) {
       const { doc } = await service.doc(m[1]!);
       return pdf(ctx, await service.sealedPdf(m[1]!, Number(m[2])), `${doc.title} version ${m[2]} signed`);
     }
+    if ((m = at(`/d/(${DOC_ID})/(invoice|receipt)/(\\d{1,6})\\.pdf`)) && method === "GET") {
+      const { doc } = await service.doc(m[1]!);
+      return pdf(ctx, await service.statementPdf(m[1]!, m[2] as "invoice" | "receipt", Number(m[3])), `${doc.title} ${m[2]} ${m[3]}`);
+    }
     if ((m = at(`/d/(${DOC_ID})/sealed\\.pdf`)) && method === "GET") {
       const { doc } = await service.doc(m[1]!);
       return pdf(ctx, await service.sealedPdf(m[1]!), `${doc.title} signed`);
@@ -728,6 +829,8 @@ export function createApp(options: AppOptions) {
         await service.withdrawChange(m[1]!);
         return redirect(ctx, `/business/d/${m[1]}?did=withdrawn`);
       }
+      if ((m = at(`/business/d/(${DOC_ID})/invoice`)) && method === "POST") return billStep(ctx, m[1]!, "invoice");
+      if ((m = at(`/business/d/(${DOC_ID})/invoice/(\\d{1,6})/(paid|void)`)) && method === "POST") return billStep(ctx, m[1]!, m[3] as "paid" | "void", Number(m[2]));
       if ((m = at(`/business/d/(${DOC_ID})/send`)) && method === "POST") {
         const { doc } = await service.doc(m[1]!);
         return redirect(ctx, `/business/d/${m[1]}?did=${(await mailLink(doc, m[1]!)) ? "mailed" : "unmailed"}`);

@@ -119,7 +119,7 @@ Not built here yet: declining, asking the business a question, several businesse
 2. **Slice 2: parts and the schema.** `packages/schema` (MIT): the parts as a published JSON schema, and a checker whose errors say what to fix. The core freezes a version from parts plus the reader's answers. Today's proposal (`Draft` in `model.ts`) becomes one arrangement of parts, so nothing built is lost.
 3. **Slice 3 (built in the demo host): one renderer, and the document as data.** The live page and the PDF are drawn from parts, in hand-written HTML. `changes(before, after)` in `@yesdoc/schema` tells what changed between two revisions as plain sentences, each with the id of the part or line it is about. The reader's page lists what changed since they last looked and flags those spots. `/d/<id>/doc.json` serves the document, where it stands, its history and what changed, with the signer's address masked as on the page. Still open: decide on json-render.
 4. **Slice 4: the connector (MCP).** Create, preview, revise, send, read status, propose a change. The preview is drawn in the chat. Agents propose and people send; anything a reader typed reaches an agent as data. Needs a sign-in per business, so several businesses on one install lands here.
-5. **Slice 5: nodes after signing.** Change orders are built (below). Still to do: invoices and payment received.
+5. **Slice 5: nodes after signing.** Built: change orders, invoices and payment received (both below). Not built: work done and closed nodes.
 6. **Slice 6: uploaded PDFs as a part (rule 12) and several signers.** What it takes to replace an e-sign seat for fixed forms.
 7. **Later:** a certificate from an authority, payments.
 
@@ -151,6 +151,22 @@ After signing, the business can't revise. It proposes a change order, and the si
 - **Every signed version keeps its sealed PDF.** `sealedPdf(docId)` is the one that stands; `sealedPdf(docId, n)` is an earlier one. The demo host serves them at `/d/<id>/signed/<n>.pdf` and links each from the strip of nodes.
 - **The reader's page** opens with what the business is asking to change, the total they signed, and a link to the version that stands. It starts from the answers they signed, where those still fit.
 - The signature page's footer is drawn only on the signature page. The pages the signer was shown are copied with nothing drawn on them (rule 2).
+
+## Invoices and payments
+
+A signed document is billed on the same link. Nobody signs these: the business issues them, and the install seals each as its own one-page PDF. The signed agreement is not touched.
+
+| Step | Log line | Notes |
+| --- | --- | --- |
+| `invoice` | `invoice.sent` | Needs a signed document. A whole number of cents above zero, an optional due date and note. With priced lines, the invoices together can't pass the signed total: billing more takes a change order. A document with no priced lines can be invoiced for any amount. |
+| `voidInvoice` | `invoice.voided` | Only an invoice nothing was paid on, with a one-line reason. Its amount can be invoiced again. Its PDF stays. |
+| `recordPayment` | `payment.received` | The business says it was paid: by default all that is owing on the invoice, or a part. No money moves through yesdoc (payments are parked). |
+
+- **Each PDF says where the agreement stands:** the signed version and its fingerprint, the signed total, invoiced and received so far, and the log head it was drawn on. It says it was issued by the business, not signed by the client.
+- **An invoice is under the signed version that stands,** also while a change order is open. Once a change order is signed, its total is the new limit.
+- `statementPdf(docId, "invoice" | "receipt", number)` returns the sealed file. The demo host serves them at `/d/<id>/invoice/<i>.pdf` and `/d/<id>/receipt/<p>.pdf`.
+- **Demo host:** the business page gets "Send an invoice", "Record payment" and "Void". The reader's page shows what is invoiced, received and owing, each invoice with its sealed PDF and receipts, and the strip of nodes carries them. `doc.json` has the same under `billing`. The client is emailed about an invoice and a payment when a mailer is set.
+- Not handled yet: a change order that lowers the total below what is already invoiced, and refunds.
 
 ## The mailer
 

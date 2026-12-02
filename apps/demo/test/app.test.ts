@@ -486,3 +486,88 @@ test("after signing, the business proposes a change and the signer signs it on t
   assert.notEqual(sha256(second), first);
   assert.match(await (await get(`/business/d/${docId}`, "business")).text(), /Change order 2 signed as &quot;Sam Rivera&quot;/);
 });
+
+test("after signing, the business invoices and records the payment, and the same link shows each stage", async (t) => {
+  const { get, post, signIn, lastCode, mailer, service } = await start(t);
+  await signIn();
+  const docId = docIdOf(await post("/business/new", { json: JSON.stringify(sampleDoc("2026-12-01")), send: "1" }, "business"));
+  // Nothing to invoice before signing.
+  assert.doesNotMatch(await (await get(`/business/d/${docId}`, "business")).text(), /Send an invoice/);
+  assert.equal((await post(`/business/d/${docId}/invoice`, { amount: "100" }, "business")).status, 400);
+  await post(`/d/${docId}/freeze`, {
+    picked: "1", "group.Package": "pkg-premium", "choice.open-house": "no", "field.list-date": "2026-12-10", "field.keys": "2", "ack.ack-costs": "1", rev: "1",
+  });
+  const code = await post(`/d/${docId}/code`, { n: "1" });
+  const challenge = /\?c=([\w-]+)$/.exec(code.headers.get("location")!)![1]!;
+  await post(`/d/${docId}/sign`, { challenge, name: "Sam Rivera", mark, agree: "1", code: lastCode() });
+  const sealed = (await service.state(docId)).signed!.sealed;
+
+  // The business page offers an invoice, starting from what is not invoiced yet.
+  let page = await (await get(`/business/d/${docId}`, "business")).text();
+  assert.match(page, /Send an invoice/);
+  assert.match(page, /name="amount" inputmode="decimal" required value="1732\.50"/);
+  // Only the business can send one, and not for more than was signed.
+  assert.equal((await post(`/business/d/${docId}/invoice`, { amount: "500" })).status, 403);
+  let step = await post(`/business/d/${docId}/invoice`, { amount: "2,000" }, "business");
+  assert.equal(step.status, 400);
+  assert.match(await step.text(), /Only \$1,732\.50 of the signed total is not invoiced yet/);
+
+  step = await post(`/business/d/${docId}/invoice`, { amount: "500", due: "2026-12-15", note: "Deposit for photography" }, "business");
+  assert.match(step.headers.get("location")!, /did=invoiced-mailed/);
+  assert.match(mailer.sent.at(-1)!.subject, /Invoice 1 for \$500\.00/);
+  assert.match(mailer.sent.at(-1)!.text, new RegExp(`/d/${docId}`));
+
+  // The client's link now shows the invoice, with its own sealed PDF. The signed agreement is untouched.
+  page = await (await get(`/d/${docId}`)).text();
+  assert.match(page, /This document is signed\./);
+  assert.match(page, /Invoices and payments/);
+  assert.match(page, /\$500\.00 of the \$1,732\.50 signed is invoiced\. \$0\.00 is received\. \$500\.00 is owing\./);
+  assert.match(page, /due 2026-12-15/);
+  assert.match(page, /Deposit for photography/);
+  assert.match(page, /Invoice 1 sent/);
+  assert.doesNotMatch(page, /Record payment/);
+  const invoice = new Uint8Array(await (await get(`/d/${docId}/invoice/1.pdf`)).arrayBuffer());
+  assert.equal((await verifyPdf(invoice)).status, "intact");
+  assert.equal(sha256(new Uint8Array(await (await get(`/d/${docId}/sealed.pdf`)).arrayBuffer())), sealed);
+  assert.equal((await get(`/d/${docId}/invoice/2.pdf`)).status, 404);
+
+  // The business records part, then the rest.
+  page = await (await get(`/business/d/${docId}`, "business")).text();
+  assert.match(page, /Record payment/);
+  assert.match(page, /Invoice 1 sent for \$500\.00 under version 1, due 2026-12-15: Deposit for photography/);
+  assert.equal((await post(`/business/d/${docId}/invoice/1/paid`, { amount: "200" })).status, 403);
+  step = await post(`/business/d/${docId}/invoice/1/paid`, { amount: "200", note: "E-transfer" }, "business");
+  assert.match(step.headers.get("location")!, /did=part-paid/);
+  assert.match(await (await get(`/d/${docId}`)).text(), /\$300\.00 still owing/);
+  step = await post(`/business/d/${docId}/invoice/1/paid`, { amount: "" }, "business");
+  assert.match(step.headers.get("location")!, /did=paid$/);
+  assert.match(mailer.sent.at(-1)!.text, /It is paid in full\./);
+
+  page = await (await get(`/d/${docId}`)).text();
+  assert.match(page, /<span class="badge paid">Paid<\/span>/);
+  assert.match(page, /\$500\.00 is received\. Nothing is owing\./);
+  assert.match(page, /Payment on invoice 1/);
+  const receipt = new Uint8Array(await (await get(`/d/${docId}/receipt/2.pdf`)).arrayBuffer());
+  assert.equal((await verifyPdf(receipt)).status, "intact");
+
+  // A second invoice sent by mistake is voided, and the data link tells an assistant all of it.
+  await post(`/business/d/${docId}/invoice`, { amount: "100" }, "business");
+  assert.equal((await post(`/business/d/${docId}/invoice/2/void`, { note: "" }, "business")).status, 400);
+  assert.match((await post(`/business/d/${docId}/invoice/2/void`, { note: "Sent twice" }, "business")).headers.get("location")!, /did=voided/);
+  const data = (await (await get(`/d/${docId}/doc.json`)).json()) as any;
+  assert.deepEqual(
+    [data.billing.invoicedCents, data.billing.receivedCents, data.billing.owingCents, data.billing.invoices.map((entry: any) => entry.status)],
+    [50000, 50000, 0, ["paid", "voided"]],
+  );
+  assert.deepEqual(data.history.map((entry: any) => entry.kind), ["sent", "signed", "invoice sent", "payment received", "payment received", "invoice sent", "invoice voided"]);
+
+  // With a change order open, the link still shows the billing.
+  const doc = sampleDoc("2026-12-01");
+  const lines = doc.parts.find((part) => part.kind === "lines")!;
+  assert.ok(lines.kind === "lines");
+  lines.items.push({ id: "drone", text: "Drone footage of the lot", qty: 1, unitCents: 25000 });
+  await post(`/business/d/${docId}/change`, { json: JSON.stringify(doc), note: "From above", send: "1" }, "business");
+  page = await (await get(`/d/${docId}`)).text();
+  assert.match(page, /Continue to sign the change/);
+  assert.match(page, /Invoices and payments/);
+});

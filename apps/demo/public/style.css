@@ -292,3 +292,25 @@ em.changed { font-style: normal; font-size: .7rem; font-weight: 600; letter-spac
 .strip li.proposed { border-left-color: #ecd28f; }
 .strip li.withdrawn { opacity: .7; }
 .strip .as-it-stood { display: block; font-size: .8rem; margin-top: .15rem; }
+
+/* Invoices and payments */
+.billing { margin: 1.2rem 0; }
+.bill-sum { font-weight: 600; }
+.bill { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; gap: .6rem; }
+.bill li { border: 1px solid var(--line); border-left: 4px solid #ecd28f; border-radius: 8px; padding: .7rem .9rem; }
+.bill li.paid { border-left-color: var(--yes); }
+.bill li.voided { opacity: .65; border-left-color: var(--line); }
+.bill li p { margin: 0 0 .3rem; }
+.bill-head { display: flex; flex-wrap: wrap; gap: .6rem; align-items: baseline; }
+.bill-amount { font-variant-numeric: tabular-nums; font-weight: 600; }
+.badge.paid { background: var(--yes-bg); color: #0f4a33; }
+.badge.owing, .badge.part { background: #f7ecc9; }
+.bill-steps { display: flex; flex-wrap: wrap; gap: 1.2rem; margin-top: .6rem; padding-top: .6rem; border-top: 1px dashed var(--line); }
+.bill-steps form { display: flex; flex-wrap: wrap; gap: .6rem; align-items: flex-end; margin: 0; }
+.bill-steps .field { margin: 0; }
+.bill-new { border-top: 1px solid var(--line); padding-top: .9rem; }
+.bill-new h3 { margin-top: 0; }
+.bill-fields { display: flex; flex-wrap: wrap; gap: .9rem; }
+.strip li.invoice { border-left-color: #ecd28f; }
+.strip li.paid { border-left-color: var(--yes); }
+.strip li.voided { opacity: .7; }
