@@ -806,7 +806,7 @@ test("the connector: an assistant reads and proposes over MCP, and only a person
   assert.equal(((await bad.json()) as any).error.code, -32700);
 
   const tools = (await rpc("tools/list")).body.result.tools.map((entry: any) => entry.name);
-  assert.deepEqual(tools, ["upload_form", "get_schema", "check_document", "propose_document", "propose_revision", "list_documents", "get_document", "try_answers"]);
+  assert.deepEqual(tools, ["upload_form", "set_places", "get_schema", "check_document", "propose_document", "propose_revision", "list_documents", "get_document", "try_answers"]);
   assert.ok(!tools.some((name: string) => /send|sign/.test(name)));
 
   // Where the chat can draw, the document tools point at one preview page, served as a resource.
@@ -814,7 +814,7 @@ test("the connector: an assistant reads and proposes over MCP, and only a person
   for (const entry of listed0)
     assert.match(
       entry._meta?.ui?.resourceUri ?? "none",
-      ["check_document", "propose_document", "propose_revision"].includes(entry.name) ? /^ui:\/\/yesdoc\/preview-[0-9a-f]{10}\.html$/ : ["get_document", "try_answers"].includes(entry.name) ? /^ui:\/\/yesdoc\/agreement-[0-9a-f]{10}\.html$/ : /^none$/,
+      ["upload_form", "set_places", "check_document", "propose_document", "propose_revision"].includes(entry.name) ? /^ui:\/\/yesdoc\/preview-[0-9a-f]{10}\.html$/ : ["get_document", "try_answers"].includes(entry.name) ? /^ui:\/\/yesdoc\/agreement-[0-9a-f]{10}\.html$/ : /^none$/,
       entry.name,
     );
   // The address carries a mark of the page, so a chat fetches a changed page again; older addresses still answer.
@@ -1299,6 +1299,28 @@ test("a realtor's form: the assistant uploads the PDF from the chat, proposes wh
   assert.equal(proposed.isError, undefined);
   assert.match(proposed.content[0].text, /Signed on the uploaded form "Exclusive Seller Listing Agreement"/);
 
+  // The chat draws the pages with the places on them, and the realtor can move them there.
+  assert.equal(up.structuredContent.preview.form.places.length, 0);
+  assert.ok(up.structuredContent.preview.form.spots.length >= 6);
+  const view = proposed.structuredContent.preview.form;
+  assert.equal(view.proposalId, proposed.structuredContent.proposalId);
+  assert.deepEqual(view.signers.map((one: any) => one.name), ["Pat Olson", "Jo Olson"]);
+  const pdfAt = new URL(view.pdfUrl).pathname;
+  const served = await get(pdfAt);
+  assert.equal(served.headers.get("access-control-allow-origin"), "*");
+  assert.equal(sha256(new Uint8Array(await served.arrayBuffer())), pdf);
+  assert.equal((await get(`/form/${"0".repeat(64)}.pdf`)).status, 404);
+  const resource = await (await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 99, method: "resources/read", params: { uri: listed.result.tools.find((one: any) => one.name === "propose_document")._meta.ui.resourceUri } }) })).json() as any;
+  assert.deepEqual(resource.result.contents[0]._meta["openai/widgetCSP"].connect_domains, [base]);
+  // Moving places makes a new proposal and sets the old one aside; a place off the form is refused.
+  assert.equal((await tool("set_places", { proposalId: view.proposalId, places: [...places, { signer: "jo", kind: "date", page: 7, x: 1, y: 1, w: 50, h: 10 }] })).isError, true);
+  const moved = await tool("set_places", { proposalId: view.proposalId, places: [...places, { signer: "jo", kind: "date", page: 2, x: 300, y: 470, w: 120, h: 16 }] });
+  assert.equal(moved.isError, undefined);
+  assert.notEqual(moved.structuredContent.proposalId, view.proposalId);
+  assert.equal(moved.structuredContent.preview.form.places.length, places.length + 1);
+  assert.equal((await tool("set_places", { proposalId: view.proposalId, places })).isError, true);
+  proposed.structuredContent.reviewUrl = moved.structuredContent.reviewUrl;
+
   // The realtor reviews the form with the places marked, and sends.
   await signIn();
   const reviewPath = new URL(proposed.structuredContent.reviewUrl).pathname;
@@ -1316,6 +1338,7 @@ test("a realtor's form: the assistant uploads the PDF from the chat, proposes wh
   let page = await (await get(`/d/${docId}`)).text();
   assert.match(page, /The form you sign/);
   assert.match(page, /Pat Olson: 3 places/);
+  assert.match(page, /Jo Olson: 4 places/);
   assert.equal((await get(`/d/${docId}/form.pdf`)).status, 200);
   assert.equal((await post(`/d/${docId}/freeze`, { rev: "1" })).status, 303);
   for (const [id, name] of [["pat", "Pat Olson"], ["jo", "Jo Olson"]]) {

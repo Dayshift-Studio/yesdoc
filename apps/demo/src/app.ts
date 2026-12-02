@@ -1578,9 +1578,16 @@ export function createApp(options: AppOptions) {
         const body = assets?.binary ? Buffer.from(assets.binary[m[1]!]!, "base64") : await readFile(new URL(`../public/${m[1]}`, import.meta.url));
         return send(ctx, 200, BINARY[m[1]!]!, body, { "Cache-Control": "public, max-age=604800" });
       }
+      // An uploaded form, as uploaded, by its SHA-256: whoever holds that has the file already, or was given it
+      // with the proposal. The chat's form view draws the pages from here, so other origins may read it.
+      if ((m = at("/form/([0-9a-f]{64})\\.pdf")) && method === "GET") {
+        const bytes = await service.formPdf(m[1]!);
+        return send(ctx, 200, "application/pdf", Buffer.from(bytes), { "Access-Control-Allow-Origin": "*", "Cache-Control": "private, max-age=3600", "Content-Disposition": 'inline; filename="form.pdf"' });
+      }
       if ((m = at("/static/pdfjs/([a-z.]+)")) && PDFJS[m[1]!]) {
         const body = assets?.pdfjs?.[m[1]!] ?? (await readFile(new URL(import.meta.resolve(PDFJS[m[1]!]!)), "utf8"));
-        return send(ctx, 200, "text/javascript; charset=utf-8", body, { "Cache-Control": "public, max-age=86400" });
+        // The chat's form view loads it from inside the host's frame, on another origin.
+        return send(ctx, 200, "text/javascript; charset=utf-8", body, { "Cache-Control": "public, max-age=86400", "Access-Control-Allow-Origin": "*" });
       }
       if ((m = at("/static/([a-z.]+)")) && STATIC[m[1]!]) {
         const body = assets ? assets.static[m[1]!]! : await readFile(new URL(`../public/${m[1]}`, import.meta.url));
