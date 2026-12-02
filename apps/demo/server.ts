@@ -7,6 +7,7 @@
 //   YESDOC_SEALED_BY       how signature pages name this install
 //   YESDOC_TRUST_PROXY=1   behind one reverse proxy: read the client address from X-Forwarded-For
 //   YESDOC_MAIL_FROM, YESDOC_SMTP_URL / YESDOC_RESEND_API_KEY   the mailer (see the README)
+//   YESDOC_OPEN_SEND=1     take a first send with no account at POST /api/send; the sender confirms it by email
 //   YESDOC_DEMO_SHOW_CODE=1   demo mode: codes on screen, signatures that prove nothing
 
 import { randomBytes } from "node:crypto";
@@ -18,6 +19,7 @@ import { codeSenderFromEnv, defaultHome, demoFromEnv, fileSealKey, mailerFromEnv
 
 import { createApp } from "./src/app.ts";
 import { sqliteDocIndex } from "./src/docs.ts";
+import { sqliteWaitingSends } from "./src/sends.ts";
 
 const env = process.env;
 const port = Number(env.PORT ?? 8787);
@@ -64,6 +66,7 @@ const app = createApp({
   sealedBy,
   links: mailer && from ? { mailer, from } : undefined,
   trustProxy: env.YESDOC_TRUST_PROXY === "1",
+  openSend: env.YESDOC_OPEN_SEND === "1" ? { sends: sqliteWaitingSends(store.db) } : undefined,
 });
 
 // Make the seal key now, so the first signature doesn't wait for it.

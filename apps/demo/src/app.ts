@@ -14,16 +14,18 @@
 // business set. The link holder can make the host send codes there, so
 // freezes and codes are capped per document per hour.
 
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { stripTypeScriptTypes } from "node:module";
 
 import {
   answersOf,
+  checkDoc,
   consent,
   maskEmail,
   LogConflict,
+  previewDoc,
   YesdocError,
   money,
   type Answers,
@@ -37,9 +39,11 @@ import {
   type Store,
 } from "@yesdoc/core";
 
+import { agentsMd, llmsTxt, robotsTxt, SCHEMA_ID } from "./agents.ts";
 import type { DocIndex } from "./docs.ts";
 import { cents, docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, sampleDoc, sampleFields, type Fields } from "./draft-form.ts";
 import { page, type PageOptions } from "./html.ts";
+import type { WaitingSends } from "./sends.ts";
 import * as views from "./views.ts";
 
 export type AppOptions = {
@@ -58,6 +62,8 @@ export type AppOptions = {
   links?: { mailer: Mailer; from: string };
   /** The app sits behind one reverse proxy, so the client address is in X-Forwarded-For. */
   trustProxy?: boolean;
+  /** Take a first send with no account (POST /api/send). The sender confirms it from their email before anything reaches the signer. */
+  openSend?: { sends: WaitingSends };
   now?: () => Date;
   log?: (message: string) => void;
 };
@@ -67,9 +73,14 @@ const HOUR = 60 * 60 * 1000;
 export const FREEZES_PER_HOUR = 20;
 export const CODES_PER_HOUR = 10;
 const SIGN_IN_TRIES_PER_MINUTE = 10;
+/** Sends with no account: how many one sender address may start in an hour, how many this install takes in all, and how long the sender has to confirm. */
+export const OPEN_SENDS_PER_SENDER_PER_HOUR = 5;
+export const OPEN_SENDS_PER_HOUR = 200;
+const OPEN_SEND_HOURS = 48;
 const BODY_LIMIT = 600_000;
 const COOKIE = "yesdoc_business";
 const DOC_ID = "[A-Za-z0-9_-]{22}";
+const TOKEN = "[A-Za-z0-9_-]{22}";
 
 class HttpError extends Error {
   readonly status: number;
@@ -714,6 +725,146 @@ export function createApp(options: AppOptions) {
     redirect(ctx, "/business", { "Set-Cookie": `${COOKIE}=${session}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${secure ? "; Secure" : ""}` });
   }
 
+  // For agents: what this install is, the schema, and a send with no account.
+
+  const facts = () => ({ publicUrl, openSend: Boolean(options.openSend), demo: options.demo, sample: sampleDoc(today()) });
+  const PUBLIC = { "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" };
+  const schemaFile = readFile(new URL(import.meta.resolve("@yesdoc/schema/yesdoc.schema.json")), "utf8").then((text) =>
+    JSON.stringify({ ...JSON.parse(text), $id: SCHEMA_ID }, null, 2),
+  );
+  const json = (ctx: Ctx, status: number, body: unknown) => send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body, null, 2));
+  const hashOf = (token: string) => createHash("sha256").update(token).digest("hex");
+  const confirming = new Set<string>();
+  const previewOf = (input: DocInput) => previewDoc({ ...input, id: "waiting" });
+
+  async function openSend(ctx: Ctx) {
+    const sends = options.openSend?.sends;
+    if (!sends) return json(ctx, 404, { error: "This install does not take sends from outside. See /agents.md." });
+    if (!String(ctx.req.headers["content-type"] ?? "").startsWith("application/json"))
+      return json(ctx, 415, { error: 'Send JSON, with "Content-Type: application/json".' });
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of ctx.req as AsyncIterable<Buffer>) {
+      size += chunk.length;
+      if (size > BODY_LIMIT) return json(ctx, 413, { error: "That is too much to send at once." });
+      chunks.push(chunk);
+    }
+    let body: unknown;
+    try {
+      body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    } catch (problem) {
+      return json(ctx, 400, { problems: [{ at: "(body)", problem: `This is not JSON yet: ${(problem as Error).message}` }] });
+    }
+    const posted = (body as { document?: unknown } | null)?.document;
+    if (!posted || typeof posted !== "object" || Array.isArray(posted))
+      return json(ctx, 400, { problems: [{ at: "document", problem: 'Put the document under "document": { "document": { "yesdoc": 1, ... } }. See /agents.md.' }] });
+    // The id is the document's address, which the service sets.
+    const { id: _id, ...rest } = posted as Record<string, unknown>;
+    const input = { parts: [], ...rest } as unknown as DocInput;
+    try {
+      checkDoc({ ...input, id: "waiting" });
+    } catch (problem) {
+      if (!(problem instanceof YesdocError)) throw problem;
+      return json(ctx, 400, { problems: problem.details.problems ?? [{ at: "(document)", problem: problem.message }] });
+    }
+    const senderEmail = input.from.email?.trim().toLowerCase();
+    if (!senderEmail)
+      return json(ctx, 400, { problems: [{ at: "from.email", problem: 'Set "from.email" to the sender\'s address. The sender confirms the send from there.' }] });
+
+    const at = now();
+    const hourAgo = new Date(at.getTime() - HOUR).toISOString();
+    await sends.clear(at.toISOString());
+    if ((await sends.countSince(hourAgo, senderEmail)) >= OPEN_SENDS_PER_SENDER_PER_HOUR || (await sends.countSince(hourAgo)) >= OPEN_SENDS_PER_HOUR)
+      return json(ctx, 429, { error: "Too many sends in the last hour. Wait a while, then try again." });
+
+    const statusToken = randomBytes(16).toString("base64url");
+    const confirmToken = randomBytes(16).toString("base64url");
+    const expiresAt = new Date(at.getTime() + OPEN_SEND_HOURS * HOUR).toISOString();
+    const confirmUrl = `${publicUrl}/confirm/${confirmToken}`;
+    const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+    if (options.links) {
+      try {
+        await options.links.mailer.send({
+          from: options.links.from,
+          to: senderEmail,
+          subject: oneLine(`Confirm sending ${input.title}`),
+          text: [
+            `Hello ${oneLine(input.from.name)},`,
+            "",
+            `"${oneLine(input.title)}" is ready to go to ${oneLine(input.signers[0]!.name)} for signing. It was written for you, by an assistant or another program, and names this address as the sender.`,
+            "",
+            "Read it over and send it here:",
+            confirmUrl,
+            "",
+            `Nothing is sent until you do. The link works for ${OPEN_SEND_HOURS} hours.`,
+            "",
+            "If you did not ask for this, ignore this email and nothing will happen.",
+          ].join("\n"),
+        });
+      } catch (error) {
+        log(`A confirmation email could not be sent: ${(error as Error)?.message ?? error}`);
+        return json(ctx, 502, { error: "The confirmation email could not be sent. Try again in a moment." });
+      }
+    } else if (!options.demo) return json(ctx, 503, { error: "This install cannot email the sender, so it cannot take this send." });
+    await sends.add({
+      statusHash: hashOf(statusToken),
+      confirmHash: hashOf(confirmToken),
+      input: JSON.stringify(input),
+      senderEmail,
+      createdAt: at.toISOString(),
+      expiresAt,
+    });
+    json(ctx, 202, {
+      status: "awaiting_sender",
+      confirmSentTo: maskEmail(senderEmail),
+      statusUrl: `${publicUrl}/api/send/${statusToken}`,
+      expiresAt,
+      say: options.links
+        ? `Nothing has gone to the signer yet. Ask the sender to open the email from yesdoc at ${maskEmail(senderEmail)} and press "Send it".`
+        : 'Nothing has gone to the signer yet. This install is in demo mode and sends no email: give the sender the "demoConfirm" link, where they press "Send it".',
+      // With no mailer in demo mode there is no email, so the link is given here.
+      ...(options.links ? {} : { demoConfirm: confirmUrl }),
+    });
+  }
+
+  async function openSendStatus(ctx: Ctx, token: string) {
+    const waiting = await options.openSend?.sends.byStatus(hashOf(token));
+    if (waiting?.docId) return json(ctx, 200, { status: "sent", page: linkOf(waiting.docId), data: `${linkOf(waiting.docId)}/doc.json` });
+    if (!waiting || waiting.expiresAt < now().toISOString())
+      return json(ctx, 404, { status: "gone", error: "There is no send waiting here. It may have run out before the sender confirmed it." });
+    json(ctx, 200, { status: "awaiting_sender", confirmSentTo: maskEmail(waiting.senderEmail), expiresAt: waiting.expiresAt });
+  }
+
+  /** The sender's side of a send with no account: read it over, then send it. */
+  async function confirmSend(ctx: Ctx, token: string, press: boolean) {
+    const sends = options.openSend?.sends;
+    const hash = hashOf(token);
+    const waiting = await sends?.byConfirm(hash);
+    if (!sends || !waiting || (!waiting.docId && waiting.expiresAt < now().toISOString()))
+      throw new HttpError(404, "There is nothing to confirm at this address. The link may have run out: ask for the document to be written again.");
+    const input = JSON.parse(waiting.input) as DocInput;
+    if (waiting.docId) {
+      if (press) return redirect(ctx, `/confirm/${token}`);
+      return show(ctx, 200, { title: `Sent: ${input.title}`, side: "public", body: views.confirmSent({ input, link: linkOf(waiting.docId), mails: Boolean(options.links) }) });
+    }
+    if (!press) {
+      const { shown } = previewOf(input);
+      return show(ctx, 200, { title: `Send ${input.title}?`, side: "public", body: views.confirmSend({ input, token, totalCents: shown.totalCents, priced: input.parts.some((part) => part.kind === "lines") }) });
+    }
+    await form(ctx);
+    if (confirming.has(hash)) return redirect(ctx, `/confirm/${token}`);
+    confirming.add(hash);
+    try {
+      const { docId } = await service.create(input, "Sent from an assistant and confirmed by the sender by email");
+      await sends.sent(hash, docId);
+      await docs.add(docId, now().toISOString());
+      await mailLink((await service.doc(docId)).doc, docId);
+    } finally {
+      confirming.delete(hash);
+    }
+    redirect(ctx, `/confirm/${token}`);
+  }
+
   // Routing.
 
   async function route(ctx: Ctx): Promise<void> {
@@ -741,7 +892,13 @@ export function createApp(options: AppOptions) {
     // Open to anyone.
     if (method === "GET") {
       if (path === "/health") return send(ctx, 200, "text/plain; charset=utf-8", "ok");
-      if (path === "/") return show(ctx, 200, { title: "Send a link, not a PDF", side: "public", body: views.home() });
+      if (path === "/") return show(ctx, 200, { title: "Send a link, not a PDF", side: "public", index: true, body: views.home() });
+      if (path === "/llms.txt") return send(ctx, 200, "text/plain; charset=utf-8", llmsTxt(facts()), PUBLIC);
+      if (path === "/agents.md") return send(ctx, 200, "text/markdown; charset=utf-8", agentsMd(facts()), PUBLIC);
+      if (path === "/robots.txt") return send(ctx, 200, "text/plain; charset=utf-8", robotsTxt(), PUBLIC);
+      if (path === "/sample.json") return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(sampleDoc(today()), null, 2), PUBLIC);
+      if (path === "/schema/v1.json") return send(ctx, 200, "application/schema+json; charset=utf-8", await schemaFile, PUBLIC);
+      if ((m = at(`/api/send/(${TOKEN})`))) return openSendStatus(ctx, m[1]!);
       if ((m = at("/static/([a-z.]+)")) && STATIC[m[1]!]) {
         const body = await readFile(new URL(`../public/${m[1]}`, import.meta.url));
         return send(ctx, 200, STATIC[m[1]!]!, body, { "Cache-Control": "no-cache" });
@@ -765,6 +922,10 @@ export function createApp(options: AppOptions) {
         return send(ctx, 200, "application/json", JSON.stringify(seal ? { found: true, n: seal.n, sealedAt: seal.sealedAt } : { found: false }));
       }
     }
+
+    // A send with no account, and the sender confirming it from their email.
+    if (path === "/api/send" && method === "POST") return openSend(ctx);
+    if ((m = at(`/confirm/(${TOKEN})`))) return confirmSend(ctx, m[1]!, method === "POST");
 
     // Open to anyone holding the document's link.
     if ((m = at(`/d/(${DOC_ID})`)) && method === "GET") return live(ctx, m[1]!);

@@ -64,6 +64,7 @@ Demo mode shows codes on screen, and says on every page and signature page that 
 | `YESDOC_BUSINESS_KEY` | What the business types to sign in, 12 characters or more. If unset, one is made up and printed at each start. |
 | `YESDOC_HOME` | Where the seal key and `yesdoc.sqlite` live. Default `~/.yesdoc`. |
 | `YESDOC_SEALED_BY` | How signature pages name the install. |
+| `YESDOC_OPEN_SEND=1` | Take a first send with no account at `POST /api/send`. The sender confirms it from their email before the signer hears anything. See `/agents.md` on a running install. |
 | `YESDOC_TRUST_PROXY=1` | Behind one reverse proxy: take the signer's address from `X-Forwarded-For`. |
 
 Who may do what: the business key opens creating, revising, the list and each document's log. A document's link (128 random bits) opens reading, picking, the sign step and the PDFs. Signing also needs the code sent to the address the business set. The check page is open to anyone and only ever answers "version N, sealed at time T".

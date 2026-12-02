@@ -314,3 +314,8 @@ em.changed { font-style: normal; font-size: .7rem; font-weight: 600; letter-spac
 .strip li.invoice { border-left-color: #ecd28f; }
 .strip li.paid { border-left-color: var(--yes); }
 .strip li.voided { opacity: .7; }
+
+/* The sender confirming a send an assistant wrote. */
+dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: .3rem 1rem; margin: 1rem 0; }
+dl.facts dt { color: var(--soft); }
+dl.facts dd { margin: 0; }

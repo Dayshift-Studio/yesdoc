@@ -120,6 +120,65 @@ export function home(): Html {
       <a class="button quiet" href="/check">Check a sealed PDF</a>
     </p>
     <p class="hint">Got a link from a business? Open that link to read and sign your document.</p>
+    <p class="hint">Working with an AI assistant? Point it at <a href="/llms.txt">/llms.txt</a>: it can write the document for you.</p>
+  </section>`;
+}
+
+/** One part in plain words, for the sender reading it over. */
+function readOver(part: Doc["parts"][number], currency: string): Html {
+  switch (part.kind) {
+    case "heading":
+      return html`<h2>${part.text}</h2>`;
+    case "text":
+      return paragraphs(part.text);
+    case "notice":
+      return html`<div class="notice">${paragraphs(part.text)}</div>`;
+    case "lines":
+      return html`${part.title ? html`<h3>${part.title}</h3>` : ""}
+        <ul>${part.items.map((item) => {
+          const kind = item.kind ?? "fixed";
+          const how = kind === "optional" ? `optional, starts ${item.on ? "on" : "off"}` : kind === "choice" ? `one of "${item.group}"${item.on ? ", picked to start" : ""}` : "";
+          const range = item.qtyRange ? `the reader may change the quantity from ${item.qtyRange.min} to ${item.qtyRange.max}` : "";
+          return html`<li>${item.text}: ${item.qty}${item.unit ? ` ${item.unit}` : ""} at ${money(item.unitCents, currency)}${[how, range].filter(Boolean).map((note) => html` <span class="hint">(${note})</span>`)}</li>`;
+        })}</ul>`;
+    case "choice":
+      return html`<p>${part.ask} <span class="hint">(the reader picks one)</span></p><ul>${part.options.map((option) => html`<li>${option.text}</li>`)}</ul>`;
+    case "field":
+      return html`<p>${part.ask} <span class="hint">(the reader fills in ${part.type === "text" ? "text" : `a ${part.type}`}${part.required === false ? ", if they like" : ""})</span></p>`;
+    case "acknowledge":
+      return html`<p>${part.text} <span class="hint">(the reader ticks this before signing)</span></p>`;
+  }
+}
+
+/** The sender reads over a document an assistant wrote for them, before it goes anywhere. */
+export function confirmSend(o: { input: Pick<Doc, "title" | "from" | "to" | "signers" | "currency" | "parts">; token: string; totalCents: number; priced: boolean }): Html {
+  const signer = o.input.signers[0]!;
+  const asks = o.input.parts.filter((part) => part.kind !== "heading" && part.kind !== "text" && part.kind !== "notice").length;
+  return html`<section class="card narrow">
+    <h1>Send “${o.input.title}”?</h1>
+    <p>This document was written for you and names you, ${o.input.from.name}, as the sender. Nothing has been sent yet.</p>
+    <dl class="facts">
+      <dt>To</dt><dd>${o.input.to.name}</dd>
+      <dt>Signs</dt><dd>${signer.name}, with a one-time code sent to ${signer.email}</dd>
+      ${o.priced ? html`<dt>Total as it starts</dt><dd>${money(o.totalCents, o.input.currency)}</dd>` : ""}
+      <dt>In it</dt><dd>${o.input.parts.length} ${o.input.parts.length === 1 ? "part" : "parts"}, ${asks} for the reader to answer</dd>
+    </dl>
+    <details open><summary>What the reader will see</summary>${o.input.parts.map((part) => readOver(part, o.input.currency))}</details>
+    <form method="post" action="/confirm/${o.token}">
+      <p><button>Send it</button></p>
+    </form>
+    <p class="hint">Sending emails ${signer.name} a link to read, answer and sign. If something is wrong, close this page and have the document written again.</p>
+  </section>`;
+}
+
+export function confirmSent(o: { input: Pick<Doc, "title" | "signers">; link: string; mails: boolean }): Html {
+  const signer = o.input.signers[0]!;
+  return html`<section class="card narrow">
+    <h1>Sent.</h1>
+    ${notice("ok", o.mails ? `${signer.name} was emailed their link.` : `Share the link below with ${signer.name}.`)}
+    <p>“${o.input.title}” lives at this link. It shows where the document stands, now and after it is signed:</p>
+    <p><a href="${o.link}">${o.link}</a></p>
+    <p class="hint">Anyone with the link can read the document, so pass it only to people who should see it. Signing needs the code sent to ${signer.name}.</p>
   </section>`;
 }
 

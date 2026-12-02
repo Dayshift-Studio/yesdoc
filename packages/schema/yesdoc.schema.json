@@ -1,5 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://yesdoc.dev/schema/v1.json",
   "title": "yesdoc document",
   "description": "A document a sender or an agent writes: who it is from and to, the parts it is made of, and who signs. Nothing here is a total: the server works totals out. Rules this schema cannot say are checked by `check` in @yesdoc/schema: ids are used once across parts and lines, `picked` names an option, a line's `qty` starts inside its `qtyRange`, a group of choice lines starts with at most one line on, and dates are real dates.",
   "type": "object",

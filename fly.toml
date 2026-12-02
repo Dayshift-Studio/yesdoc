@@ -8,10 +8,11 @@ primary_region = "yyz" # Toronto: signed documents and the log stay in Canada
 [env]
   PORT = "8080"
   YESDOC_HOME = "/data"
-  YESDOC_PUBLIC_URL = "https://sign.dayshift.studio"
-  YESDOC_SEALED_BY = "Dayshift Studio's yesdoc install at sign.dayshift.studio"
+  YESDOC_PUBLIC_URL = "https://yesdoc.dev"
+  YESDOC_SEALED_BY = "Dayshift Studio's yesdoc install at yesdoc.dev"
   YESDOC_MAIL_FROM = "Dayshift Studio <sign@dayshift.studio>"
   YESDOC_TRUST_PROXY = "1"
+  YESDOC_OPEN_SEND = "1"
   # Secrets, set with `fly secrets set`: YESDOC_BUSINESS_KEY, YESDOC_RESEND_API_KEY
 
 # The seal key and the SQLite file. One disk means one machine: never scale
