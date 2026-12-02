@@ -16,7 +16,8 @@ Send a link, not a PDF. A live document your customer can read, adjust and sign,
 5. **Sealed.** The pages the signer saw, unchanged, plus a signature page are sealed (PAdES baseline). Any change afterwards shows as a broken seal in a PDF reader.
 6. **Changed only by a signed change order.** After signing, the business proposes a change on the same link. The reader sees what would change and the total they signed, and signs the change with a fresh code. Until they do, the signed version stands, and each signed version keeps its own sealed PDF.
 7. **Invoiced and paid on the same link.** The business sends an invoice under the signed agreement and records the payment when it arrives. Each is its own sealed PDF, and the reader's page shows what is invoiced, received and owing. No money moves through yesdoc.
-8. **Logged and checkable.** Every step is a line in a hash-chained log. The log head is printed on each signature page. A public check page hashes a PDF in your browser.
+8. **Written from ChatGPT or Claude.** With `YESDOC_CONNECTOR_KEY` set, the business's assistant connects at `/mcp` (Model Context Protocol). It can check and propose documents, revisions and change orders, and read where each one stands. It cannot send: a person reviews each proposal and presses Send.
+9. **Logged and checkable.** Every step is a line in a hash-chained log. The log head is printed on each signature page. A public check page hashes a PDF in your browser.
 
 ## What yesdoc says, and what it does not
 
@@ -62,6 +63,7 @@ Demo mode shows codes on screen, and says on every page and signature page that 
 | `PORT` | Where to listen. Default 8787. |
 | `YESDOC_PUBLIC_URL` | Where people reach the install, e.g. `https://sign.example.com`. Emailed links and the check address on signature pages start with it. |
 | `YESDOC_BUSINESS_KEY` | What the business types to sign in, 12 characters or more. If unset, one is made up and printed at each start. |
+| `YESDOC_CONNECTOR_KEY` | What the business's assistant presents at `/mcp`, 24 characters or more, and not the business key. If unset, there is no connector. |
 | `YESDOC_HOME` | Where the seal key and `yesdoc.sqlite` live. Default `~/.yesdoc`. |
 | `YESDOC_SEALED_BY` | How signature pages name the install. |
 | `YESDOC_TRUST_PROXY=1` | Behind one reverse proxy: take the signer's address from `X-Forwarded-For`. |

@@ -314,3 +314,9 @@ em.changed { font-style: normal; font-size: .7rem; font-weight: 600; letter-spac
 .strip li.invoice { border-left-color: #ecd28f; }
 .strip li.paid { border-left-color: var(--yes); }
 .strip li.voided { opacity: .7; }
+
+/* What the assistant proposed */
+.waiting ul { margin: 0; padding-left: 1.1rem; }
+.waiting li { margin: .2rem 0; }
+.preview .asked { border-left: 3px solid #ecd28f; padding-left: .7rem; }
+.preview table.log td:nth-child(2) { white-space: nowrap; }
