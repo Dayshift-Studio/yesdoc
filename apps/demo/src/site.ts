@@ -57,7 +57,7 @@ function livingDocument(host: string): Html {
         <h3>Marketing</h3>
         <div class="lines">
           <div class="line photo">
-            <span>Professional photography <em data-stages="1" hidden>changed, was $450.00</em></span>
+            <span>Professional photography <em data-stages="1 2 3 4 5" hidden>was $450.00, changed Dec 1</em></span>
             <span class="amount" data-n="photo">$450.00</span>
           </div>
           <p class="group">Package, pick one</p>
@@ -79,8 +79,10 @@ function livingDocument(host: string): Html {
             <span class="note"><b>Sam’s assistant</b> Only the living room and main bedroom are empty, so two rooms covers it.</span>
           </div>
           <div class="line added" data-stages="3 4 5" hidden>
-            <span>Drone footage of the lot <em data-stages="4 5" hidden>added Dec 20</em></span>
+            <span>Drone footage of the lot <em>added Dec 20</em></span>
             <span class="amount">$250.00</span>
+            <span class="agree" data-stages="3" hidden><span>What Sam signed on Dec 2 stands until he agrees to this line.</span> <button type="button" class="doc-button" data-go="4">Agree and sign</button></span>
+            <span class="agreed" data-stages="4 5" hidden><span class="sig">Sam Rivera</span> agreed Dec 20, 2026</span>
             <span class="note" data-stages="3" hidden><b>Sam’s assistant</b> This is the aerial video you asked Dana about on Dec 18. With GST it adds $262.50. Nothing else in the agreement changes.</span>
           </div>
         </div>
@@ -103,7 +105,7 @@ function livingDocument(host: string): Html {
         </div>
         <div class="signedby" data-stages="2 3 4 5" hidden>
           <p class="sig">Sam Rivera</p>
-          <p>Signed Dec 2, 2026<span data-stages="4 5" hidden>, change signed Dec 20</span> <button type="button" class="file" data-file="sealed2" data-stages="2 3" hidden>Sealed PDF, version 2</button><button type="button" class="file" data-file="sealed3" data-stages="4 5" hidden>Sealed PDF, version 3</button></p>
+          <p>Signed Dec 2, 2026 <button type="button" class="file" data-file="sealed2" data-stages="2 3" hidden>Sealed PDF, version 2</button><button type="button" class="file" data-file="sealed3" data-stages="4 5" hidden>Sealed PDF, version 3</button></p>
         </div>
         <div class="billing" data-stages="4 5" hidden>
           <h3>Billing</h3>
@@ -122,10 +124,6 @@ function livingDocument(host: string): Html {
             <div class="total" data-stages="4" hidden><dt>Balance due</dt><dd data-n="total">$472.50</dd></div>
             <div class="total balance" data-stages="5" hidden><dt>Paid in full</dt><dd>$0.00</dd></div>
           </dl>
-        </div>
-        <div class="doc-foot" data-stages="3" hidden>
-          <p><strong>Dana added one line on Dec 20.</strong> What Sam signed on Dec 2 stands until he signs the change.</p>
-          <button type="button" class="doc-button" data-go="4">Sign the change</button>
         </div>
       </article>
     </div>

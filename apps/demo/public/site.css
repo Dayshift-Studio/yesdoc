@@ -9,6 +9,11 @@
   font-display: swap;
 }
 @font-face {
+  font-family: "Signature";
+  src: url("/static/signature.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
   font-family: "Martian Mono";
   src: url("/static/martianmono.woff2") format("woff2");
   font-weight: 100 800;
@@ -127,7 +132,7 @@ button.file:hover { border-color: var(--blue); color: var(--blue); }
 .paper-rows p { display: flex; justify-content: space-between; gap: 1rem; padding: .5rem 0; border-bottom: 1px solid var(--line); }
 .paper-rows .sum { font: 600 1.1rem var(--serif); border-bottom: 0; border-top: 2px solid var(--ink); }
 .paper-ack { margin-bottom: 1.2rem !important; }
-.paper .sig { font: italic 600 1.8rem var(--serif); color: var(--blue); border-bottom: 1.5px solid var(--ink); width: 14rem; padding-bottom: .15rem; margin-bottom: .4rem; }
+.paper .sig { font-size: 3.2rem; border-bottom: 1.5px solid var(--ink); width: 15rem; padding: .4rem .3rem 0; margin-bottom: .4rem; }
 .stamp { display: inline-block; margin-top: 1.4rem !important; border: 2px solid var(--yes); color: var(--yes); font-weight: 650; font-size: .85rem; padding: .3rem .7rem; border-radius: 6px; transform: rotate(-2deg); }
 .sheet-foot { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-top: 1.1rem; padding-right: 8px; color: #fff; font-size: .9rem; }
 
@@ -155,12 +160,18 @@ button.file:hover { border-color: var(--blue); color: var(--blue); }
 .totals .proposed { color: var(--ink); font-weight: 650; }
 .totals .proposed dd, .demo[data-stage="3"] .line.added, .demo[data-stage="1"] .line.photo { background: var(--mark); }
 .totals .proposed dd { padding: 0 .3rem; border-radius: 3px; }
-.demo[data-stage="3"] .line.added, .demo[data-stage="1"] .line.photo { border-radius: 6px; box-shadow: -.6rem 0 0 var(--mark), .6rem 0 0 var(--mark); }
+.demo[data-stage="3"] .line.added, .demo[data-stage="1"] .line.photo { border-radius: 6px; padding-bottom: .7rem; box-shadow: -.6rem 0 0 var(--mark), .6rem 0 0 var(--mark); }
 .next[hidden] { display: none; }
 .says { display: block; margin-top: .2rem; }
 .signedby { margin-top: 1.4rem; width: min(100%, 22rem); }
 .signedby p { margin: 0; font-size: .92rem; color: var(--soft); }
-.signedby .sig { font: italic 600 1.9rem var(--serif); color: var(--blue); border-bottom: 1.5px solid var(--ink); padding: 0 .2rem .2rem; margin-bottom: .45rem; }
+.sig { font-family: "Signature", cursive; font-weight: 400; color: var(--blue); line-height: 1; }
+.signedby .sig { font-size: 3.4rem; border-bottom: 1.5px solid var(--ink); padding: .5rem .4rem 0; margin-bottom: .45rem; }
+.line.added { flex-wrap: wrap; }
+.line.added > span:first-child { flex: 1 1 0; min-width: 0; }
+.agree, .agreed { flex-basis: 100%; display: flex; align-items: center; gap: 1rem; font-size: .9rem; color: var(--soft); }
+.agree { justify-content: space-between; color: var(--ink); padding-bottom: .15rem; }
+.agreed .sig { font-size: 2.1rem; margin-top: -.2rem; }
 .billing { margin-top: 2rem; }
 .billing .totals { margin-bottom: 0; }
 .totals .balance { color: var(--yes); font-weight: 650; }

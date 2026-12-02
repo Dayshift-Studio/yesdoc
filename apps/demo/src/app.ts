@@ -146,6 +146,7 @@ export const STATIC: Record<string, string> = {
 export const BINARY: Record<string, string> = {
   "bricolage.woff2": "font/woff2",
   "martianmono.woff2": "font/woff2",
+  "signature.woff2": "font/woff2",
   "og.png": "image/png",
 };
 
