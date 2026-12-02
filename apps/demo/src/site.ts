@@ -341,11 +341,11 @@ function startSection({ publicUrl, openSend }: SiteFacts): Html {
 export function sitePage(facts: SiteFacts): string {
   const host = new URL(facts.publicUrl).host;
   const description =
-    "yesdoc turns an agreement into one link. Your client answers and signs on the page, with their own assistant's notes beside what they are agreeing to, and the same link carries the change order, the invoice and the receipt.";
+    "YesDoc turns an agreement into one link. Your client answers and signs on the page, with their own assistant's notes beside what they are agreeing to, and the same link carries the change order, the invoice and the receipt.";
   const data = {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
-    name: "yesdoc",
+    name: "YesDoc",
     applicationCategory: "BusinessApplication",
     operatingSystem: "Web",
     url: facts.publicUrl,
