@@ -84,7 +84,7 @@ import { money, PickError, type Draft } from "./model.ts";
 import { obligations, type Obligations } from "./obligations.ts";
 import { answersOf, draftToDoc, freezeDoc, previewDoc, type FrozenDoc, type ShownDoc } from "./parts.ts";
 import { addSignaturePage, checkMark, drawStatement, drawVersion, type StatementFacts } from "./pdf.ts";
-import { FORM_BYTES, FORM_PAGES, isPdf, readForm, stampForm, type ReadForm } from "./form.ts";
+import { FORM_BYTES, FORM_PAGES, isPdf, readForm, stampForm, type Decide, type ReadForm } from "./form.ts";
 import type { SealKey } from "./seal-key.ts";
 import { saveSealedPdf } from "./seal/pdf-seal.ts";
 import { LogConflict, type LogLine, type Store } from "./store.ts";
@@ -260,6 +260,8 @@ export type ServiceOptions = {
   sealedBy?: string;
   /** The public check page, printed on the signature page. */
   verifyUrl?: string;
+  /** A decision model that says what each line, box and field on an uploaded form is for. Without one, the labels are read by rule. */
+  decide?: Decide;
   now?: () => Date;
 };
 
@@ -270,6 +272,7 @@ export class SigningService {
   private readonly demo: boolean;
   private readonly sealedBy: string;
   private readonly verifyUrl?: string;
+  private readonly decide?: Decide;
   private readonly now: () => Date;
 
   constructor(options: ServiceOptions) {
@@ -279,6 +282,7 @@ export class SigningService {
     this.demo = options.demo ?? false;
     this.sealedBy = options.sealedBy ?? "this yesdoc install";
     this.verifyUrl = options.verifyUrl;
+    this.decide = options.decide;
     this.now = options.now ?? (() => new Date());
     if (!this.sender && !this.demo)
       throw new YesdocError("no_sender", "Codes need a sender. Pass a sender, or turn on demo mode to show codes on screen.");
@@ -845,7 +849,7 @@ export class SigningService {
     if (!isPdf(bytes)) throw new YesdocError("not_pdf", "This is not a PDF. Upload the form as a PDF.");
     let read: ReadForm;
     try {
-      read = await readForm(bytes);
+      read = await readForm(bytes, { decide: this.decide });
       // pdf-lib must be able to draw on it too, or it can't be signed.
       await PDFDocument.load(bytes, { updateMetadata: false });
     } catch (error) {
@@ -867,7 +871,7 @@ export class SigningService {
 
   /** A form's pages and places, read again from the file. */
   async readUpload(pdf: string): Promise<{ pdf: string } & ReadForm> {
-    return { pdf, ...(await readForm(await this.formPdf(pdf))) };
+    return { pdf, ...(await readForm(await this.formPdf(pdf), { decide: this.decide })) };
   }
 
   // Helpers.

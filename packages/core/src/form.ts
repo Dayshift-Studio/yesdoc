@@ -39,7 +39,20 @@ export type Spot = {
 
 export type FormPage = { page: number; width: number; height: number; text: string };
 
-export type ReadForm = { pages: FormPage[]; spots: Spot[] };
+export type ReadForm = { pages: FormPage[]; spots: Spot[]; /** What said which lines are places: our own reading of the labels, or a decision model. */ decidedBy: "rules" | "model" };
+
+/** What a decision model is asked about one line, box or field: a choice among named options. */
+export type Question = { type: "choice"; instructions: string; options: Record<string, string> };
+export type Answer = { choice: string; probability: number };
+/** Asks a decision model typed questions about some state, and gives its answers by question name. It writes no text. */
+export type Decide = (ask: { state: string; questions: Record<string, Question> }) => Promise<Record<string, Answer>>;
+
+/** A line, box or field that might be a place, with the words that name it. */
+type Candidate = Omit<Spot, "kind"> & { kind?: PlaceKind; shape: "line" | "box" | "field"; words: string[] };
+
+/** A model's answer counts from here up; under it, our own reading of the label stands. */
+export const SURE = 0.6;
+const ASK_AT_ONCE = 20;
 
 /** At most this many pages, and this many bytes, in an uploaded form. */
 export const FORM_PAGES = 60;
@@ -67,7 +80,7 @@ function pdfjs() {
 }
 
 /** Reads a form's text and finds where people sign, initial and date. */
-export async function readForm(bytes: Uint8Array): Promise<ReadForm> {
+export async function readForm(bytes: Uint8Array, options: { decide?: Decide } = {}): Promise<ReadForm> {
   if (bytes.length > FORM_BYTES) throw new Error(`A form is up to ${FORM_BYTES / 1024 / 1024} MB.`);
   if (!isPdf(bytes)) throw new Error("This is not a PDF.");
   const lib = await pdfjs();
@@ -76,7 +89,8 @@ export async function readForm(bytes: Uint8Array): Promise<ReadForm> {
   try {
     if (doc.numPages > FORM_PAGES) throw new Error(`A form is up to ${FORM_PAGES} pages. This one has ${doc.numPages}.`);
     const pages: FormPage[] = [];
-    const spots: Spot[] = [];
+    let spots: Spot[] = [];
+    let model = Boolean(options.decide);
     for (let n = 1; n <= doc.numPages; n += 1) {
       const page = await doc.getPage(n);
       const [x0, y0, x1, y1] = page.view as [number, number, number, number];
@@ -94,18 +108,66 @@ export async function readForm(bytes: Uint8Array): Promise<ReadForm> {
       rules.push(...underscores(items));
       const fields = fieldSpots(n, await page.getAnnotations({ intent: "display" }), x0, y0, items, rules);
       const drawn = [...spotsOn(n, rules, items, width), ...boxSpots(n, boxes, items)].filter((spot) => !fields.some((field) => overlap(field, spot)));
-      const found = [...fields, ...drawn].map((spot, at) => ({ ...spot, id: `p${n}-${at + 1}` }));
+      const text = lines.map((line) => line.text).join("\n");
+      let candidates = [...fields, ...drawn];
+      if (options.decide && model) {
+        try {
+          candidates = await decided(options.decide, n, text, candidates);
+        } catch {
+          // The model could not be reached: our own reading stands for the whole form, so its pages agree.
+          model = false;
+        }
+      }
+      const found: Spot[] = candidates.filter((one): one is Candidate & { kind: PlaceKind } => Boolean(one.kind)).map(({ shape: _shape, words: _words, ...spot }, at) => ({ ...spot, id: `p${n}-${at + 1}` }));
       spots.push(...found);
       // Initials on every page are usual on contracts. Where the page has no place for them, suggest the bottom right.
       if (!found.some((spot) => spot.kind === "initials"))
         spots.push({ id: `p${n}-initials`, page: n, kind: "initials", label: "Bottom right of the page (suggested, nothing printed there)", x: round(width - 150), y: 30, w: 110, h: 22, suggested: true });
-      pages.push({ page: n, width: round(width), height: round(height), text: lines.map((line) => line.text).join("\n") });
+      pages.push({ page: n, width: round(width), height: round(height), text });
       page.cleanup();
     }
-    return { pages, spots };
+    // A model that failed part way: read every page by the rules, so one form is not read two ways.
+    if (options.decide && !model) spots = (await readForm(bytes)).spots;
+    return { pages, spots, decidedBy: options.decide && model ? "model" : "rules" };
   } finally {
     await task.destroy();
   }
+}
+
+const OPTIONS = {
+  signature: "A person signs here.",
+  initials: "A person writes their initials here.",
+  date: "The day a person signs, written beside their signature.",
+  name: "A signer prints their own name here.",
+  other: "Anything else: a price, an address, a term, a date that is not the day of signing, a tick box, or nothing at all.",
+};
+
+/** Asks the model what each line, box and field on a page is for. Where it is unsure, our own reading of the label stands. */
+async function decided(decide: Decide, page: number, text: string, candidates: Candidate[]): Promise<Candidate[]> {
+  const out = candidates.map((one) => ({ ...one }));
+  for (let from = 0; from < out.length; from += ASK_AT_ONCE) {
+    const batch = out.slice(from, from + ASK_AT_ONCE);
+    const questions: Record<string, Question> = {};
+    batch.forEach((one, at) => {
+      const where = one.shape === "field" ? `a fillable field named "${one.field ?? ""}"` : one.shape === "box" ? "a small empty box" : "a blank line";
+      questions[`q${from + at}`] = {
+        type: "choice",
+        instructions: `On the page there is ${where}, ${Math.round(one.w)} points wide. The words printed by it, nearest first: ${one.words.map((word) => `"${word.slice(0, 100)}"`).join(", ") || "none"}. What does a person signing this form put there?`,
+        options: OPTIONS,
+      };
+    });
+    const answers = await decide({ state: `Page ${page} of a form sent for signing. Its text:\n\n${text.slice(0, 12000)}`, questions });
+    batch.forEach((one, at) => {
+      const answer = answers[`q${from + at}`];
+      if (!answer || !(answer.choice in OPTIONS) || !(answer.probability >= SURE)) return;
+      if (answer.choice === "other") delete one.kind;
+      else {
+        one.kind = answer.choice as PlaceKind;
+        one.label = one.label || one.words[0] || answer.choice;
+      }
+    });
+  }
+  return out;
 }
 
 type Annotation = { subtype?: string; fieldType?: string; fieldName?: string; alternativeText?: string; rect?: number[]; readOnly?: boolean; hidden?: boolean };
@@ -124,8 +186,8 @@ function fieldKind(type: string | undefined, words: string): PlaceKind | undefin
 }
 
 /** Signature, initials, name and date fields of a fillable PDF, as spots. A field already filled in is left out. */
-function fieldSpots(page: number, annotations: unknown[], x0: number, y0: number, items: Line[], rules: Rule[]): Spot[] {
-  const spots: Spot[] = [];
+function fieldSpots(page: number, annotations: unknown[], x0: number, y0: number, items: Line[], rules: Rule[]): Candidate[] {
+  const spots: Candidate[] = [];
   const widgets = (annotations as (Annotation & { fieldValue?: unknown })[]).filter((one) => one.subtype === "Widget" && one.rect?.length === 4 && !one.hidden);
   const sorted = widgets
     .map((one) => {
@@ -137,11 +199,11 @@ function fieldSpots(page: number, annotations: unknown[], x0: number, y0: number
   for (const { one, x, y, w, h } of sorted) {
     if (one.fieldType !== "Sig" && one.fieldType !== "Tx") continue;
     if (one.fieldType === "Tx" && typeof one.fieldValue === "string" && one.fieldValue.trim()) continue;
-    const words = `${one.fieldName ?? ""} ${one.alternativeText ?? ""}`.trim();
-    let kind = fieldKind(one.fieldType, words);
+    const named = `${one.fieldName ?? ""} ${one.alternativeText ?? ""}`.trim();
+    let kind = fieldKind(one.fieldType, named);
     let label = one.alternativeText || one.fieldName || "";
     // A field named only "Text7" is what the words printed beside it say it is.
-    const numbered = !kind && !/[a-z]{3,}/i.test(words.replace(/text|field|untitled|undefined|form|page|topmostsubform/gi, ""));
+    const numbered = !kind && !/[a-z]{3,}/i.test(named.replace(/text|field|untitled|undefined|form|page|topmostsubform/gi, ""));
     if (numbered) {
       const said = labelled({ x, y, w, h }, items, rules);
       // The second of two boxes side by side takes the first one's label.
@@ -150,9 +212,9 @@ function fieldSpots(page: number, annotations: unknown[], x0: number, y0: number
       if (said) label = said.label;
       else if (beside) label = beside;
     }
-    if (!kind) continue;
-    last = { kind, x, y, w, named: !numbered };
-    spots.push({ id: "", page, kind, label: label.slice(0, 120), x: round(x), y: round(y), w: round(w), h: round(h), field: (one.fieldName ?? "").slice(0, 120) });
+    const words = [...(numbered ? [] : [label]), ...wordsBy({ x, y, w, h }, items, rules)].filter(Boolean);
+    if (kind) last = { kind, x, y, w, named: !numbered };
+    spots.push({ id: "", page, ...(kind ? { kind } : {}), shape: "field", words, label: label.slice(0, 120), x: round(x), y: round(y), w: round(w), h: round(h), field: (one.fieldName ?? "").slice(0, 120) });
   }
   return spots;
 }
@@ -299,7 +361,7 @@ export function kindOf(label: string): PlaceKind | undefined {
 const worded = (line: Line) => line.text.replace(/_{2,}/g, " ").replace(/\s+/g, " ").trim();
 
 /** The label of a line or a box: the words under it, as on most signature blocks, else just before it, else above it. */
-function labelled(at: { x: number; y: number; w: number; h?: number }, items: Line[], rules: Rule[]): { kind: PlaceKind; label: string } | undefined {
+function wordsBy(at: { x: number; y: number; w: number; h?: number }, items: Line[], rules: Rule[]): string[] {
   const top = at.y + (at.h ?? 0);
   const overlaps = (line: Line) => line.x < at.x + at.w - 2 && line.x + line.w > at.x + 2;
   const row = (lines: Line[]) => {
@@ -318,48 +380,58 @@ function labelled(at: { x: number; y: number; w: number; h?: number }, items: Li
     const owned = above && rules.some((rule) => rule.y > above.y && rule.y - above.y < 16 && rule.x < above.x + above.w && above.x < rule.x + rule.w);
     if (above && !owned) tried.push(row(items.filter((line) => overlaps(line) && worded(line) && Math.abs(line.y - above.y) < 2.5)));
   }
-  for (const label of tried) {
-    const kind = label ? kindOf(label) : undefined;
+  return tried.filter(Boolean);
+}
+
+/** The first of the words by a line or a box that says what goes there. */
+function labelled(at: { x: number; y: number; w: number; h?: number }, items: Line[], rules: Rule[]): { kind: PlaceKind; label: string } | undefined {
+  for (const label of wordsBy(at, items, rules)) {
+    const kind = kindOf(label);
     if (kind) return { kind, label: label.slice(0, 120) };
   }
   return undefined;
 }
 
 /** Rules with a label that says what goes on them. A rule with no such label is left out: it is for something to fill in. */
-function spotsOn(page: number, rules: Rule[], items: Line[], width: number): Spot[] {
-  const spots: Spot[] = [];
+function spotsOn(page: number, rules: Rule[], items: Line[], width: number): Candidate[] {
+  const spots: Candidate[] = [];
   const sorted = [...rules].sort((a, b) => b.y - a.y || a.x - b.x);
   for (const rule of sorted) {
     if (rule.w > width * 0.95) continue;
     // A run of underscores is named by the words before it in its own text, and by nothing else.
     const inline = rule.label !== undefined || rule.inText;
-    const kind = inline ? (rule.label ? kindOf(rule.label) : undefined) : undefined;
-    const said = inline ? (kind ? { kind, label: rule.label!.slice(0, 120) } : undefined) : labelled(rule, items, rules);
-    if (!said) continue;
+    const words = inline ? (rule.label ? [rule.label] : []) : wordsBy(rule, items, rules);
+    const label = words.find((one) => kindOf(one));
+    const kind = label ? kindOf(label) : undefined;
     // As tall as the room above the line allows: on a tight block, a mark must not run into the line above.
     const over = (one: { x: number; y: number; w: number }) => one.x < rule.x + rule.w - 2 && one.x + one.w > rule.x + 2 && one.y > rule.y + 3;
     const room = Math.min(...items.filter(over).map((one) => one.y - rule.y - 2), ...rules.filter(over).map((one) => one.y - rule.y - 2), 28);
-    const h = Math.round(Math.max(said.kind === "signature" ? Math.min(28, room) : Math.min(16, room), 10));
-    spots.push({ id: "", page, kind: said.kind, label: said.label, x: round(rule.x), y: round(rule.y + 1), w: round(rule.w), h });
+    const tall = Math.round(Math.max(Math.min(28, room), 10));
+    const h = kind === "signature" ? tall : Math.min(16, tall);
+    spots.push({ id: "", page, ...(kind ? { kind } : {}), shape: "line", words, label: (label ?? words[0] ?? "").slice(0, 120), x: round(rule.x), y: round(rule.y + 1), w: round(rule.w), h });
   }
   return spots;
 }
 
 /** Small boxes labelled for initials. The boxes after the first in a row take its label. */
-function boxSpots(page: number, boxes: Box[], items: Line[]): Spot[] {
-  const spots: Spot[] = [];
+function boxSpots(page: number, boxes: Box[], items: Line[]): Candidate[] {
+  const spots: Candidate[] = [];
   const sorted = [...boxes].sort((a, b) => b.y - a.y || a.x - b.x);
-  let last: (Box & { label: string }) | undefined;
+  let last: (Box & { label: string; words: string[] }) | undefined;
   for (const box of sorted) {
     const said = labelled(box, items, []);
-    const beside = last && Math.abs(last.y - box.y) < 3 && box.x - (last.x + last.w) < 16 && box.x > last.x ? last.label : undefined;
-    const label = said?.kind === "initials" ? said.label : beside;
+    const beside = last && Math.abs(last.y - box.y) < 3 && box.x - (last.x + last.w) < 16 && box.x > last.x ? last : undefined;
+    const label = said?.kind === "initials" ? said.label : beside?.label;
+    const words = wordsBy(box, items, []);
+    const at = { x: round(box.x), y: round(box.y), w: round(box.w), h: round(box.h) };
     if (!label) {
       last = undefined;
+      // A box with words by it that our rules don't take for initials is still worth asking a model about.
+      if (words.length) spots.push({ id: "", page, shape: "box", words, label: words[0]!.slice(0, 120), ...at });
       continue;
     }
-    last = { ...box, label };
-    spots.push({ id: "", page, kind: "initials", label, x: round(box.x), y: round(box.y), w: round(box.w), h: round(box.h) });
+    last = { ...box, label, words: words.length ? words : (beside?.words ?? [label]) };
+    spots.push({ id: "", page, kind: "initials", shape: "box", words: last.words, label, ...at });
   }
   return spots;
 }

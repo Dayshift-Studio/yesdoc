@@ -10,7 +10,7 @@ import { PDFDocument, rgb, StandardFonts, type PDFFont, type PDFPage } from "pdf
 import type { PlaceKind } from "../src/form.ts";
 
 export type Truth = { page: number; kind: PlaceKind; x: number; y: number; w: number; h: number; note?: string };
-export type EvalForm = { name: string; about: string; bytes: Uint8Array; truth: Truth[]; /** Not expected to work without looking at the page as a picture. */ needsEyes?: true };
+export type EvalForm = { name: string; about: string; bytes: Uint8Array; truth: Truth[]; /** Not expected to work without looking at the page as a picture. */ needsEyes?: true; /** Its labels are not ones our rules know: a decision model has to say what the lines are. */ needsModel?: true };
 
 type Pen = {
   doc: PDFDocument;
@@ -304,6 +304,23 @@ async function nothingToSign(): Promise<EvalForm> {
   return { name: "nothing-to-sign", about: "A sheet of lines to fill in with nothing to sign: nothing should be found", bytes: await p.doc.save(), truth: p.truth };
 }
 
+/** A form in French: the lines are found, but our rules don't know the words beside them. */
+async function french(): Promise<EvalForm> {
+  const p = await pen();
+  p.text("CONTRAT DE COURTAGE", 50, 745, 13, true);
+  p.text("Le vendeur confie au courtier la vente de l'immeuble au prix de ____________ $.", 50, 700);
+  under(p, 50, 520, 200, "Signature du vendeur", "signature");
+  under(p, 290, 520, 120, "Date", "date");
+  under(p, 50, 470, 200, "Vendeur 2", "signature");
+  under(p, 290, 470, 120, "Fait le", "date");
+  under(p, 50, 420, 200, "Nom en lettres moulees", "name");
+  under(p, 50, 370, 300, "Adresse de l'immeuble");
+  const w = p.text("Paraphes du vendeur", 380, 36, 7);
+  p.box(386 + w, 30, 28, 18);
+  p.expect("initials", 386 + w, 30, 28, 18);
+  return { name: "french", about: "A form in French: the lines are found, but only a model knows what \"Fait le\" or \"Paraphes\" mean", bytes: await p.doc.save(), truth: p.truth, needsModel: true };
+}
+
 /** A scan: the page is a picture, with no text or lines to read. */
 async function scanned(): Promise<EvalForm> {
   const p = await pen();
@@ -357,5 +374,5 @@ async function otherWordings(): Promise<EvalForm> {
 }
 
 export async function evalForms(): Promise<EvalForm[]> {
-  return [await boardContract(), await labelsBeside(), await labelsAbove(), await byNameTitle(), await xMarks(), await fillable("clear"), await fillable("numbered"), await table(), await offsetPages(), await nothingToSign(), await otherWordings(), await scanned()];
+  return [await boardContract(), await labelsBeside(), await labelsAbove(), await byNameTitle(), await xMarks(), await fillable("clear"), await fillable("numbered"), await table(), await offsetPages(), await nothingToSign(), await otherWordings(), await french(), await scanned()];
 }
