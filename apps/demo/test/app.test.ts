@@ -32,7 +32,7 @@ const sealKey = fileSealKey({ dir: join(home, "key") });
 
 const mark = JSON.stringify([[[10, 10], [200, 120], [400, 40]]]);
 
-async function start(t: { after(fn: () => unknown): void }, options: { demo?: boolean; openSend?: boolean; connector?: boolean; accounts?: boolean; oauth?: boolean } = {}) {
+async function start(t: { after(fn: () => unknown): void }, options: { demo?: boolean; openSend?: boolean; connector?: boolean; accounts?: boolean; oauth?: boolean; fetch?: typeof fetch } = {}) {
   const store = new SqliteStore(":memory:");
   const mailer = memoryMailer();
   const clock = { t: Date.parse("2026-12-01T18:00:00Z") };
@@ -61,6 +61,7 @@ async function start(t: { after(fn: () => unknown): void }, options: { demo?: bo
     demo: options.demo ?? false,
     links: options.demo ? undefined : { mailer, from },
     openSend: options.openSend ? { sends: memoryWaitingSends() } : undefined,
+    fetch: options.fetch,
     now,
     log: () => {},
   });
@@ -805,7 +806,7 @@ test("the connector: an assistant reads and proposes over MCP, and only a person
   assert.equal(((await bad.json()) as any).error.code, -32700);
 
   const tools = (await rpc("tools/list")).body.result.tools.map((entry: any) => entry.name);
-  assert.deepEqual(tools, ["get_schema", "check_document", "propose_document", "propose_revision", "list_documents", "get_document", "try_answers"]);
+  assert.deepEqual(tools, ["upload_form", "get_schema", "check_document", "propose_document", "propose_revision", "list_documents", "get_document", "try_answers"]);
   assert.ok(!tools.some((name: string) => /send|sign/.test(name)));
 
   // Where the chat can draw, the document tools point at one preview page, served as a resource.
@@ -1244,4 +1245,85 @@ test("two signers each sign the same document on the one link", async (t) => {
   page = await (await get(`/d/${docId}?signed=1`)).text();
   assert.match(page, /<p class="sig">Jo Olson<\/p>\s*<p class="sig">Pat Olson<\/p>/);
   assert.equal((await service.state(docId)).status, "signed");
+});
+
+test("a realtor's form: the assistant uploads the PDF from the chat, proposes who signs where, and the sellers sign on its own pages", async (t) => {
+  const { sampleForm } = await import("../../../packages/core/test/form-fixture.ts");
+  const original = await sampleForm();
+  const fetched: string[] = [];
+  const files = (async (url: URL | string) => {
+    fetched.push(String(url));
+    return new Response(Buffer.from(original), { status: 200, headers: { "content-type": "application/pdf" } });
+  }) as typeof fetch;
+  const { base, get, post, signIn, lastCode, service } = await start(t, { fetch: files });
+  let nextId = 0;
+  const tool = async (name: string, args: unknown = {}) => {
+    const response = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: (nextId += 1), method: "tools/call", params: { name, arguments: args } }) });
+    return ((await response.json()) as any).result;
+  };
+  const listed = await (await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 0, method: "tools/list" }) })).json() as any;
+  const upload = listed.result.tools.find((one: any) => one.name === "upload_form");
+  // ChatGPT hands an attached file over through the parameter named here.
+  assert.deepEqual(upload._meta["openai/fileParams"], ["file"]);
+
+  // ChatGPT passes the attached PDF as a download link; only https is fetched.
+  assert.equal((await tool("upload_form", { url: "http://example.com/form.pdf" })).isError, true);
+  const up = await tool("upload_form", { file: { download_url: "https://files.example.com/abc", file_id: "file-1" } });
+  assert.equal(up.isError, undefined);
+  assert.deepEqual(fetched, ["https://files.example.com/abc"]);
+  const { pdf, spots } = up.structuredContent;
+  assert.match(up.content[0].text, /Signature of Seller/);
+  const sigs = spots.filter((spot: any) => spot.kind === "signature" && spot.page === 2);
+  const pick = ({ page, x, y, w, h }: any) => ({ page, x, y, w, h });
+  const places = [
+    { signer: "pat", kind: "signature", ...pick(sigs[0]) },
+    { signer: "jo", kind: "signature", ...pick(sigs[1]) },
+    ...spots.filter((spot: any) => spot.kind === "initials" && !spot.suggested).map((spot: any, i: number) => ({ signer: i % 2 ? "jo" : "pat", kind: "initials", ...pick(spot) })),
+  ];
+  const document = {
+    yesdoc: 1,
+    title: "Listing agreement, 40 Sample Avenue",
+    from: { name: "Northwind Realty" },
+    to: { name: "Pat and Jo Olson" },
+    date: "2026-12-01",
+    currency: "CAD",
+    parts: [{ kind: "text", id: "what", text: "You list 40 Sample Avenue with Northwind Realty until March 31, 2027." }],
+    signers: [{ id: "pat", name: "Pat Olson", email: "pat@example.com" }, { id: "jo", name: "Jo Olson", email: "jo@example.com" }],
+    form: { pdf, name: "Exclusive Seller Listing Agreement", places },
+  };
+  // A place off the form is caught before anything is saved.
+  const off = await tool("check_document", { document: { ...document, form: { ...document.form, places: [...places, { signer: "pat", kind: "date", page: 9, x: 1, y: 1, w: 50, h: 10 }] } } });
+  assert.equal(off.isError, true);
+  assert.match(off.content[0].text, /The form has 2 pages/);
+  const proposed = await tool("propose_document", { document });
+  assert.equal(proposed.isError, undefined);
+  assert.match(proposed.content[0].text, /Signed on the uploaded form "Exclusive Seller Listing Agreement"/);
+
+  // The realtor reviews the form with the places marked, and sends.
+  await signIn();
+  const reviewPath = new URL(proposed.structuredContent.reviewUrl).pathname;
+  const review = await (await get(reviewPath, "business")).text();
+  assert.match(review, /The form they sign/);
+  assert.match(review, new RegExp(`data-form="${reviewPath}/form.pdf"`));
+  assert.match(await (await get("/static/pdfjs/pdf.min.mjs")).text(), /getDocument/);
+  const marked = await get(`${reviewPath}/form.pdf`, "business");
+  assert.equal(marked.headers.get("content-type"), "application/pdf");
+  assert.equal((await get(`${reviewPath}/form.pdf`)).status, 303);
+  const sent = await post(`${reviewPath}/send`, {}, "business");
+  const docId = /\/business\/d\/([\w-]{22})/.exec(sent.headers.get("location")!)![1]!;
+
+  // The sellers see the form itself on the page, and sign it.
+  let page = await (await get(`/d/${docId}`)).text();
+  assert.match(page, /The form you sign/);
+  assert.match(page, /Pat Olson: 3 places/);
+  assert.equal((await get(`/d/${docId}/form.pdf`)).status, 200);
+  assert.equal((await post(`/d/${docId}/freeze`, { rev: "1" })).status, 303);
+  for (const [id, name] of [["pat", "Pat Olson"], ["jo", "Jo Olson"]]) {
+    const step = await post(`/d/${docId}/code`, { n: "1", signer: id! });
+    const challenge = /\?c=([\w-]+)#sign$/.exec(step.headers.get("location")!)![1]!;
+    await post(`/d/${docId}/sign`, { challenge, code: lastCode(), name: name!, mark, agree: "1" });
+  }
+  assert.equal((await service.state(docId)).status, "signed");
+  const sealed = new Uint8Array(await (await get(`/d/${docId}/sealed.pdf`)).arrayBuffer());
+  assert.equal((await verifyPdf(sealed)).status, "intact");
 });

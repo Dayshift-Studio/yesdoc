@@ -18,7 +18,8 @@
     "@yesdoc/verify": "0.1.0",
     "node-forge": "1.4.3",
     "nodemailer": "10.6.2",
-    "pdf-lib": "1.17.1"
+    "pdf-lib": "1.17.1",
+    "pdfjs-dist": "5.4.624"
   },
   "devDependencies": {
     "@types/node": "22.19.1",

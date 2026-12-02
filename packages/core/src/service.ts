@@ -84,6 +84,7 @@ import { money, PickError, type Draft } from "./model.ts";
 import { obligations, type Obligations } from "./obligations.ts";
 import { answersOf, draftToDoc, freezeDoc, previewDoc, type FrozenDoc, type ShownDoc } from "./parts.ts";
 import { addSignaturePage, checkMark, drawStatement, drawVersion, type StatementFacts } from "./pdf.ts";
+import { FORM_BYTES, FORM_PAGES, isPdf, readForm, stampForm, type ReadForm } from "./form.ts";
 import type { SealKey } from "./seal-key.ts";
 import { saveSealedPdf } from "./seal/pdf-seal.ts";
 import { LogConflict, type LogLine, type Store } from "./store.ts";
@@ -637,7 +638,8 @@ export class SigningService {
     };
     const { frozen, fingerprint: print } = picked(() => freezeDoc(doc, answers, n, change));
     await this.store.putVersion({ docId, n, bytes: canonical(frozen), fingerprint: print });
-    const pdf = await this.store.putBlob(await drawVersion(frozen, print));
+    // A form is signed on its own pages: what the signer reads is the file as uploaded.
+    const pdf = frozen.form ? (await this.blob(frozen.form.pdf), frozen.form.pdf) : await this.store.putBlob(await drawVersion(frozen, print));
     await this.append(state, "frozen", { n, fingerprint: print, pdf, rev, ...(state.version ? { discards: state.version.n } : {}) });
     return { n, fingerprint: print, pdf };
   }
@@ -746,7 +748,10 @@ export class SigningService {
     );
     const done = new Set([...version.signatures.map((one) => one.signer), signer.id]);
     const waiting = frozen.signers.filter((one) => !done.has(one.id));
-    const doc = await addSignaturePage(shown, {
+    const pages = frozen.form
+      ? await (await stampForm(shown, frozen.form.places, [...version.signatures.map((one, at) => ({ signer: one.signer, typedName: one.typedName, signedAt: one.at, mark: before[at]!.mark })), { signer: signer.id, typedName, signedAt, mark }])).save({ useObjectStreams: false })
+      : shown;
+    const doc = await addSignaturePage(pages, {
       title: frozen.title,
       n: version.n,
       versionFingerprint: version.fingerprint,
@@ -754,6 +759,7 @@ export class SigningService {
       shownPages,
       signatures: [...before, { signerName: signer.name, typedName, proof, signedAt, mark }],
       waiting: waiting.map((one) => one.name),
+      ...(frozen.form ? { form: { sha256: frozen.form.pdf, ...(frozen.form.name ? { name: frozen.form.name } : {}) } } : {}),
       consent: consent(frozen),
       logHead: state.head.hash,
       logLength: state.head.seq,
@@ -768,7 +774,8 @@ export class SigningService {
       signingTime: now,
     });
     const sha = await this.store.putBlob(sealed);
-    const several = frozen.signers.length > 1;
+    // A form's pages are redrawn with every signature so far, so each mark is kept.
+    const several = frozen.signers.length > 1 || Boolean(frozen.form);
     const markSha = several ? await this.store.putBlob(new TextEncoder().encode(JSON.stringify(mark))) : undefined;
     // The signature page names the head it was drawn on, so "signed" must
     // follow that head directly. If anything was appended since, this
@@ -831,10 +838,61 @@ export class SigningService {
     return { lines, check: checkLog(lines) };
   }
 
+  /** Keeps an uploaded PDF, such as a board form, to sign on its own pages.
+   * Returns its id (its SHA-256), its pages' text and the places to sign. */
+  async upload(bytes: Uint8Array): Promise<{ pdf: string } & ReadForm> {
+    if (bytes.length > FORM_BYTES) throw new YesdocError("too_big", `A form is up to ${FORM_BYTES / 1024 / 1024} MB.`);
+    if (!isPdf(bytes)) throw new YesdocError("not_pdf", "This is not a PDF. Upload the form as a PDF.");
+    let read: ReadForm;
+    try {
+      read = await readForm(bytes);
+      // pdf-lib must be able to draw on it too, or it can't be signed.
+      await PDFDocument.load(bytes, { updateMetadata: false });
+    } catch (error) {
+      const message = (error as Error)?.message ?? String(error);
+      if (/password|encrypt/i.test(message)) throw new YesdocError("locked_pdf", "This PDF is locked with a password or encryption. Save an unlocked copy and upload that.");
+      throw new YesdocError("bad_pdf", `This PDF can't be read: ${message.slice(0, 200)}`);
+    }
+    const pdf = await this.store.putBlob(bytes);
+    return { pdf, ...read };
+  }
+
+  /** An uploaded form, as uploaded. */
+  async formPdf(pdf: string): Promise<Uint8Array> {
+    if (!/^[0-9a-f]{64}$/.test(pdf)) throw new YesdocError("not_found", "No such form.");
+    const bytes = await this.store.getBlob(pdf);
+    if (!bytes || !isPdf(bytes)) throw new YesdocError("not_found", "No such form. Upload it again.");
+    return bytes;
+  }
+
+  /** A form's pages and places, read again from the file. */
+  async readUpload(pdf: string): Promise<{ pdf: string } & ReadForm> {
+    return { pdf, ...(await readForm(await this.formPdf(pdf))) };
+  }
+
   // Helpers.
+
+  /** A document on a form must name a form that was uploaded, with every place on a page of it. */
+  async checkForm(doc: Doc) {
+    if (!doc.form) return;
+    const bytes = await this.store.getBlob(doc.form.pdf);
+    if (!bytes || !isPdf(bytes)) throw new YesdocError("bad_draft", "form.pdf: No form was uploaded with this id. Upload the PDF first and use the id it gives.", { problems: [{ at: "form.pdf", problem: "No form was uploaded with this id. Upload the PDF first and use the id it gives." }] });
+    const pages = (await PDFDocument.load(bytes, { updateMetadata: false })).getPages();
+    const problems: Problem[] = [];
+    doc.form.places.forEach((place, i) => {
+      const page = pages[place.page - 1];
+      if (!page) return void problems.push({ at: `form.places[${i}].page`, problem: `The form has ${pages.length} ${pages.length === 1 ? "page" : "pages"}.` });
+      const { width, height } = page.getCropBox();
+      if (place.x + place.w > width + 1 || place.y + place.h > height + 1)
+        problems.push({ at: `form.places[${i}]`, problem: `The place runs off page ${place.page}, which is ${Math.round(width)} by ${Math.round(height)} points.` });
+    });
+    if (pages.length > FORM_PAGES) problems.push({ at: "form.pdf", problem: `A form is up to ${FORM_PAGES} pages.` });
+    if (problems.length) throw new YesdocError("bad_draft", `${problems[0]!.at}: ${problems[0]!.problem}`, { problems });
+  }
 
   private async keepDraft(docId: string, input: DocInput | DraftInput): Promise<string> {
     const doc = checkDoc(asDoc(input, docId));
+    await this.checkForm(doc);
     return this.store.putBlob(new TextEncoder().encode(canonical(doc)));
   }
 
@@ -1070,10 +1128,11 @@ export function fold(docId: string, lines: LogLine[]): DocState {
 }
 
 /** The sentence the signer agrees to, written by the server, not the page. */
-export function consent(frozen: Pick<FrozenDoc, "title" | "n" | "totalCents" | "currency" | "parts" | "change">): string {
+export function consent(frozen: Pick<FrozenDoc, "title" | "n" | "totalCents" | "currency" | "parts" | "change" | "form">): string {
   const what = frozen.change
     ? `change order ${frozen.change.k} to ${frozen.title}, which replaces version ${frozen.change.since} with version ${frozen.n}`
     : `${frozen.title}, version ${frozen.n}`;
+  if (frozen.form) return `I agree to ${what}, as set out in the form ${frozen.form.name ? `"${frozen.form.name}" ` : ""}shown with it, and to sign it electronically where it is marked for me.`;
   // A document with no priced lines has no total to agree to.
   if (!frozen.parts.some((part) => part.kind === "lines")) return `I agree to ${what}, and to sign it electronically.`;
   const total = money(frozen.totalCents, frozen.currency);
@@ -1140,6 +1199,11 @@ function asDoc(input: DocInput | DraftInput, docId: string): Doc {
  * them in `details.problems`. */
 export function checkDoc(doc: Doc): Doc {
   const problems = check(doc);
+  if (!problems.length && doc.form)
+    doc.parts.forEach((part, i) => {
+      if (!["heading", "text", "notice", "schedule"].includes(part.kind))
+        problems.push({ at: `parts[${i}]`, problem: `On a form, what is signed is the form itself. Use headings, text, notices and a schedule to say what it agrees to and what comes next: no ${part.kind} parts.` });
+    });
   if (!problems.length) {
     const emails = doc.signers.map((one) => one.email.trim().toLowerCase());
     const twice = emails.findIndex((email, at) => emails.indexOf(email) !== at);

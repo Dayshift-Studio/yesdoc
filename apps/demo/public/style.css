@@ -474,3 +474,10 @@ dl.facts dd { margin: 0; }
 .due-amount { white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; }
 .due-act { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .4rem; }
 .due-act input[name=note] { flex: 1; min-width: 10rem; }
+
+/* An uploaded form, shown as its own pages. */
+.form-block { margin: 1.5rem 0; }
+.form-pages { display: grid; gap: 12px; padding: 12px; max-height: 80vh; overflow-y: auto; border: 1px solid #ddd; border-radius: 6px; background: #ecebe6; }
+.form-pages canvas { display: block; width: 100%; height: auto; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15); }
+.form-pages .page-no { margin: -4px 0 0; font-size: 0.8rem; color: #666; text-align: center; }
+.form-places { margin: 0.5rem 0; padding-left: 1.2rem; }

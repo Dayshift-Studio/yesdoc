@@ -2,6 +2,7 @@
 // one-time code, seal it, and keep a hash-chained log.
 
 export * from "./canonical.ts";
+export * from "./form.ts";
 export * from "./codes.ts";
 export * from "./log.ts";
 export * from "./mailer.ts";

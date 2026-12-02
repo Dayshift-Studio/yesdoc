@@ -276,7 +276,7 @@ function whenShape(w: Walk, o: Rec, at: string) {
  * valid. Each problem says where it is and what to change. */
 export function check(value: unknown): Problem[] {
   const w = new Walk();
-  const doc = w.rec(value, "", "A document", ["yesdoc", "id", "title", "from", "to", "date", "currency", "parts", "signers"], ["tax"]);
+  const doc = w.rec(value, "", "A document", ["yesdoc", "id", "title", "from", "to", "date", "currency", "parts", "signers"], ["tax", "form"]);
   if (!doc) return w.problems;
   if (w.has(doc, "yesdoc") && doc.yesdoc !== SCHEMA_VERSION) w.say("yesdoc", `"yesdoc" is the schema version and must be ${SCHEMA_VERSION}.`);
   w.id(doc, "");
@@ -311,6 +311,7 @@ export function check(value: unknown): Problem[] {
       });
     }
   }
+  if (w.has(doc, "form")) form(w, doc.form, Array.isArray(doc.signers) ? doc.signers.map((one) => (one && typeof one === "object" ? (one as Rec).id : undefined)) : []);
   if (w.has(doc, "parts")) {
     if (!Array.isArray(doc.parts) || doc.parts.length === 0 || doc.parts.length > 200)
       w.say("parts", `"parts" must be a list of 1 to 200 parts.`);
@@ -320,6 +321,42 @@ export function check(value: unknown): Problem[] {
     }
   }
   return w.problems;
+}
+
+const PLACE_KINDS = ["signature", "initials", "date", "name"];
+
+/** An uploaded form and who signs where on it. Whether the pages exist is
+ * the host's check: it holds the file. */
+function form(w: Walk, value: unknown, signers: unknown[]) {
+  const f = w.rec(value, "form", `"form"`, ["pdf", "places"], ["name"]);
+  if (!f) return;
+  if (w.has(f, "pdf") && (typeof f.pdf !== "string" || !/^[0-9a-f]{64}$/.test(f.pdf)))
+    w.say("form.pdf", `"pdf" is the id the upload gave: 64 lowercase hex characters.`);
+  w.str(f, "name", "form", 200);
+  if (!w.has(f, "places")) return;
+  if (!Array.isArray(f.places) || f.places.length === 0 || f.places.length > 400) {
+    w.say("form.places", `"places" must be a list of 1 to 400 places, each { "signer", "kind", "page", "x", "y", "w", "h" }.`);
+    return;
+  }
+  const signing = new Set<unknown>();
+  f.places.forEach((p, i) => {
+    const at = `form.places[${i}]`;
+    const o = w.rec(p, at, "A place", ["signer", "kind", "page", "x", "y", "w", "h"]);
+    if (!o) return;
+    if (!signers.includes(o.signer)) w.say(`${at}.signer`, `"signer" must be the id of one of the signers.`);
+    if (!PLACE_KINDS.includes(o.kind as string)) w.say(`${at}.kind`, `"kind" is one of ${PLACE_KINDS.map((k) => `"${k}"`).join(", ")}.`);
+    else if (o.kind === "signature") signing.add(o.signer);
+    w.int(o, "page", at, 1, 1000);
+    for (const k of ["x", "y", "w", "h"]) {
+      const v = o[k];
+      if (!isInt(v) || v < 0 || v > 20000) w.say(`${at}.${k}`, `"${k}" is a whole number of points from 0, as the upload's spots give it.`);
+    }
+    if (typeof o.w === "number" && o.w < 8) w.say(`${at}.w`, "A place is at least 8 points wide.");
+    if (typeof o.h === "number" && o.h < 6) w.say(`${at}.h`, "A place is at least 6 points high.");
+  });
+  signers.forEach((id, i) => {
+    if (typeof id === "string" && !signing.has(id)) w.say(`signers[${i}]`, `${id} has no place to sign on the form. Give them a place of kind "signature".`);
+  });
 }
 
 /** Rules that span parts: ids are used once, and each group of choice lines
