@@ -14,8 +14,10 @@ import { draftToDoc, fileSealKey, memoryMailer, mailCodeSender, sha256, SigningS
 import { check } from "@yesdoc/schema";
 import { verifyPdf } from "@yesdoc/verify";
 
-import { CODES_PER_HOUR, createApp } from "../src/app.ts";
+import { CODES_PER_HOUR, createApp, OPEN_SENDS_PER_SENDER_PER_HOUR } from "../src/app.ts";
+import { SCHEMA_ID } from "../src/agents.ts";
 import { memoryDocIndex } from "../src/docs.ts";
+import { memoryWaitingSends } from "../src/sends.ts";
 import { docToDraft, fieldsOf, readDraft, sampleDoc, sampleFields } from "../src/draft-form.ts";
 
 const KEY = "a-long-business-key";
@@ -26,7 +28,7 @@ const sealKey = fileSealKey({ dir: join(home, "key") });
 
 const mark = JSON.stringify([[[10, 10], [200, 120], [400, 40]]]);
 
-async function start(t: { after(fn: () => unknown): void }, options: { demo?: boolean; connector?: boolean } = {}) {
+async function start(t: { after(fn: () => unknown): void }, options: { demo?: boolean; openSend?: boolean; connector?: boolean } = {}) {
   const store = new SqliteStore(":memory:");
   const mailer = memoryMailer();
   const clock = { t: Date.parse("2026-12-01T18:00:00Z") };
@@ -52,6 +54,7 @@ async function start(t: { after(fn: () => unknown): void }, options: { demo?: bo
     publicUrl: base,
     demo: options.demo ?? false,
     links: options.demo ? undefined : { mailer, from },
+    openSend: options.openSend ? { sends: memoryWaitingSends() } : undefined,
     now,
     log: () => {},
   });
@@ -572,6 +575,103 @@ test("after signing, the business invoices and records the payment, and the same
   page = await (await get(`/d/${docId}`)).text();
   assert.match(page, /Continue to sign the change/);
   assert.match(page, /Invoices and payments/);
+});
+
+test("an agent finds what this install is, the schema at its address, and a sample that passes it", async (t) => {
+  const { base, get } = await start(t);
+  const llms = await get("/llms.txt");
+  assert.match(llms.headers.get("content-type")!, /^text\/plain/);
+  const text = await llms.text();
+  assert.match(text, /^# yesdoc\n\n> /);
+  assert.ok(text.includes(`${base}/agents.md`) && text.includes(SCHEMA_ID));
+  // An install that takes no sends from outside doesn't tell an agent it does.
+  assert.doesNotMatch(text + (await (await get("/agents.md")).text()), /\/api\/send/);
+
+  const schema = (await (await get("/schema/v1.json")).json()) as any;
+  assert.equal(schema.$id, SCHEMA_ID);
+  const sample = (await (await get("/sample.json")).json()) as any;
+  assert.deepEqual(check({ ...sample, id: "sample" }), []);
+
+  // Only the front page may be listed by a search engine. A document's page never is.
+  assert.doesNotMatch(await (await get("/")).text(), /noindex/);
+  assert.match(await (await get("/check")).text(), /noindex/);
+  assert.match(await (await get("/robots.txt")).text(), /Allow: \/llms\.txt\n[^]*Disallow: \/\n/);
+  assert.equal((await fetch(`${base}/api/send`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status, 404);
+});
+
+test("a send with no account waits for its sender, who confirms it by email before the signer hears anything", async (t) => {
+  const { base, get, post, mailer, lastCode } = await start(t, { openSend: true });
+  const send = (body: unknown) => fetch(`${base}/api/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  assert.match(await (await get("/agents.md")).text(), /POST http:\/\/127\.0\.0\.1:\d+\/api\/send/);
+
+  // What is wrong comes back as a list an agent can fix from.
+  const doc = sampleDoc("2026-12-01");
+  const bad = structuredClone(doc) as any;
+  bad.parts[2].items[0].unitCents = "450";
+  let answer = await send({ document: bad });
+  assert.equal(answer.status, 400);
+  assert.match(((await answer.json()) as any).problems[0].at, /^parts\[2\]\.items\[0\]\.unitCents$/);
+  answer = await send({ document: { ...doc, from: { name: "Dana Okafor Realty" } } });
+  assert.equal(((await answer.json()) as any).problems[0].at, "from.email");
+  assert.equal((await send(doc)).status, 400);
+  assert.equal(mailer.sent.length, 0);
+
+  // A good one is kept, and only the sender is emailed.
+  answer = await send({ document: { ...doc, id: "ignored" } });
+  assert.equal(answer.status, 202);
+  const waiting = (await answer.json()) as any;
+  assert.equal(waiting.status, "awaiting_sender");
+  assert.equal(waiting.demoConfirm, undefined);
+  assert.doesNotMatch(JSON.stringify(waiting), /dana@example\.com|\/confirm\//);
+  assert.equal(mailer.sent.length, 1);
+  assert.equal(mailer.sent[0]!.to, "dana@example.com");
+  const confirm = /\/confirm\/[\w-]{22}/.exec(mailer.sent[0]!.text)![0];
+  const statusPath = new URL(waiting.statusUrl).pathname;
+  assert.equal(((await (await get(statusPath)).json()) as any).status, "awaiting_sender");
+  // The caller's token cannot confirm, and reading the confirm page sends nothing.
+  assert.equal((await get(statusPath.replace("/api/send/", "/confirm/"))).status, 404);
+  const over = await (await get(confirm)).text();
+  assert.match(over, /Send it/);
+  assert.match(over, /Premium package with video and a floor plan/);
+  assert.match(over, /\$472\.50/);
+  assert.equal(mailer.sent.length, 1);
+
+  // The sender presses Send it: the document exists and the signer is emailed its link.
+  assert.equal((await post(confirm, {})).status, 303);
+  assert.equal((await post(confirm, {})).status, 303);
+  assert.equal(mailer.sent.length, 2);
+  assert.equal(mailer.sent[1]!.to, "sam@example.com");
+  const sent = (await (await get(statusPath)).json()) as any;
+  assert.equal(sent.status, "sent");
+  assert.ok(mailer.sent[1]!.text.includes(sent.page));
+  assert.match(await (await get(confirm)).text(), /Sent\./);
+  const data = (await (await get(new URL(sent.data).pathname)).json()) as any;
+  assert.equal(data.status, "open");
+  assert.equal(data.document.title, doc.title);
+
+  // And it signs like any other document.
+  const docPath = new URL(sent.page).pathname;
+  const answers = { picked: "1", rev: "1", "group.Package": "pkg-standard", "choice.open-house": "no", "field.list-date": "2026-12-10", "field.keys": "2", "ack.ack-costs": "1" };
+  assert.equal((await post(`${docPath}/freeze`, answers)).status, 303);
+  const code = await post(`${docPath}/code`, { n: "1" });
+  const challenge = new URL(code.headers.get("location")!, base).searchParams.get("c")!;
+  assert.equal((await post(`${docPath}/sign`, { challenge, code: lastCode(), name: "Sam Rivera", mark, agree: "1" })).headers.get("location"), `${docPath}?signed=1`);
+
+  // One sender address can only start so many in an hour.
+  for (let i = 1; i < OPEN_SENDS_PER_SENDER_PER_HOUR; i++) assert.equal((await send({ document: doc })).status, 202);
+  assert.equal((await send({ document: doc })).status, 429);
+});
+
+test("a send nobody confirms runs out, and demo mode hands the confirm link back", async (t) => {
+  const { base, get, post, clock } = await start(t, { demo: true, openSend: true });
+  const answer = await fetch(`${base}/api/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ document: sampleDoc("2026-12-01") }) });
+  const waiting = (await answer.json()) as any;
+  const confirm = new URL(waiting.demoConfirm).pathname;
+  assert.equal((await get(confirm)).status, 200);
+  clock.t += 49 * 60 * 60 * 1000;
+  assert.equal((await get(confirm)).status, 404);
+  assert.equal((await post(confirm, {})).status, 404);
+  assert.equal((await get(new URL(waiting.statusUrl).pathname)).status, 404);
 });
 
 test("the connector: an assistant reads and proposes over MCP, and only a person sends", async (t) => {

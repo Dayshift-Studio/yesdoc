@@ -97,9 +97,12 @@ The log names follow the node kinds in `docs/product.md` (sent, revised, signed)
 | --- | --- | --- |
 | The business | The business key (`YESDOC_BUSINESS_KEY`), kept as a cookie | Create, revise, list documents, read a document's log, email the link again |
 | A link holder | The document's address, `/d/<id>`, 128 random bits | Read the draft in force, preview picks, freeze, ask for a code, sign, download the version PDFs and the sealed PDF |
-| Anyone | | The check page |
+| Anyone | | The check page, and what the install says to agents: `/llms.txt`, `/agents.md`, `/schema/v1.json`, `/sample.json` |
+| Anyone, where `YESDOC_OPEN_SEND=1` | | Post a document to `/api/send`. It waits, and nothing reaches the signer |
+| The sender of a waiting send | The link emailed to `from.email`, 128 random bits | Read the waiting document over and send it |
 
 - **The link is not the signature.** Signing needs the code, which goes to the address the business set. The signer's page only ever shows that address masked.
+- **A send with no account proves the sender by email.** `POST /api/send` checks the document and emails `from.email` a link; the document exists, and the signer is emailed, only when the sender opens it and presses Send it (a POST, so a mail scanner that opens links sends nothing). The caller gets a different token that can only ask how the send is doing. Capped at 5 an hour per sender address and 200 an hour per install; a waiting send runs out after 48 hours. Revising, change orders and invoices for these documents still need the business side: sign-in per business comes with the connector.
 - **A link holder can make the host send email,** so freezes are capped at 20 and codes at 10 per document per hour, on top of the service's 5 codes per version. The counts come from the log.
 - **Pages work without scripts** except two: drawing the signature, and the check page. Picks post as a plain form and the server works out every total; the script only swaps the fresh numbers in.
 - **The check page runs `packages/verify` in the browser.** The server hands out the same source with the types taken off. The file is never uploaded: only its SHA-256 is sent to the lookup, which answers with the version and the time (rule 10).
@@ -131,7 +134,7 @@ Not built here yet: declining, asking the business a question, several businesse
 - [x] The PDF is drawn from frozen parts (`FrozenDoc`), so choices, fields and ticked statements are on the signed pages.
 - [x] The demo's live page is drawn from parts: the reader picks, fills in and ticks in place, sees how many things are left, and a refused answer is named under its part while the rest are kept.
 - [x] The business side can write or revise a document as parts (JSON, the way an agent would), with every problem listed.
-- [ ] Give the schema file an `$id` once it has a public address.
+- [x] The schema file has its `$id`: `https://yesdoc.dev/schema/v1.json`. Every install serves it at `/schema/v1.json`.
 
 What is left of the target demo is slice 5 (the stages after signing).
 

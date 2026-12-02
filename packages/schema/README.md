@@ -2,7 +2,7 @@
 
 The parts a yesdoc document is made of, and a checker whose errors say what to fix. MIT, no dependencies. It runs in a browser, on a server or in an agent's sandbox.
 
-- [`yesdoc.schema.json`](yesdoc.schema.json) is the document as JSON Schema (2020-12), for any tool or agent that reads one.
+- [`yesdoc.schema.json`](yesdoc.schema.json) is the document as JSON Schema (2020-12), for any tool or agent that reads one. Its permanent address is `https://yesdoc.dev/schema/v1.json`.
 - `check(doc)` returns a list of problems. An empty list means the document is valid.
 - `changes(before, after)` tells what changed between two revisions as plain sentences, such as `"Staging" is now $250.00 each, was $300.00.`, each with the id of the part or line it is about.
 - `checkAnswers(doc, answers, { complete })` checks what a reader picked and filled in against what the sender allowed. With `complete`, it also lists what is still to answer before signing.

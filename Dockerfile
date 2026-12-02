@@ -9,6 +9,7 @@ ENV NODE_ENV=production \
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages/core/package.json packages/core/
+COPY packages/schema/package.json packages/schema/
 COPY packages/verify/package.json packages/verify/
 COPY apps/demo/package.json apps/demo/
 RUN npm ci --omit=dev && npm cache clean --force

@@ -67,6 +67,8 @@ export type PageOptions = {
   wide?: boolean;
   /** The same page as data, for an agent to read. */
   data?: string;
+  /** Search engines may list this page. Only pages that say nothing about any document. */
+  index?: boolean;
 };
 
 export function page(options: PageOptions): string {
@@ -84,7 +86,7 @@ export function page(options: PageOptions): string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex">
+${options.index ? html`<link rel="alternate" type="text/markdown" href="/llms.txt" title="For AI agents">` : html`<meta name="robots" content="noindex">`}
 <meta name="referrer" content="no-referrer">
 <title>${options.title} · yesdoc</title>
 <link rel="stylesheet" href="/static/style.css">
