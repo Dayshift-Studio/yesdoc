@@ -391,3 +391,16 @@ dl.facts dd { margin: 0; }
 @media print {
   .change-answer, .sign-here { display: none; }
 }
+
+/* A change order asks for its signature under the change itself, as part of the document. */
+.agree-change { margin: 1.2rem 0 0; padding: .2rem 0 .2rem 1rem; border-left: 4px solid var(--ink); }
+.agree-change p { margin: 0 0 .4rem; }
+.agree-change ul { margin: .2rem 0 .5rem; padding-left: 1.2rem; }
+.agree-change .removed { color: var(--soft); }
+.agree-row { display: flex; flex-wrap: wrap; gap: .8rem; align-items: center; justify-content: space-between; margin-top: .6rem; }
+.agree-row p { margin: 0; flex: 1 1 16rem; font-size: .9rem; }
+.sign-here .agree-change { margin: 0 0 1.2rem; }
+.agreed-change { margin: 1rem 0; padding-left: 1rem; border-left: 4px solid var(--yes); }
+.agreed-change ul { margin: .2rem 0 .4rem; padding-left: 1.2rem; }
+.ask.answered .asked > span, .ask.answered .answer.ticked > span { flex: 1; }
+@media print { .agree-row button { display: none; } }

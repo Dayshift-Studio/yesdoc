@@ -777,6 +777,25 @@ export function livePage(options: {
   // A part with notes from the reader's assistant is laid out with them beside it.
   const noted = doc.parts.map((part) => options.assistant?.beside(part.id));
   const laid = parts.map((drawn, i) => (noted[i] ? html`<div class="noted" id="note-${doc.parts[i]!.id}"><div class="noted-part">${drawn}</div>${noted[i]}</div>` : drawn));
+  // A change order asks for its signature right under the last thing it changes: the same document, the change marked in place, one button.
+  const touched = (part: Doc["parts"][number]) => marks.has(part.id) || (part.kind === "lines" && part.items.some((item) => marks.has(item.id)));
+  const agreeAt = order ? doc.parts.findLastIndex(touched) : -1;
+  const agree = order
+    ? html`<section class="agree-change" id="change" aria-label="Change order ${order.k}">
+        <p><strong>${doc.from.name} is asking to change what you signed.</strong> ${order.notes.map((n) => n.note).join(" ")}</p>
+        ${
+          order.changes.length
+            ? html`<ul class="changes">${order.changes.map((c) => html`<li class="${c.change}">${c.say}</li>`)}</ul>`
+            : html`<p>Nothing in the document itself reads differently.</p>`
+        }
+        ${hasLines(doc) ? html`<p>The total you signed was <strong>${money(order.wasTotalCents, currency)}</strong>. With the change it is <strong>${money(shown.totalCents, currency)}</strong>.</p>` : ""}
+        <div class="agree-row">
+          <p>Nothing changes unless you agree. Until then, <a href="/d/${state.docId}/signed/${order.since}.pdf">version ${order.since}, which you signed</a>, stands.</p>
+          <button formmethod="post" formaction="/d/${state.docId}/freeze">Agree and sign</button>
+        </div>
+      </section>`
+    : html``;
+  if (order) laid.splice(agreeAt + 1, 0, agree);
   const canPick = allItems.some((item) => (item.kind ?? "fixed") !== "fixed" || item.qtyRange);
   const asks = doc.parts.filter((part) => part.kind === "choice" || part.kind === "field" || part.kind === "acknowledge").length;
   const todo = view.todo.length;
@@ -784,20 +803,6 @@ export function livePage(options: {
   return html`<article class="paper ${noted.some(Boolean) ? "has-notes" : ""}">
     ${docHeader(doc, order ? `change order ${order.k}` : state.rev > 1 ? `revision ${state.rev}` : "not signed yet")}
     ${options.assistant?.panel ?? ""}
-    ${
-      order
-        ? html`<section class="notice info whats-new" aria-label="Change order">
-            <p><strong>${doc.from.name} is asking to change what you signed.</strong> ${order.notes.map((n) => n.note).join(" ")}</p>
-            ${
-              order.changes.length
-                ? html`<ul class="changes">${order.changes.map((c) => html`<li class="${c.change}">${c.say}</li>`)}</ul>`
-                : html`<p>Nothing in the document itself reads differently.</p>`
-            }
-            ${hasLines(doc) ? html`<p>The total you signed was <strong>${money(order.wasTotalCents, currency)}</strong>. The new total is shown below.</p>` : ""}
-            <p>Nothing changes unless you sign this. Until then, <a href="/d/${state.docId}/signed/${order.since}.pdf">version ${order.since}, which you signed</a>, stands.</p>
-          </section>`
-        : ""
-    }
     ${
       changed
         ? html`<section class="notice info whats-new" aria-label="What changed">
@@ -818,7 +823,10 @@ export function livePage(options: {
       <input type="hidden" name="rev" value="${state.rev}">
       ${laid}
       ${canPick ? html`<p class="update"><button class="quiet" data-update formnovalidate>Update the total</button></p>` : ""}
-      <div class="next">
+      ${
+        order
+          ? ""
+          : html`<div class="next">
         <div>
           <p id="todo" aria-live="polite">${
             asks === 0
@@ -829,8 +837,9 @@ export function livePage(options: {
           }</p>
           <p>${canPick && asks === 0 ? "Happy with your choices? " : ""}You sign right here, on this page, and you can change an answer until you do. Nothing is signed until you enter a code and sign.</p>
         </div>
-        <button formmethod="post" formaction="/d/${state.docId}/freeze">${order ? "Continue to sign the change" : "Continue to sign"}</button>
-      </div>
+        <button formmethod="post" formaction="/d/${state.docId}/freeze">Continue to sign</button>
+      </div>`
+      }
     </form>
     ${
       state.invoices.length
@@ -847,8 +856,11 @@ export function livePage(options: {
 /** A frozen version drawn on the page the way the reader left it: the same
  * parts in the same places as the live page, with the answers in ink. With
  * `changeHref`, each answer has a way back to change it. */
-function settled(frozen: FrozenDoc, changeHref?: string): Html {
+function settled(frozen: FrozenDoc, changeHref?: string, changes: Change[] = []): Html {
   const currency = frozen.currency;
+  const marks = new Map<string, "New" | "Changed">();
+  for (const one of changes) if (one.change !== "removed" && marks.get(one.at) !== "New") marks.set(one.at, one.change === "added" ? "New" : "Changed");
+  const mark = (id: string) => (marks.has(id) ? html` <em class="changed">${marks.get(id)}</em>` : html``);
   const change = (id?: string) => (changeHref ? html` <a class="change-answer" href="${changeHref}${id ? `#p-${id}` : ""}">Change</a>` : html``);
   const lastLines = frozen.parts.findLast((part) => part.kind === "lines");
   const taxRate = (frozen.taxBps / 100).toFixed(2).replace(/\.?0+$/, "");
@@ -860,17 +872,17 @@ function settled(frozen: FrozenDoc, changeHref?: string): Html {
   return html`${frozen.parts.map((part) => {
     switch (part.kind) {
       case "heading":
-        return html`<h2 class="part-heading">${part.text}</h2>`;
+        return html`<h2 class="part-heading">${part.text}${mark(part.id)}</h2>`;
       case "text":
-        return html`<div class="part-text">${paragraphs(part.text)}</div>`;
+        return html`<div class="part-text ${marks.has(part.id) ? "flagged" : ""}">${marks.has(part.id) ? html`<p class="flag">${mark(part.id)}</p>` : ""}${paragraphs(part.text)}</div>`;
       case "notice":
-        return html`<p class="required-notice">${part.text}</p>`;
+        return html`<p class="required-notice">${part.text}${mark(part.id)}</p>`;
       case "lines":
         return html`${part.title ? html`<h3 class="lines-title">${part.title}</h3>` : ""}
           <ul class="items">
             ${part.lines.map(
               (line) => html`<li class="item">
-                <span class="what"><span class="text">${line.text}</span>${line.qty === 1 && !line.unit ? "" : html`<span class="detail">${line.qty}${line.unit ? ` ${line.unit}` : ""} at ${money(line.unitCents, currency)} each</span>`}</span>
+                <span class="what"><span class="text">${line.text}${mark(line.id)}</span>${line.qty === 1 && !line.unit ? "" : html`<span class="detail">${line.qty}${line.unit ? ` ${line.unit}` : ""} at ${money(line.unitCents, currency)} each</span>`}</span>
                 <span class="amount">${money(line.cents, currency)}</span>
               </li>`,
             )}
@@ -880,18 +892,18 @@ function settled(frozen: FrozenDoc, changeHref?: string): Html {
           ${part === lastLines ? totals : ""}`;
       case "choice":
         return html`<div class="ask answered">
-          <p class="asked">${part.ask}${change(part.id)}</p>
+          <p class="asked"><span>${part.ask}${mark(part.id)}</span>${change(part.id)}</p>
           <p class="answer">${part.picked.text}</p>
           ${part.left.length ? html`<p class="hint">Not chosen: ${part.left.map((option) => option.text).join("; ")}</p>` : ""}
         </div>`;
       case "field":
         return html`<div class="ask answered">
-          <p class="asked">${part.ask}${change(part.id)}</p>
+          <p class="asked"><span>${part.ask}${mark(part.id)}</span>${change(part.id)}</p>
           ${part.value === undefined ? html`<p class="hint">Left blank</p>` : html`<p class="answer">${String(part.value)}</p>`}
         </div>`;
       case "acknowledge":
         return html`<div class="ask answered ack">
-          <p class="answer ticked">${part.text}${change(part.id)}</p>
+          <p class="answer ticked"><span>${part.text}${mark(part.id)}</span>${change(part.id)}</p>
         </div>`;
     }
   })}`;
@@ -910,6 +922,8 @@ export function signPage(options: {
   info?: string;
   /** What the reader's own assistant flagged, shown once more before they sign. */
   assistant?: Html;
+  /** For a change order: what it changes, so each change is marked where it is. */
+  changes?: Change[];
 }): Html {
   const { frozen, state } = options;
   const id = state.docId;
@@ -920,19 +934,19 @@ export function signPage(options: {
   return html`<article class="paper">
     ${docHeader(frozen, order ? `change order ${order.k}, ready to sign` : "ready to sign")}
     ${options.assistant ?? ""}
-    ${
-      order
-        ? html`<section class="notice info whats-new" aria-label="Change order">
-            <p><strong>${frozen.from.name} is asking to change what you signed.</strong> ${order.note}</p>
-            ${order.changes.length ? html`<ul class="changes">${order.changes.map((say) => html`<li>${say}</li>`)}</ul>` : html`<p>Nothing in the document itself reads differently.</p>`}
-            ${hasLines(frozen) ? html`<p>The total you signed was <strong>${money(order.wasTotalCents, frozen.currency)}</strong>. With the change it is <strong>${money(frozen.totalCents, frozen.currency)}</strong>.</p>` : ""}
-            <p>Nothing changes unless you sign this. Until then, <a href="/d/${id}/signed/${order.since}.pdf">version ${order.since}, which you signed</a>, stands.</p>
-          </section>`
-        : ""
-    }
-    ${settled(frozen, `/d/${id}?edit=1`)}
+    ${settled(frozen, `/d/${id}?edit=1`, options.changes)}
     <section class="sign-here" id="sign">
       <h2>${order ? `Sign change order ${order.k}` : "Sign"}</h2>
+      ${
+        order
+          ? html`<div class="agree-change">
+              <p><strong>${frozen.from.name} is asking to change what you signed.</strong> ${order.note}</p>
+              ${order.changes.length ? html`<ul class="changes">${order.changes.map((say) => html`<li>${say}</li>`)}</ul>` : html`<p>Nothing in the document itself reads differently.</p>`}
+              ${hasLines(frozen) ? html`<p>The total you signed was <strong>${money(order.wasTotalCents, frozen.currency)}</strong>. With the change it is <strong>${money(frozen.totalCents, frozen.currency)}</strong>.</p>` : ""}
+              <p>Nothing changes unless you sign this. Until then, <a href="/d/${id}/signed/${order.since}.pdf">version ${order.since}, which you signed</a>, stands.</p>
+            </div>`
+          : ""
+      }
       ${notice("info", options.info)}${notice("error", options.error)}
       ${
         options.challengeId
@@ -976,6 +990,15 @@ export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSi
     <section class="signed-by">
       <p class="sig">${options.signedBy ?? frozen.signers[0]?.name ?? ""}</p>
       <p>Signed ${when(signed.at)} · <a href="${pdf}">Sealed PDF, version ${signed.n}</a></p>
+      ${
+        frozen.change
+          ? html`<div class="agreed-change">
+              <p><strong>Change order ${frozen.change.k}, agreed ${when(signed.at)}.</strong> ${frozen.change.note}</p>
+              ${frozen.change.changes.length ? html`<ul class="changes">${frozen.change.changes.map((say) => html`<li>${say}</li>`)}</ul>` : ""}
+              <p class="hint">Before it, <a href="/d/${state.docId}/signed/${frozen.change.since}.pdf">version ${frozen.change.since}</a> was the agreement.</p>
+            </div>`
+          : ""
+      }
     </section>
     ${
       state.invoices.length
