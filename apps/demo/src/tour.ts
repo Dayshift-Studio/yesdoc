@@ -7,7 +7,9 @@
 // real agreement (previewDoc, freezeDoc, the schedule). Nothing is stored, no
 // code is emailed and nothing is sealed: signing here is for show.
 
-import { consent, freezeDoc, obligations, nextSays, previewDoc, PickError, type Answers, type Doc } from "@yesdoc/core";
+import { deflateRawSync, inflateRawSync } from "node:zlib";
+
+import { addSignaturePage, checkMark, consent, drawVersion, freezeDoc, obligations, nextSays, previewDoc, PickError, sha256, type Answers, type Doc, type Mark } from "@yesdoc/core";
 
 import { agreementView, type AgreementView } from "./agreement-view.ts";
 import { examples } from "./examples.ts";
@@ -31,17 +33,30 @@ const NOTES: AgreementView["notes"] = {
   },
 };
 
+/** The parts left out on the front page, so the sample fits on a screen or two. */
+const LEFT_OUT = new Set(["intro", "h-day", "guests", "h-terms", "terms"]);
+
 function bookingOf(today: string): Doc {
   const found = examples(today).find((one) => one.slug === "photography-booking");
   if (!found) throw new Error("The photography booking example is missing.");
-  return { ...(found.doc as Doc), id: "tour-photography-booking" } as Doc;
+  const full = found.doc as Doc;
+  const parts = (full.parts as any[])
+    .filter((part) => !LEFT_OUT.has(part.id))
+    .map((part) =>
+      part.kind === "lines"
+        ? { ...part, title: undefined, items: part.items.filter((item: any) => item.id !== "extra-hours").map((item: any) => (item.features ? { ...item, features: item.features.slice(0, 2) } : item)) }
+        : part.kind === "schedule"
+          ? { ...part, steps: part.steps.filter((step: any) => step.id !== "delivery") }
+          : part,
+    );
+  return { ...full, id: "tour-photography-booking", parts } as Doc;
 }
 
 /** The viewer has nothing to type: the sample comes answered, and signing fills itself in. */
 function startAnswers(today: string): Answers {
   const day = new Date(`${today}T12:00:00Z`);
   day.setUTCDate(day.getUTCDate() + 240);
-  return { group: { Coverage: "pkg-full" }, field: { "wedding-date": day.toISOString().slice(0, 10), venue: "The Old Mill", guests: 160 } } as Answers;
+  return { group: { Coverage: "pkg-full" }, field: { "wedding-date": day.toISOString().slice(0, 10), venue: "The Old Mill", } } as Answers;
 }
 
 const SIGNER = "Alex Kim";
@@ -62,7 +77,23 @@ function signatureStrokes(): number[][][] {
 
 const clean = (value: unknown): Answers => (value && typeof value === "object" && !Array.isArray(value) ? (value as Answers) : {});
 
-function viewOf(doc: Doc, answers: Answers, o: { signedOn?: string; today: string; first?: true }): AgreementView {
+/** The signed sample, packed into its PDF's address: nothing is kept, so the address carries it. */
+type Signed = { answers: Answers; name: string; mark: Mark; on: string };
+
+/** At most this many points of the drawn mark travel in the address. */
+const MOST_POINTS = 400;
+
+function thin(mark: Mark): Mark {
+  const points = mark.reduce((sum, stroke) => sum + stroke.length, 0);
+  const every = Math.max(1, Math.ceil(points / MOST_POINTS));
+  return mark.map((stroke) => stroke.filter((_, i) => i % every === 0 || i === stroke.length - 1)).slice(0, 60);
+}
+
+function pdfUrlOf(signed: Signed): string {
+  return `/tour/pdf?d=${deflateRawSync(Buffer.from(JSON.stringify(signed))).toString("base64url")}`;
+}
+
+function viewOf(doc: Doc, answers: Answers, o: { signedOn?: string; today: string; first?: true; signed?: Signed }): AgreementView {
   const { ack: _ack, ...given } = answers;
   const shown = previewDoc(doc, o.signedOn ? answers : given, 1);
   const ticks = shown.todo.filter((p) => p.at.startsWith("ack."));
@@ -84,6 +115,7 @@ function viewOf(doc: Doc, answers: Answers, o: { signedOn?: string; today: strin
     signUrl: "/guides/photography-booking",
     ...(o.signedOn ? { closed } : { sign: { rev: 1 } }),
     ...(o.first ? { demoFill: true as const } : {}),
+    ...(o.signed ? { signedBy: { name: o.signed.name, on: o.signed.on, mark: o.signed.mark }, pdfUrl: pdfUrlOf(o.signed) } : {}),
   });
 }
 
@@ -112,9 +144,51 @@ export function tourCall(name: unknown, args: Record<string, unknown>, today: st
     case "card_sign": {
       if (String(args.code ?? "").replace(/\s/g, "") !== TOUR_CODE) return said(`That code is not right. Here it is always ${TOUR_CODE}.`, { code: "code_wrong" }, true);
       const answers = clean(args.answers);
-      return said("Signed. Thank you.", { ok: true, signed: true, say: "Signed. On a real agreement both of you now get a sealed copy.", view: viewOf(doc, answers, { signedOn: today, today }) });
+      let mark: Mark;
+      try {
+        mark = thin(checkMark(args.mark));
+      } catch {
+        return said("Draw your signature in the box.", undefined, true);
+      }
+      const name = String(args.name ?? "").trim().slice(0, 200) || SIGNER;
+      const signed: Signed = { answers, name, mark, on: today };
+      return said("Signed. Thank you.", { ok: true, signed: true, say: "Signed. On a real agreement both of you now get a sealed copy.", view: viewOf(doc, answers, { signedOn: today, today, signed }) });
     }
     default:
       return said("This sample answers only what the card asks.", undefined, true);
   }
+}
+
+/** The sample's signed PDF, drawn by the same code as a real one, from what its address carries. Not sealed. */
+export async function tourPdf(packed: string, today: string): Promise<Uint8Array | undefined> {
+  let signed: Signed;
+  try {
+    const raw = JSON.parse(inflateRawSync(Buffer.from(packed, "base64url"), { maxOutputLength: 64 * 1024 }).toString("utf8"));
+    signed = { answers: clean(raw.answers), name: String(raw.name ?? SIGNER).slice(0, 200), mark: checkMark(raw.mark), on: /^\d{4}-\d{2}-\d{2}$/.test(String(raw.on)) ? String(raw.on) : today };
+  } catch {
+    return undefined;
+  }
+  const doc = bookingOf(today);
+  let made: ReturnType<typeof freezeDoc>;
+  try {
+    made = freezeDoc(doc, signed.answers, 1);
+  } catch {
+    return undefined;
+  }
+  const shown = await drawVersion(made.frozen, made.fingerprint);
+  const pages = await addSignaturePage(shown, {
+    title: made.frozen.title,
+    n: 1,
+    versionFingerprint: made.fingerprint,
+    shownPdfSha256: sha256(shown),
+    // Saved without object streams, so each page is a plain "/Type /Page" object.
+    shownPages: (Buffer.from(shown).toString("latin1").match(/\/Type\s*\/Page(?![s\w])/g) ?? []).length,
+    signatures: [{ signerName: made.frozen.signers[0]?.name ?? signed.name, typedName: signed.name, proof: "A sample on the YesDoc front page. No code was sent.", signedAt: `${signed.on}T12:00:00Z`, mark: signed.mark }],
+    consent: consent(made.frozen),
+    logHead: "sample",
+    logLength: 0,
+    sealedBy: undefined,
+    demo: true,
+  });
+  return pages.save({ useObjectStreams: false });
 }

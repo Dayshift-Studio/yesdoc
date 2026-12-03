@@ -649,8 +649,14 @@ test("an agent finds what this install is, the schema at its address, and a samp
   const answers = { field: { "wedding-date": "2099-06-12", venue: "The Old Mill" }, ack: { "ack-cancel": true } };
   assert.match((await call("card_start_signing", { answers })).structuredContent.signing.consent, /^I agree to Wedding photography booking/);
   assert.equal((await call("card_sign", { code: "000000", answers })).isError, true);
-  const signed = await call("card_sign", { code: "246810", answers });
+  assert.equal((await call("card_sign", { code: "246810", answers })).isError, true, "no signature drawn");
+  const signed = await call("card_sign", { code: "246810", answers, name: "Alex Kim", mark: [[[10, 10], [200, 150], [400, 60]]] });
   assert.match(signed.structuredContent.view.closed, /This agreement is signed\. Next: Deposit/);
+  assert.equal(signed.structuredContent.view.signedBy.name, "Alex Kim");
+  const paper = await get(signed.structuredContent.view.pdfUrl);
+  assert.equal(paper.headers.get("content-type"), "application/pdf");
+  assert.match(Buffer.from(await paper.arrayBuffer()).subarray(0, 5).toString(), /^%PDF-/);
+  assert.equal((await get("/tour/pdf?d=nonsense")).status, 400);
 
   // Only the front page may be listed by a search engine. A document's page never is.
   assert.doesNotMatch(await (await get("/")).text(), /noindex/);

@@ -154,7 +154,7 @@ function tourSection(): Html {
     </div>
     <div class="tour-side">
       <p class="tour-what">This is the real thing.</p>
-      <p>It's the same card that shows up in Claude or ChatGPT when someone opens a YesDoc link with their assistant. Try it:</p>
+      <p>It's the same card that shows up in the chat when someone opens a YesDoc link with their own AI. Try it:</p>
       <ul>
         <li>Switch packages and watch the total and the deposit follow.</li>
         <li>Tick the album, and a question about its cover appears.</li>
@@ -225,8 +225,8 @@ function chatSection({ connector, publicUrl }: SiteFacts): Html {
     <div class="wrap split">
       <div class="lede">
         <h2>You write it in your chat. They answer it in theirs.</h2>
-        <p>Ask Claude or ChatGPT for an agreement the way you would ask a colleague. The draft shows up in the chat as the real document, with every option your client will see, and you can try their choices before it goes.</p>
-        <p>Your assistant can propose. Only you can send. Nothing reaches a client until you’ve read it. The email they get has a button to open it in their own Claude or ChatGPT, or they can answer it on the page.</p>
+        <p>Ask the AI you already use for an agreement, the way you would ask a colleague. The draft shows up in the chat as the real document, with every option your client will see, and you can try their choices before it goes.</p>
+        <p>Your assistant can propose. Only you can send. Nothing reaches a client until you’ve read it. The email they get has a button to open it with their own AI, or they can answer it on the page.</p>
         ${
           connector
             ? html`<p class="address-line">Connector address <code>${publicUrl}/mcp</code></p>`
@@ -334,7 +334,7 @@ function agentSignSection(): Html {
         <p class="from">Northside Office</p>
         <p class="preview-title">Paper supplies, December <span>$126.00</span></p>
         <p class="sig">For Maya Chen,<br>by their agent</p>
-        <p class="mark-meta">Signed by Claude under a standing permission Maya Chen signed, which <strong class="wordmark">YesDoc</strong> checked first. She can undo it until tomorrow.</p>
+        <p class="mark-meta">Signed by Maya's agent under a standing permission Maya Chen signed, which <strong class="wordmark">YesDoc</strong> checked first. She can undo it until tomorrow.</p>
         <div class="limits">
           <p>Maya’s limits</p>
           <ul>
@@ -356,7 +356,7 @@ function compareSection(): Html {
     ["Payment dates", "Typed in by hand, and wrong when the date moves", "Worked out from the total and the date they give"],
     ["Signing", "Open a PDF and hunt for the boxes", "Sign on the page they just answered, and the answers settle into ink"],
     ["After signing", "A file in two inboxes", "The same link carries the change order, the invoice and the receipt, and says what is due next"],
-    ["Where it happens", "A website they have never used", "Inside the Claude or ChatGPT they already use, or on one page"],
+    ["Where it happens", "A website they have never used", "Inside whatever AI they already use, or on one page"],
     ["Your own forms", "Drag boxes onto every page", "Drop in the PDF and the places are found for each signer"],
     ["Who signs", "Always the person, at a screen", "The person, or their agent within limits they set and can take back"],
     ["Writing it", "A template you fill in by hand", "A sentence to the assistant you already use"],
@@ -449,7 +449,7 @@ function startSection({ publicUrl, openSend }: SiteFacts): Html {
       <h2>Send your first one from the chat you already have open.</h2>
       ${
         openSend
-          ? html`<p>No signup. Paste this into Claude, ChatGPT or whatever you use. You will get an email to confirm before your client hears anything.</p>
+          ? html`<p>No signup. Paste this into whatever AI or agent you use. You will get an email to confirm before your client hears anything.</p>
               <div class="prompt">
                 <p data-prompt>${prompt}</p>
                 <button type="button" data-copy>Copy the prompt</button>
@@ -465,7 +465,7 @@ function startSection({ publicUrl, openSend }: SiteFacts): Html {
 export function sitePage(facts: SiteFacts): string {
   const host = new URL(facts.publicUrl).host;
   const description =
-    "YesDoc turns an agreement into one live link. A person or an agent can write it, read it and fill it in, in Claude, ChatGPT or a browser. A person signs it, or their agent does within limits they set. After signing, the same link carries the change orders, the invoices and what is due next.";
+    "YesDoc turns an agreement into one live link. A person or an agent can write it, read it and fill it in, in whatever chat or agent they already use, or in a browser. A person signs it, or their agent does within limits they set. After signing, the same link carries the change orders, the invoices and what is due next.";
   const data = {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
@@ -519,7 +519,7 @@ ${
     <div class="wrap intro">
       <h1>Less back and forth. <span>More yes.</span></h1>
       <div class="pitch">
-        <p><strong class="wordmark">YesDoc</strong> turns an agreement into one live link. A person or an agent can write it, read it and fill it in, in Claude, ChatGPT or a browser. A person signs it, or their agent does within limits they set. After signing, the same link carries the change orders, the invoices and what is due next.</p>
+        <p><strong class="wordmark">YesDoc</strong> turns an agreement into one live link. A person or an agent can write it, read it and fill it in, in whatever chat or agent they already use, or in a browser. A person signs it, or their agent does within limits they set. After signing, the same link carries the change orders, the invoices and what is due next.</p>
         <p class="ctas">
           <a class="cta" href="#start">Send your first one</a>
         </p>

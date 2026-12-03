@@ -361,7 +361,8 @@ export type SignatureFacts = {
   consent: string;
   logHead: string;
   logLength: number;
-  sealedBy: string;
+  /** Who seals the file, or nothing for a sample that is never sealed. */
+  sealedBy: string | undefined;
   verifyUrl?: string;
   demo: boolean;
 };
@@ -453,7 +454,8 @@ export async function addSignaturePage(shown: Uint8Array, facts: SignatureFacts)
   fact(facts.form ? "Form fingerprint (SHA-256 of the PDF as uploaded, before signing)" : "Shown pages fingerprint (SHA-256 of the PDF the signer was shown)", facts.shownPdfSha256);
   fact(`Log head before ${facts.signatures.length > 1 ? "the last signature" : "signing"} (${facts.logLength} ${facts.logLength === 1 ? "entry" : "entries"})`, facts.logHead);
   pen.y -= 6;
-  text(pen, `This file is sealed by ${facts.sealedBy}. The seal makes it tamper-evident: any change after sealing shows in a PDF reader as a broken seal.${facts.verifyUrl ? ` Check it at ${facts.verifyUrl}.` : ""}`, { size: 9, color: SOFT });
+  if (facts.sealedBy) text(pen, `This file is sealed by ${facts.sealedBy}. The seal makes it tamper-evident: any change after sealing shows in a PDF reader as a broken seal.${facts.verifyUrl ? ` Check it at ${facts.verifyUrl}.` : ""}`, { size: 9, color: SOFT });
+  else text(pen, "A sample. This file is not sealed and proves nothing.", { size: 9, color: SOFT });
   // The shown pages keep the footer they were read with: nothing is drawn on them.
   footers(pen, copied.length);
   return pen.doc;
