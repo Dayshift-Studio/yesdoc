@@ -26,6 +26,7 @@ import { sqliteDocIndex } from "./src/docs.ts";
 import { sqliteOAuth } from "./src/oauth.ts";
 import { sqliteWaitingSends } from "./src/sends.ts";
 import { sqliteProposals } from "./src/proposals.ts";
+import { sqliteDrafts } from "./src/drafts.ts";
 import { sqliteReaderNotes } from "./src/notes.ts";
 
 const env = process.env;
@@ -80,6 +81,7 @@ const app = createApp({
   // With accounts on, an assistant connects by OAuth: each business signs in and allows its own.
   oauth: env.YESDOC_ACCOUNTS === "1" ? sqliteOAuth(store.db) : undefined,
   proposals: sqliteProposals(store.db),
+  drafts: sqliteDrafts(store.db),
   readerNotes: sqliteReaderNotes(store.db),
   publicUrl,
   demo,

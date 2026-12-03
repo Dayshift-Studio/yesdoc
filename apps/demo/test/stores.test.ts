@@ -9,6 +9,8 @@ import { memoryDocIndex, sqliteDocIndex, type DocIndex } from "../src/docs.ts";
 import { memoryOAuth, sqliteOAuth, type OAuthStore } from "../src/oauth.ts";
 import { holdsOAuth } from "./oauth-store.ts";
 import { memoryProposals, sqliteProposals, type Proposal, type Proposals } from "../src/proposals.ts";
+import { memoryDrafts, sqliteDrafts } from "../src/drafts.ts";
+import { holdsDrafts } from "./drafts-store.ts";
 
 const kinds: [string, () => { accounts: Accounts; docs: DocIndex; proposals: Proposals }][] = [
   ["memory", () => ({ accounts: memoryAccounts(), docs: memoryDocIndex(), proposals: memoryProposals() })],
@@ -64,6 +66,9 @@ for (const [name, make] of kinds) {
     assert.deepEqual(await proposals.waiting(10, "a1"), []);
   });
 }
+
+test("memory: drafts save only on top of the revision read", () => holdsDrafts(memoryDrafts()));
+test("sqlite: drafts save only on top of the revision read", () => holdsDrafts(sqliteDrafts(new DatabaseSync(":memory:"))));
 
 test("sqlite: lists made before accounts keep their documents, as the key holder's", async () => {
   const db = new DatabaseSync(":memory:");

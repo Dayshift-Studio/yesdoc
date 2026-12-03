@@ -699,3 +699,70 @@ export const endOAuthGrant = mutation({
     return null;
   },
 });
+
+// Agreements an assistant is building live, beside the chat.
+
+const draftRow = { id: v.string(), owner: v.string(), rev: v.number(), createdAt: v.string(), body: v.string() };
+
+export const getDraft = query({
+  args: { key: v.string(), id: v.string() },
+  handler: async (ctx, { key, id }) => {
+    guard(key);
+    const row = await ctx.db
+      .query("hostDrafts")
+      .withIndex("by_draft", (q) => q.eq("id", id))
+      .unique();
+    return row ? row.body : null;
+  },
+});
+
+export const addDraft = mutation({
+  args: { key: v.string(), draft: v.object(draftRow) },
+  handler: async (ctx, { key, draft }) => {
+    guard(key);
+    await ctx.db.insert("hostDrafts", draft);
+    return null;
+  },
+});
+
+/** Saves only on top of the revision the caller read: one transaction. */
+export const saveDraft = mutation({
+  args: { key: v.string(), id: v.string(), rev: v.number(), body: v.string() },
+  handler: async (ctx, { key, id, rev, body }) => {
+    guard(key);
+    const row = await ctx.db
+      .query("hostDrafts")
+      .withIndex("by_draft", (q) => q.eq("id", id))
+      .unique();
+    if (!row || row.rev !== rev) return false;
+    await ctx.db.patch(row._id, { rev: rev + 1, body });
+    return true;
+  },
+});
+
+/** What the person tried on the live page, kept on the draft without a new revision. */
+export const triedOnDraft = mutation({
+  args: { key: v.string(), id: v.string(), answers: v.string(), at: v.string() },
+  handler: async (ctx, { key, id, answers, at }) => {
+    guard(key);
+    const row = await ctx.db
+      .query("hostDrafts")
+      .withIndex("by_draft", (q) => q.eq("id", id))
+      .unique();
+    if (!row) return null;
+    await ctx.db.patch(row._id, { body: JSON.stringify({ ...JSON.parse(row.body), answers: JSON.parse(answers), answeredAt: at }) });
+    return null;
+  },
+});
+
+export const countDrafts = query({
+  args: { key: v.string(), owner: v.string(), since: v.string() },
+  handler: async (ctx, { key, owner, since }) => {
+    guard(key);
+    const rows = await ctx.db
+      .query("hostDrafts")
+      .withIndex("by_owner", (q) => q.eq("owner", owner).gt("createdAt", since))
+      .take(1000);
+    return rows.length;
+  },
+});

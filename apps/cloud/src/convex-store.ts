@@ -22,6 +22,7 @@ import { OWNER, type Account, type Accounts } from "@yesdoc/demo/src/accounts.ts
 import type { DocIndex } from "@yesdoc/demo/src/docs.ts";
 import type { OAuthClient, OAuthCode, OAuthGrant, OAuthStore, OAuthToken } from "@yesdoc/demo/src/oauth.ts";
 import type { Proposal, Proposals } from "@yesdoc/demo/src/proposals.ts";
+import type { Draft, Drafts } from "@yesdoc/demo/src/drafts.ts";
 import type { NoteSet, ReaderNotes } from "@yesdoc/demo/src/notes.ts";
 import type { WaitingSend, WaitingSends } from "@yesdoc/demo/src/sends.ts";
 
@@ -171,6 +172,19 @@ export class ConvexStore implements Store {
       get: async (id) => read(await this.ask<Kept | null>("getProposal", { id })),
       waiting: async (limit, owner) => (await this.ask<Kept[]>("waitingProposals", { limit, owner })).map((row) => read(row)!),
       settle: (id, status, sentDocId) => this.tell<boolean>("settleProposal", lean({ id, status, sentDocId })),
+    };
+  }
+
+  drafts(): Drafts {
+    return {
+      get: async (id) => {
+        const body = await this.ask<string | null>("getDraft", { id });
+        return body ? (JSON.parse(body) as Draft) : undefined;
+      },
+      add: async (draft) => void (await this.tell("addDraft", { draft: { id: draft.id, owner: draft.owner, rev: draft.rev, createdAt: draft.at, body: JSON.stringify(draft) } })),
+      save: async (rev, next) => next.rev === rev + 1 && (await this.tell<boolean>("saveDraft", { id: next.id, rev, body: JSON.stringify(next) })),
+      tried: async (id, answers, at) => void (await this.tell("triedOnDraft", { id, answers: JSON.stringify(answers), at })),
+      countSince: (owner, since) => this.ask<number>("countDrafts", { owner, since }),
     };
   }
 

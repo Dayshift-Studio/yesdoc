@@ -28,6 +28,8 @@ export type Preview = {
   footer: string;
   /** Where a person reviews and sends it. */
   reviewUrl?: string;
+  /** A draft's live page, which redraws as the assistant edits: to open beside the chat. */
+  liveUrl?: string;
   /** An uploaded form, drawn page by page with who signs where. */
   form?: FormView;
 };
@@ -192,6 +194,16 @@ const SCRIPT = `
     if (p.form && typeof p.form === "object" && Array.isArray(p.form.pages)) drawForm(p.form, root);
     var foot = el("div", "foot");
     foot.appendChild(el("span", "soft", p.footer));
+    if (typeof p.liveUrl === "string" && /^https?:\\/\\//.test(p.liveUrl)) {
+      var beside = el("button", p.reviewUrl ? "quiet" : "", "Open it live, beside the chat");
+      beside.type = "button";
+      beside.id = "live";
+      beside.addEventListener("click", function () {
+        if (window.openai && typeof window.openai.openExternal === "function") window.openai.openExternal({ href: p.liveUrl });
+        else request("ui/open-link", { url: p.liveUrl });
+      });
+      foot.appendChild(beside);
+    }
     if (typeof p.reviewUrl === "string" && /^https?:\\/\\//.test(p.reviewUrl)) {
       var open = el("button", "", "Review and send");
       open.type = "button";

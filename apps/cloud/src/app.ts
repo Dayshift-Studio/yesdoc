@@ -63,6 +63,7 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
     businessKey,
     connectorKey,
     proposals: store.proposals(),
+    drafts: store.drafts(),
     readerNotes: store.readerNotes(),
     accounts: env.YESDOC_ACCOUNTS === "1" ? store.accounts() : undefined,
     oauth: env.YESDOC_ACCOUNTS === "1" ? store.oauth() : undefined,

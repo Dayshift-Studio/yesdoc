@@ -833,7 +833,7 @@ test("the connector: an assistant reads and proposes over MCP, and only a person
   assert.equal(((await bad.json()) as any).error.code, -32700);
 
   const tools = (await rpc("tools/list")).body.result.tools.map((entry: any) => entry.name);
-  assert.deepEqual(tools, ["upload_form", "set_places", "get_schema", "check_document", "propose_document", "propose_revision", "list_documents", "get_document", "try_answers"]);
+  assert.deepEqual(tools, ["start_draft", "edit_draft", "read_draft", "upload_form", "set_places", "get_schema", "check_document", "propose_document", "propose_revision", "list_documents", "get_document", "try_answers"]);
   assert.ok(!tools.some((name: string) => /send|sign/.test(name)));
 
   // Where the chat can draw, the document tools point at one preview page, served as a resource.
@@ -841,7 +841,7 @@ test("the connector: an assistant reads and proposes over MCP, and only a person
   for (const entry of listed0)
     assert.match(
       entry._meta?.ui?.resourceUri ?? "none",
-      ["upload_form", "set_places", "check_document", "propose_document", "propose_revision"].includes(entry.name) ? /^ui:\/\/yesdoc\/preview-[0-9a-f]{10}\.html$/ : ["get_document", "try_answers"].includes(entry.name) ? /^ui:\/\/yesdoc\/agreement-[0-9a-f]{10}\.html$/ : /^none$/,
+      ["start_draft", "edit_draft", "read_draft", "upload_form", "set_places", "check_document", "propose_document", "propose_revision"].includes(entry.name) ? /^ui:\/\/yesdoc\/preview-[0-9a-f]{10}\.html$/ : ["get_document", "try_answers"].includes(entry.name) ? /^ui:\/\/yesdoc\/agreement-[0-9a-f]{10}\.html$/ : /^none$/,
       entry.name,
     );
   // The address carries a mark of the page, so a chat fetches a changed page again; older addresses still answer.
@@ -1405,4 +1405,95 @@ test("without the settings, the domain check and the reviewer's sign-in are not 
   assert.equal((await get("/.well-known/openai-apps-challenge")).status, 404);
   assert.equal((await post("/business/signin", { key: "review-passcode-0123456789" })).status, 401);
   assert.match(await (await get("/privacy")).text(), /dayshift\.studio/);
+});
+
+test("an agreement built live beside the chat: small moves, a page that redraws, and the person's picks read back", async (t) => {
+  const { base, get: fetched, post, signIn } = await start(t);
+  const get = async (path: string, as: "business" | "anyone" = "anyone") => {
+    const response = await fetched(path, as);
+    return { status: response.status, text: await response.text() };
+  };
+  let nextId = 0;
+  const tool = async (name: string, args: unknown = {}) => {
+    const response = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: (nextId += 1), method: "tools/call", params: { name, arguments: args } }) });
+    return ((await response.json()) as any).result;
+  };
+
+  // It can start with only a title, and the link works at once.
+  const started = await tool("start_draft", { fields: { title: "Cedar deck" } });
+  assert.equal(started.isError, undefined);
+  const { draftId, liveUrl } = started.structuredContent;
+  assert.equal(liveUrl, `${base}/live/${draftId}`);
+  assert.equal(started.structuredContent.ready, false);
+  assert.match(started.content[0].text, /Still to settle/);
+  assert.equal(started.structuredContent.preview.liveUrl, liveUrl);
+  const page0 = await get(`/live/${draftId}`);
+  assert.equal(page0.status, 200);
+  assert.match(page0.text, /Cedar deck/);
+  assert.match(page0.text, /Live draft/);
+  assert.match(page0.text, /\/static\/draft\.js/);
+  assert.doesNotMatch(page0.text, /Continue to sign/);
+  assert.equal(JSON.parse((await get(`/live/${draftId}/rev`)).text).rev, 1);
+
+  // A few moves at a time, as the conversation goes.
+  const edited = await tool("edit_draft", {
+    draftId,
+    moves: [
+      { op: "set_doc", fields: { from: { name: "Oak & Iron Builders" }, to: { name: "Sam Lee" }, currency: "CAD", signers: [{ id: "sam", name: "Sam Lee", email: "sam@example.com" }] } },
+      { op: "add_part", part: { kind: "text", id: "scope", text: "A cedar deck off the back door, 12 by 16 feet." } },
+      { op: "add_part", part: { kind: "lines", id: "price", items: [
+        { id: "std", text: "Pressure-treated frame", qty: 1, unitCents: 900000, kind: "choice", group: "frame", on: true },
+        { id: "steel", text: "Steel frame", qty: 1, unitCents: 1250000, kind: "choice", group: "frame" },
+      ] } },
+    ],
+  });
+  assert.equal(edited.isError, undefined);
+  assert.equal(edited.structuredContent.rev, 2);
+  assert.equal(edited.structuredContent.ready, true);
+  assert.ok(edited.structuredContent.changes.some((change: any) => change.at === "scope"));
+  assert.equal(JSON.parse((await get(`/live/${draftId}/rev`)).text).rev, 2);
+  const page1 = await get(`/live/${draftId}`);
+  assert.match(page1.text, /12 by 16 feet/);
+  assert.match(page1.text, /class="changed">New/);
+
+  // A move that can't be placed changes nothing.
+  const wrong = await tool("edit_draft", { draftId, moves: [{ op: "set", id: "nope", fields: { text: "x" } }] });
+  assert.equal(wrong.isError, true);
+  assert.match(wrong.content[0].text, /no part, line, step or option "nope"/);
+  const stale = await tool("edit_draft", { draftId, rev: 1, moves: [{ op: "remove", id: "scope" }] });
+  assert.equal(stale.isError, true);
+  assert.match(stale.content[0].text, /revision 2/);
+
+  // The person tries the steel frame on the page; the assistant reads it back, priced.
+  assert.equal((await post(`/live/${draftId}/tried`, { picked: "1", "group.frame": "steel" })).status, 204);
+  const read = await tool("read_draft", { draftId });
+  assert.deepEqual(read.structuredContent.triedOnThePage, { group: { frame: "steel" } });
+  assert.equal(read.structuredContent.triedTotalCents, 1250000);
+  assert.match(read.content[0].text, /trying/);
+  // A pick the draft has no room for is not kept.
+  await post(`/live/${draftId}/tried`, { picked: "1", "group.frame": "gold" });
+  assert.deepEqual((await tool("read_draft", { draftId })).structuredContent.triedOnThePage, undefined);
+
+  // Only the business that started it can touch it.
+  const other = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 99, method: "tools/call", params: { name: "read_draft", arguments: { draftId: "x".repeat(22) } } }) });
+  assert.match(JSON.stringify(await other.json()), /no such draft/);
+  assert.equal((await get(`/live/${"x".repeat(22)}`)).status, 404);
+
+  // Ready: proposed from the draft, and a person still sends it.
+  const proposed = await tool("propose_document", { draftId });
+  assert.equal(proposed.isError, undefined, proposed.content[0].text);
+  assert.equal(proposed.structuredContent.sent, false);
+  assert.equal(proposed.structuredContent.totalCents, 900000);
+  const after = await get(`/live/${draftId}`);
+  assert.match(after.text, /Review and send it/);
+  await signIn();
+  const review = await get(new URL(proposed.structuredContent.reviewUrl).pathname, "business");
+  assert.equal(review.status, 200);
+  assert.match(review.text, /12 by 16 feet/);
+
+  // A draft still missing what a document needs can't be proposed.
+  const bare = await tool("start_draft", { fields: { title: "Half done" } });
+  const early = await tool("propose_document", { draftId: bare.structuredContent.draftId });
+  assert.equal(early.isError, true);
+  assert.match(early.content[0].text, /signers/);
 });
