@@ -1522,7 +1522,7 @@ test("YesDoc's own chat builds the draft beside it, a tool call at a time, and t
   const at = started.headers.get("location")!;
   const id = /\/business\/build\/([\w-]{22})$/.exec(at)![1]!;
   const page = await (await get(at, "business")).text();
-  assert.match(page, /What are we putting in writing\?/);
+  assert.match(page, /What are we putting <mark>in writing\?<\/mark>/);
   assert.match(page, new RegExp(`/live/${id}\\?framed=1`));
   // Not anyone's: another browser gets nothing.
   assert.equal((await get(at)).status, 303);

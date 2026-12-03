@@ -102,7 +102,7 @@ ${
     : ""
 }
 ${options.bare ? "" : html`<header class="top">
-  <a class="brand" href="${options.side === "business" ? "/business" : "/"}">yesdoc</a>
+  <a class="brand" href="${options.side === "business" ? "/business" : "/"}" aria-label="YesDoc home">YesDoc</a>
   ${nav}
 </header>`}
 <main class="${options.wide ? "wide" : ""}">
