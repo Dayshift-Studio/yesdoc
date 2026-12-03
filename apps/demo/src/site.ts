@@ -289,15 +289,22 @@ function notesSection(): Html {
 function formsSection(): Html {
   return html`<section class="section forms" id="forms">
     <div class="wrap split flip">
-      <div class="formpage" role="img" aria-label="An uploaded purchase contract with places marked for two signers: signatures, initials and a date">
-        <p class="chips"><span class="chip one">Pat Olson <small>3 places</small></span><span class="chip two">Jo Olson <small>2 places</small></span></p>
+      <div class="formpage" role="img" aria-label="Page 3 of an uploaded residential purchase contract, with places marked for two buyers to sign, date and initial">
+        <p class="chips"><span class="chip one">Pat Olson <small>3 places</small></span><span class="chip two">Jo Olson <small>3 places</small></span></p>
         <div class="sheet-page">
-          <p class="form-title">RESIDENTIAL PURCHASE CONTRACT</p>
-          <p class="form-row">Purchase price <span class="box">$450,000.00</span></p>
-          <span class="rule"></span><span class="rule short"></span><span class="rule"></span><span class="rule short"></span>
-          <p class="places"><span class="place one sigline">Pat Olson</span><span class="place one">date</span></p>
-          <p class="places"><span class="place two sigline">Jo Olson</span></p>
-          <p class="places initials"><span class="place one">PO</span><span class="place two">JO</span></p>
+          <p class="form-head"><b>Residential Purchase Contract</b><span>Form RP-1 · Page 3 of 6</span></p>
+          <ol class="clauses" start="7">
+            <li><b>Parties.</b> Buyer <span class="typed">Pat Olson and Jo Olson</span> agrees to buy, and Seller <span class="typed">Dana Reyes</span> agrees to sell, the Property below.</li>
+            <li><b>Property.</b> <span class="typed">418 Alder Lane, Unit 2</span>, with the fixtures and appliances listed in Schedule A.</li>
+            <li><b>Price.</b> Purchase price <span class="typed">$450,000.00</span>. Deposit of <span class="typed">$15,000.00</span> payable to the listing brokerage within 3 business days of acceptance.</li>
+            <li><b>Closing.</b> On or before <span class="typed">March 14, 2027</span>. Possession at 12:00 noon on the closing day unless agreed otherwise in writing.</li>
+          </ol>
+          <p class="fine">Time is of the essence. This offer is open for acceptance until 5:00 p.m. on the date below, after which it is void. Each party has read this page and received a copy.</p>
+          <div class="signrows">
+            <div class="signrow"><span class="slot"><span class="place one">Sign</span><i>Buyer</i></span><span class="slot small"><span class="place one">Date</span><i>Date</i></span></div>
+            <div class="signrow"><span class="slot"><span class="place two">Sign</span><i>Buyer</i></span><span class="slot small"><span class="place two">Date</span><i>Date</i></span></div>
+          </div>
+          <p class="form-foot"><span>Buyer's initials</span><span class="place one tiny">PO</span><span class="place two tiny">JO</span><span class="spacer"></span><span>Seller's initials</span><span class="blank"></span><span class="blank"></span></p>
         </div>
       </div>
       <div class="lede">
