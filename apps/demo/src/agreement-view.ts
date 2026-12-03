@@ -4,8 +4,12 @@
 // answers right there. Each answer goes to the server, which works out the
 // totals, what shows and what is left, exactly as the live page does.
 //
-// Signing does not happen here. The last button opens the reader's own page
-// with their answers already made, where they sign with a code sent to them.
+// The reader signs here too. They tick the statements, press Sign here, and
+// the card asks for their name, their drawn signature and a code emailed to
+// them, as the page does. The card's buttons call tools marked for the card
+// alone, with a pass the server handed the card beside the drawn result, so
+// the model has no way to sign. Where a host gives the card no pass, the last
+// button opens the reader's own page with their answers made, as before.
 //
 // Everything the sender wrote is set as text, never as markup.
 
@@ -39,6 +43,8 @@ export type AgreementView = {
   answers: Answers;
   /** The reader's page with these answers made. */
   signUrl: string;
+  /** Set when the reader can sign right here, in the card: the revision they are reading. */
+  sign?: { rev: number };
 };
 
 type Hidden = { hidden?: true };
@@ -58,7 +64,7 @@ export type ViewPart = Hidden &
   );
 
 /** The view of a document for these answers, from the server's own preview. */
-export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; notes?: AgreementView["notes"]; problems: Problem[]; link: string; signUrl: string; closed?: string }): AgreementView {
+export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; notes?: AgreementView["notes"]; problems: Problem[]; link: string; signUrl: string; closed?: string; sign?: { rev: number } }): AgreementView {
   const { doc, shown, answers } = o;
   const cash = (cents: number) => money(cents, doc.currency);
   const drawn = new Map(shown.parts.map((part) => [part.id, part]));
@@ -151,6 +157,7 @@ export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; 
     problems: o.problems.map((p) => p.problem),
     answers,
     signUrl: o.signUrl,
+    ...(o.sign ? { sign: o.sign } : {}),
   };
 }
 
@@ -200,6 +207,15 @@ input.qty { width: 70px; }
 .foot { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
 button { font: inherit; font-weight: 600; cursor: pointer; border: 0; border-radius: var(--border-radius-md, 8px); padding: 8px 14px; color: var(--color-text-inverse, light-dark(#fff, #16203a)); background: var(--color-background-inverse, light-dark(#16203a, #ecebe6)); }
 button[disabled] { opacity: .45; cursor: default; }
+button.plain { font-weight: 500; color: inherit; background: transparent; border: 1px solid var(--color-border-secondary, light-dark(#c9c4b6, #55554f)); }
+.go { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; margin-left: auto; }
+.thanks { margin: 14px 0 0; font-weight: 600; }
+.signing { margin-top: 16px; padding-top: 4px; border-top: 2px solid currentColor; max-width: 460px; }
+.signing .q { font-weight: 600; margin: 12px 0 4px; }
+.signing label { display: flex; gap: 8px; align-items: baseline; margin: 4px 0; }
+.signing input[type="text"] { width: 100%; font: inherit; padding: 7px 9px; color: inherit; background: transparent; border: 1px solid var(--color-border-secondary, light-dark(#c9c4b6, #55554f)); border-radius: var(--border-radius-md, 8px); }
+.signing .pad { display: block; width: 100%; aspect-ratio: 10 / 3; touch-action: none; cursor: crosshair; margin-bottom: 6px; border: 1px dashed var(--color-border-secondary, light-dark(#c9c4b6, #55554f)); border-radius: var(--border-radius-md, 8px); }
+.signing .go { margin-top: 14px; }
 .busy { opacity: .6; }
 `;
 
@@ -211,6 +227,29 @@ const SCRIPT = `
   var nextId = 1;
   var view = null;
   var asking = 0;
+  // Held by the card alone: the pass that lets it ask to sign, the statements ticked, and the signing under way.
+  var pass = null;
+  var acks = {};
+  var signing = null;
+  var thanks = "";
+  function callTool(name, args) {
+    var call = window.openai && typeof window.openai.callTool === "function"
+      ? window.openai.callTool(name, args)
+      : request("tools/call", { name: name, arguments: args }).then(function (reply) { return reply.result || { isError: true, content: [{ type: "text", text: (reply.error && reply.error.message) || "That did not work." }] }; });
+    return Promise.resolve(call).then(function (result) {
+      keep(result && result._meta);
+      return result || {};
+    });
+  }
+  function keep(meta) {
+    if (meta && typeof meta["yesdoc/pass"] === "string") pass = meta["yesdoc/pass"];
+  }
+  function wordsOf(result) {
+    var first = result && Array.isArray(result.content) && result.content[0];
+    return (first && first.text) || "That did not work. Try again, or open the page.";
+  }
+  /** True when the reader can sign in this card. */
+  function here() { return Boolean(view && view.sign && pass && !view.sender && !view.closed); }
   function post(message) { window.parent.postMessage(message, "*"); }
   function request(method, params) {
     var id = nextId++;
@@ -264,11 +303,7 @@ const SCRIPT = `
   function send(answers) {
     var mine = ++asking;
     root.classList.add("busy");
-    var args = { link: view.link, answers: answers };
-    var call = window.openai && typeof window.openai.callTool === "function"
-      ? window.openai.callTool("try_answers", args)
-      : request("tools/call", { name: "try_answers", arguments: args }).then(function (reply) { return reply.result; });
-    Promise.resolve(call).then(function (result) {
+    callTool("try_answers", { link: view.link, answers: answers }).then(function (result) {
       if (mine !== asking) return;
       root.classList.remove("busy");
       var data = result && result.structuredContent;
@@ -353,9 +388,21 @@ const SCRIPT = `
     var done = part.kind === "choice" ? Boolean(part.picked) : part.value !== undefined || !part.required;
     var box = el("div", "ask" + (done ? " done" : ""));
     if (part.kind === "ack") {
+      if (here()) {
+        // Ticked by the person, here. The tick stays in the card until they sign: the model never sees or sets it.
+        box.className = "ask" + (acks[part.id] ? " done" : "");
+        var agree = el("label");
+        var tick = input("checkbox", "ack." + part.id);
+        tick.checked = Boolean(acks[part.id]);
+        tick.addEventListener("change", function () { acks[part.id] = tick.checked; draw(view); });
+        agree.appendChild(tick);
+        agree.appendChild(el("span", "", part.text));
+        box.appendChild(agree);
+        return box;
+      }
       box.className = "ask";
       box.appendChild(el("div", "", part.text));
-      box.appendChild(el("div", "detail soft", closed ? "" : view.sender ? "Your client ticks this on their page, before they sign." : "You tick this yourself on the page, before you sign."));
+      box.appendChild(el("div", "detail soft", closed ? "" : view.sender ? "Your client ticks this themselves, before they sign." : "You tick this yourself on the page, before you sign."));
       return box;
     }
     box.appendChild(el("div", "q", part.ask + (part.kind === "field" && !part.required ? " (optional)" : "")));
@@ -394,6 +441,184 @@ const SCRIPT = `
       line.appendChild(el("span", "amount", step.amount || ""));
       box.appendChild(line);
     });
+    return box;
+  }
+  /** Sign here: the answers and ticks become the version to sign. */
+  function begin() {
+    var answers = JSON.parse(JSON.stringify(view.answers || {}));
+    answers.ack = {};
+    view.parts.forEach(function (part) { if (part.kind === "ack" && !part.hidden && acks[part.id]) answers.ack[part.id] = true; });
+    root.classList.add("busy");
+    callTool("card_start_signing", { link: view.link, pass: pass, rev: view.sign.rev, answers: answers }).then(function (result) {
+      root.classList.remove("busy");
+      var data = result.structuredContent;
+      if (result.isError || !data || !data.signing) { thanks = ""; return fail(wordsOf(result)); }
+      signing = { n: data.signing.n, consent: data.signing.consent, signers: data.signing.signers || [], signer: "", name: "", agree: false, strokes: [], code: "", error: "" };
+      if (signing.signers.length === 1) signing.signer = signing.signers[0].id;
+      draw(view);
+    }, function () { root.classList.remove("busy"); fail("That did not work. Try again, or open the page."); });
+  }
+  function fail(words) {
+    if (signing) signing.error = words;
+    else thanks = words;
+    draw(view);
+    if (!signing) thanks = "";
+  }
+  function sendCode() {
+    if (signing.signers.length > 1 && !signing.signer) return fail("Say who is signing.");
+    root.classList.add("busy");
+    callTool("card_send_code", { link: view.link, pass: pass, n: signing.n, signer: signing.signer || undefined }).then(function (result) {
+      root.classList.remove("busy");
+      var data = result.structuredContent;
+      if (result.isError || !data || !data.challenge) return fail(wordsOf(result));
+      signing.challenge = data.challenge;
+      signing.sentTo = data.sentTo;
+      signing.demoCode = data.demoCode;
+      signing.error = "";
+      draw(view);
+    }, function () { root.classList.remove("busy"); fail("The code could not be sent. Try again."); });
+  }
+  function signNow() {
+    var points = signing.strokes.reduce(function (sum, stroke) { return sum + stroke.length; }, 0);
+    if (!signing.agree) return fail("Tick that you agree before signing.");
+    if (!signing.name.trim()) return fail("Type your name.");
+    if (points < 2) return fail("Draw your signature in the box.");
+    if (!signing.code.trim()) return fail("Type the code from your email.");
+    root.classList.add("busy");
+    callTool("card_sign", { link: view.link, pass: pass, challenge: signing.challenge, code: signing.code, name: signing.name, mark: signing.strokes, agree: true }).then(function (result) {
+      root.classList.remove("busy");
+      var data = result.structuredContent;
+      if (result.isError || !data || !data.signed) {
+        // A code that can no longer be used: back to asking for one.
+        if (data && /^code_(missing|expired|used|locked|superseded)$/.test(data.code || "")) signing.challenge = null;
+        return fail(wordsOf(result));
+      }
+      signing = null;
+      acks = {};
+      thanks = data.say || "Signed. Thank you.";
+      // The assistant hears that its person signed, and nothing else.
+      if (!window.openai) request("ui/update-model-context", { content: [{ type: "text", text: "Your person signed this agreement themselves, in the card." }] });
+      if (data.view) draw(data.view);
+      thanks = "";
+    }, function () { root.classList.remove("busy"); fail("That did not work. Try again."); });
+  }
+  /** The signature pad. Strokes are whole-number points in a 1000 x 300 box, as the server draws them. */
+  function pad() {
+    var canvas = document.createElement("canvas");
+    canvas.width = 1000;
+    canvas.height = 300;
+    canvas.className = "pad";
+    canvas.setAttribute("aria-label", "Draw your signature");
+    var ink = canvas.getContext("2d");
+    var current = null;
+    function paint() {
+      if (!ink) return;
+      ink.clearRect(0, 0, 1000, 300);
+      ink.lineWidth = 5;
+      ink.lineCap = "round";
+      ink.lineJoin = "round";
+      ink.strokeStyle = getComputedStyle(canvas).color;
+      signing.strokes.forEach(function (stroke) {
+        ink.beginPath();
+        stroke.forEach(function (at, i) { if (i) ink.lineTo(at[0], at[1]); else ink.moveTo(at[0], at[1]); });
+        if (stroke.length === 1) ink.lineTo(stroke[0][0] + 1, stroke[0][1] + 1);
+        ink.stroke();
+      });
+    }
+    function point(event) {
+      var box = canvas.getBoundingClientRect();
+      function clamp(value, most) { return Math.max(0, Math.min(most, Math.round(value))); }
+      return [clamp(((event.clientX - box.left) / box.width) * 1000, 1000), clamp(((event.clientY - box.top) / box.height) * 300, 300)];
+    }
+    canvas.addEventListener("pointerdown", function (event) {
+      if (signing.strokes.length >= 200) return;
+      event.preventDefault();
+      if (canvas.setPointerCapture) canvas.setPointerCapture(event.pointerId);
+      current = [point(event)];
+      signing.strokes.push(current);
+      paint();
+    });
+    canvas.addEventListener("pointermove", function (event) {
+      if (!current) return;
+      event.preventDefault();
+      var next = point(event);
+      var last = current[current.length - 1];
+      if (Math.abs(next[0] - last[0]) + Math.abs(next[1] - last[1]) < 3) return;
+      if (signing.strokes.reduce(function (sum, stroke) { return sum + stroke.length; }, 0) >= 15000) return;
+      current.push(next);
+      paint();
+    });
+    ["pointerup", "pointercancel"].forEach(function (name) { canvas.addEventListener(name, function () { current = null; }); });
+    setTimeout(paint, 0);
+    return canvas;
+  }
+  function signPanel() {
+    var box = el("div", "signing");
+    box.appendChild(el("h2", "", "Sign"));
+    var agree = el("label", "agree");
+    var tick = input("checkbox", "agree");
+    tick.checked = signing.agree;
+    tick.addEventListener("change", function () { signing.agree = tick.checked; });
+    agree.appendChild(tick);
+    agree.appendChild(el("span", "", signing.consent));
+    box.appendChild(agree);
+    if (signing.signers.length > 1) {
+      box.appendChild(el("div", "q", "Who is signing?"));
+      signing.signers.forEach(function (one) {
+        var label = el("label");
+        var pick = input("radio", "signer");
+        pick.checked = signing.signer === one.id;
+        pick.disabled = Boolean(signing.challenge);
+        pick.addEventListener("change", function () { signing.signer = one.id; });
+        label.appendChild(pick);
+        label.appendChild(el("span", "", one.name));
+        box.appendChild(label);
+      });
+    }
+    box.appendChild(el("div", "q", "Your full name"));
+    var name = input("text", "name", signing.name);
+    name.maxLength = 200;
+    name.autocomplete = "name";
+    name.addEventListener("input", function () { signing.name = name.value; });
+    box.appendChild(name);
+    box.appendChild(el("div", "q", "Draw your signature"));
+    box.appendChild(pad());
+    var clear = el("button", "plain", "Clear");
+    clear.type = "button";
+    clear.addEventListener("click", function () { signing.strokes = []; draw(view); });
+    box.appendChild(clear);
+    if (signing.challenge) {
+      box.appendChild(el("div", "q", "The code we emailed to " + signing.sentTo));
+      if (signing.demoCode) box.appendChild(el("p", "soft", "Demo mode: the code is " + signing.demoCode));
+      var code = input("text", "code", signing.code);
+      code.inputMode = "numeric";
+      code.autocomplete = "one-time-code";
+      code.maxLength = 12;
+      code.addEventListener("input", function () { signing.code = code.value; });
+      box.appendChild(code);
+    }
+    if (signing.error) box.appendChild(el("p", "problems", signing.error));
+    var go = el("div", "go");
+    var back = el("button", "plain", "Change my answers");
+    back.type = "button";
+    back.addEventListener("click", function () { signing = null; draw(view); });
+    go.appendChild(back);
+    if (signing.challenge) {
+      var again = el("button", "plain", "Send a new code");
+      again.type = "button";
+      again.addEventListener("click", sendCode);
+      go.appendChild(again);
+      var sign = el("button", "", "Sign");
+      sign.type = "button";
+      sign.addEventListener("click", signNow);
+      go.appendChild(sign);
+    } else {
+      var send = el("button", "", "Email me a code");
+      send.type = "button";
+      send.addEventListener("click", sendCode);
+      go.appendChild(send);
+    }
+    box.appendChild(go);
     return box;
   }
   function draw(v) {
@@ -452,23 +677,43 @@ const SCRIPT = `
     if (v.closed) {
       Array.prototype.forEach.call(root.querySelectorAll("input"), function (node) { node.disabled = true; });
     }
+    if (thanks) root.appendChild(el("p", "thanks", thanks));
     var foot = el("div", "foot");
     var left = Array.isArray(v.todo) ? v.todo.length : 0;
-    var ticks = v.toTick ? " There " + (v.toTick === 1 ? "is 1 statement" : "are " + v.toTick + " statements") + " to tick on the page." : "";
-    var said = v.closed
-      ? ""
-      : v.sender
-        ? "This is what your client sees. Try their choices here: nothing is kept, and nothing is answered for them."
-        : (left ? left + (left === 1 ? " question" : " questions") + " left to answer." : "Every question is answered.") + ticks + " You sign on your own page, with a code sent to you.";
-    foot.appendChild(el("span", "soft", said));
-    if (typeof v.signUrl === "string" && /^https?:\\/\\//.test(v.signUrl)) {
-      var open = el("button", "", v.closed ? "Open the page" : v.sender ? "Open the client's page like this" : left ? "Open the page with these answers" : "Continue to sign");
+    var canOpen = typeof v.signUrl === "string" && /^https?:\/\//.test(v.signUrl);
+    function opener(label, plain) {
+      var open = el("button", plain ? "plain" : "", label);
       open.type = "button";
       open.addEventListener("click", function () {
         if (window.openai && typeof window.openai.openExternal === "function") window.openai.openExternal({ href: v.signUrl });
         else request("ui/open-link", { url: v.signUrl });
       });
-      foot.appendChild(open);
+      return open;
+    }
+    if (here() && signing) {
+      Array.prototype.forEach.call(root.querySelectorAll("input"), function (node) { node.disabled = true; });
+      root.appendChild(signPanel());
+    } else if (here()) {
+      var unticked = v.parts.filter(function (part) { return part.kind === "ack" && !part.hidden && !acks[part.id]; }).length;
+      var todo = (left ? left + (left === 1 ? " question" : " questions") + " left to answer. " : "") + (unticked ? unticked + (unticked === 1 ? " statement" : " statements") + " left to tick. " : "");
+      foot.appendChild(el("span", "soft", todo || "Everything is answered. You sign here, with a code emailed to you."));
+      var go = el("div", "go");
+      if (canOpen) go.appendChild(opener("Open the page instead", true));
+      var start = el("button", "", "Sign here");
+      start.type = "button";
+      start.disabled = Boolean(left || unticked);
+      start.addEventListener("click", begin);
+      go.appendChild(start);
+      foot.appendChild(go);
+    } else {
+      var ticks = v.toTick ? " There " + (v.toTick === 1 ? "is 1 statement" : "are " + v.toTick + " statements") + " to tick on the page." : "";
+      var said = v.closed
+        ? ""
+        : v.sender
+          ? "This is what your client sees. Try their choices here: nothing is kept, and nothing is answered for them."
+          : (left ? left + (left === 1 ? " question" : " questions") + " left to answer." : "Every question is answered.") + ticks + " You sign on your own page, with a code sent to you.";
+      foot.appendChild(el("span", "soft", said));
+      if (canOpen) foot.appendChild(opener(v.closed ? "Open the page" : v.sender ? "Open the client's page like this" : left ? "Open the page with these answers" : "Continue to sign"));
     }
     root.appendChild(foot);
     if (focused) {
@@ -478,6 +723,7 @@ const SCRIPT = `
     size();
   }
   function result(params) {
+    keep(params && params._meta);
     var data = params && params.structuredContent;
     if (data && data.view) draw(data.view);
   }
@@ -517,10 +763,13 @@ const SCRIPT = `
   });
   if (typeof ResizeObserver === "function") new ResizeObserver(size).observe(document.documentElement);
   var given = window.openai && window.openai.toolOutput;
+  keep(window.openai && window.openai.toolResponseMetadata);
   if (given && given.view) draw(given.view);
   window.addEventListener("openai:set_globals", function () {
     var now = window.openai && window.openai.toolOutput;
-    if (now && now.view && !view) draw(now.view);
+    var had = pass;
+    keep(window.openai && window.openai.toolResponseMetadata);
+    if (now && now.view && (!view || (!had && pass))) draw(now.view);
   });
   request("ui/initialize", { appInfo: { name: "yesdoc agreement", version: "0.1.0" }, appCapabilities: {}, protocolVersion: "2026-01-26" }).then(function (reply) {
     if (reply.result) context(reply.result.hostContext);

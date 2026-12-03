@@ -155,7 +155,7 @@ A business that uses this install can connect its assistant: add \`${publicUrl}/
 - \`history\`: sent, revised, signed, change orders, invoices and payments, in order.
 - \`signed\`, \`changeOrder\` and \`billing\` when there is one, with links to the sealed PDFs.
 
-You cannot sign for the reader. Signing is done by the person, on the page, with a code sent to their address.
+You cannot sign for the reader. Signing is done by the person themselves, on the page or in the agreement as their chat draws it, with a code sent to their address.
 
 ## Read one for the person signing
 
@@ -198,7 +198,7 @@ If the sender revises the document after you read it, your notes stay, and the o
 
 Call \`try_answers\` at \`${publicUrl}/mcp/reader\` with the link and the answers: \`on\` (optional lines), \`group\` (one line per group), \`qty\`, \`choice\` and \`field\`, each keyed by id. It gives back what the agreement comes to with them: the total, the payment schedule, which parts appear and what is still to answer. Where your host draws MCP Apps, your person sees the agreement itself in the chat and can go on answering there.
 
-A try keeps nothing and tells the sender nothing. Statements to accept are never ticked this way. Give your person \`signUrl\`: it opens their page with those answers made, and they read it, tick what it asks and sign there.
+A try keeps nothing and tells the sender nothing. Statements to accept are never ticked this way. Give your person \`signUrl\`: it opens their page with those answers made, and they read it, tick what it asks and sign there. Where their chat draws the agreement, they can tick and sign right in it instead; that is theirs to do, and nothing you can call does it.
 
 ### When your person wants something different
 
@@ -234,7 +234,7 @@ yesdoc turns an agreement into one link. You write the agreement as data (a list
 - Above all when the other person should settle details first: which package, which extras, how many, which date. Those become choices on the page, so nobody goes back and forth by email.
 - The user was sent a yesdoc link and wants to know what it commits them to.
 
-Do not use it to sign for anyone. Signing is done by the person, on the page.
+Do not use it to sign for anyone. Signing is done by the person themselves, on the page or in the agreement as their chat draws it.
 
 ## Write the document
 

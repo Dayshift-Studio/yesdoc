@@ -567,7 +567,18 @@ export function createApp(options: AppOptions) {
 
   // The reader's own assistant, and the notes it leaves for them.
 
-  const readerNotes = createReaderNotes({ service, notes: options.readerNotes ?? memoryReaderNotes(), publicUrl, now, read: (docId) => dataOf(docId) });
+  const readerNotes = createReaderNotes({
+    service,
+    notes: options.readerNotes ?? memoryReaderNotes(),
+    publicUrl,
+    now,
+    read: (docId) => dataOf(docId),
+    // The reader signs in the card their chat draws, under the same limits as the page.
+    card: {
+      secret: createHmac("sha256", options.businessKey).update("yesdoc-card-pass").digest(),
+      limit: (docId, kind) => limit(docId, kind, kind === "frozen" ? FREEZES_PER_HOUR : CODES_PER_HOUR),
+    },
+  });
 
   /** The reader asks the business for a change, in words, from the page. */
   async function askStep(ctx: Ctx, docId: string) {
