@@ -278,7 +278,7 @@ const SCRIPT = `
     });
   }
   function callTool(name, args) {
-    var straight = direct !== false && view && !view.sender && typeof fetch === "function" && /^https?:\/\//.test(view.link);
+    var straight = direct !== false && view && !view.sender && typeof fetch === "function" && /^https?:\\/\\//.test(view.link);
     var call = straight
       ? viaServer(name, args).then(function (result) { direct = true; return result; }, function (problem) {
           // It worked before, so this is the network, not the frame: say so rather than send it twice.
@@ -818,7 +818,7 @@ const SCRIPT = `
     if (thanks) root.appendChild(el("p", "thanks", thanks));
     var foot = el("div", "foot");
     var left = Array.isArray(v.todo) ? v.todo.length : 0;
-    var canOpen = typeof v.signUrl === "string" && /^https?:\/\//.test(v.signUrl);
+    var canOpen = typeof v.signUrl === "string" && /^https?:\\/\\//.test(v.signUrl);
     function opener(label, plain) {
       var open = el("button", plain ? "plain" : "", label);
       open.type = "button";
