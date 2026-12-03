@@ -484,3 +484,18 @@ dl.facts dd { margin: 0; }
 .form-pages canvas { display: block; width: 100%; height: auto; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15); }
 .form-pages .page-no { margin: -4px 0 0; font-size: 0.8rem; color: #666; text-align: center; }
 .form-places { margin: 0.5rem 0; padding-left: 1.2rem; }
+
+/* A draft being built live beside the chat: what the last edit changed glows, then settles. */
+.live-draft { display: block; margin-bottom: 1.2rem; }
+.live-draft details { margin-top: .3rem; }
+.live-draft ul { margin: .3rem 0 0; padding-left: 1.2rem; }
+.live-dot { display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; background: #2f8f5b; margin-right: .2rem; vertical-align: .05rem; animation: live-pulse 1.6s ease-in-out infinite; }
+@keyframes live-pulse { 50% { opacity: .35; } }
+.drafting li:has(> * em.changed:not(.seen)), .drafting li:has(em.changed:not(.seen)),
+.drafting .ask:has(em.changed:not(.seen)), .drafting .part-text.flagged:has(em.changed:not(.seen)),
+.drafting h2:has(em.changed:not(.seen)), .drafting .required-notice:has(em.changed:not(.seen)), .drafting .schedule.flagged:has(em.changed:not(.seen)) {
+  animation: lit 2.6s ease-out;
+  border-radius: 6px;
+}
+@keyframes lit { 0% { background: #fdf0cf; box-shadow: 0 0 0 6px #fdf0cf; } 100% { background: transparent; box-shadow: 0 0 0 6px transparent; } }
+@media (prefers-reduced-motion: reduce) { .live-dot, .drafting * { animation: none !important; } }

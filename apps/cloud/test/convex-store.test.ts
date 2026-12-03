@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import { holdsDrafts } from "@yesdoc/demo/test/drafts-store.ts";
 import { convexTest } from "convex-test";
 
 import { appendLog, canonical, fileSealKey, fingerprint, GENESIS, LogConflict, nextLine, SigningService, VersionConflict } from "@yesdoc/core";
@@ -189,6 +190,8 @@ test("documents and proposals are listed per business, and waiting sends are kep
   assert.equal(await proposals.settle("p2", "dismissed"), false);
   assert.equal((await proposals.get("p2"))!.sentDocId, "d9");
   assert.deepEqual((await proposals.waiting(10, "a1")).map((p) => p.id), ["p3"]);
+
+  await holdsDrafts(store.drafts());
 
   const sends = store.waitingSends();
   const send = { statusHash: sha("s"), confirmHash: sha("c"), input: JSON.stringify(input), senderEmail: "dana@example.com", createdAt: "2026-12-01T10:00:00.000Z", expiresAt: "2026-12-03T10:00:00.000Z" };

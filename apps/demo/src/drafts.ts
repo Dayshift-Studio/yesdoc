@@ -1,0 +1,81 @@
+// An agreement an assistant is building while someone talks to it. A draft
+// may be unfinished. Each batch of moves makes a new revision, and the live
+// page at /live/<id> redraws when the revision changes. The person's own
+// clicks on that page (a package picked, a line ticked) are kept beside it,
+// so the assistant can see them. Nothing here reaches a signer: a finished
+// draft becomes a proposal a person reviews and sends.
+
+import type { DatabaseSync } from "node:sqlite";
+
+import type { Answers, Change, DraftInput } from "@yesdoc/schema";
+
+export type Draft = {
+  /** Its address, which is also the key to see it: 22 characters, unguessable. */
+  id: string;
+  owner: string;
+  rev: number;
+  input: DraftInput;
+  /** What the last moves changed, said for people and marked on the page. */
+  lit: Change[];
+  /** What the person tried on the live page, last first. */
+  answers: Answers;
+  /** When the person last tried something on the page. */
+  answeredAt?: string;
+  at: string;
+  /** The proposal it became, once it went for review. */
+  proposalId?: string;
+};
+
+export interface Drafts {
+  get(id: string): Promise<Draft | undefined>;
+  add(draft: Draft): Promise<void>;
+  /** Saves `next` only if the draft is still at `rev` (and `next.rev` is `rev + 1`): false when someone else moved it first. */
+  save(rev: number, next: Draft): Promise<boolean>;
+  /** Keeps what the person tried on the page, without a new revision. */
+  tried(id: string, answers: Answers, at: string): Promise<void>;
+  /** How many one business has made since a time, to cap a runaway assistant. */
+  countSince(owner: string, since: string): Promise<number>;
+}
+
+/** Drafts one business may start in a day. */
+export const MAX_DRAFTS_A_DAY = 200;
+
+export function memoryDrafts(): Drafts {
+  const all = new Map<string, Draft>();
+  return {
+    get: async (id) => (all.has(id) ? structuredClone(all.get(id)!) : undefined),
+    add: async (draft) => void all.set(draft.id, structuredClone(draft)),
+    async save(rev, next) {
+      const now = all.get(next.id);
+      if (!now || now.rev !== rev || next.rev !== rev + 1) return false;
+      all.set(next.id, structuredClone(next));
+      return true;
+    },
+    async tried(id, answers, at) {
+      const now = all.get(id);
+      if (now) all.set(id, { ...now, answers: structuredClone(answers), answeredAt: at });
+    },
+    countSince: async (owner, since) => [...all.values()].filter((draft) => draft.owner === owner && draft.at >= since).length,
+  };
+}
+
+/** Keeps them in the same SQLite file as the reference store. */
+export function sqliteDrafts(db: DatabaseSync): Drafts {
+  db.exec("CREATE TABLE IF NOT EXISTS host_drafts (id TEXT PRIMARY KEY, owner TEXT NOT NULL, rev INTEGER NOT NULL, created_at TEXT NOT NULL, body TEXT NOT NULL) STRICT");
+  const read = (row: Record<string, unknown> | undefined) => (row ? (JSON.parse(String(row.body)) as Draft) : undefined);
+  return {
+    get: async (id) => read(db.prepare("SELECT body FROM host_drafts WHERE id = ?").get(id)),
+    async add(draft) {
+      db.prepare("INSERT INTO host_drafts (id, owner, rev, created_at, body) VALUES (?, ?, ?, ?, ?)").run(draft.id, draft.owner, draft.rev, draft.at, JSON.stringify(draft));
+    },
+    async save(rev, next) {
+      if (next.rev !== rev + 1) return false;
+      return db.prepare("UPDATE host_drafts SET rev = ?, body = ? WHERE id = ? AND rev = ?").run(next.rev, JSON.stringify(next), next.id, rev).changes > 0;
+    },
+    async tried(id, answers, at) {
+      const now = read(db.prepare("SELECT body FROM host_drafts WHERE id = ?").get(id));
+      if (now) db.prepare("UPDATE host_drafts SET body = ? WHERE id = ? AND rev = ?").run(JSON.stringify({ ...now, answers, answeredAt: at }), id, now.rev);
+    },
+    countSince: async (owner, since) => Number((db.prepare("SELECT COUNT(*) AS n FROM host_drafts WHERE owner = ? AND created_at >= ?").get(owner, since) as { n: number }).n),
+  };
+}

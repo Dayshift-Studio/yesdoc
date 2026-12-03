@@ -9,3 +9,4 @@ export { changes, money, type Change } from "./changes.ts";
 export { room, type Room } from "./room.ts";
 export { hidden, whenSays } from "./when.ts";
 export { settleSchedule, stepSays, type SettledStep } from "./schedule.ts";
+export { applyMoves, draftShape, MOVE_OPS, type DraftInput, type Move, type Place } from "./moves.ts";

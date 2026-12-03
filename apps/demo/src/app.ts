@@ -65,6 +65,8 @@ import { createOAuth, SCOPE, type ConnectRequest, type OAuthStore } from "./oaut
 import { createConnector } from "./connector.ts";
 import type { DocIndex } from "./docs.ts";
 import { memoryProposals, type Proposals } from "./proposals.ts";
+import { memoryDrafts, type Drafts } from "./drafts.ts";
+import { draftShape } from "@yesdoc/schema";
 import { anchorsOf, createReaderNotes, memoryReaderNotes, type ReaderNotes } from "./notes.ts";
 import * as notesView from "./notes-view.ts";
 import { privacyPage, supportPage, termsPage } from "./legal.ts";
@@ -90,6 +92,8 @@ export type AppOptions = {
   oauth?: OAuthStore;
   /** What the assistant proposed and a person has not sent yet. */
   proposals?: Proposals;
+  /** Agreements an assistant is building live, beside the chat. */
+  drafts?: Drafts;
   /** Notes a reader's own assistant left for them. Private to the reader. */
   readerNotes?: ReaderNotes;
   /** Where this install is reached, e.g. https://sign.example.com. Links in emails start with it. */
@@ -163,6 +167,7 @@ export const STATIC: Record<string, string> = {
   "copy.js": "text/javascript; charset=utf-8",
   "upload.js": "text/javascript; charset=utf-8",
   "form.js": "text/javascript; charset=utf-8",
+  "draft.js": "text/javascript; charset=utf-8",
   "icon.svg": "image/svg+xml",
 };
 
@@ -233,6 +238,7 @@ export function createApp(options: AppOptions) {
   const verify = assets ? Promise.resolve(new Map(Object.entries(assets.verify))) : verifyModules();
   const failedSignIns: number[] = [];
   const proposals = options.proposals ?? memoryProposals();
+  const drafts = options.drafts ?? memoryDrafts();
   const oauth = options.oauth ? createOAuth({ store: options.oauth, publicUrl, now }) : undefined;
   const connectorOn = Boolean(options.connectorKey || oauth);
   /** Demo codes waiting to be shown once the page reloads. Demo mode only. */
@@ -443,6 +449,32 @@ export function createApp(options: AppOptions) {
       full: state.asks.filter((ask) => !ask.answered).length >= OPEN_ASKS,
       error: said.askError,
       asked: q?.get("asked") === "1",
+    });
+  }
+
+
+  // A draft an assistant is building, drawn as the client will see it. The
+  // address is the key, like a document's. It redraws as the draft changes
+  // (draft.js asks for the revision about once a second), and what the
+  // person picks here is kept for the assistant to read: trying, not answering.
+  async function draftOf(id: string) {
+    const draft = await drafts.get(id);
+    if (!draft) throw new HttpError(404, "There is no such draft.");
+    return draft;
+  }
+  async function livePageOfDraft(ctx: Ctx, id: string) {
+    const draft = await draftOf(id);
+    const shape = draftShape(draft.input, { date: today(), id });
+    const q = ctx.url.searchParams;
+    const answers = q.get("picked") === "1" ? answersFrom(shape.doc, q) : draft.answers;
+    const view = previewDoc(shape.doc, answers);
+    const status = views.draftStatus({ id: draft.id, rev: draft.rev, problems: shape.problems, proposalId: draft.proposalId });
+    const state = { docId: id, rev: draft.rev, invoices: [] } as unknown as DocState;
+    show(ctx, 200, {
+      title: `${shape.doc.title} (draft)`,
+      side: "business",
+      scripts: ["/static/draft.js"],
+      body: views.livePage({ doc: shape.doc, state, view, draft: { action: `/live/${id}`, lit: draft.lit, rev: draft.rev, status } }),
     });
   }
 
@@ -1080,7 +1112,7 @@ export function createApp(options: AppOptions) {
 
   // The connector, and what it proposed.
 
-  const connector = createConnector({ service, docs, proposals, publicUrl, now, fetch: options.fetch, read: (docId, since) => dataOf(docId, since, true), tried: (docId, answers) => readerNotes.tried(docId, answers, "sender") });
+  const connector = createConnector({ service, docs, proposals, drafts, publicUrl, now, fetch: options.fetch, read: (docId, since) => dataOf(docId, since, true), tried: (docId, answers) => readerNotes.tried(docId, answers, "sender") });
 
   /** One POST of the Model Context Protocol. The key is a bearer token, or
    * the last part of the address for clients that can't send one. */
@@ -1701,6 +1733,21 @@ export function createApp(options: AppOptions) {
       return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(tourCall(body.name, args, today())));
     }
     if (path === "/mcp/reader") return readerMcp(ctx);
+    // Drafts built live beside the chat.
+    if ((m = at(`/live/(${DOC_ID})`)) && method === "GET") return livePageOfDraft(ctx, m[1]!);
+    if ((m = at(`/live/(${DOC_ID})/rev`)) && method === "GET") {
+      const draft = await draftOf(m[1]!);
+      return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ rev: draft.rev }));
+    }
+    if ((m = at(`/live/(${DOC_ID})/tried`)) && method === "POST") {
+      const draft = await draftOf(m[1]!);
+      const shape = draftShape(draft.input, { date: today(), id: draft.id });
+      const kept = previewDoc(shape.doc, answersFrom(shape.doc, await form(ctx))).answers as Record<string, Record<string, unknown>>;
+      // Only the kinds of answer actually given, so the assistant reads what was tried and nothing else.
+      const tried = Object.fromEntries(Object.entries(kept).filter(([, given]) => given && Object.keys(given).length)) as Answers;
+      await drafts.tried(draft.id, tried, now().toISOString());
+      return send(ctx, 204, "text/plain; charset=utf-8", "");
+    }
 
     // The business's assistant, holding the connector key or a token the business allowed.
     if (oauth && (await oauthRoute(ctx, oauth, path, method))) return;

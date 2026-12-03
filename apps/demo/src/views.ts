@@ -741,6 +741,21 @@ function docHeader(doc: Pick<Doc, "title" | "from" | "to" | "date">, sub: string
 const hasLines = (doc: { parts: { kind: string }[] }) => doc.parts.some((part) => part.kind === "lines");
 
 /** What the live page was handed by the service's preview. */
+/** Above a draft's live page: that it is live, and what is left before it can go out. */
+export function draftStatus(o: { id: string; rev: number; problems: Problem[]; proposalId?: string }): Html {
+  const left = o.problems.length;
+  return html`<section class="notice info live-draft" data-draft="${o.id}" data-rev="${o.rev}" aria-live="polite">
+    <p><strong><span class="live-dot" aria-hidden="true"></span> Live draft.</strong> This page redraws as the assistant edits it. Try the choices: the assistant sees what you pick. Nothing is sent from here.</p>
+    ${
+      o.proposalId
+        ? html`<p>Proposed. <a href="/business/proposed/${o.proposalId}">Review and send it</a>.</p>`
+        : left
+          ? html`<details><summary>${left} ${left === 1 ? "thing" : "things"} to settle before it can go out</summary><ul>${o.problems.map((p) => html`<li>${p.problem}</li>`)}</ul></details>`
+          : html`<p>Everything is there. Ask the assistant to propose it, then review and send.</p>`
+    }
+  </section>`;
+}
+
 export type Shown = { shown: ShownDoc; answers: Answers; problems: Problem[]; todo: Problem[] };
 
 export function livePage(options: {
@@ -761,15 +776,17 @@ export function livePage(options: {
   assistant?: { panel: Html; beside: (partId: string) => Html | undefined };
   /** The reader's asks for a change, and the way to ask. */
   asks?: Html;
+  /** A draft an assistant is building: answers try things out here, nothing is signed, and what the last edit changed is marked. */
+  draft?: { action: string; lit: Change[]; rev: number; status: Html };
 }): Html {
-  const { doc, state, view } = options;
+  const { doc, state, view, draft } = options;
   const { shown, answers } = view;
   const currency = doc.currency;
   const { order } = options;
   // A change order is always set against the signed version, whatever the reader last saw.
   const changed = order ? undefined : options.changed;
   const marks = new Map<string, "New" | "Changed">();
-  for (const change of (order ?? changed)?.changes ?? [])
+  for (const change of (order ?? changed)?.changes ?? draft?.lit ?? [])
     if (change.change !== "removed" && marks.get(change.at) !== "New") marks.set(change.at, change.change === "added" ? "New" : "Changed");
   /** A small flag on a part or line that is new or different in this revision. */
   const mark = (id: string) => (marks.has(id) ? html` <em class="changed">${marks.get(id)}</em>` : html``);
@@ -949,7 +966,8 @@ export function livePage(options: {
   const todo = view.todo.length;
 
   return html`<article class="paper ${noted.some(Boolean) ? "has-notes" : ""}">
-    ${docHeader(doc, order ? `change order ${order.k}` : state.rev > 1 ? `revision ${state.rev}` : "not signed yet")}
+    ${docHeader(doc, draft ? `draft, revision ${draft.rev}` : order ? `change order ${order.k}` : state.rev > 1 ? `revision ${state.rev}` : "not signed yet")}
+    ${draft?.status ?? ""}
     ${options.assistant?.panel ?? ""}
     ${doc.form ? formBlock({ form: doc.form, signers: doc.signers, href: `/d/${state.docId}/form.pdf` }) : ""}
     ${
@@ -967,13 +985,13 @@ export function livePage(options: {
         : ""
     }
     ${notice("info", options.info)}${notice("error", options.error)}
-    <form method="get" action="/d/${state.docId}" id="picks" data-live>
+    <form method="get" action="${draft?.action ?? `/d/${state.docId}`}" id="picks" data-live>
       <input type="hidden" name="picked" value="1">
       <input type="hidden" name="rev" value="${state.rev}">
       ${laid}
       ${canPick ? html`<p class="update"><button class="quiet" data-update formnovalidate>Update the total</button></p>` : ""}
       ${
-        order
+        order || draft
           ? ""
           : html`<div class="next">
         <div>
