@@ -479,7 +479,7 @@ export function createApp(options: AppOptions) {
     const q = ctx.url.searchParams;
     const answers = q.get("picked") === "1" ? answersFrom(shape.doc, q) : draft.answers;
     const view = previewDoc(shape.doc, answers);
-    const status = views.draftStatus({ id: draft.id, rev: draft.rev, problems: shape.problems, proposalId: draft.proposalId });
+    const status = views.draftStatus({ id: draft.id, rev: draft.rev, problems: shape.problems, proposalId: draft.proposalId, framed: q.get("framed") === "1" });
     const state = { docId: id, rev: draft.rev, invoices: [] } as unknown as DocState;
     show(ctx, 200, {
       title: `${shape.doc.title} (draft)`,
@@ -498,13 +498,13 @@ export function createApp(options: AppOptions) {
   }
   async function buildPage(ctx: Ctx, id: string, error?: string, status = 200) {
     const draft = await myDraft(ctx, id);
-    const ready = draftShape(draft.input, { date: today() }).problems.length === 0;
+    const left = draftShape(draft.input, { date: today() }).problems.length;
     show(ctx, status, {
-      title: "Build it by talking",
+      title: draft.input.title ? `${draft.input.title} (draft)` : "New agreement",
       side: "business",
-      wide: true,
+      bare: true,
       scripts: ["/static/build.js"],
-      body: views.buildPage({ id, chat: draft.chat ?? [], on: Boolean(options.assistant), model: options.assistant?.model, error, proposalId: draft.proposalId, ready }),
+      body: views.buildPage({ id, title: draft.input.title, chat: draft.chat ?? [], on: Boolean(options.assistant), error, proposalId: draft.proposalId, ready: left === 0, left }),
     });
   }
   async function startBuild(ctx: Ctx) {
@@ -527,12 +527,21 @@ export function createApp(options: AppOptions) {
     try {
       turn = await options.assistant.turn(drafts, draft, text);
     } catch (problem) {
-      log(`The chat's model failed: ${problem instanceof Error ? problem.message : String(problem)}`);
-      return fail("The assistant couldn't answer just now. Try again in a moment.", 502);
+      const said = problem instanceof Error ? problem.message : String(problem);
+      log(`The chat's model failed: ${said}`);
+      // Say what kind of trouble it is, so the person isn't left guessing; the details stay in the log.
+      const why = /answered (401|403)\b/.test(said)
+        ? "The model refused this install's key: the AI Gateway account may need credit or access to this model. Your draft is safe."
+        : /answered 429\b/.test(said)
+          ? "The model is busy. Try again in a moment."
+          : /abort|timeout/i.test(said)
+            ? "The model took too long to answer. Try again, maybe with a shorter ask."
+            : "The assistant couldn't answer just now. Try again in a moment.";
+      return fail(why, 502);
     }
     if (!wantsJson) return redirect(ctx, `/business/build/${id}`);
-    const ready = draftShape(turn.draft.input, { date: today() }).problems.length === 0;
-    return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ reply: turn.reply, rev: turn.draft.rev, changed: turn.changed.map((one) => one.say), ready }));
+    const left = draftShape(turn.draft.input, { date: today() }).problems.length;
+    return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ reply: turn.reply, rev: turn.draft.rev, changed: turn.changed.map((one) => one.say), ready: left === 0, left, title: turn.draft.input.title ?? "" }));
   }
   async function proposeBuilt(ctx: Ctx, id: string) {
     await form(ctx);
