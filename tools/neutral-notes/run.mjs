@@ -24,7 +24,8 @@ if (!key) {
 
 const headers = { authorization: `Bearer ${key}`, "content-type": "application/json" };
 const models = (await (await fetch(`${BASE}/models`, { headers })).json()).data ?? [];
-const price = (m) => (m.pricing ? `${(Number(m.pricing.input) * 1e6).toFixed(2)} / ${(Number(m.pricing.output) * 1e6).toFixed(2)}` : "?");
+const per = (value) => (value !== undefined && Number.isFinite(Number(value)) ? (Number(value) * 1e6).toFixed(2) : "?");
+const price = (m) => `${per(m.pricing?.input)} / ${per(m.pricing?.output)}`;
 if (flag("--list")) {
   const listed = models.filter((m) => m.type !== "embedding").sort((a, b) => Number(a.pricing?.input ?? 9) - Number(b.pricing?.input ?? 9));
   for (const m of listed) console.log(`${m.id}\t$${price(m)} per 1M in/out`);
@@ -93,7 +94,9 @@ for (const name of wanted) {
         }
         writeFileSync(join(dir, `${sample.name}.json`), JSON.stringify(result, null, 2));
       } catch (error) {
-        console.log(`  ${model.id} r${r} ${sample.name}: ${error.message}`);
+        // A refused or broken call says nothing about the model's notes: stop rather than score an empty run.
+        console.error(`${model.id} r${r} ${sample.name}: ${error.message}`);
+        process.exit(1);
       }
     }
     const scored = execFileSync("node", [join(here, "check.mjs"), dir], { encoding: "utf8" });
@@ -101,7 +104,8 @@ for (const name of wanted) {
   }
   const p = model.pricing ?? {};
   const cents = ((tokensIn * Number(p.input ?? 0) + tokensOut * Number(p.output ?? 0)) * 100) / (runs * samples.length);
-  console.log(`\n${model.id} ($${price(model)} per 1M): about ${cents.toFixed(3)} cents per agreement`);
+  const cost = Number.isFinite(cents) ? `about ${cents.toFixed(3)} cents per agreement` : "cost unknown (no token prices listed)";
+  console.log(`\n${model.id} ($${price(model)} per 1M): ${cost}`);
   for (const [i, line] of totals.entries()) console.log(`  run ${i + 1}: ${line.replace("TOTAL ", "")}`);
 }
 console.log(`\nOutputs in ${out}. Read the notes themselves too: the score counts clauses, not whether a note reads well.`);
