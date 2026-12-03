@@ -6,6 +6,7 @@
 // with no script the document shows as it is first sent.
 
 import { html, type Html } from "./html.ts";
+import { TOUR_CODE } from "./tour.ts";
 
 export type SiteFacts = {
   publicUrl: string;
@@ -144,6 +145,27 @@ function livingDocument(host: string): Html {
   </div>`;
 }
 
+/** The hero: the same card Claude and ChatGPT draw, run here with a sample booking (tour.ts). */
+function tourSection(): Html {
+  return html`<div class="tour">
+    <div class="chatframe">
+      <p class="bubble you">My photographer sent the booking. Anything I should know before we sign? <span class="link-said">yesdoc.dev/d/…</span></p>
+      <p class="bubble them">Two things are worth a look, and I've put them beside the parts. Pick your coverage and you can sign right here.</p>
+      <iframe class="card-frame" data-tour data-src="/tour/card" title="The agreement, as it shows in the chat" height="1400" loading="lazy"></iframe>
+    </div>
+    <div class="tour-side">
+      <p class="tour-what">This is the real thing.</p>
+      <p>It's the same card that shows up in Claude or ChatGPT when someone opens a YesDoc link with their assistant. Try it:</p>
+      <ul>
+        <li>Switch packages and watch the total and the deposit follow.</li>
+        <li>Tick the album, and a question about its cover appears.</li>
+        <li>Give a wedding date, and the payment dates work themselves out.</li>
+        <li>Sign it. The code is always ${TOUR_CODE} here, and nothing is sent.</li>
+      </ul>
+    </div>
+  </div>`;
+}
+
 function partsSection(): Html {
   return html`<section class="section parts" id="parts">
     <div class="wrap">
@@ -203,9 +225,9 @@ function chatSection({ connector, publicUrl }: SiteFacts): Html {
   return html`<section class="section chat" id="assistant">
     <div class="wrap split">
       <div class="lede">
-        <h2>Write it where you already work.</h2>
-        <p>Ask Claude or ChatGPT for an agreement the way you would ask a colleague. The draft shows up in the chat as the real document, with every option your client will see, not as a description of one.</p>
-        <p>Your assistant can propose. Only you can send. Nothing reaches a client until you’ve read it.</p>
+        <h2>You write it in your chat. They answer it in theirs.</h2>
+        <p>Ask Claude or ChatGPT for an agreement the way you would ask a colleague. The draft shows up in the chat as the real document, with every option your client will see, and you can try their choices before it goes.</p>
+        <p>Your assistant can propose. Only you can send. Nothing reaches a client until you’ve read it. The email they get has a button to open it in their own Claude or ChatGPT, or they can answer it on the page.</p>
         ${
           connector
             ? html`<p class="address-line">Connector address <code>${publicUrl}/mcp</code></p>`
@@ -266,6 +288,41 @@ function notesSection(): Html {
   </section>`;
 }
 
+function formsSection(): Html {
+  return html`<section class="section forms" id="forms">
+    <div class="wrap split flip">
+      <div class="formpage" role="img" aria-label="An uploaded purchase contract with places marked for two signers: signatures, initials and a date">
+        <p class="chips"><span class="chip one">Pat Olson <small>3 places</small></span><span class="chip two">Jo Olson <small>2 places</small></span></p>
+        <div class="sheet-page">
+          <p class="form-title">RESIDENTIAL PURCHASE CONTRACT</p>
+          <p class="form-row">Purchase price <span class="box">$450,000.00</span></p>
+          <span class="rule"></span><span class="rule short"></span><span class="rule"></span><span class="rule short"></span>
+          <p class="places"><span class="place one sigline">Pat Olson</span><span class="place one">date</span></p>
+          <p class="places"><span class="place two sigline">Jo Olson</span></p>
+          <p class="places initials"><span class="place one">PO</span><span class="place two">JO</span></p>
+        </div>
+      </div>
+      <div class="lede">
+        <h2>Bring the forms you already use.</h2>
+        <p>Drop a PDF into the chat, whether it's a board form, a brokerage agreement or your own contract. <strong class="wordmark">YesDoc</strong> finds every place someone signs, initials or dates, and you move any it got wrong with a tap.</p>
+        <p>Each signer gets their own link and their own code. The pages stay exactly as they were, with the signatures drawn where they belong, and a signing certificate goes at the end.</p>
+      </div>
+    </div>
+  </section>`;
+}
+
+function lifeSection(host: string): Html {
+  return html`<section class="section life" id="after">
+    <div class="wrap">
+      <div class="lede">
+        <h2>Signing is the middle, not the end.</h2>
+        <p>Follow one agreement from the day it's sent to the day it's paid. The link never changes, nothing is erased, and each change is signed where it sits.</p>
+      </div>
+      ${livingDocument(host)}
+    </div>
+  </section>`;
+}
+
 function compareSection(): Html {
   const rows: [string, string, string][] = [
     ["Changing an option", "Email back and forth, then a new PDF", "The client picks on the page and the total updates"],
@@ -273,6 +330,8 @@ function compareSection(): Html {
     ["Payment dates", "Typed in by hand, and wrong when the date moves", "Worked out from the total and the date they give"],
     ["Signing", "Open a PDF and hunt for the boxes", "Sign on the page they just answered, and the answers settle into ink"],
     ["After signing", "A file in two inboxes", "The same link carries the change order, the invoice and the receipt, and says what is due next"],
+    ["Where it happens", "A website they have never used", "Inside the Claude or ChatGPT they already use, or on one page"],
+    ["Your own forms", "Drag boxes onto every page", "Drop in the PDF and the places are found for each signer"],
     ["Writing it", "A template you fill in by hand", "A sentence to the assistant you already use"],
     ["Reading it", "The client is on their own", "Their assistant leaves private notes beside the clauses"],
     ["Proof", "A signed PDF", "A sealed printout of every version, which anyone can check in a browser"],
@@ -423,7 +482,7 @@ ${
   <header class="top wrap">
     <a class="brand" href="/" aria-label="YesDoc home">YesDoc</a>
     <nav aria-label="Sections">
-      <a href="#parts">For your business</a>
+      <a href="#assistant">For your business</a>
       <a href="#reader">For your client</a>
       <a href="#agents">For agents</a>
       <a class="signin" href="/business">Sign in</a>
@@ -433,18 +492,20 @@ ${
     <div class="wrap intro">
       <h1>Less back and forth. <span>More yes.</span></h1>
       <div class="pitch">
-        <p><strong class="wordmark">YesDoc</strong> sends your client one link. Every choice you need from them is a clean control right where it matters, and their own assistant can explain what they are agreeing to beside it. After they sign, the same link carries the change order, the invoice and the receipt.</p>
+        <p>Your assistant writes the agreement and sends it as one link. Your client opens it in their own assistant, which notes what deserves a second look, and they answer and sign right there. After signing, the same link carries the change order, the invoice and what is due next.</p>
         <p class="ctas">
           <a class="cta" href="#start">${facts.openSend ? "Send one from your assistant" : "Send your first one"}</a>
         </p>
       </div>
     </div>
-    <div class="wrap">${livingDocument(host)}</div>
+    <div class="wrap">${tourSection()}</div>
   </main>
 </div>
+${chatSection(facts)}
 ${partsSection()}
 ${notesSection()}
-${chatSection(facts)}
+${formsSection()}
+${lifeSection(host)}
 ${compareSection()}
 ${agentsSection(facts)}
 ${proofSection()}

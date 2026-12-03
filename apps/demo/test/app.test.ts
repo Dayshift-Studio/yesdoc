@@ -632,6 +632,25 @@ test("an agent finds what this install is, the schema at its address, and a samp
     assert.ok((await got.arrayBuffer()).byteLength > 200, file);
   }
 
+  // The hero is the chat's own card, run against a sample with nothing kept.
+  assert.match(front, /data-tour data-src="\/tour\/card"/);
+  const card = await get("/tour/card");
+  assert.match(card.headers.get("content-security-policy")!, /frame-ancestors 'self'/);
+  assert.match(await card.text(), /yesdoc agreement/);
+  const started = (await (await get("/tour/start")).json()) as any;
+  assert.equal(started._meta["yesdoc/pass"], "tour");
+  assert.equal(started.structuredContent.view.title, "Wedding photography booking");
+  const call = async (name: string, args: unknown) =>
+    (await (await fetch(`${base}/tour/call`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, arguments: args }) })).json()) as any;
+  const half = await call("try_answers", { answers: { group: { Coverage: "pkg-half" } } });
+  assert.equal(half.structuredContent.view.totals.find((row: any) => row.total).value, "$2,200.00");
+  assert.equal((await call("card_start_signing", { answers: {} })).isError, true);
+  const answers = { field: { "wedding-date": "2099-06-12", venue: "The Old Mill" }, ack: { "ack-cancel": true } };
+  assert.match((await call("card_start_signing", { answers })).structuredContent.signing.consent, /^I agree to Wedding photography booking/);
+  assert.equal((await call("card_sign", { code: "000000", answers })).isError, true);
+  const signed = await call("card_sign", { code: "246810", answers });
+  assert.match(signed.structuredContent.view.closed, /This agreement is signed\. Next: Deposit/);
+
   // Only the front page may be listed by a search engine. A document's page never is.
   assert.doesNotMatch(await (await get("/")).text(), /noindex/);
   assert.match(await (await get("/check")).text(), /noindex/);

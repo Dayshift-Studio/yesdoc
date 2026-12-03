@@ -58,6 +58,8 @@ import {
 
 import { agentsMd, llmsTxt, robotsTxt, SCHEMA_ID, skillMd } from "./agents.ts";
 import { examples } from "./examples.ts";
+import { AGREEMENT_HTML } from "./agreement-view.ts";
+import { tourCall, tourStart } from "./tour.ts";
 import { normalEmail, OWNER, type Accounts } from "./accounts.ts";
 import { createOAuth, SCOPE, type ConnectRequest, type OAuthStore } from "./oauth.ts";
 import { createConnector } from "./connector.ts";
@@ -1578,6 +1580,9 @@ export function createApp(options: AppOptions) {
     if (method === "GET") {
       if (path === "/health") return send(ctx, 200, "text/plain; charset=utf-8", "ok");
       if (path === "/") return send(ctx, 200, "text/html; charset=utf-8", sitePage(facts()));
+      // The front page's sample agreement: the chat's own card, in a frame.
+      if (path === "/tour/card") return send(ctx, 200, "text/html; charset=utf-8", AGREEMENT_HTML, { "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'" });
+      if (path === "/tour/start") return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(tourStart(today())));
       if (path === "/llms.txt") return send(ctx, 200, "text/plain; charset=utf-8", llmsTxt(facts()), PUBLIC);
       if (path === "/agents.md") return send(ctx, 200, "text/markdown; charset=utf-8", agentsMd(facts()), PUBLIC);
       if (path === "/robots.txt") return send(ctx, 200, "text/plain; charset=utf-8", robotsTxt(publicUrl), PUBLIC);
@@ -1684,6 +1689,17 @@ export function createApp(options: AppOptions) {
     }
 
     // The reader's assistant. It needs no key: a tool reads with the document's link.
+    if (path === "/tour/call" && method === "POST") {
+      let body: Record<string, unknown> = {};
+      try {
+        const parsed: unknown = JSON.parse((await read(ctx, 64 * 1024)).toString("utf8"));
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) body = parsed as Record<string, unknown>;
+      } catch {
+        // Not JSON: answered as a call with no name.
+      }
+      const args = body.arguments && typeof body.arguments === "object" && !Array.isArray(body.arguments) ? (body.arguments as Record<string, unknown>) : {};
+      return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(tourCall(body.name, args, today())));
+    }
     if (path === "/mcp/reader") return readerMcp(ctx);
 
     // The business's assistant, holding the connector key or a token the business allowed.
