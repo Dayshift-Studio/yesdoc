@@ -1767,8 +1767,10 @@ export function createApp(options: AppOptions) {
 
     if (method === "POST") {
       // A form on another site must not be able to post here.
+      // The reader's connector is the exception: it takes no cookie, the document's link is what lets it read,
+      // and the agreement card posts to it from inside a chat's frame, which is always another site.
       const origin = req.headers.origin;
-      if (origin && origin !== "null") {
+      if (origin && origin !== "null" && path !== "/mcp/reader") {
         let host = "";
         try {
           host = new URL(origin).host;
