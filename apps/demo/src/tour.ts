@@ -9,7 +9,7 @@
 
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 
-import { addSignaturePage, checkMark, consent, drawVersion, freezeDoc, obligations, nextSays, previewDoc, PickError, sha256, type Answers, type Doc, type Mark } from "@yesdoc/core";
+import { checkMark, consent, drawVersion, freezeDoc, obligations, nextSays, previewDoc, PickError, type Answers, type Doc, type Mark } from "@yesdoc/core";
 
 import { agreementView, type AgreementView } from "./agreement-view.ts";
 import { examples } from "./examples.ts";
@@ -167,20 +167,11 @@ export async function tourPdf(packed: string, today: string): Promise<Uint8Array
   } catch {
     return undefined;
   }
-  const shown = await drawVersion(made.frozen, made.fingerprint);
-  const pages = await addSignaturePage(shown, {
-    title: made.frozen.title,
-    n: 1,
-    versionFingerprint: made.fingerprint,
-    shownPdfSha256: sha256(shown),
-    // Saved without object streams, so each page is a plain "/Type /Page" object.
-    shownPages: (Buffer.from(shown).toString("latin1").match(/\/Type\s*\/Page(?![s\w])/g) ?? []).length,
-    signatures: [{ signerName: made.frozen.signers[0]?.name ?? signed.name, typedName: signed.name, proof: "A sample on the YesDoc front page. No code was sent.", signedAt: `${signed.on}T12:00:00Z`, mark: signed.mark }],
-    consent: consent(made.frozen),
-    logHead: "sample",
-    logLength: 0,
-    sealedBy: undefined,
-    demo: true,
+  // One page, as the signed agreement reads on paper. A real one is sealed and carries a signature page; this sample says it is neither.
+  return drawVersion(made.frozen, made.fingerprint, {
+    name: signed.name,
+    on: signed.on,
+    mark: signed.mark,
+    note: "A sample from yesdoc.dev. Nothing was sent or sealed. A real signed copy is sealed and ends with a signature page.",
   });
-  return pages.save({ useObjectStreams: false });
 }
