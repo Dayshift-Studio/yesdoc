@@ -29,8 +29,9 @@
   --line: #d6d9e8;
   --soft: #586083;
   --mark: #ffe45c;
-  --note: #ece6ff;
-  --note-ink: #4a2fa3;
+  --note: transparent;
+  --note-ink: #5a6072;
+  --flag: #d9a441;
   --yes: #0b6f4c;
   --yes-bg: #dcf4e8;
   --sans: "Bricolage Grotesque", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -202,7 +203,7 @@ button.wish-button:hover { background: var(--ink); color: #fff; }
   .doc .note { position: absolute; left: calc(100% + 1.5rem); top: .35rem; width: 15.5rem; z-index: 1; }
   .doc .ask .note { left: calc(100% + 1.5rem + 1px); top: -.1rem; }
   .doc .staging .note { top: 4.4rem; }
-  .doc .note::before { content: ""; position: absolute; right: 100%; top: 1.05rem; width: 1.5rem; border-top: 1px dashed #b9a8ee; }
+  .doc .note::before { content: ""; position: absolute; right: 100%; top: 1.05rem; width: 1.5rem; border-top: 1px dashed #c9c4b6; }
 }
 @media (max-width: 60rem) {
   .doc label.pick, .doc .ask { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; }
@@ -296,9 +297,10 @@ button.wish-button:hover { background: var(--ink); color: #fff; }
 .clause.wishing { align-items: center; }
 .clause .wish { margin-top: 0; grid-template-columns: minmax(0, 1fr); }
 .clause .wish-button { grid-column: 1; grid-row: auto; justify-self: start; margin-top: .35rem; }
-.note { margin: 0; background: var(--note); border: 1px dashed #b9a8ee; border-left: 3px solid var(--note-ink); border-radius: 8px; padding: .6rem .75rem; font-size: .86rem; line-height: 1.45; }
-.note b { display: block; color: var(--note-ink); font-size: .78rem; }
-.note i { font-style: normal; font-size: .72rem; font-weight: 650; background: var(--note-ink); color: #fff; border-radius: 999px; padding: .05rem .5rem; float: right; margin-top: -1.1rem; }
+.note { margin: 0; background: var(--paper); border-left: 2px solid #c9c4b6; padding: .15rem 0 .15rem .75rem; font-size: .86rem; line-height: 1.45; color: var(--note-ink); }
+.note.flagged { border-left-color: var(--flag); color: var(--ink); }
+.note b { display: block; color: var(--note-ink); font-size: .74rem; font-weight: 650; }
+.note i { font-style: normal; font-size: .74rem; font-weight: 650; color: #9a6a08; float: right; margin-top: -1.15rem; }
 
 .compare { background: var(--desk); }
 .compare h2 { max-width: none; }
@@ -399,3 +401,42 @@ button.wish-button:hover { background: var(--ink); color: #fff; }
 .guide-list a { display: block; font-weight: 650; font-size: 1.2rem; letter-spacing: -.015em; line-height: 1.25; text-decoration: none; }
 .guide-list a:hover { text-decoration: underline; }
 .guide-list span { display: block; color: var(--soft); margin-top: .3rem; }
+
+/* The hero's agreement: the chat's own card in a frame (tour.ts), with the page playing the chat. */
+.tour { display: grid; grid-template-columns: minmax(0, 46rem) minmax(0, 1fr); gap: clamp(1.5rem, 4vw, 3.5rem); align-items: start; }
+.chatframe { background: #f4f1ea; border-radius: 18px; padding: clamp(.9rem, 2.5vw, 1.5rem); box-shadow: 0 0 0 2px var(--ink), 10px 10px 0 var(--ink); display: flex; flex-direction: column; gap: .8rem; }
+.chatframe .bubble { margin: 0; max-width: 34rem; }
+.chatframe .bubble.you { align-self: flex-end; }
+.link-said { display: block; font-family: var(--mono); font-size: .78rem; opacity: .75; margin-top: .2rem; }
+.card-frame { display: block; width: 100%; border: 1px solid #e2ddd0; border-radius: 12px; background: #fffdf8; min-height: 30rem; }
+.tour-side { position: sticky; top: 1.5rem; font-size: 1rem; }
+.tour-side p { margin: 0 0 .75rem; }
+.tour-what { font: 650 1.4rem/1.2 var(--sans); letter-spacing: -.01em; }
+.tour-side ul { margin: 0; padding-left: 1.1rem; display: grid; gap: .5rem; }
+
+/* Bring your own forms: one page of an uploaded form, with each signer's places in their own ink. */
+.formpage { background: #fffdf8; border-radius: 16px; padding: clamp(1rem, 3vw, 1.75rem); box-shadow: 0 30px 60px -40px rgb(12 18 51 / .45); }
+.chips { display: flex; gap: .5rem; flex-wrap: wrap; margin: 0 0 1rem; }
+.chip { display: inline-flex; align-items: center; gap: .45rem; border: 1.5px solid var(--line); border-radius: 999px; padding: .3rem .8rem; font-weight: 650; font-size: .92rem; }
+.chip::before { content: ""; width: .6rem; height: .6rem; border-radius: 50%; background: currentColor; }
+.chip small { font-weight: 400; color: var(--soft); }
+.chip.one { color: #2f45c8; border-color: #2f45c8; }
+.chip.two { color: #a2277a; }
+.sheet-page { background: #fff; border: 1px solid #e2ddd0; padding: 1.5rem 1.6rem 1.2rem; font-family: Arial, Helvetica, sans-serif; color: #111; display: grid; gap: .7rem; }
+.form-title { margin: 0; font-size: 1rem; letter-spacing: .02em; }
+.form-row { margin: 0 0 .4rem; font-size: .78rem; display: flex; gap: .8rem; align-items: center; }
+.form-row .box { border: 1px solid #111; padding: .1rem .5rem; font-size: .85rem; }
+.rule { display: block; height: 1px; background: #d7d7d7; }
+.rule.short { width: 62%; }
+.places { margin: .4rem 0 0; display: flex; gap: 1rem; }
+.places.initials { justify-content: flex-end; gap: .6rem; }
+.place { font: italic 700 .95rem Georgia, serif; padding: .15rem .45rem; border: 1px solid currentColor; border-bottom-width: 3px; min-width: 3rem; }
+.place.sigline { flex: 0 1 15rem; }
+.place.one { color: #2f45c8; background: #e6e9fb; }
+.place.two { color: #a2277a; background: #f6e4ef; }
+
+.life .lede { max-width: 46rem; margin-bottom: 2rem; }
+@media (max-width: 60rem) {
+  .tour { grid-template-columns: minmax(0, 1fr); }
+  .tour-side { position: static; order: -1; }
+}

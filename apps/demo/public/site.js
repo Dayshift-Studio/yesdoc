@@ -205,3 +205,42 @@ copy?.addEventListener("click", async () => {
   }
   setTimeout(() => (copy.textContent = "Copy the prompt"), 2500);
 });
+
+// The hero's agreement is the chat's own card in a frame. This page plays the
+// chat: it answers the card's requests and passes its tool calls to the
+// server, which works them out for a sample booking and keeps nothing.
+const tour = document.querySelector("[data-tour]");
+if (tour) {
+  let signingAnswers = {};
+  const toCard = (message) => tour.contentWindow?.postMessage({ jsonrpc: "2.0", ...message }, location.origin);
+  const post = async (path, body) => {
+    const reply = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+    return reply.json();
+  };
+  window.addEventListener("message", async (event) => {
+    if (event.source !== tour.contentWindow || event.origin !== location.origin) return;
+    const message = event.data;
+    if (!message || message.jsonrpc !== "2.0") return;
+    const { id, method, params = {} } = message;
+    if (method === "ui/initialize") return toCard({ id, result: { protocolVersion: "2026-01-26", hostInfo: { name: "yesdoc front page", version: "1" }, hostCapabilities: {}, hostContext: { theme: "light" } } });
+    if (method === "ui/notifications/initialized") return toCard({ method: "ui/notifications/tool-result", params: await post("/tour/start") });
+    if (method === "ui/notifications/size-changed") {
+      const height = Math.round(Number(params.height));
+      if (height > 0) tour.height = String(Math.min(height + 2, 6000));
+      return;
+    }
+    if (method === "tools/call") {
+      const args = { ...(params.arguments || {}) };
+      if (params.name === "card_start_signing") signingAnswers = args.answers || {};
+      if (params.name === "card_sign") args.answers = signingAnswers;
+      return toCard({ id, result: await post("/tour/call", { name: params.name, arguments: args }) });
+    }
+    if (method === "ui/open-link") {
+      const url = String(params.url || "");
+      if (url.startsWith("/")) window.open(url, "_blank", "noopener");
+    }
+    if (id !== undefined) toCard({ id, result: {} });
+  });
+  // Loaded only now, so the card's first request finds this page listening.
+  tour.src = tour.dataset.src;
+}
