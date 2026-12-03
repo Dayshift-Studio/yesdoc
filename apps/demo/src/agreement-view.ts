@@ -11,6 +11,9 @@
 // the model has no way to sign. Where a host gives the card no pass, the last
 // button opens the reader's own page with their answers made, as before.
 //
+// The card talks to the server itself where the host's frame allows it (the
+// page's address is declared to the host), and through the host otherwise.
+//
 // Everything the sender wrote is set as text, never as markup.
 
 import { createHash } from "node:crypto";
@@ -248,11 +251,43 @@ const SCRIPT = `
   var signing = null;
   var thanks = "";
   var demoTicked = false;
+  // How the card reaches the server. First straight to the reader's connector,
+  // which is the same call the host would make and needs no host in between.
+  // Where the host's frame does not allow that, through the host. A host that
+  // never answers is told to the person instead of leaving the card stuck.
+  var direct = null;
+  function viaHost(name, args) {
+    if (window.openai && typeof window.openai.callTool === "function") return Promise.resolve(window.openai.callTool(name, args));
+    return new Promise(function (resolve, reject) {
+      var late = setTimeout(function () { reject(new Error("Your chat app did not answer.")); }, 20000);
+      request("tools/call", { name: name, arguments: args }).then(function (reply) {
+        clearTimeout(late);
+        if (reply.result) resolve(reply.result);
+        else reject(new Error((reply.error && reply.error.message) || "Your chat app would not pass that on."));
+      });
+    });
+  }
+  function viaServer(name, args) {
+    return fetch(new URL(view.link).origin + "/mcp/reader", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: nextId++, method: "tools/call", params: { name: name, arguments: args } })
+    }).then(function (response) { return response.json(); }).then(function (reply) {
+      if (!reply || !reply.result) throw new Error((reply && reply.error && reply.error.message) || "That did not work.");
+      return reply.result;
+    });
+  }
   function callTool(name, args) {
-    var call = window.openai && typeof window.openai.callTool === "function"
-      ? window.openai.callTool(name, args)
-      : request("tools/call", { name: name, arguments: args }).then(function (reply) { return reply.result || { isError: true, content: [{ type: "text", text: (reply.error && reply.error.message) || "That did not work." }] }; });
-    return Promise.resolve(call).then(function (result) {
+    var straight = direct !== false && view && !view.sender && typeof fetch === "function" && /^https?:\/\//.test(view.link);
+    var call = straight
+      ? viaServer(name, args).then(function (result) { direct = true; return result; }, function (problem) {
+          // It worked before, so this is the network, not the frame: say so rather than send it twice.
+          if (direct === true) throw problem;
+          direct = false;
+          return viaHost(name, args);
+        })
+      : viaHost(name, args);
+    return call.then(function (result) {
       keep(result && result._meta);
       return result || {};
     });
@@ -324,7 +359,12 @@ const SCRIPT = `
       root.classList.remove("busy");
       var data = result && result.structuredContent;
       if (data && data.view) draw(data.view);
-    }, function () { root.classList.remove("busy"); });
+      else fail(result && result.isError ? wordsOf(result) : "That answer did not go through. Try again, or open the page.");
+    }, function (problem) {
+      if (mine !== asking) return;
+      root.classList.remove("busy");
+      fail(((problem && problem.message) || "That answer did not go through.") + " Try again, or open the page.");
+    });
   }
   function lines(part) {
     var box = el("div");
