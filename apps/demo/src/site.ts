@@ -438,7 +438,7 @@ function startSection({ publicUrl, openSend }: SiteFacts): Html {
 export function sitePage(facts: SiteFacts): string {
   const host = new URL(facts.publicUrl).host;
   const description =
-    "YesDoc turns an agreement into one live link. A person or an agent can write it, read it, answer it and sign it, in Claude, ChatGPT or a browser. After signing, the same link carries the change orders, the invoices and what is due next.";
+    "YesDoc turns an agreement into one live link. A person or an agent can write it, read it and fill it in, and a person signs it, in Claude, ChatGPT or a browser. After signing, the same link carries the change orders, the invoices and what is due next.";
   const data = {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
@@ -492,7 +492,7 @@ ${
     <div class="wrap intro">
       <h1>Less back and forth. <span>More yes.</span></h1>
       <div class="pitch">
-        <p><strong class="wordmark">YesDoc</strong> turns an agreement into one live link. A person or an agent can write it, read it, answer it and sign it, in Claude, ChatGPT or a browser. After signing, the same link carries the change orders, the invoices and what is due next.</p>
+        <p><strong class="wordmark">YesDoc</strong> turns an agreement into one live link. A person or an agent can write it, read it and fill it in, and a person signs it, in Claude, ChatGPT or a browser. After signing, the same link carries the change orders, the invoices and what is due next.</p>
         <p class="ctas">
           <a class="cta" href="#start">Send your first one</a>
         </p>
