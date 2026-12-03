@@ -1,0 +1,17 @@
+{
+  "summary": "Northside Renovations agrees to replace the tub, tile, vanity, toilet and floor in Taylor Brooks' bathroom at 41 Birch Crescent, at a price covering only what is visible today.",
+  "notes": [
+    {
+      "at": "hidden",
+      "quote": "Rot, mould or wiring found behind the walls is extra",
+      "weighs_on": "Taylor Brooks",
+      "note": "Any rot, mould or wiring problems behind the walls are billed on top of this price, and only after Taylor signs a change order for them."
+    },
+    {
+      "at": "terms",
+      "quote": "Work is warrantied for two years.",
+      "weighs_on": "Northside Renovations",
+      "note": "Northside Renovations covers the work for two years, but the document does not say what the warranty excludes."
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "yesdoc": 1,
+  "title": "Website build for Fernhill Dental",
+  "from": { "name": "Corvid Studio", "email": "hello@example.com" },
+  "to": { "name": "Dr. Ana Ruiz, Fernhill Dental" },
+  "currency": "CAD",
+  "parts": [
+    { "kind": "text", "id": "scope", "text": "Design and build a five-page website with online booking, on a site builder the clinic owns. Two rounds of design changes are included." },
+    { "kind": "lines", "id": "fees", "title": "Fees", "items": [
+      { "id": "design", "text": "Design, five pages", "qty": 1, "unitCents": 420000 },
+      { "id": "build", "text": "Build and booking set-up", "qty": 1, "unitCents": 380000 },
+      { "id": "care", "text": "Care plan: updates, backups and hosting, monthly", "qty": 12, "unit": "months", "unitCents": 14900, "kind": "optional" }
+    ]},
+    { "kind": "text", "id": "payment", "text": "Half is invoiced on signing and half at launch. Invoices are due in 14 days. Late invoices carry interest of 2% per month." },
+    { "kind": "text", "id": "care-terms", "text": "The care plan runs for 12 months from launch and renews for another 12 months unless either side cancels in writing 30 days before it ends." },
+    { "kind": "text", "id": "ownership", "text": "The clinic owns the finished site and its content once both invoices are paid in full. Until then Corvid Studio may take the site offline." },
+    { "kind": "text", "id": "changes", "text": "Changes after the two included rounds are billed at $120 an hour. Corvid Studio will give an estimate first and needs the clinic's written yes before starting." },
+    { "kind": "text", "id": "ending", "text": "The clinic may end this agreement at any time before launch. Corvid Studio keeps the first half as a kill fee and hands over the work done so far. If launch slips more than 30 days past the agreed date for reasons on Corvid Studio's side, the clinic may end the agreement and get the first half back." },
+    { "kind": "text", "id": "liability", "text": "Corvid Studio is not liable for lost bookings or revenue caused by the site builder or booking provider being down." },
+    { "kind": "acknowledge", "id": "ack-content", "text": "I will supply the text and photos for the site within 10 business days of signing." }
+  ],
+  "signers": [{ "id": "s1", "name": "Ana Ruiz", "email": "ana@example.com" }]
+}

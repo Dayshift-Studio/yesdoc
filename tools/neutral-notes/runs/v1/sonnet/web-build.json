@@ -1,0 +1,35 @@
+{
+  "summary": "Corvid Studio builds a five-page booking website for Fernhill Dental, with an optional monthly care plan.",
+  "notes": [
+    {
+      "at": "payment",
+      "quote": "Late invoices carry interest of 2% per month.",
+      "weighs_on": "Fernhill Dental",
+      "note": "If Fernhill Dental pays an invoice after the 14 days, 2% a month is added to it."
+    },
+    {
+      "at": "care-terms",
+      "quote": "renews for another 12 months unless either side cancels in writing 30 days before it ends",
+      "weighs_on": "both",
+      "note": "The care plan continues for another 12 months at a time unless one side cancels in writing at least 30 days before the end."
+    },
+    {
+      "at": "ownership",
+      "quote": "Until then Corvid Studio may take the site offline.",
+      "weighs_on": "Fernhill Dental",
+      "note": "Until both invoices are paid in full the clinic does not own the site, and Corvid Studio can take it offline."
+    },
+    {
+      "at": "ending",
+      "quote": "Corvid Studio keeps the first half as a kill fee",
+      "weighs_on": "Fernhill Dental",
+      "note": "If the clinic ends the agreement before launch, Corvid Studio keeps the first half, $4,000 of the $8,000 fees, and hands over the work so far."
+    },
+    {
+      "at": "liability",
+      "quote": "Corvid Studio is not liable for lost bookings or revenue caused by the site builder or booking provider being down.",
+      "weighs_on": "Fernhill Dental",
+      "note": "If the site builder or booking provider goes down, the clinic bears any lost bookings or revenue; Corvid Studio pays nothing for them."
+    }
+  ]
+}

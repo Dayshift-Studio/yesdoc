@@ -1,0 +1,25 @@
+{
+  "yesdoc": 1,
+  "title": "Bathroom renovation: 41 Birch Crescent",
+  "from": { "name": "Northside Renovations" },
+  "to": { "name": "Taylor Brooks" },
+  "currency": "CAD",
+  "tax": { "bps": 500, "label": "GST" },
+  "parts": [
+    { "kind": "text", "id": "scope", "text": "Remove the existing tub, vanity and floor. Supply and install a new tub, tile surround, vanity, toilet and floor. Plumbing and electrical to code, and all debris hauled away." },
+    { "kind": "lines", "id": "work", "title": "The work", "items": [
+      { "id": "demo", "text": "Demolition and disposal", "qty": 1, "unitCents": 140000 },
+      { "id": "plumbing", "text": "Plumbing rough-in and fixtures", "qty": 1, "unitCents": 310000 },
+      { "id": "tile-ceramic", "text": "Ceramic tile surround and floor", "qty": 1, "unitCents": 280000, "kind": "choice", "group": "Tile", "on": true },
+      { "id": "tile-porcelain", "text": "Large-format porcelain surround and floor", "qty": 1, "unitCents": 410000, "kind": "choice", "group": "Tile" },
+      { "id": "heated-floor", "text": "Heated floor", "qty": 1, "unitCents": 120000, "kind": "optional" },
+      { "id": "pot-lights", "text": "Pot lights", "qty": 2, "unit": "lights", "unitCents": 18000, "kind": "optional", "qtyRange": { "min": 1, "max": 6 } }
+    ]},
+    { "kind": "choice", "id": "start", "ask": "Which start works for you?", "options": [ { "id": "early", "text": "The first week of next month" }, { "id": "later", "text": "The third week of next month" } ] },
+    { "kind": "field", "id": "access", "ask": "How do we get in on work days?", "type": "text", "maxLength": 300 },
+    { "kind": "notice", "id": "hidden", "text": "This price covers what can be seen today. Rot, mould or wiring found behind the walls is extra, and no extra work starts until you have signed a change order for it." },
+    { "kind": "text", "id": "terms", "text": "A third is invoiced at the start, a third when the tile is in, and the rest on completion. Work is warrantied for two years." },
+    { "kind": "acknowledge", "id": "ack-hidden", "text": "I understand hidden damage is not included in this price." }
+  ],
+  "signers": [{ "id": "s1", "name": "Taylor Brooks", "email": "taylor@example.com" }]
+}
