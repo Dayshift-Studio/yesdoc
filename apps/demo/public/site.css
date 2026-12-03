@@ -80,7 +80,7 @@ code, pre { font-family: var(--mono); }
 .intro .pitch { grid-area: pitch; display: block; font-size: 1.12rem; }
 .intro .pitch > p:first-child { max-width: 34rem; }
 .intro .pitch > .ctas { margin: 1.5rem 0 0; }
-.tour-try { margin: 1.25rem 0 0; max-width: 30rem; font-size: .98rem; }
+.intro .pitch > .tour-try { margin: 1.5rem 0 0; max-width: 30rem; font-size: .98rem; }
 h1 span { display: block; }
 h1 { font-size: clamp(3.2rem, 8.7vw, 8.1rem); text-wrap: balance; font-weight: 750; letter-spacing: -.045em; line-height: .92; }
 .pitch { font-size: 1.3rem; line-height: 1.45; display: flex; align-items: center; justify-content: space-between; gap: 1.5rem 3rem; flex-wrap: wrap; }
