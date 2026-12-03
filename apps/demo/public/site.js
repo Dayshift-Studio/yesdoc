@@ -212,6 +212,7 @@ copy?.addEventListener("click", async () => {
 const tour = document.querySelector("[data-tour]");
 if (tour) {
   let signingAnswers = {};
+  let engaged = false;
   const toCard = (message) => tour.contentWindow?.postMessage({ jsonrpc: "2.0", ...message }, location.origin);
   const post = async (path, body) => {
     const reply = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
@@ -226,10 +227,20 @@ if (tour) {
     if (method === "ui/notifications/initialized") return toCard({ method: "ui/notifications/tool-result", params: await post("/tour/start") });
     if (method === "ui/notifications/size-changed") {
       const height = Math.round(Number(params.height));
-      if (height > 0) tour.height = String(Math.min(height + 2, 6000));
+      if (!(height > 0)) return;
+      const before = Number(tour.height) || 0;
+      tour.height = String(Math.min(height + 2, 6000));
+      // Once the visitor is using the card, keep what just opened at its foot in view, gently.
+      const box = tour.getBoundingClientRect();
+      const over = box.bottom - window.innerHeight + 24;
+      if (engaged && height + 2 > before && box.top < window.innerHeight && over > 0) {
+        const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        window.scrollBy({ top: Math.min(over, height + 2 - before), behavior: still ? "auto" : "smooth" });
+      }
       return;
     }
     if (method === "tools/call") {
+      engaged = true;
       const args = { ...(params.arguments || {}) };
       if (params.name === "card_start_signing") signingAnswers = args.answers || {};
       if (params.name === "card_sign") args.answers = signingAnswers;

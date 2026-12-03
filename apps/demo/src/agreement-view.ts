@@ -234,6 +234,10 @@ button.plain { font-weight: 500; color: inherit; background: transparent; border
 .signing input[type="text"] { width: 100%; font: inherit; padding: 7px 9px; color: inherit; background: transparent; border: 1px solid var(--color-border-secondary, light-dark(#c9c4b6, #55554f)); border-radius: var(--border-radius-md, 8px); }
 .signing .pad { display: block; width: 100%; aspect-ratio: 10 / 3; touch-action: none; cursor: crosshair; margin-bottom: 6px; border: 1px dashed var(--color-border-secondary, light-dark(#c9c4b6, #55554f)); border-radius: var(--border-radius-md, 8px); }
 .signing .go { margin-top: 14px; }
+.signing.compact { max-width: 520px; }
+.signing.compact .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.signing.compact .pad { max-width: 340px; }
+.signing.compact .go { margin-top: 8px; }
 .busy { opacity: .6; }
 `;
 
@@ -251,6 +255,7 @@ const SCRIPT = `
   var signing = null;
   var thanks = "";
   var demoTicked = false;
+  var demoMode = false;
   // How the card reaches the server. First straight to the reader's connector,
   // which is the same call the host would make and needs no host in between.
   // Where the host's frame does not allow that, through the host. A host that
@@ -540,11 +545,11 @@ const SCRIPT = `
       if (line >= strokes.length) return sendCode();
       if (at === 0) which.strokes.push([]);
       var stroke = which.strokes[which.strokes.length - 1];
-      var next = Math.min(strokes[line].length, at + 4);
+      var next = Math.min(strokes[line].length, at + 6);
       for (var i = at; i < next; i++) stroke.push(strokes[line][i]);
       if (which.repaint) which.repaint();
       if (next < strokes[line].length) setTimeout(function () { drawMark(line, next); }, 16);
-      else setTimeout(function () { drawMark(line + 1, 0); }, 120);
+      else setTimeout(function () { drawMark(line + 1, 0); }, 40);
     }
     setTimeout(typeName, 400);
   }
@@ -685,8 +690,9 @@ const SCRIPT = `
     return canvas;
   }
   function signPanel() {
-    var box = el("div", "signing");
-    box.appendChild(el("h2", "", "Sign"));
+    // On the front page's sample everything fills itself in, so the panel is kept short: name and code side by side, a smaller pad.
+    var box = el("div", demoMode ? "signing compact" : "signing");
+    if (!demoMode) box.appendChild(el("h2", "", "Sign"));
     var agree = el("label", "agree");
     var tick = input("checkbox", "agree");
     tick.checked = signing.agree;
@@ -707,28 +713,39 @@ const SCRIPT = `
         box.appendChild(label);
       });
     }
-    box.appendChild(el("div", "q", "Your full name"));
+    var row = demoMode ? el("div", "pair") : box;
+    var who = demoMode ? el("div") : box;
+    who.appendChild(el("div", "q", "Your full name"));
     var name = input("text", "name", signing.name);
     name.maxLength = 200;
     name.autocomplete = "name";
     name.addEventListener("input", function () { signing.name = name.value; });
-    box.appendChild(name);
-    box.appendChild(el("div", "q", "Draw your signature"));
-    box.appendChild(pad());
-    var clear = el("button", "plain", "Clear");
-    clear.type = "button";
-    clear.addEventListener("click", function () { signing.strokes = []; draw(view); });
-    box.appendChild(clear);
-    if (signing.challenge) {
-      box.appendChild(el("div", "q", "The code we emailed to " + signing.sentTo));
-      if (signing.demoCode) box.appendChild(el("p", "soft", "Demo mode: nothing is emailed, so the code fills itself in."));
+    who.appendChild(name);
+    if (demoMode) { row.appendChild(who); box.appendChild(row); }
+    function codeField(into) {
+      into.appendChild(el("div", "q", demoMode ? "Code (filled in here)" : "The code we emailed to " + signing.sentTo));
+      if (signing.demoCode && !demoMode) into.appendChild(el("p", "soft", "Demo mode: nothing is emailed, so the code fills itself in."));
       var code = input("text", "code", signing.code);
       code.inputMode = "numeric";
       code.autocomplete = "one-time-code";
       code.maxLength = 12;
       code.addEventListener("input", function () { signing.code = code.value; });
-      box.appendChild(code);
+      into.appendChild(code);
     }
+    if (demoMode) {
+      var cell = el("div");
+      if (signing.challenge) codeField(cell);
+      row.appendChild(cell);
+    }
+    box.appendChild(el("div", "q", demoMode ? "Signature" : "Draw your signature"));
+    box.appendChild(pad());
+    if (!demoMode) {
+      var clear = el("button", "plain", "Clear");
+      clear.type = "button";
+      clear.addEventListener("click", function () { signing.strokes = []; draw(view); });
+      box.appendChild(clear);
+    }
+    if (signing.challenge && !demoMode) codeField(box);
     if (signing.error) box.appendChild(el("p", "problems", signing.error));
     var go = el("div", "go");
     var back = el("button", "plain", "Change my answers");
@@ -758,6 +775,7 @@ const SCRIPT = `
     view = v;
     if (v.demoFill && !demoTicked) {
       demoTicked = true;
+      demoMode = true;
       v.parts.forEach(function (part) { if (part.kind === "ack") acks[part.id] = true; });
     }
     var focused = document.activeElement && document.activeElement.name;
