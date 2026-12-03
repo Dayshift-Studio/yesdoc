@@ -341,7 +341,12 @@ export type AgentMark = {
   undoUntil?: string;
 };
 
+/** The neutral notes YesDoc wrote on the version, the same for both sides, as the signature page names them. */
+export type PlainReadFact = { sha256: string; notes: number; model: string };
+
 export type SignatureFacts = {
+  /** Set when both sides were shown YesDoc's plain read of this version. */
+  plainRead?: PlainReadFact;
   title: string;
   n: number;
   versionFingerprint: string;
@@ -439,6 +444,11 @@ export async function addSignaturePage(shown: Uint8Array, facts: SignatureFacts)
   }
   if (facts.waiting?.length) fact("Still to sign", facts.waiting.join(", "));
   fact(facts.signatures.length + (facts.waiting?.length ?? 0) > 1 ? "What each signer agreed to" : "What the signer agreed to", facts.consent);
+  if (facts.plainRead)
+    fact(
+      "YesDoc's plain read, shown to both sides",
+      `${facts.plainRead.notes} ${facts.plainRead.notes === 1 ? "note" : "notes"} written by YesDoc with ${facts.plainRead.model}, working for neither side, and shown the same to the sender and the signer. They explain the agreement; they are not part of it. SHA-256 ${facts.plainRead.sha256}`,
+    );
   fact("Version fingerprint (SHA-256 of the frozen version)", facts.versionFingerprint);
   fact(facts.form ? "Form fingerprint (SHA-256 of the PDF as uploaded, before signing)" : "Shown pages fingerprint (SHA-256 of the PDF the signer was shown)", facts.shownPdfSha256);
   fact(`Log head before ${facts.signatures.length > 1 ? "the last signature" : "signing"} (${facts.logLength} ${facts.logLength === 1 ? "entry" : "entries"})`, facts.logHead);

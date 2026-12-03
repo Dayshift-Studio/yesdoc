@@ -490,6 +490,34 @@ export const clearWaitingSends = mutation({
   },
 });
 
+// YesDoc's plain read, one per wording. Keeping is one mutation, so two pages written at once settle on the same read.
+
+const plainRead = (ctx: { db: any }, readKey: string) =>
+  ctx.db
+    .query("hostPlainReads")
+    .withIndex("by_key", (q: any) => q.eq("readKey", readKey))
+    .unique();
+
+export const getPlainRead = query({
+  args: { key: v.string(), readKey: v.string() },
+  handler: async (ctx, { key, readKey }) => {
+    guard(key);
+    return ((await plainRead(ctx, readKey))?.body as string | undefined) ?? null;
+  },
+});
+
+/** Keeps a read unless one is kept already, and returns the one that stands. */
+export const keepPlainRead = mutation({
+  args: { key: v.string(), readKey: v.string(), body: v.string() },
+  handler: async (ctx, { key, readKey, body }) => {
+    guard(key);
+    const found = await plainRead(ctx, readKey);
+    if (found) return found.body as string;
+    await ctx.db.insert("hostPlainReads", { readKey, body });
+    return body;
+  },
+});
+
 // Notes a reader's own assistant left for them.
 
 const readerNotes = (ctx: { db: any }, keyHash: string) =>

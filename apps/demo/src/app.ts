@@ -83,6 +83,7 @@ import type { WaitingSends } from "./sends.ts";
 import { guideMd, guidePage, guides, guidesIndex, sitemapXml } from "./guides.ts";
 import { sitePage } from "./site.ts";
 import * as views from "./views.ts";
+import { memoryPlainReads, plainReads, type PlainRead, type PlainReader, type PlainReads } from "./plain-read.ts";
 
 export type AppOptions = {
   service: SigningService;
@@ -104,6 +105,10 @@ export type AppOptions = {
   assistant?: Assistant;
   /** Notes a reader's own assistant left for them. Private to the reader. */
   readerNotes?: ReaderNotes;
+  /** Writes YesDoc's plain read: neutral notes both sides see. Without it, none are shown. */
+  plainReader?: PlainReader;
+  /** Where plain reads are kept. The signing service must read the same store (plainReadMark), so the signature page names the read both sides saw. */
+  plainReads?: PlainReads;
   /** Standing permissions people give their own assistants to sign within limits. Without it, only people sign. */
   permissions?: Permissions;
   /** Where this install is reached, e.g. https://sign.example.com. Links in emails start with it. */
@@ -179,6 +184,7 @@ export const STATIC: Record<string, string> = {
   "form.js": "text/javascript; charset=utf-8",
   "draft.js": "text/javascript; charset=utf-8",
   "build.js": "text/javascript; charset=utf-8",
+  "plain-read.js": "text/javascript; charset=utf-8",
   "icon.svg": "image/svg+xml",
 };
 
@@ -591,7 +597,7 @@ export function createApp(options: AppOptions) {
       {
         title: doc.title,
         side: "signer",
-        scripts: ["/static/live.js", ...(doc.form ? ["/static/form.js"] : [])],
+        scripts: ["/static/live.js", ...(doc.form ? ["/static/form.js"] : []), ...(plain.on ? ["/static/plain-read.js"] : [])],
         data: `/d/${docId}/doc.json`,
         body: views.livePage({
           doc,
@@ -605,6 +611,7 @@ export function createApp(options: AppOptions) {
           pressed: said.pressed,
           assistant: { panel: notesView.panel({ docId, from: doc.from.name, notes: noted, publicUrl }), beside: (partId) => notesView.beside(noted, partId) },
           asks: askSection(docId, doc, state, said, q),
+          ...(plain.on ? { plainRead: `/d/${docId}/plain-read.json` } : {}),
         }),
       },
       seenCookie(docId, seen.base, seen.latest),
@@ -632,7 +639,7 @@ export function createApp(options: AppOptions) {
     show(ctx, status, {
       title: `Sign ${frozen.title}`,
       side: "signer",
-      scripts: ["/static/sign.js", ...(frozen.form ? ["/static/form.js"] : [])],
+      scripts: ["/static/sign.js", ...(frozen.form ? ["/static/form.js"] : []), ...(plain.on ? ["/static/plain-read.js"] : [])],
       body: views.signPage({
         frozen,
         state,
@@ -644,6 +651,7 @@ export function createApp(options: AppOptions) {
         error: said.error,
         info: said.info,
         assistant: notesView.atSigning({ docId, from: frozen.from.name, notes: noted }),
+        ...(plain.on ? { plainRead: `/d/${docId}/plain-read.json` } : {}),
         changes: state.change && state.signed ? (await service.changeOrder(docId))?.changes : undefined,
       }),
     });
@@ -698,6 +706,35 @@ export function createApp(options: AppOptions) {
           : {}),
       })
     : undefined;
+
+  const plain = plainReads({ reader: options.plainReader, reads: options.plainReads ?? memoryPlainReads(), store });
+  /** A plain read as the page draws it: the notes, with the words the people see around them. */
+  async function plainReadJson(ctx: Ctx, doc: Doc) {
+    let read: PlainRead | undefined;
+    try {
+      read = await plain.of(doc);
+    } catch (problem) {
+      log(`plain read: ${problem instanceof Error ? problem.message : String(problem)}`);
+      return send(ctx, 503, "application/json; charset=utf-8", JSON.stringify({ error: "YesDoc couldn't read this agreement just now. Reload the page to try again." }));
+    }
+    if (!read) throw new HttpError(404, "This install writes no plain reads.");
+    const { key: _key, ...shown } = read;
+    return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(shown), { "Cache-Control": "private, no-store" });
+  }
+
+  /** The plain read for a connector: only a kept one, so a tool call never waits on a model. */
+  async function plainReadData(doc: Doc): Promise<Record<string, unknown>> {
+    if (!plain.on) return {};
+    const about =
+      "YesDoc's plain read: neutral notes written by YesDoc, working for neither side, shown the same to the sender and the signer beside the agreement. They point to parts that matter; they are not part of the agreement, and the whole agreement is what is signed. Each quote is the agreement's own words.";
+    const read = await plain.kept(doc).catch(() => undefined);
+    if (!read) {
+      plain.of(doc).catch(() => {});
+      return { plainRead: { about, status: "Being written now; it shows on the page within a few seconds." } };
+    }
+    const { key: _key, ...shown } = read;
+    return { plainRead: { about, ...shown } };
+  }
 
   const readerNotes = createReaderNotes({
     ...(agentSigning ? { agentSigning } : {}),
@@ -887,6 +924,7 @@ export function createApp(options: AppOptions) {
         const { shown, todo } = await service.preview(docId);
         return { subtotalCents: shown.subtotalCents, taxCents: shown.taxCents, totalCents: shown.totalCents, stillToAnswer: todo };
       })(),
+      ...(await plainReadData(doc)),
       changed,
       history: state.nodes.map((node) => {
         switch (node.kind) {
@@ -1268,7 +1306,7 @@ export function createApp(options: AppOptions) {
       title: `Review: ${proposal.input.title}`,
       side: "business",
       wide: true,
-      ...(doc?.form ? { scripts: ["/static/form.js"] } : {}),
+      scripts: [...(doc?.form ? ["/static/form.js"] : []), ...(plain.on && doc ? ["/static/plain-read.js"] : [])],
       body: views.proposedPage({
         proposal,
         doc,
@@ -1279,6 +1317,7 @@ export function createApp(options: AppOptions) {
         moved: Boolean(current && proposal.baseRev !== undefined && current.state.rev !== proposal.baseRev),
         mails: Boolean(options.links),
         error,
+        ...(plain.on ? { plainRead: `/business/proposed/${id}/plain-read.json` } : {}),
       }),
     });
   }
@@ -1365,6 +1404,7 @@ export function createApp(options: AppOptions) {
       title: draft.title,
       side: "business",
       wide: true,
+      ...(plain.on ? { scripts: ["/static/plain-read.js"] } : {}),
       body: views.businessDoc({
         draft,
         state,
@@ -1383,6 +1423,7 @@ export function createApp(options: AppOptions) {
           signed: Boolean(state.signed),
           changeOpen: Boolean(state.change),
         }),
+        ...(plain.on ? { plainRead: `/d/${docId}/plain-read.json` } : {}),
         ...said,
       }),
     });
@@ -1808,6 +1849,7 @@ export function createApp(options: AppOptions) {
     // Open to anyone holding the document's link.
     if ((m = at(`/d/(${DOC_ID})`)) && method === "GET") return live(ctx, m[1]!);
     if ((m = at(`/d/(${DOC_ID})/doc\\.json`)) && method === "GET") return asData(ctx, m[1]!);
+    if ((m = at(`/d/(${DOC_ID})/plain-read\\.json`)) && method === "GET") return plainReadJson(ctx, (await service.doc(m[1]!)).doc);
     if ((m = at(`/d/(${DOC_ID})/ask`))) {
       if (method === "POST") return askStep(ctx, m[1]!);
       const q = ctx.url.searchParams;
@@ -1919,6 +1961,10 @@ export function createApp(options: AppOptions) {
       if (path === "/business/upload" && method === "GET") return show(ctx, 200, { title: "Upload a form", side: "business", scripts: ["/static/upload.js"], body: views.uploadPage({}) });
       if (path === "/business/upload" && method === "POST") return uploadForm(ctx);
       if ((m = at(`/business/proposed/(${DOC_ID})/(send|dismiss)`)) && method === "POST") return settleProposed(ctx, m[1]!, m[2] as "send" | "dismiss");
+      if ((m = at(`/business/proposed/(${DOC_ID})/plain-read\\.json`)) && method === "GET") {
+        const proposal = await proposalOf(ctx, m[1]!);
+        return plainReadJson(ctx, checkDoc({ ...proposal.input, id: proposal.docId ?? "proposed" }));
+      }
       if ((m = at(`/business/d/(${DOC_ID})`)) && method === "GET") return businessDoc(ctx, m[1]!);
       if ((m = at(`/business/d/(${DOC_ID})/revise`))) {
         if (method === "POST") return reviseDoc(ctx, m[1]!);

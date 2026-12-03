@@ -94,7 +94,7 @@ import { money, PickError, type Draft } from "./model.ts";
 import { obligations, type Obligations } from "./obligations.ts";
 import { checkAgentSigning, checksSay, permissionSays, type AgentContext, type AgentRequest, type AgreementKind, type Miss, type Permission, type PermissionRules } from "./permission.ts";
 import { answersOf, draftToDoc, freezeDoc, previewDoc, type FrozenDoc, type ShownDoc } from "./parts.ts";
-import { addSignaturePage, checkMark, drawStatement, drawVersion, type AgentMark, type Mark, type StatementFacts } from "./pdf.ts";
+import { addSignaturePage, checkMark, drawStatement, drawVersion, type AgentMark, type Mark, type PlainReadFact, type StatementFacts } from "./pdf.ts";
 import { FORM_BYTES, FORM_PAGES, isPdf, readForm, stampForm, type Decide, type ReadForm } from "./form.ts";
 import type { SealKey } from "./seal-key.ts";
 import { saveSealedPdf } from "./seal/pdf-seal.ts";
@@ -300,6 +300,8 @@ export type ServiceOptions = {
   verifyUrl?: string;
   /** A decision model that says what each line, box and field on an uploaded form is for. Without one, the labels are read by rule. */
   decide?: Decide;
+  /** The plain read both sides were shown of a revision, if there was one, for the signature page to name. */
+  plainRead?: (docId: string, rev: number) => Promise<PlainReadFact | undefined>;
   now?: () => Date;
 };
 
@@ -311,6 +313,7 @@ export class SigningService {
   private readonly sealedBy: string;
   private readonly verifyUrl?: string;
   private readonly decide?: Decide;
+  private readonly plainRead?: ServiceOptions["plainRead"];
   private readonly now: () => Date;
 
   constructor(options: ServiceOptions) {
@@ -321,6 +324,7 @@ export class SigningService {
     this.sealedBy = options.sealedBy ?? "this yesdoc install";
     this.verifyUrl = options.verifyUrl;
     this.decide = options.decide;
+    this.plainRead = options.plainRead;
     this.now = options.now ?? (() => new Date());
     if (!this.sender && !this.demo)
       throw new YesdocError("no_sender", "Codes need a sender. Pass a sender, or turn on demo mode to show codes on screen.");
@@ -1074,7 +1078,10 @@ export class SigningService {
     const pages = frozen.form
       ? await (await stampForm(shown, frozen.form.places, [...version.signatures.map((one, at) => ({ signer: one.signer, typedName: one.typedName, signedAt: one.at, mark: before[at]!.mark })), { signer: signer.id, typedName, signedAt, mark }])).save({ useObjectStreams: false })
       : shown;
+    // A plain read that can't be found leaves the page without it; it never stops a signature.
+    const plainRead = await this.plainRead?.(docId, version.rev).catch(() => undefined);
     const doc = await addSignaturePage(pages, {
+      ...(plainRead ? { plainRead } : {}),
       title: frozen.title,
       n: version.n,
       versionFingerprint: version.fingerprint,

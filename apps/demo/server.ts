@@ -30,6 +30,7 @@ import { sqliteDrafts } from "./src/drafts.ts";
 import { assistantFromEnv } from "./src/assemble.ts";
 import { sqliteReaderNotes } from "./src/notes.ts";
 import { sqlitePermissions } from "./src/permissions.ts";
+import { plainReadMark, plainReaderFromEnv, sqlitePlainReads } from "./src/plain-read.ts";
 
 const env = process.env;
 const port = Number(env.PORT ?? 8787);
@@ -52,7 +53,9 @@ const home = defaultHome(env);
 mkdirSync(home, { recursive: true, mode: 0o700 });
 const store = new SqliteStore(join(home, "yesdoc.sqlite"));
 const sealedBy = env.YESDOC_SEALED_BY?.trim() || `the yesdoc install at ${new URL(publicUrl).host}`;
-const service = new SigningService({ store, sealKey: fileSealKey({ dir: home }), sender, demo, sealedBy, verifyUrl: `${publicUrl}/check`, decide: decideFromEnv(env) });
+// YesDoc's plain read: kept in the same database, and named on the signature page of the revision both sides saw.
+const reads = sqlitePlainReads(store.db);
+const service: SigningService = new SigningService({ store, sealKey: fileSealKey({ dir: home }), sender, demo, sealedBy, verifyUrl: `${publicUrl}/check`, decide: decideFromEnv(env), plainRead: plainReadMark(reads, store, () => service) });
 
 let businessKey = env.YESDOC_BUSINESS_KEY?.trim();
 if (businessKey && businessKey.length < 12) {
@@ -86,6 +89,8 @@ const app = createApp({
   drafts: sqliteDrafts(store.db),
   assistant: assistantFromEnv(env),
   readerNotes: sqliteReaderNotes(store.db),
+  plainReader: plainReaderFromEnv(env),
+  plainReads: reads,
   permissions: sqlitePermissions(store.db),
   publicUrl,
   demo,
