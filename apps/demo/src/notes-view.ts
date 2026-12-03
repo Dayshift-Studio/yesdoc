@@ -7,18 +7,37 @@ import type { ShownNote, ShownNotes } from "./notes.ts";
 
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+/** What a reader asks their own assistant, and links that start that chat in Claude or ChatGPT. */
+export function askAssistant(link: string): string {
+  return `Read this agreement for me before I sign it, and leave your notes on it: ${link}`;
+}
+
+/** Links that open a new chat with the ask already typed, for the person to send. Nothing is sent by itself. */
+export function openIn(link: string): { claude: string; chatgpt: string } {
+  const q = encodeURIComponent(askAssistant(link));
+  return { claude: `https://claude.ai/new?q=${q}`, chatgpt: `https://chatgpt.com/?q=${q}` };
+}
+
 /** Above the document: the offer to bring an assistant, the link to give it, or what it found. */
 export function panel(o: { docId: string; from: string; notes?: ShownNotes; publicUrl: string; error?: string }): Html {
   const { notes } = o;
   const at = `/d/${o.docId}`;
-  if (!notes)
-    return html`<details class="assistant offer" id="assistant" ${o.error ? html`open` : ""}>
-      <summary>Have your own AI assistant read this first</summary>
-      ${o.error ? html`<p class="notice error" role="alert">${o.error}</p>` : ""}
-      <p>Your assistant (ChatGPT, Claude or another) can read this agreement for you and leave notes beside the parts that need your attention: what you'd be agreeing to, what it costs, what to check. You then read and sign with its notes next to you.</p>
-      <p>The notes are yours alone. ${o.from} can't see them, or that you used an assistant, and they are never part of what you sign.</p>
-      <form method="post" action="${at}/notes/start"><button class="quiet">Get a private link for my assistant</button></form>
-    </details>`;
+  if (!notes) {
+    const open = openIn(`${o.publicUrl}${at}`);
+    return html`<section class="assistant offer" id="assistant" aria-label="Your assistant">
+      <p class="assistant-ask">Have your own AI assistant read this first</p>
+      <p class="assistant-open"><a class="button quiet" href="${open.claude}" target="_blank" rel="noopener">Open in Claude</a>
+        <a class="button quiet" href="${open.chatgpt}" target="_blank" rel="noopener">Open in ChatGPT</a></p>
+      <p class="hint">Starts a chat with this agreement's link, for you to send. With the yesdoc reader connector (${o.publicUrl}/mcp/reader) added, your assistant shows the agreement in the chat with its notes beside the parts that need you. ${o.from} never sees the notes.</p>
+      <details ${o.error ? html`open` : ""}>
+        <summary>Using another assistant?</summary>
+        ${o.error ? html`<p class="notice error" role="alert">${o.error}</p>` : ""}
+        <p>Your assistant can read this agreement for you and leave notes beside the parts that need your attention: what you'd be agreeing to, what it costs, what to check. You then read and sign with its notes next to you.</p>
+        <p>The notes are yours alone. ${o.from} can't see them, or that you used an assistant, and they are never part of what you sign.</p>
+        <form method="post" action="${at}/notes/start"><button class="quiet">Get a private link for my assistant</button></form>
+      </details>
+    </section>`;
+  }
 
   const share = html`<label class="field"><span>Private link for your assistant</span><input readonly value="${notes.link}"></label>
     <label class="field"><span>Or copy this to it</span><textarea readonly rows="3">Read this agreement for me before I sign it, and leave your notes on it for me: ${notes.link}</textarea></label>

@@ -383,6 +383,8 @@ export function createApp(options: AppOptions) {
             ? `${others(signer).join(" and ")} ${others(signer).length === 1 ? "signs" : "sign"} it too, on the same link. Each of you gets your own one-time code when you sign, sent to your own address.`
             : "You can make the choices it offers and see the total change. When you sign, a one-time code is sent to this address.",
           "",
+          ...(change || revisedNote ? [] : ["", "Want your own AI assistant to read it first? These start a chat with the link, for you to send:", `Claude: ${notesView.openIn(linkOf(docId)).claude}`, `ChatGPT: ${notesView.openIn(linkOf(docId)).chatgpt}`]),
+          "",
           "Anyone with this link can read the document, so pass it only to people who should see it.",
         ].join("\n"),
       });

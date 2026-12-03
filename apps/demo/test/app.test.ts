@@ -121,6 +121,11 @@ test("the business sends and revises, the signer picks, signs and downloads", as
   assert.equal(mailer.sent.length, 1);
   assert.equal(mailer.sent[0]!.to, "sam@example.com");
   assert.match(mailer.sent[0]!.text, new RegExp(`/d/${docId}`));
+  // It offers to start a chat in Claude or ChatGPT with the link typed in, for the reader to send.
+  const ask = encodeURIComponent(`Read this agreement for me before I sign it, and leave your notes on it: `);
+  assert.ok(mailer.sent[0]!.text.includes(`Claude: https://claude.ai/new?q=${ask}`));
+  assert.ok(mailer.sent[0]!.text.includes(`ChatGPT: https://chatgpt.com/?q=${ask}`));
+  assert.ok(mailer.sent[0]!.text.includes(encodeURIComponent(`/d/${docId}`)));
   assert.match(await (await get("/business", "business")).text(), /Website refresh proposal/);
   const businessPage = await (await get(`/business/d/${docId}`, "business")).text();
   assert.match(businessPage, /Sent revision 1: First proposal/);
