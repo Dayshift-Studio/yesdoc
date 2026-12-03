@@ -427,28 +427,33 @@ export function createApp(options: AppOptions) {
     }
   }
 
-  /** The one email for a document someone sent to their own address: open it and sign it, as their client would. */
+  /** The one email for a document someone sent to their own address. They did the sender's part in their chat; this takes them through the client's, in their own AI first, then back to the sender's side. */
   async function mailOwnCopy(draft: Pick<Doc, "title" | "from" | "signers">, docId: string): Promise<boolean> {
     if (!options.links) return false;
     const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
     const title = oneLine(draft.title);
+    const link = linkOf(docId);
+    const open = notesView.openIn(link);
     try {
       await options.links.mailer.send({
         from: options.links.from,
         to: draft.from.email ?? draft.signers[0]!.email,
-        subject: `Your agreement is ready to sign: ${title}`,
+        subject: `Now be the client: ${title}`,
         text: [
-          `Hello ${oneLine(draft.signers[0]!.name)},`,
+          "Hello,",
           "",
-          `"${title}" was written for you, by an assistant or another program, and sent to this address so you can try it yourself.`,
+          `You just did the sender's part: your assistant wrote "${title}" and sent it, to you. Now see it the way your client would.`,
           "",
-          "Open it here:",
-          linkOf(docId),
+          "1. Open it in your own AI, the way a client might before signing. It reads the agreement and leaves notes beside the parts worth a look:",
+          `Claude: ${open.claude}`,
+          `ChatGPT: ${open.chatgpt}`,
+          `Or paste this link into a new chat with any AI: ${link}`,
+          `With YesDoc's reader connector added (${publicUrl}/mcp/reader), the agreement shows up right in the chat, with its notes, and you can make the choices there.`,
           "",
-          "Make the choices it offers and watch the total change, then sign it. Signing sends a one-time code to this address, as it would to a client.",
+          "2. Sign it. Make the choices and watch the total change, then sign. A one-time code comes to this address, as it would to a client:",
+          link,
           "",
-          "To send one to someone else, have your assistant write it with their name and email, or sign in to see this one later:",
-          `${publicUrl}/business`,
+          `3. Switch back to the sender. Sign in at ${publicUrl}/business with this address to see it the way the sender does: what was answered, when it was signed, and the sealed PDF.`,
           "",
           "If you did not ask for this, ignore this email. Nobody else was sent anything.",
         ].join("\n"),
@@ -1709,8 +1714,8 @@ export function createApp(options: AppOptions) {
         statusUrl: `${publicUrl}/api/send/${sent.statusToken}`,
         sentTo: maskEmail(senderEmail),
         say: sent.mailed
-          ? `It is in ${maskEmail(senderEmail)} now: the email has the link to open it, answer it and sign it with a code sent to the same address. The link also works right away: ${linkOf(sent.docId)}`
-          : `Open it here, answer it and sign it: ${linkOf(sent.docId)}`,
+          ? `Sent to ${maskEmail(senderEmail)}. Tell your person to open that email and be the client: open the link in a new chat with their AI (or the Claude and ChatGPT links in the email), then sign it with the code emailed to them. Link: ${linkOf(sent.docId)}`
+          : `Tell your person to open this link in a new chat with their AI, or in a browser, and sign it: ${linkOf(sent.docId)}`,
       });
     }
 
@@ -1819,7 +1824,7 @@ export function createApp(options: AppOptions) {
     if ("problems" in checked) return render(400, { text, email, problems: checked.problems });
     if (!(await openSendRoom(sends, email))) return render(429, { text, email, error: "Too many tries from this address in the last hour. Wait a while, then try again." });
     const sent = await sendToSelf(sends, checked.input, email, "Made on the try page and sent to the sender's own address");
-    render(200, { text: "", email, sentTo: email, link: linkOf(sent.docId), mailed: sent.mailed, title: checked.input.title });
+    render(200, { text: "", email, sentTo: email, link: linkOf(sent.docId), open: notesView.openIn(linkOf(sent.docId)), mailed: sent.mailed, title: checked.input.title });
   }
 
   async function openSendStatus(ctx: Ctx, token: string) {

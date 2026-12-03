@@ -813,8 +813,10 @@ test("trying it on yourself: a send to your own address goes out at once, from a
   assert.equal(sent.status, "sent");
   assert.equal(mailer.sent.length, 1);
   assert.equal(mailer.sent[0]!.to, "Dana@Example.com");
-  assert.match(mailer.sent[0]!.subject, /^Your agreement is ready to sign/);
+  assert.match(mailer.sent[0]!.subject, /^Now be the client/);
   assert.ok(mailer.sent[0]!.text.includes(sent.page));
+  // The email leads into the client's side in their own AI, then back to the sender's.
+  assert.match(mailer.sent[0]!.text, /Claude: https:\/\/claude\.ai\/new\?q=[\s\S]*ChatGPT: https:\/\/chatgpt\.com\/\?q=[\s\S]*paste this link into a new chat[\s\S]*\/mcp\/reader[\s\S]*\/business/);
   assert.equal(((await (await get(new URL(sent.statusUrl).pathname)).json()) as any).status, "sent");
 
   // And the sender signs it themselves, with a code to the same inbox.
@@ -838,7 +840,7 @@ test("trying it on yourself: a send to your own address goes out at once, from a
   // Whatever names are in it, a try reaches only the address typed in.
   const tried = await post("/try", { document: "Here it is:\n```json\n" + JSON.stringify({ document: doc }) + "\n```", email: "Lee@Example.com" });
   assert.equal(tried.status, 200);
-  assert.match(await tried.text(), /Check your email/);
+  assert.match(await tried.text(), /Now be the client[\s\S]*Open in Claude[\s\S]*Open in ChatGPT/);
   assert.equal(mailer.sent.length, before + 1);
   assert.equal(mailer.sent.at(-1)!.to, "lee@example.com");
   // What is wrong is shown for the person to hand back to their assistant.

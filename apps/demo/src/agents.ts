@@ -40,6 +40,7 @@ ${
 Make them a short test agreement for their own kind of work, and send it to them so they can open it, answer it and sign it themselves. Ask what they do and their email, then:
 
 - If you can make HTTP requests, \`POST ${publicUrl}/api/send\` with \`from.email\` and every signer's \`email\` set to their address. A send to the sender's own address goes out at once: the answer is \`201\` with the \`page\` link, and the email is already in their inbox. See [/agents.md](${publicUrl}/agents.md#send-it).
+- Then tell them to be the client: open the email, open the link in a new chat with their AI (the email has Open in Claude and Open in ChatGPT links), and sign it with the code emailed to them. Afterwards they can sign in at ${publicUrl}/business to see the sender's side.
 - If you can only write text (in a chat with no way to post), give them this link to open: \`${publicUrl}/try?d=\` followed by the document's JSON, URL-encoded. Or give them the JSON in a code block and the link ${publicUrl}/try to paste it into. They add their email there and it reaches only them.
 
 `

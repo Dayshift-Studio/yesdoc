@@ -235,13 +235,15 @@ export function confirmSend(o: { input: Pick<Doc, "title" | "from" | "to" | "sig
 }
 
 /** Try it on yourself: paste what an assistant wrote, get it in your own inbox, and sign it. */
-export function tryIt(o: { text: string; email: string; problems?: Problem[]; error?: string; ready?: Pick<Doc, "title" | "from" | "parts" | "currency">; sentTo?: string; link?: string; mailed?: boolean; title?: string }): Html {
+export function tryIt(o: { text: string; email: string; problems?: Problem[]; error?: string; ready?: Pick<Doc, "title" | "from" | "parts" | "currency">; sentTo?: string; link?: string; open?: { claude: string; chatgpt: string }; mailed?: boolean; title?: string }): Html {
   if (o.sentTo)
     return html`<section class="card narrow">
-      <h1>Check your email.</h1>
-      ${notice("ok", o.mailed ? `“${o.title}” is in ${o.sentTo}. Open it from there, or right here, make the choices, and sign it with the code we email you.` : `“${o.title}” is ready.`)}
-      ${o.link ? html`<p><a class="button" href="${o.link}">Open it and sign</a></p>` : ""}
-      <p class="hint">Nobody else was sent anything. To send one to a client, have your assistant write it with their name and email.</p>
+      <h1>Now be the client.</h1>
+      ${notice("ok", o.mailed ? `“${o.title}” is in ${o.sentTo}. The email walks you through it.` : `“${o.title}” is ready.`)}
+      <p>Open it in your own AI first, the way a client might before signing. It reads the agreement and leaves notes beside the parts worth a look.</p>
+      ${o.open ? html`<p class="assistant-open"><a class="button" href="${o.open.claude}" target="_blank" rel="noopener">Open in Claude</a> <a class="button" href="${o.open.chatgpt}" target="_blank" rel="noopener">Open in ChatGPT</a></p>` : ""}
+      ${o.link ? html`<p>Or paste this link into a new chat with any AI: <a href="${o.link}">${o.link}</a></p><p>Then sign it. The code goes to your email, as it would to a client.</p>` : ""}
+      <p class="hint">Nobody else was sent anything. Afterwards, <a href="/business">sign in</a> with your email to see it from the sender's side.</p>
     </section>`;
   return html`<section class="card narrow">
     <h1>Try it on yourself</h1>
