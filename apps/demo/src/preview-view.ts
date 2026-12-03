@@ -113,6 +113,11 @@ button.place { cursor: pointer; }
 button.place:hover, button.place:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
 button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 [hidden] { display: none !important; }
+#root.writing .status { animation: writing 1.4s ease-in-out infinite; }
+#root.writing > :last-of-type:not(.foot) { animation: arrive .35s ease-out; }
+@keyframes writing { 50% { opacity: .55; } }
+@keyframes arrive { from { opacity: 0; transform: translateY(4px); } }
+@media (prefers-reduced-motion: reduce) { #root.writing * { animation: none !important; } }
 .hint { font-size: 12px; }
 `;
 
@@ -144,6 +149,7 @@ const SCRIPT = `
   function draw(p) {
     if (!p || typeof p !== "object" || !Array.isArray(p.blocks)) return;
     root.textContent = "";
+    root.className = p.writing ? "writing" : "";
     if (p.status) root.appendChild(el("p", "status", p.status));
     var head = el("div", "head");
     head.appendChild(el("p", "from", p.from));
@@ -152,7 +158,7 @@ const SCRIPT = `
     root.appendChild(head);
     if (Array.isArray(p.changes) && p.changes.length) {
       var changes = el("div", "changes");
-      changes.appendChild(el("strong", "", "What would change"));
+      changes.appendChild(el("strong", "", p.writing ? "Changing" : "What would change"));
       changes.appendChild(list(p.changes));
       root.appendChild(changes);
     }
@@ -439,9 +445,108 @@ const SCRIPT = `
     }
     refresh();
   }
+  var answered = false;
   function result(params) {
     var data = params && params.structuredContent;
-    if (data && data.preview) draw(data.preview);
+    if (data && data.preview) {
+      answered = true;
+      draw(data.preview);
+    }
+  }
+
+  // While the model is still writing the call, the host may hand over its
+  // arguments as they grow. Draw what is there so far: the server's own
+  // drawing replaces it when the result comes. Nothing is added up here.
+  function cash(cents, currency) {
+    if (typeof cents !== "number" || !isFinite(cents)) return "";
+    var abs = Math.abs(Math.round(cents));
+    var whole = String(Math.floor(abs / 100)).replace(/\\B(?=(\\d{3})+(?!\\d))/g, ",");
+    return (cents < 0 ? "-" : "") + "$" + whole + "." + String(abs % 100).padStart(2, "0") + (currency && currency !== "CAD" && currency !== "USD" ? " " + currency : "");
+  }
+  function str(value) { return typeof value === "string" ? value : ""; }
+  function sketchPart(part, currency) {
+    if (!part || typeof part !== "object") return null;
+    var kind = part.kind;
+    if (kind === "heading" || kind === "text" || kind === "notice") return str(part.text) ? { kind: kind, text: part.text } : null;
+    if (kind === "lines" || kind === "schedule") {
+      var rows = (Array.isArray(part.items) ? part.items : Array.isArray(part.steps) ? part.steps : []).filter(function (row) { return row && typeof row === "object" && str(row.text); });
+      return {
+        kind: "lines",
+        title: str(part.title) || (kind === "schedule" ? "Schedule" : ""),
+        items: rows.map(function (row) {
+          var amount = kind === "lines"
+            ? (typeof row.unitCents === "number" ? (typeof row.qty === "number" && (row.qty !== 1 || row.unit) ? row.qty + (row.unit ? " " + row.unit : "") + " at " : "") + cash(row.unitCents, currency) : "")
+            : typeof row.cents === "number" ? cash(row.cents, currency) : typeof row.percent === "number" ? (row.percent / 100) + "%" : row.rest ? "the rest" : "";
+          var tags = [];
+          if (row.kind === "optional") tags.push("Optional");
+          if (row.kind === "choice") tags.push("One of " + str(row.group));
+          return { text: row.text, amount: amount, tags: tags };
+        }),
+      };
+    }
+    if (kind === "choice") return str(part.ask) ? { kind: "ask", label: "The client picks", text: part.ask, options: (Array.isArray(part.options) ? part.options : []).map(function (o) { return o && str(o.text); }).filter(Boolean) } : null;
+    if (kind === "field") return str(part.ask) ? { kind: "ask", label: "The client fills in", text: part.ask } : null;
+    if (kind === "acknowledge") return str(part.text) ? { kind: "ask", label: "The client must tick", text: part.text } : null;
+    return null;
+  }
+  function said(value) {
+    if (value === null) return "nothing";
+    if (typeof value === "string") return "\u201c" + (value.length > 60 ? value.slice(0, 59) + "\u2026" : value) + "\u201d";
+    if (typeof value === "number" || typeof value === "boolean") return String(value);
+    return "a new value";
+  }
+  function sketch(args) {
+    var doc = args && typeof args.document === "object" && args.document ? args.document : null;
+    var fields = doc || (args && typeof args.fields === "object" && args.fields) || {};
+    var currency = str(fields.currency);
+    var blocks = [];
+    if (doc && Array.isArray(doc.parts)) doc.parts.forEach(function (part) { var block = sketchPart(part, currency); if (block) blocks.push(block); });
+    var moves = args && Array.isArray(args.moves) ? args.moves : [];
+    var changes = [];
+    moves.forEach(function (move) {
+      if (!move || typeof move !== "object") return;
+      if (move.op === "add_part") { var block = sketchPart(move.part, currency); if (block) blocks.push(block); }
+      else if (move.op === "add_line" && move.line && str(move.line.text)) blocks.push({ kind: "lines", title: "Adding to " + str(move.to), items: [sketchPart({ kind: "lines", items: [move.line] }, currency).items[0] || { text: move.line.text, amount: "", tags: [] }] });
+      else if (move.op === "set" && str(move.id) && move.fields && typeof move.fields === "object")
+        Object.keys(move.fields).forEach(function (key) {
+          var value = move.fields[key];
+          var name = { unitCents: "price", cents: "amount", percent: "share", qty: "quantity", text: "wording", ask: "question", on: "starts on", title: "title" }[key] || key;
+          var shown = (key === "unitCents" || key === "cents") && typeof value === "number" ? cash(value, currency) : key === "percent" && typeof value === "number" ? value / 100 + "%" : said(value);
+          changes.push(move.id + ": " + name + " to " + shown);
+        });
+      else if (move.op === "remove" && str(move.id)) changes.push("Taking out " + move.id);
+      else if (move.op === "move" && str(move.id)) changes.push("Moving " + move.id + (str(move.after) ? " after " + move.after : str(move.before) ? " before " + move.before : ""));
+      else if (move.op === "set_doc" && move.fields && typeof move.fields === "object")
+        Object.keys(move.fields).forEach(function (key) {
+          var value = move.fields[key];
+          changes.push("The " + key + (value && typeof value === "object" && str(value.name) ? " is " + value.name : typeof value === "string" ? " is " + said(value) : " is set"));
+        });
+    });
+    var editing = Boolean(args && args.draftId);
+    if (!blocks.length && !changes.length && !str(fields.title)) return null;
+    var to = fields.to && typeof fields.to === "object" ? str(fields.to.name) : "";
+    return {
+      status: editing ? "Editing the live agreement\u2026" : "Writing\u2026",
+      writing: true,
+      from: fields.from && typeof fields.from === "object" ? str(fields.from.name) : "",
+      title: str(fields.title) || (editing ? "Changes on the way" : "A new agreement"),
+      sub: to ? "for " + to : "",
+      changes: changes,
+      blocks: blocks,
+      footer: "Adding it up once it\u2019s written.",
+    };
+  }
+  var queued = null;
+  function partial(params) {
+    if (answered) return;
+    var args = params && params.arguments;
+    if (!args || typeof args !== "object") return;
+    var next = sketch(args);
+    if (!next) return;
+    // At most one drawing a frame, however fast the words come.
+    var first = !queued;
+    queued = next;
+    if (first) (window.requestAnimationFrame || setTimeout)(function () { var p = queued; queued = null; if (!answered) draw(p); });
   }
   function context(ctx) {
     if (!ctx || typeof ctx !== "object") return;
@@ -469,6 +574,7 @@ const SCRIPT = `
     var message = event.data;
     if (!message || message.jsonrpc !== "2.0") return;
     if (message.method === "ui/notifications/tool-result") result(message.params);
+    else if (message.method === "ui/notifications/tool-input-partial" || message.method === "ui/notifications/tool-input") partial(message.params);
     else if (message.method === "ui/notifications/host-context-changed") context(message.params);
     else if (message.method === "ui/resource-teardown" && message.id !== undefined) post({ jsonrpc: "2.0", id: message.id, result: {} });
     else if (message.method === "ping" && message.id !== undefined) post({ jsonrpc: "2.0", id: message.id, result: {} });
@@ -481,10 +587,12 @@ const SCRIPT = `
   if (typeof ResizeObserver === "function") new ResizeObserver(size).observe(document.documentElement);
   // A host that fills window.openai hands the result over without the bridge.
   var given = window.openai && window.openai.toolOutput;
-  if (given && given.preview) draw(given.preview);
+  if (given && given.preview) result({ structuredContent: given });
+  else if (window.openai && window.openai.toolInput) partial({ arguments: window.openai.toolInput });
   window.addEventListener("openai:set_globals", function () {
     var now = window.openai && window.openai.toolOutput;
-    if (now && now.preview) draw(now.preview);
+    if (now && now.preview) result({ structuredContent: now });
+    else if (window.openai && window.openai.toolInput) partial({ arguments: window.openai.toolInput });
   });
   request("ui/initialize", { appInfo: { name: "yesdoc preview", version: "0.1.0" }, appCapabilities: {}, protocolVersion: "2026-01-26" }).then(function (reply) {
     if (reply.result) context(reply.result.hostContext);
