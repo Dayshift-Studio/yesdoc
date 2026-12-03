@@ -542,6 +542,119 @@ export const forgetReaderNotes = mutation({
   },
 });
 
+// Standing permissions for signing within limits. Reserving a use is one mutation, so two signings can't both slip under a limit.
+
+const permissionRow = (ctx: { db: any }, id: string) =>
+  ctx.db
+    .query("hostPermissions")
+    .withIndex("by_permission", (q: any) => q.eq("id", id))
+    .unique();
+
+const permissionUses = (ctx: { db: any }, permissionId: string) =>
+  ctx.db
+    .query("hostPermissionUses")
+    .withIndex("by_permission", (q: any) => q.eq("permissionId", permissionId))
+    .collect();
+
+const usageOf = (uses: { senderKey: string; addsCents: number; at: string }[], senderKey: string, monthStart: string, dayAgo: string) => ({
+  usedThisMonthCents: uses.filter((use) => use.at >= monthStart).reduce((total, use) => total + use.addsCents, 0),
+  fromSenderLast24h: uses.filter((use) => use.senderKey === senderKey && use.at > dayAgo).length,
+});
+
+export const putPermission = mutation({
+  args: { key: v.string(), id: v.string(), keyHash: v.string(), body: v.string() },
+  handler: async (ctx, { key, id, keyHash, body }) => {
+    guard(key);
+    if (await permissionRow(ctx, id)) throw new Error(`Permission ${id} already exists`);
+    await ctx.db.insert("hostPermissions", { id, keyHash, body });
+    return null;
+  },
+});
+
+export const getPermission = query({
+  args: { key: v.string(), id: v.string() },
+  handler: async (ctx, { key, id }) => {
+    guard(key);
+    return ((await permissionRow(ctx, id))?.body as string | undefined) ?? null;
+  },
+});
+
+export const permissionByKey = query({
+  args: { key: v.string(), keyHash: v.string() },
+  handler: async (ctx, { key, keyHash }) => {
+    guard(key);
+    const row = await ctx.db
+      .query("hostPermissions")
+      .withIndex("by_key", (q) => q.eq("keyHash", keyHash))
+      .unique();
+    return (row?.body as string | undefined) ?? null;
+  },
+});
+
+/** Records the person's signature on a waiting permission, or a revocation. A revoked permission is never made active. */
+export const patchPermission = mutation({
+  args: { key: v.string(), id: v.string(), signed: v.optional(v.string()), revokedAt: v.optional(v.string()) },
+  handler: async (ctx, { key, id, signed, revokedAt }) => {
+    guard(key);
+    const row = await permissionRow(ctx, id);
+    if (!row) return null;
+    const record = JSON.parse(row.body);
+    if (signed && !record.signed && !record.revokedAt) record.signed = JSON.parse(signed);
+    if (revokedAt && !record.revokedAt) record.revokedAt = revokedAt;
+    await ctx.db.patch(row._id, { body: JSON.stringify(record) });
+    return JSON.stringify(record);
+  },
+});
+
+export const permissionUsage = query({
+  args: { key: v.string(), permissionId: v.string(), senderKey: v.string(), monthStart: v.string(), dayAgo: v.string() },
+  handler: async (ctx, { key, permissionId, senderKey, monthStart, dayAgo }) => {
+    guard(key);
+    return usageOf(await permissionUses(ctx, permissionId), senderKey, monthStart, dayAgo);
+  },
+});
+
+export const reservePermissionUse = mutation({
+  args: {
+    key: v.string(),
+    use: v.object({ id: v.string(), permissionId: v.string(), docId: v.string(), senderKey: v.string(), addsCents: v.number(), at: v.string() }),
+    perMonthCents: v.number(),
+    perSenderPerDay: v.number(),
+    monthStart: v.string(),
+    dayAgo: v.string(),
+  },
+  handler: async (ctx, { key, use, perMonthCents, perSenderPerDay, monthStart, dayAgo }) => {
+    guard(key);
+    const now = usageOf(await permissionUses(ctx, use.permissionId), use.senderKey, monthStart, dayAgo);
+    if (now.usedThisMonthCents + use.addsCents > perMonthCents || now.fromSenderLast24h >= perSenderPerDay) return false;
+    await ctx.db.insert("hostPermissionUses", use);
+    return true;
+  },
+});
+
+export const releasePermissionUse = mutation({
+  args: { key: v.string(), id: v.string() },
+  handler: async (ctx, { key, id }) => {
+    guard(key);
+    const row = await ctx.db
+      .query("hostPermissionUses")
+      .withIndex("by_use", (q) => q.eq("id", id))
+      .unique();
+    if (row) await ctx.db.delete(row._id);
+    return null;
+  },
+});
+
+export const listPermissionUses = query({
+  args: { key: v.string(), permissionId: v.string() },
+  handler: async (ctx, { key, permissionId }) => {
+    guard(key);
+    return (await permissionUses(ctx, permissionId))
+      .map(({ id, permissionId: pid, docId, senderKey, addsCents, at }: any) => ({ id, permissionId: pid, docId, senderKey, addsCents, at }))
+      .sort((a: any, b: any) => (a.at < b.at ? 1 : -1));
+  },
+});
+
 // The connector's OAuth side. Using a code or a refresh token up is one mutation, so it works once.
 
 const oauthClient = v.object({ id: v.string(), name: v.string(), redirectUris: v.array(v.string()), createdAt: v.string() });

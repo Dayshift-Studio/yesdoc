@@ -239,3 +239,30 @@ test("a person can still sign a document that allows agents", async () => {
   assert.equal(state.status, "signed");
   assert.equal(state.signed!.byAgent, undefined);
 });
+
+test("the signer can undo their agent's signature only while the sender's window is open, and never a person's", async () => {
+  const { service, clock } = setup();
+  const { docId, rev } = await service.create(order({ agentUndoHours: 2 }));
+  await service.signAsAgent(docId, { rev, answers: { ack: { terms: true } }, permission: permission(), context: context() });
+  await service.undoAgent(docId);
+  let state = await service.state(docId);
+  assert.equal(state.status, "open");
+  assert.equal(state.signed, undefined);
+  assert.equal(state.nodes.at(-1)!.kind, "undone");
+  // Signed again, then the window passes.
+  const again = await service.signAsAgent(docId, { rev, answers: { ack: { terms: true } }, permission: permission(), context: context({ usedThisMonthCents: 0 }) });
+  assert.equal(again.n, 2);
+  clock.t += 2 * 3_600_000 + 1;
+  await assert.rejects(service.undoAgent(docId), fails("undo_closed"));
+  state = await service.state(docId);
+  assert.equal(state.status, "signed");
+  // No window from the sender, or a person's own signature: nothing to undo.
+  const none = await service.create(order());
+  await service.signAsAgent(none.docId, { rev: none.rev, answers: { ack: { terms: true } }, permission: permission(), context: context() });
+  await assert.rejects(service.undoAgent(none.docId), fails("no_undo"));
+  const byHand = await service.create(order({ agentUndoHours: 2 }));
+  const { n } = await service.freeze(byHand.docId, byHand.rev, { ack: { terms: true } });
+  const code = await service.requestCode(byHand.docId, n);
+  await service.sign(byHand.docId, { challengeId: code.challengeId, code: code.demoCode!, typedName: "Maya Chen", mark: [[[10, 10], [200, 120]]], agree: true });
+  await assert.rejects(service.undoAgent(byHand.docId), fails("not_by_agent"));
+});

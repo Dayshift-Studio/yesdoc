@@ -28,6 +28,7 @@ import { sqliteWaitingSends } from "./src/sends.ts";
 import { sqliteProposals } from "./src/proposals.ts";
 import { sqliteDrafts } from "./src/drafts.ts";
 import { sqliteReaderNotes } from "./src/notes.ts";
+import { sqlitePermissions } from "./src/permissions.ts";
 
 const env = process.env;
 const port = Number(env.PORT ?? 8787);
@@ -83,6 +84,7 @@ const app = createApp({
   proposals: sqliteProposals(store.db),
   drafts: sqliteDrafts(store.db),
   readerNotes: sqliteReaderNotes(store.db),
+  permissions: sqlitePermissions(store.db),
   publicUrl,
   demo,
   sealedBy,
