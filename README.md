@@ -98,8 +98,8 @@ Where the reader's assistant draws MCP Apps (Claude, ChatGPT), `read_agreement` 
 - The first read is one step: the assistant reads, then leaves its notes, and that is what draws the agreement, with the notes beside the parts. The notes are meant to be few (none to four) and never a recap. Reading alone draws nothing.
 - Answers made in the chat and the notes both follow to the page: the sign button opens the private notes link with the answers on it.
 - A try keeps nothing. No version is frozen and nothing is logged; the sender sees nothing.
-- Statements to accept are never ticked in the chat, by the person or the assistant. The reader ticks them on the page.
-- Signing stays on the page. The last button opens the reader's link with the answers already made, where they read, tick and sign with a code sent to them.
+- The reader signs in the card, without leaving the chat: they tick the statements, press Sign here, type their name, draw their signature and enter a code emailed to them. The page is one press away for anyone who would rather sign there, and forms (uploaded PDFs) are still signed on the page.
+- The assistant cannot sign, tick or accept. The card's buttons call tools marked for the card alone (`_meta.ui.visibility: ["app"]`), and each needs a pass the server hands the card beside the drawn result (`_meta`), where hosts keep it from the model. A tick lives in the card until the person signs; `try_answers` never takes one. The emailed code is still what proves the person.
 - The page in the chat is one self-contained file (`apps/demo/src/agreement-view.ts`): it loads nothing, and sets everything the sender wrote as text.
 
 ## Asking for a change

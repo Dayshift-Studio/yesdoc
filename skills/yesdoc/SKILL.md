@@ -13,7 +13,7 @@ yesdoc turns an agreement into one link. You write the agreement as data (a list
 - Above all when the other person should settle details first: which package, which extras, how many, which date. Those become choices on the page, so nobody goes back and forth by email.
 - The user was sent a yesdoc link and wants to know what it commits them to.
 
-Do not use it to sign for anyone. Signing is done by the person, on the page.
+Do not use it to sign for anyone. Signing is done by the person themselves, on the page or in the agreement as their chat draws it.
 
 ## Write the document
 

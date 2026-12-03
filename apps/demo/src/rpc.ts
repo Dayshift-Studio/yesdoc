@@ -5,7 +5,7 @@
 
 export type Rpc = { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: unknown };
 export type Reply = { jsonrpc: "2.0"; id: string | number | null; result?: unknown; error?: { code: number; message: string } };
-export type ToolResult = { content: { type: "text"; text: string }[]; structuredContent?: Record<string, unknown>; isError?: boolean };
+export type ToolResult = { content: { type: "text"; text: string }[]; structuredContent?: Record<string, unknown>; isError?: boolean; _meta?: Record<string, unknown> };
 
 export class RpcError extends Error {
   readonly code: number;

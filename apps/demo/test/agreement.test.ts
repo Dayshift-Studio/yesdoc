@@ -46,7 +46,7 @@ async function start(t: { after(fn: () => unknown): void }) {
     return (await response.json()) as any;
   };
   const tool = async (name: string, args: unknown = {}) => (await rpc("tools/call", { name, arguments: args })).result;
-  return { base, send, rpc, tool, service };
+  return { base, send, rpc, tool, service, mailer };
 }
 
 const booking = (): DocInput => examples("2026-12-01").find((example) => example.slug === "photography-booking")!.doc as DocInput;
@@ -170,6 +170,64 @@ test("the first read ends with the agreement drawn once, the notes beside the pa
   assert.match(page, />The Old Mill</);
 });
 
+// A signature as the pad draws it.
+const MARK = [[[100, 150], [400, 60], [700, 200], [900, 120]]];
+const ANSWERED = { group: { Coverage: "pkg-half" }, field: { "wedding-date": "2027-06-12", venue: "The Old Mill" } };
+
+test("the person signs in the card, with a pass the model is never given and a code sent to them", async (t) => {
+  const { send, tool, base, service, mailer } = await start(t);
+  const id = await send(booking());
+  const link = `${base}/d/${id}`;
+  const lastCode = () => /^\s{4}(\d{6})$/m.exec(mailer.sent.findLast((mail: any) => mail.subject.includes("code"))!.text)![1]!;
+
+  // The pass rides beside the drawn result, not in what the model reads.
+  const drawn = await tool("try_answers", { link, answers: ANSWERED });
+  const pass = drawn._meta["yesdoc/pass"];
+  assert.match(pass, /^\d+\.[\w-]{20,}$/);
+  assert.equal(drawn.structuredContent.view.sign.rev, 1);
+  assert.doesNotMatch(JSON.stringify([drawn.content, drawn.structuredContent]), new RegExp(pass.split(".")[1]));
+  assert.doesNotMatch(JSON.stringify((await tool("read_agreement", { link }))), /yesdoc\/pass/);
+
+  // Without the card's pass, nothing here signs: not with none, a made-up one, or another document's.
+  const other = (await tool("try_answers", { link: `${base}/d/${await send(booking())}` }))._meta["yesdoc/pass"];
+  const answers = { ...ANSWERED, ack: { "ack-cancel": true } };
+  for (const bad of [undefined, "", `${Date.now() + 60_000}.${"a".repeat(43)}`, other]) {
+    const no = await tool("card_start_signing", { link, ...(bad === undefined ? {} : { pass: bad }), rev: 1, answers });
+    assert.equal(no.isError, true);
+    assert.equal(no.structuredContent.code, "card_only");
+    assert.equal((await tool("card_send_code", { link, pass: bad, n: 1 })).structuredContent.code, "card_only");
+    assert.equal((await tool("card_sign", { link, pass: bad, challenge: "x", code: "000000", name: "Alex Kim", mark: MARK, agree: true })).structuredContent.code, "card_only");
+  }
+  assert.equal((await service.state(id)).status, "open");
+  assert.equal(mailer.sent.filter((mail: any) => mail.subject.includes("code")).length, 0);
+
+  // The statement has to be ticked, by the person in the card: an assistant's try never ticks it.
+  const unticked = await tool("card_start_signing", { link, pass, rev: 1, answers: ANSWERED });
+  assert.equal(unticked.isError, true);
+  assert.equal(unticked.structuredContent.code, "unanswered");
+  assert.equal((await tool("try_answers", { link, answers })).structuredContent.view.toTick, 1);
+
+  const begun = (await tool("card_start_signing", { link, pass, rev: 1, answers })).structuredContent;
+  assert.equal(begun.signing.n, 1);
+  assert.match(begun.signing.consent, /agree/i);
+  assert.equal((await service.state(id)).status, "frozen");
+
+  const sent = (await tool("card_send_code", { link, pass, n: 1 })).structuredContent;
+  assert.match(sent.sentTo, /^a•+@example.com$/);
+  assert.equal(sent.demoCode, undefined);
+  const wrong = await tool("card_sign", { link, pass, challenge: sent.challenge, code: "000000", name: "Alex Kim", mark: MARK, agree: true });
+  assert.equal(wrong.isError, true);
+  assert.equal(wrong.structuredContent.code, "code_wrong");
+  const signed = (await tool("card_sign", { link, pass, challenge: sent.challenge, code: lastCode(), name: "Alex Kim", mark: MARK, agree: true })).structuredContent;
+  assert.equal(signed.signed, true);
+  assert.match(signed.view.closed, /signed/);
+  assert.equal(signed.view.sign, undefined);
+  assert.equal((await service.state(id)).status, "signed");
+  // The record says where it was signed.
+  const { lines } = await service.audit(id);
+  assert.match(JSON.stringify(lines.find((line) => line.kind === "signed")), /agreement card in the signer's chat/);
+});
+
 test("in a browser, the page draws the agreement, asks the host for new totals on each answer, and opens the reader's page to sign", async (t) => {
   let chromium;
   try {
@@ -227,7 +285,8 @@ test("in a browser, the page draws the agreement, asks the host for new totals o
   // The sender's words are text, never markup.
   assert.equal(await app.locator("#root script, #root img, #root a").count(), 0);
 
-  await app.locator("button").click();
+  // The page is still one press away for anyone who would rather sign there.
+  await app.getByRole("button", { name: "Open the page instead" }).click();
   await page.waitForFunction(() => (window as any).opened.length > 0);
   const opened = await page.evaluate(() => (window as any).opened);
   assert.equal(opened.length, 1);
@@ -235,4 +294,76 @@ test("in a browser, the page draws the agreement, asks the host for new totals o
   assert.equal(sign.searchParams.get("on.album"), "1");
   assert.equal(sign.searchParams.get("group.Coverage"), "pkg-half");
   assert.equal(sign.searchParams.get("field.wedding-date"), "2027-06-12");
+});
+
+test("in a browser, the person ticks, draws, types the emailed code and signs without leaving the card", async (t) => {
+  let chromium;
+  try {
+    const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
+    ({ chromium } = found.default ?? found);
+  } catch {
+    return t.skip("no browser here");
+  }
+  const { send, tool, base, service, mailer } = await start(t);
+  const id = await send(booking());
+  const link = `${base}/d/${id}`;
+  // The host hands the card the whole result, pass and all.
+  const first = await tool("try_answers", { link, answers: ANSWERED });
+
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 760, height: 1000 }, deviceScaleFactor: process.env.YESDOC_SHOT ? 2 : 1 });
+  await page.exposeFunction("callTool", (name: string, args: unknown) => tool(name, args));
+  await page.setContent(`<iframe id="app" style="width:700px;height:2400px;border:0"></iframe><script>
+    window.opened = []; window.calls = []; window.told = [];
+    const frame = document.getElementById("app");
+    window.addEventListener("message", async (event) => {
+      const m = event.data; if (!m || m.jsonrpc !== "2.0") return;
+      const reply = (result) => frame.contentWindow.postMessage({ jsonrpc: "2.0", id: m.id, result }, "*");
+      if (m.method === "ui/initialize") reply({ hostContext: { theme: "light" } });
+      else if (m.method === "ui/notifications/initialized") frame.contentWindow.postMessage({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: window.first }, "*");
+      else if (m.method === "tools/call") { window.calls.push(m.params.name); reply(await window.callTool(m.params.name, m.params.arguments)); }
+      else if (m.method === "ui/update-model-context") { window.told.push(m.params); reply({}); }
+      else if (m.method === "ui/open-link") { window.opened.push(m.params.url); reply({}); }
+    });
+  </script>`);
+  await page.evaluate(({ first, html }: { first: unknown; html: string }) => {
+    (window as any).first = first;
+    (document.getElementById("app") as HTMLIFrameElement).srcdoc = html;
+  }, { first, html: AGREEMENT_HTML });
+  const app = page.frameLocator("#app");
+  const start_ = app.getByRole("button", { name: "Sign here" });
+  await start_.waitFor();
+  // Not until the statement is ticked, by the person.
+  assert.equal(await start_.isDisabled(), true);
+  await app.locator('input[name="ack.ack-cancel"]').check();
+  await app.getByRole("button", { name: "Sign here" }).click();
+  await app.getByRole("button", { name: "Email me a code" }).waitFor();
+  await app.locator('input[name="agree"]').check();
+  await app.locator('input[name="name"]').fill("Alex Kim");
+  const box = (await app.locator("canvas.pad").boundingBox())!;
+  await page.mouse.move(box.x + 30, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 120, box.y + 20, { steps: 5 });
+  await page.mouse.move(box.x + 240, box.y + box.height - 20, { steps: 5 });
+  await page.mouse.up();
+  await app.getByRole("button", { name: "Email me a code" }).click();
+  await app.locator('input[name="code"]').waitFor();
+  // What was typed and drawn is still there after the code is sent.
+  assert.equal(await app.locator('input[name="name"]').inputValue(), "Alex Kim");
+  if (process.env.YESDOC_SHOT) await page.screenshot({ path: `${process.env.YESDOC_SHOT}/8-sign-in-the-card.png`, clip: { x: 0, y: 0, width: 720, height: 1500 } });
+  await app.locator('input[name="code"]').fill("000000");
+  await app.getByRole("button", { name: "Sign", exact: true }).click();
+  await app.getByText(/That code is not right/).waitFor();
+  const code = /^\s{4}(\d{6})$/m.exec(mailer.sent.findLast((mail: any) => mail.subject.includes("code"))!.text)![1]!;
+  await app.locator('input[name="code"]').fill(code);
+  await app.getByRole("button", { name: "Sign", exact: true }).click();
+  await app.getByText("Signed. Thank you.").waitFor();
+  assert.equal((await service.state(id)).status, "signed");
+  assert.equal(await app.getByRole("button", { name: "Sign here" }).count(), 0);
+  // The assistant is told only that its person signed. It never saw the pass, the code or the tick.
+  const told = await page.evaluate(() => (window as any).told);
+  assert.equal(told.length, 1);
+  assert.deepEqual(await page.evaluate(() => (window as any).calls), ["card_start_signing", "card_send_code", "card_sign", "card_sign"]);
+  assert.deepEqual(await page.evaluate(() => (window as any).opened), []);
 });
