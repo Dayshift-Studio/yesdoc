@@ -78,6 +78,10 @@ test("a decision model says what the lines are where our rules can't, and the ru
   // And it can't turn a signature our rules read into a date, however sure it says it is.
   const swapped = await score(form, async ({ questions }) => Object.fromEntries(Object.keys(questions).map((name) => [name, { choice: "date", probability: 1 }])));
   assert.equal(swapped.wrongKind.filter((wrong) => /Signature du vendeur/.test(wrong.found.label)).length, 0);
+  // A rule with no words by it stays no place, whatever the model says (it once made a table's divider "initials").
+  const table = (await evalForms()).find((one) => one.name === "table")!;
+  const eager = await score(table, async ({ questions }) => Object.fromEntries(Object.entries(questions).map(([name, one]) => [name, { choice: /: none\./.test(one.instructions) ? "initials" : "other", probability: 0.85 }])));
+  assert.deepEqual([eager.right, eager.extra.length], [6, 0]);
   // Unsure, answering nonsense, or failing: the rules' reading stands.
   for (const weak of [
     async ({ questions }: Parameters<Decide>[0]) => Object.fromEntries(Object.keys(questions).map((name) => [name, { choice: "other", probability: 0.4 }])),
