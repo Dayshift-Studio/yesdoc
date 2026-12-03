@@ -65,6 +65,7 @@ import type { DocIndex } from "./docs.ts";
 import { memoryProposals, type Proposals } from "./proposals.ts";
 import { anchorsOf, createReaderNotes, memoryReaderNotes, type ReaderNotes } from "./notes.ts";
 import * as notesView from "./notes-view.ts";
+import { privacyPage, supportPage, termsPage } from "./legal.ts";
 import * as asksView from "./asks-view.ts";
 import { cents, docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, sampleDoc, sampleFields, type Fields } from "./draft-form.ts";
 import { page, type PageOptions } from "./html.ts";
@@ -103,6 +104,12 @@ export type AppOptions = {
   trustProxy?: boolean;
   /** The files the pages are served from, already read, for a host with no files beside it (see `readAssets`). */
   assets?: Assets;
+  /** Where people write for help, shown on the privacy, terms and support pages. */
+  supportEmail?: string;
+  /** One account a directory reviewer signs in to with a passcode, typed where the business key goes. Holds only sample documents. */
+  reviewer?: { email: string; passcode: string };
+  /** The token OpenAI asks a ChatGPT app's domain to serve at /.well-known/openai-apps-challenge. */
+  appsChallenge?: string;
   /** Take a first send with no account (POST /api/send). The sender confirms it from their email before anything reaches the signer. */
   openSend?: { sends: WaitingSends };
   now?: () => Date;
@@ -1339,6 +1346,11 @@ export function createApp(options: AppOptions) {
     const body = await form(ctx);
     if (body.has("email")) return emailSignIn(ctx, body.get("email") ?? "");
     const key = body.get("key") ?? "";
+    const reviewer = options.reviewer;
+    if (reviewer && options.accounts && same(key, reviewer.passcode)) {
+      const account = await options.accounts.ensure({ id: randomBytes(16).toString("base64url"), email: normalEmail(reviewer.email), createdAt: now().toISOString() });
+      return signedInAs(ctx, account.id);
+    }
     if (!same(key, options.businessKey)) {
       failedSignIns.push(now().getTime());
       return signInPage(ctx, 401, { error: "That key is not right." });
@@ -1579,6 +1591,10 @@ export function createApp(options: AppOptions) {
         const found = examples(today()).find((one) => one.slug === m![1]);
         if (found) return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(found.doc, null, 2), PUBLIC);
       }
+      if (path === "/privacy") return send(ctx, 200, "text/html; charset=utf-8", privacyPage(facts(), { email: options.supportEmail }));
+      if (path === "/terms") return send(ctx, 200, "text/html; charset=utf-8", termsPage(facts(), { email: options.supportEmail }));
+      if (path === "/support") return send(ctx, 200, "text/html; charset=utf-8", supportPage(facts(), { email: options.supportEmail }));
+      if (path === "/.well-known/openai-apps-challenge" && options.appsChallenge) return send(ctx, 200, "text/plain; charset=utf-8", options.appsChallenge);
       if (path === "/sitemap.xml") return send(ctx, 200, "application/xml; charset=utf-8", sitemapXml(facts(), guides(facts(), examples(today()))), PUBLIC);
       if (path === "/guides") return send(ctx, 200, "text/html; charset=utf-8", guidesIndex(facts(), guides(facts(), examples(today()))));
       if ((m = at("/guides/([a-z0-9-]{1,80})(\\.md)?"))) {

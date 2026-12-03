@@ -8,7 +8,8 @@
 //   YESDOC_PUBLIC_URL      where people reach this install, e.g. https://yesdoc.dev
 //   YESDOC_BUSINESS_KEY    what the business types to sign in (12 characters or more)
 //   YESDOC_CONNECTOR_KEY, YESDOC_OPEN_SEND, YESDOC_ACCOUNTS, YESDOC_SEALED_BY, YESDOC_TRUST_PROXY,
-//   YESDOC_MAIL_FROM, YESDOC_RESEND_API_KEY / YESDOC_SMTP_URL, YESDOC_DEMO_SHOW_CODE
+//   YESDOC_MAIL_FROM, YESDOC_RESEND_API_KEY / YESDOC_SMTP_URL, YESDOC_DEMO_SHOW_CODE,
+//   YESDOC_SUPPORT_EMAIL, YESDOC_REVIEWER ("email passcode"), YESDOC_OPENAI_CHALLENGE
 //                          as in apps/demo/server.ts
 
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -51,7 +52,11 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
   const service = new SigningService({ store, sealKey, sender, demo, sealedBy, verifyUrl: `${publicUrl}/check`, decide: decideFromEnv(env) });
   const mailer = mailerFromEnv(env);
   const from = env.YESDOC_MAIL_FROM?.trim();
+  const reviewer = reviewerFrom(env.YESDOC_REVIEWER, businessKey);
   return createApp({
+    supportEmail: env.YESDOC_SUPPORT_EMAIL?.trim() || undefined,
+    reviewer,
+    appsChallenge: env.YESDOC_OPENAI_CHALLENGE?.trim() || undefined,
     service,
     store,
     docs: store.docIndex(),
@@ -69,4 +74,13 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
     openSend: env.YESDOC_OPEN_SEND === "1" ? { sends: store.waitingSends() } : undefined,
     assets,
   });
+}
+
+/** YESDOC_REVIEWER is "email passcode": one account a directory reviewer signs in to. */
+export function reviewerFrom(value: string | undefined, businessKey: string): { email: string; passcode: string } | undefined {
+  const [email, passcode, ...rest] = (value ?? "").trim().split(/\s+/);
+  if (!email) return undefined;
+  if (!passcode || rest.length || !email.includes("@") || passcode.length < 16 || passcode === businessKey)
+    throw new SettingError('YESDOC_REVIEWER must be "email passcode", with a passcode of 16 characters or more that is not the business key.');
+  return { email, passcode };
 }

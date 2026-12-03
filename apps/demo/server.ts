@@ -74,6 +74,7 @@ const app = createApp({
   store,
   docs: sqliteDocIndex(store.db),
   businessKey,
+  supportEmail: env.YESDOC_SUPPORT_EMAIL?.trim() || undefined,
   accounts: env.YESDOC_ACCOUNTS === "1" ? sqliteAccounts(store.db) : undefined,
   connectorKey,
   // With accounts on, an assistant connects by OAuth: each business signs in and allows its own.
