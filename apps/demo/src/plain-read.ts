@@ -23,7 +23,7 @@ export const READ_URL = "https://ai-gateway.vercel.sh/v1/chat/completions";
 /** Chosen on 2026-12-03 by tools/neutral-notes: with the check pass it caught every key clause, at about 0.15 cents an agreement. */
 export const READ_MODEL = "openai/gpt-6-luna";
 /** Changes when the prompt or the checks change, so an agreement is read again under the new rules. */
-export const READ_VERSION = "plain-read/1";
+export const READ_VERSION = "plain-read/2";
 export const MAX_PER_SIDE = 5;
 export const MAX_NOTE = 220;
 
@@ -46,6 +46,8 @@ export type PlainRead = {
   sender: { name: string; notes: PlainNote[] };
   /** Words in the agreement written to AI readers rather than to the people. */
   aimedAtAi?: string;
+  /** What the checks dropped of what the model wrote. */
+  dropped?: Dropped;
 };
 
 /** What the signature page says about the plain read both sides were shown. */
@@ -163,16 +165,31 @@ const ADVICE = /\b(should|recommend\w*|advis\w*|consider\w*|negotiat\w*|fair|unf
 const YOU = /\b([Yy]ou|[Yy]our|[Yy]ours|I)\b/;
 const clean = (value: unknown, max: number) => (typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max) : "");
 
+/** Notes the model wrote that were not kept, by why: so an empty side can be told from a dropped one. */
+export type Dropped = { notQuoted: number; advice: number; shape: number };
+
 /** The notes that hold up: quoted from the agreement word for word, explaining rather than advising, naming people rather than "you". */
-export function keptNotes(raw: unknown, source: Source): PlainNote[] {
+export function keptNotes(raw: unknown, source: Source, dropped?: Dropped): PlainNote[] {
   const words = flat(source.words);
   const out: PlainNote[] = [];
   for (const one of Array.isArray(raw) ? raw : []) {
     const quote = clean((one as Record<string, unknown>)?.quote, 400);
     const note = clean((one as Record<string, unknown>)?.note, MAX_NOTE + 40);
-    if (!quote || !note || note.length > MAX_NOTE) continue;
-    if (quote.split(" ").length < 3 || !words.includes(flat(quote))) continue;
-    if (ADVICE.test(note) || YOU.test(note)) continue;
+    const drop = (why: keyof Dropped) => {
+      if (dropped) dropped[why] += 1;
+    };
+    if (!quote || !note || note.length > MAX_NOTE) {
+      drop("shape");
+      continue;
+    }
+    if (quote.split(" ").length < 3 || !words.includes(flat(quote))) {
+      drop("notQuoted");
+      continue;
+    }
+    if (ADVICE.test(note) || YOU.test(note)) {
+      drop("advice");
+      continue;
+    }
     if (out.some((kept) => flat(kept.quote) === flat(quote))) continue;
     const at = source.anchors.find((anchor) => flat(anchor.text).includes(flat(quote)))?.id;
     const page = !at && source.pages ? source.pages.findIndex((text) => flat(text).includes(flat(quote))) + 1 || undefined : undefined;
@@ -219,7 +236,10 @@ export function createPlainReader(options: ReaderOptions) {
     const first = await ask(system, source.text);
     // A failed check pass leaves the first read as it is.
     const more = await ask(system, `${CHECK}${JSON.stringify({ signer: first.signer ?? [], sender: first.sender ?? [] })}\n\nThe document:\n\n${source.text}`).catch(() => ({}) as Record<string, unknown>);
-    const side = (name: "signer" | "sender") => keptNotes([...(Array.isArray(first[name]) ? first[name] : []), ...(Array.isArray(more[name]) ? more[name] : [])], source).slice(0, MAX_PER_SIDE);
+    const dropped: Dropped = { notQuoted: 0, advice: 0, shape: 0 };
+    const side = (name: "signer" | "sender") => keptNotes([...(Array.isArray(first[name]) ? first[name] : []), ...(Array.isArray(more[name]) ? more[name] : [])], source, dropped).slice(0, MAX_PER_SIDE);
+    const signerNotes = side("signer");
+    const senderNotes = side("sender");
     const summary = clean(first.summary, 300);
     const aimed = clean(first.aimed_at_ai, 400);
     return {
@@ -227,8 +247,9 @@ export function createPlainReader(options: ReaderOptions) {
       model,
       at: now().toISOString(),
       ...(summary && !ADVICE.test(summary) && !YOU.test(summary) ? { summary } : {}),
-      signer: { name: signerName, notes: side("signer") },
-      sender: { name: senderName, notes: side("sender") },
+      signer: { name: signerName, notes: signerNotes },
+      sender: { name: senderName, notes: senderNotes },
+      ...(dropped.notQuoted + dropped.advice + dropped.shape ? { dropped } : {}),
       // Only words that really are in the agreement.
       ...(aimed && flat(source.words).includes(flat(aimed)) ? { aimedAtAi: aimed } : {}),
     };
