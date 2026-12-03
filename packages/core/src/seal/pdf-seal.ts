@@ -504,14 +504,14 @@ export function sealIdentityFromPkcs12(
   );
   const keyBag =
     parsed.getBags({ bagType: forge.pki.oids.pkcs8ShroudedKeyBag })[
-      forge.pki.oids.pkcs8ShroudedKeyBag
+      forge.pki.oids.pkcs8ShroudedKeyBag!
     ]?.[0] ??
     parsed.getBags({ bagType: forge.pki.oids.keyBag })[
-      forge.pki.oids.keyBag
+      forge.pki.oids.keyBag!
     ]?.[0];
   const certificates = (
     parsed.getBags({ bagType: forge.pki.oids.certBag })[
-      forge.pki.oids.certBag
+      forge.pki.oids.certBag!
     ] ?? []
   )
     .map((bag) => bag.cert)

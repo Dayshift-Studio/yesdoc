@@ -1,0 +1,1229 @@
+// The signing service: one document's life from the first send to the sealed
+// PDF, on top of the store, the log, the PDF drawing, codes and the seal.
+//
+// The log is the only record of where a document stands. Every step reads
+// the log, works out the state from it, and appends its own line on top of
+// the head it read; if anything else was appended in between, the store
+// refuses and the step fails instead of acting on a stale picture. Drafts
+// are kept as blobs named by the log, so the hash chain covers them too.
+//
+// The steps, and the log line each one writes:
+//
+//   create   "sent"       the business sends draft revision 1
+//   revise   "revised"    the business sends revision r+1; any frozen version
+//                         waiting for a signature is thrown away
+//   freeze   "frozen"     the signer taps Sign: their picks become version N,
+//                         drawn as a PDF (picking again freezes N+1)
+//   code     "code.sent"  a one-time code tied to version N goes out
+//            "code.unsent" the sender could not deliver it
+//            "code.wrong" a wrong code was typed
+//   sign     "signed"     the code checks out: the shown pages plus a
+//                         signature page are sealed
+//
+// With several signers, each one asks for a code to their own address and
+// signs the same version. Every signature but the last writes "signature"
+// and seals the pages with the signatures so far; the last writes "signed".
+// Once one person has signed a version, its answers can no longer change:
+// only a revision from the business starts again.
+//
+//            "signature"  one of several signers signed version N
+//
+// After signing, a change is a change order. The signed version stands
+// until the signer signs the change, through the same freeze, code and sign:
+//
+//   proposeChange  "change.proposed"   the business proposes change order k
+//   revise         "revised"           the business revises the open change
+//   withdrawChange "change.withdrawn"  the business takes it back
+//   sign           "signed"            carrying `change: k`
+//
+// A signed document is billed on the same link. Nobody signs these: the
+// business issues them and the install seals each as its own PDF.
+//
+//   invoice        "invoice.sent"      invoice i, under the signed version
+//   voidInvoice    "invoice.voided"    the business takes back an unpaid invoice
+//   recordPayment  "payment.received"  the business records a payment on invoice i
+//
+// Either before or after signing, the reader can ask for a change. An ask is
+// words, and may carry the document as the reader (or their assistant)
+// would have it. Only the business can make the change.
+//
+//   ask            "asked"             the reader asks for change r
+//   acceptAsk      "revised" or "change.proposed", carrying `answers: r`
+//   replyToAsk     "ask.replied"       the business answers in words instead:
+//                                      no, or what it did about it
+//
+// A signed schedule is followed on the same link. Payment steps are settled
+// by the payments recorded; any other step is done when the business says so.
+//
+//   markStep       "step.done"         the business says a step is done
+//   reopenStep     "step.reopened"     the business takes that back
+//
+// Who may call which step (the business, the signer, a link holder) is the
+// host's call; the service does not check it.
+
+import { randomBytes, X509Certificate } from "node:crypto";
+
+import { PDFDocument } from "pdf-lib";
+import { verifyPdf, type Status } from "@yesdoc/verify";
+
+import { canonical, fingerprint, sha256 } from "./canonical.ts";
+import {
+  CODE_TRIES,
+  CODE_TTL_MS,
+  CODES_PER_VERSION,
+  codeHash,
+  maskEmail,
+  newChallengeId,
+  newCode,
+  type CodeSender,
+} from "./codes.ts";
+import { appendLog, checkLog, nextLine, type LogCheck } from "./log.ts";
+import { changes, check, checkAnswers, type Answers, type Change, type Doc, type Problem } from "@yesdoc/schema";
+
+import { money, PickError, type Draft } from "./model.ts";
+import { obligations, type Obligations } from "./obligations.ts";
+import { answersOf, draftToDoc, freezeDoc, previewDoc, type FrozenDoc, type ShownDoc } from "./parts.ts";
+import { addSignaturePage, checkMark, drawStatement, drawVersion, type StatementFacts } from "./pdf.ts";
+import { FORM_BYTES, FORM_PAGES, isPdf, readForm, stampForm, type Decide, type ReadForm } from "./form.ts";
+import type { SealKey } from "./seal-key.ts";
+import { saveSealedPdf } from "./seal/pdf-seal.ts";
+import { LogConflict, type LogLine, type Store } from "./store.ts";
+
+/** A document as the business or its agent writes it. The service gives it its id. */
+export type DocInput = Omit<Doc, "id">;
+/** A proposal in the older shape. It is turned into parts when it is sent. */
+export type DraftInput = Omit<Draft, "id">;
+
+/** A step that can't go ahead, with a code an agent can act on and a
+ * sentence a person can read. */
+export class YesdocError extends Error {
+  readonly code: string;
+  readonly details: Record<string, unknown>;
+  constructor(code: string, message: string, details: Record<string, unknown> = {}) {
+    super(message);
+    this.name = "YesdocError";
+    this.code = code;
+    this.details = details;
+  }
+}
+
+export type DocStatus =
+  /** Sent or revised, or a change order is proposed; the signer is reading and picking. */
+  | "open"
+  /** The signer tapped Sign and version N waits for a signature. */
+  | "frozen"
+  | "signed";
+
+/** A point on the strip of nodes (docs/product.md). */
+export type DocNode =
+  | { kind: "sent" | "revised"; seq: number; at: string; rev: number; note?: string }
+  | { kind: "signed"; seq: number; at: string; n: number; sealed: string }
+  /** A change order the business proposed, or took back. */
+  | { kind: "proposed"; seq: number; at: string; k: number; rev: number; note: string }
+  | { kind: "withdrawn"; seq: number; at: string; k: number }
+  /** A change order the signer signed: version n replaces the one before. */
+  | { kind: "change"; seq: number; at: string; k: number; n: number; sealed: string }
+  /** An invoice the business issued, or took back. */
+  | { kind: "invoice"; seq: number; at: string; i: number; amountCents: number; sealed: string }
+  | { kind: "voided"; seq: number; at: string; i: number; note: string }
+  /** A payment the business recorded on invoice i. */
+  | { kind: "paid"; seq: number; at: string; i: number; p: number; amountCents: number; sealed: string };
+
+/** An invoice under a signed document. */
+export type Invoice = {
+  i: number;
+  amountCents: number;
+  /** Received on it so far. */
+  paidCents: number;
+  at: string;
+  /** The signed version it was issued under. */
+  n: number;
+  due?: string;
+  note?: string;
+  sealed: string;
+  voided?: { at: string; note: string };
+  payments: { p: number; at: string; amountCents: number; note?: string; sealed: string }[];
+};
+
+/** A change the reader asked for. */
+export type Ask = {
+  r: number;
+  at: string;
+  text: string;
+  /** The id of the part or line it is about. */
+  about?: string;
+  /** The document as the reader would have it, kept as a blob. */
+  draft?: string;
+  /** The revision it was asked against. */
+  rev: number;
+  /** How the business answered: by a revision or change order, or no. */
+  answered?: { at: string; how: "revised" | "proposed"; rev: number } | { at: string; how: "replied"; note: string };
+};
+
+/** One signer's signature on a version that has several. */
+export type Signature = {
+  signer: string;
+  at: string;
+  typedName: string;
+  /** The sealed file with the signatures up to and including this one. */
+  sealed: string;
+  /** The drawn mark, kept as a blob. */
+  mark?: string;
+  proof: string;
+};
+
+/** At most this many asks can wait for an answer at once. */
+export const OPEN_ASKS = 5;
+
+export type DocState = {
+  docId: string;
+  status: DocStatus;
+  /** The draft revision in force, and the hash of its blob. */
+  rev: number;
+  draft: string;
+  /** The highest revision number used so far. */
+  lastRev: number;
+  /** The version waiting for a signature, or the one that was signed, with
+   * the signatures it has so far when there are several signers. */
+  version?: { n: number; fingerprint: string; pdf: string; rev: number; signatures: Signature[] };
+  /** Which signer each code of the current version was sent for. */
+  codeFor: Record<string, string>;
+  /** The highest version number used so far, thrown away or not. */
+  lastN: number;
+  /** Codes sent for the current version. */
+  codes: number;
+  /** The signed version that stands. While a change order is open, this is
+   * still the agreement: the change counts only once it is signed. */
+  signed?: { n: number; fingerprint: string; sealed: string; at: string; rev: number; draft: string };
+  /** The change order waiting for the signer, and how many there have been. */
+  change?: { k: number; note: string; rev: number; proposedRev: number };
+  changes: number;
+  /** Every invoice, voided or not. The totals leave voided ones out. */
+  invoices: Invoice[];
+  invoicedCents: number;
+  paidCents: number;
+  payments: number;
+  nodes: DocNode[];
+  /** Every change the reader asked for, answered or not. */
+  asks: Ask[];
+  /** Steps of the schedule the business marked done, by step id. */
+  done: Record<string, { at: string; note?: string }>;
+  head: LogLine;
+};
+
+export type CodeRequest = {
+  challengeId: string;
+  /** The masked address the code went to. */
+  sentTo: string;
+  expiresAt: string;
+  /** Only in demo mode (YESDOC_DEMO_SHOW_CODE=1). */
+  demoCode?: string;
+};
+
+export type SignInput = {
+  challengeId: string;
+  code: string;
+  /** The name the signer typed. */
+  typedName: string;
+  /** The drawn signature (see checkMark in pdf.ts). */
+  mark: unknown;
+  /** The signer ticked that they agree to the consent sentence. */
+  agree: boolean;
+  /** Where the signing came from, for the log. */
+  client?: { ip?: string; userAgent?: string };
+};
+
+export type SealCheck = {
+  /** The seal inside the file: the check that does not depend on this host. */
+  seal: Status;
+  problems: string[];
+  /** SHA-256 of the file. */
+  sha256: string;
+  /** SHA-256 of the certificate on the last seal. */
+  certificate: string | null;
+  /** The last seal was made with this install's key. */
+  sealedByThisInstall: boolean;
+  /** What this host's store says about the file: only that it still agrees,
+   * never names or contents (rule 10). */
+  host: { n: number; sealedAt: string } | null;
+};
+
+export type ServiceOptions = {
+  store: Store;
+  sealKey: SealKey;
+  /** Delivers codes. Needed unless demo is on. */
+  sender?: CodeSender;
+  /** Show codes on screen and mark every signature page as carrying no
+   * proof of who signed. Hosts turn it on with demoFromEnv(). */
+  demo?: boolean;
+  /** How the signature page names the sealer, e.g. "the yesdoc install at example.com". */
+  sealedBy?: string;
+  /** The public check page, printed on the signature page. */
+  verifyUrl?: string;
+  /** A decision model that says what each line, box and field on an uploaded form is for. Without one, the labels are read by rule. */
+  decide?: Decide;
+  now?: () => Date;
+};
+
+export class SigningService {
+  private readonly store: Store;
+  private readonly sealKey: SealKey;
+  private readonly sender?: CodeSender;
+  private readonly demo: boolean;
+  private readonly sealedBy: string;
+  private readonly verifyUrl?: string;
+  private readonly decide?: Decide;
+  private readonly now: () => Date;
+
+  constructor(options: ServiceOptions) {
+    this.store = options.store;
+    this.sealKey = options.sealKey;
+    this.sender = options.sender;
+    this.demo = options.demo ?? false;
+    this.sealedBy = options.sealedBy ?? "this yesdoc install";
+    this.verifyUrl = options.verifyUrl;
+    this.decide = options.decide;
+    this.now = options.now ?? (() => new Date());
+    if (!this.sender && !this.demo)
+      throw new YesdocError("no_sender", "Codes need a sender. Pass a sender, or turn on demo mode to show codes on screen.");
+  }
+
+  /** The business sends a new document. Returns its id, which is also what the link names. */
+  async create(input: DocInput | DraftInput, note?: string): Promise<{ docId: string; rev: number }> {
+    const docId = randomBytes(16).toString("base64url");
+    const draft = await this.keepDraft(docId, input);
+    const line = nextLine(docId, undefined, { kind: "sent", data: { rev: 1, draft, ...(note ? { note } : {}) }, at: this.now() });
+    await this.store.appendEvent(docId, line, line.prev);
+    return { docId, rev: 1 };
+  }
+
+  /** The business sends a new revision before signing. A version frozen
+   * from the old revision is thrown away: the signer starts again. */
+  async revise(docId: string, input: DocInput | DraftInput, note: string, answering?: number): Promise<{ rev: number }> {
+    if (typeof note !== "string" || !note.trim())
+      throw new YesdocError("note_needed", "Say in a line what changed, so the signer knows why there is a new revision.");
+    const state = await this.state(docId);
+    if (state.status === "signed")
+      throw new YesdocError("signed", "This document is signed. A change after signing is a change order: propose one instead.");
+    const draft = await this.keepDraft(docId, input);
+    if (draft === state.draft) throw new YesdocError("unchanged", "This revision is the same as the one in force.");
+    if (state.change && draft === state.signed?.draft)
+      throw new YesdocError("unchanged", "This is the same as the signed agreement. Withdraw the change order instead.");
+    const rev = state.lastRev + 1;
+    await this.append(state, "revised", {
+      rev,
+      draft,
+      note: note.trim(),
+      ...(state.version ? { discards: state.version.n } : {}),
+      ...openAsk(state, answering),
+    });
+    return { rev };
+  }
+
+  /** The business proposes a change to a signed document. The signed
+   * version stands until the signer signs the change. */
+  async proposeChange(docId: string, input: DocInput | DraftInput, note: string, answering?: number): Promise<{ k: number; rev: number }> {
+    if (typeof note !== "string" || !note.trim())
+      throw new YesdocError("note_needed", "Say in a line what the change is for, so the signer knows why they are asked to sign again.");
+    const state = await this.state(docId);
+    if (!state.signed) throw new YesdocError("not_signed", "This document is not signed yet. Revise it instead.");
+    if (state.change) throw new YesdocError("change_open", `Change order ${state.change.k} is still waiting. Revise it or withdraw it first.`);
+    const draft = await this.keepDraft(docId, input);
+    if (draft === state.signed.draft) throw new YesdocError("unchanged", "This is the same as the signed agreement.");
+    const k = state.changes + 1;
+    const rev = state.lastRev + 1;
+    await this.append(state, "change.proposed", { k, rev, draft, note: note.trim(), changes: state.signed.n, ...openAsk(state, answering) });
+    return { k, rev };
+  }
+
+  /** The reader asks the business for a change, in words, optionally with
+   * the document as they would have it. Answers the reader can give on the
+   * page are not asks: the host should apply those instead (see `room`). */
+  async ask(docId: string, input: { text: string; about?: string; wanted?: Doc | string }): Promise<{ r: number }> {
+    const text = typeof input?.text === "string" ? input.text.replace(/\r\n/g, "\n").trim() : "";
+    if (!text) throw new YesdocError("ask_empty", "Say in words what you would like changed.");
+    if (text.length > 2000) throw new YesdocError("ask_long", "An ask is up to 2,000 characters.");
+    const { doc, state } = await this.doc(docId);
+    if (state.asks.filter((one) => !one.answered).length >= OPEN_ASKS)
+      throw new YesdocError("asks_waiting", `${OPEN_ASKS} asks are already waiting for ${doc.from.name}. Wait for an answer before asking again.`);
+    const about = input.about === undefined || input.about === "" ? undefined : String(input.about);
+    if (about !== undefined && !anchorIds(doc).has(about)) throw new YesdocError("ask_about", `There is no part or line "${about}" in this document.`);
+    const draft = input.wanted === undefined || input.wanted === "" ? undefined : await this.keepWanted(docId, input.wanted);
+    const r = state.asks.length + 1;
+    await this.append(state, "asked", { r, text, rev: state.rev, ...(about ? { about } : {}), ...(draft ? { draft } : {}) });
+    return { r };
+  }
+
+  /** Keeps the document as the reader would have it, without asking for it
+   * yet, so the reader can look it over and send the ask themselves. Takes
+   * the document, or the hash an earlier call returned. Returns the hash. */
+  async keepWanted(docId: string, wanted: Doc | string): Promise<string> {
+    const { doc, state } = await this.doc(docId);
+    let want: Doc;
+    if (typeof wanted === "string") {
+      if (!/^[0-9a-f]{64}$/.test(wanted) || !(await this.store.getBlob(wanted))) throw new YesdocError("ask_gone", "That written-out change is not here any more. Ask your assistant to write it again.");
+      want = await this.readDoc(wanted);
+      if (want.id !== docId) throw new YesdocError("ask_gone", "That written-out change is for another document.");
+    } else want = { ...wanted, id: docId };
+    // A reader can ask about the terms, not about who the document is from, to, or signed by.
+    for (const key of ["from", "to", "signers", "currency"] as const)
+      if (JSON.stringify(want[key]) !== JSON.stringify(doc[key]))
+        throw new YesdocError("ask_parties", `An ask can't change "${key}". Only the parts, the title, the date and the tax can be asked about.`);
+    const draft = await this.keepDraft(docId, want);
+    if (draft === state.draft) throw new YesdocError("unchanged", "That is the document as it already reads.");
+    return draft;
+  }
+
+  /** A written-out change kept by keepWanted, and what it changes. */
+  async wanted(docId: string, sha: string): Promise<{ wanted: Doc; changes: Change[] }> {
+    await this.keepWanted(docId, sha);
+    const { doc } = await this.doc(docId);
+    const wanted = await this.readDoc(sha);
+    return { wanted, changes: changes(doc, wanted) };
+  }
+
+  /** The document as the reader asked for it in ask r, if they gave one. */
+  async asked(docId: string, r: number): Promise<{ ask: Ask; wanted?: Doc; changes?: Change[] }> {
+    const { doc, state } = await this.doc(docId);
+    const ask = state.asks.find((one) => one.r === r);
+    if (!ask) throw new YesdocError("not_found", `No ask ${r} on ${docId}`);
+    if (!ask.draft) return { ask };
+    const wanted = await this.readDoc(ask.draft);
+    return { ask, wanted, changes: changes(doc, wanted) };
+  }
+
+  /** The business makes the change the reader asked for, as they asked
+   * for it: a revision before signing, a change order after. */
+  async acceptAsk(docId: string, r: number, note?: string): Promise<{ rev: number; k?: number }> {
+    const { ask, wanted } = await this.asked(docId, r);
+    if (ask.answered) throw new YesdocError("ask_answered", `Ask ${r} was already answered.`);
+    if (!wanted) throw new YesdocError("ask_words", "This ask is in words only. Revise the document to answer it.");
+    const said = oneLine(note) ?? `Changed as you asked: ${ask.text.replace(/\s+/g, " ").slice(0, 200)}`;
+    const state = await this.state(docId);
+    if (state.status === "signed") return this.proposeChange(docId, wanted, said, r);
+    if (state.change) throw new YesdocError("change_open", `Change order ${state.change.k} is waiting. Revise it instead.`);
+    return this.revise(docId, wanted, said, r);
+  }
+
+  /** The business answers ask r in words instead of making the change as
+   * asked: no, or what it did instead. The reader sees the reply. */
+  async replyToAsk(docId: string, r: number, note: string): Promise<void> {
+    const reason = oneLine(note);
+    if (!reason) throw new YesdocError("note_needed", "Say in a line what you did about it, or why not, so the reader knows where they stand.");
+    const state = await this.state(docId);
+    const ask = state.asks.find((one) => one.r === r);
+    if (!ask) throw new YesdocError("not_found", `No ask ${r} on ${docId}`);
+    if (ask.answered) throw new YesdocError("ask_answered", `Ask ${r} was already answered.`);
+    await this.append(state, "ask.replied", { r, note: reason });
+  }
+
+  /** Where every step of the signed schedule stands today, and which is
+   * next. Nothing when the document is not signed or has no schedule. */
+  async obligations(docId: string): Promise<Obligations | undefined> {
+    const state = await this.state(docId);
+    if (!state.signed) return undefined;
+    const doc = await this.revision(docId, state.signed.rev);
+    if (!doc.parts.some((part) => part.kind === "schedule")) return undefined;
+    const frozen = await this.version(docId, state.signed.n);
+    const kept = new Set(frozen.parts.map((part) => part.id));
+    // Dates counted from signing count from the first signature: a change order does not move them.
+    const first = state.nodes.find((node) => node.kind === "signed")?.at ?? state.signed.at;
+    return obligations(doc, answersOf(doc, frozen), {
+      totalCents: frozen.totalCents,
+      signedOn: first.slice(0, 10),
+      today: this.now().toISOString().slice(0, 10),
+      paidCents: state.paidCents,
+      done: state.done,
+      shown: (partId) => kept.has(partId),
+    });
+  }
+
+  /** The business says a step of the signed schedule is done. Payment steps
+   * are not marked: recording the payment settles them. */
+  async markStep(docId: string, stepId: string, note?: string): Promise<void> {
+    const state = await this.state(docId);
+    const step = (await this.obligations(docId))?.steps.find((one) => one.id === stepId);
+    if (!step) throw new YesdocError("not_found", `The signed document has no step "${stepId}".`);
+    if (step.cents !== undefined) throw new YesdocError("is_payment", "This step is a payment. Record the payment on an invoice and it is settled.");
+    if (step.status === "done") throw new YesdocError("step_done", "That step is already marked done.");
+    const said = oneLine(note);
+    await this.append(state, "step.done", { step: stepId, ...(said ? { note: said } : {}) });
+  }
+
+  /** The business takes back that a step was done. */
+  async reopenStep(docId: string, stepId: string): Promise<void> {
+    const state = await this.state(docId);
+    if (!state.done[stepId]) throw new YesdocError("not_found", `Step "${stepId}" is not marked done.`);
+    await this.append(state, "step.reopened", { step: stepId });
+  }
+
+  /** The business takes an unsigned change order back. The signed version stands as it did. */
+  async withdrawChange(docId: string): Promise<void> {
+    const state = await this.state(docId);
+    if (!state.change) throw new YesdocError("no_change", "There is no change order waiting.");
+    await this.append(state, "change.withdrawn", { k: state.change.k, ...(state.version ? { discards: state.version.n } : {}) });
+  }
+
+  /** The open change order as the signer reads it: what it changes from the
+   * signed version, in sentences. */
+  async changeOrder(docId: string): Promise<{ k: number; note: string; since: number; changes: Change[]; notes: { rev: number; at: string; note: string }[] } | undefined> {
+    const state = await this.state(docId);
+    if (!state.change || !state.signed) return undefined;
+    const told = await this.changes(docId, state.signed.rev);
+    // Notes for this change order only, not for one that was withdrawn before it.
+    const from = state.change.proposedRev;
+    return { k: state.change.k, note: state.change.note, since: state.signed.n, changes: told.changes, notes: told.notes.filter((entry) => entry.rev >= from) };
+  }
+
+  /** The business invoices under the signed agreement. The invoice is its
+   * own sealed PDF; the signed version is not touched. With priced lines,
+   * the invoices together can't pass the signed total. */
+  async invoice(docId: string, input: { amountCents: number; due?: string; note?: string }): Promise<{ i: number; sealed: string }> {
+    const state = await this.state(docId);
+    if (!state.signed) throw new YesdocError("not_signed", "This document is not signed yet. An invoice goes out under a signed agreement.");
+    const amountCents = cents(input?.amountCents, "The invoice amount");
+    const due = input.due === undefined || input.due === "" ? undefined : input.due;
+    if (due !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(due)) throw new YesdocError("bad_date", "Give the due date as YYYY-MM-DD.");
+    const note = oneLine(input.note);
+    const version = await this.version(docId, state.signed.n);
+    const priced = version.parts.some((part) => part.kind === "lines");
+    if (priced && state.invoicedCents + amountCents > version.totalCents) {
+      const left = version.totalCents - state.invoicedCents;
+      throw new YesdocError(
+        "over_total",
+        left > 0
+          ? `Only ${money(left, version.currency)} of the signed total is not invoiced yet. To bill more, propose a change order.`
+          : "The signed total is already invoiced. To bill more, propose a change order.",
+        { leftCents: left },
+      );
+    }
+    const i = state.invoices.length + 1;
+    const now = this.now();
+    const sealed = await this.seal(state, version, now, {
+      kind: "invoice",
+      i,
+      at: now.toISOString(),
+      amountCents,
+      due,
+      note,
+      invoicedCents: state.invoicedCents + amountCents,
+      paidCents: state.paidCents,
+    }, priced);
+    await this.append(state, "invoice.sent", { i, amountCents, n: state.signed.n, sealed, ...(due ? { due } : {}), ...(note ? { note } : {}) }, now);
+    await this.store.recordSeal({ sha256: sealed, docId, n: state.signed.n, sealedAt: now.toISOString() });
+    return { i, sealed };
+  }
+
+  /** The business takes back an invoice nothing was paid on. Its PDF stays in the log. */
+  async voidInvoice(docId: string, i: number, note: string): Promise<void> {
+    const state = await this.state(docId);
+    const invoice = this.open(state, i);
+    if (invoice.paidCents > 0) throw new YesdocError("paid", `A payment is recorded on invoice ${i}, so it can't be voided.`);
+    const why = oneLine(note);
+    if (!why) throw new YesdocError("note_needed", "Say in a line why the invoice is voided.");
+    await this.append(state, "invoice.voided", { i, note: why });
+  }
+
+  /** The business records a payment on an invoice: by default all that is
+   * still owing on it. No money moves here; this is the business saying it
+   * was paid, with a sealed receipt for both sides. */
+  async recordPayment(docId: string, i: number, input: { amountCents?: number; note?: string } = {}): Promise<{ p: number; sealed: string; owingCents: number }> {
+    const state = await this.state(docId);
+    const invoice = this.open(state, i);
+    const owing = invoice.amountCents - invoice.paidCents;
+    if (owing === 0) throw new YesdocError("paid", `Invoice ${i} is already paid in full.`);
+    const amountCents = input.amountCents === undefined ? owing : cents(input.amountCents, "The payment");
+    const version = await this.version(docId, invoice.n);
+    if (amountCents > owing)
+      throw new YesdocError("over_invoice", `Only ${money(owing, version.currency)} is still owing on invoice ${i}.`, { owingCents: owing });
+    const note = oneLine(input.note);
+    const p = state.payments + 1;
+    const now = this.now();
+    const signed = await this.version(docId, state.signed!.n);
+    const sealed = await this.seal(state, signed, now, {
+      kind: "receipt",
+      i,
+      at: now.toISOString(),
+      amountCents,
+      note,
+      invoice: { amountCents: invoice.amountCents, paidCents: invoice.paidCents + amountCents },
+      invoicedCents: state.invoicedCents,
+      paidCents: state.paidCents + amountCents,
+    }, signed.parts.some((part) => part.kind === "lines"));
+    await this.append(state, "payment.received", { i, p, amountCents, sealed, ...(note ? { note } : {}) }, now);
+    await this.store.recordSeal({ sha256: sealed, docId, n: state.signed!.n, sealedAt: now.toISOString() });
+    return { p, sealed, owingCents: owing - amountCents };
+  }
+
+  /** The sealed PDF of invoice i, or of payment p's receipt. */
+  async statementPdf(docId: string, kind: "invoice" | "receipt", number: number): Promise<Uint8Array> {
+    const state = await this.state(docId);
+    const found =
+      kind === "invoice"
+        ? state.invoices.find((invoice) => invoice.i === number)
+        : state.invoices.flatMap((invoice) => invoice.payments).find((payment) => payment.p === number);
+    if (!found) throw new YesdocError("not_found", `No ${kind} ${number} of ${docId}`);
+    return this.blob(found.sealed);
+  }
+
+  /** Where the document stands, worked out from its log. */
+  async state(docId: string): Promise<DocState> {
+    const lines = await this.store.readLog(docId);
+    if (lines.length === 0) throw new YesdocError("not_found", `No document ${docId}`);
+    return fold(docId, lines);
+  }
+
+  /** The document in force. */
+  async doc(docId: string): Promise<{ doc: Doc; rev: number; state: DocState }> {
+    const state = await this.state(docId);
+    return { doc: await this.readDoc(state.draft), rev: state.rev, state };
+  }
+
+  /** The document as it stood at a revision. */
+  async revision(docId: string, rev: number): Promise<Doc> {
+    const line = (await this.store.readLog(docId)).find((l) => (l.kind === "sent" || l.kind === "revised" || l.kind === "change.proposed") && l.data.rev === rev);
+    if (!line) throw new YesdocError("not_found", `No revision ${rev} of ${docId}`);
+    return this.readDoc(line.data.draft as string);
+  }
+
+  /** What changed from one revision to a later one (by default the one in
+   * force), as plain sentences, with the business's note for each revision
+   * in between. */
+  async changes(docId: string, from: number, to?: number): Promise<{ from: number; to: number; changes: Change[]; notes: { rev: number; at: string; note: string }[] }> {
+    const state = await this.state(docId);
+    const upTo = to ?? state.rev;
+    if (!Number.isInteger(from) || !Number.isInteger(upTo) || from < 1 || from > upTo || upTo > state.rev)
+      throw new YesdocError("not_found", `No revisions ${from} to ${upTo} of ${docId}`);
+    const notes = state.nodes.flatMap((node) =>
+      (node.kind === "revised" || node.kind === "proposed") && node.rev > from && node.rev <= upTo ? [{ rev: node.rev, at: node.at, note: node.note ?? "" }] : [],
+    );
+    if (from === upTo) return { from, to: upTo, changes: [], notes };
+    return { from, to: upTo, changes: changes(await this.revision(docId, from), await this.revision(docId, upTo)), notes };
+  }
+
+  /** What the live page shows for these answers: the server's totals, stored
+   * nowhere. Answers the sender did not allow are set aside and listed in
+   * `problems`; `todo` lists what is still to answer before signing. */
+  async preview(docId: string, answers: Answers = {}): Promise<{ shown: ShownDoc; answers: Answers; problems: Problem[]; todo: Problem[] }> {
+    const { doc, state } = await this.doc(docId);
+    return previewDoc(doc, answers, state.lastN + 1);
+  }
+
+  /** A frozen version, as it was or will be signed. */
+  async version(docId: string, n: number): Promise<FrozenDoc> {
+    const stored = await this.store.getVersion(docId, n);
+    if (!stored) throw new YesdocError("not_found", `No version ${n} of ${docId}`);
+    return this.frozen(docId, n, stored.fingerprint);
+  }
+
+  /** The signer taps Sign. The picks become version N, drawn as the PDF the
+   * signer will read and sign. `rev` is the revision the signer was looking
+   * at: if the business revised since, nothing is frozen. */
+  async freeze(docId: string, rev: number, answers: Answers = {}): Promise<{ n: number; fingerprint: string; pdf: string }> {
+    const { doc, state } = await this.doc(docId);
+    if (state.status === "signed") throw new YesdocError("signed", "This document is already signed.");
+    if (rev !== state.rev)
+      throw new YesdocError("revised", `The business sent revision ${state.rev}. Read it before signing.`, { rev: state.rev });
+    if (state.version?.signatures.length)
+      throw new YesdocError("signing_started", `Version ${state.version.n} already has a signature, so its answers stay as they are. Sign it as it reads, or ask the business for a change.`, { n: state.version.n });
+    const n = state.lastN + 1;
+    const wrong = checkAnswers(doc, answers);
+    if (wrong.length) throw new YesdocError("bad_pick", wrong[0]!.problem, { problems: wrong });
+    const todo = checkAnswers(doc, answers, { complete: true });
+    if (todo.length) throw new YesdocError("unanswered", todo[0]!.problem, { todo });
+    // A change order's own pages say what it changes, so the signature covers that too.
+    const order = state.change && state.signed ? await this.changeOrder(docId) : undefined;
+    const change = order && {
+      k: order.k,
+      since: order.since,
+      note: [...order.notes.map((entry) => entry.note)].join(" "),
+      changes: order.changes.map((entry) => entry.say),
+      wasTotalCents: (await this.version(docId, order.since)).totalCents,
+    };
+    const { frozen, fingerprint: print } = picked(() => freezeDoc(doc, answers, n, change));
+    await this.store.putVersion({ docId, n, bytes: canonical(frozen), fingerprint: print });
+    // A form is signed on its own pages: what the signer reads is the file as uploaded.
+    const pdf = frozen.form ? (await this.blob(frozen.form.pdf), frozen.form.pdf) : await this.store.putBlob(await drawVersion(frozen, print));
+    await this.append(state, "frozen", { n, fingerprint: print, pdf, rev, ...(state.version ? { discards: state.version.n } : {}) });
+    return { n, fingerprint: print, pdf };
+  }
+
+  /** The PDF of version N, as the signer reads it before signing. */
+  async versionPdf(docId: string, n: number): Promise<Uint8Array> {
+    const line = (await this.store.readLog(docId)).find((l) => l.kind === "frozen" && l.data.n === n);
+    if (!line) throw new YesdocError("not_found", `No version ${n} of ${docId}`);
+    return this.blob(line.data.pdf as string);
+  }
+
+  /** Sends a one-time code for version N to the address the business set
+   * for the signer. With several signers, `signerId` says who is signing. */
+  async requestCode(docId: string, n: number, signerId?: string): Promise<CodeRequest> {
+    const state = await this.state(docId);
+    const version = this.waiting(state, n);
+    const frozen = await this.frozen(docId, version.n, version.fingerprint);
+    const signer = signerId ? frozen.signers.find((one) => one.id === signerId) : frozen.signers.length === 1 ? frozen.signers[0] : undefined;
+    if (!signer) throw new YesdocError("which_signer", "Say who is signing.", { signers: stillToSign(frozen.signers, version).map((one) => ({ id: one.id, name: one.name })) });
+    if (version.signatures.some((one) => one.signer === signer.id)) throw new YesdocError("already_signed", `${signer.name} already signed this version.`);
+    const cap = CODES_PER_VERSION * frozen.signers.length;
+    if (state.codes >= cap)
+      throw new YesdocError("too_many_codes", `${cap} codes were already sent for this version. Ask the business to send it again.`);
+    const challengeId = newChallengeId();
+    const code = newCode();
+    const now = this.now();
+    const expiresAt = new Date(now.getTime() + CODE_TTL_MS);
+    await this.store.createChallenge({
+      id: challengeId,
+      docId,
+      n: version.n,
+      fingerprint: version.fingerprint,
+      to: signer.email,
+      codeHash: codeHash(challengeId, code),
+      expiresAt: expiresAt.getTime(),
+      maxTries: CODE_TRIES,
+    });
+    await this.append(state, "code.sent", { n: version.n, challenge: challengeId, to: signer.email, signer: signer.id, demo: this.demo });
+    if (this.sender) {
+      try {
+        await this.sender.send({ to: signer.email, code, title: frozen.title, n: version.n, expiresAt });
+      } catch (error) {
+        // The log says a code went out, so it must also say this one didn't.
+        // The reason stays in the log; the signer only hears that it failed.
+        await this.note(docId, "code.unsent", { challenge: challengeId, error: String((error as Error)?.message ?? error).slice(0, 300) });
+        throw new YesdocError("code_not_sent", "The code could not be sent. Try again in a moment.");
+      }
+    }
+    return {
+      challengeId,
+      sentTo: maskEmail(signer.email),
+      expiresAt: expiresAt.toISOString(),
+      ...(this.demo ? { demoCode: code } : {}),
+    };
+  }
+
+  /** The signer types the code and signs. Seals the version's pages plus a
+   * signature page, and returns the sealed file's hash. */
+  async sign(docId: string, input: SignInput): Promise<{ n: number; sealed: string; waiting: { id: string; name: string }[] }> {
+    const state = await this.state(docId);
+    if (state.status === "signed") throw new YesdocError("signed", "This document is already signed.");
+    if (input.agree !== true) throw new YesdocError("not_agreed", "Tick that you agree before signing.");
+    const typedName = typeof input.typedName === "string" ? input.typedName.trim() : "";
+    if (!typedName || typedName.length > 200) throw new YesdocError("name_needed", "Type your name, up to 200 characters.");
+    let mark;
+    try {
+      mark = checkMark(input.mark);
+    } catch (error) {
+      throw new YesdocError("bad_mark", (error as Error).message);
+    }
+    const version = state.version;
+    if (!version || state.status !== "frozen") throw new YesdocError("not_frozen", "Tap Sign first, so there is a version to sign.");
+
+    const now = this.now();
+    const result = await this.store.consumeChallenge(input.challengeId, codeHash(input.challengeId, String(input.code ?? "")), now.getTime());
+    if (!result.ok) {
+      if (result.reason === "wrong") {
+        await this.note(docId, "code.wrong", { challenge: input.challengeId, triesLeft: result.triesLeft });
+        throw new YesdocError("code_wrong", `That code is not right. ${result.triesLeft} ${result.triesLeft === 1 ? "try" : "tries"} left.`, { triesLeft: result.triesLeft });
+      }
+      const why = { missing: "There is no such code.", expired: "That code has expired.", used: "That code was already used.", locked: "Too many wrong tries on that code." }[result.reason];
+      throw new YesdocError(`code_${result.reason}`, `${why} Ask for a new one.`);
+    }
+    const challenge = result.challenge;
+    if (challenge.docId !== docId || challenge.n !== version.n || challenge.fingerprint !== version.fingerprint)
+      throw new YesdocError("code_superseded", "That code was for another version. Ask for a new one.");
+
+    const frozen = await this.frozen(docId, version.n, version.fingerprint);
+    // Codes sent before there were several signers name no signer: they were for the only one.
+    const signer = frozen.signers.find((one) => one.id === (state.codeFor[challenge.id] ?? frozen.signers[0]!.id));
+    if (!signer || signer.email !== challenge.to) throw new YesdocError("code_superseded", "That code was for another version. Ask for a new one.");
+    if (version.signatures.some((one) => one.signer === signer.id)) throw new YesdocError("already_signed", `${signer.name} already signed this version.`);
+    const shown = await this.blob(version.pdf);
+    const shownPages = (await PDFDocument.load(shown, { updateMetadata: false })).getPageCount();
+    const signedAt = now.toISOString();
+    const proof = this.demo ? "Nothing: demo mode showed the code on screen" : `A code sent to ${maskEmail(challenge.to)}`;
+    const nameOf = (id: string) => frozen.signers.find((one) => one.id === id)?.name ?? id;
+    const before = await Promise.all(
+      version.signatures.map(async (one) => ({
+        signerName: nameOf(one.signer),
+        typedName: one.typedName,
+        proof: one.proof,
+        signedAt: one.at,
+        mark: one.mark ? checkMark(JSON.parse(new TextDecoder().decode(await this.blob(one.mark)))) : [[[0, 150], [1000, 150]]],
+      })),
+    );
+    const done = new Set([...version.signatures.map((one) => one.signer), signer.id]);
+    const waiting = frozen.signers.filter((one) => !done.has(one.id));
+    const pages = frozen.form
+      ? await (await stampForm(shown, frozen.form.places, [...version.signatures.map((one, at) => ({ signer: one.signer, typedName: one.typedName, signedAt: one.at, mark: before[at]!.mark })), { signer: signer.id, typedName, signedAt, mark }])).save({ useObjectStreams: false })
+      : shown;
+    const doc = await addSignaturePage(pages, {
+      title: frozen.title,
+      n: version.n,
+      versionFingerprint: version.fingerprint,
+      shownPdfSha256: version.pdf,
+      shownPages,
+      signatures: [...before, { signerName: signer.name, typedName, proof, signedAt, mark }],
+      waiting: waiting.map((one) => one.name),
+      ...(frozen.form ? { form: { sha256: frozen.form.pdf, ...(frozen.form.name ? { name: frozen.form.name } : {}) } } : {}),
+      consent: consent(frozen),
+      logHead: state.head.hash,
+      logLength: state.head.seq,
+      sealedBy: this.sealedBy,
+      verifyUrl: this.verifyUrl,
+      demo: this.demo,
+    });
+    const what = frozen.change ? `${frozen.title}, change order ${frozen.change.k}, version ${version.n}` : `${frozen.title}, version ${version.n}`;
+    const sealed = await saveSealedPdf(doc, await this.sealKey.identity(), {
+      name: this.sealedBy,
+      reason: waiting.length ? `${what}, signed by ${signer.name}` : `${what}, signed`,
+      signingTime: now,
+    });
+    const sha = await this.store.putBlob(sealed);
+    // A form's pages are redrawn with every signature so far, so each mark is kept.
+    const several = frozen.signers.length > 1 || Boolean(frozen.form);
+    const markSha = several ? await this.store.putBlob(new TextEncoder().encode(JSON.stringify(mark))) : undefined;
+    // The signature page names the head it was drawn on, so "signed" must
+    // follow that head directly. If anything was appended since, this
+    // throws and nothing counts as signed.
+    await this.append(state, waiting.length ? "signature" : "signed", {
+      n: version.n,
+      fingerprint: version.fingerprint,
+      sealed: sha,
+      challenge: challenge.id,
+      to: challenge.to,
+      typedName,
+      ...(several ? { signer: signer.id, mark: markSha, proof } : {}),
+      demo: this.demo,
+      ...(frozen.change ? { change: frozen.change.k } : {}),
+      ...(input.client?.ip ? { ip: String(input.client.ip) } : {}),
+      ...(input.client?.userAgent ? { userAgent: String(input.client.userAgent).slice(0, 500) } : {}),
+    }, now);
+    await this.store.recordSeal({ sha256: sha, docId, n: version.n, sealedAt: signedAt });
+    return { n: version.n, sealed: sha, waiting: waiting.map((one) => ({ id: one.id, name: one.name })) };
+  }
+
+  /** The sealed PDF of a signed document: the version that stands, or with
+   * `n` an earlier signed version, as it stood then. */
+  async sealedPdf(docId: string, n?: number): Promise<Uint8Array> {
+    const state = await this.state(docId);
+    if (!state.signed) throw new YesdocError("not_signed", "This document is not signed yet.");
+    if (n === undefined || n === state.signed.n) return this.blob(state.signed.sealed);
+    const node = state.nodes.find((entry) => (entry.kind === "signed" || entry.kind === "change") && entry.n === n);
+    if (!node || (node.kind !== "signed" && node.kind !== "change")) throw new YesdocError("not_found", `Version ${n} of ${docId} was not signed`);
+    return this.blob(node.sealed);
+  }
+
+  /** The check page: the seal inside the file first, then whether this host
+   * still agrees. */
+  async check(pdf: Uint8Array): Promise<SealCheck> {
+    const result = await verifyPdf(pdf);
+    const last = result.signatures.at(-1);
+    const certificate = last?.certificate?.sha256 ?? null;
+    const record = await this.store.findSealByHash(result.sha256);
+    return {
+      seal: result.status,
+      problems: result.signatures.flatMap((s) => s.problems),
+      sha256: result.sha256,
+      certificate,
+      sealedByThisInstall: certificate !== null && certificate === (await this.sealCertificate()),
+      host: record ? { n: record.n, sealedAt: record.sealedAt } : null,
+    };
+  }
+
+  /** SHA-256 of this install's seal certificate, for the install to publish. */
+  async sealCertificate(): Promise<string> {
+    const pem = (await this.sealKey.identity()).certificateChainPem[0]!;
+    return sha256(new X509Certificate(pem).raw);
+  }
+
+  /** The whole log of a document, and whether its chain holds. */
+  async audit(docId: string): Promise<{ lines: LogLine[]; check: LogCheck }> {
+    const lines = await this.store.readLog(docId);
+    if (lines.length === 0) throw new YesdocError("not_found", `No document ${docId}`);
+    return { lines, check: checkLog(lines) };
+  }
+
+  /** Keeps an uploaded PDF, such as a board form, to sign on its own pages.
+   * Returns its id (its SHA-256), its pages' text and the places to sign. */
+  async upload(bytes: Uint8Array): Promise<{ pdf: string } & ReadForm> {
+    if (bytes.length > FORM_BYTES) throw new YesdocError("too_big", `A form is up to ${FORM_BYTES / 1024 / 1024} MB.`);
+    if (!isPdf(bytes)) throw new YesdocError("not_pdf", "This is not a PDF. Upload the form as a PDF.");
+    let read: ReadForm;
+    try {
+      read = await readForm(bytes, { decide: this.decide });
+      // pdf-lib must be able to draw on it too, or it can't be signed.
+      await PDFDocument.load(bytes, { updateMetadata: false });
+    } catch (error) {
+      const message = (error as Error)?.message ?? String(error);
+      if (/password|encrypt/i.test(message)) throw new YesdocError("locked_pdf", "This PDF is locked with a password or encryption. Save an unlocked copy and upload that.");
+      throw new YesdocError("bad_pdf", `This PDF can't be read: ${message.slice(0, 200)}`);
+    }
+    const pdf = await this.store.putBlob(bytes);
+    return { pdf, ...read };
+  }
+
+  /** An uploaded form, as uploaded. */
+  async formPdf(pdf: string): Promise<Uint8Array> {
+    if (!/^[0-9a-f]{64}$/.test(pdf)) throw new YesdocError("not_found", "No such form.");
+    const bytes = await this.store.getBlob(pdf);
+    if (!bytes || !isPdf(bytes)) throw new YesdocError("not_found", "No such form. Upload it again.");
+    return bytes;
+  }
+
+  /** A form's pages and places, read again from the file. */
+  async readUpload(pdf: string): Promise<{ pdf: string } & ReadForm> {
+    return { pdf, ...(await readForm(await this.formPdf(pdf), { decide: this.decide })) };
+  }
+
+  // Helpers.
+
+  /** A document on a form must name a form that was uploaded, with every place on a page of it. */
+  async checkForm(doc: Doc) {
+    if (!doc.form) return;
+    const bytes = await this.store.getBlob(doc.form.pdf);
+    if (!bytes || !isPdf(bytes)) throw new YesdocError("bad_draft", "form.pdf: No form was uploaded with this id. Upload the PDF first and use the id it gives.", { problems: [{ at: "form.pdf", problem: "No form was uploaded with this id. Upload the PDF first and use the id it gives." }] });
+    const pages = (await PDFDocument.load(bytes, { updateMetadata: false })).getPages();
+    const problems: Problem[] = [];
+    doc.form.places.forEach((place, i) => {
+      const page = pages[place.page - 1];
+      if (!page) return void problems.push({ at: `form.places[${i}].page`, problem: `The form has ${pages.length} ${pages.length === 1 ? "page" : "pages"}.` });
+      const { width, height } = page.getCropBox();
+      if (place.x + place.w > width + 1 || place.y + place.h > height + 1)
+        problems.push({ at: `form.places[${i}]`, problem: `The place runs off page ${place.page}, which is ${Math.round(width)} by ${Math.round(height)} points.` });
+    });
+    if (pages.length > FORM_PAGES) problems.push({ at: "form.pdf", problem: `A form is up to ${FORM_PAGES} pages.` });
+    if (problems.length) throw new YesdocError("bad_draft", `${problems[0]!.at}: ${problems[0]!.problem}`, { problems });
+  }
+
+  private async keepDraft(docId: string, input: DocInput | DraftInput): Promise<string> {
+    const doc = checkDoc(asDoc(input, docId));
+    await this.checkForm(doc);
+    return this.store.putBlob(new TextEncoder().encode(canonical(doc)));
+  }
+
+  private async readDoc(sha: string): Promise<Doc> {
+    const kept = JSON.parse(new TextDecoder().decode(await this.blob(sha))) as Doc | Draft;
+    // Documents sent before parts were kept as proposals.
+    return "parts" in kept ? kept : draftToDoc(kept);
+  }
+
+  private async blob(sha: string): Promise<Uint8Array> {
+    const bytes = await this.store.getBlob(sha);
+    if (!bytes || sha256(bytes) !== sha) throw new Error(`Blob ${sha} is missing or changed`);
+    return bytes;
+  }
+
+  private async frozen(docId: string, n: number, print: string): Promise<FrozenDoc> {
+    const stored = await this.store.getVersion(docId, n);
+    if (!stored || stored.fingerprint !== print) throw new Error(`Version ${n} of ${docId} is missing or changed`);
+    const frozen = JSON.parse(stored.bytes) as FrozenDoc;
+    if (fingerprint(frozen) !== print) throw new Error(`Version ${n} of ${docId} does not match its fingerprint`);
+    return frozen;
+  }
+
+  /** Invoice i, which must exist and not be voided. */
+  private open(state: DocState, i: number): Invoice {
+    const invoice = state.invoices.find((entry) => entry.i === i);
+    if (!invoice) throw new YesdocError("not_found", `No invoice ${i} of ${state.docId}`);
+    if (invoice.voided) throw new YesdocError("voided", `Invoice ${i} was voided.`);
+    return invoice;
+  }
+
+  /** Draws an invoice or a receipt on top of the head this step read, and seals it. */
+  private async seal(
+    state: DocState,
+    version: FrozenDoc,
+    now: Date,
+    facts: Pick<StatementFacts, "kind" | "i" | "at" | "amountCents" | "due" | "note" | "invoice" | "invoicedCents" | "paidCents">,
+    priced: boolean,
+  ): Promise<string> {
+    const signed = state.signed!;
+    const doc = await drawStatement({
+      ...facts,
+      title: version.title,
+      from: version.from,
+      to: version.to,
+      currency: version.currency,
+      version: { n: signed.n, signedAt: signed.at, fingerprint: signed.fingerprint, ...(priced ? { totalCents: version.totalCents } : {}) },
+      logHead: state.head.hash,
+      logLength: state.head.seq,
+      sealedBy: this.sealedBy,
+      verifyUrl: this.verifyUrl,
+    });
+    const what = facts.kind === "invoice" ? `invoice ${facts.i}` : `receipt for invoice ${facts.i}`;
+    const sealed = await saveSealedPdf(doc, await this.sealKey.identity(), { name: this.sealedBy, reason: `${version.title}, ${what}`, signingTime: now });
+    return this.store.putBlob(sealed);
+  }
+
+  /** The version waiting for a signature, which must be version n. */
+  private waiting(state: DocState, n: number) {
+    if (state.status === "signed") throw new YesdocError("signed", "This document is already signed.");
+    if (state.status !== "frozen" || !state.version) throw new YesdocError("not_frozen", "Tap Sign first, so there is a version to sign.");
+    if (state.version.n !== n)
+      throw new YesdocError("superseded", `Version ${n} was replaced by version ${state.version.n}.`, { n: state.version.n });
+    return state.version;
+  }
+
+  /** Appends on top of the head this step read. */
+  private async append(state: DocState, kind: string, data: Record<string, unknown>, at = this.now()) {
+    const line = nextLine(state.docId, state.head, { kind, data, at });
+    await this.store.appendEvent(state.docId, line, state.head.hash);
+    return line;
+  }
+
+  /** Appends a line that doesn't depend on the state, retrying once if the head moved. */
+  private async note(docId: string, kind: string, data: Record<string, unknown>) {
+    try {
+      await appendLog(this.store, docId, { kind, data, at: this.now() });
+    } catch (error) {
+      if (!(error instanceof LogConflict)) throw error;
+      await appendLog(this.store, docId, { kind, data, at: this.now() });
+    }
+  }
+}
+
+/** Works out where a document stands from its log, oldest line first. */
+export function fold(docId: string, lines: LogLine[]): DocState {
+  const check = checkLog(lines);
+  if (!check.ok) throw new Error(`The log of ${docId} is broken at line ${check.seq}: ${check.problem}`);
+  let state: Omit<DocState, "head"> | undefined;
+  /** The draft of each revision, so a signed version remembers its own. */
+  const drafts = new Map<number, string>();
+  /** The version that was signed, to go back to when a change is withdrawn. */
+  let signedVersion: DocState["version"];
+  for (const line of lines) {
+    const d = line.data;
+    if (line.kind === "sent") {
+      state = { docId, status: "open", rev: 1, draft: d.draft as string, lastRev: 1, lastN: 0, codes: 0, codeFor: {}, changes: 0, invoices: [], invoicedCents: 0, paidCents: 0, payments: 0, nodes: [], asks: [], done: {} };
+      drafts.set(1, state.draft);
+      state.nodes.push({ kind: "sent", seq: line.seq, at: line.at, rev: 1, ...(d.note ? { note: d.note as string } : {}) });
+      continue;
+    }
+    if (!state) throw new Error(`The log of ${docId} does not start with "sent"`);
+    switch (line.kind) {
+      case "revised":
+      case "change.proposed":
+        state.rev = state.lastRev = d.rev as number;
+        state.draft = d.draft as string;
+        drafts.set(state.rev, state.draft);
+        state.status = "open";
+        state.version = undefined;
+        state.codes = 0;
+        state.codeFor = {};
+        if (typeof d.answers === "number") {
+          const ask = state.asks.find((one) => one.r === d.answers);
+          if (ask) ask.answered = { at: line.at, how: line.kind === "revised" ? "revised" : "proposed", rev: state.rev };
+        }
+        if (line.kind === "revised") {
+          if (state.change) state.change.rev = state.rev;
+          state.nodes.push({ kind: "revised", seq: line.seq, at: line.at, rev: state.rev, note: d.note as string });
+        } else {
+          state.changes = d.k as number;
+          state.change = { k: state.changes, note: d.note as string, rev: state.rev, proposedRev: state.rev };
+          state.nodes.push({ kind: "proposed", seq: line.seq, at: line.at, k: state.changes, rev: state.rev, note: d.note as string });
+        }
+        break;
+      case "change.withdrawn":
+        // Back to the signed version, exactly as it stood.
+        if (!state.signed) throw new Error(`The log of ${docId} withdraws a change with nothing signed`);
+        state.rev = state.signed.rev;
+        state.draft = state.signed.draft;
+        state.status = "signed";
+        state.version = signedVersion;
+        state.change = undefined;
+        state.codes = 0;
+        state.codeFor = {};
+        state.nodes.push({ kind: "withdrawn", seq: line.seq, at: line.at, k: d.k as number });
+        break;
+      case "asked":
+        state.asks.push({
+          r: d.r as number,
+          at: line.at,
+          text: d.text as string,
+          rev: d.rev as number,
+          ...(d.about ? { about: d.about as string } : {}),
+          ...(d.draft ? { draft: d.draft as string } : {}),
+        });
+        break;
+      case "step.done":
+        state.done[d.step as string] = { at: line.at, ...(d.note ? { note: d.note as string } : {}) };
+        break;
+      case "step.reopened":
+        delete state.done[d.step as string];
+        break;
+      case "ask.replied": {
+        const ask = state.asks.find((one) => one.r === d.r);
+        if (ask) ask.answered = { at: line.at, how: "replied", note: d.note as string };
+        break;
+      }
+      case "frozen":
+        state.lastN = d.n as number;
+        state.version = { n: d.n as number, fingerprint: d.fingerprint as string, pdf: d.pdf as string, rev: d.rev as number, signatures: [] };
+        state.status = "frozen";
+        state.codes = 0;
+        state.codeFor = {};
+        break;
+      case "code.sent":
+        state.codes += 1;
+        if (typeof d.signer === "string") state.codeFor[d.challenge as string] = d.signer;
+        break;
+      case "signature":
+        state.version?.signatures.push({
+          signer: d.signer as string,
+          at: line.at,
+          typedName: d.typedName as string,
+          sealed: d.sealed as string,
+          proof: d.proof as string,
+          ...(typeof d.mark === "string" ? { mark: d.mark } : {}),
+        });
+        break;
+      case "signed": {
+        if (state.version && typeof d.signer === "string")
+          state.version.signatures.push({ signer: d.signer, at: line.at, typedName: d.typedName as string, sealed: d.sealed as string, proof: d.proof as string, ...(typeof d.mark === "string" ? { mark: d.mark } : {}) });
+        const rev = state.version?.rev ?? state.rev;
+        signedVersion = state.version;
+        state.status = "signed";
+        state.signed = { n: d.n as number, fingerprint: d.fingerprint as string, sealed: d.sealed as string, at: line.at, rev, draft: drafts.get(rev) ?? state.draft };
+        if (state.change) state.nodes.push({ kind: "change", seq: line.seq, at: line.at, k: state.change.k, n: d.n as number, sealed: d.sealed as string });
+        else state.nodes.push({ kind: "signed", seq: line.seq, at: line.at, n: d.n as number, sealed: d.sealed as string });
+        state.change = undefined;
+        break;
+      }
+      case "invoice.sent": {
+        const amountCents = d.amountCents as number;
+        state.invoices.push({
+          i: d.i as number,
+          amountCents,
+          paidCents: 0,
+          at: line.at,
+          n: d.n as number,
+          ...(d.due ? { due: d.due as string } : {}),
+          ...(d.note ? { note: d.note as string } : {}),
+          sealed: d.sealed as string,
+          payments: [],
+        });
+        state.invoicedCents += amountCents;
+        state.nodes.push({ kind: "invoice", seq: line.seq, at: line.at, i: d.i as number, amountCents, sealed: d.sealed as string });
+        break;
+      }
+      case "invoice.voided": {
+        const invoice = state.invoices.find((entry) => entry.i === d.i);
+        if (!invoice) throw new Error(`The log of ${docId} voids an invoice it never sent`);
+        invoice.voided = { at: line.at, note: d.note as string };
+        state.invoicedCents -= invoice.amountCents;
+        state.nodes.push({ kind: "voided", seq: line.seq, at: line.at, i: invoice.i, note: d.note as string });
+        break;
+      }
+      case "payment.received": {
+        const invoice = state.invoices.find((entry) => entry.i === d.i);
+        if (!invoice) throw new Error(`The log of ${docId} records a payment on an invoice it never sent`);
+        const amountCents = d.amountCents as number;
+        state.payments = d.p as number;
+        invoice.paidCents += amountCents;
+        invoice.payments.push({ p: state.payments, at: line.at, amountCents, ...(d.note ? { note: d.note as string } : {}), sealed: d.sealed as string });
+        state.paidCents += amountCents;
+        state.nodes.push({ kind: "paid", seq: line.seq, at: line.at, i: invoice.i, p: state.payments, amountCents, sealed: d.sealed as string });
+        break;
+      }
+      // "code.wrong", "code.unsent" and kinds from later slices don't move the
+      // state. A code that failed to send still counts toward the limit.
+    }
+  }
+  return { ...state!, head: lines.at(-1)! };
+}
+
+/** The sentence the signer agrees to, written by the server, not the page. */
+export function consent(frozen: Pick<FrozenDoc, "title" | "n" | "totalCents" | "currency" | "parts" | "change" | "form">): string {
+  const what = frozen.change
+    ? `change order ${frozen.change.k} to ${frozen.title}, which replaces version ${frozen.change.since} with version ${frozen.n}`
+    : `${frozen.title}, version ${frozen.n}`;
+  if (frozen.form) return `I agree to ${what}, as set out in the form ${frozen.form.name ? `"${frozen.form.name}" ` : ""}shown with it, and to sign it electronically where it is marked for me.`;
+  // A document with no priced lines has no total to agree to.
+  if (!frozen.parts.some((part) => part.kind === "lines")) return `I agree to ${what}, and to sign it electronically.`;
+  const total = money(frozen.totalCents, frozen.currency);
+  const named = frozen.currency === "CAD" || frozen.currency === "USD" ? `${total} ${frozen.currency}` : total;
+  return `I agree to ${what}, for a ${frozen.change ? "new total" : "total"} of ${named}, and to sign it electronically.`;
+}
+
+/** The signers who have not signed this version yet, in the order the business listed them. */
+export function stillToSign<T extends { id: string }>(signers: T[], version: { signatures: Signature[] } | undefined): T[] {
+  return signers.filter((one) => !version?.signatures.some((done) => done.signer === one.id));
+}
+
+/** A whole number of cents above zero. */
+function cents(value: unknown, what: string): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0)
+    throw new YesdocError("bad_amount", `${what} must be a whole number of cents above zero.`);
+  return value;
+}
+
+/** A note of one line, or nothing. */
+/** `answers: r` for a log line, if r is an ask still waiting. */
+function openAsk(state: DocState, r: number | undefined): { answers?: number } {
+  if (r === undefined) return {};
+  const ask = state.asks.find((one) => one.r === r);
+  if (!ask) throw new YesdocError("not_found", `No ask ${r} on ${state.docId}`);
+  if (ask.answered) throw new YesdocError("ask_answered", `Ask ${r} was already answered.`);
+  return { answers: r };
+}
+
+/** The ids an ask can be about: parts, and the lines inside them. */
+function anchorIds(doc: Doc): Set<string> {
+  return new Set(doc.parts.flatMap((part) => [part.id, ...(part.kind === "lines" ? part.items.map((item) => item.id) : [])]));
+}
+
+function oneLine(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string" || value.length > 500) throw new YesdocError("bad_note", "A note is up to 500 characters.");
+  return value.trim() || undefined;
+}
+
+function picked<T>(work: () => T): T {
+  try {
+    return work();
+  } catch (error) {
+    if (error instanceof PickError) throw new YesdocError("bad_pick", error.message);
+    throw error;
+  }
+}
+
+/** A proposal in the older shape becomes parts; a document of parts gets its id. */
+function asDoc(input: DocInput | DraftInput, docId: string): Doc {
+  if (input && typeof input === "object" && !("parts" in input) && "items" in input) {
+    const draft = { ...input, id: docId } as Draft;
+    // Enough of the shape to turn it into parts; `check` says the rest.
+    if (!Array.isArray(draft.items) || (draft.notices !== undefined && !Array.isArray(draft.notices)))
+      throw new YesdocError("bad_draft", "A proposal needs a list of items.");
+    return draftToDoc(draft);
+  }
+  return { ...(input as DocInput), id: docId };
+}
+
+/** Checks a document, so a bad one is refused when it is sent, not when the
+ * signer taps Sign. The error says the first thing to fix and carries all of
+ * them in `details.problems`. */
+export function checkDoc(doc: Doc): Doc {
+  const problems = check(doc);
+  if (!problems.length && doc.form)
+    doc.parts.forEach((part, i) => {
+      if (!["heading", "text", "notice", "schedule"].includes(part.kind))
+        problems.push({ at: `parts[${i}]`, problem: `On a form, what is signed is the form itself. Use headings, text, notices and a schedule to say what it agrees to and what comes next: no ${part.kind} parts.` });
+    });
+  if (!problems.length) {
+    const emails = doc.signers.map((one) => one.email.trim().toLowerCase());
+    const twice = emails.findIndex((email, at) => emails.indexOf(email) !== at);
+    if (twice >= 0) problems.push({ at: `signers[${twice}].email`, problem: "Each signer needs their own email address: the one-time code that proves who signed goes there." });
+  }
+  if (!problems.length) {
+    try {
+      // Prices and quantities must stay whole numbers when they are added up.
+      canonical(previewDoc(doc).shown);
+    } catch (error) {
+      problems.push({ at: "parts", problem: (error as Error).message });
+    }
+  }
+  if (problems.length) {
+    const { at, problem } = problems[0]!;
+    throw new YesdocError("bad_draft", at === "(document)" ? problem : `${at}: ${problem}`, { problems });
+  }
+  return doc;
+}

@@ -1,0 +1,9 @@
+// The library runs in browsers: no Node types, only the DOM and WebCrypto.
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "types": []
+  },
+  "include": ["src"],
+  "exclude": []
+}

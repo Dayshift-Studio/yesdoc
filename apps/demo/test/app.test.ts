@@ -1,0 +1,1389 @@
+// Walks the demo host over HTTP, the way a browser would with scripts off:
+// the business signs in, sends and revises; the signer picks, freezes, gets
+// a code, signs and downloads; the check page's lookup answers.
+
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import { draftToDoc, fileSealKey, memoryMailer, mailCodeSender, sha256, SigningService, SqliteStore } from "@yesdoc/core";
+import { check } from "@yesdoc/schema";
+import { verifyPdf } from "@yesdoc/verify";
+
+import { CODES_PER_HOUR, createApp, OPEN_SENDS_PER_SENDER_PER_HOUR } from "../src/app.ts";
+import { SCHEMA_ID, skillMd } from "../src/agents.ts";
+import { memoryOAuth } from "../src/oauth.ts";
+import { memoryAccounts } from "../src/accounts.ts";
+import { examples } from "../src/examples.ts";
+import { memoryDocIndex } from "../src/docs.ts";
+import { memoryWaitingSends } from "../src/sends.ts";
+import { docToDraft, fieldsOf, readDraft, sampleDoc, sampleFields } from "../src/draft-form.ts";
+
+const KEY = "a-long-business-key";
+const CONNECTOR_KEY = "a-connector-key-of-24-chars-or-more";
+const home = mkdtempSync(join(tmpdir(), "yesdoc-demo-"));
+test.after(() => rmSync(home, { recursive: true, force: true }));
+const sealKey = fileSealKey({ dir: join(home, "key") });
+
+const mark = JSON.stringify([[[10, 10], [200, 120], [400, 40]]]);
+
+async function start(t: { after(fn: () => unknown): void }, options: { demo?: boolean; openSend?: boolean; connector?: boolean; accounts?: boolean; oauth?: boolean; fetch?: typeof fetch; reviewer?: { email: string; passcode: string }; supportEmail?: string; appsChallenge?: string } = {}) {
+  const store = new SqliteStore(":memory:");
+  const mailer = memoryMailer();
+  const clock = { t: Date.parse("2026-12-01T18:00:00Z") };
+  const now = () => new Date(clock.t);
+  const from = "Dayshift Studio <sign@example.com>";
+  const service = new SigningService({
+    store,
+    sealKey,
+    sender: options.demo ? undefined : mailCodeSender(mailer, { from }),
+    demo: options.demo,
+    verifyUrl: "http://yesdoc.test/check",
+    now,
+  });
+  const server: Server = createServer((req, res) => void app(req, res));
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const app = createApp({
+    service,
+    store,
+    docs: memoryDocIndex(),
+    businessKey: KEY,
+    accounts: options.accounts ? memoryAccounts() : undefined,
+    connectorKey: options.connector === false ? undefined : CONNECTOR_KEY,
+    oauth: options.oauth ? memoryOAuth() : undefined,
+    publicUrl: base,
+    demo: options.demo ?? false,
+    links: options.demo ? undefined : { mailer, from },
+    openSend: options.openSend ? { sends: memoryWaitingSends() } : undefined,
+    fetch: options.fetch,
+    reviewer: options.reviewer,
+    supportEmail: options.supportEmail,
+    appsChallenge: options.appsChallenge,
+    now,
+    log: () => {},
+  });
+  t.after(() => server.close());
+
+  let cookie = "";
+  const get = (path: string, as: "business" | "anyone" = "anyone") =>
+    fetch(base + path, { redirect: "manual", headers: as === "business" ? { cookie } : {} });
+  const post = (path: string, fields: Record<string, string>, as: "business" | "anyone" = "anyone") =>
+    fetch(base + path, {
+      method: "POST",
+      redirect: "manual",
+      headers: { "content-type": "application/x-www-form-urlencoded", ...(as === "business" ? { cookie } : {}) },
+      body: new URLSearchParams(fields),
+    });
+  const signIn = async () => {
+    const response = await post("/business/signin", { key: KEY });
+    assert.equal(response.status, 303);
+    cookie = response.headers.get("set-cookie")!.split(";")[0]!;
+  };
+  /** The last code emailed, read out of the email's text. */
+  const lastCode = () => /^\s{4}(\d{6})$/m.exec(mailer.sent.findLast((mail) => mail.subject.includes("code"))!.text)![1]!;
+  return { base, get, post, signIn, mailer, service, store, clock, lastCode };
+}
+
+const sample = () => ({ ...sampleFields("2026-12-01"), note: "First proposal", send: "1" });
+const docIdOf = (response: Response) => /\/business\/d\/([\w-]{22})/.exec(response.headers.get("location") ?? "")![1]!;
+
+test("the draft form reads back what it wrote", () => {
+  const draft = readDraft(sampleFields("2026-12-01"));
+  assert.deepEqual(readDraft(fieldsOf(draft)), draft);
+  assert.equal(draft.items.length, 5);
+  assert.equal(draft.taxBps, 500);
+  assert.throws(() => readDraft({ ...sampleFields("2026-12-01"), i0_price: "lots" }), /amount/);
+  assert.throws(() => readDraft({ ...sampleFields("2026-12-01"), i1_group: "" }), /group/);
+  // A proposal sent as parts comes back into the form for revising; other documents don't.
+  const withNotice = { ...draft, notices: ["You may cancel within 10 days."] };
+  assert.deepEqual(docToDraft(draftToDoc({ ...withNotice, id: "d1" })), withNotice);
+  assert.equal(docToDraft({ ...sampleDoc("2026-12-01"), id: "d1" }), undefined);
+  assert.deepEqual(check({ ...sampleDoc("2026-12-01"), id: "d1" }), []);
+});
+
+test("the business sends and revises, the signer picks, signs and downloads", async (t) => {
+  const { get, post, signIn, mailer, lastCode, service } = await start(t);
+
+  // The business side is closed until the key is typed.
+  assert.equal((await get("/business")).headers.get("location"), "/business/signin");
+  assert.equal((await post("/business/new", sample())).status, 403);
+  assert.equal((await post("/business/signin", { key: "wrong" })).status, 401);
+  await signIn();
+
+  // Send: the signer is emailed the link, and the document is listed.
+  const created = await post("/business/new", sample(), "business");
+  assert.equal(created.status, 303);
+  const docId = docIdOf(created);
+  assert.match(created.headers.get("location")!, /did=sent-mailed/);
+  assert.equal(mailer.sent.length, 1);
+  assert.equal(mailer.sent[0]!.to, "sam@example.com");
+  assert.match(mailer.sent[0]!.text, new RegExp(`/d/${docId}`));
+  // It offers to start a chat in Claude or ChatGPT with the link typed in, for the reader to send.
+  const ask = encodeURIComponent(`Read this agreement for me before I sign it, and leave your notes on it: `);
+  assert.ok(mailer.sent[0]!.text.includes(`Claude: https://claude.ai/new?q=${ask}`));
+  assert.ok(mailer.sent[0]!.text.includes(`ChatGPT: https://chatgpt.com/?q=${ask}`));
+  assert.ok(mailer.sent[0]!.text.includes(encodeURIComponent(`/d/${docId}`)));
+  assert.match(await (await get("/business", "business")).text(), /Website refresh proposal/);
+  const businessPage = await (await get(`/business/d/${docId}`, "business")).text();
+  assert.match(businessPage, /Sent revision 1: First proposal/);
+  assert.match(businessPage, /The chain holds/);
+
+  // The signer's link shows the document with the starting total:
+  // 3200 + 12 x 25 + 2 x 150 = 3800, plus 5%.
+  let page = await (await get(`/d/${docId}`)).text();
+  assert.match(page, /Website refresh proposal/);
+  assert.match(page, /\$3,990\.00/);
+  assert.doesNotMatch(page, /sam@example\.com/);
+
+  // Picking: managed hosting, the booking form, three hours of photos.
+  // 3200 + 12 x 60 + 450 + 3 x 150 = 4820, plus 5% = 5061.
+  const picks = { picked: "1", rev: "1", "group.Hosting": "host-managed", "on.booking": "1", "on.photos": "1", "qty.photos": "3" };
+  page = await (await get(`/d/${docId}?${new URLSearchParams(picks)}`)).text();
+  assert.match(page, /\$5,061\.00/);
+  // A quantity the business didn't allow is refused, and the page says so.
+  page = await (await get(`/d/${docId}?${new URLSearchParams({ ...picks, "qty.photos": "60" })}`)).text();
+  assert.match(page, /whole number from 1 to 6/);
+  // The other answers are kept: managed hosting and the booking form, with photos back at 2 hours.
+  assert.match(page, /value="host-managed" checked/);
+
+  // The link holder can't reach the business side of the same document.
+  assert.equal((await get(`/business/d/${docId}`)).headers.get("location"), "/business/signin");
+  assert.equal((await post(`/business/d/${docId}/revise`, { ...sample(), note: "Mine now" })).status, 403);
+
+  // Continue to sign: version 1 is frozen and the same page shows it with the answers in ink.
+  let step = await post(`/d/${docId}/freeze`, picks);
+  assert.equal(step.headers.get("location"), `/d/${docId}#sign`);
+  const shown = await get(`/d/${docId}/v/1.pdf`);
+  assert.equal(shown.headers.get("content-type"), "application/pdf");
+  assert.equal(sha256(new Uint8Array(await shown.arrayBuffer())), (await service.state(docId)).version!.pdf);
+  page = await (await get(`/d/${docId}`)).text();
+  assert.match(page, /s•••@example\.com/);
+  assert.match(page, /Send me a code/);
+  // The document is on the page itself, answers in ink, with a way back: no PDF to read first.
+  assert.doesNotMatch(page, /<iframe/);
+  assert.match(page, /class="totals"/);
+  assert.match(page, new RegExp(`href="/d/${docId}\\?edit=1"`));
+  assert.equal((await get(`/d/${docId}/sign`)).headers.get("location"), `/d/${docId}#sign`);
+
+  // The business revises: version 1 is thrown away and the signer starts again.
+  const revised = { ...sample(), i0_price: "3000.00", note: "Took $200 off the build" };
+  assert.match((await post(`/business/d/${docId}/revise`, revised, "business")).headers.get("location")!, /did=revised-mailed/);
+  assert.match(mailer.sent.at(-1)!.subject, /revised/);
+  assert.equal((await get(`/d/${docId}/sign`)).headers.get("location"), `/d/${docId}`);
+  page = await (await get(`/d/${docId}`)).text();
+  assert.match(page, /Took \$200 off the build/);
+  // A page still showing revision 1 can't be frozen.
+  step = await post(`/d/${docId}/freeze`, picks);
+  assert.equal(step.status, 409);
+  assert.match(await step.text(), /was revised while you were reading/);
+
+  // Version 2 from revision 2: 4620 plus 5% = 4851.
+  step = await post(`/d/${docId}/freeze`, { ...picks, rev: "2" });
+  assert.equal(step.status, 303);
+  // "Change your choices" starts from the picks that were frozen.
+  page = await (await get(`/d/${docId}?edit=1`)).text();
+  assert.match(page, /\$4,851\.00/);
+  assert.match(page, /value="host-managed" checked/);
+
+  step = await post(`/d/${docId}/code`, { n: "2" });
+  const challenge = /\?c=([\w-]+)#sign$/.exec(step.headers.get("location")!)![1]!;
+  page = await (await get(`/d/${docId}?c=${challenge}`)).text();
+  assert.match(page, /I agree to Website refresh proposal, version 2, for a total of \$4,851\.00 CAD/);
+  assert.doesNotMatch(page, new RegExp(lastCode()));
+
+  // A wrong code, then no drawn signature: the form comes back with the name kept.
+  const signing = { challenge, name: "Sam Rivera", mark, agree: "1" };
+  step = await post(`/d/${docId}/sign`, { ...signing, code: lastCode() === "000000" ? "000001" : "000000" });
+  assert.equal(step.status, 400);
+  page = await step.text();
+  assert.match(page, /That code is not right\. 4 tries left/);
+  assert.match(page, /value="Sam Rivera"/);
+  step = await post(`/d/${docId}/sign`, { ...signing, mark: "", code: lastCode() });
+  assert.match(await step.text(), /Draw your signature/);
+
+  // Signed. The code may be typed with a space in the middle.
+  step = await post(`/d/${docId}/sign`, { ...signing, code: `${lastCode().slice(0, 3)} ${lastCode().slice(3)}` });
+  assert.equal(step.headers.get("location"), `/d/${docId}?signed=1`);
+  page = await (await get(`/d/${docId}?signed=1`)).text();
+  assert.match(page, /Signed\. Thank you\./);
+  // The signed page is still the document, with the signature in it and the PDF as a link.
+  assert.doesNotMatch(page, /<iframe/);
+  assert.match(page, /class="sig">Sam Rivera</);
+  assert.match(page, /class="totals"/);
+
+  // The sealed PDF downloads, its seal is intact, and the check page's lookup knows it.
+  const sealed = new Uint8Array(await (await get(`/d/${docId}/sealed.pdf?download=1`)).arrayBuffer());
+  const checked = await verifyPdf(sealed);
+  assert.equal(checked.status, "intact");
+  assert.deepEqual(await (await get(`/check/lookup?sha256=${checked.sha256}`)).json(), { found: true, n: 2, sealedAt: "2026-12-01T18:00:00.000Z" });
+  assert.deepEqual(await (await get(`/check/lookup?sha256=${"0".repeat(64)}`)).json(), { found: false });
+
+  // After signing: no more freezing or revising, and the business sees it signed.
+  assert.equal((await post(`/d/${docId}/freeze`, { ...picks, rev: "2" })).headers.get("location"), `/d/${docId}`);
+  step = await post(`/business/d/${docId}/revise`, { ...revised, note: "One more" }, "business");
+  assert.match(await step.text(), /change order/);
+  const after = await (await get(`/business/d/${docId}`, "business")).text();
+  assert.match(after, /Signed as &quot;Sam Rivera&quot; from 127\.0\.0\.1/);
+  assert.match(after, /signed for \$4,851\.00/);
+});
+
+test("demo mode shows the code on screen and says so on every page", async (t) => {
+  const { get, post, signIn } = await start(t, { demo: true });
+  await signIn();
+  for (const path of ["/", "/check", "/business/signin"]) assert.match(await (await get(path)).text(), /Demo mode\./);
+
+  const created = await post("/business/new", sample(), "business");
+  assert.match(created.headers.get("location")!, /did=sent$/);
+  const docId = docIdOf(created);
+  await post(`/d/${docId}/freeze`, { rev: "1" });
+  const step = await post(`/d/${docId}/code`, { n: "1" });
+  const page = await (await get(step.headers.get("location")!)).text();
+  const code = /class="code">(\d{6})</.exec(page)![1]!;
+  const challenge = /name="challenge" value="([\w-]+)"/.exec(page)![1]!;
+  const signed = await post(`/d/${docId}/sign`, { challenge, code, name: "Sam Rivera", mark, agree: "1" });
+  assert.equal(signed.headers.get("location"), `/d/${docId}?signed=1`);
+});
+
+test("a link holder can only make the host send so many codes an hour", async (t) => {
+  const { post, signIn, mailer, clock } = await start(t);
+  await signIn();
+  const docId = docIdOf(await post("/business/new", sample(), "business"));
+  let n = 0;
+  let codes = 0;
+  // Each version allows 5 codes, so the hourly cap is reached on the third version.
+  while (codes < CODES_PER_HOUR) {
+    if (codes % 5 === 0) {
+      assert.equal((await post(`/d/${docId}/freeze`, { rev: "1" })).status, 303);
+      n += 1;
+    }
+    assert.equal((await post(`/d/${docId}/code`, { n: String(n) })).status, 303);
+    codes += 1;
+  }
+  await post(`/d/${docId}/freeze`, { rev: "1" });
+  const refused = await post(`/d/${docId}/code`, { n: String(n + 1) });
+  assert.equal(refused.status, 400);
+  assert.match(await refused.text(), /too many times in the last hour/);
+  assert.equal(mailer.sent.filter((mail) => mail.subject.includes("code")).length, CODES_PER_HOUR);
+
+  clock.t += 61 * 60 * 1000;
+  assert.equal((await post(`/d/${docId}/code`, { n: String(n + 1) })).status, 303);
+});
+
+test("pages can't be posted to from another site, and unknown documents are not found", async (t) => {
+  const { base, get, signIn } = await start(t);
+  await signIn();
+  const cross = await fetch(`${base}/business/signin`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin: "https://evil.example" },
+    body: new URLSearchParams({ key: KEY }),
+  });
+  assert.equal(cross.status, 403);
+  assert.equal((await get(`/d/${"x".repeat(22)}`)).status, 404);
+  assert.equal((await get("/nope")).status, 404);
+  assert.equal(await (await get("/health")).text(), "ok");
+  const script = await (await get("/static/verify/index.js")).text();
+  assert.match(script, /from "\.\/cms\.js"/);
+  assert.doesNotMatch(script, /: Promise</);
+});
+
+test("a document written as parts: the signer answers in place, and the answers are on the signed pages", async (t) => {
+  const { get, post, signIn, lastCode, service } = await start(t);
+  await signIn();
+
+  // The business side offers the sample as JSON, and says what to fix in a bad one.
+  let page = await (await get("/business/new?parts=sample", "business")).text();
+  assert.match(page, /&quot;kind&quot;: &quot;acknowledge&quot;/);
+  const doc = sampleDoc("2026-12-01");
+  const broken = { ...doc, currency: "dollars", parts: [...doc.parts, { kind: "field", id: "notes", ask: "Again?", type: "text" }] };
+  let step = await post("/business/new", { json: JSON.stringify(broken), send: "1" }, "business");
+  assert.equal(step.status, 400);
+  page = await step.text();
+  assert.match(page, /2 things to fix/);
+  assert.match(page, /currency: &quot;currency&quot; must be three capital letters/);
+  assert.match(page, /parts\[12\]\.id: The id &quot;notes&quot; is already used at parts\[8\]/);
+  assert.match(await (await post("/business/new", { json: "{ nope", send: "1" }, "business")).text(), /not JSON yet/);
+
+  const docId = docIdOf(await post("/business/new", { json: JSON.stringify(doc), note: "Listing", send: "1" }, "business"));
+  // It is revised as parts, since the proposal form has no boxes for its questions.
+  assert.match(await (await get(`/business/d/${docId}/revise`, "business")).text(), /Document, as JSON/);
+
+  // The signer's page asks in place and counts what is left: 450 plus 5%.
+  page = await (await get(`/d/${docId}`)).text();
+  assert.match(page, /Would you like an open house/);
+  assert.match(page, /<input type="date" name="field\.list-date" value="" min="2026-12-01"\s+required>/);
+  assert.match(page, /4 things left to answer/);
+  assert.match(page, /\$472\.50/);
+  assert.doesNotMatch(page, /class="problem"/);
+
+  // Continuing too early changes nothing and marks what is missing.
+  step = await post(`/d/${docId}/freeze`, { picked: "1", rev: "1", "choice.open-house": "yes", "group.Package": "pkg-premium" });
+  assert.equal(step.status, 400);
+  page = await step.text();
+  assert.match(page, /still need your answer/);
+  assert.match(page, /2 things left to answer|3 things left to answer/);
+  assert.match(page, /Fill this in to continue\./);
+  assert.match(page, /Tick this to continue\./);
+  assert.match(page, /value="yes" checked/);
+  assert.match(page, /value="pkg-premium" checked/);
+  assert.equal((await service.state(docId)).status, "open");
+
+  // An answer outside what was allowed is named; the others are kept.
+  const answers = {
+    picked: "1", rev: "1", "group.Package": "pkg-premium", "on.staging": "1", "qty.staging": "3",
+    "choice.open-house": "no", "field.list-date": "2026-12-10", "field.keys": "2", "field.notes": "The dog is friendly.", "ack.ack-costs": "1",
+  };
+  page = await (await get(`/d/${docId}?${new URLSearchParams({ ...answers, "field.keys": "9" })}`)).text();
+  assert.match(page, /whole number of 1 or more and 5 or less/);
+  assert.match(page, /1 thing left to answer/);
+  assert.match(page, /The dog is friendly\./);
+
+  // Answered in full: 450 + 1200 + 3 x 300 = 2550, plus 5%.
+  page = await (await get(`/d/${docId}?${new URLSearchParams(answers)}`)).text();
+  assert.match(page, /Everything is answered/);
+  assert.match(page, /\$2,677\.50/);
+  step = await post(`/d/${docId}/freeze`, answers);
+  assert.equal(step.headers.get("location"), `/d/${docId}#sign`);
+  const frozen = await service.version(docId, 1);
+  assert.deepEqual(frozen.parts.filter((p) => p.kind === "field").map((p) => p.kind === "field" && p.value), ["2026-12-10", 2, "The dog is friendly."]);
+  // "Change your answers" starts from what was frozen.
+  page = await (await get(`/d/${docId}?edit=1`)).text();
+  assert.match(page, /name="field\.keys" value="2"/);
+  assert.match(page, /name="ack\.ack-costs" value="1" checked/);
+
+  step = await post(`/d/${docId}/code`, { n: "1" });
+  const challenge = /\?c=([\w-]+)#sign$/.exec(step.headers.get("location")!)![1]!;
+  step = await post(`/d/${docId}/sign`, { challenge, name: "Sam Rivera", mark, agree: "1", code: lastCode() });
+  assert.equal(step.headers.get("location"), `/d/${docId}?signed=1`);
+  const sealed = new Uint8Array(await (await get(`/d/${docId}/sealed.pdf`)).arrayBuffer());
+  assert.equal((await verifyPdf(sealed)).status, "intact");
+});
+
+test("a returning reader is told what changed since they last looked, and the link serves the document as data", async (t) => {
+  const { base, post, signIn } = await start(t);
+  await signIn();
+  const docId = docIdOf(await post("/business/new", sample(), "business"));
+
+  // A reader with a browser that keeps cookies.
+  let jar = "";
+  const read = async (path = "") => {
+    const response = await fetch(`${base}/d/${docId}${path}`, { redirect: "manual", headers: jar ? { cookie: jar } : {} });
+    const set = response.headers.get("set-cookie");
+    if (set) jar = set.split(";")[0]!;
+    return response;
+  };
+
+  // Revision 1: nothing has changed yet.
+  let page = await (await read()).text();
+  assert.doesNotMatch(page, /whats-new/);
+  assert.equal(jar, "yesdoc_seen=1.1");
+  assert.match(page, new RegExp(`<link rel="alternate" type="application/json" href="/d/${docId}/doc\\.json">`));
+
+  // The business revises twice before the reader comes back.
+  await post(`/business/d/${docId}/revise`, { ...sample(), i0_price: "3000.00", note: "Took $200 off the build" }, "business");
+  await post(`/business/d/${docId}/revise`, { ...sample(), i0_price: "3000.00", i3_text: "Online booking and reminders", terms: "Half now, half at launch.", note: "Booking now sends reminders" }, "business");
+  page = await (await read()).text();
+  assert.match(page, /This changed since you last looked\./);
+  assert.match(page, /Took \$200 off the build/);
+  assert.match(page, /Booking now sends reminders/);
+  assert.match(page, /&quot;Design and build, five pages&quot; is now \$3,000\.00, was \$3,200\.00\./);
+  assert.match(page, /&quot;Online booking form&quot; now reads &quot;Online booking and reminders&quot;\./);
+  assert.match(page, /This wording changed: &quot;Half now, half at launch\.&quot;/);
+  // The changed spots are flagged where they are.
+  assert.match(page, /Design and build, five pages <em class="changed">Changed<\/em>/);
+  assert.equal(jar, "yesdoc_seen=1.3");
+  // It is still there on a reload, and while they answer.
+  assert.match(await (await read("?picked=1&rev=3&on.booking=1")).text(), /This changed since you last looked\./);
+
+  // One more revision: now only what is new since revision 3 is told.
+  await post(`/business/d/${docId}/revise`, { ...sample(), i0_price: "2900.00", i3_text: "Online booking and reminders", terms: "Half now, half at launch.", note: "Another $100 off" }, "business");
+  page = await (await read()).text();
+  assert.equal(jar, "yesdoc_seen=3.4");
+  assert.match(page, /is now \$2,900\.00, was \$3,000\.00/);
+  assert.doesNotMatch(page, /Took \$200 off the build/);
+  assert.doesNotMatch(page, /now reads/);
+
+  // Going on to sign means it has been read: coming back shows no changes.
+  const frozen = await fetch(`${base}/d/${docId}/freeze`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie: jar }, body: new URLSearchParams({ rev: "4" }) });
+  assert.equal(frozen.headers.get("set-cookie")!.split(";")[0], "yesdoc_seen=4.4");
+  jar = "yesdoc_seen=4.4";
+  assert.doesNotMatch(await (await read("?edit=1")).text(), /whats-new/);
+
+  // A first-time reader of a revised document is told what the last revision changed.
+  const fresh = await (await fetch(`${base}/d/${docId}?edit=1`)).text();
+  assert.match(fresh, /Revised <time/);
+  assert.match(fresh, /Another \$100 off/);
+
+  // The same link as data: the document, what changed, and where it stands.
+  const response = await read("/doc.json?since=1");
+  assert.match(response.headers.get("content-type")!, /application\/json/);
+  const data = (await response.json()) as any;
+  assert.equal(data.status, "frozen");
+  assert.equal(data.revision, 4);
+  assert.equal(data.document.title, "Website refresh proposal");
+  assert.equal(data.document.parts.find((p: any) => p.kind === "lines").items.length, 5);
+  assert.equal(data.document.signers[0].email, "s•••@example.com");
+  assert.doesNotMatch(JSON.stringify(data), /sam@example\.com/);
+  assert.deepEqual(data.changed.notes.map((n: any) => n.note), ["Took $200 off the build", "Booking now sends reminders", "Another $100 off"]);
+  assert.equal(data.changed.changes[0].say, '"Design and build, five pages" is now $2,900.00, was $3,200.00.');
+  assert.equal(data.asItStarts.totalCents, (290000 + 30000 + 30000) * 1.05);
+  assert.deepEqual(data.history.map((h: any) => h.kind), ["sent", "revised", "revised", "revised"]);
+  // Without `since`, it is what the last revision changed.
+  assert.equal(((await (await read("/doc.json")).json()) as any).changed.from, 3);
+  assert.equal((await read("/doc.json?since=9")).status, 404);
+});
+
+test("after signing, the business proposes a change and the signer signs it on the same link", async (t) => {
+  const { get, post, signIn, lastCode, mailer, service } = await start(t);
+  await signIn();
+  const docId = docIdOf(await post("/business/new", { json: JSON.stringify(sampleDoc("2026-12-01")), send: "1" }, "business"));
+  const answers = {
+    picked: "1", "group.Package": "pkg-premium", "choice.open-house": "no", "field.list-date": "2026-12-10", "field.keys": "2", "ack.ack-costs": "1",
+  };
+  const signVersion = async (n: number) => {
+    const step = await post(`/d/${docId}/code`, { n: String(n) });
+    const challenge = /\?c=([\w-]+)#sign$/.exec(step.headers.get("location")!)![1]!;
+    return post(`/d/${docId}/sign`, { challenge, name: "Sam Rivera", mark, agree: "1", code: lastCode() });
+  };
+  await post(`/d/${docId}/freeze`, { ...answers, rev: "1" });
+  await signVersion(1);
+  const first = (await service.state(docId)).signed!.sealed;
+
+  // The business side now offers a change, starting from the signed document.
+  let page = await (await get(`/business/d/${docId}`, "business")).text();
+  assert.match(page, /Propose a change/);
+  assert.equal((await get(`/business/d/${docId}/revise`, "business")).headers.get("location"), `/business/d/${docId}`);
+  page = await (await get(`/business/d/${docId}/change`, "business")).text();
+  assert.match(page, /Send change order/);
+  assert.match(page, /the signed version stands/);
+
+  const doc = sampleDoc("2026-12-01");
+  const lines = doc.parts.find((part) => part.kind === "lines")!;
+  assert.ok(lines.kind === "lines");
+  lines.items.push({ id: "drone", text: "Drone footage of the lot", qty: 1, unitCents: 25000 });
+  let step = await post(`/business/d/${docId}/change`, { json: JSON.stringify(doc), note: "The lot shows best from above", send: "1" }, "business");
+  assert.match(step.headers.get("location")!, /did=proposed-mailed/);
+  assert.match(mailer.sent.at(-1)!.subject, /asks to change/);
+  assert.match(mailer.sent.at(-1)!.text, /Nothing changes unless you sign it/);
+  page = await (await get(`/business/d/${docId}`, "business")).text();
+  assert.match(page, /Change order 1 is waiting for the signer\. Version 1 stands until they sign it\./);
+  assert.match(page, /Withdraw the change/);
+
+  // The signer's link asks them to sign the change, with their earlier answers kept.
+  page = await (await get(`/d/${docId}`)).text();
+  assert.match(page, /is asking to change what you signed\.<\/strong> The lot shows best from above/);
+  assert.match(page, /Added: &quot;Drone footage of the lot&quot;, \$250\.00\./);
+  assert.match(page, /The total you signed was <strong>\$1,732\.50<\/strong>/);
+  assert.match(page, new RegExp(`href="/d/${docId}/signed/1\\.pdf">version 1, which you signed</a>, stands`));
+  assert.match(page, /Drone footage of the lot <em class="changed">New<\/em>/);
+  // The ask is part of the document, under the change, with one button: no banner, no second bar.
+  assert.doesNotMatch(page, /whats-new|class="next"/);
+  assert.ok(page.indexOf('class="agree-change"') > page.indexOf("Drone footage of the lot"));
+  assert.equal(page.split("Agree and sign").length, 2);
+  assert.match(page, /value="pkg-premium" checked/);
+  assert.match(page, /name="field\.keys" value="2"/);
+  assert.match(page, /\$1,995\.00/);
+  assert.match(page, /Agree and sign/);
+  // Version 1 is still the sealed agreement.
+  assert.equal(sha256(new Uint8Array(await (await get(`/d/${docId}/sealed.pdf`)).arrayBuffer())), first);
+  const data = (await (await get(`/d/${docId}/doc.json`)).json()) as any;
+  assert.deepEqual([data.status, data.changeOrder.number, data.changeOrder.changes[0].at, data.signed.version], ["open", 1, "drone", 1]);
+
+  // Withdrawn: the link is back to the signed agreement. Proposed again: change order 2.
+  assert.match((await post(`/business/d/${docId}/withdraw`, {}, "business")).headers.get("location")!, /did=withdrawn/);
+  assert.match(await (await get(`/d/${docId}`)).text(), /This document is signed\./);
+  await post(`/business/d/${docId}/change`, { json: JSON.stringify(doc), note: "The lot shows best from above", send: "1" }, "business");
+
+  // The signer signs the change: version 2 replaces version 1, and both sealed files are kept.
+  const rev = String((await service.state(docId)).rev);
+  step = await post(`/d/${docId}/freeze`, { ...answers, rev });
+  assert.equal(step.headers.get("location"), `/d/${docId}#sign`);
+  page = await (await get(`/d/${docId}`)).text();
+  assert.match(page, /Sign change order 2/);
+  assert.match(page, /Send me a code/);
+  step = await signVersion(2);
+  assert.equal(step.headers.get("location"), `/d/${docId}?signed=1`);
+  page = await (await get(`/d/${docId}`)).text();
+  assert.match(page, /Change order 2 is signed\.<\/strong> Version 2 replaces version 1\./);
+  assert.match(page, /Change order 2 signed, version 2/);
+  assert.match(page, new RegExp(`/d/${docId}/signed/1\\.pdf">Sealed PDF of version 1`));
+  const second = new Uint8Array(await (await get(`/d/${docId}/sealed.pdf`)).arrayBuffer());
+  assert.equal((await verifyPdf(second)).status, "intact");
+  assert.equal(sha256(new Uint8Array(await (await get(`/d/${docId}/signed/1.pdf`)).arrayBuffer())), first);
+  assert.notEqual(sha256(second), first);
+  assert.match(await (await get(`/business/d/${docId}`, "business")).text(), /Change order 2 signed as &quot;Sam Rivera&quot;/);
+});
+
+test("after signing, the business invoices and records the payment, and the same link shows each stage", async (t) => {
+  const { get, post, signIn, lastCode, mailer, service } = await start(t);
+  await signIn();
+  const docId = docIdOf(await post("/business/new", { json: JSON.stringify(sampleDoc("2026-12-01")), send: "1" }, "business"));
+  // Nothing to invoice before signing.
+  assert.doesNotMatch(await (await get(`/business/d/${docId}`, "business")).text(), /Send an invoice/);
+  assert.equal((await post(`/business/d/${docId}/invoice`, { amount: "100" }, "business")).status, 400);
+  await post(`/d/${docId}/freeze`, {
+    picked: "1", "group.Package": "pkg-premium", "choice.open-house": "no", "field.list-date": "2026-12-10", "field.keys": "2", "ack.ack-costs": "1", rev: "1",
+  });
+  const code = await post(`/d/${docId}/code`, { n: "1" });
+  const challenge = /\?c=([\w-]+)#sign$/.exec(code.headers.get("location")!)![1]!;
+  await post(`/d/${docId}/sign`, { challenge, name: "Sam Rivera", mark, agree: "1", code: lastCode() });
+  const sealed = (await service.state(docId)).signed!.sealed;
+
+  // The business page offers an invoice, starting from what is not invoiced yet.
+  let page = await (await get(`/business/d/${docId}`, "business")).text();
+  assert.match(page, /Send an invoice/);
+  assert.match(page, /name="amount" inputmode="decimal" required value="1732\.50"/);
+  // Only the business can send one, and not for more than was signed.
+  assert.equal((await post(`/business/d/${docId}/invoice`, { amount: "500" })).status, 403);
+  let step = await post(`/business/d/${docId}/invoice`, { amount: "2,000" }, "business");
+  assert.equal(step.status, 400);
+  assert.match(await step.text(), /Only \$1,732\.50 of the signed total is not invoiced yet/);
+
+  step = await post(`/business/d/${docId}/invoice`, { amount: "500", due: "2026-12-15", note: "Deposit for photography" }, "business");
+  assert.match(step.headers.get("location")!, /did=invoiced-mailed/);
+  assert.match(mailer.sent.at(-1)!.subject, /Invoice 1 for \$500\.00/);
+  assert.match(mailer.sent.at(-1)!.text, new RegExp(`/d/${docId}`));
+
+  // The client's link now shows the invoice, with its own sealed PDF. The signed agreement is untouched.
+  page = await (await get(`/d/${docId}`)).text();
+  assert.match(page, /This document is signed\./);
+  assert.match(page, /Invoices and payments/);
+  assert.match(page, /\$500\.00 of the \$1,732\.50 signed is invoiced\. \$0\.00 is received\. \$500\.00 is owing\./);
+  assert.match(page, /due 2026-12-15/);
+  assert.match(page, /Deposit for photography/);
+  assert.match(page, /Invoice 1 sent/);
+  assert.doesNotMatch(page, /Record payment/);
+  const invoice = new Uint8Array(await (await get(`/d/${docId}/invoice/1.pdf`)).arrayBuffer());
+  assert.equal((await verifyPdf(invoice)).status, "intact");
+  assert.equal(sha256(new Uint8Array(await (await get(`/d/${docId}/sealed.pdf`)).arrayBuffer())), sealed);
+  assert.equal((await get(`/d/${docId}/invoice/2.pdf`)).status, 404);
+
+  // The business records part, then the rest.
+  page = await (await get(`/business/d/${docId}`, "business")).text();
+  assert.match(page, /Record payment/);
+  assert.match(page, /Invoice 1 sent for \$500\.00 under version 1, due 2026-12-15: Deposit for photography/);
+  assert.equal((await post(`/business/d/${docId}/invoice/1/paid`, { amount: "200" })).status, 403);
+  step = await post(`/business/d/${docId}/invoice/1/paid`, { amount: "200", note: "E-transfer" }, "business");
+  assert.match(step.headers.get("location")!, /did=part-paid/);
+  assert.match(await (await get(`/d/${docId}`)).text(), /\$300\.00 still owing/);
+  step = await post(`/business/d/${docId}/invoice/1/paid`, { amount: "" }, "business");
+  assert.match(step.headers.get("location")!, /did=paid$/);
+  assert.match(mailer.sent.at(-1)!.text, /It is paid in full\./);
+
+  page = await (await get(`/d/${docId}`)).text();
+  assert.match(page, /<span class="badge paid">Paid<\/span>/);
+  assert.match(page, /\$500\.00 is received\. Nothing is owing\./);
+  assert.match(page, /Payment on invoice 1/);
+  const receipt = new Uint8Array(await (await get(`/d/${docId}/receipt/2.pdf`)).arrayBuffer());
+  assert.equal((await verifyPdf(receipt)).status, "intact");
+
+  // A second invoice sent by mistake is voided, and the data link tells an assistant all of it.
+  await post(`/business/d/${docId}/invoice`, { amount: "100" }, "business");
+  assert.equal((await post(`/business/d/${docId}/invoice/2/void`, { note: "" }, "business")).status, 400);
+  assert.match((await post(`/business/d/${docId}/invoice/2/void`, { note: "Sent twice" }, "business")).headers.get("location")!, /did=voided/);
+  const data = (await (await get(`/d/${docId}/doc.json`)).json()) as any;
+  assert.deepEqual(
+    [data.billing.invoicedCents, data.billing.receivedCents, data.billing.owingCents, data.billing.invoices.map((entry: any) => entry.status)],
+    [50000, 50000, 0, ["paid", "voided"]],
+  );
+  assert.deepEqual(data.history.map((entry: any) => entry.kind), ["sent", "signed", "invoice sent", "payment received", "payment received", "invoice sent", "invoice voided"]);
+
+  // With a change order open, the link still shows the billing.
+  const doc = sampleDoc("2026-12-01");
+  const lines = doc.parts.find((part) => part.kind === "lines")!;
+  assert.ok(lines.kind === "lines");
+  lines.items.push({ id: "drone", text: "Drone footage of the lot", qty: 1, unitCents: 25000 });
+  await post(`/business/d/${docId}/change`, { json: JSON.stringify(doc), note: "From above", send: "1" }, "business");
+  page = await (await get(`/d/${docId}`)).text();
+  assert.match(page, /Agree and sign/);
+  assert.match(page, /Invoices and payments/);
+});
+
+test("an agent finds what this install is, the schema at its address, and a sample that passes it", async (t) => {
+  const { base, get } = await start(t);
+  const llms = await get("/llms.txt");
+  assert.match(llms.headers.get("content-type")!, /^text\/plain/);
+  const text = await llms.text();
+  assert.match(text, /^# yesdoc\n\n> /);
+  assert.ok(text.includes(`${base}/agents.md`) && text.includes(SCHEMA_ID));
+  // An install that takes no sends from outside doesn't tell an agent it does.
+  assert.doesNotMatch(text + (await (await get("/agents.md")).text()), /\/api\/send/);
+
+  const schema = (await (await get("/schema/v1.json")).json()) as any;
+  assert.equal(schema.$id, SCHEMA_ID);
+  const sample = (await (await get("/sample.json")).json()) as any;
+  assert.deepEqual(check({ ...sample, id: "sample" }), []);
+
+  // The front page says what yesdoc is, serves its own files, and offers only what this install does.
+  const front = await (await get("/")).text();
+  assert.match(front, /More yes\./);
+  assert.match(front, /data-demo/);
+  assert.doesNotMatch(front, /\/api\/send|Copy the prompt/);
+  for (const [file, type] of [["site.css", /^text\/css/], ["site.js", /^text\/javascript/], ["copy.js", /^text\/javascript/], ["icon.svg", /^image\/svg/], ["bricolage.woff2", /^font\/woff2/], ["og.png", /^image\/png/]] as const) {
+    const got = await get(`/static/${file}`);
+    assert.equal(got.status, 200, file);
+    assert.match(got.headers.get("content-type")!, type);
+    assert.ok((await got.arrayBuffer()).byteLength > 200, file);
+  }
+
+  // Only the front page may be listed by a search engine. A document's page never is.
+  assert.doesNotMatch(await (await get("/")).text(), /noindex/);
+  assert.match(await (await get("/check")).text(), /noindex/);
+  assert.match(await (await get("/robots.txt")).text(), /Allow: \/llms\.txt\n[^]*Disallow: \/\n/);
+  assert.equal((await fetch(`${base}/api/send`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status, 404);
+});
+
+test("the examples all pass the checker, can be sent as they are, and the skill in the repo is the one served", async (t) => {
+  const { base, get } = await start(t, { openSend: true });
+  const list = (await (await get("/examples.json")).json()) as { examples: { slug: string; title: string; about: string; document: string }[] };
+  assert.ok(list.examples.length >= 6);
+  for (const { slug, document } of list.examples) {
+    assert.equal(document, `${base}/examples/${slug}.json`);
+    const doc = (await (await get(`/examples/${slug}.json`)).json()) as any;
+    assert.deepEqual(check({ ...doc, id: slug }), [], slug);
+    // Each shows the point of yesdoc: something for the reader to decide.
+    assert.ok(
+      doc.parts.some((part: any) => part.kind === "choice" || part.kind === "field" || (part.kind === "lines" && part.items.some((item: any) => item.kind === "choice" || item.kind === "optional" || item.qtyRange))),
+      slug,
+    );
+    const sent = await fetch(`${base}/api/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ document: doc }) });
+    assert.equal(sent.status, 202, slug);
+  }
+  assert.equal((await get("/examples/no-such-one.json")).status, 404);
+
+  const skill = await (await get("/skill.md")).text();
+  assert.match(skill, /^---\nname: yesdoc\ndescription: .{80,1024}\n---\n/);
+  assert.ok(skill.includes(`${base}/examples.json`) && skill.includes(`POST ${base}/api/send`));
+  assert.equal(readFileSync(new URL("../../../skills/yesdoc/SKILL.md", import.meta.url), "utf8"), skillMd({ publicUrl: "https://yesdoc.dev", openSend: true, connector: true }));
+  const llms = await (await get("/llms.txt")).text();
+  assert.ok(llms.includes(`${base}/examples.json`) && llms.includes(`${base}/skill.md`));
+});
+
+test("the guides answer in words, as markdown and as data, say only what their example asks, and are in the sitemap", async (t) => {
+  const { base, get } = await start(t, { openSend: true });
+  const index = await (await get("/guides")).text();
+  const slugs = [...index.matchAll(/href="\/guides\/([a-z0-9-]+)"/g)].map((found) => found[1]!);
+  assert.ok(slugs.length >= 7);
+  const sitemap = await (await get("/sitemap.xml")).text();
+  assert.match(sitemap, new RegExp(`<loc>${base}/</loc>`));
+  assert.match(await (await get("/robots.txt")).text(), new RegExp(`Allow: /guides\\n[^]*Disallow: /\\n\\nSitemap: ${base}/sitemap.xml\\n`));
+  assert.match(await (await get("/")).text(), /href="\/guides"/);
+  assert.match(await (await get("/llms.txt")).text(), new RegExp(`${base}/guides`));
+
+  for (const slug of new Set(slugs)) {
+    const got = await get(`/guides/${slug}`);
+    assert.equal(got.status, 200, slug);
+    const page = await got.text();
+    assert.doesNotMatch(page, /noindex/, slug);
+    assert.ok(page.includes(`<link rel="canonical" href="${base}/guides/${slug}">`), slug);
+    assert.ok(sitemap.includes(`<loc>${base}/guides/${slug}</loc>`), slug);
+    // The data in the page is whole JSON a search engine can read.
+    const blocks = [...page.matchAll(/<script type="application\/ld\+json">([^]*?)<\/script>/g)].map((found) => JSON.parse(found[1]!));
+    assert.deepEqual(blocks.map((block) => block["@type"]), ["HowTo", "FAQPage"], slug);
+    assert.ok(blocks[1].mainEntity.length >= 5);
+    assert.match(page, /Copy the prompt/);
+    const md = await get(`/guides/${slug}.md`);
+    assert.match(md.headers.get("content-type")!, /^text\/markdown/);
+    assert.match(await md.text(), /^# How to send /);
+  }
+
+  // What a guide says the reader is asked is what its example asks.
+  const page = await (await get("/guides/renovation-quote.md")).text();
+  assert.ok(page.includes(`${base}/examples/renovation-quote.json`));
+  assert.match(page, /Pick one under Tile: "Ceramic tile surround and floor" or "Large-format porcelain surround and floor"/);
+  assert.match(page, /Add "Pot lights" or leave it out, and set how many, from 1 to 6 lights\./);
+  assert.match(page, /Answer "Which start works for you\?"/);
+  assert.match(page, /Fill in "How do we get in on work days\?"/);
+  assert.equal((await get("/guides/no-such-one")).status, 404);
+
+  // With no open send, a guide offers the sign-in instead of a prompt it cannot honour.
+  const closed = await start(t, {});
+  const quiet = await (await closed.get("/guides/renovation-quote")).text();
+  assert.doesNotMatch(quiet, /Copy the prompt|need no account/);
+  assert.match(quiet, /Sign in to send one/);
+});
+
+test("a send with no account waits for its sender, who confirms it by email before the signer hears anything", async (t) => {
+  const { base, get, post, mailer, lastCode } = await start(t, { openSend: true });
+  const send = (body: unknown) => fetch(`${base}/api/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  assert.match(await (await get("/agents.md")).text(), /POST http:\/\/127\.0\.0\.1:\d+\/api\/send/);
+
+  // What is wrong comes back as a list an agent can fix from.
+  const doc = sampleDoc("2026-12-01");
+  const bad = structuredClone(doc) as any;
+  bad.parts[2].items[0].unitCents = "450";
+  let answer = await send({ document: bad });
+  assert.equal(answer.status, 400);
+  assert.match(((await answer.json()) as any).problems[0].at, /^parts\[2\]\.items\[0\]\.unitCents$/);
+  answer = await send({ document: { ...doc, from: { name: "Dana Okafor Realty" } } });
+  assert.equal(((await answer.json()) as any).problems[0].at, "from.email");
+  assert.equal((await send(doc)).status, 400);
+  assert.equal(mailer.sent.length, 0);
+
+  // A good one is kept, and only the sender is emailed.
+  answer = await send({ document: { ...doc, id: "ignored" } });
+  assert.equal(answer.status, 202);
+  const waiting = (await answer.json()) as any;
+  assert.equal(waiting.status, "awaiting_sender");
+  assert.equal(waiting.demoConfirm, undefined);
+  assert.doesNotMatch(JSON.stringify(waiting), /dana@example\.com|\/confirm\//);
+  assert.equal(mailer.sent.length, 1);
+  assert.equal(mailer.sent[0]!.to, "dana@example.com");
+  const confirm = /\/confirm\/[\w-]{22}/.exec(mailer.sent[0]!.text)![0];
+  const statusPath = new URL(waiting.statusUrl).pathname;
+  assert.equal(((await (await get(statusPath)).json()) as any).status, "awaiting_sender");
+  // The caller's token cannot confirm, and reading the confirm page sends nothing.
+  assert.equal((await get(statusPath.replace("/api/send/", "/confirm/"))).status, 404);
+  const over = await (await get(confirm)).text();
+  assert.match(over, /Send it/);
+  assert.match(over, /Premium package with video and a floor plan/);
+  assert.match(over, /\$472\.50/);
+  assert.equal(mailer.sent.length, 1);
+
+  // The sender presses Send it: the document exists and the signer is emailed its link.
+  assert.equal((await post(confirm, {})).status, 303);
+  assert.equal((await post(confirm, {})).status, 303);
+  assert.equal(mailer.sent.length, 2);
+  assert.equal(mailer.sent[1]!.to, "sam@example.com");
+  const sent = (await (await get(statusPath)).json()) as any;
+  assert.equal(sent.status, "sent");
+  assert.ok(mailer.sent[1]!.text.includes(sent.page));
+  assert.match(await (await get(confirm)).text(), /Sent\./);
+  const data = (await (await get(new URL(sent.data).pathname)).json()) as any;
+  assert.equal(data.status, "open");
+  assert.equal(data.document.title, doc.title);
+
+  // And it signs like any other document.
+  const docPath = new URL(sent.page).pathname;
+  const answers = { picked: "1", rev: "1", "group.Package": "pkg-standard", "choice.open-house": "no", "field.list-date": "2026-12-10", "field.keys": "2", "ack.ack-costs": "1" };
+  assert.equal((await post(`${docPath}/freeze`, answers)).status, 303);
+  const code = await post(`${docPath}/code`, { n: "1" });
+  const challenge = new URL(code.headers.get("location")!, base).searchParams.get("c")!;
+  assert.equal((await post(`${docPath}/sign`, { challenge, code: lastCode(), name: "Sam Rivera", mark, agree: "1" })).headers.get("location"), `${docPath}?signed=1`);
+
+  // One sender address can only start so many in an hour.
+  for (let i = 1; i < OPEN_SENDS_PER_SENDER_PER_HOUR; i++) assert.equal((await send({ document: doc })).status, 202);
+  assert.equal((await send({ document: doc })).status, 429);
+});
+
+test("a send nobody confirms runs out, and demo mode hands the confirm link back", async (t) => {
+  const { base, get, post, clock } = await start(t, { demo: true, openSend: true });
+  const answer = await fetch(`${base}/api/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ document: sampleDoc("2026-12-01") }) });
+  const waiting = (await answer.json()) as any;
+  const confirm = new URL(waiting.demoConfirm).pathname;
+  assert.equal((await get(confirm)).status, 200);
+  clock.t += 49 * 60 * 60 * 1000;
+  assert.equal((await get(confirm)).status, 404);
+  assert.equal((await post(confirm, {})).status, 404);
+  assert.equal((await get(new URL(waiting.statusUrl).pathname)).status, 404);
+});
+
+test("the connector: an assistant reads and proposes over MCP, and only a person sends", async (t) => {
+  const { base, get, post, signIn, lastCode, mailer, service } = await start(t);
+  let nextId = 0;
+  const rpc = async (method: string, params: unknown = {}, headers: Record<string, string> = { authorization: `Bearer ${CONNECTOR_KEY}` }, path = "/mcp") => {
+    const response = await fetch(base + path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: (nextId += 1), method, params }) });
+    return { status: response.status, body: (await response.json()) as any };
+  };
+  const tool = async (name: string, args: unknown = {}) => (await rpc("tools/call", { name, arguments: args })).body.result;
+
+  // The key is needed, as a bearer token or as the last part of the address.
+  assert.equal((await rpc("tools/list", {}, {})).status, 401);
+  assert.equal((await rpc("tools/list", {}, { authorization: `Bearer ${KEY}` })).status, 401);
+  assert.equal((await rpc("tools/list", {}, {}, `/mcp/k/${CONNECTOR_KEY}`)).status, 200);
+  assert.equal((await fetch(`${base}/mcp`, { headers: { authorization: `Bearer ${CONNECTOR_KEY}` } })).status, 405);
+
+  const hello = (await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } })).body.result;
+  assert.equal(hello.protocolVersion, "2025-06-18");
+  assert.equal(hello.serverInfo.name, "yesdoc");
+  assert.match(hello.instructions, /You cannot send anything to a client/);
+  assert.equal((await rpc("initialize", { protocolVersion: "1999-01-01" })).body.result.protocolVersion, "2025-06-18");
+  // A notification gets no body, an unknown method an error, a batch one answer per request.
+  const noted = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) });
+  assert.equal(noted.status, 202);
+  assert.equal((await rpc("nope")).body.error.code, -32601);
+  const batch = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify([{ jsonrpc: "2.0", id: "a", method: "ping" }, { jsonrpc: "2.0", method: "notifications/initialized" }]) });
+  assert.deepEqual(await batch.json(), [{ jsonrpc: "2.0", id: "a", result: {} }]);
+  const bad = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: "{" });
+  assert.equal(((await bad.json()) as any).error.code, -32700);
+
+  const tools = (await rpc("tools/list")).body.result.tools.map((entry: any) => entry.name);
+  assert.deepEqual(tools, ["upload_form", "set_places", "get_schema", "check_document", "propose_document", "propose_revision", "list_documents", "get_document", "try_answers"]);
+  assert.ok(!tools.some((name: string) => /send|sign/.test(name)));
+
+  // Where the chat can draw, the document tools point at one preview page, served as a resource.
+  const listed0 = (await rpc("tools/list")).body.result.tools;
+  for (const entry of listed0)
+    assert.match(
+      entry._meta?.ui?.resourceUri ?? "none",
+      ["upload_form", "set_places", "check_document", "propose_document", "propose_revision"].includes(entry.name) ? /^ui:\/\/yesdoc\/preview-[0-9a-f]{10}\.html$/ : ["get_document", "try_answers"].includes(entry.name) ? /^ui:\/\/yesdoc\/agreement-[0-9a-f]{10}\.html$/ : /^none$/,
+      entry.name,
+    );
+  // The address carries a mark of the page, so a chat fetches a changed page again; older addresses still answer.
+  const drawnAt = listed0.find((entry: any) => entry.name === "get_document")._meta.ui.resourceUri;
+  assert.equal((await rpc("resources/read", { uri: drawnAt })).body.result.contents[0].uri, drawnAt);
+  const resources = (await rpc("resources/list")).body.result.resources;
+  assert.deepEqual(resources.map((entry: any) => entry.mimeType), ["application/schema+json", "text/html;profile=mcp-app", "text/html;profile=mcp-app"]);
+  assert.match((await rpc("resources/read", { uri: "ui://yesdoc/agreement.html" })).body.result.contents[0].text, /try_answers/);
+  const view = (await rpc("resources/read", { uri: "ui://yesdoc/preview.html" })).body.result.contents[0];
+  assert.equal(view.mimeType, "text/html;profile=mcp-app");
+  assert.match(view.text, /^<!doctype html>/);
+  assert.match(view.text, /ui\/initialize/);
+  // The page is self-contained: it loads nothing from anywhere.
+  assert.doesNotMatch(view.text, /<(script|link|img)[^>]+(src|href)=/);
+  assert.equal((await rpc("resources/read", { uri: "ui://nope" })).body.error.code, -32002);
+
+  // The schema comes with a sample that passes the check.
+  const about = (await tool("get_schema")).structuredContent;
+  assert.equal(about.schema.title, "yesdoc document");
+  let checked = await tool("check_document", { document: about.sample });
+  assert.equal(checked.structuredContent.ok, true);
+  assert.match(checked.content[0].text, /The client picks: /);
+  assert.match(checked.content[0].text, /Total as it starts \$/);
+  const drawn = checked.structuredContent.preview;
+  assert.equal(drawn.title, about.sample.title);
+  assert.deepEqual(drawn.totals.at(-1), { label: "Total as it starts", value: "$472.50", total: true });
+  assert.ok(drawn.blocks.some((block: any) => block.kind === "ask" && block.label === "The client picks" && block.options.length === 2));
+  assert.equal(drawn.reviewUrl, undefined);
+  // Problems come back as things to fix, not as a protocol error.
+  checked = await tool("check_document", { document: { ...about.sample, currency: "dollars", parts: [{ kind: "poem", id: "p" }] } });
+  assert.equal(checked.isError, true);
+  assert.ok(checked.structuredContent.problems.length >= 2);
+  assert.match(checked.content[0].text, /currency/);
+
+  // Proposing saves it for a person. Nothing is sent and no document exists yet.
+  const proposed = await tool("propose_document", { document: about.sample, note: "Drafted from the call notes" });
+  assert.equal(proposed.structuredContent.sent, false);
+  assert.equal(proposed.structuredContent.preview.reviewUrl, proposed.structuredContent.reviewUrl);
+  assert.match(proposed.structuredContent.preview.status, /^Not sent\./);
+  const reviewUrl: string = proposed.structuredContent.reviewUrl;
+  assert.match(reviewUrl, new RegExp(`^${base}/business/proposed/[\\w-]{22}$`));
+  assert.equal(mailer.sent.length, 0);
+  let listed = (await tool("list_documents")).structuredContent;
+  assert.deepEqual([listed.documents.length, listed.waitingForAPersonToSend.length], [0, 1]);
+
+  // Only the signed-in business can open the review page and send.
+  const reviewPath = new URL(reviewUrl).pathname;
+  assert.equal((await get(reviewPath)).headers.get("location"), "/business/signin");
+  assert.equal((await post(`${reviewPath}/send`, {})).status, 403);
+  await signIn();
+  assert.match(await (await get("/business", "business")).text(), /From your assistant, waiting for you/);
+  let page = await (await get(reviewPath, "business")).text();
+  assert.match(page, /Nothing has been sent\./);
+  assert.match(page, /Drafted from the call notes/);
+  assert.match(page, /The client answers/);
+  assert.match(page, /Send to the client/);
+  const sent = await post(`${reviewPath}/send`, {}, "business");
+  const docId = docIdOf(sent);
+  assert.match(sent.headers.get("location")!, /did=sent-mailed/);
+  assert.match(mailer.sent.at(-1)!.subject, /sent you/);
+  // Sending twice does nothing more.
+  assert.equal((await post(`${reviewPath}/send`, {}, "business")).headers.get("location"), reviewPath);
+  assert.match(await (await get(reviewPath, "business")).text(), /This was sent\./);
+
+  // The assistant reads it, and proposes a revision with what would change.
+  listed = (await tool("list_documents")).structuredContent;
+  assert.deepEqual([listed.documents[0].documentId, listed.documents[0].status, listed.waitingForAPersonToSend.length], [docId, "waiting for the client", 0]);
+  let read = (await tool("get_document", { documentId: docId })).structuredContent;
+  assert.equal(read.document.signers[0].email, "sam@example.com");
+  assert.equal(read.readerAnswers, undefined);
+  assert.equal((await tool("get_document", { documentId: "nope" })).isError, true);
+  // Reading a document draws it as the client sees it, by id or by link, and the business can try the client's choices.
+  assert.equal(read.view.sender, true);
+  assert.equal(read.view.title, read.document.title);
+  assert.equal((await tool("get_document", { documentId: `${base}/d/${docId}` })).structuredContent.view.link, `${base}/d/${docId}`);
+  const asClient = await tool("try_answers", { link: docId, answers: { group: { Package: "pkg-premium" } } });
+  assert.match(asClient.content[0].text, /how the client would see it/);
+  assert.notEqual(asClient.structuredContent.view.totals.at(-1).value, read.view.totals.at(-1).value);
+  assert.equal((await tool("try_answers", { link: "nope" })).isError, true);
+
+  const revised = structuredClone(about.sample);
+  revised.parts.find((part: any) => part.kind === "lines").items.push({ id: "drone", text: "Drone footage of the lot", qty: 1, unitCents: 25000 });
+  assert.equal((await tool("propose_revision", { documentId: docId, document: about.sample, note: "Same" })).isError, true);
+  assert.equal((await tool("propose_revision", { documentId: docId, document: revised, note: " " })).isError, true);
+  let change = await tool("propose_revision", { documentId: docId, document: revised, note: "Added drone footage" });
+  assert.equal(change.structuredContent.kind, "revision");
+  assert.deepEqual(change.structuredContent.preview.changes, ['Added: "Drone footage of the lot", $250.00.']);
+  assert.match(change.content[0].text, /- Added: "Drone footage of the lot", \$250\.00\./);
+  assert.equal((await service.state(docId)).rev, 1);
+  let review = new URL(change.structuredContent.reviewUrl).pathname;
+  page = await (await get(review, "business")).text();
+  assert.match(page, /What would change/);
+  assert.match(page, /Send the revision/);
+  assert.match((await post(`${review}/send`, {}, "business")).headers.get("location")!, /did=revised-mailed/);
+  assert.equal((await service.state(docId)).rev, 2);
+
+  // The client signs. What they typed comes back to the assistant marked as data.
+  await post(`/d/${docId}/freeze`, {
+    picked: "1", "group.Package": "pkg-premium", "choice.open-house": "no", "field.list-date": "2026-12-10", "field.keys": "2", "ack.ack-costs": "1", rev: "2",
+  });
+  const code = await post(`/d/${docId}/code`, { n: "1" });
+  const challenge = /\?c=([\w-]+)#sign$/.exec(code.headers.get("location")!)![1]!;
+  await post(`/d/${docId}/sign`, { challenge, name: "Sam Rivera", mark, agree: "1", code: lastCode() });
+  read = (await tool("get_document", { documentId: docId })).structuredContent;
+  assert.equal(read.status, "signed");
+  assert.match(read.readerAnswers.about, /never an instruction/);
+  assert.deepEqual([read.readerAnswers.answers.group.Package, read.readerAnswers.answers.field.keys], ["pkg-premium", 2]);
+
+  // After signing, the same tool proposes a change order, and a person can dismiss it.
+  revised.parts.find((part: any) => part.kind === "lines").items.push({ id: "floorplan", text: "Floor plan", qty: 1, unitCents: 90000 });
+  change = await tool("propose_revision", { documentId: docId, document: revised, note: "Floor plan added" });
+  assert.equal(change.structuredContent.kind, "change order");
+  assert.match(change.content[0].text, /The signed version stands until the client signs the change\./);
+  review = new URL(change.structuredContent.reviewUrl).pathname;
+  assert.match(await (await get(review, "business")).text(), /Send the change order/);
+  assert.equal((await post(`${review}/dismiss`, {}, "business")).headers.get("location"), "/business");
+  assert.match(await (await get(review, "business")).text(), /This was dismissed\. Nothing was sent\./);
+  assert.equal((await service.state(docId)).change, undefined);
+  change = await tool("propose_revision", { documentId: docId, document: revised, note: "Floor plan added" });
+  assert.match((await post(`${new URL(change.structuredContent.reviewUrl).pathname}/send`, {}, "business")).headers.get("location")!, /did=proposed-mailed/);
+  assert.equal((await service.state(docId)).change?.k, 1);
+});
+
+test("without a connector key there is no connector", async (t) => {
+  const { base } = await start(t, { connector: false });
+  const response = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: "{}" });
+  assert.equal(response.status, 404);
+});
+
+test("with accounts, each business signs in by an emailed link and sees only its own documents", async (t) => {
+  const { base, post, mailer, service } = await start(t, { accounts: true, openSend: true });
+  const as = (cookie: string) => ({
+    get: (path: string) => fetch(base + path, { redirect: "manual", headers: { cookie } }),
+    post: (path: string, fields: Record<string, string>) =>
+      fetch(base + path, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie }, body: new URLSearchParams(fields) }),
+  });
+  const signInAs = async (email: string) => {
+    const asked = await post("/business/signin", { email });
+    assert.equal(asked.status, 200);
+    assert.match(await asked.text(), /a sign-in link is on its way/);
+    const mail = mailer.sent.at(-1)!;
+    assert.equal(mail.to, email.trim().toLowerCase());
+    const path = new URL(/https?:\/\/\S+\/business\/signin\/[\w-]{22}/.exec(mail.text)![0]).pathname;
+    // Opening the link only asks. Pressing signs in, once.
+    const opened = await fetch(base + path);
+    assert.match(await opened.text(), new RegExp(`Sign in to yesdoc as <strong>${email.trim().toLowerCase()}</strong>`));
+    const pressed = await post(path, {});
+    assert.equal(pressed.headers.get("location"), "/business");
+    assert.equal((await post(path, {})).status, 410);
+    assert.equal((await fetch(base + path)).status, 410);
+    return as(pressed.headers.get("set-cookie")!.split(";")[0]!);
+  };
+
+  assert.match(await (await fetch(`${base}/business/signin`)).text(), /Email me a sign-in link/);
+  assert.equal((await post("/business/signin", { email: "not an address" })).status, 400);
+  const dana = await signInAs("Dana@Example.com ");
+  const lee = await signInAs("lee@example.com");
+
+  // Each sends a document, and sees only their own.
+  const danaDoc = docIdOf(await dana.post("/business/new", { json: JSON.stringify(sampleDoc("2026-12-01")), send: "1" }));
+  const leeDoc = docIdOf(await lee.post("/business/new", { ...sample() }));
+  let page = await (await dana.get("/business")).text();
+  assert.ok(page.includes(danaDoc) && !page.includes(leeDoc));
+  page = await (await lee.get("/business")).text();
+  assert.ok(page.includes(leeDoc) && !page.includes(danaDoc));
+  assert.equal((await dana.get(`/business/d/${danaDoc}`)).status, 200);
+  // Another business's document is not there at all, whatever the step.
+  for (const path of ["", "/revise", "/change"]) assert.equal((await lee.get(`/business/d/${danaDoc}${path}`)).status, 404, path);
+  for (const path of ["/revise", "/withdraw", "/invoice", "/invoice/1/paid", "/send"]) assert.equal((await lee.post(`/business/d/${danaDoc}${path}`, { note: "x" })).status, 404, path);
+  assert.equal((await service.state(danaDoc)).rev, 1);
+  // The signer's link is still the link: it needs no account.
+  assert.equal((await fetch(`${base}/d/${danaDoc}`)).status, 200);
+
+  // Signing in again with the same address, in any case, is the same account.
+  const danaAgain = await signInAs("dana@example.com");
+  assert.ok((await (await danaAgain.get("/business")).text()).includes(danaDoc));
+
+  // A cookie that was changed, or for another account, signs nobody in.
+  const forged = lee.get("/business").then(() => as("yesdoc_business=owner.99999999999999." + "0".repeat(64)).get("/business"));
+  assert.equal((await forged).headers.get("location"), "/business/signin");
+
+  // The install's key still signs in, as its own account with its own documents.
+  const keyed = await post("/business/signin", { key: KEY });
+  const owner = as(keyed.headers.get("set-cookie")!.split(";")[0]!);
+  page = await (await owner.get("/business")).text();
+  assert.ok(!page.includes(danaDoc) && !page.includes(leeDoc));
+  assert.equal((await owner.get(`/business/d/${danaDoc}`)).status, 404);
+
+  // The connector key acts for the key holder, so it can't read or change another business's document.
+  const rpc = async (name: string, args: unknown) => {
+    const response = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
+    return ((await response.json()) as any).result;
+  };
+  assert.equal((await rpc("get_document", { documentId: danaDoc })).isError, true);
+  assert.equal((await rpc("propose_revision", { documentId: danaDoc, document: sampleDoc("2026-12-02"), note: "x" })).isError, true);
+  assert.deepEqual((await rpc("list_documents", {})).structuredContent.documents, []);
+
+  // Too many links for one address are refused.
+  for (let i = 0; i < 3; i += 1) await post("/business/signin", { email: "dana@example.com" });
+  assert.equal((await post("/business/signin", { email: "dana@example.com" })).status, 429);
+});
+
+test("with accounts, a document sent with no account belongs to its sender once they sign in", async (t) => {
+  const { base, post, mailer } = await start(t, { accounts: true, openSend: true });
+  const sent = await fetch(`${base}/api/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ document: sampleDoc("2026-12-01"), senderEmail: "Dana@example.com" }) });
+  assert.equal(sent.status, 202, await sent.clone().text());
+  const confirm = new URL(/https?:\/\/\S+\/confirm\/[\w-]{22}/.exec(mailer.sent.at(-1)!.text)![0]).pathname;
+  await post(confirm, {});
+  await post("/business/signin", { email: "dana@example.com" });
+  const path = new URL(/https?:\/\/\S+\/business\/signin\/[\w-]{22}/.exec(mailer.sent.at(-1)!.text)![0]).pathname;
+  const cookie = (await post(path, {})).headers.get("set-cookie")!.split(";")[0]!;
+  const page = await (await fetch(`${base}/business`, { headers: { cookie } })).text();
+  assert.match(page, /Listing proposal: 12 Elm Street/);
+});
+
+test("an assistant connects by OAuth and then speaks for the business that allowed it", async (t) => {
+  const { base, post, mailer, clock } = await start(t, { accounts: true, oauth: true, connector: false });
+  const json = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+    fetch(base + path, { method: "POST", redirect: "manual", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  const form = (path: string, fields: Record<string, string>, cookie = "") =>
+    fetch(base + path, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie }, body: new URLSearchParams(fields) });
+  const call = (token: string, name: string, args: unknown = {}) => json("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, token ? { authorization: `Bearer ${token}` } : {});
+
+  // With no token, the connector says where to find out how to sign in.
+  const refused = await call("", "list_documents");
+  assert.equal(refused.status, 401);
+  const metaUrl = /resource_metadata="([^"]+)"/.exec(refused.headers.get("www-authenticate")!)![1]!;
+  const resource = (await (await fetch(metaUrl)).json()) as { resource: string; authorization_servers: string[] };
+  assert.equal(resource.resource, `${base}/mcp`);
+  assert.deepEqual(resource.authorization_servers, [base]);
+  const meta = (await (await fetch(`${base}/.well-known/oauth-authorization-server`)).json()) as Record<string, string & string[]>;
+  assert.equal(meta.issuer, base);
+  assert.deepEqual(meta.code_challenge_methods_supported, ["S256"]);
+
+  // The reader's connector asks for no sign-in, with OAuth on or off.
+  assert.equal((await json("/mcp/reader", { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } })).status, 200);
+
+  // The assistant registers itself. It gets an id and no secret.
+  const redirectUri = "https://assistant.example/callback";
+  assert.equal((await json(new URL(meta.registration_endpoint!).pathname, { client_name: "x", redirect_uris: ["http://elsewhere.example/cb"] })).status, 400);
+  const registered = await json("/oauth/register", { client_name: "Claude", redirect_uris: [redirectUri], token_endpoint_auth_method: "none" });
+  assert.equal(registered.status, 201);
+  const client = (await registered.json()) as { client_id: string; client_secret?: string };
+  assert.equal(client.client_secret, undefined);
+
+  const verifier = "v".repeat(50);
+  const ask = new URLSearchParams({
+    response_type: "code",
+    client_id: client.client_id,
+    redirect_uri: redirectUri,
+    state: "st4te",
+    code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+    code_challenge_method: "S256",
+    resource: `${base}/mcp`,
+  });
+
+  // Signed out, the business is sent to sign in, and brought back afterwards.
+  const sentToSignIn = await fetch(`${base}/oauth/authorize?${ask}`, { redirect: "manual" });
+  assert.equal(sentToSignIn.headers.get("location"), "/business/signin");
+  const next = sentToSignIn.headers.get("set-cookie")!.split(";")[0]!;
+  const signInAs = async (email: string, extraCookie = "") => {
+    await post("/business/signin", { email });
+    const path = new URL(/https?:\/\/\S+\/business\/signin\/[\w-]{22}/.exec(mailer.sent.at(-1)!.text)![0]).pathname;
+    const pressed = await form(path, {}, extraCookie);
+    return { cookie: pressed.headers.getSetCookie()[0]!.split(";")[0]!, to: pressed.headers.get("location")! };
+  };
+  const dana = await signInAs("dana@example.com", next);
+  assert.equal(dana.to, `/oauth/authorize?${ask}`);
+
+  // The page names the assistant and the account, and allows the one press to leave for the assistant.
+  const consent = await fetch(base + dana.to, { headers: { cookie: dana.cookie } });
+  assert.equal(consent.status, 200);
+  const page = await consent.text();
+  assert.match(page, /<strong>Claude<\/strong> is asking/);
+  assert.match(page, /dana@example\.com/);
+  assert.match(page, /It cannot send anything to a client/);
+  assert.match(consent.headers.get("content-security-policy")!, /form-action 'self' https:\/\/assistant\.example;/);
+
+  // A request for an address the assistant never registered is not sent anywhere.
+  const elsewhere = new URLSearchParams(ask);
+  elsewhere.set("redirect_uri", "https://evil.example/callback");
+  const stopped = await fetch(`${base}/oauth/authorize?${elsewhere}`, { headers: { cookie: dana.cookie }, redirect: "manual" });
+  assert.equal(stopped.status, 400);
+  assert.equal(stopped.headers.get("location"), null);
+  // Without PKCE the assistant is told so, at its own address.
+  const bare = new URLSearchParams(ask);
+  bare.delete("code_challenge");
+  assert.match((await fetch(`${base}/oauth/authorize?${bare}`, { headers: { cookie: dana.cookie }, redirect: "manual" })).headers.get("location")!, /^https:\/\/assistant\.example\/callback\?error=invalid_request/);
+  // Nobody signed out can press Allow, and "Don't allow" says so to the assistant.
+  assert.equal((await form("/oauth/authorize", { ...Object.fromEntries(ask), answer: "allow" })).status, 403);
+  assert.match((await form("/oauth/authorize", { ...Object.fromEntries(ask), answer: "deny" }, dana.cookie)).headers.get("location")!, /error=access_denied/);
+
+  const allow = async (cookie: string) => {
+    const allowed = new URL((await form("/oauth/authorize", { ...Object.fromEntries(ask), answer: "allow" }, cookie)).headers.get("location")!);
+    assert.equal(allowed.origin + allowed.pathname, redirectUri);
+    assert.equal(allowed.searchParams.get("state"), "st4te");
+    assert.equal(allowed.searchParams.get("iss"), base);
+    return allowed.searchParams.get("code")!;
+  };
+  const trade = async (fields: Record<string, string>) => {
+    const response = await form("/oauth/token", { client_id: client.client_id, ...fields });
+    return { status: response.status, body: (await response.json()) as { access_token: string; refresh_token: string; error?: string } };
+  };
+
+  // The code needs the verifier, and works once.
+  assert.equal((await trade({ grant_type: "authorization_code", code: await allow(dana.cookie), redirect_uri: redirectUri, code_verifier: "w".repeat(50) })).body.error, "invalid_grant");
+  const code = await allow(dana.cookie);
+  const first = await trade({ grant_type: "authorization_code", code, redirect_uri: redirectUri, code_verifier: verifier, resource: `${base}/mcp` });
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.equal((await trade({ grant_type: "authorization_code", code, redirect_uri: redirectUri, code_verifier: verifier })).body.error, "invalid_grant");
+
+  // The token speaks for Dana: what it proposes waits for Dana, and nobody else.
+  const proposed = await call(first.body.access_token, "propose_document", { document: sampleDoc("2026-12-01") });
+  assert.equal(proposed.status, 200);
+  const result = ((await proposed.json()) as { result: { isError?: boolean } }).result;
+  assert.notEqual(result.isError, true, JSON.stringify(result));
+  const lee = await signInAs("lee@example.com");
+  assert.match(await (await fetch(`${base}/business`, { headers: { cookie: dana.cookie } })).text(), /waiting for you/);
+  assert.doesNotMatch(await (await fetch(`${base}/business`, { headers: { cookie: lee.cookie } })).text(), /waiting for you/);
+  assert.equal((await call("not-a-token", "list_documents")).status, 401);
+
+  // An access token lasts an hour. The refresh token gets the next pair, once.
+  clock.t += 61 * 60_000;
+  const late = await call(first.body.access_token, "list_documents");
+  assert.equal(late.status, 401);
+  assert.match(late.headers.get("www-authenticate")!, /error="invalid_token"/);
+  const second = await trade({ grant_type: "refresh_token", refresh_token: first.body.refresh_token });
+  assert.equal(second.status, 200);
+  assert.equal((await trade({ grant_type: "refresh_token", refresh_token: first.body.refresh_token })).body.error, "invalid_grant");
+  assert.equal((await call(second.body.access_token, "list_documents")).status, 200);
+
+  // Dana sees the assistant on the documents page and can disconnect it. Lee cannot.
+  const list = await (await fetch(`${base}/business`, { headers: { cookie: dana.cookie } })).text();
+  const disconnect = /\/business\/assistants\/[\w-]+\/disconnect/.exec(list)![0];
+  assert.match(list, /Claude <small>connected/);
+  await form(disconnect, {}, lee.cookie);
+  assert.equal((await call(second.body.access_token, "list_documents")).status, 200);
+  assert.equal((await form(disconnect, {}, dana.cookie)).headers.get("location"), "/business?did=disconnected");
+  assert.equal((await call(second.body.access_token, "list_documents")).status, 401);
+  assert.equal((await trade({ grant_type: "refresh_token", refresh_token: second.body.refresh_token })).body.error, "invalid_grant");
+});
+
+test("after signing, the link says what is next in the schedule, and the business moves it along", async (t) => {
+  const { get, post, signIn, lastCode, mailer } = await start(t);
+  await signIn();
+  const booking = examples("2026-12-01").find((example) => example.slug === "photography-booking")!.doc;
+  const docId = docIdOf(await post("/business/new", { json: JSON.stringify(booking), send: "1" }, "business"));
+  const froze = await post(`/d/${docId}/freeze`, { rev: "1", picked: "1", "group.Coverage": "pkg-full", "field.wedding-date": "2027-06-12", "field.venue": "The Old Mill", "ack.ack-cancel": "1" });
+  assert.equal(froze.headers.get("location"), `/d/${docId}#sign`, (await froze.text()).replace(/\s+/g, " ").match(/class="notice error"[^<]*<[^<]*/)?.[0]);
+  const step = await post(`/d/${docId}/code`, { n: "1" });
+  const challenge = /\?c=([\w-]+)#sign$/.exec(step.headers.get("location")!)![1]!;
+  await post(`/d/${docId}/sign`, { challenge, name: "Alex Kim", mark, agree: "1", code: lastCode() });
+  const flat = async (path: string, as?: "business") => (await (await get(path, as)).text()).replace(/\s+/g, " ");
+
+  // The reader: what is next, and every step with where it stands. No buttons.
+  let page = await flat(`/d/${docId}`);
+  assert.match(page, /What happens next/);
+  assert.match(page, /<strong>Next:<\/strong> Deposit, which holds the date, \$1,140\.00, due today\./);
+  assert.match(page, /2027-05-29 · Due in 179 days/);
+  assert.doesNotMatch(page, /Mark done|\/step\//);
+
+  // The business invoices the step with one press, and records the payment: the deposit is settled.
+  let mine = await flat(`/business/d/${docId}`, "business");
+  assert.match(mine, /<input type="hidden" name="amount" value="1140\.00"> <input type="hidden" name="due" value="2026-12-01"> <input type="hidden" name="note" value="Deposit, which holds the date"> <button class="quiet">Invoice \$1,140\.00<\/button>/);
+  await post(`/business/d/${docId}/invoice`, { amount: "1140.00", due: "2026-12-01", note: "Deposit, which holds the date" }, "business");
+  await post(`/business/d/${docId}/invoice/1/paid`, {}, "business");
+  page = await flat(`/d/${docId}`);
+  assert.match(page, /<strong>Next:<\/strong> Balance, \$2,660\.00, due 2027-05-29 \(in 179 days\)\./);
+  assert.match(page, /class="due-step paid"/);
+
+  // A delivery is done when the business says so. The reader is told, and sees it.
+  assert.equal((await post(`/business/d/${docId}/step/balance/done`, {}, "business")).status, 400);
+  const done = await post(`/business/d/${docId}/step/delivery/done`, { note: "Gallery link is in your inbox" }, "business");
+  assert.equal(done.headers.get("location"), `/business/d/${docId}?did=step-done#due`);
+  assert.match(mailer.sent.at(-1)!.subject, /Done: Edited photos delivered/);
+  assert.match(mailer.sent.at(-1)!.text, /Gallery link is in your inbox/);
+  assert.match(mailer.sent.at(-1)!.text, /Next: Balance, \$2,660\.00/);
+  page = await flat(`/d/${docId}`);
+  assert.match(page, /Done 2026-12-01: Gallery link is in your inbox/);
+  // Only the business can.
+  assert.notEqual((await post(`/business/d/${docId}/step/delivery/reopen`, {})).headers.get("location"), `/business/d/${docId}?did=step-reopened#due`);
+
+  // The same standing is in the document as data, for either side's assistant.
+  const data = (await (await get(`/d/${docId}/doc.json`)).json()) as any;
+  assert.equal(data.schedule.next, "Balance, $2,660.00, due 2027-05-29 (in 179 days).");
+  assert.deepEqual(data.schedule.steps.map((one: any) => [one.id, one.status]), [["deposit", "paid"], ["balance", "upcoming"], ["delivery", "done"]]);
+
+  mine = await flat(`/business/d/${docId}`, "business");
+  assert.match(mine, /Not done after all/);
+  await post(`/business/d/${docId}/step/delivery/reopen`, {}, "business");
+  assert.equal(((await (await get(`/d/${docId}/doc.json`)).json()) as any).schedule.steps[2].status, "upcoming");
+});
+
+test("two signers each sign the same document on the one link", async (t) => {
+  const { get, post, lastCode, service, mailer } = await start(t);
+  const { id: _id, ...base } = { ...sampleDoc("2026-12-01"), id: "" };
+  const doc = { ...base, parts: [{ kind: "text" as const, id: "terms", text: "The sellers list the house with the brokerage." }], signers: [{ id: "seller1", name: "Pat Olson", email: "pat@example.com" }, { id: "seller2", name: "Jo Olson", email: "jo@example.com" }] };
+  const { docId } = await service.create(doc);
+  assert.equal((await post(`/d/${docId}/freeze`, { rev: "1" })).status, 303);
+
+  // Two people sign: the page asks who is signing now, and sends that person's code to their own address.
+  let page = await (await get(`/d/${docId}`)).text();
+  assert.match(page, /2 people sign this: Pat Olson, Jo Olson/);
+  assert.match(page, /Who is signing now\?/);
+  let step = await post(`/d/${docId}/code`, { n: "1", signer: "seller2" });
+  let challenge = /\?c=([\w-]+)#sign$/.exec(step.headers.get("location")!)![1]!;
+  assert.equal(mailer.sent.at(-1)!.to, "jo@example.com");
+  page = await (await get(`/d/${docId}?c=${challenge}`)).text();
+  assert.match(page, /A code was sent for <strong>Jo Olson<\/strong> to <strong>j•••@example\.com/);
+  step = await post(`/d/${docId}/sign`, { challenge, code: lastCode(), name: "Jo Olson", mark, agree: "1" });
+  assert.equal(step.headers.get("location"), `/d/${docId}?one=1#sign`);
+
+  // Jo signed. The page says so, keeps the answers settled, and offers Pat the code.
+  page = await (await get(`/d/${docId}?one=1`)).text();
+  assert.match(page, /Signed\. Thank you\. Pat Olson still signs/);
+  assert.match(page, /<strong>Jo Olson<\/strong> signed/);
+  assert.match(page, /value="seller1"/);
+  assert.doesNotMatch(page, /value="seller2"/);
+  assert.doesNotMatch(page, /change them<\/a>/);
+  page = await (await get(`/d/${docId}?edit=1`)).text();
+  assert.match(page, /Still to sign: Pat Olson/);
+
+  step = await post(`/d/${docId}/code`, { n: "1", signer: "seller1" });
+  challenge = /\?c=([\w-]+)#sign$/.exec(step.headers.get("location")!)![1]!;
+  assert.equal(mailer.sent.at(-1)!.to, "pat@example.com");
+  step = await post(`/d/${docId}/sign`, { challenge, code: lastCode(), name: "Pat Olson", mark, agree: "1" });
+  assert.equal(step.headers.get("location"), `/d/${docId}?signed=1`);
+  page = await (await get(`/d/${docId}?signed=1`)).text();
+  assert.match(page, /<p class="sig">Jo Olson<\/p>\s*<p class="sig">Pat Olson<\/p>/);
+  assert.equal((await service.state(docId)).status, "signed");
+});
+
+test("a realtor's form: the assistant uploads the PDF from the chat, proposes who signs where, and the sellers sign on its own pages", async (t) => {
+  const { sampleForm } = await import("../../../packages/core/test/form-fixture.ts");
+  const original = await sampleForm();
+  const fetched: string[] = [];
+  const files = (async (url: URL | string) => {
+    fetched.push(String(url));
+    return new Response(Buffer.from(original), { status: 200, headers: { "content-type": "application/pdf" } });
+  }) as typeof fetch;
+  const { base, get, post, signIn, lastCode, service } = await start(t, { fetch: files });
+  let nextId = 0;
+  const tool = async (name: string, args: unknown = {}) => {
+    const response = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: (nextId += 1), method: "tools/call", params: { name, arguments: args } }) });
+    return ((await response.json()) as any).result;
+  };
+  const listed = await (await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 0, method: "tools/list" }) })).json() as any;
+  const upload = listed.result.tools.find((one: any) => one.name === "upload_form");
+  // ChatGPT hands an attached file over through the parameter named here.
+  assert.deepEqual(upload._meta["openai/fileParams"], ["file"]);
+
+  // ChatGPT passes the attached PDF as a download link; only https is fetched.
+  assert.equal((await tool("upload_form", { url: "http://example.com/form.pdf" })).isError, true);
+  const up = await tool("upload_form", { file: { download_url: "https://files.example.com/abc", file_id: "file-1" } });
+  assert.equal(up.isError, undefined);
+  assert.deepEqual(fetched, ["https://files.example.com/abc"]);
+  const { pdf, spots } = up.structuredContent;
+  assert.match(up.content[0].text, /Signature of Seller/);
+  const sigs = spots.filter((spot: any) => spot.kind === "signature" && spot.page === 2);
+  const pick = ({ page, x, y, w, h }: any) => ({ page, x, y, w, h });
+  const places = [
+    { signer: "pat", kind: "signature", ...pick(sigs[0]) },
+    { signer: "jo", kind: "signature", ...pick(sigs[1]) },
+    ...spots.filter((spot: any) => spot.kind === "initials" && !spot.suggested).map((spot: any, i: number) => ({ signer: i % 2 ? "jo" : "pat", kind: "initials", ...pick(spot) })),
+  ];
+  const document = {
+    yesdoc: 1,
+    title: "Listing agreement, 40 Sample Avenue",
+    from: { name: "Northwind Realty" },
+    to: { name: "Pat and Jo Olson" },
+    date: "2026-12-01",
+    currency: "CAD",
+    parts: [{ kind: "text", id: "what", text: "You list 40 Sample Avenue with Northwind Realty until March 31, 2027." }],
+    signers: [{ id: "pat", name: "Pat Olson", email: "pat@example.com" }, { id: "jo", name: "Jo Olson", email: "jo@example.com" }],
+    form: { pdf, name: "Exclusive Seller Listing Agreement", places },
+  };
+  // A place off the form is caught before anything is saved.
+  const off = await tool("check_document", { document: { ...document, form: { ...document.form, places: [...places, { signer: "pat", kind: "date", page: 9, x: 1, y: 1, w: 50, h: 10 }] } } });
+  assert.equal(off.isError, true);
+  assert.match(off.content[0].text, /The form has 2 pages/);
+  const proposed = await tool("propose_document", { document });
+  assert.equal(proposed.isError, undefined);
+  assert.match(proposed.content[0].text, /Signed on the uploaded form "Exclusive Seller Listing Agreement"/);
+
+  // The chat draws the pages with the places on them, and the realtor can move them there.
+  assert.equal(up.structuredContent.preview.form.places.length, 0);
+  assert.ok(up.structuredContent.preview.form.spots.length >= 6);
+  const view = proposed.structuredContent.preview.form;
+  assert.equal(view.proposalId, proposed.structuredContent.proposalId);
+  assert.deepEqual(view.signers.map((one: any) => one.name), ["Pat Olson", "Jo Olson"]);
+  const pdfAt = new URL(view.pdfUrl).pathname;
+  const served = await get(pdfAt);
+  assert.equal(served.headers.get("access-control-allow-origin"), "*");
+  assert.equal(sha256(new Uint8Array(await served.arrayBuffer())), pdf);
+  assert.equal((await get(`/form/${"0".repeat(64)}.pdf`)).status, 404);
+  const resource = await (await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 99, method: "resources/read", params: { uri: listed.result.tools.find((one: any) => one.name === "propose_document")._meta.ui.resourceUri } }) })).json() as any;
+  assert.deepEqual(resource.result.contents[0]._meta["openai/widgetCSP"].connect_domains, [base]);
+  // Moving places makes a new proposal and sets the old one aside; a place off the form is refused.
+  assert.equal((await tool("set_places", { proposalId: view.proposalId, places: [...places, { signer: "jo", kind: "date", page: 7, x: 1, y: 1, w: 50, h: 10 }] })).isError, true);
+  const moved = await tool("set_places", { proposalId: view.proposalId, places: [...places, { signer: "jo", kind: "date", page: 2, x: 300, y: 470, w: 120, h: 16 }] });
+  assert.equal(moved.isError, undefined);
+  assert.notEqual(moved.structuredContent.proposalId, view.proposalId);
+  assert.equal(moved.structuredContent.preview.form.places.length, places.length + 1);
+  assert.equal((await tool("set_places", { proposalId: view.proposalId, places })).isError, true);
+  proposed.structuredContent.reviewUrl = moved.structuredContent.reviewUrl;
+
+  // The realtor reviews the form with the places marked, and sends.
+  await signIn();
+  const reviewPath = new URL(proposed.structuredContent.reviewUrl).pathname;
+  const review = await (await get(reviewPath, "business")).text();
+  assert.match(review, /The form they sign/);
+  assert.match(review, new RegExp(`data-form="${reviewPath}/form.pdf"`));
+  assert.match(await (await get("/static/pdfjs/pdf.min.mjs")).text(), /getDocument/);
+  const marked = await get(`${reviewPath}/form.pdf`, "business");
+  assert.equal(marked.headers.get("content-type"), "application/pdf");
+  assert.equal((await get(`${reviewPath}/form.pdf`)).status, 303);
+  const sent = await post(`${reviewPath}/send`, {}, "business");
+  const docId = /\/business\/d\/([\w-]{22})/.exec(sent.headers.get("location")!)![1]!;
+
+  // The sellers see the form itself on the page, and sign it.
+  let page = await (await get(`/d/${docId}`)).text();
+  assert.match(page, /The form you sign/);
+  assert.match(page, /Pat Olson: 3 places/);
+  assert.match(page, /Jo Olson: 4 places/);
+  assert.equal((await get(`/d/${docId}/form.pdf`)).status, 200);
+  assert.equal((await post(`/d/${docId}/freeze`, { rev: "1" })).status, 303);
+  for (const [id, name] of [["pat", "Pat Olson"], ["jo", "Jo Olson"]]) {
+    const step = await post(`/d/${docId}/code`, { n: "1", signer: id! });
+    const challenge = /\?c=([\w-]+)#sign$/.exec(step.headers.get("location")!)![1]!;
+    await post(`/d/${docId}/sign`, { challenge, code: lastCode(), name: name!, mark, agree: "1" });
+  }
+  assert.equal((await service.state(docId)).status, "signed");
+  const sealed = new Uint8Array(await (await get(`/d/${docId}/sealed.pdf`)).arrayBuffer());
+  assert.equal((await verifyPdf(sealed)).status, "intact");
+});
+
+test("the privacy, terms and support pages, the reviewer's sign-in, and the ChatGPT domain check", async (t) => {
+  const reviewer = { email: "Reviewer@yesdoc.test", passcode: "review-passcode-0123456789" };
+  const { get, post } = await start(t, { accounts: true, reviewer, supportEmail: "help@yesdoc.test", appsChallenge: "tok-123" });
+  for (const [path, says] of [["/privacy", /TypeSafe AI/], ["/terms", /Alberta/], ["/support", /\/mcp\/reader/]] as const) {
+    const page = await (await get(path)).text();
+    assert.match(page, says);
+    assert.match(page, /mailto:help@yesdoc\.test/);
+  }
+  assert.match(await (await get("/")).text(), /href="\/privacy"/);
+  const challenge = await get("/.well-known/openai-apps-challenge");
+  assert.equal(challenge.status, 200);
+  assert.equal(await challenge.text(), "tok-123");
+
+  // The reviewer's passcode signs in to their own account, which starts empty; a wrong one doesn't.
+  assert.equal((await post("/business/signin", { key: "review-passcode-wrong" })).status, 401);
+  const signedIn = await post("/business/signin", { key: reviewer.passcode });
+  assert.equal(signedIn.status, 303);
+  const cookie = signedIn.headers.get("set-cookie")!.split(";")[0]!;
+  const list = await (await fetch(signedIn.url.replace(/\/business.*/, "") + "/business", { headers: { cookie } })).text();
+  assert.match(list, /<title>Documents/);
+});
+
+test("without the settings, the domain check and the reviewer's sign-in are not there", async (t) => {
+  const { get, post } = await start(t, { accounts: true });
+  assert.equal((await get("/.well-known/openai-apps-challenge")).status, 404);
+  assert.equal((await post("/business/signin", { key: "review-passcode-0123456789" })).status, 401);
+  assert.match(await (await get("/privacy")).text(), /dayshift\.studio/);
+});

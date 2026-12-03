@@ -1,0 +1,486 @@
+:root {
+  --ink: #14233b;
+  --soft: #5b6678;
+  --line: #dcd8cd;
+  --bg: #f5f2ea;
+  --paper: #fffefb;
+  --yes: #17694a;
+  --yes-bg: #e6f3ec;
+  --warn: #9a3412;
+  --warn-bg: #fdece4;
+  --info-bg: #eaf0f8;
+  --demo: #7a4b00;
+  --demo-bg: #fff1c9;
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.55 var(--sans);
+}
+a { color: inherit; text-underline-offset: 3px; }
+h1, h2 { font-family: var(--serif); font-weight: 600; line-height: 1.2; margin: 0 0 .5rem; }
+h1 { font-size: 1.9rem; letter-spacing: -.01em; }
+h2 { font-size: 1.2rem; }
+p { margin: 0 0 .9rem; }
+small, .hint, .sub { color: var(--soft); font-size: .875rem; }
+code.hash { font: .78rem/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+[hidden] { display: none !important; }
+
+.demo-banner {
+  margin: 0;
+  padding: .55rem 1rem;
+  background: var(--demo-bg);
+  color: var(--demo);
+  font-size: .875rem;
+  text-align: center;
+  border-bottom: 1px solid #ecd58f;
+}
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: .9rem 1.25rem;
+  max-width: 68rem;
+  margin: 0 auto;
+}
+.brand { font: 600 1.25rem var(--serif); text-decoration: none; letter-spacing: -.01em; }
+.brand::after { content: "."; color: var(--yes); }
+.top nav { display: flex; align-items: center; gap: 1.1rem; font-size: .9rem; flex-wrap: wrap; }
+.top nav form { margin: 0; }
+main { max-width: 46rem; margin: 0 auto; padding: .5rem 1rem 3rem; }
+main.wide { max-width: 68rem; }
+.foot { text-align: center; color: var(--soft); font-size: .8rem; padding: 0 1rem 2rem; }
+
+/* Buttons and fields */
+button, .button {
+  display: inline-block;
+  font: 600 1rem var(--sans);
+  padding: .65rem 1.15rem;
+  border: 1px solid var(--ink);
+  border-radius: 8px;
+  background: var(--ink);
+  color: #fff;
+  text-decoration: none;
+  cursor: pointer;
+}
+button:hover, .button:hover { background: #0b1626; }
+button.quiet, .button.quiet { background: transparent; color: var(--ink); border-color: #b9b4a6; }
+button.quiet:hover, .button.quiet:hover { background: #ebe7dc; }
+button.link { background: none; border: 0; padding: 0; color: inherit; font-weight: 400; text-decoration: underline; text-underline-offset: 3px; }
+:focus-visible { outline: 3px solid #4f8fe8; outline-offset: 2px; }
+
+.field { display: flex; flex-direction: column; gap: .25rem; margin: 0 0 .9rem; min-width: 0; }
+.field > span { font-size: .85rem; font-weight: 600; }
+input[type="text"], input[type="email"], input[type="password"], input[type="date"], input[type="number"], input:not([type]), select, textarea {
+  font: inherit;
+  color: inherit;
+  width: 100%;
+  padding: .55rem .65rem;
+  border: 1px solid #b9b4a6;
+  border-radius: 6px;
+  background: #fff;
+}
+textarea { resize: vertical; }
+input[type="checkbox"], input[type="radio"] { width: 1.15rem; height: 1.15rem; accent-color: var(--yes); flex: none; margin: .2rem 0 0; }
+.check { display: flex; gap: .55rem; align-items: flex-start; }
+
+.notice { padding: .7rem .9rem; border-radius: 8px; border: 1px solid transparent; }
+.notice.ok { background: var(--yes-bg); border-color: #b9dcc9; color: #0f4a33; }
+.notice.error { background: var(--warn-bg); border-color: #f1c4ae; color: var(--warn); }
+.notice.info { background: var(--info-bg); border-color: #cbd8ea; }
+.notice.demo { background: var(--demo-bg); border-color: #ecd58f; color: var(--demo); }
+.code { font: 700 1.35rem ui-monospace, Menlo, Consolas, monospace; letter-spacing: .18em; }
+
+.card, .paper {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 1.4rem;
+  margin: 0 0 1.1rem;
+}
+.narrow { max-width: 34rem; margin-inline: auto; }
+.actions { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin: 0 0 .9rem; }
+.actions form { margin: 0; }
+.head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; margin: .5rem 0 1.1rem; }
+.head h1 { margin: 0; }
+.head .sub { margin: .3rem 0 0; }
+
+.badge { display: inline-block; padding: .1rem .55rem; border-radius: 99px; font-size: .78rem; font-weight: 600; background: #ebe7dc; white-space: nowrap; }
+.badge.frozen { background: var(--info-bg); }
+.badge.signed { background: var(--yes-bg); color: #0f4a33; }
+
+/* The business side */
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: .6rem .75rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: .78rem; text-transform: uppercase; letter-spacing: .05em; color: var(--soft); }
+table.list { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; border-collapse: separate; border-spacing: 0; overflow: hidden; }
+table.list tr:last-child td { border-bottom: 0; }
+table.log { font-size: .875rem; }
+table.log td:first-child { color: var(--soft); width: 2.5rem; }
+table.log td:nth-child(2) { white-space: nowrap; color: var(--soft); }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 0 1rem; }
+fieldset.line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 .7rem;
+  align-items: flex-end;
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 0;
+  padding: .8rem 0 0;
+}
+fieldset.line legend { float: left; width: 100%; padding: 0; margin: 0 0 .3rem; font-size: .78rem; color: var(--soft); text-transform: uppercase; letter-spacing: .05em; }
+fieldset.line .grow { flex: 1 1 100%; }
+fieldset.line .num { width: 5.5rem; }
+fieldset.line .unit { width: 8rem; }
+fieldset.line .kind { width: 11.5rem; }
+fieldset.line .check { margin: 0 0 1.45rem; font-size: .9rem; }
+.copy { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .85rem; }
+
+/* The strip of nodes */
+.strip { list-style: none; margin: 0 0 1rem; padding: 0; display: flex; flex-wrap: wrap; gap: .6rem; }
+.strip li {
+  flex: 1 1 11rem;
+  max-width: 18rem;
+  display: flex;
+  flex-direction: column;
+  padding: .6rem .8rem;
+  border: 1px solid var(--line);
+  border-left: 4px solid #b9b4a6;
+  border-radius: 8px;
+  font-size: .85rem;
+  background: #fff;
+}
+.strip li.signed { border-left-color: var(--yes); }
+.strip time { color: var(--soft); }
+.strip .note { margin-top: .2rem; }
+
+/* The document as the signer reads it */
+.paper { padding: 2rem 1.6rem; box-shadow: 0 1px 2px rgba(20, 35, 59, .05), 0 12px 32px -18px rgba(20, 35, 59, .25); }
+.doc-head { border-bottom: 2px solid var(--ink); padding-bottom: 1rem; margin-bottom: 1.2rem; }
+.doc-head .from { font-weight: 600; margin: 0 0 .8rem; }
+.doc-head h1 { font-size: 2.1rem; }
+.doc-head .sub { margin: 0; }
+
+.items, .items ul { list-style: none; margin: 0; padding: 0; }
+.items { margin: 1.2rem 0 0; border-top: 1px solid var(--line); }
+.item { display: flex; justify-content: space-between; gap: 1rem; padding: .8rem 0; border-bottom: 1px solid var(--line); }
+.item.group { display: block; padding: .8rem 0 0; }
+.item.group fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.item.group legend { padding: 0; font-size: .78rem; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--soft); }
+.item.group .item:last-child { border-bottom: 0; }
+.what { display: flex; flex-direction: column; gap: .2rem; min-width: 0; }
+.what .text { font-weight: 500; }
+.tick { display: flex; gap: .6rem; align-items: flex-start; cursor: pointer; }
+.tick em { font-style: normal; font-size: .75rem; color: var(--soft); border: 1px solid var(--line); border-radius: 99px; padding: 0 .45rem; align-self: center; }
+.detail { color: var(--soft); font-size: .875rem; display: flex; flex-wrap: wrap; gap: .3rem .7rem; align-items: center; }
+.pick .detail { padding-left: 1.75rem; }
+.detail label { display: flex; align-items: center; gap: .45rem; color: var(--ink); }
+.detail input[type="number"] { width: 4.6rem; padding: .3rem .4rem; }
+.amount { font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 500; }
+.amount.off { color: #98a0ad; font-weight: 400; }
+.amount.off::before { content: "+ "; }
+
+.totals { margin: 1rem 0 0 auto; max-width: 20rem; font-variant-numeric: tabular-nums; }
+.totals div { display: flex; justify-content: space-between; gap: 1rem; padding: .2rem 0; }
+.totals dt { color: var(--soft); }
+.totals dd { margin: 0; }
+.totals .total { border-top: 2px solid var(--ink); margin-top: .4rem; padding-top: .55rem; font: 600 1.35rem var(--serif); }
+.totals .total dt { color: var(--ink); }
+.update { text-align: right; margin-top: .8rem; }
+.terms { margin-top: 1.6rem; }
+.terms h2 { font-size: 1rem; }
+.required-notice { font-weight: 700; font-size: 1.05rem; border: 2px solid var(--ink); border-radius: 8px; padding: .8rem; margin-top: 1.2rem; }
+.next { margin-top: 1.8rem; padding: 1.1rem; background: var(--bg); border-radius: 10px; display: flex; flex-wrap: wrap; gap: .9rem; align-items: center; justify-content: space-between; }
+.next p { margin: 0; flex: 1 1 16rem; font-size: .9rem; }
+
+/* The sign step */
+.steps { list-style: none; margin: 0; padding: 0; counter-reset: step; }
+.steps > li { counter-increment: step; padding: 1.2rem 0; border-bottom: 1px solid var(--line); }
+.steps > li:last-child { border-bottom: 0; padding-bottom: 0; }
+.steps > li > h2::before {
+  content: counter(step);
+  display: inline-grid;
+  place-items: center;
+  width: 1.7rem;
+  height: 1.7rem;
+  margin-right: .55rem;
+  border-radius: 50%;
+  background: var(--ink);
+  color: #fff;
+  font: 600 .9rem var(--sans);
+  vertical-align: .12em;
+}
+.steps > li.later { opacity: .55; }
+.pdf { width: 100%; height: min(75vh, 46rem); border: 1px solid var(--line); border-radius: 8px; background: #e9e6dd; }
+.code-field { max-width: 11rem; }
+.code-field input { font: 600 1.3rem ui-monospace, Menlo, Consolas, monospace; letter-spacing: .15em; }
+.pad {
+  width: 100%;
+  aspect-ratio: 10 / 3;
+  border: 1.5px dashed #9b9584;
+  border-radius: 8px;
+  background: #fff linear-gradient(#c9c4b5, #c9c4b5) no-repeat 6% 78% / 88% 1px;
+  touch-action: none;
+  cursor: crosshair;
+}
+.pad.drawn { border-style: solid; }
+.pad.missing { border-color: var(--warn); }
+.agree { margin: .4rem 0 1.1rem; padding: .9rem; background: var(--bg); border-radius: 8px; font-weight: 500; }
+
+/* The check page */
+.drop { display: block; padding: 1.6rem 1rem; border: 2px dashed #b9b4a6; border-radius: 10px; text-align: center; cursor: pointer; margin: 0 0 1rem; }
+.drop.over { border-color: var(--yes); background: var(--yes-bg); }
+.drop span { display: block; font-weight: 600; margin-bottom: .6rem; }
+#result h2 { margin-top: 1.2rem; font-size: 1.05rem; }
+details { margin-top: 1.2rem; font-size: .9rem; }
+summary { cursor: pointer; font-weight: 600; margin-bottom: .6rem; }
+
+@media (max-width: 34rem) {
+  h1, .doc-head h1 { font-size: 1.6rem; }
+  .paper { padding: 1.3rem 1rem; }
+  .card { padding: 1.1rem; }
+  table.list thead { display: none; }
+  table.list tr { display: block; padding: .6rem 0; border-bottom: 1px solid var(--line); }
+  table.list td { display: block; border: 0; padding: .15rem .9rem; }
+  table.log td:nth-child(2) { white-space: normal; }
+}
+@media print {
+  .top, .foot, .demo-banner, .next, .update { display: none; }
+  body { background: #fff; }
+}
+
+/* Parts the reader answers. */
+.part-heading { font-size: 1.15rem; margin: 1.8rem 0 .4rem; }
+.lines-title { font-size: .78rem; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--soft); margin: 1.4rem 0 -.6rem; }
+.ask { margin: 1.2rem 0 0; padding: .9rem 1rem; border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
+.ask.open { border-left: 4px solid var(--ink); }
+fieldset.ask legend { font-weight: 600; padding: 0 .3rem; }
+.ask .tick { margin: .45rem 0 0; }
+.ask .field { margin: 0; }
+.ask .field em { font-style: normal; font-size: .75rem; color: var(--soft); border: 1px solid var(--line); border-radius: 99px; padding: 0 .45rem; }
+.ask textarea, .ask input:not([type="radio"]):not([type="checkbox"]) { width: 100%; max-width: 28rem; }
+.ask input[type="number"], .ask input[type="date"] { max-width: 12rem; }
+.problem { color: #a11; font-size: .9rem; margin: .5rem 0 0; }
+.next > div { flex: 1 1 16rem; }
+.next > div p + p { margin-top: .3rem; }
+#todo:empty { display: none; }
+textarea.code { font: .82rem/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; width: 100%; white-space: pre; overflow: auto; }
+.notice ul { margin: .3rem 0 0; padding-left: 1.2rem; }
+
+/* What changed since the reader last looked. */
+.whats-new p { margin: 0 0 .4rem; }
+.whats-new ul { margin: .2rem 0 0; padding-left: 1.2rem; }
+.whats-new .changes li { margin: .15rem 0; }
+.whats-new .changes .removed { color: var(--soft); }
+em.changed { font-style: normal; font-size: .7rem; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: #7a4b00; background: #fdf0cf; border: 1px solid #ecd28f; border-radius: 99px; padding: .05rem .45rem; vertical-align: middle; white-space: nowrap; }
+.part-text.flagged { border-left: 3px solid #ecd28f; padding-left: .8rem; }
+.part-text .flag { margin: 0 0 .2rem; }
+.for-ai { margin-top: 1.4rem; overflow-wrap: anywhere; }
+@media print { .for-ai, em.changed { display: none; } }
+.whats-new { margin-bottom: 1.2rem; }
+
+/* Change orders on the strip, and each signed node's sealed PDF. */
+.strip li.change { border-left-color: var(--yes); }
+.strip li.proposed { border-left-color: #ecd28f; }
+.strip li.withdrawn { opacity: .7; }
+.strip .as-it-stood { display: block; font-size: .8rem; margin-top: .15rem; }
+
+/* Invoices and payments */
+.billing { margin: 1.2rem 0; }
+.bill-sum { font-weight: 600; }
+.bill { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; gap: .6rem; }
+.bill li { border: 1px solid var(--line); border-left: 4px solid #ecd28f; border-radius: 8px; padding: .7rem .9rem; }
+.bill li.paid { border-left-color: var(--yes); }
+.bill li.voided { opacity: .65; border-left-color: var(--line); }
+.bill li p { margin: 0 0 .3rem; }
+.bill-head { display: flex; flex-wrap: wrap; gap: .6rem; align-items: baseline; }
+.bill-amount { font-variant-numeric: tabular-nums; font-weight: 600; }
+.badge.paid { background: var(--yes-bg); color: #0f4a33; }
+.badge.owing, .badge.part { background: #f7ecc9; }
+.bill-steps { display: flex; flex-wrap: wrap; gap: 1.2rem; margin-top: .6rem; padding-top: .6rem; border-top: 1px dashed var(--line); }
+.bill-steps form { display: flex; flex-wrap: wrap; gap: .6rem; align-items: flex-end; margin: 0; }
+.bill-steps .field { margin: 0; }
+.bill-new { border-top: 1px solid var(--line); padding-top: .9rem; }
+.bill-new h3 { margin-top: 0; }
+.bill-fields { display: flex; flex-wrap: wrap; gap: .9rem; }
+.strip li.invoice { border-left-color: #ecd28f; }
+.strip li.paid { border-left-color: var(--yes); }
+.strip li.voided { opacity: .7; }
+
+/* The sender confirming a send an assistant wrote. */
+dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: .3rem 1rem; margin: 1rem 0; }
+dl.facts dt { color: var(--soft); }
+dl.facts dd { margin: 0; }
+/* What the assistant proposed */
+.waiting ul { margin: 0; padding-left: 1.1rem; }
+.waiting li { margin: .2rem 0; }
+.preview .asked { border-left: 3px solid #ecd28f; padding-left: .7rem; }
+.preview table.log td:nth-child(2) { white-space: nowrap; }
+
+/* The reader's own assistant. Its notes are the reader's, not the sender's and
+   not the document's, so they never look like either: their own colour, a
+   dashed edge, and a label on every one. */
+.assistant, .agent-note { --mine: #4a3a8c; --mine-bg: #f3f0fb; --mine-line: #b9aee0; }
+.assistant { background: var(--mine-bg); border: 1px dashed var(--mine-line); border-radius: 10px; padding: .9rem 1rem; margin: 0 0 1.2rem; }
+.assistant h2 { font-size: 1.1rem; }
+.assistant > :last-child, .assistant-summary > :last-child { margin-bottom: 0; }
+.assistant.offer { padding: .6rem 1rem; }
+.assistant.offer details summary, .assistant-manage summary { cursor: pointer; font-weight: 600; color: var(--mine); }
+.assistant.offer details[open] summary { margin-bottom: .7rem; }
+.assistant-ask { font-weight: 600; color: var(--mine); margin: 0 0 .5rem; }
+.assistant-open { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0 0 .5rem; }
+.assistant.offer .hint { margin: 0 0 .5rem; }
+.assistant form { margin: 0 0 .6rem; }
+.assistant .field { margin-bottom: .7rem; }
+.assistant input[readonly], .assistant textarea[readonly] { font: .8rem/1.4 ui-monospace, Menlo, Consolas, monospace; background: var(--paper); }
+.assistant-tag, .agent-note .who { margin: 0 0 .3rem; font-size: .72rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--mine); }
+.assistant-flags { margin: 0 0 .9rem; padding-left: 1.2rem; }
+.assistant-flags li { margin-bottom: .2rem; }
+.assistant-flags.full li { margin-bottom: .5rem; }
+.assistant-gone { font-size: .9rem; }
+.assistant-gone ul { margin: 0 0 .9rem; padding-left: 1.2rem; }
+.assistant-manage { font-size: .9rem; }
+.assistant-manage[open] summary { margin-bottom: .7rem; }
+.assistant em.stale, .agent-note .stale { font-style: normal; font-size: .8rem; color: var(--demo); }
+
+.noted { scroll-margin-top: 1rem; }
+.agent-notes { margin: .5rem 0 1rem; display: grid; gap: .5rem; align-content: start; }
+.agent-note { background: var(--mine-bg); border: 1px dashed var(--mine-line); border-left: 3px solid var(--mine-line); border-radius: 8px; padding: .55rem .7rem; font-size: .875rem; line-height: 1.45; overflow-wrap: anywhere; }
+.agent-note.attention { border-left: 3px solid var(--mine); }
+.agent-note p { margin: 0 0 .4rem; }
+.agent-note p:last-child { margin-bottom: 0; }
+.agent-note .who em { font-style: normal; letter-spacing: 0; text-transform: none; color: #fff; background: var(--mine); border-radius: 99px; padding: .05rem .45rem; margin-left: .3rem; white-space: nowrap; }
+.agent-note .about { color: var(--soft); font-size: .8rem; }
+.noted:target .agent-note { box-shadow: 0 0 0 2px var(--mine-line); }
+
+/* With room to spare, the notes sit in the margin beside the part they are about. */
+@media (min-width: 70rem) {
+  main:has(.paper.has-notes) { max-width: 67.6rem; }
+  .paper.has-notes { margin-right: 21.6rem; }
+  .paper.has-notes .noted { display: grid; grid-template-columns: minmax(0, 1fr) 19rem; column-gap: 2.6rem; margin-right: -21.6rem; }
+  .paper.has-notes .agent-notes { margin: 0 0 .6rem; }
+}
+@media print { .assistant, .agent-notes { display: none; } }
+
+/* Answered and signed: the same parts as the live page, with the answers in ink. */
+@font-face {
+  font-family: "Signature";
+  src: url("/static/signature.woff2") format("woff2");
+  font-display: swap;
+}
+.ask.answered { border-left: 4px solid var(--yes); }
+.ask.answered p { margin: 0; }
+.ask.answered .asked { font-weight: 600; font-size: .9rem; color: var(--soft); display: flex; justify-content: space-between; gap: 1rem; }
+.ask.answered .answer { font-weight: 600; margin-top: .25rem; }
+.ask.answered .answer.ticked { display: flex; gap: .6rem; font-weight: 500; margin-top: 0; }
+.ask.answered .answer.ticked::before { content: "✓"; color: var(--yes); font-weight: 700; }
+.ask.answered .answer.ticked .change-answer { margin-left: auto; padding-left: 1rem; }
+.change-answer { font-weight: 500; font-size: .85rem; white-space: nowrap; }
+.item.left-off .text { text-decoration: line-through; color: #98a0ad; }
+.item.left-off .amount { color: #98a0ad; font-weight: 400; }
+.sign-here { margin-top: 2rem; padding-top: 1.4rem; border-top: 2px solid var(--ink); }
+.sign-here form { margin: .8rem 0; }
+.signed-by { margin-top: 2rem; }
+.signed-by p { margin: 0; }
+.signed-by .sig { font: 400 3.2rem/1 "Signature", cursive; color: #1d2f8f; border-bottom: 1.5px solid var(--ink); width: min(100%, 16rem); padding: .4rem .3rem 0; margin-bottom: .45rem; }
+@media print {
+  .change-answer, .sign-here { display: none; }
+}
+
+/* A change order asks for its signature under the change itself, as part of the document. */
+.agree-change { margin: 1.2rem 0 0; padding: .2rem 0 .2rem 1rem; border-left: 4px solid var(--ink); }
+.agree-change p { margin: 0 0 .4rem; }
+.agree-change ul { margin: .2rem 0 .5rem; padding-left: 1.2rem; }
+.agree-change .removed { color: var(--soft); }
+.agree-row { display: flex; flex-wrap: wrap; gap: .8rem; align-items: center; justify-content: space-between; margin-top: .6rem; }
+.agree-row p { margin: 0; flex: 1 1 16rem; font-size: .9rem; }
+.sign-here .agree-change { margin: 0 0 1.2rem; }
+.agreed-change { margin: 1rem 0; padding-left: 1rem; border-left: 4px solid var(--yes); }
+.agreed-change ul { margin: .2rem 0 .4rem; padding-left: 1.2rem; }
+.ask.answered .asked > span, .ask.answered .answer.ticked > span { flex: 1; }
+@media print { .agree-row button { display: none; } }
+
+/* Asks: the reader asks the sender for a change, under the document. */
+.asks { margin: 2rem 0 0; padding-top: 1.25rem; border-top: 1px solid var(--line); }
+.asks h2 { font: 600 1.05rem/1.3 var(--serif); margin: 0 0 .6rem; }
+.ask-list { list-style: none; margin: 0 0 .9rem; padding: 0; display: grid; gap: .6rem; }
+.ask-list li { border: 1px solid var(--line); border-left: 3px solid var(--ink); border-radius: 8px; padding: .55rem .75rem; background: var(--paper); overflow-wrap: anywhere; }
+.ask-list li.answered { border-left-color: var(--line); }
+.ask-text { margin: 0 0 .25rem; white-space: pre-line; }
+.ask-text .about { color: var(--soft); }
+.ask-meta { margin: 0; font-size: .85rem; color: var(--soft); }
+.ask-state { font-weight: 600; }
+.ask-state.waiting { color: var(--demo); }
+.ask-state.made { color: var(--yes); }
+.ask-state.replied { color: var(--ink); }
+.ask-new summary { cursor: pointer; font-weight: 600; }
+.ask-new form { margin-top: .6rem; }
+.ask-new select { max-width: 100%; }
+.asks-business .ask-waiting { border-top: 1px solid var(--line); padding: .8rem 0; }
+.asks-business .ask-waiting:first-of-type { border-top: 0; padding-top: 0; }
+.asks-business .ask-text { font-size: 1.05rem; }
+.ask-reply summary { cursor: pointer; }
+.ask-review .changes li { margin: .15rem 0; }
+
+/* Parts shown only while something above them is picked. */
+.when[hidden] { display: none; }
+.when-box { border: 0; margin: 0; padding: 0; min-width: 0; }
+.when-note { margin: 1rem 0 .2rem; font-size: .78rem; font-weight: 600; color: var(--soft); text-transform: uppercase; letter-spacing: .04em; }
+
+/* What a line includes, and a group laid side by side to compare. */
+.features { margin: .25rem 0 0; padding-left: 1.1rem; font-size: .86rem; color: var(--soft); }
+.features li { margin: .1rem 0; }
+.compare > fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.compare legend { font-weight: 600; margin-bottom: .5rem; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .75rem; }
+.card-pick { display: flex; flex-direction: column; gap: .35rem; border: 1px solid var(--line); border-radius: 10px; padding: .8rem .9rem; background: var(--paper); cursor: pointer; }
+.card-pick:has(input:checked), .card-pick.picked { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.card-pick .card-top { display: flex; gap: .45rem; align-items: baseline; font-weight: 600; }
+.card-pick .amount { font-size: 1.15rem; font-weight: 700; text-align: left; }
+.card-pick .amount.off { color: var(--soft); text-decoration: none; }
+.card-pick .features { color: var(--ink); }
+.card-pick .amount.off::before { content: none; }
+
+/* A schedule: steps, when each falls due, what is to pay. */
+.sched { list-style: none; margin: 0 0 1rem; padding: 0; border-top: 1px solid var(--line); counter-reset: sched; }
+.sched-step { display: flex; justify-content: space-between; gap: 1rem; padding: .6rem 0 .6rem 2rem; border-bottom: 1px solid var(--line); position: relative; counter-increment: sched; }
+.sched-step::before { content: counter(sched); position: absolute; left: 0; top: .6rem; width: 1.4rem; height: 1.4rem; border-radius: 50%; border: 1px solid var(--ink); font-size: .75rem; font-weight: 700; display: grid; place-items: center; }
+.step-what { display: flex; flex-direction: column; gap: .15rem; min-width: 0; }
+.step-due { font-size: .86rem; color: var(--soft); }
+.step-due strong { color: var(--ink); font-weight: 600; }
+.sched-step .amount small { font-weight: 400; color: var(--soft); margin-left: .25rem; }
+.schedule .lines-title { margin-bottom: .5rem; }
+
+/* What the signed schedule still asks: what is next, then every step. */
+.due { margin: 1.25rem 0; }
+.due-next { border-left: 4px solid var(--ink); padding: .5rem .9rem; background: color-mix(in srgb, var(--ink) 5%, transparent); border-radius: 0 6px 6px 0; }
+.due-next.overdue { border-left-color: #b3261e; }
+.due-steps { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.due-step { display: flex; gap: .75rem; align-items: flex-start; padding: .6rem 0; border-bottom: 1px solid var(--line); }
+.due-mark { flex: none; width: 1.3rem; height: 1.3rem; margin-top: .1rem; border-radius: 50%; border: 1px solid var(--soft); font-size: .8rem; font-weight: 700; display: grid; place-items: center; }
+.due-step.paid .due-mark, .due-step.done .due-mark { background: var(--yes); border-color: var(--yes); color: #fff; }
+.due-step.due-now .due-mark { border: 2px solid var(--ink); }
+.due-what { flex: 1; min-width: 0; }
+.due-text { display: block; font-weight: 600; }
+.due-step.paid .due-text, .due-step.done .due-text { font-weight: 400; color: var(--soft); }
+.due-when { display: block; font-size: .875rem; color: var(--soft); }
+.due-step.overdue .due-when { color: #b3261e; font-weight: 600; }
+.due-step.today .due-when { color: var(--ink); font-weight: 600; }
+.due-amount { white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; }
+.due-act { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .4rem; }
+.due-act input[name=note] { flex: 1; min-width: 10rem; }
+
+/* An uploaded form, shown as its own pages. */
+.form-block { margin: 1.5rem 0; }
+.form-pages { display: grid; gap: 12px; padding: 12px; max-height: 80vh; overflow-y: auto; border: 1px solid #ddd; border-radius: 6px; background: #ecebe6; }
+.form-pages canvas { display: block; width: 100%; height: auto; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15); }
+.form-pages .page-no { margin: -4px 0 0; font-size: 0.8rem; color: #666; text-align: center; }
+.form-places { margin: 0.5rem 0; padding-left: 1.2rem; }

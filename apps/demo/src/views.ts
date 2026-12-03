@@ -1,0 +1,1227 @@
+// The page bodies. Nothing here decides anything: each function draws what
+// the handlers in app.ts hand it.
+
+import { maskEmail, money, stillToSign, nextSays, standingSays, stepSays, whenSays, type Answers, type SettledStep, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
+
+import { dollars, draftFields, type Fields } from "./draft-form.ts";
+import type { Proposal } from "./proposals.ts";
+import { html, paragraphs, when, type Html } from "./html.ts";
+
+const notice = (kind: "error" | "ok" | "info", text: string | undefined | null) =>
+  text ? html`<p class="notice ${kind}" role="${kind === "error" ? "alert" : "status"}">${text}</p>` : html``;
+
+const STATUS: Record<DocState["status"], string> = {
+  open: "Sent, not signed yet",
+  frozen: "At the sign step",
+  signed: "Signed",
+};
+
+const badge = (status: DocState["status"]) => html`<span class="badge ${status}">${STATUS[status]}</span>`;
+
+/** The strip of nodes: where the document has been. Each signed node links
+ * to its sealed PDF, the document as it stood then. */
+export function strip(nodes: DocNode[], docId: string): Html {
+  const label = (node: DocNode) => {
+    switch (node.kind) {
+      case "sent":
+        return "Sent";
+      case "revised":
+        return `Revision ${node.rev}`;
+      case "signed":
+        return `Signed, version ${node.n}`;
+      case "proposed":
+        return `Change order ${node.k} proposed`;
+      case "withdrawn":
+        return `Change order ${node.k} withdrawn`;
+      case "change":
+        return `Change order ${node.k} signed, version ${node.n}`;
+      case "invoice":
+        return `Invoice ${node.i} sent`;
+      case "voided":
+        return `Invoice ${node.i} voided`;
+      case "paid":
+        return `Payment on invoice ${node.i}`;
+    }
+  };
+  return html`<ol class="strip">
+    ${nodes.map(
+      (node) => html`<li class="${node.kind}">
+        <strong>${label(node)}</strong>
+        ${when(node.at)}
+        ${"note" in node && node.note ? html`<span class="note">${node.note}</span>` : ""}
+        ${node.kind === "signed" || node.kind === "change" ? html`<a class="as-it-stood" href="/d/${docId}/signed/${node.n}.pdf">Sealed PDF of version ${node.n}</a>` : ""}
+        ${node.kind === "invoice" ? html`<a class="as-it-stood" href="/d/${docId}/invoice/${node.i}.pdf">Sealed invoice</a>` : ""}
+        ${node.kind === "paid" ? html`<a class="as-it-stood" href="/d/${docId}/receipt/${node.p}.pdf">Sealed receipt</a>` : ""}
+      </li>`,
+    )}
+  </ol>`;
+}
+
+/** What the signed schedule still asks, as either side reads it: what is
+ * next, then every step with where it stands. The business also gets the
+ * steps it can take: invoice a payment, or say a step is done. */
+export function obligationsList(state: DocState, due: Obligations | undefined, currency: string, options: { business?: boolean; canInvoiceCents?: number } = {}): Html {
+  if (!due?.steps.length) return html``;
+  const id = state.docId;
+  const next = due.next;
+  return html`<section class="${options.business ? "card " : ""}due" id="due">
+    <h2>${next ? "What happens next" : "Everything in the schedule is done"}</h2>
+    ${next ? html`<p class="due-next ${next.status}"><strong>Next:</strong> ${nextSays(next, currency)}</p>` : ""}
+    <ol class="due-steps">
+      ${due.steps.map((step) => {
+        const settled = step.status === "paid" || step.status === "done";
+        const invoice = options.business && step.leftCents && options.canInvoiceCents ? Math.min(step.leftCents, options.canInvoiceCents) : 0;
+        return html`<li class="due-step ${step.status}${step === next ? " due-now" : ""}">
+          <span class="due-mark" aria-hidden="true">${settled ? "✓" : ""}</span>
+          <div class="due-what">
+            <span class="due-text">${step.text}</span>
+            <span class="due-when">${step.date && !settled ? html`${step.date} · ` : ""}${standingSays(step, currency)}</span>
+            ${
+              options.business && !settled && step.cents === undefined
+                ? html`<form class="due-act" method="post" action="/business/d/${id}/step/${step.id}/done">
+                    <input name="note" maxlength="200" placeholder="A line for the client (optional)" aria-label="A line for the client (optional)">
+                    <button class="quiet">Mark done</button>
+                  </form>`
+                : ""
+            }
+            ${
+              options.business && step.status === "done"
+                ? html`<form class="due-act" method="post" action="/business/d/${id}/step/${step.id}/reopen"><button class="link">Not done after all</button></form>`
+                : ""
+            }
+            ${
+              invoice
+                ? html`<form class="due-act" method="post" action="/business/d/${id}/invoice">
+                    <input type="hidden" name="amount" value="${dollars(invoice)}">
+                    ${step.date ? html`<input type="hidden" name="due" value="${step.date}">` : ""}
+                    <input type="hidden" name="note" value="${step.text}">
+                    <button class="quiet">Invoice ${money(invoice, currency)}</button>
+                  </form>`
+                : ""
+            }
+          </div>
+          <span class="due-amount">${step.cents !== undefined ? money(step.cents, currency) : ""}</span>
+        </li>`;
+      })}
+    </ol>
+    ${options.business ? html`<p class="hint">Payments are settled in order as you record them on invoices. Your client sees this list on their link.</p>` : ""}
+  </section>`;
+}
+
+// The landing and sign-in pages.
+
+/** Invoices and payments under a signed document, as either side reads
+ * them. The business also gets the steps: record a payment, or void. */
+export function billing(state: DocState, currency: string, options: { business?: boolean; signedTotal?: number } = {}): Html {
+  const id = state.docId;
+  const cash = (amount: number) => money(amount, currency);
+  const owing = state.invoicedCents - state.paidCents;
+  const summary = [
+    options.signedTotal !== undefined ? `${cash(state.invoicedCents)} of the ${cash(options.signedTotal)} signed is invoiced.` : `${cash(state.invoicedCents)} is invoiced.`,
+    `${cash(state.paidCents)} is received.`,
+    owing > 0 ? `${cash(owing)} is owing.` : state.invoicedCents > 0 ? "Nothing is owing." : "",
+  ];
+  return html`<p class="bill-sum">${summary.filter(Boolean).join(" ")}</p>
+    <ol class="bill">
+      ${state.invoices.map((invoice) => {
+        const left = invoice.amountCents - invoice.paidCents;
+        const status = invoice.voided ? "voided" : left === 0 ? "paid" : invoice.paidCents ? "part" : "owing";
+        const badge = { voided: "Voided", paid: "Paid", part: `${cash(left)} still owing`, owing: "Owing" }[status];
+        return html`<li class="${status}">
+          <p class="bill-head">
+            <strong>Invoice ${invoice.i}</strong>
+            <span class="bill-amount">${cash(invoice.amountCents)}</span>
+            <span class="badge ${status}">${badge}</span>
+          </p>
+          <p class="hint">Sent ${when(invoice.at)}${invoice.due ? html` · due ${invoice.due}` : ""} · <a href="/d/${id}/invoice/${invoice.i}.pdf">Sealed invoice</a></p>
+          ${invoice.note ? html`<p>${invoice.note}</p>` : ""}
+          ${invoice.voided ? html`<p class="hint">Voided ${when(invoice.voided.at)}: ${invoice.voided.note}</p>` : ""}
+          ${invoice.payments.map(
+            (payment) => html`<p class="hint">${cash(payment.amountCents)} received ${when(payment.at)}${payment.note ? `: ${payment.note}` : ""} · <a href="/d/${id}/receipt/${payment.p}.pdf">Sealed receipt</a></p>`,
+          )}
+          ${
+            options.business && !invoice.voided && left > 0
+              ? html`<div class="bill-steps">
+                  <form method="post" action="/business/d/${id}/invoice/${invoice.i}/paid">
+                    <label class="field"><span>Amount received</span><input name="amount" inputmode="decimal" value="${dollars(left)}"></label>
+                    <label class="field"><span>Note (optional)</span><input name="note" maxlength="500" placeholder="E-transfer, cheque 114"></label>
+                    <button>Record payment</button>
+                  </form>
+                  ${
+                    invoice.paidCents === 0
+                      ? html`<form method="post" action="/business/d/${id}/invoice/${invoice.i}/void">
+                          <label class="field"><span>Why void it</span><input name="note" maxlength="500" required></label>
+                          <button class="quiet">Void invoice ${invoice.i}</button>
+                        </form>`
+                      : ""
+                  }
+                </div>`
+              : ""
+          }
+        </li>`;
+      })}
+    </ol>`;
+}
+
+/** One part in plain words, for the sender reading it over. */
+function readOver(part: Doc["parts"][number], currency: string): Html {
+  switch (part.kind) {
+    case "heading":
+      return html`<h2>${part.text}</h2>`;
+    case "text":
+      return paragraphs(part.text);
+    case "notice":
+      return html`<div class="notice">${paragraphs(part.text)}</div>`;
+    case "lines":
+      return html`${part.title ? html`<h3>${part.title}</h3>` : ""}
+        <ul>${part.items.map((item) => {
+          const kind = item.kind ?? "fixed";
+          const how = kind === "optional" ? `optional, starts ${item.on ? "on" : "off"}` : kind === "choice" ? `one of "${item.group}"${item.on ? ", picked to start" : ""}` : "";
+          const range = item.qtyRange ? `the reader may change the quantity from ${item.qtyRange.min} to ${item.qtyRange.max}` : "";
+          return html`<li>${item.text}: ${item.qty}${item.unit ? ` ${item.unit}` : ""} at ${money(item.unitCents, currency)}${[how, range].filter(Boolean).map((note) => html` <span class="hint">(${note})</span>`)}</li>`;
+        })}</ul>`;
+    case "choice":
+      return html`<p>${part.ask} <span class="hint">(the reader picks one)</span></p><ul>${part.options.map((option) => html`<li>${option.text}</li>`)}</ul>`;
+    case "field":
+      return html`<p>${part.ask} <span class="hint">(the reader fills in ${part.type === "text" ? "text" : `a ${part.type}`}${part.required === false ? ", if they like" : ""})</span></p>`;
+    case "acknowledge":
+      return html`<p>${part.text} <span class="hint">(the reader ticks this before signing)</span></p>`;
+    case "schedule":
+      return html`<h3>${part.title ?? "Schedule"}</h3><ul>${part.steps.map((step) => html`<li>${stepSays(step, currency)}</li>`)}</ul>`;
+  }
+}
+
+/** A schedule as the reader sees it: each step, when it falls due, and what is to pay. */
+function scheduleTable(title: string | undefined, steps: SettledStep[], currency: string, mark: (id: string) => Html = () => html``): Html {
+  const share = (bps: number) => `${(bps / 100).toFixed(2).replace(/\.?0+$/, "")}%`;
+  return html`<h3 class="lines-title">${title ?? "Schedule"}</h3>
+    <ol class="sched">
+      ${steps.map(
+        (step) => html`<li class="sched-step">
+          <span class="step-what"><span class="text">${step.text}${mark(step.id)}</span>
+            ${step.due ? html`<span class="step-due">${step.date && step.date !== step.due ? html`<strong>${step.date}</strong> · ${step.due}` : html`<strong>${step.due}</strong>`}</span>` : ""}</span>
+          ${step.cents !== undefined ? html`<span class="amount">${money(step.cents, currency)}${step.percent !== undefined ? html` <small>${share(step.percent)}</small>` : ""}</span>` : ""}
+        </li>`,
+      )}
+    </ol>`;
+}
+
+/** "Shown only if …", above a part with a "when", on the sender's pages. */
+function onlyIf(part: Doc["parts"][number], doc: Pick<Doc, "parts">): Html {
+  return "when" in part && part.when ? html`<p class="when-note">Shown ${whenSays(part.when, doc as Doc)}</p>` : html``;
+}
+
+/** The sender reads over a document an assistant wrote for them, before it goes anywhere. */
+export function confirmSend(o: { input: Pick<Doc, "title" | "from" | "to" | "signers" | "currency" | "parts">; token: string; totalCents: number; priced: boolean }): Html {
+  const signer = { name: o.input.signers.map((one) => one.name).join(" and ") };
+  const asks = o.input.parts.filter((part) => part.kind !== "heading" && part.kind !== "text" && part.kind !== "notice").length;
+  return html`<section class="card narrow">
+    <h1>Send “${o.input.title}”?</h1>
+    <p>This document was written for you and names you, ${o.input.from.name}, as the sender. Nothing has been sent yet.</p>
+    <dl class="facts">
+      <dt>To</dt><dd>${o.input.to.name}</dd>
+      <dt>Signs</dt><dd>${o.input.signers.map((one) => `${one.name}, with a one-time code sent to ${one.email}`).join("; ")}</dd>
+      ${o.priced ? html`<dt>Total as it starts</dt><dd>${money(o.totalCents, o.input.currency)}</dd>` : ""}
+      <dt>In it</dt><dd>${o.input.parts.length} ${o.input.parts.length === 1 ? "part" : "parts"}, ${asks} for the reader to answer</dd>
+    </dl>
+    <details open><summary>What the reader will see</summary>${o.input.parts.map((part) => html`${onlyIf(part, o.input)}${readOver(part, o.input.currency)}`)}</details>
+    <form method="post" action="/confirm/${o.token}">
+      <p><button>Send it</button></p>
+    </form>
+    <p class="hint">Sending emails ${signer.name} a link to read, answer and sign. If something is wrong, close this page and have the document written again.</p>
+  </section>`;
+}
+
+export function confirmSent(o: { input: Pick<Doc, "title" | "signers">; link: string; mails: boolean }): Html {
+  const signer = { name: o.input.signers.map((one) => one.name).join(" and ") };
+  return html`<section class="card narrow">
+    <h1>Sent.</h1>
+    ${notice("ok", o.mails ? `${signer.name} was emailed their link.` : `Share the link below with ${signer.name}.`)}
+    <p>“${o.input.title}” lives at this link. It shows where the document stands, now and after it is signed:</p>
+    <p><a href="${o.link}">${o.link}</a></p>
+    <p class="hint">Anyone with the link can read the document, so pass it only to people who should see it. Signing needs the code sent to ${signer.name}.</p>
+  </section>`;
+}
+
+export function signIn(options: { error?: string; byEmail?: boolean; sentTo?: string; demoLink?: string } = {}): Html {
+  return html`<section class="card narrow">
+    <h1>Business sign-in</h1>
+    ${notice("error", options.error)}
+    ${
+      options.sentTo
+        ? html`<p class="notice ok">If ${options.sentTo} can receive mail, a sign-in link is on its way. It works once, for 15 minutes.</p>
+            ${options.demoLink ? html`<p class="notice info">Demo mode shows the link here instead of emailing it: <a href="${options.demoLink}">sign in as ${options.sentTo}</a></p>` : ""}`
+        : ""
+    }
+    ${
+      options.byEmail
+        ? html`<form method="post" action="/business/signin">
+            <label class="field"><span>Your work email</span><input name="email" type="email" autocomplete="email" required autofocus></label>
+            <p class="hint">We email you a link. There is no password. The first time, this also makes your account.</p>
+            <p><button>Email me a sign-in link</button></p>
+          </form>
+          <details>
+            <summary>Sign in with this install's business key</summary>
+            <form method="post" action="/business/signin">
+              <label class="field"><span>Business key</span><input name="key" type="password" autocomplete="current-password" required></label>
+              <p><button class="quiet">Sign in</button></p>
+            </form>
+          </details>`
+        : html`<form method="post" action="/business/signin">
+            <label class="field"><span>Business key</span><input name="key" type="password" autocomplete="current-password" required autofocus></label>
+            <p class="hint">The key is set where this install runs (YESDOC_BUSINESS_KEY), or printed when it starts.</p>
+            <p><button>Sign in</button></p>
+          </form>`
+    }
+  </section>`;
+}
+
+/** The page a sign-in link opens. Signing in takes a press, so a mail scanner that opens links can't use it up. */
+export function signInConfirm(email: string, token: string): Html {
+  return html`<section class="card narrow">
+    <h1>Sign in</h1>
+    <p>Sign in to yesdoc as <strong>${email}</strong>?</p>
+    <form method="post" action="/business/signin/${token}"><p><button>Sign in</button></p></form>
+  </section>`;
+}
+
+export function message(title: string, text: string, back?: { href: string; label: string }): Html {
+  return html`<section class="card narrow">
+    <h1>${title}</h1>
+    <p>${text}</p>
+    ${back ? html`<p><a class="button quiet" href="${back.href}">${back.label}</a></p>` : ""}
+  </section>`;
+}
+
+// The business side.
+
+export type ListRow = { docId: string; title: string; to: string; status: DocState["status"]; rev: number; at: string };
+
+export type WaitingRow = { id: string; kind: string; title: string; at: string };
+
+/** The page where a business allows an assistant to connect. `fields` go back with the answer. */
+export function connectAssistant(options: { name: string; backTo: string; as?: string; fields: [string, string][] }): Html {
+  return html`<section class="card narrow">
+    <h1>Connect an assistant</h1>
+    <p><strong>${options.name}</strong> is asking to work with ${options.as ? html`the yesdoc account of <strong>${options.as}</strong>` : "this yesdoc install's documents"}.</p>
+    <p>If you allow it, it can:</p>
+    <ul>
+      <li>read your documents and where each one stands</li>
+      <li>write new documents, revisions and change orders for you to review</li>
+    </ul>
+    <p>It cannot send anything to a client. Whatever it writes waits here until you review it and press Send.</p>
+    <p class="hint">You will be sent back to <strong>${options.backTo}</strong>. Only allow this if you started it from your own assistant. You can disconnect it from your documents page at any time.</p>
+    <form method="post" action="/oauth/authorize">
+      ${options.fields.map(([name, value]) => html`<input type="hidden" name="${name}" value="${value}">`)}
+      <p><button name="answer" value="allow">Allow</button> <button class="quiet" name="answer" value="deny">Don't allow</button></p>
+    </form>
+  </section>`;
+}
+
+export type AssistantRow = { grant: string; clientName: string; since: string };
+
+export function businessList(rows: ListRow[], broken: number, waiting: WaitingRow[] = [], connector = false, assistants?: { mcpUrl: string; grants: AssistantRow[]; done?: boolean }): Html {
+  return html`<div class="head">
+      <h1>Documents</h1>
+      <span class="actions"><a class="button quiet" href="/business/upload">Upload a form</a> <a class="button" href="/business/new">New document</a></span>
+    </div>
+    ${notice("error", broken ? `${broken} ${broken === 1 ? "document" : "documents"} could not be read and ${broken === 1 ? "is" : "are"} not listed.` : null)}
+    ${
+      waiting.length
+        ? html`<section class="card waiting">
+            <h2>From your assistant, waiting for you</h2>
+            <p class="hint">Your assistant wrote these. Nothing goes to a client until you review it and press Send.</p>
+            <ul>
+              ${waiting.map((row) => html`<li><a href="/business/proposed/${row.id}">${row.title}</a> <span class="badge">${row.kind}</span> <small>${when(row.at)}</small></li>`)}
+            </ul>
+          </section>`
+        : ""
+    }
+    ${
+      rows.length === 0
+        ? html`<section class="card"><p>Nothing sent yet. <a href="/business/new?sample=1">Start from a sample proposal</a> to see the whole flow.</p></section>`
+        : html`<table class="list">
+            <thead><tr><th>Document</th><th>Client</th><th>Where it stands</th><th>Last step</th></tr></thead>
+            <tbody>
+              ${rows.map(
+                (row) => html`<tr>
+                  <td><a href="/business/d/${row.docId}">${row.title}</a>${row.rev > 1 ? html` <small>revision ${row.rev}</small>` : ""}</td>
+                  <td>${row.to}</td>
+                  <td>${badge(row.status)}</td>
+                  <td>${when(row.at)}</td>
+                </tr>`,
+              )}
+            </tbody>
+          </table>`
+    }
+    ${
+      assistants
+        ? html`<section class="card">
+            <h2>Your assistant</h2>
+            ${notice("ok", assistants.done ? "Disconnected. That assistant can no longer read or write here." : null)}
+            <p class="hint">To let Claude or ChatGPT read these documents and write new ones for you to review, add a custom connector there with this address: <code>${assistants.mcpUrl}</code>. It will send you here to sign in and allow it. It cannot send anything to a client.</p>
+            ${
+              assistants.grants.length
+                ? html`<ul>
+                    ${assistants.grants.map(
+                      (row) => html`<li>
+                        <form method="post" action="/business/assistants/${row.grant}/disconnect">${row.clientName} <small>connected ${when(row.since)}</small> <button class="quiet">Disconnect</button></form>
+                      </li>`,
+                    )}
+                  </ul>`
+                : ""
+            }
+          </section>`
+        : ""
+    }
+    ${connector && !assistants ? html`<p class="hint">The connector is on: an assistant holding the connector key can read these documents and propose new ones at <code>/mcp</code>. It cannot send.</p>` : ""}`;
+}
+
+/** A document as its sender wrote it, to read before sending: what the
+ * client will see and what they will be asked. */
+function preview(doc: Doc, shown: ShownDoc): Html {
+  const cash = (amount: number) => money(amount, doc.currency);
+  const asked = (text: string) => html`<p class="asked"><span class="badge">The client answers</span> ${text}</p>`;
+  return html`<article class="paper preview">
+    ${docHeader(doc, `signed by ${doc.signers.map((signer) => `${signer.name} (${signer.email})`).join(", ")}`)}
+    ${doc.parts.map((part) => html`${onlyIf(part, doc)}${previewPart(part)}`)}
+    ${
+      hasLines(doc)
+        ? html`<dl class="totals">
+            <div><dt>Subtotal</dt><dd>${cash(shown.subtotalCents)}</dd></div>
+            ${doc.tax ? html`<div><dt>${doc.tax.label ?? "Tax"}</dt><dd>${cash(shown.taxCents)}</dd></div>` : ""}
+            <div class="total"><dt>Total as it starts</dt><dd>${cash(shown.totalCents)}</dd></div>
+          </dl>`
+        : ""
+    }
+  </article>`;
+
+  function previewPart(part: Doc["parts"][number]): Html {
+      switch (part.kind) {
+        case "heading":
+          return html`<h2>${part.text}</h2>`;
+        case "text":
+          return paragraphs(part.text);
+        case "notice":
+          return html`<div class="notice info">${paragraphs(part.text)}</div>`;
+        case "lines":
+          return html`${part.title ? html`<h3>${part.title}</h3>` : ""}
+            <table class="log">
+              <tbody>
+                ${part.items.map(
+                  (item) => html`<tr>
+                    <td></td>
+                    <td>${item.qty}${item.unit ? ` ${item.unit}` : ""} at ${cash(item.unitCents)}</td>
+                    <td>
+                      ${item.text}
+                      ${item.kind === "optional" ? html`<span class="badge">Optional, starts ${item.on ? "on" : "off"}</span>` : ""}
+                      ${item.kind === "choice" ? html`<span class="badge">One of ${item.group}${item.on ? ", picked to start" : ""}</span>` : ""}
+                      ${item.qtyRange ? html`<span class="badge">Client sets ${item.qtyRange.min} to ${item.qtyRange.max}</span>` : ""}
+                    </td>
+                  </tr>`,
+                )}
+              </tbody>
+            </table>`;
+        case "choice":
+          return asked(`${part.ask} (${part.options.map((option) => (option.id === part.picked ? `${option.text}, picked to start` : option.text)).join(" / ")})`);
+        case "field":
+          return asked(`${part.ask} (${part.type}${part.required === false ? ", optional" : ""})`);
+        case "acknowledge":
+          return html`<p class="asked"><span class="badge">The client must tick</span> ${part.text}</p>`;
+        case "schedule": {
+          const settled = shown.parts.find((one) => one.id === part.id);
+          return scheduleTable(part.title, settled?.kind === "schedule" ? settled.steps : [], doc.currency);
+        }
+      }
+  }
+}
+
+/** What the assistant proposed, for a person to send or dismiss. */
+export function proposedPage(options: {
+  proposal: Proposal;
+  doc?: Doc;
+  view?: { shown: ShownDoc; todo: Problem[] };
+  problems: string[];
+  changed?: Change[];
+  moved: boolean;
+  mails: boolean;
+  error?: string;
+}): Html {
+  const { proposal, doc, view, changed } = options;
+  const what = { new: "a new document", revise: "a revision", change: "a change order" }[proposal.kind];
+  const send = { new: "Send to the client", revise: "Send the revision", change: "Send the change order" }[proposal.kind];
+  const waiting = proposal.status === "waiting";
+  const blocked = options.problems.length > 0 || (changed !== undefined && changed.length === 0);
+  return html`<div class="head">
+      <div>
+        <h1>${proposal.input.title}</h1>
+        <p class="sub">Your assistant proposed ${what} ${when(proposal.at)} · <a href="/business">All documents</a>${proposal.docId ? html` · <a href="/business/d/${proposal.docId}">The document it changes</a>` : ""}</p>
+      </div>
+      ${
+        waiting
+          ? html`<div class="actions">
+              ${blocked ? "" : html`<form method="post" action="/business/proposed/${proposal.id}/send"><button>${send}</button></form>`}
+              <form method="post" action="/business/proposed/${proposal.id}/dismiss"><button class="quiet">Dismiss</button></form>
+            </div>`
+          : ""
+      }
+    </div>
+    ${notice("error", options.error)}
+    ${
+      proposal.status === "sent"
+        ? html`<p class="notice ok">This was sent. <a href="/business/d/${proposal.sentDocId ?? proposal.docId}">Open the document</a>.</p>`
+        : proposal.status === "dismissed"
+          ? notice("info", "This was dismissed. Nothing was sent.")
+          : html`<p class="notice info"><strong>Nothing has been sent.</strong> Read it as the client will. ${proposal.kind === "change" ? "The signed version stands until the client signs the change. " : ""}${options.mails ? "When you send it, the client is emailed their link." : "When you send it, you get the link to share."}</p>`
+    }
+    ${options.moved && waiting ? notice("error", "The document changed after your assistant read it. Check what would change below before sending.") : ""}
+    ${options.problems.length ? html`<div class="notice error"><strong>It can't be sent as it is:</strong><ul>${options.problems.map((problem) => html`<li>${problem}</li>`)}</ul></div>` : ""}
+    ${proposal.note ? html`<section class="card"><h2>${proposal.kind === "new" ? "Note" : "What the client is told"}</h2><p>${proposal.note}</p></section>` : ""}
+    ${
+      changed
+        ? html`<section class="card">
+            <h2>What would change</h2>
+            ${changed.length ? html`<ul>${changed.map((change) => html`<li>${change.say}</li>`)}</ul>` : html`<p>Nothing: this is the same as the document in force.</p>`}
+          </section>`
+        : ""
+    }
+    ${doc?.form ? formBlock({ form: doc.form, signers: doc.signers, href: `/business/proposed/${proposal.id}/form.pdf`, who: "business" }) : ""}
+    ${doc && view ? html`${preview(doc, view.shown)}<p class="hint">${view.todo.length ? `The client has ${view.todo.length} ${view.todo.length === 1 ? "thing" : "things"} to answer before they can sign.` : "The client can sign without answering anything."}</p>` : ""}`;
+}
+
+/** What a form is for when it isn't a new document: a revision, or a change order to a signed one. */
+export type Revise = { docId: string; title: string; rev: number; change?: boolean };
+
+export function draftForm(options: { fields: Fields; error?: string; revise?: Revise; mails: boolean }): Html {
+  const { fields, revise } = options;
+  return html`<div class="head">
+      <h1>${revise ? `${revise.change ? "Change" : "Revise"} ${revise.title}` : "New document"}</h1>
+      ${revise ? html`<a class="button quiet" href="/business/d/${revise.docId}">Back</a>` : html`<span class="actions"><a class="button quiet" href="/business/new?sample=1">Fill in a sample</a> <a class="button quiet" href="/business/new?parts=sample">Write it as parts</a></span>`}
+    </div>
+    ${notice("error", options.error)}
+    ${revise?.change ? notice("info", "This document is signed. Change it below and send: the signer sees exactly what changed and signs the change. Until they do, the signed version stands.") : ""}
+    <form method="post" action="${revise ? `/business/d/${revise.docId}/${revise.change ? "change" : "revise"}` : "/business/new"}" class="draft">
+      ${draftFields(fields)}
+      <section class="card">
+        <h2>${revise ? (revise.change ? "Send the change order" : "Send the revision") : "Send"}</h2>
+        ${
+          revise
+            ? html`<label class="field"><span>What changed, in a line</span><input name="note" value="${fields.note ?? ""}" required placeholder="Added the booking form you asked about"></label>
+                <p class="hint">The signer sees this line at the top of the document. If they were at the sign step, they start again from revision ${revise.rev + 1}.</p>`
+            : html`<label class="field"><span>Note for your own record</span><input name="note" value="${fields.note ?? ""}" placeholder="First proposal"></label>`
+        }
+        <p class="hint">${
+          options.mails
+            ? "The signer gets an email with their link. You also get the link to share yourself."
+            : "No mail service is set, so nothing is emailed. You get the link to share yourself."
+        }</p>
+        <p><button name="send" value="1">${revise ? (revise.change ? "Send change order" : "Send revision") : "Send"}</button></p>
+      </section>
+    </form>`;
+}
+
+function describe(line: LogLine, currency: string): string {
+  const d = line.data;
+  switch (line.kind) {
+    case "sent":
+      return `Sent revision 1${d.note ? `: ${d.note}` : ""}`;
+    case "revised":
+      return `Revised to revision ${d.rev}${d.answers ? `, as asked in ask ${d.answers}` : ""}: ${d.note}${d.discards ? ` (version ${d.discards} thrown away)` : ""}`;
+    case "frozen":
+      return `The signer went to sign revision ${d.rev}: version ${d.n} frozen${d.discards ? ` (version ${d.discards} thrown away)` : ""}`;
+    case "code.sent":
+      return d.demo ? "Code shown on screen (demo mode)" : `Code sent to ${d.to}`;
+    case "code.unsent":
+      return `That code could not be delivered: ${d.error}`;
+    case "code.wrong":
+      return `A wrong code was typed, ${d.triesLeft} tries left`;
+    case "signature":
+      return `Signed as "${d.typedName}"${d.ip ? ` from ${d.ip}` : ""}, others still to sign: version ${d.n} sealed so far${d.demo ? " (demo mode, no proof of who signed)" : ""}`;
+    case "signed":
+      return `${d.change ? `Change order ${d.change} signed` : "Signed"}${d.signer ? " by the last signer" : ""} as "${d.typedName}"${d.ip ? ` from ${d.ip}` : ""}: version ${d.n} sealed${d.demo ? " (demo mode, no proof of who signed)" : ""}`;
+    case "change.proposed":
+      return `Change order ${d.k} proposed as revision ${d.rev}${d.answers ? `, as asked in ask ${d.answers}` : ""}: ${d.note}`;
+    case "invoice.sent":
+      return `Invoice ${d.i} sent for ${money(d.amountCents as number, currency)} under version ${d.n}${d.due ? `, due ${d.due}` : ""}${d.note ? `: ${d.note}` : ""}`;
+    case "invoice.voided":
+      return `Invoice ${d.i} voided: ${d.note}`;
+    case "payment.received":
+      return `Payment of ${money(d.amountCents as number, currency)} recorded on invoice ${d.i}${d.note ? `: ${d.note}` : ""}`;
+    case "asked":
+      return `The signer asked for a change (ask ${d.r})${d.draft ? ", written out" : ""}: ${d.text}`;
+    case "ask.replied":
+      return `Replied to ask ${d.r}: ${d.note}`;
+    case "step.done":
+      return `Step "${d.step}" marked done${d.note ? `: ${d.note}` : ""}`;
+    case "step.reopened":
+      return `Step "${d.step}" marked not done`;
+    case "change.withdrawn":
+      return `Change order ${d.k} withdrawn${d.discards ? ` (version ${d.discards} thrown away)` : ""}`;
+    default:
+      return line.kind;
+  }
+}
+
+/** The page for writing a document as parts, the way an agent would. */
+export function jsonForm(options: { json: string; note?: string; problems?: string[]; revise?: Revise; mails: boolean }): Html {
+  const { revise } = options;
+  return html`<div class="head">
+      <h1>${revise ? `${revise.change ? "Change" : "Revise"} ${revise.title}` : "New document from parts"}</h1>
+      ${revise ? html`<a class="button quiet" href="/business/d/${revise.docId}">Back</a>` : html`<a class="button quiet" href="/business/new">Use the proposal form</a>`}
+    </div>
+    ${
+      options.problems?.length
+        ? html`<div class="notice error" role="alert"><p>${options.problems.length === 1 ? "One thing to fix:" : `${options.problems.length} things to fix:`}</p><ul>${options.problems.map((p) => html`<li>${p}</li>`)}</ul></div>`
+        : ""
+    }
+    ${revise?.change ? notice("info", "This document is signed. Change it below and send: the signer sees exactly what changed and signs the change. Until they do, the signed version stands.") : ""}
+    <form method="post" action="${revise ? `/business/d/${revise.docId}/${revise.change ? "change" : "revise"}` : "/business/new"}" class="draft">
+      <section class="card">
+        <h2>The document</h2>
+        <p class="hint">This is what an agent writes: a list of parts from the yesdoc schema. Parts can be a heading, text, a notice, priced lines, a choice, a field to fill in, or a statement to acknowledge. Leave out "id": it is set when you send.</p>
+        <label class="field"><span>Document, as JSON</span><textarea name="json" rows="28" class="code" spellcheck="false" required>${options.json}</textarea></label>
+      </section>
+      <section class="card">
+        <h2>${revise ? (revise.change ? "Send the change order" : "Send the revision") : "Send"}</h2>
+        ${
+          revise
+            ? html`<label class="field"><span>What changed, in a line</span><input name="note" value="${options.note ?? ""}" required></label>`
+            : html`<label class="field"><span>Note for your own record</span><input name="note" value="${options.note ?? ""}"></label>`
+        }
+        <p class="hint">${options.mails ? "The signer gets an email with their link." : "No mail service is set, so nothing is emailed. You get the link to share yourself."}</p>
+        <p><button name="send" value="1">${revise ? (revise.change ? "Send change order" : "Send revision") : "Send"}</button></p>
+      </section>
+    </form>`;
+}
+
+export function businessDoc(options: {
+  draft: Pick<Doc, "title" | "to" | "signers" | "currency">;
+  state: DocState;
+  link: string;
+  /** The total in words, e.g. "$4,200.00 as it starts". */
+  amount: string;
+  /** The signed total, when the document is signed and has priced lines. */
+  signedTotal?: number;
+  
+  lines: LogLine[];
+  check: LogCheck;
+  mails: boolean;
+  /** What the signer asked to change. */
+  asks?: Html;
+  /** Where the signed schedule stands. */
+  due?: Obligations;
+  ok?: string;
+  error?: string;
+}): Html {
+  const { draft, state, lines, check } = options;
+  const id = state.docId;
+  return html`<div class="head">
+      <div>
+        <h1>${draft.title}</h1>
+        <p class="sub">For ${draft.to.name} · revision ${state.rev} · ${options.amount} · ${badge(state.status)}</p>
+      </div>
+      <div class="actions">
+        ${
+          state.status !== "signed"
+            ? html`<a class="button" href="/business/d/${id}/revise">${state.change ? "Revise the change" : "Revise"}</a>`
+            : html`<a class="button" href="/business/d/${id}/change">Propose a change</a>`
+        }
+        ${state.change ? html`<form method="post" action="/business/d/${id}/withdraw"><button class="quiet">Withdraw the change</button></form>` : ""}
+        ${state.signed ? html`<a class="button quiet" href="/d/${id}/sealed.pdf">Sealed PDF, version ${state.signed.n}</a>` : ""}
+      </div>
+    </div>
+    ${notice("ok", options.ok)}${notice("error", options.error)}
+    ${
+      state.change && state.signed
+        ? notice("info", `Change order ${state.change.k} is waiting for the signer. Version ${state.signed.n} stands until they sign it.`)
+        : ""
+    }
+
+    ${options.asks ?? ""}
+
+    <section class="card">
+      <h2>${draft.signers.length > 1 ? "The signers' link" : "The signer's link"}</h2>
+      <p>Anyone with this link can read the document, make the choices you allowed, and go to sign. Signing still needs the code sent to ${draft.signers.map((one) => `${one.name} at ${one.email}`).join(" or ")}${draft.signers.length > 1 ? ", and everyone signs" : ""}.</p>
+      ${
+        state.status === "frozen" && state.version?.signatures.length
+          ? html`<p class="notice info">Signed so far by ${state.version.signatures.map((one) => draft.signers.find((s) => s.id === one.signer)?.name ?? one.signer).join(", ")}. Still to sign: ${stillToSign(draft.signers, state.version).map((one) => one.name).join(", ")}.</p>`
+          : ""
+      }
+      <label class="field"><span>Link for ${draft.signers.map((one) => one.name).join(" and ")}</span><input class="copy" readonly value="${options.link}"></label>
+      <div class="actions">
+        <a class="button quiet" href="/d/${id}">Open it as the signer</a>
+        ${
+          options.mails && state.status !== "signed"
+            ? html`<form method="post" action="/business/d/${id}/send"><button class="quiet">Email the link again</button></form>`
+            : ""
+        }
+      </div>
+    </section>
+
+    ${obligationsList(state, options.due, draft.currency, { business: true, canInvoiceCents: options.signedTotal !== undefined ? Math.max(0, options.signedTotal - state.invoicedCents) : undefined })}
+    ${
+      state.signed
+        ? html`<section class="card">
+            <h2>Invoices and payments</h2>
+            ${
+              state.invoices.length
+                ? billing(state, draft.currency, { business: true, signedTotal: options.signedTotal })
+                : html`<p>Nothing is invoiced yet. An invoice goes out on the same link, as its own sealed PDF. The signed agreement is not touched.</p>`
+            }
+            ${
+              options.signedTotal !== undefined && options.signedTotal - state.invoicedCents <= 0
+                ? html`<p class="hint">The signed total is fully invoiced. To bill more, propose a change.</p>`
+                : html`<form class="bill-new" method="post" action="/business/d/${id}/invoice">
+                    <h3>Send an invoice</h3>
+                    <div class="bill-fields">
+                      <label class="field"><span>Amount (${draft.currency})</span><input name="amount" inputmode="decimal" required value="${options.signedTotal !== undefined ? dollars(options.signedTotal - state.invoicedCents) : ""}"></label>
+                      <label class="field"><span>Due (optional)</span><input name="due" type="date"></label>
+                    </div>
+                    <label class="field"><span>Note to the client (optional)</span><input name="note" maxlength="500" placeholder="Deposit before we order materials"></label>
+                    <p class="hint">${options.signedTotal !== undefined ? `Up to ${money(options.signedTotal - state.invoicedCents, draft.currency)} of the signed total is not invoiced yet. ` : ""}${options.mails ? "The client is emailed that there is an invoice. " : ""}You record the payment here when it arrives; no money moves through this page.</p>
+                    <button>Send the invoice</button>
+                  </form>`
+            }
+          </section>`
+        : ""
+    }
+
+    <section class="card">
+      <h2>Where it has been</h2>
+      ${strip(state.nodes, state.docId)}
+      ${
+        state.status === "frozen" && state.version
+          ? html`<p>The signer is at the sign step with <a href="/d/${id}/v/${state.version.n}.pdf">version ${state.version.n}</a>. Revising now throws that version away.</p>`
+          : ""
+      }
+      ${state.signed ? html`<p>Sealed file: <code class="hash">${state.signed.sealed}</code></p>` : ""}
+    </section>
+
+    <section class="card">
+      <h2>The log</h2>
+      <p class="hint">Every step is a line, and each line's hash covers the one before. This log holds email and network addresses: keep it to yourself.</p>
+      ${
+        check.ok
+          ? html`<p class="notice ok">The chain holds: ${check.length} ${check.length === 1 ? "line" : "lines"}, head <code class="hash">${check.head}</code></p>`
+          : html`<p class="notice error">The chain is broken at line ${check.seq}: ${check.problem}</p>`
+      }
+      <table class="log">
+        <thead><tr><th>#</th><th>When</th><th>What happened</th></tr></thead>
+        <tbody>
+          ${lines.map((line) => html`<tr><td>${line.seq}</td><td>${when(line.at)}</td><td>${describe(line, draft.currency)}</td></tr>`)}
+        </tbody>
+      </table>
+    </section>`;
+}
+
+// The signer's side.
+
+/** An uploaded form shown on the page: the pages themselves, with each signer's places marked. */
+export function formBlock(o: { form: NonNullable<Doc["form"]>; signers: Doc["signers"]; href: string; who?: "reader" | "business" }): Html {
+  const pages = [...new Set(o.form.places.map((place) => place.page))].sort((a, b) => a - b);
+  const count = (id: string) => o.form.places.filter((place) => place.signer === id).length;
+  return html`<section class="form-block" id="form">
+    <h2>${o.who === "business" ? "The form they sign" : "The form you sign"}</h2>
+    <p>${o.form.name ? html`<strong>${o.form.name}</strong>. ` : ""}This is the agreement: its own pages, unchanged. Signing puts each person's signature, initials and date where they are marked on ${pages.length === 1 ? `page ${pages[0]}` : `pages ${pages.join(", ")}`}, and adds a signing certificate at the end.</p>
+    <ul class="form-places">${o.signers.map((signer) => html`<li>${signer.name}: ${count(signer.id)} ${count(signer.id) === 1 ? "place" : "places"}</li>`)}</ul>
+    <div class="form-pages" data-form="${o.href}" aria-label="The form's pages"><noscript><p><a href="${o.href}">Open the form</a> to read it.</p></noscript></div>
+    <p><a class="button quiet" href="${o.href}" target="_blank" rel="noopener">Open the form (PDF)</a></p>
+    ${o.who === "business" ? "" : html`<p class="hint">Below, ${"in plain words"}: what the sender says the form agrees to. If the two ever differ, the form is what you sign.</p>`}
+  </section>`;
+}
+
+function docHeader(doc: Pick<Doc, "title" | "from" | "to" | "date">, sub: string): Html {
+  return html`<header class="doc-head">
+    <p class="from">${doc.from.name}</p>
+    <h1>${doc.title}</h1>
+    <p class="sub">${doc.date} · for ${doc.to.name} · ${sub}</p>
+  </header>`;
+}
+
+const hasLines = (doc: { parts: { kind: string }[] }) => doc.parts.some((part) => part.kind === "lines");
+
+/** What the live page was handed by the service's preview. */
+export type Shown = { shown: ShownDoc; answers: Answers; problems: Problem[]; todo: Problem[] };
+
+export function livePage(options: {
+  doc: Doc;
+  state: DocState;
+  view: Shown;
+  /** What changed since the revision the reader last read, when there is one. */
+  changed?: { from: number; to: number; changes: Change[]; notes: { rev: number; at: string; note: string }[]; returning: boolean };
+  /** A change order to the signed version, waiting for the reader. */
+  order?: { k: number; since: number; changes: Change[]; notes: { rev: number; at: string; note: string }[]; wasTotalCents: number };
+  /** Where this document is served as data. */
+  dataUrl?: string;
+  error?: string;
+  info?: string;
+  /** The reader tried to continue: what is still to answer is shown as wrong, not just as left to do. */
+  pressed?: boolean;
+  /** The reader's own assistant: what goes above the document, and its notes beside a part. Never the sender's. */
+  assistant?: { panel: Html; beside: (partId: string) => Html | undefined };
+  /** The reader's asks for a change, and the way to ask. */
+  asks?: Html;
+}): Html {
+  const { doc, state, view } = options;
+  const { shown, answers } = view;
+  const currency = doc.currency;
+  const { order } = options;
+  // A change order is always set against the signed version, whatever the reader last saw.
+  const changed = order ? undefined : options.changed;
+  const marks = new Map<string, "New" | "Changed">();
+  for (const change of (order ?? changed)?.changes ?? [])
+    if (change.change !== "removed" && marks.get(change.at) !== "New") marks.set(change.at, change.change === "added" ? "New" : "Changed");
+  /** A small flag on a part or line that is new or different in this revision. */
+  const mark = (id: string) => (marks.has(id) ? html` <em class="changed">${marks.get(id)}</em>` : html``);
+  const kept = new Map(shown.parts.flatMap((part) => (part.kind === "lines" ? part.lines : [])).map((line) => [line.id, line]));
+  const refused = new Map(view.problems.map((p) => [p.at, p.problem]));
+  const left = new Set(view.todo.map((p) => p.at));
+  const lastLines = doc.parts.findLast((part) => part.kind === "lines");
+  const seen = new Set<string>();
+
+  /** What is wrong with an answer, under the part it belongs to. */
+  const wrong = (at: string, todo: string) =>
+    refused.has(at)
+      ? html`<p class="problem" role="alert">${refused.get(at)}</p>`
+      : options.pressed && left.has(at)
+        ? html`<p class="problem" role="alert">${todo}</p>`
+        : html``;
+
+  const amount = (id: string, qty: number, unitCents: number) => {
+    const line = kept.get(id);
+    return html`<span class="amount ${line ? "" : "off"}">${money(line ? line.cents : qty * unitCents, currency)}</span>`;
+  };
+  type Item = Extract<Doc["parts"][number], { kind: "lines" }>["items"][number];
+  const detail = (item: Item) => {
+    const qty = kept.get(item.id)?.qty ?? item.qty;
+    const each = `${money(item.unitCents, currency)} each`;
+    if (item.qtyRange)
+      return html`<span class="detail"><label>How many${item.unit ? html` ${item.unit}` : ""}
+        <input type="number" name="qty.${item.id}" value="${qty}" min="${item.qtyRange.min}" max="${item.qtyRange.max}" step="1" inputmode="numeric"></label>
+        <span>${item.qtyRange.min} to ${item.qtyRange.max}, ${each}</span>${wrong(`qty.${item.id}`, "")}</span>`;
+    return item.qty === 1 && !item.unit ? html`` : html`<span class="detail">${item.qty}${item.unit ? ` ${item.unit}` : ""} at ${each}</span>`;
+  };
+  const allItems = doc.parts.flatMap((part) => (part.kind === "lines" ? part.items : []));
+  const features = (item: Item) => (item.features?.length ? html`<ul class="features">${item.features.map((point) => html`<li>${point}</li>`)}</ul>` : html``);
+  const row = (item: Item) => {
+    const kind = item.kind ?? "fixed";
+    const qty = kept.get(item.id)?.qty ?? item.qty;
+    if (kind === "fixed")
+      return html`<li class="item">
+        <span class="what"><span class="text">${item.text}${mark(item.id)}</span>${detail(item)}${features(item)}</span>
+        ${amount(item.id, qty, item.unitCents)}
+      </li>`;
+    if (kind === "optional")
+      return html`<li class="item pick">
+        <span class="what"><label class="tick"><input type="checkbox" name="on.${item.id}" value="1" ${kept.has(item.id) ? html`checked` : ""}> <span class="text">${item.text}</span> <em>optional</em>${mark(item.id)}</label>${detail(item)}${features(item)}</span>
+        ${amount(item.id, qty, item.unitCents)}
+      </li>`;
+    const group = item.group ?? "";
+    if (seen.has(group)) return html``;
+    seen.add(group);
+    const choices = allItems.filter((other) => other.kind === "choice" && other.group === group);
+    // Lines that list what they include are laid side by side, to compare.
+    if (choices.some((choice) => choice.features?.length))
+      return html`<li class="item group compare">
+        <fieldset>
+          <legend>${group}: pick one</legend>
+          <div class="cards">
+            ${choices.map(
+              (choice) => html`<label class="card-pick ${kept.has(choice.id) ? "picked" : ""}">
+                <span class="card-top"><input type="radio" name="group.${group}" value="${choice.id}" ${kept.has(choice.id) ? html`checked` : ""}> <span class="text">${choice.text}</span>${mark(choice.id)}</span>
+                ${amount(choice.id, kept.get(choice.id)?.qty ?? choice.qty, choice.unitCents)}
+                ${choice.features?.length ? html`<ul class="features">${choice.features.map((point) => html`<li>${point}</li>`)}</ul>` : ""}
+                ${detail(choice)}
+              </label>`,
+            )}
+          </div>
+        </fieldset>
+      </li>`;
+    return html`<li class="item group">
+      <fieldset>
+        <legend>${group}: pick one</legend>
+        <ul>
+          ${choices.map(
+            (choice) => html`<li class="item pick">
+              <span class="what"><label class="tick"><input type="radio" name="group.${group}" value="${choice.id}" ${kept.has(choice.id) ? html`checked` : ""}> <span class="text">${choice.text}</span>${mark(choice.id)}</label>${detail(choice)}</span>
+              ${amount(choice.id, kept.get(choice.id)?.qty ?? choice.qty, choice.unitCents)}
+            </li>`,
+          )}
+        </ul>
+      </fieldset>
+    </li>`;
+  };
+  const taxRate = ((doc.tax?.bps ?? 0) / 100).toFixed(2).replace(/\.?0+$/, "");
+  const totals = html`<div id="totals" aria-live="polite">
+    <dl class="totals">
+      <div><dt>Subtotal</dt><dd>${money(shown.subtotalCents, currency)}</dd></div>
+      ${doc.tax ? html`<div><dt>${doc.tax.label ?? "Tax"} (${taxRate}%)</dt><dd>${money(shown.taxCents, currency)}</dd></div>` : ""}
+      <div class="total"><dt>Total${currency === "CAD" || currency === "USD" ? ` (${currency})` : ""}</dt><dd>${money(shown.totalCents, currency)}</dd></div>
+    </dl>
+  </div>`;
+
+  const parts = doc.parts.map((part) => {
+    switch (part.kind) {
+      case "heading":
+        return html`<h2 class="part-heading">${part.text}${mark(part.id)}</h2>`;
+      case "text":
+        return html`<div class="part-text ${marks.has(part.id) ? "flagged" : ""}">${marks.has(part.id) ? html`<p class="flag">${mark(part.id)}</p>` : ""}${paragraphs(part.text)}</div>`;
+      case "notice":
+        return html`<p class="required-notice">${part.text}${mark(part.id)}</p>`;
+      case "lines":
+        return html`${part.title ? html`<h3 class="lines-title">${part.title}</h3>` : ""}
+          <ul class="items">${part.items.map(row)}</ul>
+          ${part === lastLines ? totals : ""}`;
+      case "choice": {
+        const picked = answers.choice?.[part.id] ?? part.picked;
+        const at = `choice.${part.id}`;
+        return html`<fieldset class="ask ${left.has(at) ? "open" : ""}" id="p-${part.id}">
+          <legend>${part.ask}${mark(part.id)}</legend>
+          ${part.options.map(
+            (option) => html`<label class="tick"><input type="radio" name="choice.${part.id}" value="${option.id}" ${picked === option.id ? html`checked` : ""} required> <span class="text">${option.text}</span></label>`,
+          )}
+          ${wrong(at, "Pick one to continue.")}
+        </fieldset>`;
+      }
+      case "field": {
+        const at = `field.${part.id}`;
+        const value = answers.field?.[part.id] ?? "";
+        const needed = part.required !== false;
+        const name = `field.${part.id}`;
+        const control =
+          part.type === "text"
+            ? (part.maxLength ?? 2000) > 120
+              ? html`<textarea name="${name}" rows="3" maxlength="${part.maxLength ?? 2000}" ${needed ? html`required` : ""}>${value}</textarea>`
+              : html`<input name="${name}" value="${value}" maxlength="${part.maxLength ?? 2000}" ${needed ? html`required` : ""}>`
+            : part.type === "number"
+              ? html`<input type="number" name="${name}" value="${value}" step="1" inputmode="numeric" ${part.min !== undefined ? html`min="${part.min}"` : ""} ${part.max !== undefined ? html`max="${part.max}"` : ""} ${needed ? html`required` : ""}>`
+              : html`<input type="date" name="${name}" value="${value}" ${part.min ? html`min="${part.min}"` : ""} ${part.max ? html`max="${part.max}"` : ""} ${needed ? html`required` : ""}>`;
+        return html`<div class="ask ${left.has(at) ? "open" : ""}" id="p-${part.id}">
+          <label class="field"><span>${part.ask}${needed ? "" : html` <em>optional</em>`}${mark(part.id)}</span>${control}</label>
+          ${wrong(at, "Fill this in to continue.")}
+        </div>`;
+      }
+      case "acknowledge": {
+        const at = `ack.${part.id}`;
+        return html`<div class="ask ack ${left.has(at) ? "open" : ""}" id="p-${part.id}">
+          <label class="check"><input type="checkbox" name="ack.${part.id}" value="1" ${answers.ack?.[part.id] ? html`checked` : ""} required> <span>${part.text}${mark(part.id)}</span></label>
+          ${wrong(at, "Tick this to continue.")}
+        </div>`;
+      }
+      case "schedule": {
+        const settled = shown.parts.find((one) => one.id === part.id);
+        return html`<div class="schedule ${marks.has(part.id) ? "flagged" : ""}" id="s-${part.id}">${marks.has(part.id) ? html`<p class="flag">${mark(part.id)}</p>` : ""}${scheduleTable(part.title, settled?.kind === "schedule" ? settled.steps : [], currency, mark)}</div>`;
+      }
+    }
+  });
+  // A part with notes from the reader's assistant is laid out with them beside it.
+  const noted = doc.parts.map((part) => options.assistant?.beside(part.id));
+  // A part with a "when" sits in its own box, hidden and switched off (so it asks nothing) while the "when" doesn't hold.
+  const away = new Set(shown.parts.flatMap((part) => (part.hidden ? [part.id] : [])));
+  const boxed = parts.map((drawn, i) => {
+    const part = doc.parts[i]!;
+    if (!("when" in part) || !part.when) return drawn;
+    const off = away.has(part.id);
+    return html`<div class="when" id="w-${part.id}" ${off ? html`hidden` : ""}><fieldset class="when-box" ${off ? html`disabled` : ""}>${drawn}</fieldset></div>`;
+  });
+  const laid = boxed.map((drawn, i) => (noted[i] ? html`<div class="noted" id="note-${doc.parts[i]!.id}"><div class="noted-part">${drawn}</div>${noted[i]}</div>` : drawn));
+  // A change order asks for its signature right under the last thing it changes: the same document, the change marked in place, one button.
+  const touched = (part: Doc["parts"][number]) => marks.has(part.id) || (part.kind === "lines" && part.items.some((item) => marks.has(item.id)));
+  const agreeAt = order ? doc.parts.findLastIndex(touched) : -1;
+  const agree = order
+    ? html`<section class="agree-change" id="change" aria-label="Change order ${order.k}">
+        <p><strong>${doc.from.name} is asking to change what you signed.</strong> ${order.notes.map((n) => n.note).join(" ")}</p>
+        ${
+          order.changes.length
+            ? html`<ul class="changes">${order.changes.map((c) => html`<li class="${c.change}">${c.say}</li>`)}</ul>`
+            : html`<p>Nothing in the document itself reads differently.</p>`
+        }
+        ${hasLines(doc) ? html`<p>The total you signed was <strong>${money(order.wasTotalCents, currency)}</strong>. With the change it is <strong>${money(shown.totalCents, currency)}</strong>.</p>` : ""}
+        <div class="agree-row">
+          <p>Nothing changes unless you agree. Until then, <a href="/d/${state.docId}/signed/${order.since}.pdf">version ${order.since}, which you signed</a>, stands.</p>
+          <button formmethod="post" formaction="/d/${state.docId}/freeze">Agree and sign</button>
+        </div>
+      </section>`
+    : html``;
+  if (order) laid.splice(agreeAt + 1, 0, agree);
+  const canPick = allItems.some((item) => (item.kind ?? "fixed") !== "fixed" || item.qtyRange);
+  const asks = doc.parts.filter((part) => part.kind === "choice" || part.kind === "field" || part.kind === "acknowledge").length;
+  const todo = view.todo.length;
+
+  return html`<article class="paper ${noted.some(Boolean) ? "has-notes" : ""}">
+    ${docHeader(doc, order ? `change order ${order.k}` : state.rev > 1 ? `revision ${state.rev}` : "not signed yet")}
+    ${options.assistant?.panel ?? ""}
+    ${doc.form ? formBlock({ form: doc.form, signers: doc.signers, href: `/d/${state.docId}/form.pdf` }) : ""}
+    ${
+      changed
+        ? html`<section class="notice info whats-new" aria-label="What changed">
+            <p><strong>${changed.returning ? "This changed since you last looked." : html`Revised ${when(changed.notes.at(-1)?.at ?? state.head.at)}.`}</strong>
+              ${changed.notes.length === 1 ? html`${doc.from.name} says: ${changed.notes[0]!.note}` : ""}</p>
+            ${changed.notes.length > 1 ? html`<p>${doc.from.name} says:</p><ul class="said">${changed.notes.map((n) => html`<li>${n.note}</li>`)}</ul>` : ""}
+            ${
+              changed.changes.length
+                ? html`<ul class="changes">${changed.changes.map((c) => html`<li class="${c.change}">${c.say}</li>`)}</ul>`
+                : html`<p>Nothing in the document itself reads differently.</p>`
+            }
+          </section>`
+        : ""
+    }
+    ${notice("info", options.info)}${notice("error", options.error)}
+    <form method="get" action="/d/${state.docId}" id="picks" data-live>
+      <input type="hidden" name="picked" value="1">
+      <input type="hidden" name="rev" value="${state.rev}">
+      ${laid}
+      ${canPick ? html`<p class="update"><button class="quiet" data-update formnovalidate>Update the total</button></p>` : ""}
+      ${
+        order
+          ? ""
+          : html`<div class="next">
+        <div>
+          <p id="todo" aria-live="polite">${
+            asks === 0
+              ? ""
+              : todo === 0
+                ? html`<strong>Everything is answered.</strong> `
+                : html`<strong>${todo} ${todo === 1 ? "thing" : "things"} left to answer</strong> before you can continue. `
+          }</p>
+          <p>${canPick && asks === 0 ? "Happy with your choices? " : ""}You sign right here, on this page, and you can change an answer until you do. Nothing is signed until you enter a code and sign.</p>
+        </div>
+        <button formmethod="post" formaction="/d/${state.docId}/freeze">Continue to sign</button>
+      </div>`
+      }
+    </form>
+    ${options.asks ?? ""}
+    ${
+      state.invoices.length
+        ? html`<section class="billing">
+            <h2>Invoices and payments</h2>
+            ${billing(state, doc.currency)}
+          </section>`
+        : ""
+    }
+    ${options.dataUrl ? html`<p class="hint for-ai">Using an AI assistant? It can read this document, and what changed, as data at <a href="${options.dataUrl}">${options.dataUrl}</a>. Only share the link with an assistant you trust: anyone with it can read the document.</p>` : ""}
+  </article>`;
+}
+
+/** A frozen version drawn on the page the way the reader left it: the same
+ * parts in the same places as the live page, with the answers in ink. With
+ * `changeHref`, each answer has a way back to change it. */
+function settled(frozen: FrozenDoc, changeHref?: string, changes: Change[] = []): Html {
+  const currency = frozen.currency;
+  const marks = new Map<string, "New" | "Changed">();
+  for (const one of changes) if (one.change !== "removed" && marks.get(one.at) !== "New") marks.set(one.at, one.change === "added" ? "New" : "Changed");
+  const mark = (id: string) => (marks.has(id) ? html` <em class="changed">${marks.get(id)}</em>` : html``);
+  const change = (id?: string) => (changeHref ? html` <a class="change-answer" href="${changeHref}${id ? `#p-${id}` : ""}">Change</a>` : html``);
+  const lastLines = frozen.parts.findLast((part) => part.kind === "lines");
+  const taxRate = (frozen.taxBps / 100).toFixed(2).replace(/\.?0+$/, "");
+  const totals = html`<dl class="totals">
+    <div><dt>Subtotal</dt><dd>${money(frozen.subtotalCents, currency)}</dd></div>
+    ${frozen.taxBps > 0 || frozen.taxLabel ? html`<div><dt>${frozen.taxLabel ?? "Tax"} (${taxRate}%)</dt><dd>${money(frozen.taxCents, currency)}</dd></div>` : ""}
+    <div class="total"><dt>Total${currency === "CAD" || currency === "USD" ? ` (${currency})` : ""}</dt><dd>${money(frozen.totalCents, currency)}</dd></div>
+  </dl>`;
+  return html`${frozen.parts.map((part) => {
+    switch (part.kind) {
+      case "heading":
+        return html`<h2 class="part-heading">${part.text}${mark(part.id)}</h2>`;
+      case "text":
+        return html`<div class="part-text ${marks.has(part.id) ? "flagged" : ""}">${marks.has(part.id) ? html`<p class="flag">${mark(part.id)}</p>` : ""}${paragraphs(part.text)}</div>`;
+      case "notice":
+        return html`<p class="required-notice">${part.text}${mark(part.id)}</p>`;
+      case "lines":
+        return html`${part.title ? html`<h3 class="lines-title">${part.title}</h3>` : ""}
+          <ul class="items">
+            ${part.lines.map(
+              (line) => html`<li class="item">
+                <span class="what"><span class="text">${line.text}${mark(line.id)}</span>${line.qty === 1 && !line.unit ? "" : html`<span class="detail">${line.qty}${line.unit ? ` ${line.unit}` : ""} at ${money(line.unitCents, currency)} each</span>`}${line.features?.length ? html`<ul class="features">${line.features.map((point) => html`<li>${point}</li>`)}</ul>` : ""}</span>
+                <span class="amount">${money(line.cents, currency)}</span>
+              </li>`,
+            )}
+            ${part.left.map((line) => html`<li class="item left-off"><span class="what"><span class="text">${line.text}</span></span><span class="amount">not taken</span></li>`)}
+          </ul>
+          ${part.left.length && changeHref ? html`<p class="hint">${change()} what you picked</p>` : ""}
+          ${part === lastLines ? totals : ""}`;
+      case "choice":
+        return html`<div class="ask answered">
+          <p class="asked"><span>${part.ask}${mark(part.id)}</span>${change(part.id)}</p>
+          <p class="answer">${part.picked.text}</p>
+          ${part.left.length ? html`<p class="hint">Not chosen: ${part.left.map((option) => option.text).join("; ")}</p>` : ""}
+        </div>`;
+      case "field":
+        return html`<div class="ask answered">
+          <p class="asked"><span>${part.ask}${mark(part.id)}</span>${change(part.id)}</p>
+          ${part.value === undefined ? html`<p class="hint">Left blank</p>` : html`<p class="answer">${String(part.value)}</p>`}
+        </div>`;
+      case "acknowledge":
+        return html`<div class="ask answered ack">
+          <p class="answer ticked"><span>${part.text}${mark(part.id)}</span>${change(part.id)}</p>
+        </div>`;
+      case "schedule":
+        return html`<div class="schedule">${scheduleTable(part.title, part.steps, currency, mark)}</div>`;
+    }
+  })}`;
+}
+
+export function signPage(options: {
+  frozen: FrozenDoc;
+  state: DocState;
+  consent: string;
+  challengeId?: string;
+  expiresAt?: string;
+  demoCode?: string;
+  typedName?: string;
+  mark?: string;
+  error?: string;
+  info?: string;
+  /** What the reader's own assistant flagged, shown once more before they sign. */
+  assistant?: Html;
+  /** For a change order: what it changes, so each change is marked where it is. */
+  changes?: Change[];
+}): Html {
+  const { frozen, state } = options;
+  const id = state.docId;
+  const n = frozen.n;
+  const done = state.version?.signatures ?? [];
+  const pending = stillToSign(frozen.signers, state.version);
+  const nameOf = (signerId: string) => frozen.signers.find((one) => one.id === signerId)?.name ?? signerId;
+  // Who the code on screen was sent for, or who is left when only one is.
+  const coded = options.challengeId ? state.codeFor[options.challengeId] : undefined;
+  const signer = frozen.signers.find((one) => one.id === coded) ?? (pending.length === 1 ? pending[0] : undefined);
+  const to = maskEmail(signer?.email ?? "");
+  const several = frozen.signers.length > 1;
+  const pdf = `/d/${id}/v/${n}.pdf`;
+  const order = frozen.change;
+  return html`<article class="paper">
+    ${docHeader(frozen, order ? `change order ${order.k}, ready to sign` : "ready to sign")}
+    ${options.assistant ?? ""}
+    ${frozen.form ? formBlock({ form: frozen.form, signers: frozen.signers, href: `/d/${id}/form.pdf` }) : ""}
+    ${settled(frozen, `/d/${id}?edit=1`, options.changes)}
+    <section class="sign-here" id="sign">
+      <h2>${order ? `Sign change order ${order.k}` : "Sign"}</h2>
+      ${
+        order
+          ? html`<div class="agree-change">
+              <p><strong>${frozen.from.name} is asking to change what you signed.</strong> ${order.note}</p>
+              ${order.changes.length ? html`<ul class="changes">${order.changes.map((say) => html`<li>${say}</li>`)}</ul>` : html`<p>Nothing in the document itself reads differently.</p>`}
+              ${hasLines(frozen) ? html`<p>The total you signed was <strong>${money(order.wasTotalCents, frozen.currency)}</strong>. With the change it is <strong>${money(frozen.totalCents, frozen.currency)}</strong>.</p>` : ""}
+              <p>Nothing changes unless you sign this. Until then, <a href="/d/${id}/signed/${order.since}.pdf">version ${order.since}, which you signed</a>, stands.</p>
+            </div>`
+          : ""
+      }
+      ${notice("info", options.info)}${notice("error", options.error)}
+      ${
+        done.length
+          ? html`<ul class="signed-so-far">${done.map((one) => html`<li><strong>${nameOf(one.signer)}</strong> signed ${when(one.at)}.</li>`)}</ul>
+              <p>Still to sign: ${pending.map((one) => one.name).join(", ")}. Everyone signs the document exactly as it reads above.</p>`
+          : several
+            ? html`<p>${frozen.signers.length} people sign this: ${frozen.signers.map((one) => one.name).join(", ")}. Each gets their own code and signs the same document.</p>`
+            : ""
+      }
+      ${
+        options.challengeId
+          ? html`<p>A code was sent${several && signer ? html` for <strong>${signer.name}</strong>` : ""} to <strong>${to}</strong>. It works for 10 minutes and only for the document as it reads above.</p>
+              ${
+                options.demoCode
+                  ? html`<p class="notice demo">Demo mode: your code is <strong class="code">${options.demoCode}</strong>. On a real install it arrives by email.</p>`
+                  : ""
+              }
+              <form method="post" action="/d/${id}/code"><input type="hidden" name="n" value="${n}">${signer ? html`<input type="hidden" name="signer" value="${signer.id}">` : ""}<button class="link">Send a new code</button></form>
+              <form method="post" action="/d/${id}/sign" id="sign-form">
+                <input type="hidden" name="challenge" value="${options.challengeId}">
+                <label class="field code-field"><span>Code</span><input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,8}" maxlength="8" required></label>
+                <label class="field"><span>Your full name</span><input name="name" autocomplete="name" value="${options.typedName ?? ""}" maxlength="200" required></label>
+                <div class="field">
+                  <span id="pad-label">Draw your signature</span>
+                  <canvas class="pad" width="1000" height="300" data-pad aria-labelledby="pad-label" tabindex="0"></canvas>
+                  <input type="hidden" name="mark" value="${options.mark ?? ""}">
+                  <noscript><p class="notice error">Drawing a signature needs JavaScript. Turn it on to sign.</p></noscript>
+                  <p><button type="button" class="link" data-clear>Clear and draw again</button></p>
+                </div>
+                <label class="check agree"><input type="checkbox" name="agree" value="1" required> <span>${options.consent}</span></label>
+                <p><button>${order ? `Sign change order ${order.k}` : "Sign"}</button></p>
+              </form>`
+          : signer
+            ? html`<p>To sign, we send a one-time code to <strong>${to}</strong>, the address ${frozen.from.name} set for ${signer.name}. You type it here with your name and draw your signature.</p>
+              <form method="post" action="/d/${id}/code"><input type="hidden" name="n" value="${n}"><input type="hidden" name="signer" value="${signer.id}"><button>Send me a code</button></form>`
+            : html`<form method="post" action="/d/${id}/code"><input type="hidden" name="n" value="${n}">
+                <fieldset class="field"><legend>Who is signing now?</legend>
+                  ${pending.map((one, at) => html`<label class="check"><input type="radio" name="signer" value="${one.id}" ${at === 0 ? "checked" : ""} required> <span>${one.name}, code to ${maskEmail(one.email)}</span></label>`)}
+                </fieldset>
+                <p>We send a one-time code to the address ${frozen.from.name} set for that person. You type it here with your name and draw your signature.</p>
+                <p><button>Send me a code</button></p>
+              </form>`
+      }
+      <p class="hint">${done.length ? "" : html`Your answers are above, and you can still <a href="/d/${id}?edit=1">change them</a>. `} What you sign is this document as it reads here. The sealed copy is <a href="${pdf}" target="_blank" rel="noopener">a PDF printout of it</a>.</p>
+    </section>
+  </article>`;
+}
+
+export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSigned: boolean; signedBy?: string[]; asks?: Html; due?: Obligations }): Html {
+  const { frozen, state } = options;
+  const signed = state.signed!;
+  const pdf = `/d/${state.docId}/sealed.pdf`;
+  return html`<article class="paper">
+    ${docHeader(frozen, `version ${signed.n}, signed`)}
+    <p class="notice ok"><strong>${options.justSigned ? "Signed. Thank you." : frozen.change ? `Change order ${frozen.change.k} is signed.` : "This document is signed."}</strong> ${frozen.change ? `Version ${signed.n} replaces version ${frozen.change.since}. It` : `Version ${signed.n}`} was signed ${when(signed.at)}${hasLines(frozen) ? ` for a total of ${money(frozen.totalCents, frozen.currency)}` : ""}.</p>
+    ${obligationsList(state, options.due, frozen.currency)}
+    ${settled(frozen)}
+    <section class="signed-by">
+      ${(options.signedBy?.length ? options.signedBy : frozen.signers.map((one) => one.name)).map((name) => html`<p class="sig">${name}</p>`)}
+      <p>Signed ${when(signed.at)} · <a href="${pdf}">Sealed PDF, version ${signed.n}</a></p>
+      ${
+        frozen.change
+          ? html`<div class="agreed-change">
+              <p><strong>Change order ${frozen.change.k}, agreed ${when(signed.at)}.</strong> ${frozen.change.note}</p>
+              ${frozen.change.changes.length ? html`<ul class="changes">${frozen.change.changes.map((say) => html`<li>${say}</li>`)}</ul>` : ""}
+              <p class="hint">Before it, <a href="/d/${state.docId}/signed/${frozen.change.since}.pdf">version ${frozen.change.since}</a> was the agreement.</p>
+            </div>`
+          : ""
+      }
+    </section>
+    ${options.asks ?? ""}
+    ${
+      state.invoices.length
+        ? html`<section class="billing">
+            <h2>Invoices and payments</h2>
+            ${billing(state, frozen.currency, { signedTotal: hasLines(frozen) ? frozen.totalCents : undefined })}
+          </section>`
+        : ""
+    }
+    <p class="hint">The sealed PDF is a printout of this document with a signature page. Keep a copy: any change to the file after sealing shows as a broken seal.</p>
+    <p class="actions">
+      <a class="button" href="${pdf}?download=1">Download the sealed PDF</a>
+      <a class="button quiet" href="/check">Check a PDF</a>
+    </p>
+    <h2>Where it has been</h2>
+    ${strip(state.nodes, state.docId)}
+  </article>`;
+}
+
+export function checkPage(options: { certificate: string; sealedBy: string }): Html {
+  return html`<section class="card narrow" id="check" data-certificate="${options.certificate}">
+    <h1>Check a sealed PDF</h1>
+    <p>Pick a PDF and your browser checks its seal. The file stays on your device: only its fingerprint (a SHA-256 hash) is sent, to ask whether ${options.sealedBy} sealed it.</p>
+    <label class="drop"><span>Choose a PDF, or drop one here</span><input type="file" accept="application/pdf,.pdf" data-file></label>
+    <noscript><p class="notice error">Checking a file in your browser needs JavaScript.</p></noscript>
+    <div id="result" aria-live="polite"></div>
+    <details>
+      <summary>What the two answers mean</summary>
+      <p><strong>The seal in the file</strong> is checked by your browser alone. A pass means the file is byte for byte what was sealed. It is the answer that doesn't depend on this site.</p>
+      <p><strong>What this install says</strong> only shows that this install still has a record of sealing that exact file. It gives the version and the time, never names or contents.</p>
+      <p>This install's seal certificate has the SHA-256 fingerprint <code class="hash">${options.certificate}</code>. Each install makes its own certificate, so a PDF reader shows the sealer as unknown. A seal makes a file tamper-evident. It does not prove who signed, and it does not make a document legally binding.</p>
+    </details>
+  </section>`;
+}
+
+/** The business uploads a PDF form for its assistant to send for signing. */
+export function uploadPage(o: { mcpUrl?: string }): Html {
+  return html`<div class="head"><h1>Upload a form</h1><a class="button quiet" href="/business">Back</a></div>
+    <section class="card narrow">
+      <p>Upload a PDF agreement or form you already use. It is kept exactly as it is: people sign on its own pages, and a signing certificate is added at the end.</p>
+      <p class="hint">In ChatGPT you can attach the PDF in the chat instead, and it hands it over itself. Use this page when your assistant can't.</p>
+      <form data-upload>
+        <label class="field"><span>The form, as a PDF (up to 4 MB here)</span><input type="file" accept="application/pdf,.pdf" required></label>
+        <p><button>Upload</button></p>
+      </form>
+      <div data-result aria-live="polite"></div>
+    </section>`;
+}

@@ -1,0 +1,265 @@
+// The checker and the published JSON schema must agree. Every sample here goes
+// through both: `check` in this package, and the schema file through Ajv, an
+// independent JSON Schema validator.
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import test from "node:test";
+
+import { check, checkAnswers, hidden, isDoc, settleSchedule, type Doc } from "../src/index.ts";
+
+const require = createRequire(import.meta.url);
+const Ajv2020 = require("ajv/dist/2020");
+const schema = JSON.parse(readFileSync(new URL("../yesdoc.schema.json", import.meta.url), "utf8"));
+const ajv = new Ajv2020({ allErrors: true });
+const bySchema: (value: unknown) => boolean = ajv.compile(schema);
+
+const good = (): Doc => ({
+  yesdoc: 1,
+  id: "listing-12-elm",
+  title: "Listing proposal: 12 Elm Street",
+  from: { name: "Dana Okafor Realty", email: "dana@example.com" },
+  to: { name: "Sam Rivera" },
+  date: "2026-12-01",
+  currency: "CAD",
+  tax: { bps: 500, label: "GST" },
+  parts: [
+    { kind: "heading", id: "h-plan", text: "Marketing plan" },
+    { kind: "text", id: "intro", text: "Here is how I would bring 12 Elm Street to market." },
+    {
+      kind: "lines",
+      id: "marketing",
+      title: "Marketing",
+      items: [
+        { id: "photos", text: "Photography", qty: 1, unitCents: 45000 },
+        { id: "pkg-basic", text: "Standard listing package", qty: 1, unitCents: 0, kind: "choice", group: "package", on: true },
+        { id: "pkg-plus", text: "Premium package with video", qty: 1, unitCents: 120000, kind: "choice", group: "package" },
+        { id: "staging", text: "Staging", qty: 2, unit: "rooms", unitCents: 30000, kind: "optional", qtyRange: { min: 1, max: 6 } },
+      ],
+    },
+    {
+      kind: "choice",
+      id: "open-house",
+      ask: "Open house in the first week?",
+      options: [
+        { id: "yes", text: "Yes" },
+        { id: "no", text: "No" },
+      ],
+    },
+    { kind: "field", id: "list-date", ask: "When would you like to list?", type: "date", min: "2026-12-08" },
+    { kind: "field", id: "lockbox", ask: "How many keys can you leave?", type: "number", min: 1, max: 5, required: false },
+    { kind: "field", id: "notes", ask: "Anything I should know about the house?", type: "text", required: false, maxLength: 500 },
+    { kind: "notice", id: "cooling-off", text: "You may cancel within 10 days." },
+    { kind: "acknowledge", id: "ack-fee", text: "I understand the fee is due on closing." },
+  ],
+  signers: [{ id: "s1", name: "Sam Rivera", email: "sam@example.com" }],
+});
+
+/** A copy of the good document with one thing changed. */
+function bad(change: (doc: any) => void): unknown {
+  const doc = structuredClone(good());
+  change(doc);
+  return doc;
+}
+
+test("a good document passes both the checker and the schema", () => {
+  assert.deepEqual(check(good()), []);
+  assert.equal(isDoc(good()), true);
+  assert.equal(bySchema(good()), true, JSON.stringify(ajv.errors));
+});
+
+// Wrong in a way JSON Schema can say: the checker and the schema both refuse.
+const refusedByBoth: [string, (doc: any) => void, RegExp][] = [
+  ["no title", (d) => delete d.title, /missing "title"/],
+  ["wrong version", (d) => (d.yesdoc = 2), /schema version/],
+  ["a key nobody knows", (d) => (d.total = 100), /no key "total"/],
+  ["a blank title", (d) => (d.title = "  "), /not empty/],
+  ["a date in words", (d) => (d.date = "Dec 1"), /YYYY-MM-DD/],
+  ["a lowercase currency", (d) => (d.currency = "cad"), /three capital letters/],
+  ["tax as a percent", (d) => (d.tax.bps = 5.5), /500 for 5%/],
+  ["no signers", (d) => (d.signers = []), /1 to 20 people/],
+  ["a signer without an address", (d) => (d.signers[0].email = "sam"), /email address/],
+  ["no parts", (d) => (d.parts = []), /1 to 200 parts/],
+  ["a part of no known kind", (d) => (d.parts[0].kind = "table"), /one of heading/],
+  ["an id with a space", (d) => (d.parts[0].id = "my part"), /letters, digits/],
+  ["a price in dollars", (d) => (d.parts[2].items[0].unitCents = 450.0001), /24000 for \$240\.00/],
+  ["a price as text", (d) => (d.parts[2].items[0].unitCents = "450"), /whole number of cents/],
+  ["a negative quantity", (d) => (d.parts[2].items[0].qty = -1), /whole number of 0 or more/],
+  ["a choice line with no group", (d) => delete d.parts[2].items[1].group, /needs a "group"/],
+  ["a group on a fixed line", (d) => (d.parts[2].items[0].group = "package"), /Only "choice" lines/],
+  ["a line kind nobody knows", (d) => (d.parts[2].items[0].kind = "bonus"), /"fixed", "optional" or "choice"/],
+  ["a choice with one option", (d) => d.parts[3].options.pop(), /2 to 50 answers/],
+  ["a field of no known type", (d) => (d.parts[4].type = "phone"), /"text", "number" or "date"/],
+  ["a text limit on a date field", (d) => (d.parts[4].maxLength = 5), /no key "maxLength"/],
+  ["a date bound on a number field", (d) => (d.parts[5].min = "2026-01-01"), /whole number/],
+  ["an empty acknowledgement", (d) => (d.parts[8].text = ""), /not empty/],
+  ["a when of no known shape", (d) => (d.parts[4].when = { picked: "pkg-plus" }), /"when" is/],
+  ["a when on a question with no answer named", (d) => (d.parts[4].when = { choice: "open-house" }), /missing "is"/],
+  ["a when on a price list", (d) => (d.parts[2].when = { line: "photos" }), /no key "when"/],
+];
+
+for (const [name, change, says] of refusedByBoth)
+  test(`refused by both: ${name}`, () => {
+    const doc = bad(change);
+    const problems = check(doc);
+    assert.ok(problems.some((p) => says.test(p.problem)), JSON.stringify(problems));
+    assert.equal(bySchema(doc), false, `the schema let through: ${name}`);
+  });
+
+// Rules across parts, which JSON Schema cannot say. Only the checker refuses.
+const refusedByChecker: [string, (doc: any) => void, RegExp][] = [
+  ["an id used twice", (d) => (d.parts[1].id = "photos"), /already used at parts\[1\]/],
+  ["two options with one id", (d) => (d.parts[3].options[1].id = "yes"), /Two options/],
+  ["picked is not an option", (d) => (d.parts[3].picked = "maybe"), /not one of the options: yes, no/],
+  ["a quantity outside its range", (d) => (d.parts[2].items[3].qty = 9), /allows 1 to 6/],
+  ["a range upside down", (d) => (d.parts[2].items[3].qtyRange = { min: 6, max: 1 }), /Swap them/],
+  ["two lines of a group on", (d) => (d.parts[2].items[2].on = true), /Only one line of a group/],
+  ["a date that does not exist", (d) => (d.date = "2026-02-30"), /real date/],
+  ["two signers with one id", (d) => d.signers.push({ id: "s1", name: "Lee Rivera", email: "lee@example.com" }), /Two signers/],
+  ["a when on a line that isn't there", (d) => (d.parts[4].when = { line: "drone" }), /not a line above this part/],
+  ["a when on a line below", (d) => (d.parts[0].when = { line: "photos" }), /not a line above this part/],
+  ["a when on a question below", (d) => (d.parts[1].when = { choice: "open-house", is: "yes" }), /not a question above this part/],
+  ["a when on an answer the question doesn't have", (d) => (d.parts[4].when = { choice: "open-house", is: "maybe" }), /not one of the answers to "open-house": yes, no/],
+];
+
+for (const [name, change, says] of refusedByChecker)
+  test(`refused by the checker: ${name}`, () => {
+    const doc = bad(change);
+    const problems = check(doc);
+    assert.equal(problems.length, 1, JSON.stringify(problems));
+    assert.match(problems[0]!.problem, says);
+    assert.equal(bySchema(doc), true, JSON.stringify(ajv.errors));
+  });
+
+test("a part with a when passes both", () => {
+  const doc = good();
+  (doc.parts[4] as any).when = { choice: "open-house", is: "yes" };
+  (doc.parts[5] as any).when = { line: "photos" };
+  (doc.parts[8] as any).when = { line: "pkg-plus" };
+  assert.deepEqual(check(doc), []);
+  assert.equal(bySchema(doc), true, JSON.stringify(ajv.errors));
+});
+
+test("a part that isn't shown asks nothing", () => {
+  const doc = good();
+  (doc.parts[4] as any).when = { choice: "open-house", is: "yes" };
+  (doc.parts[8] as any).when = { line: "pkg-plus" };
+  assert.deepEqual([...hidden(doc)].sort(), ["ack-fee", "list-date"]);
+  assert.deepEqual(checkAnswers(doc, { choice: { "open-house": "no" } }, { complete: true }), []);
+  assert.deepEqual(
+    checkAnswers(doc, { choice: { "open-house": "yes" }, group: { package: "pkg-plus" } }, { complete: true }).map((p) => p.at),
+    ["field.list-date", "ack.ack-fee"],
+  );
+});
+
+test("a part below a question that isn't shown isn't shown either", () => {
+  const doc = good();
+  (doc.parts[3] as any).when = { line: "staging" };
+  (doc.parts[4] as any).when = { choice: "open-house", is: "yes" };
+  assert.deepEqual([...hidden(doc, { choice: { "open-house": "yes" } })].sort(), ["list-date", "open-house"]);
+  assert.deepEqual([...hidden(doc, { on: { staging: true }, choice: { "open-house": "yes" } })], []);
+});
+
+test("a problem says where it is", () => {
+  const problems = check(bad((d) => (d.parts[2].items[0].unitCents = "450")));
+  assert.deepEqual(problems.map((p) => p.at), ["parts[2].items[0].unitCents"]);
+});
+
+test("things that are not documents get one plain answer, not a crash", () => {
+  for (const value of [null, undefined, 3, "doc", [], [good()]]) {
+    assert.equal(check(value).length, 1);
+    assert.equal(bySchema(value), false);
+  }
+  assert.ok(check({}).length >= 9);
+  assert.ok(check({ ...good(), parts: [null, 4, { kind: "lines", id: "x", items: [null] }] }).length >= 3);
+});
+
+test("answers are checked against what the sender allowed", () => {
+  const doc = good();
+  const ok = {
+    on: { staging: true },
+    group: { package: "pkg-plus" },
+    qty: { staging: 3 },
+    choice: { "open-house": "yes" },
+    field: { "list-date": "2026-12-15", lockbox: 2, notes: "The dog is friendly." },
+    ack: { "ack-fee": true },
+  };
+  assert.deepEqual(checkAnswers(doc, ok, { complete: true }), []);
+
+  const wrong = checkAnswers(doc, {
+    on: { photos: false, "pkg-plus": true, nothing: true },
+    group: { package: "photos", size: "big" },
+    qty: { staging: 7, photos: 2 },
+    choice: { "open-house": "maybe" },
+    field: { "list-date": "2026-12-01", lockbox: 9, notes: 4, phone: "555" },
+    ack: { "cooling-off": true },
+    total: 5,
+  });
+  assert.deepEqual(
+    wrong.map((p) => p.at).sort(),
+    ["ack.cooling-off", "choice.open-house", "field.list-date", "field.lockbox", "field.notes", "field.phone",
+     "group.package", "group.size", "on.nothing", "on.photos", "on.pkg-plus", "qty.photos", "qty.staging", "total"].sort(),
+  );
+  assert.match(wrong.find((p) => p.at === "field.list-date")!.problem, /on or after 2026-12-08/);
+  assert.match(wrong.find((p) => p.at === "group.package")!.problem, /pkg-basic, pkg-plus/);
+});
+
+test("with complete, what is still to answer is listed", () => {
+  const doc = good();
+  assert.deepEqual(checkAnswers(doc, {}), []);
+  assert.deepEqual(checkAnswers(doc, undefined), []);
+  const left = checkAnswers(doc, { field: { "list-date": " " } }, { complete: true });
+  assert.deepEqual(left.map((p) => p.at), ["field.list-date", "choice.open-house", "field.list-date", "ack.ack-fee"]);
+  assert.match(left[1]!.problem, /Still to answer: Open house/);
+});
+
+test("the schema file describes answers too", () => {
+  const answers = ajv.compile({ ...schema, $id: undefined, $ref: "#/$defs/answers", type: undefined, required: undefined, properties: undefined, additionalProperties: undefined });
+  assert.equal(answers({ on: { staging: true }, qty: { staging: 2 }, field: { notes: "hi", lockbox: 2 } }), true);
+  assert.equal(answers({ total: 1 }), false);
+});
+
+const withSchedule = (): Doc => {
+  const doc = good();
+  doc.parts.push({
+    kind: "schedule",
+    id: "payments",
+    title: "Payments",
+    steps: [
+      { id: "deposit", text: "Deposit", percent: 3000, due: { afterSigning: 0 } },
+      { id: "balance", text: "Balance", rest: true, due: { field: "list-date", days: -14 } },
+      { id: "sign-up", text: "Sign goes up", due: { date: "2026-12-20" } },
+    ],
+  });
+  return doc;
+};
+
+test("a schedule passes both, and its amounts and dates are worked out", () => {
+  const doc = withSchedule();
+  assert.deepEqual(check(doc), []);
+  assert.equal(bySchema(doc), true, JSON.stringify(ajv.errors));
+  const part = doc.parts.at(-1) as Extract<Doc["parts"][number], { kind: "schedule" }>;
+  assert.deepEqual(settleSchedule(part, doc, 100001), [
+    { id: "deposit", text: "Deposit", cents: 30000, percent: 3000, due: "On signing" },
+    { id: "balance", text: "Balance", cents: 70001, due: '14 days before the date you give for "When would you like to list"' },
+    { id: "sign-up", text: "Sign goes up", date: "2026-12-20", due: "2026-12-20" },
+  ]);
+  const dated = settleSchedule(part, doc, 100001, { field: { "list-date": "2026-03-10" } }, "2026-12-02");
+  assert.deepEqual(dated.map((step) => step.date), ["2026-12-02", "2026-02-24", "2026-12-20"]);
+});
+
+for (const [name, change, says, schemaToo] of [
+  ["a step paid two ways", (d: any) => (d.parts.at(-1).steps[0].cents = 5), /not "percent" and "cents"/, true],
+  ["a due of no known shape", (d: any) => (d.parts.at(-1).steps[0].due = { in: 3 }), /"due" is/, true],
+  ["a schedule with no steps", (d: any) => (d.parts.at(-1).steps = []), /1 to 24 steps/, true],
+  ["two steps taking the rest", (d: any) => (d.parts.at(-1).steps[2].rest = true), /Only one step can be "rest"/, false],
+  ["due from a field that is not a date", (d: any) => (d.parts.at(-1).steps[1].due.field = "lockbox"), /not a date field/, false],
+  ["a step id already used", (d: any) => (d.parts.at(-1).steps[0].id = "photos"), /already used/, false],
+] as [string, (d: any) => void, RegExp, boolean][])
+  test(`a schedule is refused: ${name}`, () => {
+    const doc = structuredClone(withSchedule());
+    change(doc);
+    assert.ok(check(doc).some((p) => says.test(p.problem)), JSON.stringify(check(doc)));
+    assert.equal(bySchema(doc), !schemaToo, name);
+  });

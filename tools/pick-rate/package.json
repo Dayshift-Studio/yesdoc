@@ -1,0 +1,13 @@
+{
+  "name": "yesdoc-pick-rate",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Counts how often assistants reach for yesdoc when they should, and leave it alone when they should not.",
+  "scripts": {
+    "start": "node --no-warnings run.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "*"
+  }
+}

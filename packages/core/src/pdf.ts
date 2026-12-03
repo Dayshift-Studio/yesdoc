@@ -4,7 +4,9 @@
 // them and the pages before it are copied as they were.
 import { PDFDocument, type PDFFont, type PDFPage, rgb, StandardFonts } from "pdf-lib";
 
-import { money, type Frozen } from "./model.ts";
+import { money } from "./model.ts";
+import type { FrozenDoc } from "./parts.ts";
+import type { Party } from "@yesdoc/schema";
 
 const LETTER: [number, number] = [612, 792];
 const MARGIN = 54;
@@ -12,6 +14,9 @@ const INK = rgb(0.1, 0.1, 0.12);
 const SOFT = rgb(0.42, 0.42, 0.46);
 const RULE = rgb(0.82, 0.82, 0.85);
 const RED = rgb(0.72, 0.1, 0.1);
+// The colours of the page: answers carry the same green rule, lines not taken the same grey.
+const YES = rgb(0.09, 0.41, 0.29);
+const OFF = rgb(0.6, 0.63, 0.68);
 
 /** A fixed date so the same version always gives the same bytes. */
 const FIXED_DATE = new Date("2000-01-01T00:00:00Z");
@@ -22,6 +27,8 @@ type Pen = {
   y: number;
   regular: PDFFont;
   bold: PDFFont;
+  /** The page sets its titles in a serif; so does the printout. */
+  serif: PDFFont;
   footer: string;
 };
 
@@ -59,9 +66,9 @@ function room(pen: Pen, needed: number) {
   if (pen.y - needed < MARGIN + 24) newPage(pen);
 }
 
-function text(pen: Pen, value: string, opts: { size?: number; bold?: boolean; x?: number; width?: number; color?: ReturnType<typeof rgb>; gap?: number } = {}) {
+function text(pen: Pen, value: string, opts: { size?: number; bold?: boolean; serif?: boolean; x?: number; width?: number; color?: ReturnType<typeof rgb>; gap?: number } = {}) {
   const size = opts.size ?? 10;
-  const font = opts.bold ? pen.bold : pen.regular;
+  const font = opts.serif ? pen.serif : opts.bold ? pen.bold : pen.regular;
   const x = opts.x ?? MARGIN;
   const width = opts.width ?? LETTER[0] - MARGIN - x;
   for (const line of wrap(font, value, size, width)) {
@@ -79,15 +86,17 @@ function rule(pen: Pen, gap = 8) {
   pen.y -= gap;
 }
 
-function right(pen: Pen, value: string, x: number, size = 10, bold = false) {
-  const font = bold ? pen.bold : pen.regular;
+function right(pen: Pen, value: string, x: number, size = 10, bold = false, color = INK, serif = false) {
+  const font = serif ? pen.serif : bold ? pen.bold : pen.regular;
   const s = safe(font, value);
-  pen.page.drawText(s, { x: x - font.widthOfTextAtSize(s, size), y: pen.y - size, size, font, color: INK });
+  pen.page.drawText(s, { x: x - font.widthOfTextAtSize(s, size), y: pen.y - size, size, font, color });
 }
 
-function footers(pen: Pen) {
+/** Numbers the pages from `first` on. Pages before it are left as they are. */
+function footers(pen: Pen, first = 0) {
   const pages = pen.doc.getPages();
   pages.forEach((page, i) => {
+    if (i < first) return;
     const label = safe(pen.regular, `${pen.footer} · page ${i + 1} of ${pages.length}`);
     page.drawText(label, { x: MARGIN, y: MARGIN - 20, size: 7, font: pen.regular, color: SOFT });
   });
@@ -101,70 +110,186 @@ async function start(footer: string) {
   doc.setCreator("yesdoc");
   const regular = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
-  const pen: Pen = { doc, page: doc.addPage(LETTER), y: LETTER[1] - MARGIN, regular, bold, footer };
+  const serif = await doc.embedFont(StandardFonts.TimesRomanBold);
+  const pen: Pen = { doc, page: doc.addPage(LETTER), y: LETTER[1] - MARGIN, regular, bold, serif, footer };
   return pen;
 }
 
 /** The version as the signer will read it. Same version, same bytes. */
-export async function drawVersion(frozen: Frozen, versionFingerprint: string): Promise<Uint8Array> {
+export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string): Promise<Uint8Array> {
   const pen = await start(`${frozen.title} · version ${frozen.n} · ${versionFingerprint.slice(0, 16)}`);
   pen.doc.setTitle(safe(pen.regular, `${frozen.title} (version ${frozen.n})`));
 
-  text(pen, frozen.from.name, { size: 16, bold: true });
+  // The same order as the page: who it is from, the title, then the date and who it is for.
+  text(pen, frozen.from.name, { size: 11, bold: true });
   for (const part of [frozen.from.address, frozen.from.phone, frozen.from.email]) if (part) text(pen, part, { color: SOFT });
-  pen.y -= 14;
-  text(pen, frozen.title, { size: 20, bold: true, gap: 2 });
+  pen.y -= 10;
+  text(pen, frozen.title, { size: 22, serif: true, gap: 2 });
   text(pen, `${frozen.date} · version ${frozen.n}`, { color: SOFT, gap: 10 });
   text(pen, "For", { size: 8, bold: true, color: SOFT });
   text(pen, frozen.to.name, { bold: true });
   if (frozen.to.address) text(pen, frozen.to.address);
   pen.y -= 8;
-  if (frozen.intro) text(pen, frozen.intro, { gap: 6 });
+
+  if (frozen.change) {
+    // A change order opens with what it changes, so the signed pages say it themselves.
+    const { k, since, note, changes, wasTotalCents } = frozen.change;
+    rule(pen, 6);
+    text(pen, `Change order ${k}`, { size: 14, bold: true, gap: 2 });
+    text(pen, `This changes version ${since}, which was signed. Version ${since} stands until this change order is signed. Signing it makes this document, version ${frozen.n}, the agreement.`, { gap: 6 });
+    if (note) {
+      text(pen, `${frozen.from.name} says`, { size: 8, bold: true, color: SOFT });
+      text(pen, note, { gap: 6 });
+    }
+    text(pen, "What changes", { size: 8, bold: true, color: SOFT });
+    if (changes.length === 0) text(pen, "Nothing in the document itself reads differently.");
+    for (const change of changes) {
+      room(pen, 14);
+      text(pen, "-", { x: MARGIN });
+      pen.y += 14;
+      text(pen, change, { x: MARGIN + 12 });
+    }
+    if (frozen.parts.some((part) => part.kind === "lines")) {
+      pen.y -= 4;
+      text(pen, `Total: ${money(frozen.totalCents, frozen.currency)}, was ${money(wasTotalCents, frozen.currency)} in version ${since}.`, { bold: true });
+    }
+    rule(pen, 6);
+    text(pen, `The whole document as changed (version ${frozen.n})`, { size: 8, bold: true, color: SOFT, gap: 4 });
+  }
 
   const col = { qty: 380, unit: 460, total: LETTER[0] - MARGIN };
-  rule(pen);
-  room(pen, 14);
-  text(pen, "Work", { size: 8, bold: true, color: SOFT, gap: -8 * 1.4 });
-  right(pen, "Qty", col.qty, 8, true);
-  right(pen, "Each", col.unit, 8, true);
-  right(pen, "Amount", col.total, 8, true);
-  pen.y -= 8 * 1.4;
-  rule(pen, 4);
-  for (const line of frozen.lines) {
-    const lines = wrap(pen.regular, line.text, 10, 300);
-    room(pen, lines.length * 14 + 4);
-    const top = pen.y;
-    right(pen, `${line.qty}${line.unit ? ` ${line.unit}` : ""}`, col.qty);
-    right(pen, money(line.unitCents, frozen.currency), col.unit);
-    right(pen, money(line.cents, frozen.currency), col.total);
-    pen.y = top;
-    text(pen, line.text, { width: 300, gap: 4 });
-  }
-  rule(pen, 4);
   const sum = (label: string, cents: number, bold = false) => {
     room(pen, 16);
-    right(pen, label, col.unit, 10, bold);
-    right(pen, money(cents, frozen.currency), col.total, 10, bold);
-    pen.y -= 16;
+    right(pen, label, col.unit, bold ? 12 : 10, bold, INK, bold);
+    right(pen, money(cents, frozen.currency), col.total, bold ? 12 : 10, bold, INK, bold);
+    pen.y -= bold ? 18 : 16;
   };
-  sum("Subtotal", frozen.subtotalCents);
-  sum(`${frozen.taxLabel ?? "Tax"} (${(frozen.taxBps / 100).toFixed(2).replace(/\.?0+$/, "")}%)`, frozen.taxCents);
-  sum("Total", frozen.totalCents, true);
-
-  if (frozen.left.length) {
+  const label = (value: string) => text(pen, value, { size: 8, bold: true, color: SOFT });
+  /** An answer, set in from a green rule as on the page. The rule is left off if the answer runs over a page. */
+  const answered = (draw: (x: number) => void) => {
     pen.y -= 6;
-    text(pen, "Offered and left off", { size: 8, bold: true, color: SOFT });
-    for (const item of frozen.left) text(pen, item.text, { color: SOFT });
-  }
-  if (frozen.terms) {
-    pen.y -= 10;
-    text(pen, "Terms", { size: 8, bold: true, color: SOFT });
-    text(pen, frozen.terms);
-  }
-  for (const notice of frozen.notices) {
-    pen.y -= 10;
-    // Required notices are set at 12 points or more.
-    text(pen, notice, { size: 12, bold: true });
+    room(pen, 40);
+    const page = pen.page;
+    const top = pen.y;
+    draw(MARGIN + 12);
+    if (pen.page === page) page.drawLine({ start: { x: MARGIN + 1, y: top + 1 }, end: { x: MARGIN + 1, y: pen.y + 3 }, thickness: 2.4, color: YES });
+    pen.y -= 6;
+  };
+  // The totals go under the last priced lines, since they cover all of them.
+  const lastLines = frozen.parts.findLast((part) => part.kind === "lines");
+
+  for (const part of frozen.parts) {
+    switch (part.kind) {
+      case "heading":
+        pen.y -= 10;
+        room(pen, 40);
+        text(pen, part.text, { size: 14, serif: true, gap: 2 });
+        break;
+      case "text":
+        text(pen, part.text, { gap: 6 });
+        break;
+      case "notice":
+        pen.y -= 10;
+        // Required notices are set at 12 points or more.
+        text(pen, part.text, { size: 12, bold: true });
+        break;
+      case "lines": {
+        rule(pen);
+        room(pen, 14);
+        text(pen, part.title ?? "Item", { size: 8, bold: true, color: SOFT, gap: -8 * 1.4 });
+        right(pen, "Qty", col.qty, 8, true);
+        right(pen, "Each", col.unit, 8, true);
+        right(pen, "Amount", col.total, 8, true);
+        pen.y -= 8 * 1.4;
+        rule(pen, 4);
+        for (const line of part.lines) {
+          const lines = wrap(pen.regular, line.text, 10, 300);
+          room(pen, lines.length * 14 + 4);
+          const top = pen.y;
+          right(pen, `${line.qty}${line.unit ? ` ${line.unit}` : ""}`, col.qty);
+          right(pen, money(line.unitCents, frozen.currency), col.unit);
+          right(pen, money(line.cents, frozen.currency), col.total);
+          pen.y = top;
+          text(pen, line.text, { width: 300, gap: line.features?.length ? 0 : 4 });
+          // What the line includes, as the page lists it.
+          for (const point of line.features ?? []) text(pen, `- ${point}`, { size: 8.5, x: MARGIN + 10, width: 290, color: SOFT });
+          if (line.features?.length) pen.y -= 4;
+        }
+        // A line the signer did not take stays where it was offered, struck through, as on the page.
+        for (const item of part.left) {
+          const lines = wrap(pen.regular, item.text, 10, 300);
+          room(pen, lines.length * 14 + 4);
+          const top = pen.y;
+          right(pen, "not taken", col.total, 10, false, OFF);
+          lines.forEach((line, i) => {
+            const y = top - i * 14 - 6.5;
+            pen.page.drawLine({ start: { x: MARGIN, y }, end: { x: MARGIN + pen.regular.widthOfTextAtSize(line, 10), y }, thickness: 0.6, color: OFF });
+          });
+          text(pen, item.text, { width: 300, gap: 4, color: OFF });
+        }
+        rule(pen, 4);
+        if (part === lastLines) {
+          sum("Subtotal", frozen.subtotalCents);
+          if (frozen.taxBps > 0 || frozen.taxLabel)
+            sum(`${frozen.taxLabel ?? "Tax"} (${(frozen.taxBps / 100).toFixed(2).replace(/\.?0+$/, "")}%)`, frozen.taxCents);
+          sum("Total", frozen.totalCents, true);
+        }
+        pen.y -= 6;
+        break;
+      }
+      case "choice":
+        answered((x) => {
+          text(pen, part.ask, { size: 9, bold: true, color: SOFT, x });
+          text(pen, part.picked.text, { bold: true, x });
+          if (part.left.length) text(pen, `Not chosen: ${part.left.map((option) => option.text).join("; ")}`, { size: 8, color: SOFT, x });
+        });
+        break;
+      case "field":
+        answered((x) => {
+          text(pen, part.ask, { size: 9, bold: true, color: SOFT, x });
+          if (part.value === undefined) text(pen, "Left blank", { size: 8, color: SOFT, x });
+          else text(pen, String(part.value), { bold: true, x });
+        });
+        break;
+      case "schedule": {
+        rule(pen);
+        room(pen, 14);
+        text(pen, part.title ?? "Schedule", { size: 8, bold: true, color: SOFT, gap: -8 * 1.4 });
+        right(pen, "Due", col.unit, 8, true);
+        right(pen, "Amount", col.total, 8, true);
+        pen.y -= 8 * 1.4;
+        rule(pen, 4);
+        for (const step of part.steps) {
+          const lines = wrap(pen.regular, step.text, 10, 230);
+          const when = step.date ?? step.due ?? "";
+          const whenLines = when ? wrap(pen.regular, when, 9, 170) : [];
+          room(pen, Math.max(lines.length, whenLines.length) * 14 + 4);
+          const top = pen.y;
+          whenLines.forEach((line, i) => {
+            pen.y = top - i * 12.6;
+            right(pen, line, col.unit, 9);
+          });
+          pen.y = top;
+          if (step.cents !== undefined) right(pen, money(step.cents, frozen.currency), col.total);
+          text(pen, step.text, { width: 230 });
+          // The rule behind a worked-out date, so the page says how it was reached.
+          if (step.date && step.due && step.due !== step.date) text(pen, step.due, { size: 8, color: SOFT, width: 230 });
+          pen.y = Math.min(pen.y, top - whenLines.length * 12.6) - 4;
+        }
+        rule(pen, 4);
+        pen.y -= 6;
+        break;
+      }
+      case "acknowledge":
+        answered((x) => {
+          // A tick, drawn, since the standard fonts have no check mark.
+          const top = pen.y - 2;
+          pen.page.drawLine({ start: { x: x + 1, y: top - 5 }, end: { x: x + 3.5, y: top - 8 }, thickness: 1.3, color: YES });
+          pen.page.drawLine({ start: { x: x + 3.5, y: top - 8 }, end: { x: x + 8, y: top - 1.5 }, thickness: 1.3, color: YES });
+          text(pen, part.text, { x: x + 16 });
+        });
+        break;
+    }
   }
   footers(pen);
   return pen.doc.save({ useObjectStreams: false });
@@ -190,29 +315,40 @@ export function checkMark(mark: unknown): Mark {
   return mark as Mark;
 }
 
+/** One person's signature on a version. */
+export type SignatureMark = {
+  /** The signer as the business named them. */
+  signerName: string;
+  typedName: string;
+  proof: string;
+  signedAt: string;
+  mark: Mark;
+};
+
 export type SignatureFacts = {
   title: string;
   n: number;
   versionFingerprint: string;
   shownPdfSha256: string;
   shownPages: number;
-  signerName: string;
-  typedName: string;
-  proof: string;
-  signedAt: string;
+  /** Everyone who has signed this version so far, in the order they signed. */
+  signatures: SignatureMark[];
+  /** Signers still to sign this version, by name. */
+  waiting?: string[];
+  /** Set when the pages before are an uploaded form, signed on its own pages. */
+  form?: { name?: string; sha256: string };
   consent: string;
   logHead: string;
   logLength: number;
   sealedBy: string;
   verifyUrl?: string;
   demo: boolean;
-  mark: Mark;
 };
 
 /** The pages the signer was shown, unchanged, then the signature page. */
 export async function addSignaturePage(shown: Uint8Array, facts: SignatureFacts): Promise<PDFDocument> {
   const source = await PDFDocument.load(shown, { updateMetadata: false });
-  const pen = await start(`${facts.title} · version ${facts.n} · signature page`);
+  const pen = await start(`${facts.title} · version ${facts.n} · ${facts.form ? "signing certificate" : "signature page"}`);
   pen.doc.removePage(0);
   const copied = await pen.doc.copyPages(source, source.getPageIndices());
   for (const page of copied) pen.doc.addPage(page);
@@ -222,49 +358,158 @@ export async function addSignaturePage(shown: Uint8Array, facts: SignatureFacts)
   if (facts.demo) {
     text(pen, "DEMO: the code was shown on screen. This page carries no proof of who signed.", { size: 11, bold: true, color: RED, gap: 8 });
   }
-  text(pen, "Signature page", { size: 18, bold: true, gap: 6 });
-  text(pen, `${facts.title}, version ${facts.n}. The ${facts.shownPages === 1 ? "page" : `${facts.shownPages} pages`} before this one ${facts.shownPages === 1 ? "is" : "are"} the version the signer was shown, unchanged.`, { gap: 10 });
-
-  text(pen, "Signed by", { size: 8, bold: true, color: SOFT });
-  text(pen, facts.typedName, { size: 14, bold: true });
-  if (facts.typedName.trim().toLowerCase() !== facts.signerName.trim().toLowerCase())
-    text(pen, `Sent to: ${facts.signerName}`, { color: SOFT });
-
-  const box = { x: MARGIN, w: 300, h: 90 };
-  room(pen, box.h + 20);
-  const top = pen.y - 6;
-  pen.page.drawRectangle({ x: box.x, y: top - box.h, width: box.w, height: box.h, borderColor: RULE, borderWidth: 0.6 });
-  const scale = box.w / 1000;
-  for (const stroke of facts.mark) {
-    for (let i = 1; i < stroke.length; i += 1) {
-      const a = stroke[i - 1]!;
-      const b = stroke[i]!;
-      pen.page.drawLine({
-        start: { x: box.x + a[0]! * scale, y: top - a[1]! * scale },
-        end: { x: box.x + b[0]! * scale, y: top - b[1]! * scale },
-        thickness: 1.4,
-        color: INK,
-      });
-    }
-    if (stroke.length === 1) {
-      const p = stroke[0]!;
-      pen.page.drawCircle({ x: box.x + p[0]! * scale, y: top - p[1]! * scale, size: 0.8, color: INK });
-    }
-  }
-  pen.y = top - box.h - 14;
+  text(pen, facts.form ? "Signing certificate" : "Signature page", { size: 18, bold: true, gap: 6 });
+  const pages = facts.shownPages === 1 ? "page" : `${facts.shownPages} pages`;
+  const are = facts.shownPages === 1 ? "is" : "are";
+  text(
+    pen,
+    facts.form
+      ? `${facts.title}, version ${facts.n}. The ${pages} before this one ${are} the form ${facts.form.name ? `"${facts.form.name}" ` : ""}as uploaded, with each signature, set of initials, name and date drawn at the place marked for that signer. Nothing else on ${facts.shownPages === 1 ? "it" : "them"} was changed.`
+      : `${facts.title}, version ${facts.n}. The ${pages} before this one ${are} the version ${facts.signatures.length + (facts.waiting?.length ?? 0) > 1 ? "every signer was" : "the signer was"} shown, unchanged.`,
+    { gap: 10 },
+  );
 
   const fact = (label: string, value: string) => {
     text(pen, label, { size: 8, bold: true, color: SOFT });
     text(pen, value, { size: 9, gap: 4 });
   };
-  fact("Confirmed by", facts.proof);
-  fact("Signed at", facts.signedAt);
-  fact("What the signer agreed to", facts.consent);
+  for (const one of facts.signatures) {
+    room(pen, facts.signatures.length + (facts.waiting?.length ?? 0) > 1 ? 160 : 190);
+    text(pen, "Signed by", { size: 8, bold: true, color: SOFT });
+    text(pen, one.typedName, { size: 14, bold: true });
+    if (one.typedName.trim().toLowerCase() !== one.signerName.trim().toLowerCase())
+      text(pen, `Sent to: ${one.signerName}`, { color: SOFT });
+
+    // With several signers the boxes are smaller, so the certificate stays on one page.
+    const box = facts.signatures.length + (facts.waiting?.length ?? 0) > 1 ? { x: MARGIN, w: 200, h: 60 } : { x: MARGIN, w: 300, h: 90 };
+    room(pen, box.h + 20);
+    const top = pen.y - 6;
+    pen.page.drawRectangle({ x: box.x, y: top - box.h, width: box.w, height: box.h, borderColor: RULE, borderWidth: 0.6 });
+    const scale = box.w / 1000;
+    for (const stroke of one.mark) {
+      for (let i = 1; i < stroke.length; i += 1) {
+        const a = stroke[i - 1]!;
+        const b = stroke[i]!;
+        pen.page.drawLine({
+          start: { x: box.x + a[0]! * scale, y: top - a[1]! * scale },
+          end: { x: box.x + b[0]! * scale, y: top - b[1]! * scale },
+          thickness: 1.4,
+          color: INK,
+        });
+      }
+      if (stroke.length === 1) {
+        const p = stroke[0]!;
+        pen.page.drawCircle({ x: box.x + p[0]! * scale, y: top - p[1]! * scale, size: 0.8, color: INK });
+      }
+    }
+    pen.y = top - box.h - 14;
+    fact("Confirmed by", one.proof);
+    fact("Signed at", one.signedAt);
+    pen.y -= 8;
+  }
+  if (facts.waiting?.length) fact("Still to sign", facts.waiting.join(", "));
+  fact(facts.signatures.length + (facts.waiting?.length ?? 0) > 1 ? "What each signer agreed to" : "What the signer agreed to", facts.consent);
   fact("Version fingerprint (SHA-256 of the frozen version)", facts.versionFingerprint);
-  fact("Shown pages fingerprint (SHA-256 of the PDF the signer was shown)", facts.shownPdfSha256);
-  fact(`Log head before signing (${facts.logLength} ${facts.logLength === 1 ? "entry" : "entries"})`, facts.logHead);
+  fact(facts.form ? "Form fingerprint (SHA-256 of the PDF as uploaded, before signing)" : "Shown pages fingerprint (SHA-256 of the PDF the signer was shown)", facts.shownPdfSha256);
+  fact(`Log head before ${facts.signatures.length > 1 ? "the last signature" : "signing"} (${facts.logLength} ${facts.logLength === 1 ? "entry" : "entries"})`, facts.logHead);
   pen.y -= 6;
   text(pen, `This file is sealed by ${facts.sealedBy}. The seal makes it tamper-evident: any change after sealing shows in a PDF reader as a broken seal.${facts.verifyUrl ? ` Check it at ${facts.verifyUrl}.` : ""}`, { size: 9, color: SOFT });
+  // The shown pages keep the footer they were read with: nothing is drawn on them.
+  footers(pen, copied.length);
+  return pen.doc;
+}
+
+/** What an invoice or a receipt says. Neither is signed by anyone: the
+ * business issues it, and the install seals it. */
+export type StatementFacts = {
+  kind: "invoice" | "receipt";
+  /** The invoice's number within the document. */
+  i: number;
+  /** The document it belongs to. */
+  title: string;
+  from: Party;
+  to: Party;
+  currency: string;
+  /** When it was issued, or when the payment was recorded. */
+  at: string;
+  /** The amount invoiced, or the amount received. */
+  amountCents: number;
+  /** An invoice's due date (YYYY-MM-DD). */
+  due?: string;
+  note?: string;
+  /** The signed version it is under. `totalCents` is left out when the document has no priced lines. */
+  version: { n: number; signedAt: string; fingerprint: string; totalCents?: number };
+  /** For a receipt: the invoice's amount and what has been received on it, this payment included. */
+  invoice?: { amountCents: number; paidCents: number };
+  /** Across the document, this one included. */
+  invoicedCents: number;
+  paidCents: number;
+  logHead: string;
+  logLength: number;
+  sealedBy: string;
+  verifyUrl?: string;
+};
+
+/** One page: an invoice under a signed agreement, or the receipt for a payment on one. */
+export async function drawStatement(facts: StatementFacts): Promise<PDFDocument> {
+  const name = facts.kind === "invoice" ? `Invoice ${facts.i}` : `Receipt for invoice ${facts.i}`;
+  const pen = await start(`${facts.title} · ${name.toLowerCase()}`);
+  pen.doc.setTitle(safe(pen.regular, `${facts.title} (${name.toLowerCase()})`));
+  const cash = (cents: number) => money(cents, facts.currency);
+
+  text(pen, name, { size: 18, bold: true, gap: 2 });
+  text(pen, `${facts.title}, version ${facts.version.n}, signed ${facts.version.signedAt.slice(0, 10)}`, { color: SOFT, gap: 10 });
+
+  const party = (label: string, who: Party) => {
+    text(pen, label, { size: 8, bold: true, color: SOFT });
+    text(pen, who.name, { bold: true });
+    if (who.address) text(pen, who.address);
+    if (who.email) text(pen, who.email);
+    pen.y -= 6;
+  };
+  party("From", facts.from);
+  party(facts.kind === "invoice" ? "Bill to" : "Received from", facts.to);
+  rule(pen);
+
+  const row = (label: string, value: string, bold = false) => {
+    room(pen, 16);
+    right(pen, value, LETTER[0] - MARGIN, bold ? 12 : 10, bold);
+    text(pen, label, { size: bold ? 12 : 10, bold, width: 320, gap: 3 });
+  };
+  if (facts.kind === "invoice") {
+    row("Amount due", cash(facts.amountCents), true);
+    if (facts.due) row("Due", facts.due);
+  } else {
+    row("Payment received", cash(facts.amountCents), true);
+    if (facts.invoice) {
+      row(`Invoice ${facts.i}`, cash(facts.invoice.amountCents));
+      row(`Still owing on invoice ${facts.i}`, cash(facts.invoice.amountCents - facts.invoice.paidCents));
+    }
+  }
+  row(facts.kind === "invoice" ? "Issued" : "Recorded", facts.at);
+  if (facts.note) {
+    pen.y -= 4;
+    text(pen, "Note", { size: 8, bold: true, color: SOFT });
+    text(pen, facts.note, { gap: 4 });
+  }
+  rule(pen);
+
+  text(pen, "Where the agreement stands", { size: 8, bold: true, color: SOFT, gap: 2 });
+  if (facts.version.totalCents !== undefined) row(`Signed total (version ${facts.version.n})`, cash(facts.version.totalCents));
+  row("Invoiced so far", cash(facts.invoicedCents));
+  row("Received so far", cash(facts.paidCents));
+  if (facts.version.totalCents !== undefined) row("Not yet invoiced", cash(facts.version.totalCents - facts.invoicedCents));
+  rule(pen);
+
+  const fact = (label: string, value: string) => {
+    text(pen, label, { size: 8, bold: true, color: SOFT });
+    text(pen, value, { size: 9, gap: 4 });
+  };
+  fact("Version fingerprint (SHA-256 of the signed version)", facts.version.fingerprint);
+  fact(`Log head before this ${facts.kind} (${facts.logLength} ${facts.logLength === 1 ? "entry" : "entries"})`, facts.logHead);
+  pen.y -= 6;
+  const who = facts.kind === "invoice" ? "This invoice was issued by the business" : "This payment was recorded by the business";
+  text(pen, `${who}, not signed by the client. The file is sealed by ${facts.sealedBy}, so any change after sealing shows in a PDF reader as a broken seal.${facts.verifyUrl ? ` Check it at ${facts.verifyUrl}.` : ""}`, { size: 9, color: SOFT });
   footers(pen);
   return pen.doc;
 }

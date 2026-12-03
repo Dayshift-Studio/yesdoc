@@ -1,0 +1,369 @@
+// The agreement inside the reader's chat. The reader's assistant tries
+// answers and gets back what the agreement comes to, drawn by the host as
+// the agreement itself. Nothing tried is kept, statements are never ticked
+// here, and signing stays on the page.
+
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import { fileSealKey, memoryMailer, mailCodeSender, SigningService, SqliteStore, type DocInput } from "@yesdoc/core";
+
+import { AGREEMENT_HTML, AGREEMENT_URI } from "../src/agreement-view.ts";
+import { createApp } from "../src/app.ts";
+import { memoryDocIndex } from "../src/docs.ts";
+import { examples } from "../src/examples.ts";
+
+const KEY = "a-long-business-key";
+const home = mkdtempSync(join(tmpdir(), "yesdoc-agreement-"));
+test.after(() => rmSync(home, { recursive: true, force: true }));
+const sealKey = fileSealKey({ dir: join(home, "key") });
+
+async function start(t: { after(fn: () => unknown): void }) {
+  const store = new SqliteStore(":memory:");
+  const mailer = memoryMailer();
+  const now = () => new Date("2026-12-01T18:00:00Z");
+  const from = "Dayshift Studio <sign@example.com>";
+  const service = new SigningService({ store, sealKey, sender: mailCodeSender(mailer, { from }), verifyUrl: "http://yesdoc.test/check", now });
+  const server: Server = createServer((req, res) => void app(req, res));
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const app = createApp({ service, store, docs: memoryDocIndex(), businessKey: KEY, connectorKey: "a-connector-key-of-24-chars-or-more", publicUrl: base, demo: false, links: { mailer, from }, now, log: () => {} });
+  t.after(() => server.close());
+  const signedIn = await fetch(`${base}/business/signin`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ key: KEY }) });
+  const cookie = signedIn.headers.get("set-cookie")!.split(";")[0]!;
+  const send = async (doc: DocInput) => {
+    const sent = await fetch(`${base}/business/new`, { method: "POST", redirect: "manual", headers: { cookie, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ json: JSON.stringify(doc), send: "1" }) });
+    return /\/business\/d\/([\w-]{22})/.exec(sent.headers.get("location") ?? "")![1]!;
+  };
+  let nextId = 0;
+  const rpc = async (method: string, params: unknown = {}) => {
+    const response = await fetch(`${base}/mcp/reader`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: (nextId += 1), method, params }) });
+    return (await response.json()) as any;
+  };
+  const tool = async (name: string, args: unknown = {}) => (await rpc("tools/call", { name, arguments: args })).result;
+  return { base, send, rpc, tool, service, mailer };
+}
+
+const booking = (): DocInput => examples("2026-12-01").find((example) => example.slug === "photography-booking")!.doc as DocInput;
+const part = (view: any, id: string) => view.parts.find((one: any) => one.id === id);
+
+test("the reader's connector offers the agreement as a page the host can draw", async (t) => {
+  const { rpc } = await start(t);
+  const init = (await rpc("initialize", { protocolVersion: "2025-06-18" })).result;
+  assert.ok(init.capabilities.resources);
+  assert.ok(init.capabilities.extensions["io.modelcontextprotocol/ui"]);
+  const tools = (await rpc("tools/list")).result.tools;
+  for (const name of ["leave_notes", "try_answers"]) {
+    const entry = tools.find((one: any) => one.name === name);
+    assert.equal(entry._meta.ui.resourceUri, AGREEMENT_URI);
+    assert.equal(entry._meta["openai/outputTemplate"], AGREEMENT_URI);
+  }
+  // Reading draws nothing by itself: the first thing the person sees already has the notes.
+  assert.equal(tools.find((one: any) => one.name === "read_agreement")._meta, undefined);
+  assert.deepEqual((await rpc("resources/list")).result.resources.map((one: any) => one.uri), [AGREEMENT_URI]);
+  const read = (await rpc("resources/read", { uri: AGREEMENT_URI })).result.contents[0];
+  assert.equal(read.mimeType, "text/html;profile=mcp-app");
+  assert.equal(read.text, AGREEMENT_HTML);
+  // The page loads nothing from anywhere.
+  assert.doesNotMatch(AGREEMENT_HTML, /<script[^>]+src=|<link|@import|fetch\(|innerHTML/);
+  assert.equal((await rpc("resources/read", { uri: "ui://yesdoc/other.html" })).error.code, -32002);
+});
+
+test("trying answers works out the total, the schedule, what appears and what is left, and keeps nothing", async (t) => {
+  const { send, tool, service, base } = await start(t);
+  const id = await send(booking());
+  const link = `${base}/d/${id}`;
+
+  const first = (await tool("try_answers", { link })).structuredContent.view;
+  assert.equal(first.title, "Wedding photography booking");
+  assert.equal(first.totals.at(-1).value, "$3,800.00");
+  assert.equal(part(first, "album-cover").hidden, true);
+  assert.equal(first.toTick, 1);
+  const packages = part(first, "coverage").items;
+  assert.deepEqual(packages.filter((item: any) => item.pick === "one").map((item: any) => item.on), [false, true]);
+  assert.ok(packages[0].features.length);
+
+  const tried = await tool("try_answers", { link, answers: { group: { Coverage: "pkg-half" }, on: { album: true, "extra-hours": true }, qty: { "extra-hours": 2 }, field: { "wedding-date": "2027-06-12", venue: "The Old Mill" }, ack: { "ack-cancel": true } } });
+  assert.equal(tried.isError, undefined, tried.content[0].text);
+  const view = tried.structuredContent.view;
+  // 2,200 + 2 x 350 + 750
+  assert.equal(view.totals.at(-1).value, "$3,650.00");
+  assert.equal(part(view, "album-cover").hidden, undefined);
+  assert.deepEqual(
+    part(view, "payments").steps.map((step: any) => [step.amount, /2027-\d\d-\d\d/.exec(step.due ?? "")?.[0]]),
+    [["$1,095.00", undefined], ["$2,555.00", "2027-05-29"], [undefined, "2027-07-24"]],
+  );
+  assert.equal(view.todo.length, 1);
+  assert.match(view.todo[0], /cover for the album/);
+  // A statement is never ticked from the chat, whatever is sent.
+  assert.equal(view.toTick, 1);
+  assert.equal(view.answers.ack, undefined);
+  assert.match(tried.content[0].text, /total is \$3,650\.00/);
+  assert.match(tried.content[0].text, /1 statement for your person to read and tick themselves/);
+
+  // The link carries the answers to the page, without the tick.
+  const sign = new URL(view.signUrl);
+  assert.equal(sign.pathname, `/d/${id}`);
+  assert.equal(sign.searchParams.get("group.Coverage"), "pkg-half");
+  assert.equal(sign.searchParams.get("qty.extra-hours"), "2");
+  assert.equal(sign.searchParams.get("field.wedding-date"), "2027-06-12");
+  assert.equal(sign.searchParams.get("field.venue"), "The Old Mill");
+  assert.equal([...sign.searchParams.keys()].some((key) => key.startsWith("ack.")), false);
+  const page = await (await fetch(view.signUrl, { headers: { accept: "text/html" } })).text();
+  assert.match(page, /\$3,650\.00/);
+  assert.match(page, />The Old Mill</);
+
+  // An answer the sender does not allow is set aside and said, and the rest stand.
+  const wrong = (await tool("try_answers", { link, answers: { qty: { "extra-hours": 9 }, on: { second: true } } })).structuredContent.view;
+  assert.equal(wrong.problems.length, 1);
+  assert.equal(wrong.totals.at(-1).value, "$4,400.00");
+
+  // Nothing was kept: the document is as it was sent.
+  const state = await service.state(id);
+  assert.equal(state.status, "open");
+  assert.equal(state.lastN, 0);
+  assert.equal((await service.audit(id)).lines.length, 1);
+});
+
+test("the first read ends with the agreement drawn once, the notes beside the parts, and the notes follow to the page with the answers", async (t) => {
+  const { send, tool, base } = await start(t);
+  const id = await send(booking());
+  const link = `${base}/d/${id}`;
+  const read = await tool("read_agreement", { link });
+  assert.equal(read.structuredContent.view, undefined);
+  const left = await tool("leave_notes", { link, summary: "A standard booking. One date to watch.", notes: [{ at: "cancel", flag: "attention", note: "Inside 90 days of the wedding the deposit is gone the moment you sign." }, { at: "album", note: "The album adds $750 and a cover question." }] });
+  assert.equal(left.isError, undefined, left.content[0].text);
+  const view = left.structuredContent.view;
+  assert.equal(view.notes.summary, "A standard booking. One date to watch.");
+  assert.deepEqual(view.notes.at.cancel, [{ flag: "attention", note: "Inside 90 days of the wedding the deposit is gone the moment you sign." }]);
+  assert.equal(view.notes.at.album.length, 1);
+  // The card keeps calling with the private link, so the notes stay through every answer.
+  const key = left.structuredContent.privateLink;
+  assert.equal(view.link, key);
+  const again = (await tool("try_answers", { link: key, answers: { on: { album: true }, field: { venue: "The Old Mill" } } })).structuredContent.view;
+  assert.equal(again.notes.at.cancel.length, 1);
+  const sign = new URL(again.signUrl);
+  assert.equal(sign.pathname, new URL(key).pathname);
+  assert.equal(sign.searchParams.get("on.album"), "1");
+  // Nothing worth a note still shows the agreement, and the plain link shows no notes.
+  assert.equal((await tool("try_answers", { link })).structuredContent.view.notes, undefined);
+  const none = (await tool("leave_notes", { link, notes: [] })).structuredContent;
+  assert.equal(none.view.title, "Wedding photography booking");
+  assert.equal(none.view.notes, undefined);
+  assert.equal(none.privateLink, undefined);
+
+  // Opening the sign link asks once whether to show the notes, then lands on the page with the notes and the answers.
+  const ask = await fetch(again.signUrl, { headers: { accept: "text/html" } });
+  const asked = await ask.text();
+  const action = /action="([^"]+\/show[^"]*)"/.exec(asked)![1]!.replace(/&amp;/g, "&");
+  assert.match(action, /on\.album=1/);
+  const shown = await fetch(base + action, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "" });
+  const to = shown.headers.get("location")!;
+  assert.match(to, new RegExp(`^/d/${id}\\?picked=1`));
+  const page = await (await fetch(base + to, { headers: { accept: "text/html", cookie: shown.headers.get("set-cookie")!.split(";")[0]! } })).text();
+  assert.match(page, /Inside 90 days of the wedding the deposit is gone/);
+  assert.match(page, />The Old Mill</);
+});
+
+// A signature as the pad draws it.
+const MARK = [[[100, 150], [400, 60], [700, 200], [900, 120]]];
+const ANSWERED = { group: { Coverage: "pkg-half" }, field: { "wedding-date": "2027-06-12", venue: "The Old Mill" } };
+
+test("the person signs in the card, with a pass the model is never given and a code sent to them", async (t) => {
+  const { send, tool, base, service, mailer } = await start(t);
+  const id = await send(booking());
+  const link = `${base}/d/${id}`;
+  const lastCode = () => /^\s{4}(\d{6})$/m.exec(mailer.sent.findLast((mail: any) => mail.subject.includes("code"))!.text)![1]!;
+
+  // The pass rides beside the drawn result, not in what the model reads.
+  const drawn = await tool("try_answers", { link, answers: ANSWERED });
+  const pass = drawn._meta["yesdoc/pass"];
+  assert.match(pass, /^\d+\.[\w-]{20,}$/);
+  assert.equal(drawn.structuredContent.view.sign.rev, 1);
+  assert.doesNotMatch(JSON.stringify([drawn.content, drawn.structuredContent]), new RegExp(pass.split(".")[1]));
+  assert.doesNotMatch(JSON.stringify((await tool("read_agreement", { link }))), /yesdoc\/pass/);
+
+  // Without the card's pass, nothing here signs: not with none, a made-up one, or another document's.
+  const other = (await tool("try_answers", { link: `${base}/d/${await send(booking())}` }))._meta["yesdoc/pass"];
+  const answers = { ...ANSWERED, ack: { "ack-cancel": true } };
+  for (const bad of [undefined, "", `${Date.now() + 60_000}.${"a".repeat(43)}`, other]) {
+    const no = await tool("card_start_signing", { link, ...(bad === undefined ? {} : { pass: bad }), rev: 1, answers });
+    assert.equal(no.isError, true);
+    assert.equal(no.structuredContent.code, "card_only");
+    assert.equal((await tool("card_send_code", { link, pass: bad, n: 1 })).structuredContent.code, "card_only");
+    assert.equal((await tool("card_sign", { link, pass: bad, challenge: "x", code: "000000", name: "Alex Kim", mark: MARK, agree: true })).structuredContent.code, "card_only");
+  }
+  assert.equal((await service.state(id)).status, "open");
+  assert.equal(mailer.sent.filter((mail: any) => mail.subject.includes("code")).length, 0);
+
+  // The statement has to be ticked, by the person in the card: an assistant's try never ticks it.
+  const unticked = await tool("card_start_signing", { link, pass, rev: 1, answers: ANSWERED });
+  assert.equal(unticked.isError, true);
+  assert.equal(unticked.structuredContent.code, "unanswered");
+  assert.equal((await tool("try_answers", { link, answers })).structuredContent.view.toTick, 1);
+
+  const begun = (await tool("card_start_signing", { link, pass, rev: 1, answers })).structuredContent;
+  assert.equal(begun.signing.n, 1);
+  assert.match(begun.signing.consent, /agree/i);
+  assert.equal((await service.state(id)).status, "frozen");
+
+  const sent = (await tool("card_send_code", { link, pass, n: 1 })).structuredContent;
+  assert.match(sent.sentTo, /^a•+@example.com$/);
+  assert.equal(sent.demoCode, undefined);
+  const wrong = await tool("card_sign", { link, pass, challenge: sent.challenge, code: "000000", name: "Alex Kim", mark: MARK, agree: true });
+  assert.equal(wrong.isError, true);
+  assert.equal(wrong.structuredContent.code, "code_wrong");
+  const signed = (await tool("card_sign", { link, pass, challenge: sent.challenge, code: lastCode(), name: "Alex Kim", mark: MARK, agree: true })).structuredContent;
+  assert.equal(signed.signed, true);
+  assert.match(signed.view.closed, /signed/);
+  assert.equal(signed.view.sign, undefined);
+  assert.equal((await service.state(id)).status, "signed");
+  // The record says where it was signed.
+  const { lines } = await service.audit(id);
+  assert.match(JSON.stringify(lines.find((line) => line.kind === "signed")), /agreement card in the signer's chat/);
+});
+
+test("in a browser, the page draws the agreement, asks the host for new totals on each answer, and opens the reader's page to sign", async (t) => {
+  let chromium;
+  try {
+    // Not a dependency: the test runs where a browser happens to be, and is skipped elsewhere.
+    const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
+    ({ chromium } = found.default ?? found);
+  } catch {
+    return t.skip("no browser here");
+  }
+  const { send, tool, base } = await start(t);
+  const id = await send(booking());
+  const link = `${base}/d/${id}`;
+  const first = (await tool("try_answers", { link })).structuredContent.view;
+
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  // A stand-in for the chat: it frames the page, hands it the tool result, and passes its tool calls on.
+  await page.exposeFunction("callTool", (name: string, args: unknown) => tool(name, args));
+  await page.setContent(`<iframe id="app" style="width:700px;height:900px"></iframe><script>
+    window.opened = []; window.calls = [];
+    const frame = document.getElementById("app");
+    window.addEventListener("message", async (event) => {
+      const m = event.data; if (!m || m.jsonrpc !== "2.0") return;
+      const reply = (result) => frame.contentWindow.postMessage({ jsonrpc: "2.0", id: m.id, result }, "*");
+      if (m.method === "ui/initialize") reply({ hostContext: { theme: "light" } });
+      else if (m.method === "ui/notifications/initialized") frame.contentWindow.postMessage({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: window.first }, "*");
+      else if (m.method === "tools/call") { window.calls.push(m.params); reply(await window.callTool(m.params.name, m.params.arguments)); }
+      else if (m.method === "ui/open-link") { window.opened.push(m.params.url); reply({}); }
+    });
+  </script>`);
+  await page.evaluate(({ first, html }: { first: unknown; html: string }) => {
+    (window as any).first = { structuredContent: { view: first } };
+    (document.getElementById("app") as HTMLIFrameElement).srcdoc = html;
+  }, { first, html: AGREEMENT_HTML });
+  const app = page.frameLocator("#app");
+  await app.locator("h1").filter({ hasText: "Wedding photography booking" }).waitFor();
+  assert.equal(await app.locator(".card").count(), 2);
+  assert.match(await app.locator(".totals .total").innerText(), /\$3,800\.00/);
+  assert.equal(await app.getByText("Which cover for the album?").count(), 0);
+
+  // Picking the album brings its question and moves the total and the schedule.
+  await app.locator('input[name="on.album"]').check();
+  await app.getByText("Which cover for the album?").waitFor();
+  assert.match(await app.locator(".totals .total").innerText(), /\$4,550\.00/);
+  await app.locator(".card").first().click();
+  await app.locator(".card.on").filter({ hasText: "Half day" }).waitFor();
+  await app.locator('input[name="field.wedding-date"]').fill("2027-06-12");
+  await app.locator('input[name="field.wedding-date"]').blur();
+  await app.getByText("2027-05-29").waitFor();
+  assert.match(await app.locator(".totals .total").innerText(), /\$2,950\.00/);
+  const calls = await page.evaluate(() => (window as any).calls);
+  assert.ok(calls.every((call: any) => call.name === "try_answers" && call.arguments.link === link));
+
+  // The sender's words are text, never markup.
+  assert.equal(await app.locator("#root script, #root img, #root a").count(), 0);
+
+  // The page is still one press away for anyone who would rather sign there.
+  await app.getByRole("button", { name: "Open the page instead" }).click();
+  await page.waitForFunction(() => (window as any).opened.length > 0);
+  const opened = await page.evaluate(() => (window as any).opened);
+  assert.equal(opened.length, 1);
+  const sign = new URL(opened[0]);
+  assert.equal(sign.searchParams.get("on.album"), "1");
+  assert.equal(sign.searchParams.get("group.Coverage"), "pkg-half");
+  assert.equal(sign.searchParams.get("field.wedding-date"), "2027-06-12");
+});
+
+test("in a browser, the person ticks, draws, types the emailed code and signs without leaving the card", async (t) => {
+  let chromium;
+  try {
+    const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
+    ({ chromium } = found.default ?? found);
+  } catch {
+    return t.skip("no browser here");
+  }
+  const { send, tool, base, service, mailer } = await start(t);
+  const id = await send(booking());
+  const link = `${base}/d/${id}`;
+  // The host hands the card the whole result, pass and all.
+  const first = await tool("try_answers", { link, answers: ANSWERED });
+
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 760, height: 1000 }, deviceScaleFactor: process.env.YESDOC_SHOT ? 2 : 1 });
+  await page.exposeFunction("callTool", (name: string, args: unknown) => tool(name, args));
+  await page.setContent(`<iframe id="app" style="width:700px;height:2400px;border:0"></iframe><script>
+    window.opened = []; window.calls = []; window.told = [];
+    const frame = document.getElementById("app");
+    window.addEventListener("message", async (event) => {
+      const m = event.data; if (!m || m.jsonrpc !== "2.0") return;
+      const reply = (result) => frame.contentWindow.postMessage({ jsonrpc: "2.0", id: m.id, result }, "*");
+      if (m.method === "ui/initialize") reply({ hostContext: { theme: "light" } });
+      else if (m.method === "ui/notifications/initialized") frame.contentWindow.postMessage({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: window.first }, "*");
+      else if (m.method === "tools/call") { window.calls.push(m.params.name); reply(await window.callTool(m.params.name, m.params.arguments)); }
+      else if (m.method === "ui/update-model-context") { window.told.push(m.params); reply({}); }
+      else if (m.method === "ui/open-link") { window.opened.push(m.params.url); reply({}); }
+    });
+  </script>`);
+  await page.evaluate(({ first, html }: { first: unknown; html: string }) => {
+    (window as any).first = first;
+    (document.getElementById("app") as HTMLIFrameElement).srcdoc = html;
+  }, { first, html: AGREEMENT_HTML });
+  const app = page.frameLocator("#app");
+  const start_ = app.getByRole("button", { name: "Sign here" });
+  await start_.waitFor();
+  // Not until the statement is ticked, by the person.
+  assert.equal(await start_.isDisabled(), true);
+  await app.locator('input[name="ack.ack-cancel"]').check();
+  await app.getByRole("button", { name: "Sign here" }).click();
+  await app.getByRole("button", { name: "Email me a code" }).waitFor();
+  await app.locator('input[name="agree"]').check();
+  await app.locator('input[name="name"]').fill("Alex Kim");
+  const box = (await app.locator("canvas.pad").boundingBox())!;
+  await page.mouse.move(box.x + 30, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 120, box.y + 20, { steps: 5 });
+  await page.mouse.move(box.x + 240, box.y + box.height - 20, { steps: 5 });
+  await page.mouse.up();
+  await app.getByRole("button", { name: "Email me a code" }).click();
+  await app.locator('input[name="code"]').waitFor();
+  // What was typed and drawn is still there after the code is sent.
+  assert.equal(await app.locator('input[name="name"]').inputValue(), "Alex Kim");
+  if (process.env.YESDOC_SHOT) await page.screenshot({ path: `${process.env.YESDOC_SHOT}/8-sign-in-the-card.png`, clip: { x: 0, y: 0, width: 720, height: 1500 } });
+  await app.locator('input[name="code"]').fill("000000");
+  await app.getByRole("button", { name: "Sign", exact: true }).click();
+  await app.getByText(/That code is not right/).waitFor();
+  const code = /^\s{4}(\d{6})$/m.exec(mailer.sent.findLast((mail: any) => mail.subject.includes("code"))!.text)![1]!;
+  await app.locator('input[name="code"]').fill(code);
+  await app.getByRole("button", { name: "Sign", exact: true }).click();
+  await app.getByText("Signed. Thank you.").waitFor();
+  assert.equal((await service.state(id)).status, "signed");
+  assert.equal(await app.getByRole("button", { name: "Sign here" }).count(), 0);
+  // The assistant is told only that its person signed. It never saw the pass, the code or the tick.
+  const told = await page.evaluate(() => (window as any).told);
+  assert.equal(told.length, 1);
+  assert.deepEqual(await page.evaluate(() => (window as any).calls), ["card_start_signing", "card_send_code", "card_sign", "card_sign"]);
+  assert.deepEqual(await page.evaluate(() => (window as any).opened), []);
+});

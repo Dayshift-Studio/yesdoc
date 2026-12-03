@@ -1,0 +1,790 @@
+// The whole flow, end to end: send, revise, freeze, code, sign, seal, check.
+// The sealed file is checked three ways: @yesdoc/verify, this host's store,
+// and pdfsig from poppler as the independent check.
+
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { promisify } from "node:util";
+
+import { PDFDocument } from "pdf-lib";
+
+import { sha256 } from "../src/canonical.ts";
+import { CODE_TRIES, CODE_TTL_MS, CODES_PER_VERSION, demoFromEnv, maskEmail, type CodeMessage } from "../src/codes.ts";
+import { fileSealKey } from "../src/seal-key.ts";
+import { nextSays, standingSays } from "../src/obligations.ts";
+import { SigningService, YesdocError, type DocInput, type DraftInput } from "../src/service.ts";
+import { SqliteStore } from "../src/store-sqlite.ts";
+import { GENESIS, LogConflict, type Store } from "../src/store.ts";
+import { appendLog } from "../src/log.ts";
+
+const run = promisify(execFile);
+
+const draft: DraftInput = {
+  title: "Estimate",
+  from: { name: "Northwind Plumbing", address: "12 Example St", email: "office@example.com" },
+  to: { name: "Sam Rivera", address: "40 Sample Ave" },
+  date: "2026-12-01",
+  intro: "Replace the water heater in the basement.",
+  items: [
+    { id: "labour", text: "Labour", qty: 4, unit: "hr", unitCents: 9500 },
+    { id: "tank", text: "40 gal tank heater", qty: 1, unitCents: 140000, kind: "choice", group: "heater", on: true },
+    { id: "tankless", text: "Tankless heater", qty: 1, unitCents: 310000, kind: "choice", group: "heater" },
+    { id: "pan", text: "Drain pan", qty: 1, unitCents: 6000, kind: "optional", on: false },
+  ],
+  taxBps: 500,
+  taxLabel: "GST",
+  currency: "CAD",
+  terms: "Valid for 30 days.",
+  signers: [{ id: "s1", name: "Sam Rivera", email: "sam@example.com" }],
+};
+
+const mark = [[[10, 10], [200, 120], [400, 40]]];
+
+// One key for the whole file: making a 3072-bit key takes a moment.
+const home = mkdtempSync(join(tmpdir(), "yesdoc-service-"));
+test.after(() => rmSync(home, { recursive: true, force: true }));
+const sealKey = fileSealKey({ dir: join(home, "key") });
+
+function setup(options: { demo?: boolean; store?: Store; clock?: { t: number } } = {}) {
+  const store = options.store ?? new SqliteStore(":memory:");
+  const sent: CodeMessage[] = [];
+  const clock = options.clock ?? { t: Date.parse("2026-12-01T18:00:00Z") };
+  const service = new SigningService({
+    store,
+    sealKey,
+    sender: options.demo ? undefined : { send: async (m) => void sent.push(m) },
+    demo: options.demo,
+    sealedBy: "the test install",
+    verifyUrl: "https://example.com/check",
+    now: () => new Date(clock.t),
+  });
+  return { store, service, sent, clock, lastCode: () => sent.at(-1)!.code };
+}
+
+const fails = (code: string) => (error: unknown) => error instanceof YesdocError && error.code === code;
+
+async function text(pdf: Uint8Array) {
+  const dir = mkdtempSync(join(tmpdir(), "yesdoc-text-"));
+  try {
+    writeFileSync(join(dir, "f.pdf"), pdf);
+    return (await run("pdftotext", ["-layout", join(dir, "f.pdf"), "-"])).stdout;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+async function pdfsig(pdf: Uint8Array) {
+  const dir = mkdtempSync(join(tmpdir(), "yesdoc-sig-"));
+  try {
+    writeFileSync(join(dir, "f.pdf"), pdf);
+    return await run("pdfsig", ["-nocert", join(dir, "f.pdf")]).then(
+      (r) => r.stdout,
+      (e: { stdout?: string }) => e.stdout ?? "",
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("send, revise, freeze, sign, seal and check, end to end", async (t) => {
+  const { service, sent, lastCode } = setup();
+
+  // The business sends revision 1, and the signer picks on the live page.
+  const { docId, rev } = await service.create(draft, "First estimate");
+  assert.equal(rev, 1);
+  const live = await service.preview(docId, { group: { heater: "tankless" } });
+  assert.equal(live.shown.totalCents, (38000 + 310000) * 1.05);
+
+  // The signer taps Sign: version 1 is frozen and drawn.
+  const v1 = await service.freeze(docId, 1, { group: { heater: "tankless" } });
+  assert.equal(v1.n, 1);
+  assert.equal(sha256(await service.versionPdf(docId, 1)), v1.pdf);
+  await service.requestCode(docId, 1);
+  const staleCode = lastCode();
+
+  // The business revises: version 1 is thrown away.
+  await assert.rejects(service.revise(docId, draft, "Nothing"), fails("unchanged"));
+  const revised = { ...draft, items: [...draft.items, { id: "valve", text: "Shut-off valves", qty: 2, unitCents: 2500 }] };
+  assert.equal((await service.revise(docId, revised, "Added shut-off valves")).rev, 2);
+  let state = await service.state(docId);
+  assert.equal(state.status, "open");
+  assert.equal(state.version, undefined);
+  await assert.rejects(service.requestCode(docId, 1), fails("not_frozen"));
+
+  // A signer still looking at revision 1 can't freeze it.
+  await assert.rejects(service.freeze(docId, 1, {}), fails("revised"));
+
+  // Version 2 from revision 2. The code sent for version 1 no longer signs.
+  const v2 = await service.freeze(docId, 2, { on: { pan: true } });
+  assert.equal(v2.n, 2);
+  await assert.rejects(service.requestCode(docId, 1), fails("superseded"));
+  const request = await service.requestCode(docId, 2);
+  assert.equal(request.sentTo, "s•••@example.com");
+  assert.equal(request.demoCode, undefined);
+  assert.equal(sent.at(-1)!.to, "sam@example.com");
+  assert.equal(sent.at(-1)!.n, 2);
+
+  const signing = { challengeId: request.challengeId, typedName: "Sam Rivera", mark, agree: true, client: { ip: "203.0.113.7" } };
+  await assert.rejects(service.sign(docId, { ...signing, code: staleCode === lastCode() ? "000000" : staleCode }), fails("code_wrong"));
+  await assert.rejects(service.sign(docId, { ...signing, code: lastCode(), agree: false }), fails("not_agreed"));
+  await assert.rejects(service.sign(docId, { ...signing, code: lastCode(), mark: "a squiggle" }), fails("bad_mark"));
+
+  state = await service.state(docId);
+  const headBefore = state.head;
+  const signed = await service.sign(docId, { ...signing, code: lastCode() });
+  assert.equal(signed.n, 2);
+
+  // The log: the nodes, an intact chain, and "signed" right on the head the page names.
+  const { lines, check } = await service.audit(docId);
+  assert.ok(check.ok);
+  assert.deepEqual(lines.map((l) => l.kind), ["sent", "frozen", "code.sent", "revised", "frozen", "code.sent", "code.wrong", "signed"]);
+  assert.equal(lines.at(-1)!.prev, headBefore.hash);
+  assert.equal(lines[3]!.data.discards, 1);
+  state = await service.state(docId);
+  assert.equal(state.status, "signed");
+  assert.deepEqual(state.nodes.map((n) => n.kind), ["sent", "revised", "signed"]);
+
+  // The sealed file: the shown pages unchanged, plus a signature page.
+  const sealed = await service.sealedPdf(docId);
+  assert.equal(sha256(sealed), signed.sealed);
+  const shown = await service.versionPdf(docId, 2);
+  assert.equal(
+    (await PDFDocument.load(sealed)).getPageCount(),
+    (await PDFDocument.load(shown)).getPageCount() + 1,
+  );
+  const words = await text(sealed);
+  assert.match(words, /Signature page/);
+  assert.match(words, /A code sent to s•••@example\.com/);
+  assert.match(words, new RegExp(headBefore.hash));
+  assert.match(words, /I agree to Estimate, version 2, for a total of \$1,984\.50 CAD/);
+  assert.doesNotMatch(words, /DEMO/);
+  assert.doesNotMatch(words, /legally binding|identity verified/i);
+
+  // The check page: the seal holds, it is this install's, and the host agrees.
+  const ok = await service.check(sealed);
+  assert.equal(ok.seal, "intact");
+  assert.ok(ok.sealedByThisInstall);
+  assert.deepEqual(ok.host, { n: 2, sealedAt: "2026-12-01T18:00:00.000Z" });
+  assert.equal(ok.certificate, await service.sealCertificate());
+  assert.deepEqual(Object.keys(ok.host!), ["n", "sealedAt"]);
+
+  // A changed file: the seal breaks and the host doesn't know it.
+  const changed = Buffer.from(sealed);
+  changed[200] = changed[200] === 0x41 ? 0x42 : 0x41;
+  const bad = await service.check(changed);
+  assert.equal(bad.seal, "broken");
+  assert.equal(bad.host, null);
+
+  // After signing, nothing more is frozen, revised or signed.
+  await assert.rejects(service.revise(docId, { ...revised, title: "Estimate B" }, "Change"), fails("signed"));
+  await assert.rejects(service.freeze(docId, 2, {}), fails("signed"));
+  await assert.rejects(service.requestCode(docId, 2), fails("signed"));
+
+  // The independent check.
+  try {
+    await run("pdfsig", ["-v"]);
+  } catch {
+    t.diagnostic("pdfsig is not installed; skipped the poppler check");
+    return;
+  }
+  const out = await pdfsig(sealed);
+  assert.match(out, /Signature Validation: Signature is Valid\./);
+  assert.match(out, /Total document signed/);
+  assert.doesNotMatch(await pdfsig(changed), /Signature is Valid/);
+});
+
+test("a code is used once, expires, and locks after five wrong tries", async () => {
+  const { service, clock, lastCode } = setup();
+  const { docId } = await service.create(draft);
+  await service.freeze(docId, 1);
+  const base = { typedName: "Sam Rivera", mark, agree: true };
+
+  // Expired.
+  const late = await service.requestCode(docId, 1);
+  clock.t += CODE_TTL_MS;
+  await assert.rejects(service.sign(docId, { ...base, challengeId: late.challengeId, code: lastCode() }), fails("code_expired"));
+
+  // Locked after the last wrong try, even with the right code.
+  const locked = await service.requestCode(docId, 1);
+  const right = lastCode();
+  const wrong = right === "000000" ? "000001" : "000000";
+  for (let i = CODE_TRIES - 1; i >= 0; i -= 1)
+    await assert.rejects(service.sign(docId, { ...base, challengeId: locked.challengeId, code: wrong }), (e: unknown) => fails("code_wrong")(e) && (e as YesdocError).details.triesLeft === i);
+  await assert.rejects(service.sign(docId, { ...base, challengeId: locked.challengeId, code: right }), fails("code_locked"));
+  await assert.rejects(service.sign(docId, { ...base, challengeId: "nope", code: right }), fails("code_missing"));
+
+  // Picking again freezes version 2: a code for version 1 no longer signs.
+  const old = await service.requestCode(docId, 1);
+  const oldCode = lastCode();
+  await service.freeze(docId, 1, { on: { pan: true } });
+  await assert.rejects(service.sign(docId, { ...base, challengeId: old.challengeId, code: oldCode }), fails("code_superseded"));
+
+  // A code that worked can't be used again.
+  const good = await service.requestCode(docId, 2);
+  const code = lastCode();
+  await service.sign(docId, { ...base, challengeId: good.challengeId, code });
+  await assert.rejects(service.sign(docId, { ...base, challengeId: good.challengeId, code }), fails("signed"));
+});
+
+test("only so many codes per version", async () => {
+  const { service } = setup();
+  const { docId } = await service.create(draft);
+  await service.freeze(docId, 1);
+  for (let i = 0; i < CODES_PER_VERSION; i += 1) await service.requestCode(docId, 1);
+  await assert.rejects(service.requestCode(docId, 1), fails("too_many_codes"));
+  // Tapping Sign again freezes a new version, with a fresh allowance.
+  await service.freeze(docId, 1);
+  await service.requestCode(docId, 2);
+});
+
+test("demo mode shows the code and says the page proves nothing", async () => {
+  assert.equal(demoFromEnv({}), false);
+  assert.equal(demoFromEnv({ YESDOC_DEMO_SHOW_CODE: "1" }), true);
+  assert.throws(() => new SigningService({ store: new SqliteStore(":memory:"), sealKey }), fails("no_sender"));
+
+  const { service } = setup({ demo: true });
+  const { docId } = await service.create(draft);
+  await service.freeze(docId, 1);
+  const request = await service.requestCode(docId, 1);
+  assert.match(request.demoCode!, /^\d{6}$/);
+  await service.sign(docId, { challengeId: request.challengeId, code: request.demoCode!, typedName: "Sam Rivera", mark, agree: true });
+  const words = await text(await service.sealedPdf(docId));
+  assert.match(words, /DEMO: the code was shown on screen/);
+  assert.match(words, /Nothing: demo mode showed the code on screen/);
+  assert.equal((await service.audit(docId)).lines.at(-1)!.data.demo, true);
+});
+
+test("if the log moves while sealing, nothing counts as signed", async () => {
+  const inner = new SqliteStore(":memory:");
+  let race = false;
+  // A store that lets another writer append right after the code is used.
+  const store: Store = Object.assign(Object.create(inner) as Store, {
+    consumeChallenge: async (...args: Parameters<Store["consumeChallenge"]>) => {
+      const result = await inner.consumeChallenge(...args);
+      if (race) await appendLog(inner, docId, { kind: "code.wrong", data: { challenge: "elsewhere", triesLeft: 4 } });
+      return result;
+    },
+  });
+  const { service, lastCode } = setup({ store });
+  const { docId } = await service.create(draft);
+  await service.freeze(docId, 1);
+  const request = await service.requestCode(docId, 1);
+  race = true;
+  await assert.rejects(
+    service.sign(docId, { challengeId: request.challengeId, code: lastCode(), typedName: "Sam Rivera", mark, agree: true }),
+    LogConflict,
+  );
+  assert.equal((await service.state(docId)).status, "frozen");
+  assert.equal((await inner.readLog(docId)).some((l) => l.kind === "signed"), false);
+});
+
+test("after signing, a change is a change order: the signed version stands until the change is signed", async () => {
+  const { service, lastCode } = setup();
+  const signIt = async (docId: string, n: number) => {
+    const request = await service.requestCode(docId, n);
+    return service.sign(docId, { challengeId: request.challengeId, code: lastCode(), typedName: "Sam Rivera", mark, agree: true });
+  };
+  const { docId } = await service.create(draft, "First estimate");
+  await assert.rejects(service.proposeChange(docId, draft, "Too early"), fails("not_signed"));
+  await service.freeze(docId, 1, { group: { heater: "tankless" } });
+  const first = await signIt(docId, 1);
+  const total1 = (await service.version(docId, 1)).totalCents;
+
+  // A signed document can't be revised, only changed by a change order.
+  const more = { ...draft, items: [...draft.items, { id: "valve", text: "Shut-off valves", qty: 2, unitCents: 2500 }] };
+  await assert.rejects(service.revise(docId, more, "Valves"), fails("signed"));
+  await assert.rejects(service.proposeChange(docId, more, " "), fails("note_needed"));
+  await assert.rejects(service.proposeChange(docId, draft, "Nothing"), fails("unchanged"));
+  await assert.rejects(service.withdrawChange(docId), fails("no_change"));
+  assert.equal(await service.changeOrder(docId), undefined);
+
+  // Proposed: the reader is asked again, and version 1 still stands.
+  assert.deepEqual(await service.proposeChange(docId, more, "The old valves are seized"), { k: 1, rev: 2 });
+  let state = await service.state(docId);
+  assert.equal(state.status, "open");
+  assert.deepEqual([state.change?.k, state.signed?.n, state.signed?.rev, state.rev], [1, 1, 1, 2]);
+  assert.equal(sha256(await service.sealedPdf(docId)), first.sealed);
+  await assert.rejects(service.proposeChange(docId, more, "Again"), fails("change_open"));
+  let order = (await service.changeOrder(docId))!;
+  assert.deepEqual([order.k, order.since, order.changes.map((c) => c.say)], [1, 1, ['Added: "Shut-off valves", 2 at $25.00 each.']]);
+
+  // Withdrawn: back to version 1 exactly, and nothing can be frozen.
+  await service.withdrawChange(docId);
+  state = await service.state(docId);
+  assert.deepEqual([state.status, state.rev, state.change, state.version?.n], ["signed", 1, undefined, 1]);
+  await assert.rejects(service.freeze(docId, 1, {}), fails("signed"));
+
+  // Proposed again, revised while open, then signed through the same steps.
+  assert.deepEqual(await service.proposeChange(docId, more, "The old valves are seized"), { k: 2, rev: 3 });
+  const cheaper = { ...draft, items: [...draft.items, { id: "valve", text: "Shut-off valves", qty: 2, unitCents: 2000 }] };
+  await assert.rejects(service.revise(docId, draft, "Never mind"), fails("unchanged"));
+  assert.deepEqual(await service.revise(docId, cheaper, "Found them cheaper"), { rev: 4 });
+  // The reader's earlier pick is theirs to make again; here they keep the tankless heater.
+  await assert.rejects(service.freeze(docId, 3, {}), fails("revised"));
+  const v2 = await service.freeze(docId, 4, { group: { heater: "tankless" } });
+  assert.equal(v2.n, 2);
+  const frozen = await service.version(docId, 2);
+  assert.deepEqual(frozen.change, {
+    k: 2,
+    since: 1,
+    note: "The old valves are seized Found them cheaper",
+    changes: ['Added: "Shut-off valves", 2 at $20.00 each.'],
+    wasTotalCents: total1,
+  });
+  assert.equal(frozen.totalCents, total1 + 4000 * 1.05);
+  const pages = await text(await service.versionPdf(docId, 2));
+  for (const words of ["Change order 2", "This changes version 1, which was signed.", "Found them cheaper", 'Added: "Shut-off valves", 2 at $20.00 each.', "was $3,654.00 in version 1"])
+    assert.ok(pages.includes(words), `the change order PDF is missing "${words}"`);
+  assert.equal(sha256(await service.sealedPdf(docId)), first.sealed);
+
+  const second = await signIt(docId, 2);
+  state = await service.state(docId);
+  assert.deepEqual([state.status, state.signed?.n, state.signed?.rev, state.change, state.changes], ["signed", 2, 4, undefined, 2]);
+  assert.deepEqual(state.nodes.map((node) => node.kind), ["sent", "signed", "proposed", "withdrawn", "proposed", "revised", "change"]);
+  // Both sealed files are kept: the agreement as it stands, and as it stood.
+  assert.equal(sha256(await service.sealedPdf(docId)), second.sealed);
+  assert.equal(sha256(await service.sealedPdf(docId, 1)), first.sealed);
+  await assert.rejects(service.sealedPdf(docId, 3), fails("not_found"));
+  const sealed = await service.sealedPdf(docId);
+  assert.equal((await service.check(sealed)).seal, "intact");
+  // Nothing is drawn on the pages the signer was shown: only the signature page carries its footer.
+  const footed = (await text(sealed)).split("\f").filter((pageText) => pageText.includes("signature page · page"));
+  assert.equal(footed.length, 1);
+  assert.match(await text(sealed), /I agree to change order 2 to Estimate, which replaces version 1 with version 2, for a new total of/);
+  assert.match(await pdfsig(sealed), /Signature is Valid|Signature Validation: Signature is Valid/);
+  // A third change order is numbered on from the withdrawn one.
+  assert.deepEqual(await service.proposeChange(docId, more, "Back to the first valves"), { k: 3, rev: 5 });
+});
+
+test("what changed between revisions is told in sentences", async () => {
+  const { service } = setup();
+  const { docId } = await service.create(draft, "First estimate");
+  assert.deepEqual(await service.changes(docId, 1), { from: 1, to: 1, changes: [], notes: [] });
+  await service.revise(docId, { ...draft, items: [...draft.items, { id: "valve", text: "Shut-off valves", qty: 2, unitCents: 2500 }] }, "Added the valves");
+  await service.revise(docId, { ...draft, title: "Estimate, final", items: [...draft.items, { id: "valve", text: "Shut-off valves", qty: 2, unitCents: 2000 }] }, "Better price on the valves");
+  const since1 = await service.changes(docId, 1);
+  assert.deepEqual(since1.changes.map((c) => c.say), [
+    'The title is now "Estimate, final", was "Estimate".',
+    'Added: "Shut-off valves", 2 at $20.00 each.',
+  ]);
+  assert.deepEqual(since1.notes.map((n) => [n.rev, n.note]), [[2, "Added the valves"], [3, "Better price on the valves"]]);
+  const since2 = await service.changes(docId, 2);
+  assert.deepEqual(since2.changes.map((c) => [c.at, c.say]), [
+    ["title", 'The title is now "Estimate, final", was "Estimate".'],
+    ["valve", '"Shut-off valves" is now $20.00 each, was $25.00.'],
+  ]);
+  assert.equal((await service.changes(docId, 1, 2)).changes.length, 1);
+  assert.equal((await service.revision(docId, 1)).title, "Estimate");
+  await assert.rejects(service.changes(docId, 4), fails("not_found"));
+  await assert.rejects(service.changes(docId, 0), fails("not_found"));
+  await assert.rejects(service.revision(docId, 9), fails("not_found"));
+});
+
+test("a bad draft is refused when it is sent", async () => {
+  const { service } = setup();
+  await assert.rejects(service.create({ ...draft, signers: [] }), fails("bad_draft"));
+  await assert.rejects(service.create({ ...draft, signers: [...draft.signers, { id: "s2", name: "B", email: "Sam@example.com" }] }), fails("bad_draft"));
+  await assert.rejects(service.create({ ...draft, signers: [{ id: "s1", name: "Sam", email: "not an email" }] }), fails("bad_draft"));
+  await assert.rejects(service.create({ ...draft, date: "1 Dec" }), fails("bad_draft"));
+  await assert.rejects(service.create({ ...draft, items: [{ id: "a", text: "A", qty: 1, unitCents: 10.5 }] }), fails("bad_draft"));
+  await assert.rejects(service.create({ ...draft, items: [draft.items[0]!, draft.items[0]!] }), fails("bad_draft"));
+  await assert.rejects(service.state("nope"), fails("not_found"));
+  const { docId } = await service.create(draft);
+  // The live page sets a refused answer aside and says so; freezing refuses it.
+  const refused = await service.preview(docId, { on: { labour: false, pan: true } });
+  assert.deepEqual(refused.problems.map((p) => p.at), ["on.labour"]);
+  assert.deepEqual(refused.answers, { on: { pan: true } });
+  await assert.rejects(service.freeze(docId, 1, { on: { labour: false } }), fails("bad_pick"));
+  await assert.rejects(service.freeze(docId, 1, { choice: { heater: "tankless" } }), fails("bad_pick"));
+  await assert.rejects(service.revise(docId, { ...draft, title: "B" }, "  "), fails("note_needed"));
+  assert.equal((await service.state(docId)).head.prev, GENESIS);
+  assert.equal(maskEmail("jo@example.com"), "j•••@example.com");
+});
+
+test("a signed document is invoiced and paid on the same log, each as its own sealed PDF", async () => {
+  const { service, lastCode } = setup();
+  const { docId } = await service.create(draft, "First estimate");
+  await assert.rejects(service.invoice(docId, { amountCents: 1000 }), fails("not_signed"));
+  await service.freeze(docId, 1, { group: { heater: "tankless" } });
+  const request = await service.requestCode(docId, 1);
+  const signed = await service.sign(docId, { challengeId: request.challengeId, code: lastCode(), typedName: "Sam Rivera", mark, agree: true });
+  const total = (await service.version(docId, 1)).totalCents;
+  assert.equal(total, 365400);
+
+  // A deposit, then the rest. Amounts are whole cents, and together they can't pass the signed total.
+  for (const amountCents of [0, -5, 10.5, "100" as unknown as number])
+    await assert.rejects(service.invoice(docId, { amountCents }), fails("bad_amount"));
+  await assert.rejects(service.invoice(docId, { amountCents: 1000, due: "next week" }), fails("bad_date"));
+  await assert.rejects(service.invoice(docId, { amountCents: total + 1 }), fails("over_total"));
+  const deposit = await service.invoice(docId, { amountCents: 100000, due: "2026-12-15", note: "Deposit before we order the heater" });
+  assert.equal(deposit.i, 1);
+  await assert.rejects(service.invoice(docId, { amountCents: total - 100000 + 1 }), fails("over_total"));
+
+  const invoicePdf = await service.statementPdf(docId, "invoice", 1);
+  assert.equal(sha256(invoicePdf), deposit.sealed);
+  const invoiceText = await text(invoicePdf);
+  for (const words of ["Invoice 1", "Estimate, version 1, signed 2026-12-01", "Northwind Plumbing", "Sam Rivera", "$1,000.00", "2026-12-15", "Deposit before we order the heater", "$3,654.00", "$2,654.00", "not signed by the client"])
+    assert.ok(invoiceText.includes(words), `the invoice is missing "${words}"`);
+  assert.match(await pdfsig(invoicePdf), /Signature Validation: Signature is Valid\./);
+  const checked = await service.check(invoicePdf);
+  assert.equal(checked.seal, "intact");
+  assert.equal(checked.sealedByThisInstall, true);
+  assert.equal(checked.host?.n, 1);
+
+  // The signed agreement is untouched.
+  let state = await service.state(docId);
+  assert.equal(state.status, "signed");
+  assert.equal(state.signed?.sealed, signed.sealed);
+  assert.equal(state.invoicedCents, 100000);
+
+  // Part of it is paid, then the rest. A payment can't pass what is owing.
+  await assert.rejects(service.recordPayment(docId, 2), fails("not_found"));
+  await assert.rejects(service.recordPayment(docId, 1, { amountCents: 100001 }), fails("over_invoice"));
+  const part = await service.recordPayment(docId, 1, { amountCents: 40000, note: "E-transfer" });
+  assert.deepEqual([part.p, part.owingCents], [1, 60000]);
+  await assert.rejects(service.voidInvoice(docId, 1, "Mistake"), fails("paid"));
+  const rest = await service.recordPayment(docId, 1);
+  assert.deepEqual([rest.p, rest.owingCents], [2, 0]);
+  await assert.rejects(service.recordPayment(docId, 1), fails("paid"));
+  const receipt = await text(await service.statementPdf(docId, "receipt", 2));
+  for (const words of ["Receipt for invoice 1", "Payment received", "$600.00", "Still owing on invoice 1", "$0.00"])
+    assert.ok(receipt.includes(words), `the receipt is missing "${words}"`);
+  assert.match(await pdfsig(await service.statementPdf(docId, "receipt", 1)), /Signature Validation: Signature is Valid\./);
+
+  // An unpaid invoice can be voided with a reason; its amount can be invoiced again.
+  const wrong = await service.invoice(docId, { amountCents: total - 100000 });
+  await assert.rejects(service.invoice(docId, { amountCents: 1 }), fails("over_total"));
+  await assert.rejects(service.voidInvoice(docId, wrong.i, " "), fails("note_needed"));
+  await service.voidInvoice(docId, wrong.i, "Wrong amount");
+  await assert.rejects(service.recordPayment(docId, wrong.i), fails("voided"));
+  await service.invoice(docId, { amountCents: 5000 });
+
+  state = await service.state(docId);
+  assert.deepEqual([state.invoicedCents, state.paidCents, state.invoices.length], [105000, 100000, 3]);
+  assert.deepEqual(state.nodes.map((node) => node.kind), ["sent", "signed", "invoice", "paid", "paid", "invoice", "voided", "invoice"]);
+  assert.equal((await service.audit(docId)).check.ok, true);
+
+  // Billing more than the signed total takes a change order, which raises the limit once it is signed.
+  const more = { ...draft, items: [...draft.items, { id: "valve", text: "Shut-off valves", qty: 2, unitCents: 2500 }] };
+  await service.proposeChange(docId, more, "Valves");
+  await service.invoice(docId, { amountCents: 1000 });
+  assert.equal((await service.state(docId)).status, "open");
+});
+
+test("a document with no priced lines can be invoiced for any amount", async () => {
+  const { service, lastCode } = setup();
+  const { docId } = await service.create({
+    yesdoc: 1,
+    title: "Listing agreement",
+    from: { name: "Harbour Realty" },
+    to: { name: "Sam Rivera" },
+    date: "2026-12-01",
+    currency: "CAD",
+    parts: [{ kind: "text", id: "t", text: "We list your home." }],
+    signers: [{ id: "s1", name: "Sam Rivera", email: "sam@example.com" }],
+  });
+  await service.freeze(docId, 1);
+  const request = await service.requestCode(docId, 1);
+  await service.sign(docId, { challengeId: request.challengeId, code: lastCode(), typedName: "Sam Rivera", mark, agree: true });
+  const { i } = await service.invoice(docId, { amountCents: 50000 });
+  const words = await text(await service.statementPdf(docId, "invoice", i));
+  assert.ok(!words.includes("Signed total"));
+  assert.ok(words.includes("Invoiced so far"));
+});
+
+test("the reader asks for a change; the business makes it as asked, or replies in words", async () => {
+  const { service, lastCode } = setup();
+  const { docId } = await service.create(draft, "First estimate");
+  const { doc } = await service.doc(docId);
+  await assert.rejects(service.ask(docId, { text: "  " }), fails("ask_empty"));
+  await assert.rejects(service.ask(docId, { text: "Cheaper?", about: "nope" }), fails("ask_about"));
+  await assert.rejects(service.ask(docId, { text: "Me instead", wanted: { ...doc, to: { name: "Someone else" } } }), fails("ask_parties"));
+  await assert.rejects(service.ask(docId, { text: "Same", wanted: doc }), fails("unchanged"));
+
+  // Words only: the business can't accept it as is, only revise or decline.
+  assert.deepEqual(await service.ask(docId, { text: "Can you start on a Saturday?" }), { r: 1 });
+  await assert.rejects(service.acceptAsk(docId, 1), fails("ask_words"));
+  await assert.rejects(service.replyToAsk(docId, 1, ""), fails("note_needed"));
+  await service.replyToAsk(docId, 1, "We don't work weekends.");
+  await assert.rejects(service.replyToAsk(docId, 1, "Again"), fails("ask_answered"));
+
+  // With the document as wanted: accepted, it becomes the next revision.
+  const wanted = structuredClone(doc);
+  const lines = wanted.parts.find((part) => part.kind === "lines")!;
+  if (lines.kind === "lines") lines.items[0]!.unitCents = 8500;
+  assert.deepEqual(await service.ask(docId, { text: "Could labour be $85 an hour?", about: "labour", wanted }), { r: 2 });
+  const asked = await service.asked(docId, 2);
+  assert.deepEqual(asked.changes?.map((c) => c.at), ["labour"]);
+  assert.deepEqual(await service.acceptAsk(docId, 2), { rev: 2 });
+  let state = await service.state(docId);
+  assert.deepEqual(
+    state.asks.map((one) => [one.r, one.about, one.answered?.how]),
+    [
+      [1, undefined, "replied"],
+      [2, "labour", "revised"],
+    ],
+  );
+  const last = state.nodes.at(-1);
+  assert.equal(last?.kind === "revised" ? last.note : undefined, "Changed as you asked: Could labour be $85 an hour?");
+  await assert.rejects(service.acceptAsk(docId, 2), fails("ask_answered"));
+
+  // After signing, accepting an ask proposes a change order.
+  await service.freeze(docId, 2, {});
+  const request = await service.requestCode(docId, 1);
+  await service.sign(docId, { challengeId: request.challengeId, code: lastCode(), typedName: "Sam Rivera", mark, agree: true });
+  const now = (await service.doc(docId)).doc;
+  const plus = structuredClone(now);
+  plus.parts.push({ kind: "text", id: "warranty", text: "Two years on parts." });
+  assert.deepEqual(await service.ask(docId, { text: "Please put the warranty in writing.", wanted: plus }), { r: 3 });
+  assert.deepEqual(await service.acceptAsk(docId, 3, "Added the warranty."), { rev: 3, k: 1 });
+  state = await service.state(docId);
+  assert.deepEqual([state.change?.k, state.asks.at(-1)?.answered?.how], [1, "proposed"]);
+});
+
+test("only a few asks can wait at once", async () => {
+  const { service } = setup();
+  const { docId } = await service.create(draft);
+  for (let i = 1; i <= 5; i++) await service.ask(docId, { text: `Ask ${i}` });
+  await assert.rejects(service.ask(docId, { text: "One more" }), fails("asks_waiting"));
+  await service.replyToAsk(docId, 1, "No.");
+  assert.deepEqual(await service.ask(docId, { text: "One more" }), { r: 6 });
+});
+
+test("a signed schedule says what is next: payments settle in order as they are recorded, other steps when the business says so", async () => {
+  const { service, lastCode, clock } = setup();
+  const booking: DocInput = {
+    yesdoc: 1,
+    title: "Wedding photography booking",
+    from: { name: "Half Light Photo" },
+    to: { name: "Alex Kim" },
+    date: "2026-12-01",
+    currency: "USD",
+    parts: [
+      { kind: "lines" as const, id: "coverage", items: [{ id: "full", text: "Full day", qty: 1, unitCents: 400000 }, { id: "album", text: "Album", qty: 1, unitCents: 80000, kind: "optional" as const }] },
+      { kind: "field" as const, id: "wedding-date", ask: "What is the wedding date?", type: "date" as const },
+      {
+        kind: "schedule" as const,
+        id: "payments",
+        steps: [
+          { id: "deposit", text: "Deposit", percent: 3000, due: { afterSigning: 0 } },
+          { id: "balance", text: "Balance", rest: true, due: { field: "wedding-date", days: -14 } },
+          { id: "delivery", text: "Photos delivered", due: { field: "wedding-date", days: 42 } },
+        ],
+      },
+      { kind: "schedule" as const, id: "album-steps", steps: [{ id: "proofs", text: "Album proofs sent" }], when: { line: "album" } },
+    ],
+    signers: [{ id: "s1", name: "Alex Kim", email: "alex@example.com" }],
+  };
+  const { docId } = await service.create(booking);
+  assert.equal(await service.obligations(docId), undefined);
+  await service.freeze(docId, 1, { field: { "wedding-date": "2027-06-12" } });
+  const request = await service.requestCode(docId, 1);
+  await service.sign(docId, { challengeId: request.challengeId, code: lastCode(), typedName: "Alex Kim", mark, agree: true });
+
+  // Signed on 2026-12-01: the deposit is due that day. The album was not taken, so its steps are not owed.
+  let due = (await service.obligations(docId))!;
+  assert.deepEqual(
+    due.steps.map((step) => [step.id, step.status, step.date, step.leftCents, step.days]),
+    [
+      ["deposit", "today", "2026-12-01", 120000, 0],
+      ["balance", "upcoming", "2027-05-29", 280000, 179],
+      ["delivery", "upcoming", "2027-07-24", undefined, 235],
+    ],
+  );
+  assert.equal(due.next!.id, "deposit");
+  assert.equal(nextSays(due.next!, "USD"), "Deposit, $1,200.00, due today.");
+
+  // Three days on, nothing paid: it is overdue.
+  clock.t += 3 * 86_400_000;
+  due = (await service.obligations(docId))!;
+  assert.equal(due.next!.status, "overdue");
+  assert.equal(standingSays(due.next!, "USD"), "Was due 3 days ago");
+
+  // Part of the deposit, then more than the rest of it: money settles the steps in order.
+  const { i } = await service.invoice(docId, { amountCents: 150000 });
+  await service.recordPayment(docId, i, { amountCents: 50000 });
+  due = (await service.obligations(docId))!;
+  assert.equal(due.next!.id, "deposit");
+  assert.equal(standingSays(due.next!, "USD"), "$700.00 still to pay, was due 3 days ago");
+  await service.recordPayment(docId, i, { amountCents: 100000 });
+  due = (await service.obligations(docId))!;
+  assert.deepEqual(due.steps.map((step) => [step.status, step.leftCents]), [["paid", 0], ["upcoming", 250000], ["upcoming", undefined]]);
+  assert.equal(due.next!.id, "balance");
+  assert.equal(nextSays(due.next!, "USD"), "Balance, $2,500.00, due 2027-05-29 (in 176 days).");
+
+  // A payment is not marked done by hand; a delivery is, once, and can be taken back.
+  await assert.rejects(service.markStep(docId, "balance"), fails("is_payment"));
+  await assert.rejects(service.markStep(docId, "proofs"), fails("not_found"));
+  await service.markStep(docId, "delivery", "Gallery link sent by email");
+  await assert.rejects(service.markStep(docId, "delivery"), fails("step_done"));
+  due = (await service.obligations(docId))!;
+  assert.equal(standingSays(due.steps[2]!, "USD"), "Done 2026-12-04: Gallery link sent by email");
+  await service.reopenStep(docId, "delivery");
+  assert.equal((await service.obligations(docId))!.steps[2]!.status, "upcoming");
+  await assert.rejects(service.reopenStep(docId, "delivery"), fails("not_found"));
+  const { lines, check } = await service.audit(docId);
+  assert.equal(check.ok, true);
+  assert.deepEqual(lines.slice(-2).map((line) => line.kind), ["step.done", "step.reopened"]);
+});
+
+test("two signers sign the same version, each with a code to their own address", async () => {
+  const { service, sent, lastCode } = setup();
+  const both = { ...draft, signers: [{ id: "buyer1", name: "Sam Rivera", email: "sam@example.com" }, { id: "buyer2", name: "Alex Rivera", email: "alex@example.com" }] };
+  const { docId } = await service.create(both);
+  await service.freeze(docId, 1, { on: { pan: true } });
+
+  // With two signers, the code must say whose it is.
+  await assert.rejects(service.requestCode(docId, 1), fails("which_signer"));
+  await assert.rejects(service.requestCode(docId, 1, "nobody"), fails("which_signer"));
+  const first = await service.requestCode(docId, 1, "buyer2");
+  assert.equal(sent.at(-1)!.to, "alex@example.com");
+  const one = await service.sign(docId, { challengeId: first.challengeId, code: lastCode(), typedName: "Alex Rivera", mark, agree: true });
+  assert.deepEqual(one.waiting, [{ id: "buyer1", name: "Sam Rivera" }]);
+
+  // Still waiting: nothing is signed, the answers are settled, and Alex can't sign twice.
+  let state = await service.state(docId);
+  assert.equal(state.status, "frozen");
+  assert.equal(state.version!.signatures.length, 1);
+  assert.equal(state.signed, undefined);
+  await assert.rejects(service.freeze(docId, 1, {}), fails("signing_started"));
+  await assert.rejects(service.requestCode(docId, 1, "buyer2"), fails("already_signed"));
+  const partly = await service.check(await PDFDocument.load(await service.versionPdf(docId, 1)).then(() => (service as unknown as { store: Store }).store.getBlob(one.sealed)).then((bytes) => bytes!));
+  assert.equal(partly.seal, "intact");
+  assert.match(await text((await (service as unknown as { store: Store }).store.getBlob(one.sealed))!), /Still to sign\s+Sam Rivera/);
+
+  // The second signer finishes it.
+  const second = await service.requestCode(docId, 1, "buyer1");
+  assert.equal(sent.at(-1)!.to, "sam@example.com");
+  const done = await service.sign(docId, { challengeId: second.challengeId, code: lastCode(), typedName: "Sam Rivera", mark, agree: true });
+  assert.deepEqual(done.waiting, []);
+  state = await service.state(docId);
+  assert.equal(state.status, "signed");
+  assert.deepEqual(state.version!.signatures.map((s) => s.signer), ["buyer2", "buyer1"]);
+  const words = await text(await service.sealedPdf(docId));
+  assert.match(words, /Alex Rivera[\s\S]*Sam Rivera/);
+  assert.match(words, /A code sent to a•••@example\.com[\s\S]*A code sent to s•••@example\.com/);
+  assert.doesNotMatch(words, /Still to sign/);
+  assert.equal((await service.check(await service.sealedPdf(docId))).seal, "intact");
+  const { lines } = await service.audit(docId);
+  assert.deepEqual(lines.map((l) => l.kind), ["sent", "frozen", "code.sent", "signature", "code.sent", "signed"]);
+});
+
+test("a revision throws away the signatures gathered so far", async () => {
+  const { service, lastCode } = setup();
+  const both = { ...draft, signers: [{ id: "a", name: "Sam Rivera", email: "sam@example.com" }, { id: "b", name: "Alex Rivera", email: "alex@example.com" }] };
+  const { docId } = await service.create(both);
+  await service.freeze(docId, 1, {});
+  const request = await service.requestCode(docId, 1, "a");
+  await service.sign(docId, { challengeId: request.challengeId, code: lastCode(), typedName: "Sam Rivera", mark, agree: true });
+  await service.revise(docId, { ...both, terms: "Valid for 14 days." }, "Shorter validity");
+  const state = await service.state(docId);
+  assert.equal(state.status, "open");
+  assert.equal(state.version, undefined);
+  await service.freeze(docId, 2, {});
+  assert.equal((await service.state(docId)).version!.signatures.length, 0);
+});
+
+test("a form is signed on its own pages: each signer's marks at their places, then a certificate", async () => {
+  const { service, lastCode } = setup();
+  const { sampleForm } = await import("./form-fixture.ts");
+  const original = await sampleForm();
+  await assert.rejects(service.upload(new TextEncoder().encode("not a pdf at all")), fails("not_pdf"));
+  const up = await service.upload(original);
+  assert.equal(up.pdf, sha256(original));
+  assert.equal(up.pages.length, 2);
+  assert.match(up.pages[0]!.text, /commission of 7%/);
+  const sigs = up.spots.filter((spot) => spot.kind === "signature" && spot.page === 2);
+  const dates = up.spots.filter((spot) => spot.kind === "date" && spot.page === 2);
+  assert.equal(sigs.length, 2);
+  const initials = up.spots.filter((spot) => spot.kind === "initials");
+  assert.equal(initials.length, 4);
+
+  const at = ({ page, x, y, w, h }: { page: number; x: number; y: number; w: number; h: number }) => ({ page, x, y, w, h });
+  const form = {
+    pdf: up.pdf,
+    name: "Exclusive Seller Listing Agreement",
+    places: [
+      { signer: "pat", kind: "signature" as const, ...at(sigs[0]!) },
+      { signer: "pat", kind: "date" as const, ...at(dates[0]!) },
+      { signer: "jo", kind: "signature" as const, ...at(sigs[1]!) },
+      { signer: "jo", kind: "date" as const, ...at(dates[1]!) },
+      ...initials.map((spot, i) => ({ signer: i % 2 ? "jo" : "pat", kind: "initials" as const, ...at(spot) })),
+    ],
+  };
+  const doc: DocInput = {
+    yesdoc: 1,
+    title: "Listing agreement, 40 Sample Avenue",
+    from: { name: "Northwind Realty" },
+    to: { name: "Pat and Jo Olson" },
+    date: "2026-12-02",
+    currency: "CAD",
+    parts: [
+      { kind: "text", id: "what", text: "You list 40 Sample Avenue with Northwind Realty until March 31, 2027." },
+      { kind: "notice", id: "fee", text: "Commission: 7% on the first $100,000 and 3% on the rest." },
+    ],
+    signers: [{ id: "pat", name: "Pat Olson", email: "pat@example.com" }, { id: "jo", name: "Jo Olson", email: "jo@example.com" }],
+    form,
+  };
+  // A form with parts to answer, a missing upload, or a place off the page is refused.
+  await assert.rejects(service.create({ ...doc, parts: [{ kind: "acknowledge", id: "ok", text: "I agree" }] }), fails("bad_draft"));
+  await assert.rejects(service.create({ ...doc, form: { ...form, pdf: "0".repeat(64) } }), fails("bad_draft"));
+  await assert.rejects(service.create({ ...doc, form: { ...form, places: [...form.places, { signer: "pat", kind: "initials", page: 3, x: 10, y: 10, w: 20, h: 10 }] } }), fails("bad_draft"));
+  await assert.rejects(service.create({ ...doc, form: { ...form, places: form.places.filter((p) => p.signer !== "jo" || p.kind !== "signature") } }), fails("bad_draft"));
+
+  const { docId } = await service.create(doc);
+  const v = await service.freeze(docId, 1, {});
+  // What the signers read is the form as uploaded.
+  assert.equal(v.pdf, up.pdf);
+  for (const [id, name] of [["pat", "Pat Olson"], ["jo", "Jo Olson"]] as const) {
+    const request = await service.requestCode(docId, 1, id);
+    await service.sign(docId, { challengeId: request.challengeId, code: lastCode(), typedName: name, mark, agree: true });
+  }
+  const sealed = await service.sealedPdf(docId);
+  assert.equal((await PDFDocument.load(sealed)).getPageCount(), 3);
+  assert.equal((await service.check(sealed)).seal, "intact");
+  const words = await text(sealed);
+  assert.match(words, /commission of 7%/);
+  assert.match(words, /Signing certificate/);
+  assert.match(words.replace(/\s+/g, " "), /the form "Exclusive Seller Listing Agreement" as uploaded/);
+  if (process.env.YESDOC_KEEP_FORM) writeFileSync(process.env.YESDOC_KEEP_FORM, sealed);
+  assert.match(words, new RegExp(up.pdf));
+  // Initials and dates are drawn on the form's own pages.
+  const pageOne = words.split("\f")[0]!;
+  assert.match(pageOne, /PO/);
+  assert.match(pageOne, /JO/);
+  assert.match(words.split("\f")[1]!, /Dec 1, 2026/);
+  assert.match(words.split("\f")[1]!, /Pat Olson · signed with yesdoc/);
+});
+
+test("a fillable form signs and seals cleanly, with its filled-in fields kept", async () => {
+  const { service, lastCode } = setup();
+  const { fillableForm } = await import("./form-fixture.ts");
+  const up = await service.upload(await fillableForm());
+  const spot = (name: string) => {
+    const { page, x, y, w, h } = up.spots.find((one) => one.field === name)!;
+    return { page, x, y, w, h };
+  };
+  const { docId } = await service.create({
+    yesdoc: 1,
+    title: "Purchase contract",
+    from: { name: "Northwind Realty" },
+    to: { name: "Sam Rivera" },
+    date: "2026-12-02",
+    currency: "CAD",
+    parts: [{ kind: "text", id: "what", text: "You offer $450,000 for 40 Sample Avenue." }],
+    signers: [{ id: "sam", name: "Sam Rivera", email: "sam@example.com" }],
+    form: { pdf: up.pdf, places: [{ signer: "sam", kind: "signature", ...spot("Buyer1Signature") }, { signer: "sam", kind: "date", ...spot("Buyer1_Date_Signed") }] },
+  });
+  await service.freeze(docId, 1, {});
+  const request = await service.requestCode(docId, 1);
+  await service.sign(docId, { challengeId: request.challengeId, code: lastCode(), typedName: "Sam Rivera", mark, agree: true });
+  const sealed = await service.sealedPdf(docId);
+  assert.equal((await service.check(sealed)).seal, "intact");
+  const words = await text(sealed);
+  assert.match(words, /\$450,000\.00/);
+  assert.match(words, /Sam Rivera · signed with yesdoc/);
+});

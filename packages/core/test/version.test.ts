@@ -5,6 +5,7 @@ import { PDFDocument } from "pdf-lib";
 
 import { sha256 } from "../src/canonical.ts";
 import { freeze, PickError, type Draft } from "../src/model.ts";
+import { draftToDoc, freezeDoc } from "../src/parts.ts";
 import { addSignaturePage, checkMark, drawVersion } from "../src/pdf.ts";
 
 const draft: Draft = {
@@ -48,17 +49,17 @@ test("picks the sender did not allow are refused", () => {
 });
 
 test("the same version gives the same fingerprint and the same PDF bytes", async () => {
-  const a = freeze(draft, {}, 1);
-  const b = freeze(structuredClone(draft), {}, 1);
+  const a = freezeDoc(draftToDoc(draft), {}, 1);
+  const b = freezeDoc(draftToDoc(structuredClone(draft)), {}, 1);
   assert.equal(a.fingerprint, b.fingerprint);
-  assert.notEqual(a.fingerprint, freeze(draft, { on: { pan: true } }, 1).fingerprint);
+  assert.notEqual(a.fingerprint, freezeDoc(draftToDoc(draft), { on: { pan: true } }, 1).fingerprint);
   const pdfA = await drawVersion(a.frozen, a.fingerprint);
   const pdfB = await drawVersion(b.frozen, b.fingerprint);
   assert.equal(sha256(pdfA), sha256(pdfB));
 });
 
 test("the signature page follows the shown pages", async () => {
-  const { frozen, fingerprint } = freeze(draft, {}, 1);
+  const { frozen, fingerprint } = freezeDoc(draftToDoc(draft), {}, 1);
   const shown = await drawVersion(frozen, fingerprint);
   const shownPages = (await PDFDocument.load(shown)).getPageCount();
   const doc = await addSignaturePage(shown, {
@@ -67,16 +68,12 @@ test("the signature page follows the shown pages", async () => {
     versionFingerprint: fingerprint,
     shownPdfSha256: sha256(shown),
     shownPages,
-    signerName: "Sam Rivera",
-    typedName: "Sam Rivera",
-    proof: "A code sent to s••@example.com",
-    signedAt: "2026-12-01T18:00:00Z",
+    signatures: [{ signerName: "Sam Rivera", typedName: "Sam Rivera", proof: "A code sent to s••@example.com", signedAt: "2026-12-01T18:00:00Z", mark: checkMark([[[10, 10], [200, 120], [400, 40]]]) }],
     consent: "I agree to version 1, total $1,550.25.",
     logHead: "0".repeat(64),
     logLength: 3,
     sealedBy: "a test install",
     demo: false,
-    mark: checkMark([[[10, 10], [200, 120], [400, 40]]]),
   });
   assert.equal(doc.getPageCount(), shownPages + 1);
 });
