@@ -35,6 +35,8 @@
 // it was the agent and on what authority.
 //
 //   signAsAgent "frozen", then "signed" carrying `byAgent`
+//   undoAgent   "agent.undone"  the signer takes it back while the sender's
+//                               undo window is open; the document is open again
 //
 // After signing, a change is a change order. The signed version stands
 // until the signer signs the change, through the same freeze, code and sign:
@@ -130,6 +132,8 @@ export type DocNode =
   /** A change order the business proposed, or took back. */
   | { kind: "proposed"; seq: number; at: string; k: number; rev: number; note: string }
   | { kind: "withdrawn"; seq: number; at: string; k: number }
+  /** The signer undid a signature their agent made, within the sender's undo window. */
+  | { kind: "undone"; seq: number; at: string; n: number }
   /** A change order the signer signed: version n replaces the one before. */
   | { kind: "change"; seq: number; at: string; k: number; n: number; sealed: string }
   /** An invoice the business issued, or took back. */
@@ -814,7 +818,8 @@ export class SigningService {
     const signer = frozen.signers[0]!;
     const { permission } = input;
     const now = this.now();
-    const undoUntil = frozen.agentUndoHours ? new Date(now.getTime() + frozen.agentUndoHours * 3_600_000).toISOString() : undefined;
+    // A change order replaces a signed version, so it is not undone this way.
+    const undoUntil = frozen.agentUndoHours && !frozen.change ? new Date(now.getTime() + frozen.agentUndoHours * 3_600_000).toISOString() : undefined;
     const byAgent: AgentSigned = {
       permission: permission.id,
       agent: permission.agent,
@@ -842,6 +847,20 @@ export class SigningService {
       log: { demo: this.demo },
     }, now);
     return { n: result.n, sealed: result.sealed, ...(undoUntil ? { undoUntil } : {}) };
+  }
+
+  /** The signer takes back a signature their agent made, while the
+   * sender's undo window is open. The document is open again, as it was
+   * before signing; the sealed file stays in the log as what happened. */
+  async undoAgent(docId: string): Promise<{ n: number }> {
+    const state = await this.state(docId);
+    const by = state.signed?.byAgent;
+    if (state.status !== "signed" || !state.signed || !by) throw new YesdocError("not_by_agent", "Only a signature an agent made can be undone.");
+    if (state.change) throw new YesdocError("change_open", "A change order is waiting on this agreement. It can't be undone now.");
+    if (!by.undoUntil) throw new YesdocError("no_undo", "The sender didn't allow undoing this one.");
+    if (this.now().toISOString() > by.undoUntil) throw new YesdocError("undo_closed", `The time to undo ended at ${by.undoUntil}.`);
+    await this.append(state, "agent.undone", { n: state.signed.n, sealed: state.signed.sealed });
+    return { n: state.signed.n };
   }
 
   /** The facts the rules are checked against, from yesdoc's own copy. */
@@ -1168,6 +1187,16 @@ export function fold(docId: string, lines: LogLine[]): DocState {
         state.codes = 0;
         state.codeFor = {};
         state.nodes.push({ kind: "withdrawn", seq: line.seq, at: line.at, k: d.k as number });
+        break;
+      case "agent.undone":
+        // Open again, as before signing. Only a first signature is undone, so nothing signed stands.
+        state.status = "open";
+        state.signed = undefined;
+        state.version = undefined;
+        signedVersion = undefined;
+        state.codes = 0;
+        state.codeFor = {};
+        state.nodes.push({ kind: "undone", seq: line.seq, at: line.at, n: d.n as number });
         break;
       case "asked":
         state.asks.push({

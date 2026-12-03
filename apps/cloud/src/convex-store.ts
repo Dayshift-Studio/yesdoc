@@ -24,6 +24,7 @@ import type { OAuthClient, OAuthCode, OAuthGrant, OAuthStore, OAuthToken } from 
 import type { Proposal, Proposals } from "@yesdoc/demo/src/proposals.ts";
 import type { Draft, Drafts } from "@yesdoc/demo/src/drafts.ts";
 import type { NoteSet, ReaderNotes } from "@yesdoc/demo/src/notes.ts";
+import type { PermissionRecord, Permissions, PermissionUse, Usage } from "@yesdoc/demo/src/permissions.ts";
 import type { WaitingSend, WaitingSends } from "@yesdoc/demo/src/sends.ts";
 
 /** How Convex is reached: `ConvexHttpClient` from "convex/browser" fits, and so does convex-test in the tests. */
@@ -213,6 +214,21 @@ export class ConvexStore implements Store {
       sent: async (hash, docId) => void (await this.tell("claimWaitingSend", { hash, docId })),
       countSince: (since, senderEmail) => this.ask<number>("countWaitingSends", lean({ since, senderEmail })),
       clear: async (before) => void (await this.tell("clearWaitingSends", { before })),
+    };
+  }
+
+  permissions(): Permissions {
+    const parse = (body: string | null) => (body ? (JSON.parse(body) as PermissionRecord) : undefined);
+    return {
+      put: async (record) => void (await this.tell("putPermission", { id: record.id, keyHash: record.keyHash, body: JSON.stringify(record) })),
+      get: async (id) => parse(await this.ask<string | null>("getPermission", { id })),
+      byKey: async (keyHash) => parse(await this.ask<string | null>("permissionByKey", { keyHash })),
+      activate: async (id, signed) => parse(await this.tell<string | null>("patchPermission", { id, signed: JSON.stringify(signed) })),
+      revoke: async (id, at) => void (await this.tell("patchPermission", { id, revokedAt: at })),
+      usage: (permissionId, senderKey, monthStart, dayAgo) => this.ask<Usage>("permissionUsage", { permissionId, senderKey, monthStart, dayAgo }),
+      reserve: (use, limits, monthStart, dayAgo) => this.tell<boolean>("reservePermissionUse", { use, perMonthCents: limits.perMonthCents, perSenderPerDay: limits.perSenderPerDay, monthStart, dayAgo }),
+      release: async (useId) => void (await this.tell("releasePermissionUse", { id: useId })),
+      uses: (permissionId) => this.ask<PermissionUse[]>("listPermissionUses", { permissionId }),
     };
   }
 

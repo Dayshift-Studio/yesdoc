@@ -71,6 +71,8 @@ import type { createAssistant } from "./assemble.ts";
 type Assistant = ReturnType<typeof createAssistant>;
 import { draftShape } from "@yesdoc/schema";
 import { anchorsOf, createReaderNotes, memoryReaderNotes, type ReaderNotes } from "./notes.ts";
+import { createAgentSigning } from "./agent-signing.ts";
+import type { Permissions } from "./permissions.ts";
 import * as notesView from "./notes-view.ts";
 import { privacyPage, supportPage, termsPage } from "./legal.ts";
 import * as asksView from "./asks-view.ts";
@@ -101,6 +103,8 @@ export type AppOptions = {
   assistant?: Assistant;
   /** Notes a reader's own assistant left for them. Private to the reader. */
   readerNotes?: ReaderNotes;
+  /** Standing permissions people give their own assistants to sign within limits. Without it, only people sign. */
+  permissions?: Permissions;
   /** Where this install is reached, e.g. https://sign.example.com. Links in emails start with it. */
   publicUrl: string;
   /** Demo mode is on in the service: every page carries the banner. */
@@ -670,7 +674,23 @@ export function createApp(options: AppOptions) {
 
   // The reader's own assistant, and the notes it leaves for them.
 
+  // Signing within limits: the reader's own assistant signs for them under a permission they signed.
+  const agentSigning = options.permissions
+    ? createAgentSigning({
+        service,
+        permissions: options.permissions,
+        docs,
+        publicUrl,
+        now,
+        secret: createHmac("sha256", options.businessKey).update("yesdoc-agent-signing").digest(),
+        ...(options.links
+          ? { mail: async (to: string, subject: string, text: string) => options.links!.mailer.send({ from: options.links!.from, to, subject, text }) }
+          : {}),
+      })
+    : undefined;
+
   const readerNotes = createReaderNotes({
+    ...(agentSigning ? { agentSigning } : {}),
     service,
     notes: options.readerNotes ?? memoryReaderNotes(),
     publicUrl,
@@ -866,6 +886,8 @@ export function createApp(options: AppOptions) {
             return { kind: "change order signed", at: node.at, changeOrder: node.k, version: node.n };
           case "withdrawn":
             return { kind: "change order withdrawn", at: node.at, changeOrder: node.k };
+          case "undone":
+            return { kind: "agent's signature undone", at: node.at, version: node.n };
           case "proposed":
             return { kind: "change order proposed", at: node.at, changeOrder: node.k, revision: node.rev, note: node.note };
           case "invoice":
@@ -1644,6 +1666,36 @@ export function createApp(options: AppOptions) {
     redirect(ctx, `/confirm/${token}`);
   }
 
+  // Signing within limits: the person's undo and revoke links, from the email sent each time their agent signs.
+
+  async function undoStep(ctx: Ctx, docId: string, token: string, press: boolean) {
+    const found = await agentSigning!.undoable(docId, token);
+    if (!found) throw new HttpError(404, "There is nothing to undo at this address.");
+    const { doc } = await service.doc(docId);
+    if (!found.by) return show(ctx, 200, { title: "Nothing to undo", side: "public", body: views.message("Nothing to undo", `"${doc.title}" isn't signed by your agent now.`, { href: `/d/${docId}`, label: "Open it" }) });
+    const open = Boolean(found.by.undoUntil && found.by.undoUntil > now().toISOString());
+    if (!press || !open)
+      return show(ctx, 200, {
+        title: `Undo your agent's signature?`,
+        side: "public",
+        body: open
+          ? views.undoAgent({ title: doc.title, from: doc.from.name, agent: found.by.agent.label, until: found.by.undoUntil!, action: `/d/${docId}/undo/${token}` })
+          : views.message("The time to undo has passed", `${doc.from.name} allowed undoing "${doc.title}" until ${found.by.undoUntil ?? "it was signed"}. Ask them if something is wrong.`, { href: `/d/${docId}`, label: "Open it" }),
+      });
+    await form(ctx);
+    await agentSigning!.undoByLink(docId, token);
+    show(ctx, 200, { title: "Undone", side: "public", body: views.message("Undone", `Your agent's signature on "${doc.title}" is undone. The agreement is open again: you can sign it yourself, or leave it.`, { href: `/d/${docId}`, label: "Open it" }) });
+  }
+
+  async function revokeStep(ctx: Ctx, permissionId: string, token: string, press: boolean) {
+    if (!agentSigning!.tokenOk(`revoke:${permissionId}`, token)) throw new HttpError(404, "There is nothing to revoke at this address.");
+    if (!press) return show(ctx, 200, { title: "Revoke your agent's permission?", side: "public", body: views.revokePermission({ action: `/p/${permissionId}/revoke/${token}`, permission: `/d/${permissionId}` }) });
+    await form(ctx);
+    const record = await agentSigning!.revokeByLink(permissionId, token);
+    if (!record) throw new HttpError(404, "There is nothing to revoke at this address.");
+    show(ctx, 200, { title: "Revoked", side: "public", body: views.message("Revoked", `${record.agent.label} can't sign anything more for you. Everything already signed stays as it is.`) });
+  }
+
   // Routing.
 
   async function route(ctx: Ctx): Promise<void> {
@@ -1755,6 +1807,8 @@ export function createApp(options: AppOptions) {
     if ((m = at(`/d/(${DOC_ID})/notes/(start|forget)`)) && method === "POST") return m[2] === "start" ? notesStart(ctx, m[1]!) : notesForget(ctx, m[1]!);
     if ((m = at(`/d/(${DOC_ID})/notes/(${TOKEN})(\\.json)?`)) && method === "GET") return notesOpen(ctx, m[1]!, m[2]!, Boolean(m[3]));
     if ((m = at(`/d/(${DOC_ID})/notes/(${TOKEN})/show`)) && method === "POST") return notesOpen(ctx, m[1]!, m[2]!, false, true);
+    if ((m = at(`/d/(${DOC_ID})/undo/(${TOKEN})`)) && agentSigning) return undoStep(ctx, m[1]!, m[2]!, method === "POST");
+    if ((m = at(`/p/(${DOC_ID})/revoke/(${TOKEN})`)) && agentSigning) return revokeStep(ctx, m[1]!, m[2]!, method === "POST");
     if ((m = at(`/d/(${DOC_ID})/sign`))) return method === "GET" ? signStep(ctx, m[1]!) : signNow(ctx, m[1]!);
     if ((m = at(`/d/(${DOC_ID})/freeze`)) && method === "POST") return freezeStep(ctx, m[1]!);
     if ((m = at(`/d/(${DOC_ID})/code`)) && method === "POST") return codeStep(ctx, m[1]!);

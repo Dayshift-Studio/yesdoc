@@ -33,6 +33,8 @@ export function strip(nodes: DocNode[], docId: string): Html {
         return `Change order ${node.k} proposed`;
       case "withdrawn":
         return `Change order ${node.k} withdrawn`;
+      case "undone":
+        return `Agent's signature on version ${node.n} undone`;
       case "change":
         return `Change order ${node.k} signed, version ${node.n}`;
       case "invoice":
@@ -290,6 +292,26 @@ export function message(title: string, text: string, back?: { href: string; labe
     <h1>${title}</h1>
     <p>${text}</p>
     ${back ? html`<p><a class="button quiet" href="${back.href}">${back.label}</a></p>` : ""}
+  </section>`;
+}
+
+/** The person, from the email, about to undo what their agent signed. */
+export function undoAgent(o: { title: string; from: string; agent: string; until: string; action: string }): Html {
+  return html`<section class="card narrow">
+    <h1>Undo your agent's signature?</h1>
+    <p>${o.agent} signed "${o.title}" from ${o.from} for you. ${o.from} lets you undo it until ${o.until}.</p>
+    <p>Undoing opens the agreement again, as it was before it was signed. You can then sign it yourself, or leave it.</p>
+    <form method="post" action="${o.action}"><p><button>Undo the signature</button></p></form>
+  </section>`;
+}
+
+/** The person, from the email, about to revoke their agent's standing permission. */
+export function revokePermission(o: { action: string; permission: string }): Html {
+  return html`<section class="card narrow">
+    <h1>Revoke your agent's permission?</h1>
+    <p>Your agent will no longer be able to sign anything for you. Everything already signed stays as it is. To let it sign again, you sign a new permission.</p>
+    <p><a href="${o.permission}">Read the permission you signed</a></p>
+    <form method="post" action="${o.action}"><p><button>Revoke it</button></p></form>
   </section>`;
 }
 
