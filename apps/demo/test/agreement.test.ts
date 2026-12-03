@@ -75,6 +75,12 @@ test("the reader's connector offers the agreement as a page the host can draw", 
   const asked = await fetch(`${base}/mcp/reader`, { method: "OPTIONS", headers: { origin: "null", "access-control-request-method": "POST", "access-control-request-headers": "content-type" } });
   assert.equal(asked.status, 204);
   assert.equal(asked.headers.get("access-control-allow-origin"), "*");
+  // A chat's frame is another site, and the card posts from it.
+  const across = await fetch(`${base}/mcp/reader`, { method: "POST", headers: { origin: "https://abc.claudemcpcontent.com", "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }) });
+  assert.equal(across.status, 200);
+  assert.equal(across.headers.get("access-control-allow-origin"), "*");
+  // Everything else still refuses a form sent from another site.
+  assert.equal((await fetch(`${base}/business/signin`, { method: "POST", headers: { origin: "https://elsewhere.example", "content-type": "application/x-www-form-urlencoded" }, body: "key=x" })).status, 403);
   // The page loads nothing from anywhere.
   assert.doesNotMatch(AGREEMENT_HTML, /<script[^>]+src=|<link|@import|innerHTML/);
   assert.equal((await rpc("resources/read", { uri: "ui://yesdoc/other.html" })).error.code, -32002);
