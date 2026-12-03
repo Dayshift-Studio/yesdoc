@@ -28,7 +28,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
-import { answersOf, changes, consent, maskEmail, nextSays, stillToSign, YesdocError, type Answers, type Doc, type Problem, type SigningService } from "@yesdoc/core";
+import { answersOf, sayTime, changes, consent, maskEmail, nextSays, stillToSign, YesdocError, type Answers, type Doc, type Problem, type SigningService } from "@yesdoc/core";
 import { aimedAtAssistant, room } from "@yesdoc/schema";
 
 export { aimedAtAssistant };
@@ -512,11 +512,21 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       ...(card && side === "reader" && !signed && !doc.form ? { sign: { rev: state.rev } } : {}),
       // With notes, the page is opened through the private link, so the notes are beside the parts there too.
       signUrl: signed ? (page ?? `${publicUrl}/d/${docId}`) : page ? answersLink(docId, doc, view.answers).replace(`${publicUrl}/d/${docId}?`, `${page}?`) : answersLink(docId, doc, view.answers),
-      ...(signed ? { closed: `This agreement is signed. ${await (async () => {
+      ...agentLine(doc, state, side),
+      ...(signed ? { closed: `${signed.byAgent ? `Signed for ${doc.signers[0]!.name} by their agent, ${signed.byAgent.agent.label}, under their standing permission.${signed.byAgent.undoUntil && signed.byAgent.undoUntil > (options.now ?? (() => new Date()))().toISOString() ? ` The email it sent them can undo it until ${sayTime(signed.byAgent.undoUntil)}.` : ""}` : "This agreement is signed."} ${await (async () => {
         const next = (await service.obligations(docId))?.next;
         return next ? `Next: ${nextSays(next, doc.currency)} ` : "";
       })()}Open the page to see what was signed and where it stands.` } : {}),
     });
+  }
+
+  /** Who else may sign, in a line, where the sender lets an agent. */
+  function agentLine(doc: Doc, state: { status: string }, side: "reader" | "sender"): { agent?: string } {
+    if (doc.whoMaySign !== "person_or_agent" || state.status === "signed") return {};
+    const undo = doc.agentUndoHours ? ` and can undo it for ${doc.agentUndoHours} ${doc.agentUndoHours === 1 ? "hour" : "hours"}` : "";
+    return side === "sender"
+      ? { agent: `Your client, or their own assistant within limits they signed, can sign this. They are told when their assistant signs${undo}.` }
+      : { agent: `${doc.from.name} lets your own assistant sign this for you, within a standing permission you sign. You are told when it does${undo}. You can always sign it yourself.` };
   }
 
   /** The reader's assistant writes out the change its person wants. What the
@@ -704,7 +714,8 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     ...(card ? CARD_TOOLS : []),
-    ...(options.agentSigning?.tools ?? []),
+    // The ones that show an agreement are drawn as the card, like read and try.
+    ...((options.agentSigning?.tools ?? []) as { name: string }[]).map((tool) => (tool.name === "stop_signing_for_me" ? tool : { ...tool, ...DRAWN })),
   ];
 
   const INSTRUCTIONS = [
@@ -721,7 +732,13 @@ export function createReaderNotes(options: ReaderNotesOptions) {
 
   async function call(name: unknown, args: Record<string, unknown>): Promise<ToolResult> {
     const mine = await options.agentSigning?.call(name, args);
-    if (mine) return mine;
+    if (mine) {
+      // A result that names an agreement to draw shows it in the card, where the person can answer and sign it themselves.
+      const draw = mine.structuredContent?.draw;
+      if (typeof draw !== "string") return mine;
+      const { draw: _draw, ...rest } = mine.structuredContent!;
+      return passed({ ...mine, structuredContent: { ...rest, view: await tried(draw) } }, draw);
+    }
     const forCard = card && (name === "card_start_signing" || name === "card_send_code" || name === "card_sign");
     if (name !== "read_agreement" && name !== "leave_notes" && name !== "write_out_change" && name !== "try_answers" && !forCard) throw new RpcError(-32602, `There is no tool named ${String(name)}.`);
     const at = linked(args.link);

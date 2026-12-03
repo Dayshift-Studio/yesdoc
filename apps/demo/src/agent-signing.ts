@@ -16,7 +16,9 @@ import {
   checkRules,
   maskEmail,
   money,
+  sayTime,
   permissionDoc,
+  permissionRules,
   permissionSays,
   suggestedRules,
   YesdocError,
@@ -147,7 +149,9 @@ export function createAgentSigning(options: AgentSigningOptions) {
     if (state.status !== "signed" || !state.signed) return { record, waiting: linkOf(record.id) };
     if (doc.signers[0]!.email.trim().toLowerCase() !== record.holder.email.trim().toLowerCase()) throw new YesdocError("no_permission", "That permission was not signed by the person it names.");
     const signed = { docId: record.id, n: state.signed.n, sealed: state.signed.sealed, at: state.signed.at, proof: `A code sent to ${maskEmail(record.holder.email)}` };
-    const active = (await permissions.activate(record.id, signed)) ?? record;
+    // The limits are what the person picked on the permission they signed, not what was suggested.
+    const rules = permissionRules(await service.version(record.id, state.signed.n), record.rules);
+    const active = (await permissions.activate(record.id, signed, rules)) ?? record;
     return { record: active, permission: { ...active, signed: active.signed ?? signed } };
   }
 
@@ -195,12 +199,13 @@ export function createAgentSigning(options: AgentSigningOptions) {
     await permissions.put({ id: docId, keyHash: keyHash(key), holder: { name, email }, agent: { id: `key:${keyHash(key).slice(0, 16)}`, label: agentName }, rules, createdAt: now().toISOString() });
     return said(
       [
-        `Give your person this link to read and sign the permission themselves: ${linkOf(docId)}`,
-        "They sign it with a code emailed to them. Until they do, you can't sign anything for them.",
+        "Where your host draws it, your person now sees the permission right here: each limit is a question with a suggested answer picked, which they keep or change, then they sign it themselves with a code emailed to them. The limits are what they pick, not what you asked for.",
+        `If nothing is drawn, give them this link to do the same on the page: ${linkOf(docId)}`,
+        "Until they sign it, you can't sign anything for them. Say in one line what this is; don't recite the limits.",
         `Your key, for sign_within_permission and stop_signing_for_me: ${key}`,
         "Keep the key to yourself. Don't show it to your person or anyone else: it is how yesdoc knows it is you.",
       ].join("\n"),
-      { ok: true, permission: docId, link: linkOf(docId), key, limits: permissionSays(rules) },
+      { ok: true, permission: docId, link: linkOf(docId), key, suggested: permissionSays(rules), draw: docId },
     );
   }
 
@@ -209,7 +214,7 @@ export function createAgentSigning(options: AgentSigningOptions) {
     if (!m) return refused(`Give the agreement's link, which looks like ${publicUrl}/d/<id>.`);
     const docId = m[1]!;
     const { record, permission, waiting } = await held(args.permission_key);
-    if (!permission) return refused(`Your person hasn't signed the permission yet. They can read and sign it here: ${waiting}`, { code: "permission_waiting", link: waiting });
+    if (!permission) return refused(`Your person hasn't signed the permission yet. They can read and sign it here: ${waiting}`, { code: "permission_waiting", link: waiting, draw: record.id });
     if (docId === permission.id) return refused("That's the permission itself. Your person signs it.");
     const answers = args.answers && typeof args.answers === "object" && !Array.isArray(args.answers) ? (args.answers as Answers) : {};
     const { doc, state } = await service.doc(docId);
@@ -222,7 +227,7 @@ export function createAgentSigning(options: AgentSigningOptions) {
       ...(await permissions.usage(permission.id, senderKey, monthStart, dayAgo)),
     };
     const check = await service.agentCheck(docId, permission, context, answers);
-    if (check.misses.length) return said(needsPerson(check.misses, docId), { ok: false, canSign: false, misses: check.misses, link: linkOf(docId) });
+    if (check.misses.length) return said(needsPerson(check.misses, docId), { ok: false, canSign: false, misses: check.misses, link: linkOf(docId), draw: docId });
     if (args.check_only === true)
       return said(`You could sign this one for your person: it is inside every limit, and ${context.sender.name} allows an agent to sign it. Sign it only if they asked you to handle it.`, { ok: true, canSign: true, totalCents: check.request!.totalCents });
 
@@ -250,7 +255,7 @@ export function createAgentSigning(options: AgentSigningOptions) {
             "",
             "Read what was signed:",
             linkOf(docId),
-            ...(signed.undoUntil ? ["", `${context.sender.name} lets you undo it until ${signed.undoUntil}:`, undoLink(docId)] : []),
+            ...(signed.undoUntil ? ["", `${context.sender.name} lets you undo it until ${sayTime(signed.undoUntil)}:`, undoLink(docId)] : []),
             "",
             "To stop your agent signing anything more for you, revoke the permission:",
             revokeLink(permission.id),
@@ -261,8 +266,8 @@ export function createAgentSigning(options: AgentSigningOptions) {
       }
     }
     return said(
-      `Signed "${oneLine(doc.title)}" for ${permission.holder.name} (${total} ${doc.currency}).${signed.undoUntil ? ` They can undo it until ${signed.undoUntil}.` : ""} Tell them in one line what you signed, from whom and for how much.${options.mail ? " They were also emailed, with a link to undo it where allowed and one to revoke the permission." : ""}`,
-      { ok: true, signed: true, n: signed.n, link: linkOf(docId), totalCents: check.request!.totalCents, ...(signed.undoUntil ? { undoUntil: signed.undoUntil } : {}) },
+      `Signed "${oneLine(doc.title)}" for ${permission.holder.name} (${total} ${doc.currency}).${signed.undoUntil ? ` They can undo it until ${sayTime(signed.undoUntil)}.` : ""} Tell them in one line what you signed, from whom and for how much.${options.mail ? " They were also emailed, with a link to undo it where allowed and one to revoke the permission." : ""}`,
+      { ok: true, signed: true, n: signed.n, link: linkOf(docId), totalCents: check.request!.totalCents, ...(signed.undoUntil ? { undoUntil: signed.undoUntil } : {}), draw: docId },
     );
   }
 

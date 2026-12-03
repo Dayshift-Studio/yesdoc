@@ -10,13 +10,15 @@ import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 
-import { check } from "@yesdoc/schema";
+import { check, type Answers } from "@yesdoc/schema";
+
+import { freezeDoc } from "../src/parts.ts";
 
 import {
   checkAgentSigning,
   checkRules,
   permissionDoc,
-  permissionSays,
+  permissionRules,
   suggestedRules,
   type AgentContext,
   type AgentRequest,
@@ -83,14 +85,27 @@ test("limits a person can't sign are refused with a reason", () => {
   assert.deepEqual(rulesOf(checkRules({ ...rules, spend: 5 }, today)), ["spend"]);
 });
 
-test("the permission is an ordinary document the person signs, made from the rules alone", () => {
-  const doc = permissionDoc({ id: "perm-1", holder: permission().holder, agentLabel: "Claude", rules: suggestedRules(today, "CAD"), today });
+test("the permission is an ordinary document the person answers and signs: each limit a question with the suggestion picked", () => {
+  const rules = suggestedRules(today, "CAD");
+  const doc = permissionDoc({ id: "perm-1", holder: permission().holder, agentLabel: "Claude", rules, today });
   assert.deepEqual(check(doc), []);
   assert.equal(doc.signers[0]!.email, "maya@example.com");
-  const words = doc.parts.map((part) => ("text" in part ? part.text : "")).join("\n");
-  for (const line of permissionSays(suggestedRules(today, "CAD"))) assert.ok(words.includes(line), line);
-  assert.match(words, /Up to \$250\.00 CAD for any one agreement, and up to \$1,000\.00 CAD in a calendar month/);
+  const asks: Record<string, { picked?: string; options: string[] }> = Object.fromEntries(doc.parts.flatMap((part) => (part.kind === "choice" ? [[part.id, { picked: part.picked, options: part.options.map((one) => one.text) }]] : [])));
+  assert.deepEqual(Object.keys(asks), ["senders", "kinds", "per-agreement", "per-month", "per-day", "ends"]);
+  assert.equal(asks["per-agreement"]!.picked, "c25000");
+  assert.deepEqual(asks["per-agreement"]!.options, ["$50.00 CAD", "$100.00 CAD", "$250.00 CAD", "$500.00 CAD", "$1,000.00 CAD"]);
+  assert.deepEqual(asks.ends!.options, ["The end of 2027-03-03", "The end of 2027-06-03", "The end of 2027-12-03"]);
   assert.ok(doc.parts.some((part) => part.kind === "acknowledge" && /bound by what my agent signs/.test(part.text)));
+
+  // What the person picks is the permission. Left as suggested, it is the suggestion.
+  const frozen = (answers: Answers) => freezeDoc({ ...doc, id: "perm-1" }, { ack: { bound: true }, ...answers }, 1).frozen;
+  assert.deepEqual(permissionRules(frozen({}), rules), rules);
+  const changed = permissionRules(frozen({ choice: { senders: "any", kinds: "change", "per-agreement": "c10000", "per-month": "c50000", "per-day": "n1", ends: "d2027-03-03" } }), rules);
+  assert.deepEqual(changed, { senders: "any", kinds: ["change"], currency: "CAD", perAgreementCents: 10_000, perMonthCents: 50_000, perSenderPerDay: 1, endsOn: "2027-03-03" });
+  // An amount asked for that isn't a usual one is offered too, and picked.
+  const odd = permissionDoc({ id: "perm-2", holder: permission().holder, agentLabel: "Claude", rules: { ...rules, perAgreementCents: 4_000 }, today });
+  const part = odd.parts.find((one) => one.id === "per-agreement")!;
+  assert.ok(part.kind === "choice" && part.picked === "c4000" && part.options[0]!.text === "$40.00 CAD");
 });
 
 test("an agreement inside every limit can be signed by the agent", () => {

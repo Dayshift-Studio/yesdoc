@@ -591,15 +591,18 @@ export const permissionByKey = query({
   },
 });
 
-/** Records the person's signature on a waiting permission, or a revocation. A revoked permission is never made active. */
+/** Records the person's signature on a waiting permission with the limits they picked, or a revocation. A revoked permission is never made active. */
 export const patchPermission = mutation({
-  args: { key: v.string(), id: v.string(), signed: v.optional(v.string()), revokedAt: v.optional(v.string()) },
-  handler: async (ctx, { key, id, signed, revokedAt }) => {
+  args: { key: v.string(), id: v.string(), signed: v.optional(v.string()), rules: v.optional(v.string()), revokedAt: v.optional(v.string()) },
+  handler: async (ctx, { key, id, signed, rules, revokedAt }) => {
     guard(key);
     const row = await permissionRow(ctx, id);
     if (!row) return null;
     const record = JSON.parse(row.body);
-    if (signed && !record.signed && !record.revokedAt) record.signed = JSON.parse(signed);
+    if (signed && !record.signed && !record.revokedAt) {
+      record.signed = JSON.parse(signed);
+      if (rules) record.rules = JSON.parse(rules);
+    }
     if (revokedAt && !record.revokedAt) record.revokedAt = revokedAt;
     await ctx.db.patch(row._id, { body: JSON.stringify(record) });
     return JSON.stringify(record);

@@ -1,7 +1,7 @@
 // The page bodies. Nothing here decides anything: each function draws what
 // the handlers in app.ts hand it.
 
-import { maskEmail, money, stillToSign, nextSays, standingSays, stepSays, whenSays, type Answers, type SettledStep, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
+import { maskEmail, money, sayTime, stillToSign, nextSays, standingSays, stepSays, whenSays, type Answers, type SettledStep, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
 
 import { dollars, draftFields, type Fields } from "./draft-form.ts";
 import type { Proposal } from "./proposals.ts";
@@ -299,7 +299,7 @@ export function message(title: string, text: string, back?: { href: string; labe
 export function undoAgent(o: { title: string; from: string; agent: string; until: string; action: string }): Html {
   return html`<section class="card narrow">
     <h1>Undo your agent's signature?</h1>
-    <p>${o.agent} signed "${o.title}" from ${o.from} for you. ${o.from} lets you undo it until ${o.until}.</p>
+    <p>${o.agent} signed "${o.title}" from ${o.from} for you. ${o.from} lets you undo it until ${sayTime(o.until)}.</p>
     <p>Undoing opens the agreement again, as it was before it was signed. You can then sign it yourself, or leave it.</p>
     <form method="post" action="${o.action}"><p><button>Undo the signature</button></p></form>
   </section>`;
@@ -555,11 +555,17 @@ function describe(line: LogLine, currency: string): string {
       return d.demo ? "Code shown on screen (demo mode)" : `Code sent to ${d.to}`;
     case "code.unsent":
       return `That code could not be delivered: ${d.error}`;
+    case "agent.undone":
+      return `The signer undid their agent's signature on version ${d.n}: open again`;
     case "code.wrong":
       return `A wrong code was typed, ${d.triesLeft} tries left`;
     case "signature":
       return `Signed as "${d.typedName}"${d.ip ? ` from ${d.ip}` : ""}, others still to sign: version ${d.n} sealed so far${d.demo ? " (demo mode, no proof of who signed)" : ""}`;
     case "signed":
+      if (d.byAgent) {
+        const by = d.byAgent as { agent: { label: string }; holder: { name: string }; permission: string };
+        return `${d.change ? `Change order ${d.change} signed` : "Signed"} for ${by.holder.name} by their agent, ${by.agent.label}, under permission ${by.permission}: version ${d.n} sealed`;
+      }
       return `${d.change ? `Change order ${d.change} signed` : "Signed"}${d.signer ? " by the last signer" : ""} as "${d.typedName}"${d.ip ? ` from ${d.ip}` : ""}: version ${d.n} sealed${d.demo ? " (demo mode, no proof of who signed)" : ""}`;
     case "change.proposed":
       return `Change order ${d.k} proposed as revision ${d.rev}${d.answers ? `, as asked in ask ${d.answers}` : ""}: ${d.note}`;
@@ -617,7 +623,7 @@ export function jsonForm(options: { json: string; note?: string; problems?: stri
 }
 
 export function businessDoc(options: {
-  draft: Pick<Doc, "title" | "to" | "signers" | "currency">;
+  draft: Pick<Doc, "title" | "to" | "signers" | "currency" | "whoMaySign" | "agentUndoHours">;
   state: DocState;
   link: string;
   /** The total in words, e.g. "$4,200.00 as it starts". */
@@ -657,6 +663,16 @@ export function businessDoc(options: {
       state.change && state.signed
         ? notice("info", `Change order ${state.change.k} is waiting for the signer. Version ${state.signed.n} stands until they sign it.`)
         : ""
+    }
+    ${
+      state.signed?.byAgent && !state.change
+        ? notice(
+            "info",
+            `Signed for ${draft.signers[0]?.name ?? "the signer"} by their agent, ${state.signed.byAgent.agent.label}, under a standing permission they signed: up to ${money(state.signed.byAgent.rules.perAgreementCents, state.signed.byAgent.rules.currency)} an agreement. ${state.signed.byAgent.undoUntil ? `They can undo it until ${sayTime(state.signed.byAgent.undoUntil)}.` : "It can't be undone."}`,
+          )
+        : draft.whoMaySign === "person_or_agent" && state.status !== "signed"
+          ? notice("info", `Your client, or their own assistant within limits they signed, can sign this.${draft.agentUndoHours ? ` They can undo an assistant's signature for ${draft.agentUndoHours} hours.` : ""}`)
+          : ""
     }
 
     ${options.asks ?? ""}
@@ -1249,7 +1265,12 @@ export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSi
     ${obligationsList(state, options.due, frozen.currency)}
     ${settled(frozen)}
     <section class="signed-by">
-      ${(options.signedBy?.length ? options.signedBy : frozen.signers.map((one) => one.name)).map((name) => html`<p class="sig">${name}</p>`)}
+      ${
+        signed.byAgent
+          ? html`<p class="sig agent">For ${frozen.signers[0]!.name}, by their agent</p>
+              <p class="hint">Signed by ${signed.byAgent.agent.label} under a <a href="/d/${signed.byAgent.permission}">standing permission</a> ${frozen.signers[0]!.name} signed, which yesdoc checked before signing.${signed.byAgent.undoUntil ? ` ${frozen.signers[0]!.name} can undo it until ${sayTime(signed.byAgent.undoUntil)}.` : ""}</p>`
+          : (options.signedBy?.length ? options.signedBy : frozen.signers.map((one) => one.name)).map((name) => html`<p class="sig">${name}</p>`)
+      }
       <p>Signed ${when(signed.at)} · <a href="${pdf}">Sealed PDF, version ${signed.n}</a></p>
       ${
         frozen.change
