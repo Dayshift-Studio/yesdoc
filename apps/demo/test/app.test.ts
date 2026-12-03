@@ -798,6 +798,60 @@ test("a send with no account waits for its sender, who confirms it by email befo
   assert.equal((await send({ document: doc })).status, 429);
 });
 
+test("trying it on yourself: a send to your own address goes out at once, from an agent or from the try page", async (t) => {
+  const { base, get, post, mailer, lastCode } = await start(t, { openSend: true });
+  const send = (body: unknown) => fetch(`${base}/api/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  assert.match(await (await get("/llms.txt")).text(), /When your person wants to try it[\s\S]*\/try\?d=/);
+  assert.match(await (await get("/")).text(), /send it to my own email so I can sign it myself/);
+
+  // An agent that can post: every signer is the sender, so one email goes out and the document exists now.
+  const doc = sampleDoc("2026-12-01");
+  const mine = { ...doc, from: { ...doc.from, email: "Dana@Example.com" }, signers: doc.signers.map((one) => ({ ...one, email: "dana@example.com" })) };
+  let answer = await send({ document: mine });
+  assert.equal(answer.status, 201);
+  const sent = (await answer.json()) as any;
+  assert.equal(sent.status, "sent");
+  assert.equal(mailer.sent.length, 1);
+  assert.equal(mailer.sent[0]!.to, "Dana@Example.com");
+  assert.match(mailer.sent[0]!.subject, /^Your agreement is ready to sign/);
+  assert.ok(mailer.sent[0]!.text.includes(sent.page));
+  assert.equal(((await (await get(new URL(sent.statusUrl).pathname)).json()) as any).status, "sent");
+
+  // And the sender signs it themselves, with a code to the same inbox.
+  const docPath = new URL(sent.page).pathname;
+  const answers = { picked: "1", rev: "1", "group.Package": "pkg-standard", "choice.open-house": "no", "field.list-date": "2026-12-10", "field.keys": "2", "ack.ack-costs": "1" };
+  assert.equal((await post(`${docPath}/freeze`, answers)).status, 303);
+  const code = await post(`${docPath}/code`, { n: "1" });
+  assert.equal(mailer.sent.at(-1)!.to, "dana@example.com");
+  const challenge = new URL(code.headers.get("location")!, base).searchParams.get("c")!;
+  assert.equal((await post(`${docPath}/sign`, { challenge, code: lastCode(), name: "Dana Okafor", mark, agree: "1" })).headers.get("location"), `${docPath}?signed=1`);
+
+  // A send to someone else still waits for the sender.
+  assert.equal((await send({ document: doc })).status, 202);
+
+  // An assistant that can only write text links to the try page, with the document in the address.
+  const before = mailer.sent.length;
+  const linked = await (await get(`/try?d=${encodeURIComponent(JSON.stringify(doc))}`)).text();
+  assert.match(linked, /Read it over first/);
+  assert.match(linked, /value="dana@example\.com"/);
+  assert.equal(mailer.sent.length, before);
+  // Whatever names are in it, a try reaches only the address typed in.
+  const tried = await post("/try", { document: "Here it is:\n```json\n" + JSON.stringify({ document: doc }) + "\n```", email: "Lee@Example.com" });
+  assert.equal(tried.status, 200);
+  assert.match(await tried.text(), /Check your email/);
+  assert.equal(mailer.sent.length, before + 1);
+  assert.equal(mailer.sent.at(-1)!.to, "lee@example.com");
+  // What is wrong is shown for the person to hand back to their assistant.
+  const broken = structuredClone(doc) as any;
+  broken.parts[2].items[0].unitCents = "450";
+  const told = await post("/try", { document: JSON.stringify(broken), email: "lee@example.com" });
+  assert.equal(told.status, 400);
+  assert.match(await told.text(), /Paste these back to it[\s\S]*parts\[2\]\.items\[0\]\.unitCents/);
+  assert.equal((await post("/try", { document: "hello", email: "lee@example.com" })).status, 400);
+  assert.equal((await post("/try", { document: JSON.stringify(doc), email: "nope" })).status, 400);
+  assert.equal(mailer.sent.length, before + 1);
+});
+
 test("a send nobody confirms runs out, and demo mode hands the confirm link back", async (t) => {
   const { base, get, post, clock } = await start(t, { demo: true, openSend: true });
   const answer = await fetch(`${base}/api/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ document: sampleDoc("2026-12-01") }) });

@@ -234,6 +234,40 @@ export function confirmSend(o: { input: Pick<Doc, "title" | "from" | "to" | "sig
   </section>`;
 }
 
+/** Try it on yourself: paste what an assistant wrote, get it in your own inbox, and sign it. */
+export function tryIt(o: { text: string; email: string; problems?: Problem[]; error?: string; ready?: Pick<Doc, "title" | "from" | "parts" | "currency">; sentTo?: string; link?: string; mailed?: boolean; title?: string }): Html {
+  if (o.sentTo)
+    return html`<section class="card narrow">
+      <h1>Check your email.</h1>
+      ${notice("ok", o.mailed ? `“${o.title}” is in ${o.sentTo}. Open it from there, or right here, make the choices, and sign it with the code we email you.` : `“${o.title}” is ready.`)}
+      ${o.link ? html`<p><a class="button" href="${o.link}">Open it and sign</a></p>` : ""}
+      <p class="hint">Nobody else was sent anything. To send one to a client, have your assistant write it with their name and email.</p>
+    </section>`;
+  return html`<section class="card narrow">
+    <h1>Try it on yourself</h1>
+    <p>Ask any AI to write you an agreement with yesdoc. If it can't send it itself, paste what it wrote here. We email it to you, and you open it, answer it and sign it, the way your client would.</p>
+    ${notice("error", o.error)}
+    ${
+      o.problems?.length
+        ? html`<div class="notice error" role="alert"><p>Your assistant needs to fix this first. Paste these back to it:</p><ul>${o.problems.map((one) => html`<li><code>${one.at}</code>: ${one.problem}</li>`)}</ul></div>`
+        : ""
+    }
+    ${o.ready ? html`<h2>${o.ready.title}</h2><p class="sub">From ${o.ready.from.name}</p><details><summary>Read it over first</summary>${o.ready.parts.map((part) => html`${onlyIf(part, o.ready!)}${readOver(part, o.ready!.currency)}`)}</details>` : ""}
+    <form method="post" action="/try">
+      ${
+        o.ready
+          ? html`<input type="hidden" name="document" value="${o.text}">`
+          : html`<label>The agreement your assistant wrote
+        <textarea name="document" rows="12" required spellcheck="false" placeholder='{ "yesdoc": 1, "title": ... }'>${o.text}</textarea></label>`
+      }
+      <label>Your email
+        <input type="email" name="email" value="${o.email}" autocomplete="email" required></label>
+      <p><button>Send it to me to sign</button></p>
+    </form>
+    <p class="hint">Only you get it. Nothing goes to anyone else, whatever names are in it.</p>
+  </section>`;
+}
+
 export function confirmSent(o: { input: Pick<Doc, "title" | "signers">; link: string; mails: boolean }): Html {
   const signer = { name: o.input.signers.map((one) => one.name).join(" and ") };
   return html`<section class="card narrow">
