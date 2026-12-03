@@ -333,8 +333,11 @@ dl.facts dd { margin: 0; }
 .assistant h2 { font-size: 1.1rem; }
 .assistant > :last-child, .assistant-summary > :last-child { margin-bottom: 0; }
 .assistant.offer { padding: .6rem 1rem; }
-.assistant.offer summary, .assistant-manage summary { cursor: pointer; font-weight: 600; color: var(--mine); }
-.assistant.offer[open] summary { margin-bottom: .7rem; }
+.assistant.offer details summary, .assistant-manage summary { cursor: pointer; font-weight: 600; color: var(--mine); }
+.assistant.offer details[open] summary { margin-bottom: .7rem; }
+.assistant-ask { font-weight: 600; color: var(--mine); margin: 0 0 .5rem; }
+.assistant-open { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0 0 .5rem; }
+.assistant.offer .hint { margin: 0 0 .5rem; }
 .assistant form { margin: 0 0 .6rem; }
 .assistant .field { margin-bottom: .7rem; }
 .assistant input[readonly], .assistant textarea[readonly] { font: .8rem/1.4 ui-monospace, Menlo, Consolas, monospace; background: var(--paper); }

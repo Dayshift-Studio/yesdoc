@@ -184,6 +184,8 @@ test("an assistant reads what its person was sent and leaves notes only they see
     page = await (await other.get(`/d/${docId}`)).text();
     assert.doesNotMatch(page, /owe the marketing costs|agent-note|tick box|has-notes/);
     assert.match(page, /Have your own AI assistant read this first/);
+    assert.ok(page.includes(`href="https://claude.ai/new?q=${encodeURIComponent(`Read this agreement for me before I sign it, and leave your notes on it: ${link}`)}"`));
+    assert.match(page, /href="https:\/\/chatgpt\.com\/\?q=/);
   }
   // not the business's pages, the document as data, or the business's own connector:
   const hidden = /owe the marketing costs|tick box|30 days from the date|Claude|notes\/[\w-]{22}/;
@@ -198,7 +200,8 @@ test("an assistant reads what its person was sent and leaves notes only they see
   assert.doesNotMatch(JSON.stringify(await tool("read_agreement", { link })), hidden);
   // and not the log, which the business reads and the seal covers.
   assert.doesNotMatch(JSON.stringify(await service.audit(docId)), /note|assistant|owe the marketing/i);
-  assert.equal(mailer.sent.filter((mail) => /note|assistant/i.test(mail.text)).length, 0);
+  // Emails may offer to open the agreement in an assistant, but never carry the notes or their private link.
+  assert.equal(mailer.sent.filter((mail) => /owe the marketing|tick box|notes\/[\w-]{22}|your assistant's notes/i.test(decodeURIComponent(mail.text))).length, 0);
 
   // At the signing step the reader sees what was flagged once more.
   assert.equal((await reader.post(`/d/${docId}/freeze`, answers)).headers.get("location"), `/d/${docId}#sign`);
