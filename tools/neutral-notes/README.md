@@ -7,6 +7,7 @@ YesDoc's own reader writes one set of notes that both sides see: the sender befo
 - `samples/`: a buyer agreement as an uploaded PDF (with a line written to AI readers), a web build as YesDoc parts, and the plain renovation quote from the examples.
 - `truth.json`: what a careful reader must catch in each.
 - `check.mjs`: drops notes whose quote is not in the document, flags advice words, scores against the truth. `node check.mjs runs/v4/sonnet`
+- `run.mjs`: runs the reader through Vercel AI Gateway for any models, three times each, and scores every run. `AI_GATEWAY_API_KEY=... node run.mjs --list` shows the models and prices; `node run.mjs luna haiku qwen3.8-flash` runs them; `--check` adds a second pass that looks for a missed clause.
 - `runs/`: what each model wrote, by prompt version.
 
 Results of 2026-12-03 are in the exploration doc linked from the PR.

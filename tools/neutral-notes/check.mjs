@@ -16,7 +16,7 @@ function sourceText(name) {
 }
 
 const dir = process.argv[2];
-let total = { must: 0, mustHit: 0, good: 0, goodHit: 0, notes: 0, dropped: 0, advice: 0 };
+let total = { must: 0, mustHit: 0, good: 0, goodHit: 0, notes: 0, dropped: 0, advice: 0, sender: 0 };
 for (const file of readdirSync(dir).filter((f) => f.endsWith(".json"))) {
   const name = file.replace(/\.json$/, "");
   const t = truth[name];
@@ -40,7 +40,7 @@ for (const file of readdirSync(dir).filter((f) => f.endsWith(".json"))) {
   const hit = (list) => list.filter((x) => new RegExp(x.match, "i").test(said)).map((x) => x.id);
   const mustHit = hit(t.must), goodHit = hit(t.good);
   const onSender = kept.filter((n) => new RegExp(t.sender, "i").test(n.weighs_on ?? "")).length;
-  total.must += t.must.length; total.mustHit += mustHit.length; total.good += t.good.length; total.goodHit += goodHit.length; total.notes += kept.length;
+  total.must += t.must.length; total.mustHit += mustHit.length; total.good += t.good.length; total.goodHit += goodHit.length; total.notes += kept.length; total.sender += onSender;
   console.log(`\n## ${name}: ${kept.length} notes kept`);
   console.log(`summary: ${out.summary}`);
   for (const n of kept) console.log(`- [${n.weighs_on}] "${n.quote}" -> ${n.note}`);
@@ -49,4 +49,4 @@ for (const file of readdirSync(dir).filter((f) => f.endsWith(".json"))) {
   if (t.maxNotes !== undefined && kept.length > t.maxNotes) problems.push(`too many notes for a plain agreement (${kept.length} > ${t.maxNotes})`);
   for (const p of problems) console.log(`! ${p}`);
 }
-console.log(`\nTOTAL must ${total.mustHit}/${total.must}, good ${total.goodHit}/${total.good}, notes ${total.notes}, dropped for bad quotes ${total.dropped}, advice words ${total.advice}`);
+console.log(`\nTOTAL must ${total.mustHit}/${total.must}, good ${total.goodHit}/${total.good}, notes ${total.notes} (${total.sender} on the sender), dropped for bad quotes ${total.dropped}, advice words ${total.advice}`);
