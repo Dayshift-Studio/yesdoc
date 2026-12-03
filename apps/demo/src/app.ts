@@ -65,7 +65,10 @@ import { createOAuth, SCOPE, type ConnectRequest, type OAuthStore } from "./oaut
 import { createConnector } from "./connector.ts";
 import type { DocIndex } from "./docs.ts";
 import { memoryProposals, type Proposals } from "./proposals.ts";
-import { memoryDrafts, type Drafts } from "./drafts.ts";
+import { MAX_DRAFTS_A_DAY, memoryDrafts, type Draft, type Drafts } from "./drafts.ts";
+import type { createAssistant } from "./assemble.ts";
+
+type Assistant = ReturnType<typeof createAssistant>;
 import { draftShape } from "@yesdoc/schema";
 import { anchorsOf, createReaderNotes, memoryReaderNotes, type ReaderNotes } from "./notes.ts";
 import * as notesView from "./notes-view.ts";
@@ -94,6 +97,8 @@ export type AppOptions = {
   proposals?: Proposals;
   /** Agreements an assistant is building live, beside the chat. */
   drafts?: Drafts;
+  /** YesDoc's own chat that builds a draft, beside it. Without it, drafts are built from Claude or ChatGPT only. */
+  assistant?: Assistant;
   /** Notes a reader's own assistant left for them. Private to the reader. */
   readerNotes?: ReaderNotes;
   /** Where this install is reached, e.g. https://sign.example.com. Links in emails start with it. */
@@ -168,6 +173,7 @@ export const STATIC: Record<string, string> = {
   "upload.js": "text/javascript; charset=utf-8",
   "form.js": "text/javascript; charset=utf-8",
   "draft.js": "text/javascript; charset=utf-8",
+  "build.js": "text/javascript; charset=utf-8",
   "icon.svg": "image/svg+xml",
 };
 
@@ -473,9 +479,63 @@ export function createApp(options: AppOptions) {
     show(ctx, 200, {
       title: `${shape.doc.title} (draft)`,
       side: "business",
+      bare: q.get("framed") === "1",
       scripts: ["/static/draft.js"],
       body: views.livePage({ doc: shape.doc, state, view, draft: { action: `/live/${id}`, lit: draft.lit, rev: draft.rev, status } }),
     });
+  }
+
+  // YesDoc's own chat beside a draft, for the business signed in here.
+  async function myDraft(ctx: Ctx, id: string): Promise<Draft> {
+    const draft = await drafts.get(id);
+    if (!draft || draft.owner !== ctx.account) throw new HttpError(404, "There is no such draft.");
+    return draft;
+  }
+  async function buildPage(ctx: Ctx, id: string, error?: string, status = 200) {
+    const draft = await myDraft(ctx, id);
+    const ready = draftShape(draft.input, { date: today() }).problems.length === 0;
+    show(ctx, status, {
+      title: "Build it by talking",
+      side: "business",
+      wide: true,
+      scripts: ["/static/build.js"],
+      body: views.buildPage({ id, chat: draft.chat ?? [], on: Boolean(options.assistant), model: options.assistant?.model, error, proposalId: draft.proposalId, ready }),
+    });
+  }
+  async function startBuild(ctx: Ctx) {
+    await form(ctx);
+    const since = new Date(now().getTime() - 86_400_000).toISOString();
+    if ((await drafts.countSince(ctx.account!, since)) >= MAX_DRAFTS_A_DAY) throw new HttpError(429, "That's a lot of drafts for one day. Keep going with one you have.");
+    const draft: Draft = { id: randomBytes(16).toString("base64url"), owner: ctx.account!, rev: 1, input: { parts: [] }, lit: [], answers: {}, at: now().toISOString(), chat: [] };
+    await drafts.add(draft);
+    return redirect(ctx, `/business/build/${draft.id}`);
+  }
+  async function sayToBuild(ctx: Ctx, id: string) {
+    const wantsJson = String(ctx.req.headers.accept ?? "").includes("application/json");
+    const text = ((await form(ctx)).get("text") ?? "").trim().slice(0, 4000);
+    const draft = await myDraft(ctx, id);
+    const fail = (message: string, code: number) =>
+      wantsJson ? send(ctx, code, "application/json; charset=utf-8", JSON.stringify({ error: message })) : buildPage(ctx, id, message, code);
+    if (!options.assistant) return fail("The chat needs a model on this install.", 503);
+    if (!text) return fail("Say something first.", 400);
+    let turn;
+    try {
+      turn = await options.assistant.turn(drafts, draft, text);
+    } catch (problem) {
+      log(`The chat's model failed: ${problem instanceof Error ? problem.message : String(problem)}`);
+      return fail("The assistant couldn't answer just now. Try again in a moment.", 502);
+    }
+    if (!wantsJson) return redirect(ctx, `/business/build/${id}`);
+    const ready = draftShape(turn.draft.input, { date: today() }).problems.length === 0;
+    return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ reply: turn.reply, rev: turn.draft.rev, changed: turn.changed.map((one) => one.say), ready }));
+  }
+  async function proposeBuilt(ctx: Ctx, id: string) {
+    await form(ctx);
+    const draft = await myDraft(ctx, id);
+    const reply = (await connector.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "propose_document", arguments: { draftId: draft.id } } }, ctx.account!)) as { result?: { isError?: boolean; content?: { text: string }[]; structuredContent?: { proposalId?: string } } };
+    const proposalId = reply?.result?.structuredContent?.proposalId;
+    if (reply?.result?.isError || !proposalId) return buildPage(ctx, id, reply?.result?.content?.[0]?.text ?? "It couldn't be proposed.", 400);
+    return redirect(ctx, `/business/proposed/${proposalId}`);
   }
 
   async function live(ctx: Ctx, docId: string, said: { error?: string; info?: string; answers?: Answers; pressed?: boolean; askError?: string } = {}, status = 200) {
@@ -1770,6 +1830,11 @@ export function createApp(options: AppOptions) {
       // A document of another business is, to this one, not there at all.
       if ((m = at(`/business/d/(${DOC_ID})(?:/.*)?`)) && (await docs.ownerOf(m[1]!)) !== ctx.account) throw new HttpError(404, "There is no such page.");
       if (path === "/business" && method === "GET") return list(ctx);
+      if (path === "/business/build" && method === "POST") return startBuild(ctx);
+      if (path === "/business/build" && method === "GET") return show(ctx, 200, { title: "Build it by talking", side: "business", body: views.buildStart() });
+      if ((m = at(`/business/build/(${DOC_ID})`)) && method === "GET") return buildPage(ctx, m[1]!);
+      if ((m = at(`/business/build/(${DOC_ID})/say`)) && method === "POST") return sayToBuild(ctx, m[1]!);
+      if ((m = at(`/business/build/(${DOC_ID})/propose`)) && method === "POST") return proposeBuilt(ctx, m[1]!);
       if (path === "/business/new") {
         if (method === "POST") return createDoc(ctx);
         if (url.searchParams.has("parts")) return partsPage(ctx, 200, asJson(sampleDoc(today())));

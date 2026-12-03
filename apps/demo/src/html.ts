@@ -69,6 +69,8 @@ export type PageOptions = {
   data?: string;
   /** Search engines may list this page. Only pages that say nothing about any document. */
   index?: boolean;
+  /** Drawn inside another of this site's pages: no banner, header or footer. */
+  bare?: boolean;
 };
 
 export function page(options: PageOptions): string {
@@ -76,6 +78,7 @@ export function page(options: PageOptions): string {
     options.side === "business" && options.signedIn
       ? html`<nav>
           <a href="/business">Documents</a>
+          <a href="/business/build">Build one by talking</a>
           <a href="/business/new">New document</a>
           <a href="/check">Check a PDF</a>
           <form method="post" action="/business/signout"><button class="link">Sign out</button></form>
@@ -92,22 +95,22 @@ ${options.index ? html`<link rel="alternate" type="text/markdown" href="/llms.tx
 <link rel="stylesheet" href="/static/style.css">
 ${options.data ? html`<link rel="alternate" type="application/json" href="${options.data}">` : ""}
 </head>
-<body>
+<body class="${options.bare ? "bare" : ""}">
 ${
-  options.demo
+  options.demo && !options.bare
     ? html`<p class="demo-banner" role="note"><strong>Demo mode.</strong> Codes are shown on screen instead of being emailed, so a signature made here carries no proof of who signed.</p>`
     : ""
 }
-<header class="top">
+${options.bare ? "" : html`<header class="top">
   <a class="brand" href="${options.side === "business" ? "/business" : "/"}">yesdoc</a>
   ${nav}
-</header>
+</header>`}
 <main class="${options.wide ? "wide" : ""}">
 ${options.body}
 </main>
-<footer class="foot">
+${options.bare ? "" : html`<footer class="foot">
   <p>Sealed PDFs are tamper-evident. <a href="/check">Check one</a> in your browser.</p>
-</footer>
+</footer>`}
 ${(options.scripts ?? []).map((src) => html`<script type="module" src="${src}"></script>`)}
 </body>
 </html>`.text;

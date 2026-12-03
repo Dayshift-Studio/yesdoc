@@ -741,6 +741,50 @@ function docHeader(doc: Pick<Doc, "title" | "from" | "to" | "date">, sub: string
 const hasLines = (doc: { parts: { kind: string }[] }) => doc.parts.some((part) => part.kind === "lines");
 
 /** What the live page was handed by the service's preview. */
+/** Where a business starts an agreement by talking. */
+export function buildStart(): Html {
+  return html`<section class="paper narrow">
+    <h1>Build an agreement by talking</h1>
+    <p>Say what it's for and the assistant builds it beside the chat, part by part: prices, choices for your client, payments and dates. Click through the choices as it goes. Nothing goes out until you review it and press Send.</p>
+    <form method="post" action="/business/build"><button>Start</button></form>
+  </section>`;
+}
+
+/** YesDoc's own chat beside a draft: the conversation on one side, the live page on the other. */
+export function buildPage(o: { id: string; chat: { role: "person" | "assistant"; text: string }[]; on: boolean; model?: string; error?: string; proposalId?: string; ready: boolean }): Html {
+  const said = o.chat.length
+    ? o.chat.map((one) => html`<li class="said by-${one.role}"><p>${one.text}</p></li>`)
+    : html`<li class="said by-assistant"><p>Tell me what the agreement is for: who it's between, what's being done or sold, and roughly what it costs. I'll build it on the right as we talk.</p></li>`;
+  return html`<div class="build" data-build="${o.id}">
+    <section class="build-chat" aria-label="Chat">
+      <div class="build-head">
+        <h1>Build it by talking</h1>
+        ${
+          o.proposalId
+            ? html`<a class="button" href="/business/proposed/${o.proposalId}">Review and send</a>`
+            : html`<form method="post" action="/business/build/${o.id}/propose"><button ${o.ready ? "" : html`disabled title="Not complete yet"`}>Propose it</button></form>`
+        }
+      </div>
+      ${notice("error", o.error)}
+      <ol class="said-list" id="said" aria-live="polite">${said}</ol>
+      ${
+        o.on
+          ? html`<form class="say" method="post" action="/business/build/${o.id}/say">
+              <label class="visually-hidden" for="say-text">Message</label>
+              <textarea id="say-text" name="text" rows="3" maxlength="4000" required placeholder="A kitchen renovation for Priya Shah, laminate or quartz counters…"></textarea>
+              <button>Send</button>
+            </form>
+            <p class="hint">${o.model ? html`Runs on ${o.model}. ` : ""}It edits the draft only. You propose it, review it and send it yourself.</p>`
+          : html`<p class="notice info">The chat needs a model: set AI_GATEWAY_API_KEY on this install. You can still build this draft from Claude or ChatGPT with the connector.</p>`
+      }
+    </section>
+    <section class="build-doc" aria-label="The agreement">
+      <iframe src="/live/${o.id}?framed=1" title="The agreement, live"></iframe>
+      <p class="hint"><a href="/live/${o.id}" target="_blank" rel="noopener">Open it on its own</a></p>
+    </section>
+  </div>`;
+}
+
 /** Above a draft's live page: that it is live, and what is left before it can go out. */
 export function draftStatus(o: { id: string; rev: number; problems: Problem[]; proposalId?: string }): Html {
   const left = o.problems.length;
@@ -751,7 +795,7 @@ export function draftStatus(o: { id: string; rev: number; problems: Problem[]; p
         ? html`<p>Proposed. <a href="/business/proposed/${o.proposalId}">Review and send it</a>.</p>`
         : left
           ? html`<details><summary>${left} ${left === 1 ? "thing" : "things"} to settle before it can go out</summary><ul>${o.problems.map((p) => html`<li>${p.problem}</li>`)}</ul></details>`
-          : html`<p>Everything is there. Ask the assistant to propose it, then review and send.</p>`
+          : html`<p>Everything is there: it can be proposed, then reviewed and sent.</p>`
     }
   </section>`;
 }

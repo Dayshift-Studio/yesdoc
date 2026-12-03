@@ -15,7 +15,7 @@ import { draftToDoc, fileSealKey, memoryMailer, mailCodeSender, sha256, SigningS
 import { check } from "@yesdoc/schema";
 import { verifyPdf } from "@yesdoc/verify";
 
-import { CODES_PER_HOUR, createApp, OPEN_SENDS_PER_SENDER_PER_HOUR } from "../src/app.ts";
+import { CODES_PER_HOUR, createApp, OPEN_SENDS_PER_SENDER_PER_HOUR, type AppOptions } from "../src/app.ts";
 import { SCHEMA_ID, skillMd } from "../src/agents.ts";
 import { memoryOAuth } from "../src/oauth.ts";
 import { memoryAccounts } from "../src/accounts.ts";
@@ -32,7 +32,7 @@ const sealKey = fileSealKey({ dir: join(home, "key") });
 
 const mark = JSON.stringify([[[10, 10], [200, 120], [400, 40]]]);
 
-async function start(t: { after(fn: () => unknown): void }, options: { demo?: boolean; openSend?: boolean; connector?: boolean; accounts?: boolean; oauth?: boolean; fetch?: typeof fetch; reviewer?: { email: string; passcode: string }; supportEmail?: string; appsChallenge?: string } = {}) {
+async function start(t: { after(fn: () => unknown): void }, options: { demo?: boolean; openSend?: boolean; connector?: boolean; accounts?: boolean; oauth?: boolean; fetch?: typeof fetch; reviewer?: { email: string; passcode: string }; supportEmail?: string; appsChallenge?: string; assistant?: AppOptions["assistant"] } = {}) {
   const store = new SqliteStore(":memory:");
   const mailer = memoryMailer();
   const clock = { t: Date.parse("2026-12-01T18:00:00Z") };
@@ -56,6 +56,7 @@ async function start(t: { after(fn: () => unknown): void }, options: { demo?: bo
     businessKey: KEY,
     accounts: options.accounts ? memoryAccounts() : undefined,
     connectorKey: options.connector === false ? undefined : CONNECTOR_KEY,
+    assistant: options.assistant,
     oauth: options.oauth ? memoryOAuth() : undefined,
     publicUrl: base,
     demo: options.demo ?? false,
@@ -1496,4 +1497,67 @@ test("an agreement built live beside the chat: small moves, a page that redraws,
   const early = await tool("propose_document", { draftId: bare.structuredContent.draftId });
   assert.equal(early.isError, true);
   assert.match(early.content[0].text, /signers/);
+});
+
+test("YesDoc's own chat builds the draft beside it, a tool call at a time, and the person proposes it", async (t) => {
+  // A stand-in for the gateway: first it edits, then it answers in words.
+  const asked: any[] = [];
+  const replies = [
+    { choices: [{ message: { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "edit_draft", arguments: JSON.stringify({ moves: [
+      { op: "set_doc", fields: { title: "Dog walking", from: { name: "Paws Co" }, to: { name: "Lee Park" }, currency: "CAD", signers: [{ id: "lee", name: "Lee Park", email: "lee@example.com" }] } },
+      { op: "add_part", part: { kind: "lines", id: "walks", items: [{ id: "w", text: "Weekday walks", qty: 20, unit: "walks", unitCents: 2500 }] } },
+    ] }) } }] } }] },
+    { choices: [{ message: { content: null, tool_calls: [{ id: "c2", type: "function", function: { name: "edit_draft", arguments: JSON.stringify({ moves: [{ op: "set", id: "nope", fields: {} }] }) } }] } }] },
+    { choices: [{ message: { content: "Done: 20 weekday walks at $25. Anything else?" } }] },
+  ];
+  const gateway = (async (_url: string, init: RequestInit) => {
+    asked.push(JSON.parse(String(init.body)));
+    return new Response(JSON.stringify(replies.shift()), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  const { createAssistant } = await import("../src/assemble.ts");
+  const { get, post, signIn, base } = await start(t, { assistant: createAssistant({ apiKey: "k", fetch: gateway }) });
+  await signIn();
+  const started = await post("/business/build", {}, "business");
+  assert.equal(started.status, 303);
+  const at = started.headers.get("location")!;
+  const id = /\/business\/build\/([\w-]{22})$/.exec(at)![1]!;
+  const page = await (await get(at, "business")).text();
+  assert.match(page, /Build it by talking/);
+  assert.match(page, new RegExp(`/live/${id}\\?framed=1`));
+  // Not anyone's: another browser gets nothing.
+  assert.equal((await get(at)).status, 303);
+
+  const cookie = (await post("/business/signin", { key: KEY })).headers.get("set-cookie")!.split(";")[0]!;
+  const said = await fetch(`${base}/business/build/${id}/say`, {
+    method: "POST",
+    headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded", cookie },
+    body: new URLSearchParams({ text: "Dog walking for Lee Park, 20 weekday walks at $25" }),
+  });
+  const answer = (await said.json()) as any;
+  assert.equal(answer.reply, "Done: 20 weekday walks at $25. Anything else?");
+  assert.equal(answer.ready, true);
+  assert.ok(answer.changed.some((one: string) => /Weekday walks/.test(one)));
+  // The model saw the draft and the tool; a refused move was told back to it, not saved.
+  assert.equal(asked[0].tools[0].function.name, "edit_draft");
+  assert.match(asked[0].messages.at(-1).content, /<draft>/);
+  assert.match(asked[2].messages.at(-1).content, /Refused, nothing changed/);
+  // The live page beside it has the walks, and the chat is kept.
+  assert.match(await (await get(`/live/${id}`)).text(), /Weekday walks/);
+  const again = await (await get(at, "business")).text();
+  assert.match(again, /20 weekday walks at \$25\. Anything else\?/);
+  assert.match(again, /class="said by-person"/);
+
+  // The person proposes it; it waits for them to send.
+  const proposed = await post(`/business/build/${id}/propose`, {}, "business");
+  assert.equal(proposed.status, 303);
+  assert.match(proposed.headers.get("location")!, /^\/business\/proposed\/[\w-]{22}$/);
+});
+
+test("without a model, the chat page says what it needs and the draft can still be built from a connected assistant", async (t) => {
+  const { get, post, signIn } = await start(t);
+  await signIn();
+  const at = (await post("/business/build", {}, "business")).headers.get("location")!;
+  const page = await (await get(at, "business")).text();
+  assert.match(page, /AI_GATEWAY_API_KEY/);
+  assert.equal((await post(`${at}/say`, { text: "hi" }, "business")).status, 503);
 });

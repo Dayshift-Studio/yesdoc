@@ -24,6 +24,8 @@ export type Draft = {
   at: string;
   /** The proposal it became, once it went for review. */
   proposalId?: string;
+  /** The conversation it was built in, when it was built in YesDoc's own chat. */
+  chat?: { role: "person" | "assistant"; text: string; at: string }[];
 };
 
 export interface Drafts {
