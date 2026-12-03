@@ -6,7 +6,6 @@
 // with no script the document shows as it is first sent.
 
 import { html, type Html } from "./html.ts";
-import { TOUR_CODE } from "./tour.ts";
 
 export type SiteFacts = {
   publicUrl: string;
@@ -159,8 +158,8 @@ function tourSection(): Html {
       <ul>
         <li>Switch packages and watch the total and the deposit follow.</li>
         <li>Tick the album, and a question about its cover appears.</li>
-        <li>Give a wedding date, and the payment dates work themselves out.</li>
-        <li>Sign it. The code is always ${TOUR_CODE} here, and nothing is sent.</li>
+        <li>Change the wedding date, and the payment dates move with it.</li>
+        <li>Press Sign here and watch it fill itself in. Nothing is sent.</li>
       </ul>
     </div>
   </div>`;

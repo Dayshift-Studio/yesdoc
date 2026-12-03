@@ -37,9 +37,32 @@ function bookingOf(today: string): Doc {
   return { ...(found.doc as Doc), id: "tour-photography-booking" } as Doc;
 }
 
+/** The viewer has nothing to type: the sample comes answered, and signing fills itself in. */
+function startAnswers(today: string): Answers {
+  const day = new Date(`${today}T12:00:00Z`);
+  day.setUTCDate(day.getUTCDate() + 240);
+  return { group: { Coverage: "pkg-full" }, field: { "wedding-date": day.toISOString().slice(0, 10), venue: "The Old Mill", guests: 160 } } as Answers;
+}
+
+const SIGNER = "Alex Kim";
+
+/** A hand-drawn-looking signature in the pad's 1000 x 300 box: a looped scrawl and an underline. */
+function signatureStrokes(): number[][][] {
+  const scrawl: number[][] = [];
+  for (let i = 0; i <= 140; i++) {
+    const t = i / 140;
+    const x = 90 + 700 * t + (30 + 18 * Math.sin(t * 9)) * Math.sin(t * Math.PI * 11);
+    const y = 165 - (75 - 35 * t + 25 * Math.sin(t * 17)) * Math.cos(t * Math.PI * 11) - 45 * Math.sin(t * Math.PI);
+    scrawl.push([Math.round(x), Math.round(y)]);
+  }
+  const line: number[][] = [];
+  for (let i = 0; i <= 30; i++) line.push([Math.round(120 + 720 * (i / 30)), Math.round(250 - 18 * (i / 30))]);
+  return [scrawl, line];
+}
+
 const clean = (value: unknown): Answers => (value && typeof value === "object" && !Array.isArray(value) ? (value as Answers) : {});
 
-function viewOf(doc: Doc, answers: Answers, o: { signedOn?: string; today: string }): AgreementView {
+function viewOf(doc: Doc, answers: Answers, o: { signedOn?: string; today: string; first?: true }): AgreementView {
   const { ack: _ack, ...given } = answers;
   const shown = previewDoc(doc, o.signedOn ? answers : given, 1);
   const ticks = shown.todo.filter((p) => p.at.startsWith("ack."));
@@ -60,12 +83,13 @@ function viewOf(doc: Doc, answers: Answers, o: { signedOn?: string; today: strin
     link: "/guides/photography-booking",
     signUrl: "/guides/photography-booking",
     ...(o.signedOn ? { closed } : { sign: { rev: 1 } }),
+    ...(o.first ? { demoFill: true as const } : {}),
   });
 }
 
 /** The agreement as the card first draws it. */
 export function tourStart(today: string): Result {
-  return { ...said("The booking from Half Light Photo, with your assistant's notes.", { ok: true, view: viewOf(bookingOf(today), {}, { today }) }), _meta: { "yesdoc/pass": "tour" } };
+  return { ...said("The booking from Half Light Photo, with your assistant's notes.", { ok: true, view: viewOf(bookingOf(today), startAnswers(today), { today, first: true }) }), _meta: { "yesdoc/pass": "tour" } };
 }
 
 /** One of the card's tool calls, answered as the real connector would, with nothing kept. */
@@ -77,7 +101,7 @@ export function tourCall(name: unknown, args: Record<string, unknown>, today: st
     case "card_start_signing": {
       try {
         const { frozen } = freezeDoc(doc, clean(args.answers), 1);
-        return said("The version to sign is ready in the card.", { ok: true, signing: { n: 1, consent: consent(frozen), signers: frozen.signers.map((one) => ({ id: one.id, name: one.name })) } });
+        return said("The version to sign is ready in the card.", { ok: true, signing: { n: 1, consent: consent(frozen), signers: frozen.signers.map((one) => ({ id: one.id, name: one.name })), fill: { name: SIGNER, strokes: signatureStrokes() } } });
       } catch (problem) {
         if (problem instanceof PickError) return said(problem.message, undefined, true);
         throw problem;

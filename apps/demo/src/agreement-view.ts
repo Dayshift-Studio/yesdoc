@@ -47,6 +47,8 @@ export type AgreementView = {
   signUrl: string;
   /** Set when the reader can sign right here, in the card: the revision they are reading. */
   sign?: { rev: number };
+  /** Set only on the front page's sample: the card ticks the statements for the viewer, who has nothing to read. */
+  demoFill?: true;
 };
 
 type Hidden = { hidden?: true };
@@ -66,7 +68,7 @@ export type ViewPart = Hidden &
   );
 
 /** The view of a document for these answers, from the server's own preview. */
-export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; notes?: AgreementView["notes"]; problems: Problem[]; link: string; signUrl: string; closed?: string; agent?: string; sign?: { rev: number } }): AgreementView {
+export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; notes?: AgreementView["notes"]; problems: Problem[]; link: string; signUrl: string; closed?: string; agent?: string; sign?: { rev: number }; demoFill?: true }): AgreementView {
   const { doc, shown, answers } = o;
   const cash = (cents: number) => money(cents, doc.currency);
   const drawn = new Map(shown.parts.map((part) => [part.id, part]));
@@ -161,6 +163,7 @@ export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; 
     answers,
     signUrl: o.signUrl,
     ...(o.sign ? { sign: o.sign } : {}),
+    ...(o.demoFill ? { demoFill: true as const } : {}),
   };
 }
 
@@ -235,6 +238,7 @@ const SCRIPT = `
   var acks = {};
   var signing = null;
   var thanks = "";
+  var demoTicked = false;
   function callTool(name, args) {
     var call = window.openai && typeof window.openai.callTool === "function"
       ? window.openai.callTool(name, args)
@@ -459,7 +463,41 @@ const SCRIPT = `
       signing = { n: data.signing.n, consent: data.signing.consent, signers: data.signing.signers || [], signer: "", name: "", agree: false, strokes: [], code: "", error: "" };
       if (signing.signers.length === 1) signing.signer = signing.signers[0].id;
       draw(view);
+      if (data.signing.fill) fillSigning(signing, data.signing.fill);
     }, function () { root.classList.remove("busy"); fail("That did not work. Try again, or open the page."); });
+  }
+  // The front page's sample only: the card types the name, draws a signature
+  // and asks for the code by itself, so the viewer just watches and presses Sign.
+  function fillSigning(which, fill) {
+    var name = String(fill.name || "");
+    var strokes = Array.isArray(fill.strokes) ? fill.strokes : [];
+    which.agree = true;
+    var tick = root.querySelector('.signing .agree input');
+    if (tick) tick.checked = true;
+    var typed = 0;
+    function typeName() {
+      if (signing !== which) return;
+      if (typed < name.length) {
+        typed += 1;
+        which.name = name.slice(0, typed);
+        var box = root.querySelector('input[name="name"]');
+        if (box) box.value = which.name;
+        return setTimeout(typeName, 45);
+      }
+      drawMark(0, 0);
+    }
+    function drawMark(line, at) {
+      if (signing !== which) return;
+      if (line >= strokes.length) return sendCode();
+      if (at === 0) which.strokes.push([]);
+      var stroke = which.strokes[which.strokes.length - 1];
+      var next = Math.min(strokes[line].length, at + 4);
+      for (var i = at; i < next; i++) stroke.push(strokes[line][i]);
+      if (which.repaint) which.repaint();
+      if (next < strokes[line].length) setTimeout(function () { drawMark(line, next); }, 16);
+      else setTimeout(function () { drawMark(line + 1, 0); }, 120);
+    }
+    setTimeout(typeName, 400);
   }
   function fail(words) {
     if (signing) signing.error = words;
@@ -479,7 +517,21 @@ const SCRIPT = `
       signing.demoCode = data.demoCode;
       signing.error = "";
       draw(view);
+      if (signing.demoCode) fillDemoCode(signing, String(signing.demoCode));
     }, function () { root.classList.remove("busy"); fail("The code could not be sent. Try again."); });
+  }
+  // In demo mode nothing is emailed, so the card types the code in itself, a
+  // moment later, the way a phone fills a code from a text.
+  function fillDemoCode(which, digits) {
+    var typed = 0;
+    setTimeout(function step() {
+      if (signing !== which || typed >= digits.length) return;
+      typed += 1;
+      which.code = digits.slice(0, typed);
+      var box = root.querySelector('input[name="code"]');
+      if (box) box.value = which.code;
+      if (typed < digits.length) setTimeout(step, 90);
+    }, 900);
   }
   function signNow() {
     var points = signing.strokes.reduce(function (sum, stroke) { return sum + stroke.length; }, 0);
@@ -552,6 +604,7 @@ const SCRIPT = `
       paint();
     });
     ["pointerup", "pointercancel"].forEach(function (name) { canvas.addEventListener(name, function () { current = null; }); });
+    signing.repaint = paint;
     setTimeout(paint, 0);
     return canvas;
   }
@@ -592,7 +645,7 @@ const SCRIPT = `
     box.appendChild(clear);
     if (signing.challenge) {
       box.appendChild(el("div", "q", "The code we emailed to " + signing.sentTo));
-      if (signing.demoCode) box.appendChild(el("p", "soft", "Demo mode: the code is " + signing.demoCode));
+      if (signing.demoCode) box.appendChild(el("p", "soft", "Demo mode: nothing is emailed, so the code fills itself in."));
       var code = input("text", "code", signing.code);
       code.inputMode = "numeric";
       code.autocomplete = "one-time-code";
@@ -627,6 +680,10 @@ const SCRIPT = `
   function draw(v) {
     if (!v || typeof v !== "object" || !Array.isArray(v.parts)) return;
     view = v;
+    if (v.demoFill && !demoTicked) {
+      demoTicked = true;
+      v.parts.forEach(function (part) { if (part.kind === "ack") acks[part.id] = true; });
+    }
     var focused = document.activeElement && document.activeElement.name;
     root.textContent = "";
     var head = el("div", "head");
