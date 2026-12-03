@@ -17,6 +17,7 @@ import { OWNER } from "@yesdoc/demo/src/accounts.ts";
 import { sampleDoc } from "@yesdoc/demo/src/draft-form.ts";
 import type { Proposal } from "@yesdoc/demo/src/proposals.ts";
 import { holdsNotes } from "@yesdoc/demo/test/notes-store.ts";
+import { holdsPlainReads } from "@yesdoc/demo/test/plain-reads-store.ts";
 import { holdsPermissions } from "@yesdoc/demo/test/permissions-store.ts";
 import { holdsOAuth } from "@yesdoc/demo/test/oauth-store.ts";
 import { verifyPdf } from "@yesdoc/verify";
@@ -211,6 +212,8 @@ test("documents and proposals are listed per business, and waiting sends are kep
   assert.equal((await sends.byStatus(sha("s")))!.docId, "d1");
   assert.equal(await sends.byStatus(sha("s2")), undefined);
 });
+
+test("a plain read is kept once per wording, and a second write keeps the first", () => holdsPlainReads(fresh().plainReads()));
 
 test("notes a reader's assistant left are started under a cap, kept, replaced and forgotten", () => holdsNotes(fresh().readerNotes()));
 

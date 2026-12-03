@@ -468,6 +468,8 @@ export function proposedPage(options: {
   moved: boolean;
   mails: boolean;
   error?: string;
+  /** Where YesDoc's plain read of the proposal is served: the sender reads it before sending, as the client will. */
+  plainRead?: string;
 }): Html {
   const { proposal, doc, view, changed } = options;
   const what = { new: "a new document", revise: "a revision", change: "a change order" }[proposal.kind];
@@ -507,6 +509,7 @@ export function proposedPage(options: {
           </section>`
         : ""
     }
+    ${options.plainRead && doc ? plainReadSlot(options.plainRead, "sender") : ""}
     ${doc?.form ? formBlock({ form: doc.form, signers: doc.signers, href: `/business/proposed/${proposal.id}/form.pdf`, who: "business" }) : ""}
     ${doc && view ? html`${preview(doc, view.shown)}<p class="hint">${view.todo.length ? `The client has ${view.todo.length} ${view.todo.length === 1 ? "thing" : "things"} to answer before they can sign.` : "The client can sign without answering anything."}</p>` : ""}`;
 }
@@ -640,6 +643,8 @@ export function businessDoc(options: {
   due?: Obligations;
   ok?: string;
   error?: string;
+  /** Where YesDoc's plain read of the revision in force is served. */
+  plainRead?: string;
 }): Html {
   const { draft, state, lines, check } = options;
   const id = state.docId;
@@ -676,6 +681,7 @@ export function businessDoc(options: {
     }
 
     ${options.asks ?? ""}
+    ${options.plainRead ? plainReadSlot(options.plainRead, "sender") : ""}
 
     <section class="card">
       <h2>${draft.signers.length > 1 ? "The signers' link" : "The signer's link"}</h2>
@@ -888,6 +894,8 @@ export function livePage(options: {
   asks?: Html;
   /** A draft an assistant is building: answers try things out here, nothing is signed, and what the last edit changed is marked. */
   draft?: { action: string; lit: Change[]; rev: number; status: Html };
+  /** Where YesDoc's plain read of this agreement is served, when this install writes them. */
+  plainRead?: string;
 }): Html {
   const { doc, state, view, draft } = options;
   const { shown, answers } = view;
@@ -934,12 +942,12 @@ export function livePage(options: {
     const kind = item.kind ?? "fixed";
     const qty = kept.get(item.id)?.qty ?? item.qty;
     if (kind === "fixed")
-      return html`<li class="item">
+      return html`<li class="item" id="t-${item.id}">
         <span class="what"><span class="text">${item.text}${mark(item.id)}</span>${detail(item)}${features(item)}</span>
         ${amount(item.id, qty, item.unitCents)}
       </li>`;
     if (kind === "optional")
-      return html`<li class="item pick">
+      return html`<li class="item pick" id="t-${item.id}">
         <span class="what"><label class="tick"><input type="checkbox" name="on.${item.id}" value="1" ${kept.has(item.id) ? html`checked` : ""}> <span class="text">${item.text}</span> <em>optional</em>${mark(item.id)}</label>${detail(item)}${features(item)}</span>
         ${amount(item.id, qty, item.unitCents)}
       </li>`;
@@ -990,14 +998,14 @@ export function livePage(options: {
   const parts = doc.parts.map((part) => {
     switch (part.kind) {
       case "heading":
-        return html`<h2 class="part-heading">${part.text}${mark(part.id)}</h2>`;
+        return html`<h2 class="part-heading" id="t-${part.id}">${part.text}${mark(part.id)}</h2>`;
       case "text":
-        return html`<div class="part-text ${marks.has(part.id) ? "flagged" : ""}">${marks.has(part.id) ? html`<p class="flag">${mark(part.id)}</p>` : ""}${paragraphs(part.text)}</div>`;
+        return html`<div class="part-text ${marks.has(part.id) ? "flagged" : ""}" id="t-${part.id}">${marks.has(part.id) ? html`<p class="flag">${mark(part.id)}</p>` : ""}${paragraphs(part.text)}</div>`;
       case "notice":
-        return html`<p class="required-notice">${part.text}${mark(part.id)}</p>`;
+        return html`<p class="required-notice" id="t-${part.id}">${part.text}${mark(part.id)}</p>`;
       case "lines":
         return html`${part.title ? html`<h3 class="lines-title">${part.title}</h3>` : ""}
-          <ul class="items">${part.items.map(row)}</ul>
+          <ul class="items" id="t-${part.id}">${part.items.map(row)}</ul>
           ${part === lastLines ? totals : ""}`;
       case "choice": {
         const picked = answers.choice?.[part.id] ?? part.picked;
@@ -1079,6 +1087,7 @@ export function livePage(options: {
     ${docHeader(doc, draft ? `draft, revision ${draft.rev}` : order ? `change order ${order.k}` : state.rev > 1 ? `revision ${state.rev}` : "not signed yet")}
     ${draft?.status ?? ""}
     ${options.assistant?.panel ?? ""}
+    ${options.plainRead ? plainReadSlot(options.plainRead, "reader") : ""}
     ${doc.form ? formBlock({ form: doc.form, signers: doc.signers, href: `/d/${state.docId}/form.pdf` }) : ""}
     ${
       changed
@@ -1203,6 +1212,8 @@ export function signPage(options: {
   info?: string;
   /** What the reader's own assistant flagged, shown once more before they sign. */
   assistant?: Html;
+  /** Where YesDoc's plain read of this revision is served. */
+  plainRead?: string;
   /** For a change order: what it changes, so each change is marked where it is. */
   changes?: Change[];
 }): Html {
@@ -1222,6 +1233,7 @@ export function signPage(options: {
   return html`<article class="paper">
     ${docHeader(frozen, order ? `change order ${order.k}, ready to sign` : "ready to sign")}
     ${options.assistant ?? ""}
+    ${options.plainRead ? plainReadSlot(options.plainRead, "reader") : ""}
     ${frozen.form ? formBlock({ form: frozen.form, signers: frozen.signers, href: `/d/${id}/form.pdf` }) : ""}
     ${settled(frozen, `/d/${id}?edit=1`, options.changes)}
     <section class="sign-here" id="sign">
@@ -1358,4 +1370,11 @@ export function uploadPage(o: { mcpUrl?: string }): Html {
       </form>
       <div data-result aria-live="polite"></div>
     </section>`;
+}
+
+/** Where YesDoc's plain read appears; /static/plain-read.js fills it. The same notes on both sides: only the words around them differ. */
+export function plainReadSlot(src: string, who: "reader" | "sender"): Html {
+  return html`<section class="plain-read" id="plain-read" data-src="${src}" data-who="${who}" aria-live="polite" aria-label="YesDoc's plain read">
+    <p class="plain-read-wait">YesDoc is reading this agreement for both sides…</p>
+  </section>`;
 }

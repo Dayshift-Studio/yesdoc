@@ -587,3 +587,21 @@ body.bare:not(:has(.studio)) .paper { background: #fff; border: 0; box-shadow: n
   .studio-address { order: 5; flex-basis: 100%; }
 }
 @media (prefers-reduced-motion: reduce) { .dots i { animation: none; opacity: .6; } .starter { transition: none; } }
+
+/* YesDoc's plain read: neutral notes, the same for both sides. */
+.plain-read { border: 1px solid var(--line); border-left: 3px solid var(--ink); background: var(--paper); border-radius: 6px; padding: 1rem 1.1rem; margin: 0 0 1.4rem; }
+.plain-read-wait { color: var(--soft); font-size: .9rem; margin: 0; }
+.plain-head h2 { font-size: 1rem; margin: 0 0 .2rem; }
+.plain-about, .plain-foot { color: var(--soft); font-size: .82rem; margin: 0 0 .7rem; }
+.plain-foot { margin: .8rem 0 0; }
+.plain-summary { margin: 0 0 .8rem; }
+.plain-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: .6rem 1.6rem; }
+.plain-side h3 { font-size: .78rem; text-transform: uppercase; letter-spacing: .05em; color: var(--soft); margin: 0 0 .4rem; }
+.plain-side ul { list-style: none; margin: 0; padding: 0; }
+.plain-side li { padding: .45rem 0; border-top: 1px solid var(--line); }
+.plain-note { margin: 0 0 .2rem; }
+.plain-quote { margin: 0; color: var(--soft); font-size: .82rem; }
+.plain-quote q { font-style: italic; }
+.plain-none { color: var(--soft); font-size: .88rem; margin: 0; }
+.plain-ai { margin-top: .8rem; padding: .55rem .7rem; background: var(--warn-bg); color: var(--warn); border-radius: 4px; font-size: .88rem; }
+.plain-lit { outline: 2px solid var(--mark); outline-offset: 4px; border-radius: 3px; transition: outline-color .4s; }

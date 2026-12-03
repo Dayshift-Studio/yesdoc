@@ -24,6 +24,7 @@ import type { OAuthClient, OAuthCode, OAuthGrant, OAuthStore, OAuthToken } from 
 import type { Proposal, Proposals } from "@yesdoc/demo/src/proposals.ts";
 import type { Draft, Drafts } from "@yesdoc/demo/src/drafts.ts";
 import type { NoteSet, ReaderNotes } from "@yesdoc/demo/src/notes.ts";
+import type { PlainRead, PlainReads } from "@yesdoc/demo/src/plain-read.ts";
 import type { PermissionRecord, Permissions, PermissionUse, Usage } from "@yesdoc/demo/src/permissions.ts";
 import type { WaitingSend, WaitingSends } from "@yesdoc/demo/src/sends.ts";
 
@@ -229,6 +230,14 @@ export class ConvexStore implements Store {
       reserve: (use, limits, monthStart, dayAgo) => this.tell<boolean>("reservePermissionUse", { use, perMonthCents: limits.perMonthCents, perSenderPerDay: limits.perSenderPerDay, monthStart, dayAgo }),
       release: async (useId) => void (await this.tell("releasePermissionUse", { id: useId })),
       uses: (permissionId) => this.ask<PermissionUse[]>("listPermissionUses", { permissionId }),
+    };
+  }
+
+  plainReads(): PlainReads {
+    const parse = (body: string | null) => (body ? (JSON.parse(body) as PlainRead) : undefined);
+    return {
+      get: async (key) => parse(await this.ask<string | null>("getPlainRead", { readKey: key })),
+      keep: async (read) => parse(await this.tell<string>("keepPlainRead", { readKey: read.key, body: JSON.stringify(read) }))!,
     };
   }
 

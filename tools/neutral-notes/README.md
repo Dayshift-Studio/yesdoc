@@ -15,3 +15,5 @@ Results of 2026-12-03 are in the exploration doc linked from the PR.
 Runs: v1 one list; v2 one list told to cover the sender; v3 two sides; v4 two sides with names, not "you". `prompt.md` has two more lines than v4 (interest inside payment terms counts; an empty side is normal), not yet run. The runs were made by models standing in for an API call, one run each, so treat the scores as a first look.
 
 Exploration doc: https://claude.ai/artifact/J7R3rEijhmnX45J3sp78Rj
+
+In the product: the prompt and checks now live in `apps/demo/src/plain-read.ts` ("YesDoc's plain read"), with the model chosen here. Change both together, and bump `READ_VERSION` there so agreements are read again under the new rules.

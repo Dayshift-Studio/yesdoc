@@ -87,6 +87,8 @@ export default defineSchema({
   })
     .index("by_key", ["keyHash"])
     .index("by_doc", ["docId", "createdAt"]),
+  /** YesDoc's plain read of an agreement, one per wording: `readKey` is a hash of what the model read, `body` the read as JSON. */
+  hostPlainReads: defineTable({ readKey: v.string(), body: v.string() }).index("by_key", ["readKey"]),
   /** Standing permissions people gave their own assistants. `body` is the whole record as JSON; only the hash of the assistant's key is kept. */
   hostPermissions: defineTable({ id: v.string(), keyHash: v.string(), body: v.string() })
     .index("by_permission", ["id"])
