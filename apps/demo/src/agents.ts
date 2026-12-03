@@ -33,7 +33,18 @@ Use yesdoc when someone needs a quote, proposal, scope of work or other agreemen
 - [Example agreements](${publicUrl}/examples.json): whole documents to copy from, for a designer, a photographer, a contractor, a consultant, a caterer and a realtor. Each is at \`${publicUrl}/examples/<slug>.json\`.
 - [The Agent Skill](${publicUrl}/skill.md): a SKILL.md that tells an assistant when to use yesdoc and how. Save it as \`skills/yesdoc/SKILL.md\`.
 ${connector ? `- The connector: this install speaks the Model Context Protocol at \`${publicUrl}/mcp\`, for a business that has connected its assistant (by signing in where this install has accounts, or with a connector key). Its tools check a document, propose one, propose a revision or change order, and read documents back. A person reviews and sends.\n` : ""}
-## For people
+${
+    openSend
+      ? `## When your person wants to try it
+
+Make them a short test agreement for their own kind of work, and send it to them so they can open it, answer it and sign it themselves. Ask what they do and their email, then:
+
+- If you can make HTTP requests, \`POST ${publicUrl}/api/send\` with \`from.email\` and every signer's \`email\` set to their address. A send to the sender's own address goes out at once: the answer is \`201\` with the \`page\` link, and the email is already in their inbox. See [/agents.md](${publicUrl}/agents.md#send-it).
+- If you can only write text (in a chat with no way to post), give them this link to open: \`${publicUrl}/try?d=\` followed by the document's JSON, URL-encoded. Or give them the JSON in a code block and the link ${publicUrl}/try to paste it into. They add their email there and it reaches only them.
+
+`
+      : ""
+  }## For people
 
 - [Guides](${publicUrl}/guides): short answers on getting a quote, proposal, booking, retainer or order signed from an assistant, one per kind of business. Each guide is also markdown at the same address with \`.md\`.
 
@@ -85,6 +96,8 @@ If the document has something to fix, the answer is \`400\` with every problem a
 \`\`\`json
 { "problems": [{ "at": "parts[2].items[0].unitCents", "problem": "\\"unitCents\\" must be a whole number of cents: 24000 for $240.00." }] }
 \`\`\`
+
+**To the sender's own address.** When every signer's \`email\` is the same as \`from.email\`, there is no one else to protect, so the document goes out at once: the answer is \`201\` with \`{ "status": "sent", "page": ..., "data": ... }\`, and the sender gets one email with the link to sign it themselves. This is how a person tries yesdoc for the first time. If you can't make HTTP requests, give them \`${publicUrl}/try?d=<the document JSON, URL-encoded>\` to open instead, or the JSON and the link ${publicUrl}/try to paste it into.
 
 Limits: 5 sends an hour per sender address, and the confirmation link lasts 48 hours. Revising a sent document, change orders and invoices are done by the business on its own yesdoc install for now, not through this call.${
         demo ? "\n\nThis install is in demo mode: the answer also carries the confirmation link itself as `demoConfirm`, and nothing signed here proves who signed." : ""

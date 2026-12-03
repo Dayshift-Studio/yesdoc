@@ -427,6 +427,39 @@ export function createApp(options: AppOptions) {
     }
   }
 
+  /** The one email for a document someone sent to their own address: open it and sign it, as their client would. */
+  async function mailOwnCopy(draft: Pick<Doc, "title" | "from" | "signers">, docId: string): Promise<boolean> {
+    if (!options.links) return false;
+    const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+    const title = oneLine(draft.title);
+    try {
+      await options.links.mailer.send({
+        from: options.links.from,
+        to: draft.from.email ?? draft.signers[0]!.email,
+        subject: `Your agreement is ready to sign: ${title}`,
+        text: [
+          `Hello ${oneLine(draft.signers[0]!.name)},`,
+          "",
+          `"${title}" was written for you, by an assistant or another program, and sent to this address so you can try it yourself.`,
+          "",
+          "Open it here:",
+          linkOf(docId),
+          "",
+          "Make the choices it offers and watch the total change, then sign it. Signing sends a one-time code to this address, as it would to a client.",
+          "",
+          "To send one to someone else, have your assistant write it with their name and email, or sign in to see this one later:",
+          `${publicUrl}/business`,
+          "",
+          "If you did not ask for this, ignore this email. Nobody else was sent anything.",
+        ].join("\n"),
+      });
+      return true;
+    } catch (error) {
+      log(`The link for ${docId} could not be emailed: ${(error as Error)?.message ?? error}`);
+      return false;
+    }
+  }
+
   /** Tells the client about an invoice or a payment. Best effort: the page is the record. */
   async function mailBill(draft: Pick<Doc, "title" | "from" | "signers">, docId: string, subject: string, say: string[]): Promise<boolean> {
     if (!options.links) return false;
@@ -1592,6 +1625,53 @@ export function createApp(options: AppOptions) {
   const confirming = new Set<string>();
   const previewOf = (input: DocInput) => previewDoc({ ...input, id: "waiting" });
 
+  /** A posted document as the service takes it, or the problems with it. The id is the document's address, which the service sets. */
+  function postedDoc(posted: unknown): { input: DocInput } | { problems: Problem[] } {
+    if (!posted || typeof posted !== "object" || Array.isArray(posted))
+      return { problems: [{ at: "document", problem: 'Put the document under "document": { "document": { "yesdoc": 1, ... } }. See /agents.md.' }] };
+    const { id: _id, ...rest } = posted as Record<string, unknown>;
+    const input = { parts: [], ...rest } as unknown as DocInput;
+    try {
+      checkDoc({ ...input, id: "waiting" });
+    } catch (problem) {
+      if (!(problem instanceof YesdocError)) throw problem;
+      return { problems: (problem.details.problems as Problem[] | undefined) ?? [{ at: "(document)", problem: problem.message }] };
+    }
+    return { input };
+  }
+
+  /** A send to the sender's own address: everyone who signs is the sender. A test, or someone signing their own paper. */
+  const toSelf = (input: DocInput, senderEmail: string) => input.signers.length > 0 && input.signers.every((one) => normalEmail(one.email) === normalEmail(senderEmail));
+
+  /** Whether an open send fits the hourly limits. */
+  async function openSendRoom(sends: WaitingSends, senderEmail: string): Promise<boolean> {
+    const at = now();
+    const hourAgo = new Date(at.getTime() - HOUR).toISOString();
+    await sends.clear(at.toISOString());
+    return (await sends.countSince(hourAgo, senderEmail)) < OPEN_SENDS_PER_SENDER_PER_HOUR && (await sends.countSince(hourAgo)) < OPEN_SENDS_PER_HOUR;
+  }
+
+  /** Makes the document from a send the sender owns, files it under their account, and emails the link. */
+  async function deliverOpenSend(input: DocInput, senderEmail: string, how: string): Promise<{ docId: string; mailed: boolean }> {
+    const { docId } = await service.create(input, how);
+    const sender = normalEmail(senderEmail);
+    const owner = options.accounts ? (await options.accounts.ensure({ id: randomBytes(16).toString("base64url"), email: sender, createdAt: now().toISOString() })).id : OWNER;
+    await docs.add(docId, now().toISOString(), owner);
+    const mailed = toSelf(input, senderEmail) ? await mailOwnCopy((await service.doc(docId)).doc, docId) : await mailLink((await service.doc(docId)).doc, docId);
+    return { docId, mailed };
+  }
+
+  /** A send to yourself goes out at once: the only inbox it reaches is the one it names as the sender, so that email is the proof. */
+  async function sendToSelf(sends: WaitingSends, input: DocInput, senderEmail: string, how: string): Promise<{ docId: string; statusToken: string; mailed: boolean }> {
+    const statusToken = randomBytes(16).toString("base64url");
+    const confirmToken = randomBytes(16).toString("base64url");
+    const at = now();
+    await sends.add({ statusHash: hashOf(statusToken), confirmHash: hashOf(confirmToken), input: JSON.stringify(input), senderEmail, createdAt: at.toISOString(), expiresAt: new Date(at.getTime() + OPEN_SEND_HOURS * HOUR).toISOString() });
+    const { docId, mailed } = await deliverOpenSend(input, senderEmail, how);
+    await sends.sent(hashOf(confirmToken), docId);
+    return { docId, statusToken, mailed };
+  }
+
   async function openSend(ctx: Ctx) {
     const sends = options.openSend?.sends;
     if (!sends) return json(ctx, 404, { error: "This install does not take sends from outside. See /agents.md." });
@@ -1610,27 +1690,29 @@ export function createApp(options: AppOptions) {
     } catch (problem) {
       return json(ctx, 400, { problems: [{ at: "(body)", problem: `This is not JSON yet: ${(problem as Error).message}` }] });
     }
-    const posted = (body as { document?: unknown } | null)?.document;
-    if (!posted || typeof posted !== "object" || Array.isArray(posted))
-      return json(ctx, 400, { problems: [{ at: "document", problem: 'Put the document under "document": { "document": { "yesdoc": 1, ... } }. See /agents.md.' }] });
-    // The id is the document's address, which the service sets.
-    const { id: _id, ...rest } = posted as Record<string, unknown>;
-    const input = { parts: [], ...rest } as unknown as DocInput;
-    try {
-      checkDoc({ ...input, id: "waiting" });
-    } catch (problem) {
-      if (!(problem instanceof YesdocError)) throw problem;
-      return json(ctx, 400, { problems: problem.details.problems ?? [{ at: "(document)", problem: problem.message }] });
-    }
+    const checked = postedDoc((body as { document?: unknown } | null)?.document);
+    if ("problems" in checked) return json(ctx, 400, { problems: checked.problems });
+    const { input } = checked;
     const senderEmail = input.from.email?.trim().toLowerCase();
     if (!senderEmail)
       return json(ctx, 400, { problems: [{ at: "from.email", problem: 'Set "from.email" to the sender\'s address. The sender confirms the send from there.' }] });
 
+    if (!(await openSendRoom(sends, senderEmail))) return json(ctx, 429, { error: "Too many sends in the last hour. Wait a while, then try again." });
     const at = now();
-    const hourAgo = new Date(at.getTime() - HOUR).toISOString();
-    await sends.clear(at.toISOString());
-    if ((await sends.countSince(hourAgo, senderEmail)) >= OPEN_SENDS_PER_SENDER_PER_HOUR || (await sends.countSince(hourAgo)) >= OPEN_SENDS_PER_HOUR)
-      return json(ctx, 429, { error: "Too many sends in the last hour. Wait a while, then try again." });
+
+    if (toSelf(input, senderEmail) && (options.links || options.demo)) {
+      const sent = await sendToSelf(sends, input, senderEmail, "Sent from an assistant to the sender's own address");
+      return json(ctx, 201, {
+        status: "sent",
+        page: linkOf(sent.docId),
+        data: `${linkOf(sent.docId)}/doc.json`,
+        statusUrl: `${publicUrl}/api/send/${sent.statusToken}`,
+        sentTo: maskEmail(senderEmail),
+        say: sent.mailed
+          ? `It is in ${maskEmail(senderEmail)} now: the email has the link to open it, answer it and sign it with a code sent to the same address. The link also works right away: ${linkOf(sent.docId)}`
+          : `Open it here, answer it and sign it: ${linkOf(sent.docId)}`,
+      });
+    }
 
     const statusToken = randomBytes(16).toString("base64url");
     const confirmToken = randomBytes(16).toString("base64url");
@@ -1682,6 +1764,64 @@ export function createApp(options: AppOptions) {
     });
   }
 
+  /** Reads a document an assistant wrote as text: its JSON, with or without the outer "document", and forgiving of an address-encoded copy. */
+  function docFromText(text: string): { posted: unknown } | { problem: string } {
+    const tries = [text.trim()];
+    try {
+      tries.push(decodeURIComponent(text.trim()));
+    } catch {
+      // Not address-encoded.
+    }
+    for (const one of tries) {
+      const start = one.indexOf("{");
+      const end = one.lastIndexOf("}");
+      if (start < 0 || end < start) continue;
+      try {
+        const parsed = JSON.parse(one.slice(start, end + 1)) as { document?: unknown };
+        return { posted: parsed && typeof parsed === "object" && "document" in parsed ? parsed.document : parsed };
+      } catch {
+        // Try the next reading.
+      }
+    }
+    return { problem: "This isn't a yesdoc document yet. Ask your assistant for the whole document as JSON, then paste it here." };
+  }
+
+  /** A try goes to the person trying it, whoever the document names: they send it and they sign it. */
+  function forSelf(posted_: unknown, email: string) {
+    const posted = posted_ && typeof posted_ === "object" ? (posted_ as Record<string, unknown>) : {};
+    const from = posted.from && typeof posted.from === "object" ? (posted.from as Record<string, unknown>) : {};
+    const toName = (posted.to as { name?: unknown } | undefined)?.name;
+    const signers = Array.isArray(posted.signers) && posted.signers.length ? (posted.signers as Record<string, unknown>[]) : [{ id: "s1", name: typeof toName === "string" ? toName : "You" }];
+    return postedDoc({ ...posted, from: { ...from, email }, signers: signers.map((one) => ({ ...one, email })) });
+  }
+
+  /** Try it on yourself: a document from any assistant, even one that can only write text, emailed to your own address to sign. */
+  async function tryPage(ctx: Ctx) {
+    const sends = options.openSend?.sends;
+    if (!sends) throw new HttpError(404, "This install does not take documents from outside.");
+    const render = (status: number, o: Parameters<typeof views.tryIt>[0]) => show(ctx, status, { title: "Try it on yourself", side: "public", body: views.tryIt(o) });
+    if (ctx.req.method !== "POST") {
+      const given = ctx.url.searchParams.get("d") ?? "";
+      if (!given) return render(200, { text: "", email: "" });
+      const read_ = docFromText(given);
+      const named = "posted" in read_ ? (read_.posted as { from?: { email?: unknown } } | null)?.from?.email : undefined;
+      const email = typeof named === "string" ? named : "";
+      const checked = "posted" in read_ ? forSelf(read_.posted, email || "you@example.com") : undefined;
+      return render(200, { text: "posted" in read_ ? JSON.stringify(read_.posted, null, 2) : given, email, problems: checked && "problems" in checked ? checked.problems : undefined, error: "problem" in read_ ? read_.problem : undefined, ready: checked && "input" in checked ? checked.input : undefined });
+    }
+    const fields = await form(ctx);
+    const text = fields.get("document") ?? "";
+    const email = normalEmail(fields.get("email") ?? "");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return render(400, { text, email, error: "Enter your email address. The agreement is sent there for you to sign." });
+    const read_ = docFromText(text);
+    if ("problem" in read_) return render(400, { text, email, error: read_.problem });
+    const checked = forSelf(read_.posted, email);
+    if ("problems" in checked) return render(400, { text, email, problems: checked.problems });
+    if (!(await openSendRoom(sends, email))) return render(429, { text, email, error: "Too many tries from this address in the last hour. Wait a while, then try again." });
+    const sent = await sendToSelf(sends, checked.input, email, "Made on the try page and sent to the sender's own address");
+    render(200, { text: "", email, sentTo: email, link: linkOf(sent.docId), mailed: sent.mailed, title: checked.input.title });
+  }
+
   async function openSendStatus(ctx: Ctx, token: string) {
     const waiting = await options.openSend?.sends.byStatus(hashOf(token));
     if (waiting?.docId) return json(ctx, 200, { status: "sent", page: linkOf(waiting.docId), data: `${linkOf(waiting.docId)}/doc.json` });
@@ -1710,13 +1850,9 @@ export function createApp(options: AppOptions) {
     if (confirming.has(hash)) return redirect(ctx, `/confirm/${token}`);
     confirming.add(hash);
     try {
-      const { docId } = await service.create(input, "Sent from an assistant and confirmed by the sender by email");
-      await sends.sent(hash, docId);
       // With accounts on, the document belongs to its sender: signing in with that address finds it.
-      const sender = normalEmail(waiting.senderEmail);
-      const owner = options.accounts ? (await options.accounts.ensure({ id: randomBytes(16).toString("base64url"), email: sender, createdAt: now().toISOString() })).id : OWNER;
-      await docs.add(docId, now().toISOString(), owner);
-      await mailLink((await service.doc(docId)).doc, docId);
+      const { docId } = await deliverOpenSend(input, waiting.senderEmail, "Sent from an assistant and confirmed by the sender by email");
+      await sends.sent(hash, docId);
     } finally {
       confirming.delete(hash);
     }
@@ -1859,6 +1995,7 @@ export function createApp(options: AppOptions) {
 
     // A send with no account, and the sender confirming it from their email.
     if (path === "/api/send" && method === "POST") return openSend(ctx);
+    if (path === "/try" && (method === "GET" || method === "POST")) return tryPage(ctx);
     if ((m = at(`/confirm/(${TOKEN})`))) return confirmSend(ctx, m[1]!, method === "POST");
 
     // Open to anyone holding the document's link.

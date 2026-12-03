@@ -449,18 +449,18 @@ function proofSection(): Html {
 }
 
 function startSection({ publicUrl, openSend }: SiteFacts): Html {
-  const prompt = `Read ${publicUrl}/llms.txt, then write a proposal for my client with yesdoc and send it. Ask me for anything you need first.`;
+  const prompt = `Read ${publicUrl}/llms.txt, then make me a short test agreement with yesdoc for the kind of work I do, and send it to my own email so I can sign it myself. Ask me what you need first.`;
   return html`<section class="section start" id="start">
     <div class="wrap">
-      <h2>Send your first one from the chat you already have open.</h2>
+      <h2>Try one on yourself, from the chat you already have open.</h2>
       ${
         openSend
-          ? html`<p>No signup. Paste this into whatever AI or agent you use. You will get an email to confirm before your client hears anything.</p>
+          ? html`<p>No signup. Paste this into whatever AI or agent you use. It writes you an agreement and it lands in your own inbox, for you to open, answer and sign the way a client would. Nobody else gets anything.</p>
               <div class="prompt">
                 <p data-prompt>${prompt}</p>
                 <button type="button" data-copy>Copy the prompt</button>
               </div>
-              <p class="or">Rather write it by hand? <a href="/business">Sign in</a>.</p>`
+              <p class="or">If your AI can't send it, it gives you a link to <a href="/try">the try page</a> instead. Rather write it by hand? <a href="/business">Sign in</a>.</p>`
           : html`<p>Sign in, write a document, and send your client one link.</p>
               <p><a class="cta" href="/business">Sign in to send one</a></p>`
       }
@@ -527,7 +527,7 @@ ${
       <div class="pitch">
         <p><strong class="wordmark">YesDoc</strong> turns an agreement into one live link. A person or an agent can write it, read it and fill it in, in whatever chat or agent they already use, or in a browser. A person signs it, or their agent does within limits they set. After signing, the same link carries the change orders, the invoices and what is due next.</p>
         <p class="ctas">
-          <a class="cta" href="#start">Send your first one</a>
+          <a class="cta" href="#start">Try one on yourself</a>
         </p>
       </div>
     </div>
