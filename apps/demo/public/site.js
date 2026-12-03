@@ -263,7 +263,7 @@ if (tour) {
       const bar = document.createElement("div");
       bar.className = "pdf-bar";
       const say = document.createElement("p");
-      say.textContent = "The signed PDF, drawn from the page you just signed. A sample, so it isn't sealed.";
+      say.textContent = "The signed PDF, drawn from the page you just signed.";
       const open = document.createElement("a");
       open.target = "_blank";
       open.rel = "noopener";

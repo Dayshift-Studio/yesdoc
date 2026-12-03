@@ -158,7 +158,7 @@ function tourSection(): Html {
       <ul>
         <li>Switch packages and watch the total follow.</li>
         <li>Read the two notes your AI left beside the parts.</li>
-        <li>Press Sign here and watch it fill itself in. Nothing is sent.</li>
+        <li>Press Sign here and watch it fill itself in.</li>
       </ul>
     </div>
   </div>`;

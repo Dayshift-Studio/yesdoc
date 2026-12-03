@@ -723,7 +723,7 @@ const SCRIPT = `
     who.appendChild(name);
     if (demoMode) { row.appendChild(who); box.appendChild(row); }
     function codeField(into) {
-      into.appendChild(el("div", "q", demoMode ? "Code (filled in here)" : "The code we emailed to " + signing.sentTo));
+      into.appendChild(el("div", "q", demoMode ? "Code" : "The code we emailed to " + signing.sentTo));
       if (signing.demoCode && !demoMode) into.appendChild(el("p", "soft", "Demo mode: nothing is emailed, so the code fills itself in."));
       var code = input("text", "code", signing.code);
       code.inputMode = "numeric";

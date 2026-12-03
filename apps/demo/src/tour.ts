@@ -144,7 +144,7 @@ export function tourCall(name: unknown, args: Record<string, unknown>, today: st
       }
       const name = String(args.name ?? "").trim().slice(0, 200) || SIGNER;
       const signed: Signed = { answers, name, mark, on: today };
-      return said("Signed. Thank you.", { ok: true, signed: true, say: "Signed. On a real agreement both of you now get a sealed copy.", view: viewOf(doc, answers, { signedOn: today, today, signed }) });
+      return said("Signed. Thank you.", { ok: true, signed: true, say: "Signed. Thank you.", view: viewOf(doc, answers, { signedOn: today, today, signed }) });
     }
     default:
       return said("This sample answers only what the card asks.", undefined, true);
@@ -167,11 +167,10 @@ export async function tourPdf(packed: string, today: string): Promise<Uint8Array
   } catch {
     return undefined;
   }
-  // One page, as the signed agreement reads on paper. A real one is sealed and carries a signature page; this sample says it is neither.
+  // One page, as the signed agreement reads on paper. A real one is sealed and carries a signature page.
   return drawVersion(made.frozen, made.fingerprint, {
     name: signed.name,
     on: signed.on,
     mark: signed.mark,
-    note: "A sample from yesdoc.dev. Nothing was sent or sealed. A real signed copy is sealed and ends with a signature page.",
   });
 }

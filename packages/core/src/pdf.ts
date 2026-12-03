@@ -300,7 +300,7 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string,
  * A sample's signature, drawn under the agreement as on paper. Only for samples:
  * a real signed copy keeps the version's bytes untouched and adds a signature page.
  */
-export type InkedSample = { name: string; on: string; mark: Mark; note: string };
+export type InkedSample = { name: string; on: string; mark: Mark; note?: string };
 
 function signedHere(pen: Pen, inked: InkedSample) {
   const w = 220;
@@ -321,7 +321,7 @@ function signedHere(pen: Pen, inked: InkedSample) {
   pen.y -= 14;
   text(pen, inked.name, { bold: true, gap: 2 });
   text(pen, `Signed ${inked.on}`, { color: SOFT, gap: 14 });
-  text(pen, inked.note, { size: 8, color: SOFT });
+  if (inked.note) text(pen, inked.note, { size: 8, color: SOFT });
 }
 
 /** A drawn mark: strokes of points in a 1000 x 300 box, top left origin. */
