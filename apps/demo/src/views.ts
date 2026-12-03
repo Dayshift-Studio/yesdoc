@@ -808,7 +808,7 @@ export function buildPage(o: { id: string; title?: string; chat: { role: "person
   return html`<div class="studio" data-build="${o.id}">
     <section class="studio-chat" aria-label="Chat">
       <header class="studio-top">
-        <a class="brand" href="/business">yesdoc</a>
+        <a class="brand" href="/business" aria-label="YesDoc">YesDoc</a>
         <span class="studio-title" id="title">${o.title || "New agreement"}</span>
       </header>
       <div class="studio-said" id="scroll">
@@ -816,9 +816,9 @@ export function buildPage(o: { id: string; title?: string; chat: { role: "person
           o.chat.length
             ? ""
             : html`<div class="studio-hello" id="hello">
-                <h1>What are we putting in writing?</h1>
+                <h1>What are we putting <mark>in writing?</mark></h1>
                 <p>Say who it's between and what's agreed. The agreement builds on the right as you talk, with choices your client can pick, and prices and dates worked out.</p>
-                ${o.on ? html`<ul class="starters">${STARTERS.map((one) => html`<li><button type="button" class="starter">${one}</button></li>`)}</ul>` : ""}
+                ${o.on ? html`<p class="starters-label">Or start from one of these</p><ul class="starters">${STARTERS.map((one) => html`<li><button type="button" class="starter">${one}</button></li>`)}</ul>` : ""}
               </div>`
         }
         <ol class="msgs" id="said" aria-live="polite">${said}</ol>
@@ -836,13 +836,15 @@ export function buildPage(o: { id: string; title?: string; chat: { role: "person
       }
     </section>
     <section class="studio-doc" aria-label="The agreement">
-      <div class="studio-bar">
-        <span class="live"><span class="live-dot" aria-hidden="true"></span> Live</span>
-        <a class="studio-open" href="/live/${o.id}" target="_blank" rel="noopener">Open on its own</a>
-        <span class="studio-spacer"></span>
-        ${status}
+      <div class="studio-window">
+        <div class="studio-bar">
+          <span class="live"><span class="live-dot" aria-hidden="true"></span> Live</span>
+          <a class="studio-address" href="/live/${o.id}" target="_blank" rel="noopener" title="Open on its own">/live/${o.id.slice(0, 8)}…</a>
+          <span class="studio-spacer"></span>
+          ${status}
+        </div>
+        <iframe src="/live/${o.id}?framed=1" title="The agreement, live"></iframe>
       </div>
-      <iframe src="/live/${o.id}?framed=1" title="The agreement, live"></iframe>
     </section>
   </div>`;
 }
