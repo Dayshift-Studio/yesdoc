@@ -97,6 +97,8 @@ const refusedByBoth: [string, (doc: any) => void, RegExp][] = [
   ["a when of no known shape", (d) => (d.parts[4].when = { picked: "pkg-plus" }), /"when" is/],
   ["a when on a question with no answer named", (d) => (d.parts[4].when = { choice: "open-house" }), /missing "is"/],
   ["a when on a price list", (d) => (d.parts[2].when = { line: "photos" }), /no key "when"/],
+  ["who may sign, as anyone", (d) => (d.whoMaySign = "anyone"), /"person" \(only the signer/],
+  ["an undo window of a month", (d) => ((d.whoMaySign = "person_or_agent"), (d.agentUndoHours = 720)), /1 to 168/],
 ];
 
 for (const [name, change, says] of refusedByBoth)
@@ -121,7 +123,17 @@ const refusedByChecker: [string, (doc: any) => void, RegExp][] = [
   ["a when on a line below", (d) => (d.parts[0].when = { line: "photos" }), /not a line above this part/],
   ["a when on a question below", (d) => (d.parts[1].when = { choice: "open-house", is: "yes" }), /not a question above this part/],
   ["a when on an answer the question doesn't have", (d) => (d.parts[4].when = { choice: "open-house", is: "maybe" }), /not one of the answers to "open-house": yes, no/],
+  ["an agent on a document with two signers", (d) => ((d.whoMaySign = "person_or_agent"), d.signers.push({ id: "s2", name: "Lee Rivera", email: "lee@example.com" })), /each signs in person/],
+  ["an undo window when a person signs", (d) => (d.agentUndoHours = 24), /only applies when "whoMaySign" is "person_or_agent"/],
 ];
+
+test("a sender can let the signer's agent sign, with or without an undo window", () => {
+  for (const change of [(d: any) => (d.whoMaySign = "person_or_agent"), (d: any) => ((d.whoMaySign = "person_or_agent"), (d.agentUndoHours = 24)), (d: any) => (d.whoMaySign = "person")]) {
+    const doc = bad(change);
+    assert.deepEqual(check(doc), []);
+    assert.equal(bySchema(doc), true, JSON.stringify(ajv.errors));
+  }
+});
 
 for (const [name, change, says] of refusedByChecker)
   test(`refused by the checker: ${name}`, () => {
