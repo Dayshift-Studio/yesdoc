@@ -22,6 +22,8 @@ if (start) {
     busy = true;
     try {
       const query = picks();
+      // Inside YesDoc's own chat the page is drawn without its chrome; keep it that way.
+      if (new URLSearchParams(location.search).get("framed") === "1") query.set("framed", "1");
       const response = await fetch(`/live/${id}?${query}`, { headers: { Accept: "text/html" }, cache: "no-store" });
       if (!response.ok) return;
       const next = new DOMParser().parseFromString(await response.text(), "text/html");

@@ -1522,7 +1522,7 @@ test("YesDoc's own chat builds the draft beside it, a tool call at a time, and t
   const at = started.headers.get("location")!;
   const id = /\/business\/build\/([\w-]{22})$/.exec(at)![1]!;
   const page = await (await get(at, "business")).text();
-  assert.match(page, /Build it by talking/);
+  assert.match(page, /What are we putting in writing\?/);
   assert.match(page, new RegExp(`/live/${id}\\?framed=1`));
   // Not anyone's: another browser gets nothing.
   assert.equal((await get(at)).status, 303);
@@ -1545,7 +1545,7 @@ test("YesDoc's own chat builds the draft beside it, a tool call at a time, and t
   assert.match(await (await get(`/live/${id}`)).text(), /Weekday walks/);
   const again = await (await get(at, "business")).text();
   assert.match(again, /20 weekday walks at \$25\. Anything else\?/);
-  assert.match(again, /class="said by-person"/);
+  assert.match(again, /class="msg mine"/);
 
   // The person proposes it; it waits for them to send.
   const proposed = await post(`/business/build/${id}/propose`, {}, "business");
@@ -1560,4 +1560,16 @@ test("without a model, the chat page says what it needs and the draft can still 
   const page = await (await get(at, "business")).text();
   assert.match(page, /AI_GATEWAY_API_KEY/);
   assert.equal((await post(`${at}/say`, { text: "hi" }, "business")).status, 503);
+});
+
+test("when the gateway refuses the key, the chat says so plainly and the draft is untouched", async (t) => {
+  const gateway = (async () => new Response("Free tier users do not have access to this model", { status: 403 })) as unknown as typeof fetch;
+  const { createAssistant } = await import("../src/assemble.ts");
+  const { post, signIn, base } = await start(t, { assistant: createAssistant({ apiKey: "k", fetch: gateway }) });
+  await signIn();
+  const at = (await post("/business/build", {}, "business")).headers.get("location")!;
+  const cookie = (await post("/business/signin", { key: KEY })).headers.get("set-cookie")!.split(";")[0]!;
+  const said = await fetch(`${base}${at}/say`, { method: "POST", headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded", cookie }, body: new URLSearchParams({ text: "hi" }) });
+  assert.equal(said.status, 502);
+  assert.match(((await said.json()) as any).error, /refused this install's key/);
 });
