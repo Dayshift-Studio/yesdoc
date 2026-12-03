@@ -21,9 +21,12 @@ export async function holdsPermissions(store: Permissions) {
   assert.equal(await store.byKey("k2"), undefined);
 
   const signed = { docId: "perm-1", n: 1, sealed: "a".repeat(64), at: "2026-12-03T15:05:00.000Z", proof: "A code sent to m***@example.com" };
-  assert.deepEqual((await store.activate("perm-1", signed))?.signed, signed);
+  const picked = { ...record.rules, perAgreementCents: 10_000 };
+  const active = await store.activate("perm-1", signed, picked);
+  assert.deepEqual([active?.signed, active?.rules], [signed, picked]);
   // Signed once: a second signature doesn't replace the first.
-  assert.deepEqual((await store.activate("perm-1", { ...signed, n: 2 }))?.signed, signed);
+  const again = await store.activate("perm-1", { ...signed, n: 2 }, record.rules);
+  assert.deepEqual([again?.signed, again?.rules], [signed, picked]);
 
   const limits = { perMonthCents: 1_000, perSenderPerDay: 2 };
   const window = ["2026-12-01T00:00:00.000Z", "2026-12-02T16:00:00.000Z"] as const;
@@ -47,5 +50,5 @@ export async function holdsPermissions(store: Permissions) {
   // A revoked permission waiting for its signature is never made active.
   await store.put({ ...record, id: "perm-2", keyHash: "k2" });
   await store.revoke("perm-2", "2026-12-03T13:00:00.000Z");
-  assert.equal((await store.activate("perm-2", signed))?.signed, undefined);
+  assert.equal((await store.activate("perm-2", signed, record.rules))?.signed, undefined);
 }

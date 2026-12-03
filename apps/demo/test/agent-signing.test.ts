@@ -92,7 +92,15 @@ test("the assistant signs within the permission its person signed; the person ca
   assert.equal(asked.isError, undefined, asked.content[0].text);
   const { key, permission, link } = asked.structuredContent;
   assert.equal(link, `${base}/d/${permission}`);
-  assert.match(asked.structuredContent.limits.join(" "), /From any business/);
+  assert.match(asked.structuredContent.suggested.join(" "), /From any business/);
+  // The permission is drawn in the card, each limit a question, for the person to answer and sign there.
+  const drawn = asked.structuredContent.view;
+  assert.equal(drawn.title, "Standing permission for my agent to sign");
+  assert.deepEqual(drawn.parts.filter((part: any) => part.kind === "choice").map((part: any) => [part.id, part.picked]), [["senders", "any"], ["kinds", "both"], ["per-agreement", "c25000"], ["per-month", "c100000"], ["per-day", "n2"], ["ends", "d2027-06-03"]]);
+  assert.deepEqual(drawn.sign, { rev: 1 });
+  assert.equal(typeof asked._meta["yesdoc/pass"], "string");
+  const listed = (await rpc("tools/list")).result.tools;
+  assert.equal(listed.find((one: any) => one.name === "ask_for_permission")._meta.ui.resourceUri, listed.find((one: any) => one.name === "try_answers")._meta.ui.resourceUri);
   const docId = await send(order());
   const early = await tool("sign_within_permission", { link: `${base}/d/${docId}`, permission_key: key, answers: { ack: { terms: true } } });
   assert.equal(early.isError, true);
@@ -102,6 +110,7 @@ test("the assistant signs within the permission its person signed; the person ca
   await signInPerson(permission, { ack: { bound: true } });
 
   // Inside every limit: the assistant can sign, and does.
+  assert.match((await tool("try_answers", { link: `${base}/d/${docId}`, answers: {} })).structuredContent.view.agent, /Northside Office lets your own assistant sign this for you.*undo it for 24 hours/);
   const check = await tool("sign_within_permission", { link: `${base}/d/${docId}`, permission_key: key, answers: { ack: { terms: true } }, check_only: true });
   assert.equal(check.structuredContent.canSign, true, check.content[0].text);
   assert.equal((await service.state(docId)).status, "open");
@@ -111,6 +120,9 @@ test("the assistant signs within the permission its person signed; the person ca
   const state = await service.state(docId);
   assert.equal(state.signed?.byAgent?.agent.label, "Claude");
   assert.equal((await permissions.get(permission))?.signed?.docId, permission);
+  // The card, the signer's page and the business's page all say it was the agent.
+  assert.match(signed.structuredContent.view.closed, /Signed for Maya Chen by their agent, Claude, under their standing permission/);
+  assert.match((await page(`/d/${docId}`)).text, /For Maya Chen, by their agent/);
 
   // The person is told, with a link to undo it and one to revoke the permission.
   const told = mailer.sent.findLast((mail) => mail.subject === 'Your agent signed "Paper supplies, December" for you')!;
@@ -149,7 +161,8 @@ test("the assistant signs within the permission its person signed; the person ca
 test("with the suggested limits, only a business the person already signed with counts, and the assistant can stop itself", async (t) => {
   const { base, send, tool, service, signInPerson } = await start(t);
   const { key, permission } = (await tool("ask_for_permission", { name: "Maya Chen", email: "maya@example.com", agent_name: "Claude" })).structuredContent;
-  await signInPerson(permission, { ack: { bound: true } });
+  // The person keeps the suggestions but one: they pick $100 for any one agreement.
+  await signInPerson(permission, { ack: { bound: true }, choice: { "per-agreement": "c10000" } });
 
   const first = await send(order({ title: "First order" }));
   const unknown = await tool("sign_within_permission", { link: `${base}/d/${first}`, permission_key: key, answers: { ack: { terms: true } } });
@@ -157,7 +170,10 @@ test("with the suggested limits, only a business the person already signed with 
   // The person signs the first one themselves; after that, the business is known.
   await signInPerson(first, { ack: { terms: true } });
   const second = await send(order({ title: "Second order" }));
-  assert.equal((await tool("sign_within_permission", { link: `${base}/d/${second}`, permission_key: key, answers: { ack: { terms: true } } })).structuredContent.signed, true);
+  // $120 is over the $100 the person picked, though the suggestion was $250.
+  assert.match((await tool("sign_within_permission", { link: `${base}/d/${second}`, permission_key: key, answers: { ack: { terms: true } } })).content[0].text, /over your \$100\.00 limit/);
+  const small = await send(order({ title: "Small order", parts: [{ kind: "lines", id: "order", items: [{ id: "paper", text: "Copy paper, case", qty: 1, unitCents: 6_000 }] }, { kind: "acknowledge", id: "terms", text: "Payment is due in 30 days." }] }));
+  assert.equal((await tool("sign_within_permission", { link: `${base}/d/${small}`, permission_key: key, answers: { ack: { terms: true } } })).structuredContent.signed, true);
   // The permission itself is never the assistant's to sign, nor an agreement for someone else.
   assert.match((await tool("sign_within_permission", { link: `${base}/d/${permission}`, permission_key: key })).content[0].text, /permission itself/);
   const other = await send(order({ title: "For Lee", signers: [{ id: "lee", name: "Lee", email: "lee@example.com" }] }));

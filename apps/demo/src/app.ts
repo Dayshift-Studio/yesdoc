@@ -54,6 +54,7 @@ import {
   type Problem,
   type SigningService,
   type Store,
+  sayTime,
 } from "@yesdoc/core";
 
 import { agentsMd, llmsTxt, robotsTxt, SCHEMA_ID, skillMd } from "./agents.ts";
@@ -1680,7 +1681,7 @@ export function createApp(options: AppOptions) {
         side: "public",
         body: open
           ? views.undoAgent({ title: doc.title, from: doc.from.name, agent: found.by.agent.label, until: found.by.undoUntil!, action: `/d/${docId}/undo/${token}` })
-          : views.message("The time to undo has passed", `${doc.from.name} allowed undoing "${doc.title}" until ${found.by.undoUntil ?? "it was signed"}. Ask them if something is wrong.`, { href: `/d/${docId}`, label: "Open it" }),
+          : views.message("The time to undo has passed", `${doc.from.name} allowed undoing "${doc.title}" until ${found.by.undoUntil ? sayTime(found.by.undoUntil) : "it was signed"}. Ask them if something is wrong.`, { href: `/d/${docId}`, label: "Open it" }),
       });
     await form(ctx);
     await agentSigning!.undoByLink(docId, token);

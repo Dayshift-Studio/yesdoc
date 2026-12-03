@@ -223,7 +223,7 @@ export class ConvexStore implements Store {
       put: async (record) => void (await this.tell("putPermission", { id: record.id, keyHash: record.keyHash, body: JSON.stringify(record) })),
       get: async (id) => parse(await this.ask<string | null>("getPermission", { id })),
       byKey: async (keyHash) => parse(await this.ask<string | null>("permissionByKey", { keyHash })),
-      activate: async (id, signed) => parse(await this.tell<string | null>("patchPermission", { id, signed: JSON.stringify(signed) })),
+      activate: async (id, signed, rules) => parse(await this.tell<string | null>("patchPermission", { id, signed: JSON.stringify(signed), rules: JSON.stringify(rules) })),
       revoke: async (id, at) => void (await this.tell("patchPermission", { id, revokedAt: at })),
       usage: (permissionId, senderKey, monthStart, dayAgo) => this.ask<Usage>("permissionUsage", { permissionId, senderKey, monthStart, dayAgo }),
       reserve: (use, limits, monthStart, dayAgo) => this.tell<boolean>("reservePermissionUse", { use, perMonthCents: limits.perMonthCents, perSenderPerDay: limits.perSenderPerDay, monthStart, dayAgo }),

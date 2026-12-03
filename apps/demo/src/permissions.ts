@@ -29,8 +29,8 @@ export interface Permissions {
   put(record: PermissionRecord): Promise<void>;
   get(id: string): Promise<PermissionRecord | undefined>;
   byKey(keyHash: string): Promise<PermissionRecord | undefined>;
-  /** Records the person's signature on a waiting permission. Returns it as it now stands. */
-  activate(id: string, signed: Permission["signed"]): Promise<PermissionRecord | undefined>;
+  /** Records the person's signature on a waiting permission, and the limits as they picked them. Returns it as it now stands. */
+  activate(id: string, signed: Permission["signed"], rules: Permission["rules"]): Promise<PermissionRecord | undefined>;
   /** Ends it for good. Nothing signed under it changes. */
   revoke(id: string, at: string): Promise<void>;
   /** What the agent signed this calendar month (from `monthStart`) and, for one sender, since `dayAgo`. */
@@ -56,9 +56,9 @@ export function memoryPermissions(): Permissions {
     put: async (record) => void all.set(record.id, structuredClone(record)),
     get: async (id) => structuredClone(all.get(id)),
     byKey: async (keyHash) => structuredClone([...all.values()].find((one) => one.keyHash === keyHash)),
-    async activate(id, signed) {
+    async activate(id, signed, rules) {
       const record = all.get(id);
-      if (record && !record.signed && !record.revokedAt) record.signed = { ...signed };
+      if (record && !record.signed && !record.revokedAt) Object.assign(record, { signed: { ...signed }, rules: structuredClone(rules) });
       return structuredClone(record);
     },
     async revoke(id, at) {
@@ -101,9 +101,9 @@ export function sqlitePermissions(db: DatabaseSync): Permissions {
     },
     get: async (id) => get(id),
     byKey: async (keyHash) => read(db.prepare("SELECT body FROM host_permissions WHERE key_hash = ?").get(keyHash)),
-    async activate(id, signed) {
+    async activate(id, signed, rules) {
       const record = get(id);
-      if (record && !record.signed && !record.revokedAt) write({ ...record, signed: { ...signed } });
+      if (record && !record.signed && !record.revokedAt) write({ ...record, signed: { ...signed }, rules });
       return get(id);
     },
     async revoke(id, at) {

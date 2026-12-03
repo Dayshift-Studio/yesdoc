@@ -16,6 +16,7 @@
 import type { Doc } from "@yesdoc/schema";
 
 import { money } from "./model.ts";
+import type { FrozenDoc } from "./parts.ts";
 
 /** A new agreement, or a change order to one already signed. */
 export type AgreementKind = "new" | "change";
@@ -152,27 +153,96 @@ export function permissionSays(rules: PermissionRules): string[] {
   ];
 }
 
-/** The document a person signs to give the permission. Its words are made
- * from the rules alone, so anyone can make it again from the rules and
- * compare. Its id is the permission's id. */
+/** The document a person signs to give the permission. It walks them
+ * through each limit as a question, with the suggested (or asked-for) value
+ * picked and a few others beside it: they confirm or change each one, then
+ * sign. What they pick is the permission (`permissionRules`). Its words are
+ * made from the rules alone, so anyone can make it again and compare. */
 export function permissionDoc(input: { id: string; holder: { name: string; email: string }; agentLabel: string; rules: PermissionRules; today: string }): Doc {
-  const { holder, agentLabel, rules } = input;
+  const { holder, agentLabel, rules, today } = input;
+  const cur = rules.currency;
+  const cash = (cents: number) => `${money(cents, cur)} ${cur}`;
+  const amounts = (base: number[], mine: number) => [...new Set([...base, mine])].sort((a, b) => a - b).map((cents) => ({ id: `c${cents}`, text: cash(cents) }));
+  const ends = [...new Set([addMonths(today, 3), addMonths(today, 6), addMonths(today, 12), rules.endsOn])]
+    .filter((day) => Date.parse(`${day}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`) <= PERMISSION_MAX_DAYS * DAY)
+    .sort()
+    .map((day) => ({ id: `d${day}`, text: `The end of ${day}` }));
+  const perDay = [...new Set([1, 2, 3, 5, rules.perSenderPerDay])].sort((a, b) => a - b).map((n) => ({ id: `n${n}`, text: `${n} ${n === 1 ? "agreement" : "agreements"}` }));
+  const kinds = rules.kinds.length === 2 ? "both" : rules.kinds[0]!;
   return {
     yesdoc: 1,
     id: input.id,
     title: "Standing permission for my agent to sign",
     from: { name: holder.name, email: holder.email },
     to: { name: `${agentLabel}, acting for ${holder.name}` },
-    date: input.today,
-    currency: rules.currency,
+    date: today,
+    currency: cur,
     parts: [
-      { kind: "text", id: "what", text: `I let my agent (${agentLabel}) sign agreements sent to me at ${holder.email} for me, within the limits below. Anything outside them comes to me to sign myself.` },
-      { kind: "heading", id: "limits-heading", text: "Limits" },
-      ...permissionSays(rules).map((text, at) => ({ kind: "text" as const, id: `limit-${at + 1}`, text })),
+      {
+        kind: "text",
+        id: "what",
+        text: `I let my agent (${agentLabel}) sign agreements sent to me at ${holder.email} for me, within the limits below. Anything outside them comes to me to sign myself. Each limit below is suggested: keep it or pick another.`,
+      },
+      { kind: "heading", id: "limits-heading", text: "My limits" },
+      typeof rules.senders === "object"
+        ? { kind: "text", id: "senders", text: `Only from: ${rules.senders.only.map((one) => one.name).join(", ")}.` }
+        : {
+            kind: "choice",
+            id: "senders",
+            ask: "Which businesses can my agent sign for?",
+            options: [
+              { id: "known", text: "Only ones I have already signed an agreement with on yesdoc" },
+              { id: "any", text: "Any business" },
+            ],
+            picked: rules.senders,
+          },
+      {
+        kind: "choice",
+        id: "kinds",
+        ask: "What can it sign?",
+        options: [
+          { id: "both", text: "New agreements, and change orders to ones I already signed" },
+          { id: "new", text: "New agreements only" },
+          { id: "change", text: "Change orders to agreements I already signed, only" },
+        ],
+        picked: kinds,
+      },
+      { kind: "choice", id: "per-agreement", ask: "The most any one agreement can total", options: amounts([5_000, 10_000, 25_000, 50_000, 100_000], rules.perAgreementCents), picked: `c${rules.perAgreementCents}` },
+      { kind: "choice", id: "per-month", ask: "The most everything it signs in a calendar month can add up to", options: amounts([25_000, 50_000, 100_000, 250_000, 500_000], rules.perMonthCents), picked: `c${rules.perMonthCents}` },
+      { kind: "choice", id: "per-day", ask: "The most from the same business in 24 hours", options: perDay, picked: `n${rules.perSenderPerDay}` },
+      { kind: "choice", id: "ends", ask: "Until when, unless I revoke it sooner", options: ends, picked: `d${rules.endsOn}` },
+      { kind: "text", id: "never", text: "Never an uploaded form, an agreement with other signers, one the sender wants a person to sign, or one with wording addressed to an AI." },
       { kind: "notice", id: "told", text: "I am told each time my agent signs. I can revoke this permission at any time; agreements already signed stay signed, except any I undo while the sender allows it." },
       { kind: "acknowledge", id: "bound", text: "I am bound by what my agent signs within these limits, as if I had signed it myself." },
     ],
     signers: [{ id: "holder", name: holder.name, email: holder.email }],
+  };
+}
+
+/** The limits as the person picked them on the permission they signed.
+ * `asked` is what was suggested: anything not asked as a question (a named
+ * list of senders) stays as it was. */
+export function permissionRules(frozen: Pick<FrozenDoc, "parts" | "currency">, asked: PermissionRules): PermissionRules {
+  const picked = (id: string) => {
+    const part = frozen.parts.find((one) => one.id === id);
+    return part && part.kind === "choice" ? part.picked.id : undefined;
+  };
+  const cents = (id: string, was: number) => {
+    const value = /^c(\d+)$/.exec(picked(id) ?? "")?.[1];
+    return value === undefined ? was : Number(value);
+  };
+  const senders = picked("senders");
+  const kinds = picked("kinds");
+  const perDay = /^n(\d+)$/.exec(picked("per-day") ?? "")?.[1];
+  const ends = /^d(\d{4}-\d{2}-\d{2})$/.exec(picked("ends") ?? "")?.[1];
+  return {
+    senders: senders === "known" || senders === "any" ? senders : asked.senders,
+    kinds: kinds === "both" ? ["new", "change"] : kinds === "new" || kinds === "change" ? [kinds] : asked.kinds,
+    currency: frozen.currency,
+    perAgreementCents: cents("per-agreement", asked.perAgreementCents),
+    perMonthCents: cents("per-month", asked.perMonthCents),
+    perSenderPerDay: perDay === undefined ? asked.perSenderPerDay : Number(perDay),
+    endsOn: ends ?? asked.endsOn,
   };
 }
 
@@ -214,4 +284,10 @@ export function checksSay(permission: Permission, request: AgentRequest): string
     `From this business in 24 hours: ${request.fromSenderLast24h + 1} of ${rules.perSenderPerDay}.`,
     "Not an uploaded form, one signer, no wording addressed to an AI.",
   ];
+}
+
+/** A moment as people read it in a sentence, such as "Dec 4, 2026, 4:00 PM UTC". The certificate keeps the exact time. */
+export function sayTime(iso: string): string {
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime()) ? iso : `${at.toLocaleString("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })} UTC`;
 }

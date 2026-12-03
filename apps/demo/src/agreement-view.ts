@@ -27,6 +27,8 @@ export type AgreementView = {
   sub: string;
   /** Set when there is nothing to answer here, e.g. "Signed." */
   closed?: string;
+  /** Set when the sender lets the reader's own assistant sign, within a permission they signed. */
+  agent?: string;
   parts: ViewPart[];
   totals?: { label: string; value: string; total?: boolean }[];
   /** What is still to answer, in sentences. */
@@ -64,7 +66,7 @@ export type ViewPart = Hidden &
   );
 
 /** The view of a document for these answers, from the server's own preview. */
-export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; notes?: AgreementView["notes"]; problems: Problem[]; link: string; signUrl: string; closed?: string; sign?: { rev: number } }): AgreementView {
+export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; notes?: AgreementView["notes"]; problems: Problem[]; link: string; signUrl: string; closed?: string; agent?: string; sign?: { rev: number } }): AgreementView {
   const { doc, shown, answers } = o;
   const cash = (cents: number) => money(cents, doc.currency);
   const drawn = new Map(shown.parts.map((part) => [part.id, part]));
@@ -140,6 +142,7 @@ export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; 
     from: doc.from.name,
     sub: `for ${doc.to.name} · ${doc.date}`,
     ...(o.closed ? { closed: o.closed } : {}),
+    ...(o.agent ? { agent: o.agent } : {}),
     parts,
     ...(priced
       ? {
@@ -632,6 +635,7 @@ const SCRIPT = `
     head.appendChild(el("p", "soft", v.sub));
     root.appendChild(head);
     if (v.closed) root.appendChild(el("p", "closed", v.closed));
+    if (v.agent) root.appendChild(el("p", "agent soft", v.agent));
     if (Array.isArray(v.problems) && v.problems.length) {
       var wrong = el("div", "problems");
       v.problems.forEach(function (line) { wrong.appendChild(el("p", "", line)); });
