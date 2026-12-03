@@ -116,7 +116,7 @@ async function start(footer: string) {
 }
 
 /** The version as the signer will read it. Same version, same bytes. */
-export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string): Promise<Uint8Array> {
+export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string, inked?: InkedSample): Promise<Uint8Array> {
   const pen = await start(`${frozen.title} · version ${frozen.n} · ${versionFingerprint.slice(0, 16)}`);
   pen.doc.setTitle(safe(pen.regular, `${frozen.title} (version ${frozen.n})`));
 
@@ -291,8 +291,37 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string)
         break;
     }
   }
+  if (inked) signedHere(pen, inked);
   footers(pen);
   return pen.doc.save({ useObjectStreams: false });
+}
+
+/**
+ * A sample's signature, drawn under the agreement as on paper. Only for samples:
+ * a real signed copy keeps the version's bytes untouched and adds a signature page.
+ */
+export type InkedSample = { name: string; on: string; mark: Mark; note?: string };
+
+function signedHere(pen: Pen, inked: InkedSample) {
+  const w = 220;
+  const h = 66;
+  room(pen, h + 70);
+  pen.y -= 18;
+  const top = pen.y;
+  const scale = w / 1000;
+  for (const stroke of inked.mark) {
+    for (let i = 1; i < stroke.length; i += 1) {
+      const a = stroke[i - 1]!;
+      const b = stroke[i]!;
+      pen.page.drawLine({ start: { x: MARGIN + a[0]! * scale, y: top - a[1]! * scale }, end: { x: MARGIN + b[0]! * scale, y: top - b[1]! * scale }, thickness: 1.2, color: INK });
+    }
+  }
+  pen.y = top - h;
+  pen.page.drawLine({ start: { x: MARGIN, y: pen.y }, end: { x: MARGIN + w, y: pen.y }, thickness: 0.6, color: INK });
+  pen.y -= 14;
+  text(pen, inked.name, { bold: true, gap: 2 });
+  text(pen, `Signed ${inked.on}`, { color: SOFT, gap: 14 });
+  if (inked.note) text(pen, inked.note, { size: 8, color: SOFT });
 }
 
 /** A drawn mark: strokes of points in a 1000 x 300 box, top left origin. */
