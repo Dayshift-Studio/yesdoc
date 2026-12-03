@@ -237,10 +237,41 @@ if (tour) {
     }
     if (method === "ui/open-link") {
       const url = String(params.url || "");
-      if (url.startsWith("/")) window.open(url, "_blank", "noopener");
+      if (url.startsWith("/tour/pdf?")) showPdf(url);
+      else if (url.startsWith("/")) window.open(url, "_blank", "noopener");
     }
     if (id !== undefined) toCard({ id, result: {} });
   });
+  // The sample's signed PDF, over the page.
+  function showPdf(url) {
+    let pop = document.querySelector("dialog.pdf-pop");
+    if (!pop) {
+      pop = document.createElement("dialog");
+      pop.className = "pdf-pop";
+      pop.setAttribute("aria-label", "The signed PDF");
+      const bar = document.createElement("div");
+      bar.className = "pdf-bar";
+      const say = document.createElement("p");
+      say.textContent = "The signed PDF, drawn from the page you just signed. A sample, so it isn't sealed.";
+      const open = document.createElement("a");
+      open.target = "_blank";
+      open.rel = "noopener";
+      open.textContent = "Open in a new tab";
+      const close = document.createElement("button");
+      close.type = "button";
+      close.textContent = "Close";
+      close.addEventListener("click", () => pop.close());
+      bar.append(say, open, close);
+      const frame = document.createElement("iframe");
+      frame.title = "The signed PDF";
+      pop.append(bar, frame);
+      pop.addEventListener("click", (event) => { if (event.target === pop) pop.close(); });
+      document.body.append(pop);
+    }
+    pop.querySelector("a").href = url;
+    pop.querySelector("iframe").src = url;
+    pop.showModal();
+  }
   // Loaded only now, so the card's first request finds this page listening.
   tour.src = tour.dataset.src;
 }

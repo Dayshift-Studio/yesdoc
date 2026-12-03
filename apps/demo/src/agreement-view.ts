@@ -49,6 +49,10 @@ export type AgreementView = {
   sign?: { rev: number };
   /** Set only on the front page's sample: the card ticks the statements for the viewer, who has nothing to read. */
   demoFill?: true;
+  /** Once signed: the signature as drawn, shown at the foot of the agreement. Strokes in the pad's 1000 x 300 box. */
+  signedBy?: { name: string; on: string; mark: number[][][] };
+  /** Once signed: where the signed PDF opens. */
+  pdfUrl?: string;
 };
 
 type Hidden = { hidden?: true };
@@ -68,7 +72,7 @@ export type ViewPart = Hidden &
   );
 
 /** The view of a document for these answers, from the server's own preview. */
-export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; notes?: AgreementView["notes"]; problems: Problem[]; link: string; signUrl: string; closed?: string; agent?: string; sign?: { rev: number }; demoFill?: true }): AgreementView {
+export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; notes?: AgreementView["notes"]; problems: Problem[]; link: string; signUrl: string; closed?: string; agent?: string; sign?: { rev: number }; demoFill?: true; signedBy?: AgreementView["signedBy"]; pdfUrl?: string }): AgreementView {
   const { doc, shown, answers } = o;
   const cash = (cents: number) => money(cents, doc.currency);
   const drawn = new Map(shown.parts.map((part) => [part.id, part]));
@@ -164,6 +168,8 @@ export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; 
     signUrl: o.signUrl,
     ...(o.sign ? { sign: o.sign } : {}),
     ...(o.demoFill ? { demoFill: true as const } : {}),
+    ...(o.signedBy ? { signedBy: o.signedBy } : {}),
+    ...(o.pdfUrl ? { pdfUrl: o.pdfUrl } : {}),
   };
 }
 
@@ -178,6 +184,9 @@ h2 { font-size: 15px; margin: 18px 0 6px; }
 h3 { font-size: 12px; margin: 14px 0 4px; text-transform: uppercase; letter-spacing: .04em; }
 p { margin: 0 0 8px; white-space: pre-wrap; }
 .head { border-bottom: 2px solid currentColor; padding-bottom: 10px; margin-bottom: 12px; }
+.signed-by { margin: 4px 0 16px; padding-top: 8px; border-top: 1px solid var(--color-border-secondary, light-dark(#c9c4b6, #4a4a46)); }
+.signed-by .mark { display: block; width: 100%; max-width: 320px; aspect-ratio: 10 / 3; color: var(--color-text-primary, light-dark(#16203a, #ecebe6)); border-bottom: 1px solid currentColor; }
+.signed-by p { margin: 4px 0 0; }
 .notice, .closed, .problems { border-radius: var(--border-radius-md, 8px); padding: 8px 12px; margin: 0 0 12px; background: var(--color-background-secondary, light-dark(#f3f0e8, #2a2a28)); }
 .problems { background: var(--color-background-danger, light-dark(#fdece4, #3d2219)); }
 .row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--color-border-secondary, light-dark(#e4e0d5, #333330)); }
@@ -557,6 +566,33 @@ const SCRIPT = `
       thanks = "";
     }, function () { root.classList.remove("busy"); fail("That did not work. Try again."); });
   }
+  /** The signature as it lands on the signed agreement. */
+  function signature(by) {
+    var box = el("div", "signed-by");
+    var canvas = document.createElement("canvas");
+    canvas.width = 1000;
+    canvas.height = 300;
+    canvas.className = "mark";
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", "Signature of " + by.name);
+    box.appendChild(canvas);
+    box.appendChild(el("p", "soft", "Signed by " + by.name + " on " + by.on));
+    setTimeout(function () {
+      var ink = canvas.getContext("2d");
+      if (!ink) return;
+      ink.lineWidth = 6;
+      ink.lineCap = "round";
+      ink.lineJoin = "round";
+      ink.strokeStyle = getComputedStyle(canvas).color;
+      by.mark.forEach(function (stroke) {
+        if (!Array.isArray(stroke) || !stroke.length) return;
+        ink.beginPath();
+        stroke.forEach(function (at, i) { if (i) ink.lineTo(at[0], at[1]); else ink.moveTo(at[0], at[1]); });
+        ink.stroke();
+      });
+    }, 0);
+    return box;
+  }
   /** The signature pad. Strokes are whole-number points in a 1000 x 300 box, as the server draws them. */
   function pad() {
     var canvas = document.createElement("canvas");
@@ -738,6 +774,7 @@ const SCRIPT = `
     if (v.closed) {
       Array.prototype.forEach.call(root.querySelectorAll("input"), function (node) { node.disabled = true; });
     }
+    if (v.closed && v.signedBy && Array.isArray(v.signedBy.mark)) root.appendChild(signature(v.signedBy));
     if (thanks) root.appendChild(el("p", "thanks", thanks));
     var foot = el("div", "foot");
     var left = Array.isArray(v.todo) ? v.todo.length : 0;
@@ -775,6 +812,15 @@ const SCRIPT = `
           : (left ? left + (left === 1 ? " question" : " questions") + " left to answer." : "Every question is answered.") + ticks + " You sign on your own page, with a code sent to you.";
       foot.appendChild(el("span", "soft", said));
       if (canOpen) foot.appendChild(opener(v.closed ? "Open the page" : v.sender ? "Open the client's page like this" : left ? "Open the page with these answers" : "Continue to sign"));
+      if (v.closed && typeof v.pdfUrl === "string") {
+        var paper = el("button", "", "See the signed PDF");
+        paper.type = "button";
+        paper.addEventListener("click", function () {
+          if (window.openai && typeof window.openai.openExternal === "function") window.openai.openExternal({ href: v.pdfUrl });
+          else request("ui/open-link", { url: v.pdfUrl });
+        });
+        foot.appendChild(paper);
+      }
     }
     root.appendChild(foot);
     if (focused) {
@@ -803,7 +849,8 @@ const SCRIPT = `
     if (!ready) return;
     var box = document.documentElement.getBoundingClientRect();
     var width = Math.ceil(box.width);
-    var height = Math.ceil(document.documentElement.scrollHeight);
+    // The body's own height, not the document's, which is never less than the frame and so could never shrink.
+    var height = Math.ceil(document.body.getBoundingClientRect().height);
     if (width + "x" + height === last) return;
     last = width + "x" + height;
     post({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { width: width, height: height } });

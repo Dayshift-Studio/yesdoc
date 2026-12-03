@@ -452,3 +452,12 @@ button.wish-button:hover { background: var(--ink); color: #fff; }
 .limits { border-left: 2px solid #2f8f62; padding-left: .9rem; }
 .limits p { margin: 0 0 .3rem; font-weight: 650; font-size: .92rem; }
 .limits ul { margin: 0; padding-left: 1.1rem; font-size: .92rem; display: grid; gap: .2rem; }
+
+/* The sample's signed PDF, over the page. */
+.pdf-pop { width: min(920px, calc(100vw - 32px)); height: min(90vh, 1100px); padding: 0; border: 2px solid var(--ink, #0c1233); border-radius: 10px; background: #fff; display: none; flex-direction: column; }
+.pdf-pop[open] { display: flex; }
+.pdf-pop::backdrop { background: rgba(12, 18, 51, 0.55); }
+.pdf-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 14px; border-bottom: 1px solid #d9d6cc; }
+.pdf-bar p { margin: 0; flex: 1 1 260px; font-size: 0.9rem; }
+.pdf-bar button { font: inherit; font-weight: 600; padding: 6px 14px; border: 0; border-radius: 8px; background: var(--ink, #0c1233); color: #fff; cursor: pointer; }
+.pdf-pop iframe { flex: 1; width: 100%; border: 0; }

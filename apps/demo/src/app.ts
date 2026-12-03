@@ -60,7 +60,7 @@ import {
 import { agentsMd, llmsTxt, robotsTxt, SCHEMA_ID, skillMd } from "./agents.ts";
 import { examples } from "./examples.ts";
 import { AGREEMENT_HTML } from "./agreement-view.ts";
-import { tourCall, tourStart } from "./tour.ts";
+import { tourCall, tourPdf, tourStart } from "./tour.ts";
 import { normalEmail, OWNER, type Accounts } from "./accounts.ts";
 import { createOAuth, SCOPE, type ConnectRequest, type OAuthStore } from "./oauth.ts";
 import { createConnector } from "./connector.ts";
@@ -1777,6 +1777,11 @@ export function createApp(options: AppOptions) {
       if (path === "/") return send(ctx, 200, "text/html; charset=utf-8", sitePage(facts()));
       // The front page's sample agreement: the chat's own card, in a frame.
       if (path === "/tour/card") return send(ctx, 200, "text/html; charset=utf-8", AGREEMENT_HTML, { "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'" });
+      if (path === "/tour/pdf") {
+        const bytes = await tourPdf(String(ctx.url.searchParams.get("d") ?? ""), today());
+        if (!bytes) return send(ctx, 400, "text/plain; charset=utf-8", "This sample PDF could not be drawn.");
+        return pdf(ctx, bytes, "Sample wedding photography booking, signed");
+      }
       if (path === "/tour/start") return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(tourStart(today())));
       if (path === "/llms.txt") return send(ctx, 200, "text/plain; charset=utf-8", llmsTxt(facts()), PUBLIC);
       if (path === "/agents.md") return send(ctx, 200, "text/markdown; charset=utf-8", agentsMd(facts()), PUBLIC);
