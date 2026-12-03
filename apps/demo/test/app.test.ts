@@ -32,7 +32,7 @@ const sealKey = fileSealKey({ dir: join(home, "key") });
 
 const mark = JSON.stringify([[[10, 10], [200, 120], [400, 40]]]);
 
-async function start(t: { after(fn: () => unknown): void }, options: { demo?: boolean; openSend?: boolean; connector?: boolean; accounts?: boolean; oauth?: boolean; fetch?: typeof fetch } = {}) {
+async function start(t: { after(fn: () => unknown): void }, options: { demo?: boolean; openSend?: boolean; connector?: boolean; accounts?: boolean; oauth?: boolean; fetch?: typeof fetch; reviewer?: { email: string; passcode: string }; supportEmail?: string; appsChallenge?: string } = {}) {
   const store = new SqliteStore(":memory:");
   const mailer = memoryMailer();
   const clock = { t: Date.parse("2026-12-01T18:00:00Z") };
@@ -62,6 +62,9 @@ async function start(t: { after(fn: () => unknown): void }, options: { demo?: bo
     links: options.demo ? undefined : { mailer, from },
     openSend: options.openSend ? { sends: memoryWaitingSends() } : undefined,
     fetch: options.fetch,
+    reviewer: options.reviewer,
+    supportEmail: options.supportEmail,
+    appsChallenge: options.appsChallenge,
     now,
     log: () => {},
   });
@@ -1354,4 +1357,33 @@ test("a realtor's form: the assistant uploads the PDF from the chat, proposes wh
   assert.equal((await service.state(docId)).status, "signed");
   const sealed = new Uint8Array(await (await get(`/d/${docId}/sealed.pdf`)).arrayBuffer());
   assert.equal((await verifyPdf(sealed)).status, "intact");
+});
+
+test("the privacy, terms and support pages, the reviewer's sign-in, and the ChatGPT domain check", async (t) => {
+  const reviewer = { email: "Reviewer@yesdoc.test", passcode: "review-passcode-0123456789" };
+  const { get, post } = await start(t, { accounts: true, reviewer, supportEmail: "help@yesdoc.test", appsChallenge: "tok-123" });
+  for (const [path, says] of [["/privacy", /TypeSafe AI/], ["/terms", /Alberta/], ["/support", /\/mcp\/reader/]] as const) {
+    const page = await (await get(path)).text();
+    assert.match(page, says);
+    assert.match(page, /mailto:help@yesdoc\.test/);
+  }
+  assert.match(await (await get("/")).text(), /href="\/privacy"/);
+  const challenge = await get("/.well-known/openai-apps-challenge");
+  assert.equal(challenge.status, 200);
+  assert.equal(await challenge.text(), "tok-123");
+
+  // The reviewer's passcode signs in to their own account, which starts empty; a wrong one doesn't.
+  assert.equal((await post("/business/signin", { key: "review-passcode-wrong" })).status, 401);
+  const signedIn = await post("/business/signin", { key: reviewer.passcode });
+  assert.equal(signedIn.status, 303);
+  const cookie = signedIn.headers.get("set-cookie")!.split(";")[0]!;
+  const list = await (await fetch(signedIn.url.replace(/\/business.*/, "") + "/business", { headers: { cookie } })).text();
+  assert.match(list, /<title>Documents/);
+});
+
+test("without the settings, the domain check and the reviewer's sign-in are not there", async (t) => {
+  const { get, post } = await start(t, { accounts: true });
+  assert.equal((await get("/.well-known/openai-apps-challenge")).status, 404);
+  assert.equal((await post("/business/signin", { key: "review-passcode-0123456789" })).status, 401);
+  assert.match(await (await get("/privacy")).text(), /dayshift\.studio/);
 });

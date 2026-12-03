@@ -93,7 +93,7 @@ const TOOLS = [
       },
       additionalProperties: false,
     },
-    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true, idempotentHint: true },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     // ChatGPT hands an attached file to a tool through the parameters named here. Where the chat draws, it shows the pages with the spots found.
     _meta: { ...DRAWN._meta, "openai/fileParams": ["file"] },
   },
@@ -127,14 +127,14 @@ const TOOLS = [
     title: "Get the document schema",
     description: "Returns the JSON Schema of a yesdoc document, the kinds of parts with what each is for, and a complete sample. Call this before writing a document.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
-    annotations: { readOnlyHint: true },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   },
   {
     name: "check_document",
     title: "Check a document",
     description: "Checks a document without saving anything. Returns every problem with where it is and how to fix it, the totals as the document starts, what the client would still have to answer, and an outline of what the client would see.",
     inputSchema: { type: "object", properties: { document: DOCUMENT }, required: ["document"], additionalProperties: false },
-    annotations: { readOnlyHint: true },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     ...DRAWN,
   },
   {
@@ -172,7 +172,7 @@ const TOOLS = [
     title: "List documents",
     description: "Lists the documents this business has sent, newest first, with where each stands, and the proposals still waiting for a person to send.",
     inputSchema: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: 100 } }, additionalProperties: false },
-    annotations: { readOnlyHint: true },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   },
   {
     name: "get_document",
@@ -184,7 +184,7 @@ const TOOLS = [
       required: ["documentId"],
       additionalProperties: false,
     },
-    annotations: { readOnlyHint: true },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     ...DRAWN_WHOLE,
   },
   {
@@ -211,7 +211,7 @@ const TOOLS = [
       required: ["link"],
       additionalProperties: false,
     },
-    annotations: { readOnlyHint: true, idempotentHint: true },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     ...DRAWN_WHOLE,
   },
 ];

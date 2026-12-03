@@ -459,6 +459,9 @@ ${startSection(facts)}
       <a href="/check">Check a sealed PDF</a>
       <a href="/llms.txt">llms.txt</a>
       <a href="${REPO}">Source</a>
+      <a href="/privacy">Privacy</a>
+      <a href="/terms">Terms</a>
+      <a href="/support">Support</a>
     </nav>
   </div>
 </footer>

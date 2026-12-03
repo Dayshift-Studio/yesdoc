@@ -167,7 +167,7 @@ ${guide.faq.map(({ q, a }) => `### ${q}\n\n${a}`).join("\n\n")}
 `;
 }
 
-function shell(facts: SiteFacts, options: { path: string; title: string; description: string; data: unknown[]; markdown?: string; body: Html }): string {
+export function shell(facts: SiteFacts, options: { path: string; title: string; description: string; data: unknown[]; markdown?: string; body: Html }): string {
   const { publicUrl, demo } = facts;
   return html`<!doctype html>
 <html lang="en">
@@ -217,6 +217,9 @@ ${options.body}
       <a href="/check">Check a sealed PDF</a>
       <a href="/llms.txt">llms.txt</a>
       <a href="${REPO}">Source</a>
+      <a href="/privacy">Privacy</a>
+      <a href="/terms">Terms</a>
+      <a href="/support">Support</a>
     </nav>
   </div>
 </footer>
