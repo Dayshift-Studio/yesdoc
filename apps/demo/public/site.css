@@ -73,7 +73,14 @@ code, pre { font-family: var(--mono); }
 .top .signin { border: 1.5px solid var(--ink); padding: .4rem .95rem; border-radius: 999px; }
 .top .signin:hover { background: var(--ink); color: #fff; text-decoration: none; }
 
-.intro { display: grid; grid-template-columns: minmax(0, 1fr); gap: clamp(1.75rem, 3vw, 2.75rem); padding-block: clamp(2.5rem, 6vw, 5rem) clamp(2.5rem, 5vw, 4rem); }
+/* The headline and pitch on the left, the working agreement on the right, both in the first screen. */
+.intro { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 44rem); grid-template-areas: "head tour" "pitch tour"; grid-template-rows: auto 1fr; gap: 1.75rem clamp(2rem, 4vw, 3.5rem); padding-block: clamp(1rem, 2.5vw, 2rem) clamp(2.5rem, 5vw, 4rem); align-items: start; }
+.intro h1 { grid-area: head; font-size: clamp(3rem, 5vw, 4.9rem); }
+.intro .tour { grid-area: tour; }
+.intro .pitch { grid-area: pitch; display: block; font-size: 1.12rem; }
+.intro .pitch > p:first-child { max-width: 34rem; }
+.intro .pitch > .ctas { margin: 1.5rem 0 0; }
+.tour-try { margin: 1.25rem 0 0; max-width: 30rem; font-size: .98rem; }
 h1 span { display: block; }
 h1 { font-size: clamp(3.2rem, 8.7vw, 8.1rem); text-wrap: balance; font-weight: 750; letter-spacing: -.045em; line-height: .92; }
 .pitch { font-size: 1.3rem; line-height: 1.45; display: flex; align-items: center; justify-content: space-between; gap: 1.5rem 3rem; flex-wrap: wrap; }
@@ -343,8 +350,8 @@ button.wish-button:hover { background: var(--ink); color: #fff; }
 .foot nav { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; margin-left: auto; }
 
 @media (max-width: 60rem) {
-  .intro, .split, .split.flip, .parts .wrap { grid-template-columns: minmax(0, 1fr); }
-  .intro { gap: 1.5rem; }
+  .split, .split.flip, .parts .wrap { grid-template-columns: minmax(0, 1fr); }
+  .intro { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "tour" "pitch"; grid-template-rows: auto; gap: 1.5rem; }
   .pitch { font-size: 1.12rem; }
   .parts .lede { position: static; grid-row: auto; }
   .aside { grid-column: 1; }
@@ -403,16 +410,11 @@ button.wish-button:hover { background: var(--ink); color: #fff; }
 .guide-list span { display: block; color: var(--soft); margin-top: .3rem; }
 
 /* The hero's agreement: the chat's own card in a frame (tour.ts), with the page playing the chat. */
-.tour { display: grid; grid-template-columns: minmax(0, 46rem) minmax(0, 1fr); gap: clamp(1.5rem, 4vw, 3.5rem); align-items: start; }
 .chatframe { background: #f4f1ea; border-radius: 18px; padding: clamp(.9rem, 2.5vw, 1.5rem); box-shadow: 0 0 0 2px var(--ink), 10px 10px 0 var(--ink); display: flex; flex-direction: column; gap: .8rem; }
 .chatframe .bubble { margin: 0; max-width: 34rem; }
 .chatframe .bubble.you { align-self: flex-end; }
 .link-said { display: block; font-family: var(--mono); font-size: .78rem; opacity: .75; margin-top: .2rem; }
-.card-frame { display: block; width: 100%; border: 1px solid #e2ddd0; border-radius: 12px; background: #fffdf8; min-height: 30rem; }
-.tour-side { position: sticky; top: 1.5rem; font-size: 1rem; }
-.tour-side p { margin: 0 0 .75rem; }
-.tour-what { font: 650 1.4rem/1.2 var(--sans); letter-spacing: -.01em; }
-.tour-side ul { margin: 0; padding-left: 1.1rem; display: grid; gap: .5rem; }
+.card-frame { display: block; width: 100%; border: 1px solid #e2ddd0; border-radius: 12px; background: #fffdf8; min-height: 20rem; }
 
 /* Bring your own forms: one page of an uploaded form, with each signer's places in their own ink. */
 .formpage { background: #fffdf8; border-radius: 16px; padding: clamp(1rem, 3vw, 1.75rem); box-shadow: 0 30px 60px -40px rgb(12 18 51 / .45); }
@@ -436,10 +438,6 @@ button.wish-button:hover { background: var(--ink); color: #fff; }
 .place.two { color: #a2277a; background: #f6e4ef; }
 
 .life .lede { max-width: 46rem; margin-bottom: 2rem; }
-@media (max-width: 60rem) {
-  .tour { grid-template-columns: minmax(0, 1fr); }
-  .tour-side { position: static; order: -1; }
-}
 
 /* Signing within limits: the agent's mark and the person's limits. */
 .agent-sign { background: var(--paper); }
