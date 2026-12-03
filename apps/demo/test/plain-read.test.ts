@@ -109,6 +109,8 @@ test("the reader writes in two passes through the gateway, and keeps the check's
   assert.equal(read.summary, FIRST.summary);
   assert.deepEqual(read.signer, { name: "Maya Chen", notes: [{ quote: FIRST.signer[0]!.quote, note: FIRST.signer[0]!.note, at: "renewal" }] });
   assert.deepEqual(read.sender.notes.map((one) => one.at), ["damage"]);
+  // What was dropped is counted, so an empty side can be told from a dropped one.
+  assert.deepEqual(read.dropped, { notQuoted: 2, advice: 2, shape: 0 });
   // Words "to an AI" that are not in the agreement are not reported as if they were.
   assert.equal(read.aimedAtAi, undefined);
   assert.equal(read.at, "2026-12-03T16:00:00.000Z");
