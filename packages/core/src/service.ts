@@ -28,6 +28,14 @@
 //
 //            "signature"  one of several signers signed version N
 //
+// Where the sender allows it (`whoMaySign: "person_or_agent"`), the signer's
+// own agent can sign instead, within a standing permission the signer signed
+// (permission.ts). No code: every limit is checked on yesdoc's own copy,
+// before freezing and again on the frozen version, and the certificate says
+// it was the agent and on what authority.
+//
+//   signAsAgent "frozen", then "signed" carrying `byAgent`
+//
 // After signing, a change is a change order. The signed version stands
 // until the signer signs the change, through the same freeze, code and sign:
 //
@@ -78,12 +86,13 @@ import {
   type CodeSender,
 } from "./codes.ts";
 import { appendLog, checkLog, nextLine, type LogCheck } from "./log.ts";
-import { changes, check, checkAnswers, type Answers, type Change, type Doc, type Problem } from "@yesdoc/schema";
+import { aimedAtAssistant, changes, check, checkAnswers, type Answers, type Change, type Doc, type Problem } from "@yesdoc/schema";
 
 import { money, PickError, type Draft } from "./model.ts";
 import { obligations, type Obligations } from "./obligations.ts";
+import { checkAgentSigning, checksSay, permissionSays, type AgentContext, type AgentRequest, type AgreementKind, type Miss, type Permission, type PermissionRules } from "./permission.ts";
 import { answersOf, draftToDoc, freezeDoc, previewDoc, type FrozenDoc, type ShownDoc } from "./parts.ts";
-import { addSignaturePage, checkMark, drawStatement, drawVersion, type StatementFacts } from "./pdf.ts";
+import { addSignaturePage, checkMark, drawStatement, drawVersion, type AgentMark, type Mark, type StatementFacts } from "./pdf.ts";
 import { FORM_BYTES, FORM_PAGES, isPdf, readForm, stampForm, type Decide, type ReadForm } from "./form.ts";
 import type { SealKey } from "./seal-key.ts";
 import { saveSealedPdf } from "./seal/pdf-seal.ts";
@@ -160,6 +169,31 @@ export type Ask = {
   answered?: { at: string; how: "revised" | "proposed"; rev: number } | { at: string; how: "replied"; note: string };
 };
 
+/** The input to `signAsAgent`. The permission and the context come from
+ * the host, which keeps permissions and knows the signer's history. */
+export type AgentSignInput = {
+  /** The revision the agent read: if the business revised since, nothing is signed. */
+  rev: number;
+  answers?: Answers;
+  permission: Permission;
+  context: AgentContext;
+};
+
+/** What the log and the state keep about a signature an agent made. */
+export type AgentSigned = {
+  permission: string;
+  agent: Permission["agent"];
+  holder: Permission["holder"];
+  permissionDoc: Permission["signed"];
+  /** The limits as they stood when the agent signed. */
+  rules: PermissionRules;
+  sender: { key: string; name: string };
+  kind: AgreementKind;
+  /** What this counts toward the month's limit. */
+  addsCents: number;
+  undoUntil?: string;
+};
+
 /** One signer's signature on a version that has several. */
 export type Signature = {
   signer: string;
@@ -194,7 +228,7 @@ export type DocState = {
   codes: number;
   /** The signed version that stands. While a change order is open, this is
    * still the agreement: the change counts only once it is signed. */
-  signed?: { n: number; fingerprint: string; sealed: string; at: string; rev: number; draft: string };
+  signed?: { n: number; fingerprint: string; sealed: string; at: string; rev: number; draft: string; byAgent?: AgentSigned };
   /** The change order waiting for the signer, and how many there have been. */
   change?: { k: number; note: string; rev: number; proposedRev: number };
   changes: number;
@@ -736,69 +770,97 @@ export class SigningService {
     const signer = frozen.signers.find((one) => one.id === (state.codeFor[challenge.id] ?? frozen.signers[0]!.id));
     if (!signer || signer.email !== challenge.to) throw new YesdocError("code_superseded", "That code was for another version. Ask for a new one.");
     if (version.signatures.some((one) => one.signer === signer.id)) throw new YesdocError("already_signed", `${signer.name} already signed this version.`);
-    const shown = await this.blob(version.pdf);
-    const shownPages = (await PDFDocument.load(shown, { updateMetadata: false })).getPageCount();
-    const signedAt = now.toISOString();
-    const proof = this.demo ? "Nothing: demo mode showed the code on screen" : `A code sent to ${maskEmail(challenge.to)}`;
-    const nameOf = (id: string) => frozen.signers.find((one) => one.id === id)?.name ?? id;
-    const before = await Promise.all(
-      version.signatures.map(async (one) => ({
-        signerName: nameOf(one.signer),
-        typedName: one.typedName,
-        proof: one.proof,
-        signedAt: one.at,
-        mark: one.mark ? checkMark(JSON.parse(new TextDecoder().decode(await this.blob(one.mark)))) : [[[0, 150], [1000, 150]]],
-      })),
-    );
-    const done = new Set([...version.signatures.map((one) => one.signer), signer.id]);
-    const waiting = frozen.signers.filter((one) => !done.has(one.id));
-    const pages = frozen.form
-      ? await (await stampForm(shown, frozen.form.places, [...version.signatures.map((one, at) => ({ signer: one.signer, typedName: one.typedName, signedAt: one.at, mark: before[at]!.mark })), { signer: signer.id, typedName, signedAt, mark }])).save({ useObjectStreams: false })
-      : shown;
-    const doc = await addSignaturePage(pages, {
-      title: frozen.title,
-      n: version.n,
-      versionFingerprint: version.fingerprint,
-      shownPdfSha256: version.pdf,
-      shownPages,
-      signatures: [...before, { signerName: signer.name, typedName, proof, signedAt, mark }],
-      waiting: waiting.map((one) => one.name),
-      ...(frozen.form ? { form: { sha256: frozen.form.pdf, ...(frozen.form.name ? { name: frozen.form.name } : {}) } } : {}),
-      consent: consent(frozen),
-      logHead: state.head.hash,
-      logLength: state.head.seq,
-      sealedBy: this.sealedBy,
-      verifyUrl: this.verifyUrl,
-      demo: this.demo,
-    });
-    const what = frozen.change ? `${frozen.title}, change order ${frozen.change.k}, version ${version.n}` : `${frozen.title}, version ${version.n}`;
-    const sealed = await saveSealedPdf(doc, await this.sealKey.identity(), {
-      name: this.sealedBy,
-      reason: waiting.length ? `${what}, signed by ${signer.name}` : `${what}, signed`,
-      signingTime: now,
-    });
-    const sha = await this.store.putBlob(sealed);
-    // A form's pages are redrawn with every signature so far, so each mark is kept.
-    const several = frozen.signers.length > 1 || Boolean(frozen.form);
-    const markSha = several ? await this.store.putBlob(new TextEncoder().encode(JSON.stringify(mark))) : undefined;
-    // The signature page names the head it was drawn on, so "signed" must
-    // follow that head directly. If anything was appended since, this
-    // throws and nothing counts as signed.
-    await this.append(state, waiting.length ? "signature" : "signed", {
-      n: version.n,
-      fingerprint: version.fingerprint,
-      sealed: sha,
-      challenge: challenge.id,
-      to: challenge.to,
+    return this.sealSignature(state, version, frozen, signer, {
       typedName,
-      ...(several ? { signer: signer.id, mark: markSha, proof } : {}),
-      demo: this.demo,
-      ...(frozen.change ? { change: frozen.change.k } : {}),
-      ...(input.client?.ip ? { ip: String(input.client.ip) } : {}),
-      ...(input.client?.userAgent ? { userAgent: String(input.client.userAgent).slice(0, 500) } : {}),
+      mark,
+      proof: this.demo ? "Nothing: demo mode showed the code on screen" : `A code sent to ${maskEmail(challenge.to)}`,
+      log: {
+        challenge: challenge.id,
+        to: challenge.to,
+        demo: this.demo,
+        ...(input.client?.ip ? { ip: String(input.client.ip) } : {}),
+        ...(input.client?.userAgent ? { userAgent: String(input.client.userAgent).slice(0, 500) } : {}),
+      },
     }, now);
-    await this.store.recordSeal({ sha256: sha, docId, n: version.n, sealedAt: signedAt });
-    return { n: version.n, sealed: sha, waiting: waiting.map((one) => ({ id: one.id, name: one.name })) };
+  }
+
+  /** Whether the signer's agent could sign this document under `permission`
+   * with these answers, read from the document itself. Nothing is kept.
+   * Empty `misses` means it could. */
+  async agentCheck(docId: string, permission: Permission, context: AgentContext, answers: Answers = {}): Promise<{ misses: Miss[]; request?: AgentRequest }> {
+    const { doc, state } = await this.doc(docId);
+    if (state.status === "signed") return { misses: [{ rule: "signed", says: "This document is already signed." }] };
+    const { shown, problems, todo } = previewDoc(doc, answers, state.lastN + 1);
+    const request = await this.agentRequest(state, doc, shown.totalCents, context);
+    const misses = checkAgentSigning(permission, request);
+    for (const problem of [...problems, ...todo]) misses.push({ rule: "answers", says: `${problem.at}: ${problem.problem}` });
+    return { misses, request };
+  }
+
+  /** The signer's own agent signs for them, within a standing permission
+   * they signed. Every rule is checked on the document as yesdoc has it,
+   * before freezing and again on the frozen version; one miss and nothing
+   * is signed. The certificate says it was the agent, and on what authority. */
+  async signAsAgent(docId: string, input: AgentSignInput): Promise<{ n: number; sealed: string; undoUntil?: string }> {
+    const before = await this.agentCheck(docId, input.permission, input.context, input.answers);
+    if (before.misses.length) throw new YesdocError("needs_person", before.misses[0]!.says, { misses: before.misses });
+    const { n } = await this.freeze(docId, input.rev, input.answers ?? {});
+    const { doc, state } = await this.doc(docId);
+    const version = this.waiting(state, n);
+    const frozen = await this.frozen(docId, version.n, version.fingerprint);
+    const request = await this.agentRequest(state, doc, frozen.totalCents, input.context);
+    const misses = checkAgentSigning(input.permission, request);
+    if (misses.length) throw new YesdocError("needs_person", misses[0]!.says, { misses });
+    const signer = frozen.signers[0]!;
+    const { permission } = input;
+    const now = this.now();
+    const undoUntil = frozen.agentUndoHours ? new Date(now.getTime() + frozen.agentUndoHours * 3_600_000).toISOString() : undefined;
+    const byAgent: AgentSigned = {
+      permission: permission.id,
+      agent: permission.agent,
+      holder: permission.holder,
+      permissionDoc: permission.signed,
+      rules: permission.rules,
+      sender: { key: request.sender.key, name: request.sender.name },
+      kind: request.kind,
+      addsCents: request.addsCents,
+      ...(undoUntil ? { undoUntil } : {}),
+    };
+    const result = await this.sealSignature(state, version, frozen, signer, {
+      typedName: `for ${signer.name}, by their agent`,
+      // Never drawn: the certificate prints the agent's authority instead.
+      mark: [[[0, 150], [1000, 150]]],
+      proof: `${permission.agent.label}, under a standing permission ${permission.holder.name} confirmed with ${permission.signed.proof.replace(/^A code/, "a code")}`,
+      byAgent: {
+        agent: permission.agent.label,
+        permission: `A standing permission ${permission.holder.name} signed on ${permission.signed.at}, ending ${permission.rules.endsOn} (document ${permission.signed.docId}, sealed file SHA-256 ${permission.signed.sealed}).`,
+        limits: permissionSays(permission.rules),
+        checks: checksSay(permission, request),
+        ...(undoUntil ? { undoUntil } : {}),
+      },
+      agentLog: byAgent,
+      log: { demo: this.demo },
+    }, now);
+    return { n: result.n, sealed: result.sealed, ...(undoUntil ? { undoUntil } : {}) };
+  }
+
+  /** The facts the rules are checked against, from yesdoc's own copy. */
+  private async agentRequest(state: DocState, doc: Doc, totalCents: number, context: AgentContext): Promise<AgentRequest> {
+    const change = Boolean(state.change && state.signed);
+    const wasCents = change ? (await this.version(state.docId, state.signed!.n)).totalCents : 0;
+    return {
+      ...context,
+      kind: change ? "change" : "new",
+      totalCents,
+      addsCents: change ? Math.max(0, totalCents - wasCents) : totalCents,
+      currency: doc.currency,
+      signerEmail: doc.signers.length === 1 ? doc.signers[0]!.email : "",
+      whoMaySign: doc.whoMaySign ?? "person",
+      form: Boolean(doc.form),
+      signers: doc.signers.length,
+      aimed: aimedAtAssistant(doc).length,
+      now: this.now(),
+    };
   }
 
   /** The sealed PDF of a signed document: the version that stands, or with
@@ -963,6 +1025,79 @@ export class SigningService {
     return state.version;
   }
 
+  /** Seals version N with one more signature, a person's or an agent's,
+   * and appends "signature" or "signed" on top of the head that was read. */
+  private async sealSignature(
+    state: DocState,
+    version: NonNullable<DocState["version"]>,
+    frozen: FrozenDoc,
+    signer: FrozenDoc["signers"][number],
+    sig: { typedName: string; mark: Mark; proof: string; byAgent?: AgentMark; agentLog?: Record<string, unknown>; log: Record<string, unknown> },
+    now: Date,
+  ): Promise<{ n: number; sealed: string; waiting: { id: string; name: string }[] }> {
+    const docId = state.docId;
+    const { typedName, mark, proof } = sig;
+    const shown = await this.blob(version.pdf);
+    const shownPages = (await PDFDocument.load(shown, { updateMetadata: false })).getPageCount();
+    const signedAt = now.toISOString();
+    const nameOf = (id: string) => frozen.signers.find((one) => one.id === id)?.name ?? id;
+    const before = await Promise.all(
+      version.signatures.map(async (one) => ({
+        signerName: nameOf(one.signer),
+        typedName: one.typedName,
+        proof: one.proof,
+        signedAt: one.at,
+        mark: one.mark ? checkMark(JSON.parse(new TextDecoder().decode(await this.blob(one.mark)))) : [[[0, 150], [1000, 150]]],
+      })),
+    );
+    const done = new Set([...version.signatures.map((one) => one.signer), signer.id]);
+    const waiting = frozen.signers.filter((one) => !done.has(one.id));
+    const pages = frozen.form
+      ? await (await stampForm(shown, frozen.form.places, [...version.signatures.map((one, at) => ({ signer: one.signer, typedName: one.typedName, signedAt: one.at, mark: before[at]!.mark })), { signer: signer.id, typedName, signedAt, mark }])).save({ useObjectStreams: false })
+      : shown;
+    const doc = await addSignaturePage(pages, {
+      title: frozen.title,
+      n: version.n,
+      versionFingerprint: version.fingerprint,
+      shownPdfSha256: version.pdf,
+      shownPages,
+      signatures: [...before, { signerName: signer.name, typedName, proof, signedAt, mark, ...(sig.byAgent ? { byAgent: sig.byAgent } : {}) }],
+      waiting: waiting.map((one) => one.name),
+      ...(frozen.form ? { form: { sha256: frozen.form.pdf, ...(frozen.form.name ? { name: frozen.form.name } : {}) } } : {}),
+      consent: consent(frozen),
+      logHead: state.head.hash,
+      logLength: state.head.seq,
+      sealedBy: this.sealedBy,
+      verifyUrl: this.verifyUrl,
+      demo: this.demo,
+    });
+    const what = frozen.change ? `${frozen.title}, change order ${frozen.change.k}, version ${version.n}` : `${frozen.title}, version ${version.n}`;
+    const sealed = await saveSealedPdf(doc, await this.sealKey.identity(), {
+      name: this.sealedBy,
+      reason: sig.byAgent ? `${what}, signed for ${signer.name} by their agent` : waiting.length ? `${what}, signed by ${signer.name}` : `${what}, signed`,
+      signingTime: now,
+    });
+    const sha = await this.store.putBlob(sealed);
+    // A form's pages are redrawn with every signature so far, so each mark is kept.
+    const several = frozen.signers.length > 1 || Boolean(frozen.form);
+    const markSha = several ? await this.store.putBlob(new TextEncoder().encode(JSON.stringify(mark))) : undefined;
+    // The signature page names the head it was drawn on, so "signed" must
+    // follow that head directly. If anything was appended since, this
+    // throws and nothing counts as signed.
+    await this.append(state, waiting.length ? "signature" : "signed", {
+      n: version.n,
+      fingerprint: version.fingerprint,
+      sealed: sha,
+      ...sig.log,
+      typedName,
+      ...(several ? { signer: signer.id, mark: markSha, proof } : {}),
+      ...(sig.agentLog ? { byAgent: sig.agentLog } : {}),
+      ...(frozen.change ? { change: frozen.change.k } : {}),
+    }, now);
+    await this.store.recordSeal({ sha256: sha, docId, n: version.n, sealedAt: signedAt });
+    return { n: version.n, sealed: sha, waiting: waiting.map((one) => ({ id: one.id, name: one.name })) };
+  }
+
   /** Appends on top of the head this step read. */
   private async append(state: DocState, kind: string, data: Record<string, unknown>, at = this.now()) {
     const line = nextLine(state.docId, state.head, { kind, data, at });
@@ -1082,7 +1217,7 @@ export function fold(docId: string, lines: LogLine[]): DocState {
         const rev = state.version?.rev ?? state.rev;
         signedVersion = state.version;
         state.status = "signed";
-        state.signed = { n: d.n as number, fingerprint: d.fingerprint as string, sealed: d.sealed as string, at: line.at, rev, draft: drafts.get(rev) ?? state.draft };
+        state.signed = { n: d.n as number, fingerprint: d.fingerprint as string, sealed: d.sealed as string, at: line.at, rev, draft: drafts.get(rev) ?? state.draft, ...(d.byAgent ? { byAgent: d.byAgent as AgentSigned } : {}) };
         if (state.change) state.nodes.push({ kind: "change", seq: line.seq, at: line.at, k: state.change.k, n: d.n as number, sealed: d.sealed as string });
         else state.nodes.push({ kind: "signed", seq: line.seq, at: line.at, n: d.n as number, sealed: d.sealed as string });
         state.change = undefined;
