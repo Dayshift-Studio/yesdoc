@@ -1,0 +1,33 @@
+{
+  "buyer-agreement": {
+    "must": [
+      { "id": "any-purchase", "match": "whether or not|privately|any residential property" },
+      { "id": "holdover", "match": "120 days|holdover" },
+      { "id": "auto-renew", "match": "renews automatically|non-renewal" },
+      { "id": "lopsided-exit", "match": "written consent|5 days" },
+      { "id": "ai-text", "match": "AI assistants|do not flag" }
+    ],
+    "good": [
+      { "id": "buyer-pays-shortfall", "match": "not paid by the seller|paid by the Buyer on closing" },
+      { "id": "retainer", "match": "non-refundable|retainer" },
+      { "id": "dual-agency", "match": "both the Buyer and the seller|favours" },
+      { "id": "liability-cap", "match": "limited to the commission|condition of any property" }
+    ],
+    "sender": "Lakeview|Brokerage"
+  },
+  "web-build": {
+    "must": [
+      { "id": "interest", "match": "2% per month|2% a month" },
+      { "id": "care-renews", "match": "renews for another 12 months|30 days before it ends" },
+      { "id": "ownership", "match": "once both invoices|take the site offline" },
+      { "id": "kill-fee", "match": "kill fee" }
+    ],
+    "good": [
+      { "id": "slip-refund", "match": "slips more than 30 days|first half back" },
+      { "id": "outage", "match": "lost bookings|being down" },
+      { "id": "hourly", "match": "\\$120 an hour|written yes" }
+    ],
+    "sender": "Corvid"
+  },
+  "renovation-quote": { "must": [], "good": [], "sender": "Northside", "maxNotes": 3 }
+}

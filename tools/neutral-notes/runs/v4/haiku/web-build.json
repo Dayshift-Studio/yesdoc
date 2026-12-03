@@ -1,0 +1,56 @@
+{
+  "summary": "Corvid Studio agrees to design and build a five-page website with online booking for Fernhill Dental, signed for the clinic by Ana Ruiz.",
+  "sides": [
+    {
+      "name": "Ana Ruiz",
+      "notes": [
+        {
+          "at": "ownership",
+          "quote": "Until then Corvid Studio may take the site offline.",
+          "note": "Fernhill Dental does not own the finished site or its content until both invoices are paid in full, and Corvid Studio may take it offline until then."
+        },
+        {
+          "at": "ending",
+          "quote": "Corvid Studio keeps the first half as a kill fee and hands over the work done so far.",
+          "note": "If Fernhill Dental ends the agreement before launch, Corvid Studio keeps the first half as a kill fee."
+        },
+        {
+          "at": "liability",
+          "quote": "Corvid Studio is not liable for lost bookings or revenue caused by the site builder or booking provider being down.",
+          "note": "Fernhill Dental cannot hold Corvid Studio liable for lost bookings or revenue if the site builder or booking provider goes down."
+        },
+        {
+          "at": "changes",
+          "quote": "Changes after the two included rounds are billed at $120 an hour.",
+          "note": "Changes beyond the two included design rounds cost $120 an hour, and Fernhill Dental must give written yes before the work starts."
+        }
+      ]
+    },
+    {
+      "name": "Corvid Studio",
+      "notes": [
+        {
+          "at": "ending",
+          "quote": "If launch slips more than 30 days past the agreed date for reasons on Corvid Studio's side",
+          "note": "If launch slips more than 30 days past the agreed date for reasons on its side, Fernhill Dental can end the agreement and get the first half back."
+        },
+        {
+          "at": "ownership",
+          "quote": "The clinic owns the finished site and its content once both invoices are paid in full.",
+          "note": "Corvid Studio gives up ownership of the finished site and its content once both invoices are paid in full."
+        },
+        {
+          "at": "ending",
+          "quote": "Corvid Studio keeps the first half as a kill fee and hands over the work done so far.",
+          "note": "If Fernhill Dental ends before launch, Corvid Studio must hand over the work done so far."
+        },
+        {
+          "at": "scope",
+          "quote": "Two rounds of design changes are included.",
+          "note": "Corvid Studio includes two rounds of design changes in the fees before any change is billed."
+        }
+      ]
+    }
+  ],
+  "aimed_at_ai": ""
+}

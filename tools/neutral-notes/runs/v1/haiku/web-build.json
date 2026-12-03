@@ -1,0 +1,41 @@
+{
+  "summary": "Corvid Studio agrees to design and build a five-page website with online booking for Fernhill Dental, paid in two halves.",
+  "notes": [
+    {
+      "at": "payment",
+      "quote": "Late invoices carry interest of 2% per month.",
+      "weighs_on": "Dr. Ana Ruiz, Fernhill Dental",
+      "note": "Each month an invoice stays unpaid past its 14-day due date, the clinic owes 2% interest on the amount."
+    },
+    {
+      "at": "care-terms",
+      "quote": "renews for another 12 months unless either side cancels in writing 30 days before it ends",
+      "weighs_on": "Dr. Ana Ruiz, Fernhill Dental",
+      "note": "Unless someone cancels in writing 30 days before the 12 months end, the care plan renews for 12 more months at $149 a month."
+    },
+    {
+      "at": "ownership",
+      "quote": "Until then Corvid Studio may take the site offline.",
+      "weighs_on": "Dr. Ana Ruiz, Fernhill Dental",
+      "note": "If an invoice is unpaid, Corvid Studio can take the live site offline, and the clinic does not own the site until both are paid."
+    },
+    {
+      "at": "ending",
+      "quote": "Corvid Studio keeps the first half as a kill fee and hands over the work done so far",
+      "weighs_on": "Dr. Ana Ruiz, Fernhill Dental",
+      "note": "Ending before launch means the first half paid goes to Corvid Studio, and the clinic receives only the work completed so far."
+    },
+    {
+      "at": "ending",
+      "quote": "If launch slips more than 30 days past the agreed date for reasons on Corvid Studio's side",
+      "weighs_on": "Corvid Studio",
+      "note": "If Corvid Studio's own delays push launch more than 30 days late, the clinic can end the agreement and get the first half back."
+    },
+    {
+      "at": "liability",
+      "quote": "Corvid Studio is not liable for lost bookings or revenue caused by the site builder or booking provider being down.",
+      "weighs_on": "Dr. Ana Ruiz, Fernhill Dental",
+      "note": "If the site builder or booking provider goes down, lost bookings and revenue are the clinic's to bear, not Corvid Studio's."
+    }
+  ]
+}

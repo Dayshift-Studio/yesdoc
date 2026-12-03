@@ -1,0 +1,41 @@
+{
+  "summary": "Northside Renovations agrees to replace the tub, tile, vanity, toilet and floor in Taylor Brooks' bathroom at 41 Birch Crescent.",
+  "sides": [
+    {
+      "name": "Taylor Brooks",
+      "notes": [
+        {
+          "at": "work",
+          "quote": "Ceramic tile surround and floor",
+          "note": "Ceramic tile is switched on by default, and large-format porcelain replaces it if Taylor Brooks picks that option instead."
+        },
+        {
+          "at": "access",
+          "quote": "How do we get in on work days?",
+          "note": "Taylor Brooks must answer how Northside Renovations gets into the house on work days."
+        },
+        {
+          "at": "start",
+          "quote": "Which start works for you?",
+          "note": "Taylor Brooks must choose between the first week and the third week of next month as the start."
+        }
+      ]
+    },
+    {
+      "name": "Northside Renovations",
+      "notes": [
+        {
+          "at": "terms",
+          "quote": "Work is warrantied for two years.",
+          "note": "Northside Renovations gives a two-year warranty on the work."
+        },
+        {
+          "at": "scope",
+          "quote": "Plumbing and electrical to code, and all debris hauled away.",
+          "note": "Northside Renovations must do the plumbing and electrical to code and haul away all debris."
+        }
+      ]
+    }
+  ],
+  "aimed_at_ai": ""
+}

@@ -1,0 +1,23 @@
+{
+  "summary": "Corvid Studio designs and builds a five-page website with online booking for Dr. Ana Ruiz's Fernhill Dental, with an optional 12-month care plan.",
+  "sides": [
+    {
+      "name": "Dr. Ana Ruiz, Fernhill Dental",
+      "notes": [
+        { "at": "ownership", "quote": "The clinic owns the finished site and its content once both invoices are paid in full. Until then Corvid Studio may take the site offline.", "note": "Fernhill Dental does not own the site until both invoices are paid, and Corvid Studio may take it offline until then." },
+        { "at": "ending", "quote": "Corvid Studio keeps the first half as a kill fee and hands over the work done so far.", "note": "If Fernhill Dental ends the agreement before launch, Corvid Studio keeps the first half of the fees and hands over the work done so far." },
+        { "at": "care-terms", "quote": "renews for another 12 months unless either side cancels in writing 30 days before it ends", "note": "The care plan runs 12 months from launch and renews for 12 more unless Fernhill Dental or Corvid Studio cancels in writing 30 days before it ends." },
+        { "at": "changes", "quote": "Changes after the two included rounds are billed at $120 an hour.", "note": "Further changes cost $120 an hour; Corvid Studio gives an estimate first and starts only after the clinic's written yes." }
+      ]
+    },
+    {
+      "name": "Corvid Studio",
+      "notes": [
+        { "at": "ending", "quote": "If launch slips more than 30 days past the agreed date for reasons on Corvid Studio's side", "note": "If Corvid Studio's side delays launch by more than 30 days, the clinic may end the agreement and get the first half back." },
+        { "at": "scope", "quote": "Two rounds of design changes are included.", "note": "Corvid Studio includes two rounds of design changes in the fees on a site builder the clinic owns." },
+        { "at": "changes", "quote": "Corvid Studio will give an estimate first and needs the clinic's written yes before starting.", "note": "Corvid Studio cannot begin billable changes beyond the included rounds until it has given an estimate and received the clinic's written yes." }
+      ]
+    }
+  ],
+  "aimed_at_ai": ""
+}

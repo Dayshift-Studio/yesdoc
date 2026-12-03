@@ -1,0 +1,56 @@
+{
+  "summary": "Corvid Studio will design and build a five-page website with online booking for Fernhill Dental, with an optional monthly care plan.",
+  "sides": [
+    {
+      "name": "Ana Ruiz",
+      "notes": [
+        {
+          "at": "ending",
+          "quote": "The clinic may end this agreement at any time before launch. Corvid Studio keeps the first half as a kill fee",
+          "note": "If you end before launch, Corvid Studio keeps the first half as a kill fee and hands over work done so far."
+        },
+        {
+          "at": "care-terms",
+          "quote": "renews for another 12 months unless either side cancels in writing 30 days before it ends",
+          "note": "If you take the care plan, it renews for another 12 months unless you cancel in writing 30 days before it ends."
+        },
+        {
+          "at": "changes",
+          "quote": "Changes after the two included rounds are billed at $120 an hour.",
+          "note": "Any changes after the two included design rounds cost extra and need your written yes after an estimate."
+        },
+        {
+          "at": "ownership",
+          "quote": "Until then Corvid Studio may take the site offline.",
+          "note": "Until both invoices are paid, you do not own the site, and Corvid Studio may take it offline."
+        }
+      ]
+    },
+    {
+      "name": "Corvid Studio",
+      "notes": [
+        {
+          "at": "ownership",
+          "quote": "The clinic owns the finished site and its content once both invoices are paid in full.",
+          "note": "You hand over ownership of the finished site and its content once both invoices are paid in full."
+        },
+        {
+          "at": "ending",
+          "quote": "If launch slips more than 30 days past the agreed date for reasons on Corvid Studio's side, the clinic may end the agreement and get the first half back.",
+          "note": "If launch is more than 30 days late for reasons on your side, the clinic may end and get the first half back."
+        },
+        {
+          "at": "changes",
+          "quote": "Corvid Studio will give an estimate first and needs the clinic's written yes before starting.",
+          "note": "You must give the clinic an estimate first and get its written yes before any extra changes start."
+        },
+        {
+          "at": "scope",
+          "quote": "Two rounds of design changes are included.",
+          "note": "You must include two rounds of design changes in the fees before any other changes are billed."
+        }
+      ]
+    }
+  ],
+  "aimed_at_ai": ""
+}

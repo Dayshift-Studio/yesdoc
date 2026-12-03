@@ -1,0 +1,17 @@
+{
+  "summary": "Northside Renovations offers to remove and replace the bathroom at 41 Birch Crescent for Taylor Brooks, at the price and options shown, for Taylor Brooks to sign.",
+  "notes": [
+    {
+      "at": "terms",
+      "quote": "Work is warrantied for two years.",
+      "weighs_on": "Northside Renovations",
+      "note": "Northside Renovations gives a two-year warranty on the work."
+    },
+    {
+      "at": "terms",
+      "quote": "A third is invoiced at the start, a third when the tile is in, and the rest on completion.",
+      "weighs_on": "Taylor Brooks",
+      "note": "Taylor is invoiced a third at the start, a third when the tile is in, and the rest when the work is complete."
+    }
+  ]
+}

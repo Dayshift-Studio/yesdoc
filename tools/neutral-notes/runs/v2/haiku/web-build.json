@@ -1,0 +1,41 @@
+{
+  "summary": "Corvid Studio agrees to design and build a five-page booking website for Fernhill Dental, with an optional monthly care plan, for Dr. Ana Ruiz to sign.",
+  "notes": [
+    {
+      "at": "care-terms",
+      "quote": "renews for another 12 months unless either side cancels in writing 30 days before it ends.",
+      "weighs_on": "Fernhill Dental",
+      "note": "If the clinic takes the care plan at $149 a month, it renews for another 12 months unless either side cancels in writing 30 days before it ends."
+    },
+    {
+      "at": "ending",
+      "quote": "Corvid Studio keeps the first half as a kill fee and hands over the work done so far.",
+      "weighs_on": "Fernhill Dental",
+      "note": "If the clinic ends before launch, Corvid Studio keeps the first half as a kill fee and hands over the work done so far."
+    },
+    {
+      "at": "ending",
+      "quote": "If launch slips more than 30 days past the agreed date for reasons on Corvid Studio's side",
+      "weighs_on": "Corvid Studio",
+      "note": "If launch is more than 30 days late for reasons on Corvid Studio's side, the clinic can end the agreement and get the first half back."
+    },
+    {
+      "at": "liability",
+      "quote": "Corvid Studio is not liable for lost bookings or revenue caused by the site builder or booking provider being down.",
+      "weighs_on": "Fernhill Dental",
+      "note": "If the site builder or booking provider goes down, Corvid Studio is not liable for lost bookings or revenue."
+    },
+    {
+      "at": "ownership",
+      "quote": "The clinic owns the finished site and its content once both invoices are paid in full.",
+      "weighs_on": "Fernhill Dental",
+      "note": "The clinic does not own the site until both invoices are paid in full, and Corvid Studio can take it offline until then."
+    },
+    {
+      "at": "changes",
+      "quote": "Changes after the two included rounds are billed at $120 an hour.",
+      "weighs_on": "Fernhill Dental",
+      "note": "Design changes after the two included rounds cost $120 an hour, and Corvid Studio needs the clinic's written yes before starting."
+    }
+  ]
+}
