@@ -858,6 +858,9 @@ export function createReaderNotes(options: ReaderNotesOptions) {
     );
   }
 
+  // The card may call this server, and nothing else, from inside the host's frame.
+  const FRAME = { ui: { prefersBorder: true, csp: { connectDomains: [new URL(publicUrl).origin] } }, "openai/widgetCSP": { connect_domains: [new URL(publicUrl).origin], resource_domains: [] } };
+
   const mcp = jsonRpc(async (method, params) => {
     switch (method) {
       case "initialize": {
@@ -884,11 +887,11 @@ export function createReaderNotes(options: ReaderNotesOptions) {
         }
       }
       case "resources/list":
-        return { resources: [{ uri: AGREEMENT_URI, name: "yesdoc agreement", mimeType: AGREEMENT_MIME }] };
+        return { resources: [{ uri: AGREEMENT_URI, name: "yesdoc agreement", mimeType: AGREEMENT_MIME, _meta: FRAME }] };
       case "resources/templates/list":
         return { resourceTemplates: [] };
       case "resources/read":
-        if (isAgreementUri(params.uri)) return { contents: [{ uri: params.uri, mimeType: AGREEMENT_MIME, text: AGREEMENT_HTML, _meta: { ui: { prefersBorder: true } } }] };
+        if (isAgreementUri(params.uri)) return { contents: [{ uri: params.uri, mimeType: AGREEMENT_MIME, text: AGREEMENT_HTML, _meta: FRAME }] };
         throw new RpcError(-32002, `There is no resource ${String(params.uri)}.`);
       default:
         throw new RpcError(-32601, `This connector has no method ${method}.`);

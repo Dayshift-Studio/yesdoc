@@ -53,7 +53,7 @@ const booking = (): DocInput => examples("2026-12-01").find((example) => example
 const part = (view: any, id: string) => view.parts.find((one: any) => one.id === id);
 
 test("the reader's connector offers the agreement as a page the host can draw", async (t) => {
-  const { rpc } = await start(t);
+  const { rpc, base } = await start(t);
   const init = (await rpc("initialize", { protocolVersion: "2025-06-18" })).result;
   assert.ok(init.capabilities.resources);
   assert.ok(init.capabilities.extensions["io.modelcontextprotocol/ui"]);
@@ -69,8 +69,14 @@ test("the reader's connector offers the agreement as a page the host can draw", 
   const read = (await rpc("resources/read", { uri: AGREEMENT_URI })).result.contents[0];
   assert.equal(read.mimeType, "text/html;profile=mcp-app");
   assert.equal(read.text, AGREEMENT_HTML);
+  // The card may call this server from inside the host's frame, and the server lets it.
+  assert.deepEqual(read._meta.ui.csp.connectDomains, [base]);
+  assert.deepEqual(read._meta["openai/widgetCSP"].connect_domains, [base]);
+  const asked = await fetch(`${base}/mcp/reader`, { method: "OPTIONS", headers: { origin: "null", "access-control-request-method": "POST", "access-control-request-headers": "content-type" } });
+  assert.equal(asked.status, 204);
+  assert.equal(asked.headers.get("access-control-allow-origin"), "*");
   // The page loads nothing from anywhere.
-  assert.doesNotMatch(AGREEMENT_HTML, /<script[^>]+src=|<link|@import|fetch\(|innerHTML/);
+  assert.doesNotMatch(AGREEMENT_HTML, /<script[^>]+src=|<link|@import|innerHTML/);
   assert.equal((await rpc("resources/read", { uri: "ui://yesdoc/other.html" })).error.code, -32002);
 });
 
@@ -263,6 +269,8 @@ test("in a browser, the page draws the agreement, asks the host for new totals o
     (window as any).first = { structuredContent: { view: first } };
     (document.getElementById("app") as HTMLIFrameElement).srcdoc = html;
   }, { first, html: AGREEMENT_HTML });
+  // This host's frame does not let the card reach the server itself, so every call goes through the host.
+  await page.route("**/mcp/reader", (route: any) => route.abort());
   const app = page.frameLocator("#app");
   await app.locator("h1").filter({ hasText: "Wedding photography booking" }).waitFor();
   assert.equal(await app.locator(".card").count(), 2);
@@ -364,6 +372,43 @@ test("in a browser, the person ticks, draws, types the emailed code and signs wi
   // The assistant is told only that its person signed. It never saw the pass, the code or the tick.
   const told = await page.evaluate(() => (window as any).told);
   assert.equal(told.length, 1);
-  assert.deepEqual(await page.evaluate(() => (window as any).calls), ["card_start_signing", "card_send_code", "card_sign", "card_sign"]);
+  // The card reached the server itself: the host passed nothing on.
+  assert.deepEqual(await page.evaluate(() => (window as any).calls), []);
   assert.deepEqual(await page.evaluate(() => (window as any).opened), []);
+});
+
+test("in a browser, a card that cannot reach the server says so instead of sitting still", async (t) => {
+  let chromium;
+  try {
+    const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
+    ({ chromium } = found.default ?? found);
+  } catch {
+    return t.skip("no browser here");
+  }
+  const { send, tool, base } = await start(t);
+  const link = `${base}/d/${await send(booking())}`;
+  const first = await tool("try_answers", { link });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  // Neither way works: the frame blocks the server, and the host refuses to pass the call on.
+  await page.route("**/mcp/reader", (route: any) => route.abort());
+  await page.setContent(`<iframe id="app" style="width:700px;height:900px"></iframe><script>
+    const frame = document.getElementById("app");
+    window.addEventListener("message", (event) => {
+      const m = event.data; if (!m || m.jsonrpc !== "2.0") return;
+      const say = (rest) => frame.contentWindow.postMessage({ jsonrpc: "2.0", id: m.id, ...rest }, "*");
+      if (m.method === "ui/initialize") say({ result: { hostContext: { theme: "light" } } });
+      else if (m.method === "ui/notifications/initialized") frame.contentWindow.postMessage({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: window.first }, "*");
+      else if (m.method === "tools/call") say({ error: { code: -32000, message: "Tool calls from this app are not allowed." } });
+    });
+  </script>`);
+  await page.evaluate(({ first, html }: { first: unknown; html: string }) => {
+    (window as any).first = first;
+    (document.getElementById("app") as HTMLIFrameElement).srcdoc = html;
+  }, { first, html: AGREEMENT_HTML });
+  const app = page.frameLocator("#app");
+  await app.locator('input[name="on.album"]').check();
+  await app.getByText("Tool calls from this app are not allowed. Try again, or open the page.").waitFor();
+  assert.equal(await app.getByRole("button", { name: "Open the page instead" }).count(), 1);
 });

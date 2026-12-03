@@ -888,7 +888,13 @@ export function createApp(options: AppOptions) {
 
   /** The reader's connector: MCP with no key. The document's link is what lets a tool read. */
   async function readerMcp(ctx: Ctx) {
-    const reply = (status: number, body: unknown, extra: Record<string, string> = {}) => send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body), extra);
+    // The agreement card calls this from inside a chat's frame, on another origin. It carries no cookie and needs no key: the link is what lets it read.
+    const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "content-type", "Access-Control-Max-Age": "600" };
+    const reply = (status: number, body: unknown, extra: Record<string, string> = {}) => send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body), { ...CORS, ...extra });
+    if (ctx.req.method === "OPTIONS") {
+      ctx.res.writeHead(204, { ...HEADERS, ...CORS });
+      return void ctx.res.end();
+    }
     if (ctx.req.method !== "POST")
       return reply(405, { jsonrpc: "2.0", id: null, error: { code: -32000, message: "Send JSON-RPC messages with POST. This connector has no event stream." } }, { Allow: "POST" });
     let body: unknown;
@@ -1753,6 +1759,8 @@ export function createApp(options: AppOptions) {
     const { req, url } = ctx;
     const path = url.pathname;
     const method = req.method === "HEAD" ? "GET" : (req.method ?? "GET");
+    // The agreement card asks first, from inside a chat's frame, whether it may call the reader's connector.
+    if (req.method === "OPTIONS" && path === "/mcp/reader") return readerMcp(ctx);
     if (method !== "GET" && method !== "POST") throw new HttpError(405, "This page takes GET or POST.");
     const at = (pattern: string) => new RegExp(`^${pattern}$`).exec(path);
     let m: RegExpExecArray | null;
