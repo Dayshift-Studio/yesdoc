@@ -53,6 +53,7 @@ export function privacyPage(facts: SiteFacts, contact: Contact): string {
       <li><strong>Vercel</strong> runs the website.</li>
       <li><strong>Convex</strong> stores the agreements, records and accounts.</li>
       <li><strong>Resend</strong> delivers our emails: links, codes and sign-in links.</li>
+      <li><strong>Vercel AI Gateway</strong> and the AI model it routes to write the replies in YesDoc's own chat beside a draft. They receive what you type there and the draft it is about.</li>
       <li><strong>TypeSafe AI</strong> helps read uploaded PDF forms. We send it the words printed around each line and box on the form, to work out where people sign, initial and date. TypeSafe says it does not train on these requests.</li>
     </ul>
     <p>Each of them handles data only to provide its service to us.</p>
@@ -95,7 +96,7 @@ export function termsPage(facts: SiteFacts, contact: Contact): string {
     </ul>
 
     <h2>Assistants</h2>
-    <p>An assistant connected to YesDoc can write and propose agreements for you. A person always presses Send, and only the person signing can sign: no assistant can sign for anyone.</p>
+    <p>An assistant connected to YesDoc can write and propose agreements for you. A person always presses Send. An assistant can sign only for a person who first signed a standing permission for it, only on agreements whose sender allows that, and only inside that permission's limits. The signing certificate names the assistant and the permission. Without such a permission, only the person signing can sign.</p>
 
     <h2>Your content</h2>
     <p>What you put into YesDoc stays yours. You let us store and show it to the people you send it to, as needed to run the service. How we handle it is in the <a href="/privacy">privacy policy</a>.</p>
