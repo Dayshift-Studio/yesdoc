@@ -27,6 +27,7 @@ import { sqliteOAuth } from "./src/oauth.ts";
 import { sqliteWaitingSends } from "./src/sends.ts";
 import { sqliteProposals } from "./src/proposals.ts";
 import { sqliteDrafts } from "./src/drafts.ts";
+import { assistantFromEnv } from "./src/assemble.ts";
 import { sqliteReaderNotes } from "./src/notes.ts";
 
 const env = process.env;
@@ -82,6 +83,7 @@ const app = createApp({
   oauth: env.YESDOC_ACCOUNTS === "1" ? sqliteOAuth(store.db) : undefined,
   proposals: sqliteProposals(store.db),
   drafts: sqliteDrafts(store.db),
+  assistant: assistantFromEnv(env),
   readerNotes: sqliteReaderNotes(store.db),
   publicUrl,
   demo,

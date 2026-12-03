@@ -12,6 +12,7 @@
 //   YESDOC_SUPPORT_EMAIL, YESDOC_REVIEWER ("email passcode"), YESDOC_OPENAI_CHALLENGE
 //                          as in apps/demo/server.ts
 
+import { assistantFromEnv } from "@yesdoc/demo/src/assemble.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { ConvexHttpClient } from "convex/browser";
@@ -64,6 +65,7 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
     connectorKey,
     proposals: store.proposals(),
     drafts: store.drafts(),
+    assistant: assistantFromEnv(env),
     readerNotes: store.readerNotes(),
     accounts: env.YESDOC_ACCOUNTS === "1" ? store.accounts() : undefined,
     oauth: env.YESDOC_ACCOUNTS === "1" ? store.oauth() : undefined,
