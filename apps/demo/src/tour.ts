@@ -33,8 +33,9 @@ const NOTES: AgreementView["notes"] = {
   },
 };
 
-/** The parts left out on the front page, so the sample fits on a screen or two. */
-const LEFT_OUT = new Set(["intro", "h-day", "guests", "h-terms", "terms"]);
+/** The parts left out on the front page, so the sample fits on one screen beside the headline. */
+const LEFT_OUT = new Set(["intro", "h-day", "venue", "guests", "h-terms", "payments", "terms", "album-cover"]);
+const ITEMS_LEFT_OUT = new Set(["extra-hours", "album"]);
 
 function bookingOf(today: string): Doc {
   const found = examples(today).find((one) => one.slug === "photography-booking");
@@ -44,10 +45,8 @@ function bookingOf(today: string): Doc {
     .filter((part) => !LEFT_OUT.has(part.id))
     .map((part) =>
       part.kind === "lines"
-        ? { ...part, title: undefined, items: part.items.filter((item: any) => item.id !== "extra-hours").map((item: any) => (item.features ? { ...item, features: item.features.slice(0, 2) } : item)) }
-        : part.kind === "schedule"
-          ? { ...part, steps: part.steps.filter((step: any) => step.id !== "delivery") }
-          : part,
+        ? { ...part, title: undefined, items: part.items.filter((item: any) => !ITEMS_LEFT_OUT.has(item.id)).map(({ features: _features, ...item }: any) => item) }
+        : part,
     );
   return { ...full, id: "tour-photography-booking", parts } as Doc;
 }
@@ -56,7 +55,7 @@ function bookingOf(today: string): Doc {
 function startAnswers(today: string): Answers {
   const day = new Date(`${today}T12:00:00Z`);
   day.setUTCDate(day.getUTCDate() + 240);
-  return { group: { Coverage: "pkg-full" }, field: { "wedding-date": day.toISOString().slice(0, 10), venue: "The Old Mill", } } as Answers;
+  return { group: { Coverage: "pkg-full" }, field: { "wedding-date": day.toISOString().slice(0, 10) } } as Answers;
 }
 
 const SIGNER = "Alex Kim";

@@ -144,25 +144,12 @@ function livingDocument(host: string): Html {
   </div>`;
 }
 
-/** The hero: the same card Claude and ChatGPT draw, run here with a sample booking (tour.ts). */
+/** The hero's working agreement: the same card the chat draws, run here with a sample booking (tour.ts). */
 function tourSection(): Html {
-  return html`<div class="tour">
-    <div class="chatframe">
-      <p class="bubble you">My photographer sent the booking. Anything I should know before we sign? <span class="link-said">yesdoc.dev/d/…</span></p>
-      <p class="bubble them">Two things are worth a look, and I've put them beside the parts. Pick your coverage and you can sign right here.</p>
-      <iframe class="card-frame" data-tour data-src="/tour/card" title="The agreement, as it shows in the chat" height="1400" loading="lazy"></iframe>
-    </div>
-    <div class="tour-side">
-      <p class="tour-what">This is the real thing.</p>
-      <p>It's the same card that shows up in the chat when someone opens a YesDoc link with their own AI. Try it:</p>
-      <ul>
-        <li>Switch packages and watch the total and the deposit follow.</li>
-        <li>Tick the album, and a question about its cover appears.</li>
-        <li>Change the wedding date, and the payment dates move with it.</li>
-        <li>Press Sign here and watch it fill itself in. Nothing is sent.</li>
-      </ul>
-    </div>
-  </div>`;
+  return html`<div class="chatframe">
+      <p class="bubble you">My photographer sent the booking. Anything I should know? <span class="link-said">yesdoc.dev/d/…</span></p>
+      <iframe class="card-frame" data-tour data-src="/tour/card" title="The agreement, as it shows in the chat" height="620"></iframe>
+    </div>`;
 }
 
 function partsSection(): Html {
@@ -518,14 +505,15 @@ ${
   <main id="main">
     <div class="wrap intro">
       <h1>Less back and forth. <span>More yes.</span></h1>
+      <div class="tour">${tourSection()}</div>
       <div class="pitch">
         <p><strong class="wordmark">YesDoc</strong> turns an agreement into one live link. A person or an agent can write it, read it and fill it in, in whatever chat or agent they already use, or in a browser. A person signs it, or their agent does within limits they set. After signing, the same link carries the change orders, the invoices and what is due next.</p>
         <p class="ctas">
           <a class="cta" href="#start">Send your first one</a>
         </p>
+        <p class="tour-try">The agreement beside this is the real card your AI shows in the chat. Switch packages, then press Sign here and watch it fill itself in. Nothing is sent.</p>
       </div>
     </div>
-    <div class="wrap">${tourSection()}</div>
   </main>
 </div>
 ${chatSection(facts)}
