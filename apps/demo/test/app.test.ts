@@ -897,7 +897,7 @@ test("the connector: an assistant reads and proposes over MCP, and only a person
   assert.equal(((await bad.json()) as any).error.code, -32700);
 
   const tools = (await rpc("tools/list")).body.result.tools.map((entry: any) => entry.name);
-  assert.deepEqual(tools, ["start_draft", "edit_draft", "read_draft", "upload_form", "set_places", "get_schema", "check_document", "propose_document", "propose_revision", "list_documents", "get_document", "try_answers"]);
+  assert.deepEqual(tools, ["start_draft", "edit_draft", "read_draft", "show_on_screen", "upload_form", "set_places", "get_schema", "check_document", "propose_document", "propose_revision", "list_documents", "get_document", "try_answers"]);
   assert.ok(!tools.some((name: string) => /send|sign/.test(name)));
 
   // Where the chat can draw, the document tools point at one preview page, served as a resource.
@@ -1752,4 +1752,45 @@ test("a business builds by voice: the builder edits the draft, and what changed 
   // The builder was told it's a call, and the readback is the server's, not the model's.
   assert.match(asked[0].messages.at(-1).content, /Said on a voice call/);
   assert.match(await (await get(`/live/${id}`)).text(), /Full day/);
+});
+
+test("on a call, the person opens /show, reads the code to their agent, and the draft builds on that screen", async (t) => {
+  const { base, get } = await start(t);
+  const tool = async (name: string, args: unknown) => {
+    const response = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
+    return ((await response.json()) as any).result;
+  };
+  // The computer: a fresh screen with a code.
+  const opened = await get("/show");
+  assert.equal(opened.status, 303);
+  const at = opened.headers.get("location")!;
+  const token = /^\/show\/([\w-]{22})$/.exec(at)![1]!;
+  const page = await (await get(at)).text();
+  const code = /aria-label="Code ([\d ]{11})"/.exec(page)![1]!.replace(/ /g, "");
+  assert.match(page, /Show it on my screen/);
+  assert.deepEqual(await (await get(`/show/${token}.json`)).json(), { draftId: null });
+
+  // The agent, on the phone: starts a draft, is told how to reach a screen, and puts it there.
+  const started = await tool("start_draft", { fields: { title: "Wedding photography", from: { name: "Half Light" }, to: { name: "Sarah" }, currency: "USD" } });
+  assert.match(started.content[0].text, /open 127\.0\.0\.1:\d+\/show on a computer and read you the code/);
+  const draftId = started.structuredContent.draftId;
+  const wrong = await tool("show_on_screen", { draftId, code: code === "000000" ? "000001" : "000000" });
+  assert.equal(wrong.isError, true);
+  assert.match(wrong.content[0].text, /No screen is waiting/);
+  const shown = await tool("show_on_screen", { draftId, code: `${code.slice(0, 3)} ${code.slice(3)}` });
+  assert.equal(shown.isError, undefined, shown.content[0].text);
+  assert.deepEqual(await (await get(`/show/${token}.json`)).json(), { draftId });
+  assert.match(await (await get(at)).text(), new RegExp(`/live/${draftId}\\?framed=1`));
+
+  // As it builds, the agent gets a line to say, worked out by code.
+  const edited = await tool("edit_draft", { draftId, moves: [{ op: "add_part", part: { kind: "lines", id: "pkg", items: [{ id: "full", text: "Full day", qty: 1, unitCents: 600000 }] } }] });
+  assert.equal(edited.structuredContent.say, "Added: Full day, 6,000 dollars. As it starts, it comes to 6,000 dollars.");
+  // Another business's agent can't take the screen over.
+  const other = await (await import("../src/screens.ts")).memoryScreens();
+  await other.open({ token: "t".repeat(22), code: "123456", at: "2026-12-01T18:00:00Z" }, "2026-12-01T17:30:00Z");
+  assert.equal(await other.point("123456", "2026-12-01T17:30:00Z", "d1", "a"), true);
+  assert.equal(await other.point("123456", "2026-12-01T17:30:00Z", "d2", "b"), false);
+  assert.equal(await other.point("123456", "2026-12-01T17:30:00Z", "d3", "a"), true);
+  // An unknown screen is not there.
+  assert.equal((await get(`/show/${"x".repeat(22)}.json`)).status, 404);
 });

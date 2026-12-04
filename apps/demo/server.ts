@@ -28,6 +28,7 @@ import { sqliteWaitingSends } from "./src/sends.ts";
 import { sqliteProposals } from "./src/proposals.ts";
 import { sqliteDrafts } from "./src/drafts.ts";
 import { assistantFromEnv } from "./src/assemble.ts";
+import { sqliteScreens } from "./src/screens.ts";
 import { sketcherFromEnv } from "./src/sketch.ts";
 import { sqliteReaderNotes } from "./src/notes.ts";
 import { sqlitePermissions } from "./src/permissions.ts";
@@ -88,6 +89,7 @@ const app = createApp({
   oauth: env.YESDOC_ACCOUNTS === "1" ? sqliteOAuth(store.db) : undefined,
   proposals: sqliteProposals(store.db),
   drafts: sqliteDrafts(store.db),
+  screens: sqliteScreens(store.db),
   assistant: assistantFromEnv(env),
   decide: decideFromEnv(env),
   sketcher: sketcherFromEnv(env),
