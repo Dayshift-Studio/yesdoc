@@ -1,5 +1,5 @@
-// The businesses on this install. A business signs in by a link emailed to
-// its address: there are no passwords to keep. The first time an address
+// The businesses on this install. A business signs in by a code (or a link)
+// emailed to its address: there are no passwords to keep. The first time an address
 // signs in, its account is made.
 //
 // Every method is one step, so a store that runs each call as one
@@ -13,7 +13,11 @@ export type Account = { id: string; email: string; createdAt: string };
 /** Who holds the install's business key: the one account that needs no email. */
 export const OWNER = "owner";
 
-export type SignInLink = { hash: string; email: string; createdAt: string; expiresAt: string };
+/** One email with a way in: the link's hash, and the hash of the code typed on the page instead. */
+export type SignInLink = { hash: string; email: string; createdAt: string; expiresAt: string; code?: string };
+
+/** Wrong codes an email takes before its code stops working (the link in it does too). */
+export const CODE_TRIES = 5;
 
 export interface Accounts {
   get(id: string): Promise<Account | undefined>;
@@ -24,6 +28,9 @@ export interface Accounts {
   peekLink(hash: string, now: string): Promise<string | undefined>;
   /** Uses a link up and returns its address. Nothing the second time, or once it has run out. */
   useLink(hash: string, now: string): Promise<string | undefined>;
+  /** Tries a code against the newest email still open for this address. A right code uses
+   * that email up and gives back true; the CODE_TRIES-th wrong one uses it up too. One step. */
+  useCode(email: string, code: string, now: string): Promise<boolean>;
   /** How many links were made since a time: for one address, or in all. */
   countLinksSince(since: string, email?: string): Promise<number>;
 }
@@ -33,7 +40,7 @@ export const normalEmail = (email: string) => email.trim().toLowerCase();
 
 export function memoryAccounts(): Accounts {
   const accounts = new Map<string, Account>();
-  const links = new Map<string, SignInLink & { used?: boolean }>();
+  const links = new Map<string, SignInLink & { used?: boolean; misses?: number }>();
   return {
     get: async (id) => accounts.get(id),
     async ensure(fresh) {
@@ -53,6 +60,14 @@ export function memoryAccounts(): Accounts {
       link.used = true;
       return link.email;
     },
+    async useCode(email, code, now) {
+      const open = [...links.values()].filter((link) => link.email === email && link.code && !link.used && link.expiresAt >= now).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))[0];
+      if (!open) return false;
+      if (open.code === code) return (open.used = true);
+      open.misses = (open.misses ?? 0) + 1;
+      if (open.misses >= CODE_TRIES) open.used = true;
+      return false;
+    },
     countLinksSince: async (since, email) => [...links.values()].filter((link) => link.createdAt > since && (!email || link.email === email)).length,
   };
 }
@@ -61,6 +76,14 @@ export function memoryAccounts(): Accounts {
 export function sqliteAccounts(db: DatabaseSync): Accounts {
   db.exec(`CREATE TABLE IF NOT EXISTS host_accounts (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL) STRICT;
     CREATE TABLE IF NOT EXISTS host_signin_links (hash TEXT PRIMARY KEY, email TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0) STRICT`);
+  // Codes came after links: a file made before them gets the two columns.
+  for (const column of ["code TEXT", "misses INTEGER NOT NULL DEFAULT 0"]) {
+    try {
+      db.exec(`ALTER TABLE host_signin_links ADD COLUMN ${column}`);
+    } catch {
+      // Already there.
+    }
+  }
   const read = (row: Record<string, unknown> | undefined): Account | undefined =>
     row ? { id: String(row.id), email: String(row.email), createdAt: String(row.created_at) } : undefined;
   return {
@@ -72,7 +95,7 @@ export function sqliteAccounts(db: DatabaseSync): Accounts {
       return read(db.prepare("SELECT * FROM host_accounts WHERE email = ?").get(fresh.email))!;
     },
     async putLink(link) {
-      db.prepare("INSERT INTO host_signin_links (hash, email, created_at, expires_at) VALUES (?, ?, ?, ?)").run(link.hash, link.email, link.createdAt, link.expiresAt);
+      db.prepare("INSERT INTO host_signin_links (hash, email, created_at, expires_at, code) VALUES (?, ?, ?, ?, ?)").run(link.hash, link.email, link.createdAt, link.expiresAt, link.code ?? null);
     },
     async peekLink(hash, now) {
       const row = db.prepare("SELECT email FROM host_signin_links WHERE hash = ? AND used = 0 AND expires_at >= ?").get(hash, now);
@@ -81,6 +104,15 @@ export function sqliteAccounts(db: DatabaseSync): Accounts {
     async useLink(hash, now) {
       const row = db.prepare("UPDATE host_signin_links SET used = 1 WHERE hash = ? AND used = 0 AND expires_at >= ? RETURNING email").get(hash, now);
       return row ? String(row.email) : undefined;
+    },
+    async useCode(email, code, now) {
+      const open = db
+        .prepare("SELECT hash, code, misses FROM host_signin_links WHERE email = ? AND code IS NOT NULL AND used = 0 AND expires_at >= ? ORDER BY created_at DESC LIMIT 1")
+        .get(email, now);
+      if (!open) return false;
+      if (String(open.code) === code) return Boolean(db.prepare("UPDATE host_signin_links SET used = 1 WHERE hash = ? AND used = 0 RETURNING hash").get(open.hash as string));
+      db.prepare("UPDATE host_signin_links SET misses = misses + 1, used = CASE WHEN misses + 1 >= ? THEN 1 ELSE used END WHERE hash = ?").run(CODE_TRIES, open.hash as string);
+      return false;
     },
     async countLinksSince(since, email) {
       const row = email

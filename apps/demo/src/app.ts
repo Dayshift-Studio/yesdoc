@@ -23,7 +23,7 @@
 // business set. The link holder can make the host send codes there, so
 // freezes and codes are capped per document per hour.
 
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { stripTypeScriptTypes } from "node:module";
@@ -534,7 +534,17 @@ export function createApp(options: AppOptions) {
     const q = ctx.url.searchParams;
     const answers = q.get("picked") === "1" ? answersFrom(shape.doc, q) : draft.answers;
     const view = previewDoc(shape.doc, answers);
-    const status = views.draftStatus({ id: draft.id, rev: draft.rev, problems: shape.problems, proposalId: draft.proposalId, framed: q.get("framed") === "1" });
+    // Once proposed, the page it was built on is where it is sent from: no hunting for another page.
+    const proposal = draft.proposalId ? await proposals.get(draft.proposalId) : undefined;
+    const send: views.DraftSend | undefined = proposal
+      ? {
+          proposalId: proposal.id,
+          to: proposal.input.signers.map((one) => one.name).join(" and ") || "the client",
+          mine: proposal.status === "waiting" && Boolean(ctx.account) && (proposal.owner ?? OWNER) === ctx.account,
+          sentDocId: proposal.status === "sent" && (proposal.owner ?? OWNER) === ctx.account ? (proposal.sentDocId ?? proposal.docId) : undefined,
+        }
+      : undefined;
+    const status = views.draftStatus({ id: draft.id, rev: draft.rev, problems: shape.problems, proposalId: draft.proposalId, framed: q.get("framed") === "1", send });
     const state = { docId: id, rev: draft.rev, invoices: [] } as unknown as DocState;
     show(ctx, 200, {
       title: `${shape.doc.title} (draft)`,
@@ -1384,7 +1394,11 @@ export function createApp(options: AppOptions) {
   /** A proposal made for the business signed in. Another business's is not there at all. */
   async function proposalOf(ctx: Ctx, id: string) {
     const proposal = await proposals.get(id);
-    if (!proposal || (proposal.owner ?? OWNER) !== ctx.account) throw new HttpError(404, "There is no such proposal.");
+    if (!proposal || (proposal.owner ?? OWNER) !== ctx.account) {
+      // Most often: signed in with another address than the one the assistant was connected with.
+      const as = ctx.account && ctx.account !== OWNER ? (await options.accounts?.get(ctx.account))?.email : undefined;
+      throw new HttpError(404, as ? `There is no such proposal for ${as}. If your assistant was connected with another email, sign out and sign in with that one.` : "There is no such proposal.");
+    }
     return proposal;
   }
 
@@ -1530,18 +1544,37 @@ export function createApp(options: AppOptions) {
     });
   }
 
-  // Someone sent to sign in on the way to connecting an assistant goes on to
-  // that page afterwards. Where they were headed waits in their browser.
+  // Someone sent to sign in on the way somewhere (connecting an assistant, a
+  // proposal to send) goes on to that page afterwards. Where they were headed
+  // waits in their browser, which is why the code is typed on the same page.
   const NEXT = "yesdoc_next";
   const nextCookie = (to: string) => `${NEXT}=${encodeURIComponent(to)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${to ? 1800 : 0}${secure ? "; Secure" : ""}`;
-  function signedInAs(ctx: Ctx, account: string) {
+  /** Only this install's own pages, never another site. */
+  const nextOk = (to: string) => /^\/(?:oauth\/authorize\?|business(?:[/?]|$)|live\/)/.test(to) && !/[\\\s]/.test(to);
+  function nextOf(ctx: Ctx): string {
     const kept = new RegExp(`(?:^|;\\s*)${NEXT}=([^;]{1,3000})`).exec(String(ctx.req.headers.cookie ?? ""))?.[1];
     let next = "";
     try {
       next = decodeURIComponent(kept ?? "");
     } catch {}
-    if (!next.startsWith("/oauth/authorize?")) return redirect(ctx, "/business", sessionCookie(account));
-    redirect(ctx, next, { "Set-Cookie": [sessionCookie(account)["Set-Cookie"], nextCookie("")] });
+    return nextOk(next) ? next : "";
+  }
+  /** An assistant asking to connect, when that is where this person was headed. */
+  async function connectingOf(ctx: Ctx): Promise<ConnectRequest | undefined> {
+    const next = nextOf(ctx);
+    if (!oauth || !next.startsWith("/oauth/authorize?")) return undefined;
+    const read_ = await oauth.connect(new URLSearchParams(next.slice("/oauth/authorize?".length)));
+    return "request" in read_ ? read_.request : undefined;
+  }
+  /** Signs in and goes on to where they were headed. `allowing`: they signed in on a page that
+   * named the assistant asking to connect and said signing in allows it, so it is allowed. */
+  async function signedInAs(ctx: Ctx, account: string, allowing = false) {
+    const next = nextOf(ctx);
+    if (!next) return redirect(ctx, "/business", sessionCookie(account));
+    const cookies = { "Set-Cookie": [sessionCookie(account)["Set-Cookie"], nextCookie("")] };
+    const connecting = allowing ? await connectingOf(ctx) : undefined;
+    if (connecting && oauth) return redirect(ctx, await oauth.approve(connecting, account), cookies);
+    redirect(ctx, next, cookies);
   }
 
   // OAuth for the connector: an assistant registers itself, the business
@@ -1604,14 +1637,35 @@ export function createApp(options: AppOptions) {
     show(ctx, 200, { title: "Connect an assistant", side: "business", body: views.connectAssistant({ name: request.client.name, backTo: new URL(request.redirectUri).host, as, fields }) }, { "Content-Security-Policy": csp });
   }
 
-  const signInPage = (ctx: Ctx, status: number, said: { error?: string; sentTo?: string; demoLink?: string } = {}) =>
-    show(ctx, status, { title: "Sign in", side: "business", body: views.signIn({ ...said, byEmail: Boolean(options.accounts) }) });
+  /** The sign-in page. On the way to connecting an assistant it says which one, and that
+   * signing in allows it, so the code is the one step; the page may then leave for the assistant. */
+  async function signInPage(ctx: Ctx, status: number, said: { error?: string; sentTo?: string; demoLink?: string; demoCode?: string } = {}) {
+    const connecting = options.accounts ? await connectingOf(ctx) : undefined;
+    const extra: Record<string, string> = connecting ? { "Content-Security-Policy": HEADERS["Content-Security-Policy"].replace("form-action 'self'", `form-action 'self' ${new URL(connecting.redirectUri).origin}`) } : {};
+    const headedTo = nextOf(ctx);
+    show(
+      ctx,
+      status,
+      {
+        title: "Sign in",
+        side: "business",
+        body: views.signIn({
+          ...said,
+          byEmail: Boolean(options.accounts),
+          connecting: connecting && { name: connecting.client.name, backTo: new URL(connecting.redirectUri).host },
+          sending: headedTo.startsWith("/business/proposed/") || headedTo.startsWith("/live/"),
+        }),
+      },
+      extra,
+    );
+  }
 
   async function signIn(ctx: Ctx) {
     const since = now().getTime() - 60_000;
     while (failedSignIns.length && failedSignIns[0]! < since) failedSignIns.shift();
     if (failedSignIns.length >= SIGN_IN_TRIES_PER_MINUTE) return signInPage(ctx, 429, { error: "Too many wrong keys. Wait a minute, then try again." });
     const body = await form(ctx);
+    if (body.has("code")) return codeSignIn(ctx, body.get("email") ?? "", body.get("code") ?? "", body.get("allowing") === "1");
     if (body.has("email")) return emailSignIn(ctx, body.get("email") ?? "");
     const key = body.get("key") ?? "";
     const reviewer = options.reviewer;
@@ -1626,7 +1680,26 @@ export function createApp(options: AppOptions) {
     signedInAs(ctx, OWNER);
   }
 
-  /** Emails a sign-in link. The page says the same whether or not the address has an account. */
+  /** What a typed code is kept as: tied to its address, so the same digits mean nothing for another. */
+  const codeHash = (email: string, code: string) => hashOf(`signin-code:${email}:${code}`);
+
+  /** The code from the email, typed on the page that asked for it. */
+  async function codeSignIn(ctx: Ctx, typed: string, code: string, allowing: boolean) {
+    const accounts = options.accounts;
+    if (!accounts) throw new HttpError(404, "There is no such page.");
+    const email = normalEmail(typed);
+    const digits = code.replace(/[\s-]/g, "");
+    if (!/^\d{6}$/.test(digits)) return signInPage(ctx, 400, { sentTo: email, error: "The code is the 6 digits in the email." });
+    const at = now().toISOString();
+    if (!(await accounts.useCode(email, codeHash(email, digits), at))) {
+      failedSignIns.push(now().getTime());
+      return signInPage(ctx, 400, { sentTo: email, error: "That code isn't right, or it has run out. Check the newest email, or ask for a new code." });
+    }
+    const account = await accounts.ensure({ id: randomBytes(16).toString("base64url"), email, createdAt: at });
+    return signedInAs(ctx, account.id, allowing);
+  }
+
+  /** Emails a sign-in code, and a link for the same thing. The page says the same whether or not the address has an account. */
   async function emailSignIn(ctx: Ctx, typed: string) {
     const accounts = options.accounts;
     if (!accounts) throw new HttpError(404, "There is no such page.");
@@ -1635,25 +1708,36 @@ export function createApp(options: AppOptions) {
     const at = now();
     const hourAgo = new Date(at.getTime() - HOUR).toISOString();
     if ((await accounts.countLinksSince(hourAgo, email)) >= SIGN_IN_LINKS_PER_ADDRESS_PER_HOUR || (await accounts.countLinksSince(hourAgo)) >= SIGN_IN_LINKS_PER_HOUR)
-      return signInPage(ctx, 429, { error: "Too many sign-in links were asked for. Use the one already sent, or try again in an hour." });
+      return signInPage(ctx, 429, { error: "Too many sign-in codes were asked for. Use the newest one already sent, or try again in an hour." });
     const token = randomBytes(16).toString("base64url");
-    await accounts.putLink({ hash: hashOf(token), email, createdAt: at.toISOString(), expiresAt: new Date(at.getTime() + SIGN_IN_LINK_MS).toISOString() });
+    const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+    const spaced = `${code.slice(0, 3)} ${code.slice(3)}`;
+    await accounts.putLink({ hash: hashOf(token), email, createdAt: at.toISOString(), expiresAt: new Date(at.getTime() + SIGN_IN_LINK_MS).toISOString(), code: codeHash(email, code) });
     const link = `${publicUrl}/business/signin/${token}`;
-    // With no mailer, demo mode shows the link on screen, as it does codes.
+    // With no mailer, demo mode shows the code and link on screen, as it does signing codes.
     if (!options.links) {
-      if (!options.demo) throw new HttpError(503, "This install can't send email, so it can't send a sign-in link.");
-      return signInPage(ctx, 200, { sentTo: email, demoLink: link });
+      if (!options.demo) throw new HttpError(503, "This install can't send email, so it can't send a sign-in code.");
+      return signInPage(ctx, 200, { sentTo: email, demoLink: link, demoCode: spaced });
     }
     try {
       await options.links.mailer.send({
         from: options.links.from,
         to: email,
-        subject: "Your yesdoc sign-in link",
-        text: ["Open this link to sign in to yesdoc:", "", link, "", "It works once, for 15 minutes. If you did not ask for it, ignore this email: nobody can sign in without it."].join("\n"),
+        // The code is in the subject, so it can be read off the notification without opening the email.
+        subject: `${spaced} is your YesDoc code`,
+        text: [
+          `Your YesDoc sign-in code is ${spaced}`,
+          "",
+          "Type it on the page that asked for it. Or open this link to sign in here instead:",
+          "",
+          link,
+          "",
+          "Both work once, for 15 minutes. If you did not ask for this, ignore it: nobody can sign in without it.",
+        ].join("\n"),
       });
     } catch (error) {
-      log(`A sign-in link could not be emailed: ${(error as Error)?.message ?? error}`);
-      return signInPage(ctx, 502, { error: "The sign-in link could not be sent. Try again in a moment." });
+      log(`A sign-in code could not be emailed: ${(error as Error)?.message ?? error}`);
+      return signInPage(ctx, 502, { error: "The sign-in code could not be sent. Try again in a moment." });
     }
     signInPage(ctx, 200, { sentTo: email });
   }
@@ -2144,7 +2228,8 @@ export function createApp(options: AppOptions) {
     if ((m = at(`/business/signin/(${TOKEN})`))) return linkSignIn(ctx, m[1]!, method === "POST");
     if (path.startsWith("/business")) {
       if (!ctx.signedIn) {
-        if (method === "GET") return redirect(ctx, "/business/signin");
+        const headed = `${path}${url.search}`.slice(0, 2500);
+        if (method === "GET") return redirect(ctx, "/business/signin", path === "/business" ? {} : { "Set-Cookie": nextCookie(nextOk(headed) ? headed : "") });
         throw new HttpError(403, "Sign in as the business first.");
       }
       if (path === "/business/signout" && method === "POST")

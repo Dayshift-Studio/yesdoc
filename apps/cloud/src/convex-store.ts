@@ -155,9 +155,10 @@ export class ConvexStore implements Store {
     return {
       get: async (id) => (await this.ask<Account | null>("getAccount", { id })) ?? undefined,
       ensure: ({ id, email, createdAt }) => this.tell<Account>("ensureAccount", { fresh: { id, email, createdAt } }),
-      putLink: async ({ hash, email, createdAt, expiresAt }) => void (await this.tell("putSignInLink", { link: { hash, email, createdAt, expiresAt } })),
+      putLink: async ({ hash, email, createdAt, expiresAt, code }) => void (await this.tell("putSignInLink", { link: lean({ hash, email, createdAt, expiresAt, code }) })),
       peekLink: async (hash, now) => (await this.ask<string | null>("peekSignInLink", { hash, now })) ?? undefined,
       useLink: async (hash, now) => (await this.tell<string | null>("useSignInLink", { hash, now })) ?? undefined,
+      useCode: (email, code, now) => this.tell<boolean>("useSignInCode", { email, code, now }),
       countLinksSince: (since, email) => this.ask<number>("countSignInLinks", lean({ since, email })),
     };
   }

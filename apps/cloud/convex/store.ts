@@ -285,7 +285,7 @@ export const ensureAccount = mutation({
 });
 
 export const putSignInLink = mutation({
-  args: { key: v.string(), link: v.object({ hash: v.string(), email: v.string(), createdAt: v.string(), expiresAt: v.string() }) },
+  args: { key: v.string(), link: v.object({ hash: v.string(), email: v.string(), createdAt: v.string(), expiresAt: v.string(), code: v.optional(v.string()) }) },
   handler: async (ctx, { key, link }) => {
     guard(key);
     await ctx.db.insert("hostSignInLinks", { ...link, used: false });
@@ -317,6 +317,33 @@ export const useSignInLink = mutation({
     if (!link || link.used || link.expiresAt < now) return null;
     await ctx.db.patch(link._id, { used: true });
     return link.email;
+  },
+});
+
+/** As CODE_TRIES in the demo host's accounts. */
+const CODE_TRIES = 5;
+
+/** Tries a code against the newest email still open for an address. One step, so a code signs in once
+ * and the wrong tries are counted exactly. */
+export const useSignInCode = mutation({
+  args: { key: v.string(), email: v.string(), code: v.string(), now: v.string() },
+  handler: async (ctx, { key, email, code, now }) => {
+    guard(key);
+    // An address gets at most a few emails an hour, so the newest few hold the open one.
+    const recent = await ctx.db
+      .query("hostSignInLinks")
+      .withIndex("by_email", (q) => q.eq("email", email))
+      .order("desc")
+      .take(20);
+    const open = recent.find((link) => link.code && !link.used && link.expiresAt >= now);
+    if (!open) return false;
+    if (open.code === code) {
+      await ctx.db.patch(open._id, { used: true });
+      return true;
+    }
+    const misses = (open.misses ?? 0) + 1;
+    await ctx.db.patch(open._id, { misses, used: misses >= CODE_TRIES });
+    return false;
   },
 });
 
