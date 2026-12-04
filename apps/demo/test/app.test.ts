@@ -897,7 +897,7 @@ test("the connector: an assistant reads and proposes over MCP, and only a person
   assert.equal(((await bad.json()) as any).error.code, -32700);
 
   const tools = (await rpc("tools/list")).body.result.tools.map((entry: any) => entry.name);
-  assert.deepEqual(tools, ["start_draft", "edit_draft", "read_draft", "show_on_screen", "upload_form", "set_places", "get_schema", "check_document", "propose_document", "propose_revision", "list_documents", "get_document", "try_answers"]);
+  assert.deepEqual(tools, ["start_draft", "edit_draft", "read_draft", "add_from_words", "show_on_screen", "upload_form", "set_places", "get_schema", "check_document", "propose_document", "propose_revision", "list_documents", "get_document", "try_answers"]);
   assert.ok(!tools.some((name: string) => /send|sign/.test(name)));
 
   // Where the chat can draw, the document tools point at one preview page, served as a resource.
@@ -905,7 +905,7 @@ test("the connector: an assistant reads and proposes over MCP, and only a person
   for (const entry of listed0)
     assert.match(
       entry._meta?.ui?.resourceUri ?? "none",
-      ["start_draft", "edit_draft", "read_draft", "upload_form", "set_places", "check_document", "propose_document", "propose_revision"].includes(entry.name) ? /^ui:\/\/yesdoc\/preview-[0-9a-f]{10}\.html$/ : ["get_document", "try_answers"].includes(entry.name) ? /^ui:\/\/yesdoc\/agreement-[0-9a-f]{10}\.html$/ : /^none$/,
+      ["start_draft", "edit_draft", "read_draft", "add_from_words", "upload_form", "set_places", "check_document", "propose_document", "propose_revision"].includes(entry.name) ? /^ui:\/\/yesdoc\/preview-[0-9a-f]{10}\.html$/ : ["get_document", "try_answers"].includes(entry.name) ? /^ui:\/\/yesdoc\/agreement-[0-9a-f]{10}\.html$/ : /^none$/,
       entry.name,
     );
   // The address carries a mark of the page, so a chat fetches a changed page again; older addresses still answer.
@@ -1718,4 +1718,51 @@ test("on a call, the person opens /show, reads the code to their agent, and the 
   assert.equal(await other.point("123456", "2026-12-01T17:30:00Z", "d3", "a"), true);
   // An unknown screen is not there.
   assert.equal((await get(`/show/${"x".repeat(22)}.json`)).status, 404);
+});
+
+test("the screen listens to the call and sketches what's still to come; the agent adds parts from the person's own words", async (t) => {
+  const { createSketcher } = await import("../src/sketch.ts");
+  const { base, get } = await start(t, { sketcher: createSketcher() });
+  const tool = async (name: string, args: unknown) => {
+    const response = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
+    return ((await response.json()) as any).result;
+  };
+  const heard = (token: string, text: string) => fetch(`${base}/show/${token}/heard`, { method: "POST", headers: { accept: "application/json" }, body: new URLSearchParams({ text }) });
+  const at = (await get("/show")).headers.get("location")!;
+  const token = at.slice("/show/".length);
+  const page = await (await get(at)).text();
+  assert.match(page, /id="screen-listen"/);
+  assert.match(page, /Your words aren't kept/);
+  const code = /aria-label="Code ([\d ]{11})"/.exec(page)![1]!.replace(/ /g, "");
+  // Nothing on the screen yet: nothing to sketch onto.
+  assert.equal((await heard(token, "wedding photos")).status, 409);
+
+  const words = "Wedding photos for Sarah, three packages from $2,500 to $6,000, 30% deposit to hold the date, album as an extra";
+  const draftId = (await tool("start_draft", { fields: { title: "Wedding photography", from: { name: "Half Light" }, to: { name: "Sarah" }, currency: "USD" } })).structuredContent.draftId;
+  await tool("show_on_screen", { draftId, code });
+  // An empty draft: the whole sketch.
+  const first = (await (await heard(token, words)).json()) as any;
+  assert.ok(["price", "pay", "extras"].every((key) => first.sections.some((one: any) => one.key === key)), JSON.stringify(first.sections.map((one: any) => one.key)));
+  assert.match(first.title, /Photography/);
+
+  // The agent passes the same words on: the parts it's sure of go on the draft, worked out by code.
+  const added = await tool("add_from_words", { draftId, said: words });
+  assert.equal(added.isError, undefined, added.content[0].text);
+  assert.ok(added.structuredContent.heard.added.includes("price"));
+  assert.match(added.structuredContent.say, /^Started Wedding photography for Sarah, with /, "the agent's own title stays");
+  // Said again, nothing new is added.
+  const again = await tool("add_from_words", { draftId, said: words });
+  assert.deepEqual(again.structuredContent.heard.added, []);
+  assert.match(again.content[0].text, /Nothing new to add/);
+
+  // Now the screen sketches only what the draft still lacks, under it, with no title of its own.
+  const later = (await (await heard(token, `${words}. Oh and no refunds inside 60 days`)).json()) as any;
+  assert.equal(later.title, "");
+  assert.deepEqual(later.sections.filter((one: any) => added.structuredContent.heard.added.includes(one.key)), []);
+  assert.match(await (await get(`/live/${draftId}`)).text(), /class="sketch sketch-after" data-sketch/);
+  // Its listening is capped per screen.
+  const { memoryScreens } = await import("../src/screens.ts");
+  const screens = memoryScreens();
+  await screens.open({ token: "s".repeat(22), code: "222222", at: "2026-12-04T00:00:00Z" }, "2026-12-03T23:30:00Z");
+  assert.deepEqual([await screens.tally("s".repeat(22), 2), await screens.tally("s".repeat(22), 2), await screens.tally("s".repeat(22), 2)], [true, true, false]);
 });

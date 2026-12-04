@@ -950,6 +950,21 @@ export const getScreen = query({
       .query("hostScreens")
       .withIndex("by_token", (q) => q.eq("token", token))
       .unique();
-    return row ? { token: row.token, code: row.code, at: row.createdAt, ...(row.draftId ? { draftId: row.draftId } : {}), ...(row.owner ? { owner: row.owner } : {}) } : null;
+    return row ? { token: row.token, code: row.code, at: row.createdAt, ...(row.draftId ? { draftId: row.draftId } : {}), ...(row.owner ? { owner: row.owner } : {}), heard: row.heard ?? 0 } : null;
+  },
+});
+
+/** Counts one reading of what a screen heard on a call, up to `max`: one transaction. */
+export const tallyScreen = mutation({
+  args: { key: v.string(), token: v.string(), max: v.number() },
+  handler: async (ctx, { key, token, max }) => {
+    guard(key);
+    const row = await ctx.db
+      .query("hostScreens")
+      .withIndex("by_token", (q) => q.eq("token", token))
+      .unique();
+    if (!row || (row.heard ?? 0) >= max) return false;
+    await ctx.db.patch(row._id, { heard: (row.heard ?? 0) + 1 });
+    return true;
   },
 });
