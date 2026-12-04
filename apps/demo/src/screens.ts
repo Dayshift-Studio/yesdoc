@@ -18,6 +18,8 @@ export type Screen = {
   draftId?: string;
   /** Whose agent pointed it: only they can move it after. */
   owner?: string;
+  /** How many times the screen has read out what it heard on the call. */
+  heard?: number;
 };
 
 export interface Screens {
@@ -26,12 +28,16 @@ export interface Screens {
   /** Shows a draft on the screen with this code opened since `since`, if no one else's agent holds it. One step: the check and the write can't be split. */
   point(code: string, since: string, draftId: string, owner: string): Promise<boolean>;
   get(token: string): Promise<Screen | undefined>;
+  /** Counts one reading of what the screen heard. False once it has had `max`: the check and the count are one step. */
+  tally(token: string, max: number): Promise<boolean>;
 }
 
 /** How long a screen's code can be given to an agent. */
 export const SCREEN_MINUTES = 30;
 /** Screens one address may open in an hour, so codes can't be used up. */
 export const SCREENS_AN_HOUR = 30;
+/** Readings of what one screen hears on a call: about 40 minutes of talking, read every couple of seconds. */
+export const HEARD_A_SCREEN = 1200;
 
 export function memoryScreens(): Screens {
   const all = new Map<string, Screen>();
@@ -49,6 +55,12 @@ export function memoryScreens(): Screens {
       return true;
     },
     get: async (token) => (all.has(token) ? { ...all.get(token)! } : undefined),
+    async tally(token, max) {
+      const found = all.get(token);
+      if (!found || (found.heard ?? 0) >= max) return false;
+      found.heard = (found.heard ?? 0) + 1;
+      return true;
+    },
   };
 }
 
@@ -56,8 +68,10 @@ export function memoryScreens(): Screens {
 export function sqliteScreens(db: DatabaseSync): Screens {
   db.exec("CREATE TABLE IF NOT EXISTS host_screens (token TEXT PRIMARY KEY, code TEXT NOT NULL, created_at TEXT NOT NULL, draft_id TEXT, owner TEXT) STRICT");
   db.exec("CREATE INDEX IF NOT EXISTS host_screens_code ON host_screens (code, created_at)");
+  // Added after the table first shipped.
+  if (!(db.prepare("PRAGMA table_info(host_screens)").all() as { name: string }[]).some((column) => column.name === "heard")) db.exec("ALTER TABLE host_screens ADD COLUMN heard INTEGER NOT NULL DEFAULT 0");
   const read = (row: Record<string, unknown> | undefined): Screen | undefined =>
-    row ? { token: String(row.token), code: String(row.code), at: String(row.created_at), ...(row.draft_id ? { draftId: String(row.draft_id) } : {}), ...(row.owner ? { owner: String(row.owner) } : {}) } : undefined;
+    row ? { token: String(row.token), code: String(row.code), at: String(row.created_at), ...(row.draft_id ? { draftId: String(row.draft_id) } : {}), ...(row.owner ? { owner: String(row.owner) } : {}), heard: Number(row.heard ?? 0) } : undefined;
   return {
     async open(screen, since) {
       return (
@@ -74,5 +88,6 @@ export function sqliteScreens(db: DatabaseSync): Screens {
       );
     },
     get: async (token) => read(db.prepare("SELECT * FROM host_screens WHERE token = ?").get(token) as Record<string, unknown> | undefined),
+    tally: async (token, max) => db.prepare("UPDATE host_screens SET heard = heard + 1 WHERE token = ? AND heard < ?").run(token, max).changes > 0,
   };
 }

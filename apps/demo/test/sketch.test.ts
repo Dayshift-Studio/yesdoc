@@ -4,7 +4,7 @@ import test from "node:test";
 import { BLOCKS, FAMILIES, blockById, familyQuestions } from "@yesdoc/core";
 import { applyMoves, check, draftShape } from "@yesdoc/schema";
 
-import { createSketcher, detailQuestions, factsOf, QUESTIONS, readByRule, seedMoves, SHOW, sketchFrom, sketchNote } from "../src/sketch.ts";
+import { createSketcher, detailQuestions, factsOf, movesFrom, QUESTIONS, readByRule, seedMoves, SHOW, sketchFrom, sketchNote, stillToCome } from "../src/sketch.ts";
 
 const BRIEF = "Wedding photos for Sarah and Tom, three packages from $2,500 to $6,000, 30% deposit to hold the date, album as an extra, no refunds inside 60 days";
 
@@ -183,4 +183,29 @@ test("the words people use come through: names, stages, balance timing, cancel t
   // An extra nobody mentioned stays hidden even when the reading leans to one.
   const sketch = sketchFrom("three packages, 2500, 4000, 6000", { kind: { choice: "photography", probability: 1 }, price: { choice: "tiers", probability: 1 }, extras: { choice: "add-ons", probability: 0.9 } }, true);
   assert.ok(sketch.sections.find((section) => section.key === "extras")!.p < SHOW);
+});
+
+test("on a call, only what the draft doesn't have yet is sketched or added from the words", async () => {
+  const sketch = await createSketcher().read(BRIEF);
+  const keys = sketch.sections.map((one) => one.key);
+  assert.ok(keys.includes("price") && keys.includes("pay") && keys.includes("extras"), keys.join());
+  // An empty draft: all of it, title and all.
+  assert.deepEqual(stillToCome(sketch, { parts: [] }).sections.map((one) => one.key), keys);
+  const fresh = movesFrom(sketch, { parts: [] });
+  assert.equal(fresh.moves[0]!.op, "set_doc");
+  assert.ok(fresh.keys.includes("price"));
+  // The agent already priced it with its own ids, and has a payment schedule: those aren't sketched again.
+  const begun = { title: "Wedding photography", parts: [
+    { kind: "lines", id: "pkgs", items: [{ id: "full", text: "Full day", qty: 1, unitCents: 600000 }] },
+    { kind: "schedule", id: "money", steps: [{ id: "all", text: "In full", rest: true }] },
+  ] } as const;
+  const left = stillToCome(sketch, begun as any).sections.map((one) => one.key);
+  assert.ok(!left.includes("price") && !left.includes("pay"), left.join());
+  assert.ok(left.includes("extras"), "an optional extra isn't covered by a fixed line");
+  const added = movesFrom(sketch, begun as any);
+  assert.ok(added.moves.every((move) => move.op === "add_part" || (move.op === "set_doc" && !("title" in (move.fields ?? {})))), "a draft with a title keeps it");
+  assert.deepEqual(added.keys, left.filter((key) => sketch.sections.find((one) => one.key === key)!.p >= SHOW));
+  const got = applyMoves(begun as any, added.moves);
+  assert.ok("draft" in got);
+  assert.equal(draftShape(got.draft, { date: "2026-12-04" }).doc.parts.filter((part) => part.kind === "schedule").length, 1);
 });
