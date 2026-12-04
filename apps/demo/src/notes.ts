@@ -28,7 +28,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
-import { answersOf, sayTime, changes, consent, maskEmail, nextSays, stillToSign, YesdocError, type Answers, type Doc, type Problem, type SigningService } from "@yesdoc/core";
+import { answersOf, sayTime, sayWhere, changes, consent, maskEmail, nextSays, stillToSign, YesdocError, type Answers, type Doc, type Problem, type SigningService } from "@yesdoc/core";
 import { aimedAtAssistant, room } from "@yesdoc/schema";
 
 export { aimedAtAssistant };
@@ -813,6 +813,8 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       const view = await tried(at.docId, given, "reader", at.key);
       if (view.closed) return said(view.closed, { ok: true, view });
       const total = view.totals?.find((row) => row.total)?.value;
+      // On a voice call nobody sees the card: what to say, worked out from the agreement, so the numbers heard are the page's.
+      const voice = sayWhere((await service.doc(at.docId)).doc, view.answers);
       return said(
         [
           `With these answers${total ? ` the total is ${total}` : ""}. Nothing is kept: this is a try.`,
@@ -823,8 +825,10 @@ export function createReaderNotes(options: ReaderNotesOptions) {
           ...(view.toTick ? [`On the page there ${view.toTick === 1 ? "is 1 statement" : `are ${view.toTick} statements`} for your person to read and tick themselves.`] : []),
           "",
           `For your person to make these answers count, they sign themselves: in the agreement where your host draws it, or on the page at this link: ${view.signUrl}`,
+          "",
+          `If you are talking with your person (a voice call), say \`spoken.say\` and then ask \`spoken.ask\`, as written: they are worked out from the agreement, so don't do the sums yourself. Say: ${voice.say}${voice.ask ? ` Ask next: ${voice.ask}` : ""}`,
         ].join("\n"),
-        { ok: true, view },
+        { ok: true, view, spoken: { say: voice.say, ...(voice.ask ? { ask: voice.ask, about: voice.open[0]!.at, answerAs: voice.open[0]!.answer, ...(voice.open[0]!.options ? { options: voice.open[0]!.options } : {}) } : {}), stillOpen: voice.open.length } },
       );
     }
     if (name === "write_out_change") {

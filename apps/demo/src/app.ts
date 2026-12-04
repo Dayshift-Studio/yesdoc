@@ -55,6 +55,7 @@ import {
   type SigningService,
   type Store,
   sayTime,
+  type Decide,
 } from "@yesdoc/core";
 
 import { agentsMd, llmsTxt, robotsTxt, SCHEMA_ID, skillMd } from "./agents.ts";
@@ -84,6 +85,7 @@ import type { WaitingSends } from "./sends.ts";
 import { guideMd, guidePage, guides, guidesIndex, sitemapXml } from "./guides.ts";
 import { sitePage } from "./site.ts";
 import * as views from "./views.ts";
+import { businessCallPage, businessHello, businessStep, cleanCall, clientCallPage, clientStep } from "./voice.ts";
 import { memoryPlainReads, plainReads, type PlainRead, type PlainReader, type PlainReads } from "./plain-read.ts";
 
 export type AppOptions = {
@@ -104,6 +106,8 @@ export type AppOptions = {
   drafts?: Drafts;
   /** YesDoc's own chat that builds a draft, beside it. Without it, drafts are built from Claude or ChatGPT only. */
   assistant?: Assistant;
+  /** Jev: on a voice call, decides which of the answers an agreement allows the caller meant. Without it, rules do. */
+  decide?: Decide;
   /** Lays the agreement out while the person is still typing what it is for, before the chat's model is asked. */
   sketcher?: Sketcher;
   /** Notes a reader's own assistant left for them. Private to the reader. */
@@ -187,6 +191,7 @@ export const STATIC: Record<string, string> = {
   "form.js": "text/javascript; charset=utf-8",
   "draft.js": "text/javascript; charset=utf-8",
   "build.js": "text/javascript; charset=utf-8",
+  "voice.js": "text/javascript; charset=utf-8",
   "plain-read.js": "text/javascript; charset=utf-8",
   "icon.svg": "image/svg+xml",
 };
@@ -554,13 +559,13 @@ export function createApp(options: AppOptions) {
       body: views.buildPage({ id, title: draft.input.title, chat: draft.chat ?? [], on: Boolean(options.assistant), error, proposalId: draft.proposalId, ready: left === 0, left, sketch: Boolean(options.sketcher) && !(draft.input.parts ?? []).length }),
     });
   }
-  async function startBuild(ctx: Ctx) {
+  async function startBuild(ctx: Ctx, by: "build" | "voice" = "build") {
     await form(ctx);
     const since = new Date(now().getTime() - 86_400_000).toISOString();
     if ((await drafts.countSince(ctx.account!, since)) >= MAX_DRAFTS_A_DAY) throw new HttpError(429, "That's a lot of drafts for one day. Keep going with one you have.");
     const draft: Draft = { id: randomBytes(16).toString("base64url"), owner: ctx.account!, rev: 1, input: { parts: [] }, lit: [], answers: {}, at: now().toISOString(), chat: [] };
     await drafts.add(draft);
-    return redirect(ctx, `/business/build/${draft.id}`);
+    return redirect(ctx, `/business/${by}/${draft.id}`);
   }
   async function sayToBuild(ctx: Ctx, id: string) {
     const wantsJson = String(ctx.req.headers.accept ?? "").includes("application/json");
@@ -605,6 +610,50 @@ export function createApp(options: AppOptions) {
     if (!wantsJson) return redirect(ctx, `/business/build/${id}`);
     const left = draftShape(turn.draft.input, { date: today() }).problems.length;
     return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ reply: turn.reply, rev: turn.draft.rev, changed: turn.changed.map((one) => one.say), ready: left === 0, left, title: turn.draft.input.title ?? "" }));
+  }
+  // YesDoc over a voice call: the business builds by talking, the client is walked through by voice.
+  async function jsonBody(ctx: Ctx): Promise<Record<string, unknown>> {
+    try {
+      const parsed: unknown = JSON.parse((await read(ctx, 64 * 1024)).toString("utf8"));
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+    } catch {
+      throw new HttpError(400, "Send JSON.");
+    }
+  }
+  const asJsonReply = (ctx: Ctx, status: number, body: unknown) => send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body));
+  async function voiceBuildPage(ctx: Ctx, id: string) {
+    const draft = await myDraft(ctx, id);
+    const left = draftShape(draft.input, { date: today() }).problems.length;
+    show(ctx, 200, { title: draft.input.title ? `${draft.input.title} (by voice)` : "Build it by voice", side: "business", bare: true, scripts: ["/static/voice.js"], body: businessCallPage({ id, title: draft.input.title, on: Boolean(options.assistant), ready: left === 0, proposalId: draft.proposalId }) });
+  }
+  async function voiceBuildSay(ctx: Ctx, id: string) {
+    const body = await jsonBody(ctx);
+    const draft = await myDraft(ctx, id);
+    if (body.hello === true) return asJsonReply(ctx, 200, { say: [businessHello(draft, today())], rev: draft.rev });
+    if (!options.assistant) return asJsonReply(ctx, 503, { error: "This install has no model for building yet." });
+    const text = typeof body.text === "string" ? body.text.trim() : "";
+    if (!text) return asJsonReply(ctx, 400, { error: "Say something first." });
+    try {
+      return asJsonReply(ctx, 200, await businessStep(options.assistant, drafts, draft, text, today()));
+    } catch (problem) {
+      log(`The voice build's model failed: ${problem instanceof Error ? problem.message : String(problem)}`);
+      return asJsonReply(ctx, 502, { error: "The builder couldn't answer just now. Say it again in a moment." });
+    }
+  }
+  async function voiceCallPage(ctx: Ctx, docId: string) {
+    const { doc } = await service.doc(docId);
+    const view = await readerNotes.tried(docId);
+    show(ctx, 200, { title: `${doc.title} (by voice)`, side: "signer", bare: true, scripts: ["/static/voice.js"], body: clientCallPage({ docId, title: doc.title, from: doc.from.name, signUrl: view.signUrl, closed: view.closed }) });
+  }
+  async function voiceCallNext(ctx: Ctx, docId: string) {
+    const body = await jsonBody(ctx);
+    const { doc } = await service.doc(docId);
+    const first = await readerNotes.tried(docId);
+    if (first.closed) return asJsonReply(ctx, 200, { say: [first.closed], answers: {}, skipped: [], signUrl: first.signUrl, done: true });
+    const call = cleanCall(doc, body);
+    const step = await clientStep(doc, { ...call, ...(typeof body.at === "string" ? { at: body.at } : {}), ...(typeof body.said === "string" ? { said: body.said } : {}) }, { today: today(), decide: options.decide });
+    const view = await readerNotes.tried(docId, step.answers);
+    return asJsonReply(ctx, 200, { ...step, signUrl: view.signUrl });
   }
   // What the words so far lay out, while the person is still typing. Nothing is kept: the draft only changes when they press Enter.
   async function sketchBuild(ctx: Ctx, id: string) {
@@ -2033,6 +2082,8 @@ export function createApp(options: AppOptions) {
     // Open to anyone holding the document's link.
     if ((m = at(`/d/(${DOC_ID})`)) && method === "GET") return live(ctx, m[1]!);
     if ((m = at(`/d/(${DOC_ID})/doc\\.json`)) && method === "GET") return asData(ctx, m[1]!);
+    if ((m = at(`/d/(${DOC_ID})/voice`)) && method === "GET") return voiceCallPage(ctx, m[1]!);
+    if ((m = at(`/d/(${DOC_ID})/voice/next`)) && method === "POST") return voiceCallNext(ctx, m[1]!);
     if ((m = at(`/d/(${DOC_ID})/plain-read\\.json`)) && method === "GET") return plainReadJson(ctx, (await service.doc(m[1]!)).doc);
     if ((m = at(`/d/(${DOC_ID})/ask`))) {
       if (method === "POST") return askStep(ctx, m[1]!);
@@ -2126,6 +2177,9 @@ export function createApp(options: AppOptions) {
       if ((m = at(`/business/build/(${DOC_ID})/say`)) && method === "POST") return sayToBuild(ctx, m[1]!);
       if ((m = at(`/business/build/(${DOC_ID})/sketch`)) && method === "POST") return sketchBuild(ctx, m[1]!);
       if ((m = at(`/business/build/(${DOC_ID})/propose`)) && method === "POST") return proposeBuilt(ctx, m[1]!);
+      if (path === "/business/voice" && method === "POST") return startBuild(ctx, "voice");
+      if ((m = at(`/business/voice/(${DOC_ID})`)) && method === "GET") return voiceBuildPage(ctx, m[1]!);
+      if ((m = at(`/business/voice/(${DOC_ID})/say`)) && method === "POST") return voiceBuildSay(ctx, m[1]!);
       if (path === "/business/new") {
         if (method === "POST") return createDoc(ctx);
         if (url.searchParams.has("parts")) return partsPage(ctx, 200, asJson(sampleDoc(today())));

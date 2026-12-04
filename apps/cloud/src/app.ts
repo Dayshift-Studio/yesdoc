@@ -69,6 +69,7 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
     proposals: store.proposals(),
     drafts: store.drafts(),
     assistant: assistantFromEnv(env),
+    decide: decideFromEnv(env),
     sketcher: sketcherFromEnv(env),
     readerNotes: store.readerNotes(),
     plainReader: plainReaderFromEnv(env),

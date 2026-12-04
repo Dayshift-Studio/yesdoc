@@ -828,7 +828,10 @@ export function buildStart(): Html {
   return html`<section class="paper narrow">
     <h1>Build an agreement by talking</h1>
     <p>Say what it's for and the assistant builds it beside the chat, part by part: prices, choices for your client, payments and dates. Click through the choices as it goes. Nothing goes out until you review it and press Send.</p>
-    <form method="post" action="/business/build"><button>Start</button></form>
+    <div class="build-ways">
+      <form method="post" action="/business/build"><button>Start</button></form>
+      <form method="post" action="/business/voice"><button class="quiet">Or say it out loud</button></form>
+    </div>
   </section>`;
 }
 

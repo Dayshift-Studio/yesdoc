@@ -214,6 +214,18 @@ Call \`try_answers\` at \`${publicUrl}/mcp/reader\` with the link and the answer
 
 A try keeps nothing and tells the sender nothing. Statements to accept are never ticked this way. Give your person \`signUrl\`: it opens their page with those answers made, and they read it, tick what it asks and sign there. Where their chat draws the agreement, they can tick and sign right in it instead; that is theirs to do, and nothing you can call does it.
 
+### On a voice call
+
+On a call nobody sees the agreement, so \`try_answers\` also gives back \`spoken\`: \`say\` (what it comes to and what is due first) and \`ask\` (the next thing your person still has to decide, with \`about\`, \`answerAs\` and the \`options\` that answer it). They are worked out from the agreement by code. Say them as written and don't do the sums yourself, so what your person hears is what the page says. Asked what a term means, read that part out word for word before saying anything of your own. They still sign on the page, with a code sent to them; never ask them to read the code to you.
+
+A voice agent that takes remote MCP servers can use this connector as it is. For Grok's voice agent, add it to the session's tools:
+
+\`\`\`json
+{ "type": "mcp", "server_url": "${publicUrl}/mcp/reader", "server_label": "yesdoc", "allowed_tools": ["read_agreement", "try_answers", "write_out_change"] }
+\`\`\`
+
+Your person can also talk an agreement through on YesDoc itself, with no assistant of their own: \`${publicUrl}/d/<id>/voice\`.
+
 ### When your person wants something different
 
 Call \`write_out_change\` at \`${publicUrl}/mcp/reader\` with the link, your person's ask in their words (\`text\`), and \`wanted\`: the whole agreement as read, with the change made. Keep \`from\`, \`to\`, \`signers\` and \`currency\` as they are.
