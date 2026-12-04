@@ -465,7 +465,7 @@ export class SigningService {
     const state = await this.state(docId);
     if (!state.signed) return undefined;
     const doc = await this.revision(docId, state.signed.rev);
-    if (!doc.parts.some((part) => part.kind === "schedule")) return undefined;
+    if (!doc.parts.some((part) => part.kind === "schedule" || part.kind === "term")) return undefined;
     const frozen = await this.version(docId, state.signed.n);
     const kept = new Set(frozen.parts.map((part) => part.id));
     // Dates counted from signing count from the first signature: a change order does not move them.

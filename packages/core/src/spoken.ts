@@ -137,6 +137,8 @@ function contents(doc: Doc): string {
     ...names.slice(0, 3),
     ...(names.length > 3 ? [`${names.length - 3} more ${names.length === 4 ? "line" : "lines"}`] : []),
     ...(doc.parts.some((part) => part.kind === "schedule") ? ["a payment schedule"] : []),
+    ...(doc.parts.some((part) => part.kind === "ladder") ? ["refunds by notice"] : []),
+    ...(doc.parts.some((part) => part.kind === "term") ? ["a term"] : []),
     ...(asks ? [`${asks} ${asks === 1 ? "question" : "questions"} for the client`] : []),
   ];
   if (!has.length) return "";

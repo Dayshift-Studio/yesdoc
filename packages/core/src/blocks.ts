@@ -33,8 +33,8 @@ export type Values = {
   [slot: string]: number | string | number[] | Rung[] | undefined;
 };
 
-/** What a block knows about the agreement around it. */
-export type Context = { kind: string };
+/** What a block knows about the agreement around it: the kind of work, and the id of the date field the client fills in, when there is one. */
+export type Context = { kind: string; dateField?: string };
 
 /** How a block is drawn while it is a sketch: a few shapes cover them all. */
 export type Look =
@@ -305,9 +305,12 @@ export const FAMILIES: Family[] = [
             { label: "Then", value: text(values, "renews") === "yes" ? "renews until either side ends it" : text(values, "renews") === "no" ? "ends" : undefined },
           ],
         }),
-        parts: (values) => [
-          say("when", "text", `Term: ${plural(num(values, "termMonths"), "month")} from signing${text(values, "renews") === "yes" ? ", then it renews month to month until either side ends it" : text(values, "renews") === "no" ? ", then it ends" : `, then ${OPEN}`}.`),
-        ],
+        parts: (values) => {
+          const months = num(values, "termMonths");
+          if (months !== undefined && months >= 1 && months <= 120)
+            return [{ kind: "term", id: "when", title: "Term", months, ...(text(values, "renews") === "yes" ? { renews: true } : {}), ...(num(values, "noticeDays") !== undefined ? { noticeDays: num(values, "noticeDays") } : {}) }];
+          return [say("when", "text", `Term: ${plural(months, "month")} from signing${text(values, "renews") === "yes" ? ", then it renews month to month until either side ends it" : text(values, "renews") === "no" ? ", then it ends" : `, then ${OPEN}`}.`)];
+        },
       },
     ],
   },
@@ -323,7 +326,13 @@ export const FAMILIES: Family[] = [
         title: "Cancelling",
         slots: [{ id: "rungs", type: "days", says: "each step: days of notice and the percent refunded" }],
         look: (values) => ({ look: "ladder", rungs: rungsOf(values) }),
-        parts: (values) => [say("cancel", "text", `Cancelling: what is refunded depends on how far ahead you cancel.\n\n${ladderWords(rungsOf(values))}`)],
+        parts: (values, context) => {
+          // Every step known: a ladder the page can work dates out for. Any step open: words with the gap shown.
+          const rungs = rungsOf(values);
+          const known = rungs.every((rung) => rung.before !== undefined && rung.percent !== undefined) && rungs.some((rung) => rung.before === 0);
+          if (!known) return [say("cancel", "text", `Cancelling: what is refunded depends on how far ahead you cancel.\n\n${ladderWords(rungs)}`)];
+          return [{ kind: "ladder", id: "cancel", title: "Cancelling", ...(context.dateField ? { from: context.dateField } : {}), rungs: rungs.map((rung) => ({ id: `cancel-${rung.before}`, before: rung.before!, percent: rung.percent! })) }];
+        },
       },
       {
         id: "notice",

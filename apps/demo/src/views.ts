@@ -1,7 +1,7 @@
 // The page bodies. Nothing here decides anything: each function draws what
 // the handlers in app.ts hand it.
 
-import { maskEmail, money, sayTime, stillToSign, nextSays, standingSays, stepSays, whenSays, type Answers, type SettledStep, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
+import { maskEmail, money, sayTime, stillToSign, nextSays, standingSays, stepSays, whenSays, ladderSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
 
 import { dollars, draftFields, type Fields } from "./draft-form.ts";
 import type { Proposal } from "./proposals.ts";
@@ -190,6 +190,10 @@ function readOver(part: Doc["parts"][number], currency: string): Html {
       return html`<p>${part.text} <span class="hint">(the reader ticks this before signing)</span></p>`;
     case "schedule":
       return html`<h3>${part.title ?? "Schedule"}</h3><ul>${part.steps.map((step) => html`<li>${stepSays(step, currency)}</li>`)}</ul>`;
+    case "ladder":
+      return html`<h3>${part.title ?? "Cancelling"}</h3><p>${ladderSays(part)}<span class="hint">${part.from ? " (counted back from the date the reader gives)" : ""}</span></p>`;
+    case "term":
+      return html`<h3>${part.title ?? "Term"}</h3><p>${termSays(part)}</p>`;
   }
 }
 
@@ -206,6 +210,38 @@ function scheduleTable(title: string | undefined, steps: SettledStep[], currency
         </li>`,
       )}
     </ol>`;
+}
+
+/** Refunds by notice as the reader sees them: a bar per step, filled to what comes back, with the last day each holds once the date is known. The step that holds today is lit. */
+function ladderView(title: string | undefined, rungs: SettledRung[], mark: (id: string) => Html = () => html``, today = new Date().toISOString().slice(0, 10)): Html {
+  const dated = rungs.some((rung) => rung.until);
+  // Today's step: the first whose last day hasn't passed, or the last step once they all have.
+  const now = dated ? (rungs.find((rung) => rung.until && rung.until >= today) ?? rungs.at(-1))?.id : undefined;
+  const back = (percent: number) => (percent === 100 ? "Full refund" : percent === 0 ? "No refund" : `${percent}% back`);
+  return html`<h3 class="lines-title">${title ?? "Cancelling"}</h3>
+    <ol class="ladder">
+      ${rungs.map(
+        (rung) => html`<li class="rung ${rung.id === now ? "now" : ""}">
+          <span class="rung-back">${back(rung.percent)}${mark(rung.id)}</span>
+          <span class="rung-bar"><i class="p-${Math.round(rung.percent / 10) * 10}"></i></span>
+          <span class="rung-when">${rung.says.replace(/:.*$/, "")}</span>
+          ${rung.until ? html`<span class="rung-until">Cancel by <strong>${rung.until}</strong></span>` : ""}
+          ${rung.id === now ? html`<span class="rung-now">If you cancelled today</span>` : ""}
+        </li>`,
+      )}
+    </ol>`;
+}
+
+/** A term as the reader sees it: how long, and its days as far as they are known. */
+function termView(title: string | undefined, term: SettledTerm, mark: (id: string) => Html = () => html``, id = ""): Html {
+  const length = term.months % 12 === 0 ? `${term.months / 12} ${term.months === 12 ? "year" : "years"}` : `${term.months} ${term.months === 1 ? "month" : "months"}`;
+  return html`<h3 class="lines-title">${title ?? "Term"}${mark(id)}</h3>
+    <dl class="term">
+      <div><dt>Runs for</dt><dd>${length}</dd></div>
+      <div><dt>Starts</dt><dd>${term.starts ?? term.startsSays}</dd></div>
+      <div><dt>${term.renews ? "Then" : "Ends"}</dt><dd>${term.renews ? html`renews for ${length} at a time${term.ends ? html`, first on <strong>${term.ends}</strong>` : ""}` : (term.ends ?? `${length} after it starts`)}</dd></div>
+      ${term.noticeDays !== undefined ? html`<div><dt>Notice</dt><dd>${term.noticeDays} days${term.noticeBy ? html`, by <strong>${term.noticeBy}</strong>` : term.renews ? " before it renews" : ""}</dd></div>` : ""}
+    </dl>`;
 }
 
 /** "Shown only if …", above a part with a "when", on the sender's pages. */
@@ -489,6 +525,14 @@ function preview(doc: Doc, shown: ShownDoc): Html {
         case "schedule": {
           const settled = shown.parts.find((one) => one.id === part.id);
           return scheduleTable(part.title, settled?.kind === "schedule" ? settled.steps : [], doc.currency);
+        }
+        case "ladder": {
+          const settled = shown.parts.find((one) => one.id === part.id);
+          return settled?.kind === "ladder" ? ladderView(part.title, settled.rungs) : html``;
+        }
+        case "term": {
+          const settled = shown.parts.find((one) => one.id === part.id);
+          return settled?.kind === "term" ? termView(part.title, settled.term) : html``;
         }
       }
   }
@@ -1088,6 +1132,14 @@ export function livePage(options: {
         const settled = shown.parts.find((one) => one.id === part.id);
         return html`<div class="schedule ${marks.has(part.id) ? "flagged" : ""}" id="s-${part.id}">${marks.has(part.id) ? html`<p class="flag">${mark(part.id)}</p>` : ""}${scheduleTable(part.title, settled?.kind === "schedule" ? settled.steps : [], currency, mark)}</div>`;
       }
+      case "ladder": {
+        const settled = shown.parts.find((one) => one.id === part.id);
+        return html`<div class="refunds ${marks.has(part.id) ? "flagged" : ""}" id="s-${part.id}">${marks.has(part.id) ? html`<p class="flag">${mark(part.id)}</p>` : ""}${ladderView(part.title, settled?.kind === "ladder" ? settled.rungs : [], mark)}</div>`;
+      }
+      case "term": {
+        const settled = shown.parts.find((one) => one.id === part.id);
+        return html`<div class="term-part ${marks.has(part.id) ? "flagged" : ""}" id="s-${part.id}">${settled?.kind === "term" ? termView(part.title, settled.term, mark, part.id) : ""}</div>`;
+      }
     }
   });
   // A part with notes from the reader's assistant is laid out with them beside it.
@@ -1240,6 +1292,10 @@ function settled(frozen: FrozenDoc, changeHref?: string, changes: Change[] = [])
         </div>`;
       case "schedule":
         return html`<div class="schedule">${scheduleTable(part.title, part.steps, currency, mark)}</div>`;
+      case "ladder":
+        return html`<div class="refunds">${ladderView(part.title, part.rungs, mark)}</div>`;
+      case "term":
+        return html`<div class="term-part">${termView(part.title, part.term, mark, part.id)}</div>`;
     }
   })}`;
 }

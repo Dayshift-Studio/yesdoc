@@ -77,7 +77,21 @@ export type Step = { id: string; text: string; due?: Due; percent?: number; cent
 /** Dates and payments, worked out from the total and the reader's answers. */
 export type SchedulePart = { kind: "schedule"; id: string; title?: string; steps: Step[]; when?: When };
 
-export type Part = HeadingPart | TextPart | NoticePart | LinesPart | ChoicePart | FieldPart | AcknowledgePart | SchedulePart;
+/** One step of a refund ladder: cancelling at least `before` days ahead gets `percent` of what was paid back. */
+export type Rung = { id: string; before: number; percent: number };
+
+/** Refunds by notice: the earlier the reader cancels, the more comes back.
+ * `from` is the id of a date field the days count back from (the event, the
+ * move-in day); with it, each step shows the last day it holds. One step
+ * must have `before` 0: what holds closest to the date. */
+export type LadderPart = { kind: "ladder"; id: string; title?: string; from?: string; rungs: Rung[]; when?: When };
+
+/** How long the agreement runs: `months` from when it starts (on signing
+ * unless `starts` says otherwise), then it ends or, with `renews`, renews for
+ * the same length until either side gives `noticeDays` of notice. */
+export type TermPart = { kind: "term"; id: string; title?: string; months: number; starts?: Due; renews?: boolean; noticeDays?: number; when?: When };
+
+export type Part = HeadingPart | TextPart | NoticePart | LinesPart | ChoicePart | FieldPart | AcknowledgePart | SchedulePart | LadderPart | TermPart;
 
 /** What the sender writes. Nothing here is a total: totals are worked out. */
 export type Doc = {

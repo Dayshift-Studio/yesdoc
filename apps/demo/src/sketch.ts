@@ -338,7 +338,9 @@ export function seedMoves(sketch: Sketch, dismissed: string[] = []): Move[] {
   const kept = sketch.sections.filter((section) => section.p >= SHOW && !off.has(section.key));
   if (!kept.length) return [];
   const moves: Move[] = [{ op: "set_doc", fields: { title: sketch.title, ...(sketch.to ? { to: { name: sketch.to } } : {}) } }];
-  for (const section of kept) for (const part of blockById(section.block)?.parts(sketch.values, { kind: sketch.kind }) ?? []) moves.push({ op: "add_part", part });
+  // A ladder counts back from the client's date when the sketch asks for one.
+  const context = { kind: sketch.kind, ...(kept.some((section) => section.block === "event-date") ? { dateField: "when" } : {}) };
+  for (const section of kept) for (const part of blockById(section.block)?.parts(sketch.values, context) ?? []) moves.push({ op: "add_part", part });
   return moves;
 }
 

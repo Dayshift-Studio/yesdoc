@@ -2,7 +2,7 @@ import { hidden } from "./when.ts";
 import type { Answers, Doc, Item, Part, Problem } from "./types.ts";
 
 export const SCHEMA_VERSION = 1;
-export const PART_KINDS = ["heading", "text", "notice", "lines", "choice", "field", "acknowledge", "schedule"] as const;
+export const PART_KINDS = ["heading", "text", "notice", "lines", "choice", "field", "acknowledge", "schedule", "ladder", "term"] as const;
 
 const ID = /^[A-Za-z0-9._-]{1,64}$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -209,24 +209,46 @@ function part(w: Walk, v: unknown, at: string) {
           if (rest >= 0) w.say(`${sat}.rest`, `Only one step can be "rest": it is what is left of the total.`);
           rest = i;
         }
-        if (w.has(p, "due")) {
-          const d = p.due;
-          const dat = `${sat}.due`;
-          if (isRec(d) && "date" in d) {
-            const c = w.rec(d, dat, `"due"`, ["date"]);
-            if (c) w.date(c, "date", dat);
-          } else if (isRec(d) && "afterSigning" in d) {
-            const c = w.rec(d, dat, `"due"`, ["afterSigning"]);
-            if (c) w.int(c, "afterSigning", dat, 0, 3650);
-          } else if (isRec(d) && "field" in d) {
-            const c = w.rec(d, dat, `"due"`, ["field", "days"]);
-            if (c) {
-              w.id(c, dat, "field");
-              w.int(c, "days", dat, -3650, 3650);
-            }
-          } else w.say(dat, `"due" is { "date": "YYYY-MM-DD" }, { "afterSigning": days } or { "field": "<id of a date field>", "days": days before (negative) or after }.`);
+        if (w.has(p, "due")) due(w, p.due, `${sat}.due`);
+      });
+      break;
+    }
+    case "ladder": {
+      const o = w.rec(v, at, what, ["kind", "id", "rungs"], ["title", "from", "when"])!;
+      w.id(o, at);
+      w.str(o, "title", at);
+      w.id(o, at, "from");
+      whenShape(w, o, at);
+      if (!w.has(o, "rungs")) break;
+      if (!Array.isArray(o.rungs) || o.rungs.length === 0 || o.rungs.length > 8) {
+        w.say(`${at}.rungs`, `"rungs" must be a list of 1 to 8 steps, each with an "id", "before" (days) and "percent" refunded.`);
+        break;
+      }
+      const days = new Set<number>();
+      o.rungs.forEach((r, i) => {
+        const rat = `${at}.rungs[${i}]`;
+        const c = w.rec(r, rat, "A step of a ladder", ["id", "before", "percent"]);
+        if (!c) return;
+        w.id(c, rat);
+        w.int(c, "before", rat, 0, 3650);
+        w.int(c, "percent", rat, 0, 100);
+        if (isInt(c.before)) {
+          if (days.has(c.before)) w.say(`${rat}.before`, `Two steps start ${c.before} days before. Give each step its own number of days.`);
+          days.add(c.before);
         }
       });
+      if (!days.has(0)) w.say(`${at}.rungs`, `One step needs "before": 0: what is refunded when cancelling closest to the date.`);
+      break;
+    }
+    case "term": {
+      const o = w.rec(v, at, what, ["kind", "id", "months"], ["title", "starts", "renews", "noticeDays", "when"])!;
+      w.id(o, at);
+      w.str(o, "title", at);
+      w.int(o, "months", at, 1, 120);
+      w.bool(o, "renews", at);
+      w.int(o, "noticeDays", at, 0, 365);
+      whenShape(w, o, at);
+      if (w.has(o, "starts")) due(w, o.starts, `${at}.starts`);
       break;
     }
     case "field": {
@@ -254,6 +276,23 @@ function part(w: Walk, v: unknown, at: string) {
       break;
     }
   }
+}
+
+/** When something falls due or starts: a date, days after signing, or days from a date field. */
+function due(w: Walk, d: unknown, dat: string) {
+  if (isRec(d) && "date" in d) {
+    const c = w.rec(d, dat, `"due"`, ["date"]);
+    if (c) w.date(c, "date", dat);
+  } else if (isRec(d) && "afterSigning" in d) {
+    const c = w.rec(d, dat, `"due"`, ["afterSigning"]);
+    if (c) w.int(c, "afterSigning", dat, 0, 3650);
+  } else if (isRec(d) && "field" in d) {
+    const c = w.rec(d, dat, `"due"`, ["field", "days"]);
+    if (c) {
+      w.id(c, dat, "field");
+      w.int(c, "days", dat, -3650, 3650);
+    }
+  } else w.say(dat, `"due" is { "date": "YYYY-MM-DD" }, { "afterSigning": days } or { "field": "<id of a date field>", "days": days before (negative) or after }.`);
 }
 
 /** The shape of a part's "when". What it points at is checked in `across`. */
@@ -409,6 +448,11 @@ function across(w: Walk, parts: unknown[]) {
         claim(step.id, `parts[${i}].steps[${j}]`);
         if (isRec(step.due) && typeof step.due.field === "string" && ID.test(step.due.field)) dueFields.push([step.due.field, `parts[${i}].steps[${j}].due.field`]);
       });
+    if (p.kind === "ladder") {
+      if (Array.isArray(p.rungs)) p.rungs.forEach((rung, j) => isRec(rung) && claim(rung.id, `parts[${i}].rungs[${j}]`));
+      if (typeof p.from === "string" && ID.test(p.from)) dueFields.push([p.from, `parts[${i}].from`]);
+    }
+    if (p.kind === "term" && isRec(p.starts) && typeof p.starts.field === "string" && ID.test(p.starts.field)) dueFields.push([p.starts.field, `parts[${i}].starts.field`]);
     if (p.kind === "field" && p.type === "date" && typeof p.id === "string") dateFields.add(p.id);
     if (p.kind === "choice" && typeof p.id === "string" && Array.isArray(p.options))
       questionsAbove.set(p.id, new Set(p.options.flatMap((o) => (isRec(o) && typeof o.id === "string" ? [o.id] : []))));
@@ -426,7 +470,7 @@ function across(w: Walk, parts: unknown[]) {
     });
   });
   for (const [field, at] of dueFields)
-    if (!dateFields.has(field)) w.say(at, `"${field}" is not a date field in this document. A step can fall due from a field of "type": "date".`);
+    if (!dateFields.has(field)) w.say(at, `"${field}" is not a date field in this document. Dates can only count from a field of "type": "date".`);
 }
 
 export function isDoc(value: unknown): value is Doc {

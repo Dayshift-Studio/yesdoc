@@ -178,6 +178,10 @@ export function anchorsOf(doc: Doc): Anchor[] {
         out.push({ id: part.id, partId: part.id, kind: "schedule", label: short(part.title ?? "Schedule") });
         for (const step of part.steps) out.push({ id: step.id, partId: part.id, kind: "line", label: short(step.text) });
         break;
+      case "ladder":
+      case "term":
+        out.push({ id: part.id, partId: part.id, kind: "schedule", label: short(part.title ?? (part.kind === "ladder" ? "Cancelling" : "Term")) });
+        break;
     }
   }
   return out;

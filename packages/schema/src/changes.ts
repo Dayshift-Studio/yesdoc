@@ -3,6 +3,7 @@
 
 import type { Doc, Item, Part } from "./types.ts";
 import { stepSays } from "./schedule.ts";
+import { ladderSays, termSays } from "./terms.ts";
 import { whenSays } from "./when.ts";
 
 const capital = (text: string) => text.replace(/^"?(.)/, (m) => m.toUpperCase());
@@ -48,10 +49,12 @@ const NAMES: Record<Part["kind"], string> = {
   field: "question",
   acknowledge: "statement to tick",
   schedule: "schedule",
+  ladder: "refund ladder",
+  term: "term",
 };
 
 const label = (part: Part) =>
-  q(part.kind === "choice" || part.kind === "field" ? part.ask : part.kind === "lines" ? (part.title ?? "the price list") : part.kind === "schedule" ? (part.title ?? "the schedule") : part.text);
+  q(part.kind === "choice" || part.kind === "field" ? part.ask : part.kind === "lines" ? (part.title ?? "the price list") : part.kind === "schedule" ? (part.title ?? "the schedule") : part.kind === "ladder" ? (part.title ?? "the refunds") : part.kind === "term" ? (part.title ?? "the term") : part.text);
 
 function itemChanges(before: Item, after: Item, currency: string, out: Change[]) {
   const say = (text: string) => out.push({ at: after.id, change: "changed", say: text });
@@ -118,6 +121,21 @@ function partChanges(before: Part, after: Part, out: Change[], doc: Doc) {
         else if (!same(prior, step)) say(`A step in the schedule is now: ${stepSays(step, doc.currency)}. It was: ${stepSays(prior, doc.currency)}.`);
       }
       for (const step of was.steps) if (!now.has(step.id)) say(`Removed from the schedule: ${q(step.text)}.`);
+      break;
+    }
+    case "ladder": {
+      const was = before as typeof after;
+      if ((was.title ?? "") !== (after.title ?? "") && after.title) say(`The refunds are now titled ${q(after.title)}.`);
+      if (!same(was.rungs, after.rungs)) say(`Refunds are now: ${ladderSays(after)}. They were: ${ladderSays(was)}.`);
+      if ((was.from ?? "") !== (after.from ?? "")) say(`The refunds now count back from a different date.`);
+      break;
+    }
+    case "term": {
+      const was = before as typeof after;
+      if ((was.title ?? "") !== (after.title ?? "") && after.title) say(`The term is now titled ${q(after.title)}.`);
+      const { title: _a, when: _w, ...oldRest } = was;
+      const { title: _b, when: _v, ...newRest } = after;
+      if (!same(oldRest, newRest)) say(`The term is now: ${termSays(after)} It was: ${termSays(was)}`);
       break;
     }
     case "field": {

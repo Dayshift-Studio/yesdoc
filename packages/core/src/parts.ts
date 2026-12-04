@@ -2,14 +2,15 @@
 // proposal in `model.ts` is one arrangement of parts: `draftToDoc` turns it
 // into them, and `freezeDoc` works out the same totals `freeze` does.
 
-import { check, checkAnswers, hidden, settleSchedule, type Answers, type SettledStep, type Doc, type Form, type Part, type Problem } from "@yesdoc/schema";
+import { check, checkAnswers, hidden, settleLadder, settleSchedule, settleTerm, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Doc, type Form, type Part, type Problem } from "@yesdoc/schema";
 
 import { fingerprint } from "./canonical.ts";
 import { linesFor, PickError, type Draft, type FrozenLine, type Party, type Picks, type Signer } from "./model.ts";
 
 export type { Answers, Change, Doc, Form, Part, Problem } from "@yesdoc/schema";
 export { changes, check, hidden, settleSchedule, stepSays, whenSays } from "@yesdoc/schema";
-export type { SettledStep } from "@yesdoc/schema";
+export type { SettledRung, SettledStep, SettledTerm } from "@yesdoc/schema";
+export { ladderSays, settleLadder, settleTerm, termSays } from "@yesdoc/schema";
 export type { When } from "@yesdoc/schema";
 
 /** A part as it will be signed: the reader's answers are written in. */
@@ -21,7 +22,11 @@ export type FrozenPart =
   | { kind: "acknowledge"; id: string; text: string; ticked: true }
   /** Dates and payments as they stood for the answers given. A step due
    * "after signing" has no date here: the version is frozen before it is signed. */
-  | { kind: "schedule"; id: string; title?: string; steps: SettledStep[] };
+  | { kind: "schedule"; id: string; title?: string; steps: SettledStep[] }
+  /** Refunds by notice, each step with the last day it holds when the reader gave the date. */
+  | { kind: "ladder"; id: string; title?: string; rungs: SettledRung[] }
+  /** How long it runs, with its days as far as they are known before signing. */
+  | { kind: "term"; id: string; title?: string; term: SettledTerm };
 
 /** One version of a document of parts, as it will be signed. Never changed. */
 export type FrozenDoc = {
@@ -172,6 +177,10 @@ function settle(doc: Doc, answers: Answers, n: number): ShownDoc {
         return { kind: "acknowledge", id: part.id, text: part.text, ticked: answers.ack?.[part.id] === true };
       case "schedule":
         return { kind: "schedule", id: part.id, ...(part.title ? { title: part.title } : {}), steps: settleSchedule(part, doc, totalCents, answers) };
+      case "ladder":
+        return { kind: "ladder", id: part.id, ...(part.title ? { title: part.title } : {}), rungs: settleLadder(part, doc, answers) };
+      case "term":
+        return { kind: "term", id: part.id, ...(part.title ? { title: part.title } : {}), term: settleTerm(part, doc, answers) };
     }
   }
 
