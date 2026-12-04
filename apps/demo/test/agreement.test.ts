@@ -116,6 +116,14 @@ test("trying answers works out the total, the schedule, what appears and what is
   );
   assert.equal(view.todo.length, 1);
   assert.match(view.todo[0], /cover for the album/);
+  // For a voice call: what to say and the next thing to ask, worked out from the agreement.
+  assert.deepEqual(tried.structuredContent.spoken, {
+    say: "That comes to 3,650 dollars, and 1,095 dollars of it is due on signing.",
+    ask: "Do you want the second photographer, for 600 dollars?",
+    about: "second",
+    answerAs: "on",
+    stillOpen: 3,
+  });
   // A statement is never ticked from the chat, whatever is sent.
   assert.equal(view.toTick, 1);
   assert.equal(view.answers.ack, undefined);

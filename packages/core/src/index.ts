@@ -17,3 +17,5 @@ export * from "./service.ts";
 export * from "./store.ts";
 export { SqliteStore } from "./store-sqlite.ts";
 export type { SealIdentity } from "./seal/pdf-seal.ts";
+export * from "./spoken.ts";
+export * from "./heard.ts";

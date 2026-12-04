@@ -605,3 +605,32 @@ body.bare:not(:has(.studio)) .paper { background: #fff; border: 0; box-shadow: n
 .plain-none { color: var(--soft); font-size: .88rem; margin: 0; }
 .plain-ai { margin-top: .8rem; padding: .55rem .7rem; background: var(--warn-bg); color: var(--warn); border-radius: 4px; font-size: .88rem; }
 .plain-lit { outline: 2px solid var(--mark); outline-offset: 4px; border-radius: 3px; transition: outline-color .4s; }
+
+/* A voice call beside the agreement: the studio's layout, a mic instead of a composer. */
+.voice-switch { margin-left: auto; font-size: .85rem; color: var(--soft); white-space: nowrap; }
+.voice-switch:hover { color: var(--ink); }
+.voice-controls { display: flex; flex-direction: column; align-items: center; gap: .7rem; padding: 1rem 1.4rem .4rem; border-top: 1px solid #e4e6f0; }
+.voice-start { display: inline-flex; align-items: center; gap: .6rem; font: 650 1rem var(--sans); color: #fff; background: var(--ink); border: 0; border-radius: 999px; padding: .85rem 1.5rem .85rem 1.2rem; cursor: pointer; box-shadow: 4px 4px 0 var(--mark); transition: transform .12s, box-shadow .12s, background .12s; }
+.voice-start:hover { transform: translate(-1px, -1px); box-shadow: 5px 5px 0 var(--mark); }
+.voice-start.on { background: #fff; color: var(--ink); box-shadow: inset 0 0 0 2px var(--ink); }
+.voice-start svg { flex: none; }
+.voice[data-state="listening"] .voice-start.on svg { color: #c2261d; animation: voice-pulse 1.3s ease-in-out infinite; }
+.voice[data-state="talking"] .voice-start.on svg { animation: voice-pulse .7s ease-in-out infinite; }
+@keyframes voice-pulse { 50% { transform: scale(1.18); opacity: .7; } }
+.voice-state { min-height: 1.3em; margin: 0; font-size: .88rem; color: var(--soft); text-align: center; }
+.voice-type { width: 100%; }
+.voice-type input { display: block; width: 100%; font: inherit; font-size: .95rem; color: var(--ink); background: #fff; border: 1.5px solid #d6d9e8; border-radius: 999px; padding: .6rem 3rem .6rem 1rem; }
+.voice-type input:focus { border-color: var(--ink); outline: none; }
+.voice-type button { bottom: .25rem; right: .3rem; width: 2rem; height: 2rem; }
+.msg.mine.hearing { opacity: .55; }
+.voice .composer-note { text-align: center; }
+.studio-go.ready { background: var(--mark); color: var(--ink); box-shadow: 0 0 0 2px var(--ink); }
+@media (prefers-reduced-motion: reduce) { .voice-start svg { animation: none !important; } }
+.build-ways { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
+/* On a page beside a voice call: what the call is asking about right now. */
+.voice-here { outline: 3px solid var(--mark); outline-offset: 6px; border-radius: 4px; transition: outline-color .3s; }
+@media (max-width: 820px) {
+  /* On a phone the call's mic stays in reach under a shorter page. */
+  .voice .studio-window iframe { height: 44vh; }
+  .voice .studio-said { max-height: 34vh; }
+}

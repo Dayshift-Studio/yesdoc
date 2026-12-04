@@ -1635,3 +1635,78 @@ test("when the gateway refuses the key, the chat says so plainly and the draft i
   assert.equal(said.status, 502);
   assert.match(((await said.json()) as any).error, /refused this install's key/);
 });
+
+test("a client is walked through an agreement by voice: code asks, the page fills in, terms are read word for word, and they sign on the page", async (t) => {
+  const { get, post, signIn, base } = await start(t);
+  await signIn();
+  const booking = examples("2026-12-01").find((example) => example.slug === "photography-booking")!.doc;
+  const docId = docIdOf(await post("/business/new", { json: JSON.stringify(booking), send: "1" }, "business"));
+  const page = await (await get(`/d/${docId}/voice`)).text();
+  assert.match(page, /Talk it <mark>through\.<\/mark>/);
+  assert.match(page, new RegExp(`<iframe id="voice-page" src="${base}/d/${docId}\\?picked=1`));
+
+  const next = async (body: Record<string, unknown>) => (await (await fetch(`${base}/d/${docId}/voice/next`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json()) as any;
+  let step = await next({ answers: {}, skipped: [] });
+  assert.match(step.say.join(" "), /^This is Wedding photography booking, from Half Light Photo\..*That comes to 3,800 dollars, and 1,140 dollars of it is due on signing\.$/);
+  assert.equal(step.at, "Coverage");
+  assert.match(step.ask, /Half day.*2,200 dollars or Full day.*3,800 dollars\. It starts on Full day\. Which one\?/);
+
+  step = await next({ ...step, said: "the half day please" });
+  assert.equal(step.answers.group.Coverage, "pkg-half");
+  assert.deepEqual(step.say, ["Half day.", "That comes to 2,200 dollars, and 660 dollars of it is due on signing."]);
+  assert.match(step.signUrl, /group\.Coverage=pkg-half/);
+  // A question about the terms is answered from the agreement, as written.
+  step = await next({ ...step, said: "wait, what happens if we cancel?" });
+  assert.equal(step.say[0], "Here's exactly what it says: If you cancel more than 90 days before the wedding, the deposit is returned in full. Inside 90 days the deposit is kept.");
+  assert.equal(step.at, "extra-hours");
+  step = await next({ ...step, said: "no" });
+  step = await next({ ...step, said: "no thanks" });
+  step = await next({ ...step, said: "yes add the album" });
+  assert.equal(step.at, "album-cover");
+  step = await next({ ...step, said: "leather" });
+  step = await next({ ...step, said: "June 12th 2027" });
+  assert.equal(step.say[0], "Got it, June 12, 2027.");
+  step = await next({ ...step, said: "The Old Mill" });
+  step = await next({ ...step, said: "skip" });
+  assert.equal(step.done, true);
+  assert.match(step.say.at(-1), /one statement for you to read and tick yourself, and then you sign there with a code we send you/);
+  // Nothing was ticked or signed for them: the page they sign on has their answers, and the statement is theirs to tick.
+  assert.doesNotMatch(step.signUrl, /ack\./);
+  const signPage = await (await fetch(step.signUrl)).text();
+  assert.match(signPage, /The Old Mill/);
+  // An answer sent that the agreement doesn't allow is dropped, not kept.
+  const odd = await next({ answers: { group: { Coverage: "pkg-gold" }, ack: { "ack-cancel": true } }, skipped: [] });
+  assert.deepEqual(odd.answers, {});
+});
+
+test("a business builds by voice: the builder edits the draft, and what changed is read back by code", async (t) => {
+  const replies = [
+    { choices: [{ message: { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "edit_draft", arguments: JSON.stringify({ moves: [
+      { op: "set_doc", fields: { title: "Wedding photography", from: { name: "Half Light" }, to: { name: "Sarah" }, currency: "USD", signers: [{ id: "s", name: "Sarah", email: "sarah@example.com" }] } },
+      { op: "add_part", part: { kind: "lines", id: "pkg", items: [{ id: "full", text: "Full day", qty: 1, unitCents: 600000 }] } },
+      { op: "add_part", part: { kind: "schedule", id: "pay", steps: [{ id: "dep", text: "Deposit", percent: 3000, due: { afterSigning: 0 } }, { id: "bal", text: "Balance", rest: true }] } },
+    ] }) } }] } }] },
+    { choices: [{ message: { content: "What's the wedding date?" } }] },
+  ];
+  const asked: any[] = [];
+  const gateway = (async (_url: string, init: RequestInit) => {
+    asked.push(JSON.parse(String(init.body)));
+    return new Response(JSON.stringify(replies.shift()), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  const { createAssistant } = await import("../src/assemble.ts");
+  const { get, post, base, signIn } = await start(t, { assistant: createAssistant({ apiKey: "k", fetch: gateway }) });
+  await signIn();
+  const cookie = (await post("/business/signin", { key: KEY })).headers.get("set-cookie")!.split(";")[0]!;
+  const started = await post("/business/voice", {}, "business");
+  const id = /\/business\/voice\/([\w-]{22})$/.exec(started.headers.get("location")!)![1]!;
+  assert.match(await (await fetch(`${base}/business/voice/${id}`, { headers: { cookie } })).text(), /Say it, <mark>see it\.<\/mark>/);
+  assert.equal((await get(`/business/voice/${id}`)).status, 303);
+  const say = (body: unknown) => fetch(`${base}/business/voice/${id}/say`, { method: "POST", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json() as any);
+  assert.deepEqual((await say({ hello: true })).say, ["What are we putting in writing? Tell me who it's for and what's agreed."]);
+  const answer = await say({ text: "Book Sarah for the June wedding, the six thousand dollar full day, thirty percent deposit" });
+  assert.deepEqual(answer.say, ["Started Wedding photography for Sarah, with Full day and a payment schedule. As it starts, it comes to 6,000 dollars, and 1,800 dollars of it is due on signing.", "What's the wedding date?"]);
+  assert.equal(answer.ready, true);
+  // The builder was told it's a call, and the readback is the server's, not the model's.
+  assert.match(asked[0].messages.at(-1).content, /Said on a voice call/);
+  assert.match(await (await get(`/live/${id}`)).text(), /Full day/);
+});
