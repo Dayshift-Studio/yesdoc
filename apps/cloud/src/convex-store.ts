@@ -23,6 +23,7 @@ import type { DocIndex } from "@yesdoc/demo/src/docs.ts";
 import type { OAuthClient, OAuthCode, OAuthGrant, OAuthStore, OAuthToken } from "@yesdoc/demo/src/oauth.ts";
 import type { Proposal, Proposals } from "@yesdoc/demo/src/proposals.ts";
 import type { Draft, Drafts } from "@yesdoc/demo/src/drafts.ts";
+import type { Screen, Screens } from "@yesdoc/demo/src/screens.ts";
 import type { NoteSet, ReaderNotes } from "@yesdoc/demo/src/notes.ts";
 import type { PlainRead, PlainReads } from "@yesdoc/demo/src/plain-read.ts";
 import type { PermissionRecord, Permissions, PermissionUse, Usage } from "@yesdoc/demo/src/permissions.ts";
@@ -187,6 +188,14 @@ export class ConvexStore implements Store {
       save: async (rev, next) => next.rev === rev + 1 && (await this.tell<boolean>("saveDraft", { id: next.id, rev, body: JSON.stringify(next) })),
       tried: async (id, answers, at) => void (await this.tell("triedOnDraft", { id, answers: JSON.stringify(answers), at })),
       countSince: (owner, since) => this.ask<number>("countDrafts", { owner, since }),
+    };
+  }
+
+  screens(): Screens {
+    return {
+      open: (screen, since) => this.tell<boolean>("openScreen", { token: screen.token, code: screen.code, createdAt: screen.at, since }),
+      point: (code, since, draftId, owner) => this.tell<boolean>("pointScreen", { code, since, draftId, owner }),
+      get: async (token) => (await this.ask<Screen | null>("getScreen", { token })) ?? undefined,
     };
   }
 

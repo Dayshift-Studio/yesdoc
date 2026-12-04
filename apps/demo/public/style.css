@@ -761,3 +761,23 @@ body.bare:not(:has(.studio)) .paper { background: #fff; border: 0; box-shadow: n
   .sk-pulse, .sk-bars i, .sk-new, .sk-sealing .sk-in::after { animation: none; }
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }
+
+/* A screen waiting for the agent someone is talking to, then the draft it builds. */
+body.bare:has(.screen) { background: #f3f1e9; overflow: hidden; }
+.screen { position: fixed; inset: 0; display: flex; flex-direction: column; }
+.screen-wait { flex: 1; display: flex; flex-direction: column; padding: 1.6rem 2rem; }
+.screen-wait .brand { font-size: 1.35rem; }
+.screen-center { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; max-width: 44rem; margin: 0 auto; }
+.screen-say { font: 500 .8rem var(--mono); letter-spacing: .02em; text-transform: uppercase; color: var(--soft); margin: 0 0 1rem; }
+.screen-line { font: 650 clamp(1.4rem, 1rem + 1.6vw, 2.1rem)/1.15 var(--sans); letter-spacing: -.03em; margin: 0; }
+.screen-code { font: 750 clamp(3rem, 1.4rem + 7vw, 7.5rem)/1 var(--mono); letter-spacing: .02em; margin: .6rem 0 1.4rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.screen-digits { display: inline-block; background: linear-gradient(transparent 60%, var(--mark) 60%, var(--mark) 90%, transparent 90%); padding: 0 .1em; }
+.screen-quote { font-family: var(--sans); font-weight: 650; }
+.screen-how { color: var(--soft); font-size: 1.02rem; line-height: 1.5; max-width: 34rem; margin: 0 0 1.6rem; text-wrap: balance; }
+.screen-wait-dot { display: inline-flex; align-items: center; gap: .5rem; font-size: .9rem; font-weight: 600; margin: 0; }
+.screen-wait-dot .live-dot { animation: sk-pulse 1.4s ease-in-out infinite; }
+.screen-foot { text-align: center; color: #8a90a8; font: 500 .75rem var(--mono); margin: 0; }
+.screen-live { flex: 1; padding: 1.2rem 1.6rem 1.6rem; }
+.screen-by { font-size: .85rem; color: var(--soft); }
+@media (max-width: 820px) { .screen-live { padding: .6rem; } .screen-by { display: none; } }
+@media (prefers-reduced-motion: reduce) { .screen-wait-dot .live-dot { animation: none; } }

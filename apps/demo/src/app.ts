@@ -85,7 +85,8 @@ import type { WaitingSends } from "./sends.ts";
 import { guideMd, guidePage, guides, guidesIndex, sitemapXml } from "./guides.ts";
 import { sitePage } from "./site.ts";
 import * as views from "./views.ts";
-import { businessCallPage, businessHello, businessStep, cleanCall, clientCallPage, clientStep } from "./voice.ts";
+import { memoryScreens, SCREEN_MINUTES, type Screens } from "./screens.ts";
+import { screenPage, businessCallPage, businessHello, businessStep, cleanCall, clientCallPage, clientStep } from "./voice.ts";
 import { memoryPlainReads, plainReads, type PlainRead, type PlainReader, type PlainReads } from "./plain-read.ts";
 
 export type AppOptions = {
@@ -106,6 +107,8 @@ export type AppOptions = {
   drafts?: Drafts;
   /** YesDoc's own chat that builds a draft, beside it. Without it, drafts are built from Claude or ChatGPT only. */
   assistant?: Assistant;
+  /** Screens a person opens at /show for the agent they're talking to to put a draft on. */
+  screens?: Screens;
   /** Jev: on a voice call, decides which of the answers an agreement allows the caller meant. Without it, rules do. */
   decide?: Decide;
   /** Lays the agreement out while the person is still typing what it is for, before the chat's model is asked. */
@@ -192,6 +195,7 @@ export const STATIC: Record<string, string> = {
   "draft.js": "text/javascript; charset=utf-8",
   "build.js": "text/javascript; charset=utf-8",
   "voice.js": "text/javascript; charset=utf-8",
+  "show.js": "text/javascript; charset=utf-8",
   "plain-read.js": "text/javascript; charset=utf-8",
   "icon.svg": "image/svg+xml",
 };
@@ -264,6 +268,7 @@ export function createApp(options: AppOptions) {
   const failedSignIns: number[] = [];
   const proposals = options.proposals ?? memoryProposals();
   const drafts = options.drafts ?? memoryDrafts();
+  const screens = options.screens ?? memoryScreens();
   const oauth = options.oauth ? createOAuth({ store: options.oauth, publicUrl, now }) : undefined;
   const connectorOn = Boolean(options.connectorKey || oauth);
   /** Demo codes waiting to be shown once the page reloads. Demo mode only. */
@@ -662,6 +667,25 @@ export function createApp(options: AppOptions) {
     if (!options.sketcher || !options.assistant) throw new HttpError(404, "Sketching is off on this install.");
     const sketch = await options.sketcher.read(text);
     return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(sketch), { "Cache-Control": "no-store" });
+  }
+  // A screen for the agent someone is talking to: it shows a code, then the draft the agent puts on it.
+  async function openScreen(ctx: Ctx) {
+    const since = new Date(now().getTime() - SCREEN_MINUTES * 60_000).toISOString();
+    for (let tries = 0; tries < 8; tries++) {
+      const screen = { token: randomBytes(16).toString("base64url"), code: String(randomBytes(4).readUInt32BE(0) % 1_000_000).padStart(6, "0"), at: now().toISOString() };
+      if (await screens.open(screen, since)) return redirect(ctx, `/show/${screen.token}`);
+    }
+    throw new HttpError(503, "No screen is free just now. Try again in a moment.");
+  }
+  async function screenOf(token: string) {
+    const screen = await screens.get(token);
+    if (!screen) throw new HttpError(404, "There is no such screen. Open /show for a new one.");
+    return screen;
+  }
+  async function showScreen(ctx: Ctx, token: string, asJson: boolean) {
+    const screen = await screenOf(token);
+    if (asJson) return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ draftId: screen.draftId ?? null }));
+    show(ctx, 200, { title: "Your screen", side: "public", bare: true, scripts: ["/static/show.js"], body: screenPage({ token, code: screen.code, draftId: screen.draftId, host: new URL(publicUrl).host }) });
   }
   async function proposeBuilt(ctx: Ctx, id: string) {
     await form(ctx);
@@ -1362,7 +1386,7 @@ export function createApp(options: AppOptions) {
 
   // The connector, and what it proposed.
 
-  const connector = createConnector({ service, docs, proposals, drafts, publicUrl, now, fetch: options.fetch, read: (docId, since) => dataOf(docId, since, true), tried: (docId, answers) => readerNotes.tried(docId, answers, "sender") });
+  const connector = createConnector({ service, docs, proposals, drafts, screens, publicUrl, now, fetch: options.fetch, read: (docId, since) => dataOf(docId, since, true), tried: (docId, answers) => readerNotes.tried(docId, answers, "sender") });
 
   /** One POST of the Model Context Protocol. The key is a bearer token, or
    * the last part of the address for clients that can't send one. */
@@ -2135,6 +2159,8 @@ export function createApp(options: AppOptions) {
     }
     if (path === "/mcp/reader") return readerMcp(ctx);
     // Drafts built live beside the chat.
+    if (path === "/show" && method === "GET") return openScreen(ctx);
+    if ((m = at(`/show/(${TOKEN})(\\.json)?`)) && method === "GET") return showScreen(ctx, m[1]!, Boolean(m[2]));
     if ((m = at(`/live/(${DOC_ID})`)) && method === "GET") return livePageOfDraft(ctx, m[1]!);
     if ((m = at(`/live/(${DOC_ID})/rev`)) && method === "GET") {
       const draft = await draftOf(m[1]!);

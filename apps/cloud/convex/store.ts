@@ -910,3 +910,46 @@ export const countDrafts = query({
     return rows.length;
   },
 });
+
+// Screens a person opened for their agent to show a draft on.
+
+export const openScreen = mutation({
+  args: { key: v.string(), token: v.string(), code: v.string(), createdAt: v.string(), since: v.string() },
+  handler: async (ctx, { key, token, code, createdAt, since }) => {
+    guard(key);
+    const taken = await ctx.db
+      .query("hostScreens")
+      .withIndex("by_code", (q) => q.eq("code", code).gte("createdAt", since))
+      .first();
+    if (taken) return false;
+    await ctx.db.insert("hostScreens", { token, code, createdAt });
+    return true;
+  },
+});
+
+/** Shows a draft on the screen with this code, unless another business's agent holds it: one transaction. */
+export const pointScreen = mutation({
+  args: { key: v.string(), code: v.string(), since: v.string(), draftId: v.string(), owner: v.string() },
+  handler: async (ctx, { key, code, since, draftId, owner }) => {
+    guard(key);
+    const row = await ctx.db
+      .query("hostScreens")
+      .withIndex("by_code", (q) => q.eq("code", code).gte("createdAt", since))
+      .first();
+    if (!row || (row.owner && row.owner !== owner)) return false;
+    await ctx.db.patch(row._id, { draftId, owner });
+    return true;
+  },
+});
+
+export const getScreen = query({
+  args: { key: v.string(), token: v.string() },
+  handler: async (ctx, { key, token }) => {
+    guard(key);
+    const row = await ctx.db
+      .query("hostScreens")
+      .withIndex("by_token", (q) => q.eq("token", token))
+      .unique();
+    return row ? { token: row.token, code: row.code, at: row.createdAt, ...(row.draftId ? { draftId: row.draftId } : {}), ...(row.owner ? { owner: row.owner } : {}) } : null;
+  },
+});

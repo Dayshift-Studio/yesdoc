@@ -153,10 +153,12 @@ export function sayBuilt(before: Doc, after: Doc, missing: Problem[] = []): stri
   const lines: string[] = [];
   if (list.length > 3 && !before.parts.length) lines.push(`Started ${sayable(after.title, after.currency)}${after.to.name && after.to.name !== "…" && !after.title.includes(after.to.name) ? ` for ${after.to.name}` : ""}${contents(after)}.`);
   else if (list.length > 3) lines.push(added === list.length ? `Added ${added} things.` : `Made ${list.length} changes.`);
-  else lines.push(...list.map((change) => sayable(change.say, after.currency)));
+  // Wording too long to say is named, not read: the screen shows it.
+  else lines.push(...list.map((change) => (change.say.includes("…") ? `${change.say.split(":")[0]}.` : sayable(change.say, after.currency))));
   const before$ = previewDoc(before).shown.totalCents;
   const after$ = previewDoc(after).shown.totalCents;
-  if (before$ !== after$ || list.length > 3) {
+  const schedules = new Set(after.parts.flatMap((part) => (part.kind === "schedule" ? [part.id, ...part.steps.map((step) => step.id)] : [])));
+  if (before$ !== after$ || list.length > 3 || list.some((change) => schedules.has(change.at))) {
     const total = sayTotal(after);
     if (total) lines.push(total.replace(/^That comes to/, "As it starts, it comes to"));
   }
