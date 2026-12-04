@@ -154,7 +154,17 @@ export function sayBuilt(before: Doc, after: Doc, missing: Problem[] = []): stri
   if (list.length > 3 && !before.parts.length) lines.push(`Started ${sayable(after.title, after.currency)}${after.to.name && after.to.name !== "…" && !after.title.includes(after.to.name) ? ` for ${after.to.name}` : ""}${contents(after)}.`);
   else if (list.length > 3) lines.push(added === list.length ? `Added ${added} things.` : `Made ${list.length} changes.`);
   // Wording too long to say is named, not read: the screen shows it.
-  else lines.push(...list.map((change) => (change.say.includes("…") ? `${change.say.split(":")[0]}.` : sayable(change.say, after.currency))));
+  else
+    lines.push(
+      ...list.map((change) => {
+        if (!change.say.includes("…")) return sayable(change.say, after.currency);
+        const part = after.parts.find((one) => one.id === change.at) as { title?: string; text?: string } | undefined;
+        // A heading to name it by: its title, or the words its text opens with ("Cancelling: ...").
+        const lead = part?.text?.split(/[:.\n]/)[0]?.trim();
+        const title = part?.title ?? (lead && lead.length <= 40 ? lead : undefined);
+        return `${change.say.split(":")[0]}${title ? `: ${sayable(title, after.currency)}` : ""}.`;
+      }),
+    );
   const before$ = previewDoc(before).shown.totalCents;
   const after$ = previewDoc(after).shown.totalCents;
   const schedules = new Set(after.parts.flatMap((part) => (part.kind === "schedule" ? [part.id, ...part.steps.map((step) => step.id)] : [])));

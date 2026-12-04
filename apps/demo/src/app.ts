@@ -68,7 +68,7 @@ import type { DocIndex } from "./docs.ts";
 import { memoryProposals, type Proposals } from "./proposals.ts";
 import { MAX_DRAFTS_A_DAY, memoryDrafts, type Draft, type Drafts } from "./drafts.ts";
 import type { createAssistant } from "./assemble.ts";
-import { seedMoves, sketchNote, type Sketcher } from "./sketch.ts";
+import { seedMoves, sketchNote, stillToCome, type Sketcher } from "./sketch.ts";
 
 type Assistant = ReturnType<typeof createAssistant>;
 import { applyMoves, draftShape } from "@yesdoc/schema";
@@ -84,7 +84,7 @@ import type { WaitingSends } from "./sends.ts";
 import { guideMd, guidePage, guides, guidesIndex, sitemapXml } from "./guides.ts";
 import { sitePage } from "./site.ts";
 import * as views from "./views.ts";
-import { memoryScreens, SCREEN_MINUTES, type Screens } from "./screens.ts";
+import { HEARD_A_SCREEN, memoryScreens, SCREEN_MINUTES, type Screens } from "./screens.ts";
 import { screenPage } from "./screen-page.ts";
 import { memoryPlainReads, plainReads, type PlainRead, type PlainReader, type PlainReads } from "./plain-read.ts";
 
@@ -639,7 +639,23 @@ export function createApp(options: AppOptions) {
   async function showScreen(ctx: Ctx, token: string, asJson: boolean) {
     const screen = await screenOf(token);
     if (asJson) return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ draftId: screen.draftId ?? null }));
-    show(ctx, 200, { title: "Your screen", side: "public", bare: true, scripts: ["/static/show.js"], body: screenPage({ token, code: screen.code, draftId: screen.draftId, host: new URL(publicUrl).host }) });
+    show(ctx, 200, { title: "Your screen", side: "public", bare: true, scripts: ["/static/show.js"], body: screenPage({ token, code: screen.code, draftId: screen.draftId, host: new URL(publicUrl).host, listens: Boolean(options.sketcher) }) });
+  }
+  // What the screen's microphone heard on the call so far, read the way typing is read: which standard
+  // parts the words ask for that the draft doesn't have yet. Nothing is kept, and the draft isn't changed.
+  async function screenHeard(ctx: Ctx, token: string) {
+    const text = ((await form(ctx)).get("text") ?? "").trim().slice(-1500);
+    const screen = await screenOf(token);
+    if (!options.sketcher) throw new HttpError(404, "Listening is off on this install.");
+    if (!screen.draftId) throw new HttpError(409, "Nothing is on this screen yet.");
+    const draft = await drafts.get(screen.draftId);
+    if (!draft) throw new HttpError(404, "That draft is gone.");
+    if (!text) return send(ctx, 200, "application/json; charset=utf-8", "null", { "Cache-Control": "no-store" });
+    if (!(await screens.tally(token, HEARD_A_SCREEN))) throw new HttpError(429, "This screen has listened for a long while. Open /show for a fresh one.");
+    const left = stillToCome(await options.sketcher.read(text), draft.input);
+    // Over a draft that has begun, the sketch is only what's still to come: the draft keeps its own title.
+    const started = (draft.input.parts ?? []).length > 0;
+    return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(started ? { ...left, title: "", to: undefined } : left), { "Cache-Control": "no-store" });
   }
   async function proposeBuilt(ctx: Ctx, id: string) {
     await form(ctx);
@@ -1340,7 +1356,7 @@ export function createApp(options: AppOptions) {
 
   // The connector, and what it proposed.
 
-  const connector = createConnector({ service, docs, proposals, drafts, screens, publicUrl, now, fetch: options.fetch, read: (docId, since) => dataOf(docId, since, true), tried: (docId, answers) => readerNotes.tried(docId, answers, "sender") });
+  const connector = createConnector({ service, docs, proposals, drafts, screens, sketcher: options.sketcher, publicUrl, now, fetch: options.fetch, read: (docId, since) => dataOf(docId, since, true), tried: (docId, answers) => readerNotes.tried(docId, answers, "sender") });
 
   /** One POST of the Model Context Protocol. The key is a bearer token, or
    * the last part of the address for clients that can't send one. */
@@ -2116,6 +2132,7 @@ export function createApp(options: AppOptions) {
     // Drafts built live beside the chat.
     if (path === "/show" && method === "GET") return openScreen(ctx);
     if ((m = at(`/show/(${TOKEN})(\\.json)?`)) && method === "GET") return showScreen(ctx, m[1]!, Boolean(m[2]));
+    if ((m = at(`/show/(${TOKEN})/heard`)) && method === "POST") return screenHeard(ctx, m[1]!);
     if ((m = at(`/live/(${DOC_ID})`)) && method === "GET") return livePageOfDraft(ctx, m[1]!);
     if ((m = at(`/live/(${DOC_ID})/rev`)) && method === "GET") {
       const draft = await draftOf(m[1]!);

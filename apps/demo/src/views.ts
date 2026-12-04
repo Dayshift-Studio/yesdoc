@@ -1297,6 +1297,7 @@ export function livePage(options: {
       <input type="hidden" name="rev" value="${state.rev}">
       ${draft && !doc.parts.length ? html`<p class="draft-empty">The agreement appears here as you talk.</p><div class="sketch" data-sketch hidden></div>` : ""}
       ${laid}
+      ${draft && doc.parts.length ? html`<div class="sketch sketch-after" data-sketch hidden></div>` : ""}
       ${canPick ? html`<p class="update"><button class="quiet" data-update formnovalidate>Update the total</button></p>` : ""}
       ${
         order || draft

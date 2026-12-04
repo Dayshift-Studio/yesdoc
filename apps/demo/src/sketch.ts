@@ -15,7 +15,7 @@
 // wording model to fill after Enter, or for the person to say.
 
 import { FAMILIES, blockById, decideFromEnv, familyQuestions, type Answer, type Decide, type Look, type Question, type Values } from "@yesdoc/core";
-import type { Move } from "@yesdoc/schema";
+import { applyMoves, type DraftInput, type Move } from "@yesdoc/schema";
 
 /** The families a sketch can have, in the order they sit on the page. */
 export const SECTIONS = FAMILIES.map((family) => family.key);
@@ -385,6 +385,54 @@ export function seedMoves(sketch: Sketch, dismissed: string[] = []): Move[] {
   const context = { kind: sketch.kind, ...(kept.some((section) => section.block === "event-date") ? { dateField: "when" } : {}) };
   for (const section of kept) for (const part of blockById(section.block)?.parts(sketch.values, context) ?? []) moves.push({ op: "add_part", part });
   return moves;
+}
+
+/** Kinds of part a draft has one of at most, as far as a sketch goes: if the draft has one, the sketch's version is already covered. */
+const ONE_OF = new Set(["lines", "schedule", "ladder", "term"]);
+
+/** The sections of a sketch a draft doesn't have yet. On a call the agent
+ * builds as the words are heard, so what is worth drawing from the words is
+ * only what the draft is still missing. */
+export function stillToCome(sketch: Sketch, input: DraftInput): Sketch {
+  const parts = (input.parts ?? []) as { id?: string; kind?: string; items?: { kind?: string }[] }[];
+  if (!parts.length) return sketch;
+  const ids = new Set(parts.map((part) => part.id));
+  const kinds = new Set(parts.map((part) => part.kind));
+  const optional = parts.some((part) => part.kind === "lines" && part.items?.some((item) => item.kind === "optional"));
+  const covered = (section: Section) => {
+    if (ids.has(section.key)) return true;
+    if (section.key === "extras") return optional;
+    return (blockById(section.block)?.parts(sketch.values, { kind: sketch.kind }) ?? []).some((part) => ids.has(part.id) || (ONE_OF.has(part.kind) && kinds.has(part.kind)));
+  };
+  return { ...sketch, sections: sketch.sections.filter((section) => !covered(section)) };
+}
+
+/** The moves that add what a sketch is sure of to a draft, empty or not:
+ * each section only if it fits beside what is there. Returns the moves and
+ * the sections they come from. */
+export function movesFrom(sketch: Sketch, input: DraftInput): { moves: Move[]; keys: string[] } {
+  const left = stillToCome(sketch, input);
+  const all = seedMoves(left);
+  if (!all.length) return { moves: [], keys: [] };
+  const [, ...rest] = all;
+  const moves: Move[] = [];
+  // The title and who it's for come from the words only where the draft has none yet.
+  const to = (input as { to?: { name?: string } }).to?.name;
+  const fields = { ...(input.title ? {} : { title: left.title }), ...(left.to && !to ? { to: { name: left.to } } : {}) };
+  if (Object.keys(fields).length) moves.push({ op: "set_doc", fields });
+  const keys: string[] = [];
+  let draft = moves.length ? applyMoves(input, moves) : { draft: input };
+  if ("problems" in draft) return { moves: [], keys: [] };
+  for (const section of left.sections.filter((one) => one.p >= SHOW)) {
+    const mine = rest.filter((move) => move.op === "add_part" && blockById(section.block)?.parts(sketch.values, { kind: sketch.kind }).some((part) => part.id === (move.part as { id: string }).id));
+    if (!mine.length) continue;
+    const tried = applyMoves(draft.draft, mine);
+    if ("problems" in tried) continue;
+    draft = tried;
+    moves.push(...mine);
+    keys.push(section.key);
+  }
+  return keys.length ? { moves, keys } : { moves: [], keys: [] };
 }
 
 /** What the wording model is told about a sketch it is handed on Enter. */

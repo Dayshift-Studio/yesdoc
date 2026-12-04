@@ -105,3 +105,9 @@ test("Jev picks among the answers the agreement allows, and is only trusted when
   };
   assert.equal((await hear(doc, coverage!, "half day please", o(down)) as { value: string }).value, "pkg-half");
 });
+
+test("a part too long to read out is named by its heading", () => {
+  const before = { title: "T", from: { name: "A" }, to: { name: "B" }, currency: "USD", parts: [] } as any;
+  const after = { ...before, parts: [{ kind: "text", id: "cancel", text: "Cancelling: what is refunded depends on how far ahead you cancel. 60 days or more before: half refunded. Later than that: nothing refunded." }] };
+  assert.equal(sayBuilt(before, after), "New wording: Cancelling.");
+});

@@ -61,6 +61,8 @@ if (start) {
       for (const el of paper.querySelectorAll("[data-part]")) el.style.viewTransitionName = "";
       sketch.reset();
       rev = Number(at()?.dataset.rev ?? rev);
+      // A screen listening to a call asks again what's still to come, now that the draft has moved.
+      if (parent !== window) parent.postMessage({ type: "yesdoc:redrawn", rev }, location.origin);
       if (focused) paper.querySelector(`[name="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
       paper.querySelector("[data-update]")?.closest("p")?.setAttribute("hidden", "");
       if (edited) {
@@ -375,6 +377,7 @@ function sketcher() {
     }
     root.hidden = false;
     if (Array.isArray(next.order)) ORDER = next.order;
+    put(root.querySelector(".sk-banner-text"), next.banner || "Preview from your brief");
     put(root.querySelector(".sk-title"), next.sections.length ? next.title : "");
     put(root.querySelector(".sk-who"), next.to ? `for ${next.to}` : "");
     put(root.querySelector(".sk-kind"), next.sections.length && next.label !== "Agreement" ? next.label : "");
