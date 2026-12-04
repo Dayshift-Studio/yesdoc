@@ -8,7 +8,12 @@
 
 import type { DatabaseSync } from "node:sqlite";
 
-export type Account = { id: string; email: string; createdAt: string };
+/** `mergedInto`: a guest whose work moved to the account of the email it was confirmed with. */
+export type Account = { id: string; email: string; createdAt: string; mergedInto?: string };
+
+/** An assistant connected without an account works as a guest, until its person confirms an email at Send. */
+export const GUEST = "guest:";
+export const isGuest = (account: Account | undefined) => Boolean(account?.email.startsWith(GUEST) && !account.mergedInto);
 
 /** Who holds the install's business key: the one account that needs no email. */
 export const OWNER = "owner";
@@ -23,6 +28,8 @@ export interface Accounts {
   get(id: string): Promise<Account | undefined>;
   /** The account for this address. If there is none, `fresh` is kept and returned. */
   ensure(fresh: Account): Promise<Account>;
+  /** A guest's work now belongs to `into`: from here on the guest speaks for that account. Only a guest not yet merged. */
+  mergeGuest(guest: string, into: string): Promise<boolean>;
   putLink(link: SignInLink): Promise<void>;
   /** A link's address, without using it up. */
   peekLink(hash: string, now: string): Promise<string | undefined>;
@@ -48,6 +55,12 @@ export function memoryAccounts(): Accounts {
       if (kept) return kept;
       accounts.set(fresh.id, { ...fresh });
       return fresh;
+    },
+    async mergeGuest(guest, into) {
+      const account = accounts.get(guest);
+      if (!isGuest(account) || guest === into) return false;
+      accounts.set(guest, { ...account!, mergedInto: into });
+      return true;
     },
     putLink: async (link) => void links.set(link.hash, { ...link }),
     async peekLink(hash, now) {
@@ -84,8 +97,9 @@ export function sqliteAccounts(db: DatabaseSync): Accounts {
       // Already there.
     }
   }
+  if (!db.prepare("PRAGMA table_info(host_accounts)").all().some((column) => column.name === "merged_into")) db.exec("ALTER TABLE host_accounts ADD COLUMN merged_into TEXT");
   const read = (row: Record<string, unknown> | undefined): Account | undefined =>
-    row ? { id: String(row.id), email: String(row.email), createdAt: String(row.created_at) } : undefined;
+    row ? { id: String(row.id), email: String(row.email), createdAt: String(row.created_at), ...(row.merged_into ? { mergedInto: String(row.merged_into) } : {}) } : undefined;
   return {
     async get(id) {
       return read(db.prepare("SELECT * FROM host_accounts WHERE id = ?").get(id));
@@ -93,6 +107,10 @@ export function sqliteAccounts(db: DatabaseSync): Accounts {
     async ensure(fresh) {
       db.prepare("INSERT OR IGNORE INTO host_accounts (id, email, created_at) VALUES (?, ?, ?)").run(fresh.id, fresh.email, fresh.createdAt);
       return read(db.prepare("SELECT * FROM host_accounts WHERE email = ?").get(fresh.email))!;
+    },
+    async mergeGuest(guest, into) {
+      if (guest === into) return false;
+      return db.prepare("UPDATE host_accounts SET merged_into = ? WHERE id = ? AND email LIKE 'guest:%' AND merged_into IS NULL").run(into, guest).changes > 0;
     },
     async putLink(link) {
       db.prepare("INSERT INTO host_signin_links (hash, email, created_at, expires_at, code) VALUES (?, ?, ?, ?, ?)").run(link.hash, link.email, link.createdAt, link.expiresAt, link.code ?? null);

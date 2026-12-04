@@ -284,6 +284,21 @@ export const ensureAccount = mutation({
   },
 });
 
+/** A guest's work now belongs to another account. Only a guest not yet merged. */
+export const mergeGuest = mutation({
+  args: { key: v.string(), guest: v.string(), into: v.string() },
+  handler: async (ctx, { key, guest, into }) => {
+    guard(key);
+    const row = await ctx.db
+      .query("hostAccounts")
+      .withIndex("by_account", (q) => q.eq("id", guest))
+      .unique();
+    if (!row || guest === into || !row.email.startsWith("guest:") || row.mergedInto) return false;
+    await ctx.db.patch(row._id, { mergedInto: into });
+    return true;
+  },
+});
+
 export const putSignInLink = mutation({
   args: { key: v.string(), link: v.object({ hash: v.string(), email: v.string(), createdAt: v.string(), expiresAt: v.string(), code: v.optional(v.string()) }) },
   handler: async (ctx, { key, link }) => {
@@ -431,6 +446,20 @@ export const settleProposal = mutation({
     if (!found || found.status !== "waiting") return false;
     await ctx.db.patch(found._id, { status, ...(sentDocId ? { sentDocId } : {}) });
     return true;
+  },
+});
+
+/** Hands the proposals still waiting for one business to another. A guest has few, so one page holds them. */
+export const reownProposals = mutation({
+  args: { key: v.string(), from: v.string(), to: v.string() },
+  handler: async (ctx, { key, from, to }) => {
+    guard(key);
+    const rows = await ctx.db
+      .query("hostProposals")
+      .withIndex("by_owner", (q) => q.eq("owner", from).eq("status", "waiting"))
+      .take(200);
+    for (const row of rows) await ctx.db.patch(row._id, { owner: to });
+    return null;
   },
 });
 
@@ -935,6 +964,20 @@ export const countDrafts = query({
       .withIndex("by_owner", (q) => q.eq("owner", owner).gt("createdAt", since))
       .take(1000);
     return rows.length;
+  },
+});
+
+/** Hands one business's drafts to another (a guest confirming its email). */
+export const reownDrafts = mutation({
+  args: { key: v.string(), from: v.string(), to: v.string() },
+  handler: async (ctx, { key, from, to }) => {
+    guard(key);
+    const rows = await ctx.db
+      .query("hostDrafts")
+      .withIndex("by_owner", (q) => q.eq("owner", from))
+      .take(1000);
+    for (const row of rows) await ctx.db.patch(row._id, { owner: to, body: JSON.stringify({ ...JSON.parse(row.body), owner: to }) });
+    return null;
   },
 });
 

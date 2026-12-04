@@ -26,4 +26,10 @@ export async function holdsDrafts(drafts: Drafts) {
 
   assert.equal(await drafts.countSince("a1", "2026-12-03T09:00:00.000Z"), 1);
   assert.equal(await drafts.countSince("a1", "2026-12-03T11:00:00.000Z"), 0);
+
+  // A guest's drafts go to the account it joined.
+  await drafts.reown("a2", "a3");
+  assert.equal((await drafts.get("e".repeat(22)))?.owner, "a3");
+  assert.equal(await drafts.countSince("a3", "2026-12-03T09:00:00.000Z"), 1);
+  assert.equal((await drafts.get(draft.id))?.owner, "a1");
 }

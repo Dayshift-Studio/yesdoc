@@ -34,6 +34,13 @@ for (const [name, make] of kinds) {
     assert.equal((await accounts.get("a1"))?.email, "dana@example.com");
     assert.equal(await accounts.get("a2"), undefined);
 
+    // A guest joins another account once; its waiting proposals and drafts go with it.
+    await accounts.ensure({ id: "g1", email: "guest:g1", createdAt: "2026-12-01T00:00:00.000Z" });
+    assert.equal(await accounts.mergeGuest("a1", "g1"), false);
+    assert.equal(await accounts.mergeGuest("g1", "a1"), true);
+    assert.equal(await accounts.mergeGuest("g1", "a2"), false);
+    assert.equal((await accounts.get("g1"))?.mergedInto, "a1");
+
     await accounts.putLink({ hash: "h1", email: "dana@example.com", createdAt: "2026-12-01T10:00:00.000Z", expiresAt: "2026-12-01T10:15:00.000Z" });
     await accounts.putLink({ hash: "h2", email: "lee@example.com", createdAt: "2026-12-01T10:05:00.000Z", expiresAt: "2026-12-01T10:20:00.000Z" });
     assert.equal(await accounts.peekLink("h1", "2026-12-01T10:01:00.000Z"), "dana@example.com");
@@ -78,6 +85,11 @@ for (const [name, make] of kinds) {
     assert.equal(await proposals.settle("p2", "dismissed"), false);
     assert.deepEqual([(await proposals.get("p2"))?.status, (await proposals.get("p2"))?.sentDocId], ["sent", "d9"]);
     assert.deepEqual(await proposals.waiting(10, "a1"), []);
+    await proposals.add(proposal("p3", "g1"));
+    await proposals.reown("g1", "a1");
+    assert.deepEqual((await proposals.waiting(10, "a1")).map((p) => p.id), ["p3"]);
+    assert.equal((await proposals.get("p3"))?.owner, "a1");
+    assert.equal((await proposals.get("p2"))?.status, "sent");
   });
 }
 

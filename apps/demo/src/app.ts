@@ -66,6 +66,7 @@ import { createOAuth, SCOPE, type ConnectRequest, type OAuthStore } from "./oaut
 import { createConnector } from "./connector.ts";
 import type { DocIndex } from "./docs.ts";
 import { memoryProposals, type Proposals } from "./proposals.ts";
+import { GUEST, isGuest } from "./accounts.ts";
 import { MAX_DRAFTS_A_DAY, memoryDrafts, type Draft, type Drafts } from "./drafts.ts";
 import type { createAssistant } from "./assemble.ts";
 import { seedMoves, sketchNote, stillToCome, type Sketcher } from "./sketch.ts";
@@ -1382,7 +1383,10 @@ export function createApp(options: AppOptions) {
     // The connector key speaks for the business-key holder; an OAuth token for the business that allowed it.
     let owner: string | undefined;
     if (options.connectorKey && same(key, options.connectorKey)) owner = OWNER;
-    else if (oauth && !keyInPath && bearer) owner = await oauth.accountFor(bearer);
+    else if (oauth && !keyInPath && bearer) {
+      owner = await oauth.accountFor(bearer);
+      if (owner) owner = await speaksFor(owner);
+    }
     if (!owner) {
       // An assistant's token that ran out is ordinary (it refreshes), and too long to guess, so only other wrong keys count.
       if (key && !(oauth && !keyInPath && /^[A-Za-z0-9_-]{43}$/.test(key))) failedSignIns.push(now().getTime());
@@ -1582,10 +1586,29 @@ export function createApp(options: AppOptions) {
     const read_ = await oauth.connect(new URLSearchParams(next.slice("/oauth/authorize?".length)));
     return "request" in read_ ? read_.request : undefined;
   }
+  /** Someone headed for a guest's proposal or draft (built by an assistant connected without an
+   * account) just confirmed their email: the guest's work becomes theirs, and the assistant's
+   * token speaks for their account from now on. The link is the key, as a document's is. */
+  async function adoptGuest(next: string, account: string) {
+    const accounts = options.accounts;
+    if (!accounts || !next) return;
+    const proposalId = new RegExp(`^/business/proposed/(${DOC_ID})`).exec(next)?.[1];
+    const draftId = new RegExp(`^/live/(${DOC_ID})`).exec(next)?.[1];
+    const owner = proposalId ? (await proposals.get(proposalId))?.owner : draftId ? (await drafts.get(draftId))?.owner : undefined;
+    if (!owner || owner === account || !isGuest(await accounts.get(owner))) return;
+    if (!(await accounts.mergeGuest(owner, account))) return;
+    await proposals.reown(owner, account);
+    await drafts.reown(owner, account);
+  }
+  /** The account an assistant's token speaks for: a guest that was merged speaks for the account it joined. */
+  async function speaksFor(account: string): Promise<string> {
+    return (await options.accounts?.get(account))?.mergedInto ?? account;
+  }
   /** Signs in and goes on to where they were headed. `allowing`: they signed in on a page that
    * named the assistant asking to connect and said signing in allows it, so it is allowed. */
   async function signedInAs(ctx: Ctx, account: string, allowing = false) {
     const next = nextOf(ctx);
+    await adoptGuest(next, account);
     if (!next) return redirect(ctx, "/business", sessionCookie(account));
     const cookies = { "Set-Cookie": [sessionCookie(account)["Set-Cookie"], nextCookie("")] };
     const connecting = allowing ? await connectingOf(ctx) : undefined;
@@ -1637,19 +1660,37 @@ export function createApp(options: AppOptions) {
   /** The page where a business allows an assistant, and the press that does. */
   async function authorize(ctx: Ctx, auth: NonNullable<typeof oauth>, press: boolean) {
     const params = press ? await form(ctx) : ctx.url.searchParams;
-    if (!ctx.account) {
+    const accounts = options.accounts;
+    if (!ctx.account && !accounts) {
       if (press) throw new HttpError(403, "Sign in as the business first.");
       return redirect(ctx, "/business/signin", { "Set-Cookie": nextCookie(`/oauth/authorize?${ctx.url.searchParams}`.slice(0, 2500)) });
     }
+    if (!ctx.account && press && params.get("answer") !== "guest") throw new HttpError(403, "Sign in as the business first.");
     const read_ = await auth.connect(params);
     if ("problem" in read_) return show(ctx, 400, { title: "Not connected", side: "business", body: views.message("Not connected", read_.problem, { href: "/business", label: "Back to agreements" }) });
     if ("redirect" in read_) return redirect(ctx, read_.redirect);
     const request: ConnectRequest = read_.request;
+    // The press sends the browser on to the assistant, which the page policy must allow for this one page.
+    const csp = HEADERS["Content-Security-Policy"].replace("form-action 'self'", `form-action 'self' ${new URL(request.redirectUri).origin}`);
+    if (!ctx.account) {
+      // Signed out: connect at once, as a guest. Nothing is asked until the person sends something,
+      // when the email they confirm makes their account, or joins the one they have.
+      if (press) {
+        const id = randomBytes(16).toString("base64url");
+        await accounts!.ensure({ id, email: `${GUEST}${id}`, createdAt: now().toISOString() });
+        return redirect(ctx, await auth.approve(request, id));
+      }
+      const fields = ["client_id", "redirect_uri", "response_type", "state", "code_challenge", "code_challenge_method", "resource", "scope"].flatMap((name) => (params.has(name) ? [[name, params.get(name)!] as [string, string]] : []));
+      return show(
+        ctx,
+        200,
+        { title: `Connect ${request.client.name}`, side: "business", body: views.connectGuest({ name: request.client.name, backTo: new URL(request.redirectUri).host, fields }) },
+        { "Content-Security-Policy": csp, "Set-Cookie": nextCookie(`/oauth/authorize?${ctx.url.searchParams}`.slice(0, 2500)) },
+      );
+    }
     if (press) return redirect(ctx, params.get("answer") === "allow" ? await auth.approve(request, ctx.account) : auth.deny(request));
     const as = ctx.account === OWNER ? undefined : (await options.accounts?.get(ctx.account))?.email;
     const fields = ["client_id", "redirect_uri", "response_type", "state", "code_challenge", "code_challenge_method", "resource", "scope"].flatMap((name) => (params.has(name) ? [[name, params.get(name)!] as [string, string]] : []));
-    // The press sends the browser on to the assistant, which the page policy must allow for this one page.
-    const csp = HEADERS["Content-Security-Policy"].replace("form-action 'self'", `form-action 'self' ${new URL(request.redirectUri).origin}`);
     show(ctx, 200, { title: "Connect an assistant", side: "business", body: views.connectAssistant({ name: request.client.name, backTo: new URL(request.redirectUri).host, as, fields }) }, { "Content-Security-Policy": csp });
   }
 

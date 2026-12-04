@@ -155,6 +155,7 @@ export class ConvexStore implements Store {
     return {
       get: async (id) => (await this.ask<Account | null>("getAccount", { id })) ?? undefined,
       ensure: ({ id, email, createdAt }) => this.tell<Account>("ensureAccount", { fresh: { id, email, createdAt } }),
+      mergeGuest: (guest, into) => this.tell<boolean>("mergeGuest", { guest, into }),
       putLink: async ({ hash, email, createdAt, expiresAt, code }) => void (await this.tell("putSignInLink", { link: lean({ hash, email, createdAt, expiresAt, code }) })),
       peekLink: async (hash, now) => (await this.ask<string | null>("peekSignInLink", { hash, now })) ?? undefined,
       useLink: async (hash, now) => (await this.tell<string | null>("useSignInLink", { hash, now })) ?? undefined,
@@ -176,6 +177,7 @@ export class ConvexStore implements Store {
       get: async (id) => read(await this.ask<Kept | null>("getProposal", { id })),
       waiting: async (limit, owner) => (await this.ask<Kept[]>("waitingProposals", { limit, owner })).map((row) => read(row)!),
       settle: (id, status, sentDocId) => this.tell<boolean>("settleProposal", lean({ id, status, sentDocId })),
+      reown: async (from, to) => void (await this.tell("reownProposals", { from, to })),
     };
   }
 
@@ -189,6 +191,7 @@ export class ConvexStore implements Store {
       save: async (rev, next) => next.rev === rev + 1 && (await this.tell<boolean>("saveDraft", { id: next.id, rev, body: JSON.stringify(next) })),
       tried: async (id, answers, at) => void (await this.tell("triedOnDraft", { id, answers: JSON.stringify(answers), at })),
       countSince: (owner, since) => this.ask<number>("countDrafts", { owner, since }),
+      reown: async (from, to) => void (await this.tell("reownDrafts", { from, to })),
     };
   }
 
