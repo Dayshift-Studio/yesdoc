@@ -281,6 +281,8 @@ export type ReaderNotesOptions = {
   };
   /** Signing within limits: an assistant signs for its person under a standing permission they signed (agent-signing.ts). */
   agentSigning?: { tools: unknown[]; instructions: string; call(name: unknown, args: Record<string, unknown>): Promise<ToolResult | undefined> };
+  /** Tells the sender an ask came in. It never fails the ask. */
+  asked?: (docId: string, r: number) => Promise<void>;
   now?: () => Date;
 };
 
@@ -581,6 +583,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
     if (change && !/^[0-9a-f]{64}$/.test(change)) return { problems: [{ at: "change", problem: "Use the `change` that write_out_change gave back, or leave it out to ask in words only." }] };
     try {
       const { r } = await service.ask(docId, { text, ...(about ? { about } : {}), ...(change ? { wanted: change } : {}) });
+      await options.asked?.(docId, r);
       const open = (await service.state(docId)).asks.filter((ask) => !ask.answered).length;
       return { r, to: doc.from.name, withChange: Boolean(change), open };
     } catch (problem) {

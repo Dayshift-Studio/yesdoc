@@ -1108,6 +1108,31 @@ test("with accounts, each business signs in by an emailed link and sees only its
   assert.equal((await post("/business/signin", { email: "dana@example.com" })).status, 429);
 });
 
+test("with accounts, the business is emailed when its reader asks for a change, from the page or through their assistant", async (t) => {
+  const { base, post, mailer } = await start(t, { accounts: true, openSend: true });
+  await post("/business/signin", { email: "dana@example.com" });
+  const path = new URL(/https?:\/\/\S+\/business\/signin\/[\w-]{22}/.exec(mailer.sent.at(-1)!.text)![0]).pathname;
+  const cookie = (await post(path, {})).headers.get("set-cookie")!.split(";")[0]!;
+  const sent = await fetch(`${base}/business/new`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie }, body: new URLSearchParams({ json: JSON.stringify(sampleDoc("2026-12-01")), send: "1" }) });
+  const id = docIdOf(sent);
+  const toDana = () => mailer.sent.filter((mail) => mail.to === "dana@example.com" && /asks for a change/.test(mail.subject));
+
+  assert.equal((await post(`/d/${id}/ask`, { text: "Could the photos be on a weekend?", about: "photos" })).status, 303);
+  assert.equal(toDana().length, 1);
+  assert.match(toDana()[0]!.text, /on "Professional photography"/);
+  assert.match(toDana()[0]!.text, /> Could the photos be on a weekend\?/);
+  assert.ok(toDana()[0]!.text.includes(`/business/d/${id}#asks`));
+
+  const tool = async (name: string, args: unknown) => {
+    const response = await fetch(`${base}/mcp/reader`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
+    return ((await response.json()) as any).result;
+  };
+  const asked = await tool("ask_sender", { link: `${base}/d/${id}`, text: "Does GST apply on top?" });
+  assert.equal(asked.isError, undefined, asked.content[0].text);
+  assert.equal(toDana().length, 2);
+  assert.match(toDana()[1]!.text, /> Does GST apply on top\?/);
+});
+
 test("with accounts, a document sent with no account belongs to its sender once they sign in", async (t) => {
   const { base, post, mailer } = await start(t, { accounts: true, openSend: true });
   const sent = await fetch(`${base}/api/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ document: sampleDoc("2026-12-01"), senderEmail: "Dana@example.com" }) });

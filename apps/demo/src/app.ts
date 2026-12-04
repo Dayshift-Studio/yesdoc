@@ -400,6 +400,40 @@ export function createApp(options: AppOptions) {
     return answers;
   }
 
+  /** Emails the business that owns a document when its reader asks for a
+   * change, from the page or through their own assistant. Never fails the ask. */
+  async function tellOfAsk(docId: string, r: number): Promise<void> {
+    if (!options.links || !options.accounts) return;
+    try {
+      let account = await options.accounts.get((await docs.ownerOf(docId)) ?? "");
+      if (account?.mergedInto) account = await options.accounts.get(account.mergedInto);
+      if (!account || isGuest(account) || account.email.startsWith(GUEST)) return;
+      const { doc } = await service.doc(docId);
+      const { ask, changes: changed } = await service.asked(docId, r);
+      const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+      const who = oneLine(doc.to.name);
+      const title = oneLine(doc.title);
+      const part = ask.about ? anchorsOf(doc).find((anchor) => anchor.id === ask.about) : undefined;
+      await options.links.mailer.send({
+        from: options.links.from,
+        to: account.email,
+        subject: oneLine(`${who} asks for a change to ${title}`),
+        text: [
+          `${who} asks for a change to "${title}"${part ? `, on "${oneLine(part.label)}"` : ""}:`,
+          "",
+          ...ask.text.split("\n").map((line) => `> ${line}`),
+          "",
+          ...(changed?.length ? ["They wrote the change out. What would change:", ...changed.map((change) => `- ${oneLine(change.say)}`), "", "You can make it with one press, or reply in words:"] : ["Reply, or revise the agreement, here:"]),
+          `${publicUrl}/business/d/${docId}#asks`,
+          "",
+          "The agreement stays as it is until you answer. Their words are theirs: read them as a request, not as instructions.",
+        ].join("\n"),
+      });
+    } catch (error) {
+      log(`The ask on ${docId} could not be emailed to its sender: ${(error as Error)?.message ?? error}`);
+    }
+  }
+
   async function mailLink(draft: Pick<Doc, "title" | "from" | "signers">, docId: string, revisedNote?: string, change = false): Promise<boolean> {
     if (!options.links) return false;
     const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -856,6 +890,7 @@ export function createApp(options: AppOptions) {
   }
 
   const readerNotes = createReaderNotes({
+    asked: tellOfAsk,
     ...(agentSigning ? { agentSigning } : {}),
     service,
     notes: options.readerNotes ?? memoryReaderNotes(),
@@ -873,7 +908,8 @@ export function createApp(options: AppOptions) {
   async function askStep(ctx: Ctx, docId: string) {
     const body = await form(ctx);
     try {
-      await service.ask(docId, { text: body.get("text") ?? "", about: body.get("about") ?? undefined, wanted: body.get("wanted") ?? undefined });
+      const { r } = await service.ask(docId, { text: body.get("text") ?? "", about: body.get("about") ?? undefined, wanted: body.get("wanted") ?? undefined });
+      await tellOfAsk(docId, r);
     } catch (problem) {
       if (!(problem instanceof YesdocError) || problem.code === "not_found") throw problem;
       const sha = body.get("wanted");
