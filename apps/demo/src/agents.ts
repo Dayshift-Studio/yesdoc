@@ -226,8 +226,6 @@ A voice agent that takes remote MCP servers can use this connector as it is. For
 { "type": "mcp", "server_url": "${publicUrl}/mcp/reader", "server_label": "yesdoc", "allowed_tools": ["read_agreement", "try_answers", "write_out_change"] }
 \`\`\`
 
-Your person can also talk an agreement through on YesDoc itself, with no assistant of their own: \`${publicUrl}/d/<id>/voice\`.
-
 ### When your person wants something different
 
 Call \`write_out_change\` at \`${publicUrl}/mcp/reader\` with the link, your person's ask in their words (\`text\`), and \`wanted\`: the whole agreement as read, with the change made. Keep \`from\`, \`to\`, \`signers\` and \`currency\` as they are.

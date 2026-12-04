@@ -91,7 +91,6 @@ const app = createApp({
   drafts: sqliteDrafts(store.db),
   screens: sqliteScreens(store.db),
   assistant: assistantFromEnv(env),
-  decide: decideFromEnv(env),
   sketcher: sketcherFromEnv(env),
   readerNotes: sqliteReaderNotes(store.db),
   plainReader: plainReaderFromEnv(env),

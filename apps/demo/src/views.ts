@@ -962,8 +962,8 @@ export function buildStart(): Html {
       <form method="post" action="/business/build"><button class="way">
         <span class="way-icon type" aria-hidden="true"></span><strong>Type it</strong><span>A chat on the left, the agreement on the right.</span>
       </button></form>
-      <form method="post" action="/business/voice"><button class="way">
-        <span class="way-icon voice" aria-hidden="true"></span><strong>Say it out loud</strong><span>Talk it through. It writes while you speak.</span>
+      <form method="get" action="/show" target="_blank"><button class="way">
+        <span class="way-icon voice" aria-hidden="true"></span><strong>On a call with your agent</strong><span>Open a screen, tell your own AI its code, and watch the agreement build as you talk.</span>
       </button></form>
     </div>
     <p class="hint">Rather use your own AI? <a href="/business#connect">Connect Claude, ChatGPT or any agent</a> and ask it there.</p>
