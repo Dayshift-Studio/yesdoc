@@ -637,27 +637,50 @@ body.bare:not(:has(.studio)) .paper { background: #fff; border: 0; box-shadow: n
 .sk-x:hover { background: #eef0f6; color: var(--ink); }
 @media (hover: none) { .sk-x { opacity: 1; } }
 
-.sk-offers, .sk-extras { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: .6rem; }
-.sk-offers.one, .sk-extras { grid-template-columns: minmax(0, 1fr); }
+.sk-offers { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: .6rem; }
+.sk-offers.one { grid-template-columns: minmax(0, 1fr); }
 .sk-offer { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: .35rem .6rem; border: 1px solid #e3e5ee; border-radius: 9px; padding: .7rem .8rem .75rem; background: #fff; transition: opacity .24s ease-out, transform .3s cubic-bezier(.22, 1, .36, 1); }
-.sk-offer.sk-enter { opacity: 0; transform: translateY(5px); }
-.sk-offer.sk-leave { opacity: 0; transform: scale(.97); }
+.sk-body > * { transition: opacity .24s ease-out, transform .3s cubic-bezier(.22, 1, .36, 1); }
+.sk-body > .sk-enter { opacity: 0; transform: translateY(5px); }
+.sk-body > .sk-leave { opacity: 0; transform: scale(.97); }
 .sk-offers:not(.one) .sk-offer { grid-template-columns: 1fr; }
 .sk-name { font-weight: 650; }
 .sk-price { font: 700 1.05rem var(--sans); font-variant-numeric: tabular-nums; letter-spacing: -.01em; min-width: 5.5ch; }
-.sk-price.open, .sk-share.open, .sk-line.open { font: 500 .72rem var(--mono); color: #8a90a8; letter-spacing: -.01em; }
+.sk-price.open, .sk-share.open, .sk-line.open, .sk-value.open, .sk-rung-back.open { font: 500 .72rem var(--mono); color: #8a90a8; letter-spacing: -.01em; }
 .sk-offer .sk-bars { grid-column: 1 / -1; }
 .sk-bars { display: grid; gap: .38rem; margin-top: .25rem; }
 .sk-bars i { display: block; height: .42rem; border-radius: 4px; background: linear-gradient(90deg, #eceef5 0%, #f6f7fb 40%, #eceef5 80%) 0 0 / 220% 100%; animation: sk-shimmer 1.8s linear infinite; }
 @keyframes sk-shimmer { to { background-position: -220% 0; } }
 
-.sk-pay { display: grid; position: relative; }
-.sk-pay::before { content: ""; position: absolute; left: .3rem; top: .9rem; bottom: .9rem; width: 1.5px; background: #dfe2ec; }
+.sk-steps { display: grid; position: relative; }
+.sk-steps::before { content: ""; position: absolute; left: .3rem; top: .9rem; bottom: .9rem; width: 1.5px; background: #dfe2ec; }
 .sk-step { display: grid; grid-template-columns: .65rem 1fr auto; align-items: center; gap: .75rem; padding: .48rem 0; border-bottom: 1px solid #eef0f5; }
 .sk-step:last-child { border-bottom: 0; }
 .sk-dot { width: .62rem; height: .62rem; border-radius: 50%; background: #fff; border: 1.5px solid var(--ink); position: relative; z-index: 1; }
 .sk-step:first-child .sk-dot { background: var(--ink); }
 .sk-share { font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; min-width: 6ch; }
+/* Terms as label and value: notice, commission, term, guarantee. */
+.sk-rows { display: grid; }
+.sk-row { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; padding: .5rem 0; border-bottom: 1px dashed #e6e8f0; }
+.sk-row:last-child { border-bottom: 0; }
+.sk-label { color: var(--soft); }
+.sk-value { font-weight: 650; text-align: right; font-variant-numeric: tabular-nums; }
+/* A refund ladder: a bar per step of notice, filled to what comes back. */
+.sk-ladder { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: .6rem; align-items: end; }
+.sk-rung { display: grid; gap: .35rem; justify-items: center; text-align: center; }
+.sk-rung-back { font: 700 .9rem var(--sans); font-variant-numeric: tabular-nums; }
+.sk-rung-bar { position: relative; width: 100%; height: 3.6rem; border-radius: 7px; background: #f1f2f7; overflow: hidden; }
+.sk-rung-bar i { position: absolute; left: 0; right: 0; bottom: 0; background: var(--ink); border-radius: 7px 7px 0 0; transition: height .45s cubic-bezier(.22, 1, .36, 1); }
+.sk-rung.open .sk-rung-bar i { background: repeating-linear-gradient(-45deg, #dfe2ec 0 5px, #eceef5 5px 10px); }
+.sk-rung-when { font: 500 .72rem var(--mono); color: var(--soft); letter-spacing: -.01em; }
+/* A date the client fills in. */
+.sk-date { display: grid; gap: .4rem; }
+.sk-date-box { display: flex; align-items: center; gap: .5rem; border: 1.5px solid #e3e5ee; border-radius: 8px; padding: .6rem .75rem; color: #8a90a8; font: 500 .78rem var(--mono); background: #fff; }
+.sk-date-box::before { content: ""; width: .9rem; height: .85rem; border: 1.5px solid #b9bed2; border-top-width: 3px; border-radius: 3px; }
+/* Statements the client ticks. */
+.sk-tick { display: flex; align-items: center; gap: .6rem; padding: .35rem 0; }
+.sk-box { flex: none; width: 1rem; height: 1rem; border: 1.5px solid var(--ink); border-radius: 4px; background: #fff; }
+.sk-tick-text { font-weight: 550; }
 .sk-line { margin: 0 0 .45rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 
 /* A word or number that just changed: a highlighter stroke that fades. */
@@ -679,7 +702,7 @@ body.bare:not(:has(.studio)) .paper { background: #fff; border: 0; box-shadow: n
 @keyframes vt-fade { to { opacity: 0; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .sk, .sk-offer, .sk-in, .sk-body { transition: none; }
+  .sk, .sk-offer, .sk-in, .sk-body, .sk-body > *, .sk-rung-bar i { transition: none; }
   .sk-pulse, .sk-bars i, .sk-new, .sk-sealing .sk-in::after { animation: none; }
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }

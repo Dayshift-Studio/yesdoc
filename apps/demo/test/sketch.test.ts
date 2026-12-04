@@ -1,57 +1,120 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyMoves, draftShape } from "@yesdoc/schema";
+import { BLOCKS, FAMILIES, blockById, familyQuestions } from "@yesdoc/core";
+import { applyMoves, check, draftShape } from "@yesdoc/schema";
 
-import { createSketcher, factsOf, QUESTIONS, readByRule, seedMoves, SHOW, sketchFrom, sketchNote } from "../src/sketch.ts";
+import { createSketcher, detailQuestions, factsOf, QUESTIONS, readByRule, seedMoves, SHOW, sketchFrom, sketchNote } from "../src/sketch.ts";
 
 const BRIEF = "Wedding photos for Sarah and Tom, three packages from $2,500 to $6,000, 30% deposit to hold the date, album as an extra, no refunds inside 60 days";
 
+/** Six briefs from different kinds of work, with the block a careful reader picks for each family. */
+const BRIEFS: [string, Record<string, string>][] = [
+  [BRIEF, { price: "tiers", extras: "add-ons", pay: "deposit", cancel: "refund-ladder" }],
+  ["Kitchen reno for the Parks, fixed quote 48k, paid in 3 stages, they need to clear the kitchen and give access, changes quoted in writing, 2 year workmanship warranty", { price: "quote", pay: "milestones", client: "client-provides", changes: "change-orders", risk: "warranty" }],
+  ["Monthly bookkeeping retainer for a dental clinic, $900 a month, 12 month term that renews, 30 days notice to end, invoices net 15 with 2% late fee", { price: "recurring", pay: "net-terms", late: "late-fee", when: "term", cancel: "notice" }],
+  ["Buyer agency agreement for the Lees, 2.5% commission paid at closing, conditional on financing and inspection within 10 days", { price: "commission", conditions: "conditions" }],
+  ["Dog walking for Max, 5 days a week at $25 a walk, cancel with a week's notice", { price: "recurring", cancel: "notice" }],
+  ["Logo and brand guide for a cafe, $3,500, half up front half on delivery in 4 weeks, they own the files once paid, liability limited to fees", { price: "quote", pay: "deposit", when: "delivery", rights: "ownership-on-payment", risk: "liability-cap" }],
+];
+
+test("the library: every block has a unique id, sits in its family, and its parts are sound with or without numbers", () => {
+  assert.equal(new Set(BLOCKS.map((block) => block.id)).size, BLOCKS.length);
+  assert.ok(BLOCKS.length >= 25, `${BLOCKS.length} blocks`);
+  const questions = familyQuestions();
+  for (const family of FAMILIES) {
+    assert.deepEqual(Object.keys(questions[family.key]!.options), [...family.blocks.map((block) => block.id), family.none.id]);
+    for (const block of family.blocks) {
+      assert.equal(block.family, family.key);
+      for (const values of [{}, factsOf(BRIEFS.map(([brief]) => brief).join(". ")).values]) {
+        const parts = block.parts(values, { kind: "photography" });
+        assert.equal(parts[0]!.id, family.key, `${block.id}: its first part takes the family's key`);
+        const doc = { yesdoc: 1, id: "d", title: "T", from: { name: "A" }, to: { name: "B" }, date: "2026-12-04", currency: "CAD", signers: [{ id: "s", name: "B", email: "b@example.com" }], parts };
+        assert.deepEqual(check(doc).filter((one) => !/unitCents|more than 0|total/.test(one.problem)), [], `${block.id} with ${JSON.stringify(values).slice(0, 60)}`);
+        assert.ok(block.look(values, { kind: "other" }).look);
+      }
+    }
+  }
+});
+
 test("numbers go where the words tie them, and nowhere else", () => {
-  const facts = factsOf(BRIEF);
-  assert.equal(facts.count, 3);
-  assert.deepEqual(facts.range, [250000, 600000]);
-  assert.equal(facts.depositPercent, 30);
-  assert.equal(facts.noticeDays, 60);
-  assert.equal(facts.extra, "album");
-  assert.equal(facts.who, "Sarah and Tom");
+  const { values, who } = factsOf(BRIEF);
+  assert.equal(values.count, 3);
+  assert.deepEqual(values.prices, [250000, 600000]);
+  assert.equal(values.deposit, 30);
+  assert.deepEqual(values.rungs, [{ before: 60 }, { before: 0, percent: 0 }]);
+  assert.equal(values.extra, "album");
+  assert.equal(who, "Sarah and Tom");
+  const reno = factsOf(BRIEFS[1]![0]).values;
+  assert.equal(reno.price, 4800000);
+  assert.equal(reno.stages, 3);
+  assert.equal(reno.warrantyMonths, 24);
+  assert.equal(reno.provides, "clear the kitchen and give access");
+  // A rate for changes is not the price of the work.
+  const changes = factsOf("Kitchen reno, fixed quote 48k, changes at $95/hr").values;
+  assert.deepEqual([changes.price, changes.rate, changes.changeRate], [4800000, undefined, 9500]);
+  assert.equal(readByRule("Kitchen reno, fixed quote 48k, changes at $95/hr").price!.choice, "quote");
+  // Refunds by notice: what holds from a number of days, and what holds inside it.
+  assert.deepEqual(factsOf("full refund 90 days out, 50% refund within 30 days, no refunds inside 14 days").values.rungs, [{ before: 90, percent: 100 }, { before: 30 }, { before: 14, percent: 50 }, { before: 0, percent: 0 }]);
+  const books = factsOf(BRIEFS[2]![0]).values;
+  assert.deepEqual([books.rate, books.unit, books.termMonths, books.renews, books.noticeDays, books.netDays, books.lateFee], [90000, "month", 12, "yes", 30, 15, 2]);
+  assert.deepEqual([factsOf(BRIEFS[3]![0]).values.commission, factsOf(BRIEFS[3]![0]).values.conditionDays], [2.5, 10]);
+  assert.deepEqual([factsOf(BRIEFS[4]![0]).values.rate, factsOf(BRIEFS[4]![0]).values.unit, factsOf(BRIEFS[4]![0]).values.noticeDays], [2500, "walk", 7]);
+  const logo = factsOf(BRIEFS[5]![0]).values;
+  assert.deepEqual([logo.price, logo.deposit, logo.deliveryDays], [350000, 50, 28]);
   // "5 days a week" is not a notice period; "2 weeks' notice" is.
-  assert.equal(factsOf("Monthly dog walking, 3 or 5 days a week, cancel with 2 weeks' notice").noticeDays, 14);
-  // A year is not a price, and "for the" is not a name.
+  assert.equal(factsOf("Monthly dog walking, 3 or 5 days a week, cancel with 2 weeks' notice").values.noticeDays, 14);
+  // A year is not a price, and "for the" alone is not a name.
   const plain = factsOf("A deck for the backyard in 2027, about $8,000");
-  assert.deepEqual(plain.amounts, [800000]);
+  assert.equal(plain.values.price, 800000);
   assert.equal(plain.who, undefined);
 });
 
-test("a sketch lays out the sections, leaving open what the words don't settle", async () => {
+test("read by rule, six kinds of agreement each get the blocks a careful reader would pick", () => {
+  for (const [brief, want] of BRIEFS) {
+    const got = readByRule(brief);
+    for (const [family, block] of Object.entries(want)) assert.equal(got[family]!.choice, block, `${family} in "${brief}"`);
+  }
+});
+
+test("a sketch draws each block, leaving open what the words don't settle", async () => {
   const sketch = await createSketcher().read(BRIEF);
   assert.equal(sketch.read, false, "no decision model here: read by rule");
   assert.equal(sketch.title, "Photography agreement");
   assert.equal(sketch.to, "Sarah and Tom");
-  assert.deepEqual(sketch.sections.map((one) => one.key), ["offers", "extras", "pay", "cancel"]);
-  const offers = sketch.sections[0]!.offers!;
+  assert.equal(factsOf(BRIEFS[1]![0]).who, "the Parks");
+  assert.deepEqual(sketch.sections.map((one) => [one.key, one.block]), [["price", "tiers"], ["extras", "add-ons"], ["pay", "deposit"], ["when", "event-date"], ["cancel", "refund-ladder"]]);
+  const price = sketch.sections[0]!;
+  assert.equal(price.title, "Packages");
   // The ends of the range are the first and last package; the middle one is left for the person or the model.
-  assert.deepEqual(offers.map((one) => one.cents), [250000, undefined, 600000]);
-  assert.deepEqual(sketch.sections[2]!.steps!.map((one) => one.percent ?? (one.rest ? "rest" : undefined)), [30, "rest"]);
+  assert.ok(price.look === "offers");
+  assert.deepEqual(price.offers.map((one) => one.cents), [250000, undefined, 600000]);
+  const ladder = sketch.sections.find((one) => one.key === "cancel")!;
+  assert.ok(ladder.look === "ladder");
+  assert.deepEqual(ladder.rungs, [{ before: 60 }, { before: 0, percent: 0 }]);
 });
 
-test("the decision model is asked once, and its answers decide the sections; a change of mind takes one out", async () => {
-  const asked: { state: string; questions: object }[] = [];
-  const decide = async (ask: { state: string; questions: object }) => {
+test("the decision model picks blocks in one call, then is asked only about the blocks it picked", async () => {
+  const asked: { state: string; questions: Record<string, unknown> }[] = [];
+  const decide = async (ask: { state: string; questions: Record<string, unknown> }): Promise<Record<string, { choice: string; probability: number }>> => {
     asked.push(ask);
-    const no = /no deposit/.test(ask.state);
-    return { kind: { choice: "photography", probability: 1 }, offers: { choice: "single", probability: 0.92 }, pay: { choice: no ? "later" : "deposit", probability: 0.97 }, extras: { choice: "no", probability: 0.99 }, cancel: { choice: "no", probability: 0.99 }, rights: { choice: "no", probability: 0.9 } };
+    if (!ask.questions.kind) return { unit: { choice: "hour", probability: 0.9 } };
+    const none = Object.fromEntries(FAMILIES.map((family) => [family.key, { choice: family.none.id, probability: 0.97 }]));
+    return { ...none, kind: { choice: "events", probability: 1 }, price: { choice: "per-unit", probability: 0.93 }, pay: { choice: /no deposit/.test(ask.state) ? "on-completion" : "deposit", probability: 0.97 } };
   };
   const sketcher = createSketcher({ decide });
-  const first = await sketcher.read("Wedding photos, one flat $3,000 fee, 50% deposit");
+  const first = await sketcher.read("DJ for a wedding, $200 for each hour of music, 25% deposit");
   assert.equal(first.read, true);
-  assert.equal(asked.length, 1);
   assert.deepEqual(Object.keys(asked[0]!.questions), Object.keys(QUESTIONS));
-  assert.deepEqual(first.sections.map((one) => one.key), ["offers", "pay"]);
-  assert.equal(first.sections[0]!.offers![0]!.cents, 300000);
-  assert.equal(first.sections[1]!.steps![0]!.percent, 50);
-  const changed = await sketcher.read("Wedding photos, one flat $3,000 fee, 50% deposit... actually no deposit, invoice on completion");
-  assert.deepEqual(changed.sections.find((one) => one.key === "pay")!.steps!.map((one) => one.text), ["In full, on completion"]);
+  assert.deepEqual(Object.keys(asked[1]!.questions), ["unit"], "the second round asks only what the picked blocks still need");
+  assert.deepEqual(first.sections.map((one) => one.block), ["per-unit", "deposit"]);
+  const rate = first.sections[0]!;
+  assert.ok(rate.look === "offers");
+  assert.deepEqual([rate.offers[0]!.text, rate.offers[0]!.per], ["Hours", "hour"]);
+  const changed = await sketcher.read("DJ for a wedding, $200 for each hour of music... actually no deposit");
+  assert.equal(changed.sections.find((one) => one.key === "pay")!.block, "on-completion");
+  // Nothing left to ask once the words settle it.
+  assert.deepEqual(detailQuestions(["per-unit", "term"], { unit: "hour", renews: "yes" }), {});
 });
 
 test("a slow or failing decision model falls back to the rules", async () => {
@@ -62,18 +125,30 @@ test("a slow or failing decision model falls back to the rules", async () => {
   assert.match(said[0]!, /timed out/);
 });
 
-test("seeded onto an empty draft, the sketch is a valid draft with open prices, minus what the person waved away", async () => {
-  const sketch = await createSketcher().read(BRIEF);
-  const got = applyMoves({ parts: [] }, seedMoves(sketch, ["cancel"]));
-  assert.ok("draft" in got, JSON.stringify(got));
-  const ids = got.draft.parts!.map((part) => (part as { id: string }).id);
-  assert.deepEqual(ids, ["offers", "extras", "pay"]);
-  const problems = draftShape(got.draft, { date: "2026-12-04" }).problems.map((one) => one.at);
-  // Only what nobody has said yet is missing: who it's from, who signs, the currency. The parts themselves are sound.
-  assert.ok(problems.every((at) => ["from", "signers", "currency"].includes(at)), problems.join());
-  assert.match(sketchNote(sketch, ids), /first guess/);
+test("seeded onto an empty draft, every brief makes a sound draft with open slots, minus what the person waved away", async () => {
+  for (const [brief] of BRIEFS) {
+    const sketch = await createSketcher().read(brief);
+    const got = applyMoves({ parts: [] }, seedMoves(sketch, ["cancel"]));
+    assert.ok("draft" in got, `${brief}: ${JSON.stringify(got)}`);
+    const ids = got.draft.parts!.map((part) => (part as { id: string }).id);
+    assert.ok(!ids.includes("cancel"));
+    const problems = draftShape(got.draft, { date: "2026-12-04" }).problems;
+    // Only what nobody has said yet is missing: who it's from, who signs, the currency, and prices still to set.
+    assert.deepEqual(problems.filter((one) => !["from", "to", "signers", "currency"].includes(one.at) && !/unitCents|more than 0|total/.test(one.problem)), [], brief);
+    assert.match(sketchNote(sketch, ids), /first guess/);
+  }
+  const reno = applyMoves({ parts: [] }, seedMoves(await createSketcher().read(BRIEFS[1]![0])));
+  assert.ok("draft" in reno);
+  assert.match(JSON.stringify(reno.draft.parts), /guaranteed for 24 months/);
   // Below the line, nothing is seeded.
-  assert.deepEqual(seedMoves(sketchFrom("hi", { kind: { choice: "other", probability: 1 }, offers: { choice: "packages", probability: SHOW - 0.1 } }, true)), []);
+  assert.deepEqual(seedMoves(sketchFrom("hi", { kind: { choice: "other", probability: 1 }, price: { choice: "tiers", probability: SHOW - 0.1 } }, true)), []);
+});
+
+test("an open slot reads as open, never as a made-up number", () => {
+  const ladder = blockById("refund-ladder")!.parts({}, { kind: "other" })[0] as { text: string };
+  assert.match(ladder.text, /… days or more before: a full refund\./);
+  const term = blockById("term")!.parts({ termMonths: 12, renews: "yes" }, { kind: "other" })[0] as { text: string };
+  assert.equal(term.text, "Term: 12 months from signing, then it renews month to month until either side ends it.");
 });
 
 test("plain rules read a no as a no", () => {

@@ -1,6 +1,7 @@
 // @yesdoc/core: freeze a version, draw it as a PDF, confirm the signer with a
 // one-time code, seal it, and keep a hash-chained log.
 
+export * from "./blocks.ts";
 export * from "./canonical.ts";
 export * from "./form.ts";
 export * from "./jev.ts";

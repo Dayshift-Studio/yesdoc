@@ -1619,7 +1619,7 @@ test("YesDoc's own chat builds the draft beside it, a tool call at a time, and t
 test("while the person types, the studio sketches the agreement; on Enter the sketch is put down and the model writes into it", async (t) => {
   const asked: any[] = [];
   const replies = [
-    { choices: [{ message: { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "edit_draft", arguments: JSON.stringify({ moves: [{ op: "set", id: "o2", fields: { text: "Half day", unitCents: 420000 } }] }) } }] } }] },
+    { choices: [{ message: { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "edit_draft", arguments: JSON.stringify({ moves: [{ op: "set", id: "price-2", fields: { text: "Half day", unitCents: 420000 } }] }) } }] } }] },
     { choices: [{ message: { content: "What does the half day cost?" } }] },
   ];
   const gateway = (async (_url: string, init: RequestInit) => {
@@ -1641,16 +1641,16 @@ test("while the person types, the studio sketches the agreement; on Enter the sk
   // Sketching keeps nothing, and is the business's own.
   const sketch = (await (await json(`/business/build/${id}/sketch`, { text: brief.slice(0, 60) })).json()) as any;
   assert.equal(sketch.title, "Photography agreement");
-  assert.deepEqual(sketch.sections.map((one: any) => one.key), ["offers"]);
+  assert.deepEqual(sketch.sections.map((one: any) => one.key), ["price", "when"]);
   assert.equal((await fetch(`${base}/business/build/${id}/sketch`, { method: "POST", body: new URLSearchParams({ text: brief }) })).ok, false);
   assert.doesNotMatch(await (await get(`/live/${id}`)).text(), /data-part=/);
 
   // Enter: the sketch goes down first (less what was waved away), and the model is told it is a first guess to write into.
   const said = (await (await json(`/business/build/${id}/say`, { text: brief, sketch: "1", dismissed: "cancel" })).json()) as any;
   assert.equal(said.reply, "What does the half day cost?");
-  assert.match(asked[0].messages.at(-1).content, /<sketch>[\s\S]*parts offers, extras, pay/);
+  assert.match(asked[0].messages.at(-1).content, /<sketch>[\s\S]*parts price, extras, pay/);
   const live = await (await get(`/live/${id}`)).text();
-  for (const part of ["offers", "extras", "pay"]) assert.match(live, new RegExp(`data-part="${part}"`));
+  for (const part of ["price", "extras", "pay"]) assert.match(live, new RegExp(`data-part="${part}"`));
   assert.doesNotMatch(live, /data-part="cancel"/);
   assert.match(live, /Half day/);
   assert.match(live, /\$2,500\.00/);
