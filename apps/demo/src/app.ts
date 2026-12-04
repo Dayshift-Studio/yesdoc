@@ -68,9 +68,10 @@ import type { DocIndex } from "./docs.ts";
 import { memoryProposals, type Proposals } from "./proposals.ts";
 import { MAX_DRAFTS_A_DAY, memoryDrafts, type Draft, type Drafts } from "./drafts.ts";
 import type { createAssistant } from "./assemble.ts";
+import { seedMoves, sketchNote, type Sketcher } from "./sketch.ts";
 
 type Assistant = ReturnType<typeof createAssistant>;
-import { draftShape } from "@yesdoc/schema";
+import { applyMoves, draftShape } from "@yesdoc/schema";
 import { anchorsOf, createReaderNotes, memoryReaderNotes, type ReaderNotes } from "./notes.ts";
 import { createAgentSigning } from "./agent-signing.ts";
 import type { Permissions } from "./permissions.ts";
@@ -103,6 +104,8 @@ export type AppOptions = {
   drafts?: Drafts;
   /** YesDoc's own chat that builds a draft, beside it. Without it, drafts are built from Claude or ChatGPT only. */
   assistant?: Assistant;
+  /** Lays the agreement out while the person is still typing what it is for, before the chat's model is asked. */
+  sketcher?: Sketcher;
   /** Notes a reader's own assistant left for them. Private to the reader. */
   readerNotes?: ReaderNotes;
   /** Writes YesDoc's plain read: neutral notes both sides see. Without it, none are shown. */
@@ -548,7 +551,7 @@ export function createApp(options: AppOptions) {
       side: "business",
       bare: true,
       scripts: ["/static/build.js"],
-      body: views.buildPage({ id, title: draft.input.title, chat: draft.chat ?? [], on: Boolean(options.assistant), error, proposalId: draft.proposalId, ready: left === 0, left }),
+      body: views.buildPage({ id, title: draft.input.title, chat: draft.chat ?? [], on: Boolean(options.assistant), error, proposalId: draft.proposalId, ready: left === 0, left, sketch: Boolean(options.sketcher) && !(draft.input.parts ?? []).length }),
     });
   }
   async function startBuild(ctx: Ctx) {
@@ -561,15 +564,31 @@ export function createApp(options: AppOptions) {
   }
   async function sayToBuild(ctx: Ctx, id: string) {
     const wantsJson = String(ctx.req.headers.accept ?? "").includes("application/json");
-    const text = ((await form(ctx)).get("text") ?? "").trim().slice(0, 4000);
+    const said = await form(ctx);
+    const text = (said.get("text") ?? "").trim().slice(0, 4000);
     const draft = await myDraft(ctx, id);
     const fail = (message: string, code: number) =>
       wantsJson ? send(ctx, code, "application/json; charset=utf-8", JSON.stringify({ error: message })) : buildPage(ctx, id, message, code);
     if (!options.assistant) return fail("The chat needs a model on this install.", 503);
     if (!text) return fail("Say something first.", 400);
+    // The first words on an empty draft: put down what was sketched while they typed, so the model writes into it rather than from nothing.
+    let start = draft;
+    let note: string | undefined;
+    if (options.sketcher && said.get("sketch") === "1" && !(draft.input.parts ?? []).length && !(draft.chat ?? []).length) {
+      const sketch = await options.sketcher.read(text);
+      const moves = seedMoves(sketch, (said.get("dismissed") ?? "").split(",").filter(Boolean));
+      const got = moves.length ? applyMoves(draft.input, moves) : undefined;
+      if (got && "draft" in got) {
+        const seeded: Draft = { ...draft, rev: draft.rev + 1, input: got.draft, lit: changes(draftShape(draft.input, { date: today() }).doc, draftShape(got.draft, { date: today() }).doc) };
+        if (await drafts.save(draft.rev, seeded)) {
+          start = seeded;
+          note = sketchNote(sketch, (got.draft.parts ?? []).map((part) => (part as { id: string }).id));
+        }
+      }
+    }
     let turn;
     try {
-      turn = await options.assistant.turn(drafts, draft, text);
+      turn = await options.assistant.turn(drafts, start, text, undefined, note);
     } catch (problem) {
       const said = problem instanceof Error ? problem.message : String(problem);
       log(`The chat's model failed: ${said}`);
@@ -586,6 +605,14 @@ export function createApp(options: AppOptions) {
     if (!wantsJson) return redirect(ctx, `/business/build/${id}`);
     const left = draftShape(turn.draft.input, { date: today() }).problems.length;
     return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ reply: turn.reply, rev: turn.draft.rev, changed: turn.changed.map((one) => one.say), ready: left === 0, left, title: turn.draft.input.title ?? "" }));
+  }
+  // What the words so far lay out, while the person is still typing. Nothing is kept: the draft only changes when they press Enter.
+  async function sketchBuild(ctx: Ctx, id: string) {
+    const text = ((await form(ctx)).get("text") ?? "").slice(0, 1500);
+    await myDraft(ctx, id);
+    if (!options.sketcher || !options.assistant) throw new HttpError(404, "Sketching is off on this install.");
+    const sketch = await options.sketcher.read(text);
+    return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(sketch), { "Cache-Control": "no-store" });
   }
   async function proposeBuilt(ctx: Ctx, id: string) {
     await form(ctx);
@@ -2097,6 +2124,7 @@ export function createApp(options: AppOptions) {
       if (path === "/business/build" && method === "GET") return show(ctx, 200, { title: "Build it by talking", side: "business", body: views.buildStart() });
       if ((m = at(`/business/build/(${DOC_ID})`)) && method === "GET") return buildPage(ctx, m[1]!);
       if ((m = at(`/business/build/(${DOC_ID})/say`)) && method === "POST") return sayToBuild(ctx, m[1]!);
+      if ((m = at(`/business/build/(${DOC_ID})/sketch`)) && method === "POST") return sketchBuild(ctx, m[1]!);
       if ((m = at(`/business/build/(${DOC_ID})/propose`)) && method === "POST") return proposeBuilt(ctx, m[1]!);
       if (path === "/business/new") {
         if (method === "POST") return createDoc(ctx);

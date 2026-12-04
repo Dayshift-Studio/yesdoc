@@ -39,6 +39,68 @@ if (box && form) {
       form.requestSubmit();
     });
 
+  // Before the first message: a sketch of the agreement from the words so far,
+  // drawn on the page beside as the person types. The server reads the words
+  // (a decision model answers typed questions about them; code lays out the
+  // sections) and keeps nothing. One reading at a time, only the newest words,
+  // and an answer to older words is dropped.
+  const frame = box.querySelector(".studio-window iframe");
+  const sketchAt = box.dataset.sketch;
+  const dismissed = new Set();
+  let sketching = Boolean(sketchAt) && !box.querySelector("#said li");
+  let asked = "";
+  let wantedWords = null;
+  let inFlight = false;
+  let seq = 0;
+  let pause;
+  const toFrame = (message) => frame?.contentWindow?.postMessage(message, location.origin);
+  async function readWords(words) {
+    if (inFlight) return void (wantedWords = words);
+    inFlight = true;
+    const mine = ++seq;
+    try {
+      const response = await fetch(sketchAt, { method: "POST", headers: { Accept: "application/json" }, body: new URLSearchParams({ text: words }) });
+      const sketch = response.ok ? await response.json() : null;
+      // Only the newest words count, and nothing once the message is sent.
+      if (sketching && mine === seq && sketch && words === text.value.trim()) toFrame({ type: "yesdoc:sketch", sketch });
+    } catch {
+      // A missed reading: the next pause reads again.
+    } finally {
+      inFlight = false;
+      if (wantedWords !== null) {
+        const next = wantedWords;
+        wantedWords = null;
+        if (sketching && next !== asked) {
+          asked = next;
+          readWords(next);
+        }
+      }
+    }
+  }
+  if (sketchAt) {
+    addEventListener("message", (event) => {
+      if (event.origin === location.origin && event.data?.type === "yesdoc:dismiss" && typeof event.data.key === "string") dismissed.add(event.data.key);
+    });
+    // The first reading wakes the decision model up, so the first real one is quick.
+    text.addEventListener("focus", () => sketching && !asked && fetch(sketchAt, { method: "POST", body: new URLSearchParams({ text: "an agreement" }) }).catch(() => {}), { once: true });
+    text.addEventListener("input", () => {
+      if (!sketching) return;
+      clearTimeout(pause);
+      const words = text.value.trim();
+      if (!words) {
+        asked = "";
+        seq++;
+        return toFrame({ type: "yesdoc:sketch", sketch: null });
+      }
+      // Read at a pause, sooner at the end of a word.
+      pause = setTimeout(() => {
+        if (words === asked) return;
+        asked = words;
+        readWords(words);
+      }, /[\s,.;:!?]$/.test(text.value) ? 160 : 320);
+    });
+  }
+
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const words = text.value.trim();
@@ -46,13 +108,20 @@ if (box && form) {
     box.querySelector("#hello")?.remove();
     box.querySelector(".msg-error")?.remove();
     said("mine", words);
+    const sketched = sketching;
+    if (sketching) {
+      sketching = false;
+      clearTimeout(pause);
+      seq++;
+      toFrame({ type: "yesdoc:handoff" });
+    }
     text.value = "";
     grow();
     button.disabled = true;
     const thinking = said("theirs thinking", "");
     thinking.querySelector("p").innerHTML = '<span class="dots" aria-label="Working"><i></i><i></i><i></i></span>';
     try {
-      const response = await fetch(form.action, { method: "POST", headers: { Accept: "application/json" }, body: new URLSearchParams({ text: words }) });
+      const response = await fetch(form.action, { method: "POST", headers: { Accept: "application/json" }, body: new URLSearchParams({ text: words, ...(sketched ? { sketch: "1", dismissed: [...dismissed].join(",") } : {}) }) });
       const answer = await response.json().catch(() => ({ error: "Something went wrong. Try again." }));
       thinking.remove();
       if (answer.error) said("theirs failed", answer.error);

@@ -103,7 +103,7 @@ export function createAssistant(options: AssistantOptions) {
   }
 
   /** One turn: the person's words, the model's edits (each saved as it is made), and its reply. */
-  async function turn(drafts: Drafts, start: Draft, said: string, onSaved?: (draft: Draft) => void): Promise<Turn> {
+  async function turn(drafts: Drafts, start: Draft, said: string, onSaved?: (draft: Draft) => void, note?: string): Promise<Turn> {
     const today = now().toISOString().slice(0, 10);
     let draft = start;
     const before: DraftInput = start.input;
@@ -111,7 +111,7 @@ export function createAssistant(options: AssistantOptions) {
     const messages: Message[] = [
       { role: "system", content: SYSTEM(today) },
       ...history,
-      { role: "user", content: `${said}\n\n<draft>${stateOf(draft, today)}</draft>` },
+      { role: "user", content: `${said}\n\n${note ? `${note}\n\n` : ""}<draft>${stateOf(draft, today)}</draft>` },
     ];
     let reply = "";
     for (let round = 0; round < ROUNDS; round++) {

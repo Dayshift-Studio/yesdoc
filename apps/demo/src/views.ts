@@ -841,13 +841,15 @@ const STARTERS = [
 ];
 
 /** YesDoc's own chat beside a draft: the conversation on one side, the agreement on the other. */
-export function buildPage(o: { id: string; title?: string; chat: { role: "person" | "assistant"; text: string }[]; on: boolean; error?: string; proposalId?: string; ready: boolean; left: number }): Html {
+export function buildPage(o: { id: string; title?: string; chat: { role: "person" | "assistant"; text: string }[]; on: boolean; error?: string; proposalId?: string; ready: boolean; left: number; sketch?: boolean }): Html {
   const said = o.chat.map((one) => html`<li class="msg ${one.role === "person" ? "mine" : "theirs"}"><p>${one.text}</p></li>`);
   const status = o.proposalId
     ? html`<a class="studio-go" href="/business/proposed/${o.proposalId}">Review and send</a>`
     : html`<span class="studio-state ${o.ready ? "ready" : ""}" id="state">${o.ready ? "Ready to propose" : o.left ? `${o.left} ${o.left === 1 ? "thing" : "things"} to settle` : "Just started"}</span>
       <form method="post" action="/business/build/${o.id}/propose"><button class="studio-go" id="propose" ${o.ready ? "" : html`disabled`}>Propose it</button></form>`;
-  return html`<div class="studio" data-build="${o.id}">
+  // Before anything is said, the agreement is sketched beside the chat as the person types.
+  const sketch = o.on && o.sketch && !o.chat.length ? html` data-sketch="/business/build/${o.id}/sketch"` : "";
+  return html`<div class="studio" data-build="${o.id}"${sketch}>
     <section class="studio-chat" aria-label="Chat">
       <header class="studio-top">
         <a class="brand" href="/business" aria-label="YesDoc">YesDoc</a>
@@ -1095,7 +1097,11 @@ export function livePage(options: {
     const off = away.has(part.id);
     return html`<div class="when" id="w-${part.id}" ${off ? html`hidden` : ""}><fieldset class="when-box" ${off ? html`disabled` : ""}>${drawn}</fieldset></div>`;
   });
-  const laid = boxed.map((drawn, i) => (noted[i] ? html`<div class="noted" id="note-${doc.parts[i]!.id}"><div class="noted-part">${drawn}</div>${noted[i]}</div>` : drawn));
+  const laid = boxed.map((drawn, i) => {
+    const one = noted[i] ? html`<div class="noted" id="note-${doc.parts[i]!.id}"><div class="noted-part">${drawn}</div>${noted[i]}</div>` : drawn;
+    // On a draft each part has a home the page can keep track of, so it moves smoothly when an edit lands rather than being redrawn in a jump.
+    return draft ? html`<div class="part" data-part="${doc.parts[i]!.id}">${one}</div>` : one;
+  });
   // A change order asks for its signature right under the last thing it changes: the same document, the change marked in place, one button.
   const touched = (part: Doc["parts"][number]) => marks.has(part.id) || (part.kind === "lines" && part.items.some((item) => marks.has(item.id)));
   const agreeAt = order ? doc.parts.findLastIndex(touched) : -1;
@@ -1143,7 +1149,7 @@ export function livePage(options: {
     <form method="get" action="${draft?.action ?? `/d/${state.docId}`}" id="picks" data-live>
       <input type="hidden" name="picked" value="1">
       <input type="hidden" name="rev" value="${state.rev}">
-      ${draft && !doc.parts.length ? html`<p class="draft-empty">The agreement appears here as you talk.</p>` : ""}
+      ${draft && !doc.parts.length ? html`<p class="draft-empty">The agreement appears here as you talk.</p><div class="sketch" data-sketch hidden></div>` : ""}
       ${laid}
       ${canPick ? html`<p class="update"><button class="quiet" data-update formnovalidate>Update the total</button></p>` : ""}
       ${
