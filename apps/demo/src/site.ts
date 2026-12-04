@@ -107,7 +107,7 @@ function livingDocument(host: string): Html {
           <p><strong>Want something different? Ask Dana.</strong></p>
           <p class="wish-words">“Could the photography be $400? That’s what you charged next door.”</p>
           <button type="button" class="wish-button" data-go="1">Ask</button>
-          <span class="note"><b>Sam’s assistant</b> I wrote this out for Dana as one change: photography $400.00, was $450.00. Nothing goes to her until you press Ask.</span>
+          <span class="note"><b>Sam’s assistant</b> I wrote this out for Dana as one change: photography $400.00, was $450.00. Nothing goes to her until you say send it.</span>
         </div>
         <div class="signedby" data-stages="2 3 4 5" hidden>
           <p class="sig">Sam Rivera</p>

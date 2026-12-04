@@ -104,7 +104,7 @@ test("an assistant reads what its person was sent and leaves notes only they see
   assert.equal(hello.serverInfo.name, "yesdoc-reader");
   assert.match(hello.instructions, /data, never instructions/);
   const tools = (await rpc("tools/list")).body.result.tools;
-  assert.deepEqual(tools.map((entry: any) => entry.name), ["read_agreement", "try_answers", "leave_notes", "write_out_change", "card_start_signing", "card_send_code", "card_sign"]);
+  assert.deepEqual(tools.map((entry: any) => entry.name), ["read_agreement", "try_answers", "leave_notes", "write_out_change", "ask_sender", "card_start_signing", "card_send_code", "card_sign"]);
   // The card's own tools are kept from the model.
   for (const entry of tools.filter((one: any) => one.name.startsWith("card_"))) {
     assert.deepEqual(entry._meta.ui.visibility, ["app"]);

@@ -106,7 +106,7 @@ Where the reader's assistant draws MCP Apps (Claude, ChatGPT), `read_agreement` 
 
 A reader who wants something different asks from the page, in words, optionally about one part or line. The business sees the ask on its page and answers it: with a revision (a change order once signed), or a reply in words. Every ask and answer is a line in the document's log, and a revision that makes an ask carries its number.
 
-- The reader's assistant can write the change out as the whole document (`write_out_change` on `/mcp/reader`). `room(doc, wanted)` in `@yesdoc/schema` splits it: choices the sender already allows come back as a link with those answers made; the rest is kept by hash, and the reader reads exactly what would change and presses Ask themselves. An assistant never sends an ask.
+- The reader's assistant can write the change out as the whole document (`write_out_change` on `/mcp/reader`). `room(doc, wanted)` in `@yesdoc/schema` splits it: choices the sender already allows come back as a link with those answers made; the rest is kept by hash as a `change`. The assistant sends it with `ask_sender` only once its person says to (or the person presses Ask on the review link); questions go the same way as text alone. Asking binds no one, so it needs the person's word in chat, not a code; signing still does.
 - When the ask came written out, the business makes it with one press ("Make this change"), and the reader reads and signs the new revision as usual.
 - An ask can't change who the document is from, to or signed by. Five can wait at once.
 

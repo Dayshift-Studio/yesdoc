@@ -1,5 +1,5 @@
 // Asking for a change from the page. The reader asks in words; their own
-// assistant can write the change out, but only the reader sends it; the
+// assistant can write the change out, and sends it only when the reader says to; the
 // business makes it with one press, or replies.
 
 import assert from "node:assert/strict";
@@ -163,6 +163,51 @@ test("the reader's assistant writes a change out; within the room it is a link w
   assert.match(await htmlOf(await reader.get(`/d/${id}`)), /made this change/);
   const data = await tool("read_agreement", { link: `/d/${id}` });
   assert.deepEqual(data.structuredContent.yourPersonAsked[0].answer, { madeInRevision: 2 });
+});
+
+test("when the reader says send it, their assistant sends the ask from the chat, with no page to open", async (t) => {
+  const { send, sender, tool, service } = await start(t);
+  const id = await send(doc());
+  const read = await tool("read_agreement", { link: `/d/${id}` });
+  assert.ok(read.structuredContent.askTheSender);
+
+  // Assistants hand back what read_agreement gave them: the whole `agreement`, with the document inside, sometimes as text.
+  const wrapped = structuredClone(read.structuredContent.agreement);
+  wrapped.document.parts.push({ kind: "text", id: "cancelling", text: "If either of us cancels more than 7 days before, the deposit is refunded in full." });
+  const written = await tool("write_out_change", { link: `/d/${id}`, text: "Could we add a cancellation clause?", wanted: JSON.stringify(wrapped) });
+  assert.equal(written.isError, undefined, written.content[0].text);
+  assert.equal(written.structuredContent.fits, false);
+  assert.match(written.structuredContent.change, /^[0-9a-f]{64}$/);
+  assert.equal((await service.state(id)).asks.length, 0);
+
+  // Just the parts, with who it is from and to left out, is the same change.
+  const partsOnly = { title: wrapped.document.title, parts: wrapped.document.parts };
+  const same = await tool("write_out_change", { link: `/d/${id}`, text: "Could we add a cancellation clause?", wanted: partsOnly });
+  assert.equal(same.structuredContent.change, written.structuredContent.change, same.content[0].text);
+
+  // The reader said "send it": the assistant sends it, and the business can make it with one press.
+  const sent = await tool("ask_sender", { link: `/d/${id}`, text: "Could we add a cancellation clause? Also, what is your overtime rate?", change: written.structuredContent.change });
+  assert.equal(sent.isError, undefined, sent.content[0].text);
+  assert.deepEqual([sent.structuredContent.sent, sent.structuredContent.withChange], [true, true]);
+  const asks = (await service.state(id)).asks;
+  assert.equal(asks.length, 1);
+  assert.equal(asks[0]!.draft, written.structuredContent.change);
+  assert.match(await htmlOf(await sender.get(`/business/d/${id}`)), /What would change, as they wrote it out/);
+
+  // A question alone goes as words.
+  const question = await tool("ask_sender", { link: `/d/${id}`, text: "Does GST apply on top?" });
+  assert.equal(question.structuredContent.withChange, false);
+  assert.equal((await service.state(id)).asks.length, 2);
+
+  // Nothing goes for an empty ask, a made-up change, or a change that is only the reader's own choices.
+  assert.equal((await tool("ask_sender", { link: `/d/${id}`, text: " " })).isError, true);
+  assert.equal((await tool("ask_sender", { link: `/d/${id}`, text: "x", change: "0".repeat(64) })).isError, true);
+  const own = structuredClone(read.structuredContent.agreement.document);
+  Object.assign(own.parts.find((part: any) => part.id === "marketing").items.find((item: any) => item.id === "staging"), { on: true, qty: 2 });
+  const mine = await tool("ask_sender", { link: `/d/${id}`, text: "Staging for two rooms", wanted: own });
+  assert.equal(mine.isError, true);
+  assert.match(mine.content[0].text, /try_answers/);
+  assert.equal((await service.state(id)).asks.length, 2);
 });
 
 test("on the live page, a part shown only when something is picked is hidden and switched off until it is, and packages sit side by side", async (t) => {
