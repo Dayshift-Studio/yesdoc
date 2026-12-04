@@ -232,7 +232,7 @@ test("the business sends and revises, the signer picks, signs and downloads", as
   assert.match(await step.text(), /change order/);
   const after = await (await get(`/business/d/${docId}`, "business")).text();
   assert.match(after, /Signed as &quot;Sam Rivera&quot; from 127\.0\.0\.1/);
-  assert.match(after, /signed for \$4,851\.00/);
+  assert.match(after, /Signed for \$4,851\.00/);
 });
 
 test("demo mode shows the code on screen and says so on every page", async (t) => {
@@ -956,7 +956,7 @@ test("the connector: an assistant reads and proposes over MCP, and only a person
   assert.equal((await get(reviewPath)).headers.get("location"), "/business/signin");
   assert.equal((await post(`${reviewPath}/send`, {})).status, 403);
   await signIn();
-  assert.match(await (await get("/business", "business")).text(), /From your assistant, waiting for you/);
+  assert.match(await (await get("/business", "business")).text(), /Waiting for you/);
   let page = await (await get(reviewPath, "business")).text();
   assert.match(page, /Nothing has been sent\./);
   assert.match(page, /Drafted from the call notes/);
@@ -1051,7 +1051,7 @@ test("with accounts, each business signs in by an emailed link and sees only its
     const path = new URL(/https?:\/\/\S+\/business\/signin\/[\w-]{22}/.exec(mail.text)![0]).pathname;
     // Opening the link only asks. Pressing signs in, once.
     const opened = await fetch(base + path);
-    assert.match(await opened.text(), new RegExp(`Sign in to yesdoc as <strong>${email.trim().toLowerCase()}</strong>`));
+    assert.match(await opened.text(), new RegExp(`Sign in as <strong>${email.trim().toLowerCase()}</strong>`));
     const pressed = await post(path, {});
     assert.equal(pressed.headers.get("location"), "/business");
     assert.equal((await post(path, {})).status, 410);
@@ -1223,8 +1223,8 @@ test("an assistant connects by OAuth and then speaks for the business that allow
   const result = ((await proposed.json()) as { result: { isError?: boolean } }).result;
   assert.notEqual(result.isError, true, JSON.stringify(result));
   const lee = await signInAs("lee@example.com");
-  assert.match(await (await fetch(`${base}/business`, { headers: { cookie: dana.cookie } })).text(), /waiting for you/);
-  assert.doesNotMatch(await (await fetch(`${base}/business`, { headers: { cookie: lee.cookie } })).text(), /waiting for you/);
+  assert.match(await (await fetch(`${base}/business`, { headers: { cookie: dana.cookie } })).text(), /Waiting for you/);
+  assert.doesNotMatch(await (await fetch(`${base}/business`, { headers: { cookie: lee.cookie } })).text(), /Waiting for you/);
   assert.equal((await call("not-a-token", "list_documents")).status, 401);
 
   // An access token lasts an hour. The refresh token gets the next pair, once.
@@ -1240,7 +1240,7 @@ test("an assistant connects by OAuth and then speaks for the business that allow
   // Dana sees the assistant on the documents page and can disconnect it. Lee cannot.
   const list = await (await fetch(`${base}/business`, { headers: { cookie: dana.cookie } })).text();
   const disconnect = /\/business\/assistants\/[\w-]+\/disconnect/.exec(list)![0];
-  assert.match(list, /Claude <small>connected/);
+  assert.match(list, /<strong>Claude<\/strong> <span class="hint">connected/);
   await form(disconnect, {}, lee.cookie);
   assert.equal((await call(second.body.access_token, "list_documents")).status, 200);
   assert.equal((await form(disconnect, {}, dana.cookie)).headers.get("location"), "/business?did=disconnected");
@@ -1461,7 +1461,7 @@ test("the privacy, terms and support pages, the reviewer's sign-in, and the Chat
   assert.equal(signedIn.status, 303);
   const cookie = signedIn.headers.get("set-cookie")!.split(";")[0]!;
   const list = await (await fetch(signedIn.url.replace(/\/business.*/, "") + "/business", { headers: { cookie } })).text();
-  assert.match(list, /<title>Documents/);
+  assert.match(list, /<title>Agreements/);
 });
 
 test("without the settings, the domain check and the reviewer's sign-in are not there", async (t) => {
