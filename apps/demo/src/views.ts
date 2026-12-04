@@ -444,6 +444,20 @@ export function connectAssistant(options: { name: string; backTo: string; as?: s
   </section>`;
 }
 
+/** Connecting an assistant with no account yet: one press. The account comes at the first Send. */
+export function connectGuest(options: { name: string; backTo: string; fields: [string, string][] }): Html {
+  return html`<section class="card narrow auth">
+    <h1>Connect ${options.name} to YesDoc</h1>
+    <p class="sub">${options.name} will build agreements with you, live beside the chat. It can't send anything: you press Send yourself.</p>
+    <form method="post" action="/oauth/authorize">
+      ${options.fields.map(([name, value]) => html`<input type="hidden" name="${name}" value="${value}">`)}
+      <p><button class="wide" name="answer" value="guest">Connect ${options.name}</button></p>
+    </form>
+    <p class="hint">No account needed yet. The first time you send something, you confirm your email with a code, and that's your account. If you already use YesDoc, it joins the one you have.</p>
+    <p class="hint">You'll go back to <strong>${options.backTo}</strong>. Only continue if you started this from your own assistant. Rather use your account now? <a href="/business/signin">Sign in first</a>.</p>
+  </section>`;
+}
+
 export type AssistantRow = { grant: string; clientName: string; since: string };
 
 /** How long ago, said the short way: "just now", "4 min ago", "3 h ago", "Dec 1". The exact time is on hover. */

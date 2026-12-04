@@ -37,6 +37,8 @@ export interface Drafts {
   tried(id: string, answers: Answers, at: string): Promise<void>;
   /** How many one business has made since a time, to cap a runaway assistant. */
   countSince(owner: string, since: string): Promise<number>;
+  /** Hands every draft of one business to another (a guest confirming its email). */
+  reown(from: string, to: string): Promise<void>;
 }
 
 /** Drafts one business may start in a day. */
@@ -58,6 +60,9 @@ export function memoryDrafts(): Drafts {
       if (now) all.set(id, { ...now, answers: structuredClone(answers), answeredAt: at });
     },
     countSince: async (owner, since) => [...all.values()].filter((draft) => draft.owner === owner && draft.at >= since).length,
+    async reown(from, to) {
+      for (const [id, draft] of all) if (draft.owner === from) all.set(id, { ...draft, owner: to });
+    },
   };
 }
 
@@ -79,5 +84,8 @@ export function sqliteDrafts(db: DatabaseSync): Drafts {
       if (now) db.prepare("UPDATE host_drafts SET body = ? WHERE id = ? AND rev = ?").run(JSON.stringify({ ...now, answers, answeredAt: at }), id, now.rev);
     },
     countSince: async (owner, since) => Number((db.prepare("SELECT COUNT(*) AS n FROM host_drafts WHERE owner = ? AND created_at >= ?").get(owner, since) as { n: number }).n),
+    async reown(from, to) {
+      db.prepare("UPDATE host_drafts SET owner = ?, body = json_set(body, '$.owner', ?) WHERE owner = ?").run(to, to, from);
+    },
   };
 }

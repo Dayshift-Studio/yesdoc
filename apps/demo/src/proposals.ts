@@ -34,6 +34,8 @@ export interface Proposals {
   waiting(limit: number, owner: string): Promise<Proposal[]>;
   /** Marks a waiting proposal sent or dismissed. False when it was already settled. */
   settle(id: string, status: "sent" | "dismissed", sentDocId?: string): Promise<boolean>;
+  /** Hands every proposal still waiting for one business to another (a guest confirming its email). */
+  reown(from: string, to: string): Promise<void>;
 }
 
 /** How many may wait at once, so a runaway assistant can't fill the store. */
@@ -50,6 +52,9 @@ export function memoryProposals(): Proposals {
       if (!proposal || proposal.status !== "waiting") return false;
       all.set(id, { ...proposal, status, ...(sentDocId ? { sentDocId } : {}) });
       return true;
+    },
+    async reown(from, to) {
+      for (const [id, proposal] of all) if ((proposal.owner ?? OWNER) === from && proposal.status === "waiting") all.set(id, { ...proposal, owner: to });
     },
   };
 }
@@ -76,6 +81,9 @@ export function sqliteProposals(db: DatabaseSync): Proposals {
       if (!proposal || proposal.status !== "waiting") return false;
       const body = JSON.stringify({ ...proposal, status, ...(sentDocId ? { sentDocId } : {}) });
       return db.prepare("UPDATE host_proposals SET status = ?, body = ? WHERE id = ? AND status = 'waiting'").run(status, body, id).changes > 0;
+    },
+    async reown(from, to) {
+      db.prepare("UPDATE host_proposals SET owner = ?, body = json_set(body, '$.owner', ?) WHERE owner = ? AND status = 'waiting'").run(to, to, from);
     },
   };
 }

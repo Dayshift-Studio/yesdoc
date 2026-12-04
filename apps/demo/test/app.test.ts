@@ -1162,9 +1162,10 @@ test("an assistant connects by OAuth and then speaks for the business that allow
     resource: `${base}/mcp`,
   });
 
-  // Signed out, the business is sent to sign in, and brought back afterwards.
+  // Signed out, the page offers to connect at once (as a guest), or to sign in first and come back.
   const sentToSignIn = await fetch(`${base}/oauth/authorize?${ask}`, { redirect: "manual" });
-  assert.equal(sentToSignIn.headers.get("location"), "/business/signin");
+  assert.equal(sentToSignIn.status, 200);
+  assert.match(await sentToSignIn.text(), /href="\/business\/signin">Sign in first/);
   const next = sentToSignIn.headers.get("set-cookie")!.split(";")[0]!;
   const signInAs = async (email: string, extraCookie = "") => {
     await post("/business/signin", { email });
@@ -1858,4 +1859,86 @@ test("the screen listens to the call and sketches what's still to come; the agen
   const screens = memoryScreens();
   await screens.open({ token: "s".repeat(22), code: "222222", at: "2026-12-04T00:00:00Z" }, "2026-12-03T23:30:00Z");
   assert.deepEqual([await screens.tally("s".repeat(22), 2), await screens.tally("s".repeat(22), 2), await screens.tally("s".repeat(22), 2)], [true, true, false]);
+});
+
+test("an assistant connects with no account; the email confirmed at Send makes the account, or joins the one there is", async (t) => {
+  const { base, mailer } = await start(t, { accounts: true, oauth: true, connector: false });
+  const json = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+    fetch(base + path, { method: "POST", redirect: "manual", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  const form = (path: string, fields: Record<string, string>, cookie = "") =>
+    fetch(base + path, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie }, body: new URLSearchParams(fields) });
+  const redirectUri = "https://chat.example/connector/callback";
+  const client = (await (await json("/oauth/register", { client_name: "Claude", redirect_uris: [redirectUri], token_endpoint_auth_method: "none" })).json()) as { client_id: string };
+  const codeOf = () => /(\d{3}) (\d{3}) is your YesDoc code/.exec(mailer.sent.at(-1)!.subject)!.slice(1).join("");
+
+  /** Connects as a guest: one press on one page, nothing typed. */
+  const connect = async () => {
+    const verifier = randomBytes(32).toString("base64url");
+    const ask = { client_id: client.client_id, redirect_uri: redirectUri, response_type: "code", state: "s", code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256" };
+    const page = await fetch(`${base}/oauth/authorize?${new URLSearchParams(ask)}`);
+    const text = await page.text();
+    assert.match(text, /Connect Claude to YesDoc/);
+    assert.match(text, /No account needed yet/);
+    assert.match(page.headers.get("content-security-policy")!, /form-action 'self' https:\/\/chat\.example;/);
+    // Only the guest answer works signed out: "allow" still needs an account.
+    assert.equal((await form("/oauth/authorize", { ...ask, answer: "allow" })).status, 403);
+    const back = new URL((await form("/oauth/authorize", { ...ask, answer: "guest" })).headers.get("location")!);
+    assert.equal(back.searchParams.get("state"), "s");
+    const token = (await (await form("/oauth/token", { grant_type: "authorization_code", client_id: client.client_id, code: back.searchParams.get("code")!, redirect_uri: redirectUri, code_verifier: verifier })).json()) as { access_token: string };
+    return async (name: string, args: unknown = {}) => (((await (await json("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, { authorization: `Bearer ${token.access_token}` })).json()) as any).result);
+  };
+  /** The guest's assistant builds and proposes a draft. */
+  const build = async (call: Awaited<ReturnType<typeof connect>>) => {
+    const started = await call("start_draft", { fields: { title: "Cedar deck" } });
+    const { draftId } = started.structuredContent;
+    const edited = await call("edit_draft", {
+      draftId,
+      moves: [
+        { op: "set_doc", fields: { from: { name: "Oak & Iron Builders" }, to: { name: "Sam Lee" }, currency: "CAD", signers: [{ id: "sam", name: "Sam Lee", email: "sam@example.com" }] } },
+        { op: "add_part", part: { kind: "lines", id: "price", items: [{ id: "std", text: "Pressure-treated frame", qty: 1, unitCents: 900000 }] } },
+      ],
+    });
+    assert.equal(edited.isError, undefined, edited.content?.[0]?.text);
+    const proposed = await call("propose_document", { draftId });
+    assert.equal(proposed.isError, undefined, proposed.content?.[0]?.text);
+    return { draftId, proposalId: proposed.structuredContent.proposalId as string };
+  };
+  /** The person presses Send on the live page, confirms their email with a code, and is back at the proposal. */
+  const confirm = async (draftId: string, proposalId: string, email: string) => {
+    const live = await (await fetch(`${base}/live/${draftId}`)).text();
+    assert.match(live, new RegExp(`href="/business/proposed/${proposalId}">Send it`));
+    const headed = await fetch(`${base}/business/proposed/${proposalId}`, { redirect: "manual" });
+    const next = headed.headers.get("set-cookie")!.split(";")[0]!;
+    assert.match(await (await fetch(`${base}/business/signin`, { headers: { cookie: next } })).text(), /Confirm your email to send/);
+    await form("/business/signin", { email }, next);
+    const signed = await form("/business/signin", { email, code: codeOf() }, next);
+    assert.equal(signed.headers.get("location"), `/business/proposed/${proposalId}`);
+    const cookie = signed.headers.getSetCookie()[0]!.split(";")[0]!;
+    assert.equal((await fetch(`${base}/business/proposed/${proposalId}`, { headers: { cookie } })).status, 200);
+    const sent = await form(`/business/proposed/${proposalId}/send`, {}, cookie);
+    return { cookie, docId: /\/business\/d\/([\w-]{22})/.exec(sent.headers.get("location")!)![1]! };
+  };
+
+  // A first-timer: the email makes the account, and the assistant now speaks for it.
+  const first = await connect();
+  assert.deepEqual((await first("list_documents")).structuredContent.documents, []);
+  const one = await build(first);
+  const kim = await confirm(one.draftId, one.proposalId, "kim@example.com");
+  assert.ok((await first("list_documents")).structuredContent.documents.some((doc: { documentId: string }) => doc.documentId === kim.docId));
+  assert.match(await (await fetch(`${base}/business`, { headers: { cookie: kim.cookie } })).text(), new RegExp(kim.docId));
+
+  // Someone who already has an account connects a new assistant with no sign-in: at Send it joins theirs.
+  const again = await connect();
+  const two = await build(again);
+  const kimAgain = await confirm(two.draftId, two.proposalId, "kim@example.com");
+  const listed = (await again("list_documents")).structuredContent.documents.map((doc: { documentId: string }) => doc.documentId);
+  assert.ok(listed.includes(kim.docId) && listed.includes(kimAgain.docId));
+
+  // A merged guest is not taken over by whoever opens its links later.
+  const lateHeaded = await fetch(`${base}/business/proposed/${two.proposalId}`, { redirect: "manual" });
+  const lateNext = lateHeaded.headers.get("set-cookie")!.split(";")[0]!;
+  await form("/business/signin", { email: "lee@example.com" }, lateNext);
+  const lee = (await form("/business/signin", { email: "lee@example.com", code: codeOf() }, lateNext)).headers.getSetCookie()[0]!.split(";")[0]!;
+  assert.equal((await fetch(`${base}/business/proposed/${two.proposalId}`, { headers: { cookie: lee } })).status, 404);
+  assert.ok((await again("list_documents")).structuredContent.documents.length >= 2);
 });

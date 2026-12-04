@@ -39,7 +39,7 @@ export default defineSchema({
     .index("by_doc", ["docId"])
     .index("by_created", ["createdAt"])
     .index("by_owner", ["owner", "createdAt"]),
-  hostAccounts: defineTable({ id: v.string(), email: v.string(), createdAt: v.string() }).index("by_account", ["id"]).index("by_email", ["email"]),
+  hostAccounts: defineTable({ id: v.string(), email: v.string(), createdAt: v.string(), mergedInto: v.optional(v.string()) }).index("by_account", ["id"]).index("by_email", ["email"]),
   hostSignInLinks: defineTable({ hash: v.string(), email: v.string(), createdAt: v.string(), expiresAt: v.string(), used: v.boolean(), code: v.optional(v.string()), misses: v.optional(v.number()) })
     .index("by_hash", ["hash"])
     .index("by_created", ["createdAt"])
