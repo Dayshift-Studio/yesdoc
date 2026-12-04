@@ -474,6 +474,33 @@ dl.facts dd { margin: 0; }
 .step-due { font-size: .86rem; color: var(--soft); }
 .step-due strong { color: var(--ink); font-weight: 600; }
 .sched-step .amount small { font-weight: 400; color: var(--soft); margin-left: .25rem; }
+/* Refunds by notice: a bar per step, filled to what comes back; today's step lit. */
+.ladder { list-style: none; margin: 0 0 1rem; padding: .9rem 0 0; border-top: 1px solid var(--line); display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: .7rem; align-items: stretch; }
+.rung { display: grid; grid-template-rows: auto 4.2rem auto; gap: .35rem; align-content: start; text-align: center; padding: .55rem .45rem .6rem; border-radius: 10px; border: 1px solid transparent; transition: background-color .2s, border-color .2s; }
+.rung-back { font-weight: 700; font-variant-numeric: tabular-nums; }
+.rung-bar { position: relative; height: 4.2rem; border-radius: 7px; background: #f1f2f7; overflow: hidden; }
+.rung-bar i { position: absolute; left: 0; right: 0; bottom: 0; background: var(--ink); border-radius: 7px 7px 0 0; }
+.rung-bar i.p-0 { height: 3%; }
+.rung-bar i.p-10 { height: 10%; }
+.rung-bar i.p-20 { height: 20%; }
+.rung-bar i.p-30 { height: 30%; }
+.rung-bar i.p-40 { height: 40%; }
+.rung-bar i.p-50 { height: 50%; }
+.rung-bar i.p-60 { height: 60%; }
+.rung-bar i.p-70 { height: 70%; }
+.rung-bar i.p-80 { height: 80%; }
+.rung-bar i.p-90 { height: 90%; }
+.rung-bar i.p-100 { height: 100%; }
+.rung-when { font-size: .82rem; color: var(--soft); line-height: 1.3; }
+.rung-until { font-size: .8rem; color: var(--soft); }
+.rung-until strong { color: var(--ink); font-weight: 650; }
+.rung.now { background: #fffbe0; border-color: #f0dc6c; }
+.rung-now { font: 600 .68rem var(--mono); letter-spacing: -.01em; color: var(--ink); }
+/* A term: how long, and its days. */
+.term { margin: 0 0 1rem; border-top: 1px solid var(--line); }
+.term div { display: flex; justify-content: space-between; gap: 1rem; padding: .55rem 0; border-bottom: 1px solid var(--line); }
+.term dt { color: var(--soft); }
+.term dd { margin: 0; text-align: right; font-weight: 550; }
 .schedule .lines-title { margin-bottom: .5rem; }
 
 /* What the signed schedule still asks: what is next, then every step. */

@@ -147,8 +147,19 @@ test("seeded onto an empty draft, every brief makes a sound draft with open slot
 test("an open slot reads as open, never as a made-up number", () => {
   const ladder = blockById("refund-ladder")!.parts({}, { kind: "other" })[0] as { text: string };
   assert.match(ladder.text, /… days or more before: a full refund\./);
-  const term = blockById("term")!.parts({ termMonths: 12, renews: "yes" }, { kind: "other" })[0] as { text: string };
-  assert.equal(term.text, "Term: 12 months from signing, then it renews month to month until either side ends it.");
+  const open = blockById("term")!.parts({ renews: "yes" }, { kind: "other" })[0] as { text: string };
+  assert.equal(open.text, "Term: … months from signing, then it renews month to month until either side ends it.");
+});
+
+test("once every number is given, a ladder and a term become parts the page works dates out for", async () => {
+  assert.deepEqual(blockById("term")!.parts({ termMonths: 12, renews: "yes", noticeDays: 30 }, { kind: "other" }), [{ kind: "term", id: "when", title: "Term", months: 12, renews: true, noticeDays: 30 }]);
+  const sketch = await createSketcher().read("Wedding photos for Sarah and Tom, $4,500, full refund 90 days out, 50% refund within 30 days, no refunds inside 14 days... actually 50% from 30 days");
+  const got = applyMoves({ parts: [] }, seedMoves({ ...sketch, values: { ...sketch.values, rungs: [{ before: 90, percent: 100 }, { before: 30, percent: 50 }, { before: 0, percent: 0 }] } }));
+  assert.ok("draft" in got);
+  const ladder = got.draft.parts!.find((part) => (part as { id: string }).id === "cancel") as any;
+  assert.equal(ladder.kind, "ladder");
+  assert.equal(ladder.from, "when", "it counts back from the shoot date the client gives");
+  assert.deepEqual(ladder.rungs.map((rung: any) => [rung.before, rung.percent]), [[90, 100], [30, 50], [0, 0]]);
 });
 
 test("plain rules read a no as a no", () => {

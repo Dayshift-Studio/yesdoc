@@ -142,6 +142,38 @@ export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; 
           ...hidden,
         };
       }
+      // Refunds and terms are drawn as rows, the way a schedule is.
+      case "ladder": {
+        const settled = drawn.get(part.id);
+        return {
+          kind: "schedule",
+          id: part.id,
+          title: part.title ?? "Cancelling",
+          steps: (settled?.kind === "ladder" ? settled.rungs : []).map((rung) => ({
+            text: rung.says.replace(/:.*$/, ""),
+            ...(rung.until ? { due: `Cancel by ${rung.until}` } : {}),
+            amount: rung.percent === 100 ? "Full refund" : rung.percent === 0 ? "No refund" : `${rung.percent}% back`,
+          })),
+          ...hidden,
+        };
+      }
+      case "term": {
+        const settled = drawn.get(part.id);
+        const term = settled?.kind === "term" ? settled.term : undefined;
+        return {
+          kind: "schedule",
+          id: part.id,
+          title: part.title ?? "Term",
+          steps: term
+            ? [
+                { text: term.says },
+                ...(term.ends ? [{ text: term.renews ? "Renews" : "Ends", due: term.ends }] : []),
+                ...(term.noticeBy ? [{ text: "Last day to give notice", due: term.noticeBy }] : []),
+              ]
+            : [],
+          ...hidden,
+        };
+      }
     }
   });
   const priced = doc.parts.some((part) => part.kind === "lines");

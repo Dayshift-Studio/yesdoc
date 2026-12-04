@@ -34,7 +34,8 @@ export function aimedAtAssistant(doc: Doc): { at: string; text: string }[] {
     } else if (part.kind === "schedule") {
       look(part.id, part.title);
       for (const step of part.steps) look(step.id, step.text);
-    } else {
+    } else if (part.kind === "ladder" || part.kind === "term") look(part.id, part.title);
+    else {
       look(part.id, part.ask);
       if (part.kind === "choice") for (const option of part.options) look(part.id, option.text);
     }

@@ -280,6 +280,38 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string,
         pen.y -= 6;
         break;
       }
+      case "ladder": {
+        // Refunds by notice: each step, with the last day it holds once the date was given.
+        rule(pen);
+        room(pen, 14);
+        text(pen, part.title ?? "Cancelling", { size: 8, bold: true, color: SOFT, gap: -8 * 1.4 });
+        right(pen, "Cancel by", col.unit, 8, true);
+        right(pen, "Refund", col.total, 8, true);
+        pen.y -= 8 * 1.4;
+        rule(pen, 4);
+        for (const rung of part.rungs) {
+          const lines = wrap(pen.regular, rung.says.replace(/:.*$/, ""), 10, 230);
+          room(pen, lines.length * 14 + 4);
+          const top = pen.y;
+          if (rung.until) right(pen, rung.until, col.unit, 9);
+          right(pen, rung.percent === 100 ? "Full" : `${rung.percent}%`, col.total);
+          pen.y = top;
+          text(pen, rung.says.replace(/:.*$/, ""), { width: 230, gap: 4 });
+        }
+        rule(pen, 4);
+        pen.y -= 6;
+        break;
+      }
+      case "term": {
+        rule(pen);
+        room(pen, 14);
+        text(pen, part.title ?? "Term", { size: 8, bold: true, color: SOFT, gap: 4 });
+        text(pen, part.term.says, { gap: 4 });
+        const days = [part.term.starts && `Starts ${part.term.starts}`, part.term.ends && `${part.term.renews ? "Renews after" : "Ends"} ${part.term.ends}`, part.term.noticeBy && `Notice by ${part.term.noticeBy}`].filter(Boolean).join("  ·  ");
+        if (days) text(pen, days, { size: 9, color: SOFT, gap: 4 });
+        pen.y -= 6;
+        break;
+      }
       case "acknowledge":
         answered((x) => {
           // A tick, drawn, since the standard fonts have no check mark.

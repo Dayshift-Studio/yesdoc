@@ -7,7 +7,7 @@
 // done when the business says so (a line in the log). The rest follows from
 // today's date.
 
-import { settleSchedule, type Answers, type Doc } from "@yesdoc/schema";
+import { settleSchedule, settleTerm, type Answers, type Doc } from "@yesdoc/schema";
 
 import { money } from "./model.ts";
 
@@ -51,7 +51,21 @@ export function obligations(
   let received = o.paidCents;
   const steps: Obligation[] = [];
   for (const part of doc.parts) {
-    if (part.kind !== "schedule" || (o.shown && !o.shown(part.id))) continue;
+    if (o.shown && !o.shown(part.id)) continue;
+    if (part.kind === "term") {
+      // A term keeps two days: the last day to give notice, and the day it ends or renews.
+      const term = settleTerm(part, doc, answers, o.signedOn);
+      const dated = (id: string, text: string, date: string | undefined) => {
+        if (!date) return;
+        const done = o.done?.[id];
+        const days = Math.round((dayOf(date) - dayOf(o.today)) / DAY);
+        steps.push(done ? { id, part: part.id, text, date, status: "done", doneAt: done.at, ...(done.note ? { note: done.note } : {}) } : { id, part: part.id, text, date, status: days < 0 ? "overdue" : days === 0 ? "today" : "upcoming", days });
+      };
+      dated(`${part.id}.notice`, term.renews ? "Last day to give notice so it doesn't renew" : "Last day to give notice to end it", term.noticeBy);
+      dated(`${part.id}.ends`, term.renews ? "Renews" : "Ends", term.ends);
+      continue;
+    }
+    if (part.kind !== "schedule") continue;
     for (const step of settleSchedule(part, doc, o.totalCents, answers, o.signedOn)) {
       const base = { id: step.id, part: part.id, text: step.text, ...(step.date ? { date: step.date } : {}), ...(step.due ? { due: step.due } : {}) };
       const days = step.date ? Math.round((dayOf(step.date) - dayOf(o.today)) / DAY) : undefined;

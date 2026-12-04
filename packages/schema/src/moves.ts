@@ -38,8 +38,8 @@ const isRec = (value: unknown): value is Rec => Boolean(value) && typeof value =
 const idOf = (value: unknown) => (isRec(value) && typeof value.id === "string" ? value.id : undefined);
 const copy = <T>(value: T): T => structuredClone(value);
 
-/** The lists inside a part whose entries have ids: a lines part's items, a schedule's steps, a question's options. */
-const CHILDREN = ["items", "steps", "options"] as const;
+/** The lists inside a part whose entries have ids: a lines part's items, a schedule's steps, a question's options, a ladder's rungs. */
+const CHILDREN = ["items", "steps", "options", "rungs"] as const;
 type Found = { part: number; list?: (typeof CHILDREN)[number]; line?: number };
 
 /** Every id in the draft (parts, lines, steps and options) with where it is. */
@@ -114,8 +114,8 @@ export function applyMoves(draft: DraftInput, moves: unknown): { draft: DraftInp
       case "add_line": {
         const to = typeof move.to === "string" ? ids.get(move.to) : undefined;
         const host = to && to.line === undefined ? (parts[to.part] as Rec) : undefined;
-        const list = host?.kind === "lines" ? "items" : host?.kind === "schedule" ? "steps" : host?.kind === "choice" ? "options" : undefined;
-        if (!host || !list) return refuse(`"to" is the id of a lines, schedule or choice part. ${typeof move.to === "string" ? `"${move.to}" isn't one.` : ""}`.trim());
+        const list = host?.kind === "lines" ? "items" : host?.kind === "schedule" ? "steps" : host?.kind === "choice" ? "options" : host?.kind === "ladder" ? "rungs" : undefined;
+        if (!host || !list) return refuse(`"to" is the id of a lines, schedule, choice or ladder part. ${typeof move.to === "string" ? `"${move.to}" isn't one.` : ""}`.trim());
         const id = idOf(move.line);
         if (!isRec(move.line) || !id) return refuse(`"line" has its own "id": a priced line such as { "id": "deck", "text": "Deck", "qty": 1, "unitCents": 420000 }, a schedule step, or a question's option.`);
         if (ids.has(id)) return refuse(`"${id}" is already used. Give it its own id, or "set" the one that is there.`);

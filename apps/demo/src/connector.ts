@@ -17,7 +17,7 @@
 // no server-sent events, because no tool here takes long or calls back.
 
 import { randomBytes } from "node:crypto";
-import { FORM_BYTES, changes, checkDoc, money, previewDoc, stepSays, whenSays, YesdocError, type Answers, type Doc, type DocInput, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
+import { FORM_BYTES, changes, checkDoc, money, previewDoc, stepSays, ladderSays, termSays, whenSays, YesdocError, type Answers, type Doc, type DocInput, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
 
 import { OWNER } from "./accounts.ts";
 import type { DocIndex } from "./docs.ts";
@@ -350,6 +350,12 @@ export function outline(doc: Doc, shown: ShownDoc, todo: Problem[]): string {
         out.push(`${part.title ?? "Schedule"}:`);
         for (const step of part.steps) out.push(`- ${stepSays(step, doc.currency)}`);
         break;
+      case "ladder":
+        out.push(`${part.title ?? "Cancelling"}: ${ladderSays(part)}${part.from ? " (counted back from the client's date)" : ""}`);
+        break;
+      case "term":
+        out.push(`${part.title ?? "Term"}: ${termSays(part)}`);
+        break;
     }
     out.push("");
   }
@@ -406,7 +412,20 @@ export function previewOf(doc: Doc, shown: ShownDoc, todo: Problem[], extra: Pic
             tags: [...(step.percent !== undefined ? [`${(step.percent / 100).toFixed(2).replace(/\.?0+$/, "")}% of the total`] : []), ...(step.due ? [step.date && step.date !== step.due ? `${step.date} (${step.due})` : step.due] : [])],
           })),
         };
+      }      case "ladder": {
+        const settled = shown.parts.find((one) => one.id === part.id);
+        return {
+          kind: "lines",
+          title: part.title ?? "Cancelling",
+          items: (settled?.kind === "ladder" ? settled.rungs : []).map((rung) => ({
+            text: rung.says.replace(/:.*$/, ""),
+            amount: rung.percent === 100 ? "Full refund" : rung.percent === 0 ? "No refund" : `${rung.percent}% back`,
+            tags: rung.until ? [`Cancel by ${rung.until}`] : [],
+          })),
+        };
       }
+      case "term":
+        return { kind: "notice", text: `${part.title ?? "Term"}: ${termSays(part)}` };
     }
   }
   return {

@@ -468,6 +468,16 @@ const SCRIPT = `
     if (!part || typeof part !== "object") return null;
     var kind = part.kind;
     if (kind === "heading" || kind === "text" || kind === "notice") return str(part.text) ? { kind: kind, text: part.text } : null;
+    if (kind === "ladder" && Array.isArray(part.rungs)) {
+      return {
+        kind: "lines",
+        title: str(part.title) || "Cancelling",
+        items: part.rungs.filter(function (rung) { return rung && typeof rung.before === "number" && typeof rung.percent === "number"; }).sort(function (a, b) { return b.before - a.before; }).map(function (rung) {
+          return { text: rung.before === 0 ? "Closer to the date" : rung.before + "+ days before", amount: rung.percent === 100 ? "Full refund" : rung.percent === 0 ? "No refund" : rung.percent + "% back", tags: [] };
+        }),
+      };
+    }
+    if (kind === "term" && typeof part.months === "number") return { kind: "notice", text: (str(part.title) || "Term") + ": " + part.months + " months" + (part.renews ? ", renewing" : "") + (typeof part.noticeDays === "number" ? ", " + part.noticeDays + " days' notice" : "") };
     if (kind === "lines" || kind === "schedule") {
       var rows = (Array.isArray(part.items) ? part.items : Array.isArray(part.steps) ? part.steps : []).filter(function (row) { return row && typeof row === "object" && str(row.text); });
       return {
