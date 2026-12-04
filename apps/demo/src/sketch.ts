@@ -119,7 +119,7 @@ export function readByRule(text: string): Record<string, Answer> {
     ]),
     cancel: first("cancel", [
       ["refund-ladder", /refunds?[^.;]{0,30}\d+ days|full refund|\d+% (refund|back)/],
-      ["nonrefundable", /non-?refundable|no refunds?/],
+      ["nonrefundable", /non[- ]?refundable|no refunds?/],
       ["reschedule", /resched|move the date/],
       ["notice", /notice|cancel/],
     ]),
@@ -143,6 +143,9 @@ export function readByRule(text: string): Record<string, Answer> {
 type Facts = { values: Values; from: Record<string, string>; who?: string };
 
 /** Numbers the words tie to a place. Code only reads what is unambiguous; the rest is left open. */
+/** A bare 4-digit number from 1900 to 2100 is a year, not a price; "$2,000" or "2,000" is a price. */
+const isYear = (raw: string) => /^(19|20)\d\d$|^2100$/.test(raw.trim());
+
 export function factsOf(text: string): Facts {
   const t = text.replace(/\s+/g, " ");
   const values: Values = {};
@@ -168,8 +171,21 @@ export function factsOf(text: string): Facts {
   // Every other amount, in order: a $ sign, or a number of 3+ digits not tied to %, days, hours or a year.
   const amounts = [...t.matchAll(/(\$\s?\d[\d,]*(?:\.\d\d)?k?|\b\d{1,3}(?:,\d{3})+\b|\b\d{3,}k?\b|\b\d{2,3}k\b)(?!\s*(%|percent|days?|weeks?|months?|years?|hours?|hrs?|sq|ft|m2|walks?|visits?|sessions?))/gi)]
     .filter((m) => !rateSaid || m.index !== rateSaid.index)
+    .filter((m) => !isYear(m[1]!))
     .map((m) => money(m[1]!))
-    .filter((cents): cents is number => cents !== undefined && cents >= 1000 && !(cents >= 190000 && cents <= 210000 && /^\d{4}$/.test(String(cents / 100))));
+    .filter((cents): cents is number => cents !== undefined && cents >= 1000);
+  // What each price is for: "2500 for 6 hours, 4000 for full day, 6000 with a second shooter", or "basic at $900".
+  const pricedAt = [...t.matchAll(/(\$\s?\d[\d,]*(?:\.\d\d)?k?|\b\d{1,3}(?:,\d{3})+\b|\b\d{3,}k?\b|\b\d{2,3}k\b)(?!\s*(%|percent|days?|weeks?|months?|years?|hours?|hrs?|sq|ft|m2|walks?|visits?|sessions?))/gi)]
+    .filter((m) => (money(m[1]!) ?? 0) >= 1000 && !isYear(m[1]!) && (!rateSaid || m.index !== rateSaid.index));
+  const names = pricedAt.map((m) => {
+    const after = /^\s*(?:for|with|gets?|includes?|buys?)\s+([^,.;$]{2,40})/i.exec(t.slice(m.index! + m[0].length));
+    const before = /(?:^|[,.;:]\s*|\band\s+)([A-Za-z][^,.;:$]{1,30}?)\s*(?:for|at|is|costs?|:|-|–|=)\s*$/i.exec(t.slice(Math.max(0, m.index! - 40), m.index));
+    // "Basic $1,200, Standard $2,000": a short capitalised name right before the price.
+    const named = /(?:^|[,.;:]\s*|\band\s+)([A-Z][A-Za-z-]*(?:\s+[A-Za-z-]+){0,2})\s*$/.exec(t.slice(Math.max(0, m.index! - 30), m.index));
+    const said = (after?.[1] ?? before?.[1] ?? named?.[1])?.trim().replace(/^(?:a|an|the|and)\s+/i, "").replace(/\s+(?:and|or|then)$/i, "");
+    return said && said.split(/\s+/).length <= 6 && !/^(?:packages?|options?|tiers?|plans?|price|quote|it|that|which)$/i.test(said) ? said : "";
+  });
+  if (pricedAt.length >= 2 && names.some(Boolean)) values.names = names;
   if (range) {
     const ends = [money(range[1]!), money(range[2]!)].filter((v): v is number => v !== undefined && v >= 1000);
     if (ends.length === 2) {
@@ -188,9 +204,25 @@ export function factsOf(text: string): Facts {
   if (commission) values.commission = Number(commission[1] ?? commission[2]);
 
   // Paying.
-  const deposit = take("pay", /(\d{1,2})\s*(?:%|percent)\s*(?:non-?refundable\s+)?(?:deposit|retainer|down|up ?front)/i.exec(t) ?? /(?:deposit|retainer|down payment)\s*(?:of\s*)?(\d{1,2})\s*(?:%|percent)/i.exec(t));
+  const deposit = take("pay", /(\d{1,2})\s*(?:%|percent)\s*(?:non[- ]?refundable\s+)?(?:deposit|retainer|down|up ?front)/i.exec(t) ?? /(?:deposit|retainer|down payment)\s*(?:of\s*)?(\d{1,2})\s*(?:%|percent)/i.exec(t));
   if (deposit) values.deposit = Number(deposit[1]);
   else if (take("pay", /\bhalf\s+(?:up ?front|down|as a deposit|on signing)/i.exec(t))) values.deposit = 50;
+  // When the balance is due: "rest a week before", "balance 14 days before the date".
+  const balance = /\b(?:rest|balance|remainder|remaining)\b[^.;]{0,20}?\b(a|one|two|three|four|\d{1,2})\s*(weeks?|days?)\s+(?:before|prior)/i.exec(t);
+  if (balance) values.balanceDays = n(balance[1]!) * (/week/i.test(balance[2]!) ? 7 : 1);
+  else if (/\b(?:rest|balance|remainder)\b[^.;]{0,20}?\bon the day\b/i.test(t)) values.balanceDays = 0;
+  // Payment steps in the words: "a third up front, a third at rough-in, a third on completion".
+  const SHARE: Record<string, number> = { "a third": 100 / 3, "one third": 100 / 3, "a quarter": 25, "one quarter": 25, half: 50 };
+  const stageList = [...t.matchAll(/\b(a third|one third|a quarter|one quarter|half|the rest|the balance|\d{1,2}\s*%)\s+(up ?front|on signing|to start|(?:at|on|when|after|once)\s+[^,.;]{2,30})/gi)].map((m) => {
+    const share = m[1]!.toLowerCase();
+    const percent = SHARE[share] ?? (/%/.test(share) ? Number(share.replace(/\D/g, "")) : undefined);
+    const when = m[2]!.trim();
+    return { text: /^up ?front$/i.test(when) ? "Up front" : when.charAt(0).toUpperCase() + when.slice(1), ...(percent !== undefined ? { percent } : {}) };
+  });
+  if (stageList.length >= 2) {
+    values.stageList = stageList;
+    values.stages = stageList.length;
+  }
   const stagesSaid = take("pay", /\b(two|three|four|five|six|[2-6])\s+(?:stages|milestones|payments|instal?lments)\b/i.exec(t));
   if (stagesSaid) values.stages = n(stagesSaid[1]!);
   const net = take("pay", /\bnet\s*(\d{1,3})\b/i.exec(t) ?? /invoices?[^.;]{0,30}?(?:due\s+)?within\s+(\d{1,3})\s*days/i.exec(t));
@@ -201,7 +233,7 @@ export function factsOf(text: string): Facts {
   // Timing.
   const delivery = take("when", /deliver\w*\s+(?:in|within)\s+(\d{1,3}|two|three|four|five|six)\s*(days?|weeks?)/i.exec(t) ?? /\bin\s+(\d{1,2}|two|three|four|five|six)\s+(weeks?)\b/i.exec(t));
   if (delivery) values.deliveryDays = n(delivery[1]!) * (/week/i.test(delivery[2]!) ? 7 : 1);
-  const term = take("when", /\b(\d{1,2})[- ]months?\s+(?:term|contract|lease|agreement)|(?:term|lease|contract)\s+(?:of\s+)?(\d{1,2})\s+months/i.exec(t) ?? /\b(one|a|two|three|\d)[- ]years?\s+(?:term|contract|lease|agreement)/i.exec(t));
+  const term = take("when", /\b(\d{1,2})[- ]months?\s+(?:[a-z-]+\s+){0,2}?(?:term|contract|lease|agreement|listing|retainer|subscription|membership|commitment)|(?:term|lease|contract)\s+(?:of\s+)?(\d{1,2})\s+months/i.exec(t) ?? /\b(one|a|two|three|\d)[- ]years?\s+(?:term|contract|lease|agreement)/i.exec(t));
   if (term) values.termMonths = term[2] ? Number(term[2]) : /year/i.test(term[0]) ? n(term[1]!) * 12 : Number(term[1]);
   if (/\b(renews?|renewal|rolls? over|auto-?renew)/i.test(t)) values.renews = "yes";
 
@@ -219,6 +251,15 @@ export function factsOf(text: string): Facts {
   for (const m of t.matchAll(/(\d{1,2})\s*%\s*(?:refund\w*|back)[^.;,]{0,12}?\b(within|inside|less than|under)?\s*(\d{1,3})\s*days/gi)) {
     take("cancel", m);
     (m[2] ? below : atLeast).set(Number(m[3]), Number(m[1]));
+  }
+  // "If they cancel more than 90 days out they get the deposit back"
+  for (const m of t.matchAll(/(?:more than|over|at least)\s+(\d{1,3})\s*days?[^.;]{0,40}?\b(?:gets?|receives?|are owed)\s+(?:the|their|a|all|everything|it)?\s*(?:deposit|money|payment|refund|everything)?[^.;]{0,12}?\b(?:back|refunded)/gi)) atLeast.set(Number(take("cancel", m)![1]), 100);
+  // "no refunds within 30 days", "less than 14 days is non-refundable"
+  for (const m of t.matchAll(/(?:less than|within|inside|under)\s+(\d{1,3})\s*days?[^.;,]{0,30}?(?:non[- ]?refundable|no refunds?|nothing back|not refunded)/gi)) below.set(Number(take("cancel", m)![1]), 0);
+  // "after that it's non-refundable": nothing back below the last step said.
+  if (atLeast.size && /(?:after that|otherwise|closer than that|inside that|any later)[^.;]{0,25}?(?:non[- ]?refundable|no refunds?|nothing back|not refunded)/i.test(t)) {
+    const last = Math.min(...atLeast.keys());
+    if (!below.has(last)) below.set(last, 0);
   }
   if (atLeast.size || below.size) {
     const edges = [...new Set([...atLeast.keys(), ...below.keys(), 0])].sort((a, b) => b - a);
@@ -287,7 +328,9 @@ export function sketchFrom(text: string, answers: Record<string, Answer>, read: 
     if (!block || block.family !== family.key) continue;
     const look = block.look(values, context);
     const title = look.look === "date" ? look.ask : (block.parts(values, context).find((part) => part.kind === "lines")?.title ?? block.title);
-    sections.push({ key: family.key, block: block.id, p: sure(answer, family.none.id), title, ...(facts.from[family.key] ? { from: facts.from[family.key] } : {}), ...look });
+    // An extra nobody mentioned isn't shown on a guess.
+    const p = block.id === "add-ons" && values.extra === undefined && !/\b(?:extras?|add-?ons?|optional|upgrades?)\b/i.test(text) ? Math.min(sure(answer, family.none.id), 0.6) : sure(answer, family.none.id);
+    sections.push({ key: family.key, block: block.id, p, title, ...(facts.from[family.key] ? { from: facts.from[family.key] } : {}), ...look });
   }
   const label = LABELS[kind] ?? "Agreement";
   return { kind, label, title: kind === "other" ? "Agreement" : `${label} agreement`, ...(facts.who ? { to: facts.who } : {}), order: SECTIONS, sections, values, read };

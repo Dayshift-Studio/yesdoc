@@ -660,6 +660,7 @@ body.bare:not(:has(.studio)) .paper { background: #fff; border: 0; box-shadow: n
   /* On a phone the call's mic stays in reach under a shorter page. */
   .voice .studio-window iframe { height: 44vh; }
   .voice .studio-said { max-height: 34vh; }
+}
 /* The sketch drawn while the person types, before the first message. Each
    section has a home in a fixed order: it opens in place, firms up when the
    reading holds, and closes in place when it drops away. Numbers sit in a

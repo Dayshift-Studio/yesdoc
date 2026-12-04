@@ -30,8 +30,11 @@ export type Rung = { before?: number; percent?: number };
 
 /** What the words gave for a block's slots, by slot id. Anything missing is open. */
 export type Values = {
-  [slot: string]: number | string | number[] | Rung[] | undefined;
+  [slot: string]: number | string | number[] | string[] | Rung[] | Stage[] | undefined;
 };
+
+/** A payment step as the words gave it: "a third at rough-in" is { text: "At rough-in", percent: 33.33 }. */
+export type Stage = { text: string; percent?: number };
 
 /** What a block knows about the agreement around it: the kind of work, and the id of the date field the client fills in, when there is one. */
 export type Context = { kind: string; dateField?: string };
@@ -87,7 +90,7 @@ const line = (id: string, words: string, cents: number | undefined, more: Partia
 
 /** Refund steps, highest notice first, as sentences. */
 function ladderWords(rungs: Rung[]) {
-  const sorted = [...rungs].sort((a, b) => (b.before ?? -1) - (a.before ?? -1));
+  const sorted = [...rungs].sort((a, b) => (b.before ?? 1e9) - (a.before ?? 1e9));
   return sorted
     .map((rung) => {
       const back = rung.percent === undefined ? `${OPEN}% refunded` : rung.percent === 0 ? "nothing refunded" : rung.percent === 100 ? "a full refund" : `${rung.percent}% refunded`;
@@ -115,11 +118,11 @@ export const FAMILIES: Family[] = [
         ],
         look(values, context) {
           const word = OFFER_WORD[context.kind] ?? "Option";
-          return { look: "offers", offers: tierPrices(values).map((cents, i) => ({ id: `price-${i + 1}`, text: `${word} ${i + 1}`, cents })) };
+          return { look: "offers", offers: tierPrices(values).map((cents, i) => ({ id: `price-${i + 1}`, text: tierName(values, i, word), cents })) };
         },
         parts(values, context) {
           const word = OFFER_WORD[context.kind] ?? "Option";
-          return [{ kind: "lines", id: "price", title: `${word}s`, items: tierPrices(values).map((cents, i) => line(`price-${i + 1}`, `${word} ${i + 1}`, cents, { kind: "choice", group: word, on: i === 0 })) }];
+          return [{ kind: "lines", id: "price", title: `${word}s`, items: tierPrices(values).map((cents, i) => line(`price-${i + 1}`, tierName(values, i, word), cents, { kind: "choice", group: word, on: i === 0 })) }];
         },
       },
       {
@@ -198,15 +201,15 @@ export const FAMILIES: Family[] = [
         says: "a deposit or retainer first, then the rest",
         title: "Payments",
         slots: [{ id: "deposit", type: "percent", says: "the deposit, as a percent of the total" }],
-        look: (values) => ({ look: "steps", steps: [{ id: "pay-deposit", text: "Deposit to hold the date", percent: num(values, "deposit") }, { id: "pay-balance", text: "Balance", rest: true }] }),
-        parts: (values) => [
+        look: (values) => ({ look: "steps", steps: [{ id: "pay-deposit", text: "Deposit to hold the date", percent: num(values, "deposit") }, { id: "pay-balance", text: balanceWords(values), rest: true }] }),
+        parts: (values, context) => [
           {
             kind: "schedule",
             id: "pay",
             title: "Payments",
             steps: [
               { id: "pay-deposit", text: "Deposit", due: { afterSigning: 0 }, ...(num(values, "deposit") ? { percent: num(values, "deposit")! * 100 } : {}) },
-              { id: "pay-balance", text: "Balance", rest: true },
+              { id: "pay-balance", text: balanceWords(values), rest: true, ...(num(values, "balanceDays") !== undefined && context.dateField ? { due: { field: context.dateField, days: -num(values, "balanceDays")! } } : {}) },
             ],
           },
         ],
@@ -217,8 +220,15 @@ export const FAMILIES: Family[] = [
         says: "in stages or milestones as the work goes",
         title: "Payments",
         slots: [{ id: "stages", type: "count", says: "how many stages" }],
-        look: (values) => ({ look: "steps", steps: stages(num(values, "stages")) }),
-        parts: (values) => [{ kind: "schedule", id: "pay", title: "Payments", steps: stages(num(values, "stages")).map((step, i) => ({ id: step.id, text: step.text, ...(step.rest ? { rest: true as const } : {}), ...(i === 0 ? { due: { afterSigning: 0 } } : {}) })) }],
+        look: (values) => ({ look: "steps", steps: stages(values).map(({ id, text, percent, rest }) => ({ id, text, ...(percent !== undefined && !rest ? { percent: Math.round(percent) } : {}), ...(rest ? { rest } : {}) })) }),
+        parts: (values) => [
+          {
+            kind: "schedule",
+            id: "pay",
+            title: "Payments",
+            steps: stages(values).map((step, i) => ({ id: step.id, text: step.text, ...(step.rest ? { rest: true as const } : step.percent !== undefined ? { percent: Math.round(step.percent * 100) } : {}), ...(i === 0 ? { due: { afterSigning: 0 } } : {}) })),
+          },
+        ],
       },
       {
         id: "upfront",
@@ -523,15 +533,31 @@ function tierPrices(values: Values): (number | undefined)[] {
   return out;
 }
 
-function stages(n: number | undefined): { id: string; text: string; rest?: true }[] {
-  const count = Math.min(6, Math.max(2, n ?? 3));
+function stages(values: Values): { id: string; text: string; percent?: number; rest?: true }[] {
+  const said = Array.isArray(values.stageList) ? (values.stageList as Stage[]) : [];
+  if (said.length >= 2) return said.map((stage, i) => ({ id: `pay-${i + 1}`, text: stage.text, ...(i === said.length - 1 ? { rest: true as const } : stage.percent !== undefined ? { percent: stage.percent } : {}) }));
+  const count = Math.min(6, Math.max(2, num(values, "stages") ?? 3));
   const names = count === 2 ? ["To start"] : count === 3 ? ["To start", "Midway"] : Array.from({ length: count - 1 }, (_, i) => (i === 0 ? "To start" : `Stage ${i + 1}`));
   return [...names.map((name, i) => ({ id: `pay-${i + 1}`, text: name })), { id: `pay-${count}`, text: "On completion", rest: true as const }];
 }
 
 function rungsOf(values: Values): Rung[] {
   const rungs = Array.isArray(values.rungs) ? (values.rungs as Rung[]).filter((rung) => typeof rung === "object") : [];
-  return rungs.length ? rungs : [{ percent: 100 }, { percent: 50 }, { before: 0, percent: 0 }];
+  // Nothing said yet: two open steps, never made-up numbers.
+  return rungs.length ? rungs : [{}, { before: 0 }];
+}
+
+/** An offer's name: the words given for it ("6 hours", "full day"), else Package 1, 2, 3. */
+function tierName(values: Values, i: number, word: string) {
+  const names = Array.isArray(values.names) ? (values.names as unknown[]) : [];
+  const name = typeof names[i] === "string" && names[i] ? (names[i] as string) : undefined;
+  return name ? cap(name) : `${word} ${i + 1}`;
+}
+
+/** The balance, with when it is due when the words said: "Balance, 7 days before". */
+function balanceWords(values: Values) {
+  const days = num(values, "balanceDays");
+  return days === undefined ? "Balance" : days === 0 ? "Balance, on the day" : `Balance, ${plural(days, "day")} before`;
 }
 
 export const BLOCKS: Block[] = FAMILIES.flatMap((family) => family.blocks);

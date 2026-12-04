@@ -146,7 +146,7 @@ test("seeded onto an empty draft, every brief makes a sound draft with open slot
 
 test("an open slot reads as open, never as a made-up number", () => {
   const ladder = blockById("refund-ladder")!.parts({}, { kind: "other" })[0] as { text: string };
-  assert.match(ladder.text, /… days or more before: a full refund\./);
+  assert.match(ladder.text, /… days or more before: …% refunded\.\n\nLater than that: …% refunded\./);
   const open = blockById("term")!.parts({ renews: "yes" }, { kind: "other" })[0] as { text: string };
   assert.equal(open.text, "Term: … months from signing, then it renews month to month until either side ends it.");
 });
@@ -165,4 +165,22 @@ test("once every number is given, a ladder and a term become parts the page work
 test("plain rules read a no as a no", () => {
   assert.equal(readByRule("three packages, no deposit, paid in full up front").pay!.choice, "upfront");
   assert.equal(readByRule("kitchen reno, 30% deposit").kind!.choice, "renovation");
+});
+
+test("the words people use come through: names, stages, balance timing, cancel terms, terms", () => {
+  const photo = factsOf("three packages, 2500 for 6 hours, 4000 for full day, 6000 with a second shooter. 30% deposit to hold the date, rest a week before. If they cancel more than 90 days out they get the deposit back, after that it's non refundable.").values;
+  assert.deepEqual(photo.names, ["6 hours", "full day", "second shooter"]);
+  assert.deepEqual(photo.prices, [250000, 400000, 600000]);
+  assert.equal(photo.balanceDays, 7);
+  assert.deepEqual(photo.rungs, [{ before: 90, percent: 100 }, { before: 0, percent: 0 }]);
+  const reno = factsOf("Fixed price 48,000, paid a third up front, a third at rough-in, a third on completion.").values;
+  assert.deepEqual((reno.stageList as { text: string }[]).map((stage) => stage.text), ["Up front", "At rough-in", "On completion"]);
+  const steps = blockById("milestones")!.look(reno, { kind: "renovation" });
+  assert.deepEqual(steps, { look: "steps", steps: [{ id: "pay-1", text: "Up front", percent: 33 }, { id: "pay-2", text: "At rough-in", percent: 33 }, { id: "pay-3", text: "On completion", rest: true }] });
+  assert.equal(factsOf("6 month exclusive listing, 2.5% commission").values.termMonths, 6);
+  const web = factsOf("Basic $1,200, Standard $2,000 and Premium $3,500 website packages").values;
+  assert.deepEqual([web.names, web.prices], [["Basic", "Standard", "Premium"], [120000, 200000, 350000]]);
+  // An extra nobody mentioned stays hidden even when the reading leans to one.
+  const sketch = sketchFrom("three packages, 2500, 4000, 6000", { kind: { choice: "photography", probability: 1 }, price: { choice: "tiers", probability: 1 }, extras: { choice: "add-ons", probability: 0.9 } }, true);
+  assert.ok(sketch.sections.find((section) => section.key === "extras")!.p < SHOW);
 });
