@@ -57,8 +57,24 @@ export function decideFromEnv(env: Record<string, string | undefined>, call?: ty
   if (env.YESDOC_JEV !== "1") return undefined;
   const model = env.YESDOC_JEV_MODEL?.trim() || undefined;
   const own = env.TYPESAFE_AI_API_KEY?.trim() || env.TYPESAFE_API_KEY?.trim();
-  if (own) return jevDecide({ apiKey: own, model, fetch: call, timeoutMs });
-  const gateway = env.AI_GATEWAY_API_KEY?.trim();
-  if (gateway) return jevDecide({ apiKey: gateway, url: GATEWAY_URL, model: model ?? GATEWAY_MODEL, fetch: call, timeoutMs });
-  return undefined;
+  const gatewayKey = env.AI_GATEWAY_API_KEY?.trim();
+  const gateway = gatewayKey ? jevDecide({ apiKey: gatewayKey, url: GATEWAY_URL, model: model ?? GATEWAY_MODEL, fetch: call, timeoutMs }) : undefined;
+  if (!own) return gateway;
+  const direct = jevDecide({ apiKey: own, model, fetch: call, timeoutMs });
+  return gateway ? withFallback(direct, gateway) : direct;
+}
+
+/** TypeSafe's own API first; once it refuses the key (no credits, a key it no longer takes), the gateway for the rest of this process, so every call doesn't wait on a refusal first. */
+export function withFallback(first: Decide, then: Decide): Decide {
+  let refused = false;
+  return async (ask) => {
+    if (refused) return then(ask);
+    try {
+      return await first(ask);
+    } catch (problem) {
+      if (!/answered (401|402|403)\b/.test(problem instanceof Error ? problem.message : String(problem))) throw problem;
+      refused = true;
+      return then(ask);
+    }
+  };
 }

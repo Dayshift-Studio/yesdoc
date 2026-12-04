@@ -123,3 +123,19 @@ test("Jev is asked through the gateway, only when a host turns it on", async () 
   assert.deepEqual(readAnswer({ answer: "name" }), { choice: "name", probability: 1 });
   await assert.rejects(jevDecide({ apiKey: "k", fetch: (async () => new Response("no", { status: 500 })) as typeof fetch })({ state: "", questions: {} }));
 });
+
+test("a refused TypeSafe key falls back to the gateway and stays there", async () => {
+  const urls: string[] = [];
+  const decide = decideFromEnv({ YESDOC_JEV: "1", TYPESAFE_AI_API_KEY: "ts", AI_GATEWAY_API_KEY: "gw" }, (async (url: string) => {
+    urls.push(url);
+    if (url.includes("typesafe.ai")) return new Response('{"error":"billing_error"}', { status: 402 });
+    return new Response(JSON.stringify({ answers: { q0: { type: "choice", choice: "date", probabilities: { date: 0.9 } } } }));
+  }) as typeof fetch)!;
+  assert.deepEqual(await decide({ state: "s", questions: {} }), { q0: { choice: "date", probability: 0.9 } });
+  assert.deepEqual(await decide({ state: "s", questions: {} }), { q0: { choice: "date", probability: 0.9 } });
+  assert.equal(urls.length, 3);
+  assert.ok(urls[0]!.includes("typesafe.ai") && !urls[1]!.includes("typesafe.ai") && !urls[2]!.includes("typesafe.ai"));
+  // Any other failure is still a failure.
+  const broken = decideFromEnv({ YESDOC_JEV: "1", TYPESAFE_AI_API_KEY: "ts", AI_GATEWAY_API_KEY: "gw" }, (async () => new Response("no", { status: 500 })) as typeof fetch)!;
+  await assert.rejects(broken({ state: "s", questions: {} }));
+});
