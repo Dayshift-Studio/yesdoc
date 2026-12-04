@@ -27,8 +27,7 @@ export function panel(o: { docId: string; from: string; notes?: ShownNotes; publ
     return html`<section class="assistant offer" id="assistant" aria-label="Your assistant">
       <p class="assistant-ask">Have your own AI assistant read this first</p>
       <p class="assistant-open"><a class="button quiet" href="${open.claude}" target="_blank" rel="noopener">Open in Claude</a>
-        <a class="button quiet" href="${open.chatgpt}" target="_blank" rel="noopener">Open in ChatGPT</a>
-        <a class="button quiet" href="${at}/voice">Talk it through by voice</a></p>
+        <a class="button quiet" href="${open.chatgpt}" target="_blank" rel="noopener">Open in ChatGPT</a></p>
       <p class="hint">Starts a chat with this agreement's link, for you to send. With the yesdoc reader connector (${o.publicUrl}/mcp/reader) added, your assistant shows the agreement in the chat with its notes beside the parts that need you. ${o.from} never sees the notes.</p>
       <details ${o.error ? html`open` : ""}>
         <summary>Using another assistant?</summary>
