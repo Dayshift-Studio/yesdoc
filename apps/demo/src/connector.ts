@@ -777,7 +777,10 @@ export function createConnector(options: ConnectorOptions) {
         if (from) await drafts.save(from.rev, { ...from, rev: from.rev + 1, proposalId: kept.id, lit: [] });
         const { shown, todo } = previewDoc(got.doc);
         return said(
-          `Saved, not sent. A person at the business reviews it and presses Send here: ${reviewUrl(kept.id)}\n\n${outline(got.doc, shown, todo)}`,
+          from
+            ? // The person already has the live page open: Send is there now, so no new link to hand them.
+              `Saved, not sent. A Send button is now on the live page the person has open (${publicUrl}/live/${from.id}). Tell them to press it there; if they haven't confirmed their email on this browser, it asks for a code it emails them, on the same page. Don't give them another link unless they ask; the same proposal is also at ${reviewUrl(kept.id)}.\n\n${outline(got.doc, shown, todo)}`
+            : `Saved, not sent. A person at the business reviews it and presses Send here: ${reviewUrl(kept.id)}\n\n${outline(got.doc, shown, todo)}`,
           {
             proposalId: kept.id,
             sent: false,

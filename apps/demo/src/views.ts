@@ -317,23 +317,55 @@ export function confirmSent(o: { input: Pick<Doc, "title" | "signers">; link: st
   </section>`;
 }
 
-export function signIn(options: { error?: string; byEmail?: boolean; sentTo?: string; demoLink?: string } = {}): Html {
+export function signIn(
+  options: {
+    error?: string;
+    byEmail?: boolean;
+    sentTo?: string;
+    demoLink?: string;
+    demoCode?: string;
+    /** On the way to connecting an assistant: signing in here allows it. */
+    connecting?: { name: string; backTo: string };
+    /** On the way to sending an agreement. */
+    sending?: boolean;
+  } = {},
+): Html {
+  const c = options.connecting;
+  const heading = c ? html`Connect ${c.name} to YesDoc` : options.sending ? "Confirm your email to send" : "Sign in to YesDoc";
+  const sub = c
+    ? html`<p class="sub">${c.name} will be able to read your agreements and write new ones for you to send. It can't send anything itself. Your email is your account: there's no password, and the first time makes one.</p>`
+    : options.sending
+      ? html`<p class="sub">Your email is your account: there's no password, and the first time makes one. Then you're back to send it.</p>`
+      : html`<p class="sub">Your agreements, and everything that happens after they're signed.</p>`;
+  const allowing = c ? html`<input type="hidden" name="allowing" value="1">` : "";
+  if (options.byEmail && options.sentTo)
+    return html`<section class="card narrow auth">
+      <h1>${heading}</h1>
+      <p class="sub">We emailed a 6-digit code to <strong>${options.sentTo}</strong>. Type it here: this page carries on from where you were.</p>
+      ${notice("error", options.error)}
+      ${options.demoCode ? html`<p class="notice info">Demo mode shows the code here instead of emailing it: <strong>${options.demoCode}</strong> (or <a href="${options.demoLink}">the link</a>).</p>` : ""}
+      <form method="post" action="/business/signin">
+        <input type="hidden" name="email" value="${options.sentTo}">
+        ${allowing}
+        <label class="field"><span>Code</span><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="9" required autofocus placeholder="123 456"></label>
+        ${c ? html`<p class="hint">Continuing allows ${c.name} and sends you back to <strong>${c.backTo}</strong>. Only continue if you started this from your own assistant. You can disconnect it from your agreements page at any time.</p>` : ""}
+        <p><button class="wide">${c ? html`Connect ${c.name}` : "Continue"}</button></p>
+      </form>
+      <form method="post" action="/business/signin" class="quiet-form">
+        <input type="hidden" name="email" value="${options.sentTo}">
+        <p class="hint">No email? Check spam, or <button class="link">send a new code</button>. The email also has a link that signs in wherever you open it.</p>
+      </form>
+    </section>`;
   return html`<section class="card narrow auth">
-    <h1>Sign in to YesDoc</h1>
-    <p class="sub">Your agreements, and everything that happens after they're signed.</p>
+    <h1>${heading}</h1>
+    ${sub}
     ${notice("error", options.error)}
-    ${
-      options.sentTo
-        ? html`<p class="notice ok">If ${options.sentTo} can receive mail, a sign-in link is on its way. It works once, for 15 minutes.</p>
-            ${options.demoLink ? html`<p class="notice info">Demo mode shows the link here instead of emailing it: <a href="${options.demoLink}">sign in as ${options.sentTo}</a></p>` : ""}`
-        : ""
-    }
     ${
       options.byEmail
         ? html`<form method="post" action="/business/signin">
-            <label class="field"><span>Your work email</span><input name="email" type="email" autocomplete="email" required autofocus></label>
-            <p class="hint">We email you a link. There is no password. The first time, this also makes your account.</p>
-            <p><button class="wide">Email me a sign-in link</button></p>
+            <label class="field"><span>Your email</span><input name="email" type="email" autocomplete="email" required autofocus></label>
+            <p class="hint">We email you a 6-digit code to type here.</p>
+            <p><button class="wide">Email me a code</button></p>
           </form>
           <details>
             <summary>Sign in with this install's business key</summary>
@@ -351,7 +383,6 @@ export function signIn(options: { error?: string; byEmail?: boolean; sentTo?: st
   </section>`;
 }
 
-/** The page a sign-in link opens. Signing in takes a press, so a mail scanner that opens links can't use it up. */
 export function signInConfirm(email: string, token: string): Html {
   return html`<section class="card narrow auth">
     <h1>Sign in to YesDoc</h1>
@@ -1032,15 +1063,24 @@ export function buildPage(o: { id: string; title?: string; chat: { role: "person
 }
 
 /** Above a draft's live page: that it is live, and what is left before it can go out. */
-export function draftStatus(o: { id: string; rev: number; problems: Problem[]; proposalId?: string; framed?: boolean }): Html {
+/** Where a proposed draft stands for whoever has the page open: theirs to send now, sign in first, or already sent. */
+export type DraftSend = { proposalId: string; to: string; mine: boolean; sentDocId?: string };
+
+export function draftStatus(o: { id: string; rev: number; problems: Problem[]; proposalId?: string; framed?: boolean; send?: DraftSend }): Html {
   const left = o.problems.length;
   // Inside YesDoc's own chat the bar above says all this; the section stays for draft.js to read.
   if (o.framed) return html`<section class="live-draft" data-draft="${o.id}" data-rev="${o.rev}" hidden></section>`;
   return html`<section class="notice info live-draft" data-draft="${o.id}" data-rev="${o.rev}" aria-live="polite">
-    <p><strong><span class="live-dot" aria-hidden="true"></span> Live draft.</strong> This page redraws as the assistant edits it. Try the choices: the assistant sees what you pick. Nothing is sent from here.</p>
+    <p><strong><span class="live-dot" aria-hidden="true"></span> Live draft.</strong> This page redraws as the assistant edits it. Try the choices: the assistant sees what you pick. Nothing goes to anyone until you press Send.</p>
     ${
-      o.proposalId
-        ? html`<p>Proposed. <a href="/business/proposed/${o.proposalId}">Review and send it</a>.</p>`
+      o.send?.sentDocId
+        ? html`<p>Sent to ${o.send.to}. <a href="/business/d/${o.send.sentDocId}">See where it stands</a>.</p>`
+        : o.send?.mine
+          ? html`<form method="post" action="/business/proposed/${o.send.proposalId}/send" class="draft-send">
+              <p><button>Send it to ${o.send.to}</button> <a href="/business/proposed/${o.send.proposalId}">or look it over first</a></p>
+            </form>`
+          : o.proposalId
+            ? html`<p><a class="button" href="/business/proposed/${o.proposalId}">Send it${o.send ? html` to ${o.send.to}` : ""}</a> <span class="hint">You confirm your email with a code first, right here.</span></p>`
         : left
           ? html`<details><summary>${left} ${left === 1 ? "thing" : "things"} to settle before it can go out</summary><ul>${o.problems.map((p) => html`<li>${p.problem}</li>`)}</ul></details>`
           : html`<p>Everything is there: it can be proposed, then reviewed and sent.</p>`

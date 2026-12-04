@@ -3,7 +3,7 @@
 // a code, signs and downloads; the check page's lookup answers.
 
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -88,7 +88,7 @@ async function start(t: { after(fn: () => unknown): void }, options: { demo?: bo
     cookie = response.headers.get("set-cookie")!.split(";")[0]!;
   };
   /** The last code emailed, read out of the email's text. */
-  const lastCode = () => /^\s{4}(\d{6})$/m.exec(mailer.sent.findLast((mail) => mail.subject.includes("code"))!.text)![1]!;
+  const lastCode = () => /^\s{4}(\d{6})$/m.exec(mailer.sent.findLast((mail) => mail.subject.includes("code") && !mail.subject.includes("YesDoc code"))!.text)![1]!;
   return { base, get, post, signIn, mailer, service, store, clock, lastCode };
 }
 
@@ -1045,7 +1045,7 @@ test("with accounts, each business signs in by an emailed link and sees only its
   const signInAs = async (email: string) => {
     const asked = await post("/business/signin", { email });
     assert.equal(asked.status, 200);
-    assert.match(await asked.text(), /a sign-in link is on its way/);
+    assert.match(await asked.text(), /We emailed a 6-digit code to/);
     const mail = mailer.sent.at(-1)!;
     assert.equal(mail.to, email.trim().toLowerCase());
     const path = new URL(/https?:\/\/\S+\/business\/signin\/[\w-]{22}/.exec(mail.text)![0]).pathname;
@@ -1059,7 +1059,7 @@ test("with accounts, each business signs in by an emailed link and sees only its
     return as(pressed.headers.get("set-cookie")!.split(";")[0]!);
   };
 
-  assert.match(await (await fetch(`${base}/business/signin`)).text(), /Email me a sign-in link/);
+  assert.match(await (await fetch(`${base}/business/signin`)).text(), /Email me a code/);
   assert.equal((await post("/business/signin", { email: "not an address" })).status, 400);
   const dana = await signInAs("Dana@Example.com ");
   const lee = await signInAs("lee@example.com");
@@ -1548,12 +1548,24 @@ test("an agreement built live beside the chat: small moves, a page that redraws,
   assert.equal(proposed.isError, undefined, proposed.content[0].text);
   assert.equal(proposed.structuredContent.sent, false);
   assert.equal(proposed.structuredContent.totalCents, 900000);
+  // Signed out, the page it was built on offers to send it, after a code typed right there.
   const after = await get(`/live/${draftId}`);
-  assert.match(after.text, /Review and send it/);
+  assert.match(after.text, new RegExp(`href="/business/proposed/${proposed.structuredContent.proposalId}">Send it`));
+  assert.match(after.text, /confirm your email with a code first/);
+  // Following it signed out remembers where they were headed.
+  const headed = await fetched(`/business/proposed/${proposed.structuredContent.proposalId}`);
+  assert.equal(headed.headers.get("location"), "/business/signin");
+  assert.match(headed.headers.get("set-cookie")!, new RegExp(`yesdoc_next=%2Fbusiness%2Fproposed%2F${proposed.structuredContent.proposalId}`));
   await signIn();
   const review = await get(new URL(proposed.structuredContent.reviewUrl).pathname, "business");
   assert.equal(review.status, 200);
   assert.match(review.text, /12 by 16 feet/);
+  // Signed in as its business, the live page has the Send button itself, and says where it went after.
+  const mine = await get(`/live/${draftId}`, "business");
+  assert.match(mine.text, new RegExp(`action="/business/proposed/${proposed.structuredContent.proposalId}/send"`));
+  const sent = await post(`/business/proposed/${proposed.structuredContent.proposalId}/send`, {}, "business");
+  assert.match(sent.headers.get("location")!, /^\/business\/d\//);
+  assert.match((await get(`/live/${draftId}`, "business")).text, /Sent to .*See where it stands/s);
 
   // A draft still missing what a document needs can't be proposed.
   const bare = await tool("start_draft", { fields: { title: "Half done" } });
@@ -1718,6 +1730,87 @@ test("on a call, the person opens /show, reads the code to their agent, and the 
   assert.equal(await other.point("123456", "2026-12-01T17:30:00Z", "d3", "a"), true);
   // An unknown screen is not there.
   assert.equal((await get(`/show/${"x".repeat(22)}.json`)).status, 404);
+});
+
+test("with accounts, the emailed code signs in on the same page and goes back to where the person was headed", async (t) => {
+  const { base, post, mailer } = await start(t, { accounts: true });
+  const codeOf = () => /(\d{3}) (\d{3}) is your YesDoc code/.exec(mailer.sent.at(-1)!.subject)!.slice(1).join("");
+  const form = (path: string, fields: Record<string, string>, cookie = "") =>
+    fetch(base + path, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie }, body: new URLSearchParams(fields) });
+
+  // Headed for a page that needs signing in: that is remembered, and the code brings them back to it.
+  const headed = await fetch(`${base}/business/new`, { redirect: "manual" });
+  const next = headed.headers.get("set-cookie")!.split(";")[0]!;
+  assert.equal(next, "yesdoc_next=%2Fbusiness%2Fnew");
+  const asked = await form("/business/signin", { email: "Dana@Example.com" }, next);
+  const page = await asked.text();
+  assert.match(page, /We emailed a 6-digit code to <strong>dana@example\.com<\/strong>/);
+  assert.match(page, /autocomplete="one-time-code"/);
+  const mail = mailer.sent.at(-1)!;
+  assert.match(mail.text, /Your YesDoc sign-in code is \d{3} \d{3}/);
+  assert.match(mail.text, /\/business\/signin\/[\w-]{22}/);
+  const code = codeOf();
+
+  // Wrong codes are refused, and the right one, with a space, signs in once.
+  const wrong = code === "000000" ? "000001" : "000000";
+  assert.equal((await form("/business/signin", { email: "dana@example.com", code: wrong }, next)).status, 400);
+  assert.equal((await form("/business/signin", { email: "dana@example.com", code: "12" }, next)).status, 400);
+  const signed = await form("/business/signin", { email: "dana@example.com", code: `${code.slice(0, 3)} ${code.slice(3)}` }, next);
+  assert.equal(signed.status, 303);
+  assert.equal(signed.headers.get("location"), "/business/new");
+  const cookie = signed.headers.getSetCookie()[0]!.split(";")[0]!;
+  assert.equal((await fetch(`${base}/business/new`, { redirect: "manual", headers: { cookie } })).status, 200);
+  assert.equal((await form("/business/signin", { email: "dana@example.com", code })).status, 400);
+
+  // Five wrong tries and that email's code stops working, even the right one.
+  await form("/business/signin", { email: "lee@example.com" });
+  const lees = codeOf();
+  const other = lees === "000000" ? "000001" : "000000";
+  for (let i = 0; i < 5; i += 1) await form("/business/signin", { email: "lee@example.com", code: other });
+  assert.equal((await form("/business/signin", { email: "lee@example.com", code: lees })).status, 400);
+  // The same digits mean nothing for another address.
+  await form("/business/signin", { email: "kim@example.com" });
+  assert.equal((await form("/business/signin", { email: "ash@example.com", code: codeOf() })).status, 400);
+
+  // Nowhere but this install's own pages.
+  const away = await form("/business/signin", { key: KEY }, "yesdoc_next=https%3A%2F%2Fevil.example%2F");
+  assert.equal(away.headers.get("location"), "/business");
+});
+
+test("connecting an assistant while signed out is one code: the page names it and the code allows it", async (t) => {
+  const { base, mailer } = await start(t, { accounts: true, oauth: true, connector: false });
+  const json = (path: string, body: unknown) => fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const form = (path: string, fields: Record<string, string>, cookie = "") =>
+    fetch(base + path, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie }, body: new URLSearchParams(fields) });
+  const redirectUri = "https://chat.example/connector/callback";
+  const client = (await (await json("/oauth/register", { client_name: "ChatGPT", redirect_uris: [redirectUri], token_endpoint_auth_method: "none" })).json()) as { client_id: string };
+  const verifier = randomBytes(32).toString("base64url");
+  const ask = new URLSearchParams({ client_id: client.client_id, redirect_uri: redirectUri, response_type: "code", state: "s1", code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256" });
+
+  const sent = await fetch(`${base}/oauth/authorize?${ask}`, { redirect: "manual" });
+  const next = sent.headers.get("set-cookie")!.split(";")[0]!;
+  const signin = await fetch(`${base}/business/signin`, { headers: { cookie: next } });
+  assert.match(await signin.text(), /Connect ChatGPT to YesDoc/);
+  const asked = await form("/business/signin", { email: "dana@example.com" }, next);
+  const page = await asked.text();
+  assert.match(page, /name="allowing" value="1"/);
+  assert.match(page, /sends you back to <strong>chat\.example<\/strong>/);
+  // The press leaves for the assistant, so the page policy lets this one form go there.
+  assert.match(asked.headers.get("content-security-policy")!, /form-action 'self' https:\/\/chat\.example;/);
+  const code = /(\d{3}) (\d{3}) is your YesDoc code/.exec(mailer.sent.at(-1)!.subject)!.slice(1).join("");
+  const done = await form("/business/signin", { email: "dana@example.com", code, allowing: "1" }, next);
+  const back = new URL(done.headers.get("location")!);
+  assert.equal(`${back.origin}${back.pathname}`, redirectUri);
+  assert.equal(back.searchParams.get("state"), "s1");
+  const token = (await (await form("/oauth/token", { grant_type: "authorization_code", client_id: client.client_id, code: back.searchParams.get("code")!, redirect_uri: redirectUri, code_verifier: verifier })).json()) as { access_token: string };
+  const listed = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token.access_token}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_documents", arguments: {} } }) });
+  assert.equal(listed.status, 200);
+
+  // Without the page's say-so (a plain sign-in), it still stops at the consent page.
+  await form("/business/signin", { email: "lee@example.com" }, next);
+  const plain = /(\d{3}) (\d{3}) is your YesDoc code/.exec(mailer.sent.at(-1)!.subject)!.slice(1).join("");
+  const stopped = await form("/business/signin", { email: "lee@example.com", code: plain }, next);
+  assert.match(stopped.headers.get("location")!, /^\/oauth\/authorize\?/);
 });
 
 test("the screen listens to the call and sketches what's still to come; the agent adds parts from the person's own words", async (t) => {

@@ -162,6 +162,18 @@ test("accounts are one per address, and a sign-in link works once", async () => 
   // Two sign-ins at once with one link: one gets in.
   const race = await Promise.all([accounts.useLink("h2", "2026-12-01T10:06:00.000Z"), accounts.useLink("h2", "2026-12-01T10:06:00.000Z")]);
   assert.deepEqual(race.filter(Boolean), ["lee@example.com"]);
+  // A code tries the newest email still open for its address; five wrong ones use that email up.
+  await accounts.putLink({ hash: "c1", email: "kim@example.com", createdAt: "2026-12-01T11:00:00.000Z", expiresAt: "2026-12-01T11:15:00.000Z", code: "old" });
+  await accounts.putLink({ hash: "c2", email: "kim@example.com", createdAt: "2026-12-01T11:01:00.000Z", expiresAt: "2026-12-01T11:16:00.000Z", code: "new" });
+  assert.equal(await accounts.useCode("kim@example.com", "old", "2026-12-01T11:02:00.000Z"), false);
+  assert.equal(await accounts.useCode("lee@example.com", "new", "2026-12-01T11:02:00.000Z"), false);
+  assert.equal(await accounts.useCode("kim@example.com", "new", "2026-12-01T11:20:00.000Z"), false);
+  assert.equal(await accounts.useCode("kim@example.com", "new", "2026-12-01T11:02:00.000Z"), true);
+  assert.equal(await accounts.useCode("kim@example.com", "new", "2026-12-01T11:02:00.000Z"), false);
+  assert.equal(await accounts.useLink("c2", "2026-12-01T11:02:00.000Z"), undefined);
+  await accounts.putLink({ hash: "c3", email: "ash@example.com", createdAt: "2026-12-01T12:00:00.000Z", expiresAt: "2026-12-01T12:15:00.000Z", code: "right" });
+  for (let i = 0; i < 5; i += 1) assert.equal(await accounts.useCode("ash@example.com", "wrong", "2026-12-01T12:01:00.000Z"), false);
+  assert.equal(await accounts.useCode("ash@example.com", "right", "2026-12-01T12:01:00.000Z"), false);
 });
 
 test("documents and proposals are listed per business, and waiting sends are kept", async () => {

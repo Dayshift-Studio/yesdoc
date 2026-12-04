@@ -3,7 +3,7 @@
 //   PORT                   where to listen (default 8787)
 //   YESDOC_PUBLIC_URL      where people reach this install, e.g. https://sign.example.com
 //   YESDOC_BUSINESS_KEY    what the business types to sign in (made up and printed if unset)
-//   YESDOC_ACCOUNTS=1      businesses sign in by a link emailed to them, and each sees only its own documents;
+//   YESDOC_ACCOUNTS=1      businesses sign in by a code (or link) emailed to them, and each sees only its own documents;
 //                          an assistant then connects at /mcp by OAuth, as the business that allows it
 //   YESDOC_CONNECTOR_KEY   what the business's assistant presents at /mcp (no connector if unset)
 //   YESDOC_HOME            where the seal key and the database live (default ~/.yesdoc)
