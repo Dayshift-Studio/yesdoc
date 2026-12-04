@@ -115,7 +115,8 @@ if (start) {
 
 /** The preview drawn while the person types. Sections in a fixed order; a small state machine per section stops flicker. */
 function sketcher() {
-  const ORDER = ["offers", "extras", "pay", "cancel", "rights"];
+  // The families in page order; each reading brings it, and this is where it starts.
+  let ORDER = ["price", "extras", "pay", "late", "when", "cancel", "rights", "client", "changes", "risk", "conditions"];
   // Shown from SHOW, settled once at SETTLE for SETTLE_MS, gone once below RETIRE (or not read at all) for RETIRE_MS.
   const SHOW = 0.8;
   const SETTLE = 0.9;
@@ -172,60 +173,111 @@ function sketcher() {
   }
 
   function body(key, part, data) {
-    // Built once per section, then only its words and numbers are changed.
-    if (!part.body) {
-      part.body = el("div", `sk-body sk-${key}`);
-      part.inner.append(part.body);
+    // Built once per block, then only its words and numbers are changed. A different block for the family starts afresh.
+    if (!part.body || part.body.dataset.block !== data.block) {
+      const fresh = el("div", `sk-body sk-${data.look} sk-f-${key}`);
+      fresh.dataset.block = data.block;
+      if (part.body) part.body.replaceWith(fresh);
+      else part.inner.append(fresh);
+      part.body = fresh;
     }
     const box = part.body;
-    if (key === "offers" || key === "extras") {
+    const open = (node, on) => node.classList.toggle("open", on);
+    /** Keeps one child per entry, by key, in order: new ones fade in, gone ones fade out. */
+    const rows = (list, keyOf, make) => {
+      const have = new Map([...box.children].map((node) => [node.dataset.row, node]));
+      list.forEach((one, i) => {
+        const id = keyOf(one, i);
+        let node = have.get(id);
+        if (!node) {
+          node = make(one);
+          node.dataset.row = id;
+          node.classList.add("sk-enter");
+          box.insertBefore(node, box.children[i] ?? null);
+          requestAnimationFrame(() => node.classList.remove("sk-enter"));
+        } else if (box.children[i] !== node) box.insertBefore(node, box.children[i] ?? null);
+        have.delete(id);
+      });
+      for (const node of have.values()) {
+        node.classList.add("sk-leave");
+        setTimeout(() => node.remove(), 260);
+      }
+    };
+    if (data.look === "offers") {
       const offers = data.offers ?? [];
-      const have = new Map([...box.children].map((card) => [card.dataset.offer, card]));
-      offers.forEach((offer, i) => {
-        let card = have.get(offer.id);
-        if (!card) {
-          card = el("div", "sk-offer sk-enter");
-          card.dataset.offer = offer.id;
-          card.append(el("span", "sk-name"), el("span", "sk-price"), key === "extras" ? bars(46) : bars(78, 56, 64));
-          box.insertBefore(card, box.children[i] ?? null);
-          requestAnimationFrame(() => card.classList.remove("sk-enter"));
-        }
-        have.delete(offer.id);
+      rows(offers, (offer) => offer.id, () => {
+        const card = el("div", "sk-offer");
+        card.append(el("span", "sk-name"), el("span", "sk-price"), key === "extras" || key === "rights" ? bars(46) : bars(78, 56, 64));
+        return card;
+      });
+      offers.forEach((offer) => {
+        const card = box.querySelector(`[data-row="${CSS.escape(offer.id)}"]`);
         put(card.querySelector(".sk-name"), offer.text);
         const price = card.querySelector(".sk-price");
-        put(price, money(offer.cents) || "Price to set");
-        price.classList.toggle("open", !offer.cents);
+        const per = offer.per ? ` / ${offer.per}` : "";
+        put(price, offer.cents === 0 ? "Included" : money(offer.cents) ? money(offer.cents) + per : "Price to set");
+        open(price, offer.cents === undefined);
       });
-      for (const card of have.values()) {
-        card.classList.add("sk-leave");
-        setTimeout(() => card.remove(), 260);
-      }
       box.classList.toggle("one", offers.length === 1);
-    } else if (key === "pay") {
+    } else if (data.look === "steps") {
       const steps = data.steps ?? [];
-      const sig = steps.map((s) => s.id).join();
-      if (box.dataset.sig !== sig) {
-        box.dataset.sig = sig;
-        box.replaceChildren(...steps.map((step) => {
-          const row = el("div", "sk-step");
-          row.dataset.step = step.id;
-          row.append(el("span", "sk-dot"), el("span", "sk-step-text"), el("span", "sk-share"));
-          return row;
-        }));
-      }
+      rows(steps, (step) => step.id, () => {
+        const row = el("div", "sk-step");
+        row.append(el("span", "sk-dot"), el("span", "sk-step-text"), el("span", "sk-share"));
+        return row;
+      });
       for (const step of steps) {
-        const row = box.querySelector(`[data-step="${CSS.escape(step.id)}"]`);
+        const row = box.querySelector(`[data-row="${CSS.escape(step.id)}"]`);
         put(row.querySelector(".sk-step-text"), step.text);
         const share = row.querySelector(".sk-share");
-        put(share, step.rest ? "The rest" : step.percent ? `${step.percent}%` : "Share to set");
-        share.classList.toggle("open", !step.rest && !step.percent);
+        put(share, step.rest ? "The rest" : step.percent ? `${step.percent}%` : key === "pay" ? "Share to set" : "Date to set");
+        open(share, !step.rest && !step.percent);
       }
-    } else if (key === "cancel") {
-      if (!box.firstChild) box.append(el("p", "sk-line"), bars(92, 70));
-      put(box.firstChild, data.days ? `Notice to cancel: ${data.days} days` : "Notice to cancel: to set");
-      box.firstChild.classList.toggle("open", !data.days);
-    } else if (key === "rights") {
-      if (!box.firstChild) box.append(bars(88, 74, 52));
+    } else if (data.look === "rows") {
+      rows(data.rows ?? [], (row) => row.label, () => {
+        const row = el("div", "sk-row");
+        row.append(el("span", "sk-label"), el("span", "sk-value"));
+        return row;
+      });
+      for (const row of data.rows ?? []) {
+        const node = box.querySelector(`[data-row="${CSS.escape(row.label)}"]`);
+        put(node.querySelector(".sk-label"), row.label);
+        const value = node.querySelector(".sk-value");
+        put(value, row.value ?? "to set");
+        open(value, !row.value);
+      }
+    } else if (data.look === "ladder") {
+      // Refunds by notice: a bar per step, filled to its refund, the most notice on the left.
+      const rungs = [...(data.rungs ?? [])].sort((a, b) => (b.before ?? 1e9) - (a.before ?? 1e9));
+      rows(rungs, (_rung, i) => String(i), () => {
+        const col = el("div", "sk-rung");
+        const bar = el("span", "sk-rung-bar");
+        bar.append(el("i"));
+        col.append(el("span", "sk-rung-back"), bar, el("span", "sk-rung-when"));
+        return col;
+      });
+      rungs.forEach((rung, i) => {
+        const col = box.querySelector(`[data-row="${i}"]`);
+        const known = rung.percent !== undefined;
+        put(col.querySelector(".sk-rung-back"), known ? (rung.percent === 0 ? "No refund" : `${rung.percent}% back`) : "Refund to set");
+        open(col.querySelector(".sk-rung-back"), !known);
+        col.querySelector(".sk-rung-bar i").style.height = `${known ? Math.max(rung.percent, 3) : 40}%`;
+        col.classList.toggle("open", !known);
+        put(col.querySelector(".sk-rung-when"), rung.before === 0 ? "Later" : rung.before === undefined ? "… days before" : `${rung.before}+ days before`);
+      });
+    } else if (data.look === "date") {
+      if (!box.firstChild) {
+        const field = el("div", "sk-date");
+        field.append(el("span", "sk-date-box", "The client picks the date"));
+        box.append(field);
+      }
+    } else if (data.look === "ticks") {
+      rows(data.items ?? [], (_item, i) => String(i), () => {
+        const row = el("div", "sk-tick");
+        row.append(el("span", "sk-box"), el("span", "sk-tick-text"));
+        return row;
+      });
+      (data.items ?? []).forEach((item, i) => put(box.querySelector(`[data-row="${i}"] .sk-tick-text`), item));
     }
   }
 
@@ -322,6 +374,7 @@ function sketcher() {
       return;
     }
     root.hidden = false;
+    if (Array.isArray(next.order)) ORDER = next.order;
     put(root.querySelector(".sk-title"), next.sections.length ? next.title : "");
     put(root.querySelector(".sk-who"), next.to ? `for ${next.to}` : "");
     put(root.querySelector(".sk-kind"), next.sections.length && next.label !== "Agreement" ? next.label : "");

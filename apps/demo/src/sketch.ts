@@ -1,45 +1,42 @@
 // A sketch of the agreement while the person is still typing what it is
-// for, before they press Enter. A decision model (Jev) answers a handful of
-// typed questions about the words so far; code turns the answers into the
-// sections the agreement will have. Jev writes no words, so nothing it says
-// can end up in the agreement: it only picks among answers we name.
+// for, before they press Enter. A decision model (Jev) answers typed
+// questions about the words so far; code turns the answers into blocks from
+// the block library and draws them. Jev writes no words, so nothing it says
+// can end up in the agreement: it only picks among blocks we name.
 //
-// The questions are about how the deal works (does the client pick among
-// offers, how is it paid, can they cancel), not which trade it is, so one
-// small set covers photographers, renovators, landlords and consultants. The
-// kind of work only picks a label.
+// It reads in two rounds. The first asks one question per family of blocks
+// ("how is it paid?": deposit, milestones, up front...) plus the kind of
+// work, all in one call. The second asks only about the blocks just picked
+// ("is the rate per hour or per guest?"), and only what the words didn't
+// already settle.
 //
-// A number is put in a section only when the words tie it there ("30%
+// A number is put in a block only when the words tie it there ("30%
 // deposit", "cancel ... 14 days"). Anything else stays an open slot for the
 // wording model to fill after Enter, or for the person to say.
 
-import { decideFromEnv, type Answer, type Decide, type Question } from "@yesdoc/core";
+import { FAMILIES, blockById, decideFromEnv, familyQuestions, type Answer, type Decide, type Look, type Question, type Values } from "@yesdoc/core";
 import type { Move } from "@yesdoc/schema";
 
-/** The sections a sketch can have, in the order they sit on the page. */
-export const SECTIONS = ["offers", "extras", "pay", "cancel", "rights"] as const;
-export type SectionKey = (typeof SECTIONS)[number];
+/** The families a sketch can have, in the order they sit on the page. */
+export const SECTIONS = FAMILIES.map((family) => family.key);
+export type SectionKey = string;
 
 /** A section is shown from here, and kept until it drops below `RETIRE`. */
 export const SHOW = 0.8;
 export const SETTLE = 0.9;
 export const RETIRE = 0.45;
 
-export type Offer = { id: string; text: string; cents?: number };
 export type Section = {
+  /** The family, which is also the id of the part it becomes. */
   key: SectionKey;
+  /** The block picked for it. */
+  block: string;
   /** How sure the reading is that the words ask for it, 0 to 1. */
   p: number;
   title: string;
   /** The words it was read from, when code can point at them. */
   from?: string;
-  offers?: Offer[];
-  /** One or more payments, in order; `percent` in whole percent. */
-  steps?: { id: string; text: string; percent?: number; rest?: true }[];
-  /** A number the words tie to this section, e.g. days of notice. */
-  days?: number;
-  name?: string;
-};
+} & Look;
 
 export type Sketch = {
   kind: string;
@@ -47,245 +44,301 @@ export type Sketch = {
   label: string;
   title: string;
   to?: string;
+  /** The family keys, in page order. */
+  order: string[];
   sections: Section[];
+  /** The numbers and words read from the brief, by slot. */
+  values: Values;
   /** True when the decision model answered; false when the rules here did. */
   read: boolean;
 };
 
-const yes = { yes: "the words ask for this, or clearly imply it", no: "nothing in the words points to it, or they say not to" };
-
-/** What Jev is asked each time, all in one call. */
-export const QUESTIONS: Record<string, Question> = {
-  kind: {
-    type: "choice",
-    instructions: "What kind of work or deal is the person starting to describe? It only decides a label.",
-    options: {
-      photography: "photo or video: weddings, events, shoots, editing",
-      renovation: "building, trades, repairs, landscaping, work on a home",
-      services: "design, software, writing, consulting, a statement of work",
-      rental: "renting or leasing a place, room, venue or equipment",
-      lessons: "coaching, tutoring, lessons, training, classes",
-      care: "pet care, cleaning, childcare, regular visits",
-      realestate: "buying or selling property, a listing, buyer agency",
-      events: "catering, DJ, venue, planning an event",
-      other: "something else, or not clear yet",
-    },
+const KIND: Question = {
+  type: "choice",
+  instructions: "What kind of work or deal is the person starting to describe? It only decides a label.",
+  options: {
+    photography: "photo or video: weddings, events, shoots, editing",
+    renovation: "building, trades, repairs, landscaping, work on a home",
+    services: "design, software, writing, consulting, bookkeeping, a statement of work",
+    rental: "renting or leasing a place, room, venue or equipment",
+    lessons: "coaching, tutoring, lessons, training, classes",
+    care: "pet care, cleaning, childcare, regular visits",
+    realestate: "buying or selling property, a listing, buyer agency",
+    events: "catering, DJ, venue, planning an event",
+    other: "something else, or not clear yet",
   },
-  offers: {
-    type: "choice",
-    instructions: "How is the price set out for the client?",
-    options: {
-      packages: "the client picks one of several packages, tiers or options",
-      single: "one price or quote for the work",
-      recurring: "a price per week, month or visit, ongoing",
-      unspecified: "the words don't say yet",
-    },
-  },
-  pay: {
-    type: "choice",
-    instructions: "How is it paid?",
-    options: {
-      deposit: "a deposit or retainer first, then the rest",
-      stages: "in stages or milestones as the work goes",
-      upfront: "all of it up front",
-      later: "all of it on completion, or invoiced after",
-      unspecified: "the words don't say yet",
-    },
-  },
-  extras: { type: "choice", instructions: "Is there an optional extra or add-on the client can choose?", options: yes },
-  cancel: { type: "choice", instructions: "Do the words cover cancelling, rescheduling, notice or refunds?", options: yes },
-  rights: { type: "choice", instructions: "Do the words cover usage rights, licensing or who owns the work?", options: yes },
 };
 
-const LABELS: Record<string, string> = {
-  photography: "Photography",
-  renovation: "Renovation",
-  services: "Services",
-  rental: "Rental",
-  lessons: "Lessons",
-  care: "Care",
-  realestate: "Real estate",
-  events: "Events",
-  other: "Agreement",
-};
-/** What one of the offers is called in each kind of work. */
-const OFFER_WORD: Record<string, string> = { photography: "Package", renovation: "Option", services: "Package", rental: "Option", lessons: "Plan", care: "Plan", realestate: "Option", events: "Package", other: "Option" };
+/** What Jev is asked in the first round: the kind of work, and one question per family. */
+export const QUESTIONS: Record<string, Question> = { kind: KIND, ...familyQuestions() };
 
-const NUMBER_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6 };
+const LABELS: Record<string, string> = { photography: "Photography", renovation: "Renovation", services: "Services", rental: "Rental", lessons: "Lessons", care: "Care", realestate: "Real estate", events: "Events", other: "Agreement" };
+const NUMBER_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, a: 1 };
+const n = (word: string) => NUMBER_WORDS[word.toLowerCase()] ?? Number(word);
+const NEVER = /$^/;
 
-/** The rules used when the decision model isn't there or is slow: plain words, read plainly. */
+/** The rules used when the decision model isn't there or is slow: plain words, read plainly. One answer per family, by block id. */
 export function readByRule(text: string): Record<string, Answer> {
   const t = text.toLowerCase();
   const sure = (choice: string): Answer => ({ choice, probability: 0.95 });
-  const pick = (ok: boolean, then: string, otherwise: string) => sure(ok ? then : otherwise);
+  const first = (family: string, cues: [string, RegExp][]) => sure(cues.find(([, cue]) => cue.test(t))?.[0] ?? FAMILIES.find((one) => one.key === family)!.none.id);
+  const negated = (word: string) => new RegExp(`\\bno ${word}|without (a |an )?${word}|not? (a |an )?${word}`).test(t);
   const kind =
     /photo|video|wedding|shoot|portrait/.test(t) ? "photography"
     : /renovat|kitchen|bathroom|roof|deck|landscap|plumb|electric|contractor|repair/.test(t) ? "renovation"
-    : /design|website|software|app\b|consult|copywrit|statement of work|sow\b/.test(t) ? "services"
+    : /design|website|software|app\b|consult|copywrit|bookkeep|statement of work|sow\b/.test(t) ? "services"
     : /rent|lease|tenant|venue hire|equipment/.test(t) ? "rental"
     : /coach|lesson|tutor|training|class/.test(t) ? "lessons"
     : /dog|walk|pet|clean|childcare|babysit/.test(t) ? "care"
     : /listing|commission|buyer|seller|realtor|house sale/.test(t) ? "realestate"
     : /cater|dj\b|event|party/.test(t) ? "events"
     : "other";
-  const negated = (word: string) => new RegExp(`\\bno ${word}|without (a |an )?${word}|not? (a |an )?${word}`).test(t);
   return {
     kind: sure(kind),
-    offers: /packages?|tiers?|options|levels/.test(t) && !negated("packages?") ? sure("packages") : /per (week|month|visit|session)|monthly|weekly|a month|a week/.test(t) ? sure("recurring") : /\$?\d{2,}/.test(t) ? sure("single") : sure("unspecified"),
-    pay: /deposit|retainer|down payment/.test(t) && !negated("deposit") ? sure("deposit") : /milestone|stages|instal?lments/.test(t) ? sure("stages") : /up ?front|in full|paid in advance/.test(t) ? sure("upfront") : /on completion|invoice/.test(t) ? sure("later") : sure("unspecified"),
-    extras: pick(/extra|add-?on|optional|upgrade/.test(t), "yes", "no"),
-    cancel: pick(/cancel|refund|resched|notice/.test(t), "yes", "no"),
-    rights: pick(/rights|licen[cs]e|usage|copyright|own(s|ership)? the/.test(t), "yes", "no"),
+    price: first("price", [
+      ["commission", /commission/],
+      ["tiers", /(packages?|tiers?|options|levels)\b/.test(t) && !negated("packages?") ? /./ : NEVER],
+      ["quote", /fixed (price|quote|fee)|\bquote\b|flat fee/],
+      ["recurring", /per (week|month|visit|session|walk)|monthly|weekly|a (month|week|walk|visit|session)\b|retainer/],
+      ["per-unit", /per (hour|guest|person|head|room|item|day)|an hour|\/ ?h(ou)?r/],
+      ["quote", /\$?\d{3,}|quote|flat fee/],
+    ]),
+    extras: first("extras", [["add-ons", /extra|add-?on|optional|upgrade/]]),
+    pay: first("pay", [
+      ["deposit", negated("deposit") ? NEVER : /deposit|down payment|half (up ?front|down)/],
+      ["milestones", /milestone|stages|instal?lments/],
+      ["net-terms", /net ?\d+|invoice/],
+      ["upfront", /up ?front|in full|paid in advance/],
+      ["on-completion", /on completion|on delivery/],
+    ]),
+    late: first("late", [["late-fee", /late (fee|payment|charge)|interest/]]),
+    when: first("when", [
+      ["term", /\b(term|lease|renew|\d+[- ]months?\b(?! notice))/],
+      ["event-date", /wedding|event|shoot|party|move-?in|on the day/],
+      ["delivery", /deliver|deadline|in \d+ weeks/],
+    ]),
+    cancel: first("cancel", [
+      ["refund-ladder", /refunds?[^.;]{0,30}\d+ days|full refund|\d+% (refund|back)/],
+      ["nonrefundable", /non-?refundable|no refunds?/],
+      ["reschedule", /resched|move the date/],
+      ["notice", /notice|cancel/],
+    ]),
+    rights: first("rights", [
+      ["commercial-upgrade", /commercial|licen[cs]e/],
+      ["exclusive", /exclusive|buyout/],
+      ["ownership-on-payment", /own (the )?(files|work|designs?|code)|ownership/],
+      ["personal-use", /personal use|usage|copyright/],
+    ]),
+    client: first("client", [["client-provides", /(they|client)\s+(need to|must|will|to) (provide|give|clear|supply|send)|provide access|give access/]]),
+    changes: first("changes", [["change-orders", /\bchanges?\b|change orders?|extra work|variations?/]]),
+    risk: first("risk", [
+      ["warranty", /warrant|guarantee/],
+      ["liability-cap", /liabilit/],
+      ["insurance", /insur/],
+    ]),
+    conditions: first("conditions", [["conditions", /condition(al)?|subject to|financing|inspection/]]),
   };
 }
+
+type Facts = { values: Values; from: Record<string, string>; who?: string };
 
 /** Numbers the words tie to a place. Code only reads what is unambiguous; the rest is left open. */
-export function factsOf(text: string) {
+export function factsOf(text: string): Facts {
   const t = text.replace(/\s+/g, " ");
-  const lower = t.toLowerCase();
+  const values: Values = {};
+  const from: Record<string, string> = {};
   const money = (raw: string) => {
     const k = /k$/i.test(raw);
-    const n = Number(raw.replace(/[$,k]/gi, ""));
-    return Number.isFinite(n) ? Math.round(n * (k ? 1000 : 1) * 100) : undefined;
+    const v = Number(raw.replace(/[$,k\s]/gi, ""));
+    return Number.isFinite(v) ? Math.round(v * (k ? 1000 : 1) * 100) : undefined;
   };
-  const countMatch = /\b(two|three|four|five|six|[2-6])\s+(?:\w+\s+)?(?:packages|tiers|options|levels|plans)\b/i.exec(t);
-  const count = countMatch ? (NUMBER_WORDS[countMatch[1]!.toLowerCase()] ?? Number(countMatch[1])) : undefined;
-  // "from $2,500 to $6,000": the ends of a range of offers.
+  const take = (family: string, match: RegExpExecArray | RegExpMatchArray | null) => {
+    if (match && !from[family]) from[family] = match[0].trim();
+    return match;
+  };
+
+  // Packages: how many, and their prices.
+  const count = take("price", /\b(two|three|four|five|six|[2-6])\s+(?:\w+\s+)?(?:packages|tiers|options|levels|plans)\b/i.exec(t));
+  if (count) values.count = n(count[1]!);
   const range = /from\s+(\$?\d[\d,]*(?:\.\d\d)?k?)\s+(?:to|-|up to)\s+(\$?\d[\d,]*(?:\.\d\d)?k?)/i.exec(t);
+  // A rate: "$25 a walk", "$120/hour", "$900 a month".
+  const rateSaid = /(\$\s?\d[\d,]*(?:\.\d\d)?)\s*(?:a|an|per|\/)\s*(hour|hr|day|week|month|walk|visit|session|lesson|class|guest|person|head|room|item)\b/i.exec(t);
+  // A rate for changes ("changes at $95/hr") is not the price of the work.
+  const rate = rateSaid && !/chang\w*[^.;]{0,40}$/i.test(t.slice(0, rateSaid.index)) ? rateSaid : null;
   // Every other amount, in order: a $ sign, or a number of 3+ digits not tied to %, days, hours or a year.
-  const amounts = [...t.matchAll(/(\$\s?\d[\d,]*(?:\.\d\d)?k?|\b\d{1,3}(?:,\d{3})+\b|\b\d{3,}k?\b)(?!\s*(%|percent|days?|weeks?|months?|hours?|hrs?|sq|ft|m2|walks?|visits?|sessions?))/gi)]
-    .map((m) => ({ at: m.index ?? 0, cents: money(m[1]!.replace(/\s/g, "")) }))
-    .filter((m): m is { at: number; cents: number } => m.cents !== undefined && m.cents >= 1000 && !(m.cents >= 190000 && m.cents <= 210000 && /^\d{4}$/.test(String(m.cents / 100))));
-  const deposit = /(\d{1,2})\s*(?:%|percent)\s*(?:non-?refundable\s+)?(?:deposit|retainer|down|up ?front)/i.exec(t) ?? /(?:deposit|retainer|down payment)\s*(?:of\s*)?(\d{1,2})\s*(?:%|percent)/i.exec(t);
-  const notice = /(?:cancel\w*|refunds?|notice|resched\w*)[^.;]{0,40}?(\d{1,3})\s*days?/i.exec(t) ?? /(\d{1,3})\s*days?'?\s*(?:notice|before)/i.exec(t);
-  const weeksNotice = /(\d{1,2}|two|three|four)\s*weeks?'?\s*notice/i.exec(t);
+  const amounts = [...t.matchAll(/(\$\s?\d[\d,]*(?:\.\d\d)?k?|\b\d{1,3}(?:,\d{3})+\b|\b\d{3,}k?\b|\b\d{2,3}k\b)(?!\s*(%|percent|days?|weeks?|months?|years?|hours?|hrs?|sq|ft|m2|walks?|visits?|sessions?))/gi)]
+    .filter((m) => !rateSaid || m.index !== rateSaid.index)
+    .map((m) => money(m[1]!))
+    .filter((cents): cents is number => cents !== undefined && cents >= 1000 && !(cents >= 190000 && cents <= 210000 && /^\d{4}$/.test(String(cents / 100))));
+  if (range) {
+    const ends = [money(range[1]!), money(range[2]!)].filter((v): v is number => v !== undefined && v >= 1000);
+    if (ends.length === 2) {
+      values.prices = ends;
+      values.range = "yes";
+      take("price", range);
+    }
+  } else if (amounts.length >= 2) values.prices = amounts;
+  if (amounts.length === 1) values.price = amounts[0];
+  if (rate) {
+    values.rate = money(rate[1]!);
+    values.unit = rate[2]!.toLowerCase().replace(/^hr$/, "hour").replace(/^(person|head)$/, "guest");
+    take("price", rate);
+  }
+  const commission = take("price", /(\d+(?:\.\d+)?)\s*%\s*commission|commission\s*(?:of\s*)?(\d+(?:\.\d+)?)\s*%/i.exec(t));
+  if (commission) values.commission = Number(commission[1] ?? commission[2]);
+
+  // Paying.
+  const deposit = take("pay", /(\d{1,2})\s*(?:%|percent)\s*(?:non-?refundable\s+)?(?:deposit|retainer|down|up ?front)/i.exec(t) ?? /(?:deposit|retainer|down payment)\s*(?:of\s*)?(\d{1,2})\s*(?:%|percent)/i.exec(t));
+  if (deposit) values.deposit = Number(deposit[1]);
+  else if (take("pay", /\bhalf\s+(?:up ?front|down|as a deposit|on signing)/i.exec(t))) values.deposit = 50;
+  const stagesSaid = take("pay", /\b(two|three|four|five|six|[2-6])\s+(?:stages|milestones|payments|instal?lments)\b/i.exec(t));
+  if (stagesSaid) values.stages = n(stagesSaid[1]!);
+  const net = take("pay", /\bnet\s*(\d{1,3})\b/i.exec(t) ?? /invoices?[^.;]{0,30}?(?:due\s+)?within\s+(\d{1,3})\s*days/i.exec(t));
+  if (net) values.netDays = Number(net[1]);
+  const late = take("late", /(\d+(?:\.\d+)?)\s*%\s*(?:a month\s*|monthly\s*)?(?:late|interest)/i.exec(t) ?? /late (?:fee|charge|interest)\s*(?:of\s*)?(\d+(?:\.\d+)?)\s*%/i.exec(t));
+  if (late) values.lateFee = Number(late[1]);
+
+  // Timing.
+  const delivery = take("when", /deliver\w*\s+(?:in|within)\s+(\d{1,3}|two|three|four|five|six)\s*(days?|weeks?)/i.exec(t) ?? /\bin\s+(\d{1,2}|two|three|four|five|six)\s+(weeks?)\b/i.exec(t));
+  if (delivery) values.deliveryDays = n(delivery[1]!) * (/week/i.test(delivery[2]!) ? 7 : 1);
+  const term = take("when", /\b(\d{1,2})[- ]months?\s+(?:term|contract|lease|agreement)|(?:term|lease|contract)\s+(?:of\s+)?(\d{1,2})\s+months/i.exec(t) ?? /\b(one|a|two|three|\d)[- ]years?\s+(?:term|contract|lease|agreement)/i.exec(t));
+  if (term) values.termMonths = term[2] ? Number(term[2]) : /year/i.test(term[0]) ? n(term[1]!) * 12 : Number(term[1]);
+  if (/\b(renews?|renewal|rolls? over|auto-?renew)/i.test(t)) values.renews = "yes";
+
+  // Cancelling.
+  const notice = take("cancel", /(?:cancel\w*|notice|resched\w*|end (?:it|the agreement))[^.;]{0,40}?(\d{1,3})\s*days?/i.exec(t) ?? /(\d{1,3})\s*days?'?\s*(?:notice|before)/i.exec(t));
+  const weeksNotice = take("cancel", /\b(\d{1,2}|two|three|four|a)\s*weeks?'?s?\s*notice/i.exec(t));
+  const monthNotice = take("cancel", /\b(?:a|one)\s*month'?s?\s*notice/i.exec(t));
+  const noticeDays = notice ? Number(notice[1]) : weeksNotice ? n(weeksNotice[1]!) * 7 : monthNotice ? 30 : undefined;
+  if (noticeDays !== undefined) values.noticeDays = noticeDays;
+  // Refunds by notice. "Full refund 90 days out" holds from 90 days; "50% within 30 days" and "no refunds inside 14 days" hold below.
+  const atLeast = new Map<number, number>();
+  const below = new Map<number, number>();
+  for (const m of t.matchAll(/full refund[^.;,]{0,25}?(\d{1,3})\s*days/gi)) atLeast.set(Number(take("cancel", m)![1]), 100);
+  for (const m of t.matchAll(/no refunds?\s+(?:inside|within|less than|under|in the last)\s+(\d{1,3})\s*days/gi)) below.set(Number(take("cancel", m)![1]), 0);
+  for (const m of t.matchAll(/(\d{1,2})\s*%\s*(?:refund\w*|back)[^.;,]{0,12}?\b(within|inside|less than|under)?\s*(\d{1,3})\s*days/gi)) {
+    take("cancel", m);
+    (m[2] ? below : atLeast).set(Number(m[3]), Number(m[1]));
+  }
+  if (atLeast.size || below.size) {
+    const edges = [...new Set([...atLeast.keys(), ...below.keys(), 0])].sort((a, b) => b - a);
+    values.rungs = edges.map((before, i) => {
+      const percent = atLeast.get(before) ?? (i > 0 ? below.get(edges[i - 1]!) : undefined);
+      return percent === undefined ? { before } : { before, percent };
+    });
+  }
+
+  // Risk, changes, conditions, what the client provides, an extra.
+  const warranty = take("risk", /\b(\d{1,2}|one|two|three|five|a)[- ](years?|months?)\s+(?:\w+\s+)?(?:warranty|guarantee)/i.exec(t));
+  if (warranty) values.warrantyMonths = n(warranty[1]!) * (/year/i.test(warranty[2]!) ? 12 : 1);
+  const changeRate = take("changes", /chang\w*[^.;]{0,40}?(\$\s?\d[\d,]*)\s*(?:an|per|\/)\s*h(?:ou)?r/i.exec(t));
+  if (changeRate) values.changeRate = money(changeRate[1]!);
+  const conditions = take("conditions", /(?:financing|inspection|approval|conditional)[^.;]{0,60}?(\d{1,3})\s*days/i.exec(t));
+  if (conditions) values.conditionDays = Number(conditions[1]);
+  const provides = take("client", /\b(?:they|client|you)\s+(?:need to|must|will|have to)\s+([a-z][^,.;]{3,60})/i.exec(t));
+  if (provides) values.provides = provides[1]!.trim();
   const extra = /\b(?:an?\s+)?(?:optional\s+)?([a-z][a-z-]{2,20})\s+as\s+an?\s+(?:extra|add-?on|option|upgrade)\b/i.exec(t) ?? /\b(?:optional|add-?on|extra)\s+([a-z][a-z-]{2,20})\b/i.exec(t);
-  const STOP = new Set(["the", "a", "an", "my", "our", "their", "his", "her", "this", "that", "them", "him", "it", "each", "every", "per", "up", "half", "full", "two", "three", "four", "one", "all", "free"]);
-  const forWho = /\bfor\s+([A-Za-z][a-z'-]+(?:\s+(?:and|&)\s+[A-Za-z][a-z'-]+)?(?:\s+[A-Z][a-z'-]+)?)/.exec(t);
-  const who = forWho && !STOP.has(forWho[1]!.split(/\s+/)[0]!.toLowerCase()) ? forWho[1]!.replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace(/\bAnd\b/g, "and") : undefined;
-  const weeks = weeksNotice ? (NUMBER_WORDS[weeksNotice[1]!.toLowerCase()] ?? Number(weeksNotice[1])) * 7 : undefined;
-  return {
-    count,
-    range: range ? [money(range[1]!), money(range[2]!)].filter((n): n is number => n !== undefined && n >= 1000) : undefined,
-    amounts: amounts.map((one) => one.cents),
-    depositPercent: deposit ? Number(deposit[1]) : undefined,
-    depositFrom: deposit?.[0],
-    noticeDays: notice ? Number(notice[1]) : weeks,
-    noticeFrom: notice?.[0] ?? weeksNotice?.[0],
-    extra: extra && !/^(and|the|for|with|one|two|three)$/i.test(extra[1]!) ? extra[1]!.toLowerCase() : undefined,
-    extraFrom: extra?.[0],
-    who,
-    packagesFrom: countMatch?.[0] ?? range?.[0],
-  };
+  if (extra && !/^(and|the|for|with|one|two|three|work)$/i.test(extra[1]!)) {
+    values.extra = extra[1]!.toLowerCase();
+    take("extras", extra);
+  }
+
+  const STOP = new Set(["the", "a", "an", "my", "our", "their", "his", "her", "this", "that", "them", "him", "it", "each", "every", "per", "up", "half", "full", "two", "three", "four", "one", "all", "free", "financing", "inspection", "delivery"]);
+  const forWho = /\bfor\s+(?:the\s+(?=[A-Z]))?([A-Za-z][a-z'-]+(?:\s+(?:and|&)\s+[A-Za-z][a-z'-]+)?(?:\s+[A-Z][a-z'-]+)?)/.exec(t);
+  const named = forWho && !STOP.has(forWho[1]!.split(/\s+/)[0]!.toLowerCase()) ? forWho[1]!.replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace(/\bAnd\b/g, "and") : undefined;
+  const who = named && /^for\s+the\s/i.test(forWho![0]) ? `the ${named}` : named;
+  return { values, from, ...(who ? { who } : {}) };
 }
 
-const p = (answer: Answer | undefined, ...choices: string[]) => (answer && choices.includes(answer.choice) ? answer.probability : answer ? 1 - answer.probability : 0);
-const cap = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
+/** The second round: questions about the blocks just picked, for slots the words didn't settle. */
+export function detailQuestions(blocks: string[], values: Values): Record<string, Question> {
+  const out: Record<string, Question> = {};
+  for (const id of blocks) for (const [slot, question] of Object.entries(blockById(id)?.details ?? {})) if (values[slot] === undefined) out[slot] = question;
+  return out;
+}
 
-/** What the answers and the numbers make: the sections, each with how sure the reading is. */
-export function sketchFrom(text: string, answers: Record<string, Answer>, read: boolean): Sketch {
+/** The same, by rule. */
+function detailsByRule(text: string, questions: Record<string, Question>): Record<string, Answer> {
+  const t = text.toLowerCase();
+  const out: Record<string, Answer> = {};
+  for (const slot of Object.keys(questions)) {
+    if (slot === "renews") out.renews = { choice: /renew|roll/.test(t) ? "yes" : "unspecified", probability: 0.9 };
+    if (slot === "unit") {
+      const unit = /hour|hr\b/.test(t) ? "hour" : /guest|person|head/.test(t) ? "guest" : /week/.test(t) ? "week" : /month|retainer/.test(t) ? "month" : /walk|visit|session|lesson/.test(t) ? "visit" : "unspecified";
+      out.unit = { choice: unit, probability: 0.9 };
+    }
+  }
+  return out;
+}
+
+const sure = (answer: Answer | undefined, none: string) => (!answer ? 0 : answer.choice === none ? 1 - answer.probability : answer.probability);
+
+/** What the answers and the numbers make: one block per family the words ask for, each with how sure the reading is. */
+export function sketchFrom(text: string, answers: Record<string, Answer>, read: boolean, details: Record<string, Answer> = {}): Sketch {
   const facts = factsOf(text);
+  const values: Values = { ...facts.values };
+  for (const [slot, answer] of Object.entries(details)) if (answer.choice !== "unspecified" && answer.probability >= 0.5 && values[slot] === undefined) values[slot] = answer.choice;
   const kind = answers.kind && answers.kind.probability >= 0.5 ? answers.kind.choice : "other";
-  const label = LABELS[kind] ?? "Agreement";
-  const word = OFFER_WORD[kind] ?? "Option";
+  const context = { kind };
   const sections: Section[] = [];
-
-  const offers = answers.offers?.choice;
-  if (offers === "packages") {
-    // As many as the words say, else as many amounts as they give, else three.
-    const amounts = facts.amounts;
-    const n = Math.min(6, Math.max(2, facts.count ?? (amounts.length >= 2 ? amounts.length : 3)));
-    const prices: (number | undefined)[] = Array.from({ length: n }, () => undefined);
-    if (facts.range && facts.range.length === 2) {
-      prices[0] = facts.range[0];
-      prices[n - 1] = facts.range[1];
-    } else if (amounts.length === n) amounts.forEach((cents, i) => (prices[i] = cents));
-    sections.push({ key: "offers", p: answers.offers!.probability, title: `${word}s`, from: facts.packagesFrom, offers: prices.map((cents, i) => ({ id: `o${i + 1}`, text: `${word} ${i + 1}`, cents })) });
-  } else if (offers === "single" || offers === "recurring") {
-    const cents = facts.amounts.length === 1 ? facts.amounts[0] : undefined;
-    sections.push({ key: "offers", p: answers.offers!.probability, title: offers === "recurring" ? "Regular price" : "Price", offers: [{ id: "o1", text: offers === "recurring" ? "Each month" : "The work", cents }] });
+  for (const family of FAMILIES) {
+    const answer = answers[family.key];
+    const block = answer && blockById(answer.choice);
+    if (!block || block.family !== family.key) continue;
+    const look = block.look(values, context);
+    const title = look.look === "date" ? look.ask : (block.parts(values, context).find((part) => part.kind === "lines")?.title ?? block.title);
+    sections.push({ key: family.key, block: block.id, p: sure(answer, family.none.id), title, ...(facts.from[family.key] ? { from: facts.from[family.key] } : {}), ...look });
   }
-
-  if (answers.extras?.choice === "yes") {
-    const name = facts.extra ? cap(facts.extra) : undefined;
-    sections.push({ key: "extras", p: p(answers.extras, "yes"), title: "Optional extra", from: facts.extraFrom, name, offers: [{ id: "x1", text: name ?? "Add-on" }] });
-  }
-
-  const pay = answers.pay?.choice;
-  if (pay && pay !== "unspecified") {
-    const steps: Section["steps"] =
-      pay === "deposit"
-        ? [{ id: "deposit", text: "Deposit to hold the date", percent: facts.depositPercent }, { id: "balance", text: "Balance", rest: true }]
-        : pay === "stages"
-          ? [{ id: "start", text: "To start" }, { id: "mid", text: "Midway" }, { id: "finish", text: "On completion", rest: true }]
-          : pay === "upfront"
-            ? [{ id: "all", text: "In full, on signing", rest: true }]
-            : [{ id: "all", text: "In full, on completion", rest: true }];
-    sections.push({ key: "pay", p: answers.pay!.probability, title: "Payments", from: pay === "deposit" ? facts.depositFrom : undefined, steps });
-  }
-
-  if (answers.cancel?.choice === "yes") sections.push({ key: "cancel", p: p(answers.cancel, "yes"), title: "Cancelling", from: facts.noticeFrom, days: facts.noticeDays });
-  if (answers.rights?.choice === "yes") sections.push({ key: "rights", p: p(answers.rights, "yes"), title: "Usage rights" });
-
-  const title = kind === "other" ? "Agreement" : `${label} agreement`;
-  return { kind, label, title, to: facts.who, sections, read };
+  const label = LABELS[kind] ?? "Agreement";
+  return { kind, label, title: kind === "other" ? "Agreement" : `${label} agreement`, ...(facts.who ? { to: facts.who } : {}), order: SECTIONS, sections, values, read };
 }
 
 export type Sketcher = { read(text: string): Promise<Sketch> };
 
 /** Reads words into a sketch: with the decision model when there is one and it answers in time, else by rule. */
 export function createSketcher(options: { decide?: Decide; log?: (said: string) => void } = {}): Sketcher {
+  const fail = (problem: unknown) => options.log?.(`The sketch's decision model failed: ${problem instanceof Error ? problem.message : String(problem)}`);
   return {
     async read(text) {
       const words = text.trim().slice(0, 1500);
-      if (!words) return { kind: "other", label: "Agreement", title: "Agreement", sections: [], read: false };
+      if (!words) return { kind: "other", label: "Agreement", title: "Agreement", order: SECTIONS, sections: [], values: {}, read: false };
+      const state = `What the person has typed so far, describing an agreement they want to send:\n${words}`;
+      let answers: Record<string, Answer> | undefined;
       if (options.decide) {
         try {
-          const answers = await options.decide({ state: `What the person has typed so far, describing an agreement they want to send:\n${words}`, questions: QUESTIONS });
-          if (answers.kind && answers.offers && answers.pay) return sketchFrom(words, answers, true);
+          const said = await options.decide({ state, questions: QUESTIONS });
+          if (said.kind && said.price && said.pay) answers = said;
         } catch (problem) {
-          options.log?.(`The sketch's decision model failed: ${problem instanceof Error ? problem.message : String(problem)}`);
+          fail(problem);
         }
       }
-      return sketchFrom(words, readByRule(words), false);
+      const read = Boolean(answers);
+      answers ??= readByRule(words);
+      const picked = Object.values(answers).map((answer) => answer.choice);
+      const ask = detailQuestions(picked, factsOf(words).values);
+      let details: Record<string, Answer> = {};
+      if (Object.keys(ask).length) {
+        if (read && options.decide) {
+          try {
+            details = await options.decide({ state, questions: ask });
+          } catch (problem) {
+            fail(problem);
+          }
+        }
+        details = { ...detailsByRule(words, ask), ...details };
+      }
+      return sketchFrom(words, answers, read, details);
     },
   };
 }
 
-/** The moves that put a sketch on an empty draft: the sections it is sure of, with numbers only where the words gave them. */
+/** The moves that put a sketch on an empty draft: the blocks it is sure of, with numbers only where the words gave them. */
 export function seedMoves(sketch: Sketch, dismissed: string[] = []): Move[] {
   const off = new Set(dismissed);
   const kept = sketch.sections.filter((section) => section.p >= SHOW && !off.has(section.key));
   if (!kept.length) return [];
   const moves: Move[] = [{ op: "set_doc", fields: { title: sketch.title, ...(sketch.to ? { to: { name: sketch.to } } : {}) } }];
-  for (const section of kept) {
-    if (section.key === "offers") {
-      const many = (section.offers?.length ?? 0) > 1;
-      moves.push({
-        op: "add_part",
-        part: {
-          kind: "lines",
-          id: "offers",
-          title: section.title,
-          items: (section.offers ?? []).map((offer, i) => ({ id: offer.id, text: offer.text, qty: 1, unitCents: offer.cents ?? 0, ...(many ? { kind: "choice" as const, group: section.title.replace(/s$/, ""), on: i === 0 } : {}) })),
-        },
-      });
-    } else if (section.key === "extras")
-      moves.push({ op: "add_part", part: { kind: "lines", id: "extras", title: section.title, items: (section.offers ?? []).map((offer) => ({ id: offer.id, text: offer.text, qty: 1, unitCents: offer.cents ?? 0, kind: "optional" as const })) } });
-    else if (section.key === "pay")
-      moves.push({
-        op: "add_part",
-        part: {
-          kind: "schedule",
-          id: "pay",
-          title: section.title,
-          steps: (section.steps ?? []).map((step, i) => ({ id: step.id, text: step.text, ...(step.rest ? { rest: true as const } : step.percent ? { percent: step.percent * 100 } : {}), ...(i === 0 ? { due: { afterSigning: 0 } } : {}) })),
-        },
-      });
-    else if (section.key === "cancel")
-      moves.push({ op: "add_part", part: { kind: "text", id: "cancel", text: section.days ? `Cancelling: with at least ${section.days} days' notice.` : "Cancelling: the terms go here." } });
-    else if (section.key === "rights") moves.push({ op: "add_part", part: { kind: "text", id: "rights", text: "Usage rights: the terms go here." } });
-  }
+  for (const section of kept) for (const part of blockById(section.block)?.parts(sketch.values, { kind: sketch.kind }) ?? []) moves.push({ op: "add_part", part });
   return moves;
 }
 
@@ -293,8 +346,8 @@ export function seedMoves(sketch: Sketch, dismissed: string[] = []): Move[] {
 export function sketchNote(sketch: Sketch, ids: string[]) {
   return [
     "<sketch>",
-    `Before you were asked, the page was laid out from the person's words as they typed: parts ${ids.join(", ")}. Treat it as a first guess, not as what they said.`,
-    "Keep the ids the words support and write their real wording with set moves (texts, features, prices, due dates). Prices of 0 and steps without a share are open: fill them from the words, or ask.",
+    `Before you were asked, the page was laid out from the person's words as they typed: parts ${ids.join(", ")}, from these blocks: ${sketch.sections.map((section) => `${section.key} (${section.block})`).join(", ")}. Treat it as a first guess, not as what they said.`,
+    "Keep the parts the words support and write their real wording with set moves (texts, features, prices, due dates). A … in the wording, a price of 0 or a step without a share is open: fill it from the words, or ask.",
     "Remove any part the words don't support, and change how many offers there are to match the words. Add what the words ask for that isn't there.",
     "</sketch>",
   ].join("\n");
