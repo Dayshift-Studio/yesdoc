@@ -43,7 +43,7 @@ if (box && form) {
   // drawn on the page beside as the person types. The server reads the words
   // (a decision model answers typed questions about them; code lays out the
   // sections) and keeps nothing. One reading at a time, only the newest words,
-  // and an answer to older words is dropped.
+  // and an answer to words since deleted is dropped.
   const frame = box.querySelector(".studio-window iframe");
   const sketchAt = box.dataset.sketch;
   const dismissed = new Set();
@@ -61,8 +61,10 @@ if (box && form) {
     try {
       const response = await fetch(sketchAt, { method: "POST", headers: { Accept: "application/json" }, body: new URLSearchParams({ text: words }) });
       const sketch = response.ok ? await response.json() : null;
-      // Only the newest words count, and nothing once the message is sent.
-      if (sketching && mine === seq && sketch && words === text.value.trim()) toFrame({ type: "yesdoc:sketch", sketch });
+      // The newest reading counts while the person keeps typing on from those
+      // words (waiting for them to stop would freeze the page mid-sentence),
+      // but not once they've deleted back past it, nor once the message is sent.
+      if (sketching && mine === seq && sketch && text.value.trim().startsWith(words)) toFrame({ type: "yesdoc:sketch", sketch });
     } catch {
       // A missed reading: the next pause reads again.
     } finally {
@@ -92,12 +94,15 @@ if (box && form) {
         seq++;
         return toFrame({ type: "yesdoc:sketch", sketch: null });
       }
-      // Read at a pause, sooner at the end of a word.
-      pause = setTimeout(() => {
+      const read = () => {
         if (words === asked) return;
         asked = words;
         readWords(words);
-      }, /[\s,.;:!?]$/.test(text.value) ? 160 : 320);
+      };
+      // Read at the end of each word, and at a pause mid-word. Waiting for a
+      // pause alone would leave the page still for as long as they keep typing.
+      if (/[\s,.;:!?]$/.test(text.value)) read();
+      else pause = setTimeout(read, 320);
     });
   }
 
