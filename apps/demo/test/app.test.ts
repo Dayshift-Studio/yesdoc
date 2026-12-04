@@ -32,7 +32,7 @@ const sealKey = fileSealKey({ dir: join(home, "key") });
 
 const mark = JSON.stringify([[[10, 10], [200, 120], [400, 40]]]);
 
-async function start(t: { after(fn: () => unknown): void }, options: { demo?: boolean; openSend?: boolean; connector?: boolean; accounts?: boolean; oauth?: boolean; fetch?: typeof fetch; reviewer?: { email: string; passcode: string }; supportEmail?: string; appsChallenge?: string; assistant?: AppOptions["assistant"] } = {}) {
+async function start(t: { after(fn: () => unknown): void }, options: { demo?: boolean; openSend?: boolean; connector?: boolean; accounts?: boolean; oauth?: boolean; fetch?: typeof fetch; reviewer?: { email: string; passcode: string }; supportEmail?: string; appsChallenge?: string; assistant?: AppOptions["assistant"]; sketcher?: AppOptions["sketcher"] } = {}) {
   const store = new SqliteStore(":memory:");
   const mailer = memoryMailer();
   const clock = { t: Date.parse("2026-12-01T18:00:00Z") };
@@ -57,6 +57,7 @@ async function start(t: { after(fn: () => unknown): void }, options: { demo?: bo
     accounts: options.accounts ? memoryAccounts() : undefined,
     connectorKey: options.connector === false ? undefined : CONNECTOR_KEY,
     assistant: options.assistant,
+    sketcher: options.sketcher,
     oauth: options.oauth ? memoryOAuth() : undefined,
     publicUrl: base,
     demo: options.demo ?? false,
@@ -1613,6 +1614,48 @@ test("YesDoc's own chat builds the draft beside it, a tool call at a time, and t
   const proposed = await post(`/business/build/${id}/propose`, {}, "business");
   assert.equal(proposed.status, 303);
   assert.match(proposed.headers.get("location")!, /^\/business\/proposed\/[\w-]{22}$/);
+});
+
+test("while the person types, the studio sketches the agreement; on Enter the sketch is put down and the model writes into it", async (t) => {
+  const asked: any[] = [];
+  const replies = [
+    { choices: [{ message: { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "edit_draft", arguments: JSON.stringify({ moves: [{ op: "set", id: "o2", fields: { text: "Half day", unitCents: 420000 } }] }) } }] } }] },
+    { choices: [{ message: { content: "What does the half day cost?" } }] },
+  ];
+  const gateway = (async (_url: string, init: RequestInit) => {
+    asked.push(JSON.parse(String(init.body)));
+    return new Response(JSON.stringify(replies.shift()), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  const { createAssistant } = await import("../src/assemble.ts");
+  const { createSketcher } = await import("../src/sketch.ts");
+  const { get, post, signIn, base } = await start(t, { assistant: createAssistant({ apiKey: "k", fetch: gateway }), sketcher: createSketcher() });
+  await signIn();
+  const at = (await post("/business/build", {}, "business")).headers.get("location")!;
+  const id = /([\w-]{22})$/.exec(at)![1]!;
+  assert.match(await (await get(at, "business")).text(), new RegExp(`data-sketch="/business/build/${id}/sketch"`));
+  const cookie = (await post("/business/signin", { key: KEY })).headers.get("set-cookie")!.split(";")[0]!;
+  const json = (path: string, body: Record<string, string>) =>
+    fetch(`${base}${path}`, { method: "POST", headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded", cookie }, body: new URLSearchParams(body) });
+  const brief = "Wedding photos for Sarah and Tom, three packages from $2,500 to $6,000, 30% deposit, album as an extra, cancel with 60 days notice";
+
+  // Sketching keeps nothing, and is the business's own.
+  const sketch = (await (await json(`/business/build/${id}/sketch`, { text: brief.slice(0, 60) })).json()) as any;
+  assert.equal(sketch.title, "Photography agreement");
+  assert.deepEqual(sketch.sections.map((one: any) => one.key), ["offers"]);
+  assert.equal((await fetch(`${base}/business/build/${id}/sketch`, { method: "POST", body: new URLSearchParams({ text: brief }) })).ok, false);
+  assert.doesNotMatch(await (await get(`/live/${id}`)).text(), /data-part=/);
+
+  // Enter: the sketch goes down first (less what was waved away), and the model is told it is a first guess to write into.
+  const said = (await (await json(`/business/build/${id}/say`, { text: brief, sketch: "1", dismissed: "cancel" })).json()) as any;
+  assert.equal(said.reply, "What does the half day cost?");
+  assert.match(asked[0].messages.at(-1).content, /<sketch>[\s\S]*parts offers, extras, pay/);
+  const live = await (await get(`/live/${id}`)).text();
+  for (const part of ["offers", "extras", "pay"]) assert.match(live, new RegExp(`data-part="${part}"`));
+  assert.doesNotMatch(live, /data-part="cancel"/);
+  assert.match(live, /Half day/);
+  assert.match(live, /\$2,500\.00/);
+  // Once the conversation has started, the chat page stops sketching.
+  assert.doesNotMatch(await (await get(at, "business")).text(), /data-sketch=/);
 });
 
 test("without a model, the chat page says what it needs and the draft can still be built from a connected assistant", async (t) => {

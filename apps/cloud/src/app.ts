@@ -13,6 +13,7 @@
 //                          as in apps/demo/server.ts
 
 import { assistantFromEnv } from "@yesdoc/demo/src/assemble.ts";
+import { sketcherFromEnv } from "@yesdoc/demo/src/sketch.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { ConvexHttpClient } from "convex/browser";
@@ -69,6 +70,7 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
     drafts: store.drafts(),
     assistant: assistantFromEnv(env),
     decide: decideFromEnv(env),
+    sketcher: sketcherFromEnv(env),
     readerNotes: store.readerNotes(),
     plainReader: plainReaderFromEnv(env),
     plainReads: reads,

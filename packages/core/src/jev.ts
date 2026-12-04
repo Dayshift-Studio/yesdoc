@@ -53,12 +53,12 @@ export function jevDecide(options: JevOptions): Decide {
 /** The decider a host's settings ask for: on only with YESDOC_JEV=1 and a key. A TypeSafe key (TYPESAFE_AI_API_KEY
  * or TYPESAFE_API_KEY) goes to TypeSafe's own API; else a Vercel AI Gateway key (AI_GATEWAY_API_KEY) to the gateway.
  * A key is only ever sent to the host it belongs to. */
-export function decideFromEnv(env: Record<string, string | undefined>, call?: typeof fetch): Decide | undefined {
+export function decideFromEnv(env: Record<string, string | undefined>, call?: typeof fetch, timeoutMs?: number): Decide | undefined {
   if (env.YESDOC_JEV !== "1") return undefined;
   const model = env.YESDOC_JEV_MODEL?.trim() || undefined;
   const own = env.TYPESAFE_AI_API_KEY?.trim() || env.TYPESAFE_API_KEY?.trim();
-  if (own) return jevDecide({ apiKey: own, model, fetch: call });
+  if (own) return jevDecide({ apiKey: own, model, fetch: call, timeoutMs });
   const gateway = env.AI_GATEWAY_API_KEY?.trim();
-  if (gateway) return jevDecide({ apiKey: gateway, url: GATEWAY_URL, model: model ?? GATEWAY_MODEL, fetch: call });
+  if (gateway) return jevDecide({ apiKey: gateway, url: GATEWAY_URL, model: model ?? GATEWAY_MODEL, fetch: call, timeoutMs });
   return undefined;
 }

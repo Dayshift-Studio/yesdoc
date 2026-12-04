@@ -28,6 +28,7 @@ import { sqliteWaitingSends } from "./src/sends.ts";
 import { sqliteProposals } from "./src/proposals.ts";
 import { sqliteDrafts } from "./src/drafts.ts";
 import { assistantFromEnv } from "./src/assemble.ts";
+import { sketcherFromEnv } from "./src/sketch.ts";
 import { sqliteReaderNotes } from "./src/notes.ts";
 import { sqlitePermissions } from "./src/permissions.ts";
 import { plainReadMark, plainReaderFromEnv, sqlitePlainReads } from "./src/plain-read.ts";
@@ -89,6 +90,7 @@ const app = createApp({
   drafts: sqliteDrafts(store.db),
   assistant: assistantFromEnv(env),
   decide: decideFromEnv(env),
+  sketcher: sketcherFromEnv(env),
   readerNotes: sqliteReaderNotes(store.db),
   plainReader: plainReaderFromEnv(env),
   plainReads: reads,
