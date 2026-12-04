@@ -318,8 +318,9 @@ export function confirmSent(o: { input: Pick<Doc, "title" | "signers">; link: st
 }
 
 export function signIn(options: { error?: string; byEmail?: boolean; sentTo?: string; demoLink?: string } = {}): Html {
-  return html`<section class="card narrow">
-    <h1>Business sign-in</h1>
+  return html`<section class="card narrow auth">
+    <h1>Sign in to YesDoc</h1>
+    <p class="sub">Your agreements, and everything that happens after they're signed.</p>
     ${notice("error", options.error)}
     ${
       options.sentTo
@@ -332,7 +333,7 @@ export function signIn(options: { error?: string; byEmail?: boolean; sentTo?: st
         ? html`<form method="post" action="/business/signin">
             <label class="field"><span>Your work email</span><input name="email" type="email" autocomplete="email" required autofocus></label>
             <p class="hint">We email you a link. There is no password. The first time, this also makes your account.</p>
-            <p><button>Email me a sign-in link</button></p>
+            <p><button class="wide">Email me a sign-in link</button></p>
           </form>
           <details>
             <summary>Sign in with this install's business key</summary>
@@ -352,10 +353,10 @@ export function signIn(options: { error?: string; byEmail?: boolean; sentTo?: st
 
 /** The page a sign-in link opens. Signing in takes a press, so a mail scanner that opens links can't use it up. */
 export function signInConfirm(email: string, token: string): Html {
-  return html`<section class="card narrow">
-    <h1>Sign in</h1>
-    <p>Sign in to yesdoc as <strong>${email}</strong>?</p>
-    <form method="post" action="/business/signin/${token}"><p><button>Sign in</button></p></form>
+  return html`<section class="card narrow auth">
+    <h1>Sign in to YesDoc</h1>
+    <p>Sign in as <strong>${email}</strong>?</p>
+    <form method="post" action="/business/signin/${token}"><p><button class="wide">Sign in</button></p></form>
   </section>`;
 }
 
@@ -389,7 +390,7 @@ export function revokePermission(o: { action: string; permission: string }): Htm
 
 // The business side.
 
-export type ListRow = { docId: string; title: string; to: string; status: DocState["status"]; rev: number; at: string };
+export type ListRow = { docId: string; title: string; to: string; status: DocState["status"]; rev: number; at: string; change?: boolean };
 
 export type WaitingRow = { id: string; kind: string; title: string; at: string };
 
@@ -414,56 +415,114 @@ export function connectAssistant(options: { name: string; backTo: string; as?: s
 
 export type AssistantRow = { grant: string; clientName: string; since: string };
 
-export function businessList(rows: ListRow[], broken: number, waiting: WaitingRow[] = [], connector = false, assistants?: { mcpUrl: string; grants: AssistantRow[]; done?: boolean }): Html {
-  return html`<div class="head">
-      <h1>Documents</h1>
-      <span class="actions"><a class="button quiet" href="/business/upload">Upload a form</a> <a class="button" href="/business/new">New document</a></span>
-    </div>
+/** How long ago, said the short way: "just now", "4 min ago", "3 h ago", "Dec 1". The exact time is on hover. */
+function ago(iso: string, now = new Date()): Html {
+  const at = new Date(iso);
+  const minutes = Math.round((now.getTime() - at.getTime()) / 60_000);
+  const text =
+    Number.isNaN(at.getTime()) ? iso
+    : minutes < 1 ? "just now"
+    : minutes < 60 ? `${minutes} min ago`
+    : minutes < 24 * 60 ? `${Math.round(minutes / 60)} h ago`
+    : minutes < 7 * 24 * 60 ? `${Math.round(minutes / (24 * 60))} d ago`
+    : at.toLocaleDateString("en-CA", { timeZone: "UTC", month: "short", day: "numeric", ...(at.getUTCFullYear() !== now.getUTCFullYear() ? { year: "numeric" } : {}) });
+  return html`<time datetime="${iso}" title="${Number.isNaN(at.getTime()) ? iso : `${at.toLocaleString("en-CA", { timeZone: "UTC", dateStyle: "medium", timeStyle: "short" })} UTC`}">${text}</time>`;
+}
+
+/** Where an agreement stands, as a dot and a word. */
+const pill = (status: DocState["status"], change = false) =>
+  change ? html`<span class="pill change">Change order out</span>` : html`<span class="pill ${status}">${{ open: "Out for signing", frozen: "Signing now", signed: "Signed" }[status]}</span>`;
+
+/** The ways to start an agreement, as the empty page shows them. */
+function starts(): Html {
+  return html`<ul class="starts">
+    <li><a href="/business/build"><span class="starts-icon talk" aria-hidden="true"></span><strong>Talk it through</strong><span>Say what it's for. It assembles beside the chat, with prices, choices and dates worked out.</span></a></li>
+    <li><a href="/business/upload"><span class="starts-icon form" aria-hidden="true"></span><strong>Upload a form you use</strong><span>A PDF agreement or board form. People sign on its own pages.</span></a></li>
+    <li><a href="/business/new?sample=1"><span class="starts-icon sample" aria-hidden="true"></span><strong>Open a sample</strong><span>A filled-in proposal you can send to yourself to see the whole flow.</span></a></li>
+  </ul>`;
+}
+
+export function businessList(rows: ListRow[], broken: number, waiting: WaitingRow[] = [], connector = false, assistants?: { mcpUrl: string; grants: AssistantRow[]; done?: boolean }, show = ""): Html {
+  const out = rows.filter((row) => row.status !== "signed" || row.change);
+  const signed = rows.filter((row) => row.status === "signed");
+  const shown = show === "out" ? out : show === "signed" ? signed : rows;
+  const tab = (key: string, label: string, count: number) =>
+    html`<a href="/business${key ? `?show=${key}` : ""}"${show === key ? html` aria-current="true"` : ""}>${label} <span class="count">${count}</span></a>`;
+  return html`<header class="page-head">
+      <div>
+        <h1>Agreements</h1>
+        <p class="sub">${
+          rows.length
+            ? `${out.length} out for signing · ${signed.length} signed`
+            : "Everything you send lives here, before and after it's signed."
+        }</p>
+      </div>
+      <div class="actions">
+        <a class="button quiet" href="/business/upload">Upload a form</a>
+        <a class="button dup-new" href="/business/build">New agreement</a>
+      </div>
+    </header>
     ${notice("error", broken ? `${broken} ${broken === 1 ? "document" : "documents"} could not be read and ${broken === 1 ? "is" : "are"} not listed.` : null)}
     ${
       waiting.length
-        ? html`<section class="card waiting">
-            <h2>From your assistant, waiting for you</h2>
-            <p class="hint">Your assistant wrote these. Nothing goes to a client until you review it and press Send.</p>
-            <ul>
-              ${waiting.map((row) => html`<li><a href="/business/proposed/${row.id}">${row.title}</a> <span class="badge">${row.kind}</span> <small>${when(row.at)}</small></li>`)}
+        ? html`<section class="waiting-list" aria-labelledby="waiting-h">
+            <h2 id="waiting-h"><span class="mark">Waiting for you</span> <span class="count">${waiting.length}</span></h2>
+            <p class="hint">Your AI wrote these. Nothing goes to a client until you read it and press Send.</p>
+            <ul class="rows">
+              ${waiting.map(
+                (row) => html`<li><a class="row" href="/business/proposed/${row.id}">
+                  <span class="row-main"><strong>${row.title}</strong><span class="row-sub">Proposed ${row.kind}</span></span>
+                  <span class="row-end">${ago(row.at)}<span class="row-go">Review</span></span>
+                </a></li>`,
+              )}
             </ul>
           </section>`
         : ""
     }
     ${
       rows.length === 0
-        ? html`<section class="card"><p>Nothing sent yet. <a href="/business/new?sample=1">Start from a sample proposal</a> to see the whole flow.</p></section>`
-        : html`<table class="list">
-            <thead><tr><th>Document</th><th>Client</th><th>Where it stands</th><th>Last step</th></tr></thead>
-            <tbody>
-              ${rows.map(
-                (row) => html`<tr>
-                  <td><a href="/business/d/${row.docId}">${row.title}</a>${row.rev > 1 ? html` <small>revision ${row.rev}</small>` : ""}</td>
-                  <td>${row.to}</td>
-                  <td>${badge(row.status)}</td>
-                  <td>${when(row.at)}</td>
-                </tr>`,
-              )}
-            </tbody>
-          </table>`
+        ? html`<section class="empty">
+            <h2>Start your first agreement</h2>
+            <p>One live link your client reads, answers and signs, in a browser or in their own AI. Pick a way in.</p>
+            ${starts()}
+          </section>`
+        : html`<nav class="tabs" aria-label="Show">${tab("", "All", rows.length)}${tab("out", "Out for signing", out.length)}${tab("signed", "Signed", signed.length)}</nav>
+          ${
+            shown.length
+              ? html`<ul class="rows docs">
+                  ${shown.map(
+                    (row) => html`<li><a class="row" href="/business/d/${row.docId}">
+                      <span class="row-main"><strong>${row.title}</strong><span class="row-sub">${row.to}${row.rev > 1 ? ` · revision ${row.rev}` : ""}</span></span>
+                      <span class="row-end">${pill(row.status, row.change)}${ago(row.at)}</span>
+                    </a></li>`,
+                  )}
+                </ul>`
+              : html`<p class="rows-none">${show === "signed" ? "Nothing is signed yet." : "Nothing is out for signing right now."}</p>`
+          }`
     }
     ${
       assistants
-        ? html`<section class="card">
-            <h2>Your assistant</h2>
+        ? html`<section class="connect" id="connect" aria-labelledby="connect-h">
+            <div class="connect-text">
+              <h2 id="connect-h">Connect your AI</h2>
+              <p>Add YesDoc as a connector in Claude, ChatGPT or any AI or agent you use. It can read these agreements and write new ones, revisions and change orders for you to review here. It can't send anything to a client.</p>
+            </div>
             ${notice("ok", assistants.done ? "Disconnected. That assistant can no longer read or write here." : null)}
-            <p class="hint">To let Claude or ChatGPT read these documents and write new ones for you to review, add a custom connector there with this address: <code>${assistants.mcpUrl}</code>. It will send you here to sign in and allow it. It cannot send anything to a client.</p>
+            <div class="connect-address">
+              <code data-copy-text>${assistants.mcpUrl}</code>
+              <button type="button" class="quiet small" data-copy-button>Copy</button>
+            </div>
             ${
               assistants.grants.length
-                ? html`<ul>
+                ? html`<ul class="grants">
                     ${assistants.grants.map(
                       (row) => html`<li>
-                        <form method="post" action="/business/assistants/${row.grant}/disconnect">${row.clientName} <small>connected ${when(row.since)}</small> <button class="quiet">Disconnect</button></form>
+                        <span><strong>${row.clientName}</strong> <span class="hint">connected ${ago(row.since)}</span></span>
+                        <form method="post" action="/business/assistants/${row.grant}/disconnect"><button class="quiet small">Disconnect</button></form>
                       </li>`,
                     )}
                   </ul>`
-                : ""
+                : html`<p class="hint">Nothing is connected yet. It will send you here to sign in and allow it.</p>`
             }
           </section>`
         : ""
@@ -499,23 +558,23 @@ function preview(doc: Doc, shown: ShownDoc): Html {
         case "notice":
           return html`<div class="notice info">${paragraphs(part.text)}</div>`;
         case "lines":
-          return html`${part.title ? html`<h3>${part.title}</h3>` : ""}
-            <table class="log">
-              <tbody>
-                ${part.items.map(
-                  (item) => html`<tr>
-                    <td></td>
-                    <td>${item.qty}${item.unit ? ` ${item.unit}` : ""} at ${cash(item.unitCents)}</td>
-                    <td>
-                      ${item.text}
+          return html`${part.title ? html`<h3 class="lines-title">${part.title}</h3>` : ""}
+            <ul class="items">
+              ${part.items.map(
+                (item) => html`<li class="item${item.kind === "optional" && !item.on ? " off" : ""}">
+                  <span class="what">
+                    <span class="text">${item.text}</span>
+                    <span class="detail">
+                      ${item.qty === 1 && !item.unit ? "" : html`<span>${item.qty}${item.unit ? ` ${item.unit}` : ""} at ${cash(item.unitCents)}</span>`}
                       ${item.kind === "optional" ? html`<span class="badge">Optional, starts ${item.on ? "on" : "off"}</span>` : ""}
                       ${item.kind === "choice" ? html`<span class="badge">One of ${item.group}${item.on ? ", picked to start" : ""}</span>` : ""}
                       ${item.qtyRange ? html`<span class="badge">Client sets ${item.qtyRange.min} to ${item.qtyRange.max}</span>` : ""}
-                    </td>
-                  </tr>`,
-                )}
-              </tbody>
-            </table>`;
+                    </span>
+                  </span>
+                  <span class="amount">${cash(item.qty * item.unitCents)}</span>
+                </li>`,
+              )}
+            </ul>`;
         case "choice":
           return asked(`${part.ask} (${part.options.map((option) => (option.id === part.picked ? `${option.text}, picked to start` : option.text)).join(" / ")})`);
         case "field":
@@ -556,10 +615,11 @@ export function proposedPage(options: {
   const send = { new: "Send to the client", revise: "Send the revision", change: "Send the change order" }[proposal.kind];
   const waiting = proposal.status === "waiting";
   const blocked = options.problems.length > 0 || (changed !== undefined && changed.length === 0);
-  return html`<div class="head">
+  return html`<a class="back" href="${proposal.docId ? `/business/d/${proposal.docId}` : "/business"}">${backArrow} ${proposal.docId ? "The agreement it changes" : "Agreements"}</a>
+    <header class="page-head">
       <div>
+        <p class="eyebrow"><span class="pill ${proposal.status === "waiting" ? "waiting" : proposal.status === "sent" ? "signed" : "open"}">${{ waiting: "Waiting for you", sent: "Sent", dismissed: "Dismissed" }[proposal.status]}</span><span>Your AI proposed ${what} ${ago(proposal.at)}</span></p>
         <h1>${proposal.input.title}</h1>
-        <p class="sub">Your assistant proposed ${what} ${when(proposal.at)} · <a href="/business">All documents</a>${proposal.docId ? html` · <a href="/business/d/${proposal.docId}">The document it changes</a>` : ""}</p>
       </div>
       ${
         waiting
@@ -569,7 +629,7 @@ export function proposedPage(options: {
             </div>`
           : ""
       }
-    </div>
+    </header>
     ${notice("error", options.error)}
     ${
       proposal.status === "sent"
@@ -599,10 +659,14 @@ export type Revise = { docId: string; title: string; rev: number; change?: boole
 
 export function draftForm(options: { fields: Fields; error?: string; revise?: Revise; mails: boolean }): Html {
   const { fields, revise } = options;
-  return html`<div class="head">
-      <h1>${revise ? `${revise.change ? "Change" : "Revise"} ${revise.title}` : "New document"}</h1>
-      ${revise ? html`<a class="button quiet" href="/business/d/${revise.docId}">Back</a>` : html`<span class="actions"><a class="button quiet" href="/business/new?sample=1">Fill in a sample</a> <a class="button quiet" href="/business/new?parts=sample">Write it as parts</a></span>`}
-    </div>
+  return html`${revise ? html`<a class="back" href="/business/d/${revise.docId}">${backArrow} ${revise.title}</a>` : ""}
+    <header class="page-head">
+      <div>
+        <h1>${revise ? (revise.change ? "Propose a change" : "Revise it") : "Write it yourself"}</h1>
+        <p class="sub">${revise ? (revise.change ? "Edit what's agreed. Your client sees exactly what changed and signs the change." : "Edit it and send. Your client sees what changed at the top.") : "A proposal with priced lines your client can pick from. Or let your AI write it: it's faster."}</p>
+      </div>
+      ${revise ? "" : html`<div class="actions"><a class="button quiet" href="/business/new?sample=1">Fill in a sample</a><a class="button quiet" href="/business/new?parts=sample">Write it as parts</a></div>`}
+    </header>
     ${notice("error", options.error)}
     ${revise?.change ? notice("info", "This document is signed. Change it below and send: the signer sees exactly what changed and signs the change. Until they do, the signed version stands.") : ""}
     <form method="post" action="${revise ? `/business/d/${revise.docId}/${revise.change ? "change" : "revise"}` : "/business/new"}" class="draft">
@@ -676,10 +740,14 @@ function describe(line: LogLine, currency: string): string {
 /** The page for writing a document as parts, the way an agent would. */
 export function jsonForm(options: { json: string; note?: string; problems?: string[]; revise?: Revise; mails: boolean }): Html {
   const { revise } = options;
-  return html`<div class="head">
-      <h1>${revise ? `${revise.change ? "Change" : "Revise"} ${revise.title}` : "New document from parts"}</h1>
-      ${revise ? html`<a class="button quiet" href="/business/d/${revise.docId}">Back</a>` : html`<a class="button quiet" href="/business/new">Use the proposal form</a>`}
-    </div>
+  return html`${revise ? html`<a class="back" href="/business/d/${revise.docId}">${backArrow} ${revise.title}</a>` : ""}
+    <header class="page-head">
+      <div>
+        <h1>${revise ? (revise.change ? "Propose a change" : "Revise it") : "Write it as parts"}</h1>
+        <p class="sub">The agreement as data: the same parts any AI or agent writes.</p>
+      </div>
+      ${revise ? "" : html`<div class="actions"><a class="button quiet" href="/business/new">Use the proposal form</a></div>`}
+    </header>
     ${
       options.problems?.length
         ? html`<div class="notice error" role="alert"><p>${options.problems.length === 1 ? "One thing to fix:" : `${options.problems.length} things to fix:`}</p><ul>${options.problems.map((p) => html`<li>${p}</li>`)}</ul></div>`
@@ -725,24 +793,29 @@ export function businessDoc(options: {
   error?: string;
   /** Where YesDoc's plain read of the revision in force is served. */
   plainRead?: string;
+  /** The agreement itself, drawn. */
+  agreement?: Html;
 }): Html {
   const { draft, state, lines, check } = options;
   const id = state.docId;
-  return html`<div class="head">
+  const signers = draft.signers.map((one) => one.name).join(" and ");
+  return html`<a class="back" href="/business">${backArrow} Agreements</a>
+    <header class="page-head">
       <div>
+        <p class="eyebrow">${pill(state.status, Boolean(state.change))}<span>For ${draft.to.name}${state.rev > 1 ? ` · revision ${state.rev}` : ""}</span></p>
         <h1>${draft.title}</h1>
-        <p class="sub">For ${draft.to.name} · revision ${state.rev} · ${options.amount} · ${badge(state.status)}</p>
+        <p class="sub amount-line">${options.amount}</p>
       </div>
       <div class="actions">
+        ${state.signed ? html`<a class="button quiet" href="/d/${id}/sealed.pdf">Sealed PDF</a>` : ""}
+        ${state.change ? html`<form method="post" action="/business/d/${id}/withdraw"><button class="quiet">Withdraw the change</button></form>` : ""}
         ${
           state.status !== "signed"
             ? html`<a class="button" href="/business/d/${id}/revise">${state.change ? "Revise the change" : "Revise"}</a>`
             : html`<a class="button" href="/business/d/${id}/change">Propose a change</a>`
         }
-        ${state.change ? html`<form method="post" action="/business/d/${id}/withdraw"><button class="quiet">Withdraw the change</button></form>` : ""}
-        ${state.signed ? html`<a class="button quiet" href="/d/${id}/sealed.pdf">Sealed PDF, version ${state.signed.n}</a>` : ""}
       </div>
-    </div>
+    </header>
     ${notice("ok", options.ok)}${notice("error", options.error)}
     ${
       state.change && state.signed
@@ -760,82 +833,95 @@ export function businessDoc(options: {
           : ""
     }
 
-    ${options.asks ?? ""}
-    ${options.plainRead ? plainReadSlot(options.plainRead, "sender") : ""}
-
-    <section class="card">
-      <h2>${draft.signers.length > 1 ? "The signers' link" : "The signer's link"}</h2>
-      <p>Anyone with this link can read the document, make the choices you allowed, and go to sign. Signing still needs the code sent to ${draft.signers.map((one) => `${one.name} at ${one.email}`).join(" or ")}${draft.signers.length > 1 ? ", and everyone signs" : ""}.</p>
-      ${
-        state.status === "frozen" && state.version?.signatures.length
-          ? html`<p class="notice info">Signed so far by ${state.version.signatures.map((one) => draft.signers.find((s) => s.id === one.signer)?.name ?? one.signer).join(", ")}. Still to sign: ${stillToSign(draft.signers, state.version).map((one) => one.name).join(", ")}.</p>`
-          : ""
-      }
-      <label class="field"><span>Link for ${draft.signers.map((one) => one.name).join(" and ")}</span><input class="copy" readonly value="${options.link}"></label>
-      <div class="actions">
-        <a class="button quiet" href="/d/${id}">Open it as the signer</a>
+    <div class="doc-grid">
+      <div class="doc-main">
+        ${options.asks ?? ""}
+        ${obligationsList(state, options.due, draft.currency, { business: true, canInvoiceCents: options.signedTotal !== undefined ? Math.max(0, options.signedTotal - state.invoicedCents) : undefined })}
         ${
-          options.mails && state.status !== "signed"
-            ? html`<form method="post" action="/business/d/${id}/send"><button class="quiet">Email the link again</button></form>`
+          state.signed
+            ? html`<section class="card">
+                <h2>Invoices and payments</h2>
+                ${
+                  state.invoices.length
+                    ? billing(state, draft.currency, { business: true, signedTotal: options.signedTotal })
+                    : html`<p class="hint">Nothing is invoiced yet. An invoice goes out on the same link, as its own sealed PDF. The signed agreement is not touched.</p>`
+                }
+                ${
+                  options.signedTotal !== undefined && options.signedTotal - state.invoicedCents <= 0
+                    ? html`<p class="hint">The signed total is fully invoiced. To bill more, propose a change.</p>`
+                    : html`<form class="bill-new" method="post" action="/business/d/${id}/invoice">
+                        <h3>Send an invoice</h3>
+                        <div class="bill-fields">
+                          <label class="field"><span>Amount (${draft.currency})</span><input name="amount" inputmode="decimal" required value="${options.signedTotal !== undefined ? dollars(options.signedTotal - state.invoicedCents) : ""}"></label>
+                          <label class="field"><span>Due (optional)</span><input name="due" type="date"></label>
+                        </div>
+                        <label class="field"><span>Note to the client (optional)</span><input name="note" maxlength="500" placeholder="Deposit before we order materials"></label>
+                        <p class="hint">${options.signedTotal !== undefined ? `Up to ${money(options.signedTotal - state.invoicedCents, draft.currency)} of the signed total is not invoiced yet. ` : ""}${options.mails ? "The client is emailed that there is an invoice. " : ""}You record the payment here when it arrives; no money moves through this page.</p>
+                        <button>Send the invoice</button>
+                      </form>`
+                }
+              </section>`
             : ""
         }
+        ${options.plainRead ? plainReadSlot(options.plainRead, "sender") : ""}
+        ${options.agreement ? html`<section class="the-agreement" aria-labelledby="agreement-h"><h2 id="agreement-h" class="section-label">${state.signed ? `The agreement as signed, version ${state.signed.n}` : "The agreement as it starts"}</h2>${options.agreement}</section>` : ""}
       </div>
-    </section>
 
-    ${obligationsList(state, options.due, draft.currency, { business: true, canInvoiceCents: options.signedTotal !== undefined ? Math.max(0, options.signedTotal - state.invoicedCents) : undefined })}
-    ${
-      state.signed
-        ? html`<section class="card">
-            <h2>Invoices and payments</h2>
+      <aside class="doc-rail">
+        <section class="card link-card">
+          <h2>${draft.signers.length > 1 ? "The signers' link" : "The signer's link"}</h2>
+          <div class="link-box"><input class="copy" readonly value="${options.link}" aria-label="Link for ${signers}" data-copy-text><button type="button" class="quiet small" data-copy-button>Copy</button></div>
+          <p class="hint">Anyone with it can read and answer. Signing needs the code sent to ${draft.signers.map((one) => `${one.name} (${one.email})`).join(" or ")}${draft.signers.length > 1 ? ", and everyone signs" : ""}.</p>
+          ${
+            state.status === "frozen" && state.version?.signatures.length
+              ? html`<p class="notice info">Signed so far by ${state.version.signatures.map((one) => draft.signers.find((s) => s.id === one.signer)?.name ?? one.signer).join(", ")}. Still to sign: ${stillToSign(draft.signers, state.version).map((one) => one.name).join(", ")}.</p>`
+              : ""
+          }
+          <div class="actions">
+            <a class="button quiet small" href="/d/${id}" target="_blank" rel="noopener">Open as ${draft.signers.length > 1 ? "a signer" : "the signer"}</a>
             ${
-              state.invoices.length
-                ? billing(state, draft.currency, { business: true, signedTotal: options.signedTotal })
-                : html`<p>Nothing is invoiced yet. An invoice goes out on the same link, as its own sealed PDF. The signed agreement is not touched.</p>`
+              options.mails && state.status !== "signed"
+                ? html`<form method="post" action="/business/d/${id}/send"><button class="quiet small">Email it again</button></form>`
+                : ""
             }
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>Where it has been</h2>
+          ${strip(state.nodes, state.docId)}
+          ${
+            state.status === "frozen" && state.version
+              ? html`<p class="hint">The signer is at the sign step with <a href="/d/${id}/v/${state.version.n}.pdf">version ${state.version.n}</a>. Revising now throws that version away.</p>`
+              : ""
+          }
+          ${state.signed ? html`<p class="hint">Sealed file <code class="hash">${state.signed.sealed}</code></p>` : ""}
+          <details class="log-details">
+            <summary>The full log</summary>
+            <p class="hint">Every step is a line, and each line's hash covers the one before. It holds email and network addresses: keep it to yourself.</p>
             ${
-              options.signedTotal !== undefined && options.signedTotal - state.invoicedCents <= 0
-                ? html`<p class="hint">The signed total is fully invoiced. To bill more, propose a change.</p>`
-                : html`<form class="bill-new" method="post" action="/business/d/${id}/invoice">
-                    <h3>Send an invoice</h3>
-                    <div class="bill-fields">
-                      <label class="field"><span>Amount (${draft.currency})</span><input name="amount" inputmode="decimal" required value="${options.signedTotal !== undefined ? dollars(options.signedTotal - state.invoicedCents) : ""}"></label>
-                      <label class="field"><span>Due (optional)</span><input name="due" type="date"></label>
-                    </div>
-                    <label class="field"><span>Note to the client (optional)</span><input name="note" maxlength="500" placeholder="Deposit before we order materials"></label>
-                    <p class="hint">${options.signedTotal !== undefined ? `Up to ${money(options.signedTotal - state.invoicedCents, draft.currency)} of the signed total is not invoiced yet. ` : ""}${options.mails ? "The client is emailed that there is an invoice. " : ""}You record the payment here when it arrives; no money moves through this page.</p>
-                    <button>Send the invoice</button>
-                  </form>`
+              check.ok
+                ? html`<p class="notice ok">The chain holds: ${check.length} ${check.length === 1 ? "line" : "lines"}, head <code class="hash">${check.head}</code></p>`
+                : html`<p class="notice error">The chain is broken at line ${check.seq}: ${check.problem}</p>`
             }
-          </section>`
-        : ""
-    }
+            <table class="log">
+              <thead><tr><th>#</th><th>When</th><th>What happened</th></tr></thead>
+              <tbody>
+                ${lines.map((line) => html`<tr><td>${line.seq}</td><td>${when(line.at)}</td><td>${describe(line, draft.currency)}</td></tr>`)}
+              </tbody>
+            </table>
+          </details>
+        </section>
+      </aside>
+    </div>`;
+}
 
-    <section class="card">
-      <h2>Where it has been</h2>
-      ${strip(state.nodes, state.docId)}
-      ${
-        state.status === "frozen" && state.version
-          ? html`<p>The signer is at the sign step with <a href="/d/${id}/v/${state.version.n}.pdf">version ${state.version.n}</a>. Revising now throws that version away.</p>`
-          : ""
-      }
-      ${state.signed ? html`<p>Sealed file: <code class="hash">${state.signed.sealed}</code></p>` : ""}
-    </section>
+const backArrow = html`<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M12 5 7 10l5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
-    <section class="card">
-      <h2>The log</h2>
-      <p class="hint">Every step is a line, and each line's hash covers the one before. This log holds email and network addresses: keep it to yourself.</p>
-      ${
-        check.ok
-          ? html`<p class="notice ok">The chain holds: ${check.length} ${check.length === 1 ? "line" : "lines"}, head <code class="hash">${check.head}</code></p>`
-          : html`<p class="notice error">The chain is broken at line ${check.seq}: ${check.problem}</p>`
-      }
-      <table class="log">
-        <thead><tr><th>#</th><th>When</th><th>What happened</th></tr></thead>
-        <tbody>
-          ${lines.map((line) => html`<tr><td>${line.seq}</td><td>${when(line.at)}</td><td>${describe(line, draft.currency)}</td></tr>`)}
-        </tbody>
-      </table>
-    </section>`;
+/** The agreement itself on the business's page: as it starts, or as it was signed. */
+export function businessAgreement(doc: Doc, o: { shown?: ShownDoc; frozen?: FrozenDoc }): Html {
+  if (o.frozen) return html`<article class="paper agreement">${docHeader(doc, "")}${settled(o.frozen)}</article>`;
+  return o.shown ? preview(doc, o.shown) : html``;
 }
 
 // The signer's side.
@@ -869,13 +955,18 @@ const hasLines = (doc: { parts: { kind: string }[] }) => doc.parts.some((part) =
 /** What the live page was handed by the service's preview. */
 /** Where a business starts an agreement by talking. */
 export function buildStart(): Html {
-  return html`<section class="paper narrow">
-    <h1>Build an agreement by talking</h1>
-    <p>Say what it's for and the assistant builds it beside the chat, part by part: prices, choices for your client, payments and dates. Click through the choices as it goes. Nothing goes out until you review it and press Send.</p>
+  return html`<section class="build-start">
+    <h1>What are we putting <mark>in writing?</mark></h1>
+    <p class="sub">Say who it's between and what's agreed. The agreement assembles beside the chat as you go: prices, choices your client can pick, payments and dates. Nothing goes out until you read it and press Send.</p>
     <div class="build-ways">
-      <form method="post" action="/business/build"><button>Start</button></form>
-      <form method="post" action="/business/voice"><button class="quiet">Or say it out loud</button></form>
+      <form method="post" action="/business/build"><button class="way">
+        <span class="way-icon type" aria-hidden="true"></span><strong>Type it</strong><span>A chat on the left, the agreement on the right.</span>
+      </button></form>
+      <form method="post" action="/business/voice"><button class="way">
+        <span class="way-icon voice" aria-hidden="true"></span><strong>Say it out loud</strong><span>Talk it through. It writes while you speak.</span>
+      </button></form>
     </div>
+    <p class="hint">Rather use your own AI? <a href="/business#connect">Connect Claude, ChatGPT or any agent</a> and ask it there.</p>
   </section>`;
 }
 
@@ -1461,16 +1552,26 @@ export function checkPage(options: { certificate: string; sealedBy: string }): H
 
 /** The business uploads a PDF form for its assistant to send for signing. */
 export function uploadPage(o: { mcpUrl?: string }): Html {
-  return html`<div class="head"><h1>Upload a form</h1><a class="button quiet" href="/business">Back</a></div>
-    <section class="card narrow">
-      <p>Upload a PDF agreement or form you already use. It is kept exactly as it is: people sign on its own pages, and a signing certificate is added at the end.</p>
-      <p class="hint">In ChatGPT you can attach the PDF in the chat instead, and it hands it over itself. Use this page when your assistant can't.</p>
+  return html`<header class="page-head">
+      <div>
+        <h1>Upload a form</h1>
+        <p class="sub">A PDF agreement or form you already use. It stays exactly as it is: people sign on its own pages, and a signing certificate is added at the end.</p>
+      </div>
+    </header>
+    <section class="card upload-card">
       <form data-upload>
-        <label class="field"><span>The form, as a PDF (up to 4 MB here)</span><input type="file" accept="application/pdf,.pdf" required></label>
+        <label class="dropzone">
+          <span class="dropzone-icon" aria-hidden="true"></span>
+          <strong>Choose a PDF</strong>
+          <span class="hint">or drop it here · up to 4 MB</span>
+          <input type="file" accept="application/pdf,.pdf" required>
+        </label>
+        <p class="dropzone-file" data-file hidden></p>
         <p><button>Upload</button></p>
       </form>
       <div data-result aria-live="polite"></div>
-    </section>`;
+    </section>
+    <p class="hint">In ChatGPT you can attach the PDF in the chat instead, and it hands it over itself. Use this page when your AI can't.</p>`;
 }
 
 /** Where YesDoc's plain read appears; /static/plain-read.js fills it. The same notes on both sides: only the words around them differ. */

@@ -187,6 +187,8 @@ export const STATIC: Record<string, string> = {
   "site.css": "text/css; charset=utf-8",
   "site.js": "text/javascript; charset=utf-8",
   "copy.js": "text/javascript; charset=utf-8",
+  "app.css": "text/css; charset=utf-8",
+  "app.js": "text/javascript; charset=utf-8",
   "upload.js": "text/javascript; charset=utf-8",
   "form.js": "text/javascript; charset=utf-8",
   "draft.js": "text/javascript; charset=utf-8",
@@ -284,7 +286,7 @@ export function createApp(options: AppOptions) {
   }
 
   function show(ctx: Ctx, status: number, options_: Omit<PageOptions, "demo" | "signedIn">, extra: Record<string, string> = {}) {
-    send(ctx, status, "text/html; charset=utf-8", page({ ...options_, demo: options.demo, signedIn: ctx.signedIn }), extra);
+    send(ctx, status, "text/html; charset=utf-8", page({ ...options_, demo: options.demo, signedIn: ctx.signedIn, path: ctx.url.pathname }), extra);
   }
 
   // What the reader has seen, kept in their browser per document as two
@@ -1191,14 +1193,14 @@ export function createApp(options: AppOptions) {
     for (const docId of await docs.list(200, ctx.account!)) {
       try {
         const { doc, state } = await service.doc(docId);
-        rows.push({ docId, title: doc.title, to: doc.to.name, status: state.status, rev: state.rev, at: state.head.at });
+        rows.push({ docId, title: doc.title, to: doc.to.name, status: state.status, rev: state.rev, at: state.head.at, change: Boolean(state.change) });
       } catch (problem) {
         broken += 1;
         log(`Document ${docId} could not be read: ${(problem as Error)?.message ?? problem}`);
       }
     }
     const waiting = (await proposals.waiting(50, ctx.account!)).map((proposal) => ({ id: proposal.id, kind: KIND[proposal.kind], title: proposal.input.title, at: proposal.at }));
-    show(ctx, 200, { title: "Documents", side: "business", wide: true, body: views.businessList(rows, broken, waiting, connectorOn, oauth ? { mcpUrl: oauth.resource, grants: await oauth.grants(ctx.account!), done: ctx.url.searchParams.get("did") === "disconnected" } : undefined) });
+    show(ctx, 200, { title: "Agreements", side: "business", wide: true, body: views.businessList(rows, broken, waiting, connectorOn, oauth ? { mcpUrl: oauth.resource, grants: await oauth.grants(ctx.account!), done: ctx.url.searchParams.get("did") === "disconnected" } : undefined, ctx.url.searchParams.get("show") ?? "") });
   }
 
   async function startFields(account: string): Promise<Fields> {
@@ -1512,14 +1514,16 @@ export function createApp(options: AppOptions) {
     const { doc: draft, state } = await service.doc(docId);
     const { lines, check } = await service.audit(docId);
     const priced = draft.parts.some((part) => part.kind === "lines");
-    const signedTotal = state.signed && priced ? (await frozenOf(docId, state.signed.n)).totalCents : undefined;
+    const frozen = state.signed ? await frozenOf(docId, state.signed.n) : undefined;
+    const signedTotal = frozen && priced ? frozen.totalCents : undefined;
+    const shown = state.signed ? undefined : (await service.preview(docId)).shown;
     const amount = state.signed
       ? signedTotal !== undefined
-        ? `signed for ${money(signedTotal, draft.currency)}`
-        : "signed"
-      : priced
-        ? `${money((await service.preview(docId)).shown.totalCents, draft.currency)} as it starts`
-        : "no prices";
+        ? `Signed for ${money(signedTotal, draft.currency)}`
+        : "Signed"
+      : priced && shown
+        ? `${money(shown.totalCents, draft.currency)} as it starts`
+        : "No prices";
     show(ctx, status, {
       title: draft.title,
       side: "business",
@@ -1544,6 +1548,7 @@ export function createApp(options: AppOptions) {
           changeOpen: Boolean(state.change),
         }),
         ...(plain.on ? { plainRead: `/d/${docId}/plain-read.json` } : {}),
+        agreement: views.businessAgreement(draft, { shown, frozen }),
         ...said,
       }),
     });
@@ -1612,7 +1617,7 @@ export function createApp(options: AppOptions) {
       return redirect(ctx, "/business/signin", { "Set-Cookie": nextCookie(`/oauth/authorize?${ctx.url.searchParams}`.slice(0, 2500)) });
     }
     const read_ = await auth.connect(params);
-    if ("problem" in read_) return show(ctx, 400, { title: "Not connected", side: "business", body: views.message("Not connected", read_.problem, { href: "/business", label: "Back to documents" }) });
+    if ("problem" in read_) return show(ctx, 400, { title: "Not connected", side: "business", body: views.message("Not connected", read_.problem, { href: "/business", label: "Back to agreements" }) });
     if ("redirect" in read_) return redirect(ctx, read_.redirect);
     const request: ConnectRequest = read_.request;
     if (press) return redirect(ctx, params.get("answer") === "allow" ? await auth.approve(request, ctx.account) : auth.deny(request));
@@ -2245,7 +2250,7 @@ export function createApp(options: AppOptions) {
     const side = url.pathname.startsWith("/business") ? "business" : url.pathname.startsWith("/d/") ? "signer" : "public";
     const sorry = (status: number, title: string, text: string) => {
       if (res.headersSent) return res.end();
-      const back = side === "business" ? { href: "/business", label: "Back to documents" } : undefined;
+      const back = side === "business" ? { href: "/business", label: "Back to agreements" } : undefined;
       show(ctx, status, { title, side, body: views.message(title, text, back) });
     };
     try {

@@ -71,19 +71,55 @@ export type PageOptions = {
   index?: boolean;
   /** Drawn inside another of this site's pages: no banner, header or footer. */
   bare?: boolean;
+  /** The address of the page, so the business side's menu can mark where you are. */
+  path?: string;
 };
 
+/** The signed-in business side's menu. Each entry is marked when the page is its own or under it. */
+const MENU: { href: string; label: string; icon: string; match: (path: string) => boolean }[] = [
+  { href: "/business", label: "Agreements", icon: "M4 5h12M4 10h12M4 15h8", match: (path) => path === "/business" || /^\/business\/(d|proposed)\//.test(path) },
+  { href: "/business/build", label: "Build by talking", icon: "M4 5.5A1.5 1.5 0 0 1 5.5 4h9A1.5 1.5 0 0 1 16 5.5v6a1.5 1.5 0 0 1-1.5 1.5H9l-3.5 3v-3h0A1.5 1.5 0 0 1 4 11.5z", match: (path) => path.startsWith("/business/build") || path.startsWith("/business/voice") },
+  { href: "/business/upload", label: "Upload a form", icon: "M10 13V4M6 7.5 10 4l4 3.5M4 13v2.5h12V13", match: (path) => path.startsWith("/business/upload") },
+  { href: "/business/new", label: "Write it yourself", icon: "M4 16h3.2L15.5 7.7a1.6 1.6 0 0 0 0-2.3l-.9-.9a1.6 1.6 0 0 0-2.3 0L4 12.8z", match: (path) => path.startsWith("/business/new") },
+];
+
+const icon = (d: string) => html`<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+/** The signed-in business side: a menu down the side on a wide screen, a bar across the top on a phone. */
+function appShell(options: PageOptions): Html {
+  const path = options.path ?? "";
+  const links = MENU.map(
+    (one) => html`<a href="${one.href}"${one.match(path) ? html` aria-current="page"` : ""}>${icon(one.icon)}<span>${one.label}</span></a>`,
+  );
+  return html`<div class="app">
+  <aside class="app-side" aria-label="YesDoc">
+    <div class="app-side-top">
+      <a class="brand" href="/business" aria-label="YesDoc, your agreements">YesDoc</a>
+      <details class="app-menu">
+        <summary aria-label="Menu"><span></span><span></span></summary>
+        <nav class="app-nav-phone">${links}<a href="/business#connect">${icon("M8 12l4-4M7 9.5 5.6 11a2.8 2.8 0 0 0 4 4l1.4-1.5M13 10.5l1.4-1.5a2.8 2.8 0 0 0-4-4L9 6.5")}<span>Connect your AI</span></a><a href="/check">${icon("M10 3.5 4.5 6v4c0 3.2 2.3 5.6 5.5 6.5 3.2-.9 5.5-3.3 5.5-6.5V6zM7.5 10l1.8 1.8L12.8 8")}<span>Check a sealed PDF</span></a>
+          <form method="post" action="/business/signout"><button class="app-signout">Sign out</button></form>
+        </nav>
+      </details>
+    </div>
+    <a class="app-new" href="/business/build"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M10 4v12M4 10h12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>New agreement</a>
+    <nav class="app-nav">${links}</nav>
+    <div class="app-side-foot">
+      <a href="/business#connect">${icon("M8 12l4-4M7 9.5 5.6 11a2.8 2.8 0 0 0 4 4l1.4-1.5M13 10.5l1.4-1.5a2.8 2.8 0 0 0-4-4L9 6.5")}<span>Connect your AI</span></a>
+      <a href="/check">${icon("M10 3.5 4.5 6v4c0 3.2 2.3 5.6 5.5 6.5 3.2-.9 5.5-3.3 5.5-6.5V6zM7.5 10l1.8 1.8L12.8 8")}<span>Check a sealed PDF</span></a>
+      <form method="post" action="/business/signout"><button class="app-signout">${icon("M8 4H5v12h3M12 6.5 15.5 10 12 13.5M15.5 10H8")}<span>Sign out</span></button></form>
+    </div>
+  </aside>
+  <main class="app-main${options.wide ? " wide" : ""}" id="main">
+${options.body}
+  </main>
+</div>`;
+}
+
 export function page(options: PageOptions): string {
-  const nav =
-    options.side === "business" && options.signedIn
-      ? html`<nav>
-          <a href="/business">Documents</a>
-          <a href="/business/build">Build one by talking</a>
-          <a href="/business/new">New document</a>
-          <a href="/check">Check a PDF</a>
-          <form method="post" action="/business/signout"><button class="link">Sign out</button></form>
-        </nav>`
-      : html`<nav><a href="/check">Check a PDF</a></nav>`;
+  const app = options.side === "business" && !options.bare;
+  const shell = app && options.signedIn;
+  const nav = html`<nav><a href="/check">Check a PDF</a></nav>`;
   return html`<!doctype html>
 <html lang="en">
 <head>
@@ -92,25 +128,29 @@ export function page(options: PageOptions): string {
 ${options.index ? html`<link rel="alternate" type="text/markdown" href="/llms.txt" title="For AI agents">` : html`<meta name="robots" content="noindex">`}
 <meta name="referrer" content="no-referrer">
 <title>${options.title} · yesdoc</title>
+<link rel="preload" href="/static/bricolage.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/martianmono.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/style.css">
+${app ? html`<link rel="stylesheet" href="/static/app.css">` : ""}
 ${options.data ? html`<link rel="alternate" type="application/json" href="${options.data}">` : ""}
 </head>
-<body class="${options.bare ? "bare" : ""}">
+<body class="${[options.bare ? "bare" : "", app ? "biz" : "", shell ? "in" : ""].filter(Boolean).join(" ")}">
 ${
   options.demo && !options.bare
     ? html`<p class="demo-banner" role="note"><strong>Demo mode.</strong> Codes are shown on screen instead of being emailed, so a signature made here carries no proof of who signed.</p>`
     : ""
 }
-${options.bare ? "" : html`<header class="top">
+${shell ? appShell(options) : options.bare ? "" : html`<header class="top">
   <a class="brand" href="${options.side === "business" ? "/business" : "/"}" aria-label="YesDoc home">YesDoc</a>
   ${nav}
 </header>`}
-<main class="${options.wide ? "wide" : ""}">
+${shell ? "" : html`<main class="${options.wide ? "wide" : ""}">
 ${options.body}
-</main>
-${options.bare ? "" : html`<footer class="foot">
+</main>`}
+${options.bare || shell ? "" : html`<footer class="foot">
   <p>Sealed PDFs are tamper-evident. <a href="/check">Check one</a> in your browser.</p>
 </footer>`}
+${app ? html`<script type="module" src="/static/app.js"></script>` : ""}
 ${(options.scripts ?? []).map((src) => html`<script type="module" src="${src}"></script>`)}
 </body>
 </html>`.text;
