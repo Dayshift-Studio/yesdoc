@@ -91,6 +91,13 @@ export function cdpReader(endpoint: string, o: { timeoutMs?: number } = {}): Sit
         else one.done(message.result);
       } else for (const listen of events) listen(message);
     });
+    // A connection that closes (or the time running out) ends every call still waiting.
+    ws.addEventListener("close", (event) => {
+      for (const [id, one] of waiting) {
+        waiting.delete(id);
+        one.fail(new PullError(`The browser that reads websites closed the connection (${event.code}${event.reason ? ` ${event.reason}` : ""}) before it finished.`));
+      }
+    });
     const send = (method: string, params: Record<string, unknown> = {}, sessionId?: string) =>
       new Promise<any>((done, fail) => {
         const id = (next += 1);
@@ -101,7 +108,8 @@ export function cdpReader(endpoint: string, o: { timeoutMs?: number } = {}): Sit
     try {
       await new Promise<void>((done, fail) => {
         ws.addEventListener("open", () => done(), { once: true });
-        ws.addEventListener("error", () => fail(new PullError("The browser that reads websites isn't answering. Try again in a minute.")), { once: true });
+        ws.addEventListener("error", (event) => fail(new PullError(`The browser that reads websites isn't answering (${(event as { message?: string }).message ?? "no connection"}). Try again in a minute.`)), { once: true });
+        ws.addEventListener("close", (event) => fail(new PullError(`The browser that reads websites closed the connection (${event.code}${event.reason ? ` ${event.reason}` : ""}).`)), { once: true });
       });
       const { targetId } = await send("Target.createTarget", { url: "about:blank" });
       const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
@@ -131,13 +139,15 @@ export function cdpReader(endpoint: string, o: { timeoutMs?: number } = {}): Sit
  */
 export async function pullSite(raw: string, o: { reader?: SiteReader; fetch: typeof fetch; put: Put; timeoutMs?: number }): Promise<Pulled> {
   const url = fetchable(raw);
+  let browserError: string | undefined;
   if (o.reader && url) {
     try {
       return { ...(await brandFromReading(await o.reader(url), o)), via: "browser" };
     } catch (problem) {
-      // The browser couldn't open it: the HTML still knows something. Say why in the log.
-      console.warn(`brand: the browser couldn't read ${url.hostname}, reading its HTML instead:`, problem instanceof Error ? problem.message : problem);
+      // The browser couldn't open it: the HTML still knows something. Say why, with no key in it.
+      browserError = (problem instanceof Error ? `${problem.name}: ${problem.message}` : String(problem)).replace(/(token|key)=[^&\s]+/gi, "$1=…").slice(0, 300);
+      console.warn(`brand: the browser couldn't read ${url.hostname}, reading its HTML instead: ${browserError}`);
     }
   }
-  return { ...(await pullWebsite(raw, o)), via: "html" };
+  return { ...(await pullWebsite(raw, o)), via: "html", ...(browserError ? { browserError } : {}) };
 }

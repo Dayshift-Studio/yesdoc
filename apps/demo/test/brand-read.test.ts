@@ -106,6 +106,20 @@ test("without a browser, or when it fails, the brand still comes from the HTML",
   };
   const pulled = await pullSite("acme-plumbing.com", { reader: broken, fetch: site, put });
   assert.equal(pulled.brand.name, "Acme Plumbing");
+  assert.equal(pulled.via, "html");
+  assert.equal(pulled.browserError, "Error: down");
+});
+
+test("a browser that can't be reached fails at once, saying so, with no key in what it says", async () => {
+  const reader = cdpReader("ws://127.0.0.1:9/?token=secret123", { timeoutMs: 5000 });
+  const html = `<html><head><title>Acme Plumbing</title></head><body><h1>Acme</h1></body></html>`;
+  const site: typeof fetch = async () => new Response(html, { headers: { "content-type": "text/html" } });
+  const started = Date.now();
+  const pulled = await pullSite("acme-plumbing.com", { reader, fetch: site, put });
+  assert.ok(Date.now() - started < 4000);
+  assert.equal(pulled.via, "html");
+  assert.match(pulled.browserError ?? "", /isn't answering|closed the connection/);
+  assert.doesNotMatch(pulled.browserError ?? "", /secret123/);
 });
 
 /** A real browser reading a page served here, as the hosted one reads a business's site. */
