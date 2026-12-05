@@ -49,6 +49,8 @@ import {
   type Doc,
   type DocInput,
   type DraftInput,
+  type Draft as ItemsDraft,
+  draftToDoc,
   type LogLine,
   type Mailer,
   type Problem,
@@ -80,13 +82,17 @@ import * as notesView from "./notes-view.ts";
 import { privacyPage, supportPage, termsPage } from "./legal.ts";
 import * as asksView from "./asks-view.ts";
 import { cents, docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, sampleDoc, sampleFields, type Fields } from "./draft-form.ts";
-import { page, type PageOptions } from "./html.ts";
+import { html, page, type PageOptions } from "./html.ts";
 import type { WaitingSends } from "./sends.ts";
 import { guideMd, guidePage, guides, guidesIndex, sitemapXml } from "./guides.ts";
 import { sitePage } from "./site.ts";
 import * as views from "./views.ts";
 import { HEARD_A_SCREEN, memoryScreens, SCREEN_MINUTES, type Screens } from "./screens.ts";
 import { screenPage } from "./screen-page.ts";
+import { brandCss, brandLook, keepBrand, readBrand, textOn, type Brand, type BrandLook } from "@yesdoc/core";
+import { memoryBrands, type Brands } from "./brands.ts";
+import { logoFrom, pullDocument, pullImage, pullWebsite, PullError, type Pulled } from "./brand-pull.ts";
+import * as brandView from "./brand-view.ts";
 import { memoryPlainReads, plainReads, type PlainRead, type PlainReader, type PlainReads } from "./plain-read.ts";
 
 export type AppOptions = {
@@ -109,6 +115,8 @@ export type AppOptions = {
   assistant?: Assistant;
   /** Screens a person opens at /show for the agent they're talking to to put a draft on. */
   screens?: Screens;
+  /** The brand each business sends its agreements in. */
+  brands?: Brands;
   /** Lays the agreement out while the person is still typing what it is for, before the chat's model is asked. */
   sketcher?: Sketcher;
   /** Notes a reader's own assistant left for them. Private to the reader. */
@@ -271,6 +279,7 @@ export function createApp(options: AppOptions) {
   const proposals = options.proposals ?? memoryProposals();
   const drafts = options.drafts ?? memoryDrafts();
   const screens = options.screens ?? memoryScreens();
+  const brands = options.brands ?? memoryBrands();
   const oauth = options.oauth ? createOAuth({ store: options.oauth, publicUrl, now }) : undefined;
   const connectorOn = Boolean(options.connectorKey || oauth);
   /** Demo codes waiting to be shown once the page reloads. Demo mode only. */
@@ -323,6 +332,225 @@ export function createApp(options: AppOptions) {
   function redirect(ctx: Ctx, to: string, extra: Record<string, string | string[]> = {}) {
     ctx.res.writeHead(303, { ...HEADERS, Location: to, ...extra });
     ctx.res.end();
+  }
+
+  // Brands: each business's look, kept as a blob and named by each document sent in it.
+
+  /** The brand a business sends in now, if it has one. */
+  const brandOf = async (owner: string | undefined) => (owner ? (await brands.get(owner))?.brand : undefined);
+  /** A document dressed in its sender's brand as it is now. Only YesDoc sets this: whatever an agent wrote there is replaced. */
+  async function stamp<T extends DocInput | DraftInput>(input: T, owner: string | undefined): Promise<T> {
+    let doc = input as DocInput;
+    if (!("parts" in input)) {
+      // A proposal written on the old form becomes parts here, so it can wear the brand too. A malformed one is left for the service to refuse.
+      if (!input || typeof input !== "object" || !Array.isArray((input as DraftInput).items)) return input;
+      const { id: _id, ...parts } = draftToDoc({ ...(input as DraftInput), id: "stamp" } as ItemsDraft);
+      doc = parts;
+    }
+    const { brand: _given, ...rest } = doc;
+    const brand = await brandOf(owner ?? OWNER);
+    return (brand ? { ...rest, brand } : rest) as T;
+  }
+  const brandBase = (sha: string) => `/brand/${sha}`;
+  /** What a chat card or an email needs to draw a brand, with its art at full addresses. */
+  async function lookOf(sha: string | undefined): Promise<BrandLook | undefined> {
+    const brand = await readBrand(store, sha);
+    return brand && sha ? brandLook(brand, `${publicUrl}${brandBase(sha)}`) : undefined;
+  }
+  const put = (bytes: Uint8Array) => store.putBlob(bytes);
+  /** Addresses at mail providers say nothing about a business's own website. */
+  const FREE_MAIL = /^(gmail|googlemail|outlook|hotmail|live|msn|yahoo|ymail|icloud|me|mac|aol|proton|protonmail|pm|gmx|mail|yandex|zoho|fastmail|hey|tutanota|duck|shaw|telus|rogers|sympatico|bell|videotron|cogeco|comcast|att|verizon|sbcglobal|bellsouth|cox|charter|earthlink|btinternet|sky|virginmedia|orange|free|web|t-online|qq|163|126|naver)\./;
+  /** A new business's brand, pulled from the website at its email's domain, so its first agreement already looks like it. Quietly nothing when there is no site to read. */
+  async function autoBrand(owner: string, email: string, timeoutMs = 4500) {
+    try {
+      const domain = email.split("@")[1]?.toLowerCase();
+      if (!domain || email.startsWith(GUEST) || FREE_MAIL.test(domain) || (await brandOf(owner))) return;
+      const pulled = await pullWebsite(domain, { fetch: options.fetch ?? fetch, put, timeoutMs });
+      if (!pulled.found.includes("logo") && !pulled.found.includes("colour")) return;
+      const { sha } = await keepBrand(store, pulled.brand);
+      await brands.set(owner, sha, now().toISOString());
+      log(`Pulled a brand for a new business from ${domain}: ${pulled.found.join(", ")}.`);
+    } catch (error) {
+      log(`No brand pulled for a new business: ${(error as Error)?.message ?? error}`);
+    }
+  }
+
+  /** set_brand: the website pulled, then whatever the assistant gave on top, kept for the business. */
+  async function brandFromAgent(owner: string, given: Record<string, unknown>): Promise<{ text: string; structured: Record<string, unknown> }> {
+    const at = now().toISOString();
+    const tune = `${publicUrl}/business/brand`;
+    if (given.clear === true) {
+      await brands.set(owner, undefined, at);
+      return { text: `Agreements from here on use YesDoc's own plain look. Tune it at ${tune}`, structured: { cleared: true, url: tune } };
+    }
+    const str = (key: string, max = 300) => (typeof given[key] === "string" ? (given[key] as string).trim().slice(0, max) : "");
+    const found: string[] = [];
+    let brand: Partial<Brand> = (await readBrand(store, await brandOf(owner))) ?? {};
+    try {
+      if (str("website")) {
+        const pulled = await pullWebsite(str("website"), { fetch: options.fetch ?? fetch, put, timeoutMs: 9000 });
+        brand = pulled.brand;
+        found.push(...pulled.found);
+      }
+      if (str("logo")) {
+        const logo = await pullImage(str("logo"), { fetch: options.fetch ?? fetch, put });
+        brand = { ...brand, logo, choices: { ...brand.choices, logos: [logo, ...(brand.choices?.logos ?? [])].slice(0, 6) } };
+        found.push("logo");
+      }
+    } catch (problem) {
+      if (problem instanceof PullError) return { text: problem.message, structured: { error: problem.message } };
+      throw problem;
+    }
+    if (str("name", 80)) brand.name = str("name", 80);
+    for (const key of ["accent", "ink", "paper"] as const) if (str(key, 40)) brand[key] = str(key, 40);
+    if (["sans", "serif", "grotesk", "rounded", "mono"].includes(str("typeface"))) brand.type = str("typeface") as Brand["type"];
+    if (str("letterhead") === "band" || str("letterhead") === "plain") brand.letterhead = str("letterhead") as Brand["letterhead"];
+    if (!brand.name && !brand.logo && !brand.accent) return { text: "Nothing to set. Give the business's website, or a logo, colour or name.", structured: { error: "nothing" } };
+    const kept = await keepBrand(store, brand);
+    await brands.set(owner, kept.sha, at);
+    const set = kept.brand;
+    const text = [
+      `Every agreement this business sends from now on wears its brand: ${set.name}${set.logo ? " with its logo" : ""}, colour ${set.accent}, ${set.type === "sans" ? "a sans face" : `a ${set.type} face`} for titles${set.letterhead === "band" ? ", the logo on a band of colour" : ""}.`,
+      str("website") && !found.length ? "The website gave nothing to use, so this is the name alone; give a logo link or a colour." : "",
+      `The person can see it and tune it at ${tune}`,
+    ].filter(Boolean).join(" ");
+    return { text, structured: { brand: { name: set.name, accent: set.accent, ink: set.ink, paper: set.paper, typeface: set.type, letterhead: set.letterhead, logo: Boolean(set.logo) }, found, url: tune } };
+  }
+
+  async function serveBrand(ctx: Ctx, sha: string, what: "css" | "logo" | "icon" | "font" | number) {
+    const brand = await readBrand(store, sha);
+    if (!brand) throw new HttpError(404, "There is no such brand.");
+    const forever = { "Cache-Control": "public, max-age=31536000, immutable", "Access-Control-Allow-Origin": "*" };
+    if (what === "css") return send(ctx, 200, "text/css; charset=utf-8", brandCss(brand, brandBase(sha)), forever);
+    const image = typeof what === "number" ? brand.choices?.logos?.[what] : what === "font" ? (brand.font?.blob ? { blob: brand.font.blob, type: "font/woff2" } : undefined) : brand[what];
+    const bytes = image && (await store.getBlob(image.blob));
+    if (!image || !bytes) throw new HttpError(404, "This brand has no such file.");
+    // An SVG is served as a picture: nothing in it may run, load or be framed.
+    return send(ctx, 200, image.type, bytes, { ...forever, "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox", "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "cross-origin" });
+  }
+
+  const BRAND_SAID: Record<string, { ok?: string; error?: string }> = {
+    pulled: { ok: "Pulled. Every agreement you send now wears it." },
+    cleared: { ok: "Your agreements go out in YesDoc's plain look." },
+    nothing: { error: "That site didn't show a logo or a colour YesDoc could use. Try another page of it, or a document you like." },
+  };
+
+  /** The brand page: the look in use, on the business's newest agreement (or a sample in its name). */
+  async function brandPage(ctx: Ctx, said: { ok?: string; error?: string; site?: string } = BRAND_SAID[ctx.url.searchParams.get("did") ?? ""] ?? {}, status = 200) {
+    const owner = ctx.account ?? OWNER;
+    const sha = await brandOf(owner);
+    const brand = await readBrand(store, sha);
+    let doc: Doc | undefined;
+    const [latest] = await docs.list(1, owner);
+    if (latest) {
+      try {
+        doc = (await service.doc(latest)).doc;
+      } catch {
+        // Unreadable: the sample stands in.
+      }
+    }
+    doc ??= checkDoc({ ...sampleDoc(today()), from: { name: brand?.name ?? "Your business" }, id: "sample" });
+    const agreement = views.businessAgreement(doc, { shown: previewDoc(doc).shown });
+    show(ctx, status, {
+      title: "Your brand",
+      side: "business",
+      wide: true,
+      scripts: ["/static/brand.js"],
+      ...(brand && sha ? { brand: sha } : {}),
+      body: brandView.brandPage({ ...(brand && sha ? { brand, sha } : {}), inUse: true, hasOther: false, agreement, ...said }),
+    });
+  }
+
+  /** Sets the business's brand and goes back to its page. */
+  async function useBrand(ctx: Ctx, brand: Partial<Brand>, did?: string) {
+    const { sha } = await keepBrand(store, brand);
+    await brands.set(ctx.account ?? OWNER, sha, now().toISOString());
+    return redirect(ctx, `/business/brand${did ? `?did=${did}` : ""}`);
+  }
+
+  /** What the business changed on its brand, over the brand it was looking at. */
+  function editedBrand(base: Brand, f: URLSearchParams): Partial<Brand> {
+    const logos = [...(base.choices?.logos ?? []), ...(base.logo ? [base.logo] : [])];
+    const pickedLogo = f.get("logo");
+    const logo = pickedLogo === "none" ? undefined : (logos.find((one) => one.blob === pickedLogo) ?? base.logo);
+    const letterhead = f.get("letterhead") === "band" ? "band" : f.get("letterhead") === "plain" ? "plain" : base.letterhead;
+    const type = (f.get("type") ?? base.type) as Brand["type"];
+    return {
+      ...base,
+      name: f.get("name")?.trim() || base.name,
+      logo,
+      accent: f.get("accent") ?? f.get("own") ?? base.accent,
+      letterhead,
+      band: letterhead === "band" ? (base.band ?? undefined) : undefined,
+      type,
+      // The pulled family stays only with the kind of face it is.
+      font: type === base.type ? base.font : undefined,
+    };
+  }
+
+  async function brandStep(ctx: Ctx) {
+    const f = await form(ctx);
+    const owner = ctx.account ?? OWNER;
+    const step = f.get("do");
+    if (step === "clear") {
+      await brands.set(owner, undefined, now().toISOString());
+      return redirect(ctx, "/business/brand?did=cleared");
+    }
+    if (step === "use") {
+      const brand = await readBrand(store, f.get("brand") ?? "");
+      if (!brand) return brandPage(ctx, { error: "That brand isn't here any more. Pull it again." }, 400);
+      return useBrand(ctx, brand);
+    }
+    if (step === "pull") {
+      const site = (f.get("site") ?? "").trim().slice(0, 300);
+      try {
+        const pulled = await pullWebsite(site, { fetch: options.fetch ?? fetch, put, timeoutMs: 9000 });
+        if (!pulled.found.length) return brandPage(ctx, { ...BRAND_SAID.nothing, site }, 422);
+        return useBrand(ctx, pulled.brand, "pulled");
+      } catch (problem) {
+        if (problem instanceof PullError) return brandPage(ctx, { error: problem.message, site }, 400);
+        throw problem;
+      }
+    }
+    if (step === "edit") {
+      const base = await readBrand(store, f.get("from") ?? "");
+      if (!base) return brandPage(ctx, { error: "That brand isn't here any more. Pull it again." }, 400);
+      return useBrand(ctx, editedBrand(base, f));
+    }
+    throw new HttpError(400, "That isn't a step on this page.");
+  }
+
+  /** A document the business likes (a PDF) or a logo (an image), sent as it is by the brand page. */
+  async function brandFile(ctx: Ctx) {
+    const reply = (status: number, body: unknown) => send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body));
+    if (ctx.req.headers.origin && ctx.req.headers.origin !== new URL(publicUrl).origin) return reply(403, { error: "Send it from this site." });
+    const type = String(ctx.req.headers["content-type"] ?? "");
+    const owner = ctx.account ?? OWNER;
+    const base = await readBrand(store, await brandOf(owner));
+    try {
+      if (type.startsWith("application/pdf")) {
+        const name = decodeURIComponent(String(ctx.req.headers["x-file-name"] ?? "")).slice(0, 120);
+        const pulled: Pulled = await pullDocument(new Uint8Array(await read(ctx, FORM_BYTES)), { put, ...(base ? { name: base.name } : {}), ...(name ? { fileName: name } : {}) });
+        if (!pulled.found.length) return reply(422, { error: "That document has no logo or colour to take. Try one with your letterhead on it." });
+        const { sha } = await keepBrand(store, { ...pulled.brand, ...(base && !pulled.brand.logo && base.logo ? { logo: base.logo } : {}) });
+        await brands.set(owner, sha, now().toISOString());
+        return reply(200, { go: "/business/brand?did=pulled", found: pulled.found });
+      }
+      if (type.startsWith("image/")) {
+        const logo = await logoFrom(new Uint8Array(await read(ctx, 700_000)), put);
+        if (!logo) return reply(415, { error: "Use a PNG, JPEG, WebP or SVG for your logo." });
+        const brand: Partial<Brand> = { ...(base ?? { name: "Your business", type: "sans" as const, letterhead: "plain" as const }), logo, choices: { ...base?.choices, logos: [logo, ...(base?.choices?.logos ?? [])] } };
+        const { sha } = await keepBrand(store, brand);
+        await brands.set(owner, sha, now().toISOString());
+        return reply(200, { go: "/business/brand" });
+      }
+      return reply(415, { error: "Send a PDF of a document you like, or your logo as an image." });
+    } catch (problem) {
+      if (problem instanceof HttpError) return reply(413, { error: "That file is too big." });
+      if (problem instanceof PullError) return reply(400, { error: problem.message });
+      log(`A brand file could not be read: ${(problem as Error)?.message ?? problem}`);
+      return reply(400, { error: "YesDoc couldn't read that file. Try another." });
+    }
   }
 
   function pdf(ctx: Ctx, bytes: Uint8Array, name: string) {
@@ -437,18 +665,48 @@ export function createApp(options: AppOptions) {
     }
   }
 
-  async function mailLink(draft: Pick<Doc, "title" | "from" | "signers">, docId: string, revisedNote?: string, change = false): Promise<boolean> {
+  /**
+   * The same email dressed in the sender's brand: their logo, their colour on
+   * the one button, and their name on the From line ("Name via YesDoc"). The
+   * plain text stays the whole message; the HTML only dresses it.
+   */
+  async function dressed(sha: string | undefined, from: string, text: string, link: string, label: string): Promise<{ from?: string; html?: string }> {
+    const brand = await readBrand(store, sha);
+    if (!brand || !sha || !options.links) return {};
+    const address = /<([^>]+)>/.exec(options.links.from)?.[1] ?? options.links.from;
+    const name = from.replace(/["<>\r\n]/g, "").slice(0, 60);
+    // Mail apps draw PNG and JPEG; an SVG logo gives way to the name.
+    const picture = [brand.logo, brand.icon].find((one) => one && (one.type === "image/png" || one.type === "image/jpeg"));
+    const src = picture ? `${publicUrl}${brandBase(sha)}/${picture === brand.logo ? "logo" : "icon"}` : undefined;
+    const wide = picture ? picture.w / picture.h >= 1.8 : false;
+    const band = brand.letterhead === "band" ? (brand.band ?? brand.accent) : undefined;
+    const onAccent = textOn(brand.accent);
+    const paras = text.split(/\n{2,}/).map((one) => one.trim()).filter(Boolean);
+    const body = paras
+      .map((one) => {
+        const lines = one.split("\n");
+        // "Open it here:" and the link become the one button.
+        if (!lines.includes(link)) return `<p style="margin:0 0 14px">${escape(one).replace(/\n/g, "<br>")}</p>`;
+        const rest = lines.filter((line) => line !== link && !/^open it here:?$/i.test(line.trim()));
+        return `${rest.length ? `<p style="margin:0 0 14px">${escape(rest.join("\n")).replace(/\n/g, "<br>")}</p>` : ""}<p style="margin:22px 0"><a href="${escape(link)}" style="display:inline-block;padding:12px 20px;border-radius:8px;background:${brand.accent};color:${onAccent};font-weight:600;text-decoration:none">${escape(label)}</a></p>`;
+      })
+      .join("");
+    const head = src
+      ? `<img src="${escape(src)}" alt="${escape(brand.name)}" height="${wide ? 40 : 36}" style="display:block;height:${wide ? 40 : 36}px;width:auto;border:0${wide ? "" : ";border-radius:6px"}">${wide ? "" : `<div style="margin-top:8px;font-weight:600;color:${band ? textOn(band) : brand.ink}">${escape(brand.name)}</div>`}`
+      : `<div style="font-weight:700;font-size:18px;color:${band ? textOn(band) : brand.accent}">${escape(brand.name)}</div>`;
+    const html = `<!doctype html><html><body style="margin:0;padding:24px 12px;background:#f4f4f2"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center"><table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border-radius:10px;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.5;color:${brand.ink}"><tr><td style="padding:20px 28px;${band ? `background:${band};border-radius:10px 10px 0 0` : `border-bottom:2px solid ${brand.accent}`}">${head}</td></tr><tr><td style="padding:24px 28px 12px">${body}</td></tr><tr><td style="padding:0 28px 20px;font-size:12px;color:#8a8a86">Sent with YesDoc</td></tr></table></td></tr></table></body></html>`;
+    return { from: `"${name} via YesDoc" <${address}>`, html };
+  }
+
+  async function mailLink(draft: Pick<Doc, "title" | "from" | "signers"> & { brand?: string }, docId: string, revisedNote?: string, change = false): Promise<boolean> {
     if (!options.links) return false;
     const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
     const title = oneLine(draft.title);
     const from = oneLine(draft.from.name);
     const others = (signer: Doc["signers"][number]) => draft.signers.filter((one) => one.id !== signer.id).map((one) => oneLine(one.name));
     try {
-      for (const signer of draft.signers) await options.links.mailer.send({
-        from: options.links.from,
-        to: signer.email,
-        subject: change ? `${from} asks to change ${title}` : revisedNote ? `${from} revised ${title}` : `${from} sent you ${title}`,
-        text: [
+      for (const signer of draft.signers) {
+        const text = [
           `Hello ${oneLine(signer.name)},`,
           "",
           change
@@ -467,8 +725,15 @@ export function createApp(options: AppOptions) {
           ...(change || revisedNote ? [] : ["", "Want your own AI assistant to read it first? These start a chat with the link, for you to send:", `Claude: ${notesView.openIn(linkOf(docId)).claude}`, `ChatGPT: ${notesView.openIn(linkOf(docId)).chatgpt}`]),
           "",
           "Anyone with this link can read the document, so pass it only to people who should see it.",
-        ].join("\n"),
-      });
+        ].join("\n");
+        await options.links.mailer.send({
+          from: options.links.from,
+          to: signer.email,
+          subject: change ? `${from} asks to change ${title}` : revisedNote ? `${from} revised ${title}` : `${from} sent you ${title}`,
+          text,
+          ...(await dressed(draft.brand, from, text, linkOf(docId), change ? "See the change" : "Open the agreement")),
+        });
+      }
       return true;
     } catch (error) {
       log(`The link for ${docId} could not be emailed: ${(error as Error)?.message ?? error}`);
@@ -588,6 +853,7 @@ export function createApp(options: AppOptions) {
     show(ctx, 200, {
       title: `${shape.doc.title} (draft)`,
       side: "business",
+      brand: await brandOf(draft.owner),
       bare: q.get("framed") === "1",
       scripts: ["/static/draft.js"],
       body: views.livePage({ doc: shape.doc, state, view, draft: { action: `/live/${id}`, lit: draft.lit, rev: draft.rev, status } }),
@@ -746,7 +1012,7 @@ export function createApp(options: AppOptions) {
         .slice(frozenAt + 1, last + 1)
         .filter((one) => (one.kind === "signature" || one.kind === "signed") && one.data.n === state.signed!.n && typeof one.data.typedName === "string")
         .map((one) => one.data.typedName as string);
-      return show(ctx, 200, { title: doc.title, side: "signer", body: views.signedPage({ frozen, state, justSigned: q.has("signed"), signedBy, due: await service.obligations(docId), asks: askSection(docId, doc, state, said, q) }) });
+      return show(ctx, 200, { title: doc.title, side: "signer", brand: doc.brand, body: views.signedPage({ frozen, state, justSigned: q.has("signed"), signedBy, due: await service.obligations(docId), asks: askSection(docId, doc, state, said, q) }) });
     }
     const asked = said.answers ?? (q.get("picked") === "1" ? answersFrom(doc, q) : undefined);
     // Answered and ready to sign: the same page, with the answers in ink and the signature under them.
@@ -771,6 +1037,7 @@ export function createApp(options: AppOptions) {
       {
         title: doc.title,
         side: "signer",
+        brand: doc.brand,
         scripts: ["/static/live.js", ...(doc.form ? ["/static/form.js"] : []), ...(plain.on ? ["/static/plain-read.js"] : [])],
         data: `/d/${docId}/doc.json`,
         body: views.livePage({
@@ -813,6 +1080,7 @@ export function createApp(options: AppOptions) {
     show(ctx, status, {
       title: `Sign ${frozen.title}`,
       side: "signer",
+      brand: frozen.brand,
       scripts: ["/static/sign.js", ...(frozen.form ? ["/static/form.js"] : []), ...(plain.on ? ["/static/plain-read.js"] : [])],
       body: views.signPage({
         frozen,
@@ -918,6 +1186,7 @@ export function createApp(options: AppOptions) {
     publicUrl,
     now,
     read: (docId) => dataOf(docId),
+    look: (sha) => lookOf(sha),
     // The reader signs in the card their chat draws, under the same limits as the page.
     card: {
       secret: createHmac("sha256", options.businessKey).update("yesdoc-card-pass").digest(),
@@ -954,6 +1223,7 @@ export function createApp(options: AppOptions) {
     show(ctx, status, {
       title: doc.title,
       side: "signer",
+      brand: doc.brand,
       body: asksView.reviewWanted({ docId, title: doc.title, from: doc.from.name, text: o.text.slice(0, 2000), sha: o.sha, changes, error: o.error, ...(about ? { about: about.id, aboutLabel: about.label } : {}) }),
     });
   }
@@ -1036,6 +1306,7 @@ export function createApp(options: AppOptions) {
     show(ctx, 200, {
       title: "Open your assistant's notes?",
       side: "signer",
+      brand: doc.brand,
       data: jsonUrl,
       body: notesView.openPage({ docId, noteKey: key, title: doc.title, from: doc.from.name, leftAt: set.leftAt, by: set.by, count: set.notes.length, jsonUrl, carried }),
     });
@@ -1351,7 +1622,7 @@ export function createApp(options: AppOptions) {
     if (!sent) return;
     let docId: string;
     try {
-      ({ docId } = await service.create(sent.input, sent.note || undefined));
+      ({ docId } = await service.create(await stamp(sent.input, ctx.account), sent.note || undefined));
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
       return sent.again(400, problemsOf(problem));
@@ -1366,8 +1637,9 @@ export function createApp(options: AppOptions) {
     const sent = await submitted(ctx, { docId, title: doc.title, rev: state.rev, change });
     if (!sent) return;
     try {
-      if (change) await service.proposeChange(docId, sent.input, sent.note);
-      else await service.revise(docId, sent.input, sent.note);
+      const input = await stamp(sent.input, ctx.account);
+      if (change) await service.proposeChange(docId, input, sent.note);
+      else await service.revise(docId, input, sent.note);
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
       return sent.again(400, problemsOf(problem));
@@ -1425,7 +1697,7 @@ export function createApp(options: AppOptions) {
 
   // The connector, and what it proposed.
 
-  const connector = createConnector({ service, docs, proposals, drafts, screens, sketcher: options.sketcher, publicUrl, now, fetch: options.fetch, read: (docId, since) => dataOf(docId, since, true), tried: (docId, answers) => readerNotes.tried(docId, answers, "sender") });
+  const connector = createConnector({ service, docs, proposals, drafts, screens, sketcher: options.sketcher, publicUrl, now, fetch: options.fetch, brand: brandFromAgent, read: (docId, since) => dataOf(docId, since, true), tried: (docId, answers) => readerNotes.tried(docId, answers, "sender") });
 
   /** One POST of the Model Context Protocol. The key is a bearer token, or
    * the last part of the address for clients that can't send one. */
@@ -1495,6 +1767,7 @@ export function createApp(options: AppOptions) {
     show(ctx, status, {
       title: `Review: ${proposal.input.title}`,
       side: "business",
+      brand: await brandOf(proposal.owner ?? OWNER),
       wide: true,
       scripts: [...(doc?.form ? ["/static/form.js"] : []), ...(plain.on && doc ? ["/static/plain-read.js"] : [])],
       body: views.proposedPage({
@@ -1525,15 +1798,16 @@ export function createApp(options: AppOptions) {
     let did: string;
     try {
       if (proposal.kind === "new") {
-        ({ docId } = await service.create(proposal.input, proposal.note || undefined));
+        ({ docId } = await service.create(await stamp(proposal.input, proposal.owner), proposal.note || undefined));
         await docs.add(docId, now().toISOString(), proposal.owner ?? OWNER);
         did = "sent";
       } else {
         // A document signed, or a change order settled, since it was proposed changes what this is.
         const { state } = await service.doc(docId!);
         const change = state.status === "signed" && !state.change;
-        if (change) await service.proposeChange(docId!, proposal.input, proposal.note);
-        else await service.revise(docId!, proposal.input, proposal.note);
+        const input = await stamp(proposal.input, proposal.owner);
+        if (change) await service.proposeChange(docId!, input, proposal.note);
+        else await service.revise(docId!, input, proposal.note);
         did = change ? "proposed" : "revised";
       }
     } catch (problem) {
@@ -1596,6 +1870,7 @@ export function createApp(options: AppOptions) {
       title: draft.title,
       side: "business",
       wide: true,
+      brand: draft.brand,
       ...(plain.on ? { scripts: ["/static/plain-read.js"] } : {}),
       body: views.businessDoc({
         draft,
@@ -1657,6 +1932,9 @@ export function createApp(options: AppOptions) {
     if (!(await accounts.mergeGuest(owner, account))) return;
     await proposals.reown(owner, account);
     await drafts.reown(owner, account);
+    // A brand the assistant set up before there was an account comes along, unless the account has its own.
+    const guestBrand = await brandOf(owner);
+    if (guestBrand && !(await brandOf(account))) await brands.set(account, guestBrand, now().toISOString());
   }
   /** The account an assistant's token speaks for: a guest that was merged speaks for the account it joined. */
   async function speaksFor(account: string): Promise<string> {
@@ -1814,6 +2092,7 @@ export function createApp(options: AppOptions) {
       return signInPage(ctx, 400, { sentTo: email, error: "That code isn't right, or it has run out. Check the newest email, or ask for a new code." });
     }
     const account = await accounts.ensure({ id: randomBytes(16).toString("base64url"), email, createdAt: at });
+    if (account.createdAt === at) await autoBrand(account.id, email);
     return signedInAs(ctx, account.id, allowing);
   }
 
@@ -1874,6 +2153,7 @@ export function createApp(options: AppOptions) {
     const email = await accounts.useLink(hashOf(token), at);
     if (!email) return gone();
     const account = await accounts.ensure({ id: randomBytes(16).toString("base64url"), email, createdAt: at });
+    if (account.createdAt === at) await autoBrand(account.id, email);
     signedInAs(ctx, account.id);
   }
 
@@ -1917,9 +2197,11 @@ export function createApp(options: AppOptions) {
 
   /** Makes the document from a send the sender owns, files it under their account, and emails the link. */
   async function deliverOpenSend(input: DocInput, senderEmail: string, how: string): Promise<{ docId: string; mailed: boolean }> {
-    const { docId } = await service.create(input, how);
     const sender = normalEmail(senderEmail);
     const owner = options.accounts ? (await options.accounts.ensure({ id: randomBytes(16).toString("base64url"), email: sender, createdAt: now().toISOString() })).id : OWNER;
+    // A first send already wears the sender's brand, pulled from their email's website.
+    if (options.accounts) await autoBrand(owner, sender, 3500);
+    const { docId } = await service.create(await stamp(input, owner), how);
     await docs.add(docId, now().toISOString(), owner);
     const mailed = toSelf(input, senderEmail) ? await mailOwnCopy((await service.doc(docId)).doc, docId) : await mailLink((await service.doc(docId)).doc, docId);
     return { docId, mailed };
@@ -2184,6 +2466,9 @@ export function createApp(options: AppOptions) {
     // Open to anyone.
     if (method === "GET") {
       if (path === "/health") return send(ctx, 200, "text/plain; charset=utf-8", "ok");
+      if ((m = at("/brand/([0-9a-f]{64})\\.css"))) return serveBrand(ctx, m[1]!, "css");
+      if ((m = at("/brand/([0-9a-f]{64})/(logo|icon|font)"))) return serveBrand(ctx, m[1]!, m[2] as "logo" | "icon" | "font");
+      if ((m = at("/brand/([0-9a-f]{64})/choice/(\\d{1,2})"))) return serveBrand(ctx, m[1]!, Number(m[2]));
       if (path === "/") return send(ctx, 200, "text/html; charset=utf-8", sitePage(facts()));
       // The front page's sample agreement: the chat's own card, in a frame.
       if (path === "/tour/card") return send(ctx, 200, "text/html; charset=utf-8", AGREEMENT_HTML, { "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'" });
@@ -2381,6 +2666,9 @@ export function createApp(options: AppOptions) {
         if (!doc.form) throw new HttpError(404, "This proposal is not on an uploaded form.");
         return pdf(ctx, await markedForm(doc), doc.form.name ?? doc.title);
       }
+      if (path === "/business/brand" && method === "GET") return brandPage(ctx);
+      if (path === "/business/brand" && method === "POST") return brandStep(ctx);
+      if (path === "/business/brand/file" && method === "POST") return brandFile(ctx);
       if (path === "/business/upload" && method === "GET") return show(ctx, 200, { title: "Upload a form", side: "business", scripts: ["/static/upload.js"], body: views.uploadPage({}) });
       if (path === "/business/upload" && method === "POST") return uploadForm(ctx);
       if ((m = at(`/business/proposed/(${DOC_ID})/(send|dismiss)`)) && method === "POST") return settleProposed(ctx, m[1]!, m[2] as "send" | "dismiss");

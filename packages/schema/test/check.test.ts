@@ -135,6 +135,15 @@ test("a sender can let the signer's agent sign, with or without an undo window",
   }
 });
 
+test("a document carries the sender's brand as YesDoc set it, and nothing else in its place", () => {
+  const branded = bad((d: any) => (d.brand = "a".repeat(64)));
+  assert.deepEqual(check(branded), []);
+  assert.equal(bySchema(branded), true, JSON.stringify(ajv.errors));
+  const made = bad((d: any) => (d.brand = "my-brand.css"));
+  assert.match(check(made)[0]!.problem, /set by YesDoc/);
+  assert.equal(bySchema(made), false);
+});
+
 for (const [name, change, says] of refusedByChecker)
   test(`refused by the checker: ${name}`, () => {
     const doc = bad(change);

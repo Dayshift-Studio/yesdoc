@@ -2,6 +2,8 @@
 // one-time code, seal it, and keep a hash-chained log.
 
 export * from "./blocks.ts";
+export * from "./brand.ts";
+export * from "./brand-pdf.ts";
 export * from "./canonical.ts";
 export * from "./form.ts";
 export * from "./jev.ts";

@@ -55,6 +55,8 @@ export type FrozenDoc = {
   whoMaySign?: "person_or_agent";
   /** Hours after an agent signs during which the signer can undo it. */
   agentUndoHours?: number;
+  /** The sender's look this version is drawn in (see Doc.brand). */
+  brand?: string;
 };
 
 /** A change to a signed agreement, as the signer of the change reads it. */
@@ -201,6 +203,7 @@ function settle(doc: Doc, answers: Answers, n: number): ShownDoc {
     totalCents,
     signers: doc.signers,
     ...(doc.form ? { form: doc.form } : {}),
+    ...(doc.brand ? { brand: doc.brand } : {}),
     ...(doc.whoMaySign === "person_or_agent" ? { whoMaySign: "person_or_agent" as const, ...(doc.agentUndoHours ? { agentUndoHours: doc.agentUndoHours } : {}) } : {}),
   };
 }

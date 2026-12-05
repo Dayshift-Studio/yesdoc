@@ -67,7 +67,7 @@ type Rule = { x: number; y: number; w: number; label?: string; /** A run of unde
 let loading: Promise<typeof import("pdfjs-dist/legacy/build/pdf.mjs")> | undefined;
 
 /** pdf.js, with its worker run in this thread: a bundled host has no worker file to start. */
-function pdfjs() {
+export function pdfjs() {
   loading ??= (async () => {
     // pdf.js makes one DOMMatrix as it loads, for drawing, which this never does. A bundled host can't load the
     // native canvas pdf.js would take it from, so a bare stand-in is enough here.

@@ -981,6 +981,31 @@ export const reownDrafts = mutation({
   },
 });
 
+// The brand each business uses now.
+
+export const getBrand = query({
+  args: { key: v.string(), owner: v.string() },
+  handler: async (ctx, { key, owner }) => {
+    guard(key);
+    return plain(await ctx.db.query("hostBrands").withIndex("by_owner", (q) => q.eq("owner", owner)).first());
+  },
+});
+
+export const setBrand = mutation({
+  args: { key: v.string(), owner: v.string(), brand: v.optional(v.string()), at: v.string() },
+  handler: async (ctx, { key, owner, brand, at }) => {
+    guard(key);
+    const row = await ctx.db.query("hostBrands").withIndex("by_owner", (q) => q.eq("owner", owner)).first();
+    if (!brand) {
+      if (row) await ctx.db.delete(row._id);
+      return null;
+    }
+    if (row) await ctx.db.patch(row._id, { brand, at });
+    else await ctx.db.insert("hostBrands", { owner, brand, at });
+    return null;
+  },
+});
+
 // Screens a person opened for their agent to show a draft on.
 
 export const openScreen = mutation({

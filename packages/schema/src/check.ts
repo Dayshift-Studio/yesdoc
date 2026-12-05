@@ -315,8 +315,10 @@ function whenShape(w: Walk, o: Rec, at: string) {
  * valid. Each problem says where it is and what to change. */
 export function check(value: unknown): Problem[] {
   const w = new Walk();
-  const doc = w.rec(value, "", "A document", ["yesdoc", "id", "title", "from", "to", "date", "currency", "parts", "signers"], ["tax", "form", "whoMaySign", "agentUndoHours"]);
+  const doc = w.rec(value, "", "A document", ["yesdoc", "id", "title", "from", "to", "date", "currency", "parts", "signers"], ["tax", "form", "whoMaySign", "agentUndoHours", "brand"]);
   if (!doc) return w.problems;
+  if (w.has(doc, "brand") && (typeof doc.brand !== "string" || !/^[0-9a-f]{64}$/.test(doc.brand)))
+    w.say("brand", `"brand" is set by YesDoc from the sender's brand. Leave it out, or keep it as it was.`);
   if (w.has(doc, "yesdoc") && doc.yesdoc !== SCHEMA_VERSION) w.say("yesdoc", `"yesdoc" is the schema version and must be ${SCHEMA_VERSION}.`);
   w.id(doc, "");
   w.str(doc, "title", "", 200);

@@ -24,6 +24,7 @@ import type { OAuthClient, OAuthCode, OAuthGrant, OAuthStore, OAuthToken } from 
 import type { Proposal, Proposals } from "@yesdoc/demo/src/proposals.ts";
 import type { Draft, Drafts } from "@yesdoc/demo/src/drafts.ts";
 import type { Screen, Screens } from "@yesdoc/demo/src/screens.ts";
+import type { BrandChoice, Brands } from "@yesdoc/demo/src/brands.ts";
 import type { NoteSet, ReaderNotes } from "@yesdoc/demo/src/notes.ts";
 import type { PlainRead, PlainReads } from "@yesdoc/demo/src/plain-read.ts";
 import type { PermissionRecord, Permissions, PermissionUse, Usage } from "@yesdoc/demo/src/permissions.ts";
@@ -192,6 +193,13 @@ export class ConvexStore implements Store {
       tried: async (id, answers, at) => void (await this.tell("triedOnDraft", { id, answers: JSON.stringify(answers), at })),
       countSince: (owner, since) => this.ask<number>("countDrafts", { owner, since }),
       reown: async (from, to) => void (await this.tell("reownDrafts", { from, to })),
+    };
+  }
+
+  brands(): Brands {
+    return {
+      get: async (owner) => (await this.ask<BrandChoice | null>("getBrand", { owner })) ?? undefined,
+      set: async (owner, brand, at) => void (await this.tell("setBrand", lean({ owner, brand, at }))),
     };
   }
 
