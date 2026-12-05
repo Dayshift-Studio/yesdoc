@@ -390,12 +390,14 @@ export function createApp(options: AppOptions) {
     }
     const str = (key: string, max = 300) => (typeof given[key] === "string" ? (given[key] as string).trim().slice(0, max) : "");
     const found: string[] = [];
+    let via: Pulled["via"];
     let brand: Partial<Brand> = (await readBrand(store, await brandOf(owner))) ?? {};
     try {
       if (str("website")) {
         const pulled = await pullSite(str("website"), { reader: options.reader, fetch: options.fetch ?? fetch, put, timeoutMs: 9000 });
         brand = pulled.brand;
         found.push(...pulled.found);
+        via = pulled.via;
       }
       if (str("logo")) {
         const logo = await pullImage(str("logo"), { fetch: options.fetch ?? fetch, put });
@@ -419,7 +421,7 @@ export function createApp(options: AppOptions) {
       str("website") && !found.length ? "The website gave nothing to use, so this is the name alone; give a logo link or a colour." : "",
       `The person can see it and tune it at ${tune}`,
     ].filter(Boolean).join(" ");
-    return { text, structured: { brand: { name: set.name, accent: set.accent, ink: set.ink, paper: set.paper, typeface: set.type, letterhead: set.letterhead, logo: Boolean(set.logo) }, found, url: tune } };
+    return { text, structured: { brand: { name: set.name, accent: set.accent, ink: set.ink, paper: set.paper, typeface: set.type, letterhead: set.letterhead, logo: Boolean(set.logo), wordmark: Boolean(set.wordmark) }, found, ...(via ? { read: via } : {}), url: tune } };
   }
 
   async function serveBrand(ctx: Ctx, sha: string, what: "css" | "logo" | "icon" | "font" | "wordmark" | "wordmark-on-stage" | number) {
