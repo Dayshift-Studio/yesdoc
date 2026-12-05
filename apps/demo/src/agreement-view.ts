@@ -272,6 +272,11 @@ button[disabled] { opacity: .45; cursor: default; }
 /* The sender's brand: their logo at the head, their colour on the rule and the main buttons. */
 .branded .head { border-bottom-color: var(--brand-accent); }
 .branded button:not(.plain) { color: var(--brand-on-accent); background: var(--brand-accent); }
+/* What is picked, answered and totalled wears the brand's colour too, so the agreement reads as theirs. */
+.branded .row:has(input:checked) { background: color-mix(in srgb, var(--brand-accent) 7%, transparent); box-shadow: inset 3px 0 0 var(--brand-accent); padding-left: 10px; padding-right: 8px; border-radius: 4px; }
+.branded .card.on { border-color: var(--brand-accent); box-shadow: inset 0 0 0 1px var(--brand-accent); background: color-mix(in srgb, var(--brand-accent) 6%, transparent); }
+.branded .ask.done { border-left-color: var(--brand-accent); }
+.branded .totals .total, .branded .signing { border-top-color: var(--brand-accent); }
 .letterhead { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; font-weight: 600; }
 .letterhead.band { padding: 12px 14px; border-radius: var(--border-radius-md, 8px); }
 .letterhead img { display: block; object-fit: contain; object-position: left center; }
