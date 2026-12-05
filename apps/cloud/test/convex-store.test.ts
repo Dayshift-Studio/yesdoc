@@ -20,6 +20,7 @@ import { holdsNotes } from "@yesdoc/demo/test/notes-store.ts";
 import { holdsPlainReads } from "@yesdoc/demo/test/plain-reads-store.ts";
 import { holdsPermissions } from "@yesdoc/demo/test/permissions-store.ts";
 import { holdsOAuth } from "@yesdoc/demo/test/oauth-store.ts";
+import { holdsUsualPrefs } from "@yesdoc/demo/test/usuals-store.ts";
 import { verifyPdf } from "@yesdoc/verify";
 
 import schema from "../convex/schema.ts";
@@ -259,4 +260,8 @@ test("a whole document on Convex: sent, answered, signed and sealed", async (t) 
   assert.equal(state.status, "signed");
   assert.equal((await verifyPdf(await service.sealedPdf(docId))).status, "intact");
   assert.equal((await service.audit(docId)).check.ok, true);
+});
+
+test("the person's choices about usuals: one record per usual, per business", async () => {
+  await holdsUsualPrefs(fresh().usualPrefs());
 });

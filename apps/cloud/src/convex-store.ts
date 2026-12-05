@@ -23,6 +23,7 @@ import type { DocIndex } from "@yesdoc/demo/src/docs.ts";
 import type { OAuthClient, OAuthCode, OAuthGrant, OAuthStore, OAuthToken } from "@yesdoc/demo/src/oauth.ts";
 import type { Proposal, Proposals } from "@yesdoc/demo/src/proposals.ts";
 import type { Draft, Drafts } from "@yesdoc/demo/src/drafts.ts";
+import type { UsualPref, UsualPrefs } from "@yesdoc/demo/src/usuals.ts";
 import type { Screen, Screens } from "@yesdoc/demo/src/screens.ts";
 import type { BrandChoice, Brands } from "@yesdoc/demo/src/brands.ts";
 import type { NoteSet, ReaderNotes } from "@yesdoc/demo/src/notes.ts";
@@ -200,6 +201,13 @@ export class ConvexStore implements Store {
     return {
       get: async (owner) => (await this.ask<BrandChoice | null>("getBrand", { owner })) ?? undefined,
       set: async (owner, brand, at) => void (await this.tell("setBrand", lean({ owner, brand, at }))),
+    };
+  }
+
+  usualPrefs(): UsualPrefs {
+    return {
+      list: async (owner) => (await this.ask<string[]>("listUsualPrefs", { owner })).map((body) => JSON.parse(body) as UsualPref),
+      set: async (owner, pref) => void (await this.tell("setUsualPref", { owner, usual: pref.key, body: JSON.stringify(pref) })),
     };
   }
 

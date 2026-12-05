@@ -30,6 +30,7 @@ import { sqliteOAuth } from "./src/oauth.ts";
 import { sqliteWaitingSends } from "./src/sends.ts";
 import { sqliteProposals } from "./src/proposals.ts";
 import { sqliteDrafts } from "./src/drafts.ts";
+import { sqliteUsualPrefs } from "./src/usuals.ts";
 import { assistantFromEnv } from "./src/assemble.ts";
 import { sqliteScreens } from "./src/screens.ts";
 import { sqliteBrands } from "./src/brands.ts";
@@ -93,6 +94,7 @@ const app = createApp({
   oauth: env.YESDOC_ACCOUNTS === "1" ? sqliteOAuth(store.db) : undefined,
   proposals: sqliteProposals(store.db),
   drafts: sqliteDrafts(store.db),
+  usualPrefs: sqliteUsualPrefs(store.db),
   screens: sqliteScreens(store.db),
   brands: sqliteBrands(store.db),
   // A browser reached over Chrome DevTools (a local Chrome with --remote-debugging-port, or a hosted one) reads brands as drawn.

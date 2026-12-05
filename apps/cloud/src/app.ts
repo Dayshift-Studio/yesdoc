@@ -77,6 +77,7 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
     drafts: store.drafts(),
     screens: store.screens(),
     brands: store.brands(),
+    usualPrefs: store.usualPrefs(),
     // A hosted browser (Chrome DevTools over WebSocket) reads a business's site as it is drawn.
     reader: env.YESDOC_BROWSER_WS?.trim() ? cdpReader(env.YESDOC_BROWSER_WS.trim()) : undefined,
     assistant: assistantFromEnv(env),
