@@ -110,7 +110,7 @@ const TOOLS = [
   {
     name: "start_draft",
     title: "Start an agreement live, beside the chat",
-    description: "Starts an agreement you build with the person while you talk, and returns its live link. Give them the link to open beside the chat: the page redraws within a second of every edit, with what changed lit up, and they can click its choices to try them. Start with what you know (even just a title) and add the rest with edit_draft as the conversation goes. To change an agreement already sent, give its documentId: the draft starts as it reads now, and proposing it makes a revision (or a change order, once it is signed). Nothing is sent to anyone.",
+    description: "Starts an agreement you build with the person while you talk, and returns its live link. Give them the link to open beside the chat: the page redraws within a second of every edit, with what changed lit up, and they can click its choices to try them. Start with what you know (even just a title) and add the rest with edit_draft as the conversation goes. To change an agreement already sent, give its documentId: the draft starts as it reads now, and proposing it makes a revision (or a change order, once it is signed).",
     inputSchema: {
       type: "object",
       properties: {
@@ -152,7 +152,7 @@ const TOOLS = [
     name: "add_from_words",
     title: "Add to the agreement from what the person said",
     description:
-      "Pass what the person just said, word for word as you heard it: not your summary, and with their numbers as they said them. YesDoc reads it the way it reads typing: it picks which standard parts the words ask for (prices, extras, a deposit or payment steps, cancellation, rights and so on), and adds the ones it is sure of that the draft doesn't have yet, with numbers only where the words gave them. Nothing is worded by you, and nothing is sent. Call it after each thing they say about the deal, then fill in what is still open with edit_draft. Returns what was added, `say` (read it out as written on a call), and what it heard but wasn't sure enough to add.",
+      "Pass what the person just said, word for word as you heard it: not your summary, and with their numbers as they said them. YesDoc reads it the way it reads typing: it picks which standard parts the words ask for (prices, extras, a deposit or payment steps, cancellation, rights and so on), and adds the ones it is sure of that the draft doesn't have yet, with numbers only where the words gave them. Nothing is worded by you. Call it after each thing they say about the deal, then fill in what is still open with edit_draft. Returns what was added, `say` (read it out as written on a call), and what it heard but wasn't sure enough to add.",
     inputSchema: {
       type: "object",
       properties: { draftId: { type: "string" }, said: { type: "string", description: "Their words, verbatim. Up to 1,500 characters; send the most recent." } },
@@ -203,7 +203,7 @@ const TOOLS = [
     name: "set_places",
     title: "Change who signs where on a proposed form",
     description:
-      "Replaces the places on a proposed document that is signed on an uploaded form: who signs, initials or dates where. The chat's form view calls this when the person moves places by hand; call it yourself when they say what to change (\"Jo initials page 3 too\"). Give every place, not only the changed ones. Nothing is sent. Returns the new proposal id and review link: the old proposal is set aside.",
+      "Replaces the places on a proposed document that is signed on an uploaded form: who signs, initials or dates where. The chat's form view calls this when the person moves places by hand; call it yourself when they say what to change (\"Jo initials page 3 too\"). Give every place, not only the changed ones. Returns the new proposal id and review link: the old proposal is set aside.",
     inputSchema: {
       type: "object",
       properties: {
