@@ -172,6 +172,10 @@ body.biz .demo-banner { font-size: .8rem; padding: .4rem 1rem; }
 .page-head > div:first-child { min-width: 0; flex: 1 1 22rem; }
 .page-head .sub { margin: .65rem 0 0; font-size: 1.02rem; line-height: 1.5; max-width: 42rem; }
 .page-head .amount-line { font-variant-numeric: tabular-nums; color: var(--ink); font-weight: 550; }
+/* A page that leads with the agreement: the header stays one short band above it. */
+.page-head.slim { margin: 0 0 1.2rem; align-items: center; }
+body.biz .page-head.slim h1 { font-size: clamp(1.5rem, 1.2rem + 1.1vw, 2rem); letter-spacing: -.03em; margin: 0; }
+.page-head.slim .eyebrow { margin: 0 0 .4rem; font-size: .85rem; }
 .eyebrow { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .7rem; margin: 0 0 .7rem; color: var(--soft); font-size: .9rem; }
 .back { display: inline-flex; align-items: center; gap: .3rem; margin: 0 0 1.1rem -.2rem; padding: .2rem .45rem .2rem .2rem; border-radius: 8px; color: var(--soft); font-size: .9rem; font-weight: 550; text-decoration: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .back:hover { color: var(--ink); background: rgba(12, 18, 51, .05); }
@@ -264,7 +268,10 @@ body.biz .starts button.start > span:last-child { color: var(--soft); font-size:
 @media (max-width: 1099px) {
   .doc-grid { grid-template-columns: minmax(0, 1fr); }
   .doc-rail { position: static; order: -1; }
+  /* Where the agreement leads, it stays first on a narrow screen too: the rest comes after it. */
+  .doc-grid.lead .doc-rail { order: 0; }
 }
+.doc-rail .plain-read { margin: 0 0 1rem; }
 .link-card h2 { margin-bottom: .8rem; }
 .link-box { border-radius: 12px; padding: .3rem .3rem .3rem .2rem; margin: 0 0 .75rem; background: var(--hover); }
 body.biz .link-box input.copy { flex: 1; min-width: 0; border: 0; background: transparent; box-shadow: none; padding: .35rem .5rem; font: .8rem var(--code); color: var(--ink); text-overflow: ellipsis; }

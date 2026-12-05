@@ -959,7 +959,7 @@ test("the connector: an assistant reads and proposes over MCP, and only a person
   await signIn();
   assert.match(await (await get("/business", "business")).text(), /Waiting for you/);
   let page = await (await get(reviewPath, "business")).text();
-  assert.match(page, /Nothing has been sent\./);
+  assert.match(page, /Not sent yet\./);
   assert.match(page, /Drafted from the call notes/);
   assert.match(page, /The client answers/);
   assert.match(page, /Send to the client/);
@@ -1023,7 +1023,7 @@ test("the connector: an assistant reads and proposes over MCP, and only a person
   review = new URL(change.structuredContent.reviewUrl).pathname;
   assert.match(await (await get(review, "business")).text(), /Send the change order/);
   assert.equal((await post(`${review}/dismiss`, {}, "business")).headers.get("location"), "/business");
-  assert.match(await (await get(review, "business")).text(), /This was dismissed\. Nothing was sent\./);
+  assert.match(await (await get(review, "business")).text(), /Dismissed, nothing was sent\./);
   assert.equal((await service.state(docId)).change, undefined);
   change = await tool("propose_revision", { documentId: docId, document: revised, note: "Floor plan added" });
   assert.match((await post(`${new URL(change.structuredContent.reviewUrl).pathname}/send`, {}, "business")).headers.get("location")!, /did=proposed-mailed/);

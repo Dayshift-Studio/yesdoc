@@ -655,14 +655,14 @@ export function proposedPage(options: {
   plainRead?: string;
 }): Html {
   const { proposal, doc, view, changed } = options;
-  const what = { new: "a new document", revise: "a revision", change: "a change order" }[proposal.kind];
+  const what = { new: "a new agreement", revise: "a revision", change: "a change order" }[proposal.kind];
   const send = { new: "Send to the client", revise: "Send the revision", change: "Send the change order" }[proposal.kind];
   const waiting = proposal.status === "waiting";
   const blocked = options.problems.length > 0 || (changed !== undefined && changed.length === 0);
   return html`<a class="back" href="${proposal.docId ? `/business/d/${proposal.docId}` : "/business"}">${backArrow} ${proposal.docId ? "The agreement it changes" : "Agreements"}</a>
-    <header class="page-head">
+    <header class="page-head slim">
       <div>
-        <p class="eyebrow"><span class="pill ${proposal.status === "waiting" ? "waiting" : proposal.status === "sent" ? "signed" : "open"}">${{ waiting: "Waiting for you", sent: "Sent", dismissed: "Dismissed" }[proposal.status]}</span><span>Your AI proposed ${what} ${ago(proposal.at)}</span></p>
+        <p class="eyebrow"><span class="pill ${proposal.status === "waiting" ? "waiting" : proposal.status === "sent" ? "signed" : "open"}">${{ waiting: "Waiting for you", sent: "Sent", dismissed: "Dismissed" }[proposal.status]}</span><span>Your AI proposed ${what} ${ago(proposal.at)}${waiting ? html`. Not sent yet${proposal.kind === "change" ? ": the signed version stands until the client signs the change" : ""}. ${options.mails ? "Send emails the client their link." : "Send gives you the link to share."}` : proposal.status === "dismissed" ? ". Dismissed, nothing was sent." : ""}</span></p>
         <h1>${proposal.input.title}</h1>
       </div>
       ${
@@ -675,27 +675,27 @@ export function proposedPage(options: {
       }
     </header>
     ${notice("error", options.error)}
-    ${
-      proposal.status === "sent"
-        ? html`<p class="notice ok">This was sent. <a href="/business/d/${proposal.sentDocId ?? proposal.docId}">Open the document</a>.</p>`
-        : proposal.status === "dismissed"
-          ? notice("info", "This was dismissed. Nothing was sent.")
-          : html`<p class="notice info"><strong>Nothing has been sent.</strong> Read it as the client will. ${proposal.kind === "change" ? "The signed version stands until the client signs the change. " : ""}${options.mails ? "When you send it, the client is emailed their link." : "When you send it, you get the link to share."}</p>`
-    }
-    ${options.moved && waiting ? notice("error", "The document changed after your assistant read it. Check what would change below before sending.") : ""}
     ${options.problems.length ? html`<div class="notice error"><strong>It can't be sent as it is:</strong><ul>${options.problems.map((problem) => html`<li>${problem}</li>`)}</ul></div>` : ""}
-    ${proposal.note ? html`<section class="card"><h2>${proposal.kind === "new" ? "Note" : "What the client is told"}</h2><p>${proposal.note}</p></section>` : ""}
-    ${
-      changed
-        ? html`<section class="card">
-            <h2>What would change</h2>
-            ${changed.length ? html`<ul>${changed.map((change) => html`<li>${change.say}</li>`)}</ul>` : html`<p>Nothing: this is the same as the document in force.</p>`}
-          </section>`
-        : ""
-    }
-    ${options.plainRead && doc ? plainReadSlot(options.plainRead, "sender") : ""}
-    ${doc?.form ? formBlock({ form: doc.form, signers: doc.signers, href: `/business/proposed/${proposal.id}/form.pdf`, who: "business" }) : ""}
-    ${doc && view ? html`${preview(doc, view.shown)}<p class="hint">${view.todo.length ? `The client has ${view.todo.length} ${view.todo.length === 1 ? "thing" : "things"} to answer before they can sign.` : "The client can sign without answering anything."}</p>` : ""}`;
+    ${options.moved && waiting ? notice("error", "The agreement changed after your AI read it. Check what would change, beside it, before sending.") : ""}
+    ${proposal.status === "sent" ? html`<p class="notice ok">This was sent. <a href="/business/d/${proposal.sentDocId ?? proposal.docId}">See where it stands</a>.</p>` : ""}
+    <div class="doc-grid lead">
+      <div class="doc-main">
+        ${doc?.form ? formBlock({ form: doc.form, signers: doc.signers, href: `/business/proposed/${proposal.id}/form.pdf`, who: "business" }) : ""}
+        ${doc && view ? html`${preview(doc, view.shown)}<p class="hint">${view.todo.length ? `The client has ${view.todo.length} ${view.todo.length === 1 ? "thing" : "things"} to answer before they can sign.` : "The client can sign without answering anything."}</p>` : ""}
+      </div>
+      <aside class="doc-rail">
+        ${
+          changed
+            ? html`<section class="card">
+                <h2>What would change</h2>
+                ${changed.length ? html`<ul>${changed.map((change) => html`<li>${change.say}</li>`)}</ul>` : html`<p>Nothing: this is the same as the agreement in force.</p>`}
+              </section>`
+            : ""
+        }
+        ${proposal.note ? html`<section class="card"><h2>${proposal.kind === "new" ? "Note" : "What the client is told"}</h2><p>${proposal.note}</p></section>` : ""}
+        ${options.plainRead && doc ? plainReadSlot(options.plainRead, "sender") : ""}
+      </aside>
+    </div>`;
 }
 
 /** What a form is for when it isn't a new document: a revision, or a change order to a signed one. */
