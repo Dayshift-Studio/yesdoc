@@ -517,7 +517,7 @@ export function createConnector(options: ConnectorOptions) {
   }
 
   /** A draft as the assistant reads it back: where it stands, what is missing, and what the person tried on the page. */
-  function draftSaid(draft: Draft, lead: string): ToolResult {
+  function draftSaid(draft: Draft, lead: string, withDocument = false): ToolResult {
     const shape = draftShape(draft.input, { date: today() });
     const { shown, todo } = previewDoc(shape.doc);
     const tried = previewDoc(shape.doc, draft.answers);
@@ -543,6 +543,8 @@ export function createConnector(options: ConnectorOptions) {
       changes: draft.lit,
       stillToSettle: shape.problems,
       leftOffThePage: shape.left,
+      // The parts with their ids, so the next edit_draft can name what it changes.
+      ...(withDocument ? { document: draft.input } : {}),
       ready: shape.problems.length === 0,
       ...(picked ? { triedOnThePage: draft.answers, ...(priced ? { triedTotalCents: tried.shown.totalCents } : {}) } : {}),
       ...(priced ? { totalCents: shown.totalCents, currency: shape.doc.currency } : {}),
@@ -705,7 +707,7 @@ export function createConnector(options: ConnectorOptions) {
         return say ? { ...done, structuredContent: { ...done.structuredContent, say } } : done;
       }
       case "read_draft":
-        return draftSaid(await draftOf(args.draftId, owner), "The draft as it stands.");
+        return draftSaid(await draftOf(args.draftId, owner), "The draft as it stands. `document` has every part, line and step with its id, for edit_draft.", true);
       case "add_from_words": {
         const draft = await draftOf(args.draftId, owner);
         if (!options.sketcher) return refused("This install can't read words into parts. Use edit_draft.");
@@ -726,7 +728,7 @@ export function createConnector(options: ConnectorOptions) {
         if (!(await drafts.save(draft.rev, next))) return refused("The draft changed while those words were read. Call it again.");
         const at = { date: today() };
         const say = sayBuilt(draftShape(draft.input, at).doc, draftShape(got.draft, at).doc);
-        const done = draftSaid(next, `Added from their words: ${keys.join(", ")}. Anything with an open slot still needs its number or wording from edit_draft.${say ? ` If you are talking out loud, say this as written: ${say}` : ""}`);
+        const done = draftSaid(next, `Added from their words: ${keys.join(", ")}. Anything with an open slot still needs its number or wording from edit_draft; \`document\` has the ids.${say ? ` If you are talking out loud, say this as written: ${say}` : ""}`, true);
         return { ...done, structuredContent: { ...done.structuredContent, say, heard } };
       }
       case "show_on_screen": {

@@ -168,21 +168,39 @@ export function factsOf(text: string): Facts {
   const rateSaid = /(\$\s?\d[\d,]*(?:\.\d\d)?)\s*(?:a|an|per|\/)\s*(hour|hr|day|week|month|walk|visit|session|lesson|class|guest|person|head|room|item)\b/i.exec(t);
   // A rate for changes ("changes at $95/hr") is not the price of the work.
   const rate = rateSaid && !/chang\w*[^.;]{0,40}$/i.test(t.slice(0, rateSaid.index)) ? rateSaid : null;
+  // An extra with its own price ("copywriting is an extra 600", "album for $450 extra"): that amount is not a package's.
+  const AMOUNT = String.raw`(\$\s?\d[\d,]*(?:\.\d\d)?k?|\b\d[\d,]*(?:\.\d\d)?k?)`;
+  const extraPriced =
+    new RegExp(String.raw`\b([A-Za-z][A-Za-z-]{2,20})\s+(?:is|as|for)\s+an?\s+(?:optional\s+)?(?:extra|add-?on|upgrade)\s+(?:of\s+|for\s+|at\s+)?${AMOUNT}`, "i").exec(t) ??
+    new RegExp(String.raw`\b([A-Za-z][A-Za-z-]{2,20})\s+(?:for|at|is)\s+(?:an?\s+)?${AMOUNT}\s+(?:extra|more|on top|as an?\s+(?:extra|add-?on|upgrade))\b`, "i").exec(t);
+  const extraAt = extraPriced ? extraPriced.index + extraPriced[0].lastIndexOf(extraPriced[2]!) : -1;
+  if (extraPriced && !/^(and|the|for|with|one|two|three|work|it|that|this)$/i.test(extraPriced[1]!)) {
+    const cents = money(extraPriced[2]!);
+    if (cents !== undefined && cents > 0) {
+      values.extra = extraPriced[1]!.toLowerCase();
+      values.extraPrice = cents;
+      take("extras", extraPriced);
+    }
+  }
+  const notExtra = (m: RegExpMatchArray) => values.extraPrice === undefined || m.index !== extraAt;
   // Every other amount, in order: a $ sign, or a number of 3+ digits not tied to %, days, hours or a year.
   const amounts = [...t.matchAll(/(\$\s?\d[\d,]*(?:\.\d\d)?k?|\b\d{1,3}(?:,\d{3})+\b|\b\d{3,}k?\b|\b\d{2,3}k\b)(?!\s*(%|percent|days?|weeks?|months?|years?|hours?|hrs?|sq|ft|m2|walks?|visits?|sessions?))/gi)]
     .filter((m) => !rateSaid || m.index !== rateSaid.index)
+    .filter(notExtra)
     .filter((m) => !isYear(m[1]!))
     .map((m) => money(m[1]!))
     .filter((cents): cents is number => cents !== undefined && cents >= 1000);
   // What each price is for: "2500 for 6 hours, 4000 for full day, 6000 with a second shooter", or "basic at $900".
   const pricedAt = [...t.matchAll(/(\$\s?\d[\d,]*(?:\.\d\d)?k?|\b\d{1,3}(?:,\d{3})+\b|\b\d{3,}k?\b|\b\d{2,3}k\b)(?!\s*(%|percent|days?|weeks?|months?|years?|hours?|hrs?|sq|ft|m2|walks?|visits?|sessions?))/gi)]
-    .filter((m) => (money(m[1]!) ?? 0) >= 1000 && !isYear(m[1]!) && (!rateSaid || m.index !== rateSaid.index));
+    .filter((m) => (money(m[1]!) ?? 0) >= 1000 && !isYear(m[1]!) && (!rateSaid || m.index !== rateSaid.index) && notExtra(m));
   const names = pricedAt.map((m) => {
     const after = /^\s*(?:for|with|gets?|includes?|buys?)\s+([^,.;$]{2,40})/i.exec(t.slice(m.index! + m[0].length));
     const before = /(?:^|[,.;:]\s*|\band\s+)([A-Za-z][^,.;:$]{1,30}?)\s*(?:for|at|is|costs?|:|-|–|=)\s*$/i.exec(t.slice(Math.max(0, m.index! - 40), m.index));
     // "Basic $1,200, Standard $2,000": a short capitalised name right before the price.
     const named = /(?:^|[,.;:]\s*|\band\s+)([A-Z][A-Za-z-]*(?:\s+[A-Za-z-]+){0,2})\s*$/.exec(t.slice(Math.max(0, m.index! - 30), m.index));
-    const said = (after?.[1] ?? before?.[1] ?? named?.[1])?.trim().replace(/^(?:a|an|the|and)\s+/i, "").replace(/\s+(?:and|or|then)$/i, "");
+    // "the full rebuild for 5800 with online booking": the name is before; what follows "with" is what it includes.
+    const withAfter = after && /^\s*with\b/i.test(t.slice(m.index! + m[0].length));
+    const said = ((withAfter && before ? before[1] : undefined) ?? after?.[1] ?? before?.[1] ?? named?.[1])?.trim().replace(/^(?:(?:a|an|the|and|or)\s+)+/i, "").replace(/\s+(?:and|or|then)$/i, "");
     return said && said.split(/\s+/).length <= 6 && !/^(?:packages?|options?|tiers?|plans?|price|quote|it|that|which)$/i.test(said) ? said : "";
   });
   if (pricedAt.length >= 2 && names.some(Boolean)) values.names = names;
@@ -279,7 +297,7 @@ export function factsOf(text: string): Facts {
   const provides = take("client", /\b(?:they|client|you)\s+(?:need to|must|will|have to)\s+([a-z][^,.;]{3,60})/i.exec(t));
   if (provides) values.provides = provides[1]!.trim();
   const extra = /\b(?:an?\s+)?(?:optional\s+)?([a-z][a-z-]{2,20})\s+as\s+an?\s+(?:extra|add-?on|option|upgrade)\b/i.exec(t) ?? /\b(?:optional|add-?on|extra)\s+([a-z][a-z-]{2,20})\b/i.exec(t);
-  if (extra && !/^(and|the|for|with|one|two|three|work)$/i.test(extra[1]!)) {
+  if (values.extra === undefined && extra && !/^(and|the|for|with|one|two|three|work)$/i.test(extra[1]!)) {
     values.extra = extra[1]!.toLowerCase();
     take("extras", extra);
   }

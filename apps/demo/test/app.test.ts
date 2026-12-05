@@ -1560,6 +1560,8 @@ test("an agreement built live beside the chat: small moves, a page that redraws,
   assert.deepEqual(read.structuredContent.triedOnThePage, { group: { frame: "steel" } });
   assert.equal(read.structuredContent.triedTotalCents, 1250000);
   assert.match(read.content[0].text, /trying/);
+  // The draft comes back with its ids, so the next edit can name what it changes.
+  assert.ok(read.structuredContent.document.parts.some((part: { id: string }) => part.id));
   // A pick the draft has no room for is not kept.
   await post(`/live/${draftId}/tried`, { picked: "1", "group.frame": "gold" });
   assert.deepEqual((await tool("read_draft", { draftId })).structuredContent.triedOnThePage, undefined);
