@@ -92,6 +92,17 @@ async function start(t: { after(fn: () => unknown): void }, options: { demo?: bo
   return { base, get, post, signIn, mailer, service, store, clock, lastCode };
 }
 
+/** Where a press that leaves for the assistant goes: its own page, which moves on by itself (and is
+ * never a redirect, so a browser's form-action rule can't drop it on the way). */
+async function leftFor(response: Response): Promise<string> {
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("location"), null);
+  const text = await response.text();
+  const to = /<meta http-equiv="refresh" content="0;url=([^"]+)">/.exec(text)![1]!.replaceAll("&amp;", "&");
+  assert.ok(text.includes(`href="${to.replaceAll("&", "&amp;")}"`));
+  return to;
+}
+
 const sample = () => ({ ...sampleFields("2026-12-01"), note: "First proposal", send: "1" });
 const docIdOf = (response: Response) => /\/business\/d\/([\w-]{22})/.exec(response.headers.get("location") ?? "")![1]!;
 
@@ -1208,7 +1219,7 @@ test("an assistant connects by OAuth and then speaks for the business that allow
   assert.match(page, /<strong>Claude<\/strong> is asking/);
   assert.match(page, /dana@example\.com/);
   assert.match(page, /It cannot send anything to a client/);
-  assert.match(consent.headers.get("content-security-policy")!, /form-action 'self' https:\/\/assistant\.example;/);
+  assert.match(consent.headers.get("content-security-policy")!, /form-action 'self';/);
 
   // A request for an address the assistant never registered is not sent anywhere.
   const elsewhere = new URLSearchParams(ask);
@@ -1222,10 +1233,10 @@ test("an assistant connects by OAuth and then speaks for the business that allow
   assert.match((await fetch(`${base}/oauth/authorize?${bare}`, { headers: { cookie: dana.cookie }, redirect: "manual" })).headers.get("location")!, /^https:\/\/assistant\.example\/callback\?error=invalid_request/);
   // Nobody signed out can press Allow, and "Don't allow" says so to the assistant.
   assert.equal((await form("/oauth/authorize", { ...Object.fromEntries(ask), answer: "allow" })).status, 403);
-  assert.match((await form("/oauth/authorize", { ...Object.fromEntries(ask), answer: "deny" }, dana.cookie)).headers.get("location")!, /error=access_denied/);
+  assert.match(await leftFor(await form("/oauth/authorize", { ...Object.fromEntries(ask), answer: "deny" }, dana.cookie)), /error=access_denied/);
 
   const allow = async (cookie: string) => {
-    const allowed = new URL((await form("/oauth/authorize", { ...Object.fromEntries(ask), answer: "allow" }, cookie)).headers.get("location")!);
+    const allowed = new URL(await leftFor(await form("/oauth/authorize", { ...Object.fromEntries(ask), answer: "allow" }, cookie)));
     assert.equal(allowed.origin + allowed.pathname, redirectUri);
     assert.equal(allowed.searchParams.get("state"), "st4te");
     assert.equal(allowed.searchParams.get("iss"), base);
@@ -1823,13 +1834,14 @@ test("connecting an assistant while signed out is one code: the page names it an
   const page = await asked.text();
   assert.match(page, /name="allowing" value="1"/);
   assert.match(page, /sends you back to <strong>chat\.example<\/strong>/);
-  // The press leaves for the assistant, so the page policy lets this one form go there.
-  assert.match(asked.headers.get("content-security-policy")!, /form-action 'self' https:\/\/chat\.example;/);
+  // Every press posts to this site only: going on to the assistant is a page of ours, not a redirect.
+  assert.match(asked.headers.get("content-security-policy")!, /form-action 'self';/);
   const code = /(\d{3}) (\d{3}) is your YesDoc code/.exec(mailer.sent.at(-1)!.subject)!.slice(1).join("");
   const done = await form("/business/signin", { email: "dana@example.com", code, allowing: "1" }, next);
-  const back = new URL(done.headers.get("location")!);
+  const back = new URL(await leftFor(done));
   assert.equal(`${back.origin}${back.pathname}`, redirectUri);
   assert.equal(back.searchParams.get("state"), "s1");
+  assert.match(done.headers.getSetCookie().join(";"), /yesdoc_business=/);
   const token = (await (await form("/oauth/token", { grant_type: "authorization_code", client_id: client.client_id, code: back.searchParams.get("code")!, redirect_uri: redirectUri, code_verifier: verifier })).json()) as { access_token: string };
   const listed = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token.access_token}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_documents", arguments: {} } }) });
   assert.equal(listed.status, 200);
@@ -1906,10 +1918,10 @@ test("an assistant connects with no account; the email confirmed at Send makes t
     const text = await page.text();
     assert.match(text, /Connect Claude to YesDoc/);
     assert.match(text, /No account needed yet/);
-    assert.match(page.headers.get("content-security-policy")!, /form-action 'self' https:\/\/chat\.example;/);
+    assert.match(page.headers.get("content-security-policy")!, /form-action 'self';/);
     // Only the guest answer works signed out: "allow" still needs an account.
     assert.equal((await form("/oauth/authorize", { ...ask, answer: "allow" })).status, 403);
-    const back = new URL((await form("/oauth/authorize", { ...ask, answer: "guest" })).headers.get("location")!);
+    const back = new URL(await leftFor(await form("/oauth/authorize", { ...ask, answer: "guest" })));
     assert.equal(back.searchParams.get("state"), "s");
     const token = (await (await form("/oauth/token", { grant_type: "authorization_code", client_id: client.client_id, code: back.searchParams.get("code")!, redirect_uri: redirectUri, code_verifier: verifier })).json()) as { access_token: string };
     return async (name: string, args: unknown = {}) => (((await (await json("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, { authorization: `Bearer ${token.access_token}` })).json()) as any).result);

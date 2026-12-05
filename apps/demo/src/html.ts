@@ -73,6 +73,8 @@ export type PageOptions = {
   bare?: boolean;
   /** The address of the page, so the business side's menu can mark where you are. */
   path?: string;
+  /** Moves on to this address by itself once drawn (meta refresh). */
+  goTo?: string;
 };
 
 /** The signed-in business side's menu. Each entry is marked when the page is its own or under it. */
@@ -127,6 +129,7 @@ export function page(options: PageOptions): string {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 ${options.index ? html`<link rel="alternate" type="text/markdown" href="/llms.txt" title="For AI agents">` : html`<meta name="robots" content="noindex">`}
 <meta name="referrer" content="no-referrer">
+${options.goTo ? html`<meta http-equiv="refresh" content="0;url=${options.goTo}">` : ""}
 <title>${options.title} · yesdoc</title>
 <link rel="preload" href="/static/bricolage.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/martianmono.woff2" as="font" type="font/woff2" crossorigin>

@@ -458,6 +458,14 @@ export function connectGuest(options: { name: string; backTo: string; fields: [s
   </section>`;
 }
 
+/** On the way back to the assistant, in case the browser doesn't move on by itself. */
+export function backTo(name: string, host: string, to: string): Html {
+  return html`<section class="card narrow auth">
+    <h1>Back to ${name}…</h1>
+    <p class="sub">If nothing happens, <a href="${to}">go back to ${host}</a>.</p>
+  </section>`;
+}
+
 export type AssistantRow = { grant: string; clientName: string; since: string };
 
 /** How long ago, said the short way: "just now", "4 min ago", "3 h ago", "Dec 1". The exact time is on hover. */
