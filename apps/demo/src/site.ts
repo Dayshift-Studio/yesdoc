@@ -434,7 +434,7 @@ function proofSection(): Html {
     <div class="wrap three">
       <div>
         <h3>Sealed at every step</h3>
-        <p>Each version that is signed, each change order, invoice and receipt gets its own tamper-evident PDF. Both sides keep a copy.</p>
+        <p>Each version that is signed, each change order, invoice and receipt gets its own tamper-evident PDF. Both sides keep a copy. <a href="/trust">How it meets e-signature law</a>.</p>
       </div>
       <div>
         <h3>Check it yourself</h3>
@@ -551,6 +551,7 @@ ${startSection(facts)}
     <nav aria-label="Footer">
       <a href="/guides">Guides</a>
       <a href="/business">Sign in</a>
+      <a href="/trust">Why it holds up</a>
       <a href="/check">Check a sealed PDF</a>
       <a href="/llms.txt">llms.txt</a>
       <a href="${REPO}">Source</a>

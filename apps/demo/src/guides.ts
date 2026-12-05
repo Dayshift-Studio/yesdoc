@@ -214,6 +214,7 @@ ${options.body}
     <nav aria-label="Footer">
       <a href="/guides">Guides</a>
       <a href="/business">Sign in</a>
+      <a href="/trust">Why it holds up</a>
       <a href="/check">Check a sealed PDF</a>
       <a href="/llms.txt">llms.txt</a>
       <a href="${REPO}">Source</a>

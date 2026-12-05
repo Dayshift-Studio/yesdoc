@@ -394,6 +394,9 @@ button.wish-button:hover { background: var(--ink); color: #fff; }
 .guide .crumb { font-size: .95rem; color: var(--soft); margin-bottom: 1.25rem; }
 .guide ul, .guide ol { padding-left: 1.3rem; margin: 0 0 1em; }
 .guide li { margin-bottom: .55rem; }
+.guide .trust-map dt { font-weight: 700; font-size: 1.1rem; letter-spacing: -.01em; margin-top: 1.5rem; }
+.guide .trust-map dd { margin: .35rem 0 0; }
+.guide .hash { overflow-wrap: anywhere; font-size: .85em; }
 .guide .prompt { margin-top: 2rem; }
 .guide .more { margin-top: 3rem; color: var(--soft); }
 .guide-list { list-style: none; padding: 0 !important; margin-top: 2rem !important; }
