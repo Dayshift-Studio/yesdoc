@@ -133,10 +133,11 @@ export async function pullSite(raw: string, o: { reader?: SiteReader; fetch: typ
   const url = fetchable(raw);
   if (o.reader && url) {
     try {
-      return await brandFromReading(await o.reader(url), o);
-    } catch {
-      // The browser couldn't open it: the HTML still knows something.
+      return { ...(await brandFromReading(await o.reader(url), o)), via: "browser" };
+    } catch (problem) {
+      // The browser couldn't open it: the HTML still knows something. Say why in the log.
+      console.warn(`brand: the browser couldn't read ${url.hostname}, reading its HTML instead:`, problem instanceof Error ? problem.message : problem);
     }
   }
-  return pullWebsite(raw, o);
+  return { ...(await pullWebsite(raw, o)), via: "html" };
 }
