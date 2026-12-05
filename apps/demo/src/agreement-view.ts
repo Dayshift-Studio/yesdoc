@@ -256,9 +256,10 @@ input.qty { width: 70px; }
 .totals { margin: 12px 0 0 auto; max-width: 260px; font-variant-numeric: tabular-nums; }
 .totals div { display: flex; justify-content: space-between; gap: 16px; padding: 2px 0; }
 .totals .total { border-top: 2px solid currentColor; margin-top: 4px; padding-top: 6px; font-weight: 700; font-size: 16px; }
-.note { margin: 4px 0 8px; padding: 2px 0 2px 10px; font-size: 12.5px; line-height: 1.4; border-left: 2px solid var(--color-border-secondary, light-dark(#c9c4b6, #55554f)); color: var(--color-text-secondary, light-dark(#4d5361, #b9b8b2)); }
-.note.attention { border-left-color: var(--color-border-warning, #d9a441); color: inherit; }
-.note .who { display: block; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 1px; }
+/* The reader's own assistant's notes stand apart from the agreement, in its own colour, as on the signer's page. */
+.note { margin: 4px 0 8px; padding: 7px 9px; font-size: 12.5px; line-height: 1.4; color: inherit; background: light-dark(#f3f0fb, #29253a); border: 1px dashed light-dark(#b9aee0, #5a4f80); border-left: 3px solid light-dark(#b9aee0, #5a4f80); border-radius: 8px; }
+.note.attention { border-left-color: light-dark(#4a3a8c, #b9aee0); }
+.note .who { display: block; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 2px; color: light-dark(#4a3a8c, #c9bff0); }
 .note .on { font-weight: 600; }
 .note p { margin: 0; }
 /* On a wide card the notes sit in the margin beside their part, like comments. */
@@ -272,6 +273,11 @@ button[disabled] { opacity: .45; cursor: default; }
 /* The sender's brand: their logo at the head, their colour on the rule and the main buttons. */
 .branded .head { border-bottom-color: var(--brand-accent); }
 .branded button:not(.plain) { color: var(--brand-on-accent); background: var(--brand-accent); }
+/* What is picked, answered and totalled wears the brand's colour too, so the agreement reads as theirs. */
+.branded .row:has(input:checked) { background: color-mix(in srgb, var(--brand-accent) 7%, transparent); box-shadow: inset 3px 0 0 var(--brand-accent); padding-left: 10px; padding-right: 8px; border-radius: 4px; }
+.branded .card.on { border-color: var(--brand-accent); box-shadow: inset 0 0 0 1px var(--brand-accent); background: color-mix(in srgb, var(--brand-accent) 6%, transparent); }
+.branded .ask.done { border-left-color: var(--brand-accent); }
+.branded .totals .total, .branded .signing { border-top-color: var(--brand-accent); }
 .letterhead { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; font-weight: 600; }
 .letterhead.band { padding: 12px 14px; border-radius: var(--border-radius-md, 8px); }
 .letterhead img { display: block; object-fit: contain; object-position: left center; }
@@ -391,7 +397,7 @@ const SCRIPT = `
     if (!Array.isArray(list)) return box;
     list.forEach(function (one) {
       var note = el("div", "note" + (one.flag === "attention" ? " attention" : ""));
-      note.appendChild(el("span", "who", one.flag === "attention" ? "Look at this" : "Note"));
+      note.appendChild(el("span", "who", one.flag === "attention" ? "Your AI · look at this" : "Your AI"));
       var words = el("p");
       if (about) words.appendChild(el("span", "on", about + ": "));
       words.appendChild(document.createTextNode(one.note));
