@@ -285,7 +285,7 @@ export function createApp(options: AppOptions) {
   /** `account` is the business signed in, if any. */
   type Ctx = { req: IncomingMessage; res: ServerResponse; url: URL; signedIn: boolean; account?: string };
 
-  function send(ctx: Ctx, status: number, type: string, body: string | Uint8Array, extra: Record<string, string> = {}) {
+  function send(ctx: Ctx, status: number, type: string, body: string | Uint8Array, extra: Record<string, string | string[]> = {}) {
     ctx.res.writeHead(status, { ...HEADERS, "Content-Type": type, ...extra });
     ctx.res.end(ctx.req.method === "HEAD" ? undefined : body);
   }
@@ -1661,6 +1661,13 @@ export function createApp(options: AppOptions) {
   async function speaksFor(account: string): Promise<string> {
     return (await options.accounts?.get(account))?.mergedInto ?? account;
   }
+  /** Leaves for the assistant after a press. Browsers hold a form's whole redirect chain to the
+   * page's form-action, and an assistant's callback often redirects again to a host we can't know
+   * (Grok's does), so a 303 straight there can be dropped silently: the button "does nothing".
+   * Instead the press lands on our own page, which moves on by itself, with a link as well. */
+  function leaveFor(ctx: Ctx, to: string, name: string, extra: Record<string, string | string[]> = {}) {
+    send(ctx, 200, "text/html; charset=utf-8", page({ title: `Back to ${name}`, side: "business", bare: true, demo: options.demo, goTo: to, body: views.backTo(name, new URL(to).host, to) }), extra);
+  }
   /** Signs in and goes on to where they were headed. `allowing`: they signed in on a page that
    * named the assistant asking to connect and said signing in allows it, so it is allowed. */
   async function signedInAs(ctx: Ctx, account: string, allowing = false) {
@@ -1669,7 +1676,7 @@ export function createApp(options: AppOptions) {
     if (!next) return redirect(ctx, "/business", sessionCookie(account));
     const cookies = { "Set-Cookie": [sessionCookie(account)["Set-Cookie"], nextCookie("")] };
     const connecting = allowing ? await connectingOf(ctx) : undefined;
-    if (connecting && oauth) return redirect(ctx, await oauth.approve(connecting, account), cookies);
+    if (connecting && oauth) return leaveFor(ctx, await oauth.approve(connecting, account), connecting.client.name, cookies);
     redirect(ctx, next, cookies);
   }
 
@@ -1727,35 +1734,32 @@ export function createApp(options: AppOptions) {
     if ("problem" in read_) return show(ctx, 400, { title: "Not connected", side: "business", body: views.message("Not connected", read_.problem, { href: "/business", label: "Back to agreements" }) });
     if ("redirect" in read_) return redirect(ctx, read_.redirect);
     const request: ConnectRequest = read_.request;
-    // The press sends the browser on to the assistant, which the page policy must allow for this one page.
-    const csp = HEADERS["Content-Security-Policy"].replace("form-action 'self'", `form-action 'self' ${new URL(request.redirectUri).origin}`);
     if (!ctx.account) {
       // Signed out: connect at once, as a guest. Nothing is asked until the person sends something,
       // when the email they confirm makes their account, or joins the one they have.
       if (press) {
         const id = randomBytes(16).toString("base64url");
         await accounts!.ensure({ id, email: `${GUEST}${id}`, createdAt: now().toISOString() });
-        return redirect(ctx, await auth.approve(request, id));
+        return leaveFor(ctx, await auth.approve(request, id), request.client.name);
       }
       const fields = ["client_id", "redirect_uri", "response_type", "state", "code_challenge", "code_challenge_method", "resource", "scope"].flatMap((name) => (params.has(name) ? [[name, params.get(name)!] as [string, string]] : []));
       return show(
         ctx,
         200,
         { title: `Connect ${request.client.name}`, side: "business", body: views.connectGuest({ name: request.client.name, backTo: new URL(request.redirectUri).host, fields }) },
-        { "Content-Security-Policy": csp, "Set-Cookie": nextCookie(`/oauth/authorize?${ctx.url.searchParams}`.slice(0, 2500)) },
+        { "Set-Cookie": nextCookie(`/oauth/authorize?${ctx.url.searchParams}`.slice(0, 2500)) },
       );
     }
-    if (press) return redirect(ctx, params.get("answer") === "allow" ? await auth.approve(request, ctx.account) : auth.deny(request));
+    if (press) return leaveFor(ctx, params.get("answer") === "allow" ? await auth.approve(request, ctx.account) : auth.deny(request), request.client.name);
     const as = ctx.account === OWNER ? undefined : (await options.accounts?.get(ctx.account))?.email;
     const fields = ["client_id", "redirect_uri", "response_type", "state", "code_challenge", "code_challenge_method", "resource", "scope"].flatMap((name) => (params.has(name) ? [[name, params.get(name)!] as [string, string]] : []));
-    show(ctx, 200, { title: "Connect an assistant", side: "business", body: views.connectAssistant({ name: request.client.name, backTo: new URL(request.redirectUri).host, as, fields }) }, { "Content-Security-Policy": csp });
+    show(ctx, 200, { title: "Connect an assistant", side: "business", body: views.connectAssistant({ name: request.client.name, backTo: new URL(request.redirectUri).host, as, fields }) });
   }
 
   /** The sign-in page. On the way to connecting an assistant it says which one, and that
    * signing in allows it, so the code is the one step; the page may then leave for the assistant. */
   async function signInPage(ctx: Ctx, status: number, said: { error?: string; sentTo?: string; demoLink?: string; demoCode?: string } = {}) {
     const connecting = options.accounts ? await connectingOf(ctx) : undefined;
-    const extra: Record<string, string> = connecting ? { "Content-Security-Policy": HEADERS["Content-Security-Policy"].replace("form-action 'self'", `form-action 'self' ${new URL(connecting.redirectUri).origin}`) } : {};
     const headedTo = nextOf(ctx);
     show(
       ctx,
@@ -1770,7 +1774,6 @@ export function createApp(options: AppOptions) {
           sending: headedTo.startsWith("/business/proposed/") || headedTo.startsWith("/live/"),
         }),
       },
-      extra,
     );
   }
 
