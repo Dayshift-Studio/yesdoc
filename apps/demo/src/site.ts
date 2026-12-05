@@ -443,10 +443,10 @@ function startSection({ publicUrl, openSend }: SiteFacts): Html {
   const prompt = `Read ${publicUrl}/llms.txt, then make me a short test agreement with yesdoc for the kind of work I do, and send it to my own email so I can sign it myself. Ask me what you need first.`;
   return html`<section class="section start" id="start">
     <div class="wrap">
-      <h2>Try one on yourself, from the chat you already have open.</h2>
+      <h2>Send yourself an agreement from the chat you already have open.</h2>
       ${
         openSend
-          ? html`<p>No signup. Paste this into whatever AI or agent you use. It writes you an agreement and it lands in your own inbox, for you to open, answer and sign the way a client would. Nobody else gets anything.</p>
+          ? html`<p>No signup. Paste this into whatever AI or agent you use. It writes you an agreement and it lands in your own inbox, for you to open, answer and sign the way a client would.</p>
               <div class="prompt">
                 <p data-prompt>${prompt}</p>
                 <button type="button" data-copy>Copy the prompt</button>
@@ -481,7 +481,7 @@ export function sitePage(facts: SiteFacts): string {
 <title>YesDoc: less back and forth, more yes</title>
 <meta name="description" content="${description}">
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#1c2233">
+<meta name="theme-color" content="#ffffff">
 <meta property="og:type" content="website">
 <meta property="og:title" content="YesDoc: less back and forth, more yes">
 <meta property="og:description" content="${description}">
@@ -518,7 +518,7 @@ ${
       <div class="pitch">
         <p><strong class="wordmark">YesDoc</strong> turns an agreement into one live link. A person or an agent can write it, read it and fill it in, in whatever chat or agent they already use, or in a browser. A person signs it, or their agent does within limits they set. After signing, the same link carries the change orders, the invoices and what is due next.</p>
         <p class="ctas">
-          <a class="cta" href="#start">Try one on yourself</a>
+          <a class="cta" href="#start">Send yourself one</a>
         </p>
       </div>
     </div>
