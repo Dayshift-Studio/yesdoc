@@ -292,7 +292,7 @@ export function createApp(options: AppOptions) {
   };
 
   /** `account` is the business signed in, if any. */
-  type Ctx = { req: IncomingMessage; res: ServerResponse; url: URL; signedIn: boolean; account?: string };
+  type Ctx = { req: IncomingMessage; res: ServerResponse; url: URL; signedIn: boolean; account?: string; /** The signed-in address, on the business side. */ email?: string };
 
   function send(ctx: Ctx, status: number, type: string, body: string | Uint8Array, extra: Record<string, string | string[]> = {}) {
     ctx.res.writeHead(status, { ...HEADERS, "Content-Type": type, ...extra });
@@ -300,7 +300,7 @@ export function createApp(options: AppOptions) {
   }
 
   function show(ctx: Ctx, status: number, options_: Omit<PageOptions, "demo" | "signedIn">, extra: Record<string, string> = {}) {
-    send(ctx, status, "text/html; charset=utf-8", page({ ...options_, demo: options.demo, signedIn: ctx.signedIn, path: ctx.url.pathname }), extra);
+    send(ctx, status, "text/html; charset=utf-8", page({ ...options_, demo: options.demo, signedIn: ctx.signedIn, path: ctx.url.pathname, who: ctx.email }), extra);
   }
 
   // What the reader has seen, kept in their browser per document as two
@@ -1532,7 +1532,21 @@ export function createApp(options: AppOptions) {
       }
     }
     const waiting = (await proposals.waiting(50, ctx.account!)).map((proposal) => ({ id: proposal.id, kind: KIND[proposal.kind], title: proposal.input.title, at: proposal.at }));
-    show(ctx, 200, { title: "Agreements", side: "business", wide: true, body: views.businessList(rows, broken, waiting, connectorOn, oauth ? { mcpUrl: oauth.resource, grants: await oauth.grants(ctx.account!), done: ctx.url.searchParams.get("did") === "disconnected" } : undefined, ctx.url.searchParams.get("show") ?? "") });
+    show(ctx, 200, { title: "Agreements", side: "business", wide: true, body: views.businessList(rows, broken, waiting, ctx.url.searchParams.get("show") ?? "") });
+  }
+
+  async function accountPage(ctx: Ctx) {
+    show(ctx, 200, {
+      title: "Account",
+      side: "business",
+      body: views.account({
+        email: ctx.email,
+        mcpUrl: oauth?.resource,
+        grants: oauth ? await oauth.grants(ctx.account!) : [],
+        done: ctx.url.searchParams.get("did") === "disconnected",
+        connectorKey: !oauth && Boolean(options.connectorKey),
+      }),
+    });
   }
 
   async function startFields(account: string): Promise<Fields> {
@@ -2657,7 +2671,7 @@ export function createApp(options: AppOptions) {
       if ((m = at("/business/assistants/([A-Za-z0-9_-]{8,40})/disconnect")) && method === "POST" && oauth) {
         await form(ctx);
         await oauth.endGrant(ctx.account!, m[1]!);
-        return redirect(ctx, "/business?did=disconnected");
+        return redirect(ctx, "/business/account?did=disconnected");
       }
       if ((m = at(`/business/proposed/(${DOC_ID})`)) && method === "GET") return proposedPage(ctx, m[1]!);
       if ((m = at(`/business/proposed/(${DOC_ID})/form\\.pdf`)) && method === "GET") {
@@ -2666,6 +2680,7 @@ export function createApp(options: AppOptions) {
         if (!doc.form) throw new HttpError(404, "This proposal is not on an uploaded form.");
         return pdf(ctx, await markedForm(doc), doc.form.name ?? doc.title);
       }
+      if (path === "/business/account" && method === "GET") return accountPage(ctx);
       if (path === "/business/brand" && method === "GET") return brandPage(ctx);
       if (path === "/business/brand" && method === "POST") return brandStep(ctx);
       if (path === "/business/brand/file" && method === "POST") return brandFile(ctx);
@@ -2717,6 +2732,11 @@ export function createApp(options: AppOptions) {
     const url = new URL(req.url ?? "/", "http://host");
     const account = accountOf(req);
     const ctx: Ctx = { req, res, url, signedIn: Boolean(account), account };
+    // The business side names who is signed in, at the foot of its menu.
+    if (account && account !== OWNER && url.pathname.startsWith("/business")) {
+      const email = (await options.accounts?.get(account).catch(() => undefined))?.email;
+      if (email && !email.startsWith(GUEST)) ctx.email = email;
+    }
     const side = url.pathname.startsWith("/business") ? "business" : url.pathname.startsWith("/d/") ? "signer" : "public";
     const sorry = (status: number, title: string, text: string) => {
       if (res.headersSent) return res.end();

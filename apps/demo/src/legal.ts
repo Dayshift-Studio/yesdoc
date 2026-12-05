@@ -41,7 +41,7 @@ export function privacyPage(facts: SiteFacts, contact: Contact): string {
       <li><strong>If you send agreements:</strong> your email address (to sign you in), the agreements you or your assistant write, the forms you upload, and the record of each one: who it went to, when it was opened, answered, signed and changed.</li>
       <li><strong>If you sign:</strong> your name and email address as the sender gave them, your answers, the name you type and the mark you draw as your signature, the one-time codes we email you (stored only as a scrambled check), and the time, IP address and browser of each signature. These go into the signing record so the signature can be proved later.</li>
       <li><strong>Notes from your own assistant:</strong> if your AI assistant leaves notes on an agreement for you, they are kept with a private link only you hold. The sender never sees them, and they are not part of what is signed.</li>
-      <li><strong>Assistants you connect:</strong> when you connect Claude, ChatGPT or another assistant, we keep the connection and the tokens it uses, until you disconnect it from your documents page.</li>
+      <li><strong>Assistants you connect:</strong> when you connect Claude, ChatGPT or another assistant, we keep the connection and the tokens it uses, until you disconnect it from your Account page.</li>
     </ul>
     <p>We don't read your chats. An assistant only sends us what it passes to YesDoc's tools, such as an agreement it wrote or a form you attached.</p>
 
@@ -65,7 +65,7 @@ export function privacyPage(facts: SiteFacts, contact: Contact): string {
     <p>Signed agreements and their records are kept for as long as the sender's account exists, because they are the proof of what was agreed. Sign-in links and codes stop working after a short time. Ask us and we will delete your account and the agreements you sent. Records of agreements you signed for someone else are theirs to keep as proof, but we will remove your details from anything that was never signed.</p>
 
     <h2>Your choices</h2>
-    <p>You can disconnect an assistant at any time from your documents page. To see, correct or delete what we hold about you, write to ${write(contact)}. We answer within 30 days.</p>
+    <p>You can disconnect an assistant at any time from your Account page. To see, correct or delete what we hold about you, write to ${write(contact)}. We answer within 30 days.</p>
 
     <h2>Children</h2>
     <p>YesDoc is for adults making agreements. It is not meant for children under 13.</p>
@@ -129,7 +129,7 @@ export function supportPage(facts: SiteFacts, contact: Contact): string {
     <h3>How do I connect Claude or ChatGPT?</h3>
     <p>To send agreements, add a custom connector with the address <code>${facts.publicUrl}/mcp</code> and sign in when asked. To have your assistant read an agreement you were sent, use <code>${facts.publicUrl}/mcp/reader</code>, or press Open in Claude on the agreement.</p>
     <h3>How do I disconnect an assistant?</h3>
-    <p>Sign in, and press Disconnect beside it on your documents page.</p>
+    <p>Sign in, and press Disconnect beside it on your Account page.</p>
     <h3>How do I check a signed PDF?</h3>
     <p>Drop it into <a href="/check">the checker</a>. It tells you whether the PDF is exactly what was signed.</p>
     <h3>How do I delete my account?</h3>

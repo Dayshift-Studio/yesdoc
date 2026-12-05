@@ -1276,13 +1276,16 @@ test("an assistant connects by OAuth and then speaks for the business that allow
   assert.equal((await trade({ grant_type: "refresh_token", refresh_token: first.body.refresh_token })).body.error, "invalid_grant");
   assert.equal((await call(second.body.access_token, "list_documents")).status, 200);
 
-  // Dana sees the assistant on the documents page and can disconnect it. Lee cannot.
-  const list = await (await fetch(`${base}/business`, { headers: { cookie: dana.cookie } })).text();
+  // Dana sees the assistant on her Account page, under her own address, and can disconnect it. Lee cannot.
+  const list = await (await fetch(`${base}/business/account`, { headers: { cookie: dana.cookie } })).text();
   const disconnect = /\/business\/assistants\/[\w-]+\/disconnect/.exec(list)![0];
-  assert.match(list, /<strong>Claude<\/strong> <span class="hint">connected/);
+  assert.match(list, /<strong>Claude<\/strong><span class="row-sub">Connected/);
+  assert.match(list, /class="acct-id">\s*<strong>dana@/);
+  assert.match(await (await fetch(`${base}/business`, { headers: { cookie: dana.cookie } })).text(), /class="acct-name"><strong>dana@example\.com<\/strong>/);
+  assert.doesNotMatch(await (await fetch(`${base}/business/account`, { headers: { cookie: lee.cookie } })).text(), /<strong>Claude<\/strong>/);
   await form(disconnect, {}, lee.cookie);
   assert.equal((await call(second.body.access_token, "list_documents")).status, 200);
-  assert.equal((await form(disconnect, {}, dana.cookie)).headers.get("location"), "/business?did=disconnected");
+  assert.equal((await form(disconnect, {}, dana.cookie)).headers.get("location"), "/business/account?did=disconnected");
   assert.equal((await call(second.body.access_token, "list_documents")).status, 401);
   assert.equal((await trade({ grant_type: "refresh_token", refresh_token: second.body.refresh_token })).body.error, "invalid_grant");
 });

@@ -75,6 +75,8 @@ export type PageOptions = {
   path?: string;
   /** Moves on to this address by itself once drawn (meta refresh). */
   goTo?: string;
+  /** Who is signed in, named at the foot of the business side's menu. */
+  who?: string;
   /** The sender's brand (the id of a brand blob): the page is dressed in it, and YesDoc's own mark steps back. */
   brand?: string;
 };
@@ -94,24 +96,22 @@ function appShell(options: PageOptions): Html {
   const links = MENU.map(
     (one) => html`<a href="${one.href}"${one.match(path) ? html` aria-current="page"` : ""}>${icon(one.icon)}<span>${one.label}</span></a>`,
   );
+  const who = options.who ?? "Account";
+  const here = path.startsWith("/business/account");
+  const account = (cls: string) =>
+    html`<a class="${cls}" href="/business/account"${here ? html` aria-current="page"` : ""}><span class="acct-avatar" aria-hidden="true">${who.charAt(0).toUpperCase()}</span><span class="acct-name"><strong>${who}</strong><span>Account and your AI</span></span></a>`;
   return html`<div class="app">
   <aside class="app-side" aria-label="YesDoc">
     <div class="app-side-top">
       <a class="brand" href="/business" aria-label="YesDoc, your agreements">YesDoc</a>
       <details class="app-menu">
         <summary aria-label="Menu"><span></span><span></span></summary>
-        <nav class="app-nav-phone">${links}<a href="/business#connect">${icon("M8 12l4-4M7 9.5 5.6 11a2.8 2.8 0 0 0 4 4l1.4-1.5M13 10.5l1.4-1.5a2.8 2.8 0 0 0-4-4L9 6.5")}<span>Connect your AI</span></a><a href="/check">${icon("M10 3.5 4.5 6v4c0 3.2 2.3 5.6 5.5 6.5 3.2-.9 5.5-3.3 5.5-6.5V6zM7.5 10l1.8 1.8L12.8 8")}<span>Check a sealed PDF</span></a>
-          <form method="post" action="/business/signout"><button class="app-signout">Sign out</button></form>
-        </nav>
+        <nav class="app-nav-phone">${links}${account("app-account")}</nav>
       </details>
     </div>
     <a class="app-new" href="/business/build"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M10 4v12M4 10h12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>New agreement</a>
     <nav class="app-nav">${links}</nav>
-    <div class="app-side-foot">
-      <a href="/business#connect">${icon("M8 12l4-4M7 9.5 5.6 11a2.8 2.8 0 0 0 4 4l1.4-1.5M13 10.5l1.4-1.5a2.8 2.8 0 0 0-4-4L9 6.5")}<span>Connect your AI</span></a>
-      <a href="/check">${icon("M10 3.5 4.5 6v4c0 3.2 2.3 5.6 5.5 6.5 3.2-.9 5.5-3.3 5.5-6.5V6zM7.5 10l1.8 1.8L12.8 8")}<span>Check a sealed PDF</span></a>
-      <form method="post" action="/business/signout"><button class="app-signout">${icon("M8 4H5v12h3M12 6.5 15.5 10 12 13.5M15.5 10H8")}<span>Sign out</span></button></form>
-    </div>
+    <div class="app-side-foot">${account("app-account")}</div>
   </aside>
   <main class="app-main${options.wide ? " wide" : ""}" id="main">
 ${options.body}

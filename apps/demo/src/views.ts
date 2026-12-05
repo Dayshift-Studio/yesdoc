@@ -348,7 +348,7 @@ export function signIn(
         <input type="hidden" name="email" value="${options.sentTo}">
         ${allowing}
         <label class="field"><span>Code</span><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="9" required autofocus placeholder="123 456"></label>
-        ${c ? html`<p class="hint">Continuing allows ${c.name} and sends you back to <strong>${c.backTo}</strong>. Only continue if you started this from your own assistant. You can disconnect it from your agreements page at any time.</p>` : ""}
+        ${c ? html`<p class="hint">Continuing allows ${c.name} and sends you back to <strong>${c.backTo}</strong>. Only continue if you started this from your own assistant. You can disconnect it from your Account page at any time.</p>` : ""}
         <p><button class="wide">${c ? html`Connect ${c.name}` : "Continue"}</button></p>
       </form>
       <form method="post" action="/business/signin" class="quiet-form">
@@ -435,7 +435,7 @@ export function connectAssistant(options: { name: string; backTo: string; as?: s
       <li>read your documents and where each one stands</li>
       <li>write new documents, revisions and change orders for you to review</li>
     </ul>
-    <p class="hint">You will be sent back to <strong>${options.backTo}</strong>. Only allow this if you started it from your own assistant. You can disconnect it from your documents page at any time.</p>
+    <p class="hint">You will be sent back to <strong>${options.backTo}</strong>. Only allow this if you started it from your own assistant. You can disconnect it from your Account page at any time.</p>
     <form method="post" action="/oauth/authorize">
       ${options.fields.map(([name, value]) => html`<input type="hidden" name="${name}" value="${value}">`)}
       <p><button name="answer" value="allow">Allow</button> <button class="quiet" name="answer" value="deny">Don't allow</button></p>
@@ -494,7 +494,7 @@ function starts(): Html {
   </ul>`;
 }
 
-export function businessList(rows: ListRow[], broken: number, waiting: WaitingRow[] = [], connector = false, assistants?: { mcpUrl: string; grants: AssistantRow[]; done?: boolean }, show = ""): Html {
+export function businessList(rows: ListRow[], broken: number, waiting: WaitingRow[] = [], show = ""): Html {
   const out = rows.filter((row) => row.status !== "signed" || row.change);
   const signed = rows.filter((row) => row.status === "signed");
   const shown = show === "out" ? out : show === "signed" ? signed : rows;
@@ -508,9 +508,6 @@ export function businessList(rows: ListRow[], broken: number, waiting: WaitingRo
             ? `${out.length} out for signing · ${signed.length} signed`
             : "Everything you send lives here, before and after it's signed."
         }</p>
-      </div>
-      <div class="actions">
-        <a class="button dup-new" href="/business/build">New agreement</a>
       </div>
     </header>
     ${notice("error", broken ? `${broken} ${broken === 1 ? "document" : "documents"} could not be read and ${broken === 1 ? "is" : "are"} not listed.` : null)}
@@ -551,34 +548,67 @@ export function businessList(rows: ListRow[], broken: number, waiting: WaitingRo
               : html`<p class="rows-none">${show === "signed" ? "Nothing is signed yet." : "Nothing is out for signing right now."}</p>`
           }`
     }
+`;
+}
+
+export type AccountView = {
+  /** The address signed in with. None for the holder of the install's business key. */
+  email?: string;
+  /** The connector address an AI adds, when this install has one by sign-in. */
+  mcpUrl?: string;
+  grants: AssistantRow[];
+  /** An assistant was just disconnected. */
+  done?: boolean;
+  /** The install takes a fixed connector key instead of sign-in. */
+  connectorKey?: boolean;
+};
+
+/** Who you are signed in as, the AIs that work for you, and signing out. */
+export function account(o: AccountView): Html {
+  const initial = (o.email ?? "Y").trim().charAt(0).toUpperCase();
+  return html`<header class="page-head">
+      <div>
+        <h1>Account</h1>
+      </div>
+    </header>
+    <section class="acct-who" aria-label="Signed in as">
+      <span class="acct-avatar" aria-hidden="true">${initial}</span>
+      <div class="acct-id">
+        <strong>${o.email ?? "This install's owner"}</strong>
+        <span>${o.email ? "You sign in with a code sent to this address." : "Signed in with the install's business key."}</span>
+      </div>
+      <form method="post" action="/business/signout"><button class="quiet small">Sign out</button></form>
+    </section>
     ${
-      assistants
-        ? html`<section class="connect" id="connect" aria-labelledby="connect-h">
-            <div class="connect-text">
-              <h2 id="connect-h">Connect your AI</h2>
-              <p>Add YesDoc as a connector in Claude, ChatGPT or any AI or agent you use. It builds agreements, revisions and change orders as live drafts you watch beside the chat, and reads where each one stands.</p>
+      o.mcpUrl
+        ? html`<section class="acct-section" id="ai" aria-labelledby="ai-h">
+            <div class="acct-section-head">
+              <h2 id="ai-h">Your AI</h2>
+              <p>Add this address as a connector in Claude, ChatGPT or any AI or agent you use. It builds agreements, revisions and change orders as live drafts beside the chat, and reads where each one stands.</p>
             </div>
-            ${notice("ok", assistants.done ? "Disconnected. That assistant can no longer read or write here." : null)}
+            ${notice("ok", o.done ? "Disconnected. That AI can no longer read or write your agreements." : null)}
             <div class="connect-address">
-              <code data-copy-text>${assistants.mcpUrl}</code>
+              <code data-copy-text>${o.mcpUrl}</code>
               <button type="button" class="quiet small" data-copy-button>Copy</button>
             </div>
             ${
-              assistants.grants.length
-                ? html`<ul class="grants">
-                    ${assistants.grants.map(
-                      (row) => html`<li>
-                        <span><strong>${row.clientName}</strong> <span class="hint">connected ${ago(row.since)}</span></span>
+              o.grants.length
+                ? html`<ul class="rows grants">
+                    ${o.grants.map(
+                      (row) => html`<li class="grant">
+                        <span class="grant-icon" aria-hidden="true">${row.clientName.trim().charAt(0).toUpperCase()}</span>
+                        <span class="row-main"><strong>${row.clientName}</strong><span class="row-sub">Connected ${ago(row.since)}</span></span>
                         <form method="post" action="/business/assistants/${row.grant}/disconnect"><button class="quiet small">Disconnect</button></form>
                       </li>`,
                     )}
                   </ul>`
-                : html`<p class="hint">Nothing is connected yet. It will send you here to sign in and allow it.</p>`
+                : html`<p class="rows-none grants-none">No AI is connected yet. Add the address above, and it brings you here to allow it.</p>`
             }
           </section>`
-        : ""
-    }
-    ${connector && !assistants ? html`<p class="hint">The connector is on: an assistant holding the connector key can read these documents and propose new ones at <code>/mcp</code>.</p>` : ""}`;
+        : o.connectorKey
+          ? html`<section class="acct-section" id="ai" aria-labelledby="ai-h"><div class="acct-section-head"><h2 id="ai-h">Your AI</h2><p>An AI holding this install's connector key can read your agreements and write new ones at <code>/mcp</code>.</p></div></section>`
+          : ""
+    }`;
 }
 
 /** A document as its sender wrote it, to read before sending: what the
