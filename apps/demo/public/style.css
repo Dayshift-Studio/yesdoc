@@ -11,7 +11,7 @@
   --ink: #1b1b1a;
   --blue: #1b1b1a;
   --mark: #ecebe6;
-  --dot: #2a3fd1;
+  --dot: #25318f;
   --soft: #5f5d58;
   --line: #e2e1dc;
   --bg: #f4f3ef;
@@ -90,7 +90,7 @@ button:hover, .button:hover { background: #000000; }
 button.quiet, .button.quiet { background: transparent; color: var(--ink); border-color: #c9c7c0; }
 button.quiet:hover, .button.quiet:hover { background: #efeee9; }
 button.link { background: none; border: 0; padding: 0; color: inherit; font-weight: 400; text-decoration: underline; text-underline-offset: 3px; }
-:focus-visible { outline: 3px solid #2a3fd1; outline-offset: 2px; }
+:focus-visible { outline: 3px solid var(--dot); outline-offset: 2px; }
 
 .field { display: flex; flex-direction: column; gap: .25rem; margin: 0 0 .9rem; min-width: 0; }
 .field > span { font-size: .85rem; font-weight: 600; }
