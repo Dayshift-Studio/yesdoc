@@ -65,7 +65,7 @@ export function brandPage(o: {
                     ${logos.map(
                       (one, i) => html`<label class="logo-tile${one.blob === b.logo?.blob ? " on" : ""}"><input type="radio" name="logo" value="${one.blob}"${one.blob === b.logo?.blob ? html` checked` : ""}><img src="/brand/${o.sha}/choice/${i}" alt="Logo option ${i + 1}"></label>`,
                     )}
-                    <label class="logo-tile none${b.logo ? "" : " on"}"><input type="radio" name="logo" value="none"${b.logo ? "" : html` checked`}><span>Name only</span></label>
+                    <label class="logo-tile none${b.logo ? "" : " on"}"><input type="radio" name="logo" value="none"${b.logo ? "" : html` checked`}>${b.wordmark ? html`<img src="/brand/${o.sha}/wordmark" alt="Your wordmark, as your site sets it">` : html`<span>Name only</span>`}</label>
                   </div>
                   <span class="logo-upload"><label class="link-button"><input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" data-kind="logo" hidden>Upload a logo</label> <span class="hint" data-brand-file-status></span></span>
                 </fieldset>

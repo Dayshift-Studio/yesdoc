@@ -1026,6 +1026,14 @@ function asideLinks(o: { notes: boolean; assistant: boolean; plainRead: boolean 
   return links.length ? html`<p class="aside-links">${links.flatMap((link, i) => (i ? [html` · `, link] : [link]))}</p>` : html``;
 }
 
+/** "2026-12-05" as people write it: Dec 5, 2026. Anything else stays as written. */
+function longDate(date: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!m) return date;
+  const month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][Number(m[2]) - 1];
+  return month ? `${month} ${Number(m[3])}, ${m[1]}` : date;
+}
+
 function docHeader(doc: Pick<Doc, "title" | "from" | "to" | "date">, sub: string): Html {
   // A draft not yet told who it is from or for says nothing there, rather than a placeholder.
   const known = (name: string) => (name && name !== "…" ? name : "");
@@ -1033,6 +1041,12 @@ function docHeader(doc: Pick<Doc, "title" | "from" | "to" | "date">, sub: string
     ${known(doc.from.name) ? html`<p class="from">${doc.from.name}</p>` : ""}
     <h1>${doc.title}</h1>
     <p class="sub">${[doc.date, known(doc.to.name) ? `for ${doc.to.name}` : "", sub].filter(Boolean).join(" · ")}</p>
+    <dl class="facts">
+      ${known(doc.to.name) ? html`<div><dt>Prepared for</dt><dd>${doc.to.name}</dd></div>` : ""}
+      ${known(doc.from.name) ? html`<div><dt>From</dt><dd>${doc.from.name}</dd></div>` : ""}
+      ${doc.date ? html`<div><dt>Date</dt><dd>${longDate(doc.date)}</dd></div>` : ""}
+      ${sub ? html`<div><dt>Status</dt><dd>${sub.charAt(0).toUpperCase() + sub.slice(1)}</dd></div>` : ""}
+    </dl>
   </header>`;
 }
 

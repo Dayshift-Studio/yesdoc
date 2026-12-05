@@ -89,9 +89,10 @@ import { sitePage } from "./site.ts";
 import * as views from "./views.ts";
 import { HEARD_A_SCREEN, memoryScreens, SCREEN_MINUTES, type Screens } from "./screens.ts";
 import { screenPage } from "./screen-page.ts";
-import { brandCss, brandLook, keepBrand, readBrand, textOn, type Brand, type BrandLook } from "@yesdoc/core";
+import { brandCss, brandLook, coverOf, keepBrand, readBrand, textOn, wordmarkOn, wordmarkSvg, type Brand, type BrandLook } from "@yesdoc/core";
 import { memoryBrands, type Brands } from "./brands.ts";
-import { logoFrom, pullDocument, pullImage, pullWebsite, PullError, type Pulled } from "./brand-pull.ts";
+import { logoFrom, pullDocument, pullImage, PullError, type Pulled } from "./brand-pull.ts";
+import { pullSite, type SiteReader } from "./brand-read.ts";
 import * as brandView from "./brand-view.ts";
 import { memoryPlainReads, plainReads, type PlainRead, type PlainReader, type PlainReads } from "./plain-read.ts";
 
@@ -138,6 +139,8 @@ export type AppOptions = {
   sealedBy?: string;
   /** Fetches files an assistant hands over, such as a PDF attached in ChatGPT. Tests pass their own. */
   fetch?: typeof fetch;
+  /** Opens a business's website in a real browser to read its brand as drawn. Without it, brands are read from the HTML. */
+  reader?: SiteReader;
   /** Emails the signer their link. Without it the business shares the link itself. */
   links?: { mailer: Mailer; from: string };
   /** The app sits behind one reverse proxy, so the client address is in X-Forwarded-For. */
@@ -367,7 +370,7 @@ export function createApp(options: AppOptions) {
     try {
       const domain = email.split("@")[1]?.toLowerCase();
       if (!domain || email.startsWith(GUEST) || FREE_MAIL.test(domain) || (await brandOf(owner))) return;
-      const pulled = await pullWebsite(domain, { fetch: options.fetch ?? fetch, put, timeoutMs });
+      const pulled = await pullSite(domain, { reader: options.reader, fetch: options.fetch ?? fetch, put, timeoutMs });
       if (!pulled.found.includes("logo") && !pulled.found.includes("colour")) return;
       const { sha } = await keepBrand(store, pulled.brand);
       await brands.set(owner, sha, now().toISOString());
@@ -390,7 +393,7 @@ export function createApp(options: AppOptions) {
     let brand: Partial<Brand> = (await readBrand(store, await brandOf(owner))) ?? {};
     try {
       if (str("website")) {
-        const pulled = await pullWebsite(str("website"), { fetch: options.fetch ?? fetch, put, timeoutMs: 9000 });
+        const pulled = await pullSite(str("website"), { reader: options.reader, fetch: options.fetch ?? fetch, put, timeoutMs: 9000 });
         brand = pulled.brand;
         found.push(...pulled.found);
       }
@@ -419,16 +422,23 @@ export function createApp(options: AppOptions) {
     return { text, structured: { brand: { name: set.name, accent: set.accent, ink: set.ink, paper: set.paper, typeface: set.type, letterhead: set.letterhead, logo: Boolean(set.logo) }, found, url: tune } };
   }
 
-  async function serveBrand(ctx: Ctx, sha: string, what: "css" | "logo" | "icon" | "font" | number) {
+  async function serveBrand(ctx: Ctx, sha: string, what: "css" | "logo" | "icon" | "font" | "wordmark" | "wordmark-on-stage" | number) {
     const brand = await readBrand(store, sha);
     if (!brand) throw new HttpError(404, "There is no such brand.");
     const forever = { "Cache-Control": "public, max-age=31536000, immutable", "Access-Control-Allow-Origin": "*" };
+    const picture = { "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox", "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "cross-origin" };
     if (what === "css") return send(ctx, 200, "text/css; charset=utf-8", brandCss(brand, brandBase(sha)), forever);
+    if (what === "wordmark" || what === "wordmark-on-stage") {
+      const font = brand.font?.blob ? await store.getBlob(brand.font.blob) : undefined;
+      const svg = wordmarkSvg(brand, font ?? undefined, what === "wordmark-on-stage" ? coverOf(brand).stage : undefined);
+      if (!svg) throw new HttpError(404, "This brand has no such file.");
+      return send(ctx, 200, "image/svg+xml", svg, { ...forever, ...picture });
+    }
     const image = typeof what === "number" ? brand.choices?.logos?.[what] : what === "font" ? (brand.font?.blob ? { blob: brand.font.blob, type: "font/woff2" } : undefined) : brand[what];
     const bytes = image && (await store.getBlob(image.blob));
     if (!image || !bytes) throw new HttpError(404, "This brand has no such file.");
     // An SVG is served as a picture: nothing in it may run, load or be framed.
-    return send(ctx, 200, image.type, bytes, { ...forever, "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox", "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "cross-origin" });
+    return send(ctx, 200, image.type, bytes, { ...forever, ...picture });
   }
 
   const BRAND_SAID: Record<string, { ok?: string; error?: string }> = {
@@ -452,7 +462,8 @@ export function createApp(options: AppOptions) {
       }
     }
     doc ??= checkDoc({ ...sampleDoc(today()), from: { name: brand?.name ?? "Your business" }, id: "sample" });
-    const agreement = views.businessAgreement(doc, { shown: previewDoc(doc).shown });
+    // With a brand, the preview is the client's page itself, in a frame, so the whole cover shows as they will see it.
+    const agreement = brand && sha ? html`<iframe class="brand-frame" src="/business/brand/preview?b=${sha}" title="Your agreement as your client sees it"></iframe>` : views.businessAgreement(doc, { shown: previewDoc(doc).shown });
     show(ctx, status, {
       title: "Your brand",
       side: "business",
@@ -460,6 +471,29 @@ export function createApp(options: AppOptions) {
       scripts: ["/static/brand.js"],
       ...(brand && sha ? { brand: sha } : {}),
       body: brandView.brandPage({ ...(brand && sha ? { brand, sha } : {}), inUse: true, hasOther: false, agreement, ...said }),
+    });
+  }
+
+  /** The client's page for the business's latest agreement (or a sample), dressed in a brand, for the brand page's frame. */
+  async function brandPreview(ctx: Ctx) {
+    const owner = ctx.account ?? OWNER;
+    const sha = ctx.url.searchParams.get("b") ?? (await brandOf(owner)) ?? "";
+    const brand = await readBrand(store, sha);
+    let doc: Doc | undefined;
+    const [latest] = await docs.list(1, owner);
+    if (latest) {
+      try {
+        doc = (await service.doc(latest)).doc;
+      } catch {
+        // Unreadable: the sample stands in.
+      }
+    }
+    doc ??= checkDoc({ ...sampleDoc(today()), from: { name: brand?.name ?? "Your business" }, id: "sample" });
+    show(ctx, 200, {
+      title: doc.title,
+      side: "signer",
+      ...(brand ? { brand: sha } : {}),
+      body: views.businessAgreement(doc, { shown: previewDoc(doc).shown }),
     });
   }
 
@@ -506,7 +540,7 @@ export function createApp(options: AppOptions) {
     if (step === "pull") {
       const site = (f.get("site") ?? "").trim().slice(0, 300);
       try {
-        const pulled = await pullWebsite(site, { fetch: options.fetch ?? fetch, put, timeoutMs: 9000 });
+        const pulled = await pullSite(site, { reader: options.reader, fetch: options.fetch ?? fetch, put, timeoutMs: 9000 });
         if (!pulled.found.length) return brandPage(ctx, { ...BRAND_SAID.nothing, site }, 422);
         return useBrand(ctx, pulled.brand, "pulled");
       } catch (problem) {
@@ -695,8 +729,11 @@ export function createApp(options: AppOptions) {
     const picture = [brand.logo, brand.icon].find((one) => one && (one.type === "image/png" || one.type === "image/jpeg"));
     const src = picture ? `${publicUrl}${brandBase(sha)}/${picture === brand.logo ? "logo" : "icon"}` : undefined;
     const wide = picture ? picture.w / picture.h >= 1.8 : false;
-    const band = brand.letterhead === "band" ? (brand.band ?? brand.accent) : undefined;
+    // The email opens on the brand's cover, as the client's page does.
+    const cover = coverOf(brand);
+    const band = cover.stage;
     const onAccent = textOn(brand.accent);
+    const face = `${brand.font?.family ? `'${brand.font.family.replace(/['"\\<>;]/g, "")}',` : ""}-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif`;
     const paras = text.split(/\n{2,}/).map((one) => one.trim()).filter(Boolean);
     const body = paras
       .map((one) => {
@@ -707,10 +744,16 @@ export function createApp(options: AppOptions) {
         return `${rest.length ? `<p style="margin:0 0 14px">${escape(rest.join("\n")).replace(/\n/g, "<br>")}</p>` : ""}<p style="margin:22px 0"><a href="${escape(link)}" style="display:inline-block;padding:12px 20px;border-radius:8px;background:${brand.accent};color:${onAccent};font-weight:600;text-decoration:none">${escape(label)}</a></p>`;
       })
       .join("");
-    const head = src
+    // A wordmark is type, so mail draws it as type: each run in its colour on the cover.
+    const mark = brand.wordmark;
+    const head = mark
+      ? `<div style="font-family:${face};font-size:24px;line-height:1.1;letter-spacing:${mark.tracking}em;white-space:nowrap">${wordmarkOn(mark, band)
+          .map((one) => `<span style="color:${one.color};font-weight:${one.weight}">${escape(one.text)}</span>`)
+          .join("")}</div>`
+      : src
       ? `<img src="${escape(src)}" alt="${escape(brand.name)}" height="${wide ? 40 : 36}" style="display:block;height:${wide ? 40 : 36}px;width:auto;border:0${wide ? "" : ";border-radius:6px"}">${wide ? "" : `<div style="margin-top:8px;font-weight:600;color:${band ? textOn(band) : brand.ink}">${escape(brand.name)}</div>`}`
       : `<div style="font-weight:700;font-size:18px;color:${band ? textOn(band) : brand.accent}">${escape(brand.name)}</div>`;
-    const html = `<!doctype html><html><body style="margin:0;padding:24px 12px;background:#f4f4f2"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center"><table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border-radius:10px;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.5;color:${brand.ink}"><tr><td style="padding:20px 28px;${band ? `background:${band};border-radius:10px 10px 0 0` : `border-bottom:2px solid ${brand.accent}`}">${head}</td></tr><tr><td style="padding:24px 28px 12px">${body}</td></tr><tr><td style="padding:0 28px 20px;font-size:12px;color:#8a8a86">Sent with YesDoc</td></tr></table></td></tr></table></body></html>`;
+    const html = `<!doctype html><html><body style="margin:0;padding:24px 12px;background:#f4f4f2"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center"><table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border-radius:10px;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.5;color:${brand.ink}"><tr><td style="padding:26px 28px;background:${band};border-radius:10px 10px 0 0">${head}</td></tr><tr><td style="padding:24px 28px 12px">${body}</td></tr><tr><td style="padding:0 28px 20px;font-size:12px;color:#8a8a86">Sent with YesDoc</td></tr></table></td></tr></table></body></html>`;
     return { from: `"${name} via YesDoc" <${address}>`, html };
   }
 
@@ -2551,7 +2594,7 @@ export function createApp(options: AppOptions) {
     if (method === "GET") {
       if (path === "/health") return send(ctx, 200, "text/plain; charset=utf-8", "ok");
       if ((m = at("/brand/([0-9a-f]{64})\\.css"))) return serveBrand(ctx, m[1]!, "css");
-      if ((m = at("/brand/([0-9a-f]{64})/(logo|icon|font)"))) return serveBrand(ctx, m[1]!, m[2] as "logo" | "icon" | "font");
+      if ((m = at("/brand/([0-9a-f]{64})/(logo|icon|font|wordmark|wordmark-on-stage)"))) return serveBrand(ctx, m[1]!, m[2] as "logo" | "icon" | "font" | "wordmark" | "wordmark-on-stage");
       if ((m = at("/brand/([0-9a-f]{64})/choice/(\\d{1,2})"))) return serveBrand(ctx, m[1]!, Number(m[2]));
       if (path === "/") return send(ctx, 200, "text/html; charset=utf-8", sitePage(facts()));
       // The front page's sample agreement: the chat's own card, in a frame.
@@ -2753,6 +2796,7 @@ export function createApp(options: AppOptions) {
       }
       if (path === "/business/account" && method === "GET") return accountPage(ctx);
       if (path === "/business/brand" && method === "GET") return brandPage(ctx);
+      if (path === "/business/brand/preview" && method === "GET") return brandPreview(ctx);
       if (path === "/business/brand" && method === "POST") return brandStep(ctx);
       if (path === "/business/brand/file" && method === "POST") return brandFile(ctx);
       if (path === "/business/upload" && method === "GET") return show(ctx, 200, { title: "Upload a form", side: "business", scripts: ["/static/upload.js"], body: views.uploadPage({}) });

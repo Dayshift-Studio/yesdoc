@@ -224,6 +224,13 @@ h2 { font-size: 15px; margin: 18px 0 6px; }
 h3 { font-size: 12px; margin: 14px 0 4px; text-transform: uppercase; letter-spacing: .04em; }
 p { margin: 0 0 8px; white-space: pre-wrap; }
 .head { border-bottom: 2px solid currentColor; padding-bottom: 10px; margin-bottom: 12px; }
+.branded input[type=radio], .branded input[type=checkbox] { accent-color: var(--brand-accent); }
+.head.cover { border: 0; margin: -16px -16px 16px; padding: 18px 16px 20px; }
+.head.cover h1 { font-size: 24px; line-height: 1.12; letter-spacing: -0.01em; margin: 6px 0 6px; }
+.head.cover .soft, .head.cover .from { color: var(--on-stage-soft); }
+.head.cover .letterhead { margin-bottom: 14px; }
+.head.cover .letterhead img.wordmark { height: 44px; max-width: 240px; }
+.head.cover .letterhead img.wordmark.type { height: 28px; }
 .signed-by { margin: 4px 0 16px; padding-top: 8px; border-top: 1px solid var(--color-border-secondary, light-dark(#c9c4b6, #4a4a46)); }
 .signed-by .mark { display: block; width: 100%; max-width: 320px; aspect-ratio: 10 / 3; color: var(--color-text-primary, light-dark(#16203a, #ecebe6)); border-bottom: 1px solid currentColor; }
 .signed-by p { margin: 4px 0 0; }
@@ -832,18 +839,29 @@ const SCRIPT = `
       root.style.setProperty("--brand-accent", look.accent);
       root.style.setProperty("--brand-on-accent", look.onAccent);
     }
+    // The head wears the brand's cover, as the client's page does: its colour, its mark, the title on it.
+    var hex = /^#[0-9a-f]{6}$/i;
+    var covered = look && hex.test(String(look.stage)) && hex.test(String(look.onStage)) && hex.test(String(look.onStageSoft));
+    if (covered) {
+      head.classList.add("cover");
+      head.style.background = look.stage;
+      head.style.color = look.onStage;
+      head.style.setProperty("--on-stage-soft", look.onStageSoft);
+    }
     if (look && typeof look.logo === "string" && /^https:\\/\\//.test(look.logo)) {
-      var letterhead = el("div", "letterhead" + (look.band ? " band" : ""));
-      if (look.band) { letterhead.style.background = look.band; letterhead.style.color = look.onBand; }
+      var letterhead = el("div", "letterhead" + (look.band && !covered ? " band" : ""));
+      if (look.band && !covered) { letterhead.style.background = look.band; letterhead.style.color = look.onBand; }
       var logo = document.createElement("img");
       logo.src = look.logo;
       logo.alt = v.from;
-      logo.className = look.logoWide ? "wordmark" : "mark";
+      logo.className = (look.logoWide ? "wordmark" : "mark") + (/\\/wordmark(-on-stage)?$/.test(look.logo) ? " type" : "");
       letterhead.appendChild(logo);
       if (!look.logoWide) letterhead.appendChild(el("span", "", v.from));
       head.appendChild(letterhead);
     } else head.appendChild(el("p", "from", v.from));
-    head.appendChild(el("h1", "", v.title));
+    var title = el("h1", "", v.title);
+    if (covered && typeof look.title === "string" && look.title.length < 300) title.style.fontFamily = look.title;
+    head.appendChild(title);
     head.appendChild(el("p", "soft", v.sub));
     root.appendChild(head);
     if (v.closed) root.appendChild(el("p", "closed", v.closed));
