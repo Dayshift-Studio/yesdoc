@@ -481,7 +481,7 @@ export function sitePage(facts: SiteFacts): string {
 <title>YesDoc: less back and forth, more yes</title>
 <meta name="description" content="${description}">
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#1c2233">
+<meta name="theme-color" content="#ffffff">
 <meta property="og:type" content="website">
 <meta property="og:title" content="YesDoc: less back and forth, more yes">
 <meta property="og:description" content="${description}">

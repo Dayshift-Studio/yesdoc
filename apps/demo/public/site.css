@@ -1,6 +1,6 @@
 /* The front page. It shares nothing with style.css: the app's pages are quiet
-   paper, and this page wears a navy band with white type and one blue, with the
-   agreement sitting on white across the band's edge. */
+   paper, and this page is white with charcoal type and no colour of its own: the
+   only colour on it is the example agreement's, which wears its sender's brand. */
 
 @font-face {
   font-family: "Bricolage Grotesque";
@@ -21,16 +21,16 @@
 }
 
 :root {
-  --navy: #1c2233;
-  --ink: #1c2233;
-  --blue: #2a3fd1;
-  --blue-deep: #1f30a8;
-  --sky: #9fb0ff;
-  --paper: #fbfaf6;
-  --desk: #f1efe8;
-  --line: rgb(28 34 51 / .13);
-  --soft: #5b6275;
-  --mark: #dfe3fb;
+  --ink: #1b1b1a;
+  --blue: #1b1b1a;
+  --blue-deep: #000000;
+  --dot: #2a3fd1;
+  --grey: #8a877f;
+  --paper: #ffffff;
+  --desk: #f4f3ef;
+  --line: rgb(27 27 26 / .13);
+  --soft: #5f5d58;
+  --mark: #ecebe6;
   --note: transparent;
   --note-ink: #5a6072;
   --flag: #d9a441;
@@ -58,7 +58,7 @@ h2 { font-size: clamp(1.9rem, 1.2rem + 2.6vw, 3.1rem); margin-bottom: 1.25rem; }
 code, pre { font-family: var(--mono); }
 :focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; border-radius: 4px; }
 .section :focus-visible, .demo :focus-visible { outline-color: var(--blue); }
-.hero :focus-visible, .agents :focus-visible, .foot :focus-visible, .start :focus-visible { outline-color: var(--sky); }
+.agents :focus-visible, .foot :focus-visible { outline-color: #fff; }
 
 .wrap { width: min(100% - 2.5rem, 74rem); margin-inline: auto; }
 .skip { position: absolute; left: -999px; top: .5rem; background: var(--mark); color: var(--ink); padding: .5rem .9rem; border-radius: 6px; z-index: 5; }
@@ -66,27 +66,27 @@ code, pre { font-family: var(--mono); }
 .demo-banner { margin: 0; padding: .55rem 1rem; background: #fff1c9; color: #6b4200; font-size: .875rem; text-align: center; }
 
 /* Hero */
-.hero { background: var(--navy); color: #fff; overflow-x: clip; }
+.hero { background: var(--paper); color: var(--ink); overflow-x: clip; }
 .top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: 1.4rem; }
 /* The wordmark: the headline face, heavy and tight, with a small blue full stop. */
 .brand { font-family: var(--sans); font-weight: 800; font-size: 1.4rem; letter-spacing: -.045em; text-decoration: none; margin: 0; }
-.brand::after { content: ""; display: inline-block; width: .13em; height: .13em; margin-left: .05em; border-radius: 50%; background: var(--sky); }
+.brand::after { content: ""; display: inline-block; width: .13em; height: .13em; margin-left: .05em; border-radius: 50%; background: var(--dot); }
 .top nav { display: flex; align-items: center; gap: 1.75rem; font-size: .98rem; }
-.top nav a { text-decoration: none; color: rgb(255 255 255 / .82); }
-.top nav a:hover { text-decoration: underline; color: #fff; }
-.top .signin { border: 1.5px solid rgb(255 255 255 / .5); padding: .4rem .95rem; border-radius: 999px; color: #fff; }
-.top .signin:hover { background: #fff; color: var(--navy); text-decoration: none; }
+.top nav a { text-decoration: none; }
+.top nav a:hover { text-decoration: underline; }
+.top .signin { border: 1.5px solid var(--ink); padding: .4rem .95rem; border-radius: 999px; }
+.top .signin:hover { background: var(--ink); color: #fff; text-decoration: none; }
 
 .intro { display: grid; grid-template-columns: minmax(0, 1fr); gap: clamp(1.75rem, 3vw, 2.75rem); padding-block: clamp(2.5rem, 6vw, 5rem) clamp(2.5rem, 5vw, 4rem); }
-h1 span { display: block; color: var(--sky); }
+h1 span { display: block; color: var(--grey); }
 h1 { font-size: clamp(3.2rem, 8.7vw, 8.1rem); text-wrap: balance; font-weight: 750; letter-spacing: -.045em; line-height: .92; }
-.pitch { font-size: 1.3rem; line-height: 1.45; color: rgb(255 255 255 / .78); display: flex; align-items: center; justify-content: space-between; gap: 1.5rem 3rem; flex-wrap: wrap; }
+.pitch { font-size: 1.3rem; line-height: 1.45; color: var(--soft); display: flex; align-items: center; justify-content: space-between; gap: 1.5rem 3rem; flex-wrap: wrap; }
 .pitch > p { margin: 0; }
-.pitch strong { color: #fff; }
+.pitch strong { color: var(--ink); }
 .pitch > p:first-child { flex: 1 1 28rem; max-width: 44rem; }
 .ctas { display: flex; flex-wrap: wrap; align-items: center; gap: .9rem 1.4rem; margin: 1.6rem 0 0; }
-.cta { display: inline-block; background: var(--blue); color: #fff; font-weight: 650; text-decoration: none; padding: .85rem 1.35rem; border-radius: 999px; }
-.cta:hover { background: #fff; color: var(--navy); }
+.cta { display: inline-block; background: var(--ink); color: #fff; font-weight: 650; text-decoration: none; padding: .85rem 1.35rem; border-radius: 999px; }
+.cta:hover { background: #000; }
 /* The product's name in running copy, set like the wordmark so it does not read as an ordinary word. */
 .wordmark { font-weight: 800; letter-spacing: -.03em; }
 
@@ -254,7 +254,7 @@ button.wish-button:hover { background: var(--ink); color: #fff; }
 .pairs { display: grid; gap: 1rem; }
 .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); border-radius: 14px; overflow: hidden; background: #fff; box-shadow: 0 1px 0 var(--line), 0 18px 40px -28px rgb(28 34 51 / .35); }
 .said { margin: 0; padding: 1.2rem 1.4rem; background: var(--ink); color: #fff; font-size: 1.05rem; line-height: 1.45; display: flex; flex-direction: column; justify-content: center; gap: .45rem; }
-.said span, .gets { font-size: .8rem; font-weight: 600; color: var(--sky); }
+.said span, .gets { font-size: .8rem; font-weight: 600; color: #b9b7b0; }
 .gets { color: var(--soft); }
 .becomes { padding: 1.2rem 1.4rem; display: flex; flex-direction: column; justify-content: center; gap: .55rem; font-size: 1rem; }
 .becomes p { margin: 0; font-weight: 600; }
@@ -317,33 +317,31 @@ button.wish-button:hover { background: var(--ink); color: #fff; }
 .compare tbody td:nth-child(2) { color: var(--soft); width: 33%; }
 .compare tbody td:last-child { font-weight: 600; }
 
-.agents { background: var(--ink); color: #e9ebff; }
+.agents { background: var(--ink); color: #ecebe6; }
 .agents .split { align-items: start; }
 .agents h2 { color: #fff; }
 .links { list-style: none; padding: 0; margin: 1.6rem 0 0; font-size: .98rem; }
 .links li { padding: .7rem 0; border-top: 1px solid rgb(255 255 255 / .16); color: #fff; display: flex; flex-direction: column; gap: .15rem; }
-.links a, .links code { font-family: var(--mono); font-size: .88rem; color: var(--sky); overflow-wrap: anywhere; }
-.call pre { margin: 0 0 1rem; background: #12172a; border: 1px solid rgb(255 255 255 / .14); border-radius: 14px; padding: 1.3rem 1.4rem; font-size: .82rem; line-height: 1.65; color: #dfe3ff; overflow-x: auto; }
-.call p { color: #b9bfe6; font-size: 1rem; max-width: 34rem; }
+.links a, .links code { font-family: var(--mono); font-size: .88rem; color: #e8e6df; overflow-wrap: anywhere; }
+.call pre { margin: 0 0 1rem; background: #0e0e0d; border: 1px solid rgb(255 255 255 / .14); border-radius: 14px; padding: 1.3rem 1.4rem; font-size: .82rem; line-height: 1.65; color: #ecebe6; overflow-x: auto; }
+.call p { color: #b9b7b0; font-size: 1rem; max-width: 34rem; }
 
 .proof { background: var(--paper); padding-block: clamp(3rem, 6vw, 5rem); }
 .three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(1.5rem, 4vw, 3.5rem); }
 .three > div { border-top: 2px solid var(--ink); padding-top: 1rem; }
 .three h3 { font-size: 1.3rem; letter-spacing: -.02em; margin-bottom: .5rem; }
-.three p { margin: 0; color: #2c3358; }
+.three p { margin: 0; color: var(--soft); }
 
-.start { background: var(--navy); color: #fff; }
-.start h2 { color: #fff; }
-.start a { color: rgb(255 255 255 / .85); }
+.start { background: var(--desk); color: var(--ink); }
 .start h2 { font-size: clamp(2.2rem, 1rem + 4.6vw, 4.4rem); letter-spacing: -.04em; line-height: .96; max-width: 17ch; margin-bottom: 1.5rem; }
 .start p { max-width: 36rem; font-size: 1.12rem; }
-.prompt { display: flex; align-items: center; gap: 1.25rem; background: var(--paper); color: var(--ink); border-radius: 16px; padding: 1.2rem 1.2rem 1.2rem 1.5rem; margin: 1.75rem 0 1.25rem; max-width: 54rem; box-shadow: 0 30px 70px -30px rgb(0 0 0 / .6); }
+.prompt { display: flex; align-items: center; gap: 1.25rem; background: var(--paper); color: var(--ink); border-radius: 16px; padding: 1.2rem 1.2rem 1.2rem 1.5rem; margin: 1.75rem 0 1.25rem; max-width: 54rem; box-shadow: 0 0 0 1px var(--line), 0 30px 70px -40px rgb(0 0 0 / .35); }
 .prompt p { margin: 0; font-size: clamp(1.02rem, .9rem + .5vw, 1.25rem); line-height: 1.4; max-width: none; flex: 1; overflow-wrap: anywhere; }
 .prompt button { font: 650 1rem var(--sans); background: var(--blue); color: #fff; border: 0; border-radius: 999px; padding: .85rem 1.3rem; cursor: pointer; white-space: nowrap; min-width: 10.5rem; }
 .prompt button:hover { background: var(--blue-deep); }
-.or { color: rgb(255 255 255 / .85); }
+.or { color: var(--ink); }
 
-.foot { background: var(--ink); color: #b9bfe6; padding-block: 2.5rem; font-size: .95rem; }
+.foot { background: var(--ink); color: #b9b7b0; padding-block: 2.5rem; font-size: .95rem; }
 .foot .wrap { display: flex; flex-wrap: wrap; align-items: baseline; gap: .75rem 2rem; }
 .foot .brand { color: #fff; }
 .foot p { margin: 0; }
@@ -413,11 +411,11 @@ button.wish-button:hover { background: var(--ink); color: #fff; }
 .guide-list span { display: block; color: var(--soft); margin-top: .3rem; }
 
 /* The hero's agreement: the chat's own card in a frame (tour.ts), with the page playing the chat. */
-/* The agreement sits centred on white across the bottom edge of the navy band: the paper under it reaches the screen's edges. */
+/* The agreement sits centred, with a light band behind its lower half that reaches the screen's edges. Its colour is its sender's brand (tour.ts). */
 .tour { position: relative; display: grid; grid-template-columns: minmax(0, 52rem); justify-content: center; }
-.tour::before { content: ""; position: absolute; top: 14rem; bottom: 0; left: 50%; width: 100vw; margin-left: -50vw; background: var(--paper); }
-.chatframe { position: relative; background: #fff; color: var(--ink); border-radius: 18px; padding: clamp(.9rem, 2.5vw, 1.5rem); box-shadow: 0 30px 70px -30px rgb(12 16 32 / .55), 0 0 0 1px rgb(28 34 51 / .06); display: flex; flex-direction: column; gap: .8rem; }
-.chatframe .bubble.you { background: var(--navy); color: #fff; }
+.tour::before { content: ""; position: absolute; top: 14rem; bottom: 0; left: 50%; width: 100vw; margin-left: -50vw; background: var(--desk); }
+.chatframe { position: relative; background: #fff; color: var(--ink); border-radius: 18px; padding: clamp(.9rem, 2.5vw, 1.5rem); box-shadow: 0 0 0 1px var(--line), 0 40px 80px -50px rgb(0 0 0 / .45); display: flex; flex-direction: column; gap: .8rem; }
+.chatframe .bubble.you { background: var(--ink); color: #fff; }
 .chatframe .bubble.them { background: var(--desk); color: var(--ink); }
 .chatframe .bubble { margin: 0; max-width: 34rem; }
 .chatframe .bubble.you { align-self: flex-end; }

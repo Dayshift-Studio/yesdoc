@@ -9,7 +9,7 @@
 
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 
-import { checkMark, consent, drawVersion, freezeDoc, obligations, nextSays, previewDoc, PickError, type Answers, type Doc, type Mark } from "@yesdoc/core";
+import { checkMark, consent, drawVersion, freezeDoc, obligations, nextSays, previewDoc, PickError, type Answers, type BrandLook, type Doc, type Mark } from "@yesdoc/core";
 
 import { agreementView, type AgreementView } from "./agreement-view.ts";
 import { examples } from "./examples.ts";
@@ -85,6 +85,9 @@ function pdfUrlOf(signed: Signed): string {
   return `/tour/pdf?d=${deflateRawSync(Buffer.from(JSON.stringify(signed))).toString("base64url")}`;
 }
 
+/** The sample's sender wears its own brand, as a real sender's agreement does: a navy cover and one blue. */
+const LOOK: BrandLook = { name: "Half Light Photo", ink: "#1c2233", accent: "#2a3fd1", onAccent: "#ffffff", paper: "#ffffff", title: '"Bricolage Grotesque", system-ui, sans-serif', stage: "#1c2233", onStage: "#ffffff", onStageSoft: "#b8bfd3" };
+
 function viewOf(doc: Doc, answers: Answers, o: { signedOn?: string; today: string; first?: true; signed?: Signed }): AgreementView {
   const { ack: _ack, ...given } = answers;
   const shown = previewDoc(doc, o.signedOn ? answers : given, 1);
@@ -103,6 +106,7 @@ function viewOf(doc: Doc, answers: Answers, o: { signedOn?: string; today: strin
     toTick: o.signedOn ? 0 : ticks.length,
     problems: o.signedOn ? [] : shown.problems,
     notes: NOTES,
+    look: LOOK,
     link: "/guides/photography-booking",
     signUrl: "/guides/photography-booking",
     ...(o.signedOn ? { closed } : { sign: { rev: 1 } }),
