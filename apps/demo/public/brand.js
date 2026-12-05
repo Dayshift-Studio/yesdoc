@@ -1,0 +1,39 @@
+// The brand page: a file (a document you like, or your logo) goes up as it is,
+// and any change to the brand is kept at once, so the agreement beside it
+// shows the look in use.
+for (const input of document.querySelectorAll("input[type=file][data-kind]")) {
+  input.addEventListener("change", async () => {
+    const file = input.files[0];
+    const status = input.closest("form, .logo-upload")?.querySelector("[data-brand-file-status]");
+    if (!file) return;
+    const say = (text) => status && (status.textContent = text);
+    say(input.dataset.kind === "document" ? "Reading it…" : "Adding it…");
+    try {
+      const type = file.type || (file.name.endsWith(".pdf") ? "application/pdf" : "application/octet-stream");
+      const response = await fetch("/business/brand/file", { method: "POST", headers: { "Content-Type": type, "X-File-Name": encodeURIComponent(file.name) }, body: file });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) return say(body.error ?? "That didn't work. Try another file.");
+      location.assign(body.go ?? "/business/brand");
+    } catch {
+      say("The upload failed. Check your connection and try again.");
+    }
+  });
+}
+
+const tune = document.querySelector("[data-brand-tune]");
+if (tune) {
+  const own = tune.querySelector("[data-own-color]");
+  // Picking your own colour sets it over the swatches.
+  own?.addEventListener("input", () => {
+    for (const radio of tune.querySelectorAll("input[name=accent]")) radio.checked = false;
+  });
+  let timer;
+  tune.addEventListener("change", (event) => {
+    if (event.target.type === "file") return;
+    if (event.target.name === "accent" || event.target.name === "logo" || event.target.name === "type" || event.target.name === "letterhead") {
+      for (const label of tune.querySelectorAll(`input[name=${event.target.name}]`)) label.closest("label")?.classList.toggle("on", label.checked);
+    }
+    clearTimeout(timer);
+    timer = setTimeout(() => tune.requestSubmit(), event.target.name === "name" ? 400 : 0);
+  });
+}

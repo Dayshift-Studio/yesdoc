@@ -28,7 +28,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
-import { answersOf, sayTime, sayWhere, changes, consent, maskEmail, nextSays, stillToSign, YesdocError, type Answers, type Doc, type Problem, type SigningService } from "@yesdoc/core";
+import { answersOf, sayTime, sayWhere, changes, consent, maskEmail, nextSays, stillToSign, YesdocError, type Answers, type BrandLook, type Doc, type Problem, type SigningService } from "@yesdoc/core";
 import { aimedAtAssistant, room } from "@yesdoc/schema";
 
 export { aimedAtAssistant };
@@ -272,6 +272,8 @@ export type ReaderNotesOptions = {
   publicUrl: string;
   /** A document as data, as a link holder sees it. */
   read: (docId: string) => Promise<Record<string, unknown>>;
+  /** The sender's brand as the card draws it, from the sha the document carries. */
+  look?: (sha: string | undefined) => Promise<BrandLook | undefined>;
   /** Signing from the card in the reader's chat. Left out, the card sends the reader to their page to sign. */
   card?: {
     /** Signs the passes that let a drawn card, and nothing else, ask to sign. */
@@ -370,7 +372,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       writeOutAChange: {
         how: `Call the write_out_change tool of the connector at ${publicUrl}/mcp/reader.`,
         give: "text: your person's ask in their words, to the sender. wanted: `agreement.document` below, changed the way your person wants it (anything left out, such as from, to and signers, stays as it is). about: optional id from `anchors`.",
-        then: "Tell your person what the ask says. Nothing reaches the sender until they say to send it: then call ask_sender with the `change` that came back, or they press Ask on the link themselves.",
+        then: "Tell your person what the ask says. Send it only when they say to: call ask_sender with the `change` that came back, or they press Ask on the link themselves.",
       },
       askTheSender: {
         how: `Call the ask_sender tool of the connector at ${publicUrl}/mcp/reader, only once your person has told you to send it.`,
@@ -523,6 +525,10 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       // With notes, the page is opened through the private link, so the notes are beside the parts there too.
       signUrl: signed ? (page ?? `${publicUrl}/d/${docId}`) : page ? answersLink(docId, doc, view.answers).replace(`${publicUrl}/d/${docId}?`, `${page}?`) : answersLink(docId, doc, view.answers),
       ...agentLine(doc, state, side),
+      ...(await (async () => {
+        const look = await options.look?.(doc.brand);
+        return look ? { look } : {};
+      })()),
       ...(signed ? { closed: `${signed.byAgent ? `Signed for ${doc.signers[0]!.name} by their agent, ${signed.byAgent.agent.label}, under their standing permission.${signed.byAgent.undoUntil && signed.byAgent.undoUntil > (options.now ?? (() => new Date()))().toISOString() ? ` The email it sent them can undo it until ${sayTime(signed.byAgent.undoUntil)}.` : ""}` : "This agreement is signed."} ${await (async () => {
         const next = (await service.obligations(docId))?.next;
         return next ? `Next: ${nextSays(next, doc.currency)} ` : "";
@@ -559,6 +565,12 @@ export function createReaderNotes(options: ReaderNotesOptions) {
     const want = { ...(wanted as unknown as Doc), id: doc.id, yesdoc: 1 as const };
     // What is left out stays as it is: an assistant can send back only the parts it changed the agreement in.
     for (const [key, kept] of Object.entries(doc)) if ((want as Record<string, unknown>)[key] === undefined) (want as Record<string, unknown>)[key] = kept;
+    // Only a few of the parts, each one already there: those parts changed, not "remove all the rest". An assistant
+    // sending one reworded clause meant that clause; to take parts out, it sends the whole agreement without them.
+    const given = want.parts as unknown[];
+    const ids = new Set(doc.parts.map((part) => part.id));
+    const byId = new Map(given.flatMap((part) => (isObject(part) && typeof part.id === "string" && ids.has(part.id) ? [[part.id, part as unknown as Doc["parts"][number]] as const] : [])));
+    if (given.length > 0 && byId.size === given.length && given.length * 2 <= doc.parts.length) want.parts = doc.parts.map((part) => byId.get(part.id) ?? part);
     // The assistant was shown the signers' addresses masked. Kept as shown, they are the same signers.
     const masked = doc.signers.map((signer) => ({ ...signer, email: maskEmail(signer.email) }));
     if (JSON.stringify(want.signers) === JSON.stringify(masked)) want.signers = doc.signers;
@@ -896,7 +908,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       const voice = sayWhere((await service.doc(at.docId)).doc, view.answers);
       return said(
         [
-          `With these answers${total ? ` the total is ${total}` : ""}. Nothing is kept: this is a try.`,
+          `With these answers${total ? ` the total is ${total}` : ""}.`,
           ...(view.problems.length ? ["", "Set aside, because the sender does not allow it:", ...view.problems.map((line) => `- ${line}`)] : []),
           ...view.parts.flatMap((part) => (part.kind === "schedule" && !part.hidden ? ["", `${part.title}:`, ...part.steps.map((step) => `- ${[step.text, step.amount, step.due].filter(Boolean).join(", ")}`)] : [])),
           "",
@@ -918,7 +930,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
         return said(`The sender already allows this: it is a matter of your person's own choices, so there is nothing to ask. Give them this link. It opens the agreement with those choices made, and they still read and sign it themselves: ${out.link}`, { ok: true, fits: true, link: out.link });
       return said(
         [
-          "Only the sender can make this change, so it is an ask. Nothing is sent yet. Tell your person in a few words what it asks for. When they tell you to send it, call ask_sender with this change and the text, without sending them anywhere. They can also read it at this link and press Ask themselves.",
+          "Only the sender can make this change, so it is an ask. Tell your person in a few words what it asks for. When they tell you to send it, call ask_sender with this change and the text, without sending them anywhere. They can also read it at this link and press Ask themselves.",
           `change: ${out.change}`,
           `link: ${out.link}`,
           "",
@@ -952,7 +964,8 @@ export function createReaderNotes(options: ReaderNotesOptions) {
   }
 
   // The card may call this server, and nothing else, from inside the host's frame.
-  const FRAME = { ui: { prefersBorder: true, csp: { connectDomains: [new URL(publicUrl).origin] } }, "openai/widgetCSP": { connect_domains: [new URL(publicUrl).origin], resource_domains: [] } };
+  // The card loads the sender's logo from this install, and nothing from anywhere else.
+  const FRAME = { ui: { prefersBorder: true, csp: { connectDomains: [new URL(publicUrl).origin], resourceDomains: [new URL(publicUrl).origin] } }, "openai/widgetCSP": { connect_domains: [new URL(publicUrl).origin], resource_domains: [new URL(publicUrl).origin] } };
 
   const mcp = jsonRpc(async (method, params) => {
     switch (method) {

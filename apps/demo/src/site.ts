@@ -107,7 +107,7 @@ function livingDocument(host: string): Html {
           <p><strong>Want something different? Ask Dana.</strong></p>
           <p class="wish-words">“Could the photography be $400? That’s what you charged next door.”</p>
           <button type="button" class="wish-button" data-go="1">Ask</button>
-          <span class="note"><b>Sam’s assistant</b> I wrote this out for Dana as one change: photography $400.00, was $450.00. Nothing goes to her until you say send it.</span>
+          <span class="note"><b>Sam’s assistant</b> I wrote this out for Dana as one change: photography $400.00, was $450.00.</span>
         </div>
         <div class="signedby" data-stages="2 3 4 5" hidden>
           <p class="sig">Sam Rivera</p>
@@ -225,7 +225,7 @@ function chatSection({ connector, publicUrl }: SiteFacts): Html {
       <div class="lede">
         <h2>You write it in your chat. They answer it in theirs.</h2>
         <p>Ask the AI you already use for an agreement, the way you would ask a colleague. The draft shows up in the chat as the real document, with every option your client will see, and you can try their choices before it goes.</p>
-        <p>Your assistant can propose. Only you can send. Nothing reaches a client until you’ve read it. The email they get has a button to open it with their own AI, or they can answer it on the page.</p>
+        <p>Your assistant drafts it, and you send it. The email they get has a button to open it with their own AI, or they can answer it on the page.</p>
         ${
           connector
             ? html`<p class="address-line">Connector address <code>${publicUrl}/mcp</code></p>`
@@ -434,7 +434,7 @@ function proofSection(): Html {
     <div class="wrap three">
       <div>
         <h3>Sealed at every step</h3>
-        <p>Each version that is signed, each change order, invoice and receipt gets its own tamper-evident PDF. Both sides keep a copy.</p>
+        <p>Each version that is signed, each change order, invoice and receipt gets its own tamper-evident PDF. Both sides keep a copy. <a href="/trust">How it meets e-signature law</a>.</p>
       </div>
       <div>
         <h3>Check it yourself</h3>
@@ -551,6 +551,7 @@ ${startSection(facts)}
     <nav aria-label="Footer">
       <a href="/guides">Guides</a>
       <a href="/business">Sign in</a>
+      <a href="/trust">Why it holds up</a>
       <a href="/check">Check a sealed PDF</a>
       <a href="/llms.txt">llms.txt</a>
       <a href="${REPO}">Source</a>

@@ -237,6 +237,16 @@ test("the business sends and revises, the signer picks, signs and downloads", as
   assert.deepEqual(await (await get(`/check/lookup?sha256=${checked.sha256}`)).json(), { found: true, n: 2, sealedAt: "2026-12-01T18:00:00.000Z" });
   assert.deepEqual(await (await get(`/check/lookup?sha256=${"0".repeat(64)}`)).json(), { found: false });
 
+  // Everyone who is party to it gets the sealed PDF by email, the same bytes as the download.
+  const copies = mailer.sent.filter((mail) => mail.subject === "Signed: Website refresh proposal");
+  assert.ok(copies.some((mail) => mail.to === "sam@example.com"));
+  for (const mail of copies) {
+    assert.equal(mail.attachments?.length, 1);
+    assert.equal(mail.attachments![0]!.filename, "Website-refresh-proposal-signed.pdf");
+    assert.deepEqual(Buffer.from(mail.attachments![0]!.content), Buffer.from(sealed));
+    assert.match(mail.text, new RegExp(`/d/${docId}\n`));
+  }
+
   // After signing: no more freezing or revising, and the business sees it signed.
   assert.equal((await post(`/d/${docId}/freeze`, { ...picks, rev: "2" })).headers.get("location"), `/d/${docId}`);
   step = await post(`/business/d/${docId}/revise`, { ...revised, note: "One more" }, "business");
@@ -909,7 +919,7 @@ test("the connector: an assistant reads and proposes over MCP, and sends only on
   assert.equal(((await bad.json()) as any).error.code, -32700);
 
   const tools = (await rpc("tools/list")).body.result.tools.map((entry: any) => entry.name);
-  assert.deepEqual(tools, ["start_draft", "edit_draft", "read_draft", "add_from_words", "send_document", "show_on_screen", "upload_form", "set_places", "get_schema", "check_document", "propose_document", "propose_revision", "list_documents", "get_document", "try_answers"]);
+  assert.deepEqual(tools, ["start_draft", "edit_draft", "read_draft", "add_from_words", "send_document", "show_on_screen", "upload_form", "set_places", "get_schema", "check_document", "propose_document", "propose_revision", "list_documents", "get_document", "try_answers", "set_brand"]);
   // One tool sends, and only on the person's word with a read-back (see "told to send it"); none signs.
   assert.deepEqual(tools.filter((name: string) => /send|sign/.test(name)), ["send_document"]);
 
@@ -957,7 +967,8 @@ test("the connector: an assistant reads and proposes over MCP, and sends only on
   const proposed = await tool("propose_document", { document: about.sample, note: "Drafted from the call notes" });
   assert.equal(proposed.structuredContent.sent, false);
   assert.equal(proposed.structuredContent.preview.reviewUrl, proposed.structuredContent.reviewUrl);
-  assert.match(proposed.structuredContent.preview.status, /^Not sent\./);
+  // The card opens straight on the agreement: no reassurance line above it.
+  assert.equal(proposed.structuredContent.preview.status, undefined);
   const reviewUrl: string = proposed.structuredContent.reviewUrl;
   assert.match(reviewUrl, new RegExp(`^${base}/business/proposed/[\\w-]{22}$`));
   assert.equal(mailer.sent.length, 0);
@@ -971,7 +982,7 @@ test("the connector: an assistant reads and proposes over MCP, and sends only on
   await signIn();
   assert.match(await (await get("/business", "business")).text(), /Waiting for you/);
   let page = await (await get(reviewPath, "business")).text();
-  assert.match(page, /Not sent yet\./);
+  assert.doesNotMatch(page, /Not sent|Nothing has been sent/);
   assert.match(page, /Drafted from the call notes/);
   assert.match(page, /The client answers/);
   assert.match(page, /Send to the client/);
@@ -1035,7 +1046,7 @@ test("the connector: an assistant reads and proposes over MCP, and sends only on
   review = new URL(change.structuredContent.reviewUrl).pathname;
   assert.match(await (await get(review, "business")).text(), /Send the change order/);
   assert.equal((await post(`${review}/dismiss`, {}, "business")).headers.get("location"), "/business");
-  assert.match(await (await get(review, "business")).text(), /Dismissed, nothing was sent\./);
+  assert.match(await (await get(review, "business")).text(), /Dismissed\./);
   assert.equal((await service.state(docId)).change, undefined);
   change = await tool("propose_revision", { documentId: docId, document: revised, note: "Floor plan added" });
   assert.match((await post(`${new URL(change.structuredContent.reviewUrl).pathname}/send`, {}, "business")).headers.get("location")!, /did=proposed-mailed/);
@@ -1220,7 +1231,7 @@ test("an assistant connects by OAuth and then speaks for the business that allow
   const page = await consent.text();
   assert.match(page, /<strong>Claude<\/strong> is asking/);
   assert.match(page, /dana@example\.com/);
-  assert.match(page, /It cannot send anything to a client/);
+  assert.match(page, /for you to review/);
   assert.match(consent.headers.get("content-security-policy")!, /form-action 'self';/);
 
   // A request for an address the assistant never registered is not sent anywhere.
@@ -1276,13 +1287,16 @@ test("an assistant connects by OAuth and then speaks for the business that allow
   assert.equal((await trade({ grant_type: "refresh_token", refresh_token: first.body.refresh_token })).body.error, "invalid_grant");
   assert.equal((await call(second.body.access_token, "list_documents")).status, 200);
 
-  // Dana sees the assistant on the documents page and can disconnect it. Lee cannot.
-  const list = await (await fetch(`${base}/business`, { headers: { cookie: dana.cookie } })).text();
+  // Dana sees the assistant on her Account page, under her own address, and can disconnect it. Lee cannot.
+  const list = await (await fetch(`${base}/business/account`, { headers: { cookie: dana.cookie } })).text();
   const disconnect = /\/business\/assistants\/[\w-]+\/disconnect/.exec(list)![0];
-  assert.match(list, /<strong>Claude<\/strong> <span class="hint">connected/);
+  assert.match(list, /<strong>Claude<\/strong><span class="row-sub">Connected/);
+  assert.match(list, /class="acct-id">\s*<strong>dana@/);
+  assert.match(await (await fetch(`${base}/business`, { headers: { cookie: dana.cookie } })).text(), /class="acct-name"><strong>dana@example\.com<\/strong>/);
+  assert.doesNotMatch(await (await fetch(`${base}/business/account`, { headers: { cookie: lee.cookie } })).text(), /<strong>Claude<\/strong>/);
   await form(disconnect, {}, lee.cookie);
   assert.equal((await call(second.body.access_token, "list_documents")).status, 200);
-  assert.equal((await form(disconnect, {}, dana.cookie)).headers.get("location"), "/business?did=disconnected");
+  assert.equal((await form(disconnect, {}, dana.cookie)).headers.get("location"), "/business/account?did=disconnected");
   assert.equal((await call(second.body.access_token, "list_documents")).status, 401);
   assert.equal((await trade({ grant_type: "refresh_token", refresh_token: second.body.refresh_token })).body.error, "invalid_grant");
 });
@@ -1375,6 +1389,25 @@ test("two signers each sign the same document on the one link", async (t) => {
   page = await (await get(`/d/${docId}?signed=1`)).text();
   assert.match(page, /<p class="sig">Jo Olson<\/p>\s*<p class="sig">Pat Olson<\/p>/);
   assert.equal((await service.state(docId)).status, "signed");
+});
+
+test("a form uploads from whichever of the site's addresses the page was opened at, and not from another site", async (t) => {
+  const { sampleForm } = await import("../../../packages/core/test/form-fixture.ts");
+  const original = await sampleForm();
+  const { base } = await start(t);
+  const upload = (at: string, origin: string, cookieHeader: string) =>
+    fetch(`${at}/business/upload`, { method: "POST", headers: { "content-type": "application/pdf", origin, cookie: cookieHeader }, body: Buffer.from(original) });
+  const signedIn = await fetch(`${base}/business/signin`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ key: KEY }) });
+  const jar = signedIn.headers.get("set-cookie")!.split(";")[0]!;
+  // The public address is one; the same server under another name (yesdoc.app beside yesdoc.dev) is another.
+  const alias = base.replace("127.0.0.1", "localhost");
+  for (const at of [base, alias]) {
+    const done = await upload(at, at, jar);
+    assert.equal(done.status, 200, await done.clone().text());
+    assert.match(((await done.json()) as { pdf: string }).pdf, /^[0-9a-f]{64}$/);
+  }
+  const away = await upload(base, "https://evil.example", jar);
+  assert.equal(away.status, 403);
 });
 
 test("a realtor's form: the assistant uploads the PDF from the chat, proposes who signs where, and the sellers sign on its own pages", async (t) => {
@@ -1484,12 +1517,16 @@ test("a realtor's form: the assistant uploads the PDF from the chat, proposes wh
 test("the privacy, terms and support pages, the reviewer's sign-in, and the ChatGPT domain check", async (t) => {
   const reviewer = { email: "Reviewer@yesdoc.test", passcode: "review-passcode-0123456789" };
   const { get, post } = await start(t, { accounts: true, reviewer, supportEmail: "help@yesdoc.test", appsChallenge: "tok-123" });
-  for (const [path, says] of [["/privacy", /TypeSafe AI/], ["/terms", /Alberta/], ["/support", /\/mcp\/reader/]] as const) {
+  for (const [path, says] of [["/privacy", /TypeSafe AI/], ["/terms", /Alberta/], ["/support", /\/mcp\/reader/], ["/trust", /ESIGN Act/]] as const) {
     const page = await (await get(path)).text();
     assert.match(page, says);
     assert.match(page, /mailto:help@yesdoc\.test/);
   }
   assert.match(await (await get("/")).text(), /href="\/privacy"/);
+  assert.match(await (await get("/")).text(), /href="\/trust"/);
+  // The trust page publishes the same seal certificate fingerprint the check page does.
+  const fingerprint = (await (await get("/check")).text()).match(/data-certificate="([0-9a-f]{64})"/)![1]!;
+  assert.match(await (await get("/trust")).text(), new RegExp(fingerprint));
   const challenge = await get("/.well-known/openai-apps-challenge");
   assert.equal(challenge.status, 200);
   assert.equal(await challenge.text(), "tok-123");
@@ -2089,4 +2126,74 @@ test("one way to build: new, the sample, a revision and a change order all start
   const done = await post(`/business/proposed/${revised.structuredContent.proposalId}/send`, {}, "business");
   assert.match(done.headers.get("location")!, new RegExp(`/business/d/${docId}\\?did=revised`));
   assert.match((await get(`/d/${docId}`)).text, /Professional photography/);
+});
+
+/** A small business website, served to the brand puller from memory. */
+function siteFetch(): typeof fetch {
+  const logo = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 64" width="320" height="64"><script>alert(1)</script><rect x="0" y="6" width="52" height="52" rx="10" fill="#0f4c3a" onclick="x()"/><text x="64" y="42" fill="#0f4c3a">Harbour</text></svg>`;
+  const files: Record<string, { type: string; body: string }> = {
+    "https://harbourpine.com/": {
+      type: "text/html",
+      body: `<!doctype html><html><head><title>Harbour &amp; Pine Realty | Homes on the coast</title><meta property="og:site_name" content="Harbour &amp; Pine Realty"><link rel="stylesheet" href="/site.css"></head><body><header class="site-header"><a class="logo" href="/"><img src="/logo.svg" alt="Harbour &amp; Pine Realty logo"></a></header><main><h1>Find your place</h1><a class="btn btn-primary" href="/c">Book a call</a></main></body></html>`,
+    },
+    "https://harbourpine.com/site.css": { type: "text/css", body: `:root{--color-primary:#0f4c3a}body{color:#1d2420;background:#fbf8f2;font-family:system-ui}h1{font-family:Georgia,serif}.btn-primary{background-color:var(--color-primary);color:#fff}` },
+    "https://harbourpine.com/logo.svg": { type: "image/svg+xml", body: logo },
+  };
+  return (async (input: string | URL | Request) => {
+    const url = String(input instanceof Request ? input.url : input);
+    const hit = files[url];
+    return hit ? new Response(hit.body, { status: 200, headers: { "content-type": hit.type } }) : new Response("no", { status: 404 });
+  }) as typeof fetch;
+}
+
+test("a business's brand: pulled from its website, worn by every agreement it sends, and set by its assistant", async (t) => {
+  const { base, get, post, signIn, mailer } = await start(t, { fetch: siteFetch() });
+  await signIn();
+
+  // Pulled from the website: name, logo and colour, and the page says it is in use.
+  const pulled = await post("/business/brand", { do: "pull", site: "harbourpine.com" }, "business");
+  assert.equal(pulled.status, 303);
+  const page = await (await get("/business/brand", "business")).text();
+  assert.match(page, /Harbour &amp; Pine Realty/);
+  const sha = /\/brand\/([0-9a-f]{64})\.css/.exec(page)![1]!;
+  const css = await (await get(`/brand/${sha}.css`)).text();
+  assert.match(css, /--brand-accent: #0f4c3a/);
+  assert.match(css, /--paper: #ffffff/);
+  // The logo is served cleaned, and as a picture nothing in it can run.
+  const logo = await get(`/brand/${sha}/logo`);
+  assert.equal(logo.headers.get("content-type"), "image/svg+xml");
+  assert.match(logo.headers.get("content-security-policy")!, /sandbox/);
+  const svg = await logo.text();
+  assert.ok(!/script|onclick/i.test(svg));
+
+  // A document sent now carries the brand, its signer page wears it, and the email is dressed in it.
+  const created = await post("/business/new", sample(), "business");
+  const docId = docIdOf(created);
+  const signer = await (await get(`/d/${docId}`)).text();
+  assert.ok(signer.includes(`/brand/${sha}.css`));
+  assert.match(signer, /class="[^"]*branded/);
+  const mail = mailer.sent.findLast((one) => one.to === "sam@example.com")!;
+  assert.match(mail.from, /^"Dayshift Studio via YesDoc" </);
+  assert.match(mail.html!, /background:#0f4c3a/);
+  assert.ok(mail.html!.includes(`/d/${docId}`));
+
+  const connector = async (name: string, args: unknown) =>
+    ((await (await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) })).json()) as any).result;
+
+  // The assistant sets it over the connector: website first, then what it gives on top. Colours stay readable.
+  const set = await connector("set_brand", { website: "harbourpine.com", accent: "#fff3a0", name: "Harbour and Pine" });
+  assert.equal(set.isError, undefined);
+  assert.match(set.content[0].text, /Harbour and Pine with its logo/);
+  assert.match(set.content[0].text, /\/business\/brand/);
+  assert.notEqual(set.structuredContent.brand.accent, "#fff3a0");
+  assert.equal(set.structuredContent.brand.logo, true);
+  // A logo link on an address that isn't a public site is refused.
+  const local = await connector("set_brand", { logo: "http://127.0.0.1/logo.png" });
+  assert.match(local.content[0].text, /isn't one YesDoc can fetch/);
+  // Cleared, the next agreement goes out plain.
+  await connector("set_brand", { clear: true });
+  const plain = docIdOf(await post("/business/new", sample(), "business"));
+  assert.ok(!(await (await get(`/d/${plain}`)).text()).includes("/brand/"));
+  // The one sent before keeps the look it went out in.
+  assert.ok((await (await get(`/d/${docId}`)).text()).includes(`/brand/${sha}.css`));
 });

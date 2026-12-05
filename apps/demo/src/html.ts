@@ -75,11 +75,16 @@ export type PageOptions = {
   path?: string;
   /** Moves on to this address by itself once drawn (meta refresh). */
   goTo?: string;
+  /** Who is signed in, named at the foot of the business side's menu. */
+  who?: string;
+  /** The sender's brand (the id of a brand blob): the page is dressed in it, and YesDoc's own mark steps back. */
+  brand?: string;
 };
 
 /** The signed-in business side's menu. Each entry is marked when the page is its own or under it. */
 const MENU: { href: string; label: string; icon: string; match: (path: string) => boolean }[] = [
   { href: "/business", label: "Agreements", icon: "M4 5h12M4 10h12M4 15h8", match: (path) => path === "/business" || /^\/business\/(d|proposed)\//.test(path) },
+  { href: "/business/brand", label: "Your brand", icon: "M10 3.5a6.5 6.5 0 1 0 0 13c.9 0 1.3-.6 1.3-1.2 0-.8-.7-1-.7-1.8 0-.7.6-1.2 1.3-1.2h1.4a3.2 3.2 0 0 0 3.2-3.2C16.5 6 13.6 3.5 10 3.5zM6.6 9.3h0M8.6 6.6h0M11.8 6.6h0", match: (path) => path.startsWith("/business/brand") },
   { href: "/business/upload", label: "Upload a form", icon: "M10 13V4M6 7.5 10 4l4 3.5M4 13v2.5h12V13", match: (path) => path.startsWith("/business/upload") },
 ];
 
@@ -91,24 +96,22 @@ function appShell(options: PageOptions): Html {
   const links = MENU.map(
     (one) => html`<a href="${one.href}"${one.match(path) ? html` aria-current="page"` : ""}>${icon(one.icon)}<span>${one.label}</span></a>`,
   );
+  const who = options.who ?? "Account";
+  const here = path.startsWith("/business/account");
+  const account = (cls: string) =>
+    html`<a class="${cls}" href="/business/account"${here ? html` aria-current="page"` : ""}><span class="acct-avatar" aria-hidden="true">${who.charAt(0).toUpperCase()}</span><span class="acct-name"><strong>${who}</strong><span>Account and your AI</span></span></a>`;
   return html`<div class="app">
   <aside class="app-side" aria-label="YesDoc">
     <div class="app-side-top">
       <a class="brand" href="/business" aria-label="YesDoc, your agreements">YesDoc</a>
       <details class="app-menu">
         <summary aria-label="Menu"><span></span><span></span></summary>
-        <nav class="app-nav-phone">${links}<a href="/business#connect">${icon("M8 12l4-4M7 9.5 5.6 11a2.8 2.8 0 0 0 4 4l1.4-1.5M13 10.5l1.4-1.5a2.8 2.8 0 0 0-4-4L9 6.5")}<span>Connect your AI</span></a><a href="/check">${icon("M10 3.5 4.5 6v4c0 3.2 2.3 5.6 5.5 6.5 3.2-.9 5.5-3.3 5.5-6.5V6zM7.5 10l1.8 1.8L12.8 8")}<span>Check a sealed PDF</span></a>
-          <form method="post" action="/business/signout"><button class="app-signout">Sign out</button></form>
-        </nav>
+        <nav class="app-nav-phone">${links}${account("app-account")}</nav>
       </details>
     </div>
     <a class="app-new" href="/business/build"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M10 4v12M4 10h12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>New agreement</a>
     <nav class="app-nav">${links}</nav>
-    <div class="app-side-foot">
-      <a href="/business#connect">${icon("M8 12l4-4M7 9.5 5.6 11a2.8 2.8 0 0 0 4 4l1.4-1.5M13 10.5l1.4-1.5a2.8 2.8 0 0 0-4-4L9 6.5")}<span>Connect your AI</span></a>
-      <a href="/check">${icon("M10 3.5 4.5 6v4c0 3.2 2.3 5.6 5.5 6.5 3.2-.9 5.5-3.3 5.5-6.5V6zM7.5 10l1.8 1.8L12.8 8")}<span>Check a sealed PDF</span></a>
-      <form method="post" action="/business/signout"><button class="app-signout">${icon("M8 4H5v12h3M12 6.5 15.5 10 12 13.5M15.5 10H8")}<span>Sign out</span></button></form>
-    </div>
+    <div class="app-side-foot">${account("app-account")}</div>
   </aside>
   <main class="app-main${options.wide ? " wide" : ""}" id="main">
 ${options.body}
@@ -133,15 +136,19 @@ ${options.goTo ? html`<meta http-equiv="refresh" content="0;url=${options.goTo}"
 <link rel="preload" href="/static/martianmono.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/style.css">
 ${app ? html`<link rel="stylesheet" href="/static/app.css">` : ""}
+${options.brand ? html`<link rel="stylesheet" href="/brand/${options.brand}.css">` : ""}
 ${options.data ? html`<link rel="alternate" type="application/json" href="${options.data}">` : ""}
 </head>
-<body class="${[options.bare ? "bare" : "", app ? "biz" : "", shell ? "in" : ""].filter(Boolean).join(" ")}">
+<body class="${[options.bare ? "bare" : "", app ? "biz" : "", shell ? "in" : "", options.brand ? (options.side === "signer" ? "branded" : "branded-doc") : ""].filter(Boolean).join(" ")}">
 ${
   options.demo && !options.bare
     ? html`<p class="demo-banner" role="note"><strong>Demo mode.</strong> Codes are shown on screen instead of being emailed, so a signature made here carries no proof of who signed.</p>`
     : ""
 }
-${shell ? appShell(options) : options.bare ? "" : html`<header class="top">
+${shell ? appShell(options) : options.bare ? "" : options.brand && options.side === "signer" ? html`<header class="top by">
+  <a class="brand" href="/" aria-label="Sent with YesDoc"><span>Sent with</span> YesDoc</a>
+  ${nav}
+</header>` : html`<header class="top">
   <a class="brand" href="${options.side === "business" ? "/business" : "/"}" aria-label="YesDoc home">YesDoc</a>
   ${nav}
 </header>`}

@@ -185,6 +185,16 @@ test("when the reader says send it, their assistant sends the ask from the chat,
   const same = await tool("write_out_change", { link: `/d/${id}`, text: "Could we add a cancellation clause?", wanted: partsOnly });
   assert.equal(same.structuredContent.change, written.structuredContent.change, same.content[0].text);
 
+  // Only the one part reworded, the rest left out, is that part changed: not the rest of the agreement taken away.
+  const whole = structuredClone(read.structuredContent.agreement.document);
+  const at = whole.parts.findIndex((part: { kind: string }) => part.kind === "text" || part.kind === "acknowledge");
+  assert.ok(at >= 0 && whole.parts.length >= 2);
+  whole.parts[at] = { ...whole.parts[at], text: "Reworded by the reader's assistant." };
+  const full = await tool("write_out_change", { link: `/d/${id}`, text: "Could this read differently?", wanted: whole });
+  const one = await tool("write_out_change", { link: `/d/${id}`, text: "Could this read differently?", wanted: { parts: [whole.parts[at]] } });
+  assert.equal(one.structuredContent.change, full.structuredContent.change, one.content[0].text);
+  assert.equal(one.structuredContent.outside.length, 1);
+
   // The reader said "send it": the assistant sends it, and the business can make it with one press.
   const sent = await tool("ask_sender", { link: `/d/${id}`, text: "Could we add a cancellation clause? Also, what is your overtime rate?", change: written.structuredContent.change });
   assert.equal(sent.isError, undefined, sent.content[0].text);

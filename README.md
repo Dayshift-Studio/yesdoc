@@ -21,7 +21,7 @@ Send a link, not a PDF. A live document your customer can read, adjust and sign,
 
 ## What yesdoc says, and what it does not
 
-- The seal makes a file **tamper-evident**. With the self-made certificate each install creates, a PDF reader shows the signer of the seal as unknown. That is expected.
+- The seal makes a file **tamper-evident**. With the self-made certificate each install creates, a PDF reader shows the signer of the seal as unknown. For a seal Adobe shows as trusted, use a certificate from an authority on Adobe's trust list with the key in Cloud KMS: see `apps/cloud/README.md`.
 - An emailed code shows the signer could open that inbox. It does not prove who they are.
 - yesdoc does not say a document is "legally binding". That depends on where you are and what you are signing. Some documents, such as wills and land transfers, usually need ink.
 - The log holds email and network addresses. If you host yesdoc, that is personal data and you are responsible for it.
@@ -67,6 +67,7 @@ Demo mode shows codes on screen, and says on every page and signature page that 
 | `YESDOC_CONNECTOR_KEY` | What the business's assistant presents at `/mcp`, 24 characters or more, and not the business key. If unset, there is no connector. |
 | `YESDOC_HOME` | Where the seal key and `yesdoc.sqlite` live. Default `~/.yesdoc`. |
 | `YESDOC_SEALED_BY` | How signature pages name the install. |
+| `YESDOC_TIMESTAMP_URL` | An RFC 3161 time-stamping service (for example `http://ts.ssl.com`), so each seal carries a trusted time. If it can't be reached, the seal goes on without one. |
 | `YESDOC_OPEN_SEND=1` | Take a first send with no account at `POST /api/send`. The sender confirms it from their email before the signer hears anything. See `/agents.md` on a running install. |
 | `YESDOC_TRUST_PROXY=1` | Behind one reverse proxy: take the signer's address from `X-Forwarded-For`. |
 

@@ -10,7 +10,7 @@ import { linesFor, PickError, type Draft, type FrozenLine, type Party, type Pick
 export type { Answers, Change, Doc, Form, Part, Problem } from "@yesdoc/schema";
 export { changes, check, hidden, settleSchedule, stepSays, whenSays } from "@yesdoc/schema";
 export type { SettledRung, SettledStep, SettledTerm } from "@yesdoc/schema";
-export { ladderSays, settleLadder, settleTerm, termSays } from "@yesdoc/schema";
+export { ladderSays, refundSays, settleLadder, settleTerm, termSays } from "@yesdoc/schema";
 export type { When } from "@yesdoc/schema";
 
 /** A part as it will be signed: the reader's answers are written in. */
@@ -55,6 +55,8 @@ export type FrozenDoc = {
   whoMaySign?: "person_or_agent";
   /** Hours after an agent signs during which the signer can undo it. */
   agentUndoHours?: number;
+  /** The sender's look this version is drawn in (see Doc.brand). */
+  brand?: string;
 };
 
 /** A change to a signed agreement, as the signer of the change reads it. */
@@ -201,6 +203,7 @@ function settle(doc: Doc, answers: Answers, n: number): ShownDoc {
     totalCents,
     signers: doc.signers,
     ...(doc.form ? { form: doc.form } : {}),
+    ...(doc.brand ? { brand: doc.brand } : {}),
     ...(doc.whoMaySign === "person_or_agent" ? { whoMaySign: "person_or_agent" as const, ...(doc.agentUndoHours ? { agentUndoHours: doc.agentUndoHours } : {}) } : {}),
   };
 }

@@ -1,7 +1,7 @@
 // The page bodies. Nothing here decides anything: each function draws what
 // the handlers in app.ts hand it.
 
-import { maskEmail, money, sayTime, stillToSign, nextSays, standingSays, stepSays, whenSays, ladderSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
+import { maskEmail, money, sayTime, stillToSign, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
 
 import { dollars, draftFields, type Fields } from "./draft-form.ts";
 import type { Proposal } from "./proposals.ts";
@@ -217,14 +217,14 @@ function ladderView(title: string | undefined, rungs: SettledRung[], mark: (id: 
   const dated = rungs.some((rung) => rung.until);
   // Today's step: the first whose last day hasn't passed, or the last step once they all have.
   const now = dated ? (rungs.find((rung) => rung.until && rung.until >= today) ?? rungs.at(-1))?.id : undefined;
-  const back = (percent: number) => (percent === 100 ? "Full refund" : percent === 0 ? "No refund" : `${percent}% back`);
+  const back = refundSays;
   return html`<h3 class="lines-title">${title ?? "Cancelling"}</h3>
     <ol class="ladder">
       ${rungs.map(
         (rung) => html`<li class="rung ${rung.id === now ? "now" : ""}">
           <span class="rung-back">${back(rung.percent)}${mark(rung.id)}</span>
           <span class="rung-bar"><i class="p-${Math.round(rung.percent / 10) * 10}"></i></span>
-          <span class="rung-when">${rung.says.replace(/:.*$/, "")}</span>
+          <span class="rung-when">${rung.span}</span>
           ${rung.until ? html`<span class="rung-until">Cancel by <strong>${rung.until}</strong></span>` : ""}
           ${rung.id === now ? html`<span class="rung-now">If you cancelled today</span>` : ""}
         </li>`,
@@ -255,7 +255,7 @@ export function confirmSend(o: { input: Pick<Doc, "title" | "from" | "to" | "sig
   const asks = o.input.parts.filter((part) => part.kind !== "heading" && part.kind !== "text" && part.kind !== "notice").length;
   return html`<section class="card narrow">
     <h1>Send “${o.input.title}”?</h1>
-    <p>This document was written for you and names you, ${o.input.from.name}, as the sender. Nothing has been sent yet.</p>
+    <p>This document was written for you and names you, ${o.input.from.name}, as the sender.</p>
     <dl class="facts">
       <dt>To</dt><dd>${o.input.to.name}</dd>
       <dt>Signs</dt><dd>${o.input.signers.map((one) => `${one.name}, with a one-time code sent to ${one.email}`).join("; ")}</dd>
@@ -302,7 +302,7 @@ export function tryIt(o: { text: string; email: string; problems?: Problem[]; er
         <input type="email" name="email" value="${o.email}" autocomplete="email" required></label>
       <p><button>Send it to me to sign</button></p>
     </form>
-    <p class="hint">Only you get it. Nothing goes to anyone else, whatever names are in it.</p>
+    <p class="hint">It goes only to you, whatever names are in it.</p>
   </section>`;
 }
 
@@ -333,7 +333,7 @@ export function signIn(
   const c = options.connecting;
   const heading = c ? html`Connect ${c.name} to YesDoc` : options.sending ? "Confirm your email to send" : "Sign in to YesDoc";
   const sub = c
-    ? html`<p class="sub">${c.name} will be able to read your agreements and write new ones for you to send. It can't send anything itself. Your email is your account: there's no password, and the first time makes one.</p>`
+    ? html`<p class="sub">${c.name} will be able to read your agreements and write new ones for you to send. Your email is your account: there's no password, and the first time makes one.</p>`
     : options.sending
       ? html`<p class="sub">Your email is your account: there's no password, and the first time makes one. Then you're back to send it.</p>`
       : html`<p class="sub">Your agreements, and everything that happens after they're signed.</p>`;
@@ -348,7 +348,7 @@ export function signIn(
         <input type="hidden" name="email" value="${options.sentTo}">
         ${allowing}
         <label class="field"><span>Code</span><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="9" required autofocus placeholder="123 456"></label>
-        ${c ? html`<p class="hint">Continuing allows ${c.name} and sends you back to <strong>${c.backTo}</strong>. Only continue if you started this from your own assistant. You can disconnect it from your agreements page at any time.</p>` : ""}
+        ${c ? html`<p class="hint">Continuing allows ${c.name} and sends you back to <strong>${c.backTo}</strong>. Only continue if you started this from your own assistant. You can disconnect it from your Account page at any time.</p>` : ""}
         <p><button class="wide">${c ? html`Connect ${c.name}` : "Continue"}</button></p>
       </form>
       <form method="post" action="/business/signin" class="quiet-form">
@@ -435,8 +435,7 @@ export function connectAssistant(options: { name: string; backTo: string; as?: s
       <li>read your documents and where each one stands</li>
       <li>write new documents, revisions and change orders for you to review</li>
     </ul>
-    <p>It cannot send anything to a client. Whatever it writes waits here until you review it and press Send.</p>
-    <p class="hint">You will be sent back to <strong>${options.backTo}</strong>. Only allow this if you started it from your own assistant. You can disconnect it from your documents page at any time.</p>
+    <p class="hint">You will be sent back to <strong>${options.backTo}</strong>. Only allow this if you started it from your own assistant. You can disconnect it from your Account page at any time.</p>
     <form method="post" action="/oauth/authorize">
       ${options.fields.map(([name, value]) => html`<input type="hidden" name="${name}" value="${value}">`)}
       <p><button name="answer" value="allow">Allow</button> <button class="quiet" name="answer" value="deny">Don't allow</button></p>
@@ -448,7 +447,7 @@ export function connectAssistant(options: { name: string; backTo: string; as?: s
 export function connectGuest(options: { name: string; backTo: string; fields: [string, string][] }): Html {
   return html`<section class="card narrow auth">
     <h1>Connect ${options.name} to YesDoc</h1>
-    <p class="sub">${options.name} will build agreements with you, live beside the chat. It can't send anything: you press Send yourself.</p>
+    <p class="sub">${options.name} will build agreements with you, live beside the chat.</p>
     <form method="post" action="/oauth/authorize">
       ${options.fields.map(([name, value]) => html`<input type="hidden" name="${name}" value="${value}">`)}
       <p><button class="wide" name="answer" value="guest">Connect ${options.name}</button></p>
@@ -495,7 +494,7 @@ function starts(): Html {
   </ul>`;
 }
 
-export function businessList(rows: ListRow[], broken: number, waiting: WaitingRow[] = [], connector = false, assistants?: { mcpUrl: string; grants: AssistantRow[]; done?: boolean }, show = ""): Html {
+export function businessList(rows: ListRow[], broken: number, waiting: WaitingRow[] = [], show = ""): Html {
   const out = rows.filter((row) => row.status !== "signed" || row.change);
   const signed = rows.filter((row) => row.status === "signed");
   const shown = show === "out" ? out : show === "signed" ? signed : rows;
@@ -510,16 +509,13 @@ export function businessList(rows: ListRow[], broken: number, waiting: WaitingRo
             : "Everything you send lives here, before and after it's signed."
         }</p>
       </div>
-      <div class="actions">
-        <a class="button dup-new" href="/business/build">New agreement</a>
-      </div>
     </header>
     ${notice("error", broken ? `${broken} ${broken === 1 ? "document" : "documents"} could not be read and ${broken === 1 ? "is" : "are"} not listed.` : null)}
     ${
       waiting.length
         ? html`<section class="waiting-list" aria-labelledby="waiting-h">
             <h2 id="waiting-h"><span class="mark">Waiting for you</span> <span class="count">${waiting.length}</span></h2>
-            <p class="hint">Your AI wrote these. Nothing goes to a client until you read it and press Send.</p>
+            <p class="hint">Your AI wrote these, ready for you to read and send.</p>
             <ul class="rows">
               ${waiting.map(
                 (row) => html`<li><a class="row" href="/business/proposed/${row.id}">
@@ -535,7 +531,7 @@ export function businessList(rows: ListRow[], broken: number, waiting: WaitingRo
       rows.length === 0
         ? html`<section class="empty">
             <h2>Start your first agreement</h2>
-            <p>One live link your client reads, answers and signs, in a browser or in their own AI. However you start, you build it as a live draft and nothing goes out until you press Send.</p>
+            <p>One live link your client reads, answers and signs, in a browser or in their own AI. However you start, it's a live draft you watch come together.</p>
             ${starts()}
           </section>`
         : html`<nav class="tabs" aria-label="Show">${tab("", "All", rows.length)}${tab("out", "Out for signing", out.length)}${tab("signed", "Signed", signed.length)}</nav>
@@ -552,34 +548,67 @@ export function businessList(rows: ListRow[], broken: number, waiting: WaitingRo
               : html`<p class="rows-none">${show === "signed" ? "Nothing is signed yet." : "Nothing is out for signing right now."}</p>`
           }`
     }
+`;
+}
+
+export type AccountView = {
+  /** The address signed in with. None for the holder of the install's business key. */
+  email?: string;
+  /** The connector address an AI adds, when this install has one by sign-in. */
+  mcpUrl?: string;
+  grants: AssistantRow[];
+  /** An assistant was just disconnected. */
+  done?: boolean;
+  /** The install takes a fixed connector key instead of sign-in. */
+  connectorKey?: boolean;
+};
+
+/** Who you are signed in as, the AIs that work for you, and signing out. */
+export function account(o: AccountView): Html {
+  const initial = (o.email ?? "Y").trim().charAt(0).toUpperCase();
+  return html`<header class="page-head">
+      <div>
+        <h1>Account</h1>
+      </div>
+    </header>
+    <section class="acct-who" aria-label="Signed in as">
+      <span class="acct-avatar" aria-hidden="true">${initial}</span>
+      <div class="acct-id">
+        <strong>${o.email ?? "This install's owner"}</strong>
+        <span>${o.email ? "You sign in with a code sent to this address." : "Signed in with the install's business key."}</span>
+      </div>
+      <form method="post" action="/business/signout"><button class="quiet small">Sign out</button></form>
+    </section>
     ${
-      assistants
-        ? html`<section class="connect" id="connect" aria-labelledby="connect-h">
-            <div class="connect-text">
-              <h2 id="connect-h">Connect your AI</h2>
-              <p>Add YesDoc as a connector in Claude, ChatGPT or any AI or agent you use. It builds agreements, revisions and change orders as live drafts you watch beside the chat, and reads where each one stands. It can't send anything: you press Send.</p>
+      o.mcpUrl
+        ? html`<section class="acct-section" id="ai" aria-labelledby="ai-h">
+            <div class="acct-section-head">
+              <h2 id="ai-h">Your AI</h2>
+              <p>Add this address as a connector in Claude, ChatGPT or any AI or agent you use. It builds agreements, revisions and change orders as live drafts beside the chat, and reads where each one stands.</p>
             </div>
-            ${notice("ok", assistants.done ? "Disconnected. That assistant can no longer read or write here." : null)}
+            ${notice("ok", o.done ? "Disconnected. That AI can no longer read or write your agreements." : null)}
             <div class="connect-address">
-              <code data-copy-text>${assistants.mcpUrl}</code>
+              <code data-copy-text>${o.mcpUrl}</code>
               <button type="button" class="quiet small" data-copy-button>Copy</button>
             </div>
             ${
-              assistants.grants.length
-                ? html`<ul class="grants">
-                    ${assistants.grants.map(
-                      (row) => html`<li>
-                        <span><strong>${row.clientName}</strong> <span class="hint">connected ${ago(row.since)}</span></span>
+              o.grants.length
+                ? html`<ul class="rows grants">
+                    ${o.grants.map(
+                      (row) => html`<li class="grant">
+                        <span class="grant-icon" aria-hidden="true">${row.clientName.trim().charAt(0).toUpperCase()}</span>
+                        <span class="row-main"><strong>${row.clientName}</strong><span class="row-sub">Connected ${ago(row.since)}</span></span>
                         <form method="post" action="/business/assistants/${row.grant}/disconnect"><button class="quiet small">Disconnect</button></form>
                       </li>`,
                     )}
                   </ul>`
-                : html`<p class="hint">Nothing is connected yet. It will send you here to sign in and allow it.</p>`
+                : html`<p class="rows-none grants-none">No AI is connected yet. Add the address above, and it brings you here to allow it.</p>`
             }
           </section>`
-        : ""
-    }
-    ${connector && !assistants ? html`<p class="hint">The connector is on: an assistant holding the connector key can read these documents and propose new ones at <code>/mcp</code>. It cannot send.</p>` : ""}`;
+        : o.connectorKey
+          ? html`<section class="acct-section" id="ai" aria-labelledby="ai-h"><div class="acct-section-head"><h2 id="ai-h">Your AI</h2><p>An AI holding this install's connector key can read your agreements and write new ones at <code>/mcp</code>.</p></div></section>`
+          : ""
+    }`;
 }
 
 /** A document as its sender wrote it, to read before sending: what the
@@ -670,7 +699,7 @@ export function proposedPage(options: {
   return html`<a class="back" href="${proposal.docId ? `/business/d/${proposal.docId}` : "/business"}">${backArrow} ${proposal.docId ? "The agreement it changes" : "Agreements"}</a>
     <header class="page-head slim">
       <div>
-        <p class="eyebrow"><span class="pill ${proposal.status === "waiting" ? "waiting" : proposal.status === "sent" ? "signed" : "open"}">${{ waiting: "Waiting for you", sent: "Sent", dismissed: "Dismissed" }[proposal.status]}</span><span>Your AI proposed ${what} ${ago(proposal.at)}${waiting ? html`. Not sent yet${proposal.kind === "change" ? ": the signed version stands until the client signs the change" : ""}. ${options.mails ? "Send emails the client their link." : "Send gives you the link to share."}` : proposal.status === "dismissed" ? ". Dismissed, nothing was sent." : ""}</span></p>
+        <p class="eyebrow"><span class="pill ${proposal.status === "waiting" ? "waiting" : proposal.status === "sent" ? "signed" : "open"}">${{ waiting: "Waiting for you", sent: "Sent", dismissed: "Dismissed" }[proposal.status]}</span><span>Your AI proposed ${what} ${ago(proposal.at)}${waiting && proposal.kind === "change" ? ". The signed version stands until the client signs the change." : proposal.status === "dismissed" ? ". Dismissed." : ""}</span></p>
         <h1>${proposal.input.title}</h1>
       </div>
       ${
@@ -988,6 +1017,15 @@ export function formBlock(o: { form: NonNullable<Doc["form"]>; signers: Doc["sig
   </section>`;
 }
 
+/** Under the title, one quiet line: where the reader's own assistant and YesDoc's plain read are, below the document. Nothing else sits above it. */
+function asideLinks(o: { notes: boolean; assistant: boolean; plainRead: boolean }): Html {
+  const links = [
+    o.assistant ? html`<a href="#assistant">${o.notes ? "Your assistant's notes" : "Read it with your own AI"}</a>` : "",
+    o.plainRead ? html`<a href="#plain-read">YesDoc's plain read</a>` : "",
+  ].filter(Boolean);
+  return links.length ? html`<p class="aside-links">${links.flatMap((link, i) => (i ? [html` · `, link] : [link]))}</p>` : html``;
+}
+
 function docHeader(doc: Pick<Doc, "title" | "from" | "to" | "date">, sub: string): Html {
   // A draft not yet told who it is from or for says nothing there, rather than a placeholder.
   const known = (name: string) => (name && name !== "…" ? name : "");
@@ -1005,7 +1043,7 @@ const hasLines = (doc: { parts: { kind: string }[] }) => doc.parts.some((part) =
 export function buildStart(o: { mcpUrl?: string; studio: boolean }): Html {
   return html`<section class="build-start">
     <h1>What are we putting <mark>in writing?</mark></h1>
-    <p class="sub">Say who it's between and what's agreed. The agreement assembles as a live draft while you talk: prices, choices your client can pick, payments and dates. Nothing goes out until you read it and press Send.</p>
+    <p class="sub">Say who it's between and what's agreed. The agreement assembles as a live draft while you talk: prices, choices your client can pick, payments and dates.</p>
     <div class="build-ways">
       ${
         o.mcpUrl
@@ -1084,7 +1122,7 @@ export function buildPage(o: { id: string; title?: string; chat: { role: "person
               <textarea id="say-text" name="text" rows="1" maxlength="4000" required placeholder="Describe it, or ask for a change"></textarea>
               <button aria-label="Send"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 16V4M4.5 9.5 10 4l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
             </form>
-            <p class="composer-note">It only edits this draft. Nothing goes out until you review it and press Send.</p>`
+`
           : html`<p class="msg-error">This install has no model for the chat yet (AI_GATEWAY_API_KEY). You can still build this draft from your own AI.</p>`
       }
     </section>
@@ -1111,7 +1149,7 @@ export function draftStatus(o: { id: string; rev: number; problems: Problem[]; p
   // Inside YesDoc's own chat the bar above says all this; the section stays for draft.js to read.
   if (o.framed) return html`<section class="live-draft" data-draft="${o.id}" data-rev="${o.rev}" hidden></section>`;
   return html`<section class="notice info live-draft" data-draft="${o.id}" data-rev="${o.rev}" aria-live="polite">
-    <p><strong><span class="live-dot" aria-hidden="true"></span> Live draft.</strong> This page redraws as your AI edits it. Try the choices: your AI sees what you pick. Nothing goes to anyone until you press Send.</p>
+    <p><strong><span class="live-dot" aria-hidden="true"></span> Live draft</strong></p>
     ${
       o.send?.sentDocId
         ? html`<p>Sent to ${o.send.to}. <a href="/business/d/${o.send.sentDocId}">See where it stands</a>.</p>`
@@ -1354,8 +1392,7 @@ export function livePage(options: {
   return html`<article class="paper ${noted.some(Boolean) ? "has-notes" : ""}">
     ${docHeader(doc, draft ? `draft, revision ${draft.rev}` : order ? `change order ${order.k}` : state.rev > 1 ? `revision ${state.rev}` : "not signed yet")}
     ${draft?.status ?? ""}
-    ${options.assistant?.panel ?? ""}
-    ${options.plainRead ? plainReadSlot(options.plainRead, "reader") : ""}
+    ${asideLinks({ notes: noted.some(Boolean), assistant: Boolean(options.assistant?.panel), plainRead: Boolean(options.plainRead) })}
     ${doc.form ? formBlock({ form: doc.form, signers: doc.signers, href: `/d/${state.docId}/form.pdf` }) : ""}
     ${
       changed
@@ -1391,12 +1428,17 @@ export function livePage(options: {
                 ? html`<strong>Everything is answered.</strong> `
                 : html`<strong>${todo} ${todo === 1 ? "thing" : "things"} left to answer</strong> before you can continue. `
           }</p>
-          <p>${canPick && asks === 0 ? "Happy with your choices? " : ""}You sign right here, on this page, and you can change an answer until you do. Nothing is signed until you enter a code and sign.</p>
+          <p>${canPick && asks === 0 ? "Happy with your choices? " : ""}You sign right here, on this page, and you can change an answer until you do.</p>
         </div>
         <button formmethod="post" formaction="/d/${state.docId}/freeze">Continue to sign</button>
       </div>`
       }
     </form>
+    ${
+      options.assistant?.panel || options.plainRead
+        ? html`<div class="after-doc">${options.assistant?.panel ?? ""}${options.plainRead ? plainReadSlot(options.plainRead, "reader") : ""}</div>`
+        : ""
+    }
     ${options.asks ?? ""}
     ${
       state.invoices.length
@@ -1505,12 +1547,11 @@ export function signPage(options: {
   const order = frozen.change;
   return html`<article class="paper">
     ${docHeader(frozen, order ? `change order ${order.k}, ready to sign` : "ready to sign")}
-    ${options.assistant ?? ""}
-    ${options.plainRead ? plainReadSlot(options.plainRead, "reader") : ""}
     ${frozen.form ? formBlock({ form: frozen.form, signers: frozen.signers, href: `/d/${id}/form.pdf` }) : ""}
     ${settled(frozen, `/d/${id}?edit=1`, options.changes)}
     <section class="sign-here" id="sign">
       <h2>${order ? `Sign change order ${order.k}` : "Sign"}</h2>
+      ${options.assistant ?? ""}
       ${
         order
           ? html`<div class="agree-change">
@@ -1566,6 +1607,7 @@ export function signPage(options: {
       }
       <p class="hint">${done.length ? "" : html`Your answers are above, and you can still <a href="/d/${id}?edit=1">change them</a>. `} What you sign is this document as it reads here. The sealed copy is <a href="${pdf}" target="_blank" rel="noopener">a PDF printout of it</a>.</p>
     </section>
+    ${options.plainRead ? html`<div class="after-doc">${plainReadSlot(options.plainRead, "reader")}</div>` : ""}
   </article>`;
 }
 
@@ -1615,7 +1657,7 @@ export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSi
   </article>`;
 }
 
-export function checkPage(options: { certificate: string; sealedBy: string }): Html {
+export function checkPage(options: { certificate: string; sealedBy: string; selfMade?: boolean }): Html {
   return html`<section class="card narrow" id="check" data-certificate="${options.certificate}">
     <h1>Check a sealed PDF</h1>
     <p>Pick a PDF and your browser checks its seal. The file stays on your device: only its fingerprint (a SHA-256 hash) is sent, to ask whether ${options.sealedBy} sealed it.</p>
@@ -1626,7 +1668,7 @@ export function checkPage(options: { certificate: string; sealedBy: string }): H
       <summary>What the two answers mean</summary>
       <p><strong>The seal in the file</strong> is checked by your browser alone. A pass means the file is byte for byte what was sealed. It is the answer that doesn't depend on this site.</p>
       <p><strong>What this install says</strong> only shows that this install still has a record of sealing that exact file. It gives the version and the time, never names or contents.</p>
-      <p>This install's seal certificate has the SHA-256 fingerprint <code class="hash">${options.certificate}</code>. Each install makes its own certificate, so a PDF reader shows the sealer as unknown. A seal makes a file tamper-evident. It does not prove who signed, and it does not make a document legally binding.</p>
+      <p>This install's seal certificate has the SHA-256 fingerprint <code class="hash">${options.certificate}</code>. ${options.selfMade === false ? "It was issued by a certificate authority Adobe trusts, so Adobe Acrobat and Reader show the seal as valid and name who sealed it." : "This install made its own certificate, so a PDF reader shows the sealer as unknown."} A seal makes a file tamper-evident. Who signed is shown by the signing certificate inside the file.</p>
     </details>
   </section>`;
 }

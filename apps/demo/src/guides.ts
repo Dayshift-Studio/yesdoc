@@ -64,8 +64,8 @@ function shared({ publicUrl, openSend, connector }: SiteFacts, reader: string): 
   const steps = openSend
     ? [
         "Paste the prompt below into Claude, ChatGPT or the assistant you already use, and answer what it asks you: your business name, your email, who it is for and the prices.",
-        "The assistant writes the agreement and shows it to you in plain words. Nothing has been sent yet.",
-        `YesDoc emails you a link to confirm. Open it and press Send it. Only then does your ${reader} hear anything.`,
+        "The assistant writes the agreement and shows it to you in plain words.",
+        `YesDoc emails you a link to confirm. Open it and press Send it.`,
         `Your ${reader} opens one link, makes the choices you left to them, and signs with a one-time code sent to their email. They need no account and install nothing.`,
         "Both of you get a sealed PDF of exactly what was signed. The same link then carries any change order, invoice and receipt.",
       ]
@@ -214,6 +214,7 @@ ${options.body}
     <nav aria-label="Footer">
       <a href="/guides">Guides</a>
       <a href="/business">Sign in</a>
+      <a href="/trust">Why it holds up</a>
       <a href="/check">Check a sealed PDF</a>
       <a href="/llms.txt">llms.txt</a>
       <a href="${REPO}">Source</a>

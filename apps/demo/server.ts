@@ -31,6 +31,7 @@ import { sqliteProposals } from "./src/proposals.ts";
 import { sqliteDrafts } from "./src/drafts.ts";
 import { assistantFromEnv } from "./src/assemble.ts";
 import { sqliteScreens } from "./src/screens.ts";
+import { sqliteBrands } from "./src/brands.ts";
 import { sketcherFromEnv } from "./src/sketch.ts";
 import { sqliteReaderNotes } from "./src/notes.ts";
 import { sqlitePermissions } from "./src/permissions.ts";
@@ -59,7 +60,7 @@ const store = new SqliteStore(join(home, "yesdoc.sqlite"));
 const sealedBy = env.YESDOC_SEALED_BY?.trim() || `the yesdoc install at ${new URL(publicUrl).host}`;
 // YesDoc's plain read: kept in the same database, and named on the signature page of the revision both sides saw.
 const reads = sqlitePlainReads(store.db);
-const service: SigningService = new SigningService({ store, sealKey: fileSealKey({ dir: home }), sender, demo, sealedBy, verifyUrl: `${publicUrl}/check`, decide: decideFromEnv(env), plainRead: plainReadMark(reads, store, () => service) });
+const service: SigningService = new SigningService({ store, sealKey: fileSealKey({ dir: home }), sender, demo, sealedBy, verifyUrl: `${publicUrl}/check`, timestampUrl: env.YESDOC_TIMESTAMP_URL?.trim() || undefined, decide: decideFromEnv(env), plainRead: plainReadMark(reads, store, () => service) });
 
 let businessKey = env.YESDOC_BUSINESS_KEY?.trim();
 if (businessKey && businessKey.length < 12) {
@@ -92,6 +93,7 @@ const app = createApp({
   proposals: sqliteProposals(store.db),
   drafts: sqliteDrafts(store.db),
   screens: sqliteScreens(store.db),
+  brands: sqliteBrands(store.db),
   assistant: assistantFromEnv(env),
   sketcher: sketcherFromEnv(env),
   readerNotes: sqliteReaderNotes(store.db),

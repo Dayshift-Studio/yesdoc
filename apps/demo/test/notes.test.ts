@@ -158,12 +158,15 @@ test("an assistant reads what its person was sent and leaves notes only they see
   assert.doesNotMatch(page, /owe the marketing costs/);
   assert.equal(reader.jar.size, 0);
   const shown = await reader.post(`${privatePath}/show`);
-  assert.equal(shown.headers.get("location"), `/d/${docId}?edit=1#assistant`);
+  assert.equal(shown.headers.get("location"), `/d/${docId}?edit=1`);
   assert.match(shown.headers.get("set-cookie")!, new RegExp(`^yesdoc_notes=[\\w-]{22}; Path=/d/${docId}; HttpOnly`));
 
   // Their page has the notes beside the parts, labelled as their assistant's, as plain text.
   page = await (await reader.get(`/d/${docId}`)).text();
   assert.match(page, /1 thing to look at before you sign/);
+  // The document leads: under the title one quiet line points down to the notes' summary, which sits after the document.
+  assert.match(page, /<p class="aside-links"><a href="#assistant">Your assistant&#39;s notes<\/a>/);
+  assert.ok(page.indexOf('id="assistant"') > page.indexOf('id="picks"'));
   assert.match(page, /The one thing to stop at is the last tick box\./);
   assert.match(page, /<a href="#note-ack-costs">I understand the marketing costs/);
   assert.match(page, /Dana Okafor Realty can't see these notes and they are not part of what you sign/);
@@ -177,7 +180,7 @@ test("an assistant reads what its person was sent and leaves notes only they see
   assert.match(besideLines, /Each room adds \$300 &lt;b&gt;before&lt;\/b&gt; tax\./);
   assert.doesNotMatch(page, /<b>before<\/b>/);
   // The link opens straight away in a browser that already holds it.
-  assert.equal((await reader.get(privatePath)).headers.get("location"), `/d/${docId}?edit=1#assistant`);
+  assert.equal((await reader.get(privatePath)).headers.get("location"), `/d/${docId}?edit=1`);
   // The live page still works with the notes on it: answers update, and the notes stay.
   const answers = { picked: "1", rev: "1", "group.Package": "pkg-premium", "choice.open-house": "no", "field.list-date": "2026-12-10", "field.keys": "2", "ack.ack-costs": "1" };
   page = await (await reader.get(`/d/${docId}?${new URLSearchParams(answers)}`)).text();

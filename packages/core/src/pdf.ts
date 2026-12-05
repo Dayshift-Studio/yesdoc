@@ -6,7 +6,8 @@ import { PDFDocument, type PDFFont, type PDFPage, rgb, StandardFonts } from "pdf
 
 import { money } from "./model.ts";
 import type { FrozenDoc } from "./parts.ts";
-import type { Party } from "@yesdoc/schema";
+import { refundSays, type Party } from "@yesdoc/schema";
+import type { PdfLook } from "./brand.ts";
 
 const LETTER: [number, number] = [612, 792];
 const MARGIN = 54;
@@ -116,16 +117,25 @@ async function start(footer: string) {
 }
 
 /** The version as the signer will read it. Same version, same bytes. */
-export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string, inked?: InkedSample): Promise<Uint8Array> {
+export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string, inked?: InkedSample, look?: PdfLook): Promise<Uint8Array> {
   const pen = await start(`${frozen.title} · version ${frozen.n} · ${versionFingerprint.slice(0, 16)}`);
   pen.doc.setTitle(safe(pen.regular, `${frozen.title} (version ${frozen.n})`));
+  // A sender's look sets the titles in its kind of face; without one they stay in the serif.
+  if (look && !look.serif) pen.serif = pen.bold;
 
   // The same order as the page: who it is from, the title, then the date and who it is for.
-  text(pen, frozen.from.name, { size: 11, bold: true });
-  for (const part of [frozen.from.address, frozen.from.phone, frozen.from.email]) if (part) text(pen, part, { color: SOFT });
+  if (look) await letterhead(pen, frozen.from, look);
+  else {
+    text(pen, frozen.from.name, { size: 11, bold: true });
+    for (const part of [frozen.from.address, frozen.from.phone, frozen.from.email]) if (part) text(pen, part, { color: SOFT });
+  }
   pen.y -= 10;
-  text(pen, frozen.title, { size: 22, serif: true, gap: 2 });
-  text(pen, `${frozen.date} · version ${frozen.n}`, { color: SOFT, gap: 10 });
+  text(pen, frozen.title, { size: 22, serif: true, gap: 2, ...(look ? { color: rgb(...look.ink) } : {}) });
+  text(pen, `${frozen.date} · version ${frozen.n}`, { color: SOFT, gap: look ? 4 : 10 });
+  if (look) {
+    pen.page.drawLine({ start: { x: MARGIN, y: pen.y }, end: { x: LETTER[0] - MARGIN, y: pen.y }, thickness: 1.6, color: rgb(...look.accent) });
+    pen.y -= 14;
+  }
   text(pen, "For", { size: 8, bold: true, color: SOFT });
   text(pen, frozen.to.name, { bold: true });
   if (frozen.to.address) text(pen, frozen.to.address);
@@ -290,13 +300,13 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string,
         pen.y -= 8 * 1.4;
         rule(pen, 4);
         for (const rung of part.rungs) {
-          const lines = wrap(pen.regular, rung.says.replace(/:.*$/, ""), 10, 230);
+          const lines = wrap(pen.regular, rung.span, 10, 230);
           room(pen, lines.length * 14 + 4);
           const top = pen.y;
           if (rung.until) right(pen, rung.until, col.unit, 9);
-          right(pen, rung.percent === 100 ? "Full" : `${rung.percent}%`, col.total);
+          right(pen, refundSays(rung.percent), col.total);
           pen.y = top;
-          text(pen, rung.says.replace(/:.*$/, ""), { width: 230, gap: 4 });
+          text(pen, rung.span, { width: 230, gap: 4 });
         }
         rule(pen, 4);
         pen.y -= 6;
@@ -332,6 +342,50 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string,
  * A sample's signature, drawn under the agreement as on paper. Only for samples:
  * a real signed copy keeps the version's bytes untouched and adds a signature page.
  */
+/** The sender's letterhead: their logo (or their name in their colour), with how to reach them beside it. */
+async function letterhead(pen: Pen, from: Party, look: PdfLook) {
+  const top = pen.y;
+  const contact = [from.address, from.phone, from.email].filter((one): one is string => Boolean(one));
+  const bandPad = look.band ? 12 : 0;
+  let height = 0;
+  let nameShown = false;
+  if (look.image) {
+    const art = look.image.png ? await pen.doc.embedPng(look.image.bytes) : await pen.doc.embedJpg(look.image.bytes);
+    // A wordmark up to 190 wide and 46 tall; a square mark 40 tall, with the name beside it.
+    const h = look.image.wide ? Math.min(46, (190 * look.image.h) / look.image.w) : 40;
+    const w = (h * look.image.w) / look.image.h;
+    height = h;
+    if (look.band) pen.page.drawRectangle({ x: MARGIN, y: top - h - bandPad * 2, width: LETTER[0] - MARGIN * 2, height: h + bandPad * 2, color: rgb(...look.band) });
+    pen.page.drawImage(art, { x: MARGIN + bandPad, y: top - h - bandPad, width: w, height: h });
+    if (!look.image.wide) {
+      const name = safe(pen.bold, from.name);
+      pen.page.drawText(name, { x: MARGIN + bandPad + w + 10, y: top - bandPad - h / 2 - 5, size: 13, font: pen.serif === pen.bold ? pen.bold : pen.serif, color: look.band ? bandText(look.band) : rgb(...look.ink) });
+      nameShown = true;
+    } else nameShown = true;
+  } else {
+    if (look.band) pen.page.drawRectangle({ x: MARGIN, y: top - 22 - bandPad * 2, width: LETTER[0] - MARGIN * 2, height: 22 + bandPad * 2, color: rgb(...look.band) });
+    pen.page.drawText(safe(pen.bold, from.name), { x: MARGIN + bandPad, y: top - 17 - bandPad, size: 16, font: pen.serif, color: look.band ? bandText(look.band) : rgb(...look.accent) });
+    height = 22;
+    nameShown = true;
+  }
+  // How to reach them, set right, in the band's height or under it.
+  let y = top - bandPad - 2;
+  const side = look.band ? bandText(look.band) : SOFT;
+  for (const line of contact.slice(0, 3)) {
+    const s = safe(pen.regular, line).slice(0, 70);
+    pen.page.drawText(s, { x: LETTER[0] - MARGIN - bandPad - pen.regular.widthOfTextAtSize(s, 8.5), y: y - 8.5, size: 8.5, font: pen.regular, color: side });
+    y -= 12;
+  }
+  pen.y = Math.min(top - height - bandPad * 2, y) - 8;
+  // The legal name always reads in the PDF, even when the logo says it.
+  if (nameShown && look.image?.wide) text(pen, from.name, { size: 9, color: SOFT });
+}
+
+function bandText(band: [number, number, number]) {
+  const lum = 0.2126 * band[0] + 0.7152 * band[1] + 0.0722 * band[2];
+  return lum > 0.55 ? INK : rgb(1, 1, 1);
+}
+
 export type InkedSample = { name: string; on: string; mark: Mark; note?: string };
 
 function signedHere(pen: Pen, inked: InkedSample) {

@@ -36,7 +36,7 @@ const SYSTEM = (today: string) =>
     "An agreement is a list of parts: heading, text, notice (words the sender must show), lines (priced items: fixed, optional the client ticks, or choice where the client picks one per group; money in whole cents), choice (a question with set answers), field (something the client fills in: text, number or date), acknowledge (a statement the client ticks), schedule (payment and date steps: percent in basis points, cents, or rest; due {afterSigning: days} or {date}). Parts and lines can carry `when` to show only while a line or answer is picked. Groups of choice lines with `features` are drawn side by side.",
     "Edit with the edit_draft tool, a few moves at a time as you go, so the person watches it build. Choose short ids. Set title, from, to, currency, tax and signers with set_doc. Each signer needs an id, name and email.",
     "Ask for what you can't sensibly guess (who it's for, prices, who signs), but put something useful on the page from the first message. Write plain, fair wording. Never invent a legal requirement; say so when one may apply.",
-    "You can't send or sign anything. When it's complete, tell the person to press \"Review it\" above the chat, then send it from there.",
+    "You can't send or sign anything. When it's complete, tell the person to press \"Review it\" above the chat and send it from there. Don't tell them it hasn't been sent: they know.",
     "Keep replies to one or two short sentences: the page shows the agreement, so don't repeat it.",
     "What the person tried on the page (`tried`) is their trying out choices, not a client's answers.",
     `Today is ${today}.`,

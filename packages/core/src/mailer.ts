@@ -25,6 +25,8 @@ export type Mail = {
   subject: string;
   text: string;
   html?: string;
+  /** Files to attach, such as a sealed PDF. */
+  attachments?: { filename: string; content: Uint8Array }[];
 };
 
 /** Delivers one email, or throws. Resolving means the mail service took it. */
@@ -123,7 +125,14 @@ export function smtpMailer(options: SmtpOptions): Mailer {
   return {
     async send(mail) {
       try {
-        const info = await transport.sendMail({ from: mail.from, to: mail.to, subject: mail.subject, text: mail.text, html: mail.html });
+        const info = await transport.sendMail({
+          from: mail.from,
+          to: mail.to,
+          subject: mail.subject,
+          text: mail.text,
+          html: mail.html,
+          ...(mail.attachments?.length ? { attachments: mail.attachments.map((one) => ({ filename: one.filename, content: Buffer.from(one.content) })) } : {}),
+        });
         if (info.rejected.length > 0) throw new Error(`The server refused ${info.rejected.length} recipient(s)`);
       } catch (error) {
         throw new MailError(`SMTP delivery through ${host} failed: ${(error as Error).message}`, { cause: error });
@@ -152,7 +161,14 @@ export function resendMailer(options: ResendOptions): Mailer {
         response = await call(endpoint, {
           method: "POST",
           headers: { authorization: `Bearer ${options.apiKey}`, "content-type": "application/json" },
-          body: JSON.stringify({ from: mail.from, to: [mail.to], subject: mail.subject, text: mail.text, ...(mail.html ? { html: mail.html } : {}) }),
+          body: JSON.stringify({
+            from: mail.from,
+            to: [mail.to],
+            subject: mail.subject,
+            text: mail.text,
+            ...(mail.html ? { html: mail.html } : {}),
+            ...(mail.attachments?.length ? { attachments: mail.attachments.map((one) => ({ filename: one.filename, content: Buffer.from(one.content).toString("base64") })) } : {}),
+          }),
           signal: AbortSignal.timeout(options.timeoutMs ?? MAIL_TIMEOUT_MS),
         });
       } catch (error) {

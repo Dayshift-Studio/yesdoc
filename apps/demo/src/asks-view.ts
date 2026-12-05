@@ -111,7 +111,7 @@ export function businessAsks(o: { docId: string; to: string; asks: { ask: Ask; c
 export function reviewWanted(o: { docId: string; title: string; from: string; text: string; about?: string; aboutLabel?: string; sha: string; changes: Change[]; error?: string }): Html {
   const at = `/d/${o.docId}`;
   return html`<article class="card narrow ask-review">
-    <p class="assistant-tag">Written out by an assistant · nothing is sent yet</p>
+    <p class="assistant-tag">Written out by an assistant</p>
     <h1>Ask ${o.from} for this change?</h1>
     <p>For “${o.title}”. This is what would change in the agreement if ${o.from} agrees:</p>
     ${o.changes.length ? html`<ul class="changes">${o.changes.map((c) => html`<li class="${c.change}">${c.say}</li>`)}</ul>` : html`<p>Nothing in the document would read differently.</p>`}

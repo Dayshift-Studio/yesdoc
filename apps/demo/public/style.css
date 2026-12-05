@@ -185,6 +185,12 @@ fieldset.line .check { margin: 0 0 1.45rem; font-size: .9rem; }
 .doc-head .from { font-weight: 600; margin: 0 0 .8rem; }
 .doc-head h1 { font-size: 2.1rem; }
 .doc-head .sub { margin: 0; }
+/* The document leads: what helps read it sits below, with one quiet line under the title pointing there. */
+.aside-links { margin: -.5rem 0 1.4rem; font-size: .88rem; color: var(--soft); }
+.aside-links a { color: inherit; }
+.after-doc { margin-top: 2rem; padding-top: 1.4rem; border-top: 1px solid #e3e1d8; display: grid; gap: 1rem; }
+.after-doc > * { margin: 0; }
+.sign-here .assistant { margin: 0 0 1rem; }
 
 .items, .items ul { list-style: none; margin: 0; padding: 0; }
 .items { margin: 1.2rem 0 0; border-top: 1px solid var(--line); }
@@ -530,7 +536,10 @@ dl.facts dd { margin: 0; }
 .form-places { margin: 0.5rem 0; padding-left: 1.2rem; }
 
 /* A draft being built live beside the chat: what the last edit changed glows, then settles. */
-.live-draft { display: block; margin-bottom: 1.2rem; }
+/* One quiet line above the agreement: that it is live, and the one thing to do next. */
+.live-draft { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .8rem; margin-bottom: 1rem; padding: .45rem .8rem; font-size: .9rem; }
+.live-draft > p, .live-draft form, .live-draft details { margin: 0; }
+.live-draft form p { margin: 0; }
 .live-draft details { margin-top: .3rem; }
 .live-draft ul { margin: .3rem 0 0; padding-left: 1.2rem; }
 .live-dot { display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; background: #2f8f5b; margin-right: .2rem; vertical-align: .05rem; animation: live-pulse 1.6s ease-in-out infinite; }
@@ -579,7 +588,7 @@ body.bare:has(.studio) { overflow: hidden; background: #f3f1e9; }
 .dots i:nth-child(2) { animation-delay: .15s; }
 .dots i:nth-child(3) { animation-delay: .3s; }
 @keyframes dot { 0%, 80%, 100% { opacity: .2; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
-.composer { position: relative; margin: 0 1.1rem; }
+.composer { position: relative; margin: 0 1.1rem 1.1rem; }
 .composer textarea { display: block; width: 100%; resize: none; font: inherit; font-size: 1rem; line-height: 1.45; color: var(--ink); background: #fff; border: 1.5px solid var(--ink); border-radius: 16px; padding: .85rem 3.4rem .85rem 1rem; min-height: 3.3rem; box-shadow: 4px 4px 0 var(--ink); }
 .composer textarea::placeholder { color: #8a90a8; }
 .composer textarea:focus { outline: none; box-shadow: 4px 4px 0 var(--blue); border-color: var(--blue); }
@@ -768,3 +777,8 @@ body.bare:has(.screen) { background: #f3f1e9; overflow: hidden; }
 .screen-heard-note { margin: .35rem 0 0; font-size: .72rem; color: #9ea4c4; }
 @media (max-width: 820px) { .screen-live { padding: .6rem; } .screen-by { display: none; } .screen-listen-label { display: none; } }
 @media (prefers-reduced-motion: reduce) { .screen-wait-dot .live-dot, .screen-listen[aria-pressed="true"] .screen-mic { animation: none; } }
+
+/* A page dressed in its sender's brand: YesDoc's own mark steps back to a quiet line. */
+.top.by .brand { font-size: .82rem; font-weight: 600; letter-spacing: -.03em; color: var(--soft); }
+.top.by .brand span { font-family: var(--sans); font-weight: 400; letter-spacing: 0; margin-right: .1rem; }
+.top.by nav { font-size: .82rem; color: var(--soft); }

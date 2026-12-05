@@ -122,6 +122,10 @@ export type Doc = {
   /** With "person_or_agent": hours after an agent signs during which the
    * signer can undo it (1 to 168). Without it, an agent's signature stands. */
   agentUndoHours?: number;
+  /** The sender's look (logo, colours, type), as YesDoc keeps it: the SHA-256
+   * of the brand it was sent with. Set by YesDoc, never by an agent: it only
+   * styles the letterhead and buttons, never what the agreement says. */
+  brand?: string;
 };
 
 export type WhoMaySign = "person" | "person_or_agent";

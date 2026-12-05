@@ -122,6 +122,11 @@
       "minimum": 1,
       "maximum": 168,
       "description": "With \"person_or_agent\": hours after an agent signs during which the signer can undo it. Without it, an agent's signature stands."
+    },
+    "brand": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Set by YesDoc from the sender's brand (logo, colours, type). Leave it out; when revising, keep it as it was."
     }
   },
   "$defs": {

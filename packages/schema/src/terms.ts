@@ -28,8 +28,10 @@ function askOf(doc: Doc, id: string) {
   return field?.kind === "field" ? field.ask.replace(/[?:.\s]+$/, "") : id;
 }
 
-/** A date field's question as a day in a sentence: "Date of the shoot" is "the shoot", "Move-in date" is "the move-in date". */
+/** A date field's question as a day in a sentence: "Date of the shoot" is "the shoot", "Move-in date" is "the move-in date".
+ * A question ("When would you like the site live?") can't be bent into a noun: it is "the date you give for" it, as a schedule says. */
 function theDay(ask: string) {
+  if (/^(when|what|which|by when|on what|how soon)\b/i.test(ask)) return `the date you give for "${ask}"`;
   const a = ask.toLowerCase();
   return a.startsWith("date of the ") ? `the ${a.slice(12)}` : a.startsWith("date of ") ? a.slice(8) : a.startsWith("the ") ? a : `the ${a}`;
 }
@@ -39,9 +41,14 @@ export type SettledRung = Rung & {
   until?: string;
   /** The step in words: "60 days or more before the date of the shoot: a full refund". */
   says: string;
+  /** When the step holds, without what comes back: "60 days or more before the shoot". */
+  span: string;
 };
 
 const back = (percent: number) => (percent === 100 ? "a full refund" : percent === 0 ? "no refund" : `${percent}% refunded`);
+
+/** What comes back at a step, as the page, the chat card and the PDF all show it. */
+export const refundSays = (percent: number) => (percent === 100 ? "Full refund" : percent === 0 ? "No refund" : `${percent}% back`);
 
 /** The steps of a ladder, most notice first, each with the last day it holds when the reader's date is known. */
 export function settleLadder(part: LadderPart, doc: Doc, answers: Answers = {}): SettledRung[] {
@@ -55,6 +62,7 @@ export function settleLadder(part: LadderPart, doc: Doc, answers: Answers = {}):
       ...rung,
       ...(isDate(date) && rung.before > 0 ? { until: addDays(date, -rung.before) } : {}),
       says: `${span}: ${back(rung.percent)}`,
+      span,
     };
   });
 }
