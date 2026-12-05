@@ -237,6 +237,16 @@ test("the business sends and revises, the signer picks, signs and downloads", as
   assert.deepEqual(await (await get(`/check/lookup?sha256=${checked.sha256}`)).json(), { found: true, n: 2, sealedAt: "2026-12-01T18:00:00.000Z" });
   assert.deepEqual(await (await get(`/check/lookup?sha256=${"0".repeat(64)}`)).json(), { found: false });
 
+  // Everyone who is party to it gets the sealed PDF by email, the same bytes as the download.
+  const copies = mailer.sent.filter((mail) => mail.subject === "Signed: Website refresh proposal");
+  assert.ok(copies.some((mail) => mail.to === "sam@example.com"));
+  for (const mail of copies) {
+    assert.equal(mail.attachments?.length, 1);
+    assert.equal(mail.attachments![0]!.filename, "Website-refresh-proposal-signed.pdf");
+    assert.deepEqual(Buffer.from(mail.attachments![0]!.content), Buffer.from(sealed));
+    assert.match(mail.text, new RegExp(`/d/${docId}\n`));
+  }
+
   // After signing: no more freezing or revising, and the business sees it signed.
   assert.equal((await post(`/d/${docId}/freeze`, { ...picks, rev: "2" })).headers.get("location"), `/d/${docId}`);
   step = await post(`/business/d/${docId}/revise`, { ...revised, note: "One more" }, "business");

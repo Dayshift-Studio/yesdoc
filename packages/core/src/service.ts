@@ -287,6 +287,18 @@ export type SealCheck = {
   host: { n: number; sealedAt: string } | null;
 };
 
+/** A version every signer has signed. */
+export type Completed = {
+  docId: string;
+  n: number;
+  title: string;
+  /** The change order's number, when what was signed is a change order. */
+  change?: number;
+  /** The sealed PDF, as signed. */
+  sealed: Uint8Array;
+  sha256: string;
+};
+
 export type ServiceOptions = {
   store: Store;
   sealKey: SealKey;
@@ -299,6 +311,9 @@ export type ServiceOptions = {
   sealedBy?: string;
   /** The public check page, printed on the signature page. */
   verifyUrl?: string;
+  /** An RFC 3161 time-stamping service, so each seal carries a trusted time
+   * (PAdES B-T). If it can't be reached, the seal goes on without one. */
+  timestampUrl?: string;
   /** A decision model that says what each line, box and field on an uploaded form is for. Without one, the labels are read by rule. */
   decide?: Decide;
   /** The plain read both sides were shown of a revision, if there was one, for the signature page to name. */
@@ -313,6 +328,8 @@ export class SigningService {
   private readonly demo: boolean;
   private readonly sealedBy: string;
   private readonly verifyUrl?: string;
+  private readonly timestampUrl?: string;
+  private readonly signedListeners: ((done: Completed) => Promise<void>)[] = [];
   private readonly decide?: Decide;
   private readonly plainRead?: ServiceOptions["plainRead"];
   private readonly now: () => Date;
@@ -324,6 +341,7 @@ export class SigningService {
     this.demo = options.demo ?? false;
     this.sealedBy = options.sealedBy ?? "this yesdoc install";
     this.verifyUrl = options.verifyUrl;
+    this.timestampUrl = options.timestampUrl;
     this.decide = options.decide;
     this.plainRead = options.plainRead;
     this.now = options.now ?? (() => new Date());
@@ -915,6 +933,23 @@ export class SigningService {
     };
   }
 
+  /** Whether seals carry a time from a time-stamping service. */
+  get timestamped(): boolean {
+    return Boolean(this.timestampUrl);
+  }
+
+  /** Calls `listener` each time a version is signed by everyone, with the sealed PDF. */
+  onSigned(listener: (done: Completed) => Promise<void>): void {
+    this.signedListeners.push(listener);
+  }
+
+  /** Whether the seal certificate is the install's own (self-made), which a
+   * PDF reader shows as an unknown signer, rather than one an authority issued. */
+  async sealCertificateSelfMade(): Promise<boolean> {
+    const certificate = new X509Certificate((await this.sealKey.identity()).certificateChainPem[0]!);
+    return certificate.issuer === certificate.subject;
+  }
+
   /** SHA-256 of this install's seal certificate, for the install to publish. */
   async sealCertificate(): Promise<string> {
     const pem = (await this.sealKey.identity()).certificateChainPem[0]!;
@@ -1036,7 +1071,7 @@ export class SigningService {
       verifyUrl: this.verifyUrl,
     });
     const what = facts.kind === "invoice" ? `invoice ${facts.i}` : `receipt for invoice ${facts.i}`;
-    const sealed = await saveSealedPdf(doc, await this.sealKey.identity(), { name: this.sealedBy, reason: `${version.title}, ${what}`, signingTime: now });
+    const sealed = await saveSealedPdf(doc, await this.sealKey.identity(), { name: this.sealedBy, reason: `${version.title}, ${what}`, signingTime: now, timestampUrl: this.timestampUrl });
     return this.store.putBlob(sealed);
   }
 
@@ -1103,6 +1138,7 @@ export class SigningService {
       name: this.sealedBy,
       reason: sig.byAgent ? `${what}, signed for ${signer.name} by their agent` : waiting.length ? `${what}, signed by ${signer.name}` : `${what}, signed`,
       signingTime: now,
+      timestampUrl: this.timestampUrl,
     });
     const sha = await this.store.putBlob(sealed);
     // A form's pages are redrawn with every signature so far, so each mark is kept.
@@ -1122,6 +1158,17 @@ export class SigningService {
       ...(frozen.change ? { change: frozen.change.k } : {}),
     }, now);
     await this.store.recordSeal({ sha256: sha, docId, n: version.n, sealedAt: signedAt });
+    if (!waiting.length) {
+      // Everyone has signed. Telling people is best effort: the link and the
+      // sealed PDF are the record, and a failed email never undoes a signature.
+      for (const listener of this.signedListeners) {
+        try {
+          await listener({ docId, n: version.n, title: frozen.title, change: frozen.change?.k, sealed, sha256: sha });
+        } catch (error) {
+          console.warn(`After signing ${docId}: ${(error as Error)?.message ?? error}`);
+        }
+      }
+    }
     return { n: version.n, sealed: sha, waiting: waiting.map((one) => ({ id: one.id, name: one.name })) };
   }
 

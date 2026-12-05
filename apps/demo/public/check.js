@@ -40,6 +40,15 @@ async function check(file) {
   ];
   const problems = checked.signatures.flatMap((signature) => signature.problems);
   if (problems.length) out.push(el("ul", {}, ...problems.map((problem) => el("li", {}, problem))));
+  // Ask the install first: a file it recorded sealing is its own, even under a certificate it has since replaced.
+  let host;
+  try {
+    const response = await fetch(`/check/lookup?sha256=${checked.sha256}`);
+    if (!response.ok) throw new Error(String(response.status));
+    host = await response.json();
+  } catch {
+    host = undefined;
+  }
   if (seal?.certificate) {
     const ours = seal.certificate.sha256 === root.dataset.certificate;
     out.push(
@@ -48,25 +57,22 @@ async function check(file) {
         {},
         ours
           ? "The seal was made with this install's certificate."
-          : "The seal was made with a certificate that is not this install's. Another yesdoc install, or someone else, sealed this file.",
+          : host?.found
+            ? "The seal was made with an earlier certificate of this install."
+            : "The seal was made with a certificate that is not this install's. Another yesdoc install, or someone else, sealed this file.",
       ),
     );
     if (seal.signedAt) out.push(el("p", { class: "hint" }, `The seal says it was made ${new Date(seal.signedAt).toUTCString()}. That time is the sealer's own claim.`));
   }
 
   out.push(el("h2", {}, "2. What this install says"));
-  try {
-    const response = await fetch(`/check/lookup?sha256=${checked.sha256}`);
-    if (!response.ok) throw new Error(String(response.status));
-    const host = await response.json();
-    out.push(
-      host.found
+  out.push(
+    !host
+      ? el("p", { class: "notice error" }, "This install could not be asked just now. The answer above does not depend on it.")
+      : host.found
         ? el("p", { class: "notice ok" }, el("strong", {}, "This install sealed this exact file. "), `It is version ${host.n}, sealed ${new Date(host.sealedAt).toUTCString()}.`)
         : el("p", { class: "notice info" }, el("strong", {}, "This install has no record of this file. "), "It was sealed somewhere else, changed since, or never sealed."),
-    );
-  } catch {
-    out.push(el("p", { class: "notice error" }, "This install could not be asked just now. The answer above does not depend on it."));
-  }
+  );
   out.push(el("p", { class: "hint" }, "File fingerprint (SHA-256): ", el("code", { class: "hash" }, checked.sha256)));
   result.replaceChildren(...out);
 }

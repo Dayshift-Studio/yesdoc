@@ -821,6 +821,45 @@ export function createApp(options: AppOptions) {
     }
   }
 
+  // When everyone has signed, each signer and the sender get the sealed PDF.
+  // Best effort, like the bills: the link and the PDF on it are the record.
+  if (options.links) {
+    const links = options.links;
+    service.onSigned(async ({ docId, n, title, change, sealed }) => {
+      const frozen = await service.version(docId, n);
+      const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+      const what = change ? `change order ${change} to ${oneLine(title)}` : oneLine(title);
+      const filename = `${oneLine(title).replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "agreement"}${change ? `-change-${change}` : ""}-signed.pdf`;
+      const people = [...frozen.signers.map((one) => ({ name: one.name, email: one.email })), ...(frozen.from.email ? [{ name: frozen.from.name, email: frozen.from.email }] : [])];
+      const seen = new Set<string>();
+      for (const person of people) {
+        const key = person.email.trim().toLowerCase();
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        try {
+          await links.mailer.send({
+            from: links.from,
+            to: person.email,
+            subject: oneLine(`Signed: ${what}`),
+            text: [
+              `Hello ${oneLine(person.name)},`,
+              "",
+              `${what.charAt(0).toUpperCase()}${what.slice(1)} is signed. The sealed PDF is attached, exactly as it was signed.`,
+              "",
+              "The agreement stays on the same link, with whatever comes next:",
+              linkOf(docId),
+              "",
+              `Check the PDF any time at ${publicUrl}/check`,
+            ].join("\n"),
+            attachments: [{ filename, content: sealed }],
+          });
+        } catch (error) {
+          log(`The signed copy of ${docId} could not be sent to one of its people: ${(error as Error)?.message ?? error}`);
+        }
+      }
+    });
+  }
+
   // The signer's side.
 
   /** The reader's asks, under the document. */
@@ -2515,7 +2554,7 @@ export function createApp(options: AppOptions) {
       if (path === "/privacy") return send(ctx, 200, "text/html; charset=utf-8", privacyPage(facts(), { email: options.supportEmail }));
       if (path === "/terms") return send(ctx, 200, "text/html; charset=utf-8", termsPage(facts(), { email: options.supportEmail }));
       if (path === "/support") return send(ctx, 200, "text/html; charset=utf-8", supportPage(facts(), { email: options.supportEmail }));
-      if (path === "/trust") return send(ctx, 200, "text/html; charset=utf-8", trustPage(facts(), { email: options.supportEmail }, { certificate: await service.sealCertificate() }));
+      if (path === "/trust") return send(ctx, 200, "text/html; charset=utf-8", trustPage(facts(), { email: options.supportEmail }, { certificate: await service.sealCertificate(), timestamped: service.timestamped, mailed: Boolean(options.links), selfMade: await service.sealCertificateSelfMade() }));
       if (path === "/.well-known/openai-apps-challenge" && options.appsChallenge) return send(ctx, 200, "text/plain; charset=utf-8", options.appsChallenge);
       if (path === "/sitemap.xml") return send(ctx, 200, "application/xml; charset=utf-8", sitemapXml(facts(), guides(facts(), examples(today()))), PUBLIC);
       if (path === "/guides") return send(ctx, 200, "text/html; charset=utf-8", guidesIndex(facts(), guides(facts(), examples(today()))));
@@ -2553,7 +2592,7 @@ export function createApp(options: AppOptions) {
           title: "Check a sealed PDF",
           side: "public",
           scripts: ["/static/check.js"],
-          body: views.checkPage({ certificate: await service.sealCertificate(), sealedBy }),
+          body: views.checkPage({ certificate: await service.sealCertificate(), sealedBy, selfMade: await service.sealCertificateSelfMade() }),
         });
       if (path === "/check/lookup") {
         const sha = url.searchParams.get("sha256") ?? "";

@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { generateKeyPairSync, X509Certificate } from "node:crypto";
+import { createSign, generateKeyPairSync, X509Certificate } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import os from "node:os";
@@ -30,7 +30,7 @@ const run = promisify(execFile);
 function makeIdentity(
   commonName = "Test seal",
   organization = "Harbour & Finch",
-): SealIdentity {
+): SealIdentity & { privateKeyPem: string } {
   const { privateKey, publicKey } = generateKeyPairSync("rsa", {
     modulusLength: 2048,
     privateKeyEncoding: { format: "pem", type: "pkcs8" },
@@ -308,17 +308,51 @@ test("a timestamp token from the service is stored with the signature", async ()
   });
 });
 
-test("a timestamp token for some other request is refused", async () => {
+test("a timestamp token for some other request is left out, and the seal still goes on", async () => {
   const identity = makeIdentity();
 
   await withTimestampServer({ wrongImprint: true }, async (timestampUrl) => {
-    await assert.rejects(
-      buildCadesSignature(new Uint8Array([1, 2, 3]), identity, {
-        timestampUrl,
-      }),
-      /does not answer this request/,
+    const cms = await buildCadesSignature(new Uint8Array([1, 2, 3]), identity, {
+      timestampUrl,
+    });
+    const der = Buffer.from(cms).toString("binary");
+
+    assert.ok(
+      !der.includes(
+        forge.asn1.oidToDer(SEAL_TEST_OIDS.timeStampToken).getBytes(),
+      ),
+      "no token attribute",
     );
   });
+});
+
+test("a time-stamping service that can't be reached never stops a seal", async () => {
+  const cms = await buildCadesSignature(new Uint8Array([1, 2, 3]), makeIdentity(), {
+    timestampUrl: "http://127.0.0.1:9/",
+  });
+
+  assert.ok(cms.length > 0);
+});
+
+test("a key held elsewhere signs through the identity's sign function", async () => {
+  const identity = makeIdentity();
+  const seen: Uint8Array[] = [];
+  const remote = {
+    certificateChainPem: identity.certificateChainPem,
+    sign: async (data: Uint8Array) => {
+      seen.push(data);
+      const signer = createSign("sha256");
+
+      signer.update(data);
+      return new Uint8Array(signer.sign(identity.privateKeyPem));
+    },
+  };
+  const local = await buildCadesSignature(new Uint8Array([1, 2, 3]), identity);
+  const viaRemote = await buildCadesSignature(new Uint8Array([1, 2, 3]), remote);
+
+  assert.equal(seen.length, 1);
+  // RSA PKCS#1 v1.5 is deterministic, so the same key gives the same bytes.
+  assert.deepEqual(Buffer.from(viaRemote), Buffer.from(local));
 });
 
 test("a PKCS#12 bundle from a certificate authority can be used", () => {

@@ -44,7 +44,12 @@ const TIMESTAMP_TIMEOUT_MS = 10_000;
 export type SealIdentity = {
   /** The signing certificate first, then any chain above it, as PEM. */
   certificateChainPem: string[];
-  privateKeyPem: string;
+  /** The private key, for a key the install holds itself. */
+  privateKeyPem?: string;
+  /** Signs with a key held elsewhere, such as a cloud HSM a certificate
+   * authority issued the certificate for: RSA PKCS#1 v1.5 over SHA-256 of
+   * `data`, returning the raw signature. Used instead of privateKeyPem. */
+  sign?: (data: Uint8Array) => Promise<Uint8Array>;
 };
 
 export type SealOptions = {
@@ -118,6 +123,15 @@ function derOf(value: forge.asn1.Asn1): string {
   return asn1.toDer(value).getBytes();
 }
 
+async function signWith(identity: SealIdentity, data: Buffer): Promise<Buffer> {
+  if (identity.sign) return Buffer.from(await identity.sign(new Uint8Array(data)));
+  if (!identity.privateKeyPem) throw new PdfSealError("The seal identity has no key to sign with.");
+  const signer = createSign("sha256");
+
+  signer.update(data);
+  return signer.sign(identity.privateKeyPem);
+}
+
 /** Builds the detached CMS SignedData that goes into the PDF. */
 /** The issuer Name exactly as encoded in the certificate (RFC 5280 4.1). */
 function certificateIssuerAsn1(certificate: forge.asn1.Asn1): forge.asn1.Asn1 {
@@ -165,17 +179,19 @@ export async function buildCadesSignature(
   ];
   // The signature covers the attributes encoded as a SET (RFC 5652 5.4).
   const signedAttributesDer = derOf(set(signedAttributes));
-  const signer = createSign("sha256");
-
-  signer.update(Buffer.from(signedAttributesDer, "binary"));
-
-  const signatureValue = signer.sign(identity.privateKeyPem);
+  const signatureValue = await signWith(identity, Buffer.from(signedAttributesDer, "binary"));
   const unsignedAttributes: forge.asn1.Asn1[] = [];
 
   if (timestampUrl) {
-    const token = await requestTimestampToken(signatureValue, timestampUrl);
+    // A trusted time on the seal is worth having, but never worth a lost
+    // signature: if the service is down, the seal goes out without one.
+    try {
+      const token = await requestTimestampToken(signatureValue, timestampUrl);
 
-    unsignedAttributes.push(attribute(OID.timeStampToken, token));
+      unsignedAttributes.push(attribute(OID.timeStampToken, token));
+    } catch (error) {
+      console.warn(`Sealed without a timestamp: ${(error as Error).message}`);
+    }
   }
 
   const issuerAndSerial = seq([
@@ -421,7 +437,7 @@ export async function saveSealedPdf(
   return new Uint8Array(signed);
 }
 
-export type GeneratedSealIdentity = SealIdentity & { certificatePem: string };
+export type GeneratedSealIdentity = SealIdentity & { certificatePem: string; privateKeyPem: string };
 
 /**
  * A certificate made and signed by the install itself. It proves only that

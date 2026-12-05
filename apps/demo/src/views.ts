@@ -1657,7 +1657,7 @@ export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSi
   </article>`;
 }
 
-export function checkPage(options: { certificate: string; sealedBy: string }): Html {
+export function checkPage(options: { certificate: string; sealedBy: string; selfMade?: boolean }): Html {
   return html`<section class="card narrow" id="check" data-certificate="${options.certificate}">
     <h1>Check a sealed PDF</h1>
     <p>Pick a PDF and your browser checks its seal. The file stays on your device: only its fingerprint (a SHA-256 hash) is sent, to ask whether ${options.sealedBy} sealed it.</p>
@@ -1668,7 +1668,7 @@ export function checkPage(options: { certificate: string; sealedBy: string }): H
       <summary>What the two answers mean</summary>
       <p><strong>The seal in the file</strong> is checked by your browser alone. A pass means the file is byte for byte what was sealed. It is the answer that doesn't depend on this site.</p>
       <p><strong>What this install says</strong> only shows that this install still has a record of sealing that exact file. It gives the version and the time, never names or contents.</p>
-      <p>This install's seal certificate has the SHA-256 fingerprint <code class="hash">${options.certificate}</code>. Each install makes its own certificate, so a PDF reader shows the sealer as unknown. A seal makes a file tamper-evident. It does not prove who signed, and it does not make a document legally binding.</p>
+      <p>This install's seal certificate has the SHA-256 fingerprint <code class="hash">${options.certificate}</code>. ${options.selfMade === false ? "It was issued by a certificate authority Adobe trusts, so Adobe Acrobat and Reader show the seal as valid and name who sealed it." : "This install made its own certificate, so a PDF reader shows the sealer as unknown."} A seal makes a file tamper-evident. Who signed is shown by the signing certificate inside the file.</p>
     </details>
   </section>`;
 }
