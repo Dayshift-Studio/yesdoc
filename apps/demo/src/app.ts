@@ -10,7 +10,7 @@
 //     and download the version PDFs and the sealed PDF
 //   The business's assistant (holding the connector key, at /mcp)
 //     read documents and propose new ones, revisions and change orders.
-//     It cannot send: a proposal waits for the business to press Send.
+//     It sends only on the business's word: a person presses Send, or tells the assistant to send (send_document), after it reads back who and how much.
 //   The reader's own assistant (holding the document's link, at /mcp/reader or by POST)
 //     read the document as a link holder does, and leave notes for the reader.
 //     Notes are kept under a private key that only the reader's side holds:
@@ -67,7 +67,7 @@ import { normalEmail, OWNER, type Accounts } from "./accounts.ts";
 import { createOAuth, SCOPE, type ConnectRequest, type OAuthStore } from "./oauth.ts";
 import { createConnector } from "./connector.ts";
 import type { DocIndex } from "./docs.ts";
-import { memoryProposals, type Proposals } from "./proposals.ts";
+import { memoryProposals, type Proposal, type Proposals } from "./proposals.ts";
 import { GUEST, isGuest } from "./accounts.ts";
 import { draftFrom, MAX_DRAFTS_A_DAY, memoryDrafts, type Draft, type Drafts } from "./drafts.ts";
 import type { createAssistant } from "./assemble.ts";
@@ -1766,7 +1766,22 @@ export function createApp(options: AppOptions) {
 
   // The connector, and what it proposed.
 
-  const connector = createConnector({ service, docs, proposals, drafts, screens, sketcher: options.sketcher, publicUrl, now, fetch: options.fetch, brand: brandFromAgent, read: (docId, since) => dataOf(docId, since, true), tried: (docId, answers) => readerNotes.tried(docId, answers, "sender") });
+  const connector = createConnector({
+    service,
+    docs,
+    proposals,
+    drafts,
+    screens,
+    sketcher: options.sketcher,
+    // The person told their own agent to send. An account with no confirmed email yet sends once on the page first.
+    send: async (proposal) => {
+      const owner = proposal.owner ?? OWNER;
+      if (owner !== OWNER && options.accounts && isGuest(await options.accounts.get(owner))) return "unconfirmed";
+      const sent = await sendProposal(proposal);
+      return { ...sent, link: linkOf(sent.docId) };
+    },
+    brand: brandFromAgent,
+    publicUrl, now, fetch: options.fetch, read: (docId, since) => dataOf(docId, since, true), tried: (docId, answers) => readerNotes.tried(docId, answers, "sender") });
 
   /** One POST of the Model Context Protocol. The key is a bearer token, or
    * the last part of the address for clients that can't send one. */
@@ -1863,29 +1878,38 @@ export function createApp(options: AppOptions) {
       await proposals.settle(id, "dismissed");
       return redirect(ctx, "/business");
     }
-    let docId = proposal.docId;
-    let did: string;
+    let sent;
     try {
-      if (proposal.kind === "new") {
-        ({ docId } = await service.create(await stamp(proposal.input, proposal.owner), proposal.note || undefined));
-        await docs.add(docId, now().toISOString(), proposal.owner ?? OWNER);
-        did = "sent";
-      } else {
-        // A document signed, or a change order settled, since it was proposed changes what this is.
-        const { state } = await service.doc(docId!);
-        const change = state.status === "signed" && !state.change;
-        const input = await stamp(proposal.input, proposal.owner);
-        if (change) await service.proposeChange(docId!, input, proposal.note);
-        else await service.revise(docId!, input, proposal.note);
-        did = change ? "proposed" : "revised";
-      }
+      sent = await sendProposal(proposal);
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
       return proposedPage(ctx, id, problemsOf(problem).join(" "), 400);
     }
-    await proposals.settle(id, "sent", docId);
-    const mailed = await mailLink((await service.doc(docId!)).doc, docId!, proposal.kind === "new" ? undefined : proposal.note, did === "proposed");
+    const { docId, did, mailed } = sent;
     redirect(ctx, `/business/d/${docId}?did=${options.links ? (mailed ? `${did}-mailed` : `${did}-unmailed`) : did}`);
+  }
+
+  /** Sends a waiting proposal: a person pressed Send, or told their own agent to send it. Throws a
+   * YesdocError when the document can't go as it is. */
+  async function sendProposal(proposal: Proposal): Promise<{ docId: string; did: "sent" | "proposed" | "revised"; mailed: boolean }> {
+    let docId = proposal.docId;
+    let did: "sent" | "proposed" | "revised";
+    if (proposal.kind === "new") {
+      ({ docId } = await service.create(await stamp(proposal.input, proposal.owner), proposal.note || undefined));
+      await docs.add(docId, now().toISOString(), proposal.owner ?? OWNER);
+      did = "sent";
+    } else {
+      // A document signed, or a change order settled, since it was proposed changes what this is.
+      const { state } = await service.doc(docId!);
+      const change = state.status === "signed" && !state.change;
+      const input = await stamp(proposal.input, proposal.owner);
+      if (change) await service.proposeChange(docId!, input, proposal.note);
+      else await service.revise(docId!, input, proposal.note);
+      did = change ? "proposed" : "revised";
+    }
+    await proposals.settle(proposal.id, "sent", docId);
+    const mailed = await mailLink((await service.doc(docId!)).doc, docId!, proposal.kind === "new" ? undefined : proposal.note, did === "proposed");
+    return { docId: docId!, did, mailed };
   }
 
   /** The business sends an invoice, records a payment on one, or voids one. */
