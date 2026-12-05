@@ -10,7 +10,7 @@ import { linesFor, PickError, type Draft, type FrozenLine, type Party, type Pick
 export type { Answers, Change, Doc, Form, Part, Problem } from "@yesdoc/schema";
 export { changes, check, hidden, settleSchedule, stepSays, whenSays } from "@yesdoc/schema";
 export type { SettledRung, SettledStep, SettledTerm } from "@yesdoc/schema";
-export { ladderSays, settleLadder, settleTerm, termSays } from "@yesdoc/schema";
+export { ladderSays, refundSays, settleLadder, settleTerm, termSays } from "@yesdoc/schema";
 export type { When } from "@yesdoc/schema";
 
 /** A part as it will be signed: the reader's answers are written in. */

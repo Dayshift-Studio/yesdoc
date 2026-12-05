@@ -559,6 +559,12 @@ export function createReaderNotes(options: ReaderNotesOptions) {
     const want = { ...(wanted as unknown as Doc), id: doc.id, yesdoc: 1 as const };
     // What is left out stays as it is: an assistant can send back only the parts it changed the agreement in.
     for (const [key, kept] of Object.entries(doc)) if ((want as Record<string, unknown>)[key] === undefined) (want as Record<string, unknown>)[key] = kept;
+    // Only a few of the parts, each one already there: those parts changed, not "remove all the rest". An assistant
+    // sending one reworded clause meant that clause; to take parts out, it sends the whole agreement without them.
+    const given = want.parts as unknown[];
+    const ids = new Set(doc.parts.map((part) => part.id));
+    const byId = new Map(given.flatMap((part) => (isObject(part) && typeof part.id === "string" && ids.has(part.id) ? [[part.id, part as unknown as Doc["parts"][number]] as const] : [])));
+    if (given.length > 0 && byId.size === given.length && given.length * 2 <= doc.parts.length) want.parts = doc.parts.map((part) => byId.get(part.id) ?? part);
     // The assistant was shown the signers' addresses masked. Kept as shown, they are the same signers.
     const masked = doc.signers.map((signer) => ({ ...signer, email: maskEmail(signer.email) }));
     if (JSON.stringify(want.signers) === JSON.stringify(masked)) want.signers = doc.signers;
