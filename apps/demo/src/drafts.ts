@@ -7,7 +7,7 @@
 
 import type { DatabaseSync } from "node:sqlite";
 
-import type { Answers, Change, DraftInput } from "@yesdoc/schema";
+import type { Answers, Change, Doc, DraftInput } from "@yesdoc/schema";
 
 export type Draft = {
   /** Its address, which is also the key to see it: 22 characters, unguessable. */
@@ -24,6 +24,8 @@ export type Draft = {
   at: string;
   /** The proposal it became, once it went for review. */
   proposalId?: string;
+  /** The agreement already sent that this draft changes: proposing it makes a revision, or a change order once signed. */
+  revises?: { docId: string; baseRev: number; title: string };
   /** The conversation it was built in, when it was built in YesDoc's own chat. */
   chat?: { role: "person" | "assistant"; text: string; at: string }[];
 };
@@ -39,6 +41,20 @@ export interface Drafts {
   countSince(owner: string, since: string): Promise<number>;
   /** Hands every draft of one business to another (a guest confirming its email). */
   reown(from: string, to: string): Promise<void>;
+}
+
+/** An agreement already sent, as a draft to change: everything but its address. */
+export function draftFrom(doc: Doc): DraftInput {
+  const { id: _id, yesdoc: _version, ...rest } = structuredClone(doc) as Doc & { yesdoc?: unknown };
+  return rest;
+}
+
+/** The line a signer is shown about a revision or change order made from a draft, when the sender gave none: what changed, briefly. */
+export function noteOf(changed: { say: string }[]): string {
+  const said = changed.slice(0, 3).map((one) => one.say.replace(/\.$/, ""));
+  const more = changed.length > 3 ? `, and ${changed.length - 3} more ${changed.length - 3 === 1 ? "change" : "changes"}` : "";
+  const note = `${said.join("; ")}${more}.`;
+  return note.length > 500 ? `${note.slice(0, 497)}...` : note;
 }
 
 /** Drafts one business may start in a day. */

@@ -67,7 +67,7 @@ import { createConnector } from "./connector.ts";
 import type { DocIndex } from "./docs.ts";
 import { memoryProposals, type Proposals } from "./proposals.ts";
 import { GUEST, isGuest } from "./accounts.ts";
-import { MAX_DRAFTS_A_DAY, memoryDrafts, type Draft, type Drafts } from "./drafts.ts";
+import { draftFrom, MAX_DRAFTS_A_DAY, memoryDrafts, type Draft, type Drafts } from "./drafts.ts";
 import type { createAssistant } from "./assemble.ts";
 import { seedMoves, sketchNote, stillToCome, type Sketcher } from "./sketch.ts";
 
@@ -119,6 +119,9 @@ export type AppOptions = {
   plainReads?: PlainReads;
   /** Standing permissions people give their own assistants to sign within limits. Without it, only people sign. */
   permissions?: Permissions;
+  /** Kept off the main path for now, though they still work where already in use: a reader's assistant being offered
+   * signing within limits (links to undo or revoke still work), and the /show screen listening to the call. */
+  hidden?: { agentSigning?: boolean; listening?: boolean };
   /** Where this install is reached, e.g. https://sign.example.com. Links in emails start with it. */
   publicUrl: string;
   /** Demo mode is on in the service: every page carries the banner. */
@@ -246,7 +249,7 @@ export function createApp(options: AppOptions) {
   const log = options.log ?? ((message: string) => console.error(message));
   const publicUrl = options.publicUrl.replace(/\/+$/, "");
   const secure = publicUrl.startsWith("https://");
-  const sealedBy = options.sealedBy ?? "this yesdoc install";
+  const sealedBy = options.sealedBy ?? "this YesDoc install";
   // A session is the account, when it runs out, and a signature over both
   // made with a key only this install has. Nothing is kept on the server.
   const SESSION_MS = 30 * 24 * HOUR;
@@ -576,6 +579,7 @@ export function createApp(options: AppOptions) {
           proposalId: proposal.id,
           to: proposal.input.signers.map((one) => one.name).join(" and ") || "the client",
           mine: proposal.status === "waiting" && Boolean(ctx.account) && (proposal.owner ?? OWNER) === ctx.account,
+          kind: proposal.kind,
           sentDocId: proposal.status === "sent" && (proposal.owner ?? OWNER) === ctx.account ? (proposal.sentDocId ?? proposal.docId) : undefined,
         }
       : undefined;
@@ -600,18 +604,35 @@ export function createApp(options: AppOptions) {
     const draft = await myDraft(ctx, id);
     const left = draftShape(draft.input, { date: today() }).problems.length;
     show(ctx, status, {
-      title: draft.input.title ? `${draft.input.title} (draft)` : "New agreement",
+      title: draft.revises ? `Change ${draft.revises.title}` : draft.input.title ? `${draft.input.title} (draft)` : "New agreement",
       side: "business",
       bare: true,
       scripts: ["/static/build.js"],
-      body: views.buildPage({ id, title: draft.input.title, chat: draft.chat ?? [], on: Boolean(options.assistant), error, proposalId: draft.proposalId, ready: left === 0, left, sketch: Boolean(options.sketcher) && !(draft.input.parts ?? []).length }),
+      body: views.buildPage({ id, title: draft.input.title, chat: draft.chat ?? [], on: Boolean(options.assistant), error, proposalId: draft.proposalId, ready: left === 0, left, sketch: Boolean(options.sketcher) && !(draft.input.parts ?? []).length, revises: draft.revises && { ...draft.revises, signed: (await service.doc(draft.revises.docId)).state.status === "signed" } }),
     });
   }
+  // Every way to build starts here, and every one is a live draft: a blank one, the sample, or an agreement already sent, to change.
   async function startBuild(ctx: Ctx) {
-    await form(ctx);
+    const body = await form(ctx);
     const since = new Date(now().getTime() - 86_400_000).toISOString();
     if ((await drafts.countSince(ctx.account!, since)) >= MAX_DRAFTS_A_DAY) throw new HttpError(429, "That's a lot of drafts for one day. Keep going with one you have.");
-    const draft: Draft = { id: randomBytes(16).toString("base64url"), owner: ctx.account!, rev: 1, input: { parts: [] }, lit: [], answers: {}, at: now().toISOString(), chat: [] };
+    let input: Draft["input"] = { parts: [] };
+    let revises: Draft["revises"];
+    const from = body.get("from") ?? "";
+    if (from) {
+      if (!new RegExp(`^${DOC_ID}$`).test(from) || (await docs.ownerOf(from)) !== ctx.account) throw new HttpError(404, "There is no such page.");
+      const { doc, state } = await service.doc(from);
+      // An agreement on an uploaded form is changed as parts: its pages aren't drawn on the live page.
+      if (doc.form) return redirect(ctx, `/business/d/${from}/${state.status === "signed" && !state.change ? "change" : "revise"}?parts=1`);
+      input = draftFrom(doc);
+      revises = { docId: from, baseRev: state.rev, title: doc.title };
+    } else if (body.get("sample") === "1") {
+      // The sample goes to whoever opened it, so they see the whole flow from the client's side.
+      const email = ctx.account && ctx.account !== OWNER ? (await options.accounts?.get(ctx.account))?.email : undefined;
+      const { yesdoc: _version, ...sample } = sampleDoc(today());
+      input = email ? { ...sample, signers: sample.signers.map((one) => ({ ...one, email })) } : sample;
+    }
+    const draft: Draft = { id: randomBytes(16).toString("base64url"), owner: ctx.account!, rev: 1, input, lit: [], answers: {}, at: now().toISOString(), chat: [], ...(revises ? { revises } : {}) };
     await drafts.add(draft);
     return redirect(ctx, `/business/build/${draft.id}`);
   }
@@ -684,14 +705,14 @@ export function createApp(options: AppOptions) {
   async function showScreen(ctx: Ctx, token: string, asJson: boolean) {
     const screen = await screenOf(token);
     if (asJson) return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ draftId: screen.draftId ?? null }));
-    show(ctx, 200, { title: "Your screen", side: "public", bare: true, scripts: ["/static/show.js"], body: screenPage({ token, code: screen.code, draftId: screen.draftId, host: new URL(publicUrl).host, listens: Boolean(options.sketcher) }) });
+    show(ctx, 200, { title: "Your screen", side: "public", bare: true, scripts: ["/static/show.js"], body: screenPage({ token, code: screen.code, draftId: screen.draftId, host: new URL(publicUrl).host, listens: Boolean(options.sketcher) && !options.hidden?.listening }) });
   }
   // What the screen's microphone heard on the call so far, read the way typing is read: which standard
   // parts the words ask for that the draft doesn't have yet. Nothing is kept, and the draft isn't changed.
   async function screenHeard(ctx: Ctx, token: string) {
     const text = ((await form(ctx)).get("text") ?? "").trim().slice(-1500);
     const screen = await screenOf(token);
-    if (!options.sketcher) throw new HttpError(404, "Listening is off on this install.");
+    if (!options.sketcher || options.hidden?.listening) throw new HttpError(404, "Listening is off on this install.");
     if (!screen.draftId) throw new HttpError(409, "Nothing is on this screen yet.");
     const draft = await drafts.get(screen.draftId);
     if (!draft) throw new HttpError(404, "That draft is gone.");
@@ -891,7 +912,7 @@ export function createApp(options: AppOptions) {
 
   const readerNotes = createReaderNotes({
     asked: tellOfAsk,
-    ...(agentSigning ? { agentSigning } : {}),
+    ...(agentSigning && !options.hidden?.agentSigning ? { agentSigning } : {}),
     service,
     notes: options.readerNotes ?? memoryReaderNotes(),
     publicUrl,
@@ -1075,7 +1096,7 @@ export function createApp(options: AppOptions) {
     const changed = await service.changes(docId, since);
     const due = await service.obligations(docId);
     const body = {
-      about: "A yesdoc document: an agreement the reader can answer and sign at `page`. `document` follows the yesdoc schema (@yesdoc/schema). Totals are worked out by the server. Signing is done by the person, on the page, with a code sent to them.",
+      about: "A YesDoc document: an agreement the reader can answer and sign at `page`. `document` follows the YesDoc schema (@yesdoc/schema). Totals are worked out by the server. Signing is done by the person, on the page, with a code sent to them.",
       page: linkOf(docId),
       status: state.status,
       revision: state.rev,
@@ -1996,7 +2017,7 @@ export function createApp(options: AppOptions) {
       statusUrl: `${publicUrl}/api/send/${statusToken}`,
       expiresAt,
       say: options.links
-        ? `Nothing has gone to the signer yet. Ask the sender to open the email from yesdoc at ${maskEmail(senderEmail)} and press "Send it".`
+        ? `Nothing has gone to the signer yet. Ask the sender to open the email from YesDoc at ${maskEmail(senderEmail)} and press "Send it".`
         : 'Nothing has gone to the signer yet. This install is in demo mode and sends no email: give the sender the "demoConfirm" link, where they press "Send it".',
       // With no mailer in demo mode there is no email, so the link is given here.
       ...(options.links ? {} : { demoConfirm: confirmUrl }),
@@ -2022,7 +2043,7 @@ export function createApp(options: AppOptions) {
         // Try the next reading.
       }
     }
-    return { problem: "This isn't a yesdoc document yet. Ask your assistant for the whole document as JSON, then paste it here." };
+    return { problem: "This isn't a YesDoc document yet. Ask your assistant for the whole document as JSON, then paste it here." };
   }
 
   /** A try goes to the person trying it, whoever the document names: they send it and they sign it. */
@@ -2175,7 +2196,7 @@ export function createApp(options: AppOptions) {
       if (path === "/skill.md") return send(ctx, 200, "text/markdown; charset=utf-8", skillMd(facts()), PUBLIC);
       if (path === "/examples.json") {
         const list = examples(today()).map(({ slug, title, about }) => ({ slug, title, about, document: `${publicUrl}/examples/${slug}.json` }));
-        return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ about: "Example yesdoc documents to copy from. Names and addresses are made up.", examples: list }, null, 2), PUBLIC);
+        return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ about: "Example YesDoc documents to copy from. Names and addresses are made up.", examples: list }, null, 2), PUBLIC);
       }
       if ((m = at("/examples/([a-z0-9-]{1,60})\\.json"))) {
         const found = examples(today()).find((one) => one.slug === m![1]);
@@ -2332,15 +2353,17 @@ export function createApp(options: AppOptions) {
       if ((m = at(`/business/d/(${DOC_ID})(?:/.*)?`)) && (await docs.ownerOf(m[1]!)) !== ctx.account) throw new HttpError(404, "There is no such page.");
       if (path === "/business" && method === "GET") return list(ctx);
       if (path === "/business/build" && method === "POST") return startBuild(ctx);
-      if (path === "/business/build" && method === "GET") return show(ctx, 200, { title: "Build it by talking", side: "business", body: views.buildStart() });
+      if (path === "/business/build" && method === "GET") return show(ctx, 200, { title: "New agreement", side: "business", body: views.buildStart({ mcpUrl: oauth?.resource ?? (connectorOn ? `${publicUrl}/mcp` : undefined), studio: Boolean(options.assistant) }) });
       if ((m = at(`/business/build/(${DOC_ID})`)) && method === "GET") return buildPage(ctx, m[1]!);
       if ((m = at(`/business/build/(${DOC_ID})/say`)) && method === "POST") return sayToBuild(ctx, m[1]!);
       if ((m = at(`/business/build/(${DOC_ID})/sketch`)) && method === "POST") return sketchBuild(ctx, m[1]!);
       if ((m = at(`/business/build/(${DOC_ID})/propose`)) && method === "POST") return proposeBuilt(ctx, m[1]!);
       if (path === "/business/new") {
         if (method === "POST") return createDoc(ctx);
+        // The proposal form and raw parts are kept for installs and tests that use them, but nothing links here: every way to build is a live draft.
         if (url.searchParams.has("parts")) return partsPage(ctx, 200, asJson(sampleDoc(today())));
-        return draftPage(ctx, 200, url.searchParams.has("sample") ? sampleFields(today()) : await startFields(ctx.account!));
+        if (url.searchParams.has("form")) return draftPage(ctx, 200, url.searchParams.has("sample") ? sampleFields(today()) : await startFields(ctx.account!));
+        return redirect(ctx, "/business/build");
       }
       if ((m = at("/business/assistants/([A-Za-z0-9_-]{8,40})/disconnect")) && method === "POST" && oauth) {
         await form(ctx);
@@ -2366,6 +2389,8 @@ export function createApp(options: AppOptions) {
         if (method === "POST") return reviseDoc(ctx, m[1]!);
         const { doc, state } = await service.doc(m[1]!);
         if (state.status === "signed") return redirect(ctx, `/business/d/${m[1]}`);
+        // Revising happens on a live draft (POST /business/build with `from`); the old form and parts stay here, unlinked.
+        if (!url.searchParams.has("parts") && !url.searchParams.has("form")) return redirect(ctx, `/business/d/${m[1]}`);
         const revise = { docId: m[1]!, title: doc.title, rev: state.rev };
         // A document the proposal form could have written goes back into the form; any other is revised as parts.
         const draft = url.searchParams.has("parts") ? undefined : docToDraft(doc);
@@ -2375,6 +2400,7 @@ export function createApp(options: AppOptions) {
         if (method === "POST") return reviseDoc(ctx, m[1]!, true);
         const { doc, state } = await service.doc(m[1]!);
         if (state.status !== "signed") return redirect(ctx, `/business/d/${m[1]}`);
+        if (!url.searchParams.has("parts") && !url.searchParams.has("form")) return redirect(ctx, `/business/d/${m[1]}`);
         const revise = { docId: m[1]!, title: doc.title, rev: state.rev, change: true };
         const draft = url.searchParams.has("parts") ? undefined : docToDraft(doc);
         return draft ? draftPage(ctx, 200, fieldsOf(draft), revise) : partsPage(ctx, 200, asJson(doc), revise);

@@ -969,7 +969,7 @@ const SCRIPT = `
     keep(window.openai && window.openai.toolResponseMetadata);
     if (now && now.view && (!view || (!had && pass))) draw(now.view);
   });
-  request("ui/initialize", { appInfo: { name: "yesdoc agreement", version: "0.1.0" }, appCapabilities: {}, protocolVersion: "2026-01-26" }).then(function (reply) {
+  request("ui/initialize", { appInfo: { name: "YesDoc agreement", version: "0.1.0" }, appCapabilities: {}, protocolVersion: "2026-01-26" }).then(function (reply) {
     if (reply.result) context(reply.result.hostContext);
     post({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} });
     ready = true;
@@ -983,7 +983,7 @@ export const AGREEMENT_HTML = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>yesdoc agreement</title>
+<title>YesDoc agreement</title>
 <style>${STYLE}</style>
 </head>
 <body>

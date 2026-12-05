@@ -604,7 +604,7 @@ const SCRIPT = `
     if (now && now.preview) result({ structuredContent: now });
     else if (window.openai && window.openai.toolInput) partial({ arguments: window.openai.toolInput });
   });
-  request("ui/initialize", { appInfo: { name: "yesdoc preview", version: "0.1.0" }, appCapabilities: {}, protocolVersion: "2026-01-26" }).then(function (reply) {
+  request("ui/initialize", { appInfo: { name: "YesDoc preview", version: "0.1.0" }, appCapabilities: {}, protocolVersion: "2026-01-26" }).then(function (reply) {
     if (reply.result) context(reply.result.hostContext);
     post({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} });
     ready = true;
@@ -618,7 +618,7 @@ export const PREVIEW_HTML = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>yesdoc preview</title>
+<title>YesDoc preview</title>
 <style>${STYLE}</style>
 </head>
 <body>

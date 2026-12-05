@@ -313,8 +313,9 @@ test("a document written as parts: the signer answers in place, and the answers 
   assert.match(await (await post("/business/new", { json: "{ nope", send: "1" }, "business")).text(), /not JSON yet/);
 
   const docId = docIdOf(await post("/business/new", { json: JSON.stringify(doc), note: "Listing", send: "1" }, "business"));
-  // It is revised as parts, since the proposal form has no boxes for its questions.
-  assert.match(await (await get(`/business/d/${docId}/revise`, "business")).text(), /Document, as JSON/);
+  // Revising is a live draft; the old parts page is kept, unlinked, for anyone who asks for it.
+  assert.equal((await get(`/business/d/${docId}/revise`, "business")).headers.get("location"), `/business/d/${docId}`);
+  assert.match(await (await get(`/business/d/${docId}/revise?parts=1`, "business")).text(), /Document, as JSON/);
 
   // The signer's page asks in place and counts what is left: 450 plus 5%.
   page = await (await get(`/d/${docId}`)).text();
@@ -461,7 +462,7 @@ test("after signing, the business proposes a change and the signer signs it on t
   let page = await (await get(`/business/d/${docId}`, "business")).text();
   assert.match(page, /Propose a change/);
   assert.equal((await get(`/business/d/${docId}/revise`, "business")).headers.get("location"), `/business/d/${docId}`);
-  page = await (await get(`/business/d/${docId}/change`, "business")).text();
+  page = await (await get(`/business/d/${docId}/change?parts=1`, "business")).text();
   assert.match(page, /Send change order/);
   assert.match(page, /the signed version stands/);
 
@@ -638,7 +639,7 @@ test("an agent finds what this install is, the schema at its address, and a samp
   assert.match(front, /data-tour data-src="\/tour\/card"/);
   const card = await get("/tour/card");
   assert.match(card.headers.get("content-security-policy")!, /frame-ancestors 'self'/);
-  assert.match(await card.text(), /yesdoc agreement/);
+  assert.match(await card.text(), /YesDoc agreement/);
   const started = (await (await get("/tour/start")).json()) as any;
   assert.equal(started._meta["yesdoc/pass"], "tour");
   assert.equal(started.structuredContent.view.title, "Wedding photography booking");
@@ -1765,9 +1766,9 @@ test("with accounts, the emailed code signs in on the same page and goes back to
     fetch(base + path, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie }, body: new URLSearchParams(fields) });
 
   // Headed for a page that needs signing in: that is remembered, and the code brings them back to it.
-  const headed = await fetch(`${base}/business/new`, { redirect: "manual" });
+  const headed = await fetch(`${base}/business/upload`, { redirect: "manual" });
   const next = headed.headers.get("set-cookie")!.split(";")[0]!;
-  assert.equal(next, "yesdoc_next=%2Fbusiness%2Fnew");
+  assert.equal(next, "yesdoc_next=%2Fbusiness%2Fupload");
   const asked = await form("/business/signin", { email: "Dana@Example.com" }, next);
   const page = await asked.text();
   assert.match(page, /We emailed a 6-digit code to <strong>dana@example\.com<\/strong>/);
@@ -1783,9 +1784,9 @@ test("with accounts, the emailed code signs in on the same page and goes back to
   assert.equal((await form("/business/signin", { email: "dana@example.com", code: "12" }, next)).status, 400);
   const signed = await form("/business/signin", { email: "dana@example.com", code: `${code.slice(0, 3)} ${code.slice(3)}` }, next);
   assert.equal(signed.status, 303);
-  assert.equal(signed.headers.get("location"), "/business/new");
+  assert.equal(signed.headers.get("location"), "/business/upload");
   const cookie = signed.headers.getSetCookie()[0]!.split(";")[0]!;
-  assert.equal((await fetch(`${base}/business/new`, { redirect: "manual", headers: { cookie } })).status, 200);
+  assert.equal((await fetch(`${base}/business/upload`, { redirect: "manual", headers: { cookie } })).status, 200);
   assert.equal((await form("/business/signin", { email: "dana@example.com", code })).status, 400);
 
   // Five wrong tries and that email's code stops working, even the right one.
@@ -1966,4 +1967,66 @@ test("an assistant connects with no account; the email confirmed at Send makes t
   const lee = (await form("/business/signin", { email: "lee@example.com", code: codeOf() }, lateNext)).headers.getSetCookie()[0]!.split(";")[0]!;
   assert.equal((await fetch(`${base}/business/proposed/${two.proposalId}`, { headers: { cookie: lee } })).status, 404);
   assert.ok((await again("list_documents")).structuredContent.documents.length >= 2);
+});
+
+test("one way to build: new, the sample, a revision and a change order all start as a live draft", async (t) => {
+  const { base, get: fetched, post, signIn } = await start(t);
+  const get = async (path: string) => {
+    const response = await fetched(path, "business");
+    return { status: response.status, location: response.headers.get("location"), text: await response.text() };
+  };
+  let nextId = 0;
+  const tool = async (name: string, args: unknown = {}) => {
+    const response = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: (nextId += 1), method: "tools/call", params: { name, arguments: args } }) });
+    return ((await response.json()) as any).result;
+  };
+  await signIn();
+
+  // The old form and raw parts aren't a way in any more: the address goes to the two doors.
+  assert.equal((await get("/business/new")).location, "/business/build");
+  assert.equal((await get("/business/new?sample=1")).location, "/business/build");
+  const doors = await get("/business/build");
+  assert.match(doors.text, /Use your AI/);
+  assert.match(doors.text, new RegExp(`${base}/mcp`));
+  assert.doesNotMatch(doors.text, /On a call with your agent|Write it yourself|Build by talking/);
+  const list = await get("/business");
+  assert.doesNotMatch(list.text, /business\/new/);
+  assert.match(list.text, /Open the sample/);
+
+  // The sample is a live draft, ready to review.
+  const sample = await post("/business/build", { sample: "1" }, "business");
+  const sampleId = /\/business\/build\/([\w-]{22})$/.exec(sample.headers.get("location")!)![1]!;
+  const live = await get(`/live/${sampleId}`);
+  assert.match(live.text, /Listing proposal: 12 Elm Street/);
+  assert.match((await get(`/business/build/${sampleId}`)).text, /Make it <mark>yours<\/mark>/);
+
+  // An agreement already sent: Revise opens a live draft of it.
+  const sent = await tool("propose_document", { document: sampleDoc("2026-12-01") });
+  const docId = /\/business\/d\/([\w-]{22})/.exec((await post(`/business/proposed/${sent.structuredContent.proposalId}/send`, {}, "business")).headers.get("location")!)![1]!;
+  const docPage = await get(`/business/d/${docId}`);
+  assert.match(docPage.text, new RegExp(`<form method="post" action="/business/build"><input type="hidden" name="from" value="${docId}"><button>Revise</button>`));
+  const revising = await post("/business/build", { from: docId }, "business");
+  const revId = /\/business\/build\/([\w-]{22})$/.exec(revising.headers.get("location")!)![1]!;
+  assert.match((await get(`/business/build/${revId}`)).text, /What should <mark>change\?<\/mark>/);
+  // Another business's agreement can't be the start of a draft.
+  assert.equal((await post("/business/build", { from: "x".repeat(22) }, "business")).status, 404);
+
+  // The person's own AI does the same with start_draft and the agreement's id or link.
+  const started = await tool("start_draft", { documentId: `${base}/d/${docId}` });
+  assert.equal(started.isError, undefined, started.content?.[0]?.text);
+  assert.match(started.content[0].text, /Started from "Listing proposal: 12 Elm Street"/);
+  assert.match(started.content[0].text, /proposing it makes a revision/);
+  const draftId = started.structuredContent.draftId;
+  // Unchanged, there is nothing to propose.
+  assert.match((await tool("propose_document", { draftId })).content[0].text, /same as the agreement in force/);
+  await tool("edit_draft", { draftId, moves: [{ op: "set", id: "photos", fields: { unitCents: 40000 } }] });
+  const revised = await tool("propose_document", { draftId });
+  assert.equal(revised.isError, undefined, revised.content[0].text);
+  assert.equal(revised.structuredContent.kind, "revision");
+  assert.match(revised.content[0].text, /Professional photography/);
+  // The live page offers to send the revision, and sending it revises the same link, with a note of what changed.
+  assert.match((await get(`/live/${draftId}`)).text, /Send the revision to Sam Rivera/);
+  const done = await post(`/business/proposed/${revised.structuredContent.proposalId}/send`, {}, "business");
+  assert.match(done.headers.get("location")!, new RegExp(`/business/d/${docId}\\?did=revised`));
+  assert.match((await get(`/d/${docId}`)).text, /Professional photography/);
 });

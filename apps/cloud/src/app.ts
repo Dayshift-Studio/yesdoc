@@ -9,7 +9,8 @@
 //   YESDOC_BUSINESS_KEY    what the business types to sign in (12 characters or more)
 //   YESDOC_CONNECTOR_KEY, YESDOC_OPEN_SEND, YESDOC_ACCOUNTS, YESDOC_SEALED_BY, YESDOC_TRUST_PROXY,
 //   YESDOC_MAIL_FROM, YESDOC_RESEND_API_KEY / YESDOC_SMTP_URL, YESDOC_DEMO_SHOW_CODE,
-//   YESDOC_SUPPORT_EMAIL, YESDOC_REVIEWER ("email passcode"), YESDOC_OPENAI_CHALLENGE
+//   YESDOC_SUPPORT_EMAIL, YESDOC_REVIEWER ("email passcode"), YESDOC_OPENAI_CHALLENGE,
+//   YESDOC_AGENT_SIGNING=1 (offer readers' agents signing within limits), YESDOC_LISTEN=1 (the /show screen listens to the call)
 //                          as in apps/demo/server.ts
 
 import { assistantFromEnv } from "@yesdoc/demo/src/assemble.ts";
@@ -75,6 +76,8 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
     plainReader: plainReaderFromEnv(env),
     plainReads: reads,
     permissions: store.permissions(),
+    // Off the main path for the pilot; set to 1 to offer them again.
+    hidden: { agentSigning: env.YESDOC_AGENT_SIGNING !== "1", listening: env.YESDOC_LISTEN !== "1" },
     accounts: env.YESDOC_ACCOUNTS === "1" ? store.accounts() : undefined,
     oauth: env.YESDOC_ACCOUNTS === "1" ? store.oauth() : undefined,
     publicUrl,

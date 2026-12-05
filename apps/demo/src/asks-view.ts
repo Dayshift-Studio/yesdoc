@@ -50,7 +50,7 @@ export function readerAsks(o: { docId: string; from: string; asks: Ask[]; anchor
                 </select></label>
               <button>Ask ${o.from}</button>
             </form>
-            <p class="hint">Anything you can pick or fill in above is already yours to choose: no need to ask. ${o.from} sees your ask on their side. Your own AI assistant can also write the change out for you, part by part, through the yesdoc reader connector.</p>
+            <p class="hint">Anything you can pick or fill in above is already yours to choose: no need to ask. ${o.from} sees your ask on their side. Your own AI assistant can also write the change out for you, part by part, through the YesDoc reader connector.</p>
           </details>`
     }
   </section>`;
