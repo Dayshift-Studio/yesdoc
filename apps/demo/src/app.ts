@@ -170,6 +170,8 @@ export const OPEN_SENDS_PER_SENDER_PER_HOUR = 5;
 export const OPEN_SENDS_PER_HOUR = 200;
 const OPEN_SEND_HOURS = 48;
 const BODY_LIMIT = 600_000;
+/** Said when a browser sends a file from a page that isn't on this site (a copy, an extension, an old tab). */
+const OTHER_SITE = "This came from a page that isn't YesDoc's own. Reload this page from the address bar and try again; if it keeps happening, write to support@yesdoc.dev.";
 const COOKIE = "yesdoc_business";
 const DOC_ID = "[A-Za-z0-9_-]{22}";
 const TOKEN = "[A-Za-z0-9_-]{22}";
@@ -520,10 +522,24 @@ export function createApp(options: AppOptions) {
     throw new HttpError(400, "That isn't a step on this page.");
   }
 
+  /** Whether a browser POST came from a page of this site: the address it was served at
+   * (yesdoc.app and yesdoc.dev are one site), or the public address. No Origin means no browser asked. */
+  function fromThisSite(ctx: Ctx): boolean {
+    const origin = ctx.req.headers.origin;
+    if (!origin) return true;
+    let host = "";
+    try {
+      host = new URL(origin).host;
+    } catch {
+      return false;
+    }
+    return host === ctx.req.headers.host || origin === new URL(publicUrl).origin;
+  }
+
   /** A document the business likes (a PDF) or a logo (an image), sent as it is by the brand page. */
   async function brandFile(ctx: Ctx) {
     const reply = (status: number, body: unknown) => send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body));
-    if (ctx.req.headers.origin && ctx.req.headers.origin !== new URL(publicUrl).origin) return reply(403, { error: "Send it from this site." });
+    if (!fromThisSite(ctx)) return reply(403, { error: OTHER_SITE });
     const type = String(ctx.req.headers["content-type"] ?? "");
     const owner = ctx.account ?? OWNER;
     const base = await readBrand(store, await brandOf(owner));
@@ -1697,8 +1713,8 @@ export function createApp(options: AppOptions) {
   async function uploadForm(ctx: Ctx) {
     const reply = (status: number, body: unknown) => send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body));
     if (!String(ctx.req.headers["content-type"] ?? "").startsWith("application/pdf")) return reply(415, { error: "Send the form as a PDF." });
-    // The same origin only: this changes what the business holds.
-    if (ctx.req.headers.origin && ctx.req.headers.origin !== new URL(publicUrl).origin) return reply(403, { error: "Upload from this site." });
+    // The same site only: this changes what the business holds.
+    if (!fromThisSite(ctx)) return reply(403, { error: OTHER_SITE });
     try {
       const got = await service.upload(new Uint8Array(await read(ctx, FORM_BYTES)));
       reply(200, { pdf: got.pdf, pageCount: got.pages.length, spots: got.spots });
@@ -2465,16 +2481,7 @@ export function createApp(options: AppOptions) {
       // A form on another site must not be able to post here.
       // The reader's connector is the exception: it takes no cookie, the document's link is what lets it read,
       // and the agreement card posts to it from inside a chat's frame, which is always another site.
-      const origin = req.headers.origin;
-      if (origin && origin !== "null" && path !== "/mcp/reader") {
-        let host = "";
-        try {
-          host = new URL(origin).host;
-        } catch {
-          // Not a URL: refused below.
-        }
-        if (host !== req.headers.host && origin !== new URL(publicUrl).origin) throw new HttpError(403, "This form was sent from another site.");
-      }
+      if (path !== "/mcp/reader" && req.headers.origin !== "null" && !fromThisSite(ctx)) throw new HttpError(403, "This form was sent from another site.");
     }
 
     // Open to anyone.

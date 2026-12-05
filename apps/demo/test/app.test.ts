@@ -1380,6 +1380,25 @@ test("two signers each sign the same document on the one link", async (t) => {
   assert.equal((await service.state(docId)).status, "signed");
 });
 
+test("a form uploads from whichever of the site's addresses the page was opened at, and not from another site", async (t) => {
+  const { sampleForm } = await import("../../../packages/core/test/form-fixture.ts");
+  const original = await sampleForm();
+  const { base } = await start(t);
+  const upload = (at: string, origin: string, cookieHeader: string) =>
+    fetch(`${at}/business/upload`, { method: "POST", headers: { "content-type": "application/pdf", origin, cookie: cookieHeader }, body: Buffer.from(original) });
+  const signedIn = await fetch(`${base}/business/signin`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ key: KEY }) });
+  const jar = signedIn.headers.get("set-cookie")!.split(";")[0]!;
+  // The public address is one; the same server under another name (yesdoc.app beside yesdoc.dev) is another.
+  const alias = base.replace("127.0.0.1", "localhost");
+  for (const at of [base, alias]) {
+    const done = await upload(at, at, jar);
+    assert.equal(done.status, 200, await done.clone().text());
+    assert.match(((await done.json()) as { pdf: string }).pdf, /^[0-9a-f]{64}$/);
+  }
+  const away = await upload(base, "https://evil.example", jar);
+  assert.equal(away.status, 403);
+});
+
 test("a realtor's form: the assistant uploads the PDF from the chat, proposes who signs where, and the sellers sign on its own pages", async (t) => {
   const { sampleForm } = await import("../../../packages/core/test/form-fixture.ts");
   const original = await sampleForm();
