@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { brandCss, settleBrand, wordmarkSvg } from "@yesdoc/core";
+import { brandCss, brandLook, settleBrand, wordmarkSvg } from "@yesdoc/core";
 import { brandFromReading, cdpReader, pullSite, type Reading } from "../src/brand-read.ts";
 import { Html, sheeted } from "../src/html.ts";
 
@@ -134,6 +134,8 @@ test("a browser reads the site as drawn: header wordmark, band, headline face, f
       "--headless=new",
       "--no-sandbox",
       "--remote-debugging-port=0",
+      // The page here is plain http; keep Chrome from trying https first.
+      "--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,HttpsFirstModeV2",
       `--user-data-dir=${mkdtempSync(join(tmpdir(), "yesdoc-chrome-"))}`,
       // The page is served here, under a public-looking name.
       `--host-resolver-rules=MAP northwind-roofing.com 127.0.0.1:${port}`,
@@ -149,6 +151,7 @@ test("a browser reads the site as drawn: header wordmark, band, headline face, f
       setTimeout(() => fail(new Error("Chrome didn't start: " + seen.slice(0, 400))), 15_000);
     });
     const reading = await cdpReader(endpoint)(new URL("http://northwind-roofing.com/"));
+    assert.equal(reading.url, "http://northwind-roofing.com/");
     assert.equal(reading.page, "#fbf8f1");
     assert.equal(reading.accent, "#e4572e");
     assert.equal(reading.stage, "#14213d");
@@ -172,4 +175,13 @@ test("a browser reads the site as drawn: header wordmark, band, headline face, f
     browser?.kill();
     server.close();
   }
+});
+
+test("the chat card and the email get the same cover: its colour and the wordmark drawn for it", async () => {
+  const brand = settleBrand((await brandFromReading(dayshift, { fetch: offline, put })).brand);
+  const look = brandLook(brand, "https://yesdoc.dev/brand/x");
+  assert.equal(look.stage, "#1b2130");
+  assert.equal(look.onStage, "#ffffff");
+  assert.equal(look.logo, "https://yesdoc.dev/brand/x/wordmark-on-stage");
+  assert.equal(look.logoWide, true);
 });

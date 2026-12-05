@@ -433,10 +433,31 @@ function coverCss(brand: Brand, base: string, family: string | undefined): strin
 export const swatchesOf = (brand: Brand) => [...new Set([brand.accent, ...(brand.choices?.colors ?? [])])];
 
 /** What the chat card and an email need to dress the agreement: colours, faces and where the art is. */
-export type BrandLook = { name: string; ink: string; accent: string; onAccent: string; paper: string; title: string; logo?: string; logoWide?: boolean; band?: string; onBand?: string };
+export type BrandLook = {
+  name: string;
+  ink: string;
+  accent: string;
+  onAccent: string;
+  paper: string;
+  title: string;
+  logo?: string;
+  logoWide?: boolean;
+  band?: string;
+  onBand?: string;
+  /** The cover the agreement's head sits on, as on the client's page: its colour, the type on it, the quieter type on it. */
+  stage?: string;
+  onStage?: string;
+  onStageSoft?: string;
+};
 
 export function brandLook(brand: Brand, base: string): BrandLook {
   const logo = brand.logo ?? brand.icon;
+  const cover = coverOf(brand);
+  const art = brand.wordmark
+    ? { logo: `${base}/wordmark${cover.dark ? "-on-stage" : ""}`, logoWide: true }
+    : logo
+      ? { logo: `${base}/${brand.logo ? "logo" : "icon"}`, logoWide: logo.w / logo.h >= 1.8 }
+      : {};
   return {
     name: brand.name,
     ink: brand.ink,
@@ -444,8 +465,11 @@ export function brandLook(brand: Brand, base: string): BrandLook {
     onAccent: textOn(brand.accent),
     paper: brand.paper,
     title: titleStack(brand),
-    ...(logo ? { logo: `${base}/${brand.logo ? "logo" : "icon"}`, logoWide: logo.w / logo.h >= 1.8 } : {}),
+    ...art,
     ...(brand.letterhead === "band" ? { band: brand.band ?? brand.accent, onBand: textOn(brand.band ?? brand.accent) } : {}),
+    stage: cover.stage,
+    onStage: cover.onStage,
+    onStageSoft: cover.soft,
   };
 }
 

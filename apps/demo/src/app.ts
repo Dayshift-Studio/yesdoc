@@ -82,14 +82,14 @@ import * as notesView from "./notes-view.ts";
 import { privacyPage, supportPage, termsPage, trustPage } from "./legal.ts";
 import * as asksView from "./asks-view.ts";
 import { cents, docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, sampleDoc, sampleFields, type Fields } from "./draft-form.ts";
-import { html, page, type PageOptions } from "./html.ts";
+import { escape, html, page, type PageOptions } from "./html.ts";
 import type { WaitingSends } from "./sends.ts";
 import { guideMd, guidePage, guides, guidesIndex, sitemapXml } from "./guides.ts";
 import { sitePage } from "./site.ts";
 import * as views from "./views.ts";
 import { HEARD_A_SCREEN, memoryScreens, SCREEN_MINUTES, type Screens } from "./screens.ts";
 import { screenPage } from "./screen-page.ts";
-import { brandCss, brandLook, coverOf, keepBrand, readBrand, textOn, wordmarkSvg, type Brand, type BrandLook } from "@yesdoc/core";
+import { brandCss, brandLook, coverOf, keepBrand, readBrand, textOn, wordmarkOn, wordmarkSvg, type Brand, type BrandLook } from "@yesdoc/core";
 import { memoryBrands, type Brands } from "./brands.ts";
 import { logoFrom, pullDocument, pullImage, PullError, type Pulled } from "./brand-pull.ts";
 import { pullSite, type SiteReader } from "./brand-read.ts";
@@ -729,8 +729,11 @@ export function createApp(options: AppOptions) {
     const picture = [brand.logo, brand.icon].find((one) => one && (one.type === "image/png" || one.type === "image/jpeg"));
     const src = picture ? `${publicUrl}${brandBase(sha)}/${picture === brand.logo ? "logo" : "icon"}` : undefined;
     const wide = picture ? picture.w / picture.h >= 1.8 : false;
-    const band = brand.letterhead === "band" ? (brand.band ?? brand.accent) : undefined;
+    // The email opens on the brand's cover, as the client's page does.
+    const cover = coverOf(brand);
+    const band = cover.stage;
     const onAccent = textOn(brand.accent);
+    const face = `${brand.font?.family ? `'${brand.font.family.replace(/['"\\<>;]/g, "")}',` : ""}-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif`;
     const paras = text.split(/\n{2,}/).map((one) => one.trim()).filter(Boolean);
     const body = paras
       .map((one) => {
@@ -741,10 +744,16 @@ export function createApp(options: AppOptions) {
         return `${rest.length ? `<p style="margin:0 0 14px">${escape(rest.join("\n")).replace(/\n/g, "<br>")}</p>` : ""}<p style="margin:22px 0"><a href="${escape(link)}" style="display:inline-block;padding:12px 20px;border-radius:8px;background:${brand.accent};color:${onAccent};font-weight:600;text-decoration:none">${escape(label)}</a></p>`;
       })
       .join("");
-    const head = src
+    // A wordmark is type, so mail draws it as type: each run in its colour on the cover.
+    const mark = brand.wordmark;
+    const head = mark
+      ? `<div style="font-family:${face};font-size:24px;line-height:1.1;letter-spacing:${mark.tracking}em;white-space:nowrap">${wordmarkOn(mark, band)
+          .map((one) => `<span style="color:${one.color};font-weight:${one.weight}">${escape(one.text)}</span>`)
+          .join("")}</div>`
+      : src
       ? `<img src="${escape(src)}" alt="${escape(brand.name)}" height="${wide ? 40 : 36}" style="display:block;height:${wide ? 40 : 36}px;width:auto;border:0${wide ? "" : ";border-radius:6px"}">${wide ? "" : `<div style="margin-top:8px;font-weight:600;color:${band ? textOn(band) : brand.ink}">${escape(brand.name)}</div>`}`
       : `<div style="font-weight:700;font-size:18px;color:${band ? textOn(band) : brand.accent}">${escape(brand.name)}</div>`;
-    const html = `<!doctype html><html><body style="margin:0;padding:24px 12px;background:#f4f4f2"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center"><table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border-radius:10px;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.5;color:${brand.ink}"><tr><td style="padding:20px 28px;${band ? `background:${band};border-radius:10px 10px 0 0` : `border-bottom:2px solid ${brand.accent}`}">${head}</td></tr><tr><td style="padding:24px 28px 12px">${body}</td></tr><tr><td style="padding:0 28px 20px;font-size:12px;color:#8a8a86">Sent with YesDoc</td></tr></table></td></tr></table></body></html>`;
+    const html = `<!doctype html><html><body style="margin:0;padding:24px 12px;background:#f4f4f2"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center"><table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border-radius:10px;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.5;color:${brand.ink}"><tr><td style="padding:26px 28px;background:${band};border-radius:10px 10px 0 0">${head}</td></tr><tr><td style="padding:24px 28px 12px">${body}</td></tr><tr><td style="padding:0 28px 20px;font-size:12px;color:#8a8a86">Sent with YesDoc</td></tr></table></td></tr></table></body></html>`;
     return { from: `"${name} via YesDoc" <${address}>`, html };
   }
 

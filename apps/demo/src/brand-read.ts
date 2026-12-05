@@ -108,7 +108,8 @@ export function cdpReader(endpoint: string, o: { timeoutMs?: number } = {}): Sit
       await send("Page.enable", {}, sessionId);
       await send("Emulation.setDeviceMetricsOverride", { width: 1366, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
       const loaded = new Promise<void>((done) => events.push((m) => m.sessionId === sessionId && m.method === "Page.loadEventFired" && done()));
-      await send("Page.navigate", { url: url.href }, sessionId);
+      const went = await send("Page.navigate", { url: url.href }, sessionId);
+      if (went?.errorText) throw new PullError(`YesDoc couldn't open ${url.hostname}. Check the address.`);
       await Promise.race([loaded, new Promise((done) => setTimeout(done, 12_000))]);
       // Fonts and late styles settle; a cookie banner is left as it is.
       await send("Runtime.evaluate", { expression: "document.fonts.ready.then(() => new Promise((r) => setTimeout(r, 600)))", awaitPromise: true }, sessionId);
