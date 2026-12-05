@@ -152,15 +152,6 @@ function tourSection(): Html {
       <p class="bubble them">Two things are worth a look, and I've put them beside the parts. Pick your coverage and you can sign right here.</p>
       <iframe class="card-frame" data-tour data-src="/tour/card" title="The agreement, as it shows in the chat" height="700" loading="lazy"></iframe>
     </div>
-    <div class="tour-side">
-      <p class="tour-what">This is the real thing.</p>
-      <p>It's the same card that shows up in the chat when someone opens a YesDoc link with their own AI. Try it:</p>
-      <ul>
-        <li>Switch packages and watch the total follow.</li>
-        <li>Read the two notes your AI left beside the parts.</li>
-        <li>Press Sign here and watch it fill itself in.</li>
-      </ul>
-    </div>
   </div>`;
 }
 
@@ -490,7 +481,7 @@ export function sitePage(facts: SiteFacts): string {
 <title>YesDoc: less back and forth, more yes</title>
 <meta name="description" content="${description}">
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#ffe45c">
+<meta name="theme-color" content="#1c2233">
 <meta property="og:type" content="website">
 <meta property="og:title" content="YesDoc: less back and forth, more yes">
 <meta property="og:description" content="${description}">
