@@ -24,7 +24,7 @@
   --ink: #1b1b1a;
   --blue: #1b1b1a;
   --blue-deep: #000000;
-  --dot: #2a3fd1;
+  --dot: #25318f;
   --grey: #8a877f;
   --paper: #ffffff;
   --desk: #f4f3ef;
@@ -86,7 +86,7 @@ h1 { font-size: clamp(3.2rem, 8.7vw, 8.1rem); text-wrap: balance; font-weight: 7
 .pitch > p:first-child { flex: 1 1 28rem; max-width: 44rem; }
 .ctas { display: flex; flex-wrap: wrap; align-items: center; gap: .9rem 1.4rem; margin: 1.6rem 0 0; }
 .cta { display: inline-block; background: var(--dot); color: #fff; font-weight: 650; text-decoration: none; padding: .85rem 1.35rem; border-radius: 999px; }
-.cta:hover { background: #1f30a8; }
+.cta:hover { background: #1a2470; }
 /* The product's name in running copy, set like the wordmark so it does not read as an ordinary word. */
 .wordmark { font-weight: 800; letter-spacing: -.03em; }
 
@@ -338,7 +338,7 @@ button.wish-button:hover { background: var(--ink); color: #fff; }
 .prompt { display: flex; align-items: center; gap: 1.25rem; background: var(--paper); color: var(--ink); border-radius: 16px; padding: 1.2rem 1.2rem 1.2rem 1.5rem; margin: 1.75rem 0 1.25rem; max-width: 54rem; box-shadow: 0 0 0 1px var(--line), 0 30px 70px -40px rgb(0 0 0 / .35); }
 .prompt p { margin: 0; font-size: clamp(1.02rem, .9rem + .5vw, 1.25rem); line-height: 1.4; max-width: none; flex: 1; overflow-wrap: anywhere; }
 .prompt button { font: 650 1rem var(--sans); background: var(--dot); color: #fff; border: 0; border-radius: 999px; padding: .85rem 1.3rem; cursor: pointer; white-space: nowrap; min-width: 10.5rem; }
-.prompt button:hover { background: #1f30a8; }
+.prompt button:hover { background: #1a2470; }
 .or { color: var(--ink); }
 
 .foot { background: var(--ink); color: #b9b7b0; padding-block: 2.5rem; font-size: .95rem; }
