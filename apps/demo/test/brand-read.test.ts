@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { promisify } from "node:util";
+import { writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -7,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { brandCss, brandLook, settleBrand, wordmarkSvg } from "@yesdoc/core";
+import { brandCss, brandLook, checkDoc, drawVersion, freezeDoc, keepBrand, pdfLook, settleBrand, wordmarkSvg } from "@yesdoc/core";
 import { brandFromReading, cdpReader, pullSite, type Reading } from "../src/brand-read.ts";
 import { Html, sheeted } from "../src/html.ts";
 
@@ -184,4 +186,39 @@ test("the chat card and the email get the same cover: its colour and the wordmar
   assert.equal(look.onStage, "#ffffff");
   assert.equal(look.logo, "https://yesdoc.dev/brand/x/wordmark-on-stage");
   assert.equal(look.logoWide, true);
+});
+
+test("the PDF opens on the same cover: the wordmark, the title and who it is for", async () => {
+  const blobs = new Map<string, Uint8Array>();
+  const store = {
+    putBlob: async (bytes: Uint8Array) => {
+      const sha = createHash("sha256").update(bytes).digest("hex");
+      blobs.set(sha, bytes);
+      return sha;
+    },
+    getBlob: async (sha: string) => blobs.get(sha),
+  };
+  const { brand } = await brandFromReading(dayshift, { fetch: offline, put: store.putBlob });
+  const { sha } = await keepBrand(store as never, brand);
+  const look = await pdfLook(store as never, sha);
+  assert.ok(look?.cover?.wordmark);
+  const doc = checkDoc({
+    yesdoc: 1,
+    id: "pdf-cover",
+    title: "Kitchen refresh",
+    date: "2026-12-05",
+    from: { name: "Dayshift Studio" },
+    to: { name: "Dana Harris" },
+    currency: "CAD",
+    parts: [{ kind: "lines", id: "work", items: [{ id: "cabinets", text: "Cabinet refacing", qty: 1, unitCents: 480000 }] }],
+    signers: [{ id: "s1", name: "Dana Harris", email: "dana@example.com" }],
+  } as never);
+  const made = freezeDoc(doc, {}, 1);
+  const dir = mkdtempSync(join(tmpdir(), "yesdoc-pdf-"));
+  writeFileSync(join(dir, "v.pdf"), await drawVersion(made.frozen, made.fingerprint, undefined, look));
+  const { stdout } = await promisify(execFile)("pdftotext", ["-layout", join(dir, "v.pdf"), "-"]);
+  assert.match(stdout, /dayshift\s*\.\s*studio/);
+  assert.match(stdout, /Kitchen refresh/);
+  assert.match(stdout, /PREPARED FOR/);
+  assert.match(stdout, /Dana Harris/);
 });
