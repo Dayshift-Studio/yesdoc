@@ -185,6 +185,12 @@ fieldset.line .check { margin: 0 0 1.45rem; font-size: .9rem; }
 .doc-head .from { font-weight: 600; margin: 0 0 .8rem; }
 .doc-head h1 { font-size: 2.1rem; }
 .doc-head .sub { margin: 0; }
+/* The document leads: what helps read it sits below, with one quiet line under the title pointing there. */
+.aside-links { margin: -.5rem 0 1.4rem; font-size: .88rem; color: var(--soft); }
+.aside-links a { color: inherit; }
+.after-doc { margin-top: 2rem; padding-top: 1.4rem; border-top: 1px solid #e3e1d8; display: grid; gap: 1rem; }
+.after-doc > * { margin: 0; }
+.sign-here .assistant { margin: 0 0 1rem; }
 
 .items, .items ul { list-style: none; margin: 0; padding: 0; }
 .items { margin: 1.2rem 0 0; border-top: 1px solid var(--line); }

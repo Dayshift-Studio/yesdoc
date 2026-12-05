@@ -6,7 +6,7 @@ import { PDFDocument, type PDFFont, type PDFPage, rgb, StandardFonts } from "pdf
 
 import { money } from "./model.ts";
 import type { FrozenDoc } from "./parts.ts";
-import type { Party } from "@yesdoc/schema";
+import { refundSays, type Party } from "@yesdoc/schema";
 
 const LETTER: [number, number] = [612, 792];
 const MARGIN = 54;
@@ -290,13 +290,13 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string,
         pen.y -= 8 * 1.4;
         rule(pen, 4);
         for (const rung of part.rungs) {
-          const lines = wrap(pen.regular, rung.says.replace(/:.*$/, ""), 10, 230);
+          const lines = wrap(pen.regular, rung.span, 10, 230);
           room(pen, lines.length * 14 + 4);
           const top = pen.y;
           if (rung.until) right(pen, rung.until, col.unit, 9);
-          right(pen, rung.percent === 100 ? "Full" : `${rung.percent}%`, col.total);
+          right(pen, refundSays(rung.percent), col.total);
           pen.y = top;
-          text(pen, rung.says.replace(/:.*$/, ""), { width: 230, gap: 4 });
+          text(pen, rung.span, { width: 230, gap: 4 });
         }
         rule(pen, 4);
         pen.y -= 6;

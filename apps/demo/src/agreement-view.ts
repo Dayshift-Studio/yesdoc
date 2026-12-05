@@ -18,7 +18,7 @@
 
 import { createHash } from "node:crypto";
 
-import { money, type Answers, type Doc, type Problem, type ShownDoc } from "@yesdoc/core";
+import { money, refundSays, type Answers, type Doc, type Problem, type ShownDoc } from "@yesdoc/core";
 
 
 /** What the page draws. Built by the server for one set of answers. */
@@ -150,9 +150,9 @@ export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; 
           id: part.id,
           title: part.title ?? "Cancelling",
           steps: (settled?.kind === "ladder" ? settled.rungs : []).map((rung) => ({
-            text: rung.says.replace(/:.*$/, ""),
+            text: rung.span,
             ...(rung.until ? { due: `Cancel by ${rung.until}` } : {}),
-            amount: rung.percent === 100 ? "Full refund" : rung.percent === 0 ? "No refund" : `${rung.percent}% back`,
+            amount: refundSays(rung.percent),
           })),
           ...hidden,
         };

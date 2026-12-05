@@ -1001,7 +1001,8 @@ export function createApp(options: AppOptions) {
     if (!set) throw new HttpError(404, "There are no notes at this address. They may have been removed.");
     // Answers made in the chat ride along on the link, and land on the page with the notes.
     const carried = new URLSearchParams([...ctx.url.searchParams].filter(([name]) => /^(picked$|on\.|group\.|qty\.|choice\.|field\.)/.test(name))).toString();
-    const page = carried ? `/d/${docId}?${carried}` : `/d/${docId}?edit=1#assistant`;
+    // The document leads: its notes sit beside the parts, so the page opens at the top, not at the notes' summary below.
+    const page = carried ? `/d/${docId}?${carried}` : `/d/${docId}?edit=1`;
     if (press) {
       await form(ctx);
       return redirect(ctx, page, notesCookie(docId, key));

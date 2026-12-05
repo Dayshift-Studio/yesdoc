@@ -17,7 +17,7 @@
 // no server-sent events, because no tool here takes long or calls back.
 
 import { randomBytes } from "node:crypto";
-import { FORM_BYTES, changes, checkDoc, money, previewDoc, sayBuilt, stepSays, ladderSays, termSays, whenSays, YesdocError, type Answers, type Doc, type DocInput, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
+import { FORM_BYTES, changes, checkDoc, money, previewDoc, sayBuilt, stepSays, ladderSays, refundSays, termSays, whenSays, YesdocError, type Answers, type Doc, type DocInput, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
 
 import { OWNER } from "./accounts.ts";
 import type { DocIndex } from "./docs.ts";
@@ -453,8 +453,8 @@ export function previewOf(doc: Doc, shown: ShownDoc, todo: Problem[], extra: Pic
           kind: "lines",
           title: part.title ?? "Cancelling",
           items: (settled?.kind === "ladder" ? settled.rungs : []).map((rung) => ({
-            text: rung.says.replace(/:.*$/, ""),
-            amount: rung.percent === 100 ? "Full refund" : rung.percent === 0 ? "No refund" : `${rung.percent}% back`,
+            text: rung.span,
+            amount: refundSays(rung.percent),
             tags: rung.until ? [`Cancel by ${rung.until}`] : [],
           })),
         };

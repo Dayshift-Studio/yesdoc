@@ -1,7 +1,7 @@
 // The page bodies. Nothing here decides anything: each function draws what
 // the handlers in app.ts hand it.
 
-import { maskEmail, money, sayTime, stillToSign, nextSays, standingSays, stepSays, whenSays, ladderSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
+import { maskEmail, money, sayTime, stillToSign, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
 
 import { dollars, draftFields, type Fields } from "./draft-form.ts";
 import type { Proposal } from "./proposals.ts";
@@ -217,14 +217,14 @@ function ladderView(title: string | undefined, rungs: SettledRung[], mark: (id: 
   const dated = rungs.some((rung) => rung.until);
   // Today's step: the first whose last day hasn't passed, or the last step once they all have.
   const now = dated ? (rungs.find((rung) => rung.until && rung.until >= today) ?? rungs.at(-1))?.id : undefined;
-  const back = (percent: number) => (percent === 100 ? "Full refund" : percent === 0 ? "No refund" : `${percent}% back`);
+  const back = refundSays;
   return html`<h3 class="lines-title">${title ?? "Cancelling"}</h3>
     <ol class="ladder">
       ${rungs.map(
         (rung) => html`<li class="rung ${rung.id === now ? "now" : ""}">
           <span class="rung-back">${back(rung.percent)}${mark(rung.id)}</span>
           <span class="rung-bar"><i class="p-${Math.round(rung.percent / 10) * 10}"></i></span>
-          <span class="rung-when">${rung.says.replace(/:.*$/, "")}</span>
+          <span class="rung-when">${rung.span}</span>
           ${rung.until ? html`<span class="rung-until">Cancel by <strong>${rung.until}</strong></span>` : ""}
           ${rung.id === now ? html`<span class="rung-now">If you cancelled today</span>` : ""}
         </li>`,
@@ -985,6 +985,15 @@ export function formBlock(o: { form: NonNullable<Doc["form"]>; signers: Doc["sig
   </section>`;
 }
 
+/** Under the title, one quiet line: where the reader's own assistant and YesDoc's plain read are, below the document. Nothing else sits above it. */
+function asideLinks(o: { notes: boolean; assistant: boolean; plainRead: boolean }): Html {
+  const links = [
+    o.assistant ? html`<a href="#assistant">${o.notes ? "Your assistant's notes" : "Read it with your own AI"}</a>` : "",
+    o.plainRead ? html`<a href="#plain-read">YesDoc's plain read</a>` : "",
+  ].filter(Boolean);
+  return links.length ? html`<p class="aside-links">${links.flatMap((link, i) => (i ? [html` · `, link] : [link]))}</p>` : html``;
+}
+
 function docHeader(doc: Pick<Doc, "title" | "from" | "to" | "date">, sub: string): Html {
   // A draft not yet told who it is from or for says nothing there, rather than a placeholder.
   const known = (name: string) => (name && name !== "…" ? name : "");
@@ -1328,8 +1337,7 @@ export function livePage(options: {
   return html`<article class="paper ${noted.some(Boolean) ? "has-notes" : ""}">
     ${docHeader(doc, draft ? `draft, revision ${draft.rev}` : order ? `change order ${order.k}` : state.rev > 1 ? `revision ${state.rev}` : "not signed yet")}
     ${draft?.status ?? ""}
-    ${options.assistant?.panel ?? ""}
-    ${options.plainRead ? plainReadSlot(options.plainRead, "reader") : ""}
+    ${asideLinks({ notes: noted.some(Boolean), assistant: Boolean(options.assistant?.panel), plainRead: Boolean(options.plainRead) })}
     ${doc.form ? formBlock({ form: doc.form, signers: doc.signers, href: `/d/${state.docId}/form.pdf` }) : ""}
     ${
       changed
@@ -1371,6 +1379,11 @@ export function livePage(options: {
       </div>`
       }
     </form>
+    ${
+      options.assistant?.panel || options.plainRead
+        ? html`<div class="after-doc">${options.assistant?.panel ?? ""}${options.plainRead ? plainReadSlot(options.plainRead, "reader") : ""}</div>`
+        : ""
+    }
     ${options.asks ?? ""}
     ${
       state.invoices.length
@@ -1479,12 +1492,11 @@ export function signPage(options: {
   const order = frozen.change;
   return html`<article class="paper">
     ${docHeader(frozen, order ? `change order ${order.k}, ready to sign` : "ready to sign")}
-    ${options.assistant ?? ""}
-    ${options.plainRead ? plainReadSlot(options.plainRead, "reader") : ""}
     ${frozen.form ? formBlock({ form: frozen.form, signers: frozen.signers, href: `/d/${id}/form.pdf` }) : ""}
     ${settled(frozen, `/d/${id}?edit=1`, options.changes)}
     <section class="sign-here" id="sign">
       <h2>${order ? `Sign change order ${order.k}` : "Sign"}</h2>
+      ${options.assistant ?? ""}
       ${
         order
           ? html`<div class="agree-change">
@@ -1540,6 +1552,7 @@ export function signPage(options: {
       }
       <p class="hint">${done.length ? "" : html`Your answers are above, and you can still <a href="/d/${id}?edit=1">change them</a>. `} What you sign is this document as it reads here. The sealed copy is <a href="${pdf}" target="_blank" rel="noopener">a PDF printout of it</a>.</p>
     </section>
+    ${options.plainRead ? html`<div class="after-doc">${plainReadSlot(options.plainRead, "reader")}</div>` : ""}
   </article>`;
 }
 
