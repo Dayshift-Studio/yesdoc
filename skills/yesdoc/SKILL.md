@@ -32,7 +32,7 @@ Do not use it to sign for anyone. Signing is done by the person themselves, on t
 
 ## Send it
 
-If the yesdoc connector is available (MCP at `https://yesdoc.dev/mcp`), use it: `check_document`, then `propose_document`. The user reviews the proposal and presses send. Use `propose_revision` to revise a sent document or to propose a change order after signing.
+If the yesdoc connector is available (MCP at `https://yesdoc.dev/mcp`), use it: `check_document`, then `propose_document`. The user reviews the proposal and presses send, or tells you to send it: read back who it goes to (name and email) and what it comes to, and on their yes call `send_document` with those. Use `propose_revision` to revise a sent document or to propose a change order after signing.
 
 With no connector, send it with one call and no account:
 
