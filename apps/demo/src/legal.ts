@@ -140,7 +140,7 @@ export function supportPage(facts: SiteFacts, contact: Contact): string {
 /** Why a YesDoc signature holds up: what the e-signature laws ask for, and
  * what YesDoc does for each. Written to match the code, like the pages above:
  * claim nothing here that the install doesn't do. */
-export function trustPage(facts: SiteFacts, contact: Contact, seal: { certificate: string }): string {
+export function trustPage(facts: SiteFacts, contact: Contact, seal: { certificate: string; timestamped: boolean; mailed: boolean; selfMade: boolean }): string {
   return page(
     facts,
     "/trust",
@@ -164,7 +164,7 @@ export function trustPage(facts: SiteFacts, contact: Contact, seal: { certificat
       <dd>Before anyone signs, the version is frozen and fingerprinted (SHA-256), and the signer sees exactly those pages. The signatures and the certificate are added to that same file, which is then sealed. If the sender revises, nothing signed moves: a change after signing is a change order, signed with a fresh code, and each signed version keeps its own sealed PDF.</dd>
 
       <dt>The record is accurate and can be kept</dt>
-      <dd>The signed PDF is sealed with a digital signature (PAdES), so any change to it afterwards shows as a broken seal in a PDF reader. Every step, from sending to opening, answering, signing and each change, is a line in a log where each line carries the fingerprint of the one before, and that log's latest fingerprint is printed on the certificate. Both sides can download the sealed PDF from the same link at any time, and the link never changes.</dd>
+      <dd>The signed PDF is sealed with a digital signature (PAdES), so any change to it afterwards shows as a broken seal in a PDF reader.${seal.timestamped ? " Each seal carries the time from an independent time-stamping service, so when it was sealed doesn't rest on our clock." : ""} Every step, from sending to opening, answering, signing and each change, is a line in a log where each line carries the fingerprint of the one before, and that log's latest fingerprint is printed on the certificate. ${seal.mailed ? "When everyone has signed, each of them and the sender get the sealed PDF by email, and it" : "The sealed PDF"} stays on the same link for both sides to download at any time. The link never changes.</dd>
     </dl>
 
     <h2>What is in every signed file</h2>
@@ -176,7 +176,7 @@ export function trustPage(facts: SiteFacts, contact: Contact, seal: { certificat
     </ul>
 
     <h2>Check one yourself</h2>
-    <p>Drop any YesDoc PDF on <a href="/check">the check page</a>. Your browser checks the seal itself, so the file never leaves your computer, and tells you whether it is byte for byte what was sealed. This install's seal certificate has the SHA-256 fingerprint <code class="hash">${seal.certificate}</code>. The code that seals and checks is public on <a href="https://github.com/Dayshift-Studio/yesdoc">GitHub</a>, so anyone can see exactly how it works.</p>
+    <p>Drop any YesDoc PDF on <a href="/check">the check page</a>. Your browser checks the seal itself, so the file never leaves your computer, and tells you whether it is byte for byte what was sealed. ${seal.selfMade ? "" : "Open it in Adobe Acrobat or Reader and the seal shows as valid, from a certificate authority Adobe trusts. "}This install's seal certificate has the SHA-256 fingerprint <code class="hash">${seal.certificate}</code>. The code that seals and checks is public on <a href="https://github.com/Dayshift-Studio/yesdoc">GitHub</a>, so anyone can see exactly how it works.</p>
 
     <h2>Agreements that need more than a signature</h2>
     <p>A few documents need ink, a witness or a notary wherever you are. In Alberta that includes wills, powers of attorney and personal directives, and documents that transfer land at the land titles office. U.S. law sets aside the same kinds, along with family-law papers, court documents and notices such as foreclosure or eviction. Offers to purchase, listing and buyer agreements, leases, quotes, service agreements and change orders are everyday electronic signing, on YesDoc as anywhere else. If your brokerage names the platforms its agents use, show them this page.</p>

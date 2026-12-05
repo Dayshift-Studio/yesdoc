@@ -16,6 +16,7 @@ export * from "./parts.ts";
 export * from "./pdf.ts";
 export * from "./permission.ts";
 export * from "./seal-key.ts";
+export * from "./seal-kms.ts";
 export * from "./service.ts";
 export * from "./store.ts";
 export { SqliteStore } from "./store-sqlite.ts";

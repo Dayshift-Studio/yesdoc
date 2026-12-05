@@ -85,7 +85,7 @@ export function pkcs12SealKey(p12: Uint8Array, passphrase: string): SealKey {
   return { identity: async () => identity };
 }
 
-function makeIdentity(commonName: string, organization?: string): SealIdentity {
+function makeIdentity(commonName: string, organization?: string): SealIdentity & { privateKeyPem: string } {
   const { privateKey, publicKey } = generateKeyPairSync("rsa", {
     modulusLength: 3072,
     privateKeyEncoding: { format: "pem", type: "pkcs8" },

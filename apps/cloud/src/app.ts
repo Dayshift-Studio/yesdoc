@@ -4,7 +4,11 @@
 //
 //   CONVEX_URL             the Convex deployment, e.g. https://happy-otter-123.convex.cloud
 //   YESDOC_STORE_KEY       the same value set on that deployment (24 characters or more)
-//   YESDOC_SEAL_PEM        the seal key and its certificate (make one with make-seal-key.ts)
+//   YESDOC_SEAL_PEM        the seal key and its certificate (make one with make-seal-key.ts), or, for a
+//                          certificate Adobe trusts: YESDOC_SEAL_KMS_KEY (a Cloud KMS key version),
+//                          YESDOC_SEAL_CERT_PEM (the chain the authority issued for it) and
+//                          YESDOC_GCP_CREDENTIALS (a service account key, JSON) — see README.md
+//   YESDOC_TIMESTAMP_URL   an RFC 3161 time-stamping service for each seal; default http://ts.ssl.com, "off" for none
 //   YESDOC_PUBLIC_URL      where people reach this install, e.g. https://yesdoc.dev
 //   YESDOC_BUSINESS_KEY    what the business types to sign in (12 characters or more)
 //   YESDOC_CONNECTOR_KEY, YESDOC_OPEN_SEND, YESDOC_ACCOUNTS, YESDOC_SEALED_BY, YESDOC_TRUST_PROXY,
@@ -19,7 +23,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { ConvexHttpClient } from "convex/browser";
 
-import { codeSenderFromEnv, decideFromEnv, demoFromEnv, mailerFromEnv, pemSealKey, SigningService } from "@yesdoc/core";
+import { cloudKmsSealKey, codeSenderFromEnv, decideFromEnv, demoFromEnv, mailerFromEnv, pemSealKey, SigningService, type GcpCredentials, type SealKey } from "@yesdoc/core";
 import { createApp, type Assets } from "@yesdoc/demo/src/app.ts";
 import { plainReadMark, plainReaderFromEnv } from "@yesdoc/demo/src/plain-read.ts";
 
@@ -50,11 +54,12 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
     calls ?? (new ConvexHttpClient(need("CONVEX_URL", "Set it to the Convex deployment's address.")) as unknown as ConvexCalls),
     need("YESDOC_STORE_KEY", "Set it to the same value as on the Convex deployment."),
   );
-  // In a setting, a PEM's line breaks often arrive as the two characters \n.
-  const sealKey = pemSealKey(need("YESDOC_SEAL_PEM", "Make one with apps/cloud/make-seal-key.ts.").replace(/\\n/g, "\n"));
+  const sealKey = sealKeyFrom(env, need);
+  const timestamp = env.YESDOC_TIMESTAMP_URL?.trim() || DEFAULT_TIMESTAMP_URL;
+  const timestampUrl = timestamp === "off" ? undefined : timestamp;
   const sealedBy = env.YESDOC_SEALED_BY?.trim() || `the yesdoc install at ${new URL(publicUrl).host}`;
   const reads = store.plainReads();
-  const service: SigningService = new SigningService({ store, sealKey, sender, demo, sealedBy, verifyUrl: `${publicUrl}/check`, decide: decideFromEnv(env), plainRead: plainReadMark(reads, store, () => service) });
+  const service: SigningService = new SigningService({ store, sealKey, sender, demo, sealedBy, verifyUrl: `${publicUrl}/check`, timestampUrl, decide: decideFromEnv(env), plainRead: plainReadMark(reads, store, () => service) });
   const mailer = mailerFromEnv(env);
   const from = env.YESDOC_MAIL_FROM?.trim();
   const reviewer = reviewerFrom(env.YESDOC_REVIEWER, businessKey);
@@ -88,6 +93,30 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
     trustProxy: env.YESDOC_TRUST_PROXY === "1",
     openSend: env.YESDOC_OPEN_SEND === "1" ? { sends: store.waitingSends() } : undefined,
     assets,
+  });
+}
+
+/** SSL.com's time-stamping service: free, and on Adobe's trust list. */
+export const DEFAULT_TIMESTAMP_URL = "http://ts.ssl.com";
+
+/** The seal key: a Cloud KMS key with a certificate Adobe trusts when one is
+ * set up, otherwise the install's own key and certificate as PEM text. */
+export function sealKeyFrom(env: NodeJS.ProcessEnv, need: (name: string, why: string) => string): SealKey {
+  // In a setting, a PEM's line breaks often arrive as the two characters \n.
+  const pem = (value: string) => value.replace(/\\n/g, "\n");
+  const kmsKey = env.YESDOC_SEAL_KMS_KEY?.trim();
+  if (!kmsKey) return pemSealKey(pem(need("YESDOC_SEAL_PEM", "Make one with apps/cloud/make-seal-key.ts.")));
+  let credentials: GcpCredentials;
+  try {
+    credentials = JSON.parse(need("YESDOC_GCP_CREDENTIALS", "Set it to the JSON key of the service account that may sign with the KMS key.")) as GcpCredentials;
+  } catch (error) {
+    if (error instanceof SettingError) throw error;
+    throw new SettingError("YESDOC_GCP_CREDENTIALS must be the service account's JSON key, as Google Cloud gives it.");
+  }
+  return cloudKmsSealKey({
+    keyVersion: kmsKey,
+    credentials,
+    certificateChainPem: pem(need("YESDOC_SEAL_CERT_PEM", "Set it to the certificate chain the authority issued for the KMS key, signing certificate first.")),
   });
 }
 

@@ -16,11 +16,30 @@ On Vercel:
 | --- | --- |
 | `CONVEX_URL` | The Convex deployment, e.g. `https://happy-otter-123.convex.cloud`. |
 | `YESDOC_STORE_KEY` | The same value as on the Convex deployment. |
-| `YESDOC_SEAL_PEM` | The seal key and its certificate. Make one with `node --no-warnings apps/cloud/make-seal-key.ts`. |
+| `YESDOC_SEAL_PEM` | The seal key and its certificate. Make one with `node --no-warnings apps/cloud/make-seal-key.ts`. Not needed once the KMS settings below are set. |
+| `YESDOC_SEAL_KMS_KEY`, `YESDOC_SEAL_CERT_PEM`, `YESDOC_GCP_CREDENTIALS` | A seal Adobe trusts (below): the Cloud KMS key version, the certificate chain issued for it, and the service account's JSON key. |
+| `YESDOC_TIMESTAMP_URL` | The time-stamping service for each seal. Default `http://ts.ssl.com`; `off` for none. |
 | `YESDOC_PUBLIC_URL` | Where people reach the install, e.g. `https://yesdoc.dev`. |
 | `YESDOC_BUSINESS_KEY` | What the business types to sign in. 12 characters or more. |
 | `YESDOC_MAIL_FROM`, `YESDOC_RESEND_API_KEY` | The mailer, as in the main README. |
 | `YESDOC_OPEN_SEND=1`, `YESDOC_ACCOUNTS=1`, `YESDOC_CONNECTOR_KEY`, `YESDOC_SEALED_BY`, `YESDOC_TRUST_PROXY=1` | As in the main README. Set `YESDOC_TRUST_PROXY=1` on Vercel. |
+
+## A seal Adobe trusts
+
+With its own certificate, an install's seal shows in Adobe Acrobat as "signer unknown" (the file still checks as intact). A certificate from an authority on Adobe's trust list (AATL) makes Acrobat show the seal as valid, under the organization's name. The private key must sit in a hardware security module, and Cloud KMS is one the function can reach.
+
+1. **Buy** an OV Document Signing certificate from SSL.com (organization validated), choosing your own cloud HSM (Google Cloud) for the key. They check the organization against its registration, so use the registered name.
+2. **Make the key** in Google Cloud KMS: a key ring in `northamerica-northeast1`, a key with purpose "asymmetric sign", algorithm `RSA_SIGN_PKCS1_3072_SHA256`, protection level **HSM**.
+   ```sh
+   gcloud kms keyrings create yesdoc --location northamerica-northeast1
+   gcloud kms keys create seal --keyring yesdoc --location northamerica-northeast1 \
+     --purpose asymmetric-signing --default-algorithm rsa-sign-pkcs1-3072-sha256 --protection-level hsm
+   ```
+3. **A service account** that may only sign with it: create one, grant it `roles/cloudkms.signerVerifier` on that key (and `roles/cloudkms.publicKeyViewer`), and download a JSON key for it.
+4. **The request and the attestation.** `node --no-warnings apps/cloud/make-seal-csr.ts "Registered Name" CA Alberta City > seal.csr` with `YESDOC_SEAL_KMS_KEY` and `YESDOC_GCP_CREDENTIALS` set. Download the key version's attestation from the console (Key version, Actions, Verify attestation, Download attestation bundle). Send both to SSL.com.
+5. **Install** what SSL.com issues: put the chain (your certificate first, then the intermediates) in `YESDOC_SEAL_CERT_PEM`, the key version name (`projects/…/cryptoKeyVersions/1`) in `YESDOC_SEAL_KMS_KEY`, and the JSON key in `YESDOC_GCP_CREDENTIALS`. Deploy, sign one agreement, and open the PDF in Acrobat: the signature panel should say the signature is valid and name the organization.
+
+Each signature checks itself against the certificate before it is used, so a key and a certificate that don't belong together fail at the first signing rather than sealing files Acrobat can't verify. PDFs sealed before the switch keep their old seal and still check as intact on `/check`; the page publishes the new certificate's fingerprint.
 
 ## Deploy
 

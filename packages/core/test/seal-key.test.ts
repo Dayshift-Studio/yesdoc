@@ -27,7 +27,7 @@ test("the seal key is made on first use and kept", async (t) => {
   const certificate = new X509Certificate(first.certificateChainPem[0]!);
   assert.match(certificate.subject, /CN=yesdoc seal/);
   assert.match(certificate.subject, /O=Northwind Plumbing/);
-  assert.ok(certificate.checkPrivateKey((await import("node:crypto")).createPrivateKey(first.privateKeyPem)));
+  assert.ok(certificate.checkPrivateKey((await import("node:crypto")).createPrivateKey(first.privateKeyPem!)));
 
   const again = await fileSealKey({ dir }).identity();
   assert.deepEqual(again, first);
