@@ -136,3 +136,52 @@ export function supportPage(facts: SiteFacts, contact: Contact): string {
     <p>Write to us from the address you sign in with. The <a href="/privacy">privacy policy</a> says what is kept and why.</p>`,
   );
 }
+
+/** Why a YesDoc signature holds up: what the e-signature laws ask for, and
+ * what YesDoc does for each. Written to match the code, like the pages above:
+ * claim nothing here that the install doesn't do. */
+export function trustPage(facts: SiteFacts, contact: Contact, seal: { certificate: string }): string {
+  return page(
+    facts,
+    "/trust",
+    "Why a YesDoc signature holds up",
+    "How YesDoc meets what electronic signature laws in Canada and the United States ask for, what is in every signed file, and how to check one yourself.",
+    html`<p>A YesDoc link is the one record of what you and your client agreed. Both of you read the same page, every answer and choice is on it, and what was signed is frozen, sealed and kept, version by version. Nobody has to dig through emails to find out what was agreed.</p>
+    <p>It is signed electronically, the same way DocuSign, Adobe Sign and the rest work. Canada and the United States both accept electronic signatures for most agreements, and the laws ask for the same few things. Here is each one, and what YesDoc does about it.</p>
+
+    <h2>What the law asks for, and what YesDoc does</h2>
+    <dl class="trust-map">
+      <dt>The signature can't be refused for being electronic</dt>
+      <dd>In the United States that is the federal ESIGN Act and the Uniform Electronic Transactions Act each state has adopted. In Canada it is each province's electronic transactions law, such as Alberta's <em>Electronic Transactions Act</em>, and PIPEDA for federal matters. A YesDoc signature is an electronic signature under all of them.</dd>
+
+      <dt>The person meant to sign</dt>
+      <dd>Signing is its own step. The signer types their name, draws their mark, and ticks a sentence YesDoc writes that names the agreement, its version and its total, and says they agree to sign it electronically. The page can't change that sentence: the server writes it, and it is printed on the signing certificate.</dd>
+
+      <dt>The signature belongs to that person</dt>
+      <dd>Each signer gets their own link, and signing needs a one-time code emailed to the address the sender gave for them. The code works once, for that version only. The time, network address and browser of each signature go into the agreement's record.</dd>
+
+      <dt>The signature is tied to what was signed</dt>
+      <dd>Before anyone signs, the version is frozen and fingerprinted (SHA-256), and the signer sees exactly those pages. The signatures and the certificate are added to that same file, which is then sealed. If the sender revises, nothing signed moves: a change after signing is a change order, signed with a fresh code, and each signed version keeps its own sealed PDF.</dd>
+
+      <dt>The record is accurate and can be kept</dt>
+      <dd>The signed PDF is sealed with a digital signature (PAdES), so any change to it afterwards shows as a broken seal in a PDF reader. Every step, from sending to opening, answering, signing and each change, is a line in a log where each line carries the fingerprint of the one before, and that log's latest fingerprint is printed on the certificate. Both sides can download the sealed PDF from the same link at any time, and the link never changes.</dd>
+    </dl>
+
+    <h2>What is in every signed file</h2>
+    <ul>
+      <li>The pages exactly as the signer saw them. For a form you uploaded, such as a board or brokerage form, those are the form's own pages, with each signature drawn where it belongs.</li>
+      <li>A signing certificate at the end: each signer's typed name and drawn mark, how they confirmed (a code sent to their masked email address), the time they signed, and the sentence they agreed to.</li>
+      <li>The version fingerprint, the fingerprint of the pages shown, and the log's fingerprint at signing.</li>
+      <li>The seal over all of it.</li>
+    </ul>
+
+    <h2>Check one yourself</h2>
+    <p>Drop any YesDoc PDF on <a href="/check">the check page</a>. Your browser checks the seal itself, so the file never leaves your computer, and tells you whether it is byte for byte what was sealed. This install's seal certificate has the SHA-256 fingerprint <code class="hash">${seal.certificate}</code>. The code that seals and checks is public on <a href="https://github.com/Dayshift-Studio/yesdoc">GitHub</a>, so anyone can see exactly how it works.</p>
+
+    <h2>Agreements that need more than a signature</h2>
+    <p>A few documents need ink, a witness or a notary wherever you are. In Alberta that includes wills, powers of attorney and personal directives, and documents that transfer land at the land titles office. U.S. law sets aside the same kinds, along with family-law papers, court documents and notices such as foreclosure or eviction. Offers to purchase, listing and buyer agreements, leases, quotes, service agreements and change orders are everyday electronic signing, on YesDoc as anywhere else. If your brokerage names the platforms its agents use, show them this page.</p>
+
+    <h2>Who handles the data</h2>
+    <p>Dayshift Studio, in Alberta, runs YesDoc. Agreements are stored with Convex, the site runs on Vercel, and email goes out through Resend. The <a href="/privacy">privacy policy</a> says what is kept, why, and for how long. Questions about any of this go to ${write(contact)}.</p>`,
+  );
+}

@@ -1506,12 +1506,16 @@ test("a realtor's form: the assistant uploads the PDF from the chat, proposes wh
 test("the privacy, terms and support pages, the reviewer's sign-in, and the ChatGPT domain check", async (t) => {
   const reviewer = { email: "Reviewer@yesdoc.test", passcode: "review-passcode-0123456789" };
   const { get, post } = await start(t, { accounts: true, reviewer, supportEmail: "help@yesdoc.test", appsChallenge: "tok-123" });
-  for (const [path, says] of [["/privacy", /TypeSafe AI/], ["/terms", /Alberta/], ["/support", /\/mcp\/reader/]] as const) {
+  for (const [path, says] of [["/privacy", /TypeSafe AI/], ["/terms", /Alberta/], ["/support", /\/mcp\/reader/], ["/trust", /ESIGN Act/]] as const) {
     const page = await (await get(path)).text();
     assert.match(page, says);
     assert.match(page, /mailto:help@yesdoc\.test/);
   }
   assert.match(await (await get("/")).text(), /href="\/privacy"/);
+  assert.match(await (await get("/")).text(), /href="\/trust"/);
+  // The trust page publishes the same seal certificate fingerprint the check page does.
+  const fingerprint = (await (await get("/check")).text()).match(/data-certificate="([0-9a-f]{64})"/)![1]!;
+  assert.match(await (await get("/trust")).text(), new RegExp(fingerprint));
   const challenge = await get("/.well-known/openai-apps-challenge");
   assert.equal(challenge.status, 200);
   assert.equal(await challenge.text(), "tok-123");

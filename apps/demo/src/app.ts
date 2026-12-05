@@ -79,7 +79,7 @@ import { anchorsOf, createReaderNotes, memoryReaderNotes, type ReaderNotes } fro
 import { createAgentSigning } from "./agent-signing.ts";
 import type { Permissions } from "./permissions.ts";
 import * as notesView from "./notes-view.ts";
-import { privacyPage, supportPage, termsPage } from "./legal.ts";
+import { privacyPage, supportPage, termsPage, trustPage } from "./legal.ts";
 import * as asksView from "./asks-view.ts";
 import { cents, docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, sampleDoc, sampleFields, type Fields } from "./draft-form.ts";
 import { html, page, type PageOptions } from "./html.ts";
@@ -2515,6 +2515,7 @@ export function createApp(options: AppOptions) {
       if (path === "/privacy") return send(ctx, 200, "text/html; charset=utf-8", privacyPage(facts(), { email: options.supportEmail }));
       if (path === "/terms") return send(ctx, 200, "text/html; charset=utf-8", termsPage(facts(), { email: options.supportEmail }));
       if (path === "/support") return send(ctx, 200, "text/html; charset=utf-8", supportPage(facts(), { email: options.supportEmail }));
+      if (path === "/trust") return send(ctx, 200, "text/html; charset=utf-8", trustPage(facts(), { email: options.supportEmail }, { certificate: await service.sealCertificate() }));
       if (path === "/.well-known/openai-apps-challenge" && options.appsChallenge) return send(ctx, 200, "text/plain; charset=utf-8", options.appsChallenge);
       if (path === "/sitemap.xml") return send(ctx, 200, "application/xml; charset=utf-8", sitemapXml(facts(), guides(facts(), examples(today()))), PUBLIC);
       if (path === "/guides") return send(ctx, 200, "text/html; charset=utf-8", guidesIndex(facts(), guides(facts(), examples(today()))));
