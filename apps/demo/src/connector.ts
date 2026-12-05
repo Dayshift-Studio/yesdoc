@@ -25,7 +25,7 @@ import { sampleDoc } from "./draft-form.ts";
 import { AGREEMENT_HTML, AGREEMENT_URI, isAgreementUri, type AgreementView } from "./agreement-view.ts";
 import { isPreviewUri, PREVIEW_HTML, PREVIEW_MIME, PREVIEW_URI, type FormView, type Preview } from "./preview-view.ts";
 import { MAX_WAITING, type Proposal, type Proposals } from "./proposals.ts";
-import { MAX_DRAFTS_A_DAY, memoryDrafts, type Draft, type Drafts } from "./drafts.ts";
+import { draftFrom, MAX_DRAFTS_A_DAY, memoryDrafts, noteOf, type Draft, type Drafts } from "./drafts.ts";
 import { SCREEN_MINUTES, type Screens } from "./screens.ts";
 import { movesFrom, stillToCome, type Sketcher } from "./sketch.ts";
 import { applyMoves, draftShape, MOVE_OPS, type DraftInput } from "@yesdoc/schema";
@@ -63,7 +63,7 @@ type Reply = { jsonrpc: "2.0"; id: string | number | null; result?: unknown; err
 type ToolResult = { content: { type: "text"; text: string }[]; structuredContent?: Record<string, unknown>; isError?: boolean };
 
 const INSTRUCTIONS = [
-  "yesdoc sends agreements as a link the client reads, answers and signs, instead of a PDF.",
+  "YesDoc sends agreements as a link the client reads, answers and signs, instead of a PDF.",
   "A document is a list of parts: headings, text, required notices, priced lines the client can choose between, questions, fields to fill in and statements to tick.",
   "Call get_schema before writing a document. Call check_document to see problems and the totals. Call propose_document when it is ready.",
   "You cannot send anything to a client. A proposal waits until a person at the business reviews it at the link you are given and presses Send. Give them that link.",
@@ -82,7 +82,7 @@ const DRAWN_WHOLE = { _meta: { ui: { resourceUri: AGREEMENT_URI }, "ui/resourceU
 
 const DOCUMENT = {
   type: "object",
-  description: "A yesdoc document without its id. Get the shape and a sample from get_schema. Money is in whole cents. Never include a total: the server works totals out.",
+  description: "A YesDoc document without its id. Get the shape and a sample from get_schema. Money is in whole cents. Never include a total: the server works totals out.",
 };
 
 const MOVES = {
@@ -110,10 +110,11 @@ const TOOLS = [
   {
     name: "start_draft",
     title: "Start an agreement live, beside the chat",
-    description: "Starts an agreement you build with the person while you talk, and returns its live link. Give them the link to open beside the chat: the page redraws within a second of every edit, with what changed lit up, and they can click its choices to try them. Start with what you know (even just a title) and add the rest with edit_draft as the conversation goes. Nothing is sent to anyone.",
+    description: "Starts an agreement you build with the person while you talk, and returns its live link. Give them the link to open beside the chat: the page redraws within a second of every edit, with what changed lit up, and they can click its choices to try them. Start with what you know (even just a title) and add the rest with edit_draft as the conversation goes. To change an agreement already sent, give its documentId: the draft starts as it reads now, and proposing it makes a revision (or a change order, once it is signed). Nothing is sent to anyone.",
     inputSchema: {
       type: "object",
       properties: {
+        documentId: { type: "string", description: "Optional: an agreement already sent (its id or link) to change. The draft starts as a copy of it." },
         fields: { type: "object", description: "Any of title, from, to, date, currency, tax, signers, as in a document. All can come later." },
         moves: MOVES,
       },
@@ -226,7 +227,7 @@ const TOOLS = [
   {
     name: "get_schema",
     title: "Get the document schema",
-    description: "Returns the JSON Schema of a yesdoc document, the kinds of parts with what each is for, and a complete sample. Call this before writing a document.",
+    description: "Returns the JSON Schema of a YesDoc document, the kinds of parts with what each is for, and a complete sample. Call this before writing a document.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   },
@@ -247,7 +248,7 @@ const TOOLS = [
       properties: {
         document: DOCUMENT,
         draftId: { type: "string", description: "Instead of `document`: propose the live draft you built with start_draft and edit_draft." },
-        note: { type: "string", maxLength: 500, description: "Optional: a line for the business about this document." },
+        note: { type: "string", maxLength: 500, description: "Optional: a line for the business about this document. For a draft that changes an agreement already sent, the line the client is shown about why it changed (by default, what changed)." },
       },
       additionalProperties: false,
     },
@@ -257,7 +258,7 @@ const TOOLS = [
   {
     name: "propose_revision",
     title: "Propose a revision or a change order",
-    description: "Proposes a new version of a document that was already sent: a revision if it is not signed yet, a change order if it is. Give the whole document as it should read. Nothing reaches the client until a person at the business reviews it and presses Send. Returns what would change, in sentences, and the review link.",
+    description: "Proposes a new version of a document that was already sent: a revision if it is not signed yet, a change order if it is. Give the whole document as it should read. While talking with the person, prefer start_draft with its documentId, edit it live, then propose_document with the draftId: they watch the change happen. Nothing reaches the client until a person at the business reviews it and presses Send. Returns what would change, in sentences, and the review link.",
     inputSchema: {
       type: "object",
       properties: {
@@ -526,6 +527,7 @@ export function createConnector(options: ConnectorOptions) {
     const priced = shape.doc.parts.some((part) => part.kind === "lines");
     const lines = [
       `${lead} Live at ${liveUrl(draft.id)} (revision ${draft.rev}).`,
+      ...(draft.revises ? [`This draft changes "${draft.revises.title}", already sent: proposing it makes a revision, or a change order if it is signed by then.`] : []),
       ...(draft.proposalId ? [`Proposed for review: ${reviewUrl(draft.proposalId)}. Further edits change the draft, not that proposal.`] : []),
       ...(draft.lit.length ? ["", "What changed:", ...draft.lit.map((change) => `- ${change.say}`)] : []),
       ...(shape.problems.length ? ["", "Still to settle before it can be proposed:", ...shape.problems.map((p) => `- ${p.at}: ${p.problem}`)] : ["", "Ready to propose: call propose_document with this draftId."]),
@@ -561,6 +563,45 @@ export function createConnector(options: ConnectorOptions) {
   function litBetween(before: DraftInput, after: DraftInput) {
     const at = { date: today() };
     return changes(draftShape(before, at).doc, draftShape(after, at).doc);
+  }
+
+  /** A draft made from an agreement already sent, proposed: a revision, or a change order once it is signed. */
+  async function proposeChanged(from: Draft, got: { doc: Doc; input: DocInput }, owner: string, note: string): Promise<ToolResult> {
+    const docId = from.revises!.docId;
+    await theirs(docId, owner);
+    const { doc: current, state } = await service.doc(docId);
+    const changed = changes(current, got.doc);
+    if (!changed.length) return refused("The draft is the same as the agreement in force. Change something first.");
+    // After signing, a change is a change order. One already waiting is revised, like an agreement before signing.
+    const kind = state.status === "signed" && !state.change ? "change" : "revise";
+    const kept = await keep({ owner, kind, docId, baseRev: state.rev, input: got.input, note: note || noteOf(changed) });
+    if ("content" in kept) return kept;
+    await drafts.save(from.rev, { ...from, rev: from.rev + 1, proposalId: kept.id, lit: [] });
+    const { shown, todo } = previewDoc(got.doc);
+    const what = kind === "change" ? "change order" : state.change ? `revision of change order ${state.change.k}` : "revision";
+    return said(
+      [
+        `Saved as a ${what}, not sent. A Send button is now on the live page the person has open (${liveUrl(from.id)}); the same proposal is also at ${reviewUrl(kept.id)}.`,
+        kind === "change" ? "The signed version stands until the client signs the change." : "",
+        "",
+        "What would change:",
+        ...changed.map((change) => `- ${change.say}`),
+      ]
+        .filter((line, at) => line || at === 2)
+        .join("\n"),
+      {
+        proposalId: kept.id,
+        sent: false,
+        kind: what,
+        reviewUrl: reviewUrl(kept.id),
+        changes: changed,
+        preview: previewOf(got.doc, shown, todo, {
+          status: `${NOT_SENT}${kind === "change" ? " The signed version stands until the client signs the change." : ""}`,
+          changes: changed.map((change) => change.say),
+          reviewUrl: reviewUrl(kept.id),
+        }),
+      },
+    );
   }
 
   const fix = (problems: Problem[]) =>
@@ -683,14 +724,22 @@ export function createConnector(options: ConnectorOptions) {
         const fields = args.fields && typeof args.fields === "object" && !Array.isArray(args.fields) ? (args.fields as Record<string, unknown>) : undefined;
         const moves = [...(fields && Object.keys(fields).length ? [{ op: "set_doc", fields }] : []), ...(Array.isArray(args.moves) ? args.moves : [])];
         let input: DraftInput = { parts: [] };
+        let revises: Draft["revises"];
+        if (args.documentId !== undefined) {
+          const docId = idOf(args.documentId);
+          await theirs(docId, owner);
+          const { doc, state } = await service.doc(docId);
+          input = draftFrom(doc);
+          revises = { docId, baseRev: state.rev, title: doc.title };
+        }
         if (moves.length) {
           const got = applyMoves(input, moves);
           if ("problems" in got) return fix(got.problems);
           input = got.draft;
         }
-        const draft: Draft = { id: randomBytes(16).toString("base64url"), owner, rev: 1, input, lit: [], answers: {}, at: now().toISOString() };
+        const draft: Draft = { id: randomBytes(16).toString("base64url"), owner, rev: 1, input, lit: [], answers: {}, at: now().toISOString(), ...(revises ? { revises } : {}) };
         await drafts.add(draft);
-        return draftSaid(draft, `Started. Give the person the live link to open beside the chat.${options.screens ? ` On a voice call, or where they can't click a link, ask them to open ${publicUrl.replace(/^https?:\/\//, "")}/show on a computer and read you the code there, then call show_on_screen.` : ""}`);
+        return draftSaid(draft, `${revises ? `Started from "${revises.title}" as it reads now.` : "Started."} Give the person the live link to open beside the chat.${options.screens ? ` On a voice call, or where they can't click a link, ask them to open ${publicUrl.replace(/^https?:\/\//, "")}/show on a computer and read you the code there, then call show_on_screen.` : ""}`);
       }
       case "edit_draft": {
         const draft = await draftOf(args.draftId, owner);
@@ -769,11 +818,12 @@ export function createConnector(options: ConnectorOptions) {
           const missing = draftShape(from.input, { date: today() }).problems;
           if (missing.length) return fix(missing);
         }
-        const got = read(from ? { yesdoc: 1, date: today(), ...from.input } : args.document);
+        const got = read(from ? { yesdoc: 1, date: today(), ...from.input } : args.document, from?.revises?.docId);
         if ("problems" in got) return fix(got.problems);
         const onForm = await formProblems(got.doc);
         if (onForm.length) return fix(onForm);
         if (args.note !== undefined && (typeof args.note !== "string" || args.note.length > 500)) return refused("A note is up to 500 characters.");
+        if (from?.revises) return proposeChanged(from, got, owner, String(args.note ?? "").trim());
         const kept = await keep({ owner, kind: "new", input: got.input, note: String(args.note ?? "").trim() });
         if ("content" in kept) return kept;
         // The live page says where it went. If the draft moved on meanwhile, the proposal still stands as made.
@@ -927,7 +977,7 @@ export function createConnector(options: ConnectorOptions) {
         return {
           protocolVersion: PROTOCOLS.includes(asked) ? asked : PROTOCOLS[0],
           capabilities: { tools: {}, resources: {}, extensions: { "io.modelcontextprotocol/ui": {} } },
-          serverInfo: { name: "yesdoc", title: "yesdoc", version: "0.1.0" },
+          serverInfo: { name: "yesdoc", title: "YesDoc", version: "0.1.0" },
           instructions: INSTRUCTIONS,
         };
       }
@@ -948,9 +998,9 @@ export function createConnector(options: ConnectorOptions) {
       case "resources/list":
         return {
           resources: [
-            { uri: "yesdoc://schema", name: "yesdoc document schema", mimeType: "application/schema+json" },
-            { uri: PREVIEW_URI, name: "yesdoc document preview", mimeType: PREVIEW_MIME },
-            { uri: AGREEMENT_URI, name: "yesdoc agreement", mimeType: PREVIEW_MIME },
+            { uri: "yesdoc://schema", name: "YesDoc document schema", mimeType: "application/schema+json" },
+            { uri: PREVIEW_URI, name: "YesDoc document preview", mimeType: PREVIEW_MIME },
+            { uri: AGREEMENT_URI, name: "YesDoc agreement", mimeType: PREVIEW_MIME },
           ],
         };
       case "resources/read":

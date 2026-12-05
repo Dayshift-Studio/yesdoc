@@ -429,7 +429,7 @@ export type WaitingRow = { id: string; kind: string; title: string; at: string }
 export function connectAssistant(options: { name: string; backTo: string; as?: string; fields: [string, string][] }): Html {
   return html`<section class="card narrow">
     <h1>Connect an assistant</h1>
-    <p><strong>${options.name}</strong> is asking to work with ${options.as ? html`the yesdoc account of <strong>${options.as}</strong>` : "this yesdoc install's documents"}.</p>
+    <p><strong>${options.name}</strong> is asking to work with ${options.as ? html`the YesDoc account of <strong>${options.as}</strong>` : "this YesDoc install's documents"}.</p>
     <p>If you allow it, it can:</p>
     <ul>
       <li>read your documents and where each one stands</li>
@@ -478,12 +478,12 @@ function ago(iso: string, now = new Date()): Html {
 const pill = (status: DocState["status"], change = false) =>
   change ? html`<span class="pill change">Change order out</span>` : html`<span class="pill ${status}">${{ open: "Out for signing", frozen: "Signing now", signed: "Signed" }[status]}</span>`;
 
-/** The ways to start an agreement, as the empty page shows them. */
+/** The ways to start an agreement, as the empty page shows them: one live draft, built from your own AI or here, or the sample. */
 function starts(): Html {
   return html`<ul class="starts">
-    <li><a href="/business/build"><span class="starts-icon talk" aria-hidden="true"></span><strong>Talk it through</strong><span>Say what it's for. It assembles beside the chat, with prices, choices and dates worked out.</span></a></li>
-    <li><a href="/business/upload"><span class="starts-icon form" aria-hidden="true"></span><strong>Upload a form you use</strong><span>A PDF agreement or board form. People sign on its own pages.</span></a></li>
-    <li><a href="/business/new?sample=1"><span class="starts-icon sample" aria-hidden="true"></span><strong>Open a sample</strong><span>A filled-in proposal you can send to yourself to see the whole flow.</span></a></li>
+    <li><a href="/business/build#your-ai"><span class="starts-icon ai" aria-hidden="true"></span><strong>Use your AI</strong><span>Ask Claude, ChatGPT or any AI you use. It builds the agreement live beside your chat.</span></a></li>
+    <li><form method="post" action="/business/build"><button class="start"><span class="starts-icon talk" aria-hidden="true"></span><strong>Build it here</strong><span>Type what it's for. It assembles beside the chat, with prices, choices and dates worked out.</span></button></form></li>
+    <li><form method="post" action="/business/build"><input type="hidden" name="sample" value="1"><button class="start"><span class="starts-icon sample" aria-hidden="true"></span><strong>Open the sample</strong><span>A listing proposal made out to you. Change it, send it to yourself, and see the whole flow.</span></button></form></li>
   </ul>`;
 }
 
@@ -503,7 +503,6 @@ export function businessList(rows: ListRow[], broken: number, waiting: WaitingRo
         }</p>
       </div>
       <div class="actions">
-        <a class="button quiet" href="/business/upload">Upload a form</a>
         <a class="button dup-new" href="/business/build">New agreement</a>
       </div>
     </header>
@@ -528,7 +527,7 @@ export function businessList(rows: ListRow[], broken: number, waiting: WaitingRo
       rows.length === 0
         ? html`<section class="empty">
             <h2>Start your first agreement</h2>
-            <p>One live link your client reads, answers and signs, in a browser or in their own AI. Pick a way in.</p>
+            <p>One live link your client reads, answers and signs, in a browser or in their own AI. However you start, you build it as a live draft and nothing goes out until you press Send.</p>
             ${starts()}
           </section>`
         : html`<nav class="tabs" aria-label="Show">${tab("", "All", rows.length)}${tab("out", "Out for signing", out.length)}${tab("signed", "Signed", signed.length)}</nav>
@@ -550,7 +549,7 @@ export function businessList(rows: ListRow[], broken: number, waiting: WaitingRo
         ? html`<section class="connect" id="connect" aria-labelledby="connect-h">
             <div class="connect-text">
               <h2 id="connect-h">Connect your AI</h2>
-              <p>Add YesDoc as a connector in Claude, ChatGPT or any AI or agent you use. It can read these agreements and write new ones, revisions and change orders for you to review here. It can't send anything to a client.</p>
+              <p>Add YesDoc as a connector in Claude, ChatGPT or any AI or agent you use. It builds agreements, revisions and change orders as live drafts you watch beside the chat, and reads where each one stands. It can't send anything: you press Send.</p>
             </div>
             ${notice("ok", assistants.done ? "Disconnected. That assistant can no longer read or write here." : null)}
             <div class="connect-address">
@@ -656,14 +655,14 @@ export function proposedPage(options: {
   plainRead?: string;
 }): Html {
   const { proposal, doc, view, changed } = options;
-  const what = { new: "a new document", revise: "a revision", change: "a change order" }[proposal.kind];
+  const what = { new: "a new agreement", revise: "a revision", change: "a change order" }[proposal.kind];
   const send = { new: "Send to the client", revise: "Send the revision", change: "Send the change order" }[proposal.kind];
   const waiting = proposal.status === "waiting";
   const blocked = options.problems.length > 0 || (changed !== undefined && changed.length === 0);
   return html`<a class="back" href="${proposal.docId ? `/business/d/${proposal.docId}` : "/business"}">${backArrow} ${proposal.docId ? "The agreement it changes" : "Agreements"}</a>
-    <header class="page-head">
+    <header class="page-head slim">
       <div>
-        <p class="eyebrow"><span class="pill ${proposal.status === "waiting" ? "waiting" : proposal.status === "sent" ? "signed" : "open"}">${{ waiting: "Waiting for you", sent: "Sent", dismissed: "Dismissed" }[proposal.status]}</span><span>Your AI proposed ${what} ${ago(proposal.at)}</span></p>
+        <p class="eyebrow"><span class="pill ${proposal.status === "waiting" ? "waiting" : proposal.status === "sent" ? "signed" : "open"}">${{ waiting: "Waiting for you", sent: "Sent", dismissed: "Dismissed" }[proposal.status]}</span><span>Your AI proposed ${what} ${ago(proposal.at)}${waiting ? html`. Not sent yet${proposal.kind === "change" ? ": the signed version stands until the client signs the change" : ""}. ${options.mails ? "Send emails the client their link." : "Send gives you the link to share."}` : proposal.status === "dismissed" ? ". Dismissed, nothing was sent." : ""}</span></p>
         <h1>${proposal.input.title}</h1>
       </div>
       ${
@@ -676,27 +675,27 @@ export function proposedPage(options: {
       }
     </header>
     ${notice("error", options.error)}
-    ${
-      proposal.status === "sent"
-        ? html`<p class="notice ok">This was sent. <a href="/business/d/${proposal.sentDocId ?? proposal.docId}">Open the document</a>.</p>`
-        : proposal.status === "dismissed"
-          ? notice("info", "This was dismissed. Nothing was sent.")
-          : html`<p class="notice info"><strong>Nothing has been sent.</strong> Read it as the client will. ${proposal.kind === "change" ? "The signed version stands until the client signs the change. " : ""}${options.mails ? "When you send it, the client is emailed their link." : "When you send it, you get the link to share."}</p>`
-    }
-    ${options.moved && waiting ? notice("error", "The document changed after your assistant read it. Check what would change below before sending.") : ""}
     ${options.problems.length ? html`<div class="notice error"><strong>It can't be sent as it is:</strong><ul>${options.problems.map((problem) => html`<li>${problem}</li>`)}</ul></div>` : ""}
-    ${proposal.note ? html`<section class="card"><h2>${proposal.kind === "new" ? "Note" : "What the client is told"}</h2><p>${proposal.note}</p></section>` : ""}
-    ${
-      changed
-        ? html`<section class="card">
-            <h2>What would change</h2>
-            ${changed.length ? html`<ul>${changed.map((change) => html`<li>${change.say}</li>`)}</ul>` : html`<p>Nothing: this is the same as the document in force.</p>`}
-          </section>`
-        : ""
-    }
-    ${options.plainRead && doc ? plainReadSlot(options.plainRead, "sender") : ""}
-    ${doc?.form ? formBlock({ form: doc.form, signers: doc.signers, href: `/business/proposed/${proposal.id}/form.pdf`, who: "business" }) : ""}
-    ${doc && view ? html`${preview(doc, view.shown)}<p class="hint">${view.todo.length ? `The client has ${view.todo.length} ${view.todo.length === 1 ? "thing" : "things"} to answer before they can sign.` : "The client can sign without answering anything."}</p>` : ""}`;
+    ${options.moved && waiting ? notice("error", "The agreement changed after your AI read it. Check what would change, beside it, before sending.") : ""}
+    ${proposal.status === "sent" ? html`<p class="notice ok">This was sent. <a href="/business/d/${proposal.sentDocId ?? proposal.docId}">See where it stands</a>.</p>` : ""}
+    <div class="doc-grid lead">
+      <div class="doc-main">
+        ${doc?.form ? formBlock({ form: doc.form, signers: doc.signers, href: `/business/proposed/${proposal.id}/form.pdf`, who: "business" }) : ""}
+        ${doc && view ? html`${preview(doc, view.shown)}<p class="hint">${view.todo.length ? `The client has ${view.todo.length} ${view.todo.length === 1 ? "thing" : "things"} to answer before they can sign.` : "The client can sign without answering anything."}</p>` : ""}
+      </div>
+      <aside class="doc-rail">
+        ${
+          changed
+            ? html`<section class="card">
+                <h2>What would change</h2>
+                ${changed.length ? html`<ul>${changed.map((change) => html`<li>${change.say}</li>`)}</ul>` : html`<p>Nothing: this is the same as the agreement in force.</p>`}
+              </section>`
+            : ""
+        }
+        ${proposal.note ? html`<section class="card"><h2>${proposal.kind === "new" ? "Note" : "What the client is told"}</h2><p>${proposal.note}</p></section>` : ""}
+        ${options.plainRead && doc ? plainReadSlot(options.plainRead, "sender") : ""}
+      </aside>
+    </div>`;
 }
 
 /** What a form is for when it isn't a new document: a revision, or a change order to a signed one. */
@@ -802,7 +801,7 @@ export function jsonForm(options: { json: string; note?: string; problems?: stri
     <form method="post" action="${revise ? `/business/d/${revise.docId}/${revise.change ? "change" : "revise"}` : "/business/new"}" class="draft">
       <section class="card">
         <h2>The document</h2>
-        <p class="hint">This is what an agent writes: a list of parts from the yesdoc schema. Parts can be a heading, text, a notice, priced lines, a choice, a field to fill in, or a statement to acknowledge. Leave out "id": it is set when you send.</p>
+        <p class="hint">This is what an agent writes: a list of parts from the YesDoc schema. Parts can be a heading, text, a notice, priced lines, a choice, a field to fill in, or a statement to acknowledge. Leave out "id": it is set when you send.</p>
         <label class="field"><span>Document, as JSON</span><textarea name="json" rows="28" class="code" spellcheck="false" required>${options.json}</textarea></label>
       </section>
       <section class="card">
@@ -854,11 +853,7 @@ export function businessDoc(options: {
       <div class="actions">
         ${state.signed ? html`<a class="button quiet" href="/d/${id}/sealed.pdf">Sealed PDF</a>` : ""}
         ${state.change ? html`<form method="post" action="/business/d/${id}/withdraw"><button class="quiet">Withdraw the change</button></form>` : ""}
-        ${
-          state.status !== "signed"
-            ? html`<a class="button" href="/business/d/${id}/revise">${state.change ? "Revise the change" : "Revise"}</a>`
-            : html`<a class="button" href="/business/d/${id}/change">Propose a change</a>`
-        }
+        <form method="post" action="/business/build"><input type="hidden" name="from" value="${id}"><button>${state.status !== "signed" ? (state.change ? "Revise the change" : "Revise") : "Propose a change"}</button></form>
       </div>
     </header>
     ${notice("ok", options.ok)}${notice("error", options.error)}
@@ -998,20 +993,31 @@ function docHeader(doc: Pick<Doc, "title" | "from" | "to" | "date">, sub: string
 const hasLines = (doc: { parts: { kind: string }[] }) => doc.parts.some((part) => part.kind === "lines");
 
 /** What the live page was handed by the service's preview. */
-/** Where a business starts an agreement by talking. */
-export function buildStart(): Html {
+/** Where every agreement starts: one live draft, with two doors. Your own AI builds it beside your chat, or YesDoc's studio does here. */
+export function buildStart(o: { mcpUrl?: string; studio: boolean }): Html {
   return html`<section class="build-start">
     <h1>What are we putting <mark>in writing?</mark></h1>
-    <p class="sub">Say who it's between and what's agreed. The agreement assembles beside the chat as you go: prices, choices your client can pick, payments and dates. Nothing goes out until you read it and press Send.</p>
+    <p class="sub">Say who it's between and what's agreed. The agreement assembles as a live draft while you talk: prices, choices your client can pick, payments and dates. Nothing goes out until you read it and press Send.</p>
     <div class="build-ways">
-      <form method="post" action="/business/build"><button class="way">
-        <span class="way-icon type" aria-hidden="true"></span><strong>Type it</strong><span>A chat on the left, the agreement on the right.</span>
-      </button></form>
-      <form method="get" action="/show" target="_blank"><button class="way">
-        <span class="way-icon voice" aria-hidden="true"></span><strong>On a call with your agent</strong><span>Open a screen, tell your own AI its code, and watch the agreement build as you talk.</span>
-      </button></form>
+      ${
+        o.mcpUrl
+          ? html`<div class="way" id="your-ai">
+              <span class="way-icon ai" aria-hidden="true"></span><strong>Use your AI</strong>
+              <span>Add YesDoc to Claude, ChatGPT or any AI or agent you use, then ask it for the agreement. It opens the live draft beside your chat.</span>
+              <div class="connect-address"><code data-copy-text>${o.mcpUrl}</code><button type="button" class="quiet small" data-copy-button>Copy</button></div>
+              <p class="way-ask">Then ask: <q>Use YesDoc to draft a quote for…</q></p>
+            </div>`
+          : ""
+      }
+      ${
+        o.studio
+          ? html`<form method="post" action="/business/build"><button class="way">
+              <span class="way-icon type" aria-hidden="true"></span><strong>Build it here</strong><span>Type what it's for. YesDoc's own assistant builds it on the right as you go.</span>
+            </button></form>`
+          : ""
+      }
     </div>
-    <p class="hint">Rather use your own AI? <a href="/business#connect">Connect Claude, ChatGPT or any agent</a> and ask it there.</p>
+    <form method="post" action="/business/build" class="way-sample"><input type="hidden" name="sample" value="1"><button class="link">Or open the sample</button> <span class="hint">a listing proposal made out to you, to change and send to yourself.</span></form>
   </section>`;
 }
 
@@ -1024,12 +1030,13 @@ const STARTERS = [
 ];
 
 /** YesDoc's own chat beside a draft: the conversation on one side, the agreement on the other. */
-export function buildPage(o: { id: string; title?: string; chat: { role: "person" | "assistant"; text: string }[]; on: boolean; error?: string; proposalId?: string; ready: boolean; left: number; sketch?: boolean }): Html {
+export function buildPage(o: { id: string; title?: string; chat: { role: "person" | "assistant"; text: string }[]; on: boolean; error?: string; proposalId?: string; ready: boolean; left: number; sketch?: boolean; revises?: { docId: string; title: string; signed: boolean } }): Html {
+  const what = o.revises ? (o.revises.signed ? "change order" : "revision") : "agreement";
   const said = o.chat.map((one) => html`<li class="msg ${one.role === "person" ? "mine" : "theirs"}"><p>${one.text}</p></li>`);
   const status = o.proposalId
     ? html`<a class="studio-go" href="/business/proposed/${o.proposalId}">Review and send</a>`
-    : html`<span class="studio-state ${o.ready ? "ready" : ""}" id="state">${o.ready ? "Ready to propose" : o.left ? `${o.left} ${o.left === 1 ? "thing" : "things"} to settle` : "Just started"}</span>
-      <form method="post" action="/business/build/${o.id}/propose"><button class="studio-go" id="propose" ${o.ready ? "" : html`disabled`}>Propose it</button></form>`;
+    : html`<span class="studio-state ${o.ready ? "ready" : ""}" id="state">${o.ready ? "Ready to review" : o.left ? `${o.left} ${o.left === 1 ? "thing" : "things"} to settle` : "Just started"}</span>
+      <form method="post" action="/business/build/${o.id}/propose"><button class="studio-go" id="propose" ${o.ready ? "" : html`disabled`}>Review it</button></form>`;
   // Before anything is said, the agreement is sketched beside the chat as the person types.
   const sketch = o.on && o.sketch && !o.chat.length ? html` data-sketch="/business/build/${o.id}/sketch"` : "";
   return html`<div class="studio" data-build="${o.id}"${sketch}>
@@ -1037,15 +1044,26 @@ export function buildPage(o: { id: string; title?: string; chat: { role: "person
       <header class="studio-top">
         <a class="brand" href="/business" aria-label="YesDoc">YesDoc</a>
         <span class="studio-title" id="title">${o.title || "New agreement"}</span>
+        ${o.revises ? html`<a class="studio-from" href="/business/d/${o.revises.docId}">The sent version</a>` : ""}
       </header>
       <div class="studio-said" id="scroll">
         ${
           o.chat.length
             ? ""
-            : html`<div class="studio-hello" id="hello">
+            : o.revises
+              ? html`<div class="studio-hello" id="hello">
+                  <h1>What should <mark>change?</mark></h1>
+                  <p>On the right is "${o.revises.title}" as your client has it now. Say what to change and watch it change. When you're done it goes out as a ${what}${o.revises.signed ? ": the signed version stands until your client signs the change" : " on the same link"}.</p>
+                </div>`
+              : o.title
+                ? html`<div class="studio-hello" id="hello">
+                    <h1>Make it <mark>yours</mark></h1>
+                    <p>Ask for any change and watch it redraw on the right, or try the choices there yourself. When it's right, press Review it, then Send.</p>
+                  </div>`
+              : html`<div class="studio-hello" id="hello">
                 <h1>What are we putting <mark>in writing?</mark></h1>
                 <p>Say who it's between and what's agreed. The agreement builds on the right as you talk, with choices your client can pick, and prices and dates worked out.</p>
-                ${o.on ? html`<p class="starters-label">Or start from one of these</p><ul class="starters">${STARTERS.map((one) => html`<li><button type="button" class="starter">${one}</button></li>`)}</ul>` : ""}
+                ${o.on && !o.title ? html`<p class="starters-label">Or start from one of these</p><ul class="starters">${STARTERS.map((one) => html`<li><button type="button" class="starter">${one}</button></li>`)}</ul>` : ""}
               </div>`
         }
         <ol class="msgs" id="said" aria-live="polite">${said}</ol>
@@ -1059,7 +1077,7 @@ export function buildPage(o: { id: string; title?: string; chat: { role: "person
               <button aria-label="Send"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 16V4M4.5 9.5 10 4l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
             </form>
             <p class="composer-note">It only edits this draft. Nothing goes out until you review it and press Send.</p>`
-          : html`<p class="msg-error">This install has no model for the chat yet (AI_GATEWAY_API_KEY). You can still build this draft from Claude or ChatGPT.</p>`
+          : html`<p class="msg-error">This install has no model for the chat yet (AI_GATEWAY_API_KEY). You can still build this draft from your own AI.</p>`
       }
     </section>
     <section class="studio-doc" aria-label="The agreement">
@@ -1078,26 +1096,26 @@ export function buildPage(o: { id: string; title?: string; chat: { role: "person
 
 /** Above a draft's live page: that it is live, and what is left before it can go out. */
 /** Where a proposed draft stands for whoever has the page open: theirs to send now, sign in first, or already sent. */
-export type DraftSend = { proposalId: string; to: string; mine: boolean; sentDocId?: string };
+export type DraftSend = { proposalId: string; to: string; mine: boolean; sentDocId?: string; kind?: "new" | "revise" | "change" };
 
 export function draftStatus(o: { id: string; rev: number; problems: Problem[]; proposalId?: string; framed?: boolean; send?: DraftSend }): Html {
   const left = o.problems.length;
   // Inside YesDoc's own chat the bar above says all this; the section stays for draft.js to read.
   if (o.framed) return html`<section class="live-draft" data-draft="${o.id}" data-rev="${o.rev}" hidden></section>`;
   return html`<section class="notice info live-draft" data-draft="${o.id}" data-rev="${o.rev}" aria-live="polite">
-    <p><strong><span class="live-dot" aria-hidden="true"></span> Live draft.</strong> This page redraws as the assistant edits it. Try the choices: the assistant sees what you pick. Nothing goes to anyone until you press Send.</p>
+    <p><strong><span class="live-dot" aria-hidden="true"></span> Live draft.</strong> This page redraws as your AI edits it. Try the choices: your AI sees what you pick. Nothing goes to anyone until you press Send.</p>
     ${
       o.send?.sentDocId
         ? html`<p>Sent to ${o.send.to}. <a href="/business/d/${o.send.sentDocId}">See where it stands</a>.</p>`
         : o.send?.mine
           ? html`<form method="post" action="/business/proposed/${o.send.proposalId}/send" class="draft-send">
-              <p><button>Send it to ${o.send.to}</button> <a href="/business/proposed/${o.send.proposalId}">or look it over first</a></p>
+              <p><button>${o.send.kind === "change" ? "Send the change" : o.send.kind === "revise" ? "Send the revision" : "Send it"} to ${o.send.to}</button> <a href="/business/proposed/${o.send.proposalId}">or look it over first</a></p>
             </form>`
           : o.proposalId
             ? html`<p><a class="button" href="/business/proposed/${o.proposalId}">Send it${o.send ? html` to ${o.send.to}` : ""}</a> <span class="hint">You confirm your email with a code first, right here.</span></p>`
         : left
           ? html`<details><summary>${left} ${left === 1 ? "thing" : "things"} to settle before it can go out</summary><ul>${o.problems.map((p) => html`<li>${p.problem}</li>`)}</ul></details>`
-          : html`<p>Everything is there: it can be proposed, then reviewed and sent.</p>`
+          : html`<p>Everything is there. Ask your AI to propose it, and a Send button appears here.</p>`
     }
   </section>`;
 }
@@ -1556,7 +1574,7 @@ export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSi
       ${
         signed.byAgent
           ? html`<p class="sig agent">For ${frozen.signers[0]!.name}, by their agent</p>
-              <p class="hint">Signed by ${signed.byAgent.agent.label} under a <a href="/d/${signed.byAgent.permission}">standing permission</a> ${frozen.signers[0]!.name} signed, which yesdoc checked before signing.${signed.byAgent.undoUntil ? ` ${frozen.signers[0]!.name} can undo it until ${sayTime(signed.byAgent.undoUntil)}.` : ""}</p>`
+              <p class="hint">Signed by ${signed.byAgent.agent.label} under a <a href="/d/${signed.byAgent.permission}">standing permission</a> ${frozen.signers[0]!.name} signed, which YesDoc checked before signing.${signed.byAgent.undoUntil ? ` ${frozen.signers[0]!.name} can undo it until ${sayTime(signed.byAgent.undoUntil)}.` : ""}</p>`
           : (options.signedBy?.length ? options.signedBy : frozen.signers.map((one) => one.name)).map((name) => html`<p class="sig">${name}</p>`)
       }
       <p>Signed ${when(signed.at)} · <a href="${pdf}">Sealed PDF, version ${signed.n}</a></p>

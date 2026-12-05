@@ -88,7 +88,7 @@ export function createAgentSigning(options: AgentSigningOptions) {
     },
     additionalProperties: false,
   };
-  const KEY = { type: "string", description: "The permission key ask_for_permission gave you. Keep it to yourself: it is how yesdoc knows it is you." };
+  const KEY = { type: "string", description: "The permission key ask_for_permission gave you. Keep it to yourself: it is how YesDoc knows it is you." };
 
   const tools = [
     {
@@ -113,7 +113,7 @@ export function createAgentSigning(options: AgentSigningOptions) {
       name: "sign_within_permission",
       title: "Sign an agreement for your person, within their permission",
       description:
-        "Signs an agreement for your person, only if the sender lets an agent sign it and it is inside every limit of the permission they signed. yesdoc checks each limit on its own copy; if one misses, nothing is signed and you are told which, so you can tell them. With check_only, nothing is signed: you hear whether it could be. Your person is emailed each time you sign. Never sign anything they haven't asked you to handle.",
+        "Signs an agreement for your person, only if the sender lets an agent sign it and it is inside every limit of the permission they signed. YesDoc checks each limit on its own copy; if one misses, nothing is signed and you are told which, so you can tell them. With check_only, nothing is signed: you hear whether it could be. Your person is emailed each time you sign. Never sign anything they haven't asked you to handle.",
       inputSchema: {
         type: "object",
         properties: {
@@ -137,7 +137,7 @@ export function createAgentSigning(options: AgentSigningOptions) {
   ];
 
   const instructions =
-    "If your person gave you a standing permission (ask_for_permission, which they sign themselves), you can sign agreements for them with sign_within_permission, but only where the sender allows an agent and only inside their limits; yesdoc checks every limit and refuses otherwise. Sign only what they asked you to handle, tell them in a line each time, and stop when they say so (stop_signing_for_me).";
+    "If your person gave you a standing permission (ask_for_permission, which they sign themselves), you can sign agreements for them with sign_within_permission, but only where the sender allows an agent and only inside their limits; YesDoc checks every limit and refuses otherwise. Sign only what they asked you to handle, tell them in a line each time, and stop when they say so (stop_signing_for_me).";
 
   /** The permission behind a key, once the person has signed it. */
   async function held(key: unknown): Promise<{ record: PermissionRecord; permission?: Permission; waiting?: string }> {
@@ -203,7 +203,7 @@ export function createAgentSigning(options: AgentSigningOptions) {
         `If nothing is drawn, give them this link to do the same on the page: ${linkOf(docId)}`,
         "Until they sign it, you can't sign anything for them. Say in one line what this is; don't recite the limits.",
         `Your key, for sign_within_permission and stop_signing_for_me: ${key}`,
-        "Keep the key to yourself. Don't show it to your person or anyone else: it is how yesdoc knows it is you.",
+        "Keep the key to yourself. Don't show it to your person or anyone else: it is how YesDoc knows it is you.",
       ].join("\n"),
       { ok: true, permission: docId, link: linkOf(docId), key, suggested: permissionSays(rules), draw: docId },
     );

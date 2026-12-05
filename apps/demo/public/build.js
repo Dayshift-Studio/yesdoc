@@ -138,7 +138,7 @@ if (box && form) {
       const state = box.querySelector("#state");
       const propose = box.querySelector("#propose");
       if (state && typeof answer.ready === "boolean") {
-        state.textContent = answer.ready ? "Ready to propose" : `${answer.left} ${answer.left === 1 ? "thing" : "things"} to settle`;
+        state.textContent = answer.ready ? "Ready to review" : `${answer.left} ${answer.left === 1 ? "thing" : "things"} to settle`;
         state.classList.toggle("ready", answer.ready);
         if (propose) propose.disabled = !answer.ready;
       }
