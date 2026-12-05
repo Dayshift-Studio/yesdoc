@@ -71,7 +71,7 @@ export type ViewPart = Hidden &
     | { kind: "choice"; id: string; ask: string; options: { id: string; text: string }[]; picked?: string }
     | { kind: "field"; id: string; ask: string; type: "text" | "number" | "date"; value?: string | number; required: boolean; min?: string | number; max?: string | number; maxLength?: number }
     | { kind: "ack"; id: string; text: string }
-    | { kind: "schedule"; id: string; title: string; steps: { text: string; due?: string; amount?: string }[] }
+    | { kind: "schedule"; id: string; title: string; steps: { id?: string; text: string; due?: string; amount?: string }[] }
   );
 
 /** The view of a document for these answers, from the server's own preview. */
@@ -135,6 +135,8 @@ export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; 
           id: part.id,
           title: part.title ?? "Schedule",
           steps: (settled?.kind === "schedule" ? settled.steps : []).map((step) => ({
+            // The step's id, so a note the reader's assistant left on it is drawn beside it.
+            id: step.id,
             text: step.text,
             ...(step.due ? { due: step.date && step.date !== step.due ? `${step.date} · ${step.due}` : step.due } : {}),
             ...(step.cents !== undefined ? { amount: cash(step.cents) } : {}),
@@ -854,7 +856,10 @@ const SCRIPT = `
           main.appendChild(totals);
         }
         part.items.forEach(function (item) { side.appendChild(notesOn(item.id, item.text.split(":")[0])); });
-      } else if (part.kind === "schedule") main.appendChild(schedule(part));
+      } else if (part.kind === "schedule") {
+        main.appendChild(schedule(part));
+        part.steps.forEach(function (step) { if (step.id) side.appendChild(notesOn(step.id, step.text)); });
+      }
       else main.appendChild(ask(part));
       side.appendChild(notesOn(part.id));
       block.appendChild(main);

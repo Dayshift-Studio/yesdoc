@@ -204,6 +204,10 @@ test("the page, the chat card and the PDF show the same agreement", async (t) =>
   }
   // The same total everywhere, and the card says it as the one to sign.
   assert.equal(card.totals.find((one: { total?: boolean }) => one.total).value, money(frozen.totalCents, frozen.currency));
+  // A note the reader's assistant leaves on a payment step reaches the card with the step it is about.
+  const noted = (await tool("leave_notes", { link: `${base}/d/${docId}`, notes: [{ at: "pay-balance", note: "This is due on the launch date you pick." }] })).structuredContent.view;
+  assert.equal(noted.notes.at["pay-balance"][0].note, "This is due on the launch date you pick.");
+  assert.ok(noted.parts.find((part: { id: string }) => part.id === "pay").steps.some((step: { id?: string }) => step.id === "pay-balance"));
   // A date question reads as a date in every step that counts from it.
   for (const words of Object.values(shown)) assert.doesNotMatch(words, /before the when /i);
 });
