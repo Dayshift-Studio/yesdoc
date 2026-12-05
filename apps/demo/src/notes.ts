@@ -28,7 +28,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
-import { answersOf, sayTime, sayWhere, changes, consent, maskEmail, nextSays, stillToSign, YesdocError, type Answers, type Doc, type Problem, type SigningService } from "@yesdoc/core";
+import { answersOf, sayTime, sayWhere, changes, consent, maskEmail, nextSays, stillToSign, YesdocError, type Answers, type BrandLook, type Doc, type Problem, type SigningService } from "@yesdoc/core";
 import { aimedAtAssistant, room } from "@yesdoc/schema";
 
 export { aimedAtAssistant };
@@ -272,6 +272,8 @@ export type ReaderNotesOptions = {
   publicUrl: string;
   /** A document as data, as a link holder sees it. */
   read: (docId: string) => Promise<Record<string, unknown>>;
+  /** The sender's brand as the card draws it, from the sha the document carries. */
+  look?: (sha: string | undefined) => Promise<BrandLook | undefined>;
   /** Signing from the card in the reader's chat. Left out, the card sends the reader to their page to sign. */
   card?: {
     /** Signs the passes that let a drawn card, and nothing else, ask to sign. */
@@ -523,6 +525,10 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       // With notes, the page is opened through the private link, so the notes are beside the parts there too.
       signUrl: signed ? (page ?? `${publicUrl}/d/${docId}`) : page ? answersLink(docId, doc, view.answers).replace(`${publicUrl}/d/${docId}?`, `${page}?`) : answersLink(docId, doc, view.answers),
       ...agentLine(doc, state, side),
+      ...(await (async () => {
+        const look = await options.look?.(doc.brand);
+        return look ? { look } : {};
+      })()),
       ...(signed ? { closed: `${signed.byAgent ? `Signed for ${doc.signers[0]!.name} by their agent, ${signed.byAgent.agent.label}, under their standing permission.${signed.byAgent.undoUntil && signed.byAgent.undoUntil > (options.now ?? (() => new Date()))().toISOString() ? ` The email it sent them can undo it until ${sayTime(signed.byAgent.undoUntil)}.` : ""}` : "This agreement is signed."} ${await (async () => {
         const next = (await service.obligations(docId))?.next;
         return next ? `Next: ${nextSays(next, doc.currency)} ` : "";
@@ -958,7 +964,8 @@ export function createReaderNotes(options: ReaderNotesOptions) {
   }
 
   // The card may call this server, and nothing else, from inside the host's frame.
-  const FRAME = { ui: { prefersBorder: true, csp: { connectDomains: [new URL(publicUrl).origin] } }, "openai/widgetCSP": { connect_domains: [new URL(publicUrl).origin], resource_domains: [] } };
+  // The card loads the sender's logo from this install, and nothing from anywhere else.
+  const FRAME = { ui: { prefersBorder: true, csp: { connectDomains: [new URL(publicUrl).origin], resourceDomains: [new URL(publicUrl).origin] } }, "openai/widgetCSP": { connect_domains: [new URL(publicUrl).origin], resource_domains: [new URL(publicUrl).origin] } };
 
   const mcp = jsonRpc(async (method, params) => {
     switch (method) {

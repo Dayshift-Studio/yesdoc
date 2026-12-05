@@ -94,6 +94,7 @@ import { money, PickError, type Draft } from "./model.ts";
 import { obligations, type Obligations } from "./obligations.ts";
 import { checkAgentSigning, checksSay, permissionSays, type AgentContext, type AgentRequest, type AgreementKind, type Miss, type Permission, type PermissionRules } from "./permission.ts";
 import { answersOf, draftToDoc, freezeDoc, previewDoc, type FrozenDoc, type ShownDoc } from "./parts.ts";
+import { pdfLook } from "./brand.ts";
 import { addSignaturePage, checkMark, drawStatement, drawVersion, type AgentMark, type Mark, type PlainReadFact, type StatementFacts } from "./pdf.ts";
 import { FORM_BYTES, FORM_PAGES, isPdf, readForm, stampForm, type Decide, type ReadForm } from "./form.ts";
 import type { SealKey } from "./seal-key.ts";
@@ -685,7 +686,7 @@ export class SigningService {
     const { frozen, fingerprint: print } = picked(() => freezeDoc(doc, answers, n, change));
     await this.store.putVersion({ docId, n, bytes: canonical(frozen), fingerprint: print });
     // A form is signed on its own pages: what the signer reads is the file as uploaded.
-    const pdf = frozen.form ? (await this.blob(frozen.form.pdf), frozen.form.pdf) : await this.store.putBlob(await drawVersion(frozen, print));
+    const pdf = frozen.form ? (await this.blob(frozen.form.pdf), frozen.form.pdf) : await this.store.putBlob(await drawVersion(frozen, print, undefined, await pdfLook(this.store, frozen.brand)));
     await this.append(state, "frozen", { n, fingerprint: print, pdf, rev, ...(state.version ? { discards: state.version.n } : {}) });
     return { n, fingerprint: print, pdf };
   }

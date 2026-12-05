@@ -31,6 +31,7 @@ import { sqliteProposals } from "./src/proposals.ts";
 import { sqliteDrafts } from "./src/drafts.ts";
 import { assistantFromEnv } from "./src/assemble.ts";
 import { sqliteScreens } from "./src/screens.ts";
+import { sqliteBrands } from "./src/brands.ts";
 import { sketcherFromEnv } from "./src/sketch.ts";
 import { sqliteReaderNotes } from "./src/notes.ts";
 import { sqlitePermissions } from "./src/permissions.ts";
@@ -92,6 +93,7 @@ const app = createApp({
   proposals: sqliteProposals(store.db),
   drafts: sqliteDrafts(store.db),
   screens: sqliteScreens(store.db),
+  brands: sqliteBrands(store.db),
   assistant: assistantFromEnv(env),
   sketcher: sketcherFromEnv(env),
   readerNotes: sqliteReaderNotes(store.db),

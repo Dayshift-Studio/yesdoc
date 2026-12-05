@@ -909,7 +909,7 @@ test("the connector: an assistant reads and proposes over MCP, and only a person
   assert.equal(((await bad.json()) as any).error.code, -32700);
 
   const tools = (await rpc("tools/list")).body.result.tools.map((entry: any) => entry.name);
-  assert.deepEqual(tools, ["start_draft", "edit_draft", "read_draft", "add_from_words", "show_on_screen", "upload_form", "set_places", "get_schema", "check_document", "propose_document", "propose_revision", "list_documents", "get_document", "try_answers"]);
+  assert.deepEqual(tools, ["start_draft", "edit_draft", "read_draft", "add_from_words", "show_on_screen", "upload_form", "set_places", "get_schema", "check_document", "propose_document", "propose_revision", "list_documents", "get_document", "try_answers", "set_brand"]);
   assert.ok(!tools.some((name: string) => /send|sign/.test(name)));
 
   // Where the chat can draw, the document tools point at one preview page, served as a resource.
@@ -2044,4 +2044,74 @@ test("one way to build: new, the sample, a revision and a change order all start
   const done = await post(`/business/proposed/${revised.structuredContent.proposalId}/send`, {}, "business");
   assert.match(done.headers.get("location")!, new RegExp(`/business/d/${docId}\\?did=revised`));
   assert.match((await get(`/d/${docId}`)).text, /Professional photography/);
+});
+
+/** A small business website, served to the brand puller from memory. */
+function siteFetch(): typeof fetch {
+  const logo = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 64" width="320" height="64"><script>alert(1)</script><rect x="0" y="6" width="52" height="52" rx="10" fill="#0f4c3a" onclick="x()"/><text x="64" y="42" fill="#0f4c3a">Harbour</text></svg>`;
+  const files: Record<string, { type: string; body: string }> = {
+    "https://harbourpine.com/": {
+      type: "text/html",
+      body: `<!doctype html><html><head><title>Harbour &amp; Pine Realty | Homes on the coast</title><meta property="og:site_name" content="Harbour &amp; Pine Realty"><link rel="stylesheet" href="/site.css"></head><body><header class="site-header"><a class="logo" href="/"><img src="/logo.svg" alt="Harbour &amp; Pine Realty logo"></a></header><main><h1>Find your place</h1><a class="btn btn-primary" href="/c">Book a call</a></main></body></html>`,
+    },
+    "https://harbourpine.com/site.css": { type: "text/css", body: `:root{--color-primary:#0f4c3a}body{color:#1d2420;background:#fbf8f2;font-family:system-ui}h1{font-family:Georgia,serif}.btn-primary{background-color:var(--color-primary);color:#fff}` },
+    "https://harbourpine.com/logo.svg": { type: "image/svg+xml", body: logo },
+  };
+  return (async (input: string | URL | Request) => {
+    const url = String(input instanceof Request ? input.url : input);
+    const hit = files[url];
+    return hit ? new Response(hit.body, { status: 200, headers: { "content-type": hit.type } }) : new Response("no", { status: 404 });
+  }) as typeof fetch;
+}
+
+test("a business's brand: pulled from its website, worn by every agreement it sends, and set by its assistant", async (t) => {
+  const { base, get, post, signIn, mailer } = await start(t, { fetch: siteFetch() });
+  await signIn();
+
+  // Pulled from the website: name, logo and colour, and the page says it is in use.
+  const pulled = await post("/business/brand", { do: "pull", site: "harbourpine.com" }, "business");
+  assert.equal(pulled.status, 303);
+  const page = await (await get("/business/brand", "business")).text();
+  assert.match(page, /Harbour &amp; Pine Realty/);
+  const sha = /\/brand\/([0-9a-f]{64})\.css/.exec(page)![1]!;
+  const css = await (await get(`/brand/${sha}.css`)).text();
+  assert.match(css, /--brand-accent: #0f4c3a/);
+  assert.match(css, /--paper: #ffffff/);
+  // The logo is served cleaned, and as a picture nothing in it can run.
+  const logo = await get(`/brand/${sha}/logo`);
+  assert.equal(logo.headers.get("content-type"), "image/svg+xml");
+  assert.match(logo.headers.get("content-security-policy")!, /sandbox/);
+  const svg = await logo.text();
+  assert.ok(!/script|onclick/i.test(svg));
+
+  // A document sent now carries the brand, its signer page wears it, and the email is dressed in it.
+  const created = await post("/business/new", sample(), "business");
+  const docId = docIdOf(created);
+  const signer = await (await get(`/d/${docId}`)).text();
+  assert.ok(signer.includes(`/brand/${sha}.css`));
+  assert.match(signer, /class="[^"]*branded/);
+  const mail = mailer.sent.findLast((one) => one.to === "sam@example.com")!;
+  assert.match(mail.from, /^"Dayshift Studio via YesDoc" </);
+  assert.match(mail.html!, /background:#0f4c3a/);
+  assert.ok(mail.html!.includes(`/d/${docId}`));
+
+  const connector = async (name: string, args: unknown) =>
+    ((await (await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) })).json()) as any).result;
+
+  // The assistant sets it over the connector: website first, then what it gives on top. Colours stay readable.
+  const set = await connector("set_brand", { website: "harbourpine.com", accent: "#fff3a0", name: "Harbour and Pine" });
+  assert.equal(set.isError, undefined);
+  assert.match(set.content[0].text, /Harbour and Pine with its logo/);
+  assert.match(set.content[0].text, /\/business\/brand/);
+  assert.notEqual(set.structuredContent.brand.accent, "#fff3a0");
+  assert.equal(set.structuredContent.brand.logo, true);
+  // A logo link on an address that isn't a public site is refused.
+  const local = await connector("set_brand", { logo: "http://127.0.0.1/logo.png" });
+  assert.match(local.content[0].text, /isn't one YesDoc can fetch/);
+  // Cleared, the next agreement goes out plain.
+  await connector("set_brand", { clear: true });
+  const plain = docIdOf(await post("/business/new", sample(), "business"));
+  assert.ok(!(await (await get(`/d/${plain}`)).text()).includes("/brand/"));
+  // The one sent before keeps the look it went out in.
+  assert.ok((await (await get(`/d/${docId}`)).text()).includes(`/brand/${sha}.css`));
 });

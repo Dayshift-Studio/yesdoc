@@ -18,7 +18,7 @@
 
 import { createHash } from "node:crypto";
 
-import { money, refundSays, type Answers, type Doc, type Problem, type ShownDoc } from "@yesdoc/core";
+import { money, refundSays, type Answers, type BrandLook, type Doc, type Problem, type ShownDoc } from "@yesdoc/core";
 
 
 /** What the page draws. Built by the server for one set of answers. */
@@ -56,6 +56,8 @@ export type AgreementView = {
   signedBy?: { name: string; on: string; mark: number[][][] };
   /** Once signed: where the signed PDF opens. */
   pdfUrl?: string;
+  /** The sender's brand: their logo at the head, their colour on the rule and buttons. Styling only. */
+  look?: BrandLook;
 };
 
 type Hidden = { hidden?: true };
@@ -75,7 +77,7 @@ export type ViewPart = Hidden &
   );
 
 /** The view of a document for these answers, from the server's own preview. */
-export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; notes?: AgreementView["notes"]; problems: Problem[]; link: string; signUrl: string; closed?: string; agent?: string; sign?: { rev: number }; demoFill?: true; signedBy?: AgreementView["signedBy"]; pdfUrl?: string }): AgreementView {
+export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; notes?: AgreementView["notes"]; problems: Problem[]; link: string; signUrl: string; closed?: string; agent?: string; sign?: { rev: number }; demoFill?: true; signedBy?: AgreementView["signedBy"]; pdfUrl?: string; look?: BrandLook }): AgreementView {
   const { doc, shown, answers } = o;
   const cash = (cents: number) => money(cents, doc.currency);
   const drawn = new Map(shown.parts.map((part) => [part.id, part]));
@@ -186,6 +188,7 @@ export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; 
     sub: `for ${doc.to.name} · ${doc.date}`,
     ...(o.closed ? { closed: o.closed } : {}),
     ...(o.agent ? { agent: o.agent } : {}),
+    ...(o.look ? { look: o.look } : {}),
     parts,
     ...(priced
       ? {
@@ -259,6 +262,14 @@ input.qty { width: 70px; }
 .foot { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
 button { font: inherit; font-weight: 600; cursor: pointer; border: 0; border-radius: var(--border-radius-md, 8px); padding: 8px 14px; color: var(--color-text-inverse, light-dark(#fff, #16203a)); background: var(--color-background-inverse, light-dark(#16203a, #ecebe6)); }
 button[disabled] { opacity: .45; cursor: default; }
+/* The sender's brand: their logo at the head, their colour on the rule and the main buttons. */
+.branded .head { border-bottom-color: var(--brand-accent); }
+.branded button:not(.plain) { color: var(--brand-on-accent); background: var(--brand-accent); }
+.letterhead { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; font-weight: 600; }
+.letterhead.band { padding: 12px 14px; border-radius: var(--border-radius-md, 8px); }
+.letterhead img { display: block; object-fit: contain; object-position: left center; }
+.letterhead img.wordmark { height: 34px; max-width: 220px; }
+.letterhead img.mark { height: 30px; width: 30px; border-radius: 6px; }
 button.plain { font-weight: 500; color: inherit; background: transparent; border: 1px solid var(--color-border-secondary, light-dark(#c9c4b6, #55554f)); }
 .go { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; margin-left: auto; }
 .thanks { margin: 14px 0 0; font-weight: 600; }
@@ -814,8 +825,24 @@ const SCRIPT = `
     }
     var focused = document.activeElement && document.activeElement.name;
     root.textContent = "";
+    var look = v.look && typeof v.look === "object" ? v.look : null;
     var head = el("div", "head");
-    head.appendChild(el("p", "from", v.from));
+    if (look && /^#[0-9a-f]{6}$/i.test(String(look.accent))) {
+      root.classList.add("branded");
+      root.style.setProperty("--brand-accent", look.accent);
+      root.style.setProperty("--brand-on-accent", look.onAccent);
+    }
+    if (look && typeof look.logo === "string" && /^https:\/\//.test(look.logo)) {
+      var letterhead = el("div", "letterhead" + (look.band ? " band" : ""));
+      if (look.band) { letterhead.style.background = look.band; letterhead.style.color = look.onBand; }
+      var logo = document.createElement("img");
+      logo.src = look.logo;
+      logo.alt = v.from;
+      logo.className = look.logoWide ? "wordmark" : "mark";
+      letterhead.appendChild(logo);
+      if (!look.logoWide) letterhead.appendChild(el("span", "", v.from));
+      head.appendChild(letterhead);
+    } else head.appendChild(el("p", "from", v.from));
     head.appendChild(el("h1", "", v.title));
     head.appendChild(el("p", "soft", v.sub));
     root.appendChild(head);
