@@ -82,7 +82,7 @@ import * as notesView from "./notes-view.ts";
 import { privacyPage, supportPage, termsPage, trustPage } from "./legal.ts";
 import * as asksView from "./asks-view.ts";
 import { cents, docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, sampleDoc, sampleFields, type Fields } from "./draft-form.ts";
-import { html, page, type PageOptions } from "./html.ts";
+import { escape, html, page, type PageOptions } from "./html.ts";
 import type { WaitingSends } from "./sends.ts";
 import { guideMd, guidePage, guides, guidesIndex, sitemapXml } from "./guides.ts";
 import { sitePage } from "./site.ts";

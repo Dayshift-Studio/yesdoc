@@ -832,7 +832,7 @@ const SCRIPT = `
       root.style.setProperty("--brand-accent", look.accent);
       root.style.setProperty("--brand-on-accent", look.onAccent);
     }
-    if (look && typeof look.logo === "string" && /^https:\/\//.test(look.logo)) {
+    if (look && typeof look.logo === "string" && /^https:\\/\\//.test(look.logo)) {
       var letterhead = el("div", "letterhead" + (look.band ? " band" : ""));
       if (look.band) { letterhead.style.background = look.band; letterhead.style.color = look.onBand; }
       var logo = document.createElement("img");

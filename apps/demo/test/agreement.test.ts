@@ -83,6 +83,10 @@ test("the reader's connector offers the agreement as a page the host can draw", 
   assert.equal((await fetch(`${base}/business/signin`, { method: "POST", headers: { origin: "https://elsewhere.example", "content-type": "application/x-www-form-urlencoded" }, body: "key=x" })).status, 403);
   // The page loads nothing from anywhere.
   assert.doesNotMatch(AGREEMENT_HTML, /<script[^>]+src=|<link|@import|innerHTML/);
+  // The card's script is written inside a template literal, where a lone backslash vanishes: it must still parse.
+  const script = /<script>([\s\S]*)<\/script>/.exec(AGREEMENT_HTML)?.[1] ?? "";
+  assert.ok(script.length > 1000);
+  assert.doesNotThrow(() => new Function(script), "the card's script parses");
   // The script is written inside a template string: a lone backslash there is lost, and "/^https?:\/\//" became
   // "/^https?:/" plus a comment, which is always true. Every address test must reach the card as written.
   assert.doesNotMatch(AGREEMENT_HTML, /\/\^https\?:\/\//);
