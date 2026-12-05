@@ -21,6 +21,8 @@ export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"
 export type ImageType = (typeof IMAGE_TYPES)[number];
 export type BrandImage = { blob: string; type: ImageType; w: number; h: number };
 
+export type Wordmark = { parts: { text: string; color: string; weight: number }[]; tracking: number; w: number; h: number };
+
 export type Brand = {
   v: 1;
   /** The business's name as its brand says it. */
@@ -42,8 +44,15 @@ export type Brand = {
   band?: string;
   /** The face of the titles. */
   type: Typeface;
-  /** The family the brand uses, named first so a reader who has it sees it. `blob` is a self-hosted woff2 of an openly licensed face. */
-  font?: { family: string; blob?: string };
+  /** The family the brand uses, named first so a reader who has it sees it. `blob` is a self-hosted woff2 of an openly licensed face.
+   * `weight` and `tracking` (in em) are how the site sets its headings. */
+  font?: { family: string; blob?: string; weight?: number; tracking?: number };
+  /** The dark colour the site uses for its bands: the cover of the agreement sits on it. */
+  stage?: string;
+  /** A name set in type, as the site's header draws it: each run with its colour and weight. `w`/`h` is its drawn size. */
+  wordmark?: Wordmark;
+  /** The corner radius of the site's buttons, in pixels. */
+  radius?: number;
   /** What else was found, for the business to pick from. */
   choices?: { logos?: BrandImage[]; colors?: string[] };
 };
@@ -167,6 +176,14 @@ export function settleBrand(input: Partial<Brand> & { name?: string }): Brand {
   const colors = (input.choices?.colors ?? []).map((one) => parseColor(one)).filter((one): one is string => Boolean(one)).slice(0, 12);
   const logos = (input.choices?.logos ?? []).map(image).filter((one): one is BrandImage => Boolean(one)).slice(0, 8);
   const kind = input.source?.kind;
+  // The cover: the site's own dark colour, else the accent or the ink when dark enough to carry light text.
+  const darkEnough = (one: string | undefined): one is string => Boolean(one) && luminance(one!) <= 0.06;
+  const pulledStage = parseColor(input.stage);
+  const stage = darkEnough(pulledStage) ? pulledStage : undefined;
+  const wordmark = settleWordmark(input.wordmark, ink);
+  const weight = Number(input.font?.weight);
+  const tracking = Number(input.font?.tracking);
+  const radius = Number(input.radius);
   return {
     v: 1,
     name: clean(input.name, 80) || "Your business",
@@ -179,9 +196,58 @@ export function settleBrand(input: Partial<Brand> & { name?: string }): Brand {
     letterhead,
     ...(band ? { band } : {}),
     type,
-    ...(family ? { font: { family, ...(input.font?.blob && /^[0-9a-f]{64}$/.test(input.font.blob) ? { blob: input.font.blob } : {}) } } : {}),
+    ...(family
+      ? {
+          font: {
+            family,
+            ...(input.font?.blob && /^[0-9a-f]{64}$/.test(input.font.blob) ? { blob: input.font.blob } : {}),
+            ...(weight >= 100 && weight <= 900 ? { weight: Math.round(weight / 100) * 100 } : {}),
+            ...(Number.isFinite(tracking) && tracking !== 0 ? { tracking: Math.max(-0.08, Math.min(0.2, Math.round(tracking * 1000) / 1000)) } : {}),
+          },
+        }
+      : {}),
+    ...(stage ? { stage } : {}),
+    ...(wordmark ? { wordmark } : {}),
+    ...(Number.isFinite(radius) && radius >= 0 ? { radius: Math.min(28, Math.round(radius)) } : {}),
     ...(colors.length || logos.length ? { choices: { ...(logos.length ? { logos } : {}), ...(colors.length ? { colors } : {}) } } : {}),
   };
+}
+
+function settleWordmark(input: Wordmark | undefined, ink: string): Wordmark | undefined {
+  if (!input || !Array.isArray(input.parts)) return undefined;
+  const parts = input.parts
+    .slice(0, 6)
+    .map((one) => ({ text: clean(one?.text, 40).replace(/[<>&]/g, ""), color: parseColor(one?.color) ?? ink, weight: Math.min(900, Math.max(100, Math.round((Number(one?.weight) || 400) / 100) * 100)) }))
+    .filter((one) => one.text);
+  const w = Number(input.w), h = Number(input.h);
+  if (!parts.length || parts.map((one) => one.text).join("").length > 40 || !(w > 0 && h > 0)) return undefined;
+  const tracking = Number(input.tracking);
+  return { parts, tracking: Number.isFinite(tracking) ? Math.max(-0.1, Math.min(0.3, Math.round(tracking * 1000) / 1000)) : 0, w: Math.round(w), h: Math.round(h) };
+}
+
+/** A wordmark on a dark cover: its dark runs turn light, and a colour that would sink lifts until it reads. */
+export function wordmarkOn(mark: Wordmark, behind: string): Wordmark["parts"] {
+  return mark.parts.map((one) => ({ ...one, color: contrast(one.color, behind) >= 3 ? one.color : luminance(behind) < 0.2 ? until(one.color, "#ffffff", behind, luminance(one.color) < 0.06 ? 12 : 3.2) : until(one.color, "#000000", behind, 4.5) }));
+}
+
+/**
+ * The wordmark as an SVG picture: each run in its colour and weight, the
+ * brand's own face carried inside it (pictures load nothing from outside), and
+ * stretched to the width it was drawn at on the site.
+ */
+export function wordmarkSvg(brand: Brand, font: Uint8Array | undefined, behind?: string): string | undefined {
+  const mark = brand.wordmark;
+  if (!mark) return undefined;
+  const parts = behind ? wordmarkOn(mark, behind) : mark.parts;
+  const family = brand.font?.family ?? "";
+  const face = font ? `@font-face{font-family:"W";src:url(data:font/woff2;base64,${Buffer.from(font).toString("base64")}) format("woff2");font-weight:100 900}` : "";
+  const size = Math.round(mark.h * 0.78 * 100) / 100;
+  const runs = parts.map((one) => `<tspan fill="${one.color}" font-weight="${one.weight}">${one.text.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</tspan>`).join("");
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${mark.w} ${mark.h}" width="${mark.w}" height="${mark.h}">` +
+    `<style>${face}text{font-family:${font ? `"W",` : ""}"${family.replace(/["\<>]/g, "")}",${STACKS[brand.type]};font-size:${size}px;letter-spacing:${mark.tracking}em}</style>` +
+    `<text x="0" y="${Math.round(mark.h * 0.8 * 100) / 100}" textLength="${mark.w}" lengthAdjust="spacingAndGlyphs">${runs}</text></svg>`
+  );
 }
 
 /** The brand as kept, from its blob. Undefined when there is none or it can't be read. */
@@ -255,6 +321,8 @@ export function brandCss(brand: Brand, base: string): string {
   const width = logo ? Math.round((height * logo.w) / logo.h) : 0;
   // A signer's page is dressed whole; on the business's own pages only the agreement is.
   const S = ":is(.branded, .branded-doc .paper)";
+  // The letterhead on the business's own pages; a signer's page has the cover (coverCss).
+  const L = ".branded-doc .paper";
   const lines = [
     family ? `@font-face { font-family: "${family}"; src: url("${base}/font") format("woff2"); font-weight: 100 900; font-display: swap; }` : "",
     `${S} { --ink: ${brand.ink}; --soft: ${soft}; --bg: ${bg}; --serif: ${title}; --brand-accent: ${brand.accent}; --brand-on-accent: ${onAccent}; --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; --line: ${mix(brand.ink, "#ffffff", 0.84)}; --paper: #ffffff; }`,
@@ -274,16 +342,91 @@ export function brandCss(brand: Brand, base: string): string {
       wide
         ? // A wordmark says the name itself: it stands in for the name, which stays for screen readers.
           banded
-          ? `${S} .doc-head .from { display: block; height: ${height}px; padding: .9rem 1.1rem; box-sizing: content-box; background: ${art} left center / contain no-repeat ${band}; background-origin: content-box; background-clip: padding-box; border-radius: 8px; color: transparent; font-size: 0; overflow: hidden; margin-bottom: 1.1rem; }`
-          : `${S} .doc-head .from { display: block; width: min(100%, ${width}px); height: ${height}px; background: ${art} left center / contain no-repeat; color: transparent; font-size: 0; overflow: hidden; margin-bottom: 1.1rem; }`
-        : `${S} .doc-head .from { display: flex; align-items: center; gap: .7rem; min-height: ${height}px; font-family: var(--serif); font-size: 1.15rem; ${onBand} }` +
-            `\n${S} .doc-head .from::before { content: ""; flex: none; width: ${width}px; height: ${height}px; background: ${art} center / contain no-repeat; }`,
+          ? `${L} .doc-head .from { display: block; height: ${height}px; padding: .9rem 1.1rem; box-sizing: content-box; background: ${art} left center / contain no-repeat ${band}; background-origin: content-box; background-clip: padding-box; border-radius: 8px; color: transparent; font-size: 0; overflow: hidden; margin-bottom: 1.1rem; }`
+          : `${L} .doc-head .from { display: block; width: min(100%, ${width}px); height: ${height}px; background: ${art} left center / contain no-repeat; color: transparent; font-size: 0; overflow: hidden; margin-bottom: 1.1rem; }`
+        : `${L} .doc-head .from { display: flex; align-items: center; gap: .7rem; min-height: ${height}px; font-family: var(--serif); font-size: 1.15rem; ${onBand} }` +
+            `\n${L} .doc-head .from::before { content: ""; flex: none; width: ${width}px; height: ${height}px; background: ${art} center / contain no-repeat; }`,
     );
-  } else lines.push(`${S} .doc-head .from { font-family: var(--serif); font-size: 1.2rem; letter-spacing: -.01em; ${onBand} }`);
+  } else lines.push(`${L} .doc-head .from { font-family: var(--serif); font-size: 1.2rem; letter-spacing: -.01em; ${onBand} }`);
+  lines.push(coverCss(brand, base, family));
   // The brand page's pickers: its colours, and its own face.
   swatchesOf(brand).forEach((one, i) => lines.push(`.brand-swatch.s-${i} { background: ${one}; }`));
   lines.push(`.face-aa.own { font-family: ${title}; }`);
   return lines.filter(Boolean).join("\n") + "\n";
+}
+
+/** Which cover a brand gets: dark (its own dark colour, light type on it) unless its logo is a dark picture, which needs a light one. */
+export function coverOf(brand: Brand): { stage: string; onStage: string; soft: string; dark: boolean } {
+  const darkLogo = Boolean(brand.logo) && !brand.wordmark && brand.letterhead !== "band";
+  if (darkLogo) {
+    const stage = mix(brand.accent, "#ffffff", 0.9);
+    return { stage, onStage: brand.ink, soft: mix(brand.ink, stage, 0.35), dark: false };
+  }
+  const stage = brand.letterhead === "band" && brand.band && luminance(brand.band) <= 0.2 ? brand.band : (brand.stage ?? (luminance(brand.ink) <= 0.03 ? brand.ink : until(brand.accent, "#000000", "#ffffff", 13)));
+  return { stage, onStage: "#ffffff", soft: mix("#ffffff", stage, 0.32), dark: true };
+}
+
+/**
+ * The cover: a signer's page dressed whole. The brand's colour runs across the
+ * top with its logo and the title set in its face; the agreement's sheet rises
+ * over it, so the first lines of the agreement are there without scrolling; the
+ * bar that signs follows along the bottom in the brand's colours.
+ */
+function coverCss(brand: Brand, base: string, family: string | undefined): string {
+  const B = "body.branded";
+  const cover = coverOf(brand);
+  const sheet = mix(brand.paper, "#ffffff", 0.6);
+  const radius = brand.radius ?? 10;
+  const display = titleStack(brand, family);
+  const weight = brand.font?.weight ?? 700;
+  const track = brand.font?.tracking ?? -0.02;
+  const mono = `ui-monospace, "SF Mono", Menlo, Consolas, monospace`;
+  const lines = [
+    `${B} { --page: ${brand.paper}; --stage: ${cover.stage}; --on-stage: ${cover.onStage}; --on-stage-soft: ${cover.soft}; --sheet: ${sheet}; --radius: ${radius}px; --display: ${display}; --gutter: clamp(1.1rem, 4vw, 2.8rem); background: var(--page); overflow-x: clip; }`,
+    `${B} header.top.by { max-width: none; margin: 0; padding: 1rem max(1.25rem, calc(50vw - 30rem)) .4rem; background: var(--stage); }`,
+    `${B} header.top.by .brand, ${B} header.top.by nav, ${B} header.top.by a { color: var(--on-stage-soft); }`,
+    `${B} main { max-width: 60rem; padding-top: 0; }`,
+    // A site set in one sans face reads in it all the way through; a serif or mono stays on the titles.
+    brand.font && (brand.type === "sans" || brand.type === "grotesk") ? `${B} { --sans: ${display}; } ${B} .sheet { font-family: var(--sans); }` : "",
+    `${B} .paper { background: none; border: 0; box-shadow: none; padding: 0; margin-top: 0; }`,
+    `${B} .doc-head { margin: 0 calc(50% - 50vw); padding: 1.6rem calc(50vw - 50% + var(--gutter)) 6.5rem; background: var(--stage); color: var(--on-stage); border: 0; }`,
+    // The sheet rises over the cover, so the agreement's first lines are on screen at once.
+    `${B} .sheet { position: relative; margin-top: -4.2rem; padding: 2rem var(--gutter) 2.4rem; background: var(--sheet); border-radius: calc(var(--radius) + 8px); box-shadow: 0 1px 0 rgba(0,0,0,.04), 0 28px 60px -34px rgba(0,0,0,.45); }`,
+    `${B} .doc-head h1 { font-family: var(--display); font-weight: ${weight}; letter-spacing: ${track}em; font-size: clamp(2.1rem, 5.2vw, 3.7rem); line-height: 1.02; color: var(--on-stage); max-width: 46rem; margin: 0 0 .9rem; text-wrap: balance; }`,
+    // Who, from whom, when and where it stands, in a row under the title as a proposal's cover has it.
+    `${B} .doc-head .sub { display: none; }`,
+    `${B} .doc-head .facts { display: flex; flex-wrap: wrap; gap: .9rem 2.4rem; margin: 1.4rem 0 0; }`,
+    `${B} .doc-head .facts dt { font: 500 .7rem/1.2 ${mono}; letter-spacing: .14em; text-transform: uppercase; color: var(--on-stage-soft); margin: 0 0 .3rem; }`,
+    `${B} .doc-head .facts dd { margin: 0; font-size: 1rem; color: var(--on-stage); }`,
+    `${B} .doc-head .from { margin: 0 0 2.4rem; color: var(--on-stage); font-family: var(--display); font-weight: ${Math.max(600, weight)}; font-size: 1.35rem; letter-spacing: ${track}em; }`,
+    `${B} h2, ${B} .totals .total { font-family: var(--display); font-weight: ${Math.max(600, Math.min(weight, 800))}; letter-spacing: ${Math.min(0, track / 2)}em; }`,
+    `${B} .lines-title, ${B} .paper legend { font: 600 .72rem/1.3 ${mono}; letter-spacing: .12em; text-transform: uppercase; color: var(--brand-accent); }`,
+    `${B} button, ${B} .button, ${B} .card-pick, ${B} input, ${B} textarea, ${B} .next { border-radius: var(--radius); }`,
+    // The bar that signs follows along the bottom while the agreement is on screen.
+    `${B} .next { position: sticky; bottom: .8rem; z-index: 3; background: var(--stage); color: var(--on-stage); box-shadow: 0 18px 40px -18px rgba(0,0,0,.55); }`,
+    `${B} .next p, ${B} .next strong { color: inherit; }`,
+    `${B} .next p + p { color: var(--on-stage-soft); }`,
+    // When the brand's colour is the cover's, the sign button turns over so it still stands out.
+    contrast(brand.accent, cover.stage) < 1.4 ? `${B} .next button:not(.quiet):not(.link):not([class*="pick"]), ${B} .next .button:not(.quiet):not(.link) { background: var(--on-stage); color: var(--stage); border-color: var(--on-stage); }` : "",
+    `@media (max-width: 640px) { ${B} main { padding-inline: .6rem; } ${B} .doc-head { padding-top: 1.1rem; padding-bottom: 5rem; } ${B} .doc-head .from { margin-bottom: 1.6rem; } ${B} .sheet { margin-top: -3.4rem; border-radius: 16px; padding-inline: 1.1rem; } ${B} .next { bottom: .4rem; padding: .75rem .9rem; gap: .6rem; flex-wrap: nowrap; } ${B} .next p + p { display: none; } ${B} .next p { font-size: .82rem; } ${B} .next button { white-space: nowrap; padding-inline: .9rem; } }`,
+  ];
+  const mark = brand.wordmark;
+  const logo = brand.logo;
+  if (mark) {
+    const h = 34;
+    const w = Math.round((h * mark.w) / mark.h);
+    lines.push(`${B} .doc-head .from { width: min(100%, ${w}px); height: ${h}px; background: url("${base}/wordmark${cover.dark ? "-on-stage" : ""}") left center / contain no-repeat; color: transparent; font-size: 0; overflow: hidden; }`);
+  } else if (logo) {
+    const wide = logo.w / logo.h >= 1.8;
+    const h = wide ? Math.max(34, Math.min(64, Math.round(240 / (logo.w / logo.h)) + 14)) : 60;
+    const w = Math.round((h * logo.w) / logo.h);
+    lines.push(
+      wide
+        ? `${B} .doc-head .from { width: min(100%, ${w}px); height: ${h}px; background: url("${base}/logo") left center / contain no-repeat; color: transparent; font-size: 0; overflow: hidden; }`
+        : `${B} .doc-head .from { display: flex; align-items: center; gap: .8rem; }\n${B} .doc-head .from::before { content: ""; flex: none; width: ${w}px; height: ${h}px; background: url("${base}/logo") center / contain no-repeat; }`,
+    );
+  }
+  return lines.filter(Boolean).join("\n");
 }
 
 /** The colours a business can pick from on its brand page: the accent first. */

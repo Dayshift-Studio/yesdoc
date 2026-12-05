@@ -119,7 +119,16 @@ ${options.body}
 </div>`;
 }
 
+/**
+ * On a page dressed in its sender's brand, the agreement's words after its
+ * title go on a sheet of their own, which rises over the brand's cover.
+ */
+export function sheeted(body: Html): Html {
+  return new Html(body.text.replace(/(<article class="paper[^"]*">\s*<header class="doc-head">[\s\S]*?<\/header>)([\s\S]*?)(<\/article>)/, '$1<div class="sheet">$2</div>$3'));
+}
+
 export function page(options: PageOptions): string {
+  if (options.brand && options.side === "signer") options = { ...options, body: sheeted(options.body) };
   const app = options.side === "business" && !options.bare;
   const shell = app && options.signedIn;
   const nav = html`<nav><a href="/check">Check a PDF</a></nav>`;

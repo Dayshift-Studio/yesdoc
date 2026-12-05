@@ -23,6 +23,7 @@ import { join } from "node:path";
 import { codeSenderFromEnv, decideFromEnv, defaultHome, demoFromEnv, fileSealKey, mailerFromEnv, SigningService, SqliteStore } from "@yesdoc/core";
 
 import { createApp } from "./src/app.ts";
+import { cdpReader } from "./src/brand-read.ts";
 import { sqliteAccounts } from "./src/accounts.ts";
 import { sqliteDocIndex } from "./src/docs.ts";
 import { sqliteOAuth } from "./src/oauth.ts";
@@ -94,6 +95,8 @@ const app = createApp({
   drafts: sqliteDrafts(store.db),
   screens: sqliteScreens(store.db),
   brands: sqliteBrands(store.db),
+  // A browser reached over Chrome DevTools (a local Chrome with --remote-debugging-port, or a hosted one) reads brands as drawn.
+  reader: env.YESDOC_BROWSER_WS?.trim() ? cdpReader(env.YESDOC_BROWSER_WS.trim()) : undefined,
   assistant: assistantFromEnv(env),
   sketcher: sketcherFromEnv(env),
   readerNotes: sqliteReaderNotes(store.db),

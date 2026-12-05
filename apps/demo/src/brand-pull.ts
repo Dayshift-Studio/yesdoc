@@ -38,7 +38,7 @@ export function fetchable(raw: string): URL | undefined {
   return url;
 }
 
-async function get(fetcher: typeof fetch, raw: string, max: number, accept: string, signal: AbortSignal): Promise<{ url: URL; type: string; bytes: Uint8Array } | undefined> {
+export async function get(fetcher: typeof fetch, raw: string, max: number, accept: string, signal: AbortSignal): Promise<{ url: URL; type: string; bytes: Uint8Array } | undefined> {
   let url = fetchable(raw);
   for (let hop = 0; url && hop < 5; hop += 1) {
     const res = await fetcher(url, { redirect: "manual", signal, headers: { "user-agent": UA, accept, "accept-language": "en" } });
@@ -214,7 +214,7 @@ function paeth(a: number, b: number, c: number): number {
   return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
 }
 
-async function keepImage(put: Put, bytes: Uint8Array): Promise<(BrandImage & { pale?: boolean }) | undefined> {
+export async function keepImage(put: Put, bytes: Uint8Array): Promise<(BrandImage & { pale?: boolean }) | undefined> {
   let kept = bytes;
   const seen = sniffImage(bytes);
   if (!seen || seen.w < 8 || seen.h < 8) return undefined;
@@ -507,9 +507,16 @@ export async function pullWebsite(raw: string, o: { fetch: typeof fetch; put: Pu
 }
 
 /** A face from Google Fonts (all openly licensed), its Latin set at a title weight, kept here as woff2. */
-async function googleFont(fetcher: typeof fetch, put: Put, family: string, signal: AbortSignal): Promise<string | undefined> {
+export async function googleFont(fetcher: typeof fetch, put: Put, family: string, signal: AbortSignal): Promise<string | undefined> {
   const q = encodeURIComponent(family).replace(/%20/g, "+");
-  let sheet = await get(fetcher, `https://fonts.googleapis.com/css2?family=${q}:wght@600&display=swap`, 100_000, "text/css", signal);
+  // The variable face where there is one, so every weight the site uses is the real one.
+  let sheet: Awaited<ReturnType<typeof get>>;
+  for (const range of ["100..900", "400..900", "200..800", "300..700"]) {
+    sheet = await get(fetcher, `https://fonts.googleapis.com/css2?family=${q}:wght@${range}&display=swap`, 100_000, "text/css", signal).catch(() => undefined);
+    if (sheet && text(sheet.bytes).includes("@font-face")) break;
+    sheet = undefined;
+  }
+  sheet ??= await get(fetcher, `https://fonts.googleapis.com/css2?family=${q}:wght@600&display=swap`, 100_000, "text/css", signal);
   sheet ??= await get(fetcher, `https://fonts.googleapis.com/css2?family=${q}&display=swap`, 100_000, "text/css", signal);
   if (!sheet) return undefined;
   const css = text(sheet.bytes);

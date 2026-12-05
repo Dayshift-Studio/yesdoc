@@ -185,6 +185,7 @@ fieldset.line .check { margin: 0 0 1.45rem; font-size: .9rem; }
 .doc-head .from { font-weight: 600; margin: 0 0 .8rem; }
 .doc-head h1 { font-size: 2.1rem; }
 .doc-head .sub { margin: 0; }
+.doc-head .facts { display: none; }
 /* The document leads: what helps read it sits below, with one quiet line under the title pointing there. */
 .aside-links { margin: -.5rem 0 1.4rem; font-size: .88rem; color: var(--soft); }
 .aside-links a { color: inherit; }
