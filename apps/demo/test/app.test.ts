@@ -889,7 +889,7 @@ test("a send nobody confirms runs out, and demo mode hands the confirm link back
   assert.equal((await get(new URL(waiting.statusUrl).pathname)).status, 404);
 });
 
-test("the connector: an assistant reads and proposes over MCP, and only a person sends", async (t) => {
+test("the connector: an assistant reads and proposes over MCP, and sends only on a person's word", async (t) => {
   const { base, get, post, signIn, lastCode, mailer, service } = await start(t);
   let nextId = 0;
   const rpc = async (method: string, params: unknown = {}, headers: Record<string, string> = { authorization: `Bearer ${CONNECTOR_KEY}` }, path = "/mcp") => {
@@ -907,7 +907,7 @@ test("the connector: an assistant reads and proposes over MCP, and only a person
   const hello = (await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } })).body.result;
   assert.equal(hello.protocolVersion, "2025-06-18");
   assert.equal(hello.serverInfo.name, "yesdoc");
-  assert.match(hello.instructions, /You cannot send anything to a client/);
+  assert.match(hello.instructions, /Nothing goes to a client unless the person tells you to send it/);
   assert.equal((await rpc("initialize", { protocolVersion: "1999-01-01" })).body.result.protocolVersion, "2025-06-18");
   // A notification gets no body, an unknown method an error, a batch one answer per request.
   const noted = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) });
@@ -919,8 +919,9 @@ test("the connector: an assistant reads and proposes over MCP, and only a person
   assert.equal(((await bad.json()) as any).error.code, -32700);
 
   const tools = (await rpc("tools/list")).body.result.tools.map((entry: any) => entry.name);
-  assert.deepEqual(tools, ["start_draft", "edit_draft", "read_draft", "add_from_words", "show_on_screen", "upload_form", "set_places", "get_schema", "check_document", "propose_document", "propose_revision", "list_documents", "get_document", "try_answers", "set_brand"]);
-  assert.ok(!tools.some((name: string) => /send|sign/.test(name)));
+  assert.deepEqual(tools, ["start_draft", "edit_draft", "read_draft", "add_from_words", "send_document", "show_on_screen", "upload_form", "set_places", "get_schema", "check_document", "propose_document", "propose_revision", "list_documents", "get_document", "try_answers", "set_brand"]);
+  // One tool sends, and only on the person's word with a read-back (see "told to send it"); none signs.
+  assert.deepEqual(tools.filter((name: string) => /send|sign/.test(name)), ["send_document"]);
 
   // Where the chat can draw, the document tools point at one preview page, served as a resource.
   const listed0 = (await rpc("tools/list")).body.result.tools;
@@ -1891,6 +1892,39 @@ test("connecting an assistant while signed out is one code: the page names it an
   assert.match(stopped.headers.get("location")!, /^\/oauth\/authorize\?/);
 });
 
+test("told to send it, the business's agent sends after reading back who and how much, and never otherwise", async (t) => {
+  const { base, mailer } = await start(t);
+  const tool = async (name: string, args: unknown) => {
+    const response = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
+    return ((await response.json()) as any).result;
+  };
+  const started = await tool("start_draft", { fields: { title: "Wedding photography", from: { name: "Half Light" }, to: { name: "Sarah Chen" }, currency: "USD", signers: [{ id: "sarah", name: "Sarah Chen", email: "sarah@example.com" }] } });
+  const draftId = started.structuredContent.draftId;
+  await tool("edit_draft", { draftId, moves: [{ op: "add_part", part: { kind: "lines", id: "pkg", items: [{ id: "full", text: "Full day", qty: 1, unitCents: 600000 }] } }] });
+  // A read-back that doesn't match sends nothing and leaves nothing behind; it says what the agreement really says.
+  const wrongTotal = await tool("send_document", { draftId, to: ["sarah@example.com"], totalCents: 500000 });
+  assert.equal(wrongTotal.isError, true);
+  assert.match(wrongTotal.content[0].text, /Not sent.*Sarah Chen <sarah@example\.com> and comes to \$6,000\.00/);
+  assert.equal(wrongTotal.structuredContent.totalCents, 600000);
+  const wrongWho = await tool("send_document", { draftId, to: ["sara@example.com"], totalCents: 600000 });
+  assert.equal(wrongWho.isError, true);
+  assert.equal((await tool("list_documents", {})).structuredContent.waiting?.length ?? 0, 0);
+  assert.equal(mailer.sent.length, 0);
+  // Proposed earlier, then sent by word: the earlier proposal gives way, one document goes out.
+  await tool("propose_document", { draftId });
+  const sent = await tool("send_document", { draftId, to: ["sarah@example.com"], totalCents: 600000 });
+  assert.equal(sent.isError, undefined, sent.content[0].text);
+  assert.equal(sent.structuredContent.say, "Sent to Sarah Chen. It comes to 6,000 dollars, and they've been emailed the link.");
+  assert.match(sent.structuredContent.link, new RegExp(`/d/${sent.structuredContent.documentId}$`));
+  assert.deepEqual(mailer.sent.map((mail) => [mail.to, mail.subject]), [["sarah@example.com", "Half Light sent you Wedding photography"]]);
+  const listed = (await tool("list_documents", {})).structuredContent;
+  assert.equal(listed.documents.length, 1);
+  assert.equal(listed.waiting?.length ?? 0, 0);
+  // Sending the same draft again is a new send only if the person says so again: the old proposal is gone, so it would be a second document.
+  const proposal = await tool("send_document", { proposalId: "x".repeat(22), to: ["sarah@example.com"], totalCents: 600000 });
+  assert.match(proposal.content[0].text, /no such proposal/);
+});
+
 test("the screen listens to the call and sketches what's still to come; the agent adds parts from the person's own words", async (t) => {
   const { createSketcher } = await import("../src/sketch.ts");
   const { base, get } = await start(t, { sketcher: createSketcher() });
@@ -2000,8 +2034,20 @@ test("an assistant connects with no account; the email confirmed at Send makes t
   const first = await connect();
   assert.deepEqual((await first("list_documents")).structuredContent.documents, []);
   const one = await build(first);
+  // Told to send it, the guest's assistant can't yet: the first send confirms the email on the page.
+  const early = await first("send_document", { proposalId: one.proposalId, to: ["sam@example.com"], totalCents: 900000 });
+  assert.equal(early.isError, true);
+  assert.match(early.content[0].text, /first send from this account/);
   const kim = await confirm(one.draftId, one.proposalId, "kim@example.com");
   assert.ok((await first("list_documents")).structuredContent.documents.some((doc: { documentId: string }) => doc.documentId === kim.docId));
+  // Confirmed now: on the person's word, the assistant sends the next one itself.
+  const next = await build(first);
+  const mailedBefore = mailer.sent.length;
+  const bySay = await first("send_document", { draftId: next.draftId, to: ["Sam@Example.com"], totalCents: 900000 });
+  assert.equal(bySay.isError, undefined, bySay.content[0].text);
+  assert.equal(bySay.structuredContent.sent, true);
+  assert.ok(mailer.sent.slice(mailedBefore).some((mail) => mail.to === "sam@example.com" && /sent you Cedar deck/.test(mail.subject)));
+  assert.ok((await first("list_documents")).structuredContent.documents.some((doc: { documentId: string }) => doc.documentId === bySay.structuredContent.documentId));
   assert.match(await (await fetch(`${base}/business`, { headers: { cookie: kim.cookie } })).text(), new RegExp(kim.docId));
 
   // Someone who already has an account connects a new assistant with no sign-in: at Send it joins theirs.
@@ -2130,6 +2176,9 @@ test("a business's brand: pulled from its website, worn by every agreement it se
   assert.match(mail.from, /^"Dayshift Studio via YesDoc" </);
   assert.match(mail.html!, /background:#0f4c3a/);
   assert.ok(mail.html!.includes(`/d/${docId}`));
+  // The words are the email's own, escaped for HTML, not for a URL.
+  assert.match(mail.html!, /Harbour &amp; Pine Realty/);
+  assert.doesNotMatch(mail.html!, />Hello%20/);
 
   const connector = async (name: string, args: unknown) =>
     ((await (await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) })).json()) as any).result;
