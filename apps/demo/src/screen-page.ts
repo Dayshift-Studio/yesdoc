@@ -14,7 +14,7 @@ export function screenPage(o: { token: string; code: string; draftId?: string; h
         <p class="screen-say">Tell your agent:</p>
         <p class="screen-line">“Show it on my screen. The code is</p>
         <p class="screen-code" aria-label="Code ${o.code.split("").join(" ")}"><span class="screen-digits">${spaced}</span><span class="screen-quote">”</span></p>
-        <p class="screen-how">Any AI or agent you talk to that has YesDoc connected, on the phone, by voice or in a chat. The agreement builds right here as you talk it through. Nothing is sent until you review it and press Send.</p>
+        <p class="screen-how">Any AI or agent you talk to that has YesDoc connected, on the phone, by voice or in a chat. The agreement builds right here as you talk it through.</p>
         <p class="screen-wait-dot"><span class="live-dot" aria-hidden="true"></span> Waiting for your agent</p>
       </div>
       <p class="screen-foot">This code works for 30 minutes. ${o.host}/show</p>
