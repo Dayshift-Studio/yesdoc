@@ -75,9 +75,11 @@ export async function brandFromReading(reading: Reading, o: { fetch: typeof fetc
  * this machine started with --remote-debugging-port. `endpoint` is its
  * browser-level WebSocket address. Each read opens a fresh tab and closes it.
  */
-export function cdpReader(endpoint: string, o: { timeoutMs?: number } = {}): SiteReader {
+export function cdpReader(raw: string, o: { timeoutMs?: number } = {}): SiteReader {
+  const endpoint = browserEndpoint(raw);
   return async (url) => {
     if (!fetchable(url.href)) throw new PullError("That address isn't a public website YesDoc can open.");
+    if (!endpoint) throw new PullError(`YESDOC_BROWSER_WS isn't a browser address (${shapeOf(raw)}). Set it to wss://production-sfo.browserless.io?token=YOUR_TOKEN, or to the token alone.`);
     const ws = new WebSocket(endpoint);
     let next = 0;
     const waiting = new Map<number, { done: (value: any) => void; fail: (error: Error) => void }>();
@@ -131,6 +133,31 @@ export function cdpReader(endpoint: string, o: { timeoutMs?: number } = {}): Sit
     }
   };
 }
+
+/**
+ * The browser's address as people paste it: the full wss:// address, the
+ * https:// one a dashboard shows, the setting's whole line, quoted, or a
+ * Browserless token alone. Undefined when it is none of these.
+ */
+export function browserEndpoint(raw: string): string | undefined {
+  let value = raw.trim().replace(/^[A-Z_]+\s*=\s*/, "").replace(/^(["'`])(.*)\1$/, "$2").trim();
+  if (!value) return undefined;
+  // A token alone: Browserless's own address, in its US region.
+  if (/^[A-Za-z0-9_-]{16,}$/.test(value)) value = `wss://production-sfo.browserless.io?token=${value}`;
+  const at = value.search(/(wss?|https?):\/\//);
+  if (at > 0) value = value.slice(at);
+  if (!/^[a-z]+:\/\//i.test(value) && /^[a-z0-9.-]+\.[a-z]{2,}([/?]|$)/i.test(value)) value = `wss://${value}`;
+  value = value.replace(/^https:\/\//i, "wss://").replace(/^http:\/\//i, "ws://");
+  try {
+    const url = new URL(value);
+    return url.protocol === "wss:" || url.protocol === "ws:" ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** What a setting looks like, with nothing of its value in it. */
+const shapeOf = (raw: string) => `${raw.trim().length} characters${raw.includes("://") ? ", has a scheme" : ", no scheme"}${/\s/.test(raw.trim()) ? ", has spaces" : ""}`;
 
 /**
  * A business's look from its website. With a browser to read it in, the site is

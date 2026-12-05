@@ -10,7 +10,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { brandCss, brandLook, checkDoc, drawVersion, freezeDoc, keepBrand, pdfLook, settleBrand, wordmarkSvg } from "@yesdoc/core";
-import { brandFromReading, cdpReader, pullSite, type Reading } from "../src/brand-read.ts";
+import { browserEndpoint, brandFromReading, cdpReader, pullSite, type Reading } from "../src/brand-read.ts";
 import { Html, sheeted } from "../src/html.ts";
 
 /** Dayshift Studio's site as the browser drew it on 2026-12-05: a text wordmark with a blue dot, navy bands. */
@@ -235,4 +235,16 @@ test("the PDF opens on the same cover: the wordmark, the title and who it is for
   assert.match(stdout, /Kitchen refresh/);
   assert.match(stdout, /PREPARED FOR/);
   assert.match(stdout, /Dana Harris/);
+});
+
+test("the browser's address is taken however it was pasted", () => {
+  const want = "wss://production-sfo.browserless.io/?token=abc123def456ghi789";
+  assert.equal(browserEndpoint("wss://production-sfo.browserless.io?token=abc123def456ghi789"), want);
+  assert.equal(browserEndpoint(" 'wss://production-sfo.browserless.io?token=abc123def456ghi789' "), want);
+  assert.equal(browserEndpoint("YESDOC_BROWSER_WS=wss://production-sfo.browserless.io?token=abc123def456ghi789"), want);
+  assert.equal(browserEndpoint("https://production-sfo.browserless.io?token=abc123def456ghi789"), want);
+  assert.equal(browserEndpoint("production-sfo.browserless.io?token=abc123def456ghi789"), want);
+  assert.equal(browserEndpoint("abc123def456ghi789"), want);
+  assert.equal(browserEndpoint("ws://127.0.0.1:9222/devtools/browser/x"), "ws://127.0.0.1:9222/devtools/browser/x");
+  assert.equal(browserEndpoint("not a url"), undefined);
 });
