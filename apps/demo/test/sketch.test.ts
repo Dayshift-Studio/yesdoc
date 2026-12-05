@@ -65,6 +65,11 @@ test("numbers go where the words tie them, and nowhere else", () => {
   // "5 days a week" is not a notice period; "2 weeks' notice" is.
   assert.equal(factsOf("Monthly dog walking, 3 or 5 days a week, cancel with 2 weeks' notice").values.noticeDays, 14);
   // A year is not a price, and "for the" alone is not a name.
+  // An extra with its own price is not a package's price, and "with …" after a price says what it includes.
+  const site = factsOf("Two packages: a simple refresh for 2400 dollars, new homepage and class schedule page, or the full rebuild for 5800 with online booking and a members area. Copywriting is an extra 600 if they want it. 30% deposit when they sign.").values;
+  assert.deepEqual([site.count, site.prices, site.names, site.extra, site.extraPrice, site.deposit], [2, [240000, 580000], ["simple refresh", "full rebuild"], "copywriting", 60000, 30]);
+  const album = factsOf("Half day 3500, full day 6250, album for $450 extra").values;
+  assert.deepEqual([album.prices, album.extra, album.extraPrice], [[350000, 625000], "album", 45000]);
   const plain = factsOf("A deck for the backyard in 2027, about $8,000");
   assert.equal(plain.values.price, 800000);
   assert.equal(plain.who, undefined);

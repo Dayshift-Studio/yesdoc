@@ -90,3 +90,24 @@ test("schedule steps and question options are edited by id too", () => {
   assert.deepEqual((got.parts![0] as { options: { id: string }[] }).options.map((o) => o.id), ["feb", "jan"]);
   assert.deepEqual((got.parts![1] as { steps: { id: string; percent?: number }[] }).steps.map((o) => [o.id, o.percent]), [["dep", 2500], ["mid", 3000], ["bal", undefined]]);
 });
+
+test("a draft with a gap, or with nothing priced, is not ready to propose", () => {
+  const base: DraftInput = { title: "Website refresh", from: { name: "Fieldnote" }, to: { name: "Harbour Yoga" }, currency: "CAD", signers: [{ id: "s", name: "Ana", email: "ana@example.com" }] };
+  const gaps = (parts: unknown[]) => draftShape({ ...base, parts } as DraftInput, { date: "2026-12-05" }).problems.map((p) => p.at);
+  // What add_from_words leaves when the words gave no numbers: $0 packages, a $0 extra, "…" in the cancel wording.
+  assert.deepEqual(
+    gaps([
+      { kind: "lines", id: "price", items: [{ id: "price-1", text: "Simple", qty: 1, unitCents: 0, kind: "choice", group: "P", on: true }, { id: "price-2", text: "Full", qty: 1, unitCents: 0, kind: "choice", group: "P" }] },
+      { kind: "lines", id: "extras", items: [{ id: "extras-1", text: "Add-on", qty: 1, unitCents: 0, kind: "optional" }] },
+      { kind: "text", id: "cancel", text: "… days or more before: …% refunded." },
+    ]),
+    ["price", "extras", "cancel"],
+  );
+  // A free choice beside priced ones is fine; so is a priced optional line.
+  assert.deepEqual(
+    gaps([
+      { kind: "lines", id: "price", items: [{ id: "std", text: "Standard", qty: 1, unitCents: 0, kind: "choice", group: "P", on: true }, { id: "pro", text: "Premium", qty: 1, unitCents: 120000, kind: "choice", group: "P" }, { id: "x", text: "Album", qty: 1, unitCents: 45000, kind: "optional" }, { id: "free", text: "Free consult", qty: 1, unitCents: 0, kind: "optional" }] },
+    ]),
+    ["free"],
+  );
+});

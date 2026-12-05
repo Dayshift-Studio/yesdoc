@@ -175,6 +175,25 @@ export function applyMoves(draft: DraftInput, moves: unknown): { draft: DraftInp
   return { draft: next, touched: [...touched] };
 }
 
+/** What a client would read as unfinished: a "…" left where a number or word
+ * goes, a lines part where nothing has a price yet, or an optional line at
+ * $0.00. A draft with any of these is not ready to propose. */
+function gapsIn(parts: unknown[]): Problem[] {
+  const out: Problem[] = [];
+  const strings = (value: unknown): string[] =>
+    typeof value === "string" ? [value] : Array.isArray(value) ? value.flatMap(strings) : isRec(value) ? Object.values(value).flatMap(strings) : [];
+  for (const part of parts) {
+    if (!isRec(part)) continue;
+    const id = idOf(part) ?? "a part";
+    if (strings(part).some((text) => text.includes("…"))) out.push({ at: id, problem: `Has a gap ("…") still to fill in. Set the missing number or words.` });
+    if (part.kind !== "lines" || !Array.isArray(part.items)) continue;
+    const items = part.items.filter(isRec);
+    if (items.length && items.every((item) => item.unitCents === 0)) out.push({ at: id, problem: "Nothing here has a price yet: every line is $0.00. Set each line's unitCents." });
+    else for (const item of items) if (item.kind === "optional" && item.unitCents === 0) out.push({ at: String(item.id ?? id), problem: "An optional line at $0.00 changes nothing for the client. Set its unitCents, or make it a part of the text." });
+  }
+  return out;
+}
+
 /** The draft filled out enough to draw, with what is still missing. A
  * missing date is not: it takes `defaults.date`. Parts
  * that are wrong are left out of what is drawn and named in the problems,
@@ -199,7 +218,7 @@ export function draftShape(draft: DraftInput, defaults: { date: string; id?: str
   const covered = new Set(missing.map((p) => p.at));
   // Without a date of its own, it takes the default (the day it is proposed).
   if (!draft.date) covered.add("date");
-  const all = [...missing, ...problems.filter((p) => !covered.has(p.at.split(/[.[]/)[0]!))];
+  const all = [...missing, ...problems.filter((p) => !covered.has(p.at.split(/[.[]/)[0]!)), ...gapsIn(parts)];
 
   // To draw it: placeholders where something is missing, and only the parts that check.
   const filled: Rec = {
