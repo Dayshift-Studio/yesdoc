@@ -956,7 +956,8 @@ test("the connector: an assistant reads and proposes over MCP, and only a person
   const proposed = await tool("propose_document", { document: about.sample, note: "Drafted from the call notes" });
   assert.equal(proposed.structuredContent.sent, false);
   assert.equal(proposed.structuredContent.preview.reviewUrl, proposed.structuredContent.reviewUrl);
-  assert.match(proposed.structuredContent.preview.status, /^Not sent\./);
+  // The card opens straight on the agreement: no reassurance line above it.
+  assert.equal(proposed.structuredContent.preview.status, undefined);
   const reviewUrl: string = proposed.structuredContent.reviewUrl;
   assert.match(reviewUrl, new RegExp(`^${base}/business/proposed/[\\w-]{22}$`));
   assert.equal(mailer.sent.length, 0);
@@ -970,7 +971,7 @@ test("the connector: an assistant reads and proposes over MCP, and only a person
   await signIn();
   assert.match(await (await get("/business", "business")).text(), /Waiting for you/);
   let page = await (await get(reviewPath, "business")).text();
-  assert.match(page, /Not sent yet\./);
+  assert.doesNotMatch(page, /Not sent|Nothing has been sent/);
   assert.match(page, /Drafted from the call notes/);
   assert.match(page, /The client answers/);
   assert.match(page, /Send to the client/);
@@ -1034,7 +1035,7 @@ test("the connector: an assistant reads and proposes over MCP, and only a person
   review = new URL(change.structuredContent.reviewUrl).pathname;
   assert.match(await (await get(review, "business")).text(), /Send the change order/);
   assert.equal((await post(`${review}/dismiss`, {}, "business")).headers.get("location"), "/business");
-  assert.match(await (await get(review, "business")).text(), /Dismissed, nothing was sent\./);
+  assert.match(await (await get(review, "business")).text(), /Dismissed\./);
   assert.equal((await service.state(docId)).change, undefined);
   change = await tool("propose_revision", { documentId: docId, document: revised, note: "Floor plan added" });
   assert.match((await post(`${new URL(change.structuredContent.reviewUrl).pathname}/send`, {}, "business")).headers.get("location")!, /did=proposed-mailed/);
@@ -1219,7 +1220,7 @@ test("an assistant connects by OAuth and then speaks for the business that allow
   const page = await consent.text();
   assert.match(page, /<strong>Claude<\/strong> is asking/);
   assert.match(page, /dana@example\.com/);
-  assert.match(page, /It cannot send anything to a client/);
+  assert.match(page, /for you to review/);
   assert.match(consent.headers.get("content-security-policy")!, /form-action 'self';/);
 
   // A request for an address the assistant never registered is not sent anywhere.

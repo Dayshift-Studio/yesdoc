@@ -903,7 +903,7 @@ const SCRIPT = `
       var said = v.closed
         ? ""
         : v.sender
-          ? "This is what your client sees. Try their choices here: nothing is kept, and nothing is answered for them."
+          ? "This is what your client sees. Try their choices here."
           : (left ? left + (left === 1 ? " question" : " questions") + " left to answer." : "Every question is answered.") + ticks + " You sign on your own page, with a code sent to you.";
       foot.appendChild(el("span", "soft", said));
       if (canOpen) foot.appendChild(opener(v.closed ? "Open the page" : v.sender ? "Open the client's page like this" : left ? "Open the page with these answers" : "Continue to sign"));

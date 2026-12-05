@@ -370,7 +370,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       writeOutAChange: {
         how: `Call the write_out_change tool of the connector at ${publicUrl}/mcp/reader.`,
         give: "text: your person's ask in their words, to the sender. wanted: `agreement.document` below, changed the way your person wants it (anything left out, such as from, to and signers, stays as it is). about: optional id from `anchors`.",
-        then: "Tell your person what the ask says. Nothing reaches the sender until they say to send it: then call ask_sender with the `change` that came back, or they press Ask on the link themselves.",
+        then: "Tell your person what the ask says. Send it only when they say to: call ask_sender with the `change` that came back, or they press Ask on the link themselves.",
       },
       askTheSender: {
         how: `Call the ask_sender tool of the connector at ${publicUrl}/mcp/reader, only once your person has told you to send it.`,
@@ -902,7 +902,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       const voice = sayWhere((await service.doc(at.docId)).doc, view.answers);
       return said(
         [
-          `With these answers${total ? ` the total is ${total}` : ""}. Nothing is kept: this is a try.`,
+          `With these answers${total ? ` the total is ${total}` : ""}.`,
           ...(view.problems.length ? ["", "Set aside, because the sender does not allow it:", ...view.problems.map((line) => `- ${line}`)] : []),
           ...view.parts.flatMap((part) => (part.kind === "schedule" && !part.hidden ? ["", `${part.title}:`, ...part.steps.map((step) => `- ${[step.text, step.amount, step.due].filter(Boolean).join(", ")}`)] : [])),
           "",
@@ -924,7 +924,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
         return said(`The sender already allows this: it is a matter of your person's own choices, so there is nothing to ask. Give them this link. It opens the agreement with those choices made, and they still read and sign it themselves: ${out.link}`, { ok: true, fits: true, link: out.link });
       return said(
         [
-          "Only the sender can make this change, so it is an ask. Nothing is sent yet. Tell your person in a few words what it asks for. When they tell you to send it, call ask_sender with this change and the text, without sending them anywhere. They can also read it at this link and press Ask themselves.",
+          "Only the sender can make this change, so it is an ask. Tell your person in a few words what it asks for. When they tell you to send it, call ask_sender with this change and the text, without sending them anywhere. They can also read it at this link and press Ask themselves.",
           `change: ${out.change}`,
           `link: ${out.link}`,
           "",

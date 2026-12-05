@@ -255,7 +255,7 @@ export function confirmSend(o: { input: Pick<Doc, "title" | "from" | "to" | "sig
   const asks = o.input.parts.filter((part) => part.kind !== "heading" && part.kind !== "text" && part.kind !== "notice").length;
   return html`<section class="card narrow">
     <h1>Send “${o.input.title}”?</h1>
-    <p>This document was written for you and names you, ${o.input.from.name}, as the sender. Nothing has been sent yet.</p>
+    <p>This document was written for you and names you, ${o.input.from.name}, as the sender.</p>
     <dl class="facts">
       <dt>To</dt><dd>${o.input.to.name}</dd>
       <dt>Signs</dt><dd>${o.input.signers.map((one) => `${one.name}, with a one-time code sent to ${one.email}`).join("; ")}</dd>
@@ -302,7 +302,7 @@ export function tryIt(o: { text: string; email: string; problems?: Problem[]; er
         <input type="email" name="email" value="${o.email}" autocomplete="email" required></label>
       <p><button>Send it to me to sign</button></p>
     </form>
-    <p class="hint">Only you get it. Nothing goes to anyone else, whatever names are in it.</p>
+    <p class="hint">It goes only to you, whatever names are in it.</p>
   </section>`;
 }
 
@@ -333,7 +333,7 @@ export function signIn(
   const c = options.connecting;
   const heading = c ? html`Connect ${c.name} to YesDoc` : options.sending ? "Confirm your email to send" : "Sign in to YesDoc";
   const sub = c
-    ? html`<p class="sub">${c.name} will be able to read your agreements and write new ones for you to send. It can't send anything itself. Your email is your account: there's no password, and the first time makes one.</p>`
+    ? html`<p class="sub">${c.name} will be able to read your agreements and write new ones for you to send. Your email is your account: there's no password, and the first time makes one.</p>`
     : options.sending
       ? html`<p class="sub">Your email is your account: there's no password, and the first time makes one. Then you're back to send it.</p>`
       : html`<p class="sub">Your agreements, and everything that happens after they're signed.</p>`;
@@ -435,7 +435,6 @@ export function connectAssistant(options: { name: string; backTo: string; as?: s
       <li>read your documents and where each one stands</li>
       <li>write new documents, revisions and change orders for you to review</li>
     </ul>
-    <p>It cannot send anything to a client. Whatever it writes waits here until you review it and press Send.</p>
     <p class="hint">You will be sent back to <strong>${options.backTo}</strong>. Only allow this if you started it from your own assistant. You can disconnect it from your documents page at any time.</p>
     <form method="post" action="/oauth/authorize">
       ${options.fields.map(([name, value]) => html`<input type="hidden" name="${name}" value="${value}">`)}
@@ -448,7 +447,7 @@ export function connectAssistant(options: { name: string; backTo: string; as?: s
 export function connectGuest(options: { name: string; backTo: string; fields: [string, string][] }): Html {
   return html`<section class="card narrow auth">
     <h1>Connect ${options.name} to YesDoc</h1>
-    <p class="sub">${options.name} will build agreements with you, live beside the chat. It can't send anything: you press Send yourself.</p>
+    <p class="sub">${options.name} will build agreements with you, live beside the chat.</p>
     <form method="post" action="/oauth/authorize">
       ${options.fields.map(([name, value]) => html`<input type="hidden" name="${name}" value="${value}">`)}
       <p><button class="wide" name="answer" value="guest">Connect ${options.name}</button></p>
@@ -519,7 +518,7 @@ export function businessList(rows: ListRow[], broken: number, waiting: WaitingRo
       waiting.length
         ? html`<section class="waiting-list" aria-labelledby="waiting-h">
             <h2 id="waiting-h"><span class="mark">Waiting for you</span> <span class="count">${waiting.length}</span></h2>
-            <p class="hint">Your AI wrote these. Nothing goes to a client until you read it and press Send.</p>
+            <p class="hint">Your AI wrote these, ready for you to read and send.</p>
             <ul class="rows">
               ${waiting.map(
                 (row) => html`<li><a class="row" href="/business/proposed/${row.id}">
@@ -535,7 +534,7 @@ export function businessList(rows: ListRow[], broken: number, waiting: WaitingRo
       rows.length === 0
         ? html`<section class="empty">
             <h2>Start your first agreement</h2>
-            <p>One live link your client reads, answers and signs, in a browser or in their own AI. However you start, you build it as a live draft and nothing goes out until you press Send.</p>
+            <p>One live link your client reads, answers and signs, in a browser or in their own AI. However you start, it's a live draft you watch come together.</p>
             ${starts()}
           </section>`
         : html`<nav class="tabs" aria-label="Show">${tab("", "All", rows.length)}${tab("out", "Out for signing", out.length)}${tab("signed", "Signed", signed.length)}</nav>
@@ -557,7 +556,7 @@ export function businessList(rows: ListRow[], broken: number, waiting: WaitingRo
         ? html`<section class="connect" id="connect" aria-labelledby="connect-h">
             <div class="connect-text">
               <h2 id="connect-h">Connect your AI</h2>
-              <p>Add YesDoc as a connector in Claude, ChatGPT or any AI or agent you use. It builds agreements, revisions and change orders as live drafts you watch beside the chat, and reads where each one stands. It can't send anything: you press Send.</p>
+              <p>Add YesDoc as a connector in Claude, ChatGPT or any AI or agent you use. It builds agreements, revisions and change orders as live drafts you watch beside the chat, and reads where each one stands.</p>
             </div>
             ${notice("ok", assistants.done ? "Disconnected. That assistant can no longer read or write here." : null)}
             <div class="connect-address">
@@ -579,7 +578,7 @@ export function businessList(rows: ListRow[], broken: number, waiting: WaitingRo
           </section>`
         : ""
     }
-    ${connector && !assistants ? html`<p class="hint">The connector is on: an assistant holding the connector key can read these documents and propose new ones at <code>/mcp</code>. It cannot send.</p>` : ""}`;
+    ${connector && !assistants ? html`<p class="hint">The connector is on: an assistant holding the connector key can read these documents and propose new ones at <code>/mcp</code>.</p>` : ""}`;
 }
 
 /** A document as its sender wrote it, to read before sending: what the
@@ -670,7 +669,7 @@ export function proposedPage(options: {
   return html`<a class="back" href="${proposal.docId ? `/business/d/${proposal.docId}` : "/business"}">${backArrow} ${proposal.docId ? "The agreement it changes" : "Agreements"}</a>
     <header class="page-head slim">
       <div>
-        <p class="eyebrow"><span class="pill ${proposal.status === "waiting" ? "waiting" : proposal.status === "sent" ? "signed" : "open"}">${{ waiting: "Waiting for you", sent: "Sent", dismissed: "Dismissed" }[proposal.status]}</span><span>Your AI proposed ${what} ${ago(proposal.at)}${waiting ? html`. Not sent yet${proposal.kind === "change" ? ": the signed version stands until the client signs the change" : ""}. ${options.mails ? "Send emails the client their link." : "Send gives you the link to share."}` : proposal.status === "dismissed" ? ". Dismissed, nothing was sent." : ""}</span></p>
+        <p class="eyebrow"><span class="pill ${proposal.status === "waiting" ? "waiting" : proposal.status === "sent" ? "signed" : "open"}">${{ waiting: "Waiting for you", sent: "Sent", dismissed: "Dismissed" }[proposal.status]}</span><span>Your AI proposed ${what} ${ago(proposal.at)}${waiting && proposal.kind === "change" ? ". The signed version stands until the client signs the change." : proposal.status === "dismissed" ? ". Dismissed." : ""}</span></p>
         <h1>${proposal.input.title}</h1>
       </div>
       ${
@@ -1014,7 +1013,7 @@ const hasLines = (doc: { parts: { kind: string }[] }) => doc.parts.some((part) =
 export function buildStart(o: { mcpUrl?: string; studio: boolean }): Html {
   return html`<section class="build-start">
     <h1>What are we putting <mark>in writing?</mark></h1>
-    <p class="sub">Say who it's between and what's agreed. The agreement assembles as a live draft while you talk: prices, choices your client can pick, payments and dates. Nothing goes out until you read it and press Send.</p>
+    <p class="sub">Say who it's between and what's agreed. The agreement assembles as a live draft while you talk: prices, choices your client can pick, payments and dates.</p>
     <div class="build-ways">
       ${
         o.mcpUrl
@@ -1093,7 +1092,7 @@ export function buildPage(o: { id: string; title?: string; chat: { role: "person
               <textarea id="say-text" name="text" rows="1" maxlength="4000" required placeholder="Describe it, or ask for a change"></textarea>
               <button aria-label="Send"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 16V4M4.5 9.5 10 4l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
             </form>
-            <p class="composer-note">It only edits this draft. Nothing goes out until you review it and press Send.</p>`
+`
           : html`<p class="msg-error">This install has no model for the chat yet (AI_GATEWAY_API_KEY). You can still build this draft from your own AI.</p>`
       }
     </section>
@@ -1120,7 +1119,7 @@ export function draftStatus(o: { id: string; rev: number; problems: Problem[]; p
   // Inside YesDoc's own chat the bar above says all this; the section stays for draft.js to read.
   if (o.framed) return html`<section class="live-draft" data-draft="${o.id}" data-rev="${o.rev}" hidden></section>`;
   return html`<section class="notice info live-draft" data-draft="${o.id}" data-rev="${o.rev}" aria-live="polite">
-    <p><strong><span class="live-dot" aria-hidden="true"></span> Live draft.</strong> This page redraws as your AI edits it. Try the choices: your AI sees what you pick. Nothing goes to anyone until you press Send.</p>
+    <p><strong><span class="live-dot" aria-hidden="true"></span> Live draft</strong></p>
     ${
       o.send?.sentDocId
         ? html`<p>Sent to ${o.send.to}. <a href="/business/d/${o.send.sentDocId}">See where it stands</a>.</p>`
@@ -1399,7 +1398,7 @@ export function livePage(options: {
                 ? html`<strong>Everything is answered.</strong> `
                 : html`<strong>${todo} ${todo === 1 ? "thing" : "things"} left to answer</strong> before you can continue. `
           }</p>
-          <p>${canPick && asks === 0 ? "Happy with your choices? " : ""}You sign right here, on this page, and you can change an answer until you do. Nothing is signed until you enter a code and sign.</p>
+          <p>${canPick && asks === 0 ? "Happy with your choices? " : ""}You sign right here, on this page, and you can change an answer until you do.</p>
         </div>
         <button formmethod="post" formaction="/d/${state.docId}/freeze">Continue to sign</button>
       </div>`

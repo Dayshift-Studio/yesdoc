@@ -1997,7 +1997,7 @@ export function createApp(options: AppOptions) {
             "Read it over and send it here:",
             confirmUrl,
             "",
-            `Nothing is sent until you do. The link works for ${OPEN_SEND_HOURS} hours.`,
+            `The link works for ${OPEN_SEND_HOURS} hours.`,
             "",
             "If you did not ask for this, ignore this email and nothing will happen.",
           ].join("\n"),
