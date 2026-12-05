@@ -142,7 +142,6 @@ ${options.index ? html`<link rel="alternate" type="text/markdown" href="/llms.tx
 ${options.goTo ? html`<meta http-equiv="refresh" content="0;url=${options.goTo}">` : ""}
 <title>${options.title} · yesdoc</title>
 <link rel="preload" href="/static/bricolage.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/static/martianmono.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/style.css">
 ${app ? html`<link rel="stylesheet" href="/static/app.css">` : ""}
 ${options.brand ? html`<link rel="stylesheet" href="/brand/${options.brand}.css">` : ""}
