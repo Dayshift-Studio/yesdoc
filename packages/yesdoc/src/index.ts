@@ -23,7 +23,7 @@ export type Draft = Omit<Doc, "id" | "yesdoc"> & { id?: string; yesdoc?: 1 };
 
 export type SendResult =
   /** Sent. To the sender's own address this happens at once. */
-  | { status: "sent"; page: string; data: string; statusUrl?: string; sentTo?: string; say?: string }
+  | { status: "sent"; page: string; data: string; statusUrl?: string; sentTo?: string; mailed?: boolean; say?: string }
   /** Waiting for the sender to confirm from their inbox before the signer hears anything. */
   | { status: "awaiting_sender"; confirmSentTo: string; statusUrl: string; expiresAt: string }
   /** Nothing was sent: fix these and send again. */
@@ -32,7 +32,7 @@ export type SendResult =
   | { status: "refused"; httpStatus: number; error: string };
 
 export type SendStatus =
-  | { status: "sent"; page: string; data: string }
+  | { status: "sent"; page: string; data: string; mailed?: boolean | null }
   | { status: "awaiting_sender"; confirmSentTo: string; expiresAt: string }
   | { status: "gone"; error: string };
 
@@ -63,7 +63,8 @@ export function toSelf<T extends object>(draft: T, email: string): T {
 
 /** A link that opens the draft on the install's try page, where a person adds their email and gets it to sign. For chats that can only write text. */
 export function tryLink(draft: unknown, base: string = DEFAULT_BASE): string {
-  return `${trim(base)}/try?d=${encodeURIComponent(JSON.stringify(draft))}`;
+  const document = draft && typeof draft === "object" && !Array.isArray(draft) ? { yesdoc: 1, ...draft } : draft;
+  return `${trim(base)}/try?d=${encodeURIComponent(JSON.stringify(document))}`;
 }
 
 /** A client for one install. */
@@ -91,7 +92,7 @@ export function createClient(options: ClientOptions = {}) {
       const res = await go(`${base}/api/send`, {
         method: "POST",
         headers: { "content-type": "application/json", accept: "application/json" },
-        body: JSON.stringify({ document: draft }),
+        body: JSON.stringify({ document: { ...draft, yesdoc: draft.yesdoc ?? 1 } }),
       });
       const body = await bodyOf(res);
       if (res.status === 400 && Array.isArray(body.problems)) return { status: "problems", problems: body.problems as Problem[] };
@@ -101,7 +102,10 @@ export function createClient(options: ClientOptions = {}) {
 
     /** Where a send stands, from the `statusUrl` that `send` gave back. */
     async status(statusUrl: string): Promise<SendStatus> {
-      const { body } = await getJson(statusUrl);
+      const { httpStatus, body } = await getJson(statusUrl);
+      if (!(httpStatus === 200 && (body.status === "sent" || body.status === "awaiting_sender")) && !(httpStatus === 404 && body.status === "gone")) {
+        throw new Error(String(body.error ?? `Could not read this send's status (HTTP ${httpStatus}).`));
+      }
       return body as unknown as SendStatus;
     },
 

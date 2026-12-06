@@ -61,6 +61,9 @@ export type SealRecord = {
   sealedAt: string;
 };
 
+/** The durable record that must become visible with its audit event. */
+export type EventRecord = { version: StoredVersion } | { seal: SealRecord; consume?: Pick<Challenge, "id" | "codeHash"> };
+
 export interface Store {
   /** Stores a frozen version. Storing the same version again is a no-op;
    * storing different bytes under the same number throws VersionConflict. */
@@ -70,6 +73,11 @@ export interface Store {
   /** Adds `line` only if the document's log head is still `expectedHead`
    * (GENESIS for an empty log). Throws LogConflict otherwise. Atomic. */
   appendEvent(docId: string, line: LogLine, expectedHead: string): Promise<void>;
+  /** Commits the line (only on line.prev) and its record in one transaction.
+   * For a signature, consume identifies a previously checked code. If it is
+   * no longer usable, returns false without changing the log or the seal.
+   * Stores providing this method must support deferUse in consumeChallenge. */
+  commitEvent?(line: LogLine, record: EventRecord): Promise<boolean>;
   /** The whole log of a document, oldest first. */
   readLog(docId: string): Promise<LogLine[]>;
   /** The newest line, or undefined for an empty log. */
@@ -81,8 +89,9 @@ export interface Store {
 
   /** Stores a new code. Throws if the id is taken. */
   createChallenge(challenge: Omit<Challenge, "tries">): Promise<void>;
-  /** Counts a try and, if `codeHash` matches, marks the code used. Atomic. */
-  consumeChallenge(id: string, codeHash: string, now: number): Promise<ConsumeResult>;
+  /** Counts wrong tries and consumes a correct code atomically. With deferUse,
+   * leave a correct code available until the signature's commitEvent. */
+  consumeChallenge(id: string, codeHash: string, now: number, deferUse?: boolean): Promise<ConsumeResult>;
 
   recordSeal(seal: SealRecord): Promise<void>;
   findSealByHash(sha256: string): Promise<SealRecord | undefined>;

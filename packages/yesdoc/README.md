@@ -12,7 +12,7 @@ npx yesdoc check agreement.json              # what to fix, or "Ready to send."
 npx yesdoc send agreement.json --to-me you@example.com
 ```
 
-The last line sends it to your own inbox at once. Open it, answer it and sign it as the client would.
+The last command prints the agreement link and reports whether the mailer accepted the email. Open the link, answer the questions and sign as the client would.
 
 ## Commands
 

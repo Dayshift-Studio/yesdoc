@@ -49,7 +49,7 @@ export type AgreementView = {
   /** The reader's page with these answers made. */
   signUrl: string;
   /** Set when the reader can sign right here, in the card: the revision they are reading. */
-  sign?: { rev: number };
+  sign?: { rev: number; locked?: true };
   /** Set only on the front page's sample: the card ticks the statements for the viewer, who has nothing to read. */
   demoFill?: true;
   /** Once signed: the signature as drawn, shown at the foot of the agreement. Strokes in the pad's 1000 x 300 box. */
@@ -77,7 +77,7 @@ export type ViewPart = Hidden &
   );
 
 /** The view of a document for these answers, from the server's own preview. */
-export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; notes?: AgreementView["notes"]; problems: Problem[]; link: string; signUrl: string; closed?: string; agent?: string; sign?: { rev: number }; demoFill?: true; signedBy?: AgreementView["signedBy"]; pdfUrl?: string; look?: BrandLook }): AgreementView {
+export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; notes?: AgreementView["notes"]; problems: Problem[]; link: string; signUrl: string; closed?: string; agent?: string; sign?: AgreementView["sign"]; demoFill?: true; signedBy?: AgreementView["signedBy"]; pdfUrl?: string; look?: BrandLook }): AgreementView {
   const { doc, shown, answers } = o;
   const cash = (cents: number) => money(cents, doc.currency);
   const drawn = new Map(shown.parts.map((part) => [part.id, part]));
@@ -307,6 +307,7 @@ const SCRIPT = `
   var nextId = 1;
   var view = null;
   var asking = 0;
+  var pendingAnswers = null;
   // Held by the card alone: the pass that lets it ask to sign, the statements ticked, and the signing under way.
   var pass = null;
   var acks = {};
@@ -320,21 +321,25 @@ const SCRIPT = `
   // never answers is told to the person instead of leaving the card stuck.
   var direct = null;
   function viaHost(name, args) {
-    if (window.openai && typeof window.openai.callTool === "function") return Promise.resolve(window.openai.callTool(name, args));
     return new Promise(function (resolve, reject) {
       var late = setTimeout(function () { reject(new Error("Your chat app did not answer.")); }, 20000);
-      request("tools/call", { name: name, arguments: args }).then(function (reply) {
+      var call = window.openai && typeof window.openai.callTool === "function"
+        ? Promise.resolve().then(function () { return window.openai.callTool(name, args); })
+        : request("tools/call", { name: name, arguments: args }).then(function (reply) {
+          if (reply.result) return reply.result;
+          throw new Error((reply.error && reply.error.message) || "Your chat app would not pass that on.");
+        });
+      call.then(resolve, reject).finally(function () {
         clearTimeout(late);
-        if (reply.result) resolve(reply.result);
-        else reject(new Error((reply.error && reply.error.message) || "Your chat app would not pass that on."));
       });
     });
   }
-  function viaServer(name, args) {
+  function serverRequest(method, params) {
     return fetch(new URL(view.link).origin + "/mcp/reader", {
       method: "POST",
+      signal: AbortSignal.timeout(20000),
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: nextId++, method: "tools/call", params: { name: name, arguments: args } })
+      body: JSON.stringify({ jsonrpc: "2.0", id: nextId++, method: method, params: params })
     }).then(function (response) { return response.json(); }).then(function (reply) {
       if (!reply || !reply.result) throw new Error((reply && reply.error && reply.error.message) || "That did not work.");
       return reply.result;
@@ -342,14 +347,15 @@ const SCRIPT = `
   }
   function callTool(name, args) {
     var straight = direct !== false && view && !view.sender && typeof fetch === "function" && /^https?:\\/\\//.test(view.link);
-    var call = straight
-      ? viaServer(name, args).then(function (result) { direct = true; return result; }, function (problem) {
-          // It worked before, so this is the network, not the frame: say so rather than send it twice.
-          if (direct === true) throw problem;
-          direct = false;
-          return viaHost(name, args);
-        })
-      : viaHost(name, args);
+    function serverTool() { return serverRequest("tools/call", { name: name, arguments: args }); }
+    function hostTool() { direct = false; return viaHost(name, args); }
+    var call;
+    if (!straight) call = viaHost(name, args);
+    else if (direct === true) call = serverTool();
+    else if (name === "try_answers") call = serverTool().then(function (result) { direct = true; return result; }, hostTool);
+    // On the first write, test the connection with a ping. Losing the reply
+    // to a signature or code request must never send it a second time.
+    else call = serverRequest("ping", {}).then(function () { direct = true; return serverTool(); }, hostTool);
     return call.then(function (result) {
       keep(result && result._meta);
       return result || {};
@@ -408,7 +414,7 @@ const SCRIPT = `
   }
   /** The answers, with one changed. */
   function answer(kind, id, value) {
-    var next = JSON.parse(JSON.stringify(view.answers || {}));
+    var next = JSON.parse(JSON.stringify(pendingAnswers || view.answers || {}));
     next[kind] = next[kind] || {};
     if (value === undefined) delete next[kind][id];
     else next[kind][id] = value;
@@ -416,15 +422,19 @@ const SCRIPT = `
   }
   function send(answers) {
     var mine = ++asking;
+    pendingAnswers = answers;
     root.classList.add("busy");
+    root.querySelectorAll(".foot button").forEach(function (button) { button.disabled = true; });
     callTool("try_answers", { link: view.link, answers: answers }).then(function (result) {
       if (mine !== asking) return;
+      pendingAnswers = null;
       root.classList.remove("busy");
       var data = result && result.structuredContent;
       if (data && data.view) draw(data.view);
       else fail(result && result.isError ? wordsOf(result) : "That answer did not go through. Try again, or open the page.");
     }, function (problem) {
       if (mine !== asking) return;
+      pendingAnswers = null;
       root.classList.remove("busy");
       fail(((problem && problem.message) || "That answer did not go through.") + " Try again, or open the page.");
     });
@@ -467,9 +477,10 @@ const SCRIPT = `
     var wrap = el("span", "detail soft");
     var box = input("number", "qty." + item.id, item.qty.value);
     box.className = "qty";
+    box.setAttribute("aria-label", "Quantity for " + item.text);
     box.min = item.qty.min;
     box.max = item.qty.max;
-    box.addEventListener("change", function () {
+    editField(box, function () {
       var n = Number(box.value);
       if (box.value !== "" && n >= item.qty.min && n <= item.qty.max && Math.floor(n) === n) answer("qty", item.id, n);
     });
@@ -538,15 +549,23 @@ const SCRIPT = `
       return box;
     }
     var field = input(part.type === "number" ? "number" : part.type === "date" ? "date" : "text", "field." + part.id, part.value);
+    field.setAttribute("aria-label", part.ask);
     if (part.min !== undefined) field.min = part.min;
     if (part.max !== undefined) field.max = part.max;
     if (part.maxLength) field.maxLength = part.maxLength;
-    field.addEventListener("change", function () {
+    editField(field, function () {
       var raw = field.value.trim();
       answer("field", part.id, raw === "" ? undefined : part.type === "number" ? Number(raw) : raw);
     });
     box.appendChild(field);
     return box;
+  }
+  function editField(field, commit) {
+    field.addEventListener("input", function () { field.dataset.editing = "1"; });
+    field.addEventListener("change", function () { delete field.dataset.editing; commit(); });
+    field.addEventListener("blur", function () {
+      if (field.dataset.editing) { delete field.dataset.editing; commit(); }
+    });
   }
   function schedule(part) {
     var box = el("div");
@@ -564,19 +583,33 @@ const SCRIPT = `
   }
   /** Sign here: the answers and ticks become the version to sign. */
   function begin() {
+    if (pendingAnswers || root.inert) return;
+    var reading = view;
     var answers = JSON.parse(JSON.stringify(view.answers || {}));
     answers.ack = {};
     view.parts.forEach(function (part) { if (part.kind === "ack" && !part.hidden && acks[part.id]) answers.ack[part.id] = true; });
-    root.classList.add("busy");
+    sending(true);
     callTool("card_start_signing", { link: view.link, pass: pass, rev: view.sign.rev, answers: answers }).then(function (result) {
-      root.classList.remove("busy");
+      sending(false);
+      if (view !== reading) return;
       var data = result.structuredContent;
-      if (result.isError || !data || !data.signing) { thanks = ""; return fail(wordsOf(result)); }
-      signing = { n: data.signing.n, consent: data.signing.consent, signers: data.signing.signers || [], signer: "", name: "", agree: false, strokes: [], code: "", error: "" };
+      if (result.isError || !data || !data.signing) {
+        if (data && data.code === "review_frozen" && data.view) {
+          acks = {};
+          thanks = wordsOf(result);
+          draw(data.view);
+          thanks = "";
+          return;
+        }
+        if (refreshSigning(result)) return;
+        thanks = ""; return fail(wordsOf(result));
+      }
+      thanks = "";
+      signing = { n: data.signing.n, consent: data.signing.consent, pdf: data.signing.pdf, signers: data.signing.signers || [], signer: "", name: "", agree: false, strokes: [], code: "", error: "" };
       if (signing.signers.length === 1) signing.signer = signing.signers[0].id;
-      draw(view);
+      draw(data.signing.view || view);
       if (data.signing.fill) fillSigning(signing, data.signing.fill);
-    }, function () { root.classList.remove("busy"); fail("That did not work. Try again, or open the page."); });
+    }, function () { sending(false); fail("That did not work. Try again, or open the page."); });
   }
   // The front page's sample only: the card types the name, draws a signature
   // and asks for the code by itself, so the viewer just watches and presses Sign.
@@ -617,20 +650,39 @@ const SCRIPT = `
     draw(view);
     if (!signing) thanks = "";
   }
+  function sending(on) {
+    root.inert = on;
+    root.setAttribute("aria-busy", String(on));
+    root.classList.toggle("busy", on);
+  }
+  function refreshSigning(result) {
+    var data = result && result.structuredContent;
+    if (!data || !/^(revised|not_frozen|superseded|code_superseded|signed|signing_started|already_signed)$/.test(data.code || "")) return false;
+    signing = null;
+    acks = {};
+    thanks = wordsOf(result) + " Review the agreement again before signing.";
+    draw(view);
+    send({});
+    return true;
+  }
   function sendCode() {
+    if (root.inert) return;
     if (signing.signers.length > 1 && !signing.signer) return fail("Say who is signing.");
-    root.classList.add("busy");
+    var which = signing;
+    sending(true);
     callTool("card_send_code", { link: view.link, pass: pass, n: signing.n, signer: signing.signer || undefined }).then(function (result) {
-      root.classList.remove("busy");
+      sending(false);
+      if (signing !== which) return;
       var data = result.structuredContent;
-      if (result.isError || !data || !data.challenge) return fail(wordsOf(result));
+      if (result.isError || !data || !data.challenge) { if (!refreshSigning(result)) fail(wordsOf(result)); return; }
       signing.challenge = data.challenge;
+      signing.code = "";
       signing.sentTo = data.sentTo;
       signing.demoCode = data.demoCode;
       signing.error = "";
       draw(view);
       if (signing.demoCode) fillDemoCode(signing, String(signing.demoCode));
-    }, function () { root.classList.remove("busy"); fail("The code could not be sent. Try again."); });
+    }, function () { sending(false); fail("The code could not be sent. Try again."); });
   }
   // In demo mode nothing is emailed, so the card types the code in itself, a
   // moment later, the way a phone fills a code from a text.
@@ -646,18 +698,26 @@ const SCRIPT = `
     }, 900);
   }
   function signNow() {
+    if (root.inert) return;
     var points = signing.strokes.reduce(function (sum, stroke) { return sum + stroke.length; }, 0);
     if (!signing.agree) return fail("Tick that you agree before signing.");
     if (!signing.name.trim()) return fail("Type your name.");
     if (points < 2) return fail("Draw your signature in the box.");
     if (!signing.code.trim()) return fail("Type the code from your email.");
-    root.classList.add("busy");
+    var which = signing;
+    sending(true);
     callTool("card_sign", { link: view.link, pass: pass, challenge: signing.challenge, code: signing.code, name: signing.name, mark: signing.strokes, agree: true }).then(function (result) {
-      root.classList.remove("busy");
+      sending(false);
+      if (signing !== which) return;
       var data = result.structuredContent;
       if (result.isError || !data || !data.signed) {
+        if (refreshSigning(result)) return;
         // A code that can no longer be used: back to asking for one.
-        if (data && /^code_(missing|expired|used|locked|superseded)$/.test(data.code || "")) signing.challenge = null;
+        if (data && /^code_(missing|expired|used|locked|unavailable)$/.test(data.code || "")) {
+          signing.challenge = null;
+          signing.code = "";
+          signing.demoCode = "";
+        }
         return fail(wordsOf(result));
       }
       signing = null;
@@ -667,7 +727,7 @@ const SCRIPT = `
       if (!window.openai) request("ui/update-model-context", { content: [{ type: "text", text: "Your person signed this agreement themselves, in the card." }] });
       if (data.view) draw(data.view);
       thanks = "";
-    }, function () { root.classList.remove("busy"); fail("That did not work. Try again."); });
+    }, function () { sending(false); fail("The signature could not be confirmed. Open your agreement page to check its status."); });
   }
   /** The signature as it lands on the signed agreement. */
   function signature(by) {
@@ -751,6 +811,12 @@ const SCRIPT = `
     // On the front page's sample everything fills itself in, so the panel is kept short: name and code side by side, a smaller pad.
     var box = el("div", demoMode ? "signing compact" : "signing");
     if (!demoMode) box.appendChild(el("h2", "", "Sign"));
+    if (signing.pdf) {
+      var pdf = el("button", "plain", "Review PDF · version " + signing.n);
+      pdf.type = "button";
+      pdf.addEventListener("click", function () { openUrl(signing.pdf); });
+      box.appendChild(pdf);
+    }
     var agree = el("label", "agree");
     var tick = input("checkbox", "agree");
     tick.checked = signing.agree;
@@ -775,6 +841,7 @@ const SCRIPT = `
     var who = demoMode ? el("div") : box;
     who.appendChild(el("div", "q", "Your full name"));
     var name = input("text", "name", signing.name);
+    name.setAttribute("aria-label", "Your full name");
     name.maxLength = 200;
     name.autocomplete = "name";
     name.addEventListener("input", function () { signing.name = name.value; });
@@ -784,6 +851,7 @@ const SCRIPT = `
       into.appendChild(el("div", "q", demoMode ? "Code" : "The code we emailed to " + signing.sentTo));
       if (signing.demoCode && !demoMode) into.appendChild(el("p", "soft", "Demo mode: nothing is emailed, so the code fills itself in."));
       var code = input("text", "code", signing.code);
+      code.setAttribute("aria-label", "Code");
       code.inputMode = "numeric";
       code.autocomplete = "one-time-code";
       code.maxLength = 12;
@@ -809,7 +877,7 @@ const SCRIPT = `
     var back = el("button", "plain", "Change my answers");
     back.type = "button";
     back.addEventListener("click", function () { signing = null; draw(view); });
-    go.appendChild(back);
+    if (!view.sign.locked) go.appendChild(back);
     if (signing.challenge) {
       var again = el("button", "plain", "Send a new code");
       again.type = "button";
@@ -830,6 +898,12 @@ const SCRIPT = `
   }
   function draw(v) {
     if (!v || typeof v !== "object" || !Array.isArray(v.parts)) return;
+    var sameRevision = view && view.link === v.link && (view.sign && view.sign.rev) === (v.sign && v.sign.rev);
+    if (!sameRevision) acks = {};
+    // An older preview may arrive while the reader is still typing. Keep the
+    // native control alive until its change is submitted and acknowledged.
+    if (sameRevision && !signing && !v.closed && !(v.sign && v.sign.locked) &&
+        document.activeElement && document.activeElement.dataset.editing) { view = v; return; }
     view = v;
     if (v.demoFill && !demoTicked) {
       demoTicked = true;
@@ -917,8 +991,10 @@ const SCRIPT = `
       block.appendChild(side);
       root.appendChild(block);
     });
-    if (v.closed) {
-      Array.prototype.forEach.call(root.querySelectorAll("input"), function (node) { node.disabled = true; });
+    if (v.closed || (v.sign && v.sign.locked)) {
+      Array.prototype.forEach.call(root.querySelectorAll("input"), function (node) {
+        if (v.closed || !node.name.startsWith("ack.")) node.disabled = true;
+      });
     }
     if (v.closed && v.signedBy && Array.isArray(v.signedBy.mark)) root.appendChild(signature(v.signedBy));
     if (thanks) root.appendChild(el("p", "thanks", thanks));
@@ -929,14 +1005,14 @@ const SCRIPT = `
       var open = el("button", plain ? "plain" : "", label);
       open.type = "button";
       open.addEventListener("click", function () {
-        if (window.openai && typeof window.openai.openExternal === "function") window.openai.openExternal({ href: v.signUrl });
-        else request("ui/open-link", { url: v.signUrl });
+        openUrl(v.signUrl);
       });
       return open;
     }
     if (here() && signing) {
       Array.prototype.forEach.call(root.querySelectorAll("input"), function (node) { node.disabled = true; });
       root.appendChild(signPanel());
+      if (canOpen) foot.appendChild(opener("Open the agreement page", true));
     } else if (here()) {
       var unticked = v.parts.filter(function (part) { return part.kind === "ack" && !part.hidden && !acks[part.id]; }).length;
       var todo = (left ? left + (left === 1 ? " question" : " questions") + " left to answer. " : "") + (unticked ? unticked + (unticked === 1 ? " statement" : " statements") + " left to tick. " : "");
@@ -969,15 +1045,27 @@ const SCRIPT = `
       }
     }
     root.appendChild(foot);
+    if (pendingAnswers) foot.querySelectorAll("button").forEach(function (button) { button.disabled = true; });
     if (focused) {
       var again = root.querySelector('[name="' + focused.replace(/"/g, "") + '"]');
       if (again && again.type !== "radio" && again.type !== "checkbox") again.focus();
     }
     size();
   }
+  function openUrl(url) {
+    if (window.openai && typeof window.openai.openExternal === "function") window.openai.openExternal({ href: url });
+    else request("ui/open-link", { url: url });
+  }
   function result(params) {
-    keep(params && params._meta);
     var data = params && params.structuredContent;
+    // A host may deliver a new preview while a signature is being drawn.
+    // Keep the frozen version pinned, or discard its credentials on a switch.
+    if (signing && data && data.view) {
+      if (!data.view.closed && data.view.link === view.link && data.view.sign && data.view.sign.rev === view.sign.rev) return;
+      signing = null;
+      acks = {};
+    }
+    keep(params && params._meta);
     if (data && data.view) draw(data.view);
   }
   function context(ctx) {

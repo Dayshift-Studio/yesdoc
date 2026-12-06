@@ -28,7 +28,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
-import { answersOf, sayTime, sayWhere, changes, consent, maskEmail, nextSays, stillToSign, YesdocError, type Answers, type BrandLook, type Doc, type Problem, type SigningService } from "@yesdoc/core";
+import { answersOf, sayTime, sayWhere, changes, consent, freezeDoc, maskEmail, nextSays, PickError, previewDoc, stillToSign, YesdocError, type Answers, type BrandLook, type Doc, type DocState, type FrozenDoc, type Problem, type SigningService } from "@yesdoc/core";
 import { aimedAtAssistant, room } from "@yesdoc/schema";
 
 export { aimedAtAssistant };
@@ -495,15 +495,16 @@ export function createReaderNotes(options: ReaderNotesOptions) {
 
   /** The agreement for these answers, as the chat draws it: the server's own
    * totals, what shows, and what is left. Nothing is kept. */
-  async function tried(docId: string, answers: Answers = {}, side: "reader" | "sender" = "reader", key?: string): Promise<AgreementView> {
-    const { doc, state } = await service.doc(docId);
+  async function tried(docId: string, answers: Answers = {}, side: "reader" | "sender" = "reader", key?: string, review?: { doc: Doc; state: DocState; frozen: FrozenDoc }): Promise<AgreementView> {
+    const { doc, state } = review ?? await service.doc(docId);
     const signed = state.status === "signed" && state.signed && !state.change ? state.signed : undefined;
     // Statements to accept are ticked by the person on the page, never here.
     const { ack: _ack, ...given } = answers;
     // Once someone has signed a version, its answers stay as they are for whoever signs next.
     const begun = !signed && state.status === "frozen" && state.version?.signatures.length ? state.version : undefined;
     const fixed = signed ?? begun;
-    const view = await service.preview(docId, fixed ? answersOf(doc, await service.version(docId, fixed.n)) : given);
+    const frozen = review?.frozen ?? (fixed ? await service.version(docId, fixed.n) : undefined);
+    const view = previewDoc(doc, frozen ? answersOf(doc, frozen) : given, frozen?.n ?? state.lastN + 1);
     const ticks = view.todo.filter((p) => p.at.startsWith("ack."));
     // The reader's own notes come along when the private link is what was given.
     const noted = side === "reader" ? await shown(docId, key, doc, state.rev) : undefined;
@@ -521,7 +522,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       ...(noted?.left ? { notes: { ...(noted.summary ? { summary: noted.summary } : {}), at } } : {}),
       link: page ?? `${publicUrl}/d/${docId}`,
       // A form is signed on its own pages, which only the page shows.
-      ...(card && side === "reader" && !signed && !doc.form ? { sign: { rev: state.rev } } : {}),
+      ...(card && side === "reader" && !signed && !doc.form ? { sign: { rev: state.rev, ...(begun ? { locked: true as const } : {}) } } : {}),
       // With notes, the page is opened through the private link, so the notes are beside the parts there too.
       signUrl: signed ? (page ?? `${publicUrl}/d/${docId}`) : page ? answersLink(docId, doc, view.answers).replace(`${publicUrl}/d/${docId}?`, `${page}?`) : answersLink(docId, doc, view.answers),
       ...agentLine(doc, state, side),
@@ -850,18 +851,39 @@ export function createReaderNotes(options: ReaderNotesOptions) {
     if (!card || !passOk(docId, args.pass))
       return refused("Only the agreement card can do this, when the person presses its button. An assistant cannot sign or accept for anyone: the person signs in the card or on their page.", { code: "card_only" });
     if (name === "card_start_signing") {
-      const before = await service.state(docId);
-      let n: number;
-      // Someone already signed this version: the next signer signs it as it reads.
-      if (before.status === "frozen" && before.version?.signatures.length) n = before.version.n;
-      else {
+      const answers = args.answers && typeof args.answers === "object" && !Array.isArray(args.answers) ? (args.answers as Answers) : {};
+      let { doc, state } = await service.doc(docId);
+      const locked = state.status === "frozen" && state.version?.signatures.length;
+      let n = state.version?.n;
+      if (!locked) {
         await card.limit(docId, "frozen");
-        const answers = args.answers && typeof args.answers === "object" && !Array.isArray(args.answers) ? (args.answers as Answers) : {};
         ({ n } = await service.freeze(docId, Number(args.rev), answers));
+        ({ doc, state } = await service.doc(docId));
       }
+      if (n === undefined || state.status !== "frozen" || state.version?.n !== n)
+        throw new YesdocError("superseded", "The agreement changed. Open it again to review the current version.");
       const frozen = await service.version(docId, n);
-      const { version } = await service.state(docId);
-      return said("The version to sign is ready in the card.", { ok: true, signing: { n, consent: consent(frozen), signers: stillToSign(frozen.signers, version!).map((one) => ({ id: one.id, name: one.name })) } });
+      const view = await tried(docId, {}, "reader", at.key, { doc, state, frozen });
+      if (locked) {
+        let sameTerms = false;
+        if (args.rev === state.rev) {
+          try {
+            sameTerms = freezeDoc(doc, answers, n, frozen.change).fingerprint === state.version.fingerprint;
+          } catch (error) {
+            if (!(error instanceof PickError)) throw error;
+          }
+        }
+        if (!sameTerms) return refused("Another signer has signed this version. Review the answers before continuing.", {
+          code: "review_frozen", view,
+        });
+      }
+      return said("The version to sign is ready in the card.", {
+        ok: true,
+        signing: {
+          n, view, pdf: `${publicUrl}/d/${docId}/v/${n}.pdf`, consent: consent(frozen),
+          signers: stillToSign(frozen.signers, state.version).map((one) => ({ id: one.id, name: one.name })),
+        },
+      });
     }
     if (name === "card_send_code") {
       await card.limit(docId, "code.sent");

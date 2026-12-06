@@ -18,7 +18,8 @@
 // message (or a batch) per POST, answered as JSON. There are no sessions and
 // no server-sent events, because no tool here takes long or calls back.
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { FORM_BYTES, changes, checkDoc, money, previewDoc, sayBuilt, spokenMoney, stepSays, ladderSays, refundSays, termSays, whenSays, YesdocError, type Answers, type Doc, type DocInput, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
 
 import { OWNER } from "./accounts.ts";
@@ -26,7 +27,7 @@ import type { DocIndex } from "./docs.ts";
 import { sampleDoc } from "./draft-form.ts";
 import { AGREEMENT_HTML, AGREEMENT_URI, isAgreementUri, type AgreementView } from "./agreement-view.ts";
 import { isPreviewUri, PREVIEW_HTML, PREVIEW_MIME, PREVIEW_URI, type FormView, type Preview } from "./preview-view.ts";
-import { MAX_WAITING, type Proposal, type Proposals } from "./proposals.ts";
+import { matchesDraft, MAX_WAITING, type Proposal, type Proposals } from "./proposals.ts";
 import { draftFrom, MAX_DRAFTS_A_DAY, memoryDrafts, noteOf, type Draft, type Drafts } from "./drafts.ts";
 import { SCREEN_MINUTES, type Screens } from "./screens.ts";
 import { movesFrom, stillToCome, type Sketcher } from "./sketch.ts";
@@ -50,7 +51,7 @@ export type ConnectorOptions = {
   /** Sends a waiting proposal when the person tells their own agent to. "unconfirmed" when the account
    * has no confirmed email yet (a guest), so the first send has to happen on the page. Without it, the
    * agent can only propose. */
-  send?: (proposal: Proposal) => Promise<{ docId: string; did: "sent" | "proposed" | "revised"; mailed: boolean; link: string } | "unconfirmed">;
+  send?: (proposal: Proposal) => Promise<{ docId: string; did: "sent" | "proposed" | "revised"; mailed?: boolean; link: string } | "unconfirmed">;
   /** Reads what a person said into the standard parts it asks for. Without it, there is no add_from_words. */
   sketcher?: Sketcher;
   /** Where this install is reached. Links in tool results start with it. */
@@ -175,11 +176,12 @@ const TOOLS = [
     name: "send_document",
     title: "Send the agreement, on the person's word",
     description:
-      "Sends a draft (or a waiting proposal) to the client, now. Only when the person you're working for has told you to send it, in this conversation. First read back to them who it goes to, by name and email, and what it comes to, and send only once they say yes to that. Pass the email(s) and the total you read back: if either differs from the document, nothing is sent and you're told what it really says. The client gets an email with the link. If the person's email isn't confirmed yet, the first send is refused: they press Send once on the live page, which asks for a code, and after that you can send for them.",
+      "Sends a draft (or a waiting proposal) to the client, now. Only when the person you're working for has told you to send it, in this conversation. First read back to them who it goes to, by name and email, and what it comes to, and send only once they say yes to that. Pass the email(s), the total you read back and, with a draftId, the revision from read_draft. Changed terms need fresh approval. Repeating a send returns the same agreement link. To send a separate copy intentionally, prepare a new proposal. The result reports email delivery when known. If the person's email isn't confirmed yet, the first send is refused: they press Send once on the live page, which asks for a code, and after that you can send for them.",
     inputSchema: {
       type: "object",
       properties: {
         draftId: { type: "string", description: "The live draft to send (it is proposed and sent in one step)." },
+        rev: { type: "integer", minimum: 1, description: "With a draftId, pass the draft revision you read back. If its wording changed, get the person's approval again." },
         proposalId: { type: "string", description: "Instead of draftId: a proposal that is waiting." },
         to: { type: "array", items: { type: "string" }, minItems: 1, description: "The email of everyone who signs, as you read them back to the person." },
         totalCents: { type: "integer", minimum: 0, description: "What it comes to as it starts, in cents, as you read it back." },
@@ -614,17 +616,18 @@ export function createConnector(options: ConnectorOptions) {
   }
 
   /** A draft made from an agreement already sent, proposed: a revision, or a change order once it is signed. */
-  async function proposeChanged(from: Draft, got: { doc: Doc; input: DocInput }, owner: string, note: string): Promise<ToolResult> {
+  async function proposeChanged(from: Draft, got: { doc: Doc; input: DocInput }, owner: string, note: string, stableId?: string): Promise<ToolResult> {
     const docId = from.revises!.docId;
     await theirs(docId, owner);
     const { doc: current, state } = await service.doc(docId);
+    if (state.rev !== from.revises!.baseRev) return refused("The agreement changed while this draft was being edited. Start a new draft from its current revision.");
     const changed = changes(current, got.doc);
     if (!changed.length) return refused("The draft is the same as the agreement in force. Change something first.");
     // After signing, a change is a change order. One already waiting is revised, like an agreement before signing.
     const kind = state.status === "signed" && !state.change ? "change" : "revise";
-    const kept = await keep({ owner, kind, docId, baseRev: state.rev, input: got.input, note: note || noteOf(changed) });
+    const kept = await keep({ owner, kind, docId, baseRev: state.rev, input: got.input, note: note || noteOf(changed) }, stableId);
     if ("content" in kept) return kept;
-    await drafts.save(from.rev, { ...from, rev: from.rev + 1, proposalId: kept.id, lit: [] });
+    if (!(await linkDraft(from, kept))) return refused("The draft changed. Read it again before sending.");
     const { shown, todo } = previewDoc(got.doc);
     const what = kind === "change" ? "change order" : state.change ? `revision of change order ${state.change.k}` : "revision";
     return said(
@@ -660,12 +663,24 @@ export function createConnector(options: ConnectorOptions) {
     if ((await docs.ownerOf(docId)) !== owner) throw new YesdocError("not_found", `No document ${docId}`);
   }
 
-  async function keep(proposal: Omit<Proposal, "id" | "at" | "status"> & { owner: string }): Promise<Proposal | ToolResult> {
+  async function linkDraft(from: Draft, proposal: Proposal) {
+    if (await drafts.save(from.rev, { ...from, rev: from.rev + 1, proposalId: proposal.id, proposedFromRev: from.rev, lit: [] })) return true;
+    const fresh = await drafts.get(from.id);
+    if (fresh?.proposalId === proposal.id && matchesDraft(fresh, proposal)) return true;
+    await proposals.settle(proposal.id, "dismissed");
+    return false;
+  }
+
+  async function keep(proposal: Omit<Proposal, "id" | "at" | "status"> & { owner: string }, stableId?: string): Promise<Proposal | ToolResult> {
+    if (stableId) {
+      const existing = await proposals.get(stableId);
+      if (existing) return existing;
+    }
     if ((await proposals.waiting(MAX_WAITING, proposal.owner)).length >= MAX_WAITING)
       return refused(`${MAX_WAITING} proposals are already waiting for a person. Ask them to send or dismiss some at ${publicUrl}/business first.`);
-    const kept: Proposal = { ...proposal, id: randomBytes(16).toString("base64url"), at: now().toISOString(), status: "waiting" };
+    const kept: Proposal = { ...proposal, id: stableId ?? randomBytes(16).toString("base64url"), at: now().toISOString(), status: "waiting" };
     await proposals.add(kept);
-    return kept;
+    return stableId ? (await proposals.get(stableId))! : kept;
   }
 
   /** A PDF from the chat or a link: https only, one size cap, no long waits. */
@@ -710,6 +725,41 @@ export function createConnector(options: ConnectorOptions) {
       if (!(problem instanceof YesdocError)) throw problem;
       return (problem.details.problems as Problem[] | undefined) ?? [{ at: "form", problem: problem.message }];
     }
+  }
+
+  async function proposeDocument(args: Record<string, unknown>, owner: string, from?: Draft, stableId?: string): Promise<ToolResult> {
+    if (from && args.document !== undefined) return refused("Give a document or a draftId, not both.");
+    if (from) {
+      const missing = draftShape(from.input, { date: today() }).problems;
+      if (missing.length) return fix(missing);
+    }
+    const got = read(from ? { yesdoc: 1, date: today(), ...from.input } : args.document, from?.revises?.docId);
+    if ("problems" in got) return fix(got.problems);
+    const onForm = await formProblems(got.doc);
+    if (onForm.length) return fix(onForm);
+    if (args.note !== undefined && (typeof args.note !== "string" || args.note.length > 500)) return refused("A note is up to 500 characters.");
+    if (from?.revises) return proposeChanged(from, got, owner, String(args.note ?? "").trim(), stableId);
+    const kept = await keep({ owner, kind: "new", input: got.input, note: String(args.note ?? "").trim() }, stableId);
+    if ("content" in kept) return kept;
+    if (from && !(await linkDraft(from, kept))) return refused("The draft changed. Read it again before sending.");
+    const { shown, todo } = previewDoc(got.doc);
+    return said(
+      from
+        ? // The person already has the live page open: Send is there now, so no new link to hand them.
+          `Saved. A Send button is now on the live page the person has open (${publicUrl}/live/${from.id}). Tell them to press it there; if they haven't confirmed their email on this browser, it asks for a code it emails them, on the same page. If they'd rather you send it, read back who it goes to and what it comes to, and on their yes call send_document. Don't give them another link unless they ask; the same proposal is also at ${reviewUrl(kept.id)}.\n\n${outline(got.doc, shown, todo)}`
+        : `Saved. A person at the business reviews it and presses Send here: ${reviewUrl(kept.id)}\n\n${outline(got.doc, shown, todo)}`,
+      {
+        proposalId: kept.id,
+        sent: false,
+        reviewUrl: reviewUrl(kept.id),
+        totalCents: shown.totalCents,
+        currency: got.doc.currency,
+        preview: {
+          ...previewOf(got.doc, shown, todo, { reviewUrl: reviewUrl(kept.id) }),
+          ...(got.doc.form ? { form: await formView(got.doc.form, got.doc.signers, kept.id) } : {}),
+        },
+      },
+    );
   }
 
   async function call(name: unknown, args: Record<string, unknown>, owner: string): Promise<ToolResult> {
@@ -838,17 +888,23 @@ export function createConnector(options: ConnectorOptions) {
         if ((args.draftId === undefined) === (args.proposalId === undefined)) return refused("Give a draftId or a proposalId.");
         // What would go: worked out before anything is saved, so a wrong read-back leaves nothing behind.
         let proposal: Proposal | undefined;
+        let draft: Draft | undefined;
         let got: ReturnType<typeof read>;
         if (args.proposalId !== undefined) {
           proposal = await proposals.get(String(args.proposalId));
           if (!proposal || (proposal.owner ?? OWNER) !== owner) return refused("There is no such proposal.");
-          if (proposal.status !== "waiting") return refused(proposal.status === "sent" ? "That proposal was already sent." : "That proposal was set aside. Send the draft instead.");
+          if (proposal.status === "dismissed") return refused("That proposal was set aside. Prepare a new proposal to send.");
           got = read(proposal.input, proposal.docId ?? "proposed");
         } else {
-          const draft = await draftOf(args.draftId, owner);
+          draft = await draftOf(args.draftId, owner);
+          const linked = draft.proposalId ? await proposals.get(draft.proposalId) : undefined;
+          if (linked && matchesDraft(draft, linked)) proposal = linked;
+          const sameApproval = proposal && draft.proposedFromRev === args.rev && draft.rev === Number(args.rev) + 1;
+          if (args.rev !== undefined && args.rev !== draft.rev && !sameApproval)
+            return refused(`The draft is now at revision ${draft.rev}. Read it back again before sending.`);
           const missing = draftShape(draft.input, { date: today() }).problems;
           if (missing.length) return fix(missing);
-          got = read({ yesdoc: 1, date: today(), ...draft.input }, draft.revises?.docId);
+          got = read(proposal?.input ?? { yesdoc: 1, date: today(), ...draft.input }, draft.revises?.docId);
         }
         if ("problems" in got) return fix(got.problems);
         const { shown } = previewDoc(got.doc);
@@ -857,20 +913,26 @@ export function createConnector(options: ConnectorOptions) {
         const who = got.doc.signers.map((signer) => `${signer.name} <${signer.email}>`).join(" and ");
         const comes = money(shown.totalCents, got.doc.currency);
         const truth = { to: got.doc.signers.map((signer) => ({ name: signer.name, email: signer.email })), totalCents: shown.totalCents, currency: got.doc.currency, sent: false };
-        if (emails.join() !== given.join() || args.totalCents !== shown.totalCents)
+        if (!isDeepStrictEqual(emails, given) || args.totalCents !== shown.totalCents)
           return refused(
             `Not sent: that isn't what the agreement says. It goes to ${who} and comes to ${comes} as it starts. Read that back to the person, and send only if they say yes to it.`,
             truth,
           );
-        if (proposal === undefined) {
-          // An earlier proposal of this draft that is still waiting gives way to the one sent now.
-          const before = (await draftOf(args.draftId, owner)).proposalId;
-          const old = before ? await proposals.get(before) : undefined;
-          if (old?.status === "waiting") await proposals.settle(old.id, "dismissed");
-          const made = await call("propose_document", { draftId: args.draftId, ...(args.note !== undefined ? { note: args.note } : {}) }, owner);
+        if (!proposal && draft) {
+          // Concurrent requests for this exact draft revision prepare the same snapshot.
+          const id = createHash("sha256").update(`yesdoc-draft-send:${draft.id}:${draft.rev}`).digest().subarray(0, 16).toString("base64url");
+          const made = await proposeDocument(args, owner, draft, id);
           if (made.isError) return made;
-          proposal = await proposals.get(String(made.structuredContent?.proposalId ?? ""));
-          if (!proposal) return refused("The proposal couldn't be read back. Try again.");
+          proposal = await proposals.get(id);
+        }
+        if (!proposal || !isDeepStrictEqual(proposal.input, got.input))
+          return refused("The draft changed. Read it back again before sending.");
+        if (proposal.status === "dismissed") return refused("That proposal was set aside. Prepare a new proposal to send.");
+        if (proposal.status === "sent") {
+          const documentId = proposal.sentDocId ?? proposal.docId;
+          if (!documentId) return refused("This proposal was already sent. Look for the agreement in list_documents.");
+          const link = `${publicUrl}/d/${documentId}`;
+          return said(`Already sent. The agreement is at ${link}.`, { sent: true, alreadySent: true, documentId, link, totalCents: shown.totalCents, currency: got.doc.currency });
         }
         let sent;
         try {
@@ -884,6 +946,8 @@ export function createConnector(options: ConnectorOptions) {
             `Not sent yet: this is the first send from this account, so the person confirms their email once. It's saved; ask them to press Send on the live page (${args.draftId !== undefined ? liveUrl(String(args.draftId)) : reviewUrl(proposal.id)}), which asks for a code it emails them. After that, you can send for them.`,
             { ...truth, proposalId: proposal.id, reviewUrl: reviewUrl(proposal.id) },
           );
+        if (sent.mailed === undefined)
+          return said(`Already sent. The agreement is at ${sent.link}.`, { sent: true, alreadySent: true, documentId: sent.docId, link: sent.link, totalCents: shown.totalCents, currency: got.doc.currency });
         const what = sent.did === "sent" ? "Sent" : sent.did === "revised" ? "Revised and sent again" : "Change order sent";
         const say = `${what} to ${got.doc.signers.map((signer) => signer.name).join(" and ")}. It comes to ${spokenMoney(shown.totalCents, got.doc.currency)}${sent.mailed ? ", and they've been emailed the link" : ""}.`;
         return said(`${what}: ${sent.link}${sent.mailed ? ` (emailed to ${who})` : " (not emailed: give them the link)"}. Tell the person in a line. If you are talking out loud, say: ${say}`, {
@@ -927,42 +991,8 @@ export function createConnector(options: ConnectorOptions) {
           preview: previewOf(got.doc, shown, todo),
         });
       }
-      case "propose_document": {
-        const from = args.draftId !== undefined ? await draftOf(args.draftId, owner) : undefined;
-        if (from && args.document !== undefined) return refused("Give a document or a draftId, not both.");
-        if (from) {
-          const missing = draftShape(from.input, { date: today() }).problems;
-          if (missing.length) return fix(missing);
-        }
-        const got = read(from ? { yesdoc: 1, date: today(), ...from.input } : args.document, from?.revises?.docId);
-        if ("problems" in got) return fix(got.problems);
-        const onForm = await formProblems(got.doc);
-        if (onForm.length) return fix(onForm);
-        if (args.note !== undefined && (typeof args.note !== "string" || args.note.length > 500)) return refused("A note is up to 500 characters.");
-        if (from?.revises) return proposeChanged(from, got, owner, String(args.note ?? "").trim());
-        const kept = await keep({ owner, kind: "new", input: got.input, note: String(args.note ?? "").trim() });
-        if ("content" in kept) return kept;
-        // The live page says where it went. If the draft moved on meanwhile, the proposal still stands as made.
-        if (from) await drafts.save(from.rev, { ...from, rev: from.rev + 1, proposalId: kept.id, lit: [] });
-        const { shown, todo } = previewDoc(got.doc);
-        return said(
-          from
-            ? // The person already has the live page open: Send is there now, so no new link to hand them.
-              `Saved. A Send button is now on the live page the person has open (${publicUrl}/live/${from.id}). Tell them to press it there; if they haven't confirmed their email on this browser, it asks for a code it emails them, on the same page. If they'd rather you send it, read back who it goes to and what it comes to, and on their yes call send_document. Don't give them another link unless they ask; the same proposal is also at ${reviewUrl(kept.id)}.\n\n${outline(got.doc, shown, todo)}`
-            : `Saved. A person at the business reviews it and presses Send here: ${reviewUrl(kept.id)}\n\n${outline(got.doc, shown, todo)}`,
-          {
-            proposalId: kept.id,
-            sent: false,
-            reviewUrl: reviewUrl(kept.id),
-            totalCents: shown.totalCents,
-            currency: got.doc.currency,
-            preview: {
-              ...previewOf(got.doc, shown, todo, { reviewUrl: reviewUrl(kept.id) }),
-              ...(got.doc.form ? { form: await formView(got.doc.form, got.doc.signers, kept.id) } : {}),
-            },
-          },
-        );
-      }
+      case "propose_document":
+        return proposeDocument(args, owner, args.draftId !== undefined ? await draftOf(args.draftId, owner) : undefined);
       case "set_places": {
         const proposal = await proposals.get(String(args.proposalId ?? ""));
         if (!proposal || (proposal.owner ?? OWNER) !== owner) return refused("There is no such proposal.");

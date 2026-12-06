@@ -12,6 +12,7 @@ import {
   VersionConflict,
   type Challenge,
   type ConsumeResult,
+  type EventRecord,
   type LogLine,
   type SealRecord,
   type Store,
@@ -92,19 +93,21 @@ export class SqliteStore implements Store {
   }
 
   async putVersion(version: StoredVersion) {
-    this.atomic(() => {
-      const found = this.db
-        .prepare("SELECT bytes, fingerprint FROM versions WHERE doc_id = ? AND n = ?")
-        .get(version.docId, version.n) as Row | undefined;
-      if (found) {
-        if (found.bytes !== version.bytes || found.fingerprint !== version.fingerprint)
-          throw new VersionConflict(version.docId, version.n);
-        return;
-      }
-      this.db
-        .prepare("INSERT INTO versions (doc_id, n, bytes, fingerprint) VALUES (?, ?, ?, ?)")
-        .run(version.docId, version.n, version.bytes, version.fingerprint);
-    });
+    this.atomic(() => this.insertVersion(version));
+  }
+
+  private insertVersion(version: StoredVersion) {
+    const found = this.db
+      .prepare("SELECT bytes, fingerprint FROM versions WHERE doc_id = ? AND n = ?")
+      .get(version.docId, version.n) as Row | undefined;
+    if (found) {
+      if (found.bytes !== version.bytes || found.fingerprint !== version.fingerprint)
+        throw new VersionConflict(version.docId, version.n);
+      return;
+    }
+    this.db
+      .prepare("INSERT INTO versions (doc_id, n, bytes, fingerprint) VALUES (?, ?, ?, ?)")
+      .run(version.docId, version.n, version.bytes, version.fingerprint);
   }
 
   async getVersion(docId: string, n: number): Promise<StoredVersion | undefined> {
@@ -117,15 +120,34 @@ export class SqliteStore implements Store {
   async appendEvent(docId: string, line: LogLine, expectedHead: string) {
     if (line.docId !== docId) throw new Error(`Line belongs to ${line.docId}, not ${docId}`);
     if (line.prev !== expectedHead) throw new Error("A line's prev must be the expected head");
-    this.atomic(() => {
-      const head = this.headRow(docId);
-      const actual = (head?.hash as string | undefined) ?? GENESIS;
-      if (actual !== expectedHead) throw new LogConflict(docId, expectedHead, actual);
-      const seq = ((head?.seq as number | undefined) ?? 0) + 1;
-      if (line.seq !== seq) throw new Error(`Line ${line.seq} of ${docId} should be ${seq}`);
-      this.db
-        .prepare("INSERT INTO log (doc_id, seq, at, kind, data, prev, hash) VALUES (?, ?, ?, ?, ?, ?, ?)")
-        .run(docId, line.seq, line.at, line.kind, canonical(line.data), line.prev, line.hash);
+    this.atomic(() => this.insertLine(line));
+  }
+
+  private insertLine(line: LogLine) {
+    const head = this.headRow(line.docId);
+    const actual = (head?.hash as string | undefined) ?? GENESIS;
+    if (actual !== line.prev) throw new LogConflict(line.docId, line.prev, actual);
+    const seq = ((head?.seq as number | undefined) ?? 0) + 1;
+    if (line.seq !== seq) throw new Error(`Line ${line.seq} of ${line.docId} should be ${seq}`);
+    this.db
+      .prepare("INSERT INTO log (doc_id, seq, at, kind, data, prev, hash) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(line.docId, line.seq, line.at, line.kind, canonical(line.data), line.prev, line.hash);
+  }
+
+  async commitEvent(line: LogLine, record: EventRecord) {
+    return this.atomic(() => {
+      if ("seal" in record && record.consume !== undefined) {
+        const now = Date.parse(line.at);
+        const used = this.db.prepare(`UPDATE challenges SET used_at = ?
+          WHERE id = ? AND code_hash = ? AND doc_id = ? AND n = ? AND used_at IS NULL AND tries < max_tries AND expires_at > ?`)
+          .run(now, record.consume.id, record.consume.codeHash, line.docId, record.seal.n, now);
+        if (used.changes !== 1) return false;
+      }
+      // A moved head or a conflicting record rolls back every write here.
+      this.insertLine(line);
+      if ("version" in record) this.insertVersion(record.version);
+      else this.insertSeal(record.seal);
+      return true;
     });
   }
 
@@ -166,7 +188,7 @@ export class SqliteStore implements Store {
       .run(c.id, c.docId, c.n, c.fingerprint, c.to, c.codeHash, c.expiresAt, c.maxTries);
   }
 
-  async consumeChallenge(id: string, codeHash: string, now: number): Promise<ConsumeResult> {
+  async consumeChallenge(id: string, codeHash: string, now: number, deferUse = false): Promise<ConsumeResult> {
     return this.atomic((): ConsumeResult => {
       const row = this.db.prepare("SELECT * FROM challenges WHERE id = ?").get(id) as Row | undefined;
       if (!row) return { ok: false, reason: "missing" };
@@ -179,7 +201,7 @@ export class SqliteStore implements Store {
         this.db.prepare("UPDATE challenges SET tries = tries + 1 WHERE id = ?").run(id);
         return { ok: false, reason: "wrong", triesLeft: maxTries - tries - 1 };
       }
-      this.db.prepare("UPDATE challenges SET used_at = ? WHERE id = ?").run(now, id);
+      if (!deferUse) this.db.prepare("UPDATE challenges SET used_at = ? WHERE id = ?").run(now, id);
       return {
         ok: true,
         challenge: {
@@ -198,6 +220,10 @@ export class SqliteStore implements Store {
   }
 
   async recordSeal(seal: SealRecord) {
+    this.insertSeal(seal);
+  }
+
+  private insertSeal(seal: SealRecord) {
     this.db
       .prepare("INSERT INTO seals (sha256, doc_id, n, sealed_at) VALUES (?, ?, ?, ?)")
       .run(seal.sha256, seal.docId, seal.n, seal.sealedAt);

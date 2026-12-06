@@ -5,7 +5,7 @@
 // will really do. Styles and script are /static/site.css and /static/site.js;
 // with no script the document shows as it is first sent.
 
-import { html, type Html } from "./html.ts";
+import { html, Html } from "./html.ts";
 
 export type SiteFacts = {
   publicUrl: string;
@@ -13,6 +13,8 @@ export type SiteFacts = {
   openSend: boolean;
   /** This install has the connector on (MCP at /mcp). */
   connector: boolean;
+  /** Readers can give their assistant a standing permission on this install. */
+  agentSigning: boolean;
   /** Demo mode: every page carries the banner. */
   demo: boolean;
 };
@@ -145,12 +147,13 @@ function livingDocument(host: string): Html {
 }
 
 /** The hero: the same card Claude and ChatGPT draw, run here with a sample booking (tour.ts). */
-function tourSection(): Html {
+function tourSection(host: string): Html {
   return html`<div class="tour">
     <div class="chatframe">
-      <p class="bubble you">My photographer sent the booking. Anything I should know before we sign? <span class="link-said">yesdoc.dev/d/…</span></p>
+      <p class="bubble you">My photographer sent the booking. Anything I should know before we sign? <span class="link-said">${host}/d/…</span></p>
       <p class="bubble them">Two things are worth a look, and I've put them beside the parts. Pick your coverage and you can sign right here.</p>
-      <iframe class="card-frame" data-tour data-src="/tour/card" title="The agreement, as it shows in the chat" height="700" loading="lazy"></iframe>
+      <p class="tour-fallback" data-tour-fallback><a href="/guides/photography-booking">Explore the sample photography booking</a></p>
+      <iframe class="card-frame" data-tour data-src="/tour/card" title="Interactive example of a photography booking" height="700" hidden></iframe>
     </div>
   </div>`;
 }
@@ -301,7 +304,7 @@ function formsSection(): Html {
       <div class="lede">
         <h2>Bring the forms you already use.</h2>
         <p>Drop a PDF into the chat, whether it's a board form, a brokerage agreement or your own contract. <strong class="wordmark">YesDoc</strong> finds every place someone signs, initials or dates, and you move any it got wrong with a tap.</p>
-        <p>Each signer gets their own link and their own code. The pages stay exactly as they were, with the signatures drawn where they belong, and a signing certificate goes at the end.</p>
+        <p>Signers share one agreement link. Each person signs with their own code, and their signature goes in their marked places on the form. The signing certificate follows the form’s pages.</p>
       </div>
     </div>
   </section>`;
@@ -346,7 +349,7 @@ function agentSignSection(): Html {
   </section>`;
 }
 
-function compareSection(): Html {
+function compareSection(agentSigning: boolean): Html {
   const rows: [string, string, string][] = [
     ["Changing an option", "Email back and forth, then a new PDF", "The client picks on the page and the total updates"],
     ["Asking for a change", "A phone call, then you retype the contract", "They ask on the page, and you make the change in one tap"],
@@ -355,11 +358,11 @@ function compareSection(): Html {
     ["After signing", "A file in two inboxes", "The same link carries the change order, the invoice and the receipt, and says what is due next"],
     ["Where it happens", "A website they have never used", "Inside whatever AI they already use, or on one page"],
     ["Your own forms", "Drag boxes onto every page", "Drop in the PDF and the places are found for each signer"],
-    ["Who signs", "Always the person, at a screen", "The person, or their agent within limits they set and can take back"],
     ["Writing it", "A template you fill in by hand", "A sentence to the assistant you already use"],
     ["Reading it", "The client is on their own", "Their assistant leaves private notes beside the clauses"],
     ["Proof", "A signed PDF", "A sealed printout of every version, which anyone can check in a browser"],
   ];
+  if (agentSigning) rows.push(["Who signs", "The person at the screen", "The person, or their agent within limits they set and can take back"]);
   return html`<section class="section compare" id="compare">
     <div class="wrap">
       <h2>More than a signature box on a PDF.</h2>
@@ -424,8 +427,8 @@ function proofSection(): Html {
   return html`<section class="section proof" id="proof">
     <div class="wrap three">
       <div>
-        <h3>Sealed at every step</h3>
-        <p>Each version that is signed, each change order, invoice and receipt gets its own tamper-evident PDF. Both sides keep a copy. <a href="/trust">How it meets e-signature law</a>.</p>
+        <h3>A PDF for your records</h3>
+        <p>Each signed agreement or change order, invoice and receipt has a tamper-evident PDF both sides can download. <a href="/trust">See what the signing record contains</a>.</p>
       </div>
       <div>
         <h3>Check it yourself</h3>
@@ -439,19 +442,19 @@ function proofSection(): Html {
   </section>`;
 }
 
-function startSection({ publicUrl, openSend }: SiteFacts): Html {
+function startSection({ publicUrl, openSend, demo }: SiteFacts): Html {
   const prompt = `Read ${publicUrl}/llms.txt, then make me a short test agreement with yesdoc for the kind of work I do, and send it to my own email so I can sign it myself. Ask me what you need first.`;
   return html`<section class="section start" id="start">
     <div class="wrap">
-      <h2>Send yourself an agreement from the chat you already have open.</h2>
+      <h2>${openSend ? "Write your first agreement with your AI." : "Send your first agreement."}</h2>
       ${
         openSend
-          ? html`<p>No signup. Paste this into whatever AI or agent you use. It writes you an agreement and it lands in your own inbox, for you to open, answer and sign the way a client would.</p>
+          ? html`<p>Paste this prompt into your assistant. It will ask about the work and prepare an agreement for you to try as the client.${demo ? "" : " You can send the first one to yourself without signing up."}</p>
               <div class="prompt">
                 <p data-prompt>${prompt}</p>
                 <button type="button" data-copy>Copy the prompt</button>
               </div>
-              <p class="or">If your AI can't send it, it gives you a link to <a href="/try">the try page</a> instead. Rather write it by hand? <a href="/business">Sign in</a>.</p>`
+              <p class="or">If your assistant gives you the agreement as JSON, <a href="/try">paste it into YesDoc</a>. You can also <a href="/business">sign in to write your own</a>.</p>`
           : html`<p>Sign in, write a document, and send your client one link.</p>
               <p><a class="cta" href="/business">Sign in to send one</a></p>`
       }
@@ -462,7 +465,7 @@ function startSection({ publicUrl, openSend }: SiteFacts): Html {
 export function sitePage(facts: SiteFacts): string {
   const host = new URL(facts.publicUrl).host;
   const description =
-    "YesDoc turns an agreement into one live link. A person or an agent can write it, read it and fill it in, in whatever chat or agent they already use, or in a browser. A person signs it, or their agent does within limits they set. After signing, the same link carries the change orders, the invoices and what is due next.";
+    "Send a proposal, quote or booking your client can customize and sign on one link. Both sides keep a sealed PDF, and the same link tracks changes and invoices.";
   const data = {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
@@ -478,12 +481,12 @@ export function sitePage(facts: SiteFacts): string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>YesDoc: less back and forth, more yes</title>
+<title>YesDoc · Quotes, proposals and bookings your clients can sign</title>
 <meta name="description" content="${description}">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#ffffff">
 <meta property="og:type" content="website">
-<meta property="og:title" content="YesDoc: less back and forth, more yes">
+<meta property="og:title" content="YesDoc · Quotes, proposals and bookings your clients can sign">
 <meta property="og:description" content="${description}">
 <meta property="og:url" content="${facts.publicUrl}/">
 <meta property="og:image" content="${facts.publicUrl}/static/og.png">
@@ -493,7 +496,7 @@ export function sitePage(facts: SiteFacts): string {
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="preload" href="/static/bricolage.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/site.css">
-<script type="application/ld+json">${JSON.stringify(data).replace(/</g, "\\u003c")}</script>
+<script type="application/ld+json">${new Html(JSON.stringify(data).replace(/</g, "\\u003c"))}</script>
 </head>
 <body>
 ${
@@ -502,7 +505,6 @@ ${
     : ""
 }
 <a class="skip" href="#main">Skip to the page</a>
-<div class="hero">
   <header class="top wrap">
     <a class="brand" href="/" aria-label="YesDoc home">YesDoc</a>
     <nav aria-label="Sections">
@@ -512,29 +514,32 @@ ${
       <a class="signin" href="/business">Sign in</a>
     </nav>
   </header>
-  <main id="main">
+<main id="main">
+  <div class="hero">
     <div class="wrap intro">
       <h1>Less back and forth. <span>More yes.</span></h1>
       <div class="pitch">
-        <p><strong class="wordmark">YesDoc</strong> turns an agreement into one live link. A person or an agent can write it, read it and fill it in, in whatever chat or agent they already use, or in a browser. A person signs it, or their agent does within limits they set. After signing, the same link carries the change orders, the invoices and what is due next.</p>
+        <p>Send a quote, proposal or booking in one link. Your client picks the options, sees the total and signs. You both keep a sealed PDF.</p>
         <p class="ctas">
-          <a class="cta" href="#start">Send yourself one</a>
+          ${facts.openSend
+            ? html`<a class="cta" href="/try?example=photography-booking">Send yourself one</a><a class="chat-start" href="#start">Start with your AI</a>`
+            : html`<a class="cta" href="/business">Sign in to send one</a>`}
         </p>
       </div>
     </div>
-    <div class="wrap">${tourSection()}</div>
-  </main>
-</div>
+    <div class="wrap">${tourSection(host)}</div>
+  </div>
 ${chatSection(facts)}
 ${partsSection()}
 ${notesSection()}
 ${formsSection()}
-${agentSignSection()}
+${facts.agentSigning ? agentSignSection() : ""}
 ${lifeSection(host)}
-${compareSection()}
+${compareSection(facts.agentSigning)}
 ${agentsSection(facts)}
 ${proofSection()}
 ${startSection(facts)}
+</main>
 <footer class="foot">
   <div class="wrap">
     <p class="brand">YesDoc</p>
@@ -542,7 +547,7 @@ ${startSection(facts)}
     <nav aria-label="Footer">
       <a href="/guides">Guides</a>
       <a href="/business">Sign in</a>
-      <a href="/trust">Why it holds up</a>
+      <a href="/trust">Signing records</a>
       <a href="/check">Check a sealed PDF</a>
       <a href="/llms.txt">llms.txt</a>
       <a href="${REPO}">Source</a>
