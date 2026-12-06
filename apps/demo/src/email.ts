@@ -31,6 +31,8 @@ export type Letter = {
   preview?: string;
   /** The first lines, plain text. Each string is a paragraph. */
   lead: string[];
+  /** Someone's own words, set off as a quote after the lead. */
+  quote?: string;
   /** The agreement as a card. */
   card?: { kicker?: string; title: string; from?: string; total?: string; totalLabel?: string };
   /** The one button. */
@@ -70,7 +72,9 @@ export function plainLook(): Look {
 export function letterHtml(look: Look, letter: Letter): string {
   const muted = "#5d6270";
   const line = "#e3e5ea";
-  const lead = letter.lead.map((one) => `<p style="margin:0 0 12px">${escape(one)}</p>`).join("");
+  const lead =
+    letter.lead.map((one) => `<p style="margin:0 0 12px">${escape(one)}</p>`).join("") +
+    (letter.quote ? `<blockquote style="margin:4px 0 18px;padding:2px 0 2px 16px;border-left:3px solid ${HAND};font-size:16px;color:${look.ink}">${escape(letter.quote).replace(/\n/g, "<br>")}</blockquote>` : "");
   const card = letter.card
     ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:8px 0 22px;border:1px solid ${line};border-radius:4px;background:#ffffff"><tr><td style="padding:20px 22px">${
         letter.card.kicker ? `<div style="font-size:13px;font-weight:600;color:${HAND};margin:0 0 6px">${escape(letter.card.kicker)}</div>` : ""
@@ -117,6 +121,7 @@ export function letterHtml(look: Look, letter: Letter): string {
 export function letterText(letter: Letter): string {
   const out: string[] = [];
   out.push(letter.lead.join("\n\n"));
+  if (letter.quote) out.push(letter.quote.split("\n").map((line) => `> ${line}`).join("\n"));
   if (letter.card) {
     out.push(
       [
