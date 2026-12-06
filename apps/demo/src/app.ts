@@ -941,7 +941,7 @@ export function createApp(options: AppOptions) {
   // The signer's side.
 
   /** The reader's asks, under the document. */
-  function askSection(docId: string, doc: Doc, state: DocState, said: { askError?: string } = {}, q?: URLSearchParams) {
+  function askSection(docId: string, doc: Doc, state: DocState, said: { askError?: string } = {}, q?: URLSearchParams, prefill?: { about: string; text: string }) {
     return asksView.readerAsks({
       docId,
       from: doc.from.name,
@@ -951,6 +951,7 @@ export function createApp(options: AppOptions) {
       full: state.asks.filter((ask) => !ask.answered).length >= OPEN_ASKS,
       error: said.askError,
       asked: q?.get("asked") === "1",
+      prefill,
     });
   }
 
@@ -1204,8 +1205,8 @@ export function createApp(options: AppOptions) {
           error: said.error,
           info: said.info,
           pressed: said.pressed,
-          assistant: { panel: notesView.panel({ docId, from: doc.from.name, notes: noted, publicUrl }), beside: (partId) => notesView.beside(noted, partId) },
-          asks: askSection(docId, doc, state, said, q),
+          assistant: { panel: notesView.panel({ docId, from: doc.from.name, notes: noted, publicUrl }), beside: (partId) => notesView.beside(noted, partId, docId), mark: (partId, drawn) => notesView.markIn(drawn, noted, partId) },
+          asks: askSection(docId, doc, state, said, q, notesView.askFromNote(noted, q.get("ask"))),
           ...(plain.on ? { plainRead: `/d/${docId}/plain-read.json` } : {}),
         }),
       },

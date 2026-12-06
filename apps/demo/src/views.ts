@@ -1235,7 +1235,7 @@ export function livePage(options: {
   /** The reader tried to continue: what is still to answer is shown as wrong, not just as left to do. */
   pressed?: boolean;
   /** The reader's own assistant: what goes above the document, and its notes beside a part. Never the sender's. */
-  assistant?: { panel: Html; beside: (partId: string) => Html | undefined };
+  assistant?: { panel: Html; beside: (partId: string) => Html | undefined; mark?: (partId: string, drawn: Html) => Html };
   /** The reader's asks for a change, and the way to ask. */
   asks?: Html;
   /** A draft an assistant is building: answers try things out here, nothing is signed, and what the last edit changed is marked. */
@@ -1414,7 +1414,7 @@ export function livePage(options: {
     return html`<div class="when" id="w-${part.id}" ${off ? html`hidden` : ""}><fieldset class="when-box" ${off ? html`disabled` : ""}>${drawn}</fieldset></div>`;
   });
   const laid = boxed.map((drawn, i) => {
-    const one = noted[i] ? html`<div class="noted" id="note-${doc.parts[i]!.id}"><div class="noted-part">${drawn}</div>${noted[i]}</div>` : drawn;
+    const one = noted[i] ? html`<div class="noted" id="note-${doc.parts[i]!.id}"><div class="noted-part">${options.assistant?.mark ? options.assistant.mark(doc.parts[i]!.id, drawn) : drawn}</div>${noted[i]}</div>` : drawn;
     // On a draft each part has a home the page can keep track of, so it moves smoothly when an edit lands rather than being redrawn in a jump.
     return draft ? html`<div class="part" data-part="${doc.parts[i]!.id}">${one}</div>` : one;
   });

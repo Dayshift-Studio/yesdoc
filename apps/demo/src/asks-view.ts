@@ -17,7 +17,7 @@ function standing(ask: Ask, from: string): Html {
 }
 
 /** On the reader's page, under the document: what they asked, and a way to ask. */
-export function readerAsks(o: { docId: string; from: string; asks: Ask[]; anchors: Anchor[]; signed: boolean; full: boolean; error?: string; asked?: boolean }): Html {
+export function readerAsks(o: { docId: string; from: string; asks: Ask[]; anchors: Anchor[]; signed: boolean; full: boolean; error?: string; asked?: boolean; prefill?: { about: string; text: string } }): Html {
   return html`<section class="asks" id="asks" aria-label="Ask for a change">
     <h2>${o.signed ? `Ask ${o.from} to change what you signed` : `Want something different? Ask ${o.from}`}</h2>
     ${
@@ -38,15 +38,15 @@ export function readerAsks(o: { docId: string; from: string; asks: Ask[]; anchor
     ${
       o.full
         ? html`<p class="hint">You have asks waiting. When ${o.from} answers one, you can ask again.</p>`
-        : html`<details class="ask-new" ${o.error ? html`open` : ""}>
+        : html`<details class="ask-new" ${o.error || o.prefill ? html`open` : ""}>
             <summary>${o.asks.length ? "Ask for something else" : "Ask for a change"}</summary>
             <form method="post" action="/d/${o.docId}/ask">
               <label class="field"><span>What would you like changed?</span>
-                <textarea name="text" rows="3" maxlength="2000" required placeholder="Could the deposit be 25% instead of 50%?"></textarea></label>
+                <textarea name="text" rows="3" maxlength="2000" required placeholder="Could the deposit be 25% instead of 50%?" ${o.prefill ? html`autofocus` : ""}>${o.prefill?.text ?? ""}</textarea></label>
               <label class="field"><span>About (optional)</span>
                 <select name="about">
                   <option value="">The agreement as a whole</option>
-                  ${o.anchors.filter((anchor) => anchor.kind !== "heading").map((anchor) => html`<option value="${anchor.id}">${anchor.kind === "line" ? "· " : ""}${anchor.label}</option>`)}
+                  ${o.anchors.filter((anchor) => anchor.kind !== "heading").map((anchor) => html`<option value="${anchor.id}" ${o.prefill?.about === anchor.id ? html`selected` : ""}>${anchor.kind === "line" ? "· " : ""}${anchor.label}</option>`)}
                 </select></label>
               <button>Ask ${o.from}</button>
             </form>
