@@ -272,6 +272,8 @@ input.qty { width: 70px; }
 .note.blue { opacity: .9; }
 .note .on { font-weight: 600; }
 .note p { margin: 0; }
+/* The words always take the wide column, pin or no pin. */
+.note > .body { grid-column: 2; min-width: 0; }
 .note strong { font-weight: 700; }
 .pin { display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
 .pin.margin { width: 20px; height: 20px; font-size: 11px; }
@@ -445,11 +447,14 @@ const SCRIPT = `
     if (window.openai && typeof window.openai.sendFollowUpMessage === "function") return Promise.resolve(window.openai.sendFollowUpMessage({ prompt: text }));
     return request("ui/message", { role: "user", content: [{ type: "text", text: text }] });
   }
+  var unnumbered = 0;
   function notesOn(id, about) {
     var list = view && view.notes && view.notes.at && view.notes.at[id];
     var box = document.createDocumentFragment();
     if (!Array.isArray(list)) return box;
     list.forEach(function (one) {
+      // A note left without a number still gets one, counted down the card, so it always has its pin.
+      if (!one.n) one.n = ++unnumbered;
       var note = el("div", "note " + tone(one) + (one.flag === "attention" ? " attention" : ""));
       if (one.n) note.appendChild(pinOf(one, "margin"));
       var body = el("div", "body");
@@ -1031,6 +1036,7 @@ const SCRIPT = `
     var lastLines = null;
     v.parts.forEach(function (part) { if (part.kind === "lines") lastLines = part; });
     root.classList.toggle("noted", Boolean(v.notes));
+    unnumbered = 0;
     // One line says whose the notes are, at the top of the notes column; the summary goes under it.
     var notesHead = null;
     if (v.notes) {

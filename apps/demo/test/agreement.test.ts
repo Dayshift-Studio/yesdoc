@@ -552,3 +552,44 @@ test("in a browser, a card that cannot reach the server says so instead of sitti
   await app.getByText("Tool calls from this app are not allowed. Try again, or open the page.").waitFor();
   assert.equal(await app.getByRole("button", { name: "Open the page instead" }).count(), 1);
 });
+
+test("the assistant's notes in the card read as lines at every width, numbered or not", async (t) => {
+  let chromium;
+  try {
+    const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
+    ({ chromium } = found.default ?? found);
+  } catch {
+    return t.skip("no browser here");
+  }
+  const { send, tool, base } = await start(t);
+  const id = await send(booking());
+  const left = await tool("leave_notes", { link: `${base}/d/${id}`, notes: [{ at: "cancel", flag: "attention", note: "Inside 90 days of the wedding the deposit is gone the moment you sign, which is $1,140 here." }, { at: "album", note: "The album adds $750 and a cover question you would answer next." }] });
+  const view = left.structuredContent.view;
+  // A note that comes without its number (an older host, the front page's sample) must still lay out the same.
+  delete view.notes.at.album[0].n;
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const width of [360, 640, 900, 1200]) {
+    const page = await browser.newPage({ viewport: { width: width + 40, height: 900 } });
+    await page.setContent(`<iframe id="app" style="width:${width}px;height:1400px;border:0"></iframe><script>
+      const frame = document.getElementById("app");
+      window.addEventListener("message", (event) => {
+        const m = event.data; if (!m || m.jsonrpc !== "2.0") return;
+        if (m.method === "ui/initialize") frame.contentWindow.postMessage({ jsonrpc: "2.0", id: m.id, result: { hostContext: { theme: "light" } } }, "*");
+        else if (m.method === "ui/notifications/initialized") frame.contentWindow.postMessage({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: window.first }, "*");
+        else if (m.id !== undefined) frame.contentWindow.postMessage({ jsonrpc: "2.0", id: m.id, result: {} }, "*");
+      });
+    </script>`);
+    await page.evaluate(({ first, html }: { first: unknown; html: string }) => {
+      (window as any).first = { structuredContent: { view: first } };
+      (document.getElementById("app") as HTMLIFrameElement).srcdoc = html;
+    }, { first: view, html: AGREEMENT_HTML });
+    const app = page.frameLocator("#app");
+    await app.locator(".note .body").first().waitFor();
+    const widths = await app.locator(".note .body").evaluateAll((nodes: Element[]) => nodes.map((node) => node.getBoundingClientRect().width));
+    assert.equal(widths.length, 2);
+    for (const one of widths) assert.ok(one >= 150, `at ${width}px a note is only ${Math.round(one)}px wide`);
+    assert.equal(await app.locator(".note .pin.margin").count(), 2);
+    await page.close();
+  }
+});

@@ -28,8 +28,8 @@ const said = (text: string, data?: Record<string, unknown>, error?: true): Resul
 /** Notes as the reader's own assistant leaves them: on what only it knows about its person. */
 const NOTES: AgreementView["notes"] = {
   at: {
-    second: [{ flag: "info", note: "You have 160 guests coming, and their own FAQ suggests a second photographer above 150." }],
-    cancel: [{ flag: "attention", note: "The Old Mill hasn't confirmed your date yet, and inside 90 days this deposit is kept even if they cancel on you." }],
+    second: [{ flag: "info", n: 1, phrase: "Second photographer", note: "You have 160 guests coming, and their own FAQ suggests a second photographer above 150." }],
+    cancel: [{ flag: "attention", n: 2, phrase: "Inside 90 days the deposit is kept", note: "The Old Mill hasn't confirmed your date yet. Inside 90 days the 30% deposit is kept even if they cancel on you.", ask: "Ask for the deposit back if the venue cancels" }],
   },
 };
 
