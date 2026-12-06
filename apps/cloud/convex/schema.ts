@@ -66,6 +66,8 @@ export default defineSchema({
     .index("by_owner", ["owner"]),
   /** The brand each business uses now: the id of a brand blob. */
   hostBrands: defineTable({ owner: v.string(), brand: v.string(), at: v.string() }).index("by_owner", ["owner"]),
+  /** What each business chose about its usual agreements (a name, forget, a draft that changes one): one row per usual, `body` the choice as JSON. The usuals themselves are learned from what it sent. */
+  hostUsuals: defineTable({ owner: v.string(), key: v.string(), body: v.string() }).index("by_usual", ["owner", "key"]),
   hostDrafts: defineTable({ id: v.string(), owner: v.string(), rev: v.number(), createdAt: v.string(), body: v.string() })
     .index("by_draft", ["id"])
     .index("by_owner", ["owner", "createdAt"]),

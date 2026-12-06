@@ -35,9 +35,53 @@ if (box && form) {
   });
   for (const starter of box.querySelectorAll(".starter"))
     starter.addEventListener("click", () => {
+      // One of their usuals: its name goes in, and they say who it's for.
+      if (starter.dataset.fill) {
+        text.value = starter.dataset.fill;
+        text.focus();
+        text.setSelectionRange(text.value.length, text.value.length);
+        return void text.dispatchEvent(new Event("input"));
+      }
       text.value = starter.textContent;
       form.requestSubmit();
     });
+
+  // As they type the first message: if the words name one of their usuals,
+  // say the draft will start from it, with a way to start fresh instead.
+  const usualAt = box.dataset.usual;
+  const hint = box.querySelector("#usual-hint");
+  let usualMatched = false;
+  let usualRefused = false;
+  let usualPause;
+  if (usualAt && hint) {
+    hint.querySelector("button")?.addEventListener("click", () => {
+      usualRefused = true;
+      usualMatched = false;
+      hint.hidden = true;
+      text.focus();
+    });
+    text.addEventListener("input", () => {
+      clearTimeout(usualPause);
+      if (usualRefused || box.querySelector("#said li")) return;
+      const words = text.value.trim();
+      usualPause = setTimeout(async () => {
+        try {
+          const response = await fetch(usualAt, { method: "POST", headers: { Accept: "application/json" }, body: new URLSearchParams({ text: words }) });
+          const found = response.ok ? await response.json() : {};
+          if (usualRefused || text.value.trim() !== words) return;
+          usualMatched = Boolean(found.usual);
+          if (found.usual) {
+            hint.querySelector("strong").textContent = found.usual.name;
+            hint.querySelector(".usual-count").textContent = found.usual.count === 1 ? "" : `, sent ${found.usual.count} times`;
+            toFrame({ type: "yesdoc:sketch", sketch: null });
+          }
+          hint.hidden = !found.usual;
+        } catch {
+          // The next word asks again.
+        }
+      }, 220);
+    });
+  }
 
   // Before the first message: a sketch of the agreement from the words so far,
   // drawn on the page beside as the person types. The server reads the words
@@ -64,7 +108,7 @@ if (box && form) {
       // The newest reading counts while the person keeps typing on from those
       // words (waiting for them to stop would freeze the page mid-sentence),
       // but not once they've deleted back past it, nor once the message is sent.
-      if (sketching && mine === seq && sketch && text.value.trim().startsWith(words)) toFrame({ type: "yesdoc:sketch", sketch });
+      if (sketching && !usualMatched && mine === seq && sketch && text.value.trim().startsWith(words)) toFrame({ type: "yesdoc:sketch", sketch });
     } catch {
       // A missed reading: the next pause reads again.
     } finally {
@@ -114,6 +158,8 @@ if (box && form) {
     box.querySelector(".msg-error")?.remove();
     said("mine", words);
     const sketched = sketching;
+    const usualSaid = usualRefused ? { usual: "no" } : {};
+    if (hint) hint.hidden = true;
     if (sketching) {
       sketching = false;
       clearTimeout(pause);
@@ -126,7 +172,7 @@ if (box && form) {
     const thinking = said("theirs thinking", "");
     thinking.querySelector("p").innerHTML = '<span class="dots" aria-label="Working"><i></i><i></i><i></i></span>';
     try {
-      const response = await fetch(form.action, { method: "POST", headers: { Accept: "application/json" }, body: new URLSearchParams({ text: words, ...(sketched ? { sketch: "1", dismissed: [...dismissed].join(",") } : {}) }) });
+      const response = await fetch(form.action, { method: "POST", headers: { Accept: "application/json" }, body: new URLSearchParams({ text: words, ...usualSaid, ...(sketched ? { sketch: "1", dismissed: [...dismissed].join(",") } : {}) }) });
       const answer = await response.json().catch(() => ({ error: "Something went wrong. Try again." }));
       thinking.remove();
       if (answer.error) said("theirs failed", answer.error);

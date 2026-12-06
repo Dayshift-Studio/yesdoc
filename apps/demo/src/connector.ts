@@ -32,6 +32,7 @@ import { matchesDraft, MAX_WAITING, type Proposal, type Proposals } from "./prop
 import { draftFrom, MAX_DRAFTS_A_DAY, memoryDrafts, noteOf, type Draft, type Drafts } from "./drafts.ts";
 import { SCREEN_MINUTES, type Screens } from "./screens.ts";
 import { movesFrom, stillToCome, type Sketcher } from "./sketch.ts";
+import { CLIENT_SHOWN, matchUsual, nameClient, startFrom, type Usual } from "./usuals.ts";
 import { applyMoves, draftShape, MOVE_OPS, type DraftInput } from "@yesdoc/schema";
 
 import schemaFile from "@yesdoc/schema/yesdoc.schema.json" with { type: "json" };
@@ -63,6 +64,8 @@ export type ConnectorOptions = {
   tried: (docId: string, answers?: Answers) => Promise<AgreementView>;
   /** Sets the business's brand from what its assistant gave. Without it, there is no set_brand. */
   brand?: (owner: string, given: Record<string, unknown>) => Promise<{ text: string; structured: Record<string, unknown> }>;
+  /** The agreements one business sends again and again, learned from what it sent. Without it, there is no list_usuals and every draft starts empty. */
+  usuals?: (owner: string) => Promise<Usual[]>;
   /** Fetches a file the chat hands over. Tests pass their own. */
   fetch?: typeof fetch;
   now?: () => Date;
@@ -82,6 +85,7 @@ const INSTRUCTIONS = [
   "To build an agreement while you talk with the person, call start_draft and give them its live link to open beside the chat: it redraws within a second of each edit_draft. Send small moves by id, a few at a time, as the conversation goes; the person can click choices on that page, and edit_draft and read_draft tell you what they picked. Propose it with propose_document and its draftId when it is ready.",
   "On a voice call, nobody can click a link: ask the person to open yesdoc.app/show (this install's /show) on a computer and read you the six-digit code, then call show_on_screen, and they watch the draft build as you talk. As they describe the deal, pass their words verbatim to add_from_words: it adds the standard parts they ask for, so you only fill in what's open. edit_draft and add_from_words give back `say`, what changed and what it comes to: say it as written.",
   "Every agreement wears the business's brand (logo, colour, type) on the client's page, the chat card, the email and the PDF. When the person mentions their website or brand, or wants their agreements to look like theirs, call set_brand with their website; YesDoc sets the document's `brand` itself, so leave it out of documents.",
+  "YesDoc learns the agreements a business sends again and again (its usuals) from what it sends; nobody saves a template. When the person asks for one of those (\"wedding for Sam, June 14\"), call start_draft with `usual` set to their words: the draft starts with their usual parts, prices and terms, and you fill in only what is new. list_usuals shows them.",
   "When the person gives you a PDF agreement or form they already use (a board or brokerage form, a contract), call upload_form with it, then propose a document with `form` set: it is signed on the form's own pages, never rewritten.",
 ].join(" ");
 
@@ -121,11 +125,12 @@ const TOOLS = [
   {
     name: "start_draft",
     title: "Start an agreement live, beside the chat",
-    description: "Starts an agreement you build with the person while you talk, and returns its live link. Give them the link to open beside the chat: the page redraws within a second of every edit, with what changed lit up, and they can click its choices to try them. Start with what you know (even just a title) and add the rest with edit_draft as the conversation goes. To change an agreement already sent, give its documentId: the draft starts as it reads now, and proposing it makes a revision (or a change order, once it is signed).",
+    description: "Starts an agreement you build with the person while you talk, and returns its live link. Give them the link to open beside the chat: the page redraws within a second of every edit, with what changed lit up, and they can click its choices to try them. Start with what you know (even just a title) and add the rest with edit_draft as the conversation goes. When it is one of the business's usuals, pass `usual` and fill in only what is new. To change an agreement already sent, give its documentId: the draft starts as it reads now, and proposing it makes a revision (or a change order, once it is signed).",
     inputSchema: {
       type: "object",
       properties: {
         documentId: { type: "string", description: "Optional: an agreement already sent (its id or link) to change. The draft starts as a copy of it." },
+        usual: { type: "string", description: "Optional: one of the business's usual agreements, by name, key, or the person's own words (\"wedding for Sam\"). The draft starts from it: their usual parts, prices and terms, with no client yet. A title that names a usual starts from it too." },
         fields: { type: "object", description: "Any of title, from, to, date, currency, tax, signers, as in a document. All can come later." },
         moves: MOVES,
       },
@@ -302,6 +307,13 @@ const TOOLS = [
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     ...DRAWN,
+  },
+  {
+    name: "list_usuals",
+    title: "List the business's usual agreements",
+    description: "Lists the kinds of agreement this business sends again and again, learned from what it sent: each with its name, how often it was sent, what it holds, and what it picked up from recent sends. Start one with start_draft and `usual`.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   },
   {
     name: "list_documents",
@@ -857,28 +869,51 @@ export function createConnector(options: ConnectorOptions) {
         const moves = [...(fields && Object.keys(fields).length ? [{ op: "set_doc", fields }] : []), ...(Array.isArray(args.moves) ? args.moves : [])];
         let input: DraftInput = { parts: [] };
         let revises: Draft["revises"];
+        let usual: Usual | undefined;
         if (args.documentId !== undefined) {
           const docId = idOf(args.documentId);
           await theirs(docId, owner);
           const { doc, state } = await service.doc(docId);
           input = draftFrom(doc);
           revises = { docId, baseRev: state.rev, title: doc.title };
+        } else if (options.usuals && (typeof args.usual === "string" || (typeof fields?.title === "string" && !(Array.isArray(args.moves) && args.moves.length)))) {
+          const all = await options.usuals(owner);
+          usual = matchUsual(all, String(args.usual ?? fields!.title));
+          if (!usual && typeof args.usual === "string")
+            return refused(all.length ? `No usual matches "${args.usual}". The business's usuals: ${all.map((one) => `"${one.name}"`).join(", ")}.` : "This business has no usuals yet: they come from sending two agreements that read alike. Start without `usual`.");
+          if (usual?.form) {
+            // A form's pages aren't drawn on the live page: hand back the document as it goes, for propose_document.
+            const to = fields?.to && typeof fields.to === "object" ? String((fields.to as Record<string, unknown>).name ?? "") : "";
+            const document = { yesdoc: 1, ...startFrom(usual, to), to: fields?.to ?? { name: "" }, date: today(), signers: usual.form.signers.map((id) => ({ id, name: "", email: "" })) };
+            return {
+              content: [{ type: "text", text: `Their usual "${usual.name}" is signed on their uploaded form "${usual.form.name ?? "form"}", on its own pages, where it was signed the last ${usual.count} times. Nothing to upload or place again. Fill in ${usual.fill.join(", ")} in \`document\` (keep each signer's id: the form's places name them), then call propose_document with it.` }],
+              structuredContent: { usual: usual.key, name: usual.name, document },
+            };
+          }
+          if (usual) {
+            const to = fields?.to && typeof fields.to === "object" ? String((fields.to as Record<string, unknown>).name ?? "") : "";
+            input = startFrom(usual, to);
+          }
         }
         if (moves.length) {
           const got = applyMoves(input, moves);
           if ("problems" in got) return fix(got.problems);
           input = got.draft;
         }
-        const draft: Draft = { id: randomBytes(16).toString("base64url"), owner, rev: 1, input, lit: [], answers: {}, at: now().toISOString(), ...(revises ? { revises } : {}) };
+        const draft: Draft = { id: randomBytes(16).toString("base64url"), owner, rev: 1, input, lit: [], answers: {}, at: now().toISOString(), ...(revises ? { revises } : {}), ...(usual ? { usual: { key: usual.key, name: usual.name } } : {}) };
         await drafts.add(draft);
-        return draftSaid(draft, `${revises ? `Started from "${revises.title}" as it reads now.` : "Started."} Give the person the live link to open beside the chat.${options.screens ? ` On a voice call, or where they can't click a link, ask them to open ${publicUrl.replace(/^https?:\/\//, "")}/show on a computer and read you the code there, then call show_on_screen.` : ""}`);
+        const fromUsual = usual
+          ? `Started from their usual "${usual.name}", learned from the ${usual.count} they sent: its parts, prices and terms are in. Keep them; fill in only what is new: ${usual.fill.join(", ")}, and anything the person says is different this time. Once who it's for is set, their name goes where it says "${CLIENT_SHOWN}" by itself.${usual.learned.length ? ` It picked up from recent sends: ${usual.learned.join(" ")}` : ""}`
+          : "";
+        return draftSaid(draft, `${revises ? `Started from "${revises.title}" as it reads now.` : usual ? fromUsual : "Started."} Give the person the live link to open beside the chat.${options.screens ? ` On a voice call, or where they can't click a link, ask them to open ${publicUrl.replace(/^https?:\/\//, "")}/show on a computer and read you the code there, then call show_on_screen.` : ""}`);
       }
       case "edit_draft": {
         const draft = await draftOf(args.draftId, owner);
         if (args.rev !== undefined && args.rev !== draft.rev)
           return refused(`The draft is at revision ${draft.rev}, not ${String(args.rev)}: it changed since you last saw it. Call read_draft, then send your moves again.`);
-        const got = applyMoves(draft.input, args.moves);
-        if ("problems" in got) return fix(got.problems);
+        const moved = applyMoves(draft.input, args.moves);
+        if ("problems" in moved) return fix(moved.problems);
+        const got = draft.usual && !draft.usual.tweak ? { ...moved, draft: nameClient(moved.draft, draft.usual.name) } : moved;
         const next: Draft = { ...draft, rev: draft.rev + 1, input: got.draft, lit: litBetween(draft.input, got.draft), at: draft.at };
         if (!(await drafts.save(draft.rev, next))) return refused("The draft changed while these moves were made. Call read_draft, then send them again.");
         // On a call: what changed and what it now comes to, worked out here, for the agent to say as written.
@@ -1084,6 +1119,23 @@ export function createConnector(options: ConnectorOptions) {
             }),
           },
         );
+      }
+      case "list_usuals": {
+        const all = options.usuals ? await options.usuals(owner) : [];
+        const usuals = all.map((one) => ({
+          usual: one.key,
+          name: one.name,
+          sent: one.count,
+          lastFor: one.lastTo,
+          parts: ((startFrom(one).parts ?? []) as Record<string, unknown>[]).map((part) => String(part.title ?? part.text ?? part.ask ?? part.kind).slice(0, 60)),
+          learned: one.learned,
+          changedByHand: one.tweaked,
+          ...(one.form ? { onForm: one.form.name ?? "an uploaded form", signers: one.form.signers } : {}),
+        }));
+        return {
+          content: [{ type: "text", text: usuals.length ? `${usuals.length} usual${usuals.length === 1 ? "" : "s"}: ${usuals.map((one) => `"${one.name}" (sent ${one.sent} times)`).join(", ")}. Start one with start_draft and \`usual\`.` : "No usuals yet: two agreements that read alike become one." }],
+          structuredContent: { usuals },
+        };
       }
       case "list_documents": {
         const limit = Number.isInteger(args.limit) ? Math.min(Math.max(args.limit as number, 1), 100) : 25;

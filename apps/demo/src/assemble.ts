@@ -10,6 +10,8 @@
 
 import { applyMoves, changes, draftShape, MOVE_OPS, type Change, type DraftInput } from "@yesdoc/schema";
 
+import { nameClient } from "./usuals.ts";
+
 import type { Draft, Drafts } from "./drafts.ts";
 
 export const CHAT_URL = "https://ai-gateway.vercel.sh/v1/chat/completions";
@@ -137,11 +139,13 @@ export function createAssistant(options: AssistantOptions) {
           messages.push({ role: "tool", tool_call_id: one.id, content: "The arguments were not JSON. Send them again." });
           continue;
         }
-        const got = applyMoves(draft.input, args.moves);
-        if ("problems" in got) {
-          messages.push({ role: "tool", tool_call_id: one.id, content: `Refused, nothing changed: ${got.problems.map((p) => `${p.at}: ${p.problem}`).join(" ")}` });
+        const moved = applyMoves(draft.input, args.moves);
+        if ("problems" in moved) {
+          messages.push({ role: "tool", tool_call_id: one.id, content: `Refused, nothing changed: ${moved.problems.map((p) => `${p.at}: ${p.problem}`).join(" ")}` });
           continue;
         }
+        // From a usual: once the client is known, their name goes where the usual left a place for it.
+        const got = draft.usual && !draft.usual.tweak ? { ...moved, draft: nameClient(moved.draft, draft.usual.name) } : moved;
         const next: Draft = { ...draft, rev: draft.rev + 1, input: got.draft, lit: changes(draftShape(draft.input, { date: today }).doc, draftShape(got.draft, { date: today }).doc) };
         if (!(await drafts.save(draft.rev, next))) {
           // Someone else (another tab, a connected assistant) moved it: read it again and carry on from there.

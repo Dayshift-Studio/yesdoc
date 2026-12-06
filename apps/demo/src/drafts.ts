@@ -28,6 +28,8 @@ export type Draft = {
   proposedFromRev?: number;
   /** The agreement already sent that this draft changes: proposing it makes a revision, or a change order once signed. */
   revises?: { docId: string; baseRev: number; title: string };
+  /** The usual it started from. With `tweak`, the draft is that usual itself: what it says now is what the next one starts from. */
+  usual?: { key: string; name: string; tweak?: boolean };
   /** The conversation it was built in, when it was built in YesDoc's own chat. */
   chat?: { role: "person" | "assistant"; text: string; at: string }[];
 };
