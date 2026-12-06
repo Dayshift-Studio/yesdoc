@@ -928,9 +928,11 @@ export function createConnector(options: ConnectorOptions) {
         if (!proposal || !isDeepStrictEqual(proposal.input, got.input))
           return refused("The draft changed. Read it back again before sending.");
         if (proposal.status === "dismissed") return refused("That proposal was set aside. Prepare a new proposal to send.");
-        if (proposal.status === "sent" && proposal.sentDocId) {
-          const link = `${publicUrl}/d/${proposal.sentDocId}`;
-          return said(`Already sent. The agreement is at ${link}.`, { sent: true, alreadySent: true, documentId: proposal.sentDocId, link, totalCents: shown.totalCents, currency: got.doc.currency });
+        if (proposal.status === "sent") {
+          const documentId = proposal.sentDocId ?? proposal.docId;
+          if (!documentId) return refused("This proposal was already sent. Look for the agreement in list_documents.");
+          const link = `${publicUrl}/d/${documentId}`;
+          return said(`Already sent. The agreement is at ${link}.`, { sent: true, alreadySent: true, documentId, link, totalCents: shown.totalCents, currency: got.doc.currency });
         }
         let sent;
         try {

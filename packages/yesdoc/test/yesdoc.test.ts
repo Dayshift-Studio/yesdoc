@@ -45,6 +45,7 @@ test("toSelf makes the sender and every signer one address, and tryLink carries 
   assert.deepEqual(noSigners.signers, [{ id: "s1", name: "Sam Rivera", email: "me@example.com" }]);
   const link = tryLink(draft(), "https://x.test/");
   assert.ok(link.startsWith("https://x.test/try?d="));
+  assert.equal(JSON.parse(decodeURIComponent(link.split("?d=")[1]!)).yesdoc, 1);
   assert.equal(JSON.parse(decodeURIComponent(link.split("?d=")[1]!)).title, "Kitchen repaint");
 });
 
@@ -57,6 +58,7 @@ test("send posts the draft and reads every answer the install gives", async () =
   assert.deepEqual(await client.send(draft()), sent);
   assert.equal(install.asked[0]!.url, "https://x.test/api/send");
   assert.equal(install.asked[0]!.body.document.title, "Kitchen repaint");
+  assert.equal(install.asked[0]!.body.document.yesdoc, 1);
 
   next = [202, { status: "awaiting_sender", confirmSentTo: "a•••@example.com", statusUrl: "https://x.test/api/send/t", expiresAt: "2026-12-08" }];
   assert.equal((await client.send(draft())).status, "awaiting_sender");
@@ -66,6 +68,8 @@ test("send posts the draft and reads every answer the install gives", async () =
 
   next = [429, { error: "Too many sends in the last hour." }];
   assert.deepEqual(await client.send(draft()), { status: "refused", httpStatus: 429, error: "Too many sends in the last hour." });
+  next = [503, { error: "Status temporarily unavailable" }];
+  await assert.rejects(client.status("https://x.test/api/send/t"), /Status temporarily unavailable/);
 
   const before = install.asked.length;
   const refused = await client.send({ ...draft(), currency: "dollars" });
@@ -99,12 +103,13 @@ test("the command checks, sends to you, and explains what went wrong", async () 
   assert.match((await run("frobnicate")).err, /no "frobnicate" command/);
 
   const real = globalThis.fetch;
-  const install = fakeInstall(() => [201, { status: "sent", page: "https://x.test/d/abc", data: "", sentTo: "me@example.com" }]);
+  const install = fakeInstall(() => [201, { status: "sent", page: "https://x.test/d/abc", data: "", sentTo: "me@example.com", mailed: false }]);
   globalThis.fetch = install.fetch;
   try {
     const sent = await run("send", file, "--to-me", "me@example.com", "--base", "https://x.test");
     assert.equal(sent.code, 0);
     assert.match(sent.out, /https:\/\/x\.test\/d\/abc/);
+    assert.doesNotMatch(sent.out, /emailed|on its way/);
     assert.equal(install.asked[0]!.body.document.signers[0].email, "me@example.com");
     assert.equal((await run("send", file, "--to-me", "nobody")).code, 2);
   } finally {

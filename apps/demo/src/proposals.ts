@@ -62,6 +62,7 @@ export function memoryProposals(): Proposals {
       const proposal = all.get(id);
       if (!proposal || proposal.status === "dismissed") return undefined;
       if (proposal.sentDocId) return proposal.sentDocId;
+      if (proposal.status !== "waiting") return undefined;
       all.set(id, { ...proposal, sentDocId: docId });
       return docId;
     },
@@ -96,7 +97,8 @@ export function sqliteProposals(db: DatabaseSync): Proposals {
     },
     async reserveSend(id, docId) {
       const row = db.prepare(`UPDATE host_proposals SET body = json_set(body, '$.sentDocId', COALESCE(json_extract(body, '$.sentDocId'), ?))
-        WHERE id = ? AND status IN ('waiting', 'sent') RETURNING json_extract(body, '$.sentDocId') AS docId`).get(docId, id);
+        WHERE id = ? AND (status = 'waiting' OR (status = 'sent' AND json_extract(body, '$.sentDocId') IS NOT NULL))
+        RETURNING json_extract(body, '$.sentDocId') AS docId`).get(docId, id);
       return row?.docId as string | undefined;
     },
     async settle(id, status, sentDocId) {

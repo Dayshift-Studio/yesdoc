@@ -86,7 +86,10 @@ export async function main(argv: string[], io = { out: (s: string) => console.lo
           io.err(result.error);
           return 1;
         }
-        if (result.status === "sent") io.out(`Sent. ${result.sentTo ? `The email is on its way to ${result.sentTo}. ` : ""}Open it:\n  ${result.page}`);
+        if (result.status === "sent") {
+          const delivery = result.mailed && result.sentTo ? `The link was emailed to ${result.sentTo}.` : "Use this link to open the agreement.";
+          io.out(`Agreement ready. ${delivery}\n  ${result.page}`);
+        }
         else io.out(`Check ${result.confirmSentTo} and press Send it. Nothing goes to the signer until then.\nWhere it stands:\n  yesdoc status ${result.statusUrl}`);
         return 0;
       }
@@ -95,7 +98,7 @@ export async function main(argv: string[], io = { out: (s: string) => console.lo
         if (!first) throw new Usage("Give the statusUrl that send printed.");
         const s = await client.status(first);
         if (json) io.out(JSON.stringify(s, null, 2));
-        else if (s.status === "sent") io.out(`Sent: ${s.page}`);
+        else if (s.status === "sent") io.out(s.mailed ? `Emailed. ${s.page}` : `Agreement ready. Email delivery is unconfirmed.\n  ${s.page}`);
         else if (s.status === "awaiting_sender") io.out(`Waiting for ${s.confirmSentTo} to press Send it (until ${s.expiresAt}).`);
         else io.out(s.error ?? "There is no send waiting there.");
         return s.status === "gone" ? 1 : 0;

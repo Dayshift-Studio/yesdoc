@@ -468,6 +468,7 @@ export const reserveProposalSend = mutation({
     const found = await ctx.db.query("hostProposals").withIndex("by_proposal", (q) => q.eq("id", id)).unique();
     if (!found || found.status === "dismissed") return null;
     if (found.sentDocId) return found.sentDocId;
+    if (found.status !== "waiting") return null;
     await ctx.db.patch(found._id, { sentDocId: docId });
     return docId;
   },
