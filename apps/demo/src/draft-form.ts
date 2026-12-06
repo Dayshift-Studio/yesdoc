@@ -5,7 +5,7 @@
 
 import { randomBytes } from "node:crypto";
 
-import type { Doc, DocInput, Draft, DraftInput, Item } from "@yesdoc/core";
+import { canonical, draftToDoc, type Doc, type DocInput, type Draft, type DraftInput, type Item } from "@yesdoc/core";
 
 import { html, type Html } from "./html.ts";
 
@@ -300,7 +300,16 @@ export function docToDraft(doc: Doc): DraftInput | undefined {
   }
   if (parts.some((part) => part.kind !== "notice" || part.text.includes("\n"))) return undefined;
   if (parts.length) draft.notices = parts.map((part) => (part as { text: string }).text);
-  return draft;
+  // A familiar layout may still carry multiple signers, line features or conditions.
+  // Use the form only if submitting it unedited preserves the whole document.
+  const { brand: _hostBrand, ...original } = doc;
+  try {
+    const rebuilt = draftToDoc({ ...readDraft(fieldsOf(draft)), id: doc.id });
+    return canonical(rebuilt) === canonical(original) ? draft : undefined;
+  } catch (error) {
+    if (!(error instanceof FormError)) throw error;
+    return undefined;
+  }
 }
 
 /** A filled-in document of parts, with a question, fields and a statement to

@@ -156,10 +156,11 @@ test("SMTP failures are MailErrors: a refused recipient, no server, no encryptio
   // The port is free again, so nothing answers.
   await assert.rejects(smtpMailer({ url: `smtp://127.0.0.1:${refusing.port}`, timeoutMs: 2000 }).send(mail), isMailError(/failed/));
 
-  // A server that is not this machine must offer STARTTLS, or nothing is sent.
-  const plain = await smtpServer({ host: "127.0.0.2" });
+  // Use an IPv4-mapped address to exercise the ordinary host policy while connecting
+  // to the local fixture. This also works on machines with only one loopback alias.
+  const plain = await smtpServer();
   try {
-    await assert.rejects(smtpMailer({ url: `smtp://127.0.0.2:${plain.port}`, timeoutMs: 2000 }).send(mail), isMailError(/STARTTLS/i));
+    await assert.rejects(smtpMailer({ url: `smtp://[::ffff:127.0.0.1]:${plain.port}`, timeoutMs: 2000 }).send(mail), isMailError(/STARTTLS/i));
     assert.equal(plain.got.length, 0);
   } finally {
     await plain.close();
@@ -192,6 +193,29 @@ test("Resend gets the email as JSON with the key", async () => {
     text: mail.text,
     html: "<p>A line.</p>",
   });
+});
+
+test("Reply-To is sent over SMTP and Resend, and malformed Reply-To fails cleanly", async () => {
+  const server = await smtpServer();
+  try {
+    await smtpMailer({ url: `smtp://127.0.0.1:${server.port}` }).send({ ...mail, replyTo: "dana@northwind.ca" });
+    assert.match(server.got[0]!.data, /^Reply-To: dana@northwind\.ca\r?$/m);
+    await assert.rejects(smtpMailer({ url: `smtp://127.0.0.1:${server.port}` }).send({ ...mail, replyTo: "bad\r\nBcc: eve@example.com" }), isMailError(/Reply-To/));
+  } finally {
+    await server.close();
+  }
+
+  let body: Record<string, unknown> | undefined;
+  const resend = resendMailer({
+    apiKey: "re_test",
+    fetch: async (_url, init) => {
+      body = JSON.parse(String(init?.body));
+      return new Response('{"id":"2"}', { status: 200 });
+    },
+  });
+  await resend.send({ ...mail, replyTo: "Dana Okafor <dana@northwind.ca>" });
+  assert.equal(body?.reply_to, "Dana Okafor <dana@northwind.ca>");
+  await assert.rejects(resend.send({ ...mail, replyTo: "not-an-email" }), isMailError(/Reply-To/));
 });
 
 test("Resend failures are MailErrors", async () => {

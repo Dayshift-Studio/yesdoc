@@ -9,7 +9,7 @@
 
 import { type Brand, luminance, parseColor, typefaceOf } from "@yesdoc/core";
 
-import { fetchable, get, googleFont, keepImage, PullError, type Pulled, pullWebsite } from "./brand-pull.ts";
+import { assertPublicHost, fetchable, get, googleFont, type HostLookup, keepImage, PullError, type Pulled, pullWebsite } from "./brand-pull.ts";
 import { type Reading, readPage } from "./brand-read-page.ts";
 
 export type { Reading };
@@ -75,9 +75,12 @@ export async function brandFromReading(reading: Reading, o: { fetch: typeof fetc
  * this machine started with --remote-debugging-port. `endpoint` is its
  * browser-level WebSocket address. Each read opens a fresh tab and closes it.
  */
-export function cdpReader(endpoint: string, o: { timeoutMs?: number } = {}): SiteReader {
+export function cdpReader(raw: string, o: { timeoutMs?: number; /** Resolves the site's name; tests pass their own. */ lookup?: HostLookup } = {}): SiteReader {
+  const endpoint = browserEndpoint(raw);
   return async (url) => {
     if (!fetchable(url.href)) throw new PullError("That address isn't a public website YesDoc can open.");
+    await assertPublicHost(url.hostname, o.lookup);
+    if (!endpoint) throw new PullError(`YESDOC_BROWSER_WS isn't a browser address (${shapeOf(raw)}). Set it to wss://production-sfo.browserless.io?token=YOUR_TOKEN, or to the token alone.`);
     const ws = new WebSocket(endpoint);
     let next = 0;
     const waiting = new Map<number, { done: (value: any) => void; fail: (error: Error) => void }>();
@@ -91,6 +94,13 @@ export function cdpReader(endpoint: string, o: { timeoutMs?: number } = {}): Sit
         else one.done(message.result);
       } else for (const listen of events) listen(message);
     });
+    // A connection that closes (or the time running out) ends every call still waiting.
+    ws.addEventListener("close", (event) => {
+      for (const [id, one] of waiting) {
+        waiting.delete(id);
+        one.fail(new PullError(`The browser that reads websites closed the connection (${event.code}${event.reason ? ` ${event.reason}` : ""}) before it finished.`));
+      }
+    });
     const send = (method: string, params: Record<string, unknown> = {}, sessionId?: string) =>
       new Promise<any>((done, fail) => {
         const id = (next += 1);
@@ -101,7 +111,8 @@ export function cdpReader(endpoint: string, o: { timeoutMs?: number } = {}): Sit
     try {
       await new Promise<void>((done, fail) => {
         ws.addEventListener("open", () => done(), { once: true });
-        ws.addEventListener("error", () => fail(new PullError("The browser that reads websites isn't answering. Try again in a minute.")), { once: true });
+        ws.addEventListener("error", (event) => fail(new PullError(`The browser that reads websites isn't answering (${(event as { message?: string }).message ?? "no connection"}). Try again in a minute.`)), { once: true });
+        ws.addEventListener("close", (event) => fail(new PullError(`The browser that reads websites closed the connection (${event.code}${event.reason ? ` ${event.reason}` : ""}).`)), { once: true });
       });
       const { targetId } = await send("Target.createTarget", { url: "about:blank" });
       const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
@@ -125,18 +136,46 @@ export function cdpReader(endpoint: string, o: { timeoutMs?: number } = {}): Sit
 }
 
 /**
+ * The browser's address as people paste it: the full wss:// address, the
+ * https:// one a dashboard shows, the setting's whole line, quoted, or a
+ * Browserless token alone. Undefined when it is none of these.
+ */
+export function browserEndpoint(raw: string): string | undefined {
+  let value = raw.trim().replace(/^[A-Z_]+\s*=\s*/, "").replace(/^(["'`])(.*)\1$/, "$2").trim();
+  if (!value) return undefined;
+  // A token alone: Browserless's own address, in its US region.
+  if (/^[A-Za-z0-9_-]{16,}$/.test(value)) value = `wss://production-sfo.browserless.io?token=${value}`;
+  const at = value.search(/(wss?|https?):\/\//);
+  if (at > 0) value = value.slice(at);
+  if (!/^[a-z]+:\/\//i.test(value) && /^[a-z0-9.-]+\.[a-z]{2,}([/?]|$)/i.test(value)) value = `wss://${value}`;
+  value = value.replace(/^https:\/\//i, "wss://").replace(/^http:\/\//i, "ws://");
+  try {
+    const url = new URL(value);
+    return url.protocol === "wss:" || url.protocol === "ws:" ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** What a setting looks like, with nothing of its value in it. */
+const shapeOf = (raw: string) => `${raw.trim().length} characters${raw.includes("://") ? ", has a scheme" : ", no scheme"}${/\s/.test(raw.trim()) ? ", has spaces" : ""}`;
+
+/**
  * A business's look from its website. With a browser to read it in, the site is
  * read as it is drawn (its header, its type, its colours as shown); without one,
  * or when the browser can't open it, from the page's HTML.
  */
 export async function pullSite(raw: string, o: { reader?: SiteReader; fetch: typeof fetch; put: Put; timeoutMs?: number }): Promise<Pulled> {
   const url = fetchable(raw);
+  let browserError: string | undefined;
   if (o.reader && url) {
     try {
-      return await brandFromReading(await o.reader(url), o);
-    } catch {
-      // The browser couldn't open it: the HTML still knows something.
+      return { ...(await brandFromReading(await o.reader(url), o)), via: "browser" };
+    } catch (problem) {
+      // The browser couldn't open it: the HTML still knows something. Say why, with no key in it.
+      browserError = (problem instanceof Error ? `${problem.name}: ${problem.message}` : String(problem)).replace(/(token|key)=[^&\s]+/gi, "$1=…").slice(0, 300);
+      console.warn(`brand: the browser couldn't read ${url.hostname}, reading its HTML instead: ${browserError}`);
     }
   }
-  return pullWebsite(raw, o);
+  return { ...(await pullWebsite(raw, o)), via: "html", ...(browserError ? { browserError } : {}) };
 }

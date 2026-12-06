@@ -1,3 +1,10 @@
+// Bring a failed submission back to its message, even on a long agreement.
+const problem = document.querySelector("#sign .notice[role=alert]");
+if (problem) {
+  problem.tabIndex = -1;
+  problem.focus();
+}
+
 // The signature pad. Strokes are kept as whole-number points in a 1000 x 300
 // box, which is what the server draws on the signature page.
 
@@ -14,6 +21,8 @@ if (pad) {
     // Start with an empty pad.
   }
   let current = null;
+  let pointer = null;
+  const warning = document.getElementById("pad-warning");
 
   function draw() {
     ink.clearRect(0, 0, pad.width, pad.height);
@@ -29,6 +38,10 @@ if (pad) {
     }
     field.value = strokes.length ? JSON.stringify(strokes) : "";
     pad.classList.toggle("drawn", strokes.length > 0);
+    if (strokes.some((stroke) => stroke.length >= 2) || strokes.length >= 2) {
+      warning.hidden = true;
+      pad.removeAttribute("aria-invalid");
+    }
   }
 
   function point(event) {
@@ -38,15 +51,16 @@ if (pad) {
   }
 
   pad.addEventListener("pointerdown", (event) => {
-    if (strokes.length >= 200) return;
+    if (pointer !== null || event.button !== 0 || strokes.length >= 200) return;
     event.preventDefault();
     pad.setPointerCapture(event.pointerId);
+    pointer = event.pointerId;
     current = [point(event)];
     strokes.push(current);
     draw();
   });
   pad.addEventListener("pointermove", (event) => {
-    if (!current) return;
+    if (!current || event.pointerId !== pointer) return;
     event.preventDefault();
     const next = point(event);
     const last = current.at(-1);
@@ -56,7 +70,12 @@ if (pad) {
     current.push(next);
     draw();
   });
-  for (const name of ["pointerup", "pointercancel"]) pad.addEventListener(name, () => (current = null));
+  pad.addEventListener("lostpointercapture", (event) => {
+    if (event.pointerId === pointer) {
+      pointer = null;
+      current = null;
+    }
+  });
 
   form.querySelector("[data-clear]")?.addEventListener("click", () => {
     strokes = [];
@@ -67,10 +86,28 @@ if (pad) {
     const points = strokes.reduce((sum, stroke) => sum + stroke.length, 0);
     if (points >= 2) return;
     event.preventDefault();
+    warning.hidden = false;
+    pad.setAttribute("aria-invalid", "true");
     pad.focus();
-    pad.classList.add("missing");
-    document.getElementById("pad-label").textContent = "Draw your signature in the box before signing";
   });
 
   draw();
+}
+
+// Sending a fresh code or a signature can take a moment. A double tap
+// should make one request. Restore the controls when returning with Back.
+for (const form of document.querySelectorAll("#sign form")) {
+  const submit = form.querySelector("button:not([type=button])");
+  if (!submit) continue;
+  const label = submit.textContent;
+  form.addEventListener("submit", (event) => {
+    if (event.defaultPrevented) return;
+    if (submit.disabled) return event.preventDefault();
+    submit.disabled = true;
+    submit.textContent = form.id === "sign-form" ? "Signing…" : "Sending code…";
+  });
+  window.addEventListener("pageshow", () => {
+    submit.disabled = false;
+    submit.textContent = label;
+  });
 }

@@ -141,9 +141,10 @@ export function page(options: PageOptions): string {
 ${options.index ? html`<link rel="alternate" type="text/markdown" href="/llms.txt" title="For AI agents">` : html`<meta name="robots" content="noindex">`}
 <meta name="referrer" content="no-referrer">
 ${options.goTo ? html`<meta http-equiv="refresh" content="0;url=${options.goTo}">` : ""}
-<title>${options.title} · yesdoc</title>
-<link rel="preload" href="/static/bricolage.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/static/martianmono.woff2" as="font" type="font/woff2" crossorigin>
+<title>${options.title} · YesDoc</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+${options.side === "public" ? html`<link rel="preload" href="/static/bricolage.woff2" as="font" type="font/woff2" crossorigin>` : html`<link rel="preload" href="/static/instrumentsans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/newsreader.woff2" as="font" type="font/woff2" crossorigin>`}
 <link rel="stylesheet" href="/static/style.css">
 ${app ? html`<link rel="stylesheet" href="/static/app.css">` : ""}
 ${options.brand ? html`<link rel="stylesheet" href="/brand/${options.brand}.css">` : ""}
@@ -157,10 +158,9 @@ ${
 }
 ${shell ? appShell(options) : options.bare ? "" : options.brand && options.side === "signer" ? html`<header class="top by">
   <a class="brand" href="/" aria-label="Sent with YesDoc"><span>Sent with</span> YesDoc</a>
-  ${nav}
 </header>` : html`<header class="top">
   <a class="brand" href="${options.side === "business" ? "/business" : "/"}" aria-label="YesDoc home">YesDoc</a>
-  ${nav}
+  ${options.side === "signer" ? "" : nav}
 </header>`}
 ${shell ? "" : html`<main class="${options.wide ? "wide" : ""}">
 ${options.body}

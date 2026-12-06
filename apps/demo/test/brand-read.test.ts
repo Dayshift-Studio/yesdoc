@@ -10,7 +10,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { brandCss, brandLook, checkDoc, drawVersion, freezeDoc, keepBrand, pdfLook, settleBrand, wordmarkSvg } from "@yesdoc/core";
-import { brandFromReading, cdpReader, pullSite, type Reading } from "../src/brand-read.ts";
+import { browserEndpoint, brandFromReading, cdpReader, pullSite, type Reading } from "../src/brand-read.ts";
 import { Html, sheeted } from "../src/html.ts";
 
 /** Dayshift Studio's site as the browser drew it on 2026-12-05: a text wordmark with a blue dot, navy bands. */
@@ -75,21 +75,19 @@ test("the wordmark is drawn on the cover in light type, its coloured dot kept", 
   assert.doesNotMatch(svg, /fill="#1b2130"/i, "dark letters turn light on the dark cover");
 });
 
-test("the cover: the brand's band across the top, a sheet over it, the sign bar in its colours", async () => {
+test("a brand is worn as letterhead: its wordmark and one rule in its colour, never the page, the buttons or the answers", async () => {
   const brand = settleBrand((await brandFromReading(dayshift, { fetch: offline, put })).brand);
   const css = brandCss(brand, "/brand/x");
-  assert.match(css, /--stage: #1b2130/);
-  assert.match(css, /body\.branded \.sheet \{[^}]*margin-top: -/);
-  assert.match(css, /body\.branded \.next \{[^}]*position: sticky/);
-  assert.match(css, /url\("\/brand\/x\/wordmark-on-stage"\)/);
-  // Blue on navy still stands out: the button keeps the brand's blue.
-  assert.doesNotMatch(css, /\.next button:not\(\.quiet\)[^{]*\{ background: var\(--on-stage\)/);
+  assert.match(css, /--letterhead: /);
+  assert.match(css, /url\("\/brand\/x\/wordmark"\)/);
+  assert.doesNotMatch(css, /--stage|\.next|button|--paper|--bg|accent-color/);
 });
 
-test("when the brand's colour is the cover's own, the sign button turns over", () => {
-  const brand = settleBrand({ name: "Blue Co", ink: "#0a1a3a", accent: "#003da6", paper: "#ffffff", letterhead: "band", band: "#003da6" });
+test("a light logo sits on a slim band of the brand's colour, and nothing else turns over", () => {
+  const brand = settleBrand({ name: "Blue Co", ink: "#0a1a3a", accent: "#003da6", paper: "#ffffff", letterhead: "band", band: "#003da6", logo: { blob: "a".repeat(64), type: "image/png", w: 400, h: 100 } });
   const css = brandCss(brand, "/brand/x");
-  assert.match(css, /\.next button:not\(\.quiet\)[^{]*\{ background: var\(--on-stage\)/);
+  assert.match(css, /\.doc-head \.from \{[^}]*background-color: #003da6/);
+  assert.doesNotMatch(css, /\.next|button/);
 });
 
 test("sheeted wraps everything after the title in the sheet, and nothing else", () => {
@@ -106,6 +104,23 @@ test("without a browser, or when it fails, the brand still comes from the HTML",
   };
   const pulled = await pullSite("acme-plumbing.com", { reader: broken, fetch: site, put });
   assert.equal(pulled.brand.name, "Acme Plumbing");
+  assert.equal(pulled.via, "html");
+  assert.equal(pulled.browserError, "Error: down");
+});
+
+/** The names in these tests resolve to a public address, without asking real DNS. */
+const publicName = async () => [{ address: "93.184.216.34" }];
+
+test("a browser that can't be reached fails at once, saying so, with no key in what it says", async () => {
+  const reader = cdpReader("ws://127.0.0.1:9/?token=secret123", { timeoutMs: 5000, lookup: publicName });
+  const html = `<html><head><title>Acme Plumbing</title></head><body><h1>Acme</h1></body></html>`;
+  const site: typeof fetch = async () => new Response(html, { headers: { "content-type": "text/html" } });
+  const started = Date.now();
+  const pulled = await pullSite("acme-plumbing.com", { reader, fetch: site, put });
+  assert.ok(Date.now() - started < 4000);
+  assert.equal(pulled.via, "html");
+  assert.match(pulled.browserError ?? "", /isn't answering|closed the connection/);
+  assert.doesNotMatch(pulled.browserError ?? "", /secret123/);
 });
 
 /** A real browser reading a page served here, as the hosted one reads a business's site. */
@@ -152,7 +167,7 @@ test("a browser reads the site as drawn: header wordmark, band, headline face, f
       });
       setTimeout(() => fail(new Error("Chrome didn't start: " + seen.slice(0, 400))), 15_000);
     });
-    const reading = await cdpReader(endpoint)(new URL("http://northwind-roofing.com/"));
+    const reading = await cdpReader(endpoint, { lookup: publicName })(new URL("http://northwind-roofing.com/"));
     assert.equal(reading.url, "http://northwind-roofing.com/");
     assert.equal(reading.page, "#fbf8f1");
     assert.equal(reading.accent, "#e4572e");
@@ -179,7 +194,7 @@ test("a browser reads the site as drawn: header wordmark, band, headline face, f
   }
 });
 
-test("the chat card and the email get the same cover: its colour and the wordmark drawn for it", async () => {
+test("the chat card gets the same spine as the page: its colour and the wordmark drawn for it", async () => {
   const brand = settleBrand((await brandFromReading(dayshift, { fetch: offline, put })).brand);
   const look = brandLook(brand, "https://yesdoc.dev/brand/x");
   assert.equal(look.stage, "#1b2130");
@@ -188,7 +203,7 @@ test("the chat card and the email get the same cover: its colour and the wordmar
   assert.equal(look.logoWide, true);
 });
 
-test("the PDF opens on the same cover: the wordmark, the title and who it is for", async () => {
+test("the PDF opens on the same letterhead: the wordmark, the title and who it is for", async () => {
   const blobs = new Map<string, Uint8Array>();
   const store = {
     putBlob: async (bytes: Uint8Array) => {
@@ -201,7 +216,7 @@ test("the PDF opens on the same cover: the wordmark, the title and who it is for
   const { brand } = await brandFromReading(dayshift, { fetch: offline, put: store.putBlob });
   const { sha } = await keepBrand(store as never, brand);
   const look = await pdfLook(store as never, sha);
-  assert.ok(look?.cover?.wordmark);
+  assert.ok(look?.wordmark);
   const doc = checkDoc({
     yesdoc: 1,
     id: "pdf-cover",
@@ -219,6 +234,18 @@ test("the PDF opens on the same cover: the wordmark, the title and who it is for
   const { stdout } = await promisify(execFile)("pdftotext", ["-layout", join(dir, "v.pdf"), "-"]);
   assert.match(stdout, /dayshift\s*\.\s*studio/);
   assert.match(stdout, /Kitchen refresh/);
-  assert.match(stdout, /PREPARED FOR/);
+  assert.match(stdout, /Prepared for Dana Harris by Dayshift Studio/);
   assert.match(stdout, /Dana Harris/);
+});
+
+test("the browser's address is taken however it was pasted", () => {
+  const want = "wss://production-sfo.browserless.io/?token=abc123def456ghi789";
+  assert.equal(browserEndpoint("wss://production-sfo.browserless.io?token=abc123def456ghi789"), want);
+  assert.equal(browserEndpoint(" 'wss://production-sfo.browserless.io?token=abc123def456ghi789' "), want);
+  assert.equal(browserEndpoint("YESDOC_BROWSER_WS=wss://production-sfo.browserless.io?token=abc123def456ghi789"), want);
+  assert.equal(browserEndpoint("https://production-sfo.browserless.io?token=abc123def456ghi789"), want);
+  assert.equal(browserEndpoint("production-sfo.browserless.io?token=abc123def456ghi789"), want);
+  assert.equal(browserEndpoint("abc123def456ghi789"), want);
+  assert.equal(browserEndpoint("ws://127.0.0.1:9222/devtools/browser/x"), "ws://127.0.0.1:9222/devtools/browser/x");
+  assert.equal(browserEndpoint("not a url"), undefined);
 });

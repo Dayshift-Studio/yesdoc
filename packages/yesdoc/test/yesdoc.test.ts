@@ -1,0 +1,134 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import { main } from "../src/cli.ts";
+import { checkDraft, createClient, toSelf, tryLink, type Draft } from "../src/index.ts";
+
+const draft = (): Draft => ({
+  title: "Kitchen repaint",
+  from: { name: "Ada Painting", email: "ada@example.com" },
+  to: { name: "Sam Rivera" },
+  date: "2026-12-06",
+  currency: "CAD",
+  signers: [{ id: "s1", name: "Sam Rivera", email: "sam@example.com" }],
+  parts: [{ kind: "lines", id: "work", items: [{ id: "paint", text: "Paint the kitchen", qty: 1, unitCents: 90000 }] }],
+});
+
+/** A fetch that answers like the install, and remembers what it was asked. */
+function fakeInstall(answer: (url: string, body: any) => [number, unknown]) {
+  const asked: { url: string; body: any }[] = [];
+  const fetch = (async (url: string, init?: RequestInit) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    asked.push({ url, body });
+    const [status, json] = answer(url, body);
+    return new Response(JSON.stringify(json), { status, headers: { "content-type": "application/json" } });
+  }) as typeof globalThis.fetch;
+  return { fetch, asked };
+}
+
+test("checkDraft passes a good draft with no id and says what to fix in a bad one", () => {
+  assert.deepEqual(checkDraft(draft()), []);
+  const bad = checkDraft({ ...draft(), parts: [{ kind: "lines", id: "work", items: [{ id: "x", text: "X", qty: 1, unitCents: "95" }] }] });
+  assert.ok(bad.some((p) => p.at === "parts[0].items[0].unitCents"));
+  assert.equal(checkDraft("nope")[0]!.at, "(document)");
+});
+
+test("toSelf makes the sender and every signer one address, and tryLink carries the draft", () => {
+  const mine = toSelf(draft(), "me@example.com");
+  assert.equal(mine.from.email, "me@example.com");
+  assert.deepEqual(mine.signers!.map((s) => s.email), ["me@example.com"]);
+  const noSigners = toSelf({ ...draft(), signers: undefined }, "me@example.com");
+  assert.deepEqual(noSigners.signers, [{ id: "s1", name: "Sam Rivera", email: "me@example.com" }]);
+  const link = tryLink(draft(), "https://x.test/");
+  assert.ok(link.startsWith("https://x.test/try?d="));
+  assert.equal(JSON.parse(decodeURIComponent(link.split("?d=")[1]!)).yesdoc, 1);
+  assert.equal(JSON.parse(decodeURIComponent(link.split("?d=")[1]!)).title, "Kitchen repaint");
+});
+
+test("send posts the draft and reads every answer the install gives", async () => {
+  const sent = { status: "sent", page: "https://x.test/d/abc", data: "https://x.test/d/abc/doc.json", sentTo: "me@example.com" };
+  let next: [number, unknown] = [201, sent];
+  const install = fakeInstall(() => next);
+  const client = createClient({ base: "https://x.test", fetch: install.fetch });
+
+  assert.deepEqual(await client.send(draft()), sent);
+  assert.equal(install.asked[0]!.url, "https://x.test/api/send");
+  assert.equal(install.asked[0]!.body.document.title, "Kitchen repaint");
+  assert.equal(install.asked[0]!.body.document.yesdoc, 1);
+
+  next = [202, { status: "awaiting_sender", confirmSentTo: "a•••@example.com", statusUrl: "https://x.test/api/send/t", expiresAt: "2026-12-08" }];
+  assert.equal((await client.send(draft())).status, "awaiting_sender");
+
+  next = [400, { problems: [{ at: "from.email", problem: "Set it." }] }];
+  assert.deepEqual(await client.send(draft()), { status: "problems", problems: [{ at: "from.email", problem: "Set it." }] });
+
+  next = [429, { error: "Too many sends in the last hour." }];
+  assert.deepEqual(await client.send(draft()), { status: "refused", httpStatus: 429, error: "Too many sends in the last hour." });
+  next = [503, { error: "Status temporarily unavailable" }];
+  await assert.rejects(client.status("https://x.test/api/send/t"), /Status temporarily unavailable/);
+
+  const before = install.asked.length;
+  const refused = await client.send({ ...draft(), currency: "dollars" });
+  assert.equal(refused.status, "problems");
+  assert.equal(install.asked.length, before, "a draft with problems is never posted");
+});
+
+test("read takes a link or an id", async () => {
+  const install = fakeInstall((url) => [200, { url }]);
+  const client = createClient({ base: "https://x.test", fetch: install.fetch });
+  assert.deepEqual(await client.read("abc"), { url: "https://x.test/d/abc/doc.json" });
+  assert.deepEqual(await client.read("https://y.test/d/abc/"), { url: "https://y.test/d/abc/doc.json" });
+  assert.deepEqual(await client.read("https://y.test/d/abc/doc.json"), { url: "https://y.test/d/abc/doc.json" });
+});
+
+test("the command checks, sends to you, and explains what went wrong", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "yesdoc-"));
+  const file = join(dir, "doc.json");
+  writeFileSync(file, JSON.stringify(draft()));
+  const run = async (...argv: string[]) => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await main(argv, { out: (s) => out.push(s), err: (s) => err.push(s), stdin: () => JSON.stringify(draft()) });
+    return { code, out: out.join("\n"), err: err.join("\n") };
+  };
+
+  assert.deepEqual(await run("check", file), { code: 0, out: "Ready to send.", err: "" });
+  assert.equal((await run("check", "-")).code, 0);
+  writeFileSync(join(dir, "bad.json"), "{ nope");
+  assert.equal((await run("check", join(dir, "bad.json"))).code, 2);
+  assert.match((await run("frobnicate")).err, /no "frobnicate" command/);
+
+  const real = globalThis.fetch;
+  const install = fakeInstall(() => [201, { status: "sent", page: "https://x.test/d/abc", data: "", sentTo: "me@example.com", mailed: false }]);
+  globalThis.fetch = install.fetch;
+  try {
+    const sent = await run("send", file, "--to-me", "me@example.com", "--base", "https://x.test");
+    assert.equal(sent.code, 0);
+    assert.match(sent.out, /https:\/\/x\.test\/d\/abc/);
+    assert.doesNotMatch(sent.out, /emailed|on its way/);
+    assert.equal(install.asked[0]!.body.document.signers[0].email, "me@example.com");
+    assert.equal((await run("send", file, "--to-me", "nobody")).code, 2);
+  } finally {
+    globalThis.fetch = real;
+  }
+
+  const skillDir = join(dir, "skills", "yesdoc");
+  assert.equal((await run("skill", skillDir)).code, 0);
+  assert.match(readFileSync(join(skillDir, "SKILL.md"), "utf8"), /^---\nname: yesdoc/);
+  assert.equal((await run("skill", skillDir)).code, 2, "never overwrites a skill already there");
+});
+
+test("the published build runs on its own", () => {
+  const here = new URL("..", import.meta.url).pathname;
+  execFileSync("node", [join(here, "build.mjs")], { stdio: "pipe" });
+  const dir = mkdtempSync(join(tmpdir(), "yesdoc-"));
+  const file = join(dir, "doc.json");
+  writeFileSync(file, JSON.stringify(draft()));
+  assert.equal(execFileSync("node", [join(here, "dist/cli.js"), "check", file], { encoding: "utf8" }).trim(), "Ready to send.");
+  assert.match(readFileSync(join(here, "dist/types/yesdoc/src/index.d.ts"), "utf8"), /export declare function checkDraft/);
+  assert.doesNotMatch(readFileSync(join(here, "dist/index.js"), "utf8"), /from "\.\.?\//, "the library is one file");
+});

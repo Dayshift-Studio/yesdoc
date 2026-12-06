@@ -25,7 +25,7 @@ export function brandPage(o: {
   return html`<header class="page-head slim">
       <div>
         <h1>Your brand</h1>
-        <p class="sub">Every agreement you send wears it: the page your client opens, the card in their chat, the email and the PDF.</p>
+        <p class="sub">Your logo and colour head every agreement you send, as its letterhead: on the page your client opens, the card in their chat, the email and the PDF.</p>
       </div>
       ${
         b && !o.inUse
@@ -79,7 +79,7 @@ export function brandPage(o: {
                   </div>
                 </fieldset>
                 <fieldset class="brand-field">
-                  <legend>Titles</legend>
+                  <legend>Type for your name</legend>
                   <div class="face-tiles">
                     ${TYPEFACES.map(
                       (face) => html`<label class="face-tile${face === b.type ? " on" : ""}"><input type="radio" name="type" value="${face}"${face === b.type ? html` checked` : ""}><span class="face-aa face-${face}${face === b.type && b.font ? " own" : ""}">Aa</span><span>${face === b.type && b.font ? b.font.family : FACE_LABEL[face]}</span></label>`,

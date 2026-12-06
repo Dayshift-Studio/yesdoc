@@ -24,6 +24,8 @@ export type Draft = {
   at: string;
   /** The proposal it became, once it went for review. */
   proposalId?: string;
+  /** The draft revision that was linked to this proposal, before the link itself advanced rev. */
+  proposedFromRev?: number;
   /** The agreement already sent that this draft changes: proposing it makes a revision, or a change order once signed. */
   revises?: { docId: string; baseRev: number; title: string };
   /** The usual it started from. With `tweak`, the draft is that usual itself: what it says now is what the next one starts from. */
@@ -41,6 +43,8 @@ export interface Drafts {
   tried(id: string, answers: Answers, at: string): Promise<void>;
   /** How many one business has made since a time, to cap a runaway assistant. */
   countSince(owner: string, since: string): Promise<number>;
+  /** Newest drafts for one business, so an unfinished draft can be picked back up from /business. */
+  recent?(owner: string, limit: number): Promise<Draft[]>;
   /** Hands every draft of one business to another (a guest confirming its email). */
   reown(from: string, to: string): Promise<void>;
 }
@@ -78,6 +82,12 @@ export function memoryDrafts(): Drafts {
       if (now) all.set(id, { ...now, answers: structuredClone(answers), answeredAt: at });
     },
     countSince: async (owner, since) => [...all.values()].filter((draft) => draft.owner === owner && draft.at >= since).length,
+    recent: async (owner, limit) =>
+      [...all.values()]
+        .filter((draft) => draft.owner === owner)
+        .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
+        .slice(0, limit)
+        .map((draft) => structuredClone(draft)),
     async reown(from, to) {
       for (const [id, draft] of all) if (draft.owner === from) all.set(id, { ...draft, owner: to });
     },
@@ -102,6 +112,11 @@ export function sqliteDrafts(db: DatabaseSync): Drafts {
       if (now) db.prepare("UPDATE host_drafts SET body = ? WHERE id = ? AND rev = ?").run(JSON.stringify({ ...now, answers, answeredAt: at }), id, now.rev);
     },
     countSince: async (owner, since) => Number((db.prepare("SELECT COUNT(*) AS n FROM host_drafts WHERE owner = ? AND created_at >= ?").get(owner, since) as { n: number }).n),
+    recent: async (owner, limit) =>
+      db
+        .prepare("SELECT body FROM host_drafts WHERE owner = ? ORDER BY created_at DESC, rowid DESC LIMIT ?")
+        .all(owner, limit)
+        .map((row) => read(row as Record<string, unknown>)!),
     async reown(from, to) {
       db.prepare("UPDATE host_drafts SET owner = ?, body = json_set(body, '$.owner', ?) WHERE owner = ?").run(to, to, from);
     },

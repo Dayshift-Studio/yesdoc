@@ -54,11 +54,13 @@ vercel build --prod && vercel deploy --prebuilt --prod
 
 Then add the domain to the Vercel project and point DNS at it.
 
+For an existing installation, deploy the Convex schema and functions before the corresponding Vercel build. The signing service uses a single database mutation to commit an audit event with its frozen version or seal record. The host also records whether the mailer accepted the signer links after a sender confirms. The new database functions accept requests from the previous host during rollout.
+
 ## What is and isn't checked
 
 `npm test` runs the Convex functions in-process with `convex-test` and holds the store to what the SQLite reference store is held to, then puts a whole document through the signing service on it. That is not a real Convex deployment: the first deploy should send, sign and download one real document before anyone relies on it.
 
 Two limits that come with running as a function:
 
-- Sign-in tries and the "already sending" guard are counted per running copy, not across all of them.
+- Failed business-key sign-in attempts are counted per running copy. Confirmation of a pending open send is coordinated through the shared store.
 - One Convex document holds at most 1 MiB, so blobs are kept in pieces of 512 KiB.

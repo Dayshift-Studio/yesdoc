@@ -18,7 +18,9 @@ export interface DocIndex {
 export function memoryDocIndex(): DocIndex {
   const rows: { docId: string; owner: string }[] = [];
   return {
-    add: async (docId, _at, owner = OWNER) => void rows.unshift({ docId, owner }),
+    async add(docId, _at, owner = OWNER) {
+      if (!rows.some((row) => row.docId === docId)) rows.unshift({ docId, owner });
+    },
     list: async (limit, owner) => rows.filter((row) => !owner || row.owner === owner).slice(0, limit).map((row) => row.docId),
     ownerOf: async (docId) => rows.find((row) => row.docId === docId)?.owner,
   };

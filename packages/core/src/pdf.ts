@@ -2,12 +2,16 @@
 // signing. The signer is shown the version PDF itself, so the pages they
 // read are the pages that get sealed: the signature page is added after
 // them and the pages before it are copied as they were.
-import { PDFDocument, type PDFFont, type PDFPage, rgb, StandardFonts } from "pdf-lib";
+import fontkit from "@pdf-lib/fontkit";
+import { PDFDocument, type PDFFont, type PDFPage, rgb } from "pdf-lib";
 
 import { money } from "./model.ts";
 import type { FrozenDoc } from "./parts.ts";
 import { refundSays, type Party } from "@yesdoc/schema";
 import type { PdfLook } from "./brand.ts";
+import { INSTRUMENT, INSTRUMENT_SEMIBOLD, NEWSREADER_TEXT, NEWSREADER_TITLE } from "./pdf-fonts.ts";
+
+const bytesOf = (b64: string) => Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
 
 const LETTER: [number, number] = [612, 792];
 const MARGIN = 54;
@@ -30,14 +34,81 @@ type Pen = {
   bold: PDFFont;
   /** The page sets its titles in a serif; so does the printout. */
   serif: PDFFont;
+  /** The agreement's own words, in the page's text serif. */
+  prose: PDFFont;
   footer: string;
+  /** The sender's colour down the left edge of every page, when the agreement wears their brand. */
+  spine?: ReturnType<typeof rgb>;
 };
 
-/** Text the standard fonts can draw; anything else becomes "?". */
+const CHARSETS = new WeakMap<PDFFont, Set<number>>();
+
+const UNICODE_FALLBACKS: Record<string, string> = {
+  "\u00A0": " ",
+  "\u2000": " ",
+  "\u2001": " ",
+  "\u2002": " ",
+  "\u2003": " ",
+  "\u2004": " ",
+  "\u2005": " ",
+  "\u2006": " ",
+  "\u2007": " ",
+  "\u2008": " ",
+  "\u2009": " ",
+  "\u200A": " ",
+  "\u202F": " ",
+  "\u205F": " ",
+  "\u3000": " ",
+  "\u00AD": "",
+  "\u200B": "",
+  "\u200C": "",
+  "\u200D": "",
+  "\uFEFF": "",
+  "\u2010": "-",
+  "\u2011": "-",
+  "\u2012": "-",
+  "\u2015": "-",
+  "\u2212": "-",
+  "\u201B": "'",
+  "\u201F": '"',
+  "\u2032": "'",
+  "\u2033": '"',
+  "\u2190": "<-",
+  "\u2192": "->",
+  "\u2264": "<=",
+  "\u2265": ">=",
+  "\u2713": "v",
+  "\u2714": "v",
+  "\u2715": "x",
+  "\u0110": "D",
+  "\u0111": "d",
+  "\u0126": "H",
+  "\u0127": "h",
+  "\u0131": "i",
+  "\u0141": "L",
+  "\u0142": "l",
+  "\u014A": "N",
+  "\u014B": "n",
+  "\u0166": "T",
+  "\u0167": "t",
+};
+
+/** Text the standard fonts can draw; common Unicode spaces, dashes and Latin letters fold cleanly before falling back to "?". */
 function safe(font: PDFFont, text: string) {
-  const known = new Set(font.getCharacterSet());
+  let known = CHARSETS.get(font);
+  if (!known) {
+    known = new Set(font.getCharacterSet());
+    CHARSETS.set(font, known);
+  }
   return [...text.normalize("NFC")]
-    .map((ch) => (ch === "\n" ? " " : known.has(ch.codePointAt(0)!) ? ch : "?"))
+    .map((ch) => {
+      if (ch === "\n") return " ";
+      if (known.has(ch.codePointAt(0)!)) return ch;
+      if (ch in UNICODE_FALLBACKS) return UNICODE_FALLBACKS[ch]!;
+      const stripped = [...ch.normalize("NFD")].filter((c) => !/\p{M}/u.test(c)).join("");
+      if (stripped && [...stripped].every((c) => known!.has(c.codePointAt(0)!))) return stripped;
+      return "?";
+    })
     .join("");
 }
 
@@ -61,15 +132,22 @@ function wrap(font: PDFFont, text: string, size: number, width: number) {
 function newPage(pen: Pen) {
   pen.page = pen.doc.addPage(LETTER);
   pen.y = LETTER[1] - MARGIN;
+  paintSpine(pen);
 }
+
+/** The brand's spine: its colour down the left edge, as on the client's page. */
+function paintSpine(pen: Pen) {
+  if (pen.spine) pen.page.drawRectangle({ x: 0, y: 0, width: SPINE, height: LETTER[1], color: pen.spine });
+}
+const SPINE = 22;
 
 function room(pen: Pen, needed: number) {
   if (pen.y - needed < MARGIN + 24) newPage(pen);
 }
 
-function text(pen: Pen, value: string, opts: { size?: number; bold?: boolean; serif?: boolean; x?: number; width?: number; color?: ReturnType<typeof rgb>; gap?: number } = {}) {
+function text(pen: Pen, value: string, opts: { size?: number; bold?: boolean; serif?: boolean; prose?: boolean; x?: number; width?: number; color?: ReturnType<typeof rgb>; gap?: number } = {}) {
   const size = opts.size ?? 10;
-  const font = opts.serif ? pen.serif : opts.bold ? pen.bold : pen.regular;
+  const font = opts.serif ? pen.serif : opts.prose ? pen.prose : opts.bold ? pen.bold : pen.regular;
   const x = opts.x ?? MARGIN;
   const width = opts.width ?? LETTER[0] - MARGIN - x;
   for (const line of wrap(font, value, size, width)) {
@@ -109,10 +187,13 @@ async function start(footer: string) {
   doc.setModificationDate(FIXED_DATE);
   doc.setProducer("yesdoc");
   doc.setCreator("yesdoc");
-  const regular = await doc.embedFont(StandardFonts.Helvetica);
-  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
-  const serif = await doc.embedFont(StandardFonts.TimesRomanBold);
-  const pen: Pen = { doc, page: doc.addPage(LETTER), y: LETTER[1] - MARGIN, regular, bold, serif, footer };
+  // The page's own faces, subset to what this document uses.
+  doc.registerFontkit(fontkit);
+  const regular = await doc.embedFont(bytesOf(INSTRUMENT), { subset: true });
+  const bold = await doc.embedFont(bytesOf(INSTRUMENT_SEMIBOLD), { subset: true });
+  const serif = await doc.embedFont(bytesOf(NEWSREADER_TITLE), { subset: true });
+  const prose = await doc.embedFont(bytesOf(NEWSREADER_TEXT), { subset: true });
+  const pen: Pen = { doc, page: doc.addPage(LETTER), y: LETTER[1] - MARGIN, regular, bold, serif, prose, footer };
   return pen;
 }
 
@@ -120,28 +201,27 @@ async function start(footer: string) {
 export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string, inked?: InkedSample, look?: PdfLook): Promise<Uint8Array> {
   const pen = await start(`${frozen.title} · version ${frozen.n} · ${versionFingerprint.slice(0, 16)}`);
   pen.doc.setTitle(safe(pen.regular, `${frozen.title} (version ${frozen.n})`));
-  // A sender's look sets the titles in its kind of face; without one they stay in the serif.
-  if (look && !look.serif) pen.serif = pen.bold;
 
-  // The same order as the page: who it is from, the title, then the date and who it is for.
-  if (look?.cover) await coverHead(pen, frozen, look, look.cover);
-  else if (look) await letterhead(pen, frozen.from, look);
+  // A brand runs down the spine of every page, in its cover colour, as on the client's page.
+  if (look?.spine) {
+    pen.spine = rgb(...look.spine);
+    paintSpine(pen);
+  }
+  // A sans brand sets its titles in a sans; a serif one in the page's serif.
+  if (look && !look.serif) pen.serif = pen.bold;
+  // The same order as the page: the letterhead and its rule, the title, then who it is for, from whom and when.
+  if (look) await letterhead(pen, frozen.from, look);
   else {
     text(pen, frozen.from.name, { size: 11, bold: true });
     for (const part of [frozen.from.address, frozen.from.phone, frozen.from.email]) if (part) text(pen, part, { color: SOFT });
   }
-  if (!look?.cover) {
-    pen.y -= 10;
-    text(pen, frozen.title, { size: 22, serif: true, gap: 2, ...(look ? { color: rgb(...look.ink) } : {}) });
-    text(pen, `${frozen.date} · version ${frozen.n}`, { color: SOFT, gap: look ? 4 : 10 });
-    if (look) {
-      pen.page.drawLine({ start: { x: MARGIN, y: pen.y }, end: { x: LETTER[0] - MARGIN, y: pen.y }, thickness: 1.6, color: rgb(...look.accent) });
-      pen.y -= 14;
-    }
-    text(pen, "For", { size: 8, bold: true, color: SOFT });
-    text(pen, frozen.to.name, { bold: true });
-    if (frozen.to.address) text(pen, frozen.to.address);
-  } else if (frozen.to.address) text(pen, `For ${frozen.to.name}, ${frozen.to.address}`, { color: SOFT });
+  // The letterhead's rule: the sender's colour when they have one, the print's when not.
+  pen.y -= 2;
+  pen.page.drawLine({ start: { x: MARGIN, y: pen.y }, end: { x: LETTER[0] - MARGIN, y: pen.y }, thickness: look ? 2 : 0.8, color: look ? rgb(...look.accent) : INK });
+  pen.y -= 26;
+  text(pen, frozen.title, { size: 24, serif: true, gap: 4, color: INK });
+  text(pen, `Prepared for ${frozen.to.name} by ${frozen.from.name}, ${frozen.date}. Version ${frozen.n}.`, { color: SOFT, gap: 2 });
+  if (frozen.to.address) text(pen, `${frozen.to.name}, ${frozen.to.address}`, { color: SOFT });
   pen.y -= 8;
 
   if (frozen.change) {
@@ -199,7 +279,7 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string,
         text(pen, part.text, { size: 14, serif: true, gap: 2 });
         break;
       case "text":
-        text(pen, part.text, { gap: 6 });
+        text(pen, part.text, { size: 10.5, prose: true, gap: 6 });
         break;
       case "notice":
         pen.y -= 10;
@@ -365,6 +445,17 @@ async function letterhead(pen: Pen, from: Party, look: PdfLook) {
       pen.page.drawText(name, { x: MARGIN + bandPad + w + 10, y: top - bandPad - h / 2 - 5, size: 13, font: pen.serif === pen.bold ? pen.bold : pen.serif, color: look.band ? bandText(look.band) : rgb(...look.ink) });
       nameShown = true;
     } else nameShown = true;
+  } else if (look.wordmark) {
+    // A wordmark is type: drawn as its runs, each in its colour, heavy runs bold.
+    let x = MARGIN;
+    for (const run of look.wordmark) {
+      const font = run.bold ? pen.bold : pen.regular;
+      const s = safe(font, run.text);
+      pen.page.drawText(s, { x, y: top - 18, size: 20, font, color: rgb(...run.color) });
+      x += font.widthOfTextAtSize(s, 20);
+    }
+    height = 22;
+    nameShown = true;
   } else {
     if (look.band) pen.page.drawRectangle({ x: MARGIN, y: top - 22 - bandPad * 2, width: LETTER[0] - MARGIN * 2, height: 22 + bandPad * 2, color: rgb(...look.band) });
     pen.page.drawText(safe(pen.bold, from.name), { x: MARGIN + bandPad, y: top - 17 - bandPad, size: 16, font: pen.serif, color: look.band ? bandText(look.band) : rgb(...look.accent) });
@@ -381,67 +472,7 @@ async function letterhead(pen: Pen, from: Party, look: PdfLook) {
   }
   pen.y = Math.min(top - height - bandPad * 2, y) - 8;
   // The legal name always reads in the PDF, even when the logo says it.
-  if (nameShown && look.image?.wide) text(pen, from.name, { size: 9, color: SOFT });
-}
-
-/**
- * The first page opens on the sender's cover, as their client's page does: their
- * colour edge to edge across the top, their wordmark or logo, the title large on
- * it, and who it is for, from whom and when in a row beneath.
- */
-async function coverHead(pen: Pen, frozen: FrozenDoc, look: PdfLook, cover: NonNullable<PdfLook["cover"]>) {
-  const top = LETTER[1];
-  const on = rgb(...cover.on);
-  const soft = rgb(...cover.soft);
-  const inner = LETTER[0] - MARGIN * 2;
-  // Lay it out first, then paint the band to the height it came to.
-  const titleSize = 26;
-  const titleLines = wrap(pen.serif, frozen.title, titleSize, inner).slice(0, 3);
-  const markH = look.image && !cover.wordmark ? (look.image.wide ? Math.min(40, (180 * look.image.h) / look.image.w) : 36) : 18;
-  const facts: [string, string][] = [
-    ["PREPARED FOR", frozen.to.name],
-    ["FROM", frozen.from.name],
-    ["DATE", frozen.date],
-    ["VERSION", String(frozen.n)],
-  ];
-  const height = 40 + markH + 26 + titleLines.length * titleSize * 1.08 + 18 + 26 + 30;
-  pen.page.drawRectangle({ x: 0, y: top - height, width: LETTER[0], height, color: rgb(...cover.stage) });
-  let y = top - 40;
-  if (cover.wordmark) {
-    let x = MARGIN;
-    for (const run of cover.wordmark) {
-      const font = run.bold ? pen.bold : pen.regular;
-      const s = safe(font, run.text);
-      pen.page.drawText(s, { x, y: y - 16, size: 20, font, color: rgb(...run.color) });
-      x += font.widthOfTextAtSize(s, 20);
-    }
-  } else if (look.image) {
-    const art = look.image.png ? await pen.doc.embedPng(look.image.bytes) : await pen.doc.embedJpg(look.image.bytes);
-    const w = (markH * look.image.w) / look.image.h;
-    pen.page.drawImage(art, { x: MARGIN, y: y - markH, width: w, height: markH });
-    if (!look.image.wide) pen.page.drawText(safe(pen.bold, frozen.from.name), { x: MARGIN + w + 10, y: y - markH / 2 - 5, size: 13, font: pen.bold, color: on });
-  } else pen.page.drawText(safe(pen.bold, frozen.from.name), { x: MARGIN, y: y - 16, size: 18, font: pen.bold, color: on });
-  // How to reach them, set right on the band.
-  let cy = y - 2;
-  for (const line of [frozen.from.address, frozen.from.phone, frozen.from.email].filter((one): one is string => Boolean(one)).slice(0, 3)) {
-    const s = safe(pen.regular, line).slice(0, 70);
-    pen.page.drawText(s, { x: LETTER[0] - MARGIN - pen.regular.widthOfTextAtSize(s, 8.5), y: cy - 8.5, size: 8.5, font: pen.regular, color: soft });
-    cy -= 12;
-  }
-  y -= markH + 26;
-  for (const line of titleLines) {
-    pen.page.drawText(line, { x: MARGIN, y: y - titleSize * 0.8, size: titleSize, font: pen.serif, color: on });
-    y -= titleSize * 1.08;
-  }
-  y -= 18;
-  let x = MARGIN;
-  for (const [label, value] of facts) {
-    const v = safe(pen.regular, value).slice(0, 40);
-    pen.page.drawText(label, { x, y: y - 7, size: 7, font: pen.bold, color: soft });
-    pen.page.drawText(v, { x, y: y - 21, size: 10.5, font: pen.regular, color: on });
-    x += Math.max(70, pen.regular.widthOfTextAtSize(v, 10.5), pen.bold.widthOfTextAtSize(label, 7)) + 26;
-  }
-  pen.y = top - height - 26;
+  if (nameShown && (look.image?.wide || look.wordmark)) text(pen, from.name, { size: 9, color: SOFT });
 }
 
 function bandText(band: [number, number, number]) {

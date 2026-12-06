@@ -13,6 +13,7 @@ import {
   type Challenge,
   type ConsumeResult,
   type DocInput,
+  type EventRecord,
   type LogLine,
   type SealRecord,
   type Store,
@@ -74,13 +75,22 @@ export class ConvexStore implements Store {
   async appendEvent(docId: string, line: LogLine, expectedHead: string) {
     if (line.docId !== docId) throw new Error(`Line belongs to ${line.docId}, not ${docId}`);
     if (line.prev !== expectedHead) throw new Error("A line's prev must be the expected head");
-    const said = await this.tell<{ ok: true } | { ok: false; actual?: string; wantSeq?: number }>("appendEvent", {
-      line: { ...line, data: canonical(line.data) },
-      expectedHead,
+    await this.append(line);
+  }
+
+  commitEvent(line: LogLine, record: EventRecord) {
+    return this.append(line, record);
+  }
+
+  private async append(line: LogLine, record?: EventRecord) {
+    const said = await this.tell<{ ok: true } | { ok: false; actual?: string; wantSeq?: number; versionConflict?: number; challengeChanged?: boolean }>("appendEvent", {
+      line: { ...line, data: canonical(line.data) }, expectedHead: line.prev, ...(record ? { record } : {}),
     });
-    if (said.ok) return;
-    if (said.actual !== undefined) throw new LogConflict(docId, expectedHead, said.actual);
-    throw new Error(`Line ${line.seq} of ${docId} should be ${said.wantSeq}`);
+    if (said.ok) return true;
+    if (said.challengeChanged) return false;
+    if (said.versionConflict !== undefined) throw new VersionConflict(line.docId, said.versionConflict);
+    if (said.actual !== undefined) throw new LogConflict(line.docId, line.prev, said.actual);
+    throw new Error(`Line ${line.seq} of ${line.docId} should be ${said.wantSeq}`);
   }
 
   async readLog(docId: string) {
@@ -130,8 +140,8 @@ export class ConvexStore implements Store {
       throw new Error(`Challenge ${id} already exists`);
   }
 
-  consumeChallenge(id: string, codeHash: string, now: number) {
-    return this.tell<ConsumeResult>("consumeChallenge", { id, codeHash, now });
+  consumeChallenge(id: string, codeHash: string, now: number, deferUse = false) {
+    return this.tell<ConsumeResult>("consumeChallenge", { id, codeHash, now, ...(deferUse ? { deferUse } : {}) });
   }
 
   async recordSeal(seal: SealRecord) {
@@ -178,6 +188,7 @@ export class ConvexStore implements Store {
       add: async (proposal) => void (await this.tell("addProposal", { proposal: lean({ ...proposal, owner: proposal.owner ?? OWNER, input: JSON.stringify(proposal.input) }) })),
       get: async (id) => read(await this.ask<Kept | null>("getProposal", { id })),
       waiting: async (limit, owner) => (await this.ask<Kept[]>("waitingProposals", { limit, owner })).map((row) => read(row)!),
+      reserveSend: async (id, docId) => (await this.tell<string | null>("reserveProposalSend", { id, docId })) ?? undefined,
       settle: (id, status, sentDocId) => this.tell<boolean>("settleProposal", lean({ id, status, sentDocId })),
       reown: async (from, to) => void (await this.tell("reownProposals", { from, to })),
     };
@@ -193,6 +204,7 @@ export class ConvexStore implements Store {
       save: async (rev, next) => next.rev === rev + 1 && (await this.tell<boolean>("saveDraft", { id: next.id, rev, body: JSON.stringify(next) })),
       tried: async (id, answers, at) => void (await this.tell("triedOnDraft", { id, answers: JSON.stringify(answers), at })),
       countSince: (owner, since) => this.ask<number>("countDrafts", { owner, since }),
+      recent: async (owner, limit) => (await this.ask<string[]>("listDrafts", { owner, limit })).map((body) => JSON.parse(body) as Draft),
       reown: async (from, to) => void (await this.tell("reownDrafts", { from, to })),
     };
   }
@@ -217,6 +229,7 @@ export class ConvexStore implements Store {
       point: (code, since, draftId, owner) => this.tell<boolean>("pointScreen", { code, since, draftId, owner }),
       get: async (token) => (await this.ask<Screen | null>("getScreen", { token })) ?? undefined,
       tally: (token, max) => this.tell<boolean>("tallyScreen", { token, max }),
+      reown: async (from, to) => void (await this.tell("reownScreens", { from, to })),
     };
   }
 
@@ -239,10 +252,12 @@ export class ConvexStore implements Store {
 
   waitingSends(): WaitingSends {
     return {
-      add: async ({ docId: _docId, ...send }) => void (await this.tell("addWaitingSend", { send })),
+      add: async ({ docId: _docId, mailed: _mailed, mailUntil: _until, ...send }) => void (await this.tell("addWaitingSend", { send })),
       byStatus: async (hash) => (await this.ask<WaitingSend | null>("waitingSendByStatus", { hash })) ?? undefined,
       byConfirm: async (hash) => (await this.ask<WaitingSend | null>("waitingSendByConfirm", { hash })) ?? undefined,
-      sent: async (hash, docId) => void (await this.tell("claimWaitingSend", { hash, docId })),
+      sent: (hash, docId) => this.tell<boolean>("claimWaitingSend", { hash, docId }),
+      claimMail: (hash, now, until) => this.tell<boolean>("claimWaitingSendMail", { hash, now, until }),
+      recordMail: async (hash, until, mailed) => void (await this.tell("recordWaitingSendMail", { hash, until, mailed })),
       countSince: (since, senderEmail) => this.ask<number>("countWaitingSends", lean({ since, senderEmail })),
       clear: async (before) => void (await this.tell("clearWaitingSends", { before })),
     };

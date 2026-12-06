@@ -67,7 +67,7 @@ import { normalEmail, OWNER, type Accounts } from "./accounts.ts";
 import { createOAuth, SCOPE, type ConnectRequest, type OAuthStore } from "./oauth.ts";
 import { createConnector } from "./connector.ts";
 import type { DocIndex } from "./docs.ts";
-import { memoryProposals, type Proposal, type Proposals } from "./proposals.ts";
+import { matchesDraft, memoryProposals, type Proposal, type Proposals } from "./proposals.ts";
 import { GUEST, isGuest } from "./accounts.ts";
 import { draftFrom, MAX_DRAFTS_A_DAY, memoryDrafts, type Draft, type Drafts } from "./drafts.ts";
 import type { createAssistant } from "./assemble.ts";
@@ -83,13 +83,14 @@ import { privacyPage, supportPage, termsPage, trustPage } from "./legal.ts";
 import * as asksView from "./asks-view.ts";
 import { cents, docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, sampleDoc, sampleFields, type Fields } from "./draft-form.ts";
 import { escape, html, page, type PageOptions } from "./html.ts";
+import { letterHtml, letterText, plainLook, type Letter, type Look } from "./email.ts";
 import type { WaitingSends } from "./sends.ts";
 import { guideMd, guidePage, guides, guidesIndex, sitemapXml } from "./guides.ts";
 import { sitePage } from "./site.ts";
 import * as views from "./views.ts";
 import { HEARD_A_SCREEN, memoryScreens, SCREEN_MINUTES, type Screens } from "./screens.ts";
 import { screenPage } from "./screen-page.ts";
-import { brandCss, brandLook, coverOf, keepBrand, readBrand, textOn, wordmarkOn, wordmarkSvg, type Brand, type BrandLook } from "@yesdoc/core";
+import { brandCss, brandFits, brandLook, coverOf, keepBrand, readBrand, textOn, wordmarkOn, wordmarkSvg, type Brand, type BrandLook } from "@yesdoc/core";
 import { memoryBrands, type Brands } from "./brands.ts";
 import { logoFrom, pullDocument, pullImage, PullError, type Pulled } from "./brand-pull.ts";
 import { pullSite, type SiteReader } from "./brand-read.ts";
@@ -209,12 +210,14 @@ export const STATIC: Record<string, string> = {
   "copy.js": "text/javascript; charset=utf-8",
   "app.css": "text/css; charset=utf-8",
   "app.js": "text/javascript; charset=utf-8",
+  "brand.js": "text/javascript; charset=utf-8",
   "upload.js": "text/javascript; charset=utf-8",
   "form.js": "text/javascript; charset=utf-8",
   "draft.js": "text/javascript; charset=utf-8",
   "build.js": "text/javascript; charset=utf-8",
   "show.js": "text/javascript; charset=utf-8",
   "plain-read.js": "text/javascript; charset=utf-8",
+  "local-time.js": "text/javascript; charset=utf-8",
   "icon.svg": "image/svg+xml",
 };
 
@@ -223,6 +226,8 @@ export const BINARY: Record<string, string> = {
   "bricolage.woff2": "font/woff2",
   "martianmono.woff2": "font/woff2",
   "signature.woff2": "font/woff2",
+  "newsreader.woff2": "font/woff2",
+  "instrumentsans.woff2": "font/woff2",
   "og.png": "image/png",
 };
 
@@ -265,6 +270,8 @@ export function createApp(options: AppOptions) {
   const log = options.log ?? ((message: string) => console.error(message));
   const publicUrl = options.publicUrl.replace(/\/+$/, "");
   const secure = publicUrl.startsWith("https://");
+  const baseHeaders: Record<string, string> = secure ? { ...HEADERS, "Strict-Transport-Security": "max-age=63072000; includeSubDomains" } : HEADERS;
+  const cookieName = secure ? `__Host-${COOKIE}` : COOKIE;
   const sealedBy = options.sealedBy ?? "this YesDoc install";
   // A session is the account, when it runs out, and a signature over both
   // made with a key only this install has. Nothing is kept on the server.
@@ -273,11 +280,11 @@ export function createApp(options: AppOptions) {
   const signed = (account: string, until: number) => createHmac("sha256", sessionKey).update(`${account}.${until}`).digest("hex");
   const sessionCookie = (account: string) => {
     const until = now().getTime() + SESSION_MS;
-    return { "Set-Cookie": `${COOKIE}=${account}.${until}.${signed(account, until)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MS / 1000}${secure ? "; Secure" : ""}` };
+    return { "Set-Cookie": `${cookieName}=${account}.${until}.${signed(account, until)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MS / 1000}${secure ? "; Secure" : ""}` };
   };
   /** The account a request's cookie signs in, if it holds. */
   function accountOf(req: IncomingMessage): string | undefined {
-    const cookie = new RegExp(`(?:^|;\\s*)${COOKIE}=([A-Za-z0-9_-]{1,40})\\.(\\d{1,15})\\.([0-9a-f]{64})`).exec(String(req.headers.cookie ?? ""));
+    const cookie = new RegExp(`(?:^|;\\s*)(?:__Host-)?${COOKIE}=([A-Za-z0-9_-]{1,40})\\.(\\d{1,15})\\.([0-9a-f]{64})`).exec(String(req.headers.cookie ?? ""));
     if (!cookie || Number(cookie[2]) < now().getTime() || !same(cookie[3]!, signed(cookie[1]!, Number(cookie[2])))) return undefined;
     return cookie[1];
   }
@@ -400,7 +407,7 @@ export function createApp(options: AppOptions) {
   type Ctx = { req: IncomingMessage; res: ServerResponse; url: URL; signedIn: boolean; account?: string; /** The signed-in address, on the business side. */ email?: string };
 
   function send(ctx: Ctx, status: number, type: string, body: string | Uint8Array, extra: Record<string, string | string[]> = {}) {
-    ctx.res.writeHead(status, { ...HEADERS, "Content-Type": type, ...extra });
+    ctx.res.writeHead(status, { ...baseHeaders, "Content-Type": type, ...extra });
     ctx.res.end(ctx.req.method === "HEAD" ? undefined : body);
   }
 
@@ -435,7 +442,7 @@ export function createApp(options: AppOptions) {
   const notesKey = (ctx: Ctx) => new RegExp(`(?:^|;\\s*)${NOTES}=(${TOKEN})(?:;|$)`).exec(String(ctx.req.headers.cookie ?? ""))?.[1];
 
   function redirect(ctx: Ctx, to: string, extra: Record<string, string | string[]> = {}) {
-    ctx.res.writeHead(303, { ...HEADERS, Location: to, ...extra });
+    ctx.res.writeHead(303, { ...baseHeaders, Location: to, ...extra });
     ctx.res.end();
   }
 
@@ -453,8 +460,15 @@ export function createApp(options: AppOptions) {
       doc = parts;
     }
     const { brand: _given, ...rest } = doc;
-    const brand = await brandOf(owner ?? OWNER);
-    return (brand ? { ...rest, brand } : rest) as T;
+    const sha = await brandOf(owner ?? OWNER);
+    // An account sending for another business sends it plain, not in its own logo.
+    const brand = sha && rest.from ? await readBrand(store, sha) : undefined;
+    return (sha && brand && brandFits(brand, rest.from) ? { ...rest, brand: sha } : rest) as T;
+  }
+  /** The brand a sent document wears, unless it is another business's (sent before senders were checked). */
+  async function brandFor(doc: { brand?: string; from: { name: string; email?: string } }): Promise<string | undefined> {
+    const brand = await readBrand(store, doc.brand);
+    return brand && brandFits(brand, doc.from) ? doc.brand : undefined;
   }
   const brandBase = (sha: string) => `/brand/${sha}`;
   /** What a chat card or an email needs to draw a brand, with its art at full addresses. */
@@ -490,12 +504,16 @@ export function createApp(options: AppOptions) {
     }
     const str = (key: string, max = 300) => (typeof given[key] === "string" ? (given[key] as string).trim().slice(0, max) : "");
     const found: string[] = [];
+    let via: Pulled["via"];
+    let browserError: string | undefined;
     let brand: Partial<Brand> = (await readBrand(store, await brandOf(owner))) ?? {};
     try {
       if (str("website")) {
         const pulled = await pullSite(str("website"), { reader: options.reader, fetch: options.fetch ?? fetch, put, timeoutMs: 9000 });
         brand = pulled.brand;
         found.push(...pulled.found);
+        via = pulled.via;
+        browserError = pulled.browserError;
       }
       if (str("logo")) {
         const logo = await pullImage(str("logo"), { fetch: options.fetch ?? fetch, put });
@@ -519,7 +537,7 @@ export function createApp(options: AppOptions) {
       str("website") && !found.length ? "The website gave nothing to use, so this is the name alone; give a logo link or a colour." : "",
       `The person can see it and tune it at ${tune}`,
     ].filter(Boolean).join(" ");
-    return { text, structured: { brand: { name: set.name, accent: set.accent, ink: set.ink, paper: set.paper, typeface: set.type, letterhead: set.letterhead, logo: Boolean(set.logo) }, found, url: tune } };
+    return { text, structured: { brand: { name: set.name, accent: set.accent, ink: set.ink, paper: set.paper, typeface: set.type, letterhead: set.letterhead, logo: Boolean(set.logo), wordmark: Boolean(set.wordmark) }, found, ...(via ? { read: via } : {}), ...(browserError ? { browserError } : {}), url: tune } };
   }
 
   async function serveBrand(ctx: Ctx, sha: string, what: "css" | "logo" | "icon" | "font" | "wordmark" | "wordmark-on-stage" | number) {
@@ -534,7 +552,8 @@ export function createApp(options: AppOptions) {
       if (!svg) throw new HttpError(404, "This brand has no such file.");
       return send(ctx, 200, "image/svg+xml", svg, { ...forever, ...picture });
     }
-    const image = typeof what === "number" ? brand.choices?.logos?.[what] : what === "font" ? (brand.font?.blob ? { blob: brand.font.blob, type: "font/woff2" } : undefined) : brand[what];
+    const logos = brand.choices?.logos ?? (brand.logo ? [brand.logo] : []);
+    const image = typeof what === "number" ? logos[what] : what === "font" ? (brand.font?.blob ? { blob: brand.font.blob, type: "font/woff2" } : undefined) : brand[what];
     const bytes = image && (await store.getBlob(image.blob));
     if (!image || !bytes) throw new HttpError(404, "This brand has no such file.");
     // An SVG is served as a picture: nothing in it may run, load or be framed.
@@ -820,116 +839,129 @@ export function createApp(options: AppOptions) {
    * the one button, and their name on the From line ("Name via YesDoc"). The
    * plain text stays the whole message; the HTML only dresses it.
    */
-  async function dressed(sha: string | undefined, from: string, text: string, link: string, label: string): Promise<{ from?: string; html?: string }> {
+  /** How an agreement's emails are dressed: in the business's brand when it has one, YesDoc's own look when not. */
+  async function mailLook(sha: string | undefined, from: string): Promise<{ from?: string; look: Look }> {
     const brand = await readBrand(store, sha);
-    if (!brand || !sha || !options.links) return {};
+    if (!brand || !sha || !options.links || !brandFits(brand, { name: from })) return { look: plainLook() };
     const address = /<([^>]+)>/.exec(options.links.from)?.[1] ?? options.links.from;
     const name = from.replace(/["<>\r\n]/g, "").slice(0, 60);
     // Mail apps draw PNG and JPEG; an SVG logo gives way to the name.
     const picture = [brand.logo, brand.icon].find((one) => one && (one.type === "image/png" || one.type === "image/jpeg"));
     const src = picture ? `${publicUrl}${brandBase(sha)}/${picture === brand.logo ? "logo" : "icon"}` : undefined;
     const wide = picture ? picture.w / picture.h >= 1.8 : false;
-    // The email opens on the brand's cover, as the client's page does.
+    // The email opens on the brand's spine colour, as the client's page does: its mark on it, and the button in it.
     const cover = coverOf(brand);
     const band = cover.stage;
-    const onAccent = textOn(brand.accent);
+    // On a light spine (a dark logo needs one), the button takes the brand's own colour instead.
+    const cta = cover.dark ? band : brand.accent;
     const face = `${brand.font?.family ? `'${brand.font.family.replace(/['"\\<>;]/g, "")}',` : ""}-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif`;
-    const paras = text.split(/\n{2,}/).map((one) => one.trim()).filter(Boolean);
-    const body = paras
-      .map((one) => {
-        const lines = one.split("\n");
-        // "Open it here:" and the link become the one button.
-        if (!lines.includes(link)) return `<p style="margin:0 0 14px">${escape(one).replace(/\n/g, "<br>")}</p>`;
-        const rest = lines.filter((line) => line !== link && !/^open it here:?$/i.test(line.trim()));
-        return `${rest.length ? `<p style="margin:0 0 14px">${escape(rest.join("\n")).replace(/\n/g, "<br>")}</p>` : ""}<p style="margin:22px 0"><a href="${escape(link)}" style="display:inline-block;padding:12px 20px;border-radius:8px;background:${brand.accent};color:${onAccent};font-weight:600;text-decoration:none">${escape(label)}</a></p>`;
-      })
-      .join("");
-    // A wordmark is type, so mail draws it as type: each run in its colour on the cover.
+    // A wordmark is type, so mail draws it as type: each run in its colour.
     const mark = brand.wordmark;
     const head = mark
       ? `<div style="font-family:${face};font-size:24px;line-height:1.1;letter-spacing:${mark.tracking}em;white-space:nowrap">${wordmarkOn(mark, band)
           .map((one) => `<span style="color:${one.color};font-weight:${one.weight}">${escape(one.text)}</span>`)
           .join("")}</div>`
       : src
-      ? `<img src="${escape(src)}" alt="${escape(brand.name)}" height="${wide ? 40 : 36}" style="display:block;height:${wide ? 40 : 36}px;width:auto;border:0${wide ? "" : ";border-radius:6px"}">${wide ? "" : `<div style="margin-top:8px;font-weight:600;color:${band ? textOn(band) : brand.ink}">${escape(brand.name)}</div>`}`
-      : `<div style="font-weight:700;font-size:18px;color:${band ? textOn(band) : brand.accent}">${escape(brand.name)}</div>`;
-    const html = `<!doctype html><html><body style="margin:0;padding:24px 12px;background:#f4f4f2"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center"><table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border-radius:10px;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.5;color:${brand.ink}"><tr><td style="padding:26px 28px;background:${band};border-radius:10px 10px 0 0">${head}</td></tr><tr><td style="padding:24px 28px 12px">${body}</td></tr><tr><td style="padding:0 28px 20px;font-size:12px;color:#8a8a86">Sent with YesDoc</td></tr></table></td></tr></table></body></html>`;
-    return { from: `"${name} via YesDoc" <${address}>`, html };
+      ? `<table role="presentation" cellpadding="0" cellspacing="0"><tr><td style="vertical-align:middle"><img src="${escape(src)}" alt="${escape(brand.name)}" height="${wide ? 40 : 34}" style="display:block;height:${wide ? 40 : 34}px;width:auto;border:0"></td>${wide ? "" : `<td style="vertical-align:middle;padding-left:10px;font-family:${face};font-weight:600;font-size:16px;color:${textOn(band)}">${escape(brand.name)}</td>`}</tr></table>`
+      : `<div style="font-family:${face};font-weight:700;font-size:20px;color:${textOn(band) === "#ffffff" ? "#ffffff" : brand.ink}">${escape(brand.name)}</div>`;
+    return {
+      from: `"${name} via YesDoc" <${address}>`,
+      look: { band, rule: brand.accent, ink: "#15171c", face, head, button: { bg: cta, fg: textOn(cta) } },
+    };
   }
 
-  async function mailLink(draft: Pick<Doc, "title" | "from" | "signers"> & { brand?: string }, docId: string, revisedNote?: string, change = false): Promise<boolean> {
+  const SAFE_ADDRESS = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
+  const replyToOf = (email: string | undefined) => {
+    const trimmed = email?.trim();
+    return trimmed && !/[\r\n]/.test(trimmed) && SAFE_ADDRESS.test(trimmed) ? trimmed : undefined;
+  };
+
+  /** An agreement email: the same letter as HTML in the agreement's look, and as plain text. */
+  async function letter(sha: string | undefined, from: string, write: Letter) {
+    const dressed = await mailLook(sha, from);
+    return { from: dressed.from ?? options.links!.from, text: letterText(write), html: letterHtml(dressed.look, { footHref: publicUrl, ...write }) };
+  }
+
+  /** What an agreement comes to as it is first opened, for the email's card. */
+  function totalOf(doc: Doc): string | undefined {
+    try {
+      const cents = previewDoc(doc).shown.totalCents;
+      return cents ? money(cents, doc.currency) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async function mailLink(draft: Pick<Doc, "title" | "from" | "signers"> & Partial<Pick<Doc, "parts" | "currency">> & { brand?: string }, docId: string, revisedNote?: string, change = false): Promise<boolean> {
     if (!options.links) return false;
     const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
     const title = oneLine(draft.title);
     const from = oneLine(draft.from.name);
+    const link = linkOf(docId);
+    const open = notesView.openIn(link);
+    const total = draft.parts ? totalOf(draft as Doc) : undefined;
     const others = (signer: Doc["signers"][number]) => draft.signers.filter((one) => one.id !== signer.id).map((one) => oneLine(one.name));
-    try {
-      for (const signer of draft.signers) {
-        const text = [
-          `Hello ${oneLine(signer.name)},`,
-          "",
-          change
-            ? `${from} is asking to change "${title}", which you signed: ${oneLine(revisedNote ?? "")}\n\nThe link shows exactly what would change. Nothing changes unless you sign it.`
-            : revisedNote
-              ? `${from} revised "${title}": ${oneLine(revisedNote)}`
-              : `${from} sent you "${title}" to read and sign.`,
-          "",
-          "Open it here:",
-          linkOf(docId),
-          "",
-          others(signer).length
-            ? `${others(signer).join(" and ")} ${others(signer).length === 1 ? "signs" : "sign"} it too, on the same link. Each of you gets your own one-time code when you sign, sent to your own address.`
-            : "You can make the choices it offers and see the total change. When you sign, a one-time code is sent to this address.",
-          "",
-          ...(change || revisedNote ? [] : ["", "Want your own AI assistant to read it first? These start a chat with the link, for you to send:", `Claude: ${notesView.openIn(linkOf(docId)).claude}`, `ChatGPT: ${notesView.openIn(linkOf(docId)).chatgpt}`]),
-          "",
-          "Anyone with this link can read the document, so pass it only to people who should see it.",
-        ].join("\n");
+    let mailed = true;
+    for (const signer of draft.signers) {
+      try {
+        const also = others(signer);
+        const write: Letter = {
+          preview: change ? `${from} is asking to change ${title}.` : revisedNote ? `${from} revised ${title}.` : `${from} sent you ${title} to read and sign.`,
+          lead: [
+            `Hello ${oneLine(signer.name)},`,
+            change
+              ? `${from} is asking to change this agreement, which you signed: ${oneLine(revisedNote ?? "")}`
+              : revisedNote
+                ? `${from} revised this agreement: ${oneLine(revisedNote)}`
+                : `${from} sent you this agreement to read and sign.`,
+          ],
+          card: { title, from, ...(total && !change ? { total, totalLabel: "As it starts" } : {}) },
+          button: { label: change ? "See the change" : "Open the agreement", href: link },
+          note: change
+            ? "The link shows exactly what would change. Nothing changes unless you sign it."
+            : also.length
+              ? `${also.join(" and ")} ${also.length === 1 ? "signs" : "sign"} it too, on the same link. Each of you gets your own code when you sign.`
+              : "Make the choices it offers and watch the total change. You sign with a code sent to this address.",
+          ...(change || revisedNote ? {} : { chips: { intro: "Want your own AI to read it first?", links: [{ label: "Open in Claude", href: open.claude }, { label: "Open in ChatGPT", href: open.chatgpt }] } }),
+          foot: "Sent with YesDoc. This link is yours: anyone with it can open the agreement.",
+        };
+        const replyTo = replyToOf(draft.from.email);
         await options.links.mailer.send({
-          from: options.links.from,
           to: signer.email,
+          ...(replyTo ? { replyTo } : {}),
           subject: change ? `${from} asks to change ${title}` : revisedNote ? `${from} revised ${title}` : `${from} sent you ${title}`,
-          text,
-          ...(await dressed(draft.brand, from, text, linkOf(docId), change ? "See the change" : "Open the agreement")),
+          ...(await letter(draft.brand, from, write)),
         });
+      } catch (error) {
+        mailed = false;
+        log(`An agreement link could not be emailed: ${(error as Error)?.message ?? error}`);
       }
-      return true;
-    } catch (error) {
-      log(`The link for ${docId} could not be emailed: ${(error as Error)?.message ?? error}`);
-      return false;
     }
+    return mailed;
   }
 
-  /** The one email for a document someone sent to their own address. They did the sender's part in their chat; this takes them through the client's, in their own AI first, then back to the sender's side. */
-  async function mailOwnCopy(draft: Pick<Doc, "title" | "from" | "signers">, docId: string): Promise<boolean> {
+  /** The one email for a document someone sent to their own address. They did the sender's part in their chat; this hands them the client's, then points back to the sender's side. */
+  async function mailOwnCopy(draft: Pick<Doc, "title" | "from" | "signers"> & Partial<Pick<Doc, "parts" | "currency">> & { brand?: string }, docId: string): Promise<boolean> {
     if (!options.links) return false;
     const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
     const title = oneLine(draft.title);
+    const from = oneLine(draft.from.name);
     const link = linkOf(docId);
     const open = notesView.openIn(link);
+    const total = draft.parts ? totalOf(draft as Doc) : undefined;
+    const business = `${publicUrl}/business`;
     try {
       await options.links.mailer.send({
-        from: options.links.from,
         to: draft.from.email ?? draft.signers[0]!.email,
         subject: `Now be the client: ${title}`,
-        text: [
-          "Hello,",
-          "",
-          `You just did the sender's part: your assistant wrote "${title}" and sent it, to you. Now see it the way your client would.`,
-          "",
-          "1. Open it in your own AI, the way a client might before signing. It reads the agreement and leaves notes beside the parts worth a look:",
-          `Claude: ${open.claude}`,
-          `ChatGPT: ${open.chatgpt}`,
-          `Or paste this link into a new chat with any AI: ${link}`,
-          `With YesDoc's reader connector added (${publicUrl}/mcp/reader), the agreement shows up right in the chat, with its notes, and you can make the choices there.`,
-          "",
-          "2. Sign it. Make the choices and watch the total change, then sign. A one-time code comes to this address, as it would to a client:",
-          link,
-          "",
-          `3. Switch back to the sender. Sign in at ${publicUrl}/business with this address to see it the way the sender does: what was answered, when it was signed, and the sealed PDF.`,
-          "",
-          "If you did not ask for this, ignore this email. Nobody else was sent anything.",
-        ].join("\n"),
+        ...(await letter(draft.brand, from, {
+          preview: `Open ${title} the way your client would.`,
+          lead: [`Here is the agreement you just sent. Open it the way your client would: make the choices, then sign with a code sent to this address.`],
+          card: { title, from, ...(total ? { total, totalLabel: "As it starts" } : {}) },
+          button: { label: "Open the agreement", href: link },
+          chips: { intro: "Or have your own AI read it first, as a client might:", links: [{ label: "Open in Claude", href: open.claude }, { label: "Open in ChatGPT", href: open.chatgpt }] },
+          after: [{ before: "Then see the sender's side: sign in at ", link: { label: business.replace(/^https?:\/\//, ""), href: business }, after: " with this address." }],
+        })),
       });
       return true;
     } catch (error) {
@@ -943,9 +975,11 @@ export function createApp(options: AppOptions) {
     if (!options.links) return false;
     const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
     const from = oneLine(draft.from.name);
+    const replyTo = replyToOf(draft.from.email);
     try {
       for (const signer of draft.signers) await options.links.mailer.send({
         from: options.links.from,
+        ...(replyTo ? { replyTo } : {}),
         to: signer.email,
         subject: oneLine(`${from}: ${subject}`),
         text: [
@@ -980,20 +1014,21 @@ export function createApp(options: AppOptions) {
         if (!key || seen.has(key)) continue;
         seen.add(key);
         try {
+          const check = `${publicUrl}/check`;
+          const senderReply = replyToOf(frozen.from.email);
+          const replyTo = senderReply && senderReply.toLowerCase() !== key ? senderReply : undefined;
           await links.mailer.send({
-            from: links.from,
             to: person.email,
+            ...(replyTo ? { replyTo } : {}),
             subject: oneLine(`Signed: ${what}`),
-            text: [
-              `Hello ${oneLine(person.name)},`,
-              "",
-              `${what.charAt(0).toUpperCase()}${what.slice(1)} is signed. The sealed PDF is attached, exactly as it was signed.`,
-              "",
-              "The agreement stays on the same link, with whatever comes next:",
-              linkOf(docId),
-              "",
-              `Check the PDF any time at ${publicUrl}/check`,
-            ].join("\n"),
+            ...(await letter(frozen.brand, oneLine(frozen.from.name), {
+              preview: `The sealed PDF is attached.`,
+              lead: [`Hello ${oneLine(person.name)},`, `${what.charAt(0).toUpperCase()}${what.slice(1)} is signed. The sealed PDF is attached, exactly as it was signed.`],
+              card: { kicker: "Signed", title: oneLine(title), from: oneLine(frozen.from.name), ...(frozen.totalCents ? { total: money(frozen.totalCents, frozen.currency) } : {}) },
+              button: { label: "Open the agreement", href: linkOf(docId) },
+              note: "It stays on the same link, with whatever comes next.",
+              after: [{ before: "Check the PDF any time at ", link: { label: check.replace(/^https?:\/\//, ""), href: check }, after: "." }],
+            })),
             attachments: [{ filename, content: sealed }],
           });
         } catch (error) {
@@ -1036,7 +1071,8 @@ export function createApp(options: AppOptions) {
     const answers = q.get("picked") === "1" ? answersFrom(shape.doc, q) : draft.answers;
     const view = previewDoc(shape.doc, answers);
     // Once proposed, the page it was built on is where it is sent from: no hunting for another page.
-    const proposal = draft.proposalId ? await proposals.get(draft.proposalId) : undefined;
+    const linked = draft.proposalId ? await proposals.get(draft.proposalId) : undefined;
+    const proposal = linked && linked.status !== "dismissed" && matchesDraft(draft, linked) ? linked : undefined;
     const send: views.DraftSend | undefined = proposal
       ? {
           proposalId: proposal.id,
@@ -1046,7 +1082,7 @@ export function createApp(options: AppOptions) {
           sentDocId: proposal.status === "sent" && (proposal.owner ?? OWNER) === ctx.account ? (proposal.sentDocId ?? proposal.docId) : undefined,
         }
       : undefined;
-    const status = views.draftStatus({ id: draft.id, rev: draft.rev, problems: shape.problems, proposalId: draft.proposalId, framed: q.get("framed") === "1", send });
+    const status = views.draftStatus({ id: draft.id, rev: draft.rev, problems: shape.problems, proposalId: proposal?.id, framed: q.get("framed") === "1", send });
     const state = { docId: id, rev: draft.rev, invoices: [] } as unknown as DocState;
     show(ctx, 200, {
       title: `${shape.doc.title} (draft)`,
@@ -1066,13 +1102,15 @@ export function createApp(options: AppOptions) {
   }
   async function buildPage(ctx: Ctx, id: string, error?: string, status = 200) {
     const draft = await myDraft(ctx, id);
+    const linked = draft.proposalId ? await proposals.get(draft.proposalId) : undefined;
+    const proposalId = linked && linked.status !== "dismissed" && matchesDraft(draft, linked) ? linked.id : undefined;
     const left = draftShape(draft.input, { date: today() }).problems.length;
     show(ctx, status, {
       title: draft.revises ? `Change ${draft.revises.title}` : draft.input.title ? `${draft.input.title} (draft)` : "New agreement",
       side: "business",
       bare: true,
       scripts: ["/static/build.js"],
-      body: views.buildPage({ id, title: draft.input.title, chat: draft.chat ?? [], on: Boolean(options.assistant), error, proposalId: draft.proposalId, ready: left === 0, left, sketch: Boolean(options.sketcher) && !(draft.input.parts ?? []).length, revises: draft.revises && { ...draft.revises, signed: (await service.doc(draft.revises.docId)).state.status === "signed" }, ...(draft.usual ? { usual: draft.usual } : {}), usuals: !draft.usual && !draft.revises && !(draft.chat ?? []).length ? (await usualsOf(draft.owner)).map(usualRow) : [] }),
+      body: views.buildPage({ id, title: draft.input.title, chat: draft.chat ?? [], on: Boolean(options.assistant), error, proposalId, ready: left === 0, left, sketch: Boolean(options.sketcher) && !(draft.input.parts ?? []).length, revises: draft.revises && { ...draft.revises, signed: (await service.doc(draft.revises.docId)).state.status === "signed" }, ...(draft.usual ? { usual: draft.usual } : {}), usuals: !draft.usual && !draft.revises && !(draft.chat ?? []).length ? (await usualsOf(draft.owner)).map(usualRow) : [] }),
     });
   }
   // Every way to build starts here, and every one is a live draft: a blank one, the sample, or an agreement already sent, to change.
@@ -1083,11 +1121,29 @@ export function createApp(options: AppOptions) {
     let input: Draft["input"] = { parts: [] };
     let revises: Draft["revises"];
     const from = body.get("from") ?? "";
-    if (from) {
+    const fromProposal = body.get("proposal") ?? "";
+    if (fromProposal) {
+      const proposal = await proposalOf(ctx, fromProposal);
+      if (proposal.docId) {
+        const { doc, state } = await service.doc(proposal.docId);
+        if (doc.form || (!options.assistant && !connectorOn)) {
+          const editor = doc.form || !docToDraft(doc) ? "parts" : "form";
+          return redirect(ctx, `/business/d/${proposal.docId}/${state.status === "signed" && !state.change ? "change" : "revise"}?${editor}=1`);
+        }
+        revises = { docId: proposal.docId, baseRev: state.rev, title: doc.title };
+      } else if (proposal.input.form || (!options.assistant && !connectorOn)) {
+        return partsPage(ctx, 200, JSON.stringify(proposal.input, null, 2), undefined, undefined, proposal.note);
+      }
+      const { id: _id, yesdoc: _version, ...rest } = structuredClone(proposal.input) as DocInput & { id?: unknown; yesdoc?: unknown };
+      input = rest;
+    } else if (from) {
       if (!new RegExp(`^${DOC_ID}$`).test(from) || (await docs.ownerOf(from)) !== ctx.account) throw new HttpError(404, "There is no such page.");
       const { doc, state } = await service.doc(from);
       // An agreement on an uploaded form is changed as parts: its pages aren't drawn on the live page.
-      if (doc.form) return redirect(ctx, `/business/d/${from}/${state.status === "signed" && !state.change ? "change" : "revise"}?parts=1`);
+      if (doc.form || (!options.assistant && !connectorOn)) {
+        const editor = doc.form || !docToDraft(doc) ? "parts" : "form";
+        return redirect(ctx, `/business/d/${from}/${state.status === "signed" && !state.change ? "change" : "revise"}?${editor}=1`);
+      }
       input = draftFrom(doc);
       revises = { docId: from, baseRev: state.rev, title: doc.title };
     } else if (body.get("usual")) {
@@ -1230,7 +1286,7 @@ export function createApp(options: AppOptions) {
         .slice(frozenAt + 1, last + 1)
         .filter((one) => (one.kind === "signature" || one.kind === "signed") && one.data.n === state.signed!.n && typeof one.data.typedName === "string")
         .map((one) => one.data.typedName as string);
-      return show(ctx, 200, { title: doc.title, side: "signer", brand: doc.brand, body: views.signedPage({ frozen, state, justSigned: q.has("signed"), signedBy, due: await service.obligations(docId), asks: askSection(docId, doc, state, said, q) }) });
+      return show(ctx, 200, { title: doc.title, side: "signer", brand: await brandFor(doc), scripts: ["/static/local-time.js"], body: views.signedPage({ frozen, state, justSigned: q.has("signed"), signedBy, due: await service.obligations(docId), asks: askSection(docId, doc, state, said, q) }) });
     }
     const asked = said.answers ?? (q.get("picked") === "1" ? answersFrom(doc, q) : undefined);
     // Answered and ready to sign: the same page, with the answers in ink and the signature under them.
@@ -1255,7 +1311,7 @@ export function createApp(options: AppOptions) {
       {
         title: doc.title,
         side: "signer",
-        brand: doc.brand,
+        brand: await brandFor(doc),
         scripts: ["/static/live.js", ...(doc.form ? ["/static/form.js"] : []), ...(plain.on ? ["/static/plain-read.js"] : [])],
         data: `/d/${docId}/doc.json`,
         body: views.livePage({
@@ -1298,7 +1354,7 @@ export function createApp(options: AppOptions) {
     show(ctx, status, {
       title: `Sign ${frozen.title}`,
       side: "signer",
-      brand: frozen.brand,
+      brand: await brandFor(frozen),
       scripts: ["/static/sign.js", ...(frozen.form ? ["/static/form.js"] : []), ...(plain.on ? ["/static/plain-read.js"] : [])],
       body: views.signPage({
         frozen,
@@ -1396,9 +1452,10 @@ export function createApp(options: AppOptions) {
     return { plainRead: { about, ...shown } };
   }
 
+  const readerSigning = options.hidden?.agentSigning ? undefined : agentSigning;
   const readerNotes = createReaderNotes({
     asked: tellOfAsk,
-    ...(agentSigning && !options.hidden?.agentSigning ? { agentSigning } : {}),
+    agentSigning: readerSigning,
     service,
     notes: options.readerNotes ?? memoryReaderNotes(),
     publicUrl,
@@ -1441,7 +1498,7 @@ export function createApp(options: AppOptions) {
     show(ctx, status, {
       title: doc.title,
       side: "signer",
-      brand: doc.brand,
+      brand: await brandFor(doc),
       body: asksView.reviewWanted({ docId, title: doc.title, from: doc.from.name, text: o.text.slice(0, 2000), sha: o.sha, changes, error: o.error, ...(about ? { about: about.id, aboutLabel: about.label } : {}) }),
     });
   }
@@ -1524,7 +1581,7 @@ export function createApp(options: AppOptions) {
     show(ctx, 200, {
       title: "Open your assistant's notes?",
       side: "signer",
-      brand: doc.brand,
+      brand: await brandFor(doc),
       data: jsonUrl,
       body: notesView.openPage({ docId, noteKey: key, title: doc.title, from: doc.from.name, leftAt: set.leftAt, by: set.by, count: set.notes.length, jsonUrl, carried }),
     });
@@ -1623,7 +1680,7 @@ export function createApp(options: AppOptions) {
       ...(state.change && state.signed
         ? { changeOrder: { number: state.change.k, changes: `version ${state.signed.n}`, standsUntilSigned: true, ...(await service.changeOrder(docId)) } }
         : {}),
-      ...(state.signed ? { signed: { version: state.signed.n, at: state.signed.at, sealedPdf: `${linkOf(docId)}/sealed.pdf`, sha256: state.signed.sealed } } : {}),
+      ...(state.signed ? { signed: { version: state.signed.n, at: state.signed.at, sealedPdf: `${linkOf(docId)}/signed/${state.signed.n}.pdf`, sha256: state.signed.sealed } } : {}),
       ...(business && state.asks.length
         ? {
             readerAsks: {
@@ -1727,7 +1784,7 @@ export function createApp(options: AppOptions) {
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
       // A code that can no longer be used: back to "Get your code".
-      const spent = ["code_missing", "code_expired", "code_used", "code_locked", "code_superseded"].includes(problem.code);
+      const spent = ["code_missing", "code_expired", "code_used", "code_locked", "code_superseded", "code_unavailable"].includes(problem.code);
       const error = problem.code === "bad_mark" ? "Draw your signature in the box before signing." : problem.message;
       return signStep(ctx, docId, { error, challengeId: spent ? "" : challengeId, typedName, mark: mark ? drawn : undefined }, 400);
     }
@@ -1736,6 +1793,8 @@ export function createApp(options: AppOptions) {
   }
 
   // The business side.
+
+  const buildOptions = { mcpUrl: oauth?.resource ?? (connectorOn ? `${publicUrl}/mcp` : undefined), studio: Boolean(options.assistant) };
 
   async function list(ctx: Ctx) {
     const rows: views.ListRow[] = [];
@@ -1750,7 +1809,26 @@ export function createApp(options: AppOptions) {
       }
     }
     const waiting = (await proposals.waiting(50, ctx.account!)).map((proposal) => ({ id: proposal.id, kind: KIND[proposal.kind], title: proposal.input.title, at: proposal.at }));
-    show(ctx, 200, { title: "Agreements", side: "business", wide: true, body: views.businessList(rows, broken, waiting, ctx.url.searchParams.get("show") ?? "", (await usualsOf(ctx.account!)).map(usualRow)) });
+    const inProgress: views.DraftRow[] = [];
+    if (drafts.recent) {
+      for (const draft of await drafts.recent(ctx.account!, 20)) {
+        const linked = draft.proposalId ? await proposals.get(draft.proposalId) : undefined;
+        if (linked?.status === "sent") continue;
+        if (linked?.status === "waiting" && matchesDraft(draft, linked)) continue;
+        const hasContent = Boolean(draft.input.title?.trim() || draft.input.parts?.length || draft.chat?.length || draft.revises);
+        if (!hasContent) continue;
+        inProgress.push({
+          id: draft.id,
+          title: draft.input.title?.trim() || (draft.revises ? `Change to ${draft.revises.title}` : "Untitled draft"),
+          to: draft.input.to?.name?.trim() || "",
+          at: draft.at,
+          href: buildOptions.studio ? `/business/build/${draft.id}` : `/live/${draft.id}`,
+          revises: Boolean(draft.revises),
+        });
+        if (inProgress.length >= 10) break;
+      }
+    }
+    show(ctx, 200, { title: "Agreements", side: "business", wide: true, body: views.businessList(rows, broken, waiting, ctx.url.searchParams.get("show") ?? "", { ...buildOptions, drafts: inProgress, usuals: (await usualsOf(ctx.account!)).map(usualRow) }) });
   }
 
   async function accountPage(ctx: Ctx) {
@@ -1810,6 +1888,9 @@ export function createApp(options: AppOptions) {
   async function submitted(ctx: Ctx, revise?: Revise): Promise<Sent | undefined> {
     const body = await form(ctx);
     const fields: Fields = Object.fromEntries(body);
+    if (revise && fields.baseRev !== undefined && fields.baseRev !== String(revise.rev)) {
+      throw new HttpError(409, "This agreement changed while the editor was open. Reopen the current agreement and review the changes before sending.");
+    }
     const note = (fields.note ?? "").trim();
     if (body.has("json")) {
       const json = fields.json ?? "";
@@ -1870,8 +1951,8 @@ export function createApp(options: AppOptions) {
     if (!sent) return;
     try {
       const input = await stamp(sent.input, ctx.account);
-      if (change) await service.proposeChange(docId, input, sent.note);
-      else await service.revise(docId, input, sent.note);
+      if (change) await service.proposeChange(docId, input, sent.note, undefined, state.rev);
+      else await service.revise(docId, input, sent.note, undefined, state.rev);
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
       return sent.again(400, problemsOf(problem));
@@ -1947,13 +2028,19 @@ export function createApp(options: AppOptions) {
     brand: brandFromAgent,
     publicUrl, now, fetch: options.fetch, read: (docId, since) => dataOf(docId, since, true), tried: (docId, answers) => readerNotes.tried(docId, answers, "sender") });
 
+  const MCP_CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Content-Type, Authorization, MCP-Protocol-Version", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Expose-Headers": "WWW-Authenticate" };
+
   /** One POST of the Model Context Protocol. The key is a bearer token, or
    * the last part of the address for clients that can't send one. */
   async function mcp(ctx: Ctx, keyInPath?: string) {
     if (!connectorOn) throw new HttpError(404, "There is no such page.");
+    if (ctx.req.method === "OPTIONS") {
+      ctx.res.writeHead(204, { ...baseHeaders, ...MCP_CORS });
+      return void ctx.res.end();
+    }
     const since = now().getTime() - 60_000;
     while (failedSignIns.length && failedSignIns[0]! < since) failedSignIns.shift();
-    const json = (status: number, body: unknown, extra: Record<string, string> = {}) => send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body), extra);
+    const json = (status: number, body: unknown, extra: Record<string, string> = {}) => send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body), { ...MCP_CORS, ...extra });
     const refuse = (status: number, message: string, extra: Record<string, string> = {}) => json(status, { jsonrpc: "2.0", id: null, error: { code: -32000, message } }, extra);
     if (failedSignIns.length >= SIGN_IN_TRIES_PER_MINUTE) return refuse(429, "Too many wrong keys. Wait a minute, then try again.");
     const bearer = /^Bearer\s+(\S+)$/i.exec(String(ctx.req.headers.authorization ?? ""))?.[1];
@@ -1981,7 +2068,7 @@ export function createApp(options: AppOptions) {
     }
     const reply = await connector.handle(body, owner);
     if (reply === undefined) {
-      ctx.res.writeHead(202, HEADERS);
+      ctx.res.writeHead(202, { ...baseHeaders, ...MCP_CORS });
       return void ctx.res.end();
     }
     json(200, reply);
@@ -2039,7 +2126,7 @@ export function createApp(options: AppOptions) {
     const proposal = await proposalOf(ctx, id);
     if (proposal.status !== "waiting") return redirect(ctx, `/business/proposed/${id}`);
     if (step === "dismiss") {
-      await proposals.settle(id, "dismissed");
+      if (!(await proposals.settle(id, "dismissed"))) return redirect(ctx, `/business/proposed/${id}`);
       return redirect(ctx, "/business");
     }
     let sent;
@@ -2050,30 +2137,62 @@ export function createApp(options: AppOptions) {
       return proposedPage(ctx, id, problemsOf(problem).join(" "), 400);
     }
     const { docId, did, mailed } = sent;
-    redirect(ctx, `/business/d/${docId}?did=${options.links ? (mailed ? `${did}-mailed` : `${did}-unmailed`) : did}`);
+    redirect(ctx, mailed === undefined ? `/business/d/${docId}` : `/business/d/${docId}?did=${options.links ? (mailed ? `${did}-mailed` : `${did}-unmailed`) : did}`);
   }
 
   /** Sends a waiting proposal: a person pressed Send, or told their own agent to send it. Throws a
    * YesdocError when the document can't go as it is. */
-  async function sendProposal(proposal: Proposal): Promise<{ docId: string; did: "sent" | "proposed" | "revised"; mailed: boolean }> {
-    let docId = proposal.docId;
-    let did: "sent" | "proposed" | "revised";
+  async function sendProposal(proposal: Proposal): Promise<{ docId: string; did: "sent" | "proposed" | "revised"; mailed?: boolean }> {
+    const docId = await proposals.reserveSend(proposal.id, proposal.docId ?? randomBytes(16).toString("base64url"));
+    if (!docId) throw new YesdocError("dismissed", "This proposal was set aside.");
+    const input = await stamp(proposal.input, proposal.owner);
+    let rev = 1;
+    let did: "sent" | "proposed" | "revised" = "sent";
     if (proposal.kind === "new") {
-      ({ docId } = await service.create(await stamp(proposal.input, proposal.owner), proposal.note || undefined));
+      try {
+        await service.create(input, proposal.note || undefined, docId);
+      } catch (error) {
+        if (!(error instanceof LogConflict)) throw error;
+        // An earlier request created this reserved document. Finish indexing it.
+      }
       await docs.add(docId, now().toISOString(), proposal.owner ?? OWNER);
-      did = "sent";
     } else {
-      // A document signed, or a change order settled, since it was proposed changes what this is.
-      const { state } = await service.doc(docId!);
-      const change = state.status === "signed" && !state.change;
-      const input = await stamp(proposal.input, proposal.owner);
-      if (change) await service.proposeChange(docId!, input, proposal.note);
-      else await service.revise(docId!, input, proposal.note);
-      did = change ? "proposed" : "revised";
+      // A retry can arrive after the revision committed, even if a subsequent
+      // change has moved the agreement again. Mail only the approved revision.
+      const applied = async () => (await store.readLog(docId)).find(line =>
+        (line.kind === "revised" || line.kind === "change.proposed") && line.data.proposalId === proposal.id);
+      let event = await applied();
+      if (!event) {
+        try {
+          const state = await service.state(docId);
+          if (state.status === "signed" && !state.change) {
+            ({ rev } = await service.proposeChange(docId, input, proposal.note, undefined, proposal.baseRev, proposal.id));
+            did = "proposed";
+          } else {
+            ({ rev } = await service.revise(docId, input, proposal.note, undefined, proposal.baseRev, proposal.id));
+            did = "revised";
+          }
+        } catch (error) {
+          event = await applied();
+          if (!event) {
+            // An obsolete snapshot cannot be sent. A fresh proposal will be needed.
+            if (error instanceof YesdocError && ["revised", "unchanged"].includes(error.code))
+              await proposals.settle(proposal.id, "dismissed", docId);
+            throw error;
+          }
+        }
+      }
+      if (event) {
+        rev = event.data.rev as number;
+        did = event.kind === "change.proposed" ? "proposed" : "revised";
+      }
     }
-    await proposals.settle(proposal.id, "sent", docId);
-    const mailed = await mailLink((await service.doc(docId!)).doc, docId!, proposal.kind === "new" ? undefined : proposal.note, did === "proposed");
-    return { docId: docId!, did, mailed };
+    if (!(await proposals.settle(proposal.id, "sent", docId))) return { docId, did };
+    const current = await service.doc(docId);
+    // A link always opens the current revision. A later revision can address someone else.
+    if (current.rev !== rev) return { docId, did };
+    const mailed = await mailLink(current.doc, docId, proposal.kind === "new" ? undefined : proposal.note, did === "proposed");
+    return { docId, did, mailed };
   }
 
   /** The business sends an invoice, records a payment on one, or voids one. */
@@ -2158,11 +2277,12 @@ export function createApp(options: AppOptions) {
   // proposal to send) goes on to that page afterwards. Where they were headed
   // waits in their browser, which is why the code is typed on the same page.
   const NEXT = "yesdoc_next";
-  const nextCookie = (to: string) => `${NEXT}=${encodeURIComponent(to)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${to ? 1800 : 0}${secure ? "; Secure" : ""}`;
+  const nextName = secure ? `__Host-${NEXT}` : NEXT;
+  const nextCookie = (to: string) => `${nextName}=${encodeURIComponent(to)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${to ? 1800 : 0}${secure ? "; Secure" : ""}`;
   /** Only this install's own pages, never another site. */
   const nextOk = (to: string) => /^\/(?:oauth\/authorize\?|business(?:[/?]|$)|live\/)/.test(to) && !/[\\\s]/.test(to);
   function nextOf(ctx: Ctx): string {
-    const kept = new RegExp(`(?:^|;\\s*)${NEXT}=([^;]{1,3000})`).exec(String(ctx.req.headers.cookie ?? ""))?.[1];
+    const kept = new RegExp(`(?:^|;\\s*)(?:__Host-)?${NEXT}=([^;]{1,3000})`).exec(String(ctx.req.headers.cookie ?? ""))?.[1];
     let next = "";
     try {
       next = decodeURIComponent(kept ?? "");
@@ -2189,6 +2309,7 @@ export function createApp(options: AppOptions) {
     if (!(await accounts.mergeGuest(owner, account))) return;
     await proposals.reown(owner, account);
     await drafts.reown(owner, account);
+    await screens.reown?.(owner, account);
     // A brand the assistant set up before there was an account comes along, unless the account has its own.
     const guestBrand = await brandOf(owner);
     if (guestBrand && !(await brandOf(account))) await brands.set(account, guestBrand, now().toISOString());
@@ -2235,7 +2356,7 @@ export function createApp(options: AppOptions) {
             : undefined;
     if (!known) return false;
     if (method === "OPTIONS") {
-      ctx.res.writeHead(204, { ...HEADERS, ...OPEN });
+      ctx.res.writeHead(204, { ...baseHeaders, ...OPEN });
       return ctx.res.end(), true;
     }
     if (known === "resource" || known === "server") {
@@ -2416,14 +2537,13 @@ export function createApp(options: AppOptions) {
 
   // For agents: what this install is, the schema, and a send with no account.
 
-  const facts = () => ({ publicUrl, openSend: Boolean(options.openSend), connector: connectorOn, demo: options.demo, sample: sampleDoc(today()) });
+  const facts = () => ({ publicUrl, openSend: Boolean(options.openSend), connector: connectorOn, agentSigning: Boolean(readerSigning), demo: options.demo, sample: sampleDoc(today()) });
   const PUBLIC = { "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" };
   const schemaFile = (assets ? Promise.resolve(assets.schema) : readFile(new URL(import.meta.resolve("@yesdoc/schema/yesdoc.schema.json")), "utf8")).then((text) =>
     JSON.stringify({ ...JSON.parse(text), $id: SCHEMA_ID }, null, 2),
   );
   const json = (ctx: Ctx, status: number, body: unknown) => send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body, null, 2));
   const hashOf = (token: string) => createHash("sha256").update(token).digest("hex");
-  const confirming = new Set<string>();
   const previewOf = (input: DocInput) => previewDoc({ ...input, id: "waiting" });
 
   /** A posted document as the service takes it, or the problems with it. The id is the document's address, which the service sets. */
@@ -2453,15 +2573,38 @@ export function createApp(options: AppOptions) {
   }
 
   /** Makes the document from a send the sender owns, files it under their account, and emails the link. */
-  async function deliverOpenSend(input: DocInput, senderEmail: string, how: string): Promise<{ docId: string; mailed: boolean }> {
+  async function deliverOpenSend(sends: WaitingSends, confirmHash: string, input: DocInput, senderEmail: string, how: string): Promise<{ docId: string; mailed: boolean }> {
     const sender = normalEmail(senderEmail);
     const owner = options.accounts ? (await options.accounts.ensure({ id: randomBytes(16).toString("base64url"), email: sender, createdAt: now().toISOString() })).id : OWNER;
     // A first send already wears the sender's brand, pulled from their email's website.
     if (options.accounts) await autoBrand(owner, sender, 3500);
-    const { docId } = await service.create(await stamp(input, owner), how);
+    // The confirmation secret identifies one agreement across retries and server instances.
+    // Neither the status token nor the public agreement link reveals that secret.
+    const docId = createHash("sha256").update(`yesdoc-open-send:${confirmHash}`).digest().subarray(0, 16).toString("base64url");
+    try {
+      await service.create(await stamp(input, owner), how, docId);
+    } catch (error) {
+      // A first request may already have created the document, even if it stopped before filing it.
+      if (!(error instanceof LogConflict)) throw error;
+    }
     await docs.add(docId, now().toISOString(), owner);
-    const mailed = toSelf(input, senderEmail) ? await mailOwnCopy((await service.doc(docId)).doc, docId) : await mailLink((await service.doc(docId)).doc, docId);
-    return { docId, mailed };
+    if (!(await sends.sent(confirmHash, docId))) {
+      const existing = await sends.byConfirm(confirmHash);
+      if (!existing?.docId) throw new HttpError(410, "This confirmation expired. Ask for a new agreement link.");
+      return { docId: existing.docId, mailed: existing.mailed === true };
+    }
+    return { docId, mailed: await notifyOpenSend(sends, confirmHash, docId, senderEmail) };
+  }
+
+  async function notifyOpenSend(sends: WaitingSends, hash: string, docId: string, senderEmail: string): Promise<boolean> {
+    const { doc, state } = await service.doc(docId);
+    if (state.rev !== 1 || state.signed) throw new HttpError(409, "This agreement has moved on. Open its current link to see where it stands.");
+    const at = now();
+    const until = new Date(at.getTime() + 5 * 60_000).toISOString();
+    if (!(await sends.claimMail(hash, at.toISOString(), until))) return (await sends.byConfirm(hash))?.mailed === true;
+    const mailed = toSelf(doc, senderEmail) ? await mailOwnCopy(doc, docId) : await mailLink(doc, docId);
+    await sends.recordMail(hash, until, mailed);
+    return mailed;
   }
 
   /** A send to yourself goes out at once: the only inbox it reaches is the one it names as the sender, so that email is the proof. */
@@ -2470,8 +2613,7 @@ export function createApp(options: AppOptions) {
     const confirmToken = randomBytes(16).toString("base64url");
     const at = now();
     await sends.add({ statusHash: hashOf(statusToken), confirmHash: hashOf(confirmToken), input: JSON.stringify(input), senderEmail, createdAt: at.toISOString(), expiresAt: new Date(at.getTime() + OPEN_SEND_HOURS * HOUR).toISOString() });
-    const { docId, mailed } = await deliverOpenSend(input, senderEmail, how);
-    await sends.sent(hashOf(confirmToken), docId);
+    const { docId, mailed } = await deliverOpenSend(sends, hashOf(confirmToken), input, senderEmail, how);
     return { docId, statusToken, mailed };
   }
 
@@ -2507,6 +2649,7 @@ export function createApp(options: AppOptions) {
       const sent = await sendToSelf(sends, input, senderEmail, "Sent from an assistant to the sender's own address");
       return json(ctx, 201, {
         status: "sent",
+        mailed: sent.mailed,
         page: linkOf(sent.docId),
         data: `${linkOf(sent.docId)}/doc.json`,
         statusUrl: `${publicUrl}/api/send/${sent.statusToken}`,
@@ -2522,6 +2665,9 @@ export function createApp(options: AppOptions) {
     const expiresAt = new Date(at.getTime() + OPEN_SEND_HOURS * HOUR).toISOString();
     const confirmUrl = `${publicUrl}/confirm/${confirmToken}`;
     const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+    if (!options.links && !options.demo) return json(ctx, 503, { error: "This install cannot email the sender, so it cannot take this send." });
+    // A confirmation must already be readable when its email arrives.
+    await sends.add({ statusHash: hashOf(statusToken), confirmHash: hashOf(confirmToken), input: JSON.stringify(input), senderEmail, createdAt: at.toISOString(), expiresAt });
     if (options.links) {
       try {
         await options.links.mailer.send({
@@ -2545,15 +2691,7 @@ export function createApp(options: AppOptions) {
         log(`A confirmation email could not be sent: ${(error as Error)?.message ?? error}`);
         return json(ctx, 502, { error: "The confirmation email could not be sent. Try again in a moment." });
       }
-    } else if (!options.demo) return json(ctx, 503, { error: "This install cannot email the sender, so it cannot take this send." });
-    await sends.add({
-      statusHash: hashOf(statusToken),
-      confirmHash: hashOf(confirmToken),
-      input: JSON.stringify(input),
-      senderEmail,
-      createdAt: at.toISOString(),
-      expiresAt,
-    });
+    }
     json(ctx, 202, {
       status: "awaiting_sender",
       confirmSentTo: maskEmail(senderEmail),
@@ -2602,10 +2740,24 @@ export function createApp(options: AppOptions) {
   async function tryPage(ctx: Ctx) {
     const sends = options.openSend?.sends;
     if (!sends) throw new HttpError(404, "This install does not take documents from outside.");
-    const render = (status: number, o: Parameters<typeof views.tryIt>[0]) => show(ctx, status, { title: "Try it on yourself", side: "public", body: views.tryIt(o) });
+    const render = (status: number, o: Parameters<typeof views.tryIt>[0]) => show(ctx, status, { title: "Try it on yourself", side: "public", body: views.tryIt({ ...o, demo: options.demo, byEmail: Boolean(options.accounts) }) });
     if (ctx.req.method !== "POST") {
+      const receipt = ctx.url.searchParams.get("sent");
+      if (receipt !== null) {
+        const waiting = await sends.byStatus(hashOf(receipt));
+        const input: DocInput | undefined = waiting?.docId ? JSON.parse(waiting.input) : undefined;
+        if (!waiting?.docId || !input || !toSelf(input, waiting.senderEmail)) throw new HttpError(404, "This sample agreement could not be found.");
+        const link = linkOf(waiting.docId);
+        return render(200, { text: "", email: waiting.senderEmail, sentTo: waiting.senderEmail, link, open: notesView.openIn(link), mailed: waiting.mailed, title: input.title });
+      }
       const given = ctx.url.searchParams.get("d") ?? "";
-      if (!given) return render(200, { text: "", email: "" });
+      if (!given) {
+        const slug = ctx.url.searchParams.get("example");
+        if (!slug) return render(200, { text: "", email: "" });
+        const example = examples(today()).find((one) => one.slug === slug);
+        if (!example) throw new HttpError(404, "This sample agreement could not be found.");
+        return render(200, { text: JSON.stringify(example.doc), email: "", ready: example.doc });
+      }
       const read_ = docFromText(given);
       const named = "posted" in read_ ? (read_.posted as { from?: { email?: unknown } } | null)?.from?.email : undefined;
       const email = typeof named === "string" ? named : "";
@@ -2615,19 +2767,20 @@ export function createApp(options: AppOptions) {
     const fields = await form(ctx);
     const text = fields.get("document") ?? "";
     const email = normalEmail(fields.get("email") ?? "");
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return render(400, { text, email, error: "Enter your email address. The agreement is sent there for you to sign." });
     const read_ = docFromText(text);
     if ("problem" in read_) return render(400, { text, email, error: read_.problem });
-    const checked = forSelf(read_.posted, email);
+    const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+    const checked = forSelf(read_.posted, emailValid ? email : "you@example.com");
+    if (!emailValid) return render(400, { text, email, ready: "input" in checked ? checked.input : undefined, error: "Enter your email address to try this agreement." });
     if ("problems" in checked) return render(400, { text, email, problems: checked.problems });
-    if (!(await openSendRoom(sends, email))) return render(429, { text, email, error: "Too many tries from this address in the last hour. Wait a while, then try again." });
+    if (!(await openSendRoom(sends, email))) return render(429, { text, email, ready: checked.input, error: "Too many tries from this address in the last hour. Wait a while, then try again." });
     const sent = await sendToSelf(sends, checked.input, email, "Made on the try page and sent to the sender's own address");
-    render(200, { text: "", email, sentTo: email, link: linkOf(sent.docId), open: notesView.openIn(linkOf(sent.docId)), mailed: sent.mailed, title: checked.input.title });
+    return redirect(ctx, `/try?sent=${sent.statusToken}`);
   }
 
   async function openSendStatus(ctx: Ctx, token: string) {
     const waiting = await options.openSend?.sends.byStatus(hashOf(token));
-    if (waiting?.docId) return json(ctx, 200, { status: "sent", page: linkOf(waiting.docId), data: `${linkOf(waiting.docId)}/doc.json` });
+    if (waiting?.docId) return json(ctx, 200, { status: "sent", mailed: waiting.mailed ?? null, page: linkOf(waiting.docId), data: `${linkOf(waiting.docId)}/doc.json` });
     if (!waiting || waiting.expiresAt < now().toISOString())
       return json(ctx, 404, { status: "gone", error: "There is no send waiting here. It may have run out before the sender confirmed it." });
     json(ctx, 200, { status: "awaiting_sender", confirmSentTo: maskEmail(waiting.senderEmail), expiresAt: waiting.expiresAt });
@@ -2642,23 +2795,19 @@ export function createApp(options: AppOptions) {
       throw new HttpError(404, "There is nothing to confirm at this address. The link may have run out: ask for the document to be written again.");
     const input = JSON.parse(waiting.input) as DocInput;
     if (waiting.docId) {
-      if (press) return redirect(ctx, `/confirm/${token}`);
-      return show(ctx, 200, { title: `Sent: ${input.title}`, side: "public", body: views.confirmSent({ input, link: linkOf(waiting.docId), mails: Boolean(options.links) }) });
+      const canRetry = Boolean(options.links) && !waiting.mailed && waiting.expiresAt > now().toISOString();
+      if (press) {
+        if (canRetry && (await form(ctx)).get("retryEmail") === "1") await notifyOpenSend(sends, hash, waiting.docId, waiting.senderEmail);
+        return redirect(ctx, `/confirm/${token}`);
+      }
+      return show(ctx, 200, { title: `Agreement: ${input.title}`, side: "public", scripts: ["/static/app.js"], body: views.confirmSent({ input, link: linkOf(waiting.docId), mailed: waiting.mailed, canRetry, pending: Boolean(waiting.mailUntil && waiting.mailUntil > now().toISOString()) }) });
     }
     if (!press) {
       const { shown } = previewOf(input);
       return show(ctx, 200, { title: `Send ${input.title}?`, side: "public", body: views.confirmSend({ input, token, totalCents: shown.totalCents, priced: input.parts.some((part) => part.kind === "lines") }) });
     }
     await form(ctx);
-    if (confirming.has(hash)) return redirect(ctx, `/confirm/${token}`);
-    confirming.add(hash);
-    try {
-      // With accounts on, the document belongs to its sender: signing in with that address finds it.
-      const { docId } = await deliverOpenSend(input, waiting.senderEmail, "Sent from an assistant and confirmed by the sender by email");
-      await sends.sent(hash, docId);
-    } finally {
-      confirming.delete(hash);
-    }
+    await deliverOpenSend(sends, hash, input, waiting.senderEmail, "Sent from an assistant and confirmed by the sender by email");
     redirect(ctx, `/confirm/${token}`);
   }
 
@@ -2698,17 +2847,24 @@ export function createApp(options: AppOptions) {
     const { req, url } = ctx;
     const path = url.pathname;
     const method = req.method === "HEAD" ? "GET" : (req.method ?? "GET");
-    // The agreement card asks first, from inside a chat's frame, whether it may call the reader's connector.
-    if (req.method === "OPTIONS" && path === "/mcp/reader") return readerMcp(ctx);
+    // Cross-origin preflights for MCP and OAuth discovery/token endpoints.
+    if (req.method === "OPTIONS") {
+      if (path === "/mcp/reader") return readerMcp(ctx);
+      if (path === "/mcp") return mcp(ctx);
+      const keyMatch = /^\/mcp\/k\/([A-Za-z0-9_-]{16,200})$/.exec(path);
+      if (keyMatch) return mcp(ctx, keyMatch[1]!);
+      if (oauth && path !== "/oauth/authorize" && (await oauthRoute(ctx, oauth, path, "OPTIONS"))) return;
+    }
     if (method !== "GET" && method !== "POST") throw new HttpError(405, "This page takes GET or POST.");
     const at = (pattern: string) => new RegExp(`^${pattern}$`).exec(path);
     let m: RegExpExecArray | null;
 
     if (method === "POST") {
-      // A form on another site must not be able to post here.
-      // The reader's connector is the exception: it takes no cookie, the document's link is what lets it read,
-      // and the agreement card posts to it from inside a chat's frame, which is always another site.
-      if (path !== "/mcp/reader" && req.headers.origin !== "null" && !fromThisSite(ctx)) throw new HttpError(403, "This form was sent from another site.");
+      // Browser form routes must come from this site. Stateless API, MCP and OAuth public client
+      // endpoints use bearer/PKCE/email-confirmation secrets rather than session cookies.
+      const statelessApi = path === "/mcp/reader" || path === "/mcp" || /^\/mcp\/k\/[A-Za-z0-9_-]{16,200}$/.test(path) || path === "/oauth/register" || path === "/oauth/token" || path === "/api/send";
+      if (!statelessApi && (req.headers["sec-fetch-site"] === "cross-site" || (req.headers.origin !== "null" && !fromThisSite(ctx))))
+        throw new HttpError(403, "This form was sent from another site.");
     }
 
     // Open to anyone.
@@ -2767,7 +2923,8 @@ export function createApp(options: AppOptions) {
         // The chat's form view loads it from inside the host's frame, on another origin.
         return send(ctx, 200, "text/javascript; charset=utf-8", body, { "Cache-Control": "public, max-age=86400", "Access-Control-Allow-Origin": "*" });
       }
-      if ((m = at("/static/([a-z.]+)")) && STATIC[m[1]!]) {
+      if (path === "/favicon.ico") return redirect(ctx, "/static/icon.svg", { "Cache-Control": "public, max-age=604800" });
+      if ((m = at("/static/([a-z-]+\\.[a-z]+)")) && STATIC[m[1]!]) {
         const body = assets ? assets.static[m[1]!]! : await readFile(new URL(`../public/${m[1]}`, import.meta.url));
         return send(ctx, 200, STATIC[m[1]!]!, body, { "Cache-Control": "no-cache" });
       }
@@ -2885,13 +3042,17 @@ export function createApp(options: AppOptions) {
         if (method === "GET") return redirect(ctx, "/business/signin", path === "/business" ? {} : { "Set-Cookie": nextCookie(nextOk(headed) ? headed : "") });
         throw new HttpError(403, "Sign in as the business first.");
       }
-      if (path === "/business/signout" && method === "POST")
-        return redirect(ctx, "/", { "Set-Cookie": `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure ? "; Secure" : ""}` });
+      if (path === "/business/signout" && method === "POST") {
+        const cleared = secure
+          ? [`${cookieName}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure`, `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure`]
+          : `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
+        return redirect(ctx, "/", { "Set-Cookie": cleared });
+      }
       // A document of another business is, to this one, not there at all.
       if ((m = at(`/business/d/(${DOC_ID})(?:/.*)?`)) && (await docs.ownerOf(m[1]!)) !== ctx.account) throw new HttpError(404, "There is no such page.");
       if (path === "/business" && method === "GET") return list(ctx);
       if (path === "/business/build" && method === "POST") return startBuild(ctx);
-      if (path === "/business/build" && method === "GET") return show(ctx, 200, { title: "New agreement", side: "business", body: views.buildStart({ mcpUrl: oauth?.resource ?? (connectorOn ? `${publicUrl}/mcp` : undefined), studio: Boolean(options.assistant), usuals: (await usualsOf(ctx.account!)).map(usualRow) }) });
+      if (path === "/business/build" && method === "GET") return show(ctx, 200, { title: "New agreement", side: "business", body: views.buildStart({ ...buildOptions, usuals: (await usualsOf(ctx.account!)).map(usualRow) }) });
       if ((m = at(`/business/build/(${DOC_ID})`)) && method === "GET") return buildPage(ctx, m[1]!);
       if ((m = at(`/business/build/(${DOC_ID})/say`)) && method === "POST") return sayToBuild(ctx, m[1]!);
       if ((m = at(`/business/build/(${DOC_ID})/sketch`)) && method === "POST") return sketchBuild(ctx, m[1]!);
@@ -2899,7 +3060,7 @@ export function createApp(options: AppOptions) {
       if ((m = at(`/business/build/(${DOC_ID})/propose`)) && method === "POST") return proposeBuilt(ctx, m[1]!);
       if (path === "/business/new") {
         if (method === "POST") return createDoc(ctx);
-        // The proposal form and raw parts are kept for installs and tests that use them, but nothing links here: every way to build is a live draft.
+        // A host without a studio offers the proposal form as its browser editor.
         if (url.searchParams.has("parts")) return partsPage(ctx, 200, asJson(sampleDoc(today())));
         if (url.searchParams.has("form")) return draftPage(ctx, 200, url.searchParams.has("sample") ? sampleFields(today()) : await startFields(ctx.account!));
         return redirect(ctx, "/business/build");
@@ -2956,7 +3117,7 @@ export function createApp(options: AppOptions) {
         await service.withdrawChange(m[1]!);
         return redirect(ctx, `/business/d/${m[1]}?did=withdrawn`);
       }
-      if ((m = at(`/business/d/(${DOC_ID})/step/([A-Za-z0-9_-]{1,64})/(done|reopen)`)) && method === "POST") return markStep(ctx, m[1]!, m[2]!, m[3] as "done" | "reopen");
+      if ((m = at(`/business/d/(${DOC_ID})/step/([A-Za-z0-9._-]{1,64})/(done|reopen)`)) && method === "POST") return markStep(ctx, m[1]!, m[2]!, m[3] as "done" | "reopen");
       if ((m = at(`/business/d/(${DOC_ID})/invoice`)) && method === "POST") return billStep(ctx, m[1]!, "invoice");
       if ((m = at(`/business/d/(${DOC_ID})/invoice/(\\d{1,6})/(paid|void)`)) && method === "POST") return billStep(ctx, m[1]!, m[3] as "paid" | "void", Number(m[2]));
       if ((m = at(`/business/d/(${DOC_ID})/send`)) && method === "POST") {

@@ -62,7 +62,8 @@ export default defineSchema({
   /** Agreements an assistant is building live. `body` is the whole draft as JSON; `rev` is kept beside it to save only on top of the revision read. */
   hostScreens: defineTable({ token: v.string(), code: v.string(), createdAt: v.string(), draftId: v.optional(v.string()), owner: v.optional(v.string()), heard: v.optional(v.number()) })
     .index("by_token", ["token"])
-    .index("by_code", ["code", "createdAt"]),
+    .index("by_code", ["code", "createdAt"])
+    .index("by_owner", ["owner"]),
   /** The brand each business uses now: the id of a brand blob. */
   hostBrands: defineTable({ owner: v.string(), brand: v.string(), at: v.string() }).index("by_owner", ["owner"]),
   /** What each business chose about its usual agreements (a name, forget, a draft that changes one): one row per usual, `body` the choice as JSON. The usuals themselves are learned from what it sent. */
@@ -79,9 +80,12 @@ export default defineSchema({
     createdAt: v.string(),
     expiresAt: v.string(),
     docId: v.optional(v.string()),
+    mailed: v.optional(v.boolean()),
+    mailUntil: v.optional(v.string()),
   })
     .index("by_status", ["statusHash"])
     .index("by_confirm", ["confirmHash"])
+    .index("by_doc_expiry", ["docId", "expiresAt"])
     .index("by_created", ["createdAt"])
     .index("by_sender", ["senderEmail", "createdAt"]),
   /** Notes a reader's own assistant left for them. Found only by the hash of the reader's private key. */

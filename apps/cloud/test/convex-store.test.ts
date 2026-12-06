@@ -10,6 +10,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { holdsDrafts } from "@yesdoc/demo/test/drafts-store.ts";
+import { holdsProposalReservation } from "@yesdoc/demo/test/proposals-store.ts";
 import { convexTest } from "convex-test";
 
 import { appendLog, canonical, fileSealKey, fingerprint, GENESIS, LogConflict, nextLine, SigningService, VersionConflict } from "@yesdoc/core";
@@ -109,6 +110,33 @@ test("an append on a stale head is refused, and of two racing appends one wins",
 });
 
 const challenge = (id: string, code: string, expiresAt = 10_000) => ({ id, docId: "d1", n: 1, fingerprint: sha("v1"), to: "sam@example.com", codeHash: sha(code), expiresAt, maxTries: 5 });
+
+test("a failed Convex commit leaves the log, seal and checked code available for retry", async () => {
+  const store = fresh();
+  const at = new Date(1000);
+  const first = await appendLog(store, "d1", { kind: "sent", at });
+  const version = { docId: "d1", n: 1, bytes: "frozen bytes", fingerprint: sha("v1") };
+  const frozen = nextLine("d1", first, { kind: "frozen", at, data: { n: 1 } });
+  assert.ok(await store.commitEvent(frozen, { version }));
+  assert.deepEqual(await store.getVersion("d1", 1), version);
+  await assert.rejects(store.commitEvent(frozen, { version: { ...version, n: 2 } }), LogConflict);
+  assert.equal(await store.getVersion("d1", 2), undefined);
+
+  const code = challenge("c1", "123456");
+  const consume = { id: code.id, codeHash: code.codeHash };
+  await store.createChallenge(code);
+  assert.ok((await store.consumeChallenge(code.id, code.codeHash, at.getTime(), true)).ok);
+  const seal = { sha256: sha("sealed"), docId: "d1", n: 1, sealedAt: at.toISOString() };
+  await store.recordSeal(seal);
+  const signed = nextLine("d1", frozen, { kind: "signed", at });
+  // A seal collision is detected after the mutation starts consuming the code.
+  await assert.rejects(store.commitEvent(signed, { seal, consume }), /already recorded/);
+  assert.deepEqual(await store.logHead("d1"), frozen);
+  const freshSeal = { ...seal, sha256: sha("new seal") };
+  assert.ok(await store.commitEvent(signed, { seal: freshSeal, consume }));
+  assert.deepEqual(await store.findSealByHash(freshSeal.sha256), freshSeal);
+  assert.deepEqual(await store.consumeChallenge(code.id, code.codeHash, at.getTime()), { ok: false, reason: "used" });
+});
 
 test("a code works once, locks after its tries, and expires", async () => {
   const store = fresh();
@@ -219,6 +247,7 @@ test("documents and proposals are listed per business, and waiting sends are kep
   assert.equal((await proposals.get("p2"))?.status, "sent");
 
   await holdsDrafts(store.drafts());
+  await holdsProposalReservation(proposals);
 
   const sends = store.waitingSends();
   const send = { statusHash: sha("s"), confirmHash: sha("c"), input: JSON.stringify(input), senderEmail: "dana@example.com", createdAt: "2026-12-01T10:00:00.000Z", expiresAt: "2026-12-03T10:00:00.000Z" };
@@ -230,7 +259,15 @@ test("documents and proposals are listed per business, and waiting sends are kep
   assert.equal(await sends.countSince("2026-12-01T09:00:00.000Z"), 2);
   assert.equal(await sends.countSince("2026-12-01T09:00:00.000Z", "dana@example.com"), 1);
   assert.equal(await sends.countSince("2026-12-01T10:15:00.000Z", "dana@example.com"), 0);
-  await sends.sent(sha("c"), "d1");
+  assert.equal(await sends.sent(sha("c"), "d1"), true);
+  assert.equal(await sends.sent(sha("c"), "d2"), false);
+  assert.equal(await sends.claimMail(sha("c"), "10:00", "10:05"), true);
+  assert.equal(await sends.claimMail(sha("c"), "10:01", "10:06"), false);
+  assert.equal(await sends.claimMail(sha("c"), "10:06", "10:11"), true);
+  await sends.recordMail(sha("c"), "10:05", true);
+  assert.equal((await sends.byStatus(sha("s")))!.mailed, undefined);
+  await sends.recordMail(sha("c"), "10:11", false);
+  assert.equal((await sends.byStatus(sha("s")))!.mailed, false);
   assert.equal((await sends.byStatus(sha("s")))!.docId, "d1");
   // A send that ran out is forgotten, unless it became a document.
   await sends.clear("2026-12-04T00:00:00.000Z");

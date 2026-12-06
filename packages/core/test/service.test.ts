@@ -258,10 +258,10 @@ test("demo mode shows the code and says the page proves nothing", async () => {
   assert.equal((await service.audit(docId)).lines.at(-1)!.data.demo, true);
 });
 
-test("if the log moves while sealing, nothing counts as signed", async () => {
+test("if the log moves while sealing, the original code can finish the signature on retry", async () => {
   const inner = new SqliteStore(":memory:");
   let race = false;
-  // A store that lets another writer append right after the code is used.
+  // Another writer appends right after the code checks out.
   const store: Store = Object.assign(Object.create(inner) as Store, {
     consumeChallenge: async (...args: Parameters<Store["consumeChallenge"]>) => {
       const result = await inner.consumeChallenge(...args);
@@ -280,6 +280,65 @@ test("if the log moves while sealing, nothing counts as signed", async () => {
   );
   assert.equal((await service.state(docId)).status, "frozen");
   assert.equal((await inner.readLog(docId)).some((l) => l.kind === "signed"), false);
+  race = false;
+  await service.sign(docId, { challengeId: request.challengeId, code: lastCode(), typedName: "Sam Rivera", mark, agree: true });
+  assert.equal((await service.state(docId)).status, "signed");
+});
+
+test("a failed freeze releases its number and a legacy orphan can be bypassed", async () => {
+  const store = new SqliteStore(":memory:");
+  const { service } = setup({ store });
+  const { docId } = await service.create(draft);
+  store.db.exec(`CREATE TEMP TRIGGER fail_freeze BEFORE INSERT ON log WHEN NEW.kind = 'frozen'
+    BEGIN SELECT RAISE(ABORT, 'failed freeze'); END;`);
+  await assert.rejects(service.freeze(docId, 1), /failed freeze/);
+  assert.equal(await store.getVersion(docId, 1), undefined);
+  assert.equal((await service.state(docId)).status, "open");
+  store.db.exec("DROP TRIGGER fail_freeze");
+
+  // Simulate a pre-upgrade failure between putVersion and appendEvent.
+  const orphan = { docId, n: 1, bytes: "{}", fingerprint: sha256("{}") };
+  await store.putVersion(orphan);
+  await assert.rejects(service.version(docId, 1), fails("not_found"));
+  const frozen = await service.freeze(docId, 1, { on: { pan: true } });
+  assert.equal(frozen.n, 2);
+  assert.deepEqual(await store.getVersion(docId, 1), orphan);
+  assert.equal(sha256(await service.versionPdf(docId, 2)), frozen.pdf);
+});
+
+test("a seal index failure rolls back the signature, invoice or payment that needed it", async () => {
+  const store = new SqliteStore(":memory:");
+  const { service, lastCode } = setup({ store });
+  const { docId } = await service.create(draft);
+  await service.freeze(docId, 1);
+  const { challengeId } = await service.requestCode(docId, 1);
+  const input = { challengeId, code: lastCode(), typedName: "Sam Rivera", mark, agree: true };
+  const fail = () => store.db.exec(`CREATE TEMP TRIGGER fail_seal BEFORE INSERT ON seals
+    BEGIN SELECT RAISE(ABORT, 'failed seal'); END;`);
+  const recover = () => store.db.exec("DROP TRIGGER fail_seal");
+
+  fail();
+  await assert.rejects(service.sign(docId, input), /failed seal/);
+  assert.equal((await service.state(docId)).status, "frozen");
+  recover();
+  const signed = await service.sign(docId, input);
+  assert.ok(await store.findSealByHash(signed.sealed));
+
+  fail();
+  await assert.rejects(service.invoice(docId, { amountCents: 5000 }), /failed seal/);
+  assert.equal((await service.state(docId)).invoicedCents, 0);
+  recover();
+  const invoice = await service.invoice(docId, { amountCents: 5000 });
+  assert.equal(invoice.i, 1);
+  assert.ok(await store.findSealByHash(invoice.sealed));
+
+  fail();
+  await assert.rejects(service.recordPayment(docId, invoice.i), /failed seal/);
+  assert.equal((await service.state(docId)).paidCents, 0);
+  recover();
+  const paid = await service.recordPayment(docId, invoice.i);
+  assert.equal(paid.p, 1);
+  assert.ok(await store.findSealByHash(paid.sealed));
 });
 
 test("after signing, a change is a change order: the signed version stands until the change is signed", async () => {

@@ -28,7 +28,7 @@ test("a brand is kept by its content, drawn as one stylesheet, and printed on th
   assert.equal(await readBrand(store, "0".repeat(64)), undefined);
 
   const css = brandCss(brand, `/brand/${sha}`);
-  assert.match(css, /--brand-accent: #0f4c3a/);
+  assert.match(css, /--letterhead: #0f4c3a/);
   // It dresses the signer's page, the paper on the business's pages and the brand page's own swatches, nothing else.
   assert.ok(css.split("}").filter((rule) => rule.includes("{")).every((rule) => /\.branded|@font-face|\.brand-swatch|\.face-aa/.test(rule)));
   // No way out of the stylesheet: nothing from another host.
@@ -38,4 +38,15 @@ test("a brand is kept by its content, drawn as one stylesheet, and printed on th
   assert.equal(look?.serif, true);
   assert.ok(look?.band);
   assert.equal(await pdfLook(store, undefined), undefined);
+});
+
+test("a brand goes only on agreements from its own business", async () => {
+  const { brandFits } = await import("../src/brand.ts");
+  const harbour = { name: "Harbour & Pine Realty", source: { kind: "website" as const, ref: "https://www.harbourpine.com/" } };
+  assert.equal(brandFits(harbour, { name: "Harbour and Pine" }), true);
+  assert.equal(brandFits(harbour, { name: "Harbourpine Homes" }), true);
+  assert.equal(brandFits(harbour, { name: "HarbourPine" }), true);
+  assert.equal(brandFits({ name: "Dayshift Studio", source: { kind: "website", ref: "dayshift.studio" } }, { name: "Park Loop Walks", email: "zach@dayshift.studio" }), false);
+  assert.equal(brandFits({ name: "Dayshift Studio" }, { name: "Park Loop Walks" }), false);
+  assert.equal(brandFits({ name: "Dayshift Studio" }, { name: "Dana Okafor", email: "dana@gmail.com" }), false);
 });

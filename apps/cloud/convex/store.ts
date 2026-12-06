@@ -6,9 +6,10 @@
 // Each mutation is one Convex transaction, which is what makes appendEvent,
 // consumeChallenge, settleProposal and the others atomic.
 
-import { mutationGeneric, queryGeneric, type DataModelFromSchemaDefinition, type MutationBuilder, type QueryBuilder } from "convex/server";
+import { mutationGeneric, queryGeneric, type DataModelFromSchemaDefinition, type GenericMutationCtx, type MutationBuilder, type QueryBuilder } from "convex/server";
 import { v } from "convex/values";
 
+import type { SealRecord, StoredVersion } from "@yesdoc/core";
 import type schema from "./schema.ts";
 
 // No generated code: the builders are typed straight from the schema.
@@ -40,17 +41,22 @@ const plain = <T extends Record<string, unknown>>(row: T | null) => {
 
 // Versions.
 
+const versionFields = { docId: v.string(), n: v.number(), bytes: v.string(), fingerprint: v.string() };
+const sealFields = { sha256: v.string(), docId: v.string(), n: v.number(), sealedAt: v.string() };
+type MutationCtx = GenericMutationCtx<DataModel>;
+
+async function insertVersion(ctx: MutationCtx, version: StoredVersion) {
+  const found = await ctx.db.query("versions").withIndex("by_doc", (q) => q.eq("docId", version.docId).eq("n", version.n)).unique();
+  if (found) return found.bytes === version.bytes && found.fingerprint === version.fingerprint ? "same" : "conflict";
+  await ctx.db.insert("versions", version);
+  return "stored";
+}
+
 export const putVersion = mutation({
-  args: { key: v.string(), docId: v.string(), n: v.number(), bytes: v.string(), fingerprint: v.string() },
+  args: { key: v.string(), ...versionFields },
   handler: async (ctx, { key, ...version }) => {
     guard(key);
-    const found = await ctx.db
-      .query("versions")
-      .withIndex("by_doc", (q) => q.eq("docId", version.docId).eq("n", version.n))
-      .unique();
-    if (found) return found.bytes === version.bytes && found.fingerprint === version.fingerprint ? "same" : "conflict";
-    await ctx.db.insert("versions", version);
-    return "stored";
+    return insertVersion(ctx, version);
   },
 });
 
@@ -72,7 +78,12 @@ export const getVersion = query({
 const line = { docId: v.string(), seq: v.number(), at: v.string(), kind: v.string(), data: v.string(), prev: v.string(), hash: v.string() };
 
 export const appendEvent = mutation({
-  args: { key: v.string(), line: v.object(line), expectedHead: v.string() },
+  args: {
+    key: v.string(), line: v.object(line), expectedHead: v.string(),
+    record: v.optional(v.union(v.object({ version: v.object(versionFields) }), v.object({
+      seal: v.object(sealFields), consume: v.optional(v.object({ id: v.string(), codeHash: v.string() })),
+    }))),
+  },
   handler: async (ctx, args) => {
     guard(args.key);
     const head = await ctx.db
@@ -84,6 +95,21 @@ export const appendEvent = mutation({
     if (actual !== args.expectedHead) return { ok: false as const, actual };
     const seq = (head?.seq ?? 0) + 1;
     if (args.line.seq !== seq) return { ok: false as const, wantSeq: seq };
+    const record = args.record;
+    if (record && "version" in record) {
+      if (await insertVersion(ctx, record.version) === "conflict") return { ok: false as const, versionConflict: record.version.n };
+    } else if (record) {
+      const checked = record.consume;
+      if (checked) {
+        const challenge = await ctx.db.query("challenges").withIndex("by_challenge", (q) => q.eq("id", checked.id)).unique();
+        const now = Date.parse(args.line.at);
+        if (!challenge || !same(challenge.codeHash, checked.codeHash) || challenge.docId !== args.line.docId || challenge.n !== record.seal.n ||
+            challenge.usedAt !== undefined || challenge.tries >= challenge.maxTries || challenge.expiresAt <= now)
+          return { ok: false as const, challengeChanged: true as const };
+        await ctx.db.patch(challenge._id, { usedAt: now });
+      }
+      if (!(await insertSeal(ctx, record.seal))) throw new Error(`Seal ${record.seal.sha256} is already recorded`);
+    }
     await ctx.db.insert("log", args.line);
     return { ok: true as const };
   },
@@ -162,8 +188,8 @@ export const createChallenge = mutation({
 });
 
 export const consumeChallenge = mutation({
-  args: { key: v.string(), id: v.string(), codeHash: v.string(), now: v.number() },
-  handler: async (ctx, { key, id, codeHash, now }) => {
+  args: { key: v.string(), id: v.string(), codeHash: v.string(), now: v.number(), deferUse: v.optional(v.boolean()) },
+  handler: async (ctx, { key, id, codeHash, now, deferUse }) => {
     guard(key);
     const row = await ctx.db
       .query("challenges")
@@ -177,7 +203,7 @@ export const consumeChallenge = mutation({
       await ctx.db.patch(row._id, { tries: row.tries + 1 });
       return { ok: false as const, reason: "wrong" as const, triesLeft: row.maxTries - row.tries - 1 };
     }
-    await ctx.db.patch(row._id, { usedAt: now });
+    if (!deferUse) await ctx.db.patch(row._id, { usedAt: now });
     const { _id, _creationTime, usedAt, ...challenge } = row;
     return { ok: true as const, challenge };
   },
@@ -185,17 +211,18 @@ export const consumeChallenge = mutation({
 
 // Seals.
 
+async function insertSeal(ctx: MutationCtx, seal: SealRecord) {
+  const taken = await ctx.db.query("seals").withIndex("by_sha", (q) => q.eq("sha256", seal.sha256)).unique();
+  if (taken) return false;
+  await ctx.db.insert("seals", seal);
+  return true;
+}
+
 export const recordSeal = mutation({
-  args: { key: v.string(), sha256: v.string(), docId: v.string(), n: v.number(), sealedAt: v.string() },
+  args: { key: v.string(), ...sealFields },
   handler: async (ctx, { key, ...seal }) => {
     guard(key);
-    const taken = await ctx.db
-      .query("seals")
-      .withIndex("by_sha", (q) => q.eq("sha256", seal.sha256))
-      .unique();
-    if (taken) return false;
-    await ctx.db.insert("seals", seal);
-    return true;
+    return insertSeal(ctx, seal);
   },
 });
 
@@ -403,8 +430,7 @@ export const addProposal = mutation({
       .query("hostProposals")
       .withIndex("by_proposal", (q) => q.eq("id", args.proposal.id))
       .unique();
-    if (found) await ctx.db.replace(found._id, args.proposal);
-    else await ctx.db.insert("hostProposals", args.proposal);
+    if (!found) await ctx.db.insert("hostProposals", args.proposal);
     return null;
   },
 });
@@ -435,6 +461,19 @@ export const waitingProposals = query({
   },
 });
 
+export const reserveProposalSend = mutation({
+  args: { key: v.string(), id: v.string(), docId: v.string() },
+  handler: async (ctx, { key, id, docId }) => {
+    guard(key);
+    const found = await ctx.db.query("hostProposals").withIndex("by_proposal", (q) => q.eq("id", id)).unique();
+    if (!found || found.status === "dismissed") return null;
+    if (found.sentDocId) return found.sentDocId;
+    if (found.status !== "waiting") return null;
+    await ctx.db.patch(found._id, { sentDocId: docId });
+    return docId;
+  },
+});
+
 export const settleProposal = mutation({
   args: { key: v.string(), id: v.string(), status: v.string(), sentDocId: v.optional(v.string()) },
   handler: async (ctx, { key, id, status, sentDocId }) => {
@@ -443,7 +482,7 @@ export const settleProposal = mutation({
       .query("hostProposals")
       .withIndex("by_proposal", (q) => q.eq("id", id))
       .unique();
-    if (!found || found.status !== "waiting") return false;
+    if (!found || found.status !== "waiting" || (found.sentDocId && found.sentDocId !== sentDocId)) return false;
     await ctx.db.patch(found._id, { status, ...(sentDocId ? { sentDocId } : {}) });
     return true;
   },
@@ -517,6 +556,27 @@ export const claimWaitingSend = mutation({
   },
 });
 
+export const claimWaitingSendMail = mutation({
+  args: { key: v.string(), hash: v.string(), now: v.string(), until: v.string() },
+  handler: async (ctx, { key, hash, now, until }) => {
+    guard(key);
+    const found = await ctx.db.query("hostWaitingSends").withIndex("by_confirm", (q) => q.eq("confirmHash", hash)).unique();
+    if (!found?.docId || found.mailed || (found.mailUntil && found.mailUntil > now)) return false;
+    await ctx.db.patch(found._id, { mailUntil: until, mailed: undefined });
+    return true;
+  },
+});
+
+export const recordWaitingSendMail = mutation({
+  args: { key: v.string(), hash: v.string(), until: v.string(), mailed: v.boolean() },
+  handler: async (ctx, { key, hash, until, mailed }) => {
+    guard(key);
+    const found = await ctx.db.query("hostWaitingSends").withIndex("by_confirm", (q) => q.eq("confirmHash", hash)).unique();
+    if (found?.mailUntil === until) await ctx.db.patch(found._id, { mailed, mailUntil: undefined });
+    return null;
+  },
+});
+
 export const countWaitingSends = query({
   args: { key: v.string(), since: v.string(), senderEmail: v.optional(v.string()) },
   handler: async (ctx, { key, since, senderEmail }) => {
@@ -540,8 +600,8 @@ export const clearWaitingSends = mutation({
   handler: async (ctx, { key, before }) => {
     guard(key);
     // Oldest first, a batch at a time: the rest go on the next call.
-    const rows = await ctx.db.query("hostWaitingSends").withIndex("by_created").take(200);
-    for (const row of rows) if (!row.docId && row.expiresAt < before) await ctx.db.delete(row._id);
+    const rows = await ctx.db.query("hostWaitingSends").withIndex("by_doc_expiry", (q) => q.eq("docId", undefined).lt("expiresAt", before)).take(200);
+    for (const row of rows) await ctx.db.delete(row._id);
     return null;
   },
 });
@@ -857,6 +917,11 @@ export const useOAuthRefresh = mutation({
       .first();
     if (!row || row.kind !== "refresh") return null;
     await ctx.db.delete(row._id);
+    const expired = await ctx.db
+      .query("hostOAuthTokens")
+      .withIndex("by_account", (q) => q.eq("account", row.account).eq("grant", row.grant))
+      .take(200);
+    for (const old of expired) if (old.kind === "access" && old.expiresAt < now) await ctx.db.delete(old._id);
     return row.expiresAt >= now ? plain(row) : null;
   },
 });
@@ -964,6 +1029,19 @@ export const countDrafts = query({
       .withIndex("by_owner", (q) => q.eq("owner", owner).gt("createdAt", since))
       .take(1000);
     return rows.length;
+  },
+});
+
+export const listDrafts = query({
+  args: { key: v.string(), owner: v.string(), limit: v.number() },
+  handler: async (ctx, { key, owner, limit }) => {
+    guard(key);
+    const rows = await ctx.db
+      .query("hostDrafts")
+      .withIndex("by_owner", (q) => q.eq("owner", owner))
+      .order("desc")
+      .take(limit);
+    return rows.map((row) => row.body);
   },
 });
 
@@ -1082,5 +1160,18 @@ export const tallyScreen = mutation({
     if (!row || (row.heard ?? 0) >= max) return false;
     await ctx.db.patch(row._id, { heard: (row.heard ?? 0) + 1 });
     return true;
+  },
+});
+
+export const reownScreens = mutation({
+  args: { key: v.string(), from: v.string(), to: v.string() },
+  handler: async (ctx, { key, from, to }) => {
+    guard(key);
+    const rows = await ctx.db
+      .query("hostScreens")
+      .withIndex("by_owner", (q) => q.eq("owner", from))
+      .take(200);
+    for (const row of rows) await ctx.db.patch(row._id, { owner: to });
+    return null;
   },
 });

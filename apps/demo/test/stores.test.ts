@@ -7,6 +7,7 @@ import test from "node:test";
 import { memoryAccounts, OWNER, sqliteAccounts, type Accounts } from "../src/accounts.ts";
 import { memoryDocIndex, sqliteDocIndex, type DocIndex } from "../src/docs.ts";
 import { memoryOAuth, sqliteOAuth, type OAuthStore } from "../src/oauth.ts";
+import { holdsProposalReservation } from "./proposals-store.ts";
 import { holdsOAuth } from "./oauth-store.ts";
 import { memoryProposals, sqliteProposals, type Proposal, type Proposals } from "../src/proposals.ts";
 import { memoryDrafts, sqliteDrafts } from "../src/drafts.ts";
@@ -90,6 +91,7 @@ for (const [name, make] of kinds) {
     assert.deepEqual((await proposals.waiting(10, "a1")).map((p) => p.id), ["p3"]);
     assert.equal((await proposals.get("p3"))?.owner, "a1");
     assert.equal((await proposals.get("p2"))?.status, "sent");
+    await holdsProposalReservation(proposals);
   });
 }
 
