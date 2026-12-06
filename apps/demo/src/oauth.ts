@@ -82,7 +82,7 @@ export function memoryOAuth(): OAuthStore {
     access: async (hash, now) => tokens.find((token) => token.hash === hash && token.kind === "access" && token.expiresAt >= now),
     async useRefresh(hash, now) {
       const token = tokens.find((one) => one.hash === hash && one.kind === "refresh");
-      tokens = tokens.filter((one) => one !== token);
+      tokens = tokens.filter((one) => one !== token && !(token && one.account === token.account && one.grant === token.grant && one.kind === "access" && one.expiresAt < now));
       return token && token.expiresAt >= now ? token : undefined;
     },
     async grants(account, now) {
@@ -135,6 +135,7 @@ export function sqliteOAuth(db: DatabaseSync): OAuthStore {
     },
     async useRefresh(hash, now) {
       const used = token(db.prepare("DELETE FROM host_oauth_tokens WHERE hash = ? AND kind = 'refresh' RETURNING *").get(hash));
+      if (used) db.prepare("DELETE FROM host_oauth_tokens WHERE account = ? AND grant_id = ? AND kind = 'access' AND expires_at < ?").run(used.account, used.grant, now);
       return used && used.expiresAt >= now ? used : undefined;
     },
     async grants(account, now) {

@@ -6,3 +6,7 @@ node_modules
 docs
 *.sqlite
 .yesdoc
+.worktrees
+apps/cloud/.env*
+apps/cloud/.vercel
+apps/cloud/.build

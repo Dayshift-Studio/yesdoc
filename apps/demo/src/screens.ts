@@ -30,6 +30,8 @@ export interface Screens {
   get(token: string): Promise<Screen | undefined>;
   /** Counts one reading of what the screen heard. False once it has had `max`: the check and the count are one step. */
   tally(token: string, max: number): Promise<boolean>;
+  /** Hands screens pointed by a guest assistant to the confirmed account it joined. */
+  reown?(from: string, to: string): Promise<void>;
 }
 
 /** How long a screen's code can be given to an agent. */
@@ -61,6 +63,9 @@ export function memoryScreens(): Screens {
       found.heard = (found.heard ?? 0) + 1;
       return true;
     },
+    async reown(from, to) {
+      for (const [token, one] of all) if (one.owner === from) all.set(token, { ...one, owner: to });
+    },
   };
 }
 
@@ -89,5 +94,6 @@ export function sqliteScreens(db: DatabaseSync): Screens {
     },
     get: async (token) => read(db.prepare("SELECT * FROM host_screens WHERE token = ?").get(token) as Record<string, unknown> | undefined),
     tally: async (token, max) => db.prepare("UPDATE host_screens SET heard = heard + 1 WHERE token = ? AND heard < ?").run(token, max).changes > 0,
+    reown: async (from, to) => void db.prepare("UPDATE host_screens SET owner = ? WHERE owner = ?").run(to, from),
   };
 }

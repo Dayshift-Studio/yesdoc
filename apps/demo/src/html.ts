@@ -140,7 +140,8 @@ export function page(options: PageOptions): string {
 ${options.index ? html`<link rel="alternate" type="text/markdown" href="/llms.txt" title="For AI agents">` : html`<meta name="robots" content="noindex">`}
 <meta name="referrer" content="no-referrer">
 ${options.goTo ? html`<meta http-equiv="refresh" content="0;url=${options.goTo}">` : ""}
-<title>${options.title} · yesdoc</title>
+<title>${options.title} · YesDoc</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="preload" href="/static/bricolage.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/style.css">
 ${app ? html`<link rel="stylesheet" href="/static/app.css">` : ""}

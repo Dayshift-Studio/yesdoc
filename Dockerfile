@@ -11,7 +11,9 @@ COPY package.json package-lock.json ./
 COPY packages/core/package.json packages/core/
 COPY packages/schema/package.json packages/schema/
 COPY packages/verify/package.json packages/verify/
+COPY packages/yesdoc/package.json packages/yesdoc/
 COPY apps/demo/package.json apps/demo/
+COPY apps/cloud/package.json apps/cloud/
 RUN npm ci --omit=dev && npm cache clean --force
 
 COPY packages packages

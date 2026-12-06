@@ -207,6 +207,7 @@ export const STATIC: Record<string, string> = {
   "copy.js": "text/javascript; charset=utf-8",
   "app.css": "text/css; charset=utf-8",
   "app.js": "text/javascript; charset=utf-8",
+  "brand.js": "text/javascript; charset=utf-8",
   "upload.js": "text/javascript; charset=utf-8",
   "form.js": "text/javascript; charset=utf-8",
   "draft.js": "text/javascript; charset=utf-8",
@@ -263,6 +264,8 @@ export function createApp(options: AppOptions) {
   const log = options.log ?? ((message: string) => console.error(message));
   const publicUrl = options.publicUrl.replace(/\/+$/, "");
   const secure = publicUrl.startsWith("https://");
+  const baseHeaders: Record<string, string> = secure ? { ...HEADERS, "Strict-Transport-Security": "max-age=63072000; includeSubDomains" } : HEADERS;
+  const cookieName = secure ? `__Host-${COOKIE}` : COOKIE;
   const sealedBy = options.sealedBy ?? "this YesDoc install";
   // A session is the account, when it runs out, and a signature over both
   // made with a key only this install has. Nothing is kept on the server.
@@ -271,11 +274,11 @@ export function createApp(options: AppOptions) {
   const signed = (account: string, until: number) => createHmac("sha256", sessionKey).update(`${account}.${until}`).digest("hex");
   const sessionCookie = (account: string) => {
     const until = now().getTime() + SESSION_MS;
-    return { "Set-Cookie": `${COOKIE}=${account}.${until}.${signed(account, until)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MS / 1000}${secure ? "; Secure" : ""}` };
+    return { "Set-Cookie": `${cookieName}=${account}.${until}.${signed(account, until)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MS / 1000}${secure ? "; Secure" : ""}` };
   };
   /** The account a request's cookie signs in, if it holds. */
   function accountOf(req: IncomingMessage): string | undefined {
-    const cookie = new RegExp(`(?:^|;\\s*)${COOKIE}=([A-Za-z0-9_-]{1,40})\\.(\\d{1,15})\\.([0-9a-f]{64})`).exec(String(req.headers.cookie ?? ""));
+    const cookie = new RegExp(`(?:^|;\\s*)(?:__Host-)?${COOKIE}=([A-Za-z0-9_-]{1,40})\\.(\\d{1,15})\\.([0-9a-f]{64})`).exec(String(req.headers.cookie ?? ""));
     if (!cookie || Number(cookie[2]) < now().getTime() || !same(cookie[3]!, signed(cookie[1]!, Number(cookie[2])))) return undefined;
     return cookie[1];
   }
@@ -301,7 +304,7 @@ export function createApp(options: AppOptions) {
   type Ctx = { req: IncomingMessage; res: ServerResponse; url: URL; signedIn: boolean; account?: string; /** The signed-in address, on the business side. */ email?: string };
 
   function send(ctx: Ctx, status: number, type: string, body: string | Uint8Array, extra: Record<string, string | string[]> = {}) {
-    ctx.res.writeHead(status, { ...HEADERS, "Content-Type": type, ...extra });
+    ctx.res.writeHead(status, { ...baseHeaders, "Content-Type": type, ...extra });
     ctx.res.end(ctx.req.method === "HEAD" ? undefined : body);
   }
 
@@ -336,7 +339,7 @@ export function createApp(options: AppOptions) {
   const notesKey = (ctx: Ctx) => new RegExp(`(?:^|;\\s*)${NOTES}=(${TOKEN})(?:;|$)`).exec(String(ctx.req.headers.cookie ?? ""))?.[1];
 
   function redirect(ctx: Ctx, to: string, extra: Record<string, string | string[]> = {}) {
-    ctx.res.writeHead(303, { ...HEADERS, Location: to, ...extra });
+    ctx.res.writeHead(303, { ...baseHeaders, Location: to, ...extra });
     ctx.res.end();
   }
 
@@ -439,7 +442,8 @@ export function createApp(options: AppOptions) {
       if (!svg) throw new HttpError(404, "This brand has no such file.");
       return send(ctx, 200, "image/svg+xml", svg, { ...forever, ...picture });
     }
-    const image = typeof what === "number" ? brand.choices?.logos?.[what] : what === "font" ? (brand.font?.blob ? { blob: brand.font.blob, type: "font/woff2" } : undefined) : brand[what];
+    const logos = brand.choices?.logos ?? (brand.logo ? [brand.logo] : []);
+    const image = typeof what === "number" ? logos[what] : what === "font" ? (brand.font?.blob ? { blob: brand.font.blob, type: "font/woff2" } : undefined) : brand[what];
     const bytes = image && (await store.getBlob(image.blob));
     if (!image || !bytes) throw new HttpError(404, "This brand has no such file.");
     // An SVG is served as a picture: nothing in it may run, load or be framed.
@@ -1890,13 +1894,19 @@ export function createApp(options: AppOptions) {
     brand: brandFromAgent,
     publicUrl, now, fetch: options.fetch, read: (docId, since) => dataOf(docId, since, true), tried: (docId, answers) => readerNotes.tried(docId, answers, "sender") });
 
+  const MCP_CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Content-Type, Authorization, MCP-Protocol-Version", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Expose-Headers": "WWW-Authenticate" };
+
   /** One POST of the Model Context Protocol. The key is a bearer token, or
    * the last part of the address for clients that can't send one. */
   async function mcp(ctx: Ctx, keyInPath?: string) {
     if (!connectorOn) throw new HttpError(404, "There is no such page.");
+    if (ctx.req.method === "OPTIONS") {
+      ctx.res.writeHead(204, { ...baseHeaders, ...MCP_CORS });
+      return void ctx.res.end();
+    }
     const since = now().getTime() - 60_000;
     while (failedSignIns.length && failedSignIns[0]! < since) failedSignIns.shift();
-    const json = (status: number, body: unknown, extra: Record<string, string> = {}) => send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body), extra);
+    const json = (status: number, body: unknown, extra: Record<string, string> = {}) => send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body), { ...MCP_CORS, ...extra });
     const refuse = (status: number, message: string, extra: Record<string, string> = {}) => json(status, { jsonrpc: "2.0", id: null, error: { code: -32000, message } }, extra);
     if (failedSignIns.length >= SIGN_IN_TRIES_PER_MINUTE) return refuse(429, "Too many wrong keys. Wait a minute, then try again.");
     const bearer = /^Bearer\s+(\S+)$/i.exec(String(ctx.req.headers.authorization ?? ""))?.[1];
@@ -1924,7 +1934,7 @@ export function createApp(options: AppOptions) {
     }
     const reply = await connector.handle(body, owner);
     if (reply === undefined) {
-      ctx.res.writeHead(202, HEADERS);
+      ctx.res.writeHead(202, { ...baseHeaders, ...MCP_CORS });
       return void ctx.res.end();
     }
     json(200, reply);
@@ -2133,11 +2143,12 @@ export function createApp(options: AppOptions) {
   // proposal to send) goes on to that page afterwards. Where they were headed
   // waits in their browser, which is why the code is typed on the same page.
   const NEXT = "yesdoc_next";
-  const nextCookie = (to: string) => `${NEXT}=${encodeURIComponent(to)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${to ? 1800 : 0}${secure ? "; Secure" : ""}`;
+  const nextName = secure ? `__Host-${NEXT}` : NEXT;
+  const nextCookie = (to: string) => `${nextName}=${encodeURIComponent(to)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${to ? 1800 : 0}${secure ? "; Secure" : ""}`;
   /** Only this install's own pages, never another site. */
   const nextOk = (to: string) => /^\/(?:oauth\/authorize\?|business(?:[/?]|$)|live\/)/.test(to) && !/[\\\s]/.test(to);
   function nextOf(ctx: Ctx): string {
-    const kept = new RegExp(`(?:^|;\\s*)${NEXT}=([^;]{1,3000})`).exec(String(ctx.req.headers.cookie ?? ""))?.[1];
+    const kept = new RegExp(`(?:^|;\\s*)(?:__Host-)?${NEXT}=([^;]{1,3000})`).exec(String(ctx.req.headers.cookie ?? ""))?.[1];
     let next = "";
     try {
       next = decodeURIComponent(kept ?? "");
@@ -2164,6 +2175,7 @@ export function createApp(options: AppOptions) {
     if (!(await accounts.mergeGuest(owner, account))) return;
     await proposals.reown(owner, account);
     await drafts.reown(owner, account);
+    await screens.reown?.(owner, account);
     // A brand the assistant set up before there was an account comes along, unless the account has its own.
     const guestBrand = await brandOf(owner);
     if (guestBrand && !(await brandOf(account))) await brands.set(account, guestBrand, now().toISOString());
@@ -2210,7 +2222,7 @@ export function createApp(options: AppOptions) {
             : undefined;
     if (!known) return false;
     if (method === "OPTIONS") {
-      ctx.res.writeHead(204, { ...HEADERS, ...OPEN });
+      ctx.res.writeHead(204, { ...baseHeaders, ...OPEN });
       return ctx.res.end(), true;
     }
     if (known === "resource" || known === "server") {
@@ -2701,17 +2713,24 @@ export function createApp(options: AppOptions) {
     const { req, url } = ctx;
     const path = url.pathname;
     const method = req.method === "HEAD" ? "GET" : (req.method ?? "GET");
-    // The agreement card asks first, from inside a chat's frame, whether it may call the reader's connector.
-    if (req.method === "OPTIONS" && path === "/mcp/reader") return readerMcp(ctx);
+    // Cross-origin preflights for MCP and OAuth discovery/token endpoints.
+    if (req.method === "OPTIONS") {
+      if (path === "/mcp/reader") return readerMcp(ctx);
+      if (path === "/mcp") return mcp(ctx);
+      const keyMatch = /^\/mcp\/k\/([A-Za-z0-9_-]{16,200})$/.exec(path);
+      if (keyMatch) return mcp(ctx, keyMatch[1]!);
+      if (oauth && path !== "/oauth/authorize" && (await oauthRoute(ctx, oauth, path, "OPTIONS"))) return;
+    }
     if (method !== "GET" && method !== "POST") throw new HttpError(405, "This page takes GET or POST.");
     const at = (pattern: string) => new RegExp(`^${pattern}$`).exec(path);
     let m: RegExpExecArray | null;
 
     if (method === "POST") {
-      // A form on another site must not be able to post here.
-      // The reader's connector is the exception: it takes no cookie, the document's link is what lets it read,
-      // and the agreement card posts to it from inside a chat's frame, which is always another site.
-      if (path !== "/mcp/reader" && req.headers.origin !== "null" && !fromThisSite(ctx)) throw new HttpError(403, "This form was sent from another site.");
+      // Browser form routes must come from this site. Stateless API, MCP and OAuth public client
+      // endpoints use bearer/PKCE/email-confirmation secrets rather than session cookies.
+      const statelessApi = path === "/mcp/reader" || path === "/mcp" || /^\/mcp\/k\/[A-Za-z0-9_-]{16,200}$/.test(path) || path === "/oauth/register" || path === "/oauth/token" || path === "/api/send";
+      if (!statelessApi && (req.headers["sec-fetch-site"] === "cross-site" || (req.headers.origin !== "null" && !fromThisSite(ctx))))
+        throw new HttpError(403, "This form was sent from another site.");
     }
 
     // Open to anyone.
@@ -2770,7 +2789,8 @@ export function createApp(options: AppOptions) {
         // The chat's form view loads it from inside the host's frame, on another origin.
         return send(ctx, 200, "text/javascript; charset=utf-8", body, { "Cache-Control": "public, max-age=86400", "Access-Control-Allow-Origin": "*" });
       }
-      if ((m = at("/static/([a-z.]+)")) && STATIC[m[1]!]) {
+      if (path === "/favicon.ico") return redirect(ctx, "/static/icon.svg", { "Cache-Control": "public, max-age=604800" });
+      if ((m = at("/static/([a-z-]+\\.[a-z]+)")) && STATIC[m[1]!]) {
         const body = assets ? assets.static[m[1]!]! : await readFile(new URL(`../public/${m[1]}`, import.meta.url));
         return send(ctx, 200, STATIC[m[1]!]!, body, { "Cache-Control": "no-cache" });
       }
@@ -2888,8 +2908,12 @@ export function createApp(options: AppOptions) {
         if (method === "GET") return redirect(ctx, "/business/signin", path === "/business" ? {} : { "Set-Cookie": nextCookie(nextOk(headed) ? headed : "") });
         throw new HttpError(403, "Sign in as the business first.");
       }
-      if (path === "/business/signout" && method === "POST")
-        return redirect(ctx, "/", { "Set-Cookie": `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure ? "; Secure" : ""}` });
+      if (path === "/business/signout" && method === "POST") {
+        const cleared = secure
+          ? [`${cookieName}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure`, `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure`]
+          : `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
+        return redirect(ctx, "/", { "Set-Cookie": cleared });
+      }
       // A document of another business is, to this one, not there at all.
       if ((m = at(`/business/d/(${DOC_ID})(?:/.*)?`)) && (await docs.ownerOf(m[1]!)) !== ctx.account) throw new HttpError(404, "There is no such page.");
       if (path === "/business" && method === "GET") return list(ctx);
@@ -2956,7 +2980,7 @@ export function createApp(options: AppOptions) {
         await service.withdrawChange(m[1]!);
         return redirect(ctx, `/business/d/${m[1]}?did=withdrawn`);
       }
-      if ((m = at(`/business/d/(${DOC_ID})/step/([A-Za-z0-9_-]{1,64})/(done|reopen)`)) && method === "POST") return markStep(ctx, m[1]!, m[2]!, m[3] as "done" | "reopen");
+      if ((m = at(`/business/d/(${DOC_ID})/step/([A-Za-z0-9._-]{1,64})/(done|reopen)`)) && method === "POST") return markStep(ctx, m[1]!, m[2]!, m[3] as "done" | "reopen");
       if ((m = at(`/business/d/(${DOC_ID})/invoice`)) && method === "POST") return billStep(ctx, m[1]!, "invoice");
       if ((m = at(`/business/d/(${DOC_ID})/invoice/(\\d{1,6})/(paid|void)`)) && method === "POST") return billStep(ctx, m[1]!, m[3] as "paid" | "void", Number(m[2]));
       if ((m = at(`/business/d/(${DOC_ID})/send`)) && method === "POST") {

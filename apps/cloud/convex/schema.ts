@@ -62,7 +62,8 @@ export default defineSchema({
   /** Agreements an assistant is building live. `body` is the whole draft as JSON; `rev` is kept beside it to save only on top of the revision read. */
   hostScreens: defineTable({ token: v.string(), code: v.string(), createdAt: v.string(), draftId: v.optional(v.string()), owner: v.optional(v.string()), heard: v.optional(v.number()) })
     .index("by_token", ["token"])
-    .index("by_code", ["code", "createdAt"]),
+    .index("by_code", ["code", "createdAt"])
+    .index("by_owner", ["owner"]),
   /** The brand each business uses now: the id of a brand blob. */
   hostBrands: defineTable({ owner: v.string(), brand: v.string(), at: v.string() }).index("by_owner", ["owner"]),
   hostDrafts: defineTable({ id: v.string(), owner: v.string(), rev: v.number(), createdAt: v.string(), body: v.string() })

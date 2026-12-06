@@ -221,6 +221,7 @@ export class ConvexStore implements Store {
       point: (code, since, draftId, owner) => this.tell<boolean>("pointScreen", { code, since, draftId, owner }),
       get: async (token) => (await this.ask<Screen | null>("getScreen", { token })) ?? undefined,
       tally: (token, max) => this.tell<boolean>("tallyScreen", { token, max }),
+      reown: async (from, to) => void (await this.tell("reownScreens", { from, to })),
     };
   }
 

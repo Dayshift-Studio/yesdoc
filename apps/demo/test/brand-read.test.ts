@@ -110,8 +110,11 @@ test("without a browser, or when it fails, the brand still comes from the HTML",
   assert.equal(pulled.browserError, "Error: down");
 });
 
+/** The names in these tests resolve to a public address, without asking real DNS. */
+const publicName = async () => [{ address: "93.184.216.34" }];
+
 test("a browser that can't be reached fails at once, saying so, with no key in what it says", async () => {
-  const reader = cdpReader("ws://127.0.0.1:9/?token=secret123", { timeoutMs: 5000 });
+  const reader = cdpReader("ws://127.0.0.1:9/?token=secret123", { timeoutMs: 5000, lookup: publicName });
   const html = `<html><head><title>Acme Plumbing</title></head><body><h1>Acme</h1></body></html>`;
   const site: typeof fetch = async () => new Response(html, { headers: { "content-type": "text/html" } });
   const started = Date.now();
@@ -166,7 +169,7 @@ test("a browser reads the site as drawn: header wordmark, band, headline face, f
       });
       setTimeout(() => fail(new Error("Chrome didn't start: " + seen.slice(0, 400))), 15_000);
     });
-    const reading = await cdpReader(endpoint)(new URL("http://northwind-roofing.com/"));
+    const reading = await cdpReader(endpoint, { lookup: publicName })(new URL("http://northwind-roofing.com/"));
     assert.equal(reading.url, "http://northwind-roofing.com/");
     assert.equal(reading.page, "#fbf8f1");
     assert.equal(reading.accent, "#e4572e");
