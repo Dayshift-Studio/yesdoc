@@ -753,10 +753,16 @@ export function createApp(options: AppOptions) {
     };
   }
 
+  const SAFE_ADDRESS = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
+  const replyToOf = (email: string | undefined) => {
+    const trimmed = email?.trim();
+    return trimmed && !/[\r\n]/.test(trimmed) && SAFE_ADDRESS.test(trimmed) ? trimmed : undefined;
+  };
+
   /** An agreement email: the same letter as HTML in the agreement's look, and as plain text. */
   async function letter(sha: string | undefined, from: string, write: Letter) {
     const dressed = await mailLook(sha, from);
-    return { from: dressed.from ?? options.links!.from, text: letterText(write), html: letterHtml(dressed.look, write) };
+    return { from: dressed.from ?? options.links!.from, text: letterText(write), html: letterHtml(dressed.look, { footHref: publicUrl, ...write }) };
   }
 
   /** What an agreement comes to as it is first opened, for the email's card. */
@@ -802,8 +808,10 @@ export function createApp(options: AppOptions) {
           ...(change || revisedNote ? {} : { chips: { intro: "Want your own AI to read it first?", links: [{ label: "Open in Claude", href: open.claude }, { label: "Open in ChatGPT", href: open.chatgpt }] } }),
           foot: "Sent with YesDoc. This link is yours: anyone with it can open the agreement.",
         };
+        const replyTo = replyToOf(draft.from.email);
         await options.links.mailer.send({
           to: signer.email,
+          ...(replyTo ? { replyTo } : {}),
           subject: change ? `${from} asks to change ${title}` : revisedNote ? `${from} revised ${title}` : `${from} sent you ${title}`,
           ...(await letter(draft.brand, from, write)),
         });
@@ -850,9 +858,11 @@ export function createApp(options: AppOptions) {
     if (!options.links) return false;
     const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
     const from = oneLine(draft.from.name);
+    const replyTo = replyToOf(draft.from.email);
     try {
       for (const signer of draft.signers) await options.links.mailer.send({
         from: options.links.from,
+        ...(replyTo ? { replyTo } : {}),
         to: signer.email,
         subject: oneLine(`${from}: ${subject}`),
         text: [
@@ -888,8 +898,11 @@ export function createApp(options: AppOptions) {
         seen.add(key);
         try {
           const check = `${publicUrl}/check`;
+          const senderReply = replyToOf(frozen.from.email);
+          const replyTo = senderReply && senderReply.toLowerCase() !== key ? senderReply : undefined;
           await links.mailer.send({
             to: person.email,
+            ...(replyTo ? { replyTo } : {}),
             subject: oneLine(`Signed: ${what}`),
             ...(await letter(frozen.brand, oneLine(frozen.from.name), {
               preview: `The sealed PDF is attached.`,
@@ -991,7 +1004,22 @@ export function createApp(options: AppOptions) {
     let input: Draft["input"] = { parts: [] };
     let revises: Draft["revises"];
     const from = body.get("from") ?? "";
-    if (from) {
+    const fromProposal = body.get("proposal") ?? "";
+    if (fromProposal) {
+      const proposal = await proposalOf(ctx, fromProposal);
+      if (proposal.docId) {
+        const { doc, state } = await service.doc(proposal.docId);
+        if (doc.form || (!options.assistant && !connectorOn)) {
+          const editor = doc.form || !docToDraft(doc) ? "parts" : "form";
+          return redirect(ctx, `/business/d/${proposal.docId}/${state.status === "signed" && !state.change ? "change" : "revise"}?${editor}=1`);
+        }
+        revises = { docId: proposal.docId, baseRev: state.rev, title: doc.title };
+      } else if (proposal.input.form || (!options.assistant && !connectorOn)) {
+        return partsPage(ctx, 200, JSON.stringify(proposal.input, null, 2), undefined, undefined, proposal.note);
+      }
+      const { id: _id, yesdoc: _version, ...rest } = structuredClone(proposal.input) as DocInput & { id?: unknown; yesdoc?: unknown };
+      input = rest;
+    } else if (from) {
       if (!new RegExp(`^${DOC_ID}$`).test(from) || (await docs.ownerOf(from)) !== ctx.account) throw new HttpError(404, "There is no such page.");
       const { doc, state } = await service.doc(from);
       // An agreement on an uploaded form is changed as parts: its pages aren't drawn on the live page.
@@ -1644,7 +1672,26 @@ export function createApp(options: AppOptions) {
       }
     }
     const waiting = (await proposals.waiting(50, ctx.account!)).map((proposal) => ({ id: proposal.id, kind: KIND[proposal.kind], title: proposal.input.title, at: proposal.at }));
-    show(ctx, 200, { title: "Agreements", side: "business", wide: true, body: views.businessList(rows, broken, waiting, ctx.url.searchParams.get("show") ?? "", buildOptions) });
+    const inProgress: views.DraftRow[] = [];
+    if (drafts.recent) {
+      for (const draft of await drafts.recent(ctx.account!, 20)) {
+        const linked = draft.proposalId ? await proposals.get(draft.proposalId) : undefined;
+        if (linked?.status === "sent") continue;
+        if (linked?.status === "waiting" && matchesDraft(draft, linked)) continue;
+        const hasContent = Boolean(draft.input.title?.trim() || draft.input.parts?.length || draft.chat?.length || draft.revises);
+        if (!hasContent) continue;
+        inProgress.push({
+          id: draft.id,
+          title: draft.input.title?.trim() || (draft.revises ? `Change to ${draft.revises.title}` : "Untitled draft"),
+          to: draft.input.to?.name?.trim() || "",
+          at: draft.at,
+          href: buildOptions.studio ? `/business/build/${draft.id}` : `/live/${draft.id}`,
+          revises: Boolean(draft.revises),
+        });
+        if (inProgress.length >= 10) break;
+      }
+    }
+    show(ctx, 200, { title: "Agreements", side: "business", wide: true, body: views.businessList(rows, broken, waiting, ctx.url.searchParams.get("show") ?? "", { ...buildOptions, drafts: inProgress }) });
   }
 
   async function accountPage(ctx: Ctx) {
@@ -2607,7 +2654,7 @@ export function createApp(options: AppOptions) {
         if (canRetry && (await form(ctx)).get("retryEmail") === "1") await notifyOpenSend(sends, hash, waiting.docId, waiting.senderEmail);
         return redirect(ctx, `/confirm/${token}`);
       }
-      return show(ctx, 200, { title: `Agreement: ${input.title}`, side: "public", body: views.confirmSent({ input, link: linkOf(waiting.docId), mailed: waiting.mailed, canRetry, pending: Boolean(waiting.mailUntil && waiting.mailUntil > now().toISOString()) }) });
+      return show(ctx, 200, { title: `Agreement: ${input.title}`, side: "public", scripts: ["/static/app.js"], body: views.confirmSent({ input, link: linkOf(waiting.docId), mailed: waiting.mailed, canRetry, pending: Boolean(waiting.mailUntil && waiting.mailUntil > now().toISOString()) }) });
     }
     if (!press) {
       const { shown } = previewOf(input);

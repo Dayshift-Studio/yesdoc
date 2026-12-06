@@ -40,6 +40,8 @@ export type Letter = {
   after?: { before?: string; link?: Link; after?: string }[];
   /** The footer line. */
   foot?: string;
+  /** When set, "YesDoc" in the HTML footer links here. */
+  footHref?: string;
 };
 
 const SANS = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
@@ -96,7 +98,12 @@ export function letterHtml(look: Look, letter: Letter): string {
   const preview = letter.preview
     ? `<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent">${escape(letter.preview)}</div>`
     : "";
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head><body style="margin:0;padding:24px 12px;background:#f4f4f2">${preview}<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center"><table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border-radius:12px;font-family:${SANS};font-size:15px;line-height:1.5;color:${look.ink}"><tr><td style="padding:24px 28px;background:${look.band};border-radius:12px 12px 0 0${plainBand ? `;border-bottom:1px solid ${line}` : ""}">${look.head}</td></tr><tr><td style="padding:26px 28px 8px">${lead}${card}${button}${note}${chips}${after}</td></tr><tr><td style="padding:8px 28px 22px;font-size:12px;color:#9a9a96">${escape(letter.foot ?? "Sent with YesDoc")}</td></tr></table></td></tr></table></body></html>`;
+  const footText = letter.foot ?? "Sent with YesDoc";
+  const foot =
+    letter.footHref && footText.includes("YesDoc")
+      ? escape(footText).replace("YesDoc", `<a href="${escape(letter.footHref)}" style="color:#6b6e76;text-decoration:underline">YesDoc</a>`)
+      : escape(footText);
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head><body style="margin:0;padding:24px 12px;background:#f4f4f2">${preview}<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center"><table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border-radius:12px;font-family:${SANS};font-size:15px;line-height:1.5;color:${look.ink}"><tr><td style="padding:24px 28px;background:${look.band};border-radius:12px 12px 0 0${plainBand ? `;border-bottom:1px solid ${line}` : ""}">${look.head}</td></tr><tr><td style="padding:26px 28px 8px">${lead}${card}${button}${note}${chips}${after}</td></tr><tr><td style="padding:8px 28px 22px;font-size:12px;color:#9a9a96">${foot}</td></tr></table></td></tr></table></body></html>`;
 }
 
 /** The same email as plain text, for mail apps that show no HTML: every link written out. */

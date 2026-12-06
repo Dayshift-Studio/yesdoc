@@ -21,6 +21,8 @@ import { CODE_TTL_MS, type CodeMessage, type CodeSender } from "./codes.ts";
 export type Mail = {
   /** `Name <address>` or a bare address. */
   from: string;
+  /** Optional address replies should go to instead of `from`. */
+  replyTo?: string;
   to: string;
   subject: string;
   text: string;
@@ -124,9 +126,11 @@ export function smtpMailer(options: SmtpOptions): Mailer {
   });
   return {
     async send(mail) {
+      const replyTo = mail.replyTo !== undefined ? checkAddress(mail.replyTo, "Reply-To") : undefined;
       try {
         const info = await transport.sendMail({
           from: mail.from,
+          ...(replyTo ? { replyTo } : {}),
           to: mail.to,
           subject: mail.subject,
           text: mail.text,
@@ -156,6 +160,7 @@ export function resendMailer(options: ResendOptions): Mailer {
   const endpoint = `${(options.baseUrl ?? "https://api.resend.com").replace(/\/+$/, "")}/emails`;
   return {
     async send(mail) {
+      const replyTo = mail.replyTo !== undefined ? checkAddress(mail.replyTo, "Reply-To") : undefined;
       let response: Response;
       try {
         response = await call(endpoint, {
@@ -163,6 +168,7 @@ export function resendMailer(options: ResendOptions): Mailer {
           headers: { authorization: `Bearer ${options.apiKey}`, "content-type": "application/json" },
           body: JSON.stringify({
             from: mail.from,
+            ...(replyTo ? { reply_to: replyTo } : {}),
             to: [mail.to],
             subject: mail.subject,
             text: mail.text,
@@ -234,13 +240,17 @@ export function codeSenderFromEnv(env: NodeJS.ProcessEnv = process.env): CodeSen
 
 const ADDRESS = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
 
-/** A From line is a bare address or `Name <address>`, on one line. */
-function checkFrom(from: string): string {
-  const value = typeof from === "string" ? from.trim() : "";
+/** A From or Reply-To line is a bare address or `Name <address>`, on one line. */
+function checkAddress(input: string, field = "From"): string {
+  const value = typeof input === "string" ? input.trim() : "";
   const address = /^[^<>\r\n]*<([^<>]+)>$/.exec(value)?.[1] ?? value;
   if (/[\r\n]/.test(value) || !ADDRESS.test(address))
-    throw new MailError(`The From address must look like sign@example.com or Name <sign@example.com>, not "${value}"`);
+    throw new MailError(`The ${field} address must look like sign@example.com or Name <sign@example.com>, not "${value}"`);
   return value;
+}
+
+function checkFrom(from: string): string {
+  return checkAddress(from, "From");
 }
 
 /** Titles come from the business. A header takes one line of them. */

@@ -203,6 +203,7 @@ export class ConvexStore implements Store {
       save: async (rev, next) => next.rev === rev + 1 && (await this.tell<boolean>("saveDraft", { id: next.id, rev, body: JSON.stringify(next) })),
       tried: async (id, answers, at) => void (await this.tell("triedOnDraft", { id, answers: JSON.stringify(answers), at })),
       countSince: (owner, since) => this.ask<number>("countDrafts", { owner, since }),
+      recent: async (owner, limit) => (await this.ask<string[]>("listDrafts", { owner, limit })).map((body) => JSON.parse(body) as Draft),
       reown: async (from, to) => void (await this.tell("reownDrafts", { from, to })),
     };
   }

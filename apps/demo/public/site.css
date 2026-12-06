@@ -490,3 +490,4 @@ button.wish-button:hover { background: var(--ink); color: #fff; }
 .pdf-bar p { margin: 0; flex: 1 1 260px; font-size: 0.9rem; }
 .pdf-bar button { font: inherit; font-weight: 600; padding: 6px 14px; border: 0; border-radius: 8px; background: var(--ink, #0c1233); color: #fff; cursor: pointer; }
 .pdf-pop iframe { flex: 1; width: 100%; border: 0; }
+.start .early-note { margin-top: 1.5rem; font-size: .95rem; color: var(--soft); max-width: 42rem; }

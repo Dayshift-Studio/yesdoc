@@ -314,6 +314,7 @@ export function confirmSent(o: { input: Pick<Doc, "title" | "signers">; link: st
     <h1>${o.mailed ? "Sent." : "Your agreement is ready."}</h1>
     ${notice(o.mailed ? "ok" : "info", o.mailed ? `We emailed the agreement link to ${signer.name}.` : `Share the link below with ${signer.name}. Email delivery is unconfirmed.`)}
     <p>“${o.input.title}” lives at this link. It shows where the document stands, now and after it is signed:</p>
+    <div class="link-box"><input class="copy" readonly value="${o.link}" aria-label="Agreement link" data-copy-text><button type="button" class="quiet small" data-copy-button>Copy</button></div>
     <p><a href="${o.link}">${o.link}</a></p>
     ${o.pending ? html`<p class="hint">An email attempt is in progress. Refresh this page to check delivery.</p>` : o.canRetry ? html`<form method="post"><button name="retryEmail" value="1">Email the link to all signers again</button></form>` : ""}
     <p class="hint">Anyone with the link can read the document, so pass it only to people who should see it. Signing needs the code sent to ${signer.name}.</p>
@@ -428,6 +429,8 @@ export type ListRow = { docId: string; title: string; to: string; status: DocSta
 
 export type WaitingRow = { id: string; kind: string; title: string; at: string };
 
+export type DraftRow = { id: string; title: string; to: string; at: string; href: string; revises?: boolean };
+
 /** The page where a business allows an assistant to connect. `fields` go back with the answer. */
 export function connectAssistant(options: { name: string; backTo: string; as?: string; fields: [string, string][] }): Html {
   return html`<section class="card narrow">
@@ -489,7 +492,7 @@ const pill = (status: DocState["status"], change = false) =>
   change ? html`<span class="pill change">Change order out</span>` : html`<span class="pill ${status}">${{ open: "Out for signing", frozen: "Signing now", signed: "Signed" }[status]}</span>`;
 
 /** The ways to start an agreement, as the empty page shows them: one live draft, built from your own AI or here, or the sample. */
-type BuildOptions = { mcpUrl?: string; studio: boolean };
+type BuildOptions = { mcpUrl?: string; studio: boolean; drafts?: DraftRow[] };
 
 function starts(options: BuildOptions): Html {
   return html`<ul class="starts">
@@ -528,6 +531,22 @@ export function businessList(rows: ListRow[], broken: number, waiting: WaitingRo
                 (row) => html`<li><a class="row" href="/business/proposed/${row.id}">
                   <span class="row-main"><strong>${row.title}</strong><span class="row-sub">Proposed ${row.kind}</span></span>
                   <span class="row-end">${ago(row.at)}<span class="row-go">Review</span></span>
+                </a></li>`,
+              )}
+            </ul>
+          </section>`
+        : ""
+    }
+    ${
+      options.drafts?.length
+        ? html`<section class="waiting-list drafts-list" aria-labelledby="drafts-h">
+            <h2 id="drafts-h"><span>Drafts in progress</span> <span class="count">${options.drafts.length}</span></h2>
+            <p class="hint">Pick up an unfinished draft where you left off.</p>
+            <ul class="rows">
+              ${options.drafts.map(
+                (row) => html`<li><a class="row" href="${row.href}">
+                  <span class="row-main"><strong>${row.title}</strong><span class="row-sub">${row.revises ? "Draft change" : "Draft"}${row.to ? ` · for ${row.to}` : ""}</span></span>
+                  <span class="row-end">${ago(row.at)}<span class="row-go">Continue</span></span>
                 </a></li>`,
               )}
             </ul>
@@ -713,6 +732,7 @@ export function proposedPage(options: {
         waiting
           ? html`<div class="actions">
               ${blocked ? "" : html`<form method="post" action="/business/proposed/${proposal.id}/send"><button>${proposal.sentDocId ? "Finish sending" : send}</button></form>`}
+              ${!proposal.sentDocId && !proposal.input.form ? html`<form method="post" action="/business/build"><input type="hidden" name="proposal" value="${proposal.id}"><button class="${blocked ? "" : "quiet"}">${blocked ? "Open as a draft to fix" : "Edit as a draft"}</button></form>` : ""}
               ${proposal.sentDocId ? "" : html`<form method="post" action="/business/proposed/${proposal.id}/dismiss"><button class="quiet">Dismiss</button></form>`}
             </div>`
           : ""
@@ -1683,6 +1703,7 @@ export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSi
       <a class="button" href="${pdf}?download=1">Download the sealed PDF</a>
       <a class="button quiet" href="/check">Check a PDF</a>
     </p>
+    ${options.justSigned ? html`<p class="hint">Send quotes, bookings or agreements of your own? <a href="/">Try YesDoc</a>.</p>` : ""}
     <h2>Where it has been</h2>
     ${strip(state.nodes, state.docId)}
   </article>`;
