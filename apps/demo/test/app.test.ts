@@ -562,7 +562,7 @@ test("after signing, the business proposes a change and the signer signs it on t
 
   // Withdrawn: the link is back to the signed agreement. Proposed again: change order 2.
   assert.match((await post(`/business/d/${docId}/withdraw`, {}, "business")).headers.get("location")!, /did=withdrawn/);
-  assert.match(await (await get(`/d/${docId}`)).text(), /This document is signed\./);
+  assert.match(await (await get(`/d/${docId}`)).text(), /<p class="signed-line">[\s\S]*?<strong>Signed<\/strong> by /);
   await post(`/business/d/${docId}/change`, { json: JSON.stringify(doc), note: "The lot shows best from above", send: "1" }, "business");
 
   // The signer signs the change: version 2 replaces version 1, and both sealed files are kept.
@@ -575,7 +575,7 @@ test("after signing, the business proposes a change and the signer signs it on t
   step = await signVersion(2);
   assert.equal(step.headers.get("location"), `/d/${docId}?signed=1`);
   page = await (await get(`/d/${docId}`)).text();
-  assert.match(page, /Change order 2 is signed\.<\/strong> Version 2 replaces version 1\./);
+  assert.match(page, /Change order 2 is signed\.<\/strong>[\s\S]*?· replaces version 1</);
   assert.match(page, /Change order 2 signed, version 2/);
   assert.match(page, new RegExp(`/d/${docId}/signed/1\\.pdf">Sealed PDF of version 1`));
   const second = new Uint8Array(await (await get(`/d/${docId}/sealed.pdf`)).arrayBuffer());
@@ -617,7 +617,7 @@ test("after signing, the business invoices and records the payment, and the same
 
   // The client's link now shows the invoice, with its own sealed PDF. The signed agreement is untouched.
   page = await (await get(`/d/${docId}`)).text();
-  assert.match(page, /This document is signed\./);
+  assert.match(page, /<strong>Signed<\/strong> by /);
   assert.match(page, /Invoices and payments/);
   assert.match(page, /\$500\.00 of the \$1,732\.50 signed is invoiced\. \$0\.00 is received\. \$500\.00 is owing\./);
   assert.match(page, /due 2026-12-15/);
@@ -2438,14 +2438,18 @@ test("a business's brand: pulled from its website, worn by every agreement it se
   const svg = await logo.text();
   assert.ok(!/script|onclick/i.test(svg));
 
-  // A document sent now carries the brand, its signer page wears it, and the email is dressed in it.
-  const created = await post("/business/new", sample(), "business");
+  // A document sent now for another business goes out plain: no one else's logo on it.
+  const other = docIdOf(await post("/business/new", sample(), "business"));
+  assert.ok(!(await (await get(`/d/${other}`)).text()).includes("/brand/"));
+  assert.match(mailer.sent.findLast((one) => one.to === "sam@example.com")!.html!, /Yes<span[^>]*>Doc<\/span>/);
+  // From the business itself, it carries the brand, its signer page wears it, and the email is dressed in it.
+  const created = await post("/business/new", { ...sample(), from_name: "Harbour & Pine Realty" }, "business");
   const docId = docIdOf(created);
   const signer = await (await get(`/d/${docId}`)).text();
   assert.ok(signer.includes(`/brand/${sha}.css`));
   assert.match(signer, /class="[^"]*branded/);
   const mail = mailer.sent.findLast((one) => one.to === "sam@example.com")!;
-  assert.match(mail.from, /^"Dayshift Studio via YesDoc" </);
+  assert.match(mail.from, /^"Harbour & Pine Realty via YesDoc" </);
   assert.match(mail.html!, /background:#0f4c3a/);
   assert.ok(mail.html!.includes(`/d/${docId}`));
   // The words are the email's own, escaped for HTML, not for a URL.
@@ -2470,7 +2474,7 @@ test("a business's brand: pulled from its website, worn by every agreement it se
   assert.match(local.content[0].text, /isn't one YesDoc can fetch/);
   // Cleared, the next agreement goes out plain.
   await connector("set_brand", { clear: true });
-  const plain = docIdOf(await post("/business/new", sample(), "business"));
+  const plain = docIdOf(await post("/business/new", { ...sample(), from_name: "Harbour & Pine Realty" }, "business"));
   assert.ok(!(await (await get(`/d/${plain}`)).text()).includes("/brand/"));
   // The one sent before keeps the look it went out in.
   assert.ok((await (await get(`/d/${docId}`)).text()).includes(`/brand/${sha}.css`));

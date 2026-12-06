@@ -90,7 +90,7 @@ import { sitePage } from "./site.ts";
 import * as views from "./views.ts";
 import { HEARD_A_SCREEN, memoryScreens, SCREEN_MINUTES, type Screens } from "./screens.ts";
 import { screenPage } from "./screen-page.ts";
-import { brandCss, brandLook, coverOf, keepBrand, readBrand, textOn, wordmarkOn, wordmarkSvg, type Brand, type BrandLook } from "@yesdoc/core";
+import { brandCss, brandFits, brandLook, coverOf, keepBrand, readBrand, textOn, wordmarkOn, wordmarkSvg, type Brand, type BrandLook } from "@yesdoc/core";
 import { memoryBrands, type Brands } from "./brands.ts";
 import { logoFrom, pullDocument, pullImage, PullError, type Pulled } from "./brand-pull.ts";
 import { pullSite, type SiteReader } from "./brand-read.ts";
@@ -214,6 +214,7 @@ export const STATIC: Record<string, string> = {
   "build.js": "text/javascript; charset=utf-8",
   "show.js": "text/javascript; charset=utf-8",
   "plain-read.js": "text/javascript; charset=utf-8",
+  "local-time.js": "text/javascript; charset=utf-8",
   "icon.svg": "image/svg+xml",
 };
 
@@ -357,8 +358,15 @@ export function createApp(options: AppOptions) {
       doc = parts;
     }
     const { brand: _given, ...rest } = doc;
-    const brand = await brandOf(owner ?? OWNER);
-    return (brand ? { ...rest, brand } : rest) as T;
+    const sha = await brandOf(owner ?? OWNER);
+    // An account sending for another business sends it plain, not in its own logo.
+    const brand = sha && rest.from ? await readBrand(store, sha) : undefined;
+    return (sha && brand && brandFits(brand, rest.from) ? { ...rest, brand: sha } : rest) as T;
+  }
+  /** The brand a sent document wears, unless it is another business's (sent before senders were checked). */
+  async function brandFor(doc: { brand?: string; from: { name: string; email?: string } }): Promise<string | undefined> {
+    const brand = await readBrand(store, doc.brand);
+    return brand && brandFits(brand, doc.from) ? doc.brand : undefined;
   }
   const brandBase = (sha: string) => `/brand/${sha}`;
   /** What a chat card or an email needs to draw a brand, with its art at full addresses. */
@@ -732,7 +740,7 @@ export function createApp(options: AppOptions) {
   /** How an agreement's emails are dressed: in the business's brand when it has one, YesDoc's own look when not. */
   async function mailLook(sha: string | undefined, from: string): Promise<{ from?: string; look: Look }> {
     const brand = await readBrand(store, sha);
-    if (!brand || !sha || !options.links) return { look: plainLook() };
+    if (!brand || !sha || !options.links || !brandFits(brand, { name: from })) return { look: plainLook() };
     const address = /<([^>]+)>/.exec(options.links.from)?.[1] ?? options.links.from;
     const name = from.replace(/["<>\r\n]/g, "").slice(0, 60);
     // Mail apps draw PNG and JPEG; an SVG logo gives way to the name.
@@ -1153,7 +1161,7 @@ export function createApp(options: AppOptions) {
         .slice(frozenAt + 1, last + 1)
         .filter((one) => (one.kind === "signature" || one.kind === "signed") && one.data.n === state.signed!.n && typeof one.data.typedName === "string")
         .map((one) => one.data.typedName as string);
-      return show(ctx, 200, { title: doc.title, side: "signer", brand: doc.brand, body: views.signedPage({ frozen, state, justSigned: q.has("signed"), signedBy, due: await service.obligations(docId), asks: askSection(docId, doc, state, said, q) }) });
+      return show(ctx, 200, { title: doc.title, side: "signer", brand: await brandFor(doc), scripts: ["/static/local-time.js"], body: views.signedPage({ frozen, state, justSigned: q.has("signed"), signedBy, due: await service.obligations(docId), asks: askSection(docId, doc, state, said, q) }) });
     }
     const asked = said.answers ?? (q.get("picked") === "1" ? answersFrom(doc, q) : undefined);
     // Answered and ready to sign: the same page, with the answers in ink and the signature under them.
@@ -1178,7 +1186,7 @@ export function createApp(options: AppOptions) {
       {
         title: doc.title,
         side: "signer",
-        brand: doc.brand,
+        brand: await brandFor(doc),
         scripts: ["/static/live.js", ...(doc.form ? ["/static/form.js"] : []), ...(plain.on ? ["/static/plain-read.js"] : [])],
         data: `/d/${docId}/doc.json`,
         body: views.livePage({
@@ -1221,7 +1229,7 @@ export function createApp(options: AppOptions) {
     show(ctx, status, {
       title: `Sign ${frozen.title}`,
       side: "signer",
-      brand: frozen.brand,
+      brand: await brandFor(frozen),
       scripts: ["/static/sign.js", ...(frozen.form ? ["/static/form.js"] : []), ...(plain.on ? ["/static/plain-read.js"] : [])],
       body: views.signPage({
         frozen,
@@ -1365,7 +1373,7 @@ export function createApp(options: AppOptions) {
     show(ctx, status, {
       title: doc.title,
       side: "signer",
-      brand: doc.brand,
+      brand: await brandFor(doc),
       body: asksView.reviewWanted({ docId, title: doc.title, from: doc.from.name, text: o.text.slice(0, 2000), sha: o.sha, changes, error: o.error, ...(about ? { about: about.id, aboutLabel: about.label } : {}) }),
     });
   }
@@ -1448,7 +1456,7 @@ export function createApp(options: AppOptions) {
     show(ctx, 200, {
       title: "Open your assistant's notes?",
       side: "signer",
-      brand: doc.brand,
+      brand: await brandFor(doc),
       data: jsonUrl,
       body: notesView.openPage({ docId, noteKey: key, title: doc.title, from: doc.from.name, leftAt: set.leftAt, by: set.by, count: set.notes.length, jsonUrl, carried }),
     });

@@ -1055,6 +1055,13 @@ function asideLinks(o: { notes: boolean; assistant: boolean; plainRead: boolean 
   return links.length ? html`<p class="aside-links">${links.flatMap((link, i) => (i ? [html` · `, link] : [link]))}</p>` : html``;
 }
 
+/** A moment, said in the reader's own time once the page's script runs; UTC until then. */
+function localWhen(iso: string): Html {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return html`${iso}`;
+  return html`<time datetime="${iso}" data-local>${date.toLocaleString("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })} UTC</time>`;
+}
+
 /** "2026-12-05" as people write it: Dec 5, 2026. Anything else stays as written. */
 function longDate(date: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
@@ -1069,7 +1076,7 @@ function docHeader(doc: Pick<Doc, "title" | "from" | "to" | "date">, sub: string
   return html`<header class="doc-head">
     ${known(doc.from.name) ? html`<p class="from">${doc.from.name}</p>` : ""}
     <h1>${doc.title}</h1>
-    <p class="sub">${[doc.date, known(doc.to.name) ? `for ${doc.to.name}` : "", sub].filter(Boolean).join(" · ")}</p>
+    <p class="sub">${[doc.date ? longDate(doc.date) : "", known(doc.to.name) ? `for ${doc.to.name}` : "", sub].filter(Boolean).join(" · ")}</p>
     <dl class="facts">
       ${known(doc.to.name) ? html`<div><dt>Prepared for</dt><dd>${doc.to.name}</dd></div>` : ""}
       ${known(doc.from.name) ? html`<div><dt>From</dt><dd>${doc.from.name}</dd></div>` : ""}
@@ -1666,9 +1673,11 @@ export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSi
   const { frozen, state } = options;
   const signed = state.signed!;
   const pdf = `/d/${state.docId}/signed/${signed.n}.pdf`;
+  const head = options.justSigned ? "Signed. Thank you." : frozen.change ? `Change order ${frozen.change.k} is signed.` : "Signed";
+  const by = options.signedBy?.length ? options.signedBy : signed.byAgent ? [] : frozen.signers.map((one) => one.name);
   return html`<article class="paper">
-    ${docHeader(frozen, `version ${signed.n}, signed`)}
-    <p class="notice ok"><strong>${options.justSigned ? "Signed. Thank you." : frozen.change ? `Change order ${frozen.change.k} is signed.` : "This document is signed."}</strong> ${frozen.change ? `Version ${signed.n} replaces version ${frozen.change.since}. It` : `Version ${signed.n}`} was signed ${when(signed.at)}${hasLines(frozen) ? ` for a total of ${money(frozen.totalCents, frozen.currency)}` : ""}.</p>
+    ${docHeader(frozen, "")}
+    <p class="signed-line"><span class="tick" aria-hidden="true"></span><strong>${head}</strong>${by.length && !options.justSigned ? html` by ${by.join(" and ")}` : ""} <span class="at">${by.length && !options.justSigned ? "· " : ""}${localWhen(signed.at)}</span>${frozen.change ? html` <span class="at">· replaces version ${frozen.change.since}</span>` : ""} <a href="${pdf}?download=1">PDF</a></p>
     ${obligationsList(state, options.due, frozen.currency)}
     ${settled(frozen)}
     <section class="signed-by">
@@ -1701,7 +1710,6 @@ export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSi
     <p class="hint">The sealed PDF is a printout of this document with a signature page. Keep a copy: any change to the file after sealing shows as a broken seal.</p>
     <p class="actions">
       <a class="button" href="${pdf}?download=1">Download the sealed PDF</a>
-      <a class="button quiet" href="/check">Check a PDF</a>
     </p>
     ${options.justSigned ? html`<p class="hint">Send quotes, bookings or agreements of your own? <a href="/">Try YesDoc</a>.</p>` : ""}
     <h2>Where it has been</h2>

@@ -156,10 +156,9 @@ ${
 }
 ${shell ? appShell(options) : options.bare ? "" : options.brand && options.side === "signer" ? html`<header class="top by">
   <a class="brand" href="/" aria-label="Sent with YesDoc"><span>Sent with</span> YesDoc</a>
-  ${nav}
 </header>` : html`<header class="top">
   <a class="brand" href="${options.side === "business" ? "/business" : "/"}" aria-label="YesDoc home">YesDoc</a>
-  ${nav}
+  ${options.side === "signer" ? "" : nav}
 </header>`}
 ${shell ? "" : html`<main class="${options.wide ? "wide" : ""}">
 ${options.body}
