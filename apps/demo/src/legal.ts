@@ -128,7 +128,7 @@ export function supportPage(facts: SiteFacts, contact: Contact): string {
     <h3>I didn't get my code or link</h3>
     <p>${facts.demo ? "This demo shows the signing code on the agreement page." : "Check your spam folder for the email from YesDoc."} If your signing code has expired, ask for a new one on the agreement page.</p>
     <h3>How do I connect Claude or ChatGPT?</h3>
-    <p>To send agreements, add a custom connector with the address <code>${facts.publicUrl}/mcp</code> and sign in when asked. To have your assistant read an agreement you were sent, use <code>${facts.publicUrl}/mcp/reader</code>, or press Open in Claude on the agreement.</p>
+    <p>To send agreements, add a custom connector with the address <code>${facts.connectorUrl ?? facts.publicUrl}/mcp</code> and sign in when asked. To have your assistant read an agreement you were sent, use <code>${facts.connectorUrl ?? facts.publicUrl}/mcp/reader</code>, or press Open in Claude on the agreement.</p>
     <h3>How do I disconnect an assistant?</h3>
     <p>Sign in, and press Disconnect beside it on your Account page.</p>
     <h3>How do I check a signed PDF?</h3>

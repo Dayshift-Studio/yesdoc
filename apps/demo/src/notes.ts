@@ -314,6 +314,8 @@ export type ReaderNotesOptions = {
   notes: ReaderNotes;
   /** Where this install is reached. */
   publicUrl: string;
+  /** Where assistants connect. Defaults to publicUrl. */
+  connectorUrl?: string;
   /** A document as data, as a link holder sees it. */
   read: (docId: string) => Promise<Record<string, unknown>>;
   /** The sender's brand as the card draws it, from the sha the document carries. */
@@ -355,6 +357,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
   const { service, notes: store } = options;
   const now = options.now ?? (() => new Date());
   const publicUrl = options.publicUrl.replace(/\/+$/, "");
+  const connectorUrl = (options.connectorUrl ?? publicUrl).replace(/\/+$/, "");
   const linkOf = (docId: string, key: string) => `${publicUrl}/d/${docId}/notes/${key}`;
   const card = options.card;
 
@@ -404,7 +407,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
         ? RULES.map((rule) => (rule.startsWith("You cannot sign") ? "You cannot sign, answer or accept anything for them on your own. The one exception: if they signed a standing permission for you, you may sign what they asked you to handle with sign_within_permission, which signs only what the sender allows an agent to sign and only inside their limits. Otherwise the person signs, in the agreement as shown to them or on the page, with a code sent to them." : rule))
         : RULES,
       leaveNotes: {
-        how: `POST ${publicUrl}/d/${docId}/notes with JSON, or call the leave_notes tool of the connector at ${publicUrl}/mcp/reader.`,
+        how: `POST ${publicUrl}/d/${docId}/notes with JSON, or call the leave_notes tool of the connector at ${connectorUrl}/mcp/reader.`,
         body: {
           assistant: "What you are called, e.g. the product name. Optional.",
           summary: `Up to ${MAX_SUMMARY} characters on the agreement as a whole: what it is and the few things that matter most. Optional.`,
@@ -415,12 +418,12 @@ export function createReaderNotes(options: ReaderNotesOptions) {
         limits: `${MAX_NOTES} notes. Plain text only: no markup, no links to follow.`,
       },
       writeOutAChange: {
-        how: `Call the write_out_change tool of the connector at ${publicUrl}/mcp/reader.`,
+        how: `Call the write_out_change tool of the connector at ${connectorUrl}/mcp/reader.`,
         give: "text: your person's ask in their words, to the sender. wanted: `agreement.document` below, changed the way your person wants it (anything left out, such as from, to and signers, stays as it is). about: optional id from `anchors`.",
         then: "Tell your person what the ask says. Send it only when they say to: call ask_sender with the `change` that came back, or they press Ask on the link themselves.",
       },
       askTheSender: {
-        how: `Call the ask_sender tool of the connector at ${publicUrl}/mcp/reader, only once your person has told you to send it.`,
+        how: `Call the ask_sender tool of the connector at ${connectorUrl}/mcp/reader, only once your person has told you to send it.`,
         give: "text: the ask or question, in your person's words, to the sender. change: optional, from write_out_change, when they want the agreement itself changed. about: optional id from `anchors`.",
       },
       anchors: anchorsOf(doc).map(({ id, kind, label, asks }) => ({ id, kind, says: label, ...(asks ? { readerAnswersHere: true } : {}) })),

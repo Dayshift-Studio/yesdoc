@@ -9,6 +9,8 @@ import { html, Html } from "./html.ts";
 
 export type SiteFacts = {
   publicUrl: string;
+  /** Where assistants connect (MCP and OAuth). Defaults to publicUrl; kept on its own so existing connectors keep their address when people's links move. */
+  connectorUrl?: string;
   /** This install takes a first send with no account (POST /api/send). */
   openSend: boolean;
   /** This install has the connector on (MCP at /mcp). */
@@ -213,7 +215,7 @@ function partsSection(): Html {
   </section>`;
 }
 
-function chatSection({ connector, publicUrl }: SiteFacts): Html {
+function chatSection({ connector, publicUrl, connectorUrl = publicUrl }: SiteFacts): Html {
   return html`<section class="section chat" id="assistant">
     <div class="wrap split">
       <div class="lede">
@@ -222,7 +224,7 @@ function chatSection({ connector, publicUrl }: SiteFacts): Html {
         <p>Your assistant drafts it, and you send it. The email they get has a button to open it with their own AI, or they can answer it on the page.</p>
         ${
           connector
-            ? html`<p class="address-line">Connector address <code>${publicUrl}/mcp</code></p>`
+            ? html`<p class="address-line">Connector address <code>${connectorUrl}/mcp</code></p>`
             : ""
         }
       </div>
@@ -380,7 +382,7 @@ function compareSection(agentSigning: boolean): Html {
   </section>`;
 }
 
-function agentsSection({ publicUrl, openSend, connector }: SiteFacts): Html {
+function agentsSection({ publicUrl, connectorUrl = publicUrl, openSend, connector }: SiteFacts): Html {
   return html`<section class="section agents" id="agents">
     <div class="wrap split">
       <div class="lede">
@@ -391,8 +393,8 @@ function agentsSection({ publicUrl, openSend, connector }: SiteFacts): Html {
           <li><span>How to write, send and read a document</span> <a href="/agents.md">/agents.md</a></li>
           <li><span>The document format (JSON Schema, MIT)</span> <a href="/schema/v1.json">/schema/v1.json</a></li>
           <li><span>A full sample to start from</span> <a href="/sample.json">/sample.json</a></li>
-          ${connector ? html`<li><span>The connector for a business, with a preview in the chat</span> <code>${publicUrl}/mcp</code></li>` : ""}
-          <li><span>The connector for a client’s assistant: read an agreement, leave private notes and write out a change, no key needed</span> <code>${publicUrl}/mcp/reader</code></li>
+          ${connector ? html`<li><span>The connector for a business, with a preview in the chat</span> <code>${connectorUrl}/mcp</code></li>` : ""}
+          <li><span>The connector for a client’s assistant: read an agreement, leave private notes and write out a change, no key needed</span> <code>${connectorUrl}/mcp/reader</code></li>
         </ul>
       </div>
       <div class="call">
