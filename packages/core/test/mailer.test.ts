@@ -195,6 +195,29 @@ test("Resend gets the email as JSON with the key", async () => {
   });
 });
 
+test("Reply-To is sent over SMTP and Resend, and malformed Reply-To fails cleanly", async () => {
+  const server = await smtpServer();
+  try {
+    await smtpMailer({ url: `smtp://127.0.0.1:${server.port}` }).send({ ...mail, replyTo: "dana@northwind.ca" });
+    assert.match(server.got[0]!.data, /^Reply-To: dana@northwind\.ca\r?$/m);
+    await assert.rejects(smtpMailer({ url: `smtp://127.0.0.1:${server.port}` }).send({ ...mail, replyTo: "bad\r\nBcc: eve@example.com" }), isMailError(/Reply-To/));
+  } finally {
+    await server.close();
+  }
+
+  let body: Record<string, unknown> | undefined;
+  const resend = resendMailer({
+    apiKey: "re_test",
+    fetch: async (_url, init) => {
+      body = JSON.parse(String(init?.body));
+      return new Response('{"id":"2"}', { status: 200 });
+    },
+  });
+  await resend.send({ ...mail, replyTo: "Dana Okafor <dana@northwind.ca>" });
+  assert.equal(body?.reply_to, "Dana Okafor <dana@northwind.ca>");
+  await assert.rejects(resend.send({ ...mail, replyTo: "not-an-email" }), isMailError(/Reply-To/));
+});
+
 test("Resend failures are MailErrors", async () => {
   const refused = resendMailer({ apiKey: "re_test", fetch: async () => new Response('{"message":"domain not verified"}', { status: 403 }) });
   await assert.rejects(refused.send(mail), isMailError(/refused the email \(403\).*domain not verified/));

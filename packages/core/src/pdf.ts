@@ -33,11 +33,74 @@ type Pen = {
   footer: string;
 };
 
-/** Text the standard fonts can draw; anything else becomes "?". */
+const CHARSETS = new WeakMap<PDFFont, Set<number>>();
+
+const UNICODE_FALLBACKS: Record<string, string> = {
+  "\u00A0": " ",
+  "\u2000": " ",
+  "\u2001": " ",
+  "\u2002": " ",
+  "\u2003": " ",
+  "\u2004": " ",
+  "\u2005": " ",
+  "\u2006": " ",
+  "\u2007": " ",
+  "\u2008": " ",
+  "\u2009": " ",
+  "\u200A": " ",
+  "\u202F": " ",
+  "\u205F": " ",
+  "\u3000": " ",
+  "\u00AD": "",
+  "\u200B": "",
+  "\u200C": "",
+  "\u200D": "",
+  "\uFEFF": "",
+  "\u2010": "-",
+  "\u2011": "-",
+  "\u2012": "-",
+  "\u2015": "-",
+  "\u2212": "-",
+  "\u201B": "'",
+  "\u201F": '"',
+  "\u2032": "'",
+  "\u2033": '"',
+  "\u2190": "<-",
+  "\u2192": "->",
+  "\u2264": "<=",
+  "\u2265": ">=",
+  "\u2713": "v",
+  "\u2714": "v",
+  "\u2715": "x",
+  "\u0110": "D",
+  "\u0111": "d",
+  "\u0126": "H",
+  "\u0127": "h",
+  "\u0131": "i",
+  "\u0141": "L",
+  "\u0142": "l",
+  "\u014A": "N",
+  "\u014B": "n",
+  "\u0166": "T",
+  "\u0167": "t",
+};
+
+/** Text the standard fonts can draw; common Unicode spaces, dashes and Latin letters fold cleanly before falling back to "?". */
 function safe(font: PDFFont, text: string) {
-  const known = new Set(font.getCharacterSet());
+  let known = CHARSETS.get(font);
+  if (!known) {
+    known = new Set(font.getCharacterSet());
+    CHARSETS.set(font, known);
+  }
   return [...text.normalize("NFC")]
-    .map((ch) => (ch === "\n" ? " " : known.has(ch.codePointAt(0)!) ? ch : "?"))
+    .map((ch) => {
+      if (ch === "\n") return " ";
+      if (known.has(ch.codePointAt(0)!)) return ch;
+      if (ch in UNICODE_FALLBACKS) return UNICODE_FALLBACKS[ch]!;
+      const stripped = [...ch.normalize("NFD")].filter((c) => !/\p{M}/u.test(c)).join("");
+      if (stripped && [...stripped].every((c) => known!.has(c.codePointAt(0)!))) return stripped;
+      return "?";
+    })
     .join("");
 }
 

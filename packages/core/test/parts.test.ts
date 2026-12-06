@@ -235,3 +235,28 @@ test("a schedule is worked out from the total and the answers, and printed", asy
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("international Latin names and typographic Unicode fold cleanly on the PDF instead of turning into question marks", async () => {
+  const intl: Doc = {
+    yesdoc: 1,
+    id: "intl",
+    title: "Renovation: 1\u202F200 sq ft \u2192 phase 1",
+    from: { name: "Łukasz Żółć Studio" },
+    to: { name: "Ștefan Bălan" },
+    date: "2026-12-05",
+    currency: "CAD",
+    signers: [{ id: "s1", name: "Ștefan Bălan", email: "stefan@example.com" }],
+    parts: [{ kind: "text", id: "t1", text: "Adjustment \u221210% on standard cabinets." }],
+  };
+  const { frozen, fingerprint } = freezeDoc(intl, {}, 1);
+  const dir = mkdtempSync(join(tmpdir(), "yesdoc-pdf-intl-"));
+  try {
+    writeFileSync(join(dir, "v.pdf"), await drawVersion(frozen, fingerprint));
+    const { stdout } = await promisify(execFile)("pdftotext", ["-layout", join(dir, "v.pdf"), "-"]);
+    assert.doesNotMatch(stdout, /\?/);
+    for (const expected of ["Lukasz Zólc Studio", "Stefan Balan", "1 200 sq ft -> phase 1", "Adjustment -10%"])
+      assert.ok(stdout.includes(expected), `the PDF is missing "${expected}" in:\n${stdout}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

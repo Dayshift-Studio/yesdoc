@@ -53,7 +53,18 @@ if (form) {
       ask.classList.toggle("open", Boolean(next.getElementById(ask.id)?.classList.contains("open")));
   }
 
+  let timer = 0;
+
+  form.addEventListener("input", (event) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || input.type !== "number") return;
+    clearTimeout(timer);
+    if (input.value === "" || !input.checkValidity()) return;
+    timer = setTimeout(refresh, 250);
+  });
+
   form.addEventListener("change", (event) => {
+    clearTimeout(timer);
     const input = event.target;
     if (input instanceof HTMLInputElement && (input.type === "number" || input.type === "date") && input.value !== "" && !input.checkValidity()) return input.reportValidity();
     refresh();

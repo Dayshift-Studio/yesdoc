@@ -1032,6 +1032,19 @@ export const countDrafts = query({
   },
 });
 
+export const listDrafts = query({
+  args: { key: v.string(), owner: v.string(), limit: v.number() },
+  handler: async (ctx, { key, owner, limit }) => {
+    guard(key);
+    const rows = await ctx.db
+      .query("hostDrafts")
+      .withIndex("by_owner", (q) => q.eq("owner", owner))
+      .order("desc")
+      .take(limit);
+    return rows.map((row) => row.body);
+  },
+});
+
 /** Hands one business's drafts to another (a guest confirming its email). */
 export const reownDrafts = mutation({
   args: { key: v.string(), from: v.string(), to: v.string() },

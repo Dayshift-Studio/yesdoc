@@ -789,3 +789,9 @@ body.bare:has(.screen) { background: #f4f3ef; overflow: hidden; }
 .top.by .brand { font-size: .82rem; font-weight: 600; letter-spacing: -.03em; color: var(--soft); }
 .top.by .brand span { font-family: var(--sans); font-weight: 400; letter-spacing: 0; margin-right: .1rem; }
 .top.by nav { font-size: .82rem; color: var(--soft); }
+
+@media (max-width: 560px) {
+  main { padding-inline: .65rem; }
+  .paper { padding: 1.35rem 1rem; }
+  .card { padding: 1.1rem; }
+}
