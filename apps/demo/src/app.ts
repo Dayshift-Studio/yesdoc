@@ -67,7 +67,7 @@ import { normalEmail, OWNER, type Accounts } from "./accounts.ts";
 import { createOAuth, SCOPE, type ConnectRequest, type OAuthStore } from "./oauth.ts";
 import { createConnector } from "./connector.ts";
 import type { DocIndex } from "./docs.ts";
-import { memoryProposals, type Proposal, type Proposals } from "./proposals.ts";
+import { matchesDraft, memoryProposals, type Proposal, type Proposals } from "./proposals.ts";
 import { GUEST, isGuest } from "./accounts.ts";
 import { draftFrom, MAX_DRAFTS_A_DAY, memoryDrafts, type Draft, type Drafts } from "./drafts.ts";
 import type { createAssistant } from "./assemble.ts";
@@ -778,8 +778,9 @@ export function createApp(options: AppOptions) {
     const open = notesView.openIn(link);
     const total = draft.parts ? totalOf(draft as Doc) : undefined;
     const others = (signer: Doc["signers"][number]) => draft.signers.filter((one) => one.id !== signer.id).map((one) => oneLine(one.name));
-    try {
-      for (const signer of draft.signers) {
+    let mailed = true;
+    for (const signer of draft.signers) {
+      try {
         const also = others(signer);
         const write: Letter = {
           preview: change ? `${from} is asking to change ${title}.` : revisedNote ? `${from} revised ${title}.` : `${from} sent you ${title} to read and sign.`,
@@ -806,12 +807,12 @@ export function createApp(options: AppOptions) {
           subject: change ? `${from} asks to change ${title}` : revisedNote ? `${from} revised ${title}` : `${from} sent you ${title}`,
           ...(await letter(draft.brand, from, write)),
         });
+      } catch (error) {
+        mailed = false;
+        log(`An agreement link could not be emailed: ${(error as Error)?.message ?? error}`);
       }
-      return true;
-    } catch (error) {
-      log(`The link for ${docId} could not be emailed: ${(error as Error)?.message ?? error}`);
-      return false;
     }
+    return mailed;
   }
 
   /** The one email for a document someone sent to their own address. They did the sender's part in their chat; this hands them the client's, then points back to the sender's side. */
@@ -834,7 +835,7 @@ export function createApp(options: AppOptions) {
           card: { title, from, ...(total ? { total, totalLabel: "As it starts" } : {}) },
           button: { label: "Open the agreement", href: link },
           chips: { intro: "Or have your own AI read it first, as a client might:", links: [{ label: "Open in Claude", href: open.claude }, { label: "Open in ChatGPT", href: open.chatgpt }] },
-          after: [{ before: "Then see the sender's side: sign in at ", link: { label: business.replace(/^https?:\/\//, ""), href: business }, after: " with this address." }],
+          ...(options.accounts ? { after: [{ before: "Then see the sender's side: sign in at ", link: { label: business.replace(/^https?:\/\//, ""), href: business }, after: " with this address." }] } : {}),
         })),
       });
       return true;
@@ -940,7 +941,8 @@ export function createApp(options: AppOptions) {
     const answers = q.get("picked") === "1" ? answersFrom(shape.doc, q) : draft.answers;
     const view = previewDoc(shape.doc, answers);
     // Once proposed, the page it was built on is where it is sent from: no hunting for another page.
-    const proposal = draft.proposalId ? await proposals.get(draft.proposalId) : undefined;
+    const linked = draft.proposalId ? await proposals.get(draft.proposalId) : undefined;
+    const proposal = linked && linked.status !== "dismissed" && matchesDraft(draft, linked) ? linked : undefined;
     const send: views.DraftSend | undefined = proposal
       ? {
           proposalId: proposal.id,
@@ -950,7 +952,7 @@ export function createApp(options: AppOptions) {
           sentDocId: proposal.status === "sent" && (proposal.owner ?? OWNER) === ctx.account ? (proposal.sentDocId ?? proposal.docId) : undefined,
         }
       : undefined;
-    const status = views.draftStatus({ id: draft.id, rev: draft.rev, problems: shape.problems, proposalId: draft.proposalId, framed: q.get("framed") === "1", send });
+    const status = views.draftStatus({ id: draft.id, rev: draft.rev, problems: shape.problems, proposalId: proposal?.id, framed: q.get("framed") === "1", send });
     const state = { docId: id, rev: draft.rev, invoices: [] } as unknown as DocState;
     show(ctx, 200, {
       title: `${shape.doc.title} (draft)`,
@@ -970,13 +972,15 @@ export function createApp(options: AppOptions) {
   }
   async function buildPage(ctx: Ctx, id: string, error?: string, status = 200) {
     const draft = await myDraft(ctx, id);
+    const linked = draft.proposalId ? await proposals.get(draft.proposalId) : undefined;
+    const proposalId = linked && linked.status !== "dismissed" && matchesDraft(draft, linked) ? linked.id : undefined;
     const left = draftShape(draft.input, { date: today() }).problems.length;
     show(ctx, status, {
       title: draft.revises ? `Change ${draft.revises.title}` : draft.input.title ? `${draft.input.title} (draft)` : "New agreement",
       side: "business",
       bare: true,
       scripts: ["/static/build.js"],
-      body: views.buildPage({ id, title: draft.input.title, chat: draft.chat ?? [], on: Boolean(options.assistant), error, proposalId: draft.proposalId, ready: left === 0, left, sketch: Boolean(options.sketcher) && !(draft.input.parts ?? []).length, revises: draft.revises && { ...draft.revises, signed: (await service.doc(draft.revises.docId)).state.status === "signed" } }),
+      body: views.buildPage({ id, title: draft.input.title, chat: draft.chat ?? [], on: Boolean(options.assistant), error, proposalId, ready: left === 0, left, sketch: Boolean(options.sketcher) && !(draft.input.parts ?? []).length, revises: draft.revises && { ...draft.revises, signed: (await service.doc(draft.revises.docId)).state.status === "signed" } }),
     });
   }
   // Every way to build starts here, and every one is a live draft: a blank one, the sample, or an agreement already sent, to change.
@@ -991,7 +995,10 @@ export function createApp(options: AppOptions) {
       if (!new RegExp(`^${DOC_ID}$`).test(from) || (await docs.ownerOf(from)) !== ctx.account) throw new HttpError(404, "There is no such page.");
       const { doc, state } = await service.doc(from);
       // An agreement on an uploaded form is changed as parts: its pages aren't drawn on the live page.
-      if (doc.form) return redirect(ctx, `/business/d/${from}/${state.status === "signed" && !state.change ? "change" : "revise"}?parts=1`);
+      if (doc.form || (!options.assistant && !connectorOn)) {
+        const editor = doc.form || !docToDraft(doc) ? "parts" : "form";
+        return redirect(ctx, `/business/d/${from}/${state.status === "signed" && !state.change ? "change" : "revise"}?${editor}=1`);
+      }
       input = draftFrom(doc);
       revises = { docId: from, baseRev: state.rev, title: doc.title };
     } else if (body.get("sample") === "1") {
@@ -1280,9 +1287,10 @@ export function createApp(options: AppOptions) {
     return { plainRead: { about, ...shown } };
   }
 
+  const readerSigning = options.hidden?.agentSigning ? undefined : agentSigning;
   const readerNotes = createReaderNotes({
     asked: tellOfAsk,
-    ...(agentSigning && !options.hidden?.agentSigning ? { agentSigning } : {}),
+    agentSigning: readerSigning,
     service,
     notes: options.readerNotes ?? memoryReaderNotes(),
     publicUrl,
@@ -1507,7 +1515,7 @@ export function createApp(options: AppOptions) {
       ...(state.change && state.signed
         ? { changeOrder: { number: state.change.k, changes: `version ${state.signed.n}`, standsUntilSigned: true, ...(await service.changeOrder(docId)) } }
         : {}),
-      ...(state.signed ? { signed: { version: state.signed.n, at: state.signed.at, sealedPdf: `${linkOf(docId)}/sealed.pdf`, sha256: state.signed.sealed } } : {}),
+      ...(state.signed ? { signed: { version: state.signed.n, at: state.signed.at, sealedPdf: `${linkOf(docId)}/signed/${state.signed.n}.pdf`, sha256: state.signed.sealed } } : {}),
       ...(business && state.asks.length
         ? {
             readerAsks: {
@@ -1611,7 +1619,7 @@ export function createApp(options: AppOptions) {
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
       // A code that can no longer be used: back to "Get your code".
-      const spent = ["code_missing", "code_expired", "code_used", "code_locked", "code_superseded"].includes(problem.code);
+      const spent = ["code_missing", "code_expired", "code_used", "code_locked", "code_superseded", "code_unavailable"].includes(problem.code);
       const error = problem.code === "bad_mark" ? "Draw your signature in the box before signing." : problem.message;
       return signStep(ctx, docId, { error, challengeId: spent ? "" : challengeId, typedName, mark: mark ? drawn : undefined }, 400);
     }
@@ -1620,6 +1628,8 @@ export function createApp(options: AppOptions) {
   }
 
   // The business side.
+
+  const buildOptions = { mcpUrl: oauth?.resource ?? (connectorOn ? `${publicUrl}/mcp` : undefined), studio: Boolean(options.assistant) };
 
   async function list(ctx: Ctx) {
     const rows: views.ListRow[] = [];
@@ -1634,7 +1644,7 @@ export function createApp(options: AppOptions) {
       }
     }
     const waiting = (await proposals.waiting(50, ctx.account!)).map((proposal) => ({ id: proposal.id, kind: KIND[proposal.kind], title: proposal.input.title, at: proposal.at }));
-    show(ctx, 200, { title: "Agreements", side: "business", wide: true, body: views.businessList(rows, broken, waiting, ctx.url.searchParams.get("show") ?? "") });
+    show(ctx, 200, { title: "Agreements", side: "business", wide: true, body: views.businessList(rows, broken, waiting, ctx.url.searchParams.get("show") ?? "", buildOptions) });
   }
 
   async function accountPage(ctx: Ctx) {
@@ -1694,6 +1704,9 @@ export function createApp(options: AppOptions) {
   async function submitted(ctx: Ctx, revise?: Revise): Promise<Sent | undefined> {
     const body = await form(ctx);
     const fields: Fields = Object.fromEntries(body);
+    if (revise && fields.baseRev !== undefined && fields.baseRev !== String(revise.rev)) {
+      throw new HttpError(409, "This agreement changed while the editor was open. Reopen the current agreement and review the changes before sending.");
+    }
     const note = (fields.note ?? "").trim();
     if (body.has("json")) {
       const json = fields.json ?? "";
@@ -1754,8 +1767,8 @@ export function createApp(options: AppOptions) {
     if (!sent) return;
     try {
       const input = await stamp(sent.input, ctx.account);
-      if (change) await service.proposeChange(docId, input, sent.note);
-      else await service.revise(docId, input, sent.note);
+      if (change) await service.proposeChange(docId, input, sent.note, undefined, state.rev);
+      else await service.revise(docId, input, sent.note, undefined, state.rev);
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
       return sent.again(400, problemsOf(problem));
@@ -1922,7 +1935,7 @@ export function createApp(options: AppOptions) {
     const proposal = await proposalOf(ctx, id);
     if (proposal.status !== "waiting") return redirect(ctx, `/business/proposed/${id}`);
     if (step === "dismiss") {
-      await proposals.settle(id, "dismissed");
+      if (!(await proposals.settle(id, "dismissed"))) return redirect(ctx, `/business/proposed/${id}`);
       return redirect(ctx, "/business");
     }
     let sent;
@@ -1933,30 +1946,62 @@ export function createApp(options: AppOptions) {
       return proposedPage(ctx, id, problemsOf(problem).join(" "), 400);
     }
     const { docId, did, mailed } = sent;
-    redirect(ctx, `/business/d/${docId}?did=${options.links ? (mailed ? `${did}-mailed` : `${did}-unmailed`) : did}`);
+    redirect(ctx, mailed === undefined ? `/business/d/${docId}` : `/business/d/${docId}?did=${options.links ? (mailed ? `${did}-mailed` : `${did}-unmailed`) : did}`);
   }
 
   /** Sends a waiting proposal: a person pressed Send, or told their own agent to send it. Throws a
    * YesdocError when the document can't go as it is. */
-  async function sendProposal(proposal: Proposal): Promise<{ docId: string; did: "sent" | "proposed" | "revised"; mailed: boolean }> {
-    let docId = proposal.docId;
-    let did: "sent" | "proposed" | "revised";
+  async function sendProposal(proposal: Proposal): Promise<{ docId: string; did: "sent" | "proposed" | "revised"; mailed?: boolean }> {
+    const docId = await proposals.reserveSend(proposal.id, proposal.docId ?? randomBytes(16).toString("base64url"));
+    if (!docId) throw new YesdocError("dismissed", "This proposal was set aside.");
+    const input = await stamp(proposal.input, proposal.owner);
+    let rev = 1;
+    let did: "sent" | "proposed" | "revised" = "sent";
     if (proposal.kind === "new") {
-      ({ docId } = await service.create(await stamp(proposal.input, proposal.owner), proposal.note || undefined));
+      try {
+        await service.create(input, proposal.note || undefined, docId);
+      } catch (error) {
+        if (!(error instanceof LogConflict)) throw error;
+        // An earlier request created this reserved document. Finish indexing it.
+      }
       await docs.add(docId, now().toISOString(), proposal.owner ?? OWNER);
-      did = "sent";
     } else {
-      // A document signed, or a change order settled, since it was proposed changes what this is.
-      const { state } = await service.doc(docId!);
-      const change = state.status === "signed" && !state.change;
-      const input = await stamp(proposal.input, proposal.owner);
-      if (change) await service.proposeChange(docId!, input, proposal.note);
-      else await service.revise(docId!, input, proposal.note);
-      did = change ? "proposed" : "revised";
+      // A retry can arrive after the revision committed, even if a subsequent
+      // change has moved the agreement again. Mail only the approved revision.
+      const applied = async () => (await store.readLog(docId)).find(line =>
+        (line.kind === "revised" || line.kind === "change.proposed") && line.data.proposalId === proposal.id);
+      let event = await applied();
+      if (!event) {
+        try {
+          const state = await service.state(docId);
+          if (state.status === "signed" && !state.change) {
+            ({ rev } = await service.proposeChange(docId, input, proposal.note, undefined, proposal.baseRev, proposal.id));
+            did = "proposed";
+          } else {
+            ({ rev } = await service.revise(docId, input, proposal.note, undefined, proposal.baseRev, proposal.id));
+            did = "revised";
+          }
+        } catch (error) {
+          event = await applied();
+          if (!event) {
+            // An obsolete snapshot cannot be sent. A fresh proposal will be needed.
+            if (error instanceof YesdocError && ["revised", "unchanged"].includes(error.code))
+              await proposals.settle(proposal.id, "dismissed", docId);
+            throw error;
+          }
+        }
+      }
+      if (event) {
+        rev = event.data.rev as number;
+        did = event.kind === "change.proposed" ? "proposed" : "revised";
+      }
     }
-    await proposals.settle(proposal.id, "sent", docId);
-    const mailed = await mailLink((await service.doc(docId!)).doc, docId!, proposal.kind === "new" ? undefined : proposal.note, did === "proposed");
-    return { docId: docId!, did, mailed };
+    if (!(await proposals.settle(proposal.id, "sent", docId))) return { docId, did };
+    const current = await service.doc(docId);
+    // A link always opens the current revision. A later revision can address someone else.
+    if (current.rev !== rev) return { docId, did };
+    const mailed = await mailLink(current.doc, docId, proposal.kind === "new" ? undefined : proposal.note, did === "proposed");
+    return { docId, did, mailed };
   }
 
   /** The business sends an invoice, records a payment on one, or voids one. */
@@ -2299,14 +2344,13 @@ export function createApp(options: AppOptions) {
 
   // For agents: what this install is, the schema, and a send with no account.
 
-  const facts = () => ({ publicUrl, openSend: Boolean(options.openSend), connector: connectorOn, demo: options.demo, sample: sampleDoc(today()) });
+  const facts = () => ({ publicUrl, openSend: Boolean(options.openSend), connector: connectorOn, agentSigning: Boolean(readerSigning), demo: options.demo, sample: sampleDoc(today()) });
   const PUBLIC = { "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" };
   const schemaFile = (assets ? Promise.resolve(assets.schema) : readFile(new URL(import.meta.resolve("@yesdoc/schema/yesdoc.schema.json")), "utf8")).then((text) =>
     JSON.stringify({ ...JSON.parse(text), $id: SCHEMA_ID }, null, 2),
   );
   const json = (ctx: Ctx, status: number, body: unknown) => send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body, null, 2));
   const hashOf = (token: string) => createHash("sha256").update(token).digest("hex");
-  const confirming = new Set<string>();
   const previewOf = (input: DocInput) => previewDoc({ ...input, id: "waiting" });
 
   /** A posted document as the service takes it, or the problems with it. The id is the document's address, which the service sets. */
@@ -2336,15 +2380,38 @@ export function createApp(options: AppOptions) {
   }
 
   /** Makes the document from a send the sender owns, files it under their account, and emails the link. */
-  async function deliverOpenSend(input: DocInput, senderEmail: string, how: string): Promise<{ docId: string; mailed: boolean }> {
+  async function deliverOpenSend(sends: WaitingSends, confirmHash: string, input: DocInput, senderEmail: string, how: string): Promise<{ docId: string; mailed: boolean }> {
     const sender = normalEmail(senderEmail);
     const owner = options.accounts ? (await options.accounts.ensure({ id: randomBytes(16).toString("base64url"), email: sender, createdAt: now().toISOString() })).id : OWNER;
     // A first send already wears the sender's brand, pulled from their email's website.
     if (options.accounts) await autoBrand(owner, sender, 3500);
-    const { docId } = await service.create(await stamp(input, owner), how);
+    // The confirmation secret identifies one agreement across retries and server instances.
+    // Neither the status token nor the public agreement link reveals that secret.
+    const docId = createHash("sha256").update(`yesdoc-open-send:${confirmHash}`).digest().subarray(0, 16).toString("base64url");
+    try {
+      await service.create(await stamp(input, owner), how, docId);
+    } catch (error) {
+      // A first request may already have created the document, even if it stopped before filing it.
+      if (!(error instanceof LogConflict)) throw error;
+    }
     await docs.add(docId, now().toISOString(), owner);
-    const mailed = toSelf(input, senderEmail) ? await mailOwnCopy((await service.doc(docId)).doc, docId) : await mailLink((await service.doc(docId)).doc, docId);
-    return { docId, mailed };
+    if (!(await sends.sent(confirmHash, docId))) {
+      const existing = await sends.byConfirm(confirmHash);
+      if (!existing?.docId) throw new HttpError(410, "This confirmation expired. Ask for a new agreement link.");
+      return { docId: existing.docId, mailed: existing.mailed === true };
+    }
+    return { docId, mailed: await notifyOpenSend(sends, confirmHash, docId, senderEmail) };
+  }
+
+  async function notifyOpenSend(sends: WaitingSends, hash: string, docId: string, senderEmail: string): Promise<boolean> {
+    const { doc, state } = await service.doc(docId);
+    if (state.rev !== 1 || state.signed) throw new HttpError(409, "This agreement has moved on. Open its current link to see where it stands.");
+    const at = now();
+    const until = new Date(at.getTime() + 5 * 60_000).toISOString();
+    if (!(await sends.claimMail(hash, at.toISOString(), until))) return (await sends.byConfirm(hash))?.mailed === true;
+    const mailed = toSelf(doc, senderEmail) ? await mailOwnCopy(doc, docId) : await mailLink(doc, docId);
+    await sends.recordMail(hash, until, mailed);
+    return mailed;
   }
 
   /** A send to yourself goes out at once: the only inbox it reaches is the one it names as the sender, so that email is the proof. */
@@ -2353,8 +2420,7 @@ export function createApp(options: AppOptions) {
     const confirmToken = randomBytes(16).toString("base64url");
     const at = now();
     await sends.add({ statusHash: hashOf(statusToken), confirmHash: hashOf(confirmToken), input: JSON.stringify(input), senderEmail, createdAt: at.toISOString(), expiresAt: new Date(at.getTime() + OPEN_SEND_HOURS * HOUR).toISOString() });
-    const { docId, mailed } = await deliverOpenSend(input, senderEmail, how);
-    await sends.sent(hashOf(confirmToken), docId);
+    const { docId, mailed } = await deliverOpenSend(sends, hashOf(confirmToken), input, senderEmail, how);
     return { docId, statusToken, mailed };
   }
 
@@ -2390,6 +2456,7 @@ export function createApp(options: AppOptions) {
       const sent = await sendToSelf(sends, input, senderEmail, "Sent from an assistant to the sender's own address");
       return json(ctx, 201, {
         status: "sent",
+        mailed: sent.mailed,
         page: linkOf(sent.docId),
         data: `${linkOf(sent.docId)}/doc.json`,
         statusUrl: `${publicUrl}/api/send/${sent.statusToken}`,
@@ -2405,6 +2472,9 @@ export function createApp(options: AppOptions) {
     const expiresAt = new Date(at.getTime() + OPEN_SEND_HOURS * HOUR).toISOString();
     const confirmUrl = `${publicUrl}/confirm/${confirmToken}`;
     const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+    if (!options.links && !options.demo) return json(ctx, 503, { error: "This install cannot email the sender, so it cannot take this send." });
+    // A confirmation must already be readable when its email arrives.
+    await sends.add({ statusHash: hashOf(statusToken), confirmHash: hashOf(confirmToken), input: JSON.stringify(input), senderEmail, createdAt: at.toISOString(), expiresAt });
     if (options.links) {
       try {
         await options.links.mailer.send({
@@ -2428,15 +2498,7 @@ export function createApp(options: AppOptions) {
         log(`A confirmation email could not be sent: ${(error as Error)?.message ?? error}`);
         return json(ctx, 502, { error: "The confirmation email could not be sent. Try again in a moment." });
       }
-    } else if (!options.demo) return json(ctx, 503, { error: "This install cannot email the sender, so it cannot take this send." });
-    await sends.add({
-      statusHash: hashOf(statusToken),
-      confirmHash: hashOf(confirmToken),
-      input: JSON.stringify(input),
-      senderEmail,
-      createdAt: at.toISOString(),
-      expiresAt,
-    });
+    }
     json(ctx, 202, {
       status: "awaiting_sender",
       confirmSentTo: maskEmail(senderEmail),
@@ -2485,10 +2547,24 @@ export function createApp(options: AppOptions) {
   async function tryPage(ctx: Ctx) {
     const sends = options.openSend?.sends;
     if (!sends) throw new HttpError(404, "This install does not take documents from outside.");
-    const render = (status: number, o: Parameters<typeof views.tryIt>[0]) => show(ctx, status, { title: "Try it on yourself", side: "public", body: views.tryIt(o) });
+    const render = (status: number, o: Parameters<typeof views.tryIt>[0]) => show(ctx, status, { title: "Try it on yourself", side: "public", body: views.tryIt({ ...o, demo: options.demo, byEmail: Boolean(options.accounts) }) });
     if (ctx.req.method !== "POST") {
+      const receipt = ctx.url.searchParams.get("sent");
+      if (receipt !== null) {
+        const waiting = await sends.byStatus(hashOf(receipt));
+        const input: DocInput | undefined = waiting?.docId ? JSON.parse(waiting.input) : undefined;
+        if (!waiting?.docId || !input || !toSelf(input, waiting.senderEmail)) throw new HttpError(404, "This sample agreement could not be found.");
+        const link = linkOf(waiting.docId);
+        return render(200, { text: "", email: waiting.senderEmail, sentTo: waiting.senderEmail, link, open: notesView.openIn(link), mailed: waiting.mailed, title: input.title });
+      }
       const given = ctx.url.searchParams.get("d") ?? "";
-      if (!given) return render(200, { text: "", email: "" });
+      if (!given) {
+        const slug = ctx.url.searchParams.get("example");
+        if (!slug) return render(200, { text: "", email: "" });
+        const example = examples(today()).find((one) => one.slug === slug);
+        if (!example) throw new HttpError(404, "This sample agreement could not be found.");
+        return render(200, { text: JSON.stringify(example.doc), email: "", ready: example.doc });
+      }
       const read_ = docFromText(given);
       const named = "posted" in read_ ? (read_.posted as { from?: { email?: unknown } } | null)?.from?.email : undefined;
       const email = typeof named === "string" ? named : "";
@@ -2498,19 +2574,20 @@ export function createApp(options: AppOptions) {
     const fields = await form(ctx);
     const text = fields.get("document") ?? "";
     const email = normalEmail(fields.get("email") ?? "");
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return render(400, { text, email, error: "Enter your email address. The agreement is sent there for you to sign." });
     const read_ = docFromText(text);
     if ("problem" in read_) return render(400, { text, email, error: read_.problem });
-    const checked = forSelf(read_.posted, email);
+    const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+    const checked = forSelf(read_.posted, emailValid ? email : "you@example.com");
+    if (!emailValid) return render(400, { text, email, ready: "input" in checked ? checked.input : undefined, error: "Enter your email address to try this agreement." });
     if ("problems" in checked) return render(400, { text, email, problems: checked.problems });
-    if (!(await openSendRoom(sends, email))) return render(429, { text, email, error: "Too many tries from this address in the last hour. Wait a while, then try again." });
+    if (!(await openSendRoom(sends, email))) return render(429, { text, email, ready: checked.input, error: "Too many tries from this address in the last hour. Wait a while, then try again." });
     const sent = await sendToSelf(sends, checked.input, email, "Made on the try page and sent to the sender's own address");
-    render(200, { text: "", email, sentTo: email, link: linkOf(sent.docId), open: notesView.openIn(linkOf(sent.docId)), mailed: sent.mailed, title: checked.input.title });
+    return redirect(ctx, `/try?sent=${sent.statusToken}`);
   }
 
   async function openSendStatus(ctx: Ctx, token: string) {
     const waiting = await options.openSend?.sends.byStatus(hashOf(token));
-    if (waiting?.docId) return json(ctx, 200, { status: "sent", page: linkOf(waiting.docId), data: `${linkOf(waiting.docId)}/doc.json` });
+    if (waiting?.docId) return json(ctx, 200, { status: "sent", mailed: waiting.mailed ?? null, page: linkOf(waiting.docId), data: `${linkOf(waiting.docId)}/doc.json` });
     if (!waiting || waiting.expiresAt < now().toISOString())
       return json(ctx, 404, { status: "gone", error: "There is no send waiting here. It may have run out before the sender confirmed it." });
     json(ctx, 200, { status: "awaiting_sender", confirmSentTo: maskEmail(waiting.senderEmail), expiresAt: waiting.expiresAt });
@@ -2525,23 +2602,19 @@ export function createApp(options: AppOptions) {
       throw new HttpError(404, "There is nothing to confirm at this address. The link may have run out: ask for the document to be written again.");
     const input = JSON.parse(waiting.input) as DocInput;
     if (waiting.docId) {
-      if (press) return redirect(ctx, `/confirm/${token}`);
-      return show(ctx, 200, { title: `Sent: ${input.title}`, side: "public", body: views.confirmSent({ input, link: linkOf(waiting.docId), mails: Boolean(options.links) }) });
+      const canRetry = Boolean(options.links) && !waiting.mailed && waiting.expiresAt > now().toISOString();
+      if (press) {
+        if (canRetry && (await form(ctx)).get("retryEmail") === "1") await notifyOpenSend(sends, hash, waiting.docId, waiting.senderEmail);
+        return redirect(ctx, `/confirm/${token}`);
+      }
+      return show(ctx, 200, { title: `Agreement: ${input.title}`, side: "public", body: views.confirmSent({ input, link: linkOf(waiting.docId), mailed: waiting.mailed, canRetry, pending: Boolean(waiting.mailUntil && waiting.mailUntil > now().toISOString()) }) });
     }
     if (!press) {
       const { shown } = previewOf(input);
       return show(ctx, 200, { title: `Send ${input.title}?`, side: "public", body: views.confirmSend({ input, token, totalCents: shown.totalCents, priced: input.parts.some((part) => part.kind === "lines") }) });
     }
     await form(ctx);
-    if (confirming.has(hash)) return redirect(ctx, `/confirm/${token}`);
-    confirming.add(hash);
-    try {
-      // With accounts on, the document belongs to its sender: signing in with that address finds it.
-      const { docId } = await deliverOpenSend(input, waiting.senderEmail, "Sent from an assistant and confirmed by the sender by email");
-      await sends.sent(hash, docId);
-    } finally {
-      confirming.delete(hash);
-    }
+    await deliverOpenSend(sends, hash, input, waiting.senderEmail, "Sent from an assistant and confirmed by the sender by email");
     redirect(ctx, `/confirm/${token}`);
   }
 
@@ -2774,14 +2847,14 @@ export function createApp(options: AppOptions) {
       if ((m = at(`/business/d/(${DOC_ID})(?:/.*)?`)) && (await docs.ownerOf(m[1]!)) !== ctx.account) throw new HttpError(404, "There is no such page.");
       if (path === "/business" && method === "GET") return list(ctx);
       if (path === "/business/build" && method === "POST") return startBuild(ctx);
-      if (path === "/business/build" && method === "GET") return show(ctx, 200, { title: "New agreement", side: "business", body: views.buildStart({ mcpUrl: oauth?.resource ?? (connectorOn ? `${publicUrl}/mcp` : undefined), studio: Boolean(options.assistant) }) });
+      if (path === "/business/build" && method === "GET") return show(ctx, 200, { title: "New agreement", side: "business", body: views.buildStart(buildOptions) });
       if ((m = at(`/business/build/(${DOC_ID})`)) && method === "GET") return buildPage(ctx, m[1]!);
       if ((m = at(`/business/build/(${DOC_ID})/say`)) && method === "POST") return sayToBuild(ctx, m[1]!);
       if ((m = at(`/business/build/(${DOC_ID})/sketch`)) && method === "POST") return sketchBuild(ctx, m[1]!);
       if ((m = at(`/business/build/(${DOC_ID})/propose`)) && method === "POST") return proposeBuilt(ctx, m[1]!);
       if (path === "/business/new") {
         if (method === "POST") return createDoc(ctx);
-        // The proposal form and raw parts are kept for installs and tests that use them, but nothing links here: every way to build is a live draft.
+        // A host without a studio offers the proposal form as its browser editor.
         if (url.searchParams.has("parts")) return partsPage(ctx, 200, asJson(sampleDoc(today())));
         if (url.searchParams.has("form")) return draftPage(ctx, 200, url.searchParams.has("sample") ? sampleFields(today()) : await startFields(ctx.account!));
         return redirect(ctx, "/business/build");

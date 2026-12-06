@@ -52,6 +52,80 @@ async function start(t: { after(fn: () => unknown): void }) {
 const booking = (): DocInput => examples("2026-12-01").find((example) => example.slug === "photography-booking")!.doc as DocInput;
 const part = (view: any, id: string) => view.parts.find((one: any) => one.id === id);
 
+test("on a phone, changes update the terms, a failed refresh can be retried, and the recipient can sign", async (t) => {
+  let chromium;
+  try {
+    const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
+    ({ chromium } = found.default ?? found);
+  } catch {
+    return t.skip("no browser here");
+  }
+  const { base, send, mailer, service } = await start(t);
+  const doc = booking();
+  doc.parts.push(
+    { kind: "ladder", id: "refunds", from: "wedding-date", rungs: [{ id: "early", before: 30, percent: 100 }, { id: "late", before: 0, percent: 0 }] },
+    { kind: "term", id: "term", months: 12, starts: { field: "wedding-date", days: 0 }, renews: true, noticeDays: 30 },
+  );
+  const id = await send(doc);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await page.goto(`${base}/d/${id}`);
+  const date = page.getByLabel("What is the wedding date?", { exact: true });
+  await date.fill("2027-06-12");
+  await date.blur();
+  await page.locator("#s-refunds").getByText("2027-05-13").waitFor();
+  await page.locator("#s-term").getByText("2028-06-11").waitFor();
+
+  const refreshUrl = `**/d/${id}?*`;
+  await page.route(refreshUrl, (route: any) => route.abort());
+  await date.fill("2027-07-14");
+  await date.blur();
+  const retry = page.getByRole("button", { name: "Refresh agreement" });
+  await retry.waitFor();
+  assert.equal(await date.inputValue(), "2027-07-14");
+  await page.unroute(refreshUrl);
+  await retry.click();
+  await page.locator("#s-refunds").getByText("2027-06-14").waitFor();
+  await page.locator("#s-term").getByText("2028-07-13").waitFor();
+  await page.locator("#s-payments").getByText("2027-06-30").waitFor();
+  await page.getByLabel("Where is it?", { exact: true }).fill("The Old Mill");
+  await page.getByLabel("We have read the cancellation terms.", { exact: true }).check();
+  await page.getByRole("button", { name: "Continue to sign" }).click();
+  const frozenPdf = page.getByRole("link", { name: "Open the PDF before signing" });
+  await frozenPdf.waitFor();
+  assert.equal(await frozenPdf.getAttribute("href"), `/d/${id}/v/1.pdf`);
+  assert.equal((await page.request.get(`${base}${await frozenPdf.getAttribute("href")}`)).headers()["content-type"], "application/pdf");
+  await page.getByRole("button", { name: "Send me a code" }).click();
+  const code = /\b(\d{6})\b/.exec(mailer.sent.at(-1)!.text)![1]!;
+  await page.getByLabel("Code", { exact: true }).fill(code === "000000" ? "111111" : "000000");
+  await page.getByLabel("Your full name").fill("Alex Kim");
+  const agree = page.locator('input[name="agree"]');
+  const sign = page.getByRole("button", { name: "Sign", exact: true });
+  await agree.check();
+  await sign.click();
+  await page.locator("#pad-warning").waitFor();
+  const pad = page.locator("canvas[data-pad]");
+  await pad.scrollIntoViewIfNeeded();
+  const box = await pad.boundingBox();
+  await page.mouse.move(box.x + 15, box.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 60, box.y + 40, { steps: 5 });
+  await page.mouse.up();
+  await page.locator("#pad-warning").waitFor({ state: "hidden" });
+  await sign.click();
+  await page.locator("#sign .notice.error:focus").waitFor();
+  assert.equal(await page.getByLabel("Your full name").inputValue(), "Alex Kim");
+  assert.ok(JSON.parse(await page.locator('input[name="mark"]').inputValue())[0].length >= 2);
+  await page.getByLabel("Code", { exact: true }).fill(code);
+  await agree.check();
+  await sign.click();
+  const download = page.getByRole("link", { name: "Download the sealed PDF" });
+  await download.waitFor();
+  assert.equal(await download.getAttribute("href"), `/d/${id}/signed/1.pdf?download=1`);
+  assert.equal((await service.state(id)).status, "signed");
+});
+
 test("the reader's connector offers the agreement as a page the host can draw", async (t) => {
   const { rpc, base } = await start(t);
   const init = (await rpc("initialize", { protocolVersion: "2025-06-18" })).result;
@@ -238,6 +312,8 @@ test("the person signs in the card, with a pass the model is never given and a c
   const begun = (await tool("card_start_signing", { link, pass, rev: 1, answers })).structuredContent;
   assert.equal(begun.signing.n, 1);
   assert.match(begun.signing.consent, /agree/i);
+  assert.equal(begun.signing.pdf, `${link}/v/1.pdf`);
+  assert.equal(part(begun.signing.view, "venue").value, ANSWERED.field.venue);
   assert.equal((await service.state(id)).status, "frozen");
 
   const sent = (await tool("card_send_code", { link, pass, n: 1 })).structuredContent;
@@ -309,6 +385,23 @@ test("in a browser, the page draws the agreement, asks the host for new totals o
   await app.locator('input[name="field.wedding-date"]').blur();
   await app.getByText("2027-05-29").waitFor();
   assert.match(await app.locator(".totals .total").innerText(), /\$2,950\.00/);
+  // Both edits happen before the host replies to either. The latest total
+  // and handoff link must include both changes.
+  await app.locator("#root").evaluate((root: HTMLElement) => {
+    root.querySelector<HTMLInputElement>('input[name="on.extra-hours"]')!.click();
+    const quantity = root.querySelector<HTMLInputElement>('input[name="qty.extra-hours"]')!;
+    quantity.value = "2";
+    quantity.dispatchEvent(new Event("change", { bubbles: true }));
+    // The next field is still being typed when the quantity's preview arrives.
+    const venue = root.querySelector<HTMLInputElement>('input[name="field.venue"]')!;
+    venue.focus();
+    venue.value = "A new venue";
+    venue.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await app.locator("#root:not(.busy)").waitFor();
+  assert.equal(await app.getByLabel("Where is it?").inputValue(), "A new venue");
+  await app.getByLabel("Where is it?").blur();
+  await app.locator(".totals .total").filter({ hasText: "$3,650.00" }).waitFor();
   const calls = await page.evaluate(() => (window as any).calls);
   assert.ok(calls.every((call: any) => call.name === "try_answers" && call.arguments.link === link));
 
@@ -324,9 +417,12 @@ test("in a browser, the page draws the agreement, asks the host for new totals o
   assert.equal(sign.searchParams.get("on.album"), "1");
   assert.equal(sign.searchParams.get("group.Coverage"), "pkg-half");
   assert.equal(sign.searchParams.get("field.wedding-date"), "2027-06-12");
+  assert.equal(sign.searchParams.get("field.venue"), "A new venue");
+  assert.equal(sign.searchParams.get("on.extra-hours"), "1");
+  assert.equal(sign.searchParams.get("qty.extra-hours"), "2");
 });
 
-test("in a browser, the person ticks, draws, types the emailed code and signs without leaving the card", async (t) => {
+test("in a browser, a second signer reviews the first signer's frozen terms and signs them in the card", async (t) => {
   let chromium;
   try {
     const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
@@ -335,10 +431,19 @@ test("in a browser, the person ticks, draws, types the emailed code and signs wi
     return t.skip("no browser here");
   }
   const { send, tool, base, service, mailer } = await start(t);
-  const id = await send(booking());
+  const doc = booking();
+  doc.signers.push({ id: "s2", name: "Jules Park", email: "jules@example.com" });
+  const id = await send(doc);
   const link = `${base}/d/${id}`;
   // The host hands the card the whole result, pass and all.
   const first = await tool("try_answers", { link, answers: ANSWERED });
+  const otherAnswers = { ...ANSWERED, field: { ...ANSWERED.field, venue: "The Lakeside Hall" }, ack: { "ack-cancel": true } };
+  const other = await tool("try_answers", { link, answers: otherAnswers });
+  const pass = other._meta["yesdoc/pass"];
+  await tool("card_start_signing", { link, pass, rev: 1, answers: otherAnswers });
+  const request = (await tool("card_send_code", { link, pass, n: 1, signer: "s2" })).structuredContent;
+  const otherCode = /^\s{4}(\d{6})$/m.exec(mailer.sent.at(-1)!.text)![1]!;
+  assert.ok((await tool("card_sign", { link, pass, challenge: request.challenge, code: otherCode, name: "Jules Park", mark: MARK, agree: true })).structuredContent.signed);
 
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -368,7 +473,16 @@ test("in a browser, the person ticks, draws, types the emailed code and signs wi
   assert.equal(await start_.isDisabled(), true);
   await app.locator('input[name="ack.ack-cancel"]').check();
   await app.getByRole("button", { name: "Sign here" }).click();
+  await app.getByText(/Another signer has signed this version/).waitFor();
+  assert.equal(await app.getByLabel("Where is it?").inputValue(), "The Lakeside Hall");
+  assert.equal(await app.getByLabel("Where is it?").isDisabled(), true);
+  assert.equal(await app.locator('input[name="ack.ack-cancel"]').isChecked(), false);
+  assert.equal(await app.locator('input[name="agree"]').count(), 0);
+  await app.locator('input[name="ack.ack-cancel"]').check();
+  await start_.click();
   await app.getByRole("button", { name: "Email me a code" }).waitFor();
+  await app.getByRole("button", { name: "Review PDF · version 1" }).click();
+  await page.waitForFunction(() => (window as any).opened.length === 1);
   await app.locator('input[name="agree"]').check();
   await app.locator('input[name="name"]').fill("Alex Kim");
   const box = (await app.locator("canvas.pad").boundingBox())!;
@@ -377,8 +491,12 @@ test("in a browser, the person ticks, draws, types the emailed code and signs wi
   await page.mouse.move(box.x + 120, box.y + 20, { steps: 5 });
   await page.mouse.move(box.x + 240, box.y + box.height - 20, { steps: 5 });
   await page.mouse.up();
-  await app.getByRole("button", { name: "Email me a code" }).click();
+  await app.getByRole("button", { name: "Email me a code" }).evaluate((button: HTMLButtonElement) => {
+    button.click();
+    button.click();
+  });
   await app.locator('input[name="code"]').waitFor();
+  assert.equal(mailer.sent.filter((mail) => mail.subject.includes("code")).length, 2);
   // What was typed and drawn is still there after the code is sent.
   assert.equal(await app.locator('input[name="name"]').inputValue(), "Alex Kim");
   if (process.env.YESDOC_SHOT) await page.screenshot({ path: `${process.env.YESDOC_SHOT}/8-sign-in-the-card.png`, clip: { x: 0, y: 0, width: 720, height: 1500 } });
@@ -396,7 +514,7 @@ test("in a browser, the person ticks, draws, types the emailed code and signs wi
   assert.equal(told.length, 1);
   // The card reached the server itself: the host passed nothing on.
   assert.deepEqual(await page.evaluate(() => (window as any).calls), []);
-  assert.deepEqual(await page.evaluate(() => (window as any).opened), []);
+  assert.deepEqual(await page.evaluate(() => (window as any).opened), [`${link}/v/1.pdf`]);
 });
 
 test("in a browser, a card that cannot reach the server says so instead of sitting still", async (t) => {

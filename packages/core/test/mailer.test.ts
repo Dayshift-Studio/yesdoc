@@ -156,10 +156,11 @@ test("SMTP failures are MailErrors: a refused recipient, no server, no encryptio
   // The port is free again, so nothing answers.
   await assert.rejects(smtpMailer({ url: `smtp://127.0.0.1:${refusing.port}`, timeoutMs: 2000 }).send(mail), isMailError(/failed/));
 
-  // A server that is not this machine must offer STARTTLS, or nothing is sent.
-  const plain = await smtpServer({ host: "127.0.0.2" });
+  // Use an IPv4-mapped address to exercise the ordinary host policy while connecting
+  // to the local fixture. This also works on machines with only one loopback alias.
+  const plain = await smtpServer();
   try {
-    await assert.rejects(smtpMailer({ url: `smtp://127.0.0.2:${plain.port}`, timeoutMs: 2000 }).send(mail), isMailError(/STARTTLS/i));
+    await assert.rejects(smtpMailer({ url: `smtp://[::ffff:127.0.0.1]:${plain.port}`, timeoutMs: 2000 }).send(mail), isMailError(/STARTTLS/i));
     assert.equal(plain.got.length, 0);
   } finally {
     await plain.close();

@@ -211,11 +211,13 @@ copy?.addEventListener("click", async () => {
 // server, which works them out for a sample booking and keeps nothing.
 const tour = document.querySelector("[data-tour]");
 if (tour) {
+  const fallback = document.querySelector("[data-tour-fallback]");
   let signingAnswers = {};
   let engaged = false;
   const toCard = (message) => tour.contentWindow?.postMessage({ jsonrpc: "2.0", ...message }, location.origin);
   const post = async (path, body) => {
     const reply = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+    if (!reply.ok) throw new Error("The sample agreement could not be loaded.");
     return reply.json();
   };
   window.addEventListener("message", async (event) => {
@@ -224,7 +226,18 @@ if (tour) {
     if (!message || message.jsonrpc !== "2.0") return;
     const { id, method, params = {} } = message;
     if (method === "ui/initialize") return toCard({ id, result: { protocolVersion: "2026-01-26", hostInfo: { name: "yesdoc front page", version: "1" }, hostCapabilities: {}, hostContext: { theme: "light" } } });
-    if (method === "ui/notifications/initialized") return toCard({ method: "ui/notifications/tool-result", params: await post("/tour/start") });
+    if (method === "ui/notifications/initialized") {
+      try {
+        const result = await post("/tour/start");
+        tour.hidden = false;
+        fallback.hidden = true;
+        toCard({ method: "ui/notifications/tool-result", params: result });
+      } catch {
+        tour.hidden = true;
+        fallback.hidden = false;
+      }
+      return;
+    }
     if (method === "ui/notifications/size-changed") {
       const height = Math.round(Number(params.height));
       if (!(height > 0)) return;
@@ -244,7 +257,12 @@ if (tour) {
       const args = { ...(params.arguments || {}) };
       if (params.name === "card_start_signing") signingAnswers = args.answers || {};
       if (params.name === "card_sign") args.answers = signingAnswers;
-      return toCard({ id, result: await post("/tour/call", { name: params.name, arguments: args }) });
+      try {
+        toCard({ id, result: await post("/tour/call", { name: params.name, arguments: args }) });
+      } catch {
+        toCard({ id, error: { code: -32603, message: "The sample agreement could not be reached. Try again." } });
+      }
+      return;
     }
     if (method === "ui/open-link") {
       const url = String(params.url || "");

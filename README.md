@@ -1,10 +1,8 @@
 # yesdoc
 
-**The living agreement for the agent economy.**
+Send your client a quote, proposal or booking as one link. They can choose options, check the total and sign. Both sides can download a sealed PDF and verify it independently.
 
-Send a link, not a PDF. A live document your customer can read, adjust and sign, sealed as a PDF anyone can verify.
-
-> Early work. Nothing here is ready to use yet. See [docs/product.md](docs/product.md) for what it is and [docs/plan.md](docs/plan.md) for the build plan.
+[Try YesDoc](https://yesdoc.dev) · [How it works](docs/product.md) · [Hosting](docs/hosting.md)
 
 ## How it works
 
@@ -40,7 +38,8 @@ Send a link, not a PDF. A live document your customer can read, adjust and sign,
 Node 22.18 or newer runs the TypeScript directly.
 
 ```sh
-npm install
+npm ci
+npm run typecheck
 npm test
 ```
 
@@ -51,10 +50,12 @@ The seal key is made on first use at `~/.yesdoc/seal.pem`, outside the repo. Set
 ## Try it
 
 ```sh
-YESDOC_DEMO_SHOW_CODE=1 npm run demo
+YESDOC_DEMO_SHOW_CODE=1 YESDOC_OPEN_SEND=1 npm run demo
 ```
 
-Open http://localhost:8787/business and sign in with the business key the server prints. "Fill in a sample" gives you a proposal to send, and "Write it as parts" gives you a document with questions, fields and a statement to tick, written the way an agent would write it. Open the signer's link in another window to pick, sign and download the sealed PDF, then drop that PDF on the check page.
+Open [the local homepage](http://localhost:8787) and choose **Send yourself one**. Enter a test address, open the sample agreement, choose the options and sign using the code shown on screen. Download the signed PDF and open it on [the local check page](http://localhost:8787/check).
+
+To try the sender's side, open [Agreements](http://localhost:8787/business) and sign in with the business key printed at startup. Use **Write a proposal** to enter your own client details and pricing, or open the sample to preview a listing proposal.
 
 Demo mode shows codes on screen, and says on every page and signature page that it proves nothing. With a mailer set (below), codes and the signer's link go out by email instead, and the server refuses to start with neither.
 

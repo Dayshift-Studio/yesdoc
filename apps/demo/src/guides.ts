@@ -70,8 +70,8 @@ function shared({ publicUrl, openSend, connector }: SiteFacts, reader: string): 
         "Both of you get a sealed PDF of exactly what was signed. The same link then carries any change order, invoice and receipt.",
       ]
     : [
-        `Sign in at ${publicUrl}/business and choose New document.`,
-        "Write the agreement, or have your assistant write it as parts and paste it in.",
+        `Sign in at ${publicUrl}/business and choose New agreement.`,
+        "Open the sample agreement, or choose an available drafting option to start your own.",
         `Send it. Your ${reader} opens one link, makes the choices you left to them, and signs with a one-time code sent to their email.`,
         "Both of you get a sealed PDF of exactly what was signed. The same link then carries any change order, invoice and receipt.",
       ];
@@ -86,7 +86,7 @@ function shared({ publicUrl, openSend, connector }: SiteFacts, reader: string): 
     },
     {
       q: "Does the assistant send things on its own?",
-      a: "No. The assistant writes the agreement. A person confirms before anything reaches the signer, and only the signer can sign.",
+      a: `You can review and send the agreement on the page.${connector ? " You can also tell your connected assistant to send it after it reads back the recipient and total." : ""}`,
     },
     {
       q: "What do I keep as proof?",
@@ -264,6 +264,7 @@ ${
     : ""
 }
 <ul>${guide.asks.map((ask) => html`<li>${ask}</li>`)}</ul>
+${facts.openSend && guide.example ? html`<p><a href="/try?example=${guide.slug}">Try this agreement with your own email</a></p>` : ""}
 <h2>Steps</h2>
 <ol>${guide.steps.map((step) => html`<li>${step}</li>`)}</ol>
 ${

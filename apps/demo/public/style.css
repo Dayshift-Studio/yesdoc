@@ -255,7 +255,7 @@ fieldset.line .check { margin: 0 0 1.45rem; font-size: .9rem; }
   cursor: crosshair;
 }
 .pad.drawn { border-style: solid; }
-.pad.missing { border-color: var(--warn); }
+.pad[aria-invalid="true"] { border-color: var(--warn); }
 .agree { margin: .4rem 0 1.1rem; padding: .9rem; background: var(--bg); border-radius: 8px; font-weight: 500; }
 
 /* The check page */
@@ -411,6 +411,7 @@ dl.facts dd { margin: 0; }
 .item.left-off .amount { color: #9a978f; font-weight: 400; }
 .sign-here { margin-top: 2rem; padding-top: 1.4rem; border-top: 2px solid var(--ink); }
 .sign-here form { margin: .8rem 0; }
+.version-pdf { display: block; width: 100%; height: clamp(20rem, 55vh, 42rem); border: 1px solid #ccc; }
 .signed-by { margin-top: 2rem; }
 .signed-by p { margin: 0; }
 .signed-by .sig { font: 400 3.2rem/1 "Signature", cursive; color: #1d2f8f; border-bottom: 1.5px solid var(--ink); width: min(100%, 16rem); padding: .4rem .3rem 0; margin-bottom: .45rem; }
@@ -465,7 +466,7 @@ dl.facts dd { margin: 0; }
 .compare legend { font-weight: 600; margin-bottom: .5rem; }
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .75rem; }
 .card-pick { display: flex; flex-direction: column; gap: .35rem; border: 1px solid var(--line); border-radius: 10px; padding: .8rem .9rem; background: var(--paper); cursor: pointer; }
-.card-pick:has(input:checked), .card-pick.picked { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.card-pick:has(input:checked) { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
 .card-pick .card-top { display: flex; gap: .45rem; align-items: baseline; font-weight: 600; }
 .card-pick .amount { font-size: 1.15rem; font-weight: 700; text-align: left; }
 .card-pick .amount.off { color: var(--soft); text-decoration: none; }

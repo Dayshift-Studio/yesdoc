@@ -14,4 +14,11 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y poppler-utils
       - run: npm ci
       - run: npm run typecheck
+      - name: Install Chromium for browser workflow tests
+        run: |
+          npm install --prefix "$RUNNER_TEMP/yesdoc-browser" --no-audit --no-fund playwright@1.65.0
+          "$RUNNER_TEMP/yesdoc-browser/node_modules/.bin/playwright" install --with-deps chromium
+          echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/yesdoc-browser/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
+          node -e 'console.log("CHROME=" + require(process.argv[1]).chromium.executablePath())' "$RUNNER_TEMP/yesdoc-browser/node_modules/playwright" >> "$GITHUB_ENV"
       - run: npm test
+      - run: npm run build --workspace @yesdoc/cloud

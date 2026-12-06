@@ -24,6 +24,8 @@ export type Draft = {
   at: string;
   /** The proposal it became, once it went for review. */
   proposalId?: string;
+  /** The draft revision that was linked to this proposal, before the link itself advanced rev. */
+  proposedFromRev?: number;
   /** The agreement already sent that this draft changes: proposing it makes a revision, or a change order once signed. */
   revises?: { docId: string; baseRev: number; title: string };
   /** The conversation it was built in, when it was built in YesDoc's own chat. */

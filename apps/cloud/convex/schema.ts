@@ -77,9 +77,12 @@ export default defineSchema({
     createdAt: v.string(),
     expiresAt: v.string(),
     docId: v.optional(v.string()),
+    mailed: v.optional(v.boolean()),
+    mailUntil: v.optional(v.string()),
   })
     .index("by_status", ["statusHash"])
     .index("by_confirm", ["confirmHash"])
+    .index("by_doc_expiry", ["docId", "expiresAt"])
     .index("by_created", ["createdAt"])
     .index("by_sender", ["senderEmail", "createdAt"]),
   /** Notes a reader's own assistant left for them. Found only by the hash of the reader's private key. */

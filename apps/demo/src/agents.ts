@@ -39,7 +39,7 @@ ${
 
 Make them a short test agreement for their own kind of work, and send it to them so they can open it, answer it and sign it themselves. Ask what they do and their email, then:
 
-- If you can make HTTP requests, \`POST ${publicUrl}/api/send\` with \`from.email\` and every signer's \`email\` set to their address. A send to the sender's own address goes out at once: the answer is \`201\` with the \`page\` link, and the email is already in their inbox. See [/agents.md](${publicUrl}/agents.md#send-it).
+- If you can make HTTP requests, \`POST ${publicUrl}/api/send\` with \`from.email\` and every signer's \`email\` set to their address. A send to the sender's own address goes out at once: the answer is \`201\` with the \`page\` link, and a \`mailed\` field telling you whether the mailer accepted the link. Give them the page link if email is unavailable. See [/agents.md](${publicUrl}/agents.md#send-it).
 - Then tell them to be the client: open the email, open the link in a new chat with their AI (the email has Open in Claude and Open in ChatGPT links), and sign it with the code emailed to them. Afterwards they can sign in at ${publicUrl}/business to see the sender's side.
 - If you can only write text (in a chat with no way to post), give them this link to open: \`${publicUrl}/try?d=\` followed by the document's JSON, URL-encoded. Or give them the JSON in a code block and the link ${publicUrl}/try to paste it into. They add their email there and it reaches only them.
 
@@ -90,7 +90,7 @@ Content-Type: application/json
 
 Nothing has gone to the signer yet. yesdoc emailed the sender a link, and the document is sent when they open it and press **Send it**. Tell the person to check that inbox. This step is what stands in for an account: it shows the sender owns the address the document says it is from.
 
-\`GET statusUrl\` answers \`{ "status": "awaiting_sender" }\` until then, and after it \`{ "status": "sent", "page": "${publicUrl}/d/<id>", "data": "${publicUrl}/d/<id>/doc.json" }\`. Give the person the \`page\` link. The signer is emailed the same link.
+\`GET statusUrl\` answers \`{ "status": "awaiting_sender" }\` until then, and after it \`{ "status": "sent", "page": "${publicUrl}/d/<id>", "data": "${publicUrl}/d/<id>/doc.json" }\`. Give the person the \`page\` link. The response also includes \`mailed\`. True means the mailer accepted every signer’s link, false means delivery was unavailable or incomplete, and null means delivery is unconfirmed.
 
 If the document has something to fix, the answer is \`400\` with every problem and where it is. Fix them and post again:
 
@@ -98,7 +98,7 @@ If the document has something to fix, the answer is \`400\` with every problem a
 { "problems": [{ "at": "parts[2].items[0].unitCents", "problem": "\\"unitCents\\" must be a whole number of cents: 24000 for $240.00." }] }
 \`\`\`
 
-**To the sender's own address.** When every signer's \`email\` is the same as \`from.email\`, there is no one else to protect, so the document goes out at once: the answer is \`201\` with \`{ "status": "sent", "page": ..., "data": ... }\`, and the sender gets one email with the link to sign it themselves. This is how a person tries yesdoc for the first time. If you can't make HTTP requests, give them \`${publicUrl}/try?d=<the document JSON, URL-encoded>\` to open instead, or the JSON and the link ${publicUrl}/try to paste it into.
+**To the sender's own address.** When every signer's \`email\` is the same as \`from.email\`, there is no one else to protect, so the document goes out at once: the answer is \`201\` with \`{ "status": "sent", "page": ..., "data": ... }\`, and \`mailed\` reports whether the mailer accepted the link. The sender can open the page directly. This is how a person tries yesdoc for the first time. If you can't make HTTP requests, give them \`${publicUrl}/try?d=<the document JSON, URL-encoded>\` to open instead, or the JSON and the link ${publicUrl}/try to paste it into.
 
 Limits: 5 sends an hour per sender address, and the confirmation link lasts 48 hours. Revising a sent document, change orders and invoices are done by the business on its own yesdoc install for now, not through this call.${
         demo ? "\n\nThis install is in demo mode: the answer also carries the confirmation link itself as `demoConfirm`, and nothing signed here proves who signed." : ""

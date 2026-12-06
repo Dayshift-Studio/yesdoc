@@ -3,10 +3,12 @@
 // until someone signed in as the business presses Send.
 
 import type { DatabaseSync } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
 
 import type { DocInput } from "@yesdoc/core";
 
 import { OWNER } from "./accounts.ts";
+import type { Draft } from "./drafts.ts";
 
 export type Proposal = {
   id: string;
@@ -23,15 +25,18 @@ export type Proposal = {
   note: string;
   at: string;
   status: "waiting" | "sent" | "dismissed";
-  /** The document it became, once sent. */
+  /** Reserved when a new send starts, then kept as the document it became. */
   sentDocId?: string;
 };
 
 export interface Proposals {
+  /** Insert once. A retry with an existing id preserves its snapshot and status. */
   add(proposal: Proposal): Promise<void>;
   get(id: string): Promise<Proposal | undefined>;
   /** Those still waiting for a person at one business, newest first. */
   waiting(limit: number, owner: string): Promise<Proposal[]>;
+  /** Atomically reserves a proposal for sending to one document, or returns its earlier reservation. */
+  reserveSend(id: string, docId: string): Promise<string | undefined>;
   /** Marks a waiting proposal sent or dismissed. False when it was already settled. */
   settle(id: string, status: "sent" | "dismissed", sentDocId?: string): Promise<boolean>;
   /** Hands every proposal still waiting for one business to another (a guest confirming its email). */
@@ -41,15 +46,28 @@ export interface Proposals {
 /** How many may wait at once, so a runaway assistant can't fill the store. */
 export const MAX_WAITING = 50;
 
+/** A linked proposal is a snapshot. Older drafts can still point at one they have since edited. */
+export function matchesDraft(draft: Draft, proposal: Proposal): boolean {
+  return (proposal.owner ?? OWNER) === draft.owner && proposal.docId === draft.revises?.docId &&
+    isDeepStrictEqual({ yesdoc: 1, parts: [], date: proposal.input.date, ...draft.input }, proposal.input);
+}
+
 export function memoryProposals(): Proposals {
   const all = new Map<string, Proposal>();
   return {
-    add: async (proposal) => void all.set(proposal.id, proposal),
+    add: async (proposal) => { if (!all.has(proposal.id)) all.set(proposal.id, proposal); },
     get: async (id) => all.get(id),
     waiting: async (limit, owner) => [...all.values()].filter((proposal) => proposal.status === "waiting" && (proposal.owner ?? OWNER) === owner).reverse().slice(0, limit),
+    async reserveSend(id, docId) {
+      const proposal = all.get(id);
+      if (!proposal || proposal.status === "dismissed") return undefined;
+      if (proposal.sentDocId) return proposal.sentDocId;
+      all.set(id, { ...proposal, sentDocId: docId });
+      return docId;
+    },
     async settle(id, status, sentDocId) {
       const proposal = all.get(id);
-      if (!proposal || proposal.status !== "waiting") return false;
+      if (!proposal || proposal.status !== "waiting" || (proposal.sentDocId && proposal.sentDocId !== sentDocId)) return false;
       all.set(id, { ...proposal, status, ...(sentDocId ? { sentDocId } : {}) });
       return true;
     },
@@ -67,7 +85,7 @@ export function sqliteProposals(db: DatabaseSync): Proposals {
   const read = (row: Record<string, unknown> | undefined) => (row ? ({ ...JSON.parse(String(row.body)), status: String(row.status) } as Proposal) : undefined);
   return {
     async add(proposal) {
-      db.prepare("INSERT INTO host_proposals (id, created_at, status, body, owner) VALUES (?, ?, ?, ?, ?)").run(proposal.id, proposal.at, proposal.status, JSON.stringify(proposal), proposal.owner ?? OWNER);
+      db.prepare("INSERT INTO host_proposals (id, created_at, status, body, owner) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING").run(proposal.id, proposal.at, proposal.status, JSON.stringify(proposal), proposal.owner ?? OWNER);
     },
     async get(id) {
       return read(db.prepare("SELECT status, body FROM host_proposals WHERE id = ?").get(id));
@@ -76,11 +94,15 @@ export function sqliteProposals(db: DatabaseSync): Proposals {
       const rows = db.prepare("SELECT status, body FROM host_proposals WHERE status = 'waiting' AND owner = ? ORDER BY created_at DESC, rowid DESC LIMIT ?").all(owner, limit);
       return rows.map((row) => read(row)!);
     },
+    async reserveSend(id, docId) {
+      const row = db.prepare(`UPDATE host_proposals SET body = json_set(body, '$.sentDocId', COALESCE(json_extract(body, '$.sentDocId'), ?))
+        WHERE id = ? AND status IN ('waiting', 'sent') RETURNING json_extract(body, '$.sentDocId') AS docId`).get(docId, id);
+      return row?.docId as string | undefined;
+    },
     async settle(id, status, sentDocId) {
-      const proposal = await this.get(id);
-      if (!proposal || proposal.status !== "waiting") return false;
-      const body = JSON.stringify({ ...proposal, status, ...(sentDocId ? { sentDocId } : {}) });
-      return db.prepare("UPDATE host_proposals SET status = ?, body = ? WHERE id = ? AND status = 'waiting'").run(status, body, id).changes > 0;
+      const patch = JSON.stringify({ status, ...(sentDocId ? { sentDocId } : {}) });
+      return db.prepare(`UPDATE host_proposals SET status = ?, body = json_patch(body, ?) WHERE id = ? AND status = 'waiting'
+        AND (json_extract(body, '$.sentDocId') IS NULL OR json_extract(body, '$.sentDocId') = ?)`).run(status, patch, id, sentDocId ?? null).changes > 0;
     },
     async reown(from, to) {
       db.prepare("UPDATE host_proposals SET owner = ?, body = json_set(body, '$.owner', ?) WHERE owner = ? AND status = 'waiting'").run(to, to, from);
