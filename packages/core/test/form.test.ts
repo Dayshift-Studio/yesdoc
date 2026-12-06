@@ -31,7 +31,7 @@ test("stamping takes away only the fields it draws in, so nothing covers a mark 
   const stamped = await stampForm(original, [{ signer: "a", kind: "signature", ...at("Buyer1Signature") }, { signer: "a", kind: "initials", ...at("Buyer1Initials") }, { signer: "b", kind: "signature", ...at("BUYER_2_SIG") }], [{ signer: "a", typedName: "Sam Rivera", signedAt: "2026-12-02T18:00:00Z", mark }]);
   const left = (await PDFDocument.load(await stamped.save())).getForm().getFields().map((field) => field.getName()).sort();
   // B hasn't signed, so their field stays for now.
-  assert.deepEqual(left, ["BUYER_2_SIG", "Buyer1_Date_Signed", "Buyer2Initials", "PurchasePrice"]);
+  assert.deepEqual(left, ["BUYER_2_SIG", "Buyer1_Date_Signed", "Buyer2Initials", "PurchasePrice", "Signature1"]);
 });
 
 test("a flat form's places come from its printed lines and labels", async () => {

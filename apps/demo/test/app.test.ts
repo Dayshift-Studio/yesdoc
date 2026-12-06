@@ -2179,6 +2179,9 @@ test("a business's brand: pulled from its website, worn by every agreement it se
   // The words are the email's own, escaped for HTML, not for a URL.
   assert.match(mail.html!, /Harbour &amp; Pine Realty/);
   assert.doesNotMatch(mail.html!, />Hello%20/);
+  // The links that start a chat read as where they go, not as long addresses.
+  assert.match(mail.html!, /<a href="https:\/\/claude\.ai\/new\?q=[^"]+"[^>]*>Open in Claude<\/a>/);
+  assert.doesNotMatch(mail.html!, /Claude: https/);
 
   const connector = async (name: string, args: unknown) =>
     ((await (await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) })).json()) as any).result;

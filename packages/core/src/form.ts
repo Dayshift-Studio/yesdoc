@@ -211,6 +211,8 @@ function fieldSpots(page: number, annotations: unknown[], x0: number, y0: number
   let last: { kind: PlaceKind; x: number; y: number; w: number; named: boolean } | undefined;
   for (const { one, x, y, w, h } of sorted) {
     if (one.fieldType !== "Sig" && one.fieldType !== "Tx") continue;
+    // A field with no area is not a place to write: a sealed PDF's own signature is one, and so are hidden fields.
+    if (w < 4 || h < 4 || one.hidden) continue;
     if (one.fieldType === "Tx" && typeof one.fieldValue === "string" && one.fieldValue.trim()) continue;
     const named = `${one.fieldName ?? ""} ${one.alternativeText ?? ""}`.trim();
     let kind = fieldKind(one.fieldType, named);
