@@ -381,12 +381,17 @@ export type BrandLook = {
   logoWide?: boolean;
   band?: string;
   onBand?: string;
+  /** The spine the agreement wears, as on the client's page: its colour, the type on it, the quieter type on it. */
+  stage?: string;
+  onStage?: string;
+  onStageSoft?: string;
 };
 
 export function brandLook(brand: Brand, base: string): BrandLook {
   const logo = brand.logo ?? brand.icon;
+  const cover = coverOf(brand);
   const art = brand.wordmark
-    ? { logo: `${base}/wordmark`, logoWide: true }
+    ? { logo: `${base}/wordmark${cover.dark ? "-on-stage" : ""}`, logoWide: true }
     : logo
       ? { logo: `${base}/${brand.logo ? "logo" : "icon"}`, logoWide: logo.w / logo.h >= 1.8 }
       : {};
@@ -399,6 +404,9 @@ export function brandLook(brand: Brand, base: string): BrandLook {
     title: titleStack(brand),
     ...art,
     ...(brand.letterhead === "band" ? { band: brand.band ?? brand.accent, onBand: textOn(brand.band ?? brand.accent) } : {}),
+    stage: cover.stage,
+    onStage: cover.onStage,
+    onStageSoft: cover.soft,
   };
 }
 

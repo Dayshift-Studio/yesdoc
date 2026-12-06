@@ -749,9 +749,11 @@ export function createApp(options: AppOptions) {
     const picture = [brand.logo, brand.icon].find((one) => one && (one.type === "image/png" || one.type === "image/jpeg"));
     const src = picture ? `${publicUrl}${brandBase(sha)}/${picture === brand.logo ? "logo" : "icon"}` : undefined;
     const wide = picture ? picture.w / picture.h >= 1.8 : false;
-    // The brand is the letterhead: its mark or name on white over one rule in its colour.
-    // A white logo needs the band it was made for.
-    const band = brand.letterhead === "band" ? (brand.band ?? brand.accent) : "#ffffff";
+    // The email opens on the brand's spine colour, as the client's page does: its mark on it, and the button in it.
+    const cover = coverOf(brand);
+    const band = cover.stage;
+    // On a light spine (a dark logo needs one), the button takes the brand's own colour instead.
+    const cta = cover.dark ? band : brand.accent;
     const face = `${brand.font?.family ? `'${brand.font.family.replace(/['"\\<>;]/g, "")}',` : ""}-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif`;
     // A wordmark is type, so mail draws it as type: each run in its colour.
     const mark = brand.wordmark;
@@ -764,7 +766,7 @@ export function createApp(options: AppOptions) {
       : `<div style="font-family:${face};font-weight:700;font-size:20px;color:${textOn(band) === "#ffffff" ? "#ffffff" : brand.ink}">${escape(brand.name)}</div>`;
     return {
       from: `"${name} via YesDoc" <${address}>`,
-      look: { band, rule: brand.accent, ink: "#15171c", face, head },
+      look: { band, rule: brand.accent, ink: "#15171c", face, head, button: { bg: cta, fg: textOn(cta) } },
     };
   }
 

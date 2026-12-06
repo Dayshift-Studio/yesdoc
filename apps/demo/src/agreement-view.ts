@@ -230,6 +230,13 @@ input[type=radio], input[type=checkbox] { accent-color: var(--hand); }
 .head { margin-bottom: 14px; }
 .head > :first-child { padding-bottom: 10px; margin-bottom: 14px; border-bottom: 1px solid currentColor; }
 .branded .head > :first-child { border-bottom: 2px solid var(--brand-accent); }
+/* The brand's spine, as on the client's page: its mark on a band of its cover colour across the card's head,
+   the main buttons in that colour, and what the client picks in the brand's colour. */
+.branded { --hand: var(--brand-accent); --hand-wash: color-mix(in srgb, var(--brand-accent) 9%, transparent); }
+.spined .head > :first-child { margin: -16px -16px 16px; padding: 14px 16px; border: 0; background: var(--spine); color: var(--on-spine); }
+.spined .head > :first-child .soft, .spined .head > p.from { color: var(--on-spine); }
+.spined.dark-spine button:not(.plain) { background: var(--spine); color: var(--on-spine); }
+.spined:not(.dark-spine) button:not(.plain) { background: var(--brand-accent); color: #fff; }
 .signed-by { margin: 4px 0 16px; padding-top: 8px; border-top: 1px solid var(--color-border-secondary, light-dark(#c9c4b6, #4a4a46)); }
 .signed-by .mark { display: block; width: 100%; max-width: 320px; aspect-ratio: 10 / 3; color: var(--color-text-primary, light-dark(#16203a, #ecebe6)); border-bottom: 1px solid currentColor; }
 .signed-by p { margin: 4px 0 0; }
@@ -915,6 +922,12 @@ const SCRIPT = `
     if (look && /^#[0-9a-f]{6}$/i.test(String(look.accent))) {
       root.classList.add("branded");
       root.style.setProperty("--brand-accent", look.accent);
+      if (/^#[0-9a-f]{6}$/i.test(String(look.stage)) && /^#[0-9a-f]{6}$/i.test(String(look.onStage))) {
+        root.classList.add("spined");
+        root.style.setProperty("--spine", look.stage);
+        root.style.setProperty("--on-spine", look.onStage);
+        if (/^#f/i.test(String(look.onStage))) root.classList.add("dark-spine");
+      }
     }
     if (look && typeof look.logo === "string" && /^https:\\/\\//.test(look.logo)) {
       var letterhead = el("div", "letterhead" + (look.band ? " band" : ""));
