@@ -75,11 +75,10 @@ export async function brandFromReading(reading: Reading, o: { fetch: typeof fetc
  * this machine started with --remote-debugging-port. `endpoint` is its
  * browser-level WebSocket address. Each read opens a fresh tab and closes it.
  */
-export function cdpReader(raw: string, o: { timeoutMs?: number } = {}): SiteReader {
+export function cdpReader(raw: string, o: { timeoutMs?: number; lookup?: (host: string) => Promise<{ address: string }[]> } = {}): SiteReader {
   const endpoint = browserEndpoint(raw);
   return async (url) => {
     if (!fetchable(url.href)) throw new PullError("That address isn't a public website YesDoc can open.");
-    await assertPublicHost(url.hostname);
     if (!endpoint) throw new PullError(`YESDOC_BROWSER_WS isn't a browser address (${shapeOf(raw)}). Set it to wss://production-sfo.browserless.io?token=YOUR_TOKEN, or to the token alone.`);
     const ws = new WebSocket(endpoint);
     let next = 0;
@@ -114,6 +113,7 @@ export function cdpReader(raw: string, o: { timeoutMs?: number } = {}): SiteRead
         ws.addEventListener("error", (event) => fail(new PullError(`The browser that reads websites isn't answering (${(event as { message?: string }).message ?? "no connection"}). Try again in a minute.`)), { once: true });
         ws.addEventListener("close", (event) => fail(new PullError(`The browser that reads websites closed the connection (${event.code}${event.reason ? ` ${event.reason}` : ""}).`)), { once: true });
       });
+      await assertPublicHost(url.hostname, o.lookup);
       const { targetId } = await send("Target.createTarget", { url: "about:blank" });
       const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
       await send("Page.enable", {}, sessionId);

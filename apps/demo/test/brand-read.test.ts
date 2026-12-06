@@ -123,7 +123,7 @@ test("a browser that can't be reached fails at once, saying so, with no key in w
 });
 
 /** A real browser reading a page served here, as the hosted one reads a business's site. */
-const chrome = [process.env.CHROME, "/opt/pw-browsers/chromium", "/usr/bin/google-chrome"].find((path) => path && existsSync(path));
+const chrome = [process.env.CHROME, "/opt/pw-browsers/chromium", "/usr/bin/google-chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find((path) => path && existsSync(path));
 
 test("a browser reads the site as drawn: header wordmark, band, headline face, filled button", { skip: !chrome && "no Chrome here" }, async () => {
   const page = `<!doctype html><html><head><title>Home | Northwind Roofing</title><style>
@@ -164,9 +164,13 @@ test("a browser reads the site as drawn: header wordmark, band, headline face, f
         const m = /DevTools listening on (ws:\/\/\S+)/.exec(seen);
         if (m) done(m[1]!);
       });
-      setTimeout(() => fail(new Error("Chrome didn't start: " + seen.slice(0, 400))), 15_000);
+      setTimeout(() => fail(new Error("Chrome didn't start: " + seen.slice(0, 400))), 15_000).unref();
     });
-    const reading = await cdpReader(endpoint)(new URL("http://northwind-roofing.com/"));
+    await assert.rejects(
+      cdpReader(endpoint, { lookup: async () => [{ address: "169.254.169.254" }] })(new URL("http://northwind-roofing.com/")),
+      /public website/,
+    );
+    const reading = await cdpReader(endpoint, { lookup: async () => [{ address: "93.184.216.34" }] })(new URL("http://northwind-roofing.com/"));
     assert.equal(reading.url, "http://northwind-roofing.com/");
     assert.equal(reading.page, "#fbf8f1");
     assert.equal(reading.accent, "#e4572e");
