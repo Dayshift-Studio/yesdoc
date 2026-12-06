@@ -60,7 +60,7 @@ export function asks(doc: DocInput): string[] {
   return out;
 }
 
-function shared({ publicUrl, openSend, connector }: SiteFacts, reader: string): Pick<Guide, "steps" | "faq"> {
+function shared({ publicUrl, connectorUrl = publicUrl, openSend, connector }: SiteFacts, reader: string): Pick<Guide, "steps" | "faq"> {
   const steps = openSend
     ? [
         "Paste the prompt below into Claude, ChatGPT or the assistant you already use, and answer what it asks you: your business name, your email, who it is for and the prices.",
@@ -82,7 +82,7 @@ function shared({ publicUrl, openSend, connector }: SiteFacts, reader: string): 
     },
     {
       q: "Which assistants does this work with?",
-      a: `Any assistant that can read a web page and make a web request, by following ${publicUrl}/llms.txt.${connector ? ` Assistants that take connectors, such as Claude and ChatGPT, can also connect to ${publicUrl}/mcp and show the agreement in the chat before you send it.` : ""}`,
+      a: `Any assistant that can read a web page and make a web request, by following ${publicUrl}/llms.txt.${connector ? ` Assistants that take connectors, such as Claude and ChatGPT, can also connect to ${connectorUrl}/mcp and show the agreement in the chat before you send it.` : ""}`,
     },
     {
       q: "Does the assistant send things on its own?",

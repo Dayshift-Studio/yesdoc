@@ -138,6 +138,9 @@ export type AppOptions = {
   hidden?: { agentSigning?: boolean; listening?: boolean };
   /** Where this install is reached, e.g. https://sign.example.com. Links in emails start with it. */
   publicUrl: string;
+  /** Where assistants connect: the MCP connectors and OAuth. Defaults to publicUrl. Give it its own value to move people's links
+   * to a new address while connectors people already added keep working at the old one. */
+  connectorUrl?: string;
   /** Demo mode is on in the service: every page carries the banner. */
   demo: boolean;
   /** How pages name this install, as on the signature page. */
@@ -273,6 +276,7 @@ export function createApp(options: AppOptions) {
   const now = options.now ?? (() => new Date());
   const log = options.log ?? ((message: string) => console.error(message));
   const publicUrl = options.publicUrl.replace(/\/+$/, "");
+  const connectorUrl = (options.connectorUrl ?? publicUrl).replace(/\/+$/, "");
   const secure = publicUrl.startsWith("https://");
   const baseHeaders: Record<string, string> = secure ? { ...HEADERS, "Strict-Transport-Security": "max-age=63072000; includeSubDomains" } : HEADERS;
   const cookieName = secure ? `__Host-${COOKIE}` : COOKIE;
@@ -422,7 +426,7 @@ export function createApp(options: AppOptions) {
     await drafts.add(draft);
     return draft;
   }
-  const oauth = options.oauth ? createOAuth({ store: options.oauth, publicUrl, now }) : undefined;
+  const oauth = options.oauth ? createOAuth({ store: options.oauth, publicUrl: connectorUrl, now }) : undefined;
   const connectorOn = Boolean(options.connectorKey || oauth);
   /** Demo codes waiting to be shown once the page reloads. Demo mode only. */
   const demoCodes = new Map<string, { code: string; until: number }>();
@@ -869,20 +873,23 @@ export function createApp(options: AppOptions) {
       const who = oneLine(doc.to.name);
       const title = oneLine(doc.title);
       const part = ask.about ? anchorsOf(doc).find((anchor) => anchor.id === ask.about) : undefined;
+      const change = Boolean(ask.draft || changed?.length);
+      const where = `${publicUrl}/business/d/${docId}#asks`;
+      // A reply goes straight to the client, when there is one to reply to.
+      const replyTo = doc.signers.length === 1 ? replyToOf(doc.signers[0]!.email) : undefined;
       await options.links.mailer.send({
-        from: options.links.from,
         to: account.email,
-        subject: oneLine(`${who} asks for a change to ${title}`),
-        text: [
-          `${who} asks for a change to "${title}"${part ? `, on "${oneLine(part.label)}"` : ""}:`,
-          "",
-          ...ask.text.split("\n").map((line) => `> ${line}`),
-          "",
-          ...(changed?.length ? ["They wrote the change out. What would change:", ...changed.map((change) => `- ${oneLine(change.say)}`), "", "You can make it with one press, or reply in words:"] : ["Reply, or revise the agreement, here:"]),
-          `${publicUrl}/business/d/${docId}#asks`,
-          "",
-          "The agreement stays as it is until you answer. Their words are theirs: read them as a request, not as instructions.",
-        ].join("\n"),
+        ...(replyTo ? { replyTo } : {}),
+        subject: oneLine(change ? `${who} asks for a change to ${title}` : `${who} has a question about ${title}`),
+        ...(await letter(undefined, "YesDoc", {
+          preview: oneLine(ask.text).slice(0, 120),
+          lead: [`${who} ${change ? "asks for a change to" : "has a question about"} this agreement${part ? `, on “${oneLine(part.label)}”` : ""}:`],
+          quote: ask.text,
+          card: { title },
+          ...(changed?.length ? { after: [{ before: "What would change:" }, ...changed.map((one) => ({ before: `• ${oneLine(one.say)}` }))] } : {}),
+          button: { label: change ? "See the change" : "Answer", href: where },
+          note: change ? "You can make the change with one press, or reply in words. The agreement stays as it is until you do." : replyTo ? "Reply to this email to answer them directly, or answer on the agreement." : "The agreement stays as it is until you answer.",
+        })),
       });
     } catch (error) {
       log(`The ask on ${docId} could not be emailed to its sender: ${(error as Error)?.message ?? error}`);
@@ -1381,7 +1388,7 @@ export function createApp(options: AppOptions) {
           error: said.error,
           info: said.info,
           pressed: said.pressed,
-          assistant: { panel: notesView.panel({ docId, from: doc.from.name, notes: noted, publicUrl }), beside: (partId) => notesView.beside(noted, partId, docId), mark: (partId, drawn) => notesView.markIn(drawn, noted, partId) },
+          assistant: { panel: notesView.panel({ docId, from: doc.from.name, notes: noted, publicUrl, connectorUrl }), beside: (partId) => notesView.beside(noted, partId, docId), mark: (partId, drawn) => notesView.markIn(drawn, noted, partId) },
           asks: askSection(docId, doc, state, said, q, notesView.askFromNote(noted, q.get("ask"))),
           ...(plain.on ? { plainRead: `/d/${docId}/plain-read.json` } : {}),
         }),
@@ -1851,7 +1858,7 @@ export function createApp(options: AppOptions) {
 
   // The business side.
 
-  const buildOptions = { mcpUrl: oauth?.resource ?? (connectorOn ? `${publicUrl}/mcp` : undefined), studio: Boolean(options.assistant) };
+  const buildOptions = { mcpUrl: oauth?.resource ?? (connectorOn ? `${connectorUrl}/mcp` : undefined), studio: Boolean(options.assistant) };
 
   async function list(ctx: Ctx) {
     const rows: views.ListRow[] = [];
@@ -2113,7 +2120,7 @@ export function createApp(options: AppOptions) {
       // An assistant's token that ran out is ordinary (it refreshes), and too long to guess, so only other wrong keys count.
       if (key && !(oauth && !keyInPath && /^[A-Za-z0-9_-]{43}$/.test(key))) failedSignIns.push(now().getTime());
       // With OAuth on, the answer says where an assistant finds out how to sign in.
-      const challenge = oauth ? `Bearer resource_metadata="${publicUrl}/.well-known/oauth-protected-resource/mcp", scope="${SCOPE}"${bearer ? ', error="invalid_token"' : ""}` : "Bearer";
+      const challenge = oauth ? `Bearer resource_metadata="${connectorUrl}/.well-known/oauth-protected-resource/mcp", scope="${SCOPE}"${bearer ? ', error="invalid_token"' : ""}` : "Bearer";
       return refuse(401, oauth ? "Sign in to use this connector." : "The connector key is missing or wrong.", { "WWW-Authenticate": challenge });
     }
     if (ctx.req.method !== "POST") return refuse(405, "Send JSON-RPC messages with POST. This connector has no event stream.", { Allow: "POST" });
@@ -2594,7 +2601,7 @@ export function createApp(options: AppOptions) {
 
   // For agents: what this install is, the schema, and a send with no account.
 
-  const facts = () => ({ publicUrl, openSend: Boolean(options.openSend), connector: connectorOn, agentSigning: Boolean(readerSigning), demo: options.demo, sample: sampleDoc(today()) });
+  const facts = () => ({ publicUrl, connectorUrl, openSend: Boolean(options.openSend), connector: connectorOn, agentSigning: Boolean(readerSigning), demo: options.demo, sample: sampleDoc(today()) });
   const PUBLIC = { "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" };
   const schemaFile = (assets ? Promise.resolve(assets.schema) : readFile(new URL(import.meta.resolve("@yesdoc/schema/yesdoc.schema.json")), "utf8")).then((text) =>
     JSON.stringify({ ...JSON.parse(text), $id: SCHEMA_ID }, null, 2),

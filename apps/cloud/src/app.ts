@@ -9,7 +9,8 @@
 //                          YESDOC_SEAL_CERT_PEM (the chain the authority issued for it) and
 //                          YESDOC_GCP_CREDENTIALS (a service account key, JSON) — see README.md
 //   YESDOC_TIMESTAMP_URL   an RFC 3161 time-stamping service for each seal; default http://ts.ssl.com, "off" for none
-//   YESDOC_PUBLIC_URL      where people reach this install, e.g. https://yesdoc.dev
+//   YESDOC_PUBLIC_URL      where people reach this install, e.g. https://yesdoc.app: every link people get starts with it
+//   YESDOC_CONNECTOR_URL   where assistants connect (MCP and OAuth), if not the same, e.g. https://yesdoc.dev
 //   YESDOC_BUSINESS_KEY    what the business types to sign in (12 characters or more)
 //   YESDOC_CONNECTOR_KEY, YESDOC_OPEN_SEND, YESDOC_ACCOUNTS, YESDOC_SEALED_BY, YESDOC_TRUST_PROXY,
 //   YESDOC_MAIL_FROM, YESDOC_RESEND_API_KEY / YESDOC_SMTP_URL, YESDOC_DEMO_SHOW_CODE,
@@ -39,7 +40,7 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
     if (!value) throw new SettingError(`${name} is not set. ${why}`);
     return value;
   };
-  const publicUrl = need("YESDOC_PUBLIC_URL", "Set it to where people reach this install, such as https://yesdoc.dev.").replace(/\/+$/, "");
+  const publicUrl = need("YESDOC_PUBLIC_URL", "Set it to where people reach this install, such as https://yesdoc.app.").replace(/\/+$/, "");
   const businessKey = need("YESDOC_BUSINESS_KEY", "Set it to what the business types to sign in.");
   if (businessKey.length < 12) throw new SettingError("YESDOC_BUSINESS_KEY is too short to keep anyone out. Use 12 characters or more.");
   const connectorKey = env.YESDOC_CONNECTOR_KEY?.trim() || undefined;
@@ -94,6 +95,7 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
     accounts: env.YESDOC_ACCOUNTS === "1" ? store.accounts() : undefined,
     oauth: env.YESDOC_ACCOUNTS === "1" ? store.oauth() : undefined,
     publicUrl,
+    connectorUrl: env.YESDOC_CONNECTOR_URL?.trim() || undefined,
     demo,
     sealedBy,
     links: mailer && from ? { mailer, from } : undefined,

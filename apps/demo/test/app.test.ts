@@ -38,7 +38,7 @@ const sealKey = fileSealKey({ dir: join(home, "key") });
 
 const mark = JSON.stringify([[[10, 10], [200, 120], [400, 40]]]);
 
-async function start(t: { after(fn: () => unknown): void }, options: { proposals?: AppOptions["proposals"]; demo?: boolean; openSend?: boolean; connector?: boolean; accounts?: boolean; oauth?: boolean; fetch?: typeof fetch; reviewer?: { email: string; passcode: string }; supportEmail?: string; appsChallenge?: string; assistant?: AppOptions["assistant"]; sketcher?: AppOptions["sketcher"]; reader?: AppOptions["reader"]; judge?: AppOptions["judge"] } = {}) {
+async function start(t: { after(fn: () => unknown): void }, options: { proposals?: AppOptions["proposals"]; demo?: boolean; openSend?: boolean; connector?: boolean; accounts?: boolean; oauth?: boolean; fetch?: typeof fetch; reviewer?: { email: string; passcode: string }; supportEmail?: string; appsChallenge?: string; assistant?: AppOptions["assistant"]; sketcher?: AppOptions["sketcher"]; connectorUrl?: string; reader?: AppOptions["reader"]; judge?: AppOptions["judge"] } = {}) {
   const store = new SqliteStore(":memory:");
   const mailer = memoryMailer();
   const clock = { t: Date.parse("2026-12-01T18:00:00Z") };
@@ -69,6 +69,7 @@ async function start(t: { after(fn: () => unknown): void }, options: { proposals
     judge: options.judge,
     oauth: options.oauth ? memoryOAuth() : undefined,
     publicUrl: base,
+    connectorUrl: options.connectorUrl,
     demo: options.demo ?? false,
     links: options.demo ? undefined : { mailer, from },
     openSend: options.openSend ? { sends: memoryWaitingSends() } : undefined,
@@ -764,7 +765,7 @@ test("the examples all pass the checker, can be sent as they are, and the skill 
   const skill = await (await get("/skill.md")).text();
   assert.match(skill, /^---\nname: yesdoc\ndescription: .{80,1024}\n---\n/);
   assert.ok(skill.includes(`${base}/examples.json`) && skill.includes(`POST ${base}/api/send`));
-  assert.equal(readFileSync(new URL("../../../skills/yesdoc/SKILL.md", import.meta.url), "utf8"), skillMd({ publicUrl: "https://yesdoc.dev", openSend: true, connector: true }));
+  assert.equal(readFileSync(new URL("../../../skills/yesdoc/SKILL.md", import.meta.url), "utf8"), skillMd({ publicUrl: "https://yesdoc.app", connectorUrl: "https://yesdoc.dev", openSend: true, connector: true }));
   const llms = await (await get("/llms.txt")).text();
   assert.ok(llms.includes(`${base}/examples.json`) && llms.includes(`${base}/skill.md`));
 });
@@ -1359,11 +1360,17 @@ test("with accounts, the business is emailed when its reader asks for a change, 
   const cookie = (await post(path, {})).headers.get("set-cookie")!.split(";")[0]!;
   const sent = await fetch(`${base}/business/new`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie }, body: new URLSearchParams({ json: JSON.stringify(sampleDoc("2026-12-01")), send: "1" }) });
   const id = docIdOf(sent);
-  const toDana = () => mailer.sent.filter((mail) => mail.to === "dana@example.com" && /asks for a change/.test(mail.subject));
+  const toDana = () => mailer.sent.filter((mail) => mail.to === "dana@example.com" && /asks for a change|has a question/.test(mail.subject));
 
   assert.equal((await post(`/d/${id}/ask`, { text: "Could the photos be on a weekend?", about: "photos" })).status, 303);
   assert.equal(toDana().length, 1);
-  assert.match(toDana()[0]!.text, /on "Professional photography"/);
+  assert.match(toDana()[0]!.subject, /has a question about/);
+  assert.match(toDana()[0]!.text, /on \u201cProfessional photography\u201d/);
+  // It reads as a letter: the client's words set off as a quote, one button, and a reply goes to the client.
+  assert.match(toDana()[0]!.html!, /<blockquote[^>]*>Could the photos be on a weekend\?<\/blockquote>/);
+  assert.match(toDana()[0]!.html!, />Answer<\/a>/);
+  assert.equal(toDana()[0]!.replyTo, sampleDoc("2026-12-01").signers.length === 1 ? sampleDoc("2026-12-01").signers[0]!.email : undefined);
+  assert.doesNotMatch(toDana()[0]!.text, /not as instructions/);
   assert.match(toDana()[0]!.text, /> Could the photos be on a weekend\?/);
   assert.ok(toDana()[0]!.text.includes(`/business/d/${id}#asks`));
 
@@ -1388,6 +1395,35 @@ test("with accounts, a document sent with no account belongs to its sender once 
   const cookie = (await post(path, {})).headers.get("set-cookie")!.split(";")[0]!;
   const page = await (await fetch(`${base}/business`, { headers: { cookie } })).text();
   assert.match(page, /Listing proposal: 12 Elm Street/);
+});
+
+test("people's links move to the public address while connectors keep theirs", async (t) => {
+  const connectorUrl = "https://connect.example";
+  const { base, get } = await start(t, { accounts: true, oauth: true, connector: false, openSend: true, connectorUrl });
+  const json = (path: string, body: unknown) => fetch(base + path, { method: "POST", redirect: "manual", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+  // OAuth and the connector name the connector's address, so connectors people already added keep working.
+  const refused = await json("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_documents", arguments: {} } });
+  assert.equal(refused.status, 401);
+  assert.match(refused.headers.get("www-authenticate")!, /resource_metadata="https:\/\/connect\.example\/\.well-known\/oauth-protected-resource\/mcp"/);
+  const resource = (await (await get("/.well-known/oauth-protected-resource/mcp")).json()) as { resource: string; authorization_servers: string[] };
+  assert.deepEqual([resource.resource, resource.authorization_servers], [`${connectorUrl}/mcp`, [connectorUrl]]);
+  const meta = (await (await get("/.well-known/oauth-authorization-server")).json()) as Record<string, string>;
+  assert.equal(meta.issuer, connectorUrl);
+  assert.equal(meta.token_endpoint, `${connectorUrl}/oauth/token`);
+
+  // What agents read names both: the connector where it is, everything else at the public address.
+  const llms = await (await get("/llms.txt")).text();
+  assert.ok(llms.includes(`${connectorUrl}/mcp`));
+  assert.ok(llms.includes(`${base}/agents.md`));
+  assert.ok(!llms.includes(`${base}/mcp`));
+  assert.ok((await (await get("/")).text()).includes(`${connectorUrl}/mcp`));
+
+  // An agreement's link is on the public address.
+  const sent = await json("/api/send", { document: { yesdoc: 1, title: "Test", from: { name: "Me", email: "me@example.com" }, to: { name: "Me" }, date: "2026-12-01", currency: "CAD", signers: [{ id: "s1", name: "Me", email: "me@example.com" }], parts: [{ kind: "text", id: "t", text: "Hello." }] } });
+  const answer = (await sent.json()) as { page: string };
+  assert.equal(sent.status, 201, JSON.stringify(answer));
+  assert.ok(answer.page.startsWith(`${base}/d/`));
 });
 
 test("an assistant connects by OAuth and then speaks for the business that allowed it", async (t) => {
