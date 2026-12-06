@@ -28,7 +28,7 @@ test("a brand is kept by its content, drawn as one stylesheet, and printed on th
   assert.equal(await readBrand(store, "0".repeat(64)), undefined);
 
   const css = brandCss(brand, `/brand/${sha}`);
-  assert.match(css, /--brand-accent: #0f4c3a/);
+  assert.match(css, /--letterhead: #0f4c3a/);
   // It dresses the signer's page, the paper on the business's pages and the brand page's own swatches, nothing else.
   assert.ok(css.split("}").filter((rule) => rule.includes("{")).every((rule) => /\.branded|@font-face|\.brand-swatch|\.face-aa/.test(rule)));
   // No way out of the stylesheet: nothing from another host.

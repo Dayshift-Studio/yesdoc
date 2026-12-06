@@ -311,44 +311,38 @@ export function typefaceOf(family: string | undefined): Typeface | undefined {
 export function brandCss(brand: Brand, base: string): string {
   const family = brand.font?.blob ? `Brand ${base.slice(-8)}` : undefined;
   const title = titleStack(brand, family ? family : undefined);
-  const onAccent = textOn(brand.accent);
-  const bg = brand.paper;
-  const soft = mix(brand.ink, bg, 0.42);
   const band = brand.band ?? brand.accent;
   const logo = brand.logo ?? brand.icon;
-  const wide = logo ? logo.w / logo.h >= 1.8 : false;
-  const height = logo ? (wide ? Math.max(28, Math.min(46, Math.round(170 / (logo.w / logo.h)) + 18)) : 44) : 0;
-  const width = logo ? Math.round((height * logo.w) / logo.h) : 0;
-  // A signer's page is dressed whole; on the business's own pages only the agreement is.
-  const S = ":is(.branded, .branded-doc .paper)";
-  // The letterhead on the business's own pages; a signer's page has the cover (coverCss).
-  const L = ".branded-doc .paper";
+  // A brand is worn as letterhead: its mark at the head of the agreement and one rule in its colour.
+  // The page, the buttons and the client's answers stay YesDoc's, on the signer's page and the business's own pages alike.
+  const L = ":is(.branded, .branded-doc) .paper";
   const lines = [
     family ? `@font-face { font-family: "${family}"; src: url("${base}/font") format("woff2"); font-weight: 100 900; font-display: swap; }` : "",
-    `${S} { --ink: ${brand.ink}; --soft: ${soft}; --bg: ${bg}; --serif: ${title}; --brand-accent: ${brand.accent}; --brand-on-accent: ${onAccent}; --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; --line: ${mix(brand.ink, "#ffffff", 0.84)}; --paper: #ffffff; }`,
-    `body.branded { background: var(--bg); }`,
-    `${S} .doc-head { border-bottom-color: var(--brand-accent); }`,
-    `${S} .doc-head h1, ${S} .totals .total { font-family: var(--serif); }`,
-    `${S} button:not(.quiet):not(.link):not([class*="pick"]), ${S} .button:not(.quiet) { background: var(--brand-accent); border-color: var(--brand-accent); color: var(--brand-on-accent); }`,
-    `${S} .card-pick:has(input:checked), ${S} .card-pick.picked { border-color: var(--brand-accent); box-shadow: inset 0 0 0 1px var(--brand-accent); }`,
-    `${S} input[type="checkbox"], ${S} input[type="radio"] { accent-color: var(--brand-accent); }`,
-    `${S} .sign-here, ${S} .totals .total { border-top-color: var(--brand-accent); }`,
+    `${L} { --letterhead: ${brand.accent}; }`,
   ];
   const banded = brand.letterhead === "band";
-  const onBand = banded ? `background-color: ${band}; color: ${textOn(band)}; padding: .85rem 1.1rem; border-radius: 8px;` : "";
-  if (logo) {
+  const markWord = brand.wordmark;
+  if (markWord && !banded) {
+    // The name set in type, as the site's header draws it.
+    const h = 28;
+    const w = Math.round((h * markWord.w) / markWord.h);
+    lines.push(`${L} .doc-head .from { width: min(100%, ${w}px); height: ${h}px; background: url("${base}/wordmark") left center / contain no-repeat; color: transparent; font-size: 0; overflow: hidden; }`);
+  } else if (logo) {
     const art = `url("${base}/${brand.logo ? "logo" : "icon"}")`;
+    const wide = logo.w / logo.h >= 1.8;
+    const height = wide ? Math.max(28, Math.min(44, Math.round(170 / (logo.w / logo.h)) + 16)) : 40;
+    const width = Math.round((height * logo.w) / logo.h);
+    // A light logo needs a dark ground: a slim band of the brand's colour behind it, and nothing more.
+    const onBand = banded ? `background-color: ${band}; padding: .55rem .8rem; border-radius: 4px; box-sizing: content-box;` : "";
     lines.push(
       wide
         ? // A wordmark says the name itself: it stands in for the name, which stays for screen readers.
-          banded
-          ? `${L} .doc-head .from { display: block; height: ${height}px; padding: .9rem 1.1rem; box-sizing: content-box; background: ${art} left center / contain no-repeat ${band}; background-origin: content-box; background-clip: padding-box; border-radius: 8px; color: transparent; font-size: 0; overflow: hidden; margin-bottom: 1.1rem; }`
-          : `${L} .doc-head .from { display: block; width: min(100%, ${width}px); height: ${height}px; background: ${art} left center / contain no-repeat; color: transparent; font-size: 0; overflow: hidden; margin-bottom: 1.1rem; }`
-        : `${L} .doc-head .from { display: flex; align-items: center; gap: .7rem; min-height: ${height}px; font-family: var(--serif); font-size: 1.15rem; ${onBand} }` +
-            `\n${L} .doc-head .from::before { content: ""; flex: none; width: ${width}px; height: ${height}px; background: ${art} center / contain no-repeat; }`,
+          `${L} .doc-head .from { display: block; width: min(100%, ${width}px); height: ${height}px; background: ${art} left center / contain no-repeat; background-origin: content-box; color: transparent; font-size: 0; overflow: hidden; ${onBand} }`
+          + `\n@media (max-width: 40rem) { ${L} .doc-head .from { height: ${Math.round(height * 0.74)}px; width: min(64%, ${Math.round(width * 0.74)}px); } }`
+        : `${L} .doc-head .from { display: flex; align-items: center; gap: .75rem; min-height: ${height}px; color: ${brand.ink}; ${family ? `font-family: "${family}", var(--sans);` : ""} }` +
+            `\n${L} .doc-head .from::before { content: ""; flex: none; width: ${width}px; height: ${height}px; background: ${art} center / contain no-repeat; ${onBand} }`,
     );
-  } else lines.push(`${L} .doc-head .from { font-family: var(--serif); font-size: 1.2rem; letter-spacing: -.01em; ${onBand} }`);
-  lines.push(coverCss(brand, base, family));
+  } else lines.push(`${L} .doc-head .from { color: ${brand.ink}; font-family: ${title}; font-size: 1.05rem; }`);
   // The brand page's pickers: its colours, and its own face.
   swatchesOf(brand).forEach((one, i) => lines.push(`.brand-swatch.s-${i} { background: ${one}; }`));
   lines.push(`.face-aa.own { font-family: ${title}; }`);
@@ -364,69 +358,6 @@ export function coverOf(brand: Brand): { stage: string; onStage: string; soft: s
   }
   const stage = brand.letterhead === "band" && brand.band && luminance(brand.band) <= 0.2 ? brand.band : (brand.stage ?? (luminance(brand.ink) <= 0.03 ? brand.ink : until(brand.accent, "#000000", "#ffffff", 13)));
   return { stage, onStage: "#ffffff", soft: mix("#ffffff", stage, 0.32), dark: true };
-}
-
-/**
- * The cover: a signer's page dressed whole. The brand's colour runs across the
- * top with its logo and the title set in its face; the agreement's sheet rises
- * over it, so the first lines of the agreement are there without scrolling; the
- * bar that signs follows along the bottom in the brand's colours.
- */
-function coverCss(brand: Brand, base: string, family: string | undefined): string {
-  const B = "body.branded";
-  const cover = coverOf(brand);
-  const sheet = mix(brand.paper, "#ffffff", 0.6);
-  const radius = brand.radius ?? 10;
-  const display = titleStack(brand, family);
-  const weight = brand.font?.weight ?? 700;
-  const track = brand.font?.tracking ?? -0.02;
-  const mono = `ui-monospace, "SF Mono", Menlo, Consolas, monospace`;
-  const lines = [
-    `${B} { --page: ${brand.paper}; --stage: ${cover.stage}; --on-stage: ${cover.onStage}; --on-stage-soft: ${cover.soft}; --sheet: ${sheet}; --radius: ${radius}px; --display: ${display}; --gutter: clamp(1.1rem, 4vw, 2.8rem); background: var(--page); overflow-x: clip; }`,
-    `${B} header.top.by { max-width: none; margin: 0; padding: 1rem max(1.25rem, calc(50vw - 30rem)) .4rem; background: var(--stage); }`,
-    `${B} header.top.by .brand, ${B} header.top.by nav, ${B} header.top.by a { color: var(--on-stage-soft); }`,
-    `${B} main { max-width: 60rem; padding-top: 0; }`,
-    // A site set in one sans face reads in it all the way through; a serif or mono stays on the titles.
-    brand.font && (brand.type === "sans" || brand.type === "grotesk") ? `${B} { --sans: ${display}; } ${B} .sheet { font-family: var(--sans); }` : "",
-    `${B} .paper { background: none; border: 0; box-shadow: none; padding: 0; margin-top: 0; }`,
-    `${B} .doc-head { margin: 0 calc(50% - 50vw); padding: 1.1rem calc(50vw - 50% + var(--gutter)) 4.4rem; background: var(--stage); color: var(--on-stage); border: 0; }`,
-    // The sheet rises over the cover, so the agreement's first lines are on screen at once.
-    `${B} .sheet { position: relative; margin-top: -3.2rem; padding: 2rem var(--gutter) 2.4rem; background: var(--sheet); border-radius: calc(var(--radius) + 8px); box-shadow: 0 1px 0 rgba(0,0,0,.04), 0 28px 60px -34px rgba(0,0,0,.45); }`,
-    `${B} .doc-head h1 { font-family: var(--display); font-weight: ${weight}; letter-spacing: ${track}em; font-size: clamp(1.6rem, 4.2vw, 2.7rem); line-height: 1.08; color: var(--on-stage); max-width: 46rem; margin: 0 0 .45rem; text-wrap: balance; }`,
-    // Who it is for and when, in one quiet line under the title: the agreement itself comes next.
-    `${B} .doc-head .sub { display: block; margin: 0; font-size: .92rem; color: var(--on-stage-soft); }`,
-    `${B} .doc-head .facts { display: none; }`,
-    `${B} .doc-head .facts dt { font: 500 .7rem/1.2 ${mono}; letter-spacing: .14em; text-transform: uppercase; color: var(--on-stage-soft); margin: 0 0 .3rem; }`,
-    `${B} .doc-head .facts dd { margin: 0; font-size: 1rem; color: var(--on-stage); }`,
-    `${B} .doc-head .from { margin: 0 0 1.1rem; color: var(--on-stage); font-family: var(--display); font-weight: ${Math.max(600, weight)}; font-size: 1.05rem; letter-spacing: ${track}em; }`,
-    `${B} h2, ${B} .totals .total { font-family: var(--display); font-weight: ${Math.max(600, Math.min(weight, 800))}; letter-spacing: ${Math.min(0, track / 2)}em; }`,
-    `${B} .lines-title, ${B} .paper legend { font: 600 .72rem/1.3 ${mono}; letter-spacing: .12em; text-transform: uppercase; color: var(--brand-accent); }`,
-    `${B} button, ${B} .button, ${B} .card-pick, ${B} input, ${B} textarea, ${B} .next { border-radius: var(--radius); }`,
-    // The bar that signs follows along the bottom while the agreement is on screen.
-    `${B} .next { position: sticky; bottom: .8rem; z-index: 3; background: var(--stage); color: var(--on-stage); box-shadow: 0 18px 40px -18px rgba(0,0,0,.55); }`,
-    `${B} .next p, ${B} .next strong { color: inherit; }`,
-    `${B} .next p + p { color: var(--on-stage-soft); }`,
-    // When the brand's colour is the cover's, the sign button turns over so it still stands out.
-    contrast(brand.accent, cover.stage) < 1.4 ? `${B} .next button:not(.quiet):not(.link):not([class*="pick"]), ${B} .next .button:not(.quiet):not(.link) { background: var(--on-stage); color: var(--stage); border-color: var(--on-stage); }` : "",
-    `@media (max-width: 640px) { ${B} main { padding-inline: .6rem; } ${B} .doc-head { padding-top: .9rem; padding-bottom: 3.7rem; } ${B} .doc-head .from { margin-bottom: .8rem; } ${B} .sheet { margin-top: -2.8rem; border-radius: 16px; padding-inline: 1.1rem; } ${B} .next { bottom: .4rem; padding: .75rem .9rem; gap: .6rem; flex-wrap: nowrap; } ${B} .next p + p { display: none; } ${B} .next p { font-size: .82rem; } ${B} .next button { white-space: nowrap; padding-inline: .9rem; } }`,
-  ];
-  const mark = brand.wordmark;
-  const logo = brand.logo;
-  if (mark) {
-    const h = 26;
-    const w = Math.round((h * mark.w) / mark.h);
-    lines.push(`${B} .doc-head .from { width: min(100%, ${w}px); height: ${h}px; background: url("${base}/wordmark${cover.dark ? "-on-stage" : ""}") left center / contain no-repeat; color: transparent; font-size: 0; overflow: hidden; }`);
-  } else if (logo) {
-    const wide = logo.w / logo.h >= 1.8;
-    const h = wide ? Math.max(28, Math.min(44, Math.round(200 / (logo.w / logo.h)) + 10)) : 34;
-    const w = Math.round((h * logo.w) / logo.h);
-    lines.push(
-      wide
-        ? `${B} .doc-head .from { width: min(100%, ${w}px); height: ${h}px; background: url("${base}/logo") left center / contain no-repeat; color: transparent; font-size: 0; overflow: hidden; }`
-        : `${B} .doc-head .from { display: flex; align-items: center; gap: .6rem; }\n${B} .doc-head .from::before { content: ""; flex: none; width: ${w}px; height: ${h}px; border-radius: 8px; background: url("${base}/logo") center / cover no-repeat; }`,
-    );
-  }
-  return lines.filter(Boolean).join("\n");
 }
 
 /** The colours a business can pick from on its brand page: the accent first. */

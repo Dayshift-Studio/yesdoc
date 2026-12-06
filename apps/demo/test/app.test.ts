@@ -213,8 +213,8 @@ test("the business sends and revises, the signer picks, signs and downloads", as
   page = await (await get(`/d/${docId}`)).text();
   assert.match(page, /s•••@example\.com/);
   assert.match(page, /Send me a code/);
-  // The sign step shows the frozen PDF and links the same version for browsers without a PDF viewer.
-  assert.ok(page.includes(`title="PDF of version 1" src="/d/${docId}/v/1.pdf"`));
+  // The sign step is the page itself; the version's PDF is a link away, never a frame to review first.
+  assert.ok(!page.includes(`<iframe class="version-pdf"`));
   assert.ok(page.includes(`href="/d/${docId}/v/1.pdf" target="_blank"`));
   assert.match(page, /class="totals"/);
   assert.match(page, new RegExp(`href="/d/${docId}\\?edit=1"`));
@@ -1609,7 +1609,7 @@ test("two signers each sign the same document on the one link", async (t) => {
   step = await post(`/d/${docId}/sign`, { challenge, code: lastCode(), name: "Pat Olson", mark, agree: "1" });
   assert.equal(step.headers.get("location"), `/d/${docId}?signed=1`);
   page = await (await get(`/d/${docId}?signed=1`)).text();
-  assert.match(page, /<p class="sig">Jo Olson<\/p>\s*<p class="sig">Pat Olson<\/p>/);
+  assert.match(page, /<p class="sig">Jo Olson<\/p>[\s\S]*?<p class="sig">Pat Olson<\/p>/);
   assert.equal((await service.state(docId)).status, "signed");
 });
 
@@ -2417,8 +2417,7 @@ test("a business's brand: pulled from its website, worn by every agreement it se
   assert.match(page, /Harbour &amp; Pine Realty/);
   const sha = /\/brand\/([0-9a-f]{64})\.css/.exec(page)![1]!;
   const css = await (await get(`/brand/${sha}.css`)).text();
-  assert.match(css, /--brand-accent: #0f4c3a/);
-  assert.match(css, /--paper: #ffffff/);
+  assert.match(css, /--letterhead: #0f4c3a/);
   // The logo is served cleaned, and as a picture nothing in it can run.
   const logo = await get(`/brand/${sha}/logo`);
   assert.equal(logo.headers.get("content-type"), "image/svg+xml");
