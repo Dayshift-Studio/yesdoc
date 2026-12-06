@@ -24,6 +24,7 @@ import { codeSenderFromEnv, decideFromEnv, defaultHome, demoFromEnv, fileSealKey
 
 import { createApp } from "./src/app.ts";
 import { cdpReader } from "./src/brand-read.ts";
+import { judgeFromEnv } from "./src/brand-judge.ts";
 import { sqliteAccounts } from "./src/accounts.ts";
 import { sqliteDocIndex } from "./src/docs.ts";
 import { sqliteOAuth } from "./src/oauth.ts";
@@ -99,6 +100,8 @@ const app = createApp({
   brands: sqliteBrands(store.db),
   // A browser reached over Chrome DevTools (a local Chrome with --remote-debugging-port, or a hosted one) reads brands as drawn.
   reader: env.YESDOC_BROWSER_WS?.trim() ? cdpReader(env.YESDOC_BROWSER_WS.trim()) : undefined,
+    // A cheap model with eyes checks what was picked from the site against how it looks.
+    judge: judgeFromEnv(env),
   assistant: assistantFromEnv(env),
   sketcher: sketcherFromEnv(env),
   readerNotes: sqliteReaderNotes(store.db),

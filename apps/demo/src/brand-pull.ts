@@ -13,7 +13,8 @@ import { type Brand, type BrandImage, type ImageType, colorsForBrand, luminance,
 
 type Put = (bytes: Uint8Array) => Promise<string>;
 /** `via` says how a website was read: in a browser, as drawn, or from its HTML. */
-export type Pulled = { brand: Partial<Brand>; found: string[]; via?: "browser" | "html"; browserError?: string };
+/** `judged` says what made the picks: the rules, or the model that checked them. */
+export type Pulled = { brand: Partial<Brand>; found: string[]; via?: "browser" | "html"; browserError?: string; judged?: string };
 
 const PAGE_BYTES = 2_000_000;
 const CSS_BYTES = 800_000;

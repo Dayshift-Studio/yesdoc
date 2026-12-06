@@ -22,15 +22,20 @@ for (const input of document.querySelectorAll("input[type=file][data-kind]")) {
 
 const tune = document.querySelector("[data-brand-tune]");
 if (tune) {
-  const own = tune.querySelector("[data-own-color]");
-  // Picking your own colour sets it over the swatches.
-  own?.addEventListener("input", () => {
-    for (const radio of tune.querySelectorAll("input[name=accent]")) radio.checked = false;
-  });
+  // Picking your own colour sets it over the swatches beside it.
+  for (const own of tune.querySelectorAll("[data-own-color]")) {
+    own.addEventListener("input", () => {
+      const name = own.dataset.ownColor === "spine" ? "spine" : "accent";
+      for (const radio of tune.querySelectorAll(`input[name=${name}]`)) {
+        radio.checked = false;
+        radio.closest("label")?.classList.remove("on");
+      }
+    });
+  }
   let timer;
   tune.addEventListener("change", (event) => {
     if (event.target.type === "file") return;
-    if (event.target.name === "accent" || event.target.name === "logo" || event.target.name === "type" || event.target.name === "letterhead") {
+    if (["accent", "spine", "logo", "face", "type", "letterhead"].includes(event.target.name)) {
       for (const label of tune.querySelectorAll(`input[name=${event.target.name}]`)) label.closest("label")?.classList.toggle("on", label.checked);
     }
     clearTimeout(timer);

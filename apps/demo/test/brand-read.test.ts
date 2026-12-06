@@ -10,7 +10,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { brandCss, brandLook, checkDoc, drawVersion, freezeDoc, keepBrand, pdfLook, settleBrand, wordmarkSvg } from "@yesdoc/core";
-import { browserEndpoint, brandFromReading, cdpReader, pullSite, type Reading } from "../src/brand-read.ts";
+import { browserEndpoint, brandFromReading, cdpReader, drawnMarks, pullSite, type Reading } from "../src/brand-read.ts";
 import { Html, sheeted } from "../src/html.ts";
 
 /** Dayshift Studio's site as the browser drew it on 2026-12-05: a text wordmark with a blue dot, navy bands. */
@@ -188,6 +188,21 @@ test("a browser reads the site as drawn: header wordmark, band, headline face, f
         ],
       );
     }
+    // Every mark is tagged and drawn alone, on nothing: the name set in type comes back as a picture of itself.
+    assert.equal(reading.marks?.[0]?.how, "home");
+    assert.equal(reading.marks?.[0]?.kind, "text");
+    assert.ok(reading.shots?.screen, "the first screen, for a judge with eyes");
+    const drawn = drawnMarks(reading);
+    assert.equal(drawn.length, 1);
+    assert.ok(drawn[0]!.pw > 200 && drawn[0]!.ph > 40, "drawn at more than its size");
+    assert.ok(reading.colors?.some((one) => one.role === "logo" && one.color === "#e4572e"), "its orange dot is seen as the logo's");
+    assert.ok(reading.colors?.some((one) => one.role === "button" && one.color === "#e4572e"));
+    assert.ok(reading.faces?.some((one) => one.role === "display" && one.family === "Arial"));
+    const pulled = await brandFromReading(reading, { fetch: offline, put });
+    assert.equal(pulled.brand.logo?.type, "image/png");
+    assert.equal(pulled.brand.stage, "#14213d");
+    assert.equal(pulled.brand.accent, "#e4572e");
+    assert.ok(pulled.brand.logoOnDark, "a light version of the dark wordmark for the spine");
   } finally {
     browser?.kill();
     server.close();

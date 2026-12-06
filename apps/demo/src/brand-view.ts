@@ -1,7 +1,7 @@
 // The business's brand page: pull a look from a website or a document they
 // like, tune it, and see one of their agreements wearing it.
 
-import { swatchesOf, TYPEFACES, type Brand, type Typeface } from "@yesdoc/core";
+import { coverOf, spinesOf, swatchesOf, TYPEFACES, typefaceOf, type Brand, type Typeface } from "@yesdoc/core";
 
 import { html, type Html } from "./html.ts";
 
@@ -22,10 +22,13 @@ export function brandPage(o: {
   const b = o.brand;
   const logos = b?.choices?.logos ?? (b?.logo ? [b.logo] : []);
   const colors = b ? swatchesOf(b) : [];
+  const stage = b ? coverOf(b).stage : undefined;
+  const spines = b ? spinesOf(b) : [];
+  const faces = b ? [...new Set([...(b.font ? [b.font.family] : []), ...(b.choices?.faces ?? [])])].slice(0, 4) : [];
   return html`<header class="page-head slim">
       <div>
         <h1>Your brand</h1>
-        <p class="sub">Your logo and colour head every agreement you send, as its letterhead: on the page your client opens, the card in their chat, the email and the PDF.</p>
+        <p class="sub">Your logo, colours and type dress every agreement you send: the page your client opens, the card in their chat, the email and the PDF.</p>
       </div>
       ${
         b && !o.inUse
@@ -63,34 +66,39 @@ export function brandPage(o: {
                   <legend>Logo</legend>
                   <div class="logo-tiles">
                     ${logos.map(
-                      (one, i) => html`<label class="logo-tile${one.blob === b.logo?.blob ? " on" : ""}"><input type="radio" name="logo" value="${one.blob}"${one.blob === b.logo?.blob ? html` checked` : ""}><img src="/brand/${o.sha}/choice/${i}" alt="Logo option ${i + 1}"></label>`,
+                      (one, i) => html`<label class="logo-tile t-${i}${one.blob === b.logo?.blob ? " on" : ""}"><input type="radio" name="logo" value="${one.blob}"${one.blob === b.logo?.blob ? html` checked` : ""}><img src="/brand/${o.sha}/choice/${i}" alt="Logo option ${i + 1}"></label>`,
                     )}
                     <label class="logo-tile none${b.logo ? "" : " on"}"><input type="radio" name="logo" value="none"${b.logo ? "" : html` checked`}>${b.wordmark ? html`<img src="/brand/${o.sha}/wordmark" alt="Your wordmark, as your site sets it">` : html`<span>Name only</span>`}</label>
                   </div>
                   <span class="logo-upload"><label class="link-button"><input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" data-kind="logo" hidden>Upload a logo</label> <span class="hint" data-brand-file-status></span></span>
                 </fieldset>
                 <fieldset class="brand-field">
-                  <legend>Colour</legend>
+                  <legend>Down the side</legend>
+                  <div class="swatches">
+                    ${spines.map(
+                      (one, i) => html`<label class="swatch${one === stage ? " on" : ""}" title="${one}"><input type="radio" name="spine" value="${one}"${one === stage ? html` checked` : ""}><span class="brand-swatch d-${i}"></span><span class="visually-hidden">${one}</span></label>`,
+                    )}
+                    <label class="swatch own" title="Pick any colour"><input type="color" name="ownSpine" value="${stage ?? "#16181d"}" data-own-color="spine"><input type="hidden" name="ownSpineWas" value="${stage ?? "#16181d"}"><span class="visually-hidden">Pick any colour</span></label>
+                  </div>
+                </fieldset>
+                <fieldset class="brand-field">
+                  <legend>Buttons and picks</legend>
                   <div class="swatches">
                     ${colors.map(
                       (one, i) => html`<label class="swatch${one === b.accent ? " on" : ""}" title="${one}"><input type="radio" name="accent" value="${one}"${one === b.accent ? html` checked` : ""}><span class="brand-swatch s-${i}"></span><span class="visually-hidden">${one}</span></label>`,
                     )}
-                    <label class="swatch own" title="Pick any colour"><input type="color" name="own" value="${b.accent}" data-own-color><span class="visually-hidden">Pick any colour</span></label>
+                    <label class="swatch own" title="Pick any colour"><input type="color" name="own" value="${b.accent}" data-own-color="accent"><span class="visually-hidden">Pick any colour</span></label>
                   </div>
                 </fieldset>
                 <fieldset class="brand-field">
-                  <legend>Type for your name</legend>
+                  <legend>Titles</legend>
                   <div class="face-tiles">
-                    ${TYPEFACES.map(
-                      (face) => html`<label class="face-tile${face === b.type ? " on" : ""}"><input type="radio" name="type" value="${face}"${face === b.type ? html` checked` : ""}><span class="face-aa face-${face}${face === b.type && b.font ? " own" : ""}">Aa</span><span>${face === b.type && b.font ? b.font.family : FACE_LABEL[face]}</span></label>`,
+                    ${faces.map(
+                      (family) => html`<label class="face-tile${family === b.font?.family ? " on" : ""}"><input type="radio" name="face" value="${family}"${family === b.font?.family ? html` checked` : ""}><span class="face-aa face-${typefaceOf(family) ?? "sans"}${family === b.font?.family ? " own" : ""}">Aa</span><span>${family}</span></label>`,
                     )}
-                  </div>
-                </fieldset>
-                <fieldset class="brand-field">
-                  <legend>Letterhead</legend>
-                  <div class="seg">
-                    <label class="${b.letterhead === "plain" ? "on" : ""}"><input type="radio" name="letterhead" value="plain"${b.letterhead === "plain" ? html` checked` : ""}>On the page</label>
-                    <label class="${b.letterhead === "band" ? "on" : ""}"><input type="radio" name="letterhead" value="band"${b.letterhead === "band" ? html` checked` : ""}>On a band of colour</label>
+                    ${TYPEFACES.filter((face) => !faces.length || face === "serif" || face === "sans").map(
+                      (face) => html`<label class="face-tile${!b.font && face === b.type ? " on" : ""}"><input type="radio" name="face" value="kind:${face}"${!b.font && face === b.type ? html` checked` : ""}><span class="face-aa face-${face}">Aa</span><span>${FACE_LABEL[face]}</span></label>`,
+                    )}
                   </div>
                 </fieldset>
                 <noscript><button>Show it</button></noscript>
