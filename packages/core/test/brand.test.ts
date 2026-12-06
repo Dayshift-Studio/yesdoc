@@ -39,3 +39,14 @@ test("a brand is kept by its content, drawn as one stylesheet, and printed on th
   assert.ok(look?.band);
   assert.equal(await pdfLook(store, undefined), undefined);
 });
+
+test("a brand goes only on agreements from its own business", async () => {
+  const { brandFits } = await import("../src/brand.ts");
+  const harbour = { name: "Harbour & Pine Realty", source: { kind: "website" as const, ref: "https://www.harbourpine.com/" } };
+  assert.equal(brandFits(harbour, { name: "Harbour and Pine" }), true);
+  assert.equal(brandFits(harbour, { name: "Harbourpine Homes" }), true);
+  assert.equal(brandFits(harbour, { name: "HarbourPine" }), true);
+  assert.equal(brandFits({ name: "Dayshift Studio", source: { kind: "website", ref: "dayshift.studio" } }, { name: "Park Loop Walks", email: "zach@dayshift.studio" }), false);
+  assert.equal(brandFits({ name: "Dayshift Studio" }, { name: "Park Loop Walks" }), false);
+  assert.equal(brandFits({ name: "Dayshift Studio" }, { name: "Dana Okafor", email: "dana@gmail.com" }), false);
+});

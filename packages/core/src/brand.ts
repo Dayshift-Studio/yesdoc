@@ -389,16 +389,16 @@ function coverCss(brand: Brand, base: string, family: string | undefined): strin
     // A site set in one sans face reads in it all the way through; a serif or mono stays on the titles.
     brand.font && (brand.type === "sans" || brand.type === "grotesk") ? `${B} { --sans: ${display}; } ${B} .sheet { font-family: var(--sans); }` : "",
     `${B} .paper { background: none; border: 0; box-shadow: none; padding: 0; margin-top: 0; }`,
-    `${B} .doc-head { margin: 0 calc(50% - 50vw); padding: 1.6rem calc(50vw - 50% + var(--gutter)) 6.5rem; background: var(--stage); color: var(--on-stage); border: 0; }`,
+    `${B} .doc-head { margin: 0 calc(50% - 50vw); padding: 1.1rem calc(50vw - 50% + var(--gutter)) 4.4rem; background: var(--stage); color: var(--on-stage); border: 0; }`,
     // The sheet rises over the cover, so the agreement's first lines are on screen at once.
-    `${B} .sheet { position: relative; margin-top: -4.2rem; padding: 2rem var(--gutter) 2.4rem; background: var(--sheet); border-radius: calc(var(--radius) + 8px); box-shadow: 0 1px 0 rgba(0,0,0,.04), 0 28px 60px -34px rgba(0,0,0,.45); }`,
-    `${B} .doc-head h1 { font-family: var(--display); font-weight: ${weight}; letter-spacing: ${track}em; font-size: clamp(2.1rem, 5.2vw, 3.7rem); line-height: 1.02; color: var(--on-stage); max-width: 46rem; margin: 0 0 .9rem; text-wrap: balance; }`,
-    // Who, from whom, when and where it stands, in a row under the title as a proposal's cover has it.
-    `${B} .doc-head .sub { display: none; }`,
-    `${B} .doc-head .facts { display: flex; flex-wrap: wrap; gap: .9rem 2.4rem; margin: 1.4rem 0 0; }`,
+    `${B} .sheet { position: relative; margin-top: -3.2rem; padding: 2rem var(--gutter) 2.4rem; background: var(--sheet); border-radius: calc(var(--radius) + 8px); box-shadow: 0 1px 0 rgba(0,0,0,.04), 0 28px 60px -34px rgba(0,0,0,.45); }`,
+    `${B} .doc-head h1 { font-family: var(--display); font-weight: ${weight}; letter-spacing: ${track}em; font-size: clamp(1.6rem, 4.2vw, 2.7rem); line-height: 1.08; color: var(--on-stage); max-width: 46rem; margin: 0 0 .45rem; text-wrap: balance; }`,
+    // Who it is for and when, in one quiet line under the title: the agreement itself comes next.
+    `${B} .doc-head .sub { display: block; margin: 0; font-size: .92rem; color: var(--on-stage-soft); }`,
+    `${B} .doc-head .facts { display: none; }`,
     `${B} .doc-head .facts dt { font: 500 .7rem/1.2 ${mono}; letter-spacing: .14em; text-transform: uppercase; color: var(--on-stage-soft); margin: 0 0 .3rem; }`,
     `${B} .doc-head .facts dd { margin: 0; font-size: 1rem; color: var(--on-stage); }`,
-    `${B} .doc-head .from { margin: 0 0 2.4rem; color: var(--on-stage); font-family: var(--display); font-weight: ${Math.max(600, weight)}; font-size: 1.35rem; letter-spacing: ${track}em; }`,
+    `${B} .doc-head .from { margin: 0 0 1.1rem; color: var(--on-stage); font-family: var(--display); font-weight: ${Math.max(600, weight)}; font-size: 1.05rem; letter-spacing: ${track}em; }`,
     `${B} h2, ${B} .totals .total { font-family: var(--display); font-weight: ${Math.max(600, Math.min(weight, 800))}; letter-spacing: ${Math.min(0, track / 2)}em; }`,
     `${B} .lines-title, ${B} .paper legend { font: 600 .72rem/1.3 ${mono}; letter-spacing: .12em; text-transform: uppercase; color: var(--brand-accent); }`,
     `${B} button, ${B} .button, ${B} .card-pick, ${B} input, ${B} textarea, ${B} .next { border-radius: var(--radius); }`,
@@ -408,22 +408,22 @@ function coverCss(brand: Brand, base: string, family: string | undefined): strin
     `${B} .next p + p { color: var(--on-stage-soft); }`,
     // When the brand's colour is the cover's, the sign button turns over so it still stands out.
     contrast(brand.accent, cover.stage) < 1.4 ? `${B} .next button:not(.quiet):not(.link):not([class*="pick"]), ${B} .next .button:not(.quiet):not(.link) { background: var(--on-stage); color: var(--stage); border-color: var(--on-stage); }` : "",
-    `@media (max-width: 640px) { ${B} main { padding-inline: .6rem; } ${B} .doc-head { padding-top: 1.1rem; padding-bottom: 5rem; } ${B} .doc-head .from { margin-bottom: 1.6rem; } ${B} .sheet { margin-top: -3.4rem; border-radius: 16px; padding-inline: 1.1rem; } ${B} .next { bottom: .4rem; padding: .75rem .9rem; gap: .6rem; flex-wrap: nowrap; } ${B} .next p + p { display: none; } ${B} .next p { font-size: .82rem; } ${B} .next button { white-space: nowrap; padding-inline: .9rem; } }`,
+    `@media (max-width: 640px) { ${B} main { padding-inline: .6rem; } ${B} .doc-head { padding-top: .9rem; padding-bottom: 3.7rem; } ${B} .doc-head .from { margin-bottom: .8rem; } ${B} .sheet { margin-top: -2.8rem; border-radius: 16px; padding-inline: 1.1rem; } ${B} .next { bottom: .4rem; padding: .75rem .9rem; gap: .6rem; flex-wrap: nowrap; } ${B} .next p + p { display: none; } ${B} .next p { font-size: .82rem; } ${B} .next button { white-space: nowrap; padding-inline: .9rem; } }`,
   ];
   const mark = brand.wordmark;
   const logo = brand.logo;
   if (mark) {
-    const h = 34;
+    const h = 26;
     const w = Math.round((h * mark.w) / mark.h);
     lines.push(`${B} .doc-head .from { width: min(100%, ${w}px); height: ${h}px; background: url("${base}/wordmark${cover.dark ? "-on-stage" : ""}") left center / contain no-repeat; color: transparent; font-size: 0; overflow: hidden; }`);
   } else if (logo) {
     const wide = logo.w / logo.h >= 1.8;
-    const h = wide ? Math.max(34, Math.min(64, Math.round(240 / (logo.w / logo.h)) + 14)) : 60;
+    const h = wide ? Math.max(28, Math.min(44, Math.round(200 / (logo.w / logo.h)) + 10)) : 34;
     const w = Math.round((h * logo.w) / logo.h);
     lines.push(
       wide
         ? `${B} .doc-head .from { width: min(100%, ${w}px); height: ${h}px; background: url("${base}/logo") left center / contain no-repeat; color: transparent; font-size: 0; overflow: hidden; }`
-        : `${B} .doc-head .from { display: flex; align-items: center; gap: .8rem; }\n${B} .doc-head .from::before { content: ""; flex: none; width: ${w}px; height: ${h}px; background: url("${base}/logo") center / contain no-repeat; }`,
+        : `${B} .doc-head .from { display: flex; align-items: center; gap: .6rem; }\n${B} .doc-head .from::before { content: ""; flex: none; width: ${w}px; height: ${h}px; border-radius: 8px; background: url("${base}/logo") center / cover no-repeat; }`,
     );
   }
   return lines.filter(Boolean).join("\n");
@@ -513,4 +513,39 @@ export async function pdfLook(store: Pick<Store, "getBlob">, sha: string | undef
     ...(brand.letterhead === "band" ? { band: unit(brand.band ?? brand.accent) } : {}),
     ...(image ? { image } : {}),
   };
+}
+
+// --- Whose brand ------------------------------------------------------------------
+
+const NOT_A_NAME = new Set(["the", "and", "inc", "ltd", "llc", "llp", "corp", "company", "co", "group", "studio", "studios", "services", "solutions"]);
+const wordsOf = (text: string) =>
+  text
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .split(/[^a-z0-9]+/)
+    .filter((one) => one.length >= 3 && !NOT_A_NAME.has(one));
+const mainLabel = (host: string) => {
+  const labels = host.toLowerCase().replace(/^https?:\/\//, "").split(/[/?#]/)[0]!.replace(/^www\./, "").split(".");
+  return labels.length >= 2 ? labels[labels.length - 2]! : labels[0]!;
+};
+
+/**
+ * Whether a brand belongs on an agreement from this sender: the names share a
+ * word ("Harbour & Pine" and "Harbour and Pine Realty"), or the brand's website
+ * is named for it ("harbourpine.com"). The sender's name is the business's, so
+ * an account that sends for another business ("Park Loop Walks" from a
+ * "Dayshift Studio" account) sends it plain, rather than in someone else's logo.
+ */
+export function brandFits(brand: Pick<Brand, "name" | "source">, from: { name: string; email?: string }): boolean {
+  const theirs = new Set(wordsOf(brand.name));
+  const said = wordsOf(from.name);
+  if (said.some((one) => theirs.has(one))) return true;
+  const squash = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const a = squash(brand.name);
+  const b = squash(from.name);
+  if (a.length >= 4 && b.length >= 4 && (a.includes(b) || b.includes(a))) return true;
+  const site = brand.source?.kind === "website" && brand.source.ref ? mainLabel(brand.source.ref) : "";
+  // The brand's website named for the sender: "harbourpine.com" for "Harbour Pine Realty".
+  return Boolean(site && site.length >= 4 && b.includes(site));
 }

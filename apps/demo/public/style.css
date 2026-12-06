@@ -114,6 +114,12 @@ input[type="checkbox"], input[type="radio"] { width: 1.15rem; height: 1.15rem; a
 .check { display: flex; gap: .55rem; align-items: flex-start; }
 
 .notice { padding: .7rem .9rem; border-radius: 8px; border: 1px solid transparent; }
+/* A signed agreement says so in one quiet line, and the agreement follows at once. */
+.signed-line { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .45rem; margin: 0 0 1.4rem; padding: 0 0 .9rem; border-bottom: 1px solid var(--line); font-size: .92rem; color: var(--soft); }
+.signed-line strong { color: #0f4a33; font-weight: 600; }
+.signed-line .tick { width: 1.15rem; height: 1.15rem; border-radius: 50%; background: #1d7a52; flex: none; position: relative; }
+.signed-line .tick::after { content: ""; position: absolute; left: .4rem; top: .22rem; width: .26rem; height: .52rem; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.signed-line a { margin-left: auto; font-weight: 600; }
 .notice.ok { background: var(--yes-bg); border-color: #b9dcc9; color: #0f4a33; }
 .notice.error { background: var(--warn-bg); border-color: #f1c4ae; color: var(--warn); }
 .notice.info { background: var(--info-bg); border-color: #e2e1dc; }
