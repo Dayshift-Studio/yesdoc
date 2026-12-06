@@ -58,10 +58,6 @@ async function start(t: { after(fn: () => unknown): void }, extra: Partial<Param
 test("agreement, billing and signed emails set Reply-To to the sender, link YesDoc in HTML footers, and show a post-sign CTA", async (t) => {
   const { base, origin, cookie, mailer } = await start(t);
 
-  // Front page carries the quiet early-access trust note.
-  const front = await (await fetch(`${base}/`)).text();
-  assert.match(front, /Free while in early access\./);
-
   // Send a document with a sender email.
   const doc = {
     yesdoc: 1,

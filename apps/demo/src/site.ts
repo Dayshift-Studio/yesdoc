@@ -458,7 +458,6 @@ function startSection({ publicUrl, openSend, demo }: SiteFacts): Html {
           : html`<p>Sign in, write a document, and send your client one link.</p>
               <p><a class="cta" href="/business">Sign in to send one</a></p>`
       }
-      <p class="early-note">Free while in early access. Every signed version is a self-contained sealed PDF that both sides keep and can verify without us.</p>
     </div>
   </section>`;
 }

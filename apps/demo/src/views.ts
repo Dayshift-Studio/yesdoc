@@ -315,7 +315,7 @@ export function confirmSent(o: { input: Pick<Doc, "title" | "signers">; link: st
     ${notice(o.mailed ? "ok" : "info", o.mailed ? `We emailed the agreement link to ${signer.name}.` : `Share the link below with ${signer.name}. Email delivery is unconfirmed.`)}
     <p>“${o.input.title}” lives at this link. It shows where the document stands, now and after it is signed:</p>
     <div class="link-box"><input class="copy" readonly value="${o.link}" aria-label="Agreement link" data-copy-text><button type="button" class="quiet small" data-copy-button>Copy</button></div>
-    <p><a href="${o.link}">${o.link}</a></p>
+    <p><a href="${o.link}">Open the agreement</a></p>
     ${o.pending ? html`<p class="hint">An email attempt is in progress. Refresh this page to check delivery.</p>` : o.canRetry ? html`<form method="post"><button name="retryEmail" value="1">Email the link to all signers again</button></form>` : ""}
     <p class="hint">Anyone with the link can read the document, so pass it only to people who should see it. Signing needs the code sent to ${signer.name}.</p>
   </section>`;
