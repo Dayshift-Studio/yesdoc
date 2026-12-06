@@ -83,6 +83,7 @@ import { privacyPage, supportPage, termsPage, trustPage } from "./legal.ts";
 import * as asksView from "./asks-view.ts";
 import { cents, docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, sampleDoc, sampleFields, type Fields } from "./draft-form.ts";
 import { escape, html, page, type PageOptions } from "./html.ts";
+import { letterHtml, letterText, plainLook, type Letter, type Look } from "./email.ts";
 import type { WaitingSends } from "./sends.ts";
 import { guideMd, guidePage, guides, guidesIndex, sitemapXml } from "./guides.ts";
 import { sitePage } from "./site.ts";
@@ -724,9 +725,10 @@ export function createApp(options: AppOptions) {
    * the one button, and their name on the From line ("Name via YesDoc"). The
    * plain text stays the whole message; the HTML only dresses it.
    */
-  async function dressed(sha: string | undefined, from: string, text: string, link: string, label: string): Promise<{ from?: string; html?: string }> {
+  /** How an agreement's emails are dressed: in the business's brand when it has one, YesDoc's own look when not. */
+  async function mailLook(sha: string | undefined, from: string): Promise<{ from?: string; look: Look }> {
     const brand = await readBrand(store, sha);
-    if (!brand || !sha || !options.links) return {};
+    if (!brand || !sha || !options.links) return { look: plainLook() };
     const address = /<([^>]+)>/.exec(options.links.from)?.[1] ?? options.links.from;
     const name = from.replace(/["<>\r\n]/g, "").slice(0, 60);
     // Mail apps draw PNG and JPEG; an SVG logo gives way to the name.
@@ -734,25 +736,8 @@ export function createApp(options: AppOptions) {
     const src = picture ? `${publicUrl}${brandBase(sha)}/${picture === brand.logo ? "logo" : "icon"}` : undefined;
     const wide = picture ? picture.w / picture.h >= 1.8 : false;
     // The email opens on the brand's cover, as the client's page does.
-    const cover = coverOf(brand);
-    const band = cover.stage;
-    const onAccent = textOn(brand.accent);
+    const band = coverOf(brand).stage;
     const face = `${brand.font?.family ? `'${brand.font.family.replace(/['"\\<>;]/g, "")}',` : ""}-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif`;
-    const paras = text.split(/\n{2,}/).map((one) => one.trim()).filter(Boolean);
-    const body = paras
-      .map((one) => {
-        const lines = one.split("\n");
-        // "Open it here:" and the link become the one button.
-        // "Claude: https://…" reads as a link named for where it goes, not a long address.
-        const named = (line: string) => {
-          const m = /^([A-Za-z][A-Za-z ]{0,24}): (https:\/\/\S+)$/.exec(line.trim());
-          return m ? `<a href="${escape(m[2]!)}" style="color:${brand.ink};font-weight:600">Open in ${escape(m[1]!)}</a>` : escape(line);
-        };
-        if (!lines.includes(link)) return `<p style="margin:0 0 14px">${lines.map(named).join("<br>")}</p>`;
-        const rest = lines.filter((line) => line !== link && !/^open it here:?$/i.test(line.trim()));
-        return `${rest.length ? `<p style="margin:0 0 14px">${escape(rest.join("\n")).replace(/\n/g, "<br>")}</p>` : ""}<p style="margin:22px 0"><a href="${escape(link)}" style="display:inline-block;padding:12px 20px;border-radius:8px;background:${brand.accent};color:${onAccent};font-weight:600;text-decoration:none">${escape(label)}</a></p>`;
-      })
-      .join("");
     // A wordmark is type, so mail draws it as type: each run in its colour on the cover.
     const mark = brand.wordmark;
     const head = mark
@@ -761,45 +746,65 @@ export function createApp(options: AppOptions) {
           .join("")}</div>`
       : src
       ? `<img src="${escape(src)}" alt="${escape(brand.name)}" height="${wide ? 40 : 36}" style="display:block;height:${wide ? 40 : 36}px;width:auto;border:0${wide ? "" : ";border-radius:6px"}">${wide ? "" : `<div style="margin-top:8px;font-weight:600;color:${band ? textOn(band) : brand.ink}">${escape(brand.name)}</div>`}`
-      : `<div style="font-weight:700;font-size:18px;color:${band ? textOn(band) : brand.accent}">${escape(brand.name)}</div>`;
-    const html = `<!doctype html><html><body style="margin:0;padding:24px 12px;background:#f4f4f2"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center"><table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border-radius:10px;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.5;color:${brand.ink}"><tr><td style="padding:26px 28px;background:${band};border-radius:10px 10px 0 0">${head}</td></tr><tr><td style="padding:24px 28px 12px">${body}</td></tr><tr><td style="padding:0 28px 20px;font-size:12px;color:#8a8a86">Sent with YesDoc</td></tr></table></td></tr></table></body></html>`;
-    return { from: `"${name} via YesDoc" <${address}>`, html };
+      : `<div style="font-family:${face};font-weight:700;font-size:20px;color:${band ? textOn(band) : brand.accent}">${escape(brand.name)}</div>`;
+    return {
+      from: `"${name} via YesDoc" <${address}>`,
+      look: { band: band ?? "#ffffff", ink: brand.ink, accent: brand.accent, onAccent: textOn(brand.accent), face, head },
+    };
   }
 
-  async function mailLink(draft: Pick<Doc, "title" | "from" | "signers"> & { brand?: string }, docId: string, revisedNote?: string, change = false): Promise<boolean> {
+  /** An agreement email: the same letter as HTML in the agreement's look, and as plain text. */
+  async function letter(sha: string | undefined, from: string, write: Letter) {
+    const dressed = await mailLook(sha, from);
+    return { from: dressed.from ?? options.links!.from, text: letterText(write), html: letterHtml(dressed.look, write) };
+  }
+
+  /** What an agreement comes to as it is first opened, for the email's card. */
+  function totalOf(doc: Doc): string | undefined {
+    try {
+      const cents = previewDoc(doc).shown.totalCents;
+      return cents ? money(cents, doc.currency) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async function mailLink(draft: Pick<Doc, "title" | "from" | "signers"> & Partial<Pick<Doc, "parts" | "currency">> & { brand?: string }, docId: string, revisedNote?: string, change = false): Promise<boolean> {
     if (!options.links) return false;
     const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
     const title = oneLine(draft.title);
     const from = oneLine(draft.from.name);
+    const link = linkOf(docId);
+    const open = notesView.openIn(link);
+    const total = draft.parts ? totalOf(draft as Doc) : undefined;
     const others = (signer: Doc["signers"][number]) => draft.signers.filter((one) => one.id !== signer.id).map((one) => oneLine(one.name));
     try {
       for (const signer of draft.signers) {
-        const text = [
-          `Hello ${oneLine(signer.name)},`,
-          "",
-          change
-            ? `${from} is asking to change "${title}", which you signed: ${oneLine(revisedNote ?? "")}\n\nThe link shows exactly what would change. Nothing changes unless you sign it.`
-            : revisedNote
-              ? `${from} revised "${title}": ${oneLine(revisedNote)}`
-              : `${from} sent you "${title}" to read and sign.`,
-          "",
-          "Open it here:",
-          linkOf(docId),
-          "",
-          others(signer).length
-            ? `${others(signer).join(" and ")} ${others(signer).length === 1 ? "signs" : "sign"} it too, on the same link. Each of you gets your own one-time code when you sign, sent to your own address.`
-            : "You can make the choices it offers and see the total change. When you sign, a one-time code is sent to this address.",
-          "",
-          ...(change || revisedNote ? [] : ["", "Want your own AI assistant to read it first? These start a chat with the link, for you to send:", `Claude: ${notesView.openIn(linkOf(docId)).claude}`, `ChatGPT: ${notesView.openIn(linkOf(docId)).chatgpt}`]),
-          "",
-          "Anyone with this link can read the document, so pass it only to people who should see it.",
-        ].join("\n");
+        const also = others(signer);
+        const write: Letter = {
+          preview: change ? `${from} is asking to change ${title}.` : revisedNote ? `${from} revised ${title}.` : `${from} sent you ${title} to read and sign.`,
+          lead: [
+            `Hello ${oneLine(signer.name)},`,
+            change
+              ? `${from} is asking to change this agreement, which you signed: ${oneLine(revisedNote ?? "")}`
+              : revisedNote
+                ? `${from} revised this agreement: ${oneLine(revisedNote)}`
+                : `${from} sent you this agreement to read and sign.`,
+          ],
+          card: { title, from, ...(total && !change ? { total, totalLabel: "As it starts" } : {}) },
+          button: { label: change ? "See the change" : "Open the agreement", href: link },
+          note: change
+            ? "The link shows exactly what would change. Nothing changes unless you sign it."
+            : also.length
+              ? `${also.join(" and ")} ${also.length === 1 ? "signs" : "sign"} it too, on the same link. Each of you gets your own code when you sign.`
+              : "Make the choices it offers and watch the total change. You sign with a code sent to this address.",
+          ...(change || revisedNote ? {} : { chips: { intro: "Want your own AI to read it first?", links: [{ label: "Open in Claude", href: open.claude }, { label: "Open in ChatGPT", href: open.chatgpt }] } }),
+          foot: "Sent with YesDoc. This link is yours: anyone with it can open the agreement.",
+        };
         await options.links.mailer.send({
-          from: options.links.from,
           to: signer.email,
           subject: change ? `${from} asks to change ${title}` : revisedNote ? `${from} revised ${title}` : `${from} sent you ${title}`,
-          text,
-          ...(await dressed(draft.brand, from, text, linkOf(docId), change ? "See the change" : "Open the agreement")),
+          ...(await letter(draft.brand, from, write)),
         });
       }
       return true;
@@ -809,36 +814,28 @@ export function createApp(options: AppOptions) {
     }
   }
 
-  /** The one email for a document someone sent to their own address. They did the sender's part in their chat; this takes them through the client's, in their own AI first, then back to the sender's side. */
-  async function mailOwnCopy(draft: Pick<Doc, "title" | "from" | "signers">, docId: string): Promise<boolean> {
+  /** The one email for a document someone sent to their own address. They did the sender's part in their chat; this hands them the client's, then points back to the sender's side. */
+  async function mailOwnCopy(draft: Pick<Doc, "title" | "from" | "signers"> & Partial<Pick<Doc, "parts" | "currency">> & { brand?: string }, docId: string): Promise<boolean> {
     if (!options.links) return false;
     const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
     const title = oneLine(draft.title);
+    const from = oneLine(draft.from.name);
     const link = linkOf(docId);
     const open = notesView.openIn(link);
+    const total = draft.parts ? totalOf(draft as Doc) : undefined;
+    const business = `${publicUrl}/business`;
     try {
       await options.links.mailer.send({
-        from: options.links.from,
         to: draft.from.email ?? draft.signers[0]!.email,
         subject: `Now be the client: ${title}`,
-        text: [
-          "Hello,",
-          "",
-          `You just did the sender's part: your assistant wrote "${title}" and sent it, to you. Now see it the way your client would.`,
-          "",
-          "1. Open it in your own AI, the way a client might before signing. It reads the agreement and leaves notes beside the parts worth a look:",
-          `Claude: ${open.claude}`,
-          `ChatGPT: ${open.chatgpt}`,
-          `Or paste this link into a new chat with any AI: ${link}`,
-          `With YesDoc's reader connector added (${publicUrl}/mcp/reader), the agreement shows up right in the chat, with its notes, and you can make the choices there.`,
-          "",
-          "2. Sign it. Make the choices and watch the total change, then sign. A one-time code comes to this address, as it would to a client:",
-          link,
-          "",
-          `3. Switch back to the sender. Sign in at ${publicUrl}/business with this address to see it the way the sender does: what was answered, when it was signed, and the sealed PDF.`,
-          "",
-          "If you did not ask for this, ignore this email. Nobody else was sent anything.",
-        ].join("\n"),
+        ...(await letter(draft.brand, from, {
+          preview: `Open ${title} the way your client would.`,
+          lead: [`Here is the agreement you just sent. Open it the way your client would: make the choices, then sign with a code sent to this address.`],
+          card: { title, from, ...(total ? { total, totalLabel: "As it starts" } : {}) },
+          button: { label: "Open the agreement", href: link },
+          chips: { intro: "Or have your own AI read it first, as a client might:", links: [{ label: "Open in Claude", href: open.claude }, { label: "Open in ChatGPT", href: open.chatgpt }] },
+          after: [{ before: "Then see the sender's side: sign in at ", link: { label: business.replace(/^https?:\/\//, ""), href: business }, after: " with this address." }],
+        })),
       });
       return true;
     } catch (error) {
@@ -889,20 +886,18 @@ export function createApp(options: AppOptions) {
         if (!key || seen.has(key)) continue;
         seen.add(key);
         try {
+          const check = `${publicUrl}/check`;
           await links.mailer.send({
-            from: links.from,
             to: person.email,
             subject: oneLine(`Signed: ${what}`),
-            text: [
-              `Hello ${oneLine(person.name)},`,
-              "",
-              `${what.charAt(0).toUpperCase()}${what.slice(1)} is signed. The sealed PDF is attached, exactly as it was signed.`,
-              "",
-              "The agreement stays on the same link, with whatever comes next:",
-              linkOf(docId),
-              "",
-              `Check the PDF any time at ${publicUrl}/check`,
-            ].join("\n"),
+            ...(await letter(frozen.brand, oneLine(frozen.from.name), {
+              preview: `The sealed PDF is attached.`,
+              lead: [`Hello ${oneLine(person.name)},`, `${what.charAt(0).toUpperCase()}${what.slice(1)} is signed. The sealed PDF is attached, exactly as it was signed.`],
+              card: { kicker: "Signed", title: oneLine(title), from: oneLine(frozen.from.name), ...(frozen.totalCents ? { total: money(frozen.totalCents, frozen.currency) } : {}) },
+              button: { label: "Open the agreement", href: linkOf(docId) },
+              note: "It stays on the same link, with whatever comes next.",
+              after: [{ before: "Check the PDF any time at ", link: { label: check.replace(/^https?:\/\//, ""), href: check }, after: "." }],
+            })),
             attachments: [{ filename, content: sealed }],
           });
         } catch (error) {

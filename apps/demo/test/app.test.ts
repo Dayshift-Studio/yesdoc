@@ -142,6 +142,13 @@ test("the business sends and revises, the signer picks, signs and downloads", as
   assert.ok(mailer.sent[0]!.text.includes(`Claude: https://claude.ai/new?q=${ask}`));
   assert.ok(mailer.sent[0]!.text.includes(`ChatGPT: https://chatgpt.com/?q=${ask}`));
   assert.ok(mailer.sent[0]!.text.includes(encodeURIComponent(`/d/${docId}`)));
+  // With no brand yet it still reads as a letter, in YesDoc's own look: the agreement as a card, one button, the AIs as small links.
+  const invite = mailer.sent[0]!.html!;
+  assert.match(invite, /Yes<span[^>]*>Doc<\/span>/);
+  assert.match(invite, />Website refresh proposal<\/div><div[^>]*>From [^<]+<\/div>/);
+  assert.match(invite, new RegExp(`<a href="[^"]*/d/${docId}"[^>]*>Open the agreement</a>`));
+  assert.match(invite, />Open in Claude<\/a>[\s\S]*>Open in ChatGPT<\/a>/);
+  assert.doesNotMatch(invite, />https?:\/\//);
   assert.match(await (await get("/business", "business")).text(), /Website refresh proposal/);
   const businessPage = await (await get(`/business/d/${docId}`, "business")).text();
   assert.match(businessPage, /Sent revision 1: First proposal/);
@@ -245,6 +252,8 @@ test("the business sends and revises, the signer picks, signs and downloads", as
     assert.equal(mail.attachments![0]!.filename, "Website-refresh-proposal-signed.pdf");
     assert.deepEqual(Buffer.from(mail.attachments![0]!.content), Buffer.from(sealed));
     assert.match(mail.text, new RegExp(`/d/${docId}\n`));
+    assert.match(mail.html!, />Signed<\/div><div[^>]*>Website refresh proposal</);
+    assert.match(mail.html!, new RegExp(`<a href="[^"]*/d/${docId}"[^>]*>Open the agreement</a>`));
   }
 
   // After signing: no more freezing or revising, and the business sees it signed.
@@ -839,7 +848,14 @@ test("trying it on yourself: a send to your own address goes out at once, from a
   assert.match(mailer.sent[0]!.subject, /^Now be the client/);
   assert.ok(mailer.sent[0]!.text.includes(sent.page));
   // The email leads into the client's side in their own AI, then back to the sender's.
-  assert.match(mailer.sent[0]!.text, /Claude: https:\/\/claude\.ai\/new\?q=[\s\S]*ChatGPT: https:\/\/chatgpt\.com\/\?q=[\s\S]*paste this link into a new chat[\s\S]*\/mcp\/reader[\s\S]*\/business/);
+  assert.match(mailer.sent[0]!.text, /Claude: https:\/\/claude\.ai\/new\?q=[\s\S]*ChatGPT: https:\/\/chatgpt\.com\/\?q=[\s\S]*\/business/);
+  // It reads as a letter: the agreement as a card with its total, one button, the AIs as small links, no addresses written out.
+  const own = mailer.sent[0]!.html!;
+  assert.match(own, /As it starts<\/td><td[^>]*>\$[\d,]+\.\d\d</);
+  assert.match(own, new RegExp(`<a href="${sent.page.replace(/[.?]/g, "\\$&")}"[^>]*>Open the agreement</a>`));
+  assert.match(own, />Open in Claude<\/a>[\s\S]*>Open in ChatGPT<\/a>/);
+  assert.doesNotMatch(own, />https?:\/\//);
+  assert.doesNotMatch(own, /mcp\/reader|Nobody else|ignore this email/);
   assert.equal(((await (await get(new URL(sent.statusUrl).pathname)).json()) as any).status, "sent");
 
   // And the sender signs it themselves, with a code to the same inbox.
