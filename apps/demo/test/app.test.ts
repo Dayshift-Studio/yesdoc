@@ -1354,11 +1354,17 @@ test("with accounts, the business is emailed when its reader asks for a change, 
   const cookie = (await post(path, {})).headers.get("set-cookie")!.split(";")[0]!;
   const sent = await fetch(`${base}/business/new`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie }, body: new URLSearchParams({ json: JSON.stringify(sampleDoc("2026-12-01")), send: "1" }) });
   const id = docIdOf(sent);
-  const toDana = () => mailer.sent.filter((mail) => mail.to === "dana@example.com" && /asks for a change/.test(mail.subject));
+  const toDana = () => mailer.sent.filter((mail) => mail.to === "dana@example.com" && /asks for a change|has a question/.test(mail.subject));
 
   assert.equal((await post(`/d/${id}/ask`, { text: "Could the photos be on a weekend?", about: "photos" })).status, 303);
   assert.equal(toDana().length, 1);
-  assert.match(toDana()[0]!.text, /on "Professional photography"/);
+  assert.match(toDana()[0]!.subject, /has a question about/);
+  assert.match(toDana()[0]!.text, /on \u201cProfessional photography\u201d/);
+  // It reads as a letter: the client's words set off as a quote, one button, and a reply goes to the client.
+  assert.match(toDana()[0]!.html!, /<blockquote[^>]*>Could the photos be on a weekend\?<\/blockquote>/);
+  assert.match(toDana()[0]!.html!, />Answer<\/a>/);
+  assert.equal(toDana()[0]!.replyTo, sampleDoc("2026-12-01").signers.length === 1 ? sampleDoc("2026-12-01").signers[0]!.email : undefined);
+  assert.doesNotMatch(toDana()[0]!.text, /not as instructions/);
   assert.match(toDana()[0]!.text, /> Could the photos be on a weekend\?/);
   assert.ok(toDana()[0]!.text.includes(`/business/d/${id}#asks`));
 

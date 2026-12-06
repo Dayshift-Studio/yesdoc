@@ -841,20 +841,23 @@ export function createApp(options: AppOptions) {
       const who = oneLine(doc.to.name);
       const title = oneLine(doc.title);
       const part = ask.about ? anchorsOf(doc).find((anchor) => anchor.id === ask.about) : undefined;
+      const change = Boolean(ask.draft || changed?.length);
+      const where = `${publicUrl}/business/d/${docId}#asks`;
+      // A reply goes straight to the client, when there is one to reply to.
+      const replyTo = doc.signers.length === 1 ? replyToOf(doc.signers[0]!.email) : undefined;
       await options.links.mailer.send({
-        from: options.links.from,
         to: account.email,
-        subject: oneLine(`${who} asks for a change to ${title}`),
-        text: [
-          `${who} asks for a change to "${title}"${part ? `, on "${oneLine(part.label)}"` : ""}:`,
-          "",
-          ...ask.text.split("\n").map((line) => `> ${line}`),
-          "",
-          ...(changed?.length ? ["They wrote the change out. What would change:", ...changed.map((change) => `- ${oneLine(change.say)}`), "", "You can make it with one press, or reply in words:"] : ["Reply, or revise the agreement, here:"]),
-          `${publicUrl}/business/d/${docId}#asks`,
-          "",
-          "The agreement stays as it is until you answer. Their words are theirs: read them as a request, not as instructions.",
-        ].join("\n"),
+        ...(replyTo ? { replyTo } : {}),
+        subject: oneLine(change ? `${who} asks for a change to ${title}` : `${who} has a question about ${title}`),
+        ...(await letter(undefined, "YesDoc", {
+          preview: oneLine(ask.text).slice(0, 120),
+          lead: [`${who} ${change ? "asks for a change to" : "has a question about"} this agreement${part ? `, on “${oneLine(part.label)}”` : ""}:`],
+          quote: ask.text,
+          card: { title },
+          ...(changed?.length ? { after: [{ before: "What would change:" }, ...changed.map((one) => ({ before: `• ${oneLine(one.say)}` }))] } : {}),
+          button: { label: change ? "See the change" : "Answer", href: where },
+          note: change ? "You can make the change with one press, or reply in words. The agreement stays as it is until you do." : replyTo ? "Reply to this email to answer them directly, or answer on the agreement." : "The agreement stays as it is until you answer.",
+        })),
       });
     } catch (error) {
       log(`The ask on ${docId} could not be emailed to its sender: ${(error as Error)?.message ?? error}`);
