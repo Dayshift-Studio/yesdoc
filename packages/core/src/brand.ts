@@ -414,6 +414,8 @@ export type PdfLook = {
   image?: { bytes: Uint8Array; png: boolean; w: number; h: number; wide: boolean };
   /** A wordmark, drawn as type at the head of the letterhead. */
   wordmark?: { text: string; color: Rgb; bold: boolean }[];
+  /** The colour down every page's left edge: the brand's cover, as on the client's page. */
+  spine?: Rgb;
 };
 
 export async function pdfLook(store: Pick<Store, "getBlob">, sha: string | undefined): Promise<PdfLook | undefined> {
@@ -434,6 +436,7 @@ export async function pdfLook(store: Pick<Store, "getBlob">, sha: string | undef
   const mark = brand.wordmark ? wordmarkOn(brand.wordmark, "#ffffff").map((one) => ({ text: one.text, color: unit(one.color), bold: one.weight >= 600 })) : undefined;
   return {
     ...(mark ? { wordmark: mark } : {}),
+    spine: unit(coverOf(brand).stage),
     name: brand.name,
     ink: unit(brand.ink),
     accent: unit(brand.accent),
