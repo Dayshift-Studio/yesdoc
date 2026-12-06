@@ -177,7 +177,7 @@ export function shell(facts: SiteFacts, options: { path: string; title: string; 
 <title>${options.title} · YesDoc</title>
 <meta name="description" content="${options.description}">
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#ffe45c">
+<meta name="theme-color" content="#ffffff">
 <meta property="og:type" content="article">
 <meta property="og:title" content="${options.title}">
 <meta property="og:description" content="${options.description}">
@@ -303,6 +303,6 @@ export function guidesIndex(facts: SiteFacts, list: Guide[]): string {
 
 /** Every page a search engine may list. */
 export function sitemapXml({ publicUrl }: SiteFacts, list: Guide[]): string {
-  const paths = ["/", "/guides", ...list.map((guide) => `/guides/${guide.slug}`)];
+  const paths = ["/", "/trust", "/support", "/guides", ...list.map((guide) => `/guides/${guide.slug}`)];
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${paths.map((path) => `  <url><loc>${publicUrl}${path}</loc></url>`).join("\n")}\n</urlset>\n`;
 }

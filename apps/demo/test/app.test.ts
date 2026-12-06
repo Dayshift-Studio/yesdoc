@@ -15,7 +15,7 @@ import { draftToDoc, fileSealKey, memoryMailer, mailCodeSender, sha256, SigningS
 import { check } from "@yesdoc/schema";
 import { verifyPdf } from "@yesdoc/verify";
 
-import { CODES_PER_HOUR, createApp, OPEN_SENDS_PER_SENDER_PER_HOUR, type AppOptions } from "../src/app.ts";
+import { BINARY, CODES_PER_HOUR, createApp, OPEN_SENDS_PER_SENDER_PER_HOUR, STATIC, type AppOptions } from "../src/app.ts";
 import { SCHEMA_ID, skillMd } from "../src/agents.ts";
 import { memoryOAuth } from "../src/oauth.ts";
 import { memoryAccounts } from "../src/accounts.ts";
@@ -692,12 +692,19 @@ test("an agent finds what this install is, the schema at its address, and a samp
   assert.doesNotMatch(front, /\/api\/send|Copy the prompt/);
   assert.doesNotMatch(front, /href="\/try\b|id="agent-signing"/);
   assert.equal(JSON.parse(/<script type="application\/ld\+json">([^]*?)<\/script>/.exec(front)![1]!).url, base);
-  for (const [file, type] of [["site.css", /^text\/css/], ["site.js", /^text\/javascript/], ["copy.js", /^text\/javascript/], ["icon.svg", /^image\/svg/], ["bricolage.woff2", /^font\/woff2/], ["og.png", /^image\/png/]] as const) {
+  for (const [file, type] of [...Object.entries(STATIC), ...Object.entries(BINARY)]) {
     const got = await get(`/static/${file}`);
     assert.equal(got.status, 200, file);
-    assert.match(got.headers.get("content-type")!, type);
-    assert.ok((await got.arrayBuffer()).byteLength > 200, file);
+    assert.equal(got.headers.get("content-type"), type, file);
+    assert.ok((await got.arrayBuffer()).byteLength > 100, file);
   }
+  assert.equal((await get("/favicon.ico")).headers.get("location"), "/static/icon.svg");
+  const checkHtml = await (await get("/check")).text();
+  assert.match(checkHtml, /<title>Check a sealed PDF · YesDoc<\/title>/);
+  assert.match(checkHtml, /<link rel="icon" href="\/static\/icon\.svg"/);
+  const agentsText = await (await get("/agents.md")).text();
+  assert.match(agentsText, /up to 4 notes of 220 characters, and a summary of 240/);
+  for (const kind of ["schedule", "ladder", "term"]) assert.match(agentsText, new RegExp(`\\| \`${kind}\` \\|`));
 
   // The hero is the chat's own card, run against a sample with nothing kept.
   assert.match(front, /data-tour data-src="\/tour\/card"/);
@@ -764,7 +771,11 @@ test("the guides answer in words, as markdown and as data, say only what their e
   assert.ok(slugs.length >= 7);
   const sitemap = await (await get("/sitemap.xml")).text();
   assert.match(sitemap, new RegExp(`<loc>${base}/</loc>`));
-  assert.match(await (await get("/robots.txt")).text(), new RegExp(`Allow: /guides\\n[^]*Disallow: /\\n\\nSitemap: ${base}/sitemap.xml\\n`));
+  assert.match(sitemap, new RegExp(`<loc>${base}/trust</loc>`));
+  assert.match(sitemap, new RegExp(`<loc>${base}/support</loc>`));
+  assert.match(index, /<meta name="theme-color" content="#ffffff">/);
+  const robots = await (await get("/robots.txt")).text();
+  assert.match(robots, new RegExp(`Allow: /guides\\n[^]*Allow: /support\\n[^]*Allow: /favicon\\.ico\\n[^]*Disallow: /\\n\\nSitemap: ${base}/sitemap.xml\\n`));
   assert.match(await (await get("/")).text(), /href="\/guides"/);
   assert.match(await (await get("/llms.txt")).text(), new RegExp(`${base}/guides`));
 
@@ -1508,7 +1519,8 @@ test("an assistant connects by OAuth and then speaks for the business that allow
 test("after signing, the link says what is next in the schedule, and the business moves it along", async (t) => {
   const { get, post, signIn, lastCode, mailer } = await start(t);
   await signIn();
-  const booking = examples("2026-12-01").find((example) => example.slug === "photography-booking")!.doc;
+  const booking = structuredClone(examples("2026-12-01").find((example) => example.slug === "photography-booking")!.doc) as any;
+  booking.parts.find((p: any) => p.kind === "schedule").steps.find((s: any) => s.id === "delivery").id = "step.delivery";
   const docId = docIdOf(await post("/business/new", { json: JSON.stringify(booking), send: "1" }, "business"));
   const froze = await post(`/d/${docId}/freeze`, { rev: "1", picked: "1", "group.Coverage": "pkg-full", "field.wedding-date": "2027-06-12", "field.venue": "The Old Mill", "ack.ack-cancel": "1" });
   assert.equal(froze.headers.get("location"), `/d/${docId}#sign`, (await froze.text()).replace(/\s+/g, " ").match(/class="notice error"[^<]*<[^<]*/)?.[0]);
@@ -1535,7 +1547,7 @@ test("after signing, the link says what is next in the schedule, and the busines
 
   // A delivery is done when the business says so. The reader is told, and sees it.
   assert.equal((await post(`/business/d/${docId}/step/balance/done`, {}, "business")).status, 400);
-  const done = await post(`/business/d/${docId}/step/delivery/done`, { note: "Gallery link is in your inbox" }, "business");
+  const done = await post(`/business/d/${docId}/step/step.delivery/done`, { note: "Gallery link is in your inbox" }, "business");
   assert.equal(done.headers.get("location"), `/business/d/${docId}?did=step-done#due`);
   assert.match(mailer.sent.at(-1)!.subject, /Done: Edited photos delivered/);
   assert.match(mailer.sent.at(-1)!.text, /Gallery link is in your inbox/);
@@ -1543,16 +1555,16 @@ test("after signing, the link says what is next in the schedule, and the busines
   page = await flat(`/d/${docId}`);
   assert.match(page, /Done 2026-12-01: Gallery link is in your inbox/);
   // Only the business can.
-  assert.notEqual((await post(`/business/d/${docId}/step/delivery/reopen`, {})).headers.get("location"), `/business/d/${docId}?did=step-reopened#due`);
+  assert.notEqual((await post(`/business/d/${docId}/step/step.delivery/reopen`, {})).headers.get("location"), `/business/d/${docId}?did=step-reopened#due`);
 
   // The same standing is in the document as data, for either side's assistant.
   const data = (await (await get(`/d/${docId}/doc.json`)).json()) as any;
   assert.equal(data.schedule.next, "Balance, $2,660.00, due 2027-05-29 (in 179 days).");
-  assert.deepEqual(data.schedule.steps.map((one: any) => [one.id, one.status]), [["deposit", "paid"], ["balance", "upcoming"], ["delivery", "done"]]);
+  assert.deepEqual(data.schedule.steps.map((one: any) => [one.id, one.status]), [["deposit", "paid"], ["balance", "upcoming"], ["step.delivery", "done"]]);
 
   mine = await flat(`/business/d/${docId}`, "business");
   assert.match(mine, /Not done after all/);
-  await post(`/business/d/${docId}/step/delivery/reopen`, {}, "business");
+  await post(`/business/d/${docId}/step/step.delivery/reopen`, {}, "business");
   assert.equal(((await (await get(`/d/${docId}/doc.json`)).json()) as any).schedule.steps[2].status, "upcoming");
 });
 
@@ -2410,6 +2422,18 @@ test("a business's brand: pulled from its website, worn by every agreement it se
   // The logo is served cleaned, and as a picture nothing in it can run.
   const logo = await get(`/brand/${sha}/logo`);
   assert.equal(logo.headers.get("content-type"), "image/svg+xml");
+  assert.equal((await get(`/brand/${sha}/choice/0`)).status, 200);
+  // Even when a brand has a logo with no choices list (e.g. merged after a PDF read), choice/0 still serves it.
+  const { keepBrand } = await import("@yesdoc/core");
+  const { store } = await start(t);
+  const blob = await store.putBlob(new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><rect width="40" height="20" fill="#111"/></svg>'));
+  const lone = await keepBrand(store, { name: "Lone", logo: { blob, type: "image/svg+xml", w: 40, h: 20 } });
+  const appOnly = createApp({ service: new SigningService({ store, sealKey, demo: true }), store, docs: memoryDocIndex(), businessKey: KEY, publicUrl: "https://yesdoc.dev", demo: true });
+  const loneServer = createServer((req, res) => void appOnly(req, res));
+  await new Promise<void>((resolve) => loneServer.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => loneServer.close(resolve)));
+  const lonePort = (loneServer.address() as AddressInfo).port;
+  assert.equal((await fetch(`http://127.0.0.1:${lonePort}/brand/${lone.sha}/choice/0`)).status, 200);
   assert.match(logo.headers.get("content-security-policy")!, /sandbox/);
   const svg = await logo.text();
   assert.ok(!/script|onclick/i.test(svg));

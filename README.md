@@ -31,7 +31,9 @@ Send your client a quote, proposal or booking as one link. They can choose optio
 | `packages/core` | Freeze, PDF drawing, codes, seal, log, store | AGPL-3.0-only |
 | `packages/schema` | The parts a document is made of, as a JSON schema, and a checker with plain errors | MIT |
 | `packages/verify` | Checks a sealed PDF in the browser | MIT |
+| `packages/yesdoc` | CLI and SDK to check, send and read agreements (`npx yesdoc`) | MIT |
 | `apps/demo` | A small plain-HTML host: the business side, the signer's link and the check page | AGPL-3.0-only |
+| `apps/cloud` | Stateless Convex + Vercel deployment of the host, with Cloud KMS sealing | AGPL-3.0-only |
 
 ## Develop
 
