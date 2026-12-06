@@ -1,0 +1,15 @@
+// Types for what npm publishes. The library itself is bundled by build.mjs.
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "rewriteRelativeImportExtensions": true,
+    "rootDir": "..",
+    "outDir": "dist/types",
+    "types": []
+  },
+  "include": ["src/index.ts"],
+  "exclude": []
+}
