@@ -2449,9 +2449,9 @@ test("a business's brand: pulled from its website, worn by every agreement it se
   assert.match(signer, /class="[^"]*branded/);
   const mail = mailer.sent.findLast((one) => one.to === "sam@example.com")!;
   assert.match(mail.from, /^"Harbour & Pine Realty via YesDoc" </);
-  // The brand is the letterhead: its rule in the brand's colour, the button in the signer's ink.
-  assert.match(mail.html!, /border-bottom:2px solid #0f4c3a/);
-  assert.match(mail.html!, /background:#2433a0/);
+  // The email opens on the brand's spine colour, and its button is in it.
+  assert.match(mail.html!, /background:#0f4c3a/);
+  assert.doesNotMatch(mail.html!, /background:#2433a0/);
   assert.ok(mail.html!.includes(`/d/${docId}`));
   // The words are the email's own, escaped for HTML, not for a URL.
   assert.match(mail.html!, /Harbour &amp; Pine Realty/);

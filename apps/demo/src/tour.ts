@@ -85,8 +85,8 @@ function pdfUrlOf(signed: Signed): string {
   return `/tour/pdf?d=${deflateRawSync(Buffer.from(JSON.stringify(signed))).toString("base64url")}`;
 }
 
-/** The sample's sender wears its own brand, as a real sender's agreement does: its colour on the letterhead rule. */
-const LOOK: BrandLook = { name: "Half Light Photo", ink: "#1c2233", accent: "#2a3fd1", onAccent: "#ffffff", paper: "#ffffff", title: '"Bricolage Grotesque", system-ui, sans-serif' };
+/** The sample's sender wears its own brand, as a real sender's agreement does: a navy spine and one blue. */
+const LOOK: BrandLook = { name: "Half Light Photo", ink: "#1c2233", accent: "#2a3fd1", onAccent: "#ffffff", paper: "#ffffff", title: '"Bricolage Grotesque", system-ui, sans-serif', stage: "#1c2233", onStage: "#ffffff", onStageSoft: "#b8bfd3" };
 
 function viewOf(doc: Doc, answers: Answers, o: { signedOn?: string; today: string; first?: true; signed?: Signed }): AgreementView {
   const { ack: _ack, ...given } = answers;

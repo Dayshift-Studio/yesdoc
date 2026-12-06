@@ -20,6 +20,8 @@ export type Look = {
   face: string;
   /** The letterhead's HTML: a wordmark, a logo or a name. Already escaped. */
   head: string;
+  /** The button's colour and its text, when the brand sets them; the signer's ink when not. */
+  button?: { bg: string; fg: string };
 };
 
 export type Link = { label: string; href: string };
@@ -81,7 +83,7 @@ export function letterHtml(look: Look, letter: Letter): string {
       }</td></tr></table>`
     : "";
   const button = letter.button
-    ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 ${letter.note ? 10 : 22}px"><tr><td style="border-radius:8px;background:${HAND}"><a href="${escape(letter.button.href)}" style="display:inline-block;padding:13px 26px;border-radius:8px;background:${HAND};color:#ffffff;font-size:16px;font-weight:600;text-decoration:none">${escape(letter.button.label)}</a></td></tr></table>`
+    ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 ${letter.note ? 10 : 22}px"><tr><td style="border-radius:8px;background:${look.button?.bg ?? HAND}"><a href="${escape(letter.button.href)}" style="display:inline-block;padding:13px 26px;border-radius:8px;background:${look.button?.bg ?? HAND};color:${look.button?.fg ?? "#ffffff"};font-size:16px;font-weight:600;text-decoration:none">${escape(letter.button.label)}</a></td></tr></table>`
     : "";
   const note = letter.note ? `<p style="margin:0 0 22px;font-size:13px;color:${muted}">${escape(letter.note)}</p>` : "";
   const chips = letter.chips?.links.length
@@ -108,7 +110,7 @@ export function letterHtml(look: Look, letter: Letter): string {
     letter.footHref && footText.includes("YesDoc")
       ? escape(footText).replace("YesDoc", `<a href="${escape(letter.footHref)}" style="color:#8d92a0;text-decoration:underline">YesDoc</a>`)
       : escape(footText);
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head><body style="margin:0;padding:24px 12px;background:#eceef1">${preview}<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center"><table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border-radius:4px;font-family:${SANS};font-size:15px;line-height:1.5;color:${look.ink}"><tr><td style="padding:28px 28px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="padding:${look.band.toLowerCase() === "#ffffff" ? "0 0 12px" : "12px 14px"};background:${look.band};border-bottom:2px solid ${look.rule}">${look.head}</td></tr></table></td></tr><tr><td style="padding:26px 28px 8px">${lead}${card}${button}${note}${chips}${after}</td></tr><tr><td style="padding:8px 28px 22px;font-size:12px;color:#8d92a0">${foot}</td></tr></table></td></tr></table></body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head><body style="margin:0;padding:24px 12px;background:#eceef1">${preview}<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center"><table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border-radius:4px;font-family:${SANS};font-size:15px;line-height:1.5;color:${look.ink}"><tr><td style="padding:28px 28px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="padding:${look.band.toLowerCase() === "#ffffff" ? "0 0 12px" : "16px 18px"};background:${look.band};${look.band.toLowerCase() === "#ffffff" ? `border-bottom:2px solid ${look.rule}` : "border-radius:3px"}">${look.head}</td></tr></table></td></tr><tr><td style="padding:26px 28px 8px">${lead}${card}${button}${note}${chips}${after}</td></tr><tr><td style="padding:8px 28px 22px;font-size:12px;color:#8d92a0">${foot}</td></tr></table></td></tr></table></body></html>`;
 }
 
 /** The same email as plain text, for mail apps that show no HTML: every link written out. */

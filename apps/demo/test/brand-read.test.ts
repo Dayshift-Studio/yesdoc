@@ -194,11 +194,12 @@ test("a browser reads the site as drawn: header wordmark, band, headline face, f
   }
 });
 
-test("the chat card gets the brand as letterhead: the wordmark drawn for white paper, no cover", async () => {
+test("the chat card gets the same spine as the page: its colour and the wordmark drawn for it", async () => {
   const brand = settleBrand((await brandFromReading(dayshift, { fetch: offline, put })).brand);
   const look = brandLook(brand, "https://yesdoc.dev/brand/x");
-  assert.equal("stage" in look, false);
-  assert.equal(look.logo, "https://yesdoc.dev/brand/x/wordmark");
+  assert.equal(look.stage, "#1b2130");
+  assert.equal(look.onStage, "#ffffff");
+  assert.equal(look.logo, "https://yesdoc.dev/brand/x/wordmark-on-stage");
   assert.equal(look.logoWide, true);
 });
 
