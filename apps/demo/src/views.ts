@@ -643,7 +643,7 @@ function preview(doc: Doc, shown: ShownDoc): Html {
   const cash = (amount: number) => money(amount, doc.currency);
   const asked = (text: string) => html`<p class="asked"><span class="badge">The client answers</span> ${text}</p>`;
   return html`<article class="paper preview">
-    ${docHeader(doc, `signed by ${doc.signers.map((signer) => `${signer.name} (${signer.email})`).join(", ")}`)}
+    ${docHeader(doc, `for ${doc.signers.map((signer) => signer.name).join(" and ")} to sign`)}
     ${doc.parts.map((part) => html`${onlyIf(part, doc)}${previewPart(part)}`)}
     ${
       hasLines(doc)
@@ -909,20 +909,8 @@ export function businessDoc(options: {
   const { draft, state, lines, check } = options;
   const id = state.docId;
   const signers = draft.signers.map((one) => one.name).join(" and ");
-  return html`<a class="back" href="/business">${backArrow} Agreements</a>
-    <header class="page-head">
-      <div>
-        <p class="eyebrow">${pill(state.status, Boolean(state.change))}<span>For ${draft.to.name}${state.rev > 1 ? ` · revision ${state.rev}` : ""}</span></p>
-        <h1>${draft.title}</h1>
-        <p class="sub amount-line">${options.amount}</p>
-      </div>
-      <div class="actions">
-        ${state.signed ? html`<a class="button quiet" href="/d/${id}/signed/${state.signed.n}.pdf">Sealed PDF</a>` : ""}
-        ${state.change ? html`<form method="post" action="/business/d/${id}/withdraw"><button class="quiet">Withdraw the change</button></form>` : ""}
-        <form method="post" action="/business/build"><input type="hidden" name="from" value="${id}"><button>${state.status !== "signed" ? (state.change ? "Revise the change" : "Revise") : "Propose a change"}</button></form>
-      </div>
-    </header>
-    ${notice("ok", options.ok)}${notice("error", options.error)}
+  // The agreement leads: one slim bar above it (where you are, where it stands, what to do), everything else beside or below it.
+  const notes = html`${notice("ok", options.ok)}${notice("error", options.error)}
     ${
       state.change && state.signed
         ? notice("info", `Change order ${state.change.k} is waiting for the signer. Version ${state.signed.n} stands until they sign it.`)
@@ -937,10 +925,21 @@ export function businessDoc(options: {
         : draft.whoMaySign === "person_or_agent" && state.status !== "signed"
           ? notice("info", `Your client, or their own assistant within limits they signed, can sign this.${draft.agentUndoHours ? ` They can undo an assistant's signature for ${draft.agentUndoHours} hours.` : ""}`)
           : ""
-    }
+    }`;
+  return html`<header class="doc-bar">
+      <p class="crumb"><a class="back" href="/business">${backArrow} Agreements</a><span class="crumb-title">${draft.title}</span></p>
+      <div class="actions">
+        ${pill(state.status, Boolean(state.change))}
+        ${state.signed ? html`<a class="button quiet small" href="/d/${id}/signed/${state.signed.n}.pdf">Sealed PDF</a>` : ""}
+        ${state.change ? html`<form method="post" action="/business/d/${id}/withdraw"><button class="quiet small">Withdraw the change</button></form>` : ""}
+        <form method="post" action="/business/build"><input type="hidden" name="from" value="${id}"><button class="small">${state.status !== "signed" ? (state.change ? "Revise the change" : "Revise") : "Propose a change"}</button></form>
+      </div>
+    </header>
+    <h1 class="visually-hidden">${draft.title}</h1>
 
     <div class="doc-grid">
       <div class="doc-main">
+        ${options.agreement ? html`<section class="the-agreement" aria-label="${state.signed ? `The agreement as signed, version ${state.signed.n}` : "The agreement as it starts"}">${options.agreement}</section>` : ""}
         ${options.asks ?? ""}
         ${obligationsList(state, options.due, draft.currency, { business: true, canInvoiceCents: options.signedTotal !== undefined ? Math.max(0, options.signedTotal - state.invoicedCents) : undefined })}
         ${
@@ -970,10 +969,14 @@ export function businessDoc(options: {
             : ""
         }
         ${options.plainRead ? plainReadSlot(options.plainRead, "sender") : ""}
-        ${options.agreement ? html`<section class="the-agreement" aria-labelledby="agreement-h"><h2 id="agreement-h" class="section-label">${state.signed ? `The agreement as signed, version ${state.signed.n}` : "The agreement as it starts"}</h2>${options.agreement}</section>` : ""}
       </div>
 
       <aside class="doc-rail">
+        <section class="card sum-card">
+          <p class="sum-label">${state.signed ? "Signed for" : "For"} ${draft.to.name}${state.rev > 1 ? `, revision ${state.rev}` : ""}</p>
+          <p class="sum-amount">${options.amount}</p>
+        </section>
+        ${notes}
         <section class="card link-card">
           <h2>${draft.signers.length > 1 ? "The signers' link" : "The signer's link"}</h2>
           <div class="link-box"><input class="copy" readonly value="${options.link}" aria-label="Link for ${signers}" data-copy-text><button type="button" class="quiet small" data-copy-button>Copy</button></div>
@@ -1091,7 +1094,7 @@ const hasLines = (doc: { parts: { kind: string }[] }) => doc.parts.some((part) =
 /** Where every agreement starts: one live draft, with two doors. Your own AI builds it beside your chat, or YesDoc's studio does here. */
 export function buildStart(o: BuildOptions): Html {
   return html`<section class="build-start">
-    <h1>What are we putting <mark>in writing?</mark></h1>
+    <h1>What are we putting in writing?</h1>
     <p class="sub">${o.studio || o.mcpUrl ? "Say who it's between and what's agreed. Your client can choose options, check the total and sign on the same link." : "Add your client, prices and terms, then send a link they can review and sign."}</p>
     <div class="build-ways">
       ${
@@ -1156,7 +1159,7 @@ export function buildPage(o: { id: string; title?: string; chat: { role: "person
                     <p>Ask for any change and watch it redraw on the right, or try the choices there yourself. When it's right, press Review it, then Send.</p>
                   </div>`
               : html`<div class="studio-hello" id="hello">
-                <h1>What are we putting <mark>in writing?</mark></h1>
+                <h1>What are we putting in writing?</h1>
                 <p>Say who it's between and what's agreed. The agreement builds on the right as you talk, with choices your client can pick, and prices and dates worked out.</p>
                 ${o.on && !o.title ? html`<p class="starters-label">Or start from one of these</p><ul class="starters">${STARTERS.map((one) => html`<li><button type="button" class="starter">${one}</button></li>`)}</ul>` : ""}
               </div>`
