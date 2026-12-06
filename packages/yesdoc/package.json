@@ -1,0 +1,26 @@
+{
+  "name": "yesdoc",
+  "version": "0.1.0",
+  "description": "Agreements people answer and sign, as one link. Write one as data, check it, send it, and read it back: from code, a terminal or an agent.",
+  "license": "MIT",
+  "type": "module",
+  "homepage": "https://yesdoc.dev",
+  "repository": { "type": "git", "url": "git+https://github.com/Dayshift-Studio/yesdoc.git", "directory": "packages/yesdoc" },
+  "keywords": ["agreement", "e-signature", "sign", "quote", "proposal", "contract", "agent", "mcp", "llm"],
+  "exports": {
+    ".": {
+      "types": "./dist/types/yesdoc/src/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./schema.json": "./dist/yesdoc.schema.json"
+  },
+  "bin": { "yesdoc": "./dist/cli.js" },
+  "files": ["dist", "README.md", "LICENSE"],
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "build": "node build.mjs",
+    "prepublishOnly": "npm run build && npm test",
+    "test": "node --test --no-warnings test/*.test.ts"
+  },
+  "devDependencies": { "esbuild": "0.27.0" }
+}
