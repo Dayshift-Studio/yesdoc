@@ -1914,7 +1914,7 @@ test("YesDoc's own chat builds the draft beside it, a tool call at a time, and t
   const at = started.headers.get("location")!;
   const id = /\/business\/build\/([\w-]{22})$/.exec(at)![1]!;
   const page = await (await get(at, "business")).text();
-  assert.match(page, /What are we putting <mark>in writing\?<\/mark>/);
+  assert.match(page, /What are we putting in writing\?/);
   assert.match(page, new RegExp(`/live/${id}\\?framed=1`));
   // Not anyone's: another browser gets nothing.
   assert.equal((await get(at)).status, 303);
@@ -2361,7 +2361,7 @@ test("one way to build: new, the sample, a revision and a change order all start
   const sent = await tool("propose_document", { document: sampleDoc("2026-12-01") });
   const docId = /\/business\/d\/([\w-]{22})/.exec((await post(`/business/proposed/${sent.structuredContent.proposalId}/send`, {}, "business")).headers.get("location")!)![1]!;
   const docPage = await get(`/business/d/${docId}`);
-  assert.match(docPage.text, new RegExp(`<form method="post" action="/business/build"><input type="hidden" name="from" value="${docId}"><button>Revise</button>`));
+  assert.match(docPage.text, new RegExp(`<form method="post" action="/business/build"><input type="hidden" name="from" value="${docId}"><button class="small">Revise</button>`));
   const revising = await post("/business/build", { from: docId }, "business");
   const revId = /\/business\/build\/([\w-]{22})$/.exec(revising.headers.get("location")!)![1]!;
   assert.match((await get(`/business/build/${revId}`)).text, /What should <mark>change\?<\/mark>/);
