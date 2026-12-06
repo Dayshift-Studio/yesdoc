@@ -254,8 +254,10 @@ test("international Latin names and typographic Unicode fold cleanly on the PDF 
     writeFileSync(join(dir, "v.pdf"), await drawVersion(frozen, fingerprint));
     const { stdout } = await promisify(execFile)("pdftotext", ["-layout", join(dir, "v.pdf"), "-"]);
     assert.doesNotMatch(stdout, /\?/);
-    for (const expected of ["Lukasz Zólc Studio", "Stefan Balan", "1 200 sq ft -> phase 1", "Adjustment -10%"])
+    for (const expected of ["Lukasz Zólc Studio", "Stefan Balan", "1 200 sq ft -> phase 1"])
       assert.ok(stdout.includes(expected), `the PDF is missing "${expected}" in:\n${stdout}`);
+    // The page's serif has a true minus sign, so it stays one.
+    assert.match(stdout, /Adjustment [-\u2212]10%/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -2,12 +2,16 @@
 // signing. The signer is shown the version PDF itself, so the pages they
 // read are the pages that get sealed: the signature page is added after
 // them and the pages before it are copied as they were.
-import { PDFDocument, type PDFFont, type PDFPage, rgb, StandardFonts } from "pdf-lib";
+import fontkit from "@pdf-lib/fontkit";
+import { PDFDocument, type PDFFont, type PDFPage, rgb } from "pdf-lib";
 
 import { money } from "./model.ts";
 import type { FrozenDoc } from "./parts.ts";
 import { refundSays, type Party } from "@yesdoc/schema";
 import type { PdfLook } from "./brand.ts";
+import { INSTRUMENT, INSTRUMENT_SEMIBOLD, NEWSREADER_TEXT, NEWSREADER_TITLE } from "./pdf-fonts.ts";
+
+const bytesOf = (b64: string) => Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
 
 const LETTER: [number, number] = [612, 792];
 const MARGIN = 54;
@@ -30,7 +34,11 @@ type Pen = {
   bold: PDFFont;
   /** The page sets its titles in a serif; so does the printout. */
   serif: PDFFont;
+  /** The agreement's own words, in the page's text serif. */
+  prose: PDFFont;
   footer: string;
+  /** The sender's colour down the left edge of every page, when the agreement wears their brand. */
+  spine?: ReturnType<typeof rgb>;
 };
 
 const CHARSETS = new WeakMap<PDFFont, Set<number>>();
@@ -124,15 +132,22 @@ function wrap(font: PDFFont, text: string, size: number, width: number) {
 function newPage(pen: Pen) {
   pen.page = pen.doc.addPage(LETTER);
   pen.y = LETTER[1] - MARGIN;
+  paintSpine(pen);
 }
+
+/** The brand's spine: its colour down the left edge, as on the client's page. */
+function paintSpine(pen: Pen) {
+  if (pen.spine) pen.page.drawRectangle({ x: 0, y: 0, width: SPINE, height: LETTER[1], color: pen.spine });
+}
+const SPINE = 22;
 
 function room(pen: Pen, needed: number) {
   if (pen.y - needed < MARGIN + 24) newPage(pen);
 }
 
-function text(pen: Pen, value: string, opts: { size?: number; bold?: boolean; serif?: boolean; x?: number; width?: number; color?: ReturnType<typeof rgb>; gap?: number } = {}) {
+function text(pen: Pen, value: string, opts: { size?: number; bold?: boolean; serif?: boolean; prose?: boolean; x?: number; width?: number; color?: ReturnType<typeof rgb>; gap?: number } = {}) {
   const size = opts.size ?? 10;
-  const font = opts.serif ? pen.serif : opts.bold ? pen.bold : pen.regular;
+  const font = opts.serif ? pen.serif : opts.prose ? pen.prose : opts.bold ? pen.bold : pen.regular;
   const x = opts.x ?? MARGIN;
   const width = opts.width ?? LETTER[0] - MARGIN - x;
   for (const line of wrap(font, value, size, width)) {
@@ -172,10 +187,13 @@ async function start(footer: string) {
   doc.setModificationDate(FIXED_DATE);
   doc.setProducer("yesdoc");
   doc.setCreator("yesdoc");
-  const regular = await doc.embedFont(StandardFonts.Helvetica);
-  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
-  const serif = await doc.embedFont(StandardFonts.TimesRoman);
-  const pen: Pen = { doc, page: doc.addPage(LETTER), y: LETTER[1] - MARGIN, regular, bold, serif, footer };
+  // The page's own faces, subset to what this document uses.
+  doc.registerFontkit(fontkit);
+  const regular = await doc.embedFont(bytesOf(INSTRUMENT), { subset: true });
+  const bold = await doc.embedFont(bytesOf(INSTRUMENT_SEMIBOLD), { subset: true });
+  const serif = await doc.embedFont(bytesOf(NEWSREADER_TITLE), { subset: true });
+  const prose = await doc.embedFont(bytesOf(NEWSREADER_TEXT), { subset: true });
+  const pen: Pen = { doc, page: doc.addPage(LETTER), y: LETTER[1] - MARGIN, regular, bold, serif, prose, footer };
   return pen;
 }
 
@@ -184,6 +202,13 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string,
   const pen = await start(`${frozen.title} · version ${frozen.n} · ${versionFingerprint.slice(0, 16)}`);
   pen.doc.setTitle(safe(pen.regular, `${frozen.title} (version ${frozen.n})`));
 
+  // A brand runs down the spine of every page, in its cover colour, as on the client's page.
+  if (look?.spine) {
+    pen.spine = rgb(...look.spine);
+    paintSpine(pen);
+  }
+  // A sans brand sets its titles in a sans; a serif one in the page's serif.
+  if (look && !look.serif) pen.serif = pen.bold;
   // The same order as the page: the letterhead and its rule, the title, then who it is for, from whom and when.
   if (look) await letterhead(pen, frozen.from, look);
   else {
@@ -254,7 +279,7 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string,
         text(pen, part.text, { size: 14, serif: true, gap: 2 });
         break;
       case "text":
-        text(pen, part.text, { gap: 6 });
+        text(pen, part.text, { size: 10.5, prose: true, gap: 6 });
         break;
       case "notice":
         pen.y -= 10;
