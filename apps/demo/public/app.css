@@ -539,3 +539,28 @@ body.biz div.way strong { font-weight: 600; letter-spacing: -.02em; }
 body.biz .preview.paper, body.biz .paper.agreement { border-radius: 3px; box-shadow: 0 0 0 1px rgba(21, 23, 28, .05), 0 1px 2px rgba(21, 23, 28, .04), 0 18px 48px -24px rgba(21, 23, 28, .18); }
 body.biz .paper h1 { font-weight: 500; letter-spacing: -.018em; }
 body.biz .section-label { text-transform: none !important; letter-spacing: 0 !important; font-weight: 500 !important; font-size: .84rem !important; }
+/* ── Your usual ────────────────────────────────────────────── */
+.usual-label { margin: 0; font: 500 .74rem var(--mono); letter-spacing: -.02em; color: var(--soft); }
+.usual-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .45rem; }
+.usual-chips form { margin: 0; }
+body.biz button.usual-chip { display: inline-flex; align-items: center; gap: .5rem; min-height: 0; padding: .45rem .55rem .45rem .9rem; border-radius: 999px; background: #fff; color: var(--ink); font-weight: 650; font-size: .92rem; box-shadow: inset 0 0 0 1.5px var(--ink); }
+body.biz button.usual-chip:hover { background: var(--mark); }
+button.usual-chip .count { display: inline-grid; place-items: center; min-width: 1.45rem; height: 1.45rem; padding: 0 .35rem; border-radius: 999px; background: rgba(12, 18, 51, .07); opacity: 1; }
+.usual-strip { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem .8rem; margin: -.6rem 0 1.6rem; }
+.usual-manage { font-size: .86rem; color: var(--soft); }
+.usual-starts { display: flex; flex-direction: column; gap: .6rem; margin: -.6rem 0 1.8rem; }
+.usual-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr)); gap: 1rem; }
+.usual-card { display: flex; flex-direction: column; gap: .5rem; padding: 1.15rem 1.2rem 1.1rem; background: #fff; border-radius: 18px; box-shadow: 0 0 0 1.5px var(--ink); }
+.usual-name { display: flex; align-items: center; gap: .4rem; margin: 0; }
+body.biz .usual-name input { height: auto; box-shadow: none; flex: 1; min-width: 0; font: 750 1.2rem/1.2 var(--sans); letter-spacing: -.025em; color: var(--ink); border: 0; border-bottom: 1.5px solid transparent; border-radius: 0; padding: .1rem 0; background: none; }
+body.biz .usual-name input:hover { border-bottom-color: var(--line-strong); }
+body.biz .usual-name input:focus { box-shadow: none;  outline: none; border-bottom-color: var(--blue); }
+body.biz .usual-name button { display: none; }
+body.biz .usual-name:focus-within button { display: inline-flex; }
+.usual-meta { margin: 0; color: var(--soft); font-size: .88rem; }
+.usual-outline { margin: 0; font-size: .9rem; line-height: 1.45; }
+.usual-learned { margin: .1rem 0 0; padding: .6rem .8rem .6rem 1.8rem; background: var(--hover); border-radius: 12px; font-size: .86rem; line-height: 1.45; }
+.usual-do { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: auto; padding-top: .5rem; }
+.usual-do form { margin: 0; }
+body.biz button.usual-forget { margin-left: .3rem; color: var(--soft); font-size: .86rem; }
+.usual-undo { display: flex; align-items: baseline; gap: .4rem; margin: -.8rem 0 1.2rem; color: var(--soft); }

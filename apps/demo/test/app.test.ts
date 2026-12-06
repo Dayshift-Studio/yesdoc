@@ -1088,7 +1088,7 @@ test("the connector: an assistant reads and proposes over MCP, and sends only on
   assert.equal(((await bad.json()) as any).error.code, -32700);
 
   const tools = (await rpc("tools/list")).body.result.tools.map((entry: any) => entry.name);
-  assert.deepEqual(tools, ["start_draft", "edit_draft", "read_draft", "add_from_words", "send_document", "show_on_screen", "upload_form", "set_places", "get_schema", "check_document", "propose_document", "propose_revision", "list_documents", "get_document", "try_answers", "set_brand"]);
+  assert.deepEqual(tools, ["start_draft", "edit_draft", "read_draft", "add_from_words", "send_document", "show_on_screen", "upload_form", "set_places", "get_schema", "check_document", "propose_document", "propose_revision", "list_usuals", "list_documents", "get_document", "try_answers", "set_brand"]);
   // One tool sends, and only on the person's word with a read-back (see "told to send it"); none signs.
   assert.deepEqual(tools.filter((name: string) => /send|sign/.test(name)), ["send_document"]);
 
@@ -2479,4 +2479,81 @@ test("a business's brand: pulled from its website, worn by every agreement it se
   assert.ok(!(await (await get(`/d/${plain}`)).text()).includes("/brand/"));
   // The one sent before keeps the look it went out in.
   assert.ok((await (await get(`/d/${docId}`)).text()).includes(`/brand/${sha}.css`));
+});
+
+test("what a business sends twice becomes its usual: the next one starts from it, from the site or its own agent", async (t) => {
+  const { base, get, post, signIn } = await start(t);
+  const tool = async (name: string, args: unknown) => {
+    const response = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
+    return ((await response.json()) as any).result;
+  };
+  const wedding = async (client: string, email: string) => {
+    const started = await tool("start_draft", {
+      fields: { title: `Wedding photography for ${client}`, from: { name: "Half Light" }, to: { name: client }, currency: "USD", signers: [{ id: "s", name: client, email }] },
+      moves: [
+        { op: "add_part", part: { kind: "text", id: "hi", text: `Congratulations, ${client}.` } },
+        { op: "add_part", part: { kind: "lines", id: "pkg", title: "Coverage", items: [{ id: "half", text: "Half day", qty: 1, unitCents: 300000, kind: "choice", group: "c", on: true }, { id: "full", text: "Full day", qty: 1, unitCents: 600000, kind: "choice", group: "c" }] } },
+        { op: "add_part", part: { kind: "text", id: "cancel", text: "The retainer holds your date and is not refundable." } },
+      ],
+    });
+    const draftId = started.structuredContent.draftId;
+    const sent = await tool("send_document", { draftId, to: [email], totalCents: 300000 });
+    assert.equal(sent.isError, undefined, sent.content[0].text);
+  };
+  assert.match((await tool("list_usuals", {})).content[0].text, /No usuals yet/);
+  await wedding("Sarah Chen", "sarah@example.com");
+  assert.equal((await tool("list_usuals", {})).structuredContent.usuals.length, 0, "one agreement is not a usual");
+  await wedding("Ana Diaz", "ana@example.com");
+  const [usual] = (await tool("list_usuals", {})).structuredContent.usuals;
+  assert.equal(usual.name, "Wedding photography");
+  assert.equal(usual.sent, 2);
+
+  // The agent, in the person's words: the draft holds the usual, for the new client.
+  const started = await tool("start_draft", { usual: "wedding for Priya, June 14", fields: { to: { name: "Priya Shah" } } });
+  assert.match(started.content[0].text, /Started from their usual "Wedding photography", learned from the 2 they sent/);
+  const read = await tool("read_draft", { draftId: started.structuredContent.draftId });
+  const text = JSON.stringify(read.structuredContent.document);
+  assert.match(text, /Congratulations, Priya Shah\./);
+  assert.match(text, /Wedding photography for Priya Shah/);
+  assert.doesNotMatch(text, /Sarah|Ana/);
+  assert.equal((await tool("start_draft", { usual: "dog walking" })).isError, true);
+  // Started before the client is known: their name goes in once it is.
+  const unnamed = (await tool("start_draft", { usual: "Wedding photography" })).structuredContent.draftId;
+  assert.match(JSON.stringify((await tool("read_draft", { draftId: unnamed })).structuredContent.document), /Congratulations, \[client's name\]\./);
+  await tool("edit_draft", { draftId: unnamed, moves: [{ op: "set_doc", fields: { to: { name: "Maya Ross" } } }] });
+  const named = JSON.stringify((await tool("read_draft", { draftId: unnamed })).structuredContent.document);
+  assert.match(named, /Congratulations, Maya Ross\./);
+  assert.match(named, /"title":"Wedding photography for Maya Ross"/);
+
+  // On the site: listed on the agreements page and its own, started with one press, renamed, forgotten and kept.
+  await signIn();
+  assert.match(await (await get("/business", "business")).text(), /Start from your usual[\s\S]*Wedding photography/);
+  const page = await (await get("/business/usual", "business")).text();
+  assert.match(page, /Sent 2 times, last for Ana Diaz/);
+  const key = /name="key" value="([^"]+)"/.exec(page)![1]!;
+  const begun = await post("/business/build", { usual: key }, "business");
+  assert.equal(begun.status, 303);
+  const studio = await (await get(begun.headers.get("location")!, "business")).text();
+  assert.match(studio, /Who's it <mark>for\?<\/mark>/);
+  assert.match(studio, /From your usual/);
+  await post("/business/usual", { key, do: "rename", name: "Weddings" }, "business");
+  assert.match(await (await get("/business/usual", "business")).text(), /value="Weddings"/);
+  const forgot = await post("/business/usual", { key, do: "forget" }, "business");
+  const after = await (await get(forgot.headers.get("location")!, "business")).text();
+  assert.match(after, /Forgot "Weddings"\./);
+  assert.doesNotMatch(after, /usual-card/);
+  await post("/business/usual", { key, do: "keep" }, "business");
+  assert.match(await (await get("/business/usual", "business")).text(), /value="Weddings"/);
+
+  // Changed by hand: the usual opens as a draft of its own, and what it says is the usual.
+  const opened = await post("/business/usual", { key, do: "change" }, "business");
+  const tweakId = opened.headers.get("location")!.split("/").pop()!;
+  assert.match(await (await get(`/business/build/${tweakId}`, "business")).text(), /Change your <mark>usual<\/mark>/);
+  const draft = await tool("read_draft", { draftId: tweakId });
+  await tool("edit_draft", { draftId: tweakId, moves: [{ op: "set", id: "cancel", fields: { text: "Cancel 60 days ahead for a full refund." } }] });
+  assert.ok(draft);
+  const again = await tool("start_draft", { usual: "Weddings" });
+  assert.match(JSON.stringify((await tool("read_draft", { draftId: again.structuredContent.draftId })).structuredContent.document), /Cancel 60 days ahead/);
+  // Opening it again goes back to the same draft.
+  assert.equal((await post("/business/usual", { key, do: "change" }, "business")).headers.get("location"), `/business/build/${tweakId}`);
 });
