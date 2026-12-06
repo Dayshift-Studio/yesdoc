@@ -75,21 +75,19 @@ test("the wordmark is drawn on the cover in light type, its coloured dot kept", 
   assert.doesNotMatch(svg, /fill="#1b2130"/i, "dark letters turn light on the dark cover");
 });
 
-test("the cover: the brand's band across the top, a sheet over it, the sign bar in its colours", async () => {
+test("a brand is worn as letterhead: its wordmark and one rule in its colour, never the page, the buttons or the answers", async () => {
   const brand = settleBrand((await brandFromReading(dayshift, { fetch: offline, put })).brand);
   const css = brandCss(brand, "/brand/x");
-  assert.match(css, /--stage: #1b2130/);
-  assert.match(css, /body\.branded \.sheet \{[^}]*margin-top: -/);
-  assert.match(css, /body\.branded \.next \{[^}]*position: sticky/);
-  assert.match(css, /url\("\/brand\/x\/wordmark-on-stage"\)/);
-  // Blue on navy still stands out: the button keeps the brand's blue.
-  assert.doesNotMatch(css, /\.next button:not\(\.quiet\)[^{]*\{ background: var\(--on-stage\)/);
+  assert.match(css, /--letterhead: /);
+  assert.match(css, /url\("\/brand\/x\/wordmark"\)/);
+  assert.doesNotMatch(css, /--stage|\.next|button|--paper|--bg|accent-color/);
 });
 
-test("when the brand's colour is the cover's own, the sign button turns over", () => {
-  const brand = settleBrand({ name: "Blue Co", ink: "#0a1a3a", accent: "#003da6", paper: "#ffffff", letterhead: "band", band: "#003da6" });
+test("a light logo sits on a slim band of the brand's colour, and nothing else turns over", () => {
+  const brand = settleBrand({ name: "Blue Co", ink: "#0a1a3a", accent: "#003da6", paper: "#ffffff", letterhead: "band", band: "#003da6", logo: { blob: "a".repeat(64), type: "image/png", w: 400, h: 100 } });
   const css = brandCss(brand, "/brand/x");
-  assert.match(css, /\.next button:not\(\.quiet\)[^{]*\{ background: var\(--on-stage\)/);
+  assert.match(css, /\.doc-head \.from \{[^}]*background-color: #003da6/);
+  assert.doesNotMatch(css, /\.next|button/);
 });
 
 test("sheeted wraps everything after the title in the sheet, and nothing else", () => {

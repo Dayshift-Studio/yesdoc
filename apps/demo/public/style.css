@@ -801,3 +801,178 @@ body.bare:has(.screen) { background: #f4f3ef; overflow: hidden; }
   .paper { padding: 1.35rem 1rem; }
   .card { padding: 1.1rem; }
 }
+
+/* ---------------------------------------------------------------------------
+   Letterhead and the signer's ink (2026-12). The agreement is a sheet of paper
+   on a pale desk. The sender's words are printed in near-black; whatever the
+   client picks, types or signs is in ink blue. A business's brand is worn as
+   letterhead (its mark and one rule), never as a costume over the page.
+   --------------------------------------------------------------------------- */
+@font-face { font-family: "Newsreader"; src: url("/static/newsreader.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+@font-face { font-family: "Instrument Sans"; src: url("/static/instrumentsans.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+:root {
+  --ink: #15171c;
+  --soft: #5d6270;
+  --faint: #8d92a0;
+  --line: #e3e5ea;
+  --bg: #eceef1;
+  --paper: #ffffff;
+  --hand: #2433a0;
+  --hand-wash: #eef0fb;
+  --letterhead: var(--ink);
+  --serif: "Newsreader", "Iowan Old Style", Georgia, serif;
+  --sans: "Instrument Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --wordmark: "Bricolage Grotesque", system-ui, sans-serif;
+}
+body { font: 15px/1.5 var(--sans); }
+.brand { font-family: var(--wordmark); }
+button, .button { font-family: var(--sans); font-size: .95rem; border-radius: 8px; }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--hand); }
+.top { max-width: none; padding: .85rem 1.75rem; }
+.top .brand { font-size: 1.05rem; color: var(--faint); }
+.top .brand::after { background: var(--faint); }
+.top nav { font-size: .85rem; color: var(--soft); }
+.top nav a { color: inherit; text-decoration: none; }
+.foot { color: var(--faint); font-size: .78rem; }
+.foot a { color: inherit; }
+main { max-width: 49rem; }
+
+/* The sheet */
+.paper {
+  border: 0;
+  border-radius: 3px;
+  padding: 3.5rem 4.5rem 4rem;
+  box-shadow: 0 0 0 1px rgba(21, 23, 28, .05), 0 1px 2px rgba(21, 23, 28, .04), 0 18px 48px -24px rgba(21, 23, 28, .18);
+}
+.paper h1, .paper h2 { font-family: var(--serif); letter-spacing: -.012em; }
+.paper p, .paper .part-text { font-family: var(--serif); font-size: 1.125rem; line-height: 1.6; font-variation-settings: "opsz" 16; }
+.paper .hint, .paper .next p, .paper .notice p, .paper .notice, .paper .agent-note p, .paper .assistant p, .paper .plain-read p, .paper .ask-meta, .paper .sign-here p, .paper .signed-line, .paper .sig-who, .paper .sig-pdf, .paper .due p, .paper .asks p, .paper .billing p, .paper form:not(#picks) p { font-family: var(--sans); font-size: .95rem; line-height: 1.5; }
+
+/* Letterhead: the sender's name or mark, where the agreement stands, one rule. */
+.doc-head { border-bottom: 0; padding: 0; margin: 0 0 2.4rem; }
+.letterhead { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-bottom: 1.2rem; margin-bottom: 2.4rem; border-bottom: 2px solid var(--letterhead); min-height: 2.5rem; }
+.paper .letterhead p { font-family: var(--sans); font-size: .95rem; margin: 0; }
+.doc-head .from { font-weight: 600; letter-spacing: -.005em; margin: 0; }
+.doc-state { display: inline-flex; align-items: center; gap: .45rem; color: var(--soft); white-space: nowrap; }
+.paper .letterhead .doc-state { font-size: .84rem; }
+.doc-state::before { content: ""; width: .45rem; height: .45rem; border-radius: 50%; background: #c58b16; }
+.doc-head h1 { font-size: 2.65rem; font-weight: 500; line-height: 1.08; letter-spacing: -.018em; margin: 0 0 .85rem; font-variation-settings: "opsz" 72; text-wrap: balance; }
+.paper .doc-head .sub { font-family: var(--sans); font-size: .9rem; color: var(--soft); margin: 0; }
+.doc-head .sub b { color: var(--ink); font-weight: 500; }
+
+/* Headings and parts */
+.paper h2, .part-heading { font-size: 1.4rem; font-weight: 600; margin: 2.6rem 0 .5rem; font-variation-settings: "opsz" 32; }
+.lines-title, .item.group legend, .when-note, fieldset.line legend { font: 500 .85rem/1.4 var(--sans); text-transform: none; letter-spacing: 0; color: var(--soft); }
+.lines-title { margin: 1.2rem 0 -.4rem; }
+
+/* Lines: printed in black; what the client picked, in their ink. */
+.items { border-top: 1px solid var(--line); margin-top: 1rem; }
+.item { padding: .95rem 0; font-size: 1rem; align-items: baseline; }
+.what .text { font-weight: 450; }
+.tick { gap: .75rem; align-items: baseline; }
+.tick input { transform: translateY(.15rem); }
+.tick em, .ask .field em { border: 0; padding: 0; font-size: .82rem; color: var(--faint); }
+.pick .detail { padding-left: 1.9rem; }
+.detail { font-size: .85rem; }
+.amount { font-weight: 450; color: var(--ink); }
+.amount.off { color: var(--faint); }
+.amount.off::before { content: none; }
+.item:has(> .what input:checked) .text, .item:has(> .what input:checked) + .amount, .item:has(> .what input:checked) > .amount { color: var(--hand); font-weight: 550; }
+.card-pick:has(input:checked) { border-color: var(--hand); box-shadow: inset 0 0 0 1px var(--hand); background: var(--hand-wash); }
+.card-pick:has(input:checked) .amount { color: var(--hand); }
+.features { font-family: var(--sans); font-size: .85rem; }
+
+.totals { max-width: 19rem; margin-top: 1.2rem; font-size: .95rem; }
+.totals dt { color: var(--soft); }
+.totals .total { border-top: 1px solid var(--ink); margin-top: .5rem; padding-top: .7rem; font: 500 1.55rem var(--serif); }
+.totals .total dd { color: var(--hand); }
+
+/* Questions the client answers: no boxes, the answer in their ink. */
+.ask { border: 0; border-radius: 0; padding: 0; margin: 1.6rem 0 0; }
+.ask.open { border-left: 0; }
+fieldset.ask legend { font: 500 1rem var(--sans); padding: 0; margin-bottom: .4rem; }
+.ask .tick { font-family: var(--sans); }
+.ask .tick:has(input:checked) { color: var(--hand); font-weight: 550; }
+.ask input[type="text"], .ask input[type="date"], .ask input[type="number"], .ask textarea, .ask input:not([type]) { border: 0; border-bottom: 1px solid #c4c8d1; border-radius: 0; padding: .4rem 0; background: transparent; color: var(--hand); font-weight: 500; }
+.ask input:focus, .ask textarea:focus { outline: none; border-bottom: 2px solid var(--hand); }
+.ask textarea { border: 1px solid #c4c8d1; border-radius: 6px; padding: .5rem .6rem; }
+.problem { font-family: var(--sans); color: #a3261c; }
+.required-notice { border: 0; border-left: 3px solid var(--ink); border-radius: 0; padding: .2rem 0 .2rem 1rem; font: 600 1.05rem/1.5 var(--serif); }
+
+/* Answered (the sign step and the signed page): the answer in ink, under its question. */
+.ask.answered { border-left: 0; }
+.ask.answered .asked { font-family: var(--sans); font-weight: 500; font-size: .88rem; color: var(--soft); }
+.ask.answered .answer { font-family: var(--sans); color: var(--hand); font-weight: 550; }
+.ask.answered .answer.ticked::before { color: var(--hand); }
+.item.left-off .text { color: var(--faint); text-decoration-color: #c9ccd4; }
+.item.left-off .amount { color: var(--faint); }
+.change-answer { font-family: var(--sans); color: var(--soft); }
+
+/* What is left and the button: a dock that follows along the bottom of the screen. */
+.next { position: sticky; bottom: 0; z-index: 4; margin: 2.4rem -4.5rem -4rem; padding: 1rem 4.5rem 1.1rem; border-radius: 0 0 3px 3px; background: #fff; border-top: 1px solid var(--line); box-shadow: 0 -12px 24px -20px rgba(21, 23, 28, .25); display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: .3rem 1.4rem; }
+.next-total { margin: 0; display: flex; flex-direction: column; line-height: 1.15; grid-row: span 2; }
+.next > button { grid-row: span 2; }
+.paper .next .next-total span { font: 400 .78rem var(--sans); color: var(--soft); }
+.next-total strong { font: 500 1.45rem var(--serif); font-variant-numeric: tabular-nums; color: var(--hand); white-space: nowrap; }
+.next-say p { margin: 0; color: var(--soft); }
+.paper .next .next-say p { font-size: .85rem; }
+.next-say p + p { display: none; }
+.next-say strong { color: var(--ink); font-weight: 600; }
+.next button, .sign-here button:not(.link), .agree-row button { background: var(--hand); border-color: var(--hand); color: #fff; padding: .75rem 1.3rem; white-space: nowrap; }
+.next button:hover, .sign-here button:not(.link):hover { background: #1b2780; }
+.next .aside-links { grid-column: 2; grid-row: 2; margin: -.1rem 0 0; }
+.paper .next .aside-links { font-size: .8rem; color: var(--soft); }
+.aside-links a { text-decoration: none; border-bottom: 1px solid var(--line); }
+
+/* The sign step: at the end of the agreement, like the signature lines of any contract. */
+.sign-here { margin-top: 3rem; padding-top: 1.6rem; border-top: 1px solid var(--ink); }
+.sign-here h2 { margin-top: 0; }
+.sign-pdf { color: var(--soft); }
+.pad { border: 0; border-bottom: 1px solid var(--ink); border-radius: 0; background: #fff; aspect-ratio: 10 / 2.6; }
+.pad.drawn { border-style: solid; }
+.agree { background: var(--hand-wash); border-radius: 8px; font-family: var(--sans); font-weight: 500; }
+.field > span { font-family: var(--sans); font-weight: 500; color: var(--soft); }
+.code-field input { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+
+/* Signed: one slim line at the head, and signature blocks at the end. */
+.signed-line { border-bottom: 0; margin: -1.2rem 0 2rem; padding: 0; color: var(--soft); }
+.signed-line strong { color: #1f6b47; font-weight: 600; }
+.signed-line .tick { width: .5rem; height: .5rem; background: #1f7a4d; }
+.signed-line .tick::after { content: none; }
+.signed-line a { color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--line); font-weight: 500; }
+.signed-by { margin-top: 3.4rem; }
+.sig-blocks { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 2.2rem 2.6rem; }
+.signed-by .sig { font: 400 2.6rem/1 "Signature", cursive; color: var(--hand); border-bottom: 1px solid var(--ink); width: auto; height: 3.6rem; display: flex; align-items: flex-end; padding: 0 0 .25rem; margin: 0 0 .55rem; }
+.paper .signed-by .sig { font-family: "Signature", cursive; font-size: 2.6rem; line-height: 1; }
+.paper .sig-who { color: var(--soft); font-size: .84rem; margin: 0; }
+.sig-who b { color: var(--ink); font-weight: 600; }
+.sig-pdf { margin-top: 1.6rem; }
+.due, .billing, .asks { font-family: var(--sans); }
+
+/* Phone: the sheet fills the screen; the dock is a bar along the bottom. */
+@media (max-width: 40rem) {
+  body:not(.biz) { background: var(--paper); }
+  body:not(.biz) main { padding: 0; }
+  .top { padding: .75rem 1.25rem; border-bottom: 1px solid var(--line); }
+  .paper { padding: 1.6rem 1.35rem 2rem; box-shadow: none; border-radius: 0; }
+  .letterhead { margin-bottom: 1.6rem; padding-bottom: 1rem; }
+  .doc-head { margin-bottom: 1.8rem; }
+  .doc-head h1, h1 { font-size: 1.95rem; }
+  .paper p, .paper .part-text { font-size: 1.06rem; }
+  .paper h2, .part-heading { font-size: 1.25rem; margin-top: 2rem; }
+  .next { margin: 2rem -1.35rem -2rem; padding: .8rem 1.35rem calc(.9rem + env(safe-area-inset-bottom)); grid-template-columns: 1fr auto; border-radius: 0; }
+  .next-say { display: none; }
+  .next .aside-links { display: none; }
+  .next-total strong { font-size: 1.3rem; }
+  .foot { padding-top: 1rem; }
+}
+@media print { .next { display: none; } .paper { box-shadow: none; } }
+.card-pick { border-radius: 6px; border-color: var(--line); font-family: var(--sans); }
+.card-pick .card-top { font-weight: 550; }
+.card-pick .amount { font-weight: 550; font-size: 1.05rem; }
+.cards { gap: .6rem; }
+.assistant, .agent-note { --mine: #4b3f8f; --mine-bg: #f7f6fc; --mine-line: #dcd8ef; }
+.assistant, .agent-note { border-style: solid; font-family: var(--sans); }
+.after-doc { border-top: 1px solid var(--line); }
+.paper .strip li { border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: .6rem 0; background: none; max-width: none; font-family: var(--sans); }
+.paper .strip { display: grid; gap: 0; }

@@ -1073,16 +1073,15 @@ function longDate(date: string): string {
 function docHeader(doc: Pick<Doc, "title" | "from" | "to" | "date">, sub: string): Html {
   // A draft not yet told who it is from or for says nothing there, rather than a placeholder.
   const known = (name: string) => (name && name !== "…" ? name : "");
+  const from = known(doc.from.name);
+  const to = known(doc.to.name);
+  // The letterhead is the sender's: their name (or their logo, when the agreement wears their brand), and where the agreement stands.
+  // Under the title, one line in words: who it is for, from whom, and when.
+  const parties = [to ? html`Prepared for <b>${to}</b>` : "", from ? html`${to ? " by " : "From "}<b>${from}</b>` : ""];
   return html`<header class="doc-head">
-    ${known(doc.from.name) ? html`<p class="from">${doc.from.name}</p>` : ""}
+    <div class="letterhead">${from ? html`<p class="from">${from}</p>` : html`<span></span>`}${sub ? html`<p class="doc-state">${sub.charAt(0).toUpperCase() + sub.slice(1)}</p>` : ""}</div>
     <h1>${doc.title}</h1>
-    <p class="sub">${[doc.date ? longDate(doc.date) : "", known(doc.to.name) ? `for ${doc.to.name}` : "", sub].filter(Boolean).join(" · ")}</p>
-    <dl class="facts">
-      ${known(doc.to.name) ? html`<div><dt>Prepared for</dt><dd>${doc.to.name}</dd></div>` : ""}
-      ${known(doc.from.name) ? html`<div><dt>From</dt><dd>${doc.from.name}</dd></div>` : ""}
-      ${doc.date ? html`<div><dt>Date</dt><dd>${longDate(doc.date)}</dd></div>` : ""}
-      ${sub ? html`<div><dt>Status</dt><dd>${sub.charAt(0).toUpperCase() + sub.slice(1)}</dd></div>` : ""}
-    </dl>
+    <p class="sub">${parties}${doc.date ? html`${to || from ? ", " : ""}${longDate(doc.date)}` : ""}</p>
   </header>`;
 }
 
@@ -1442,7 +1441,7 @@ export function livePage(options: {
   return html`<article class="paper ${noted.some(Boolean) ? "has-notes" : ""}">
     ${docHeader(doc, draft ? `draft, revision ${draft.rev}` : order ? `change order ${order.k}` : state.rev > 1 ? `revision ${state.rev}` : "not signed yet")}
     ${draft?.status ?? ""}
-    ${asideLinks({ notes: noted.some(Boolean), assistant: Boolean(options.assistant?.panel), plainRead: Boolean(options.plainRead) })}
+    ${order || draft ? asideLinks({ notes: noted.some(Boolean), assistant: Boolean(options.assistant?.panel), plainRead: Boolean(options.plainRead) }) : ""}
     ${doc.form ? formBlock({ form: doc.form, signers: doc.signers, href: `/d/${state.docId}/form.pdf` }) : ""}
     ${
       changed
@@ -1471,7 +1470,8 @@ export function livePage(options: {
         order || draft
           ? ""
           : html`<div class="next">
-        <div>
+        ${hasLines(doc) ? html`<p class="next-total" id="next-total" data-live-output><span>Total</span> <strong>${money(shown.totalCents, currency)}</strong></p>` : ""}
+        <div class="next-say">
           <p id="todo" aria-live="polite" data-live-output>${
             asks === 0
               ? ""
@@ -1481,6 +1481,7 @@ export function livePage(options: {
           }</p>
           <p>${canPick && asks === 0 ? "Happy with your choices? " : ""}You sign right here, on this page, and you can change an answer until you do.</p>
         </div>
+        ${asideLinks({ notes: noted.some(Boolean), assistant: Boolean(options.assistant?.panel), plainRead: Boolean(options.plainRead) })}
         <button formmethod="post" formaction="/d/${state.docId}/freeze">Continue to sign</button>
       </div>`
       }
@@ -1606,8 +1607,7 @@ export function signPage(options: {
     ${settled(frozen, done.length ? undefined : `/d/${id}?edit=1`, options.changes)}
     <section class="sign-here" id="sign">
       <h2>${order ? `Sign change order ${order.k}` : "Sign"}</h2>
-      ${!frozen.form ? html`<iframe class="version-pdf" title="PDF of version ${n}" src="${pdf}" loading="lazy"></iframe>` : ""}
-      <p><a href="${pdf}" target="_blank" rel="noopener">Open the PDF before signing</a> · Version ${n}</p>
+      <p class="sign-pdf">Version ${n}. <a href="${pdf}" target="_blank" rel="noopener">Its PDF</a> is this page, printed.</p>
       ${options.assistant ?? ""}
       ${
         order
@@ -1678,16 +1678,17 @@ export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSi
   return html`<article class="paper">
     ${docHeader(frozen, "")}
     <p class="signed-line"><span class="tick" aria-hidden="true"></span><strong>${head}</strong>${by.length && !options.justSigned ? html` by ${by.join(" and ")}` : ""} <span class="at">${by.length && !options.justSigned ? "· " : ""}${localWhen(signed.at)}</span>${frozen.change ? html` <span class="at">· replaces version ${frozen.change.since}</span>` : ""} <a href="${pdf}?download=1">PDF</a></p>
-    ${obligationsList(state, options.due, frozen.currency)}
     ${settled(frozen)}
     <section class="signed-by">
       ${
         signed.byAgent
           ? html`<p class="sig agent">For ${frozen.signers[0]!.name}, by their agent</p>
               <p class="hint">Signed by ${signed.byAgent.agent.label} under a <a href="/d/${signed.byAgent.permission}">standing permission</a> ${frozen.signers[0]!.name} signed, which YesDoc checked before signing.${signed.byAgent.undoUntil ? ` ${frozen.signers[0]!.name} can undo it until ${sayTime(signed.byAgent.undoUntil)}.` : ""}</p>`
-          : (options.signedBy?.length ? options.signedBy : frozen.signers.map((one) => one.name)).map((name) => html`<p class="sig">${name}</p>`)
+          : html`<div class="sig-blocks">${(options.signedBy?.length ? options.signedBy : frozen.signers.map((one) => one.name)).map(
+              (name) => html`<div class="sig-block"><p class="sig">${name}</p><p class="sig-who"><b>${name}</b><br>Signed ${localWhen(signed.at)}</p></div>`,
+            )}<div class="sig-block sent"><p class="sig"></p><p class="sig-who"><b>Sent by ${frozen.from.name}</b>${frozen.from.email ? html`<br>${frozen.from.email}` : ""}</p></div></div>`
       }
-      <p>Signed ${when(signed.at)} · <a href="${pdf}">Sealed PDF, version ${signed.n}</a></p>
+      <p class="sig-pdf"><a href="${pdf}">Sealed PDF, version ${signed.n}</a></p>
       ${
         frozen.change
           ? html`<div class="agreed-change">
@@ -1698,6 +1699,7 @@ export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSi
           : ""
       }
     </section>
+    ${obligationsList(state, options.due, frozen.currency)}
     ${options.asks ?? ""}
     ${
       state.invoices.length
