@@ -1128,3 +1128,30 @@ mark.hl.blue.lit { background: rgb(47 69 200 / .08); }
 .paper .notes-head .notes-mark { flex: none; color: var(--ink); }
 .notes-head .sep { margin: 0 .35em; }
 @media (max-width: 69.99rem) { .agent-note .note-ask { display: inline-block; padding: .4rem 0 .2rem; } }
+
+/* The spine, centred (2026-12): the mark, where the agreement stands, the total and the way to sign
+   sit on the column's centre line, whatever the logo's width. Nothing of YesDoc's sits above the
+   sheet: "Sent with YesDoc" is in the footer under it. */
+body.branded main { padding-top: 2rem; }
+body.branded .paper .letterhead { align-items: center; text-align: center; padding: 0 1.5rem; gap: .75rem; }
+body.branded .paper .doc-head .from { margin-inline: auto; max-width: 100%; background-position: center; justify-content: center; }
+body.branded .paper .letterhead .doc-state { justify-content: center; }
+body.branded .paper .next { margin-inline: 1.5rem; text-align: center; }
+body.branded .paper .next .next-total { align-items: center; }
+body.branded .paper .next .aside-links a { text-align: center; }
+.foot .by { margin: 0 0 .4rem; }
+.foot .by .brand { font: 600 .82rem/1 var(--wordmark); letter-spacing: -.03em; color: var(--soft); text-decoration: none; }
+.foot .by .brand span { font-family: var(--sans); font-weight: 400; letter-spacing: 0; margin-right: .1rem; }
+@media (max-width: 40rem) {
+  body.branded main { padding-top: 0; }
+  body.branded .paper .letterhead { text-align: left; padding: 1.1rem 1.35rem; }
+  body.branded .paper .doc-head .from { margin-inline: 0; background-position: left center; justify-content: flex-start; }
+  body.branded .paper .next { margin-inline: 0; text-align: left; }
+  body.branded .paper .next .next-total { align-items: flex-start; }
+}
+@media (min-width: 40.01rem) {
+  /* A square mark stands over the name on the spine, at a size the column can hold. */
+  body.branded .paper .doc-head .from { flex-direction: column; text-align: center; }
+  body.branded .paper .doc-head .from::before { width: 3.25rem; height: 3.25rem; }
+  body.branded .paper .next { margin-top: 1.6rem; }
+}

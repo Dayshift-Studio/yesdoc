@@ -156,9 +156,7 @@ ${
     ? html`<p class="demo-banner" role="note"><strong>Demo mode.</strong> Codes are shown on screen instead of being emailed, so a signature made here carries no proof of who signed.</p>`
     : ""
 }
-${shell ? appShell(options) : options.bare ? "" : options.brand && options.side === "signer" ? html`<header class="top by">
-  <a class="brand" href="/" aria-label="Sent with YesDoc"><span>Sent with</span> YesDoc</a>
-</header>` : html`<header class="top">
+${shell ? appShell(options) : options.bare || (options.brand && options.side === "signer") ? "" : html`<header class="top">
   <a class="brand" href="${options.side === "business" ? "/business" : "/"}" aria-label="YesDoc home">YesDoc</a>
   ${options.side === "signer" ? "" : nav}
 </header>`}
@@ -166,6 +164,7 @@ ${shell ? "" : html`<main class="${options.wide ? "wide" : ""}">
 ${options.body}
 </main>`}
 ${options.bare || shell ? "" : html`<footer class="foot">
+  ${options.brand && options.side === "signer" ? html`<p class="by"><a class="brand" href="/" aria-label="Sent with YesDoc"><span>Sent with</span> YesDoc</a></p>` : ""}
   <p>Sealed PDFs are tamper-evident. <a href="/check">Check one</a> in your browser.</p>
 </footer>`}
 ${app ? html`<script type="module" src="/static/app.js"></script>` : ""}
