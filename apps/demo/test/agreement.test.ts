@@ -92,7 +92,7 @@ test("on a phone, changes update the terms, a failed refresh can be retried, and
   await page.getByLabel("Where is it?", { exact: true }).fill("The Old Mill");
   await page.getByLabel("We have read the cancellation terms.", { exact: true }).check();
   await page.getByRole("button", { name: "Continue to sign" }).click();
-  const frozenPdf = page.getByRole("link", { name: "Open the PDF before signing" });
+  const frozenPdf = page.getByRole("link", { name: "Its PDF" });
   await frozenPdf.waitFor();
   assert.equal(await frozenPdf.getAttribute("href"), `/d/${id}/v/1.pdf`);
   assert.equal((await page.request.get(`${base}${await frozenPdf.getAttribute("href")}`)).headers()["content-type"], "application/pdf");
