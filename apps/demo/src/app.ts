@@ -835,7 +835,7 @@ export function createApp(options: AppOptions) {
           card: { title, from, ...(total ? { total, totalLabel: "As it starts" } : {}) },
           button: { label: "Open the agreement", href: link },
           chips: { intro: "Or have your own AI read it first, as a client might:", links: [{ label: "Open in Claude", href: open.claude }, { label: "Open in ChatGPT", href: open.chatgpt }] },
-          ...(options.accounts ? { after: [{ before: "Then see the sender's side: sign in at ", link: { label: business.replace(/^https?:\/\//, ""), href: business }, after: " with this address." }] } : {}),
+          after: [{ before: "Then see the sender's side: sign in at ", link: { label: business.replace(/^https?:\/\//, ""), href: business }, after: " with this address." }],
         })),
       });
       return true;
