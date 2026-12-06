@@ -483,7 +483,9 @@ mark.hl.blue { background: none; border-bottom: 2px dotted rgb(47 69 200 / .5); 
   .pitch > p:first-child { max-width: 36rem; }
   .ctas { margin-top: 0; }
   .chatframe { padding: .6rem; }
-  .chatframe .bubble.you { display: none; }
+  /* The reader's question stays, kept short, so the assistant's reply answers something. */
+  .chatframe .bubble { font-size: .92rem; padding: .6rem .85rem; max-width: 88%; }
+  .chatframe .bubble.you .link-said { display: none; }
   .tour::before { top: 10rem; }
 }
 
