@@ -22,7 +22,7 @@ export function openIn(link: string): { claude: string; chatgpt: string } {
 }
 
 /** Above the document: the offer to bring an assistant, the link to give it, or what it found. */
-export function panel(o: { docId: string; from: string; notes?: ShownNotes; publicUrl: string; error?: string }): Html {
+export function panel(o: { docId: string; from: string; notes?: ShownNotes; publicUrl: string; connectorUrl: string; error?: string }): Html {
   const { notes } = o;
   const at = `/d/${o.docId}`;
   if (!notes) {
@@ -31,7 +31,7 @@ export function panel(o: { docId: string; from: string; notes?: ShownNotes; publ
       <p class="assistant-ask">Have your own AI assistant read this first</p>
       <p class="assistant-open"><a class="button quiet" href="${open.claude}" target="_blank" rel="noopener">Open in Claude</a>
         <a class="button quiet" href="${open.chatgpt}" target="_blank" rel="noopener">Open in ChatGPT</a></p>
-      <p class="hint">Starts a chat with this agreement's link, for you to send. With the YesDoc reader connector (${o.publicUrl}/mcp/reader) added, your assistant shows the agreement in the chat with its notes beside the parts that need you. ${o.from} never sees the notes.</p>
+      <p class="hint">Starts a chat with this agreement's link, for you to send. With the YesDoc reader connector (${o.connectorUrl}/mcp/reader) added, your assistant shows the agreement in the chat with its notes beside the parts that need you. ${o.from} never sees the notes.</p>
       <details ${o.error ? html`open` : ""}>
         <summary>Using another assistant?</summary>
         ${o.error ? html`<p class="notice error" role="alert">${o.error}</p>` : ""}
@@ -44,7 +44,7 @@ export function panel(o: { docId: string; from: string; notes?: ShownNotes; publ
 
   const share = html`<label class="field"><span>Private link for your assistant</span><input readonly value="${notes.link}"></label>
     <label class="field"><span>Or copy this to it</span><textarea readonly rows="3">Read this agreement for me before I sign it, and leave your notes on it for me: ${notes.link}</textarea></label>
-    <p class="hint">Give this only to your own assistant. Anyone holding it can read and replace these notes. An assistant with the YesDoc reader connector (${o.publicUrl}/mcp/reader) can use it directly; others find what to do at the link itself.</p>`;
+    <p class="hint">Give this only to your own assistant. Anyone holding it can read and replace these notes. An assistant with the YesDoc reader connector (${o.connectorUrl}/mcp/reader) can use it directly; others find what to do at the link itself.</p>`;
   const forget = html`<form method="post" action="${at}/notes/forget"><button class="link">Remove the notes and this private link</button></form>`;
 
   if (!notes.left)

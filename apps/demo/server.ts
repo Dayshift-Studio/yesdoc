@@ -2,6 +2,7 @@
 //
 //   PORT                   where to listen (default 8787)
 //   YESDOC_PUBLIC_URL      where people reach this install, e.g. https://sign.example.com
+//   YESDOC_CONNECTOR_URL   where assistants connect (MCP and OAuth), if not the same address
 //   YESDOC_BUSINESS_KEY    what the business types to sign in (made up and printed if unset)
 //   YESDOC_ACCOUNTS=1      businesses sign in by a code (or link) emailed to them, and each sees only its own documents;
 //                          an assistant then connects at /mcp by OAuth, as the business that allows it
@@ -107,6 +108,7 @@ const app = createApp({
   permissions: sqlitePermissions(store.db),
   hidden: { agentSigning: env.YESDOC_AGENT_SIGNING !== "1", listening: env.YESDOC_LISTEN !== "1" },
   publicUrl,
+  connectorUrl: env.YESDOC_CONNECTOR_URL?.trim() || undefined,
   demo,
   sealedBy,
   links: mailer && from ? { mailer, from } : undefined,
