@@ -1,8 +1,11 @@
-// How the reader's assistant's notes look on the reader's pages. They are
-// drawn so they can't be taken for the sender's words: their own colour, a
-// dashed edge, and "Your assistant" on every one. They are plain text.
+// How the reader's assistant's notes look on the reader's pages. They sit in
+// the margin under one line that says whose they are ("Your assistant · only
+// you see these"), each with a numbered pin that is also set in the agreement,
+// on the words it is about, under a highlighter mark. Amber pins are the parts
+// to stop at; blue ones the rest. The money at stake is bold, and a change
+// worth asking for is a button. The notes are plain text.
 
-import { html, paragraphs, when, type Html } from "./html.ts";
+import { escape, html, paragraphs, when, Html } from "./html.ts";
 import type { ShownNote, ShownNotes } from "./notes.ts";
 
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -66,7 +69,7 @@ export function panel(o: { docId: string; from: string; notes?: ShownNotes; publ
           : "Your assistant read this"
     }</h2>
     ${notes.summary ? html`<div class="assistant-summary">${paragraphs(notes.summary)}</div>` : ""}
-    ${flagged.length ? html`<ul class="assistant-flags">${flagged.map((note) => html`<li>${where(note)}${note.stale ? html` <em class="stale">${note.stale === "gone" ? "no longer in the document" : "changed since"}</em>` : ""}</li>`)}</ul>` : ""}
+    ${flagged.length ? html`<ul class="assistant-flags full">${flagged.map((note) => html`<li>${pin(note, "margin")} ${where(note)}${note.stale ? html` <em class="stale">${note.stale === "gone" ? "no longer in the document" : "changed since"}</em>` : ""}</li>`)}</ul>` : ""}
     ${
       notes.behind
         ? html`<p class="notice info"><strong>${o.from} revised this after your assistant read it.</strong> Notes on parts that changed are marked. Ask your assistant to read it again with the private link below.</p>`
@@ -88,20 +91,74 @@ export function panel(o: { docId: string; from: string; notes?: ShownNotes; publ
   </section>`;
 }
 
-/** Beside one part: the notes on it and on its lines. */
-export function beside(notes: ShownNotes | undefined, partId: string): Html | undefined {
+/** Money in a note ("$4,250", "about $1,700", "€300") is what is at stake: set in bold. */
+const MONEY = /((?:[A-Z]{1,3})?[$€£¥]\s?\d[\d,]*(?:\.\d{1,2})?(?:\s?(?:k|K|million|m)\b)?)/;
+export function withMoney(text: string): Html {
+  return html`${text.split(MONEY).map((bit, i) => (i % 2 ? html`<strong>${bit}</strong>` : bit))}`;
+}
+
+const tone = (note: { flag: string }) => (note.flag === "attention" ? "amber" : "blue");
+
+/** The pin a note carries, in the margin and in the agreement. */
+export function pin(note: { n: number; flag: string }, where: "margin" | "text"): Html {
+  return html`<span class="pin ${tone(note)} ${where}" aria-hidden="true">${String(note.n)}</span>`;
+}
+
+/** What the reader's ask says when it starts from a note's button. */
+export function askFromNote(notes: ShownNotes | undefined, at: string | null): { about: string; text: string } | undefined {
+  const note = at ? notes?.notes.find((one) => one.at === at && one.ask && !one.stale) : undefined;
+  if (!note?.ask) return undefined;
+  return { about: note.at, text: `I'd like to ${note.ask.charAt(0).toLowerCase()}${note.ask.slice(1)}.` };
+}
+
+/** Beside one part: the notes on it and on its lines. The first noted part also carries the column's one label. */
+export function beside(notes: ShownNotes | undefined, partId: string, docId?: string): Html | undefined {
   const mine = notes?.notes.filter((note) => note.partId === partId) ?? [];
   if (!mine.length) return undefined;
+  const first = notes!.notes.filter((note) => note.partId).sort((a, b) => a.n - b.n)[0];
+  const head = first && first.partId === partId;
   return html`<aside class="agent-notes" aria-label="Your assistant's notes on this part">
+    ${head ? html`<p class="notes-head"><svg class="notes-mark" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/></svg><strong>Your assistant</strong> · only you see these</p>` : ""}
     ${mine.map(
-      (note) => html`<div class="agent-note ${note.flag}">
-        <p class="who">Your assistant${note.flag === "attention" ? html` <em>Look at this</em>` : ""}</p>
-        ${note.kind === "line" ? html`<p class="about">On “${note.label}”</p>` : ""}
-        ${paragraphs(note.note)}
-        ${note.stale ? html`<p class="stale">Written before this part was changed. It may not fit the words now.</p>` : ""}
+      (note) => html`<div class="agent-note ${note.flag} ${tone(note)}" id="n-${String(note.n)}">
+        ${pin(note, "margin")}
+        <div class="agent-note-body">
+          ${note.kind === "line" && !note.phrase ? html`<p class="about">On “${note.label}”</p>` : ""}
+          ${note.note.split(/\n\s*\n/).map((one) => html`<p>${withMoney(one.trim())}</p>`)}
+          ${note.stale ? html`<p class="stale">Written before this part was changed. It may not fit the words now.</p>` : ""}
+          ${note.ask && !note.stale && docId ? html`<button class="note-ask" type="submit" formmethod="get" formaction="/d/${docId}#asks" formnovalidate name="ask" value="${note.at}">${note.ask}<span aria-hidden="true"> →</span></button>` : ""}
+        </div>
       </div>`,
     )}
   </aside>`;
+}
+
+/** Marks a note's words in the drawn part, with its pin. Only text between tags is searched, so nothing inside a tag or a form control changes. */
+export function markIn(drawn: Html, notes: ShownNotes | undefined, partId: string): Html {
+  const mine = (notes?.notes ?? []).filter((note) => note.partId === partId && !note.stale && note.phrase);
+  if (!mine.length) return drawn;
+  let text = drawn.text;
+  for (const note of mine) {
+    const want = escape(note.phrase!);
+    const lower = text.toLowerCase();
+    let from = 0;
+    for (;;) {
+      const at = lower.indexOf(want.toLowerCase(), from);
+      if (at < 0) break;
+      const open = text.lastIndexOf("<", at);
+      const close = text.lastIndexOf(">", at);
+      // Inside a tag, or inside a textarea or option: look further on.
+      const inControl = /<(textarea|option|script|style)\b[^>]*>[^<]*$/i.test(text.slice(0, at));
+      if (open > close || inControl) {
+        from = at + want.length;
+        continue;
+      }
+      const found = text.slice(at, at + want.length);
+      text = `${text.slice(0, at)}<mark class="hl ${tone(note)}">${found}</mark>${pin(note, "text").text}${text.slice(at + want.length)}`;
+      break;
+    }
+  }
+  return new Html(text);
 }
 
 /** At the signing step: what was flagged, once more, before the signature. */
@@ -113,7 +170,7 @@ export function atSigning(o: { docId: string; from: string; notes?: ShownNotes }
     <p class="assistant-tag">Your assistant's notes · private to you</p>
     <h2>${flagged.length ? `Your assistant flagged ${count(flagged.length, "thing")}` : "Your assistant flagged nothing"}</h2>
     ${notes.summary ? html`<div class="assistant-summary">${paragraphs(notes.summary)}</div>` : ""}
-    ${flagged.length ? html`<ul class="assistant-flags full">${flagged.map((note) => html`<li><strong>${note.label}:</strong> ${note.note}${note.stale ? html` <em class="stale">${note.stale === "gone" ? "no longer in the document" : "written before this part changed"}</em>` : ""}</li>`)}</ul>` : ""}
+    ${flagged.length ? html`<ul class="assistant-flags full">${flagged.map((note) => html`<li>${pin(note, "margin")} <strong>${note.label}:</strong> ${withMoney(note.note)}${note.stale ? html` <em class="stale">${note.stale === "gone" ? "no longer in the document" : "written before this part changed"}</em>` : ""}</li>`)}</ul>` : ""}
     <p class="hint"><a href="/d/${o.docId}?edit=1">Go back to read the notes beside the document.</a> ${o.from} can't see them, and they are not in the document or in anything that gets sealed.</p>
   </section>`;
 }

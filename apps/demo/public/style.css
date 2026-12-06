@@ -1037,6 +1037,46 @@ body.branded .paper .next .aside-links a { font-size: .85rem; color: var(--on-sp
   body.branded .paper .next .next-total strong { font-size: 1.35rem; }
   body.branded .paper .next .next-say, body.branded .paper .next .aside-links { display: none; }
 }
+
+/* ---------------------------------------------------------------------------
+   The reader's assistant's notes, pinned (2026-12). One line at the top of the
+   notes column says whose they are; after that, no labels. Each note carries a
+   numbered pin, and the same pin sits in the agreement on the words it is
+   about, under a highlighter mark: amber for the parts to stop at, blue for the
+   rest. The money at stake is bold. A change worth asking for is a button.
+   ------------------------------------------------------------------------- */
+.agent-notes, .assistant { --amber: #d9a441; --amber-mark: rgb(217 164 65 / .42); --pin-blue: #2f45c8; --pin-blue-bg: #e8ebfa; }
+.noted-part { --amber: #d9a441; --amber-mark: rgb(217 164 65 / .42); --pin-blue: #2f45c8; --pin-blue-bg: #e8ebfa; }
+.agent-notes { gap: 1.1rem; font-family: var(--sans); }
+.agent-notes .notes-head { font-family: var(--sans); display: flex; align-items: center; gap: .45rem; margin: 0; font-size: .82rem; line-height: 1.3; color: var(--soft); }
+.agent-notes .notes-head strong { color: var(--ink); font-weight: 650; }
+.agent-notes .notes-head .notes-mark { flex: none; color: var(--ink); }
+.agent-note, .agent-note.attention { display: grid; grid-template-columns: 1.5rem minmax(0, 1fr); column-gap: .65rem; align-items: start; background: none; border: 0; border-radius: 0; padding: 0; font-size: .92rem; line-height: 1.5; color: var(--ink); }
+.agent-note.blue { color: color-mix(in srgb, var(--ink) 82%, #fff); }
+.agent-note p { margin: 0 0 .45rem; }
+.agent-note strong { font-weight: 700; color: var(--ink); }
+.agent-note .about { font-size: .8rem; color: var(--soft); margin-bottom: .2rem; }
+.pin { display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; font: 700 .72rem/1 var(--sans); font-variant-numeric: tabular-nums; }
+.pin.margin { width: 1.5rem; height: 1.5rem; margin-top: .05rem; }
+.pin.text { width: 1.15rem; height: 1.15rem; font-size: .64rem; margin-left: .2rem; vertical-align: .45em; }
+.pin.amber { background: var(--amber); color: #1b1b1a; }
+.pin.blue { background: var(--pin-blue-bg); color: var(--pin-blue); }
+mark.hl { color: inherit; padding: 0 .1em; border-radius: 2px; }
+mark.hl.amber { background: linear-gradient(transparent 52%, var(--amber-mark) 52%); }
+mark.hl.blue { background: none; border-bottom: 2px dotted rgb(47 69 200 / .5); border-radius: 0; }
+.agent-note .note-ask { display: inline-flex; align-items: center; gap: .1rem; margin: .05rem 0 0; padding: .4rem .75rem; font: 600 .86rem/1.3 var(--sans); color: var(--pin-blue); background: var(--paper, #fff); border: 1px solid color-mix(in srgb, var(--pin-blue) 30%, transparent); border-radius: 999px; cursor: pointer; text-align: left; width: auto; min-height: 2.25rem; }
+.agent-note .note-ask:hover { background: var(--pin-blue-bg); border-color: var(--pin-blue); }
+.noted:target .agent-note { box-shadow: none; }
+.assistant-flags.full { list-style: none; padding-left: 0; }
+.assistant-flags.full li { display: flex; gap: .5rem; align-items: baseline; }
+.assistant-flags.full .pin.margin { flex: none; transform: translateY(.3rem); }
+/* On a branded sheet the notes keep their own colours: they are the reader's, never the sender's. */
+body.branded .paper .agent-notes { color: var(--ink); }
+@media (max-width: 69.99rem) {
+  .agent-notes { margin: .6rem 0 1.4rem; padding: .9rem 1rem; background: #faf8f2; border-radius: 10px; }
+}
+@media print { mark.hl { background: none; border: 0; } .pin.text { display: none; } }
+.assistant-tag { text-transform: none; letter-spacing: 0; font-size: .82rem; font-weight: 650; }
 /* A usual to start from, among the starters, and the line that says the first message will start from one. */
 .starter.usual { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; font-weight: 650; }
 .starter.usual .count { font: 500 .74rem var(--mono); color: var(--soft); font-weight: 400; }

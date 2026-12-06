@@ -97,8 +97,8 @@ function livingDocument(host: string): Html {
 
         <label class="ask">
           <input type="checkbox" name="demo-ack">
-          <span>I understand the marketing costs are due whether or not the house sells.</span>
-          <span class="note flagged" data-stages="0 1"><b>Sam’s assistant</b> <i>Look at this</i> You owe this total even if the house never sells. Your last agent only charged on a sale, so this is new for you.</span>
+          <span>I understand the marketing costs are due <mark class="hl amber">whether or not the house sells</mark><span class="pin amber">1</span>.</span>
+          <span class="note flagged" data-stages="0 1"><b>Sam’s assistant · only Sam sees this</b> <span class="pin amber">1</span> You owe <strong>this total</strong> even if the house never sells. Your last agent only charged on a sale, so this is new for you.</span>
         </label>
 
         <div class="doc-foot" data-stages="0 1">
@@ -248,18 +248,22 @@ function chatSection({ connector, publicUrl }: SiteFacts): Html {
 function notesSection(): Html {
   return html`<section class="section reader" id="reader">
     <div class="wrap split flip">
-      <div class="margin" role="img" aria-label="An agreement with the reader's assistant's private notes beside three clauses, and a request for a change that the assistant has written out">
-        <div class="clause">
-          <p>A deposit of 50% is due on signing and is non-refundable. The balance is due 30 days before the event.</p>
-          <p class="note flagged"><b>Your assistant</b> <i>Look at this</i> <span class="says">The church has not confirmed June 14 yet. If your date moves, this $4,250 is gone. Ask for the deposit to carry over to a new date.</span></p>
+      <div class="margin" role="img" aria-label="An agreement with the reader's assistant's private notes beside three clauses, each risky phrase highlighted with a numbered pin that matches its note, and a request for a change that the assistant has written out">
+        <div class="clause clause-head">
+          <p class="clause-title">Lakeside Hall · Event agreement</p>
+          <p class="notes-head"><b>Your assistant</b> · only you see these</p>
         </div>
         <div class="clause">
-          <p>The price is based on 120 guests. Final numbers are due 21 days before the event and cannot be reduced below 120.</p>
-          <p class="note"><b>Your assistant</b> <span class="says">You have 96 yeses with replies nearly all in. You would pay for 24 empty seats, about $1,700. Ask them to set the minimum at 100.</span></p>
+          <p>A deposit of 50% is due on signing and is <mark class="hl amber">non-refundable</mark><span class="pin amber">1</span>. The balance is due 30 days before the event.</p>
+          <div class="note flagged"><span class="pin amber">1</span><p><span class="says">The church has not confirmed June 14 yet. If your date moves, <strong>this $4,250 is gone</strong>.</span><span class="note-ask">Ask for the deposit to carry over →</span></p></div>
         </div>
         <div class="clause">
-          <p>The venue may substitute a comparable room if the booked room is unavailable on the day.</p>
-          <p class="note flagged"><b>Your assistant</b> <i>Look at this</i> <span class="says">You picked this place for the garden room. This lets them move you indoors with no refund. Ask for the right to cancel in full if they do.</span></p>
+          <p>The price is based on 120 guests. Final numbers are due 21 days before the event and <mark class="hl amber">cannot be reduced below 120</mark><span class="pin amber">2</span>.</p>
+          <div class="note flagged"><span class="pin amber">2</span><p><span class="says">You have 96 yeses with replies nearly all in. You would pay for 24 empty seats, <strong>about $1,700</strong>.</span><span class="note-ask">Ask to set the minimum at 100 →</span></p></div>
+        </div>
+        <div class="clause">
+          <p>The venue may <mark class="hl blue">substitute a comparable room</mark><span class="pin blue">3</span> if the booked room is unavailable on the day.</p>
+          <div class="note"><span class="pin blue">3</span><p><span class="says">You picked this place for the garden room. This lets them move you indoors with no refund.</span><span class="note-ask">Ask for the right to cancel →</span></p></div>
         </div>
         <div class="clause wishing">
           <div class="wish">
@@ -267,7 +271,7 @@ function notesSection(): Html {
             <p class="wish-words">“Can the minimum be 100 guests, and can the deposit move with us if our date changes?”</p>
             <span class="wish-button">Ask</span>
           </div>
-          <p class="note"><b>Your assistant</b> <span class="says">I wrote that out as two changes: minimum guests 100, was 120, and the deposit carries over to a new date. Press Ask and the venue sees exactly what would change.</span></p>
+          <div class="note"><span class="pin blue">✓</span><p><span class="says">I wrote that out as two changes: minimum guests 100, was 120, and the deposit carries over to a new date. Press Ask and the venue sees exactly what would change.</span></p></div>
         </div>
       </div>
       <div class="lede">

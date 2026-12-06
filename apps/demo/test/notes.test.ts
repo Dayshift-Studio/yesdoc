@@ -88,7 +88,7 @@ const NOTES = {
   assistant: "Claude",
   summary: "A listing proposal from a realtor. You pick a marketing package and agree to pay for it.\n\nThe one thing to stop at is the last tick box.",
   notes: [
-    { at: "ack-costs", flag: "attention", note: SECRET },
+    { at: "ack-costs", flag: "attention", note: SECRET, phrase: "whether or not the house sells", ask: "Ask for the costs to be due only on a sale" },
     { at: "staging", note: "Optional. Each room adds $300 <b>before</b> tax." },
     { at: "terms", note: "The prices hold for 30 days from the date at the top." },
   ],
@@ -142,6 +142,10 @@ test("an assistant reads what its person was sent and leaves notes only they see
   assert.deepEqual(bad.structuredContent.problems.map((p: any) => p.at), ["notes[0].at", "notes[1].note", "notes[2].flag"]);
   assert.match(bad.content[0].text, /no part or line with the id "clause-9"/);
 
+  // A phrase must be the part's own words, and an ask is a button label that starts with "Ask".
+  const off = await tool("leave_notes", { link, notes: [{ at: "terms", note: "x", phrase: "words that are not there" }, { at: "terms", note: "x", ask: "Get a discount" }] });
+  assert.deepEqual(off.structuredContent.problems.map((p: any) => p.at), ["notes[0].phrase", "notes[1].ask"]);
+
   const left = await tool("leave_notes", { link, ...NOTES });
   assert.equal(left.isError, undefined);
   assert.deepEqual({ notes: left.structuredContent.notes, attention: left.structuredContent.attention }, { notes: 3, attention: 1 });
@@ -172,12 +176,23 @@ test("an assistant reads what its person was sent and leaves notes only they see
   assert.match(page, /Dana Okafor Realty can't see these notes and they are not part of what you sign/);
   const besideAck = /<div class="noted" id="note-ack-costs">[\s\S]*?<\/aside>/.exec(page)![0];
   assert.match(besideAck, /name="ack\.ack-costs"/);
-  assert.match(besideAck, /<div class="agent-note attention">\s*<p class="who">Your assistant <em>Look at this<\/em><\/p>/);
+  // Design A: the column says once whose notes they are; each note has a numbered pin, also set on its words in the part, and its ask is a button.
+  assert.match(page, /<p class="notes-head">[\s\S]*?<strong>Your assistant<\/strong> · only you see these<\/p>/);
+  assert.equal(page.match(/only you see these/g)!.length, 1);
+  assert.doesNotMatch(page, /Look at this/);
+  assert.match(besideAck, /<mark class="hl amber">whether or not the house sells<\/mark><span class="pin amber text" aria-hidden="true">3<\/span>/);
+  assert.match(besideAck, /<div class="agent-note attention amber" id="n-3">\s*<span class="pin amber margin" aria-hidden="true">3<\/span>/);
+  assert.match(besideAck, /<button class="note-ask" type="submit" formmethod="get" formaction="\/d\/[\w-]{22}#asks" formnovalidate name="ask" value="ack-costs">Ask for the costs to be due only on a sale<span aria-hidden="true"> →<\/span><\/button>/);
+  // Pressing it opens the ask, written out and about that part, for the reader to send.
+  const asking = await (await reader.get(`/d/${docId}?picked=1&rev=1&ask=ack-costs`)).text();
+  assert.match(asking, /<details class="ask-new" open>/);
+  assert.match(asking, /autofocus>I&#39;d like to ask for the costs to be due only on a sale\.<\/textarea>/);
+  assert.match(asking, /<option value="ack-costs" selected>/);
   assert.ok(besideAck.includes(SECRET));
   // A note on a line sits beside the part the line is in, and says which line.
   const besideLines = /<div class="noted" id="note-marketing">[\s\S]*?<\/aside>/.exec(page)![0];
   assert.match(besideLines, /On “Staging”/);
-  assert.match(besideLines, /Each room adds \$300 &lt;b&gt;before&lt;\/b&gt; tax\./);
+  assert.match(besideLines, /Each room adds <strong>\$300<\/strong> &lt;b&gt;before&lt;\/b&gt; tax\./);
   assert.doesNotMatch(page, /<b>before<\/b>/);
   // The link opens straight away in a browser that already holds it.
   assert.equal((await reader.get(privatePath)).headers.get("location"), `/d/${docId}?edit=1`);

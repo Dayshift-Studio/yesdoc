@@ -39,7 +39,7 @@ export type AgreementView = {
   /** Statements still to tick, which the person does on the page. */
   toTick: number;
   /** The reader's own assistant's notes, by the id of the part or line each is about. Private to the reader. */
-  notes?: { summary?: string; at: Record<string, { flag: "attention" | "info"; note: string }[]> };
+  notes?: { summary?: string; at: Record<string, { flag: "attention" | "info"; note: string; n?: number; phrase?: string; ask?: string }[]> };
   /** Set when the sender is looking: the page is then a preview of what their client sees. */
   sender?: true;
   /** Answers the sender does not allow, in sentences. */
@@ -262,15 +262,30 @@ input.qty { width: 70px; }
 .totals { margin: 12px 0 0 auto; max-width: 260px; font-variant-numeric: tabular-nums; }
 .totals div { display: flex; justify-content: space-between; gap: 16px; padding: 2px 0; }
 .totals .total { border-top: 2px solid currentColor; margin-top: 4px; padding-top: 6px; font-weight: 700; font-size: 16px; }
-/* The reader's own assistant's notes stand apart from the agreement, in its own colour, as on the signer's page. */
-.note { margin: 4px 0 8px; padding: 7px 9px; font-size: 12.5px; line-height: 1.4; color: inherit; background: light-dark(#f3f0fb, #29253a); border: 1px dashed light-dark(#b9aee0, #5a4f80); border-left: 3px solid light-dark(#b9aee0, #5a4f80); border-radius: 8px; }
-.note.attention { border-left-color: light-dark(#4a3a8c, #b9aee0); }
-.note .who { display: block; font-size: 11.5px; font-weight: 600; margin-bottom: 2px; color: light-dark(#4a3a8c, #c9bff0); }
+/* The reader's own assistant's notes: one line says whose they are, then each note with a numbered pin that also sits on its words in the agreement, under a highlighter mark. Amber for the parts to stop at, blue for the rest. */
+.notes-head { margin: 0 0 10px; font-size: 12px; line-height: 1.35; color: var(--color-text-secondary, light-dark(#5f5d58, #a8a59c)); }
+.notes-head p { margin: 0; }
+.notes-head strong { color: inherit; font-weight: 650; color: var(--color-text-primary, inherit); }
+.notes-head .sum { margin-top: 4px; font-size: 12.5px; color: var(--color-text-primary, inherit); }
+.notes-lone { margin: 6px 0 12px; }
+.note { display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: 8px; align-items: start; margin: 2px 0 12px; font-size: 12.5px; line-height: 1.45; color: inherit; }
+.note.blue { opacity: .9; }
 .note .on { font-weight: 600; }
 .note p { margin: 0; }
+.note strong { font-weight: 700; }
+.pin { display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
+.pin.margin { width: 20px; height: 20px; font-size: 11px; }
+.pin.text { width: 16px; height: 16px; font-size: 9.5px; margin-left: 2px; vertical-align: 5px; }
+.pin.amber { background: #d9a441; color: #1b1b1a; }
+.pin.blue { background: light-dark(#e8ebfa, #2a3160); color: light-dark(#2f45c8, #c9d0fa); }
+mark.hl { color: inherit; padding: 0 1px; }
+mark.hl.amber { background: linear-gradient(transparent 52%, rgb(217 164 65 / .45) 52%); }
+mark.hl.blue { background: none; border-bottom: 2px dotted rgb(47 69 200 / .5); }
+button.plain.note-ask { margin-top: 6px; padding: 5px 10px; font-size: 12px; font-weight: 600; border-radius: 999px; color: light-dark(#2f45c8, #c9d0fa); border-color: light-dark(rgb(47 69 200 / .35), rgb(201 208 250 / .35)); text-align: left; }
+button.plain.note-ask:hover { background: light-dark(#e8ebfa, #2a3160); }
 /* On a wide card the notes sit in the margin beside their part, like comments. */
 @media (min-width: 620px) {
-  .noted .block { display: grid; grid-template-columns: minmax(0, 1fr) 190px; column-gap: 18px; align-items: start; }
+  .noted .block { display: grid; grid-template-columns: minmax(0, 1fr) 200px; column-gap: 18px; align-items: start; }
   .noted .block .side .note { margin-top: 2px; }
 }
 .foot { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
@@ -401,21 +416,74 @@ const SCRIPT = `
     points.forEach(function (point) { ul.appendChild(el("li", "", point)); });
     return ul;
   }
-  /** The reader's assistant's notes on a part or line. "about" names a line inside a part. */
+  /** The reader's assistant's notes on a part or line, each with its numbered pin and, where it has one, a button to ask for the change. "about" names a line inside a part. */
+  var MONEY = /((?:[A-Z]{1,3})?[$€£¥]\\s?\\d[\\d,]*(?:\\.\\d{1,2})?(?:\\s?(?:k|K|million|m)\\b)?)/;
+  function tone(one) { return one.flag === "attention" ? "amber" : "blue"; }
+  function pinOf(one, where) {
+    var p = el("span", "pin " + tone(one) + " " + where, String(one.n || ""));
+    p.setAttribute("aria-hidden", "true");
+    return p;
+  }
+  function withMoney(node, text) {
+    String(text).split(MONEY).forEach(function (bit, i) {
+      if (i % 2) node.appendChild(el("strong", "", bit));
+      else if (bit) node.appendChild(document.createTextNode(bit));
+    });
+  }
+  function askFor(one, id) {
+    var text = "Please " + one.ask.replace(/^ask/i, "ask " + (view && view.from ? view.from : "them")) + " (about part " + id + "), and send it with ask_sender.";
+    if (window.openai && typeof window.openai.sendFollowUpMessage === "function") return Promise.resolve(window.openai.sendFollowUpMessage({ prompt: text }));
+    return request("ui/message", { role: "user", content: [{ type: "text", text: text }] });
+  }
   function notesOn(id, about) {
     var list = view && view.notes && view.notes.at && view.notes.at[id];
     var box = document.createDocumentFragment();
     if (!Array.isArray(list)) return box;
     list.forEach(function (one) {
-      var note = el("div", "note" + (one.flag === "attention" ? " attention" : ""));
-      note.appendChild(el("span", "who", one.flag === "attention" ? "Your AI · look at this" : "Your AI"));
+      var note = el("div", "note " + tone(one) + (one.flag === "attention" ? " attention" : ""));
+      if (one.n) note.appendChild(pinOf(one, "margin"));
+      var body = el("div", "body");
       var words = el("p");
-      if (about) words.appendChild(el("span", "on", about + ": "));
-      words.appendChild(document.createTextNode(one.note));
-      note.appendChild(words);
+      if (about && !one.phrase) words.appendChild(el("span", "on", about + ": "));
+      withMoney(words, one.note);
+      body.appendChild(words);
+      if (one.ask && !view.sender) {
+        var ask = el("button", "plain note-ask", one.ask + " →");
+        ask.type = "button";
+        ask.addEventListener("click", function () {
+          ask.disabled = true;
+          askFor(one, id).then(function () { ask.textContent = "Asked in your chat"; }, function () { ask.disabled = false; });
+        });
+        body.appendChild(ask);
+      }
+      note.appendChild(body);
       box.appendChild(note);
     });
     return box;
+  }
+  /** Marks a note's words in the part, with its pin. */
+  function markPhrases(node, ids) {
+    ids.forEach(function (id) {
+      var list = view && view.notes && view.notes.at && view.notes.at[id];
+      if (!Array.isArray(list)) return;
+      list.forEach(function (one) {
+        if (!one.phrase) return;
+        var want = String(one.phrase).toLowerCase();
+        var walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, null);
+        for (var t = walk.nextNode(); t; t = walk.nextNode()) {
+          if (t.parentNode && /^(TEXTAREA|OPTION|BUTTON|MARK)$/.test(t.parentNode.nodeName)) continue;
+          var at = t.nodeValue.toLowerCase().indexOf(want);
+          if (at < 0) continue;
+          var hit = t.splitText(at);
+          hit.splitText(one.phrase.length);
+          var mark = el("mark", "hl " + tone(one));
+          hit.parentNode.insertBefore(mark, hit);
+          mark.appendChild(hit);
+          mark.parentNode.insertBefore(pinOf(one, "text"), mark.nextSibling);
+          return;
+        }
+      });
+    });
   }
   /** The answers, with one changed. */
   function answer(kind, id, value) {
@@ -953,11 +1021,15 @@ const SCRIPT = `
     var lastLines = null;
     v.parts.forEach(function (part) { if (part.kind === "lines") lastLines = part; });
     root.classList.toggle("noted", Boolean(v.notes));
-    if (v.notes && v.notes.summary) {
-      var sum = el("div", "note");
-      sum.appendChild(el("span", "who", "Your assistant, private to you"));
-      sum.appendChild(el("p", "", v.notes.summary));
-      root.appendChild(sum);
+    // One line says whose the notes are, at the top of the notes column; the summary goes under it.
+    var notesHead = null;
+    if (v.notes) {
+      notesHead = el("div", "notes-head");
+      var whose = el("p", "whose");
+      whose.appendChild(el("strong", "", "Your assistant"));
+      whose.appendChild(document.createTextNode(" \u00b7 only you see these"));
+      notesHead.appendChild(whose);
+      if (v.notes.summary) notesHead.appendChild(el("p", "sum", v.notes.summary));
     }
     v.parts.forEach(function (part) {
       if (part.hidden) return;
@@ -986,10 +1058,17 @@ const SCRIPT = `
       }
       else main.appendChild(ask(part));
       side.appendChild(notesOn(part.id));
+      var ids = [part.id];
+      if (part.kind === "lines") part.items.forEach(function (item) { ids.push(item.id); });
+      if (part.kind === "schedule") part.steps.forEach(function (step) { if (step.id) ids.push(step.id); });
+      markPhrases(main, ids);
+      if (notesHead && side.childNodes.length) { side.insertBefore(notesHead, side.firstChild); notesHead = null; }
       block.appendChild(main);
       block.appendChild(side);
       root.appendChild(block);
     });
+    // Notes with only a summary: the label and the summary above the parts' end, where the column would start.
+    if (notesHead) { var lone = el("div", "notes-lone"); lone.appendChild(notesHead); root.insertBefore(lone, root.querySelector(".block")); notesHead = null; }
     if (v.closed || (v.sign && v.sign.locked)) {
       Array.prototype.forEach.call(root.querySelectorAll("input"), function (node) {
         if (v.closed || !node.name.startsWith("ack.")) node.disabled = true;

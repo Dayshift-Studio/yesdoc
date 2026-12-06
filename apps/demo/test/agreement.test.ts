@@ -242,7 +242,7 @@ test("the first read ends with the agreement drawn once, the notes beside the pa
   assert.equal(left.isError, undefined, left.content[0].text);
   const view = left.structuredContent.view;
   assert.equal(view.notes.summary, "A standard booking. One date to watch.");
-  assert.deepEqual(view.notes.at.cancel, [{ flag: "attention", note: "Inside 90 days of the wedding the deposit is gone the moment you sign." }]);
+  assert.deepEqual(view.notes.at.cancel, [{ flag: "attention", note: "Inside 90 days of the wedding the deposit is gone the moment you sign.", n: 2 }]);
   assert.equal(view.notes.at.album.length, 1);
   // The card keeps calling with the private link, so the notes stay through every answer.
   const key = left.structuredContent.privateLink;
