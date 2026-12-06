@@ -976,3 +976,64 @@ fieldset.ask legend { font: 500 1rem var(--sans); padding: 0; margin-bottom: .4r
 .after-doc { border-top: 1px solid var(--line); }
 .paper .strip li { border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: .6rem 0; background: none; max-width: none; font-family: var(--sans); }
 .paper .strip { display: grid; gap: 0; }
+
+/* ---------------------------------------------------------------------------
+   The brand's spine (2026-12). On the signer's page a branded agreement is a
+   proposal with its own cover column: the brand's colour down the sheet's left,
+   holding its mark, where the agreement stands, the total and the way to sign.
+   The agreement itself reads on the right, in the brand's paper and title face,
+   and what the client picks is in the brand's colour. On a phone the column is
+   a short band at the top of the sheet and a dock at the bottom.
+   ------------------------------------------------------------------------- */
+body.branded main { max-width: 68rem; }
+body.branded .paper {
+  display: grid; grid-template-columns: 15.5rem 4rem minmax(0, 1fr) 4.5rem; align-content: start;
+  padding: 3.4rem 0 4rem; color: var(--brand-ink, var(--ink));
+  background: linear-gradient(90deg, var(--spine) 15.5rem, var(--brand-paper, #fff) 15.5rem);
+}
+body.branded .paper > *, body.branded .paper :where(#picks, .doc-head, .sheet) > * { grid-column: 3; min-width: 0; }
+body.branded .paper .doc-head, body.branded .paper > .sheet, body.branded .paper #picks { display: contents; }
+body.branded .paper h1, body.branded .paper h2, body.branded .paper .part-heading { font-family: var(--brand-title); font-variation-settings: normal; }
+body.branded .paper .doc-head h1 { font-size: 2.5rem; letter-spacing: -.02em; }
+/* The spine: the mark and where the agreement stands. */
+body.branded .paper .letterhead {
+  grid-column: 1; grid-row: 1 / span 2; align-self: start; flex-direction: column; align-items: flex-start; justify-content: flex-start;
+  gap: .9rem; margin: 0; padding: 0 1.75rem; border: 0; min-height: 0; color: var(--on-spine);
+}
+body.branded .paper .doc-head .from { color: var(--on-spine); }
+body.branded .paper .letterhead .doc-state { color: var(--spine-soft); }
+body.branded .paper .doc-head h1 { grid-row: 1; }
+body.branded .paper .doc-head .sub { margin-bottom: 2.2rem; }
+/* The total and the way to sign, held on the spine as the agreement scrolls. */
+body.branded .paper .next {
+  grid-column: 1; grid-row: 3 / span 80; align-self: start; position: sticky; top: 1.5rem; bottom: auto;
+  display: flex; flex-direction: column; align-items: stretch; gap: .9rem;
+  margin: 2rem 1.75rem 0; padding: 1.4rem 0 0; background: none; border: 0; border-top: 1px solid color-mix(in srgb, var(--on-spine) 20%, transparent); box-shadow: none; border-radius: 0;
+  color: var(--on-spine);
+}
+body.branded .paper .next > * { flex: none; height: auto; margin: 0; }
+body.branded .paper .next .next-total span { color: var(--spine-soft); }
+body.branded .paper .next .next-total strong { color: var(--on-spine); font-family: var(--brand-title); font-size: 1.9rem; letter-spacing: -.02em; }
+body.branded .paper .next button { order: 1; background: var(--on-spine); border-color: var(--on-spine); color: var(--spine); width: 100%; }
+body.branded .paper .next button:hover { background: color-mix(in srgb, var(--on-spine) 88%, var(--spine)); }
+body.branded .paper .next .next-say { order: 2; }
+body.branded .paper .next .next-say p, body.branded .paper .next .next-say strong { color: var(--spine-soft); }
+body.branded .paper .next .next-say strong { color: var(--on-spine); }
+body.branded .paper .next .next-say p + p { display: none; }
+body.branded .paper .next .aside-links { order: 3; margin: .4rem 0 0; color: transparent; display: flex; flex-direction: column; gap: 0; font-size: 0; }
+body.branded .paper .next .aside-links a { font-size: .85rem; color: var(--on-spine); display: block; padding: .55rem 0; border-top: 1px solid color-mix(in srgb, var(--on-spine) 16%, transparent); text-decoration: none; }
+@media (max-width: 40rem) {
+  body.branded .paper { grid-template-columns: 1.35rem minmax(0, 1fr) 1.35rem; padding: 0 0 0; background: var(--brand-paper, #fff); }
+  body.branded .paper > *, body.branded .paper :where(#picks, .doc-head, .sheet) > * { grid-column: 2; }
+  body.branded .paper .letterhead { grid-column: 1 / -1; grid-row: auto; flex-direction: row; align-items: center; justify-content: space-between; background: var(--spine); padding: 1.1rem 1.35rem; margin: 0 0 1.6rem; }
+  body.branded .paper .doc-head h1 { grid-row: auto; font-size: 1.95rem; }
+  body.branded .paper .next {
+    grid-column: 1 / -1; grid-row: auto; position: sticky; top: auto; bottom: 0; flex-direction: row; align-items: center; justify-content: space-between;
+    margin: 2rem 0 0; padding: .8rem 1.35rem calc(.9rem + env(safe-area-inset-bottom)); background: var(--spine); border: 0;
+  }
+  body.branded .paper .next { flex-wrap: nowrap; }
+  body.branded .paper .next .next-total { flex: 1 1 auto; }
+  body.branded .paper .next button { width: auto; }
+  body.branded .paper .next .next-total strong { font-size: 1.35rem; }
+  body.branded .paper .next .next-say, body.branded .paper .next .aside-links { display: none; }
+}
