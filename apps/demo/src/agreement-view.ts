@@ -219,18 +219,17 @@ const STYLE = `
 body { margin: 0; padding: 16px; font: 14px/1.5 var(--font-sans, system-ui, sans-serif); color: var(--color-text-primary, light-dark(#16203a, #ecebe6)); background: var(--color-background-primary, light-dark(#fffdf8, #1c1c1c)); }
 .soft { color: var(--color-text-secondary, light-dark(#646a7a, #a5a49e)); }
 .from { font-weight: 600; margin: 0; }
-h1 { font-size: 20px; line-height: 1.25; margin: 2px 0; }
-h2 { font-size: 15px; margin: 18px 0 6px; }
-h3 { font-size: 12px; margin: 14px 0 4px; text-transform: uppercase; letter-spacing: .04em; }
+h1 { font: 500 24px/1.15 var(--font-serif, "Iowan Old Style", "Palatino Linotype", Georgia, serif); letter-spacing: -.005em; margin: 0 0 4px; }
+h2 { font: 500 17px/1.3 var(--font-serif, "Iowan Old Style", "Palatino Linotype", Georgia, serif); margin: 20px 0 6px; }
+h3 { font-size: 13px; margin: 14px 0 4px; }
 p { margin: 0 0 8px; white-space: pre-wrap; }
-.head { border-bottom: 2px solid currentColor; padding-bottom: 10px; margin-bottom: 12px; }
-.branded input[type=radio], .branded input[type=checkbox] { accent-color: var(--brand-accent); }
-.head.cover { border: 0; margin: -16px -16px 16px; padding: 18px 16px 20px; }
-.head.cover h1 { font-size: 24px; line-height: 1.12; letter-spacing: -0.01em; margin: 6px 0 6px; }
-.head.cover .soft, .head.cover .from { color: var(--on-stage-soft); }
-.head.cover .letterhead { margin-bottom: 14px; }
-.head.cover .letterhead img.wordmark { height: 44px; max-width: 240px; }
-.head.cover .letterhead img.wordmark.type { height: 28px; }
+/* The signer's ink: what the client picks, answers and signs is in it; the sender's print stays near-black. */
+:root { --hand: light-dark(#2433a0, #a9b3f5); --on-hand: light-dark(#ffffff, #14172a); --hand-wash: light-dark(#eef0fb, #23263d); }
+input[type=radio], input[type=checkbox] { accent-color: var(--hand); }
+/* The sender's letterhead: their mark or name over one rule, in their colour when they have one. */
+.head { margin-bottom: 14px; }
+.head > :first-child { padding-bottom: 10px; margin-bottom: 14px; border-bottom: 1px solid currentColor; }
+.branded .head > :first-child { border-bottom: 2px solid var(--brand-accent); }
 .signed-by { margin: 4px 0 16px; padding-top: 8px; border-top: 1px solid var(--color-border-secondary, light-dark(#c9c4b6, #4a4a46)); }
 .signed-by .mark { display: block; width: 100%; max-width: 320px; aspect-ratio: 10 / 3; color: var(--color-text-primary, light-dark(#16203a, #ecebe6)); border-bottom: 1px solid currentColor; }
 .signed-by p { margin: 4px 0 0; }
@@ -259,7 +258,7 @@ input.qty { width: 70px; }
 /* The reader's own assistant's notes stand apart from the agreement, in its own colour, as on the signer's page. */
 .note { margin: 4px 0 8px; padding: 7px 9px; font-size: 12.5px; line-height: 1.4; color: inherit; background: light-dark(#f3f0fb, #29253a); border: 1px dashed light-dark(#b9aee0, #5a4f80); border-left: 3px solid light-dark(#b9aee0, #5a4f80); border-radius: 8px; }
 .note.attention { border-left-color: light-dark(#4a3a8c, #b9aee0); }
-.note .who { display: block; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 2px; color: light-dark(#4a3a8c, #c9bff0); }
+.note .who { display: block; font-size: 11.5px; font-weight: 600; margin-bottom: 2px; color: light-dark(#4a3a8c, #c9bff0); }
 .note .on { font-weight: 600; }
 .note p { margin: 0; }
 /* On a wide card the notes sit in the margin beside their part, like comments. */
@@ -270,15 +269,14 @@ input.qty { width: 70px; }
 .foot { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
 button { font: inherit; font-weight: 600; cursor: pointer; border: 0; border-radius: var(--border-radius-md, 8px); padding: 8px 14px; color: var(--color-text-inverse, light-dark(#fff, #16203a)); background: var(--color-background-inverse, light-dark(#16203a, #ecebe6)); }
 button[disabled] { opacity: .45; cursor: default; }
-/* The sender's brand: their logo at the head, their colour on the rule and the main buttons. */
-.branded .head { border-bottom-color: var(--brand-accent); }
-.branded button:not(.plain) { color: var(--brand-on-accent); background: var(--brand-accent); }
-/* What is picked, answered and totalled wears the brand's colour too, so the agreement reads as theirs. */
-.branded .row:has(input:checked) { background: color-mix(in srgb, var(--brand-accent) 7%, transparent); box-shadow: inset 3px 0 0 var(--brand-accent); padding-left: 10px; padding-right: 8px; border-radius: 4px; }
-.branded .card.on { border-color: var(--brand-accent); box-shadow: inset 0 0 0 1px var(--brand-accent); background: color-mix(in srgb, var(--brand-accent) 6%, transparent); }
-.branded .ask.done { border-left-color: var(--brand-accent); }
-.branded .totals .total, .branded .signing { border-top-color: var(--brand-accent); }
-.letterhead { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; font-weight: 600; }
+/* The main buttons, what is picked and what is answered are in the signer's ink, whoever sent it. */
+button:not(.plain) { color: var(--on-hand); background: var(--hand); }
+.row:has(input:checked) label, .row:has(input:checked) .amount { color: var(--hand); }
+.card.on { border-color: var(--hand); box-shadow: inset 0 0 0 1px var(--hand); background: var(--hand-wash); }
+.card.on .name, .card.on .amount { color: var(--hand); }
+.ask.done { border-left-color: var(--hand); }
+.ask input, .ask textarea, .signing input[type="text"] { color: var(--hand); }
+.letterhead { display: flex; align-items: center; gap: 10px; font-weight: 600; }
 .letterhead.band { padding: 12px 14px; border-radius: var(--border-radius-md, 8px); }
 .letterhead img { display: block; object-fit: contain; object-position: left center; }
 .letterhead img.wordmark { height: 34px; max-width: 220px; }
@@ -917,20 +915,10 @@ const SCRIPT = `
     if (look && /^#[0-9a-f]{6}$/i.test(String(look.accent))) {
       root.classList.add("branded");
       root.style.setProperty("--brand-accent", look.accent);
-      root.style.setProperty("--brand-on-accent", look.onAccent);
-    }
-    // The head wears the brand's cover, as the client's page does: its colour, its mark, the title on it.
-    var hex = /^#[0-9a-f]{6}$/i;
-    var covered = look && hex.test(String(look.stage)) && hex.test(String(look.onStage)) && hex.test(String(look.onStageSoft));
-    if (covered) {
-      head.classList.add("cover");
-      head.style.background = look.stage;
-      head.style.color = look.onStage;
-      head.style.setProperty("--on-stage-soft", look.onStageSoft);
     }
     if (look && typeof look.logo === "string" && /^https:\\/\\//.test(look.logo)) {
-      var letterhead = el("div", "letterhead" + (look.band && !covered ? " band" : ""));
-      if (look.band && !covered) { letterhead.style.background = look.band; letterhead.style.color = look.onBand; }
+      var letterhead = el("div", "letterhead" + (look.band ? " band" : ""));
+      if (look.band) { letterhead.style.background = look.band; letterhead.style.color = look.onBand; }
       var logo = document.createElement("img");
       logo.src = look.logo;
       logo.alt = v.from;
@@ -939,9 +927,7 @@ const SCRIPT = `
       if (!look.logoWide) letterhead.appendChild(el("span", "", v.from));
       head.appendChild(letterhead);
     } else head.appendChild(el("p", "from", v.from));
-    var title = el("h1", "", v.title);
-    if (covered && typeof look.title === "string" && look.title.length < 300) title.style.fontFamily = look.title;
-    head.appendChild(title);
+    head.appendChild(el("h1", "", v.title));
     head.appendChild(el("p", "soft", v.sub));
     root.appendChild(head);
     if (v.closed) root.appendChild(el("p", "closed", v.closed));

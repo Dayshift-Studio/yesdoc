@@ -749,21 +749,22 @@ export function createApp(options: AppOptions) {
     const picture = [brand.logo, brand.icon].find((one) => one && (one.type === "image/png" || one.type === "image/jpeg"));
     const src = picture ? `${publicUrl}${brandBase(sha)}/${picture === brand.logo ? "logo" : "icon"}` : undefined;
     const wide = picture ? picture.w / picture.h >= 1.8 : false;
-    // The email opens on the brand's cover, as the client's page does.
-    const band = coverOf(brand).stage;
+    // The brand is the letterhead: its mark or name on white over one rule in its colour.
+    // A white logo needs the band it was made for.
+    const band = brand.letterhead === "band" ? (brand.band ?? brand.accent) : "#ffffff";
     const face = `${brand.font?.family ? `'${brand.font.family.replace(/['"\\<>;]/g, "")}',` : ""}-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif`;
-    // A wordmark is type, so mail draws it as type: each run in its colour on the cover.
+    // A wordmark is type, so mail draws it as type: each run in its colour.
     const mark = brand.wordmark;
     const head = mark
       ? `<div style="font-family:${face};font-size:24px;line-height:1.1;letter-spacing:${mark.tracking}em;white-space:nowrap">${wordmarkOn(mark, band)
           .map((one) => `<span style="color:${one.color};font-weight:${one.weight}">${escape(one.text)}</span>`)
           .join("")}</div>`
       : src
-      ? `<img src="${escape(src)}" alt="${escape(brand.name)}" height="${wide ? 40 : 36}" style="display:block;height:${wide ? 40 : 36}px;width:auto;border:0${wide ? "" : ";border-radius:6px"}">${wide ? "" : `<div style="margin-top:8px;font-weight:600;color:${band ? textOn(band) : brand.ink}">${escape(brand.name)}</div>`}`
-      : `<div style="font-family:${face};font-weight:700;font-size:20px;color:${band ? textOn(band) : brand.accent}">${escape(brand.name)}</div>`;
+      ? `<table role="presentation" cellpadding="0" cellspacing="0"><tr><td style="vertical-align:middle"><img src="${escape(src)}" alt="${escape(brand.name)}" height="${wide ? 40 : 34}" style="display:block;height:${wide ? 40 : 34}px;width:auto;border:0"></td>${wide ? "" : `<td style="vertical-align:middle;padding-left:10px;font-family:${face};font-weight:600;font-size:16px;color:${textOn(band)}">${escape(brand.name)}</td>`}</tr></table>`
+      : `<div style="font-family:${face};font-weight:700;font-size:20px;color:${textOn(band) === "#ffffff" ? "#ffffff" : brand.ink}">${escape(brand.name)}</div>`;
     return {
       from: `"${name} via YesDoc" <${address}>`,
-      look: { band: band ?? "#ffffff", ink: brand.ink, accent: brand.accent, onAccent: textOn(brand.accent), face, head },
+      look: { band, rule: brand.accent, ink: "#15171c", face, head },
     };
   }
 

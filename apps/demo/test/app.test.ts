@@ -172,7 +172,7 @@ test("the business sends and revises, the signer picks, signs and downloads", as
   assert.ok(mailer.sent[0]!.text.includes(encodeURIComponent(`/d/${docId}`)));
   // With no brand yet it still reads as a letter, in YesDoc's own look: the agreement as a card, one button, the AIs as small links.
   const invite = mailer.sent[0]!.html!;
-  assert.match(invite, /Yes<span[^>]*>Doc<\/span>/);
+  assert.match(invite, /YesDoc<span[^>]*>\.<\/span>/);
   assert.match(invite, />Website refresh proposal<\/div><div[^>]*>From [^<]+<\/div>/);
   assert.match(invite, new RegExp(`<a href="[^"]*/d/${docId}"[^>]*>Open the agreement</a>`));
   assert.match(invite, />Open in Claude<\/a>[\s\S]*>Open in ChatGPT<\/a>/);
@@ -2440,7 +2440,7 @@ test("a business's brand: pulled from its website, worn by every agreement it se
   // A document sent now for another business goes out plain: no one else's logo on it.
   const other = docIdOf(await post("/business/new", sample(), "business"));
   assert.ok(!(await (await get(`/d/${other}`)).text()).includes("/brand/"));
-  assert.match(mailer.sent.findLast((one) => one.to === "sam@example.com")!.html!, /Yes<span[^>]*>Doc<\/span>/);
+  assert.match(mailer.sent.findLast((one) => one.to === "sam@example.com")!.html!, /YesDoc<span[^>]*>\.<\/span>/);
   // From the business itself, it carries the brand, its signer page wears it, and the email is dressed in it.
   const created = await post("/business/new", { ...sample(), from_name: "Harbour & Pine Realty" }, "business");
   const docId = docIdOf(created);
@@ -2449,7 +2449,9 @@ test("a business's brand: pulled from its website, worn by every agreement it se
   assert.match(signer, /class="[^"]*branded/);
   const mail = mailer.sent.findLast((one) => one.to === "sam@example.com")!;
   assert.match(mail.from, /^"Harbour & Pine Realty via YesDoc" </);
-  assert.match(mail.html!, /background:#0f4c3a/);
+  // The brand is the letterhead: its rule in the brand's colour, the button in the signer's ink.
+  assert.match(mail.html!, /border-bottom:2px solid #0f4c3a/);
+  assert.match(mail.html!, /background:#2433a0/);
   assert.ok(mail.html!.includes(`/d/${docId}`));
   // The words are the email's own, escaped for HTML, not for a URL.
   assert.match(mail.html!, /Harbour &amp; Pine Realty/);

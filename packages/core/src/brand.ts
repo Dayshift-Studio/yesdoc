@@ -375,17 +375,12 @@ export type BrandLook = {
   logoWide?: boolean;
   band?: string;
   onBand?: string;
-  /** The cover the agreement's head sits on, as on the client's page: its colour, the type on it, the quieter type on it. */
-  stage?: string;
-  onStage?: string;
-  onStageSoft?: string;
 };
 
 export function brandLook(brand: Brand, base: string): BrandLook {
   const logo = brand.logo ?? brand.icon;
-  const cover = coverOf(brand);
   const art = brand.wordmark
-    ? { logo: `${base}/wordmark${cover.dark ? "-on-stage" : ""}`, logoWide: true }
+    ? { logo: `${base}/wordmark`, logoWide: true }
     : logo
       ? { logo: `${base}/${brand.logo ? "logo" : "icon"}`, logoWide: logo.w / logo.h >= 1.8 }
       : {};
@@ -398,9 +393,6 @@ export function brandLook(brand: Brand, base: string): BrandLook {
     title: titleStack(brand),
     ...art,
     ...(brand.letterhead === "band" ? { band: brand.band ?? brand.accent, onBand: textOn(brand.band ?? brand.accent) } : {}),
-    stage: cover.stage,
-    onStage: cover.onStage,
-    onStageSoft: cover.soft,
   };
 }
 
@@ -414,8 +406,8 @@ export type PdfLook = {
   serif: boolean;
   band?: Rgb;
   image?: { bytes: Uint8Array; png: boolean; w: number; h: number; wide: boolean };
-  /** The cover the first page opens on, as the client's page does: its colour, the type on it, and the wordmark set for it. */
-  cover?: { stage: Rgb; on: Rgb; soft: Rgb; wordmark?: { text: string; color: Rgb; bold: boolean }[] };
+  /** A wordmark, drawn as type at the head of the letterhead. */
+  wordmark?: { text: string; color: Rgb; bold: boolean }[];
 };
 
 export async function pdfLook(store: Pick<Store, "getBlob">, sha: string | undefined): Promise<PdfLook | undefined> {
@@ -432,11 +424,10 @@ export async function pdfLook(store: Pick<Store, "getBlob">, sha: string | undef
     }
   }
   const unit = (hex: string) => rgbOf(hex).map((n) => n / 255) as Rgb;
-  const cover = coverOf(brand);
-  // A wordmark is type: drawn as its runs, each in its colour, heavy runs bold.
-  const mark = brand.wordmark ? wordmarkOn(brand.wordmark, cover.stage).map((one) => ({ text: one.text, color: unit(one.color), bold: one.weight >= 600 })) : undefined;
+  // A wordmark is type: drawn as its runs, each in its colour, heavy runs bold, on the white sheet.
+  const mark = brand.wordmark ? wordmarkOn(brand.wordmark, "#ffffff").map((one) => ({ text: one.text, color: unit(one.color), bold: one.weight >= 600 })) : undefined;
   return {
-    cover: { stage: unit(cover.stage), on: unit(cover.onStage), soft: unit(cover.soft), ...(mark ? { wordmark: mark } : {}) },
+    ...(mark ? { wordmark: mark } : {}),
     name: brand.name,
     ink: unit(brand.ink),
     accent: unit(brand.accent),

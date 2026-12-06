@@ -194,16 +194,15 @@ test("a browser reads the site as drawn: header wordmark, band, headline face, f
   }
 });
 
-test("the chat card and the email get the same cover: its colour and the wordmark drawn for it", async () => {
+test("the chat card gets the brand as letterhead: the wordmark drawn for white paper, no cover", async () => {
   const brand = settleBrand((await brandFromReading(dayshift, { fetch: offline, put })).brand);
   const look = brandLook(brand, "https://yesdoc.dev/brand/x");
-  assert.equal(look.stage, "#1b2130");
-  assert.equal(look.onStage, "#ffffff");
-  assert.equal(look.logo, "https://yesdoc.dev/brand/x/wordmark-on-stage");
+  assert.equal("stage" in look, false);
+  assert.equal(look.logo, "https://yesdoc.dev/brand/x/wordmark");
   assert.equal(look.logoWide, true);
 });
 
-test("the PDF opens on the same cover: the wordmark, the title and who it is for", async () => {
+test("the PDF opens on the same letterhead: the wordmark, the title and who it is for", async () => {
   const blobs = new Map<string, Uint8Array>();
   const store = {
     putBlob: async (bytes: Uint8Array) => {
@@ -216,7 +215,7 @@ test("the PDF opens on the same cover: the wordmark, the title and who it is for
   const { brand } = await brandFromReading(dayshift, { fetch: offline, put: store.putBlob });
   const { sha } = await keepBrand(store as never, brand);
   const look = await pdfLook(store as never, sha);
-  assert.ok(look?.cover?.wordmark);
+  assert.ok(look?.wordmark);
   const doc = checkDoc({
     yesdoc: 1,
     id: "pdf-cover",
@@ -234,7 +233,7 @@ test("the PDF opens on the same cover: the wordmark, the title and who it is for
   const { stdout } = await promisify(execFile)("pdftotext", ["-layout", join(dir, "v.pdf"), "-"]);
   assert.match(stdout, /dayshift\s*\.\s*studio/);
   assert.match(stdout, /Kitchen refresh/);
-  assert.match(stdout, /PREPARED FOR/);
+  assert.match(stdout, /Prepared for Dana Harris by Dayshift Studio/);
   assert.match(stdout, /Dana Harris/);
 });
 
