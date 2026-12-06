@@ -60,5 +60,7 @@ export async function fillableForm(): Promise<Uint8Array> {
     ["Buyer2Initials", 470, 40, 40],
   ];
   for (const [name, x, y, width] of fields) form.createTextField(name).addToPage(page, { x, y, width, height: 18 });
+  // A field with no area, as a sealed PDF's own signature has: not a place anyone writes.
+  form.createTextField("Signature1").addToPage(page, { x: 0, y: 0, width: 0, height: 0 });
   return doc.save();
 }

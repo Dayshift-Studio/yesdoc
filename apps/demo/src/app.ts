@@ -743,7 +743,12 @@ export function createApp(options: AppOptions) {
       .map((one) => {
         const lines = one.split("\n");
         // "Open it here:" and the link become the one button.
-        if (!lines.includes(link)) return `<p style="margin:0 0 14px">${escape(one).replace(/\n/g, "<br>")}</p>`;
+        // "Claude: https://…" reads as a link named for where it goes, not a long address.
+        const named = (line: string) => {
+          const m = /^([A-Za-z][A-Za-z ]{0,24}): (https:\/\/\S+)$/.exec(line.trim());
+          return m ? `<a href="${escape(m[2]!)}" style="color:${brand.ink};font-weight:600">Open in ${escape(m[1]!)}</a>` : escape(line);
+        };
+        if (!lines.includes(link)) return `<p style="margin:0 0 14px">${lines.map(named).join("<br>")}</p>`;
         const rest = lines.filter((line) => line !== link && !/^open it here:?$/i.test(line.trim()));
         return `${rest.length ? `<p style="margin:0 0 14px">${escape(rest.join("\n")).replace(/\n/g, "<br>")}</p>` : ""}<p style="margin:22px 0"><a href="${escape(link)}" style="display:inline-block;padding:12px 20px;border-radius:8px;background:${brand.accent};color:${onAccent};font-weight:600;text-decoration:none">${escape(label)}</a></p>`;
       })
