@@ -316,9 +316,13 @@ export function brandCss(brand: Brand, base: string): string {
   // A brand is worn as letterhead: its mark at the head of the agreement and one rule in its colour.
   // The page, the buttons and the client's answers stay YesDoc's, on the signer's page and the business's own pages alike.
   const L = ":is(.branded, .branded-doc) .paper";
+  // On the signer's page the brand runs down the sheet's spine: its cover colour, the type on it,
+  // its paper, its title face, and its colour on what the client picks.
+  const cover = coverOf(brand);
   const lines = [
     family ? `@font-face { font-family: "${family}"; src: url("${base}/font") format("woff2"); font-weight: 100 900; font-display: swap; }` : "",
     `${L} { --letterhead: ${brand.accent}; }`,
+    `.branded .paper { --spine: ${cover.stage}; --on-spine: ${cover.onStage}; --spine-soft: ${cover.soft}; --brand-paper: ${brand.paper}; --brand-ink: ${brand.ink}; --brand-title: ${title}; --hand: ${brand.accent}; --hand-wash: ${mix(brand.accent, brand.paper, 0.9)}; }`,
   ];
   const banded = brand.letterhead === "band";
   const markWord = brand.wordmark;
@@ -327,6 +331,8 @@ export function brandCss(brand: Brand, base: string): string {
     const h = 28;
     const w = Math.round((h * markWord.w) / markWord.h);
     lines.push(`${L} .doc-head .from { width: min(100%, ${w}px); height: ${h}px; background: url("${base}/wordmark") left center / contain no-repeat; color: transparent; font-size: 0; overflow: hidden; }`);
+    // On the spine the wordmark is drawn for the cover's colour.
+    if (cover.dark) lines.push(`.branded .paper .doc-head .from { background-image: url("${base}/wordmark-on-stage"); }`);
   } else if (logo) {
     const art = `url("${base}/${brand.logo ? "logo" : "icon"}")`;
     const wide = logo.w / logo.h >= 1.8;
@@ -342,7 +348,7 @@ export function brandCss(brand: Brand, base: string): string {
         : `${L} .doc-head .from { display: flex; align-items: center; gap: .75rem; min-height: ${height}px; color: ${brand.ink}; ${family ? `font-family: "${family}", var(--sans);` : ""} }` +
             `\n${L} .doc-head .from::before { content: ""; flex: none; width: ${width}px; height: ${height}px; background: ${art} center / contain no-repeat; ${onBand} }`,
     );
-  } else lines.push(`${L} .doc-head .from { color: ${brand.ink}; font-family: ${title}; font-size: 1.05rem; }`);
+  } else lines.push(`${L} .doc-head .from { color: ${brand.ink}; font-family: ${title}; font-size: 1.05rem; }`, `.branded .paper .doc-head .from { color: var(--on-spine); font-size: 1.3rem; }`);
   // The brand page's pickers: its colours, and its own face.
   swatchesOf(brand).forEach((one, i) => lines.push(`.brand-swatch.s-${i} { background: ${one}; }`));
   lines.push(`.face-aa.own { font-family: ${title}; }`);
