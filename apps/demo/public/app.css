@@ -442,7 +442,9 @@ body.biz .brand-clear button.link { font-size: .85rem; color: var(--soft); }
 body.biz .brand-preview { position: sticky; top: 1.2rem; min-width: 0; }
 body.biz .brand-preview-label { margin: 0 0 .55rem; font-size: .78rem; font-weight: 650; letter-spacing: .02em; color: var(--soft); }
 body.biz .brand-preview .branded { background: var(--bg); border-radius: 14px; padding: 1.1rem; }
-body.biz .brand-frame { display: block; width: 100%; height: min(78vh, 760px); border: 0; border-radius: 14px; background: #fff; box-shadow: 0 1px 0 rgba(0,0,0,.04), 0 18px 40px -28px rgba(0,0,0,.4); }
+/* The client's page as a desk sees it, at sixty percent, so the spine shows as it will. */
+body.biz .brand-frame-box { position: relative; height: min(78vh, 760px); border-radius: 14px; overflow: hidden; background: #fff; box-shadow: 0 1px 0 rgba(0,0,0,.04), 0 18px 40px -28px rgba(0,0,0,.4); }
+body.biz .brand-frame { display: block; position: absolute; top: 0; left: 0; width: calc(100% / .6); height: calc(100% / .6); border: 0; transform: scale(.6); transform-origin: 0 0; background: #fff; }
 @media (max-width: 899px) {
   body.biz .brand-layout { grid-template-columns: minmax(0, 1fr); }
   body.biz .brand-preview { position: static; }

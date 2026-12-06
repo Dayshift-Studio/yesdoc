@@ -21,6 +21,7 @@
 import { assistantFromEnv } from "@yesdoc/demo/src/assemble.ts";
 import { sketcherFromEnv } from "@yesdoc/demo/src/sketch.ts";
 import { cdpReader } from "@yesdoc/demo/src/brand-read.ts";
+import { judgeFromEnv } from "@yesdoc/demo/src/brand-judge.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { ConvexHttpClient } from "convex/browser";
@@ -81,6 +82,8 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
     usualPrefs: store.usualPrefs(),
     // A hosted browser (Chrome DevTools over WebSocket) reads a business's site as it is drawn.
     reader: env.YESDOC_BROWSER_WS?.trim() ? cdpReader(env.YESDOC_BROWSER_WS.trim()) : undefined,
+    // A cheap model with eyes checks what was picked from the site against how it looks.
+    judge: judgeFromEnv(env),
     assistant: assistantFromEnv(env),
     sketcher: sketcherFromEnv(env),
     readerNotes: store.readerNotes(),

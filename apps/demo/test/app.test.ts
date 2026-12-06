@@ -11,6 +11,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import { encodePng, decodePng } from "../src/png.ts";
+import type { Reading } from "../src/brand-read.ts";
+
 import { draftToDoc, fileSealKey, memoryMailer, mailCodeSender, sha256, SigningService, SqliteStore } from "@yesdoc/core";
 import { check } from "@yesdoc/schema";
 import { verifyPdf } from "@yesdoc/verify";
@@ -35,7 +38,7 @@ const sealKey = fileSealKey({ dir: join(home, "key") });
 
 const mark = JSON.stringify([[[10, 10], [200, 120], [400, 40]]]);
 
-async function start(t: { after(fn: () => unknown): void }, options: { proposals?: AppOptions["proposals"]; demo?: boolean; openSend?: boolean; connector?: boolean; accounts?: boolean; oauth?: boolean; fetch?: typeof fetch; reviewer?: { email: string; passcode: string }; supportEmail?: string; appsChallenge?: string; assistant?: AppOptions["assistant"]; sketcher?: AppOptions["sketcher"]; connectorUrl?: string } = {}) {
+async function start(t: { after(fn: () => unknown): void }, options: { proposals?: AppOptions["proposals"]; demo?: boolean; openSend?: boolean; connector?: boolean; accounts?: boolean; oauth?: boolean; fetch?: typeof fetch; reviewer?: { email: string; passcode: string }; supportEmail?: string; appsChallenge?: string; assistant?: AppOptions["assistant"]; sketcher?: AppOptions["sketcher"]; connectorUrl?: string; reader?: AppOptions["reader"]; judge?: AppOptions["judge"] } = {}) {
   const store = new SqliteStore(":memory:");
   const mailer = memoryMailer();
   const clock = { t: Date.parse("2026-12-01T18:00:00Z") };
@@ -62,6 +65,8 @@ async function start(t: { after(fn: () => unknown): void }, options: { proposals
     connectorKey: options.connector === false ? undefined : CONNECTOR_KEY,
     assistant: options.assistant,
     sketcher: options.sketcher,
+    reader: options.reader,
+    judge: options.judge,
     oauth: options.oauth ? memoryOAuth() : undefined,
     publicUrl: base,
     connectorUrl: options.connectorUrl,
@@ -2645,4 +2650,63 @@ test("a form sent twice becomes a usual: the next one keeps its pages and places
   const review = await (await get(sent.headers.get("location")!, "business")).text();
   assert.match(review, /The form they sign/);
   assert.match(review, /Ana Diaz lists with Northwind Realty/);
+});
+
+/** A wordmark as a browser draws it alone: dark letters with an orange dot, on nothing. */
+function drawnWordmark(): string {
+  const w = 120, h = 30;
+  const rgba = new Uint8Array(w * h * 4);
+  for (let y = 6; y < 24; y++) for (let x = 4; x < 100; x++) if ((x >> 3) % 2 === 0) rgba.set([20, 33, 61, 255], (y * w + x) * 4);
+  for (let y = 18; y < 24; y++) for (let x = 104; x < 110; x++) rgba.set([228, 87, 46, 255], (y * w + x) * 4);
+  return Buffer.from(encodePng({ w, h, rgba })).toString("base64");
+}
+
+test("a brand read as drawn: the site's own logo, a light version for the spine, and swaps that keep at once", async (t) => {
+  const reading: Reading = {
+    url: "https://northwind-roofing.com/",
+    name: "Northwind Roofing",
+    page: "#fbf8f1",
+    ink: "#14213d",
+    accent: "#e4572e",
+    display: { family: "Fraunces", weight: 700, tracking: 0 },
+    marks: [{ id: 0, how: "home", kind: "text", text: "northwind.roofing", behind: "#fbf8f1", x: 40, y: 20, w: 120, h: 30 }],
+    colors: [
+      { color: "#e4572e", role: "button", weight: 2 },
+      { color: "#14213d", role: "band", weight: 1.5 },
+      { color: "#0b6e4f", role: "band", weight: 0.4 },
+      { color: "#fbf8f1", role: "page", weight: 1 },
+    ],
+    faces: [
+      { family: "Fraunces", role: "display", weight: 700, tracking: 0, loaded: true },
+      { family: "Inter", role: "body", weight: 400, tracking: 0, loaded: true },
+    ],
+    shots: { marks: { 0: drawnWordmark() } },
+  };
+  const { get, post, signIn } = await start(t, { reader: async () => reading, fetch: (async () => new Response("", { status: 404 })) as typeof fetch });
+  await signIn();
+  assert.equal((await post("/business/brand", { do: "pull", site: "northwind-roofing.com" }, "business")).status, 303);
+  const page = await (await get("/business/brand", "business")).text();
+  const sha = /\/brand\/([0-9a-f]{64})\.css/.exec(page)![1]!;
+  const css = await (await get(`/brand/${sha}.css`)).text();
+  // The spine is the site's own dark band; the picks are its button's colour.
+  assert.match(css, /--spine: #14213d/);
+  assert.match(css, /--hand: #e4572e/);
+  // The logo is the mark as drawn, and on the dark spine it wears a light version with its orange dot kept.
+  assert.equal((await get(`/brand/${sha}/logo`)).headers.get("content-type"), "image/png");
+  assert.match(css, /logo-on-stage/);
+  const light = decodePng(new Uint8Array(await (await get(`/brand/${sha}/logo-on-stage`)).arrayBuffer()))!;
+  const at = (x: number, y: number) => [...light.rgba.subarray((y * light.w + x) * 4, (y * light.w + x) * 4 + 3)];
+  assert.deepEqual(at(4, 10), [255, 255, 255], "dark letters turn light");
+  assert.deepEqual(at(106, 20), [228, 87, 46], "the orange dot stays orange");
+  // One tap each: another colour down the side, the faces the site sets.
+  assert.match(page, /Down the side/);
+  assert.match(page, /name="spine" value="#0b6e4f"/);
+  assert.match(page, /name="face" value="Inter"/);
+  await post("/business/brand", { do: "edit", from: sha, name: "Northwind Roofing", logo: /name="logo" value="([0-9a-f]{64})"/.exec(page)![1]!, accent: "#e4572e", spine: "#0b6e4f", ownSpine: "#14213d", ownSpineWas: "#14213d", face: "kind:serif" }, "business");
+  const after = await (await get("/business/brand", "business")).text();
+  const sha2 = /\/brand\/([0-9a-f]{64})\.css/.exec(after)![1]!;
+  assert.notEqual(sha2, sha);
+  const css2 = await (await get(`/brand/${sha2}.css`)).text();
+  assert.match(css2, /--spine: #0b6e4f/);
+  assert.doesNotMatch(css2, /Fraunces/);
 });

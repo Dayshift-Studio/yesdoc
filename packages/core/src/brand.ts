@@ -19,7 +19,8 @@ export type Letterhead = "plain" | "band";
 
 export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml"] as const;
 export type ImageType = (typeof IMAGE_TYPES)[number];
-export type BrandImage = { blob: string; type: ImageType; w: number; h: number };
+/** `pale` marks a picture drawn for a dark ground (a white logo); `ground` is the colour it sat on at the site. */
+export type BrandImage = { blob: string; type: ImageType; w: number; h: number; pale?: boolean; ground?: string };
 
 export type Wordmark = { parts: { text: string; color: string; weight: number }[]; tracking: number; w: number; h: number };
 
@@ -53,8 +54,10 @@ export type Brand = {
   wordmark?: Wordmark;
   /** The corner radius of the site's buttons, in pixels. */
   radius?: number;
-  /** What else was found, for the business to pick from. */
-  choices?: { logos?: BrandImage[]; colors?: string[] };
+  /** The logo made to read on the dark spine: its dark parts turned light, its colours kept. */
+  logoOnDark?: BrandImage;
+  /** What else was found, for the business to pick from: marks, colours, deep colours for the spine, families. */
+  choices?: { logos?: BrandImage[]; colors?: string[]; spines?: string[]; faces?: string[] };
 };
 
 // --- Colour -----------------------------------------------------------------
@@ -169,15 +172,18 @@ export function settleBrand(input: Partial<Brand> & { name?: string }): Brand {
   const band = letterhead === "band" ? (parseColor(input.band) ?? accent) : undefined;
   const type: Typeface = TYPEFACES.includes(input.type as Typeface) ? (input.type as Typeface) : "grotesk";
   const image = (one: BrandImage | undefined) =>
-    one && /^[0-9a-f]{64}$/.test(one.blob) && IMAGE_TYPES.includes(one.type) && one.w > 0 && one.h > 0 ? { blob: one.blob, type: one.type, w: Math.round(one.w), h: Math.round(one.h) } : undefined;
+    one && /^[0-9a-f]{64}$/.test(one.blob) && IMAGE_TYPES.includes(one.type) && one.w > 0 && one.h > 0 ? { blob: one.blob, type: one.type, w: Math.round(one.w), h: Math.round(one.h), ...(one.pale === true ? { pale: true } : {}), ...(parseColor(one.ground) ? { ground: parseColor(one.ground) } : {}) } : undefined;
   const logo = image(input.logo);
   const icon = image(input.icon);
+  const logoOnDark = logo ? image(input.logoOnDark) : undefined;
   const family = clean(input.font?.family, 60).replace(/["\\;{}<>]/g, "");
   const colors = (input.choices?.colors ?? []).map((one) => parseColor(one)).filter((one): one is string => Boolean(one)).slice(0, 12);
   const logos = (input.choices?.logos ?? []).map(image).filter((one): one is BrandImage => Boolean(one)).slice(0, 8);
+  const spines = (input.choices?.spines ?? []).map((one) => parseColor(one)).filter((one): one is string => Boolean(one) && luminance(one!) <= 0.16).slice(0, 8);
+  const faces = (input.choices?.faces ?? []).map((one) => clean(one, 60).replace(/["\\;{}<>]/g, "")).filter(Boolean).slice(0, 6);
   const kind = input.source?.kind;
   // The cover: the site's own dark colour, else the accent or the ink when dark enough to carry light text.
-  const darkEnough = (one: string | undefined): one is string => Boolean(one) && luminance(one!) <= 0.06;
+  const darkEnough = (one: string | undefined): one is string => Boolean(one) && luminance(one!) <= 0.16;
   const pulledStage = parseColor(input.stage);
   const stage = darkEnough(pulledStage) ? pulledStage : undefined;
   const wordmark = settleWordmark(input.wordmark, ink);
@@ -190,6 +196,7 @@ export function settleBrand(input: Partial<Brand> & { name?: string }): Brand {
     ...(kind === "website" || kind === "document" || kind === "set" ? { source: { kind, ...(input.source?.ref ? { ref: clean(input.source.ref, 300) } : {}) } } : {}),
     ...(logo ? { logo } : {}),
     ...(icon ? { icon } : {}),
+    ...(logoOnDark ? { logoOnDark } : {}),
     ink,
     accent,
     paper,
@@ -209,7 +216,9 @@ export function settleBrand(input: Partial<Brand> & { name?: string }): Brand {
     ...(stage ? { stage } : {}),
     ...(wordmark ? { wordmark } : {}),
     ...(Number.isFinite(radius) && radius >= 0 ? { radius: Math.min(28, Math.round(radius)) } : {}),
-    ...(colors.length || logos.length ? { choices: { ...(logos.length ? { logos } : {}), ...(colors.length ? { colors } : {}) } } : {}),
+    ...(colors.length || logos.length || spines.length || faces.length
+      ? { choices: { ...(logos.length ? { logos } : {}), ...(colors.length ? { colors } : {}), ...(spines.length ? { spines } : {}), ...(faces.length ? { faces } : {}) } }
+      : {}),
   };
 }
 
@@ -348,22 +357,50 @@ export function brandCss(brand: Brand, base: string): string {
         : `${L} .doc-head .from { display: flex; align-items: center; gap: .75rem; min-height: ${height}px; color: ${brand.ink}; ${family ? `font-family: "${family}", var(--sans);` : ""} }` +
             `\n${L} .doc-head .from::before { content: ""; flex: none; width: ${width}px; height: ${height}px; background: ${art} center / contain no-repeat; ${onBand} }`,
     );
+    // On the spine a mark is sized by how much of it there is, not by its height, so a long wordmark
+    // and a square badge carry the same weight in the column.
+    const [sw, sh] = spineSize(logo.w / logo.h);
+    lines.push(
+      `@media (min-width: 40.01rem) { .branded .paper .doc-head .from${wide ? "" : "::before"} { width: ${sw}px; height: ${sh}px; max-width: 100%; } }`,
+      `@media (max-width: 40rem) { .branded .paper .doc-head .from${wide ? "" : "::before"} { width: ${Math.round(sw * 0.72)}px; height: ${Math.round(sh * 0.72)}px; max-width: 60vw; } }`,
+    );
+    // On the dark spine the logo wears its light version.
+    if (cover.dark && brand.logo && brand.logoOnDark) lines.push(`.branded .paper .doc-head .from${wide ? "" : "::before"} { background-image: url("${base}/logo-on-stage"); }`);
   } else lines.push(`${L} .doc-head .from { color: ${brand.ink}; font-family: ${title}; font-size: 1.05rem; }`, `.branded .paper .doc-head .from { color: var(--on-spine); font-size: 1.3rem; }`);
   // The brand page's pickers: its colours, and its own face.
   swatchesOf(brand).forEach((one, i) => lines.push(`.brand-swatch.s-${i} { background: ${one}; }`));
   lines.push(`.face-aa.own { font-family: ${title}; }`);
+  spinesOf(brand).forEach((one, i) => lines.push(`.brand-swatch.d-${i} { background: ${one}; }`));
+  // Each logo on the brand page sits on what it sat on at the site.
+  (brand.choices?.logos ?? []).forEach((one, i) => lines.push(`body.biz .logo-tile.t-${i} { background: ${one.ground ?? (one.pale ? cover.stage : "#ffffff")}; }`));
   return lines.filter(Boolean).join("\n") + "\n";
+}
+
+/** A mark's size on the spine: about the same area whatever its shape, no wider than the column. */
+export function spineSize(ratio: number, area = 7200, maxW = 190, maxH = 96): [number, number] {
+  const r = Math.max(0.2, Math.min(12, ratio || 1));
+  let h = Math.sqrt(area / r);
+  h = Math.min(maxH, Math.max(30, h));
+  let w = h * r;
+  if (w > maxW) [w, h] = [maxW, maxW / r];
+  return [Math.round(w), Math.round(h)];
 }
 
 /** Which cover a brand gets: dark (its own dark colour, light type on it) unless its logo is a dark picture, which needs a light one. */
 export function coverOf(brand: Brand): { stage: string; onStage: string; soft: string; dark: boolean } {
-  const darkLogo = Boolean(brand.logo) && !brand.wordmark && brand.letterhead !== "band";
+  const darkLogo = Boolean(brand.logo) && !brand.wordmark && !brand.logoOnDark && brand.letterhead !== "band";
   if (darkLogo) {
     const stage = mix(brand.accent, "#ffffff", 0.9);
     return { stage, onStage: brand.ink, soft: mix(brand.ink, stage, 0.35), dark: false };
   }
   const stage = brand.letterhead === "band" && brand.band && luminance(brand.band) <= 0.2 ? brand.band : (brand.stage ?? (luminance(brand.ink) <= 0.03 ? brand.ink : until(brand.accent, "#000000", "#ffffff", 13)));
   return { stage, onStage: "#ffffff", soft: mix("#ffffff", stage, 0.32), dark: true };
+}
+
+/** The deep colours a business can pick for the spine: the one in use first. */
+export function spinesOf(brand: Brand): string[] {
+  const cover = coverOf(brand);
+  return [...new Set([...(cover.dark ? [cover.stage] : []), ...(brand.choices?.spines ?? [])])];
 }
 
 /** The colours a business can pick from on its brand page: the accent first. */
@@ -393,7 +430,7 @@ export function brandLook(brand: Brand, base: string): BrandLook {
   const art = brand.wordmark
     ? { logo: `${base}/wordmark${cover.dark ? "-on-stage" : ""}`, logoWide: true }
     : logo
-      ? { logo: `${base}/${brand.logo ? "logo" : "icon"}`, logoWide: logo.w / logo.h >= 1.8 }
+      ? { logo: `${base}/${brand.logo ? (cover.dark && brand.logoOnDark ? "logo-on-stage" : "logo") : "icon"}`, logoWide: logo.w / logo.h >= 1.8 }
       : {};
   return {
     name: brand.name,

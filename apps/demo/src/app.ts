@@ -90,10 +90,11 @@ import { sitePage } from "./site.ts";
 import * as views from "./views.ts";
 import { HEARD_A_SCREEN, memoryScreens, SCREEN_MINUTES, type Screens } from "./screens.ts";
 import { screenPage } from "./screen-page.ts";
-import { brandCss, brandFits, brandLook, coverOf, keepBrand, readBrand, textOn, wordmarkOn, wordmarkSvg, type Brand, type BrandLook } from "@yesdoc/core";
+import { brandCss, brandFits, brandLook, coverOf, keepBrand, TYPEFACES, typefaceOf, readBrand, textOn, wordmarkOn, wordmarkSvg, type Brand, type BrandLook } from "@yesdoc/core";
 import { memoryBrands, type Brands } from "./brands.ts";
-import { logoFrom, pullDocument, pullImage, PullError, type Pulled } from "./brand-pull.ts";
-import { pullSite, type SiteReader } from "./brand-read.ts";
+import { googleFont, logoFrom, pullDocument, pullImage, PullError, type Pulled } from "./brand-pull.ts";
+import { markOnDark, pullSite, type SiteReader } from "./brand-read.ts";
+import type { JudgeOptions } from "./brand-judge.ts";
 import * as brandView from "./brand-view.ts";
 import { CLIENT_SHOWN, learnUsuals, matchUsual, memoryUsualPrefs, startFrom, type Usual, type UsualPrefs } from "./usuals.ts";
 import { memoryPlainReads, plainReads, type PlainRead, type PlainReader, type PlainReads } from "./plain-read.ts";
@@ -148,6 +149,8 @@ export type AppOptions = {
   fetch?: typeof fetch;
   /** Opens a business's website in a real browser to read its brand as drawn. Without it, brands are read from the HTML. */
   reader?: SiteReader;
+  /** A model that checks a pulled brand by eye. */
+  judge?: JudgeOptions;
   /** Emails the signer their link. Without it the business shares the link itself. */
   links?: { mailer: Mailer; from: string };
   /** The app sits behind one reverse proxy, so the client address is in X-Forwarded-For. */
@@ -515,7 +518,7 @@ export function createApp(options: AppOptions) {
     try {
       const domain = email.split("@")[1]?.toLowerCase();
       if (!domain || email.startsWith(GUEST) || FREE_MAIL.test(domain) || (await brandOf(owner))) return;
-      const pulled = await pullSite(domain, { reader: options.reader, fetch: options.fetch ?? fetch, put, timeoutMs });
+      const pulled = await pullSite(domain, { reader: options.reader, judge: options.judge, fetch: options.fetch ?? fetch, put, timeoutMs });
       if (!pulled.found.includes("logo") && !pulled.found.includes("colour")) return;
       const { sha } = await keepBrand(store, pulled.brand);
       await brands.set(owner, sha, now().toISOString());
@@ -540,7 +543,7 @@ export function createApp(options: AppOptions) {
     let brand: Partial<Brand> = (await readBrand(store, await brandOf(owner))) ?? {};
     try {
       if (str("website")) {
-        const pulled = await pullSite(str("website"), { reader: options.reader, fetch: options.fetch ?? fetch, put, timeoutMs: 9000 });
+        const pulled = await pullSite(str("website"), { reader: options.reader, judge: options.judge, fetch: options.fetch ?? fetch, put, timeoutMs: 9000 });
         brand = pulled.brand;
         found.push(...pulled.found);
         via = pulled.via;
@@ -571,7 +574,7 @@ export function createApp(options: AppOptions) {
     return { text, structured: { brand: { name: set.name, accent: set.accent, ink: set.ink, paper: set.paper, typeface: set.type, letterhead: set.letterhead, logo: Boolean(set.logo), wordmark: Boolean(set.wordmark) }, found, ...(via ? { read: via } : {}), ...(browserError ? { browserError } : {}), url: tune } };
   }
 
-  async function serveBrand(ctx: Ctx, sha: string, what: "css" | "logo" | "icon" | "font" | "wordmark" | "wordmark-on-stage" | number) {
+  async function serveBrand(ctx: Ctx, sha: string, what: "css" | "logo" | "logo-on-stage" | "icon" | "font" | "wordmark" | "wordmark-on-stage" | number) {
     const brand = await readBrand(store, sha);
     if (!brand) throw new HttpError(404, "There is no such brand.");
     const forever = { "Cache-Control": "public, max-age=31536000, immutable", "Access-Control-Allow-Origin": "*" };
@@ -584,7 +587,7 @@ export function createApp(options: AppOptions) {
       return send(ctx, 200, "image/svg+xml", svg, { ...forever, ...picture });
     }
     const logos = brand.choices?.logos ?? (brand.logo ? [brand.logo] : []);
-    const image = typeof what === "number" ? logos[what] : what === "font" ? (brand.font?.blob ? { blob: brand.font.blob, type: "font/woff2" } : undefined) : brand[what];
+    const image = typeof what === "number" ? logos[what] : what === "font" ? (brand.font?.blob ? { blob: brand.font.blob, type: "font/woff2" } : undefined) : what === "logo-on-stage" ? (brand.logoOnDark ?? brand.logo) : brand[what];
     const bytes = image && (await store.getBlob(image.blob));
     if (!image || !bytes) throw new HttpError(404, "This brand has no such file.");
     // An SVG is served as a picture: nothing in it may run, load or be framed.
@@ -613,7 +616,7 @@ export function createApp(options: AppOptions) {
     }
     doc ??= checkDoc({ ...sampleDoc(today()), from: { name: brand?.name ?? "Your business" }, id: "sample" });
     // With a brand, the preview is the client's page itself, in a frame, so the whole cover shows as they will see it.
-    const agreement = brand && sha ? html`<iframe class="brand-frame" src="/business/brand/preview?b=${sha}" title="Your agreement as your client sees it"></iframe>` : views.businessAgreement(doc, { shown: previewDoc(doc).shown });
+    const agreement = brand && sha ? html`<div class="brand-frame-box"><iframe class="brand-frame" src="/business/brand/preview?b=${sha}" title="Your agreement as your client sees it"></iframe></div>` : views.businessAgreement(doc, { shown: previewDoc(doc).shown });
     show(ctx, status, {
       title: "Your brand",
       side: "business",
@@ -655,23 +658,48 @@ export function createApp(options: AppOptions) {
   }
 
   /** What the business changed on its brand, over the brand it was looking at. */
-  function editedBrand(base: Brand, f: URLSearchParams): Partial<Brand> {
+  async function editedBrand(base: Brand, f: URLSearchParams): Promise<Partial<Brand>> {
     const logos = [...(base.choices?.logos ?? []), ...(base.logo ? [base.logo] : [])];
     const pickedLogo = f.get("logo");
     const logo = pickedLogo === "none" ? undefined : (logos.find((one) => one.blob === pickedLogo) ?? base.logo);
-    const letterhead = f.get("letterhead") === "band" ? "band" : f.get("letterhead") === "plain" ? "plain" : base.letterhead;
-    const type = (f.get("type") ?? base.type) as Brand["type"];
-    return {
+    const hex = (value: string | null) => (value && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : undefined);
+    // The colour picker always sends a value: it counts only once it was moved.
+    const ownSpine = f.get("ownSpine") !== f.get("ownSpineWas") ? hex(f.get("ownSpine")) : undefined;
+    const stage = hex(f.get("spine")) ?? ownSpine ?? base.stage;
+    const next: Partial<Brand> = {
       ...base,
       name: f.get("name")?.trim() || base.name,
       logo,
-      accent: f.get("accent") ?? f.get("own") ?? base.accent,
-      letterhead,
-      band: letterhead === "band" ? (base.band ?? undefined) : undefined,
-      type,
-      // The pulled family stays only with the kind of face it is.
-      font: type === base.type ? base.font : undefined,
+      accent: hex(f.get("accent")) ?? hex(f.get("own")) ?? base.accent,
+      ...(stage ? { stage } : {}),
     };
+    // A logo and the spine behind it go together: a light logo sits on the spine as it is,
+    // a dark one wears a light version of itself drawn for that spine.
+    if (logo && (logo.blob !== base.logo?.blob || stage !== base.stage)) {
+      next.logoOnDark = undefined;
+      next.letterhead = "plain";
+      next.band = undefined;
+      if (logo.pale) [next.letterhead, next.band] = ["band", stage ?? "#16181d"];
+      else if (logo.type === "image/png") {
+        const bytes = await store.getBlob(logo.blob);
+        const light = bytes && markOnDark(bytes, stage ?? "#16181d");
+        if (light) next.logoOnDark = { blob: await put(light), type: "image/png", w: logo.w, h: logo.h };
+      }
+    }
+    if (!logo) next.logoOnDark = undefined;
+    if (next.letterhead === "band" && stage) next.band = stage;
+    // Titles: a face the site sets (carried along when it is openly licensed), or a kind of face.
+    const face = f.get("face");
+    if (face?.startsWith("kind:")) {
+      const kind = face.slice(5) as Brand["type"];
+      if (TYPEFACES.includes(kind)) [next.type, next.font] = [kind, undefined];
+    } else if (face && face !== base.font?.family && (base.choices?.faces ?? []).includes(face)) {
+      next.type = typefaceOf(face) ?? "sans";
+      next.font = { family: face };
+      const blob = await googleFont(options.fetch ?? fetch, put, face, AbortSignal.timeout(5000)).catch(() => undefined);
+      if (blob) next.font.blob = blob;
+    }
+    return next;
   }
 
   async function brandStep(ctx: Ctx) {
@@ -690,7 +718,7 @@ export function createApp(options: AppOptions) {
     if (step === "pull") {
       const site = (f.get("site") ?? "").trim().slice(0, 300);
       try {
-        const pulled = await pullSite(site, { reader: options.reader, fetch: options.fetch ?? fetch, put, timeoutMs: 9000 });
+        const pulled = await pullSite(site, { reader: options.reader, judge: options.judge, fetch: options.fetch ?? fetch, put, timeoutMs: 9000 });
         if (!pulled.found.length) return brandPage(ctx, { ...BRAND_SAID.nothing, site }, 422);
         return useBrand(ctx, pulled.brand, "pulled");
       } catch (problem) {
@@ -701,7 +729,7 @@ export function createApp(options: AppOptions) {
     if (step === "edit") {
       const base = await readBrand(store, f.get("from") ?? "");
       if (!base) return brandPage(ctx, { error: "That brand isn't here any more. Pull it again." }, 400);
-      return useBrand(ctx, editedBrand(base, f));
+      return useBrand(ctx, await editedBrand(base, f));
     }
     throw new HttpError(400, "That isn't a step on this page.");
   }
@@ -2907,7 +2935,7 @@ export function createApp(options: AppOptions) {
     if (method === "GET") {
       if (path === "/health") return send(ctx, 200, "text/plain; charset=utf-8", "ok");
       if ((m = at("/brand/([0-9a-f]{64})\\.css"))) return serveBrand(ctx, m[1]!, "css");
-      if ((m = at("/brand/([0-9a-f]{64})/(logo|icon|font|wordmark|wordmark-on-stage)"))) return serveBrand(ctx, m[1]!, m[2] as "logo" | "icon" | "font" | "wordmark" | "wordmark-on-stage");
+      if ((m = at("/brand/([0-9a-f]{64})/(logo-on-stage|logo|icon|font|wordmark|wordmark-on-stage)"))) return serveBrand(ctx, m[1]!, m[2] as "logo" | "logo-on-stage" | "icon" | "font" | "wordmark" | "wordmark-on-stage");
       if ((m = at("/brand/([0-9a-f]{64})/choice/(\\d{1,2})"))) return serveBrand(ctx, m[1]!, Number(m[2]));
       if (path === "/") return send(ctx, 200, "text/html; charset=utf-8", sitePage(facts()));
       // The front page's sample agreement: the chat's own card, in a frame.
