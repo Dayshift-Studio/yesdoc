@@ -15,7 +15,7 @@
 
 import type { DatabaseSync } from "node:sqlite";
 
-import { money, type Doc, type DraftInput, type Part } from "@yesdoc/schema";
+import { money, type Doc, type DraftInput, type Form, type Part } from "@yesdoc/schema";
 
 export type Sent = { docId: string; doc: Doc };
 
@@ -53,6 +53,10 @@ export type Usual = {
   fill: string[];
   /** It was changed by hand. */
   tweaked: boolean;
+  /** Words every title of its kind had, to find it by. */
+  shared: Set<string>;
+  /** Signed on an uploaded form: the form, its places as most recent sends had them, and who signs, by the ids its places name. */
+  form?: { pdf: string; name?: string; places: Form["places"]; signers: string[] };
   docIds: string[];
 };
 
@@ -153,6 +157,8 @@ function withoutClient<T>(value: T, client: string): T {
 /** How alike two agreements read, 0 to 1: mostly their parts, a little their titles. */
 export function alike(a: Doc, b: Doc): number {
   if ((a.form?.pdf ?? "") !== (b.form?.pdf ?? "")) return 0;
+  // The same form, sent again: the same kind, whatever was written around it.
+  if (a.form) return 1;
   const pa = withoutClient(a.parts, a.to.name);
   const pb = withoutClient(b.parts, b.to.name);
   const used = new Set<number>();
@@ -332,16 +338,31 @@ export function learnUsuals(sent: Sent[], prefs: UsualPref[] = [], tweaks: Map<s
     const { parts, learned, datesLeft } = settle(entries, entries[entries.length - 1]!, newestSent.currency);
     const input: DraftInput = { title: entries[0]!.title, from: structuredClone(newestSent.from), currency: newestSent.currency, ...(newestSent.tax ? { tax: structuredClone(newestSent.tax) } : {}), ...(newestSent.whoMaySign ? { whoMaySign: newestSent.whoMaySign } : {}), parts };
     if (newestSent.brand) (input as Rec).brand = newestSent.brand;
+    // On a form: its pages stay as they are; where people sign is what most recent sends had.
+    const recent = kind.slice(-WINDOW).reverse();
+    const form = newestSent.form
+      ? (() => {
+          const places = mostSaid(recent.map((one) => ({ value: one.doc.form!.places, weight: 1 })), (value) => JSON.stringify(value));
+          const named = new Set(places.map((place) => place.signer));
+          const signers = (recent.find((one) => JSON.stringify(one.doc.form!.places) === JSON.stringify(places)) ?? recent[0]!).doc.signers.map((one) => one.id).filter((id) => named.has(id) || named.size === 0);
+          return { pdf: newestSent.form.pdf, ...(newestSent.form.name ? { name: newestSent.form.name } : {}), places: structuredClone(places), signers };
+        })()
+      : undefined;
+    const titles = kind.map((one) => kindOfTitle(one.doc.title, one.doc.to.name));
+    // The words every one of its titles has, which name it as well as its name does.
+    const shared = titles.map((title) => new Set([...setOf(title)].filter((word) => !GENERIC.has(word)))).reduce((a, b) => new Set([...a].filter((word) => b.has(word))));
     out.push({
       key,
-      name: pref?.name || nameOf(kind.map((one) => kindOfTitle(one.doc.title, one.doc.to.name))) || "Agreement",
+      name: pref?.name || nameOf(titles, form?.name?.replace(/\.pdf$/i, "")) || "Agreement",
+      shared,
       count: kind.length,
       lastDocId: kind[kind.length - 1]!.docId,
       lastTo: newestSent.to.name,
       input,
       learned: tweak ? learned.filter((line) => !line.startsWith("Leaves out")) : learned,
-      fill: ["who it's for", "who signs, with their email", ...(datesLeft ? ["the payment dates"] : [])],
+      fill: ["who it's for", form ? `who signs as ${form.signers.join(" and ")}, with their emails` : "who signs, with their email", ...(datesLeft ? ["the payment dates"] : [])],
       tweaked: Boolean(tweak),
+      ...(form ? { form } : {}),
       docIds: kind.map((one) => one.docId).reverse(),
     });
   }
@@ -349,10 +370,17 @@ export function learnUsuals(sent: Sent[], prefs: UsualPref[] = [], tweaks: Map<s
   return out.sort((a, b) => b.count - a.count);
 }
 
-/** The name most of them share, written as the newest one writes it. */
-function nameOf(titles: string[]): string {
+/** The name most of them share, written as the newest one writes it; when no two agree, the form's own name or the words they start with. */
+function nameOf(titles: string[], formName?: string): string {
   const real = titles.filter(Boolean);
-  if (!real.length) return "";
+  if (!real.length) return formName ?? "";
+  if (new Set(real.map((title) => title.toLowerCase())).size === real.length && real.length > 1) {
+    if (formName) return formName;
+    const split = real.map((title) => title.split(/\s+/));
+    let n = 0;
+    while (split.every((words) => words[n] && words[n]!.toLowerCase().replace(/\W+$/, "") === split[0]![n]!.toLowerCase().replace(/\W+$/, ""))) n += 1;
+    if (n) return split[split.length - 1]!.slice(0, n).join(" ").replace(/[\s,;:–—-]+$/, "");
+  }
   const tally = new Map<string, { n: number; last: string }>();
   for (const title of real) {
     const k = title.toLowerCase();
@@ -372,6 +400,7 @@ export function startFrom(usual: Usual, client?: string): DraftInput {
   };
   const input = walk(structuredClone(usual.input)) as DraftInput;
   input.title = name ? `${usual.name} for ${name}` : usual.name;
+  if (usual.form) input.form = { pdf: usual.form.pdf, ...(usual.form.name ? { name: usual.form.name } : {}), places: structuredClone(usual.form.places) };
   return input;
 }
 
@@ -396,9 +425,11 @@ export function matchUsual(usuals: Usual[], words: string): Usual | undefined {
   let score = 0;
   for (const usual of usuals) {
     const name = [...setOf(usual.name)].filter((word) => !GENERIC.has(word));
-    if (!name.length) continue;
-    const hits = name.filter((word) => heard.has(word)).length;
-    const s = hits / name.length + hits * 0.01 + usual.count * 0.001;
+    const shared = [...usual.shared];
+    const hit = (words: string[]) => words.filter((word) => heard.has(word)).length;
+    const hits = Math.max(hit(name), hit(shared));
+    if (!hits) continue;
+    const s = Math.max(name.length ? hit(name) / name.length : 0, shared.length ? hit(shared) / shared.length : 0) + hits * 0.01 + usual.count * 0.001;
     if (hits && s > score) {
       score = s;
       best = usual;

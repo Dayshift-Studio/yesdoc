@@ -326,11 +326,33 @@ export function createApp(options: AppOptions) {
           }
         }),
       )
-    ).filter((one) => one !== undefined && !one.doc.form) as { docId: string; doc: Doc }[];
+    ).filter((one) => one !== undefined) as { docId: string; doc: Doc }[];
     // The list is newest first; learning reads oldest first.
     const usuals = learnUsuals(sent.reverse(), prefs, tweaks);
     usualsSeen.set(owner, { sig, at: now().getTime(), usuals });
     return usuals;
+  }
+  /** The usuals the live draft can draw: an uploaded form's pages aren't drawn there. */
+  async function builtHere(owner: string): Promise<Usual[]> {
+    return (await usualsOf(owner)).filter((one) => !one.form);
+  }
+  /** A usual on an uploaded form: who it's for and who signs, then it's proposed, on the form's own pages with the places it had. */
+  async function formUsualPage(ctx: Ctx, usual: Usual, error?: string, given?: URLSearchParams) {
+    show(ctx, error ? 400 : 200, {
+      title: usual.name,
+      side: "business",
+      body: views.formUsualPage({ key: usual.key, name: usual.name, form: usual.form!.name ?? "your form", signers: usual.form!.signers, count: usual.count, error, given: given ? Object.fromEntries(given) : {} }),
+    });
+  }
+  async function sendFormUsual(ctx: Ctx, body: URLSearchParams, usual: Usual) {
+    const client = (body.get("to") ?? "").trim().slice(0, 200);
+    const signers = usual.form!.signers.map((id) => ({ id, name: (body.get(`name-${id}`) ?? "").trim().slice(0, 200), email: (body.get(`email-${id}`) ?? "").trim().slice(0, 200) }));
+    if (!client || signers.some((one) => !one.name || !one.email)) return formUsualPage(ctx, usual, "Fill in who it's for, and a name and email for everyone who signs.", body);
+    const document = { yesdoc: 1, ...startFrom(usual, client), to: { name: client }, date: today(), signers };
+    const reply = (await connector.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "propose_document", arguments: { document } } }, ctx.account!)) as { result?: { isError?: boolean; content?: { text: string }[]; structuredContent?: { proposalId?: string } } };
+    const proposalId = reply?.result?.structuredContent?.proposalId;
+    if (reply?.result?.isError || !proposalId) return formUsualPage(ctx, usual, reply?.result?.content?.[0]?.text ?? "It couldn't be put together.", body);
+    return redirect(ctx, `/business/proposed/${proposalId}`);
   }
   /** A usual as the business side lists it: what it holds, in a line, and what it picked up. */
   function usualRow(usual: Usual): views.UsualRow {
@@ -339,7 +361,7 @@ export function createApp(options: AppOptions) {
       const said = part.kind === "heading" ? part.text : part.kind === "lines" || part.kind === "schedule" || part.kind === "ladder" || part.kind === "term" ? part.title : undefined;
       if (typeof said === "string" && said && !outline.includes(said)) outline.push(said);
     }
-    return { key: usual.key, name: usual.name, count: usual.count, lastTo: usual.lastTo, learned: usual.learned, outline: outline.slice(0, 6), tweaked: usual.tweaked };
+    return { key: usual.key, name: usual.name, count: usual.count, lastTo: usual.lastTo, learned: usual.learned, outline: outline.slice(0, 6), tweaked: usual.tweaked, ...(usual.form ? { form: usual.form.name ?? "your form" } : {}) };
   }
   async function usualPage(ctx: Ctx) {
     const usuals = await usualsOf(ctx.account!, true);
@@ -374,7 +396,11 @@ export function createApp(options: AppOptions) {
       case "forget":
         await usualPrefs.set(owner, { ...(pref ?? { key }), name: usual.name, forgotten: true, at });
         return done(`/business/usual?forgot=${encodeURIComponent(key)}`);
+      case "send":
+        if (!usual.form) throw new HttpError(400, "That usual is started as a live draft.");
+        return sendFormUsual(ctx, body, usual);
       case "change": {
+        if (usual.form) throw new HttpError(400, "A usual on an uploaded form changes as you send it.");
         // The usual opened as a draft of its own: what it says from now on is the usual.
         const open = pref?.draftId ? await drafts.get(pref.draftId) : undefined;
         if (open && open.owner === owner) return done(`/business/build/${open.id}`);
@@ -1110,7 +1136,7 @@ export function createApp(options: AppOptions) {
       side: "business",
       bare: true,
       scripts: ["/static/build.js"],
-      body: views.buildPage({ id, title: draft.input.title, chat: draft.chat ?? [], on: Boolean(options.assistant), error, proposalId, ready: left === 0, left, sketch: Boolean(options.sketcher) && !(draft.input.parts ?? []).length, revises: draft.revises && { ...draft.revises, signed: (await service.doc(draft.revises.docId)).state.status === "signed" }, ...(draft.usual ? { usual: draft.usual } : {}), usuals: !draft.usual && !draft.revises && !(draft.chat ?? []).length ? (await usualsOf(draft.owner)).map(usualRow) : [] }),
+      body: views.buildPage({ id, title: draft.input.title, chat: draft.chat ?? [], on: Boolean(options.assistant), error, proposalId, ready: left === 0, left, sketch: Boolean(options.sketcher) && !(draft.input.parts ?? []).length, revises: draft.revises && { ...draft.revises, signed: (await service.doc(draft.revises.docId)).state.status === "signed" }, ...(draft.usual ? { usual: draft.usual } : {}), usuals: !draft.usual && !draft.revises && !(draft.chat ?? []).length ? (await builtHere(draft.owner)).map(usualRow) : [] }),
     });
   }
   // Every way to build starts here, and every one is a live draft: a blank one, the sample, or an agreement already sent, to change.
@@ -1149,6 +1175,7 @@ export function createApp(options: AppOptions) {
     } else if (body.get("usual")) {
       const usual = matchUsual(await usualsOf(ctx.account!), body.get("usual")!);
       if (!usual) throw new HttpError(404, "That usual isn't there any more.");
+      if (usual.form) return formUsualPage(ctx, usual);
       return redirect(ctx, `/business/build/${(await draftFromUsual(ctx.account!, usual, body.get("to") ?? undefined)).id}`);
     } else if (body.get("sample") === "1") {
       // The sample goes to whoever opened it, so they see the whole flow from the client's side.
@@ -1174,7 +1201,7 @@ export function createApp(options: AppOptions) {
     let note: string | undefined;
     // The first words name one of their usuals ("wedding for Sam, June 14"): start from it, so only what's new is left to say.
     const fresh = !(draft.input.parts ?? []).length && !(draft.chat ?? []).length && !draft.revises;
-    const usual = fresh && said.get("usual") !== "no" ? matchUsual(await usualsOf(draft.owner), text) : undefined;
+    const usual = fresh && said.get("usual") !== "no" ? matchUsual(await builtHere(draft.owner), text) : undefined;
     if (usual) {
       const seeded: Draft = { ...draft, rev: draft.rev + 1, input: startFrom(usual), usual: { key: usual.key, name: usual.name }, lit: [] };
       if (await drafts.save(draft.rev, seeded)) {
@@ -1218,7 +1245,7 @@ export function createApp(options: AppOptions) {
   async function usualForWords(ctx: Ctx, id: string) {
     const text = ((await form(ctx)).get("text") ?? "").slice(0, 1500);
     const draft = await myDraft(ctx, id);
-    const usual = draft.revises ? undefined : matchUsual(await usualsOf(draft.owner), text);
+    const usual = draft.revises ? undefined : matchUsual(await builtHere(draft.owner), text);
     return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(usual ? { usual: { key: usual.key, name: usual.name, count: usual.count } } : {}), { "Cache-Control": "no-store" });
   }
   async function sketchBuild(ctx: Ctx, id: string) {

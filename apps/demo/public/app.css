@@ -564,3 +564,9 @@ body.biz .usual-name:focus-within button { display: inline-flex; }
 .usual-do form { margin: 0; }
 body.biz button.usual-forget { margin-left: .3rem; color: var(--soft); font-size: .86rem; }
 .usual-undo { display: flex; align-items: baseline; gap: .4rem; margin: -.8rem 0 1.2rem; color: var(--soft); }
+.usual-send { max-width: 34rem; display: flex; flex-direction: column; gap: 1rem; }
+.usual-send label { display: flex; flex-direction: column; gap: .35rem; font-weight: 600; font-size: .92rem; }
+.usual-signer { border: 0; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; }
+.usual-signer legend { font: 500 .74rem var(--mono); color: var(--soft); margin-bottom: .5rem; padding: 0; }
+@media (max-width: 599px) { .usual-signer { grid-template-columns: 1fr; } }
+.usual-send > p { margin: .3rem 0 0; }
