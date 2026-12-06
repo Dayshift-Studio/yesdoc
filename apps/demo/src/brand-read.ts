@@ -9,7 +9,7 @@
 
 import { type Brand, luminance, parseColor, typefaceOf } from "@yesdoc/core";
 
-import { fetchable, get, googleFont, keepImage, PullError, type Pulled, pullWebsite } from "./brand-pull.ts";
+import { assertPublicHost, fetchable, get, googleFont, keepImage, PullError, type Pulled, pullWebsite } from "./brand-pull.ts";
 import { type Reading, readPage } from "./brand-read-page.ts";
 
 export type { Reading };
@@ -79,6 +79,7 @@ export function cdpReader(raw: string, o: { timeoutMs?: number } = {}): SiteRead
   const endpoint = browserEndpoint(raw);
   return async (url) => {
     if (!fetchable(url.href)) throw new PullError("That address isn't a public website YesDoc can open.");
+    await assertPublicHost(url.hostname);
     if (!endpoint) throw new PullError(`YESDOC_BROWSER_WS isn't a browser address (${shapeOf(raw)}). Set it to wss://production-sfo.browserless.io?token=YOUR_TOKEN, or to the token alone.`);
     const ws = new WebSocket(endpoint);
     let next = 0;

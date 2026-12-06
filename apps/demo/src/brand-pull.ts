@@ -6,6 +6,8 @@
 // named host only (no addresses, no local names), a few redirects each
 // checked again, small files, and a few seconds in all.
 
+import { lookup as dnsLookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import { inflateSync } from "node:zlib";
 import { type Brand, type BrandImage, type ImageType, colorsForBrand, luminance, mix, parseColor, readPdfBrand, saturation, typefaceOf } from "@yesdoc/core";
 
@@ -32,16 +34,93 @@ export function fetchable(raw: string): URL | undefined {
   if (url.protocol !== "https:" && url.protocol !== "http:") return undefined;
   if (url.username || url.password || (url.port && url.port !== "443" && url.port !== "80")) return undefined;
   const host = url.hostname.toLowerCase().replace(/\.$/, "");
-  // Names only: no IP addresses (v4 or v6), nothing local or internal.
+  // Names only: no IP addresses (v4 or v6), nothing local, internal or wildcard-rebinding.
   if (!host.includes(".") || /^[\d.]+$/.test(host) || host.startsWith("[") || host.includes(":")) return undefined;
-  if (/(^|\.)(localhost|local|internal|intranet|lan|home|corp|test|invalid|example)$/.test(host)) return undefined;
+  if (/(^|\.)(localhost|local|internal|intranet|lan|home|corp|test|invalid|example|nip\.io|sslip\.io|xip\.io|lvh\.me|localtest\.me|vcap\.me)$/.test(host)) return undefined;
   if (/^(metadata|169-254|instance-data)/.test(host)) return undefined;
+  if (/(^|\.)(127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|169\.254\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(\.|$)/.test(host)) return undefined;
   return url;
 }
 
-export async function get(fetcher: typeof fetch, raw: string, max: number, accept: string, signal: AbortSignal): Promise<{ url: URL; type: string; bytes: Uint8Array } | undefined> {
+/** True only for globally routable unicast IPv4 and IPv6 addresses. */
+export function publicIp(ip: string): boolean {
+  const clean = ip.replace(/^\[|\]$/g, "").split("%")[0]!.toLowerCase();
+  const v = isIP(clean);
+  if (v === 4) {
+    const p = clean.split(".").map(Number);
+    if (p.length !== 4 || p.some((n) => Number.isNaN(n) || n < 0 || n > 255)) return false;
+    const [a, b, c] = p as [number, number, number, number];
+    if (a === 0 || a === 10 || a === 127 || a >= 224) return false;
+    if (a === 100 && b >= 64 && b <= 127) return false;
+    if (a === 169 && b === 254) return false;
+    if (a === 172 && b >= 16 && b <= 31) return false;
+    if (a === 192 && (b === 168 || (b === 0 && (c === 0 || c === 2)) || (b === 88 && c === 99))) return false;
+    if (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) return false;
+    if (a === 203 && b === 0 && c === 113) return false;
+    return true;
+  }
+  if (v === 6) {
+    // Handle IPv4-embedded forms such as ::ffff:127.0.0.1 or 64:ff9b::10.0.0.1.
+    const v4Tail = /:(\d+\.\d+\.\d+\.\d+)$/.exec(clean);
+    if (v4Tail) {
+      if (!publicIp(v4Tail[1]!)) return false;
+      const prefix = clean.slice(0, v4Tail.index);
+      if (prefix === "::ffff" || prefix === "0:0:0:0:0:ffff" || prefix === "::") return prefix !== "::";
+    }
+    const halves = clean.split("::");
+    if (halves.length > 2) return false;
+    const left = halves[0] ? halves[0].split(":") : [];
+    const right = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+    const expand = (parts: string[]) =>
+      parts.flatMap((part) => {
+        if (!part.includes(".")) return [parseInt(part, 16)];
+        const o = part.split(".").map(Number);
+        return [(o[0]! << 8) | o[1]!, (o[2]! << 8) | o[3]!];
+      });
+    const l = expand(left);
+    const r = expand(right);
+    const groups = halves.length === 2 ? [...l, ...Array<number>(Math.max(0, 8 - l.length - r.length)).fill(0), ...r] : l;
+    if (groups.length !== 8 || groups.some((g) => Number.isNaN(g) || g < 0 || g > 0xffff)) return false;
+    const [g0, g1, g2, g3, g4, g5, g6, g7] = groups as [number, number, number, number, number, number, number, number];
+    const v4FromWords = () => `${g6 >> 8}.${g6 & 0xff}.${g7 >> 8}.${g7 & 0xff}`;
+    if (groups.every((g) => g === 0)) return false; // ::
+    if (groups.slice(0, 7).every((g) => g === 0) && g7 === 1) return false; // ::1
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && (g5 === 0xffff || g5 === 0)) return g5 === 0xffff && publicIp(v4FromWords());
+    if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return publicIp(v4FromWords()); // NAT64
+    if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return false; // 100::/64 discard
+    if (g0 === 0x2001 && g1 === 0x0db8) return false; // documentation
+    if ((g0 & 0xfe00) === 0xfc00) return false; // fc00::/7 ULA (includes Fly fdaa::/16)
+    if ((g0 & 0xffc0) === 0xfe80) return false; // fe80::/10 link-local
+    if ((g0 & 0xff00) === 0xff00) return false; // multicast
+    return true;
+  }
+  return false;
+}
+
+export type HostLookup = (hostname: string) => Promise<{ address: string }[]>;
+
+/** Resolves a host and refuses if any address is local, private or reserved. */
+export async function assertPublicHost(hostname: string, lookup: HostLookup = (h) => dnsLookup(h, { all: true, verbatim: true })): Promise<void> {
+  let records: { address: string }[];
+  try {
+    records = await lookup(hostname);
+  } catch {
+    throw new PullError(`YesDoc couldn't reach ${hostname}. Check the address.`);
+  }
+  if (!records.length || !records.every((r) => publicIp(r.address)))
+    throw new PullError("That address isn't a public website YesDoc can open.");
+}
+
+export async function get(fetcher: typeof fetch, raw: string, max: number, accept: string, signal: AbortSignal, lookup?: HostLookup): Promise<{ url: URL; type: string; bytes: Uint8Array } | undefined> {
   let url = fetchable(raw);
   for (let hop = 0; url && hop < 5; hop += 1) {
+    if (fetcher === fetch || lookup) {
+      try {
+        await assertPublicHost(url.hostname, lookup);
+      } catch {
+        return undefined;
+      }
+    }
     const res = await fetcher(url, { redirect: "manual", signal, headers: { "user-agent": UA, accept, "accept-language": "en" } });
     if (res.status >= 300 && res.status < 400) {
       const next = res.headers.get("location");
@@ -130,10 +209,14 @@ export function sniffImage(bytes: Uint8Array): { type: ImageType; w: number; h: 
 /** An SVG made safe to serve as an image: no scripts, no handlers, nothing fetched from elsewhere. */
 export function cleanSvg(svg: string): string {
   let out = svg
-    .replace(/<script\b[\s\S]*?<\/script\s*>/gi, "")
-    .replace(/<foreignObject\b[\s\S]*?<\/foreignObject\s*>/gi, "")
+    .replace(/<(script|foreignObject|iframe|object|embed|meta)\b[\s\S]*?<\/\1\s*>/gi, "")
+    .replace(/<(script|foreignObject|iframe|object|embed|meta)\b[^>]*\/?>/gi, "")
+    .replace(/@import\b[^;{}]*;?/gi, "")
     .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
-    .replace(/\s(?:xlink:)?href\s*=\s*("(?!#|data:image\/)[^"]*"|'(?!#|data:image\/)[^']*')/gi, "");
+    .replace(/\s(?:xlink:)?href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi, (whole, dq, sq, bare) => {
+      const value = decode(dq ?? sq ?? bare ?? "").replace(/[\u0000-\u0020]+/g, "");
+      return /^#|^data:image\/(png|jpeg|webp|gif);base64,/i.test(value) ? whole : "";
+    });
   if (!/xmlns=/.test(out.slice(0, out.indexOf(">")))) out = out.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
   return out;
 }
@@ -169,8 +252,8 @@ export function palePng(bytes: Uint8Array): boolean {
     if (depth !== 8 || interlaced || !w || !h || w * h > 4_000_000) return false;
     const channels = ({ 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 } as Record<number, number>)[kind];
     if (!channels) return false;
-    const raw = inflateSync(Buffer.concat(data));
     const stride = w * channels;
+    const raw = inflateSync(Buffer.concat(data), { maxOutputLength: (stride + 1) * h + 1024 });
     const rows = new Uint8Array(stride * h);
     for (let y = 0; y < h; y++) {
       const filter = raw[y * (stride + 1)]!;
