@@ -1037,3 +1037,9 @@ body.branded .paper .next .aside-links a { font-size: .85rem; color: var(--on-sp
   body.branded .paper .next .next-total strong { font-size: 1.35rem; }
   body.branded .paper .next .next-say, body.branded .paper .next .aside-links { display: none; }
 }
+/* A usual to start from, among the starters, and the line that says the first message will start from one. */
+.starter.usual { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; font-weight: 650; }
+.starter.usual .count { font: 500 .74rem var(--mono); color: var(--soft); font-weight: 400; }
+.usual-hint { margin: 0 1.4rem .6rem; font-size: .88rem; color: var(--soft); }
+.usual-hint strong { color: var(--ink); }
+.usual-hint button.link { background: none; border: 0; padding: 0; font: inherit; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }

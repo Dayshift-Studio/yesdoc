@@ -492,7 +492,7 @@ const pill = (status: DocState["status"], change = false) =>
   change ? html`<span class="pill change">Change order out</span>` : html`<span class="pill ${status}">${{ open: "Out for signing", frozen: "Signing now", signed: "Signed" }[status]}</span>`;
 
 /** The ways to start an agreement, as the empty page shows them: one live draft, built from your own AI or here, or the sample. */
-type BuildOptions = { mcpUrl?: string; studio: boolean; drafts?: DraftRow[] };
+type BuildOptions = { mcpUrl?: string; studio: boolean; drafts?: DraftRow[]; usuals?: UsualRow[] };
 
 function starts(options: BuildOptions): Html {
   return html`<ul class="starts">
@@ -520,6 +520,7 @@ export function businessList(rows: ListRow[], broken: number, waiting: WaitingRo
         }</p>
       </div>
     </header>
+    ${options.usuals?.length ? html`<div class="usual-strip"><span class="usual-label">Start from your usual</span>${usualChips(options.usuals)}<a class="usual-manage" href="/business/usual">Manage</a></div>` : ""}
     ${notice("error", broken ? `${broken} ${broken === 1 ? "document" : "documents"} could not be read and ${broken === 1 ? "is" : "are"} not listed.` : null)}
     ${
       waiting.length
@@ -1096,6 +1097,7 @@ export function buildStart(o: BuildOptions): Html {
   return html`<section class="build-start">
     <h1>What are we putting in writing?</h1>
     <p class="sub">${o.studio || o.mcpUrl ? "Say who it's between and what's agreed. Your client can choose options, check the total and sign on the same link." : "Add your client, prices and terms, then send a link they can review and sign."}</p>
+    ${o.usuals?.length ? html`<div class="usual-starts"><p class="usual-label">Your usual</p>${usualChips(o.usuals)}</div>` : ""}
     <div class="build-ways">
       ${
         o.mcpUrl
@@ -1119,6 +1121,53 @@ export function buildStart(o: BuildOptions): Html {
   </section>`;
 }
 
+/** A usual, as the business side lists it. */
+export type UsualRow = { key: string; name: string; count: number; lastTo: string; learned: string[]; outline: string[]; tweaked: boolean };
+
+/** One button per usual: a new draft starts from it at once. */
+export function usualChips(usuals: UsualRow[]): Html {
+  return html`<ul class="usual-chips">${usuals.map(
+    (one) => html`<li><form method="post" action="/business/build"><input type="hidden" name="usual" value="${one.key}"><button class="usual-chip" title="Start a new one from your usual">${one.name}<span class="count">${one.count}</span></button></form></li>`,
+  )}</ul>`;
+}
+
+/** What YesDoc learned the business sends again and again, to start from, rename, change or forget. */
+export function usualPage(o: { usuals: UsualRow[]; forgot?: { key: string; name: string } }): Html {
+  return html`<header class="page-head">
+      <div>
+        <h1>Your usual</h1>
+        <p class="sub">${o.usuals.length ? "What you send again and again. Each new one starts from here, and picks up the changes you keep making." : "Send two agreements that read alike and they become one of your usuals. The next one starts from it, with only the new details to fill in."}</p>
+      </div>
+    </header>
+    ${
+      o.forgot
+        ? html`<form method="post" action="/business/usual" class="usual-undo"><input type="hidden" name="key" value="${o.forgot.key}"><input type="hidden" name="do" value="keep"><span>Forgot "${o.forgot.name}".</span> <button class="link">Undo</button></form>`
+        : ""
+    }
+    ${
+      o.usuals.length
+        ? html`<ul class="usual-list">${o.usuals.map(
+            (one) => html`<li class="usual-card">
+              <form method="post" action="/business/usual" class="usual-name">
+                <input type="hidden" name="key" value="${one.key}"><input type="hidden" name="do" value="rename">
+                <label class="visually-hidden" for="name-${one.key}">Name</label>
+                <input id="name-${one.key}" name="name" value="${one.name}" maxlength="80" required>
+                <button class="small">Rename</button>
+              </form>
+              <p class="usual-meta">Sent ${one.count === 1 ? "once" : `${one.count} times`}${one.lastTo ? html`, last for ${one.lastTo}` : ""}${one.tweaked ? " · changed by you" : ""}</p>
+              ${one.outline.length ? html`<p class="usual-outline">${one.outline.join(" · ")}</p>` : ""}
+              ${one.learned.length ? html`<ul class="usual-learned">${one.learned.map((line) => html`<li>${line}</li>`)}</ul>` : ""}
+              <div class="usual-do">
+                <form method="post" action="/business/build"><input type="hidden" name="usual" value="${one.key}"><button class="small">Start one</button></form>
+                <form method="post" action="/business/usual"><input type="hidden" name="key" value="${one.key}"><input type="hidden" name="do" value="change"><button class="small quiet">Change it</button></form>
+                <form method="post" action="/business/usual"><input type="hidden" name="key" value="${one.key}"><input type="hidden" name="do" value="forget"><button class="link usual-forget">Forget</button></form>
+              </div>
+            </li>`,
+          )}</ul>`
+        : html`<p class="rows-none">Nothing yet.</p>`
+    }`;
+}
+
 /** Ways to start, across the kinds of agreements people send. */
 const STARTERS = [
   "Wedding photography: half day or full day, an optional album, a retainer to hold the date",
@@ -1128,26 +1177,41 @@ const STARTERS = [
 ];
 
 /** YesDoc's own chat beside a draft: the conversation on one side, the agreement on the other. */
-export function buildPage(o: { id: string; title?: string; chat: { role: "person" | "assistant"; text: string }[]; on: boolean; error?: string; proposalId?: string; ready: boolean; left: number; sketch?: boolean; revises?: { docId: string; title: string; signed: boolean } }): Html {
+export function buildPage(o: { id: string; title?: string; chat: { role: "person" | "assistant"; text: string }[]; on: boolean; error?: string; proposalId?: string; ready: boolean; left: number; sketch?: boolean; revises?: { docId: string; title: string; signed: boolean }; usual?: { key: string; name: string; tweak?: boolean }; usuals?: UsualRow[] }): Html {
   const what = o.revises ? (o.revises.signed ? "change order" : "revision") : "agreement";
   const said = o.chat.map((one) => html`<li class="msg ${one.role === "person" ? "mine" : "theirs"}"><p>${one.text}</p></li>`);
-  const status = o.proposalId
+  const status = o.usual?.tweak
+    ? html`<span class="studio-state ready" id="state">Your usual</span><a class="studio-go" href="/business/usual">Done</a>`
+    : o.proposalId
     ? html`<a class="studio-go" href="/business/proposed/${o.proposalId}">Review and send</a>`
     : html`<span class="studio-state ${o.ready ? "ready" : ""}" id="state">${o.ready ? "Ready to review" : o.left ? `${o.left} ${o.left === 1 ? "thing" : "things"} to settle` : "Just started"}</span>
       <form method="post" action="/business/build/${o.id}/propose"><button class="studio-go" id="propose" ${o.ready ? "" : html`disabled`}>Review it</button></form>`;
   // Before anything is said, the agreement is sketched beside the chat as the person types.
   const sketch = o.on && o.sketch && !o.chat.length ? html` data-sketch="/business/build/${o.id}/sketch"` : "";
-  return html`<div class="studio" data-build="${o.id}"${sketch}>
+  // A first message that names one of their usuals starts from it: the page says so as they type.
+  const asksUsual = o.on && !o.chat.length && !o.revises && !o.usual && Boolean(o.usuals?.length);
+  const usualAt = asksUsual ? html` data-usual="/business/build/${o.id}/usual"` : "";
+  return html`<div class="studio" data-build="${o.id}"${sketch}${usualAt}>
     <section class="studio-chat" aria-label="Chat">
       <header class="studio-top">
         <a class="brand" href="/business" aria-label="YesDoc">YesDoc</a>
         <span class="studio-title" id="title">${o.title || "New agreement"}</span>
-        ${o.revises ? html`<a class="studio-from" href="/business/d/${o.revises.docId}">The sent version</a>` : ""}
+        ${o.revises ? html`<a class="studio-from" href="/business/d/${o.revises.docId}">The sent version</a>` : o.usual && !o.usual.tweak ? html`<a class="studio-from" href="/business/usual">From your usual</a>` : ""}
       </header>
       <div class="studio-said" id="scroll">
         ${
           o.chat.length
             ? ""
+            : o.usual?.tweak
+              ? html`<div class="studio-hello" id="hello">
+                  <h1>Change your <mark>usual</mark></h1>
+                  <p>On the right is "${o.usual.name}" as your next one starts. Change anything, here or on the page, and that's your usual from now on.</p>
+                </div>`
+            : o.usual
+              ? html`<div class="studio-hello" id="hello">
+                  <h1>Who's it <mark>for?</mark></h1>
+                  <p>This is your usual "${o.usual.name}", with the parts, prices and terms you send. Say who it's for and anything that's different this time.</p>
+                </div>`
             : o.revises
               ? html`<div class="studio-hello" id="hello">
                   <h1>What should <mark>change?</mark></h1>
@@ -1161,7 +1225,13 @@ export function buildPage(o: { id: string; title?: string; chat: { role: "person
               : html`<div class="studio-hello" id="hello">
                 <h1>What are we putting in writing?</h1>
                 <p>Say who it's between and what's agreed. The agreement builds on the right as you talk, with choices your client can pick, and prices and dates worked out.</p>
-                ${o.on && !o.title ? html`<p class="starters-label">Or start from one of these</p><ul class="starters">${STARTERS.map((one) => html`<li><button type="button" class="starter">${one}</button></li>`)}</ul>` : ""}
+                ${
+                  o.on && !o.title && o.usuals?.length
+                    ? html`<p class="starters-label">Your usual</p><ul class="starters">${o.usuals.map((one) => html`<li><button type="button" class="starter usual" data-fill="${one.name} for ">${one.name}<span class="count">sent ${one.count} times</span></button></li>`)}</ul>`
+                    : o.on && !o.title
+                      ? html`<p class="starters-label">Or start from one of these</p><ul class="starters">${STARTERS.map((one) => html`<li><button type="button" class="starter">${one}</button></li>`)}</ul>`
+                      : ""
+                }
               </div>`
         }
         <ol class="msgs" id="said" aria-live="polite">${said}</ol>
@@ -1169,7 +1239,7 @@ export function buildPage(o: { id: string; title?: string; chat: { role: "person
       </div>
       ${
         o.on
-          ? html`<form class="composer" method="post" action="/business/build/${o.id}/say">
+          ? html`${asksUsual ? html`<p class="usual-hint" id="usual-hint" hidden>Starts from your usual <strong></strong><span class="usual-count"></span>. <button type="button" class="link">Start fresh</button></p>` : ""}<form class="composer" method="post" action="/business/build/${o.id}/say">
               <label class="visually-hidden" for="say-text">Message</label>
               <textarea id="say-text" name="text" rows="1" maxlength="4000" required placeholder="Describe it, or ask for a change"></textarea>
               <button aria-label="Send"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 16V4M4.5 9.5 10 4l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>

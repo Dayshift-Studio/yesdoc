@@ -1084,6 +1084,27 @@ export const setBrand = mutation({
   },
 });
 
+// What each business chose about its usual agreements.
+
+export const listUsualPrefs = query({
+  args: { key: v.string(), owner: v.string() },
+  handler: async (ctx, { key, owner }) => {
+    guard(key);
+    return (await ctx.db.query("hostUsuals").withIndex("by_usual", (q) => q.eq("owner", owner)).collect()).map((row) => row.body);
+  },
+});
+
+export const setUsualPref = mutation({
+  args: { key: v.string(), owner: v.string(), usual: v.string(), body: v.string() },
+  handler: async (ctx, { key, owner, usual, body }) => {
+    guard(key);
+    const row = await ctx.db.query("hostUsuals").withIndex("by_usual", (q) => q.eq("owner", owner).eq("key", usual)).first();
+    if (row) await ctx.db.patch(row._id, { body });
+    else await ctx.db.insert("hostUsuals", { owner, key: usual, body });
+    return null;
+  },
+});
+
 // Screens a person opened for their agent to show a draft on.
 
 export const openScreen = mutation({

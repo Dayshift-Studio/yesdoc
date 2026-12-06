@@ -84,6 +84,7 @@ export type PageOptions = {
 /** The signed-in business side's menu. Each entry is marked when the page is its own or under it. */
 const MENU: { href: string; label: string; icon: string; match: (path: string) => boolean }[] = [
   { href: "/business", label: "Agreements", icon: "M4 5h12M4 10h12M4 15h8", match: (path) => path === "/business" || /^\/business\/(d|proposed)\//.test(path) },
+  { href: "/business/usual", label: "Your usual", icon: "M6 4.5h8.5v10M3.5 7h8.5v8.5H3.5z", match: (path) => path.startsWith("/business/usual") },
   { href: "/business/brand", label: "Your brand", icon: "M10 3.5a6.5 6.5 0 1 0 0 13c.9 0 1.3-.6 1.3-1.2 0-.8-.7-1-.7-1.8 0-.7.6-1.2 1.3-1.2h1.4a3.2 3.2 0 0 0 3.2-3.2C16.5 6 13.6 3.5 10 3.5zM6.6 9.3h0M8.6 6.6h0M11.8 6.6h0", match: (path) => path.startsWith("/business/brand") },
   { href: "/business/upload", label: "Upload a form", icon: "M10 13V4M6 7.5 10 4l4 3.5M4 13v2.5h12V13", match: (path) => path.startsWith("/business/upload") },
 ];
