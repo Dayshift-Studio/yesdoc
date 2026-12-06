@@ -217,6 +217,7 @@ export const STATIC: Record<string, string> = {
   "build.js": "text/javascript; charset=utf-8",
   "show.js": "text/javascript; charset=utf-8",
   "plain-read.js": "text/javascript; charset=utf-8",
+  "notes.js": "text/javascript; charset=utf-8",
   "local-time.js": "text/javascript; charset=utf-8",
   "icon.svg": "image/svg+xml",
 };
@@ -1340,7 +1341,7 @@ export function createApp(options: AppOptions) {
         title: doc.title,
         side: "signer",
         brand: await brandFor(doc),
-        scripts: ["/static/live.js", ...(doc.form ? ["/static/form.js"] : []), ...(plain.on ? ["/static/plain-read.js"] : [])],
+        scripts: ["/static/live.js", ...(doc.form ? ["/static/form.js"] : []), ...(plain.on ? ["/static/plain-read.js"] : []), ...(noted?.left ? ["/static/notes.js"] : [])],
         data: `/d/${docId}/doc.json`,
         body: views.livePage({
           doc,

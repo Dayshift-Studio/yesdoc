@@ -167,7 +167,7 @@ test("an assistant reads what its person was sent and leaves notes only they see
 
   // Their page has the notes beside the parts, labelled as their assistant's, as plain text.
   page = await (await reader.get(`/d/${docId}`)).text();
-  assert.match(page, /1 thing to look at before you sign/);
+  assert.match(page, /Your assistant flagged 1 thing to look at before you sign/);
   // The document leads: under the title one quiet line points down to the notes' summary, which sits after the document.
   assert.match(page, /<p class="aside-links"><a href="#assistant">Your assistant&#39;s notes<\/a>/);
   assert.ok(page.indexOf('id="assistant"') > page.indexOf('id="picks"'));
@@ -177,10 +177,10 @@ test("an assistant reads what its person was sent and leaves notes only they see
   const besideAck = /<div class="noted" id="note-ack-costs">[\s\S]*?<\/aside>/.exec(page)![0];
   assert.match(besideAck, /name="ack\.ack-costs"/);
   // Design A: the column says once whose notes they are; each note has a numbered pin, also set on its words in the part, and its ask is a button.
-  assert.match(page, /<p class="notes-head">[\s\S]*?<strong>Your assistant<\/strong> · only you see these<\/p>/);
+  assert.match(page, /<p class="notes-head">[\s\S]*?<span><strong>Your assistant<\/strong><span class="sep" aria-hidden="true">·<\/span>only you see these<\/span><\/p>/);
   assert.equal(page.match(/only you see these/g)!.length, 1);
   assert.doesNotMatch(page, /Look at this/);
-  assert.match(besideAck, /<mark class="hl amber">whether or not the house sells<\/mark><span class="pin amber text" aria-hidden="true">3<\/span>/);
+  assert.match(besideAck, /<mark class="hl amber">whether or not the house sells<\/mark><span class="pin amber text" data-n="3" aria-hidden="true">3<\/span>/);
   assert.match(besideAck, /<div class="agent-note attention amber" id="n-3">\s*<span class="pin amber margin" aria-hidden="true">3<\/span>/);
   assert.match(besideAck, /<button class="note-ask" type="submit" formmethod="get" formaction="\/d\/[\w-]{22}#asks" formnovalidate name="ask" value="ack-costs">Ask for the costs to be due only on a sale<span aria-hidden="true"> →<\/span><\/button>/);
   // Pressing it opens the ask, written out and about that part, for the reader to send.

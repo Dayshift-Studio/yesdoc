@@ -60,10 +60,9 @@ export function panel(o: { docId: string; from: string; notes?: ShownNotes; publ
   const gone = notes.notes.filter((note) => note.stale === "gone");
   const where = (note: ShownNote) => (note.partId ? html`<a href="#note-${note.partId}">${note.label}</a>` : html`${note.label}`);
   return html`<section class="assistant" id="assistant" aria-label="Notes from your assistant">
-    <p class="assistant-tag">Your assistant's notes · private to you</p>
     <h2>${
       flagged.length
-        ? `${count(flagged.length, "thing")} to look at before you sign`
+        ? `Your assistant flagged ${count(flagged.length, "thing")} to look at before you sign`
         : notes.notes.length
           ? `Nothing flagged. ${count(notes.notes.length, "note")} beside the document.`
           : "Your assistant read this"
@@ -81,8 +80,7 @@ export function panel(o: { docId: string; from: string; notes?: ShownNotes; publ
             <ul>${gone.map((note) => html`<li><strong>${note.label}:</strong> ${note.note}</li>`)}</ul></div>`
         : ""
     }
-    <p class="hint">Left ${notes.leftAt ? when(notes.leftAt) : ""} by ${notes.by ? html`an assistant that calls itself “${notes.by}”` : "an assistant"}, through your private link.
-      ${o.from} can't see these notes and they are not part of what you sign. An assistant can get things wrong: the agreement's own words are what count.</p>
+    <p class="hint">Left ${notes.leftAt ? when(notes.leftAt) : ""} by ${notes.by ? html`“${notes.by}”` : "your assistant"}. ${o.from} can't see these notes and they are not part of what you sign.</p>
     <details class="assistant-manage">
       <summary>Update or remove these notes</summary>
       ${share}
@@ -101,7 +99,9 @@ const tone = (note: { flag: string }) => (note.flag === "attention" ? "amber" : 
 
 /** The pin a note carries, in the margin and in the agreement. */
 export function pin(note: { n: number; flag: string }, where: "margin" | "text"): Html {
-  return html`<span class="pin ${tone(note)} ${where}" aria-hidden="true">${String(note.n)}</span>`;
+  return where === "text"
+    ? html`<span class="pin ${tone(note)} text" data-n="${String(note.n)}" aria-hidden="true">${String(note.n)}</span>`
+    : html`<span class="pin ${tone(note)} margin" aria-hidden="true">${String(note.n)}</span>`;
 }
 
 /** What the reader's ask says when it starts from a note's button. */
@@ -118,7 +118,7 @@ export function beside(notes: ShownNotes | undefined, partId: string, docId?: st
   const first = notes!.notes.filter((note) => note.partId).sort((a, b) => a.n - b.n)[0];
   const head = first && first.partId === partId;
   return html`<aside class="agent-notes" aria-label="Your assistant's notes on this part">
-    ${head ? html`<p class="notes-head"><svg class="notes-mark" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/></svg><strong>Your assistant</strong> · only you see these</p>` : ""}
+    ${head ? html`<p class="notes-head"><svg class="notes-mark" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/></svg><span><strong>Your assistant</strong><span class="sep" aria-hidden="true">·</span>only you see these</span></p>` : ""}
     ${mine.map(
       (note) => html`<div class="agent-note ${note.flag} ${tone(note)}" id="n-${String(note.n)}">
         ${pin(note, "margin")}

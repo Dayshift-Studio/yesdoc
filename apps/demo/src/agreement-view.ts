@@ -268,7 +268,7 @@ input.qty { width: 70px; }
 .notes-head strong { color: inherit; font-weight: 650; color: var(--color-text-primary, inherit); }
 .notes-head .sum { margin-top: 4px; font-size: 12.5px; color: var(--color-text-primary, inherit); }
 .notes-lone { margin: 6px 0 12px; }
-.note { display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: 8px; align-items: start; margin: 2px 0 12px; font-size: 12.5px; line-height: 1.45; color: inherit; }
+.note { display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: 8px; align-items: start; margin: 2px 0 8px; font-size: 12.5px; line-height: 1.45; color: inherit; }
 .note.blue { opacity: .9; }
 .note .on { font-weight: 600; }
 .note p { margin: 0; }
@@ -281,13 +281,23 @@ input.qty { width: 70px; }
 mark.hl { color: inherit; padding: 0 1px; }
 mark.hl.amber { background: linear-gradient(transparent 52%, rgb(217 164 65 / .45) 52%); }
 mark.hl.blue { background: none; border-bottom: 2px dotted rgb(47 69 200 / .5); }
-button.plain.note-ask { margin-top: 6px; padding: 5px 10px; font-size: 12px; font-weight: 600; border-radius: 999px; color: light-dark(#2f45c8, #c9d0fa); border-color: light-dark(rgb(47 69 200 / .35), rgb(201 208 250 / .35)); text-align: left; }
-button.plain.note-ask:hover { background: light-dark(#e8ebfa, #2a3160); }
+/* The ask is a quiet line under the note, not a pill: it keeps the note no taller than its clause. */
+button.plain.note-ask { display: block; margin: 3px 0 0; padding: 0; border: 0; border-radius: 0; background: none; font-size: 12px; font-weight: 600; line-height: 1.4; color: light-dark(#2f45c8, #c9d0fa); text-align: left; }
+button.plain.note-ask:hover { background: none; text-decoration: underline; text-underline-offset: 2px; }
 /* On a wide card the notes sit in the margin beside their part, like comments. */
 @media (min-width: 620px) {
-  .noted .block { display: grid; grid-template-columns: minmax(0, 1fr) 200px; column-gap: 18px; align-items: start; }
+  .noted .block { display: grid; grid-template-columns: minmax(0, 1fr) 236px; column-gap: 20px; align-items: start; }
   .noted .block .side .note { margin-top: 2px; }
 }
+/* On a narrow card the notes sit under their part on a little warm paper of their own. */
+@media (max-width: 619px) {
+  .block > .side:not(:empty) { margin: 6px 0 12px; padding: 10px 12px 2px; border-radius: 8px; background: light-dark(#f6f3ea, #2a2925); }
+}
+/* Laid out by floatNotes(): the parts keep their own heights, the notes float level with their words. */
+#root.noted.float { position: relative; }
+#root.noted.float .block { display: block; padding-right: 256px; }
+#root.noted.float .notes-lone { margin-right: 256px; }
+#root.noted.float .block > .side { position: absolute; right: 0; width: 236px; }
 .foot { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
 button { font: inherit; font-weight: 600; cursor: pointer; border: 0; border-radius: var(--border-radius-md, 8px); padding: 8px 14px; color: var(--color-text-inverse, light-dark(#fff, #16203a)); background: var(--color-background-inverse, light-dark(#16203a, #ecebe6)); }
 button[disabled] { opacity: .45; cursor: default; }
@@ -1123,6 +1133,7 @@ const SCRIPT = `
       }
     }
     root.appendChild(foot);
+    floatNotes();
     if (pendingAnswers) foot.querySelectorAll("button").forEach(function (button) { button.disabled = true; });
     if (focused) {
       var again = root.querySelector('[name="' + focused.replace(/"/g, "") + '"]');
@@ -1130,6 +1141,44 @@ const SCRIPT = `
     }
     size();
   }
+  /** On a wide card, each part's notes sit level with the words they are about, pushed down only as far as the note above needs, so a short clause is never padded out to its note's height. */
+  function floatNotes() {
+    var wide = root.classList.contains("noted") && root.getBoundingClientRect().width >= 600;
+    root.classList.toggle("float", wide);
+    root.style.minHeight = "";
+    var foot0 = root.querySelector(".foot");
+    if (foot0) foot0.style.marginTop = "";
+    var sides = Array.prototype.filter.call(root.querySelectorAll(".block > .side"), function (side) { return side.childNodes.length > 0; });
+    sides.forEach(function (side) { side.style.top = ""; });
+    if (!wide) return;
+    var box = root.getBoundingClientRect();
+    var floor = 0;
+    sides.forEach(function (side) {
+      var main = side.parentNode.querySelector(".main");
+      var marginPin = side.querySelector(".note .pin.margin");
+      var n = marginPin ? marginPin.textContent : "";
+      var pin = null;
+      Array.prototype.forEach.call(main.querySelectorAll(".pin.text"), function (one) { if (!pin && one.textContent === n) pin = one; });
+      var head = side.querySelector(".notes-head");
+      var lift = head ? head.getBoundingClientRect().height + 8 : 0;
+      var top;
+      if (pin && marginPin) {
+        var at = pin.getBoundingClientRect();
+        top = at.top - box.top + at.height / 2 - marginPin.getBoundingClientRect().height / 2 - lift;
+      } else top = main.getBoundingClientRect().top - box.top - lift;
+      top = Math.max(top, floor);
+      side.style.top = Math.round(top) + "px";
+      floor = top + side.getBoundingClientRect().height + 10;
+    });
+    // What follows the parts (the way to sign) starts below the last note.
+    var after = root.querySelector(".foot");
+    if (after) {
+      var gap = floor - (after.getBoundingClientRect().top - box.top);
+      if (gap > 0) after.style.marginTop = Math.ceil(gap + 16) + "px";
+    }
+    root.style.minHeight = Math.ceil(floor) + "px";
+  }
+  window.addEventListener("resize", function () { if (view) floatNotes(); });
   function openUrl(url) {
     if (window.openai && typeof window.openai.openExternal === "function") window.openai.openExternal({ href: url });
     else request("ui/open-link", { url: url });
