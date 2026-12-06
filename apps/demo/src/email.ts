@@ -5,19 +5,20 @@
  */
 import { escape } from "./html.ts";
 
-/** How the email is dressed: the business's brand when it has one, YesDoc's own when not. */
+/**
+ * How the email is dressed. The brand is worn as letterhead only: its mark or name
+ * over one rule in its colour. The button and links are in the signer's ink, whoever sent it.
+ */
 export type Look = {
-  /** Background of the header band. */
+  /** Behind the letterhead: white, or the band a white logo needs. */
   band: string;
+  /** The letterhead's rule: the brand's colour, or the print's. */
+  rule: string;
   /** Text colour. */
   ink: string;
-  /** Button colour, and the colour of links. */
-  accent: string;
-  /** Text on the button. */
-  onAccent: string;
-  /** Font stack for the header. */
+  /** Font stack for the letterhead. */
   face: string;
-  /** The header's HTML: a wordmark, a logo or a name. Already escaped. */
+  /** The letterhead's HTML: a wordmark, a logo or a name. Already escaped. */
   head: string;
 };
 
@@ -45,29 +46,33 @@ export type Letter = {
 };
 
 const SANS = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+/** The document's face, as near as a mail app comes to the page's Newsreader. */
+const SERIF = "'Iowan Old Style','Palatino Linotype',Palatino,Georgia,'Times New Roman',serif";
+const WORDMARK = `'Bricolage Grotesque',${SANS}`;
+/** The sender's print, and the signer's ink: the button and links, as on the page. */
+const PRINT = "#15171c";
+const HAND = "#2433a0";
 
 /** YesDoc's own look, for agreements from a business with no brand yet. */
 export function plainLook(): Look {
   return {
     band: "#ffffff",
-    ink: "#14161c",
-    accent: "#25318f",
-    onAccent: "#ffffff",
+    rule: PRINT,
+    ink: PRINT,
     face: SANS,
-    head: `<div style="font-family:${SANS};font-size:20px;font-weight:700;letter-spacing:-0.01em;color:#14161c">Yes<span style="color:#25318f">Doc</span></div>`,
+    head: `<div style="font-family:${WORDMARK};font-size:20px;font-weight:800;letter-spacing:-0.03em;color:${PRINT}">YesDoc<span style="color:#25318f">.</span></div>`,
   };
 }
 
 /** The email as HTML. */
 export function letterHtml(look: Look, letter: Letter): string {
-  const muted = "#6b6e76";
-  const line = "#e6e6e1";
-  const plainBand = /^#f{3}(f{3})?$/i.test(look.band);
+  const muted = "#5d6270";
+  const line = "#e3e5ea";
   const lead = letter.lead.map((one) => `<p style="margin:0 0 12px">${escape(one)}</p>`).join("");
   const card = letter.card
-    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:8px 0 22px;border:1px solid ${line};border-radius:10px;background:#fafaf8"><tr><td style="padding:18px 20px">${
-        letter.card.kicker ? `<div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:${muted};margin:0 0 6px">${escape(letter.card.kicker)}</div>` : ""
-      }<div style="font-size:20px;line-height:1.3;font-weight:700;color:${look.ink}">${escape(letter.card.title)}</div>${
+    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:8px 0 22px;border:1px solid ${line};border-radius:4px;background:#ffffff"><tr><td style="padding:20px 22px">${
+        letter.card.kicker ? `<div style="font-size:13px;font-weight:600;color:${HAND};margin:0 0 6px">${escape(letter.card.kicker)}</div>` : ""
+      }<div style="font-family:${SERIF};font-size:23px;line-height:1.2;font-weight:500;color:${look.ink}">${escape(letter.card.title)}</div>${
         letter.card.from ? `<div style="margin-top:4px;font-size:14px;color:${muted}">From ${escape(letter.card.from)}</div>` : ""
       }${
         letter.card.total
@@ -76,14 +81,14 @@ export function letterHtml(look: Look, letter: Letter): string {
       }</td></tr></table>`
     : "";
   const button = letter.button
-    ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 ${letter.note ? 10 : 22}px"><tr><td style="border-radius:8px;background:${look.accent}"><a href="${escape(letter.button.href)}" style="display:inline-block;padding:13px 26px;border-radius:8px;background:${look.accent};color:${look.onAccent};font-size:16px;font-weight:600;text-decoration:none">${escape(letter.button.label)}</a></td></tr></table>`
+    ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 ${letter.note ? 10 : 22}px"><tr><td style="border-radius:8px;background:${HAND}"><a href="${escape(letter.button.href)}" style="display:inline-block;padding:13px 26px;border-radius:8px;background:${HAND};color:#ffffff;font-size:16px;font-weight:600;text-decoration:none">${escape(letter.button.label)}</a></td></tr></table>`
     : "";
   const note = letter.note ? `<p style="margin:0 0 22px;font-size:13px;color:${muted}">${escape(letter.note)}</p>` : "";
   const chips = letter.chips?.links.length
     ? `<div style="margin:0 0 18px;padding-top:18px;border-top:1px solid ${line}"><p style="margin:0 0 10px;font-size:14px;color:${look.ink}">${escape(letter.chips.intro)}</p>${letter.chips.links
         .map(
           (one) =>
-            `<a href="${escape(one.href)}" style="display:inline-block;margin:0 8px 8px 0;padding:7px 14px;border:1px solid ${line};border-radius:999px;background:#ffffff;color:${look.ink};font-size:13px;font-weight:600;text-decoration:none">${escape(one.label)}</a>`,
+            `<a href="${escape(one.href)}" style="display:inline-block;margin:0 8px 8px 0;padding:7px 14px;border:1px solid ${line};border-radius:6px;background:#ffffff;color:${look.ink};font-size:13px;font-weight:600;text-decoration:none">${escape(one.label)}</a>`,
         )
         .join("")}</div>`
     : "";
@@ -91,7 +96,7 @@ export function letterHtml(look: Look, letter: Letter): string {
     .map(
       (one) =>
         `<p style="margin:0 0 10px;font-size:14px;color:${muted}">${escape(one.before ?? "")}${
-          one.link ? `<a href="${escape(one.link.href)}" style="color:${look.accent};font-weight:600;text-decoration:none">${escape(one.link.label)}</a>` : ""
+          one.link ? `<a href="${escape(one.link.href)}" style="color:${HAND};font-weight:600;text-decoration:none">${escape(one.link.label)}</a>` : ""
         }${escape(one.after ?? "")}</p>`,
     )
     .join("");
@@ -101,9 +106,9 @@ export function letterHtml(look: Look, letter: Letter): string {
   const footText = letter.foot ?? "Sent with YesDoc";
   const foot =
     letter.footHref && footText.includes("YesDoc")
-      ? escape(footText).replace("YesDoc", `<a href="${escape(letter.footHref)}" style="color:#6b6e76;text-decoration:underline">YesDoc</a>`)
+      ? escape(footText).replace("YesDoc", `<a href="${escape(letter.footHref)}" style="color:#8d92a0;text-decoration:underline">YesDoc</a>`)
       : escape(footText);
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head><body style="margin:0;padding:24px 12px;background:#f4f4f2">${preview}<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center"><table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border-radius:12px;font-family:${SANS};font-size:15px;line-height:1.5;color:${look.ink}"><tr><td style="padding:24px 28px;background:${look.band};border-radius:12px 12px 0 0${plainBand ? `;border-bottom:1px solid ${line}` : ""}">${look.head}</td></tr><tr><td style="padding:26px 28px 8px">${lead}${card}${button}${note}${chips}${after}</td></tr><tr><td style="padding:8px 28px 22px;font-size:12px;color:#9a9a96">${foot}</td></tr></table></td></tr></table></body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head><body style="margin:0;padding:24px 12px;background:#eceef1">${preview}<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center"><table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border-radius:4px;font-family:${SANS};font-size:15px;line-height:1.5;color:${look.ink}"><tr><td style="padding:28px 28px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="padding:${look.band.toLowerCase() === "#ffffff" ? "0 0 12px" : "12px 14px"};background:${look.band};border-bottom:2px solid ${look.rule}">${look.head}</td></tr></table></td></tr><tr><td style="padding:26px 28px 8px">${lead}${card}${button}${note}${chips}${after}</td></tr><tr><td style="padding:8px 28px 22px;font-size:12px;color:#8d92a0">${foot}</td></tr></table></td></tr></table></body></html>`;
 }
 
 /** The same email as plain text, for mail apps that show no HTML: every link written out. */
