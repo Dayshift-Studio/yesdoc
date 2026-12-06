@@ -23,6 +23,7 @@ import { isDeepStrictEqual } from "node:util";
 import { FORM_BYTES, changes, checkDoc, money, previewDoc, sayBuilt, spokenMoney, stepSays, ladderSays, refundSays, termSays, whenSays, YesdocError, type Answers, type Doc, type DocInput, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
 
 import { OWNER } from "./accounts.ts";
+import { assertPublicHost, fetchable, PullError } from "./brand-pull.ts";
 import type { DocIndex } from "./docs.ts";
 import { sampleDoc } from "./draft-form.ts";
 import { AGREEMENT_HTML, AGREEMENT_URI, isAgreementUri, type AgreementView } from "./agreement-view.ts";
@@ -683,22 +684,50 @@ export function createConnector(options: ConnectorOptions) {
     return stableId ? (await proposals.get(stableId))! : kept;
   }
 
-  /** A PDF from the chat or a link: https only, one size cap, no long waits. */
+  /** A PDF from the chat or a link: https to a public host only, one size cap, no long waits. */
   async function download(link: string): Promise<Uint8Array> {
-    let url: URL;
+    let raw: URL;
     try {
-      url = new URL(link);
+      raw = new URL(link);
     } catch {
       throw new YesdocError("bad_url", "That is not a link to a file.");
     }
-    if (url.protocol !== "https:") throw new YesdocError("bad_url", "The link must start with https.");
-    const response = await fetcher(url, { redirect: "follow", signal: AbortSignal.timeout(20_000) });
-    if (!response.ok) throw new YesdocError("not_fetched", `The file could not be fetched (${response.status}). Ask the person to attach it again.`);
-    const size = Number(response.headers.get("content-length") ?? 0);
-    if (size > FORM_BYTES) throw new YesdocError("too_big", `A form is up to ${FORM_BYTES / 1024 / 1024} MB.`);
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.length > FORM_BYTES) throw new YesdocError("too_big", `A form is up to ${FORM_BYTES / 1024 / 1024} MB.`);
-    return bytes;
+    if (raw.protocol !== "https:") throw new YesdocError("bad_url", "The link must start with https.");
+    let url: URL | undefined = fetchable(raw.href);
+    if (!url || url.protocol !== "https:") throw new YesdocError("bad_url", "That link is not a public https address YesDoc can fetch.");
+    const signal = AbortSignal.timeout(20_000);
+    for (let hop = 0; url && hop < 5; hop += 1) {
+      if (fetcher === fetch) {
+        try {
+          await assertPublicHost(url.hostname);
+        } catch (problem) {
+          throw new YesdocError("bad_url", problem instanceof PullError ? problem.message : "That link is not a public https address YesDoc can fetch.");
+        }
+      }
+      const response: Response = await fetcher(url, { redirect: "manual", signal });
+      if (response.status >= 300 && response.status < 400) {
+        const next = response.headers.get("location");
+        const resolved: URL | undefined = next ? fetchable(new URL(next, url).toString()) : undefined;
+        if (!resolved || resolved.protocol !== "https:") throw new YesdocError("bad_url", "The file link redirected to an unsafe address.");
+        url = resolved;
+        continue;
+      }
+      if (!response.ok || !response.body) throw new YesdocError("not_fetched", `The file could not be fetched (${response.status}). Ask the person to attach it again.`);
+      const announced = Number(response.headers.get("content-length") ?? 0);
+      if (announced > FORM_BYTES) throw new YesdocError("too_big", `A form is up to ${FORM_BYTES / 1024 / 1024} MB.`);
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+        size += chunk.length;
+        if (size > FORM_BYTES) throw new YesdocError("too_big", `A form is up to ${FORM_BYTES / 1024 / 1024} MB.`);
+        chunks.push(chunk);
+      }
+      const bytes = new Uint8Array(size);
+      let at = 0;
+      for (const chunk of chunks) bytes.set(chunk, (at += chunk.length) - chunk.length);
+      return bytes;
+    }
+    throw new YesdocError("not_fetched", "The file link redirected too many times.");
   }
 
   /** An uploaded form as the chat draws it. With a proposal, the person can move places and save. */

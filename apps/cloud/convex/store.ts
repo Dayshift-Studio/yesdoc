@@ -917,6 +917,11 @@ export const useOAuthRefresh = mutation({
       .first();
     if (!row || row.kind !== "refresh") return null;
     await ctx.db.delete(row._id);
+    const expired = await ctx.db
+      .query("hostOAuthTokens")
+      .withIndex("by_account", (q) => q.eq("account", row.account).eq("grant", row.grant))
+      .take(200);
+    for (const old of expired) if (old.kind === "access" && old.expiresAt < now) await ctx.db.delete(old._id);
     return row.expiresAt >= now ? plain(row) : null;
   },
 });
@@ -1121,5 +1126,18 @@ export const tallyScreen = mutation({
     if (!row || (row.heard ?? 0) >= max) return false;
     await ctx.db.patch(row._id, { heard: (row.heard ?? 0) + 1 });
     return true;
+  },
+});
+
+export const reownScreens = mutation({
+  args: { key: v.string(), from: v.string(), to: v.string() },
+  handler: async (ctx, { key, from, to }) => {
+    guard(key);
+    const rows = await ctx.db
+      .query("hostScreens")
+      .withIndex("by_owner", (q) => q.eq("owner", from))
+      .take(200);
+    for (const row of rows) await ctx.db.patch(row._id, { owner: to });
+    return null;
   },
 });
