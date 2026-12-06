@@ -207,6 +207,7 @@ export const STATIC: Record<string, string> = {
   "copy.js": "text/javascript; charset=utf-8",
   "app.css": "text/css; charset=utf-8",
   "app.js": "text/javascript; charset=utf-8",
+  "brand.js": "text/javascript; charset=utf-8",
   "upload.js": "text/javascript; charset=utf-8",
   "form.js": "text/javascript; charset=utf-8",
   "draft.js": "text/javascript; charset=utf-8",
@@ -441,7 +442,8 @@ export function createApp(options: AppOptions) {
       if (!svg) throw new HttpError(404, "This brand has no such file.");
       return send(ctx, 200, "image/svg+xml", svg, { ...forever, ...picture });
     }
-    const image = typeof what === "number" ? brand.choices?.logos?.[what] : what === "font" ? (brand.font?.blob ? { blob: brand.font.blob, type: "font/woff2" } : undefined) : brand[what];
+    const logos = brand.choices?.logos ?? (brand.logo ? [brand.logo] : []);
+    const image = typeof what === "number" ? logos[what] : what === "font" ? (brand.font?.blob ? { blob: brand.font.blob, type: "font/woff2" } : undefined) : brand[what];
     const bytes = image && (await store.getBlob(image.blob));
     if (!image || !bytes) throw new HttpError(404, "This brand has no such file.");
     // An SVG is served as a picture: nothing in it may run, load or be framed.
@@ -2740,7 +2742,8 @@ export function createApp(options: AppOptions) {
         // The chat's form view loads it from inside the host's frame, on another origin.
         return send(ctx, 200, "text/javascript; charset=utf-8", body, { "Cache-Control": "public, max-age=86400", "Access-Control-Allow-Origin": "*" });
       }
-      if ((m = at("/static/([a-z.]+)")) && STATIC[m[1]!]) {
+      if (path === "/favicon.ico") return redirect(ctx, "/static/icon.svg", { "Cache-Control": "public, max-age=604800" });
+      if ((m = at("/static/([a-z-]+\\.[a-z]+)")) && STATIC[m[1]!]) {
         const body = assets ? assets.static[m[1]!]! : await readFile(new URL(`../public/${m[1]}`, import.meta.url));
         return send(ctx, 200, STATIC[m[1]!]!, body, { "Cache-Control": "no-cache" });
       }
@@ -2930,7 +2933,7 @@ export function createApp(options: AppOptions) {
         await service.withdrawChange(m[1]!);
         return redirect(ctx, `/business/d/${m[1]}?did=withdrawn`);
       }
-      if ((m = at(`/business/d/(${DOC_ID})/step/([A-Za-z0-9_-]{1,64})/(done|reopen)`)) && method === "POST") return markStep(ctx, m[1]!, m[2]!, m[3] as "done" | "reopen");
+      if ((m = at(`/business/d/(${DOC_ID})/step/([A-Za-z0-9._-]{1,64})/(done|reopen)`)) && method === "POST") return markStep(ctx, m[1]!, m[2]!, m[3] as "done" | "reopen");
       if ((m = at(`/business/d/(${DOC_ID})/invoice`)) && method === "POST") return billStep(ctx, m[1]!, "invoice");
       if ((m = at(`/business/d/(${DOC_ID})/invoice/(\\d{1,6})/(paid|void)`)) && method === "POST") return billStep(ctx, m[1]!, m[3] as "paid" | "void", Number(m[2]));
       if ((m = at(`/business/d/(${DOC_ID})/send`)) && method === "POST") {
