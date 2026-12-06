@@ -1,7 +1,7 @@
 // The page bodies. Nothing here decides anything: each function draws what
 // the handlers in app.ts hand it.
 
-import { FORM_BYTES, maskEmail, money, sayTime, stillToSign, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
+import { maskEmail, money, sayTime, stillToSign, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
 
 import { dollars, draftFields, type Fields } from "./draft-form.ts";
 import type { Proposal } from "./proposals.ts";
@@ -1717,7 +1717,7 @@ export function uploadPage(o: { mcpUrl?: string }): Html {
         <label class="dropzone">
           <span class="dropzone-icon" aria-hidden="true"></span>
           <strong>Choose a PDF</strong>
-          <span class="hint">or drop it here · up to ${FORM_BYTES / 1024 / 1024} MB</span>
+          <span class="hint">or drop it here · up to 4 MB</span>
           <input type="file" accept="application/pdf,.pdf" required>
         </label>
         <p class="dropzone-file" data-file hidden></p>
