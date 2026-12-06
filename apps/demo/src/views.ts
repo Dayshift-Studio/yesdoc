@@ -1122,7 +1122,7 @@ export function buildStart(o: BuildOptions): Html {
 }
 
 /** A usual, as the business side lists it. */
-export type UsualRow = { key: string; name: string; count: number; lastTo: string; learned: string[]; outline: string[]; tweaked: boolean };
+export type UsualRow = { key: string; name: string; count: number; lastTo: string; learned: string[]; outline: string[]; tweaked: boolean; /** Signed on this uploaded form. */ form?: string };
 
 /** One button per usual: a new draft starts from it at once. */
 export function usualChips(usuals: UsualRow[]): Html {
@@ -1155,17 +1155,41 @@ export function usualPage(o: { usuals: UsualRow[]; forgot?: { key: string; name:
                 <button class="small">Rename</button>
               </form>
               <p class="usual-meta">Sent ${one.count === 1 ? "once" : `${one.count} times`}${one.lastTo ? html`, last for ${one.lastTo}` : ""}${one.tweaked ? " · changed by you" : ""}</p>
-              ${one.outline.length ? html`<p class="usual-outline">${one.outline.join(" · ")}</p>` : ""}
+              ${one.form ? html`<p class="usual-outline">Signed on your form <strong>${one.form}</strong>, where it was signed before.</p>` : one.outline.length ? html`<p class="usual-outline">${one.outline.join(" · ")}</p>` : ""}
               ${one.learned.length ? html`<ul class="usual-learned">${one.learned.map((line) => html`<li>${line}</li>`)}</ul>` : ""}
               <div class="usual-do">
                 <form method="post" action="/business/build"><input type="hidden" name="usual" value="${one.key}"><button class="small">Start one</button></form>
-                <form method="post" action="/business/usual"><input type="hidden" name="key" value="${one.key}"><input type="hidden" name="do" value="change"><button class="small quiet">Change it</button></form>
+                ${one.form ? "" : html`<form method="post" action="/business/usual"><input type="hidden" name="key" value="${one.key}"><input type="hidden" name="do" value="change"><button class="small quiet">Change it</button></form>`}
                 <form method="post" action="/business/usual"><input type="hidden" name="key" value="${one.key}"><input type="hidden" name="do" value="forget"><button class="link usual-forget">Forget</button></form>
               </div>
             </li>`,
           )}</ul>`
         : html`<p class="rows-none">Nothing yet.</p>`
     }`;
+}
+
+/** Starting a usual that is signed on an uploaded form: the form and its places are kept, so only the people are left to say. */
+export function formUsualPage(o: { key: string; name: string; form: string; signers: string[]; count: number; error?: string; given: Record<string, string> }): Html {
+  const said = (name: string) => o.given[name] ?? "";
+  const role = (id: string) => id.replace(/[-_]+/g, " ").replace(/^./, (c) => c.toUpperCase());
+  return html`<header class="page-head">
+      <div>
+        <h1>${o.name}</h1>
+        <p class="sub">On your form <strong>${o.form}</strong>, signed where it was the last ${o.count === 1 ? "time" : `${o.count} times`}. Say who it's for and who signs.</p>
+      </div>
+    </header>
+    ${notice("error", o.error ?? null)}
+    <form method="post" action="/business/usual" class="card usual-send">
+      <input type="hidden" name="key" value="${o.key}"><input type="hidden" name="do" value="send">
+      <label>Who it's for<input name="to" value="${said("to")}" maxlength="200" required autocomplete="off"></label>
+      ${o.signers.map(
+        (id) => html`<fieldset class="usual-signer"><legend>${o.signers.length > 1 ? role(id) : "Who signs"}</legend>
+          <label>Name<input name="name-${id}" value="${said(`name-${id}`)}" maxlength="200" required autocomplete="off"></label>
+          <label>Email<input type="email" name="email-${id}" value="${said(`email-${id}`)}" maxlength="200" required autocomplete="off"></label>
+        </fieldset>`,
+      )}
+      <p><button>Review it</button></p>
+    </form>`;
 }
 
 /** Ways to start, across the kinds of agreements people send. */

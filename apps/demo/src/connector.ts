@@ -881,6 +881,15 @@ export function createConnector(options: ConnectorOptions) {
           usual = matchUsual(all, String(args.usual ?? fields!.title));
           if (!usual && typeof args.usual === "string")
             return refused(all.length ? `No usual matches "${args.usual}". The business's usuals: ${all.map((one) => `"${one.name}"`).join(", ")}.` : "This business has no usuals yet: they come from sending two agreements that read alike. Start without `usual`.");
+          if (usual?.form) {
+            // A form's pages aren't drawn on the live page: hand back the document as it goes, for propose_document.
+            const to = fields?.to && typeof fields.to === "object" ? String((fields.to as Record<string, unknown>).name ?? "") : "";
+            const document = { yesdoc: 1, ...startFrom(usual, to), to: fields?.to ?? { name: "" }, date: today(), signers: usual.form.signers.map((id) => ({ id, name: "", email: "" })) };
+            return {
+              content: [{ type: "text", text: `Their usual "${usual.name}" is signed on their uploaded form "${usual.form.name ?? "form"}", on its own pages, where it was signed the last ${usual.count} times. Nothing to upload or place again. Fill in ${usual.fill.join(", ")} in \`document\` (keep each signer's id: the form's places name them), then call propose_document with it.` }],
+              structuredContent: { usual: usual.key, name: usual.name, document },
+            };
+          }
           if (usual) {
             const to = fields?.to && typeof fields.to === "object" ? String((fields.to as Record<string, unknown>).name ?? "") : "";
             input = startFrom(usual, to);
@@ -1121,6 +1130,7 @@ export function createConnector(options: ConnectorOptions) {
           parts: ((startFrom(one).parts ?? []) as Record<string, unknown>[]).map((part) => String(part.title ?? part.text ?? part.ask ?? part.kind).slice(0, 60)),
           learned: one.learned,
           changedByHand: one.tweaked,
+          ...(one.form ? { onForm: one.form.name ?? "an uploaded form", signers: one.form.signers } : {}),
         }));
         return {
           content: [{ type: "text", text: usuals.length ? `${usuals.length} usual${usuals.length === 1 ? "" : "s"}: ${usuals.map((one) => `"${one.name}" (sent ${one.sent} times)`).join(", ")}. Start one with start_draft and \`usual\`.` : "No usuals yet: two agreements that read alike become one." }],

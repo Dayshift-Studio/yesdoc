@@ -2557,3 +2557,56 @@ test("what a business sends twice becomes its usual: the next one starts from it
   // Opening it again goes back to the same draft.
   assert.equal((await post("/business/usual", { key, do: "change" }, "business")).headers.get("location"), `/business/build/${tweakId}`);
 });
+
+test("a form sent twice becomes a usual: the next one keeps its pages and places, and only the people are asked for", async (t) => {
+  const { sampleForm } = await import("../../../packages/core/test/form-fixture.ts");
+  const original = await sampleForm();
+  const files = (async () => new Response(Buffer.from(original), { status: 200, headers: { "content-type": "application/pdf" } })) as typeof fetch;
+  const { base, get, post, signIn } = await start(t, { fetch: files });
+  const tool = async (name: string, args: unknown = {}) => {
+    const response = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
+    return ((await response.json()) as any).result;
+  };
+  const up = await tool("upload_form", { file: { download_url: "https://files.example.com/abc", file_id: "file-1" } });
+  const { pdf, spots } = up.structuredContent;
+  const sigs = spots.filter((spot: any) => spot.kind === "signature" && spot.page === 2);
+  const pick = ({ page, x, y, w, h }: any) => ({ page, x, y, w, h });
+  const places = [{ signer: "seller", kind: "signature", ...pick(sigs[0]) }];
+  const listing = async (who: string, email: string, title: string) => {
+    const proposed = await tool("propose_document", {
+      document: { yesdoc: 1, title, from: { name: "Northwind Realty" }, to: { name: who }, date: "2026-12-01", currency: "CAD", parts: [{ kind: "text", id: "what", text: `${who} lists with Northwind Realty for 90 days.` }], signers: [{ id: "seller", name: who, email }], form: { pdf, name: "Exclusive Seller Listing Agreement", places } },
+    });
+    assert.equal(proposed.isError, undefined, proposed.content[0].text);
+    const sent = await tool("send_document", { proposalId: proposed.structuredContent.proposalId, to: [email], totalCents: 0 });
+    assert.equal(sent.isError, undefined, sent.content[0].text);
+  };
+  await listing("Pat Olson", "pat@example.com", "Listing agreement, 40 Sample Avenue");
+  await listing("Dana Wu", "dana@example.com", "Listing - 12 Elm Street");
+  const [usual] = (await tool("list_usuals")).structuredContent.usuals;
+  assert.equal(usual.onForm, "Exclusive Seller Listing Agreement");
+  assert.deepEqual(usual.signers, ["seller"]);
+
+  // From the agent: the document as it goes, on the form with its places, for propose_document.
+  const started = await tool("start_draft", { usual: "listing for Sam Lee", fields: { to: { name: "Sam Lee" } } });
+  assert.equal(started.isError, undefined, started.content[0].text);
+  assert.match(started.content[0].text, /signed on their uploaded form "Exclusive Seller Listing Agreement"/);
+  const document = started.structuredContent.document;
+  assert.deepEqual(document.form.places, places);
+  assert.match(JSON.stringify(document.parts), /Sam Lee lists with Northwind Realty/);
+  document.signers = [{ id: "seller", name: "Sam Lee", email: "sam@example.com" }];
+  assert.equal((await tool("propose_document", { document })).isError, undefined);
+
+  // On the site: one press, the people, then the review page with the form.
+  await signIn();
+  const page = await (await get("/business/usual", "business")).text();
+  assert.match(page, /Signed on your form <strong>Exclusive Seller Listing Agreement<\/strong>/);
+  assert.doesNotMatch(page, /Change it/);
+  const opened = await (await post("/business/build", { usual: usual.usual }, "business")).text();
+  assert.match(opened, /Say who it's for and who signs/);
+  assert.match((await (await post("/business/usual", { key: usual.usual, do: "send", to: "Ana Diaz" }, "business")).text()), /Fill in who it(&#39;|&#x27;|')s for/);
+  const sent = await post("/business/usual", { key: usual.usual, do: "send", to: "Ana Diaz", "name-seller": "Ana Diaz", "email-seller": "ana@example.com" }, "business");
+  assert.equal(sent.status, 303);
+  const review = await (await get(sent.headers.get("location")!, "business")).text();
+  assert.match(review, /The form they sign/);
+  assert.match(review, /Ana Diaz lists with Northwind Realty/);
+});

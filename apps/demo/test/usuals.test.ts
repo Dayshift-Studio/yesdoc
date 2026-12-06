@@ -162,3 +162,23 @@ test("agreements sent the same day count in the order they were sent", () => {
   assert.match(JSON.stringify(usual.input), /90 days/);
   assert.ok(usual.learned.some((line) => line.includes("is now $3,000.00, was $2,800.00")), usual.learned.join(" | "));
 });
+
+test("the same form sent twice is a usual, named by the form when the titles differ, signed where most recent sends had it", () => {
+  const form = (n: number, client: string, x: number): Sent => {
+    const doc: Doc = {
+      yesdoc: 1, id: `f${n}`, title: ["", "Listing, 40 Sample Avenue", `Seller agreement - ${client}`, `Exclusive listing for ${client}`][n]!, from: FROM, to: { name: client }, date: `2026-0${n}-01`, currency: "CAD",
+      parts: [{ kind: "text", id: "what", text: `${client} lists with us for 90 days.` }],
+      signers: [{ id: "seller", name: client, email: "s@example.com" }],
+      form: { pdf: "a".repeat(64), name: "Exclusive Seller Listing Agreement", places: [{ signer: "seller", kind: "signature", page: 2, x, y: 100, w: 200, h: 20 }] },
+    };
+    return { docId: `doc-f${n}`, doc };
+  };
+  const [usual] = learnUsuals([form(1, "Pat Olson", 50), form(2, "Dana Wu", 60), form(3, "Sam Lee", 60)]);
+  assert.equal(usual!.name, "Exclusive Seller Listing Agreement");
+  assert.deepEqual(usual!.form?.signers, ["seller"]);
+  assert.equal(usual!.form?.places[0]!.x, 60);
+  const input = startFrom(usual!, "Ana Diaz");
+  assert.equal(input.form?.pdf, "a".repeat(64));
+  assert.match(JSON.stringify(input.parts), /Ana Diaz lists with us/);
+  assert.equal(matchUsual([usual!], "a seller listing for Ana")?.key, usual!.key);
+});
