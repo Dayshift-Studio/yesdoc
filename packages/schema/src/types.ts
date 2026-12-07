@@ -113,22 +113,17 @@ export type Doc = {
    * pages. The parts then say what the form agrees to and what comes next;
    * the form's pages are what is signed. */
   form?: Form;
-  /** Who may sign. "person" (the default) means only the signer, with the
-   * code emailed to them. "person_or_agent" also lets the signer's own agent
-   * sign, within a standing permission the signer signed beforehand. The
-   * signer can always sign themselves. Uploaded forms and documents with
-   * more than one signer are person-only. */
+  /** Always "person": people sign for themselves, with a code emailed to
+   * them. Agents read, ask and propose; they never sign. Kept only so
+   * documents that still say it stay valid. */
   whoMaySign?: WhoMaySign;
-  /** With "person_or_agent": hours after an agent signs during which the
-   * signer can undo it (1 to 168). Without it, an agent's signature stands. */
-  agentUndoHours?: number;
   /** The sender's look (logo, colours, type), as YesDoc keeps it: the SHA-256
    * of the brand it was sent with. Set by YesDoc, never by an agent: it only
    * styles the letterhead and buttons, never what the agreement says. */
   brand?: string;
 };
 
-export type WhoMaySign = "person" | "person_or_agent";
+export type WhoMaySign = "person";
 
 /** What a signer puts at a place on the form. */
 export type PlaceKind = "signature" | "initials" | "date" | "name";

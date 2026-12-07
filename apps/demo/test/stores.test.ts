@@ -12,8 +12,6 @@ import { holdsOAuth } from "./oauth-store.ts";
 import { memoryProposals, sqliteProposals, type Proposal, type Proposals } from "../src/proposals.ts";
 import { memoryDrafts, sqliteDrafts } from "../src/drafts.ts";
 import { holdsDrafts } from "./drafts-store.ts";
-import { memoryPermissions, sqlitePermissions } from "../src/permissions.ts";
-import { holdsPermissions } from "./permissions-store.ts";
 import { holdsDesk } from "./desk-store.ts";
 import { memoryDesk, sqliteDesk } from "../src/desk.ts";
 
@@ -120,8 +118,6 @@ for (const [name, make] of oauthKinds) {
   test(`${name}: OAuth codes and refresh tokens work once, and a grant ends for its own business only`, () => holdsOAuth(make()));
 }
 
-test("memory: standing permissions are kept, activated once, and their limits reserved in one step", () => holdsPermissions(memoryPermissions()));
-test("sqlite: standing permissions are kept, activated once, and their limits reserved in one step", () => holdsPermissions(sqlitePermissions(new DatabaseSync(":memory:"))));
 
 test("a desk keeps what was sent to each person and their questions, memory and SQLite alike", async () => {
   await holdsDesk(memoryDesk());

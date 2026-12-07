@@ -1778,7 +1778,7 @@ test("a realtor's form: the assistant uploads the PDF from the chat, proposes wh
 });
 
 test("signing evidence reflects demo mode, timestamp configuration and assistant permissions", () => {
-  const facts = { publicUrl: "https://example.test", demo: true, connector: false, agentSigning: false, openSend: false };
+  const facts = { publicUrl: "https://example.test", demo: true, connector: false, openSend: false };
   const certificate = "a".repeat(64);
   const trust = trustPage(facts, {}, { certificate, selfMade: false, mailed: false, timestamped: true });
   assert.match(trust, /displays the one-time code on screen/);
@@ -1786,7 +1786,7 @@ test("signing evidence reflects demo mode, timestamp configuration and assistant
   assert.doesNotMatch(trust, /evidence of access to that inbox|attempts to email the PDF|standing permission|Adobe trusts/);
   assert.match(checkPage({ certificate, sealedBy: "this install", selfMade: false }).text, /reader applies its own certificate trust settings/);
   assert.doesNotMatch(termsPage(facts, {}), /direct a connected assistant|standing permission/);
-  assert.match(termsPage({ ...facts, connector: true, agentSigning: true }, {}), /signed a standing permission/);
+  assert.match(termsPage({ ...facts, connector: true }, {}), /It can't sign\. Every signature is made by the person/);
 });
 
 test("the privacy, terms and support pages, the reviewer's sign-in, and the ChatGPT domain check", async (t) => {

@@ -13,7 +13,6 @@
 //   YESDOC_MAIL_FROM, YESDOC_SMTP_URL / YESDOC_RESEND_API_KEY   the mailer (see the README)
 //   YESDOC_OPEN_SEND=1     take a first send with no account at POST /api/send; the sender confirms it by email
 //   YESDOC_DEMO_SHOW_CODE=1   demo mode: codes on screen, signatures that prove nothing
-//   YESDOC_AGENT_SIGNING=1    offer readers' agents signing within limits (off the main path for now)
 //   YESDOC_LISTEN=1           the /show screen can listen to the call (off the main path for now)
 
 import { randomBytes } from "node:crypto";
@@ -39,7 +38,6 @@ import { sqliteBrands } from "./src/brands.ts";
 import { sketcherFromEnv } from "./src/sketch.ts";
 import { sqliteReaderNotes } from "./src/notes.ts";
 import { sqliteDesk } from "./src/desk.ts";
-import { sqlitePermissions } from "./src/permissions.ts";
 import { plainReadMark, plainReaderFromEnv, sqlitePlainReads } from "./src/plain-read.ts";
 
 const env = process.env;
@@ -110,8 +108,7 @@ const app = createApp({
   desk: sqliteDesk(store.db),
   plainReader: plainReaderFromEnv(env),
   plainReads: reads,
-  permissions: sqlitePermissions(store.db),
-  hidden: { agentSigning: env.YESDOC_AGENT_SIGNING !== "1", listening: env.YESDOC_LISTEN !== "1" },
+  hidden: { listening: env.YESDOC_LISTEN !== "1" },
   publicUrl,
   connectorUrl: env.YESDOC_CONNECTOR_URL?.trim() || undefined,
   demo,

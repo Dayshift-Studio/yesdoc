@@ -532,22 +532,6 @@ export type SignatureMark = {
   proof: string;
   signedAt: string;
   mark: Mark;
-  /** Set when the signer's own agent signed for them under a standing permission. */
-  byAgent?: AgentMark;
-};
-
-/** What the certificate says about a signature an agent made. */
-export type AgentMark = {
-  /** The agent, as the person named it when they approved it. */
-  agent: string;
-  /** The person's permission: who signed it, when, and how it was confirmed. */
-  permission: string;
-  /** The limits, as the person signed them. */
-  limits: string[];
-  /** Each check that passed, a line each. */
-  checks: string[];
-  /** When the person can no longer undo it, if the sender allowed an undo. */
-  undoUntil?: string;
 };
 
 /** The neutral notes YesDoc wrote on the version, the same for both sides, as the signature page names them. */
@@ -606,20 +590,6 @@ export async function addSignaturePage(shown: Uint8Array, facts: SignatureFacts)
   };
   for (const one of facts.signatures) {
     room(pen, facts.signatures.length + (facts.waiting?.length ?? 0) > 1 ? 160 : 190);
-    if (one.byAgent) {
-      // No drawn mark: an agent has no hand. The page says who it acted for and on what authority.
-      text(pen, "Signed for", { size: 8, bold: true, color: SOFT });
-      text(pen, one.signerName, { size: 14, bold: true });
-      text(pen, `by their agent, ${one.byAgent.agent}, not by ${one.signerName} in person`, { gap: 6 });
-      fact("On the authority of", one.byAgent.permission);
-      fact("The limits they set", one.byAgent.limits.join(" "));
-      fact("Checked by yesdoc before signing", one.byAgent.checks.join(" "));
-      if (one.byAgent.undoUntil) fact("The signer can undo it until", one.byAgent.undoUntil);
-      fact("Confirmed by", one.proof);
-      fact("Signed at", one.signedAt);
-      pen.y -= 8;
-      continue;
-    }
     text(pen, "Signed by", { size: 8, bold: true, color: SOFT });
     text(pen, one.typedName, { size: 14, bold: true });
     if (one.typedName.trim().toLowerCase() !== one.signerName.trim().toLowerCase())

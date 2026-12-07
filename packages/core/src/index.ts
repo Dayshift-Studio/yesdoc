@@ -14,7 +14,6 @@ export * from "./model.ts";
 export * from "./obligations.ts";
 export * from "./parts.ts";
 export * from "./pdf.ts";
-export * from "./permission.ts";
 export * from "./seal-key.ts";
 export * from "./seal-kms.ts";
 export * from "./service.ts";

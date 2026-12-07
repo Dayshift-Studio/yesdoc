@@ -50,11 +50,6 @@ export type FrozenDoc = {
   /** Set when this version is a change order to a signed version: what it
    * changes, in sentences, so the pages the signer reads say it themselves. */
   change?: ChangeOrder;
-  /** Set when the sender lets the signer's own agent sign this version
-   * within a standing permission. Absent means a person signs. */
-  whoMaySign?: "person_or_agent";
-  /** Hours after an agent signs during which the signer can undo it. */
-  agentUndoHours?: number;
   /** The sender's look this version is drawn in (see Doc.brand). */
   brand?: string;
 };
@@ -204,7 +199,6 @@ function settle(doc: Doc, answers: Answers, n: number): ShownDoc {
     signers: doc.signers,
     ...(doc.form ? { form: doc.form } : {}),
     ...(doc.brand ? { brand: doc.brand } : {}),
-    ...(doc.whoMaySign === "person_or_agent" ? { whoMaySign: "person_or_agent" as const, ...(doc.agentUndoHours ? { agentUndoHours: doc.agentUndoHours } : {}) } : {}),
   };
 }
 

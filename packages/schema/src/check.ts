@@ -315,7 +315,7 @@ function whenShape(w: Walk, o: Rec, at: string) {
  * valid. Each problem says where it is and what to change. */
 export function check(value: unknown): Problem[] {
   const w = new Walk();
-  const doc = w.rec(value, "", "A document", ["yesdoc", "id", "title", "from", "to", "date", "currency", "parts", "signers"], ["tax", "form", "whoMaySign", "agentUndoHours", "brand"]);
+  const doc = w.rec(value, "", "A document", ["yesdoc", "id", "title", "from", "to", "date", "currency", "parts", "signers"], ["tax", "form", "whoMaySign", "brand"]);
   if (!doc) return w.problems;
   if (w.has(doc, "brand") && (typeof doc.brand !== "string" || !/^[0-9a-f]{64}$/.test(doc.brand)))
     w.say("brand", `"brand" is set by YesDoc from the sender's brand. Leave it out, or keep it as it was.`);
@@ -353,19 +353,9 @@ export function check(value: unknown): Problem[] {
     }
   }
   if (w.has(doc, "form")) form(w, doc.form, Array.isArray(doc.signers) ? doc.signers.map((one) => (one && typeof one === "object" ? (one as Rec).id : undefined)) : []);
-  if (w.has(doc, "whoMaySign")) {
-    if (doc.whoMaySign !== "person" && doc.whoMaySign !== "person_or_agent")
-      w.say("whoMaySign", `"whoMaySign" is "person" (only the signer, the default) or "person_or_agent" (the signer, or their own agent within a permission they signed).`);
-    else if (doc.whoMaySign === "person_or_agent") {
-      if (w.has(doc, "form")) w.say("whoMaySign", `An uploaded form is signed by a person. Leave "whoMaySign" out, or set it to "person".`);
-      if (Array.isArray(doc.signers) && doc.signers.length > 1) w.say("whoMaySign", `With more than one signer, each signs in person. Leave "whoMaySign" out, or set it to "person".`);
-    }
-  }
-  if (w.has(doc, "agentUndoHours")) {
-    if (doc.whoMaySign !== "person_or_agent") w.say("agentUndoHours", `"agentUndoHours" only applies when "whoMaySign" is "person_or_agent".`);
-    else if (!isInt(doc.agentUndoHours) || doc.agentUndoHours < 1 || doc.agentUndoHours > 168)
-      w.say("agentUndoHours", `"agentUndoHours" is how long the signer can undo their agent's signature: a whole number of hours from 1 to 168.`);
-  }
+  if (w.has(doc, "whoMaySign") && doc.whoMaySign !== "person")
+    w.say("whoMaySign", `People sign YesDoc agreements themselves; an agent can't sign for anyone. Leave "whoMaySign" out.`);
+
   if (w.has(doc, "parts")) {
     if (!Array.isArray(doc.parts) || doc.parts.length === 0 || doc.parts.length > 200)
       w.say("parts", `"parts" must be a list of 1 to 200 parts.`);

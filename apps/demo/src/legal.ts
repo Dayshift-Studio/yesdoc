@@ -97,7 +97,7 @@ export function termsPage(facts: SiteFacts, contact: Contact): string {
 
     <h2>Assistants</h2>
     <p>You decide when to send an agreement. You can review it and press Send on the page.${facts.connector ? " You can also direct a connected assistant to send it after it reads back the recipients and the total and you approve." : ""}</p>
-    ${facts.agentSigning ? html`<p>An assistant can sign only for a person who first signed a standing permission for it, only on agreements whose sender allows that, and only inside that permission's limits. The signing certificate names the assistant and the permission.</p>` : ""}
+    <p>An assistant can read an agreement, ask about it and propose changes. It can't sign. Every signature is made by the person, with a one-time code sent to them.</p>
 
     <h2>Your content</h2>
     <p>What you put into YesDoc stays yours. You let us store and show it to the people you send it to, as needed to run the service. How we handle it is in the <a href="/privacy">privacy policy</a>.</p>
@@ -155,7 +155,6 @@ export function trustPage(facts: SiteFacts, contact: Contact, seal: { certificat
     <p>Everyone uses the same agreement link. ${facts.demo
       ? "This demo displays the one-time code on screen. The signing certificate records that the code provides no evidence of who signed."
       : "Each person signs with a one-time code sent to the email address the sender specified for them. The code works only for that version. It is evidence of access to that inbox. YesDoc does not independently verify the person’s identity."}</p>
-    ${facts.agentSigning ? html`<p>If the sender allows an assistant to sign, the signer must first sign a standing permission. The certificate for an assistant’s signature names the assistant, identifies the permission and records the limits it used.</p>` : ""}
 
     <h2>What the audit log records</h2>
     <p>The log records when an agreement was sent, revised, frozen for signing and signed. Each entry includes the fingerprint of the previous entry. The signing certificate gives the log fingerprint immediately before the signature, the fingerprint of the frozen version and the fingerprint of its PDF before signing.</p>
