@@ -902,12 +902,21 @@ export function createConnector(options: ConnectorOptions) {
           if ("problems" in got) return fix(got.problems);
           input = got.draft;
         }
+        // Who it is from: as the business's last agreement said, unless the assistant says otherwise.
+        let fromLast = false;
+        if (!revises && !(input.from && typeof input.from === "object" && (input.from as { name?: unknown }).name)) {
+          const [last] = await docs.list(1, owner);
+          if (last) {
+            input = { ...input, from: (await service.doc(last)).doc.from };
+            fromLast = true;
+          }
+        }
         const draft: Draft = { id: randomBytes(16).toString("base64url"), owner, rev: 1, input, lit: [], answers: {}, at: now().toISOString(), ...(revises ? { revises } : {}), ...(usual ? { usual: { key: usual.key, name: usual.name } } : {}) };
         await drafts.add(draft);
         const fromUsual = usual
           ? `Started from their usual "${usual.name}", learned from the ${usual.count} they sent: its parts, prices and terms are in. Keep them; fill in only what is new: ${usual.fill.join(", ")}, and anything the person says is different this time. Once who it's for is set, their name goes where it says "${CLIENT_SHOWN}" by itself.${usual.learned.length ? ` It picked up from recent sends: ${usual.learned.join(" ")}` : ""}`
           : "";
-        return draftSaid(draft, `${revises ? `Started from "${revises.title}" as it reads now.` : usual ? fromUsual : "Started."} Give the person the live link to open beside the chat.${options.screens ? ` On a voice call, or where they can't click a link, ask them to open ${publicUrl.replace(/^https?:\/\//, "")}/show on a computer and read you the code there, then call show_on_screen.` : ""}`);
+        return draftSaid(draft, `${revises ? `Started from "${revises.title}" as it reads now.` : usual ? fromUsual : "Started."}${fromLast ? ` It is from ${input.from!.name}, as their last agreement was; change it with set_doc if not.` : ""} Give the person the live link to open beside the chat.${options.screens ? ` On a voice call, or where they can't click a link, ask them to open ${publicUrl.replace(/^https?:\/\//, "")}/show on a computer and read you the code there, then call show_on_screen.` : ""}`);
       }
       case "edit_draft": {
         const draft = await draftOf(args.draftId, owner);

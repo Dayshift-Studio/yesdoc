@@ -111,3 +111,11 @@ test("a draft with a gap, or with nothing priced, is not ready to propose", () =
     ["free"],
   );
 });
+
+test("a signer given without an id gets one from their name, never clashing", () => {
+  const got = ok({}, [{ op: "set_doc", fields: { signers: [{ name: "Sam Lee", email: "sam@example.com" }, { name: "Sam Lee", email: "sam2@example.com" }, { id: "jo", name: "Jo", email: "jo@example.com" }, { email: "x@example.com" }] } }]);
+  assert.deepEqual(
+    got.draft.signers!.map((one) => one.id),
+    ["sam-lee", "sam-lee-2", "jo", "signer-4"],
+  );
+});

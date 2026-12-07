@@ -1152,7 +1152,8 @@ export function createApp(options: AppOptions) {
           sentDocId: proposal.status === "sent" && (proposal.owner ?? OWNER) === ctx.account ? (proposal.sentDocId ?? proposal.docId) : undefined,
         }
       : undefined;
-    const status = views.draftStatus({ id: draft.id, rev: draft.rev, problems: shape.problems, proposalId: proposal?.id, framed: q.get("framed") === "1", send });
+    const to = (draft.input.signers ?? []).map((one) => one.name).filter(Boolean).join(" and ") || undefined;
+    const status = views.draftStatus({ id: draft.id, rev: draft.rev, problems: shape.problems, proposalId: proposal?.id, framed: q.get("framed") === "1", send, to });
     const state = { docId: id, rev: draft.rev, invoices: [] } as unknown as DocState;
     show(ctx, 200, {
       title: `${shape.doc.title} (draft)`,
@@ -3189,6 +3190,16 @@ export function createApp(options: AppOptions) {
     if ((m = at(`/live/(${DOC_ID})/rev`)) && method === "GET") {
       const draft = await draftOf(m[1]!);
       return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ rev: draft.rev }));
+    }
+    // A finished draft is sent from the page it was built on: proposing here does what the assistant's
+    // propose_document would, then the proposal page sends it (asking for a code first if needed).
+    if ((m = at(`/live/(${DOC_ID})/propose`)) && method === "POST") {
+      await form(ctx);
+      const draft = await draftOf(m[1]!);
+      const reply = (await connector.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "propose_document", arguments: { draftId: draft.id } } }, draft.owner)) as { result?: { isError?: boolean; content?: { text: string }[]; structuredContent?: { proposalId?: string } } };
+      const proposalId = reply?.result?.structuredContent?.proposalId;
+      if (reply?.result?.isError || !proposalId) throw new HttpError(400, reply?.result?.content?.[0]?.text ?? "It couldn't be got ready to send.");
+      return redirect(ctx, `/business/proposed/${proposalId}`);
     }
     if ((m = at(`/live/(${DOC_ID})/tried`)) && method === "POST") {
       const draft = await draftOf(m[1]!);
