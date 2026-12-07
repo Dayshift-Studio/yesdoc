@@ -49,3 +49,50 @@ if (menu) {
     }
   });
 }
+
+// The emailed code. However it arrives (typed, pasted on its own or with the
+// email's words around it, or filled in by the phone from Mail), the box keeps
+// the six digits, and the sign-in carries on by itself once it has them.
+for (const box of document.querySelectorAll("input[data-code]")) {
+  let sent = false;
+  const tidy = () => {
+    const digits = box.value.replace(/\D/g, "");
+    // A pasted email holds other numbers too: take the first six-digit run.
+    const found = /(?:^|\D)(\d{3})[\s-]?(\d{3})(?!\d)/.exec(box.value);
+    const code = digits.length === 6 ? digits : found ? found[1] + found[2] : digits.slice(0, 6);
+    if (box.value !== code) box.value = code;
+    if (code.length === 6 && box.hasAttribute("data-code-submit") && !sent) {
+      sent = true;
+      box.form?.requestSubmit();
+    }
+  };
+  box.addEventListener("input", tidy);
+  box.addEventListener("paste", () => setTimeout(tidy, 0));
+  box.form?.addEventListener("submit", () => (sent = true));
+  window.addEventListener("pageshow", () => (sent = false));
+  if (box.value) tidy();
+}
+
+// Waiting for the code: opening the email's link in another tab of this
+// browser signs this one in too, so the person carries on where they were.
+const waiting = document.querySelector("form[data-wait-for-link]");
+if (waiting) {
+  const then = waiting.getAttribute("data-wait-for-link") || "/business";
+  const started = Date.now();
+  let timer = 0;
+  const check = async () => {
+    clearTimeout(timer);
+    if (Date.now() - started > 15 * 60_000) return;
+    try {
+      const response = await fetch("/business/signin/check", { cache: "no-store", credentials: "same-origin" });
+      if (response.ok && (await response.json()).signedIn) return location.assign(then);
+    } catch {
+      // Offline for a moment: try again shortly.
+    }
+    timer = setTimeout(check, document.hidden ? 6000 : 2500);
+  };
+  timer = setTimeout(check, 2500);
+  // Coming back to this tab after clicking the link: look at once.
+  document.addEventListener("visibilitychange", () => !document.hidden && check());
+  window.addEventListener("focus", check);
+}

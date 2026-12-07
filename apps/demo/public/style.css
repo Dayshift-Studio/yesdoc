@@ -257,6 +257,12 @@ fieldset.line .check { margin: 0 0 1.45rem; font-size: .9rem; }
 .pdf { width: 100%; height: min(75vh, 46rem); border: 1px solid var(--line); border-radius: 8px; background: #e9e6dd; }
 .code-field { max-width: 11rem; }
 .code-field input { font: 600 1.3rem ui-monospace, Menlo, Consolas, monospace; letter-spacing: .15em; }
+input.code-box { font: 600 1.45rem ui-monospace, Menlo, Consolas, monospace; letter-spacing: .3em; text-align: center; }
+input.code-box::placeholder { letter-spacing: .2em; opacity: .45; }
+input.code-box.complete { border-color: var(--yes, #1f7a4d); }
+.remember { display: flex; gap: .5rem; align-items: flex-start; margin: -.4rem 0 1rem; font-size: .88rem; color: var(--soft); }
+.not-me { display: flex; flex-wrap: wrap; gap: .2rem 1.2rem; margin-top: .4rem; font-size: .9rem; }
+.not-me form { margin: 0; }
 .pad {
   width: 100%;
   aspect-ratio: 10 / 3;

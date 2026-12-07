@@ -334,6 +334,10 @@ export function signIn(
     connecting?: { name: string; backTo: string };
     /** On the way to sending an agreement. */
     sending?: boolean;
+    /** The address this browser last signed in with, offered again. */
+    lastEmail?: string;
+    /** Where the waiting page goes once this browser is signed in (by the email's link, in another tab). */
+    then?: string;
   } = {},
 ): Html {
   const c = options.connecting;
@@ -347,19 +351,19 @@ export function signIn(
   if (options.byEmail && options.sentTo)
     return html`<section class="card narrow auth">
       <h1>${heading}</h1>
-      <p class="sub">We emailed a 6-digit code to <strong>${options.sentTo}</strong>. Type it here: this page carries on from where you were.</p>
+      <p class="sub">We emailed a 6-digit code to <strong>${options.sentTo}</strong>. Paste or type it here, or open the link in the email: either way this page carries on from where you were.</p>
       ${notice("error", options.error)}
       ${options.demoCode ? html`<p class="notice info">Demo mode shows the code here instead of emailing it: <strong>${options.demoCode}</strong> (or <a href="${options.demoLink}">the link</a>).</p>` : ""}
-      <form method="post" action="/business/signin">
+      <form method="post" action="/business/signin" data-code-form data-wait-for-link="${options.then ?? "/business"}">
         <input type="hidden" name="email" value="${options.sentTo}">
         ${allowing}
-        <label class="field"><span>Code</span><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="9" required autofocus placeholder="123 456"></label>
+        <label class="field"><span>Code</span><input class="code-box" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="64" required autofocus placeholder="123 456" data-code ${c ? "" : "data-code-submit"}></label>
         ${c ? html`<p class="hint">Continuing allows ${c.name} and sends you back to <strong>${c.backTo}</strong>. Only continue if you started this from your own assistant. You can disconnect it from your Account page at any time.</p>` : ""}
         <p><button class="wide">${c ? html`Connect ${c.name}` : "Continue"}</button></p>
       </form>
       <form method="post" action="/business/signin" class="quiet-form">
         <input type="hidden" name="email" value="${options.sentTo}">
-        <p class="hint">No email? Check spam, or <button class="link">send a new code</button>. The email also has a link that signs in wherever you open it.</p>
+        <p class="hint">No email? Check spam, or <button class="link">send a new code</button>.</p>
       </form>
     </section>`;
   return html`<section class="card narrow auth">
@@ -369,7 +373,7 @@ export function signIn(
     ${
       options.byEmail
         ? html`<form method="post" action="/business/signin">
-            <label class="field"><span>Your email</span><input name="email" type="email" autocomplete="email" required autofocus></label>
+            <label class="field"><span>Your email</span><input name="email" type="email" autocomplete="email" value="${options.lastEmail ?? ""}" required autofocus></label>
             <p class="hint">We email you a 6-digit code to type here.</p>
             <p><button class="wide">Email me a code</button></p>
           </form>
@@ -1818,6 +1822,8 @@ export function signPage(options: {
   plainRead?: string;
   /** For a change order: what it changes, so each change is marked where it is. */
   changes?: Change[];
+  /** A signer still to sign whose email this browser confirmed with a code before: they sign without a new one. */
+  remembered?: { signer: string; on: string };
 }): Html {
   const { frozen, state } = options;
   const id = state.docId;
@@ -1833,6 +1839,8 @@ export function signPage(options: {
   // step. Codes from before multiple signers were supported have no signer id.
   const challengeId = codedSigner || (!coded && frozen.signers.length === 1) ? options.challengeId : undefined;
   const to = maskEmail(signer?.email ?? "");
+  // No code in hand and this device already confirmed a signer still to sign.
+  const known = !challengeId && options.remembered ? pending.find((one) => one.id === options.remembered!.signer) : undefined;
   const several = frozen.signers.length > 1;
   const pdf = `/d/${id}/v/${n}.pdf`;
   const order = frozen.change;
@@ -1874,7 +1882,7 @@ export function signPage(options: {
               <form method="post" action="/d/${id}/code"><input type="hidden" name="n" value="${n}">${signer ? html`<input type="hidden" name="signer" value="${signer.id}">` : ""}<button class="link">Send a new code</button></form>
               <form method="post" action="/d/${id}/sign" id="sign-form">
                 <input type="hidden" name="challenge" value="${challengeId}">
-                <label class="field code-field"><span>Code</span><input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,8}" maxlength="8" required></label>
+                <label class="field code-field"><span>Code</span><input class="code-box" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="64" required placeholder="123 456" data-code></label>
                 <label class="field"><span>Your full name</span><input name="name" autocomplete="name" value="${options.typedName ?? ""}" maxlength="200" required></label>
                 <div class="field">
                   <span id="pad-label">Draw your signature</span>
@@ -1885,8 +1893,29 @@ export function signPage(options: {
                   <p><button type="button" class="link" data-clear>Clear and draw again</button></p>
                 </div>
                 <label class="check agree"><input type="checkbox" name="agree" value="1" required> <span>${options.consent}</span></label>
+                <label class="check remember"><input type="checkbox" name="remember" value="1" checked><input type="hidden" name="remember" value="0"> <span>Remember me on this device for 30 days, so next time I sign without a code</span></label>
                 <p><button>${order ? `Sign change order ${order.k}` : "Sign"}</button></p>
               </form>`
+          : known
+            ? html`<p>Signing as <strong>${known.name}</strong>. You confirmed <strong>${maskEmail(known.email)}</strong> with a code on this device on ${options.remembered!.on}, so no new code is needed.</p>
+              <form method="post" action="/d/${id}/sign" id="sign-form">
+                <input type="hidden" name="remembered" value="1"><input type="hidden" name="signer" value="${known.id}">
+                <label class="field"><span>Your full name</span><input name="name" autocomplete="name" value="${options.typedName ?? known.name}" maxlength="200" required></label>
+                <div class="field">
+                  <span id="pad-label">Draw your signature</span>
+                  <canvas class="pad" width="1000" height="300" data-pad aria-labelledby="pad-label" aria-describedby="pad-warning" tabindex="0"></canvas>
+                  <p class="problem" id="pad-warning" role="alert" hidden>Draw your signature in the box before signing.</p>
+                  <input type="hidden" name="mark" value="${options.mark ?? ""}">
+                  <noscript><p class="notice error">Drawing a signature needs JavaScript. Turn it on to sign.</p></noscript>
+                  <p><button type="button" class="link" data-clear>Clear and draw again</button></p>
+                </div>
+                <label class="check agree"><input type="checkbox" name="agree" value="1" required> <span>${options.consent}</span></label>
+                <p><button>${order ? `Sign change order ${order.k}` : "Sign"}</button></p>
+              </form>
+              <div class="not-me">
+                <form method="post" action="/d/${id}/code"><input type="hidden" name="n" value="${n}"><input type="hidden" name="signer" value="${known.id}"><button class="link">Send me a code instead</button></form>
+                <form method="post" action="/d/${id}/forget"><button class="link">Not ${known.name}? Forget this device</button></form>
+              </div>`
           : signer
             ? html`<p>To sign, we send a one-time code to <strong>${to}</strong>, the address ${frozen.from.name} set for ${signer.name}. You type it here with your name and draw your signature.</p>
               <form method="post" action="/d/${id}/code"><input type="hidden" name="n" value="${n}"><input type="hidden" name="signer" value="${signer.id}"><button>Send me a code</button></form>`

@@ -125,12 +125,12 @@ export async function recordOf(docId: string, lines: LogLine[], check: LogCheck,
         entries.push({ ...base, says: "A wrong code was typed" });
         break;
       case "signature":
-        entries.push({ ...base, n: num("n"), fingerprint: text("fingerprint"), sealed: text("sealed"), says: `Signed as "${text("typedName")}"; others still to sign` });
+        entries.push({ ...base, n: num("n"), fingerprint: text("fingerprint"), sealed: text("sealed"), says: `Signed as "${text("typedName")}"${how(d)}; others still to sign` });
         break;
       case "signed":
         signedDraft = (frozenRev !== undefined ? revs.get(frozenRev) : undefined) ?? inForce;
         signed = { n: num("n")!, fingerprint: text("fingerprint"), sealed: text("sealed"), at: line.at };
-        entries.push({ ...base, n: num("n"), fingerprint: text("fingerprint"), sealed: text("sealed"), says: `${d.change ? `Change order ${d.change} signed` : "Signed"} as "${text("typedName")}": version ${num("n")} sealed` });
+        entries.push({ ...base, n: num("n"), fingerprint: text("fingerprint"), sealed: text("sealed"), says: `${d.change ? `Change order ${d.change} signed` : "Signed"} as "${text("typedName")}"${how(d)}: version ${num("n")} sealed` });
         break;
       case "agent.undone":
         // Retired signing-within-limits: kept so old history reads true.
@@ -158,4 +158,11 @@ export async function recordOf(docId: string, lines: LogLine[], check: LogCheck,
     }
   }
   return { docId, intact: check.ok, head: check.ok ? check.head : "", entries, ...(signed ? { signed } : {}) };
+}
+
+/** How the signer's email was confirmed, when it was not a code sent for this signature. */
+function how(d: Record<string, unknown>): string {
+  const confirmed = d.confirmed as { at?: unknown } | undefined;
+  if (!confirmed || typeof confirmed.at !== "string") return "";
+  return `, email confirmed by a code in this browser on ${confirmed.at.slice(0, 10)}`;
 }

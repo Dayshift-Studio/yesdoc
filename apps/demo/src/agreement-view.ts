@@ -943,7 +943,16 @@ const SCRIPT = `
       code.inputMode = "numeric";
       code.autocomplete = "one-time-code";
       code.maxLength = 12;
-      code.addEventListener("input", function () { signing.code = code.value; });
+      // However the code arrives (typed, pasted with the email's words, filled from Mail), keep the six digits.
+      function tidy() {
+        var digits = code.value.replace(/\\D/g, "");
+        var found = /(?:^|\\D)(\\d{3})[\\s-]?(\\d{3})(?!\\d)/.exec(code.value);
+        var six = digits.length === 6 ? digits : found ? found[1] + found[2] : digits.slice(0, 6);
+        if (code.value !== six) code.value = six;
+        signing.code = six;
+      }
+      code.addEventListener("input", tidy);
+      code.addEventListener("paste", function () { setTimeout(tidy, 0); });
       into.appendChild(code);
     }
     if (demoMode) {

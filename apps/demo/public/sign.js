@@ -111,3 +111,18 @@ for (const form of document.querySelectorAll("#sign form")) {
     submit.textContent = label;
   });
 }
+
+// The emailed code: however it arrives (typed, pasted with the email's words
+// around it, or filled in from Mail), the box keeps just the six digits.
+// Signing still waits for the Sign press: that press is the signature.
+for (const box of document.querySelectorAll("input[data-code]")) {
+  const tidy = () => {
+    const digits = box.value.replace(/\D/g, "");
+    const found = /(?:^|\D)(\d{3})[\s-]?(\d{3})(?!\d)/.exec(box.value);
+    const code = digits.length === 6 ? digits : found ? found[1] + found[2] : digits.slice(0, 6);
+    if (box.value !== code) box.value = code;
+    box.classList.toggle("complete", code.length === 6);
+  };
+  box.addEventListener("input", tidy);
+  box.addEventListener("paste", () => setTimeout(tidy, 0));
+}
