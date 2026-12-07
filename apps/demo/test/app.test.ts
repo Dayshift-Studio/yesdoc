@@ -1424,6 +1424,12 @@ test("people's links move to the public address while connectors keep theirs", a
   const answer = (await sent.json()) as { page: string };
   assert.equal(sent.status, 201, JSON.stringify(answer));
   assert.ok(answer.page.startsWith(`${base}/d/`));
+
+  // What the reader's connector tells an assistant names the connector's address too.
+  const read = await json("/mcp/reader", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_agreement", arguments: { link: answer.page } } });
+  const said = await read.text();
+  assert.ok(said.includes(`${connectorUrl}/mcp/reader`), said.slice(0, 400));
+  assert.ok(!said.includes(`${base}/mcp`));
 });
 
 test("an assistant connects by OAuth and then speaks for the business that allowed it", async (t) => {
