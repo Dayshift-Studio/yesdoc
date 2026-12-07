@@ -290,18 +290,57 @@ export function createApp(options: AppOptions) {
   const sealedBy = options.sealedBy ?? "this YesDoc install";
   // A session is the account, when it runs out, and a signature over both
   // made with a key only this install has. Nothing is kept on the server.
-  const SESSION_MS = 30 * 24 * HOUR;
+  // It lasts 90 days and renews, at most once a day, whenever it is used, so
+  // someone who uses YesDoc is not asked for a code again.
+  const SESSION_MS = 90 * 24 * HOUR;
   const sessionKey = createHmac("sha256", options.businessKey).update("yesdoc-business-session").digest();
   const signed = (account: string, until: number) => createHmac("sha256", sessionKey).update(`${account}.${until}`).digest("hex");
   const sessionCookie = (account: string) => {
     const until = now().getTime() + SESSION_MS;
     return { "Set-Cookie": `${cookieName}=${account}.${until}.${signed(account, until)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MS / 1000}${secure ? "; Secure" : ""}` };
   };
-  /** The account a request's cookie signs in, if it holds. */
-  function accountOf(req: IncomingMessage): string | undefined {
+  /** The account a request's cookie signs in, if it holds, and when it runs out. */
+  function sessionOf(req: IncomingMessage): { account: string; until: number } | undefined {
     const cookie = new RegExp(`(?:^|;\\s*)(?:__Host-)?${COOKIE}=([A-Za-z0-9_-]{1,40})\\.(\\d{1,15})\\.([0-9a-f]{64})`).exec(String(req.headers.cookie ?? ""));
     if (!cookie || Number(cookie[2]) < now().getTime() || !same(cookie[3]!, signed(cookie[1]!, Number(cookie[2])))) return undefined;
-    return cookie[1];
+    return { account: cookie[1]!, until: Number(cookie[2]) };
+  }
+  const accountOf = (req: IncomingMessage) => sessionOf(req)?.account;
+  // The address someone last signed in with, kept in their browser so the
+  // sign-in page can offer it. Not a session: it signs nobody in.
+  const EMAIL = "yesdoc_email";
+  const emailCookie = (email: string) => `${EMAIL}=${email ? encodeURIComponent(email) : ""}; Path=/business; HttpOnly; SameSite=Lax; Max-Age=${email ? 31536000 : 0}${secure ? "; Secure" : ""}`;
+  function lastEmailOf(req: IncomingMessage): string {
+    const kept = new RegExp(`(?:^|;\\s*)${EMAIL}=([^;]{1,400})`).exec(String(req.headers.cookie ?? ""))?.[1];
+    try {
+      const email = decodeURIComponent(kept ?? "");
+      return /^[^\s@<>"]{1,64}@[^\s@<>"]{1,190}\.[^\s@<>"]{2,}$/.test(email) ? email : "";
+    } catch {
+      return "";
+    }
+  }
+
+  // A signer who confirmed their email with a code is remembered in this
+  // browser for 30 days, so their next signature needs no new code. The
+  // cookie names the address, when and which code confirmed it, signed with
+  // a key only this install has. They still tick, type and draw to sign.
+  const SIGNER = "yesdoc_signer";
+  const SIGNER_MS = 30 * 24 * HOUR;
+  const signerKey = createHmac("sha256", options.businessKey).update("yesdoc-remembered-signer").digest();
+  const signerSig = (body: string) => createHmac("sha256", signerKey).update(body).digest("hex");
+  const signerCookie = (who?: { email: string; at: number; doc: string; challenge: string }) => {
+    if (!who) return `${SIGNER}=; Path=/d; HttpOnly; SameSite=Lax; Max-Age=0${secure ? "; Secure" : ""}`;
+    const body = `${Buffer.from(who.email).toString("base64url")}.${who.at}.${who.doc}.${who.challenge}`;
+    const left = Math.max(0, Math.floor((who.at + SIGNER_MS - now().getTime()) / 1000));
+    return `${SIGNER}=${body}.${signerSig(body)}; Path=/d; HttpOnly; SameSite=Lax; Max-Age=${left}${secure ? "; Secure" : ""}`;
+  };
+  function rememberedOf(req: IncomingMessage): { email: string; at: number; doc: string; challenge: string } | undefined {
+    const kept = new RegExp(`(?:^|;\\s*)${SIGNER}=([A-Za-z0-9_-]{1,400})\\.(\\d{1,15})\\.([A-Za-z0-9_-]{1,80})\\.([A-Za-z0-9_-]{1,80})\\.([0-9a-f]{64})`).exec(String(req.headers.cookie ?? ""));
+    if (!kept) return undefined;
+    const body = `${kept[1]}.${kept[2]}.${kept[3]}.${kept[4]}`;
+    const at = Number(kept[2]);
+    if (!same(kept[5]!, signerSig(body)) || at + SIGNER_MS < now().getTime() || at > now().getTime() + 60_000) return undefined;
+    return { email: Buffer.from(kept[1]!, "base64url").toString(), at, doc: kept[3]!, challenge: kept[4]! };
   }
   const assets = options.assets;
   const verify = assets ? Promise.resolve(new Map(Object.entries(assets.verify))) : verifyModules();
@@ -1418,7 +1457,7 @@ export function createApp(options: AppOptions) {
   async function signStep(
     ctx: Ctx,
     docId: string,
-    said: { error?: string; info?: string; challengeId?: string; typedName?: string; mark?: string } = {},
+    said: { error?: string; info?: string; challengeId?: string; typedName?: string; mark?: string; forget?: boolean } = {},
     status = 200,
   ) {
     const state = await service.state(docId);
@@ -1431,6 +1470,9 @@ export function createApp(options: AppOptions) {
     if (ctx.url.searchParams.has("one") && !said.info && !said.error && state.version.signatures.length)
       said = { ...said, info: `Signed. Thank you. ${waiting.map((one) => one.name).join(" and ")} still ${waiting.length === 1 ? "signs" : "sign"} on this same link, with a code sent to their own address.` };
     const demo = challengeId ? demoCodes.get(challengeId) : undefined;
+    // Someone this browser already confirmed, still to sign here, signs without a new code.
+    const known = said.forget || challengeId ? undefined : rememberedOf(ctx.req);
+    const knownAs = known ? waiting.filter((one) => one.email.trim().toLowerCase() === known.email.toLowerCase()) : [];
     const current = await service.doc(docId);
     const noted = await readerNotes.shown(docId, notesKey(ctx), current.doc, current.state.rev);
     show(ctx, status, {
@@ -1444,6 +1486,7 @@ export function createApp(options: AppOptions) {
         consent: consent(frozen),
         challengeId,
         demoCode: demo && demo.until > now().getTime() ? demo.code : undefined,
+        remembered: known && knownAs.length === 1 ? { signer: knownAs[0]!.id, on: new Date(known.at).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" }) } : undefined,
         typedName: said.typedName,
         mark: said.mark,
         error: said.error,
@@ -1981,24 +2024,44 @@ export function createApp(options: AppOptions) {
       mark = undefined;
     }
     let waiting: { id: string; name: string }[] = [];
+    let remember: string | undefined;
+    // Their email was confirmed by a code in this browser before: no new code.
+    const known = body.get("remembered") === "1" ? rememberedOf(ctx.req) : undefined;
     try {
-      ({ waiting } = await service.sign(docId, {
-        challengeId,
-        code: (body.get("code") ?? "").replace(/\s+/g, ""),
-        typedName,
-        mark,
-        agree: body.get("agree") === "1",
-        client: clientOf(ctx.req),
-      }));
+      if (body.get("remembered") === "1") {
+        if (!known) return signStep(ctx, docId, { error: "Confirm your email with a code to sign.", typedName, mark: mark ? drawn : undefined, forget: true }, 400);
+        ({ waiting } = await service.signConfirmed(docId, {
+          signerId: body.get("signer") || undefined,
+          typedName,
+          mark,
+          agree: body.get("agree") === "1",
+          client: clientOf(ctx.req),
+          confirmed: { email: known.email, at: new Date(known.at).toISOString(), doc: known.doc, challenge: known.challenge },
+        }));
+      } else {
+        const done = await service.sign(docId, {
+          challengeId,
+          code: (body.get("code") ?? "").replace(/[^0-9]/g, ""),
+          typedName,
+          mark,
+          agree: body.get("agree") === "1",
+          client: clientOf(ctx.req),
+        });
+        waiting = done.waiting;
+        // Remembered in this browser for 30 days, unless they asked not to be.
+        if (!options.demo && body.get("remember") !== "0") remember = signerCookie({ email: done.signer.email, at: now().getTime(), doc: docId, challenge: challengeId });
+      }
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
+      if (problem.code === "not_confirmed") return signStep(ctx, docId, { error: problem.message, typedName, mark: mark ? drawn : undefined, forget: true }, 400);
       // A code that can no longer be used: back to "Get your code".
       const spent = ["code_missing", "code_expired", "code_used", "code_locked", "code_superseded", "code_unavailable"].includes(problem.code);
       const error = problem.code === "bad_mark" ? "Draw your signature in the box before signing." : problem.message;
       return signStep(ctx, docId, { error, challengeId: spent ? "" : challengeId, typedName, mark: mark ? drawn : undefined }, 400);
     }
-    if (waiting.length) return redirect(ctx, `/d/${docId}?one=1#sign`);
-    redirect(ctx, `/d/${docId}?signed=1`);
+    const kept: Record<string, string> = remember ? { "Set-Cookie": remember } : {};
+    if (waiting.length) return redirect(ctx, `/d/${docId}?one=1#sign`, kept);
+    redirect(ctx, `/d/${docId}?signed=1`, kept);
   }
 
   // The business side.
@@ -2547,11 +2610,12 @@ export function createApp(options: AppOptions) {
   }
   /** Signs in and goes on to where they were headed. `allowing`: they signed in on a page that
    * named the assistant asking to connect and said signing in allows it, so it is allowed. */
-  async function signedInAs(ctx: Ctx, account: string, allowing = false) {
+  async function signedInAs(ctx: Ctx, account: string, allowing = false, email = "") {
     const next = nextOf(ctx);
     await adoptGuest(next, account);
-    if (!next) return redirect(ctx, "/business", sessionCookie(account));
-    const cookies = { "Set-Cookie": [sessionCookie(account)["Set-Cookie"], nextCookie("")] };
+    const kept = email ? [emailCookie(email)] : [];
+    if (!next) return redirect(ctx, "/business", { "Set-Cookie": [sessionCookie(account)["Set-Cookie"], ...kept] });
+    const cookies = { "Set-Cookie": [sessionCookie(account)["Set-Cookie"], nextCookie(""), ...kept] };
     const connecting = allowing ? await connectingOf(ctx) : undefined;
     if (connecting && oauth) return leaveFor(ctx, await oauth.approve(connecting, account), connecting.client.name, cookies);
     redirect(ctx, next, cookies);
@@ -2649,6 +2713,9 @@ export function createApp(options: AppOptions) {
           byEmail: Boolean(options.accounts),
           connecting: connecting && { name: connecting.client.name, backTo: new URL(connecting.redirectUri).host },
           sending: headedTo.startsWith("/business/proposed/") || headedTo.startsWith("/live/"),
+          lastEmail: lastEmailOf(ctx.req),
+          // Where the waiting page goes once the email's link signs this browser in.
+          then: headedTo || "/business",
         }),
       },
     );
@@ -2682,7 +2749,8 @@ export function createApp(options: AppOptions) {
     const accounts = options.accounts;
     if (!accounts) throw new HttpError(404, "There is no such page.");
     const email = normalEmail(typed);
-    const digits = code.replace(/[\s-]/g, "");
+    // A pasted "123 456", "123-456" or "Your code is 123456" all read as the six digits.
+    const digits = code.replace(/\D/g, "");
     if (!/^\d{6}$/.test(digits)) return signInPage(ctx, 400, { sentTo: email, error: "The code is the 6 digits in the email." });
     const at = now().toISOString();
     if (!(await accounts.useCode(email, codeHash(email, digits), at))) {
@@ -2691,7 +2759,7 @@ export function createApp(options: AppOptions) {
     }
     const account = await accounts.ensure({ id: randomBytes(16).toString("base64url"), email, createdAt: at });
     if (account.createdAt === at) await autoBrand(account.id, email);
-    return signedInAs(ctx, account.id, allowing);
+    return signedInAs(ctx, account.id, allowing, email);
   }
 
   /** Emails a sign-in code, and a link for the same thing. The page says the same whether or not the address has an account. */
@@ -2752,7 +2820,7 @@ export function createApp(options: AppOptions) {
     if (!email) return gone();
     const account = await accounts.ensure({ id: randomBytes(16).toString("base64url"), email, createdAt: at });
     if (account.createdAt === at) await autoBrand(account.id, email);
-    signedInAs(ctx, account.id);
+    signedInAs(ctx, account.id, false, email);
   }
 
   // For agents: what this install is, the schema, and a send with no account.
@@ -3167,6 +3235,10 @@ export function createApp(options: AppOptions) {
     if ((m = at(`/d/(${DOC_ID})/sign`))) return method === "GET" ? signStep(ctx, m[1]!) : signNow(ctx, m[1]!);
     if ((m = at(`/d/(${DOC_ID})/freeze`)) && method === "POST") return freezeStep(ctx, m[1]!);
     if ((m = at(`/d/(${DOC_ID})/code`)) && method === "POST") return codeStep(ctx, m[1]!);
+    if ((m = at(`/d/(${DOC_ID})/forget`)) && method === "POST") {
+      await form(ctx);
+      return redirect(ctx, `/d/${m[1]}#sign`, { "Set-Cookie": signerCookie() });
+    }
     if ((m = at(`/d/(${DOC_ID})/form\\.pdf`)) && method === "GET") {
       const { doc } = await service.doc(m[1]!);
       if (!doc.form) throw new HttpError(404, "This document is not signed on an uploaded form.");
@@ -3241,6 +3313,11 @@ export function createApp(options: AppOptions) {
       if (method === "POST") return signIn(ctx);
       return ctx.signedIn ? redirect(ctx, "/business") : signInPage(ctx, 200);
     }
+    // The waiting sign-in page asks this, so that opening the email's link in
+    // another tab of the same browser signs this one in too. It only reads
+    // this browser's own cookie: a link opened anywhere else signs in there.
+    if (path === "/business/signin/check" && method === "GET")
+      return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ signedIn: ctx.signedIn }), { "Cache-Control": "no-store" });
     if ((m = at(`/business/signin/(${TOKEN})`))) return linkSignIn(ctx, m[1]!, method === "POST");
     if (path.startsWith("/business")) {
       if (!ctx.signedIn) {
@@ -3252,7 +3329,7 @@ export function createApp(options: AppOptions) {
         const cleared = secure
           ? [`${cookieName}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure`, `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure`]
           : `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
-        return redirect(ctx, "/", { "Set-Cookie": cleared });
+        return redirect(ctx, "/", { "Set-Cookie": [...[cleared].flat(), emailCookie("")] });
       }
       // A document of another business is, to this one, not there at all.
       if ((m = at(`/business/d/(${DOC_ID})(?:/.*)?`)) && (await docs.ownerOf(m[1]!)) !== ctx.account) throw new HttpError(404, "There is no such page.");
@@ -3348,8 +3425,12 @@ export function createApp(options: AppOptions) {
 
   return async function handle(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? "/", "http://host");
-    const account = accountOf(req);
+    const session = sessionOf(req);
+    const account = session?.account;
     const ctx: Ctx = { req, res, url, signedIn: Boolean(account), account };
+    // Using YesDoc keeps you signed in: a session renews, at most once a day.
+    // A page that sets its own session cookie (or clears it) overrides this.
+    if (session && session.until < now().getTime() + SESSION_MS - 24 * HOUR) res.setHeader("Set-Cookie", sessionCookie(session.account)["Set-Cookie"]);
     // The business side names who is signed in, at the foot of its menu.
     if (account && account !== OWNER && url.pathname.startsWith("/business")) {
       const email = (await options.accounts?.get(account).catch(() => undefined))?.email;

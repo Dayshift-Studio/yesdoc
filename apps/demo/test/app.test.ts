@@ -2859,3 +2859,115 @@ test("the record says which side moved and whether their agent did it, for both 
   assert.equal(asks[0].aimedAtAI, undefined);
   assert.match(asks[1].aimedAtAI, /don't act on them/);
 });
+
+test("signing in sticks: a pasted code goes straight in, the email's link signs the waiting tab in, the session renews and the address is remembered", async (t) => {
+  const { base, mailer, clock } = await start(t, { accounts: true });
+  const form = (path: string, fields: Record<string, string>, cookie = "") =>
+    fetch(base + path, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie }, body: new URLSearchParams(fields) });
+  const cookieOf = (response: Response, name: string) => response.headers.getSetCookie().find((one) => one.startsWith(`${name}=`));
+
+  // The waiting page auto-submits a whole code and watches for the link being opened in this browser.
+  const asked = await (await form("/business/signin", { email: "dana@example.com" })).text();
+  assert.match(asked, /data-code data-code-submit/);
+  assert.match(asked, /data-wait-for-link="\/business"/);
+  assert.match(asked, /maxlength="64"/);
+  assert.deepEqual(await (await fetch(`${base}/business/signin/check`)).json(), { signedIn: false });
+
+  // A code pasted with the email's words around it still reads as the six digits.
+  const code = /(\d{3}) (\d{3}) is your YesDoc code/.exec(mailer.sent.at(-1)!.subject)!.slice(1).join(" ");
+  const signed = await form("/business/signin", { email: "dana@example.com", code: `Your YesDoc sign-in code is ${code}` });
+  assert.equal(signed.status, 303);
+  const session = cookieOf(signed, "yesdoc_business")!;
+  assert.match(session, /Max-Age=7776000/);
+  const cookie = session.split(";")[0]!;
+  assert.deepEqual(await (await fetch(`${base}/business/signin/check`, { headers: { cookie } })).json(), { signedIn: true });
+
+  // The address is offered next time, and signing out forgets it.
+  const kept = cookieOf(signed, "yesdoc_email")!;
+  assert.match(kept, /Path=\/business;/);
+  const again = await (await fetch(`${base}/business/signin`, { headers: { cookie: kept.split(";")[0]! } })).text();
+  assert.match(again, /type="email" autocomplete="email" value="dana@example\.com"/);
+  const out = await form("/business/signout", {}, cookie);
+  assert.match(cookieOf(out, "yesdoc_email")!, /Max-Age=0/);
+
+  // Used within a day: no new cookie. Used later: it renews for another 90 days.
+  assert.equal(cookieOf(await fetch(`${base}/business`, { redirect: "manual", headers: { cookie } }), "yesdoc_business"), undefined);
+  clock.t += 2 * 24 * 3600_000;
+  const renewed = cookieOf(await fetch(`${base}/business`, { redirect: "manual", headers: { cookie } }), "yesdoc_business")!;
+  assert.match(renewed, /Max-Age=7776000/);
+  assert.notEqual(renewed.split(";")[0], cookie);
+  // A session left alone for 90 days runs out.
+  clock.t += 91 * 24 * 3600_000;
+  assert.equal((await fetch(`${base}/business`, { redirect: "manual", headers: { cookie: renewed.split(";")[0]! } })).headers.get("location"), "/business/signin");
+
+  // Connecting an assistant still waits for the press that allows it.
+  const { base: base2 } = await start(t, { accounts: true, oauth: true, connector: false });
+  const client = (await (await fetch(`${base2}/oauth/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ client_name: "ChatGPT", redirect_uris: ["https://chat.example/cb"], token_endpoint_auth_method: "none" }) })).json()) as { client_id: string };
+  const ask = new URLSearchParams({ client_id: client.client_id, redirect_uri: "https://chat.example/cb", response_type: "code", state: "s", code_challenge: "x".repeat(43), code_challenge_method: "S256" });
+  const next = (await fetch(`${base2}/oauth/authorize?${ask}`, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0]!;
+  const connecting = await (await fetch(`${base2}/business/signin`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", cookie: next }, body: new URLSearchParams({ email: "dana@example.com" }) })).text();
+  assert.match(connecting, /data-code ><\/label>|data-code><\/label>/);
+  assert.match(connecting, /data-wait-for-link="\/oauth\/authorize\?/);
+});
+
+test("a signer whose email this device confirmed signs the next agreement without a new code, and the record says how", async (t) => {
+  const { base, signIn, post, mailer, lastCode } = await start(t);
+  await signIn();
+  const send = async () => docIdOf(await post("/business/new", sample(), "business"));
+  const browse = (path: string, cookie = "", fields?: Record<string, string>) =>
+    fetch(base + path, fields ? { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie }, body: new URLSearchParams(fields) } : { redirect: "manual", headers: { cookie } });
+  const signing = { name: "Sam Rivera", mark, agree: "1" };
+
+  // The first agreement: a code, as always. Signing remembers this device.
+  const first = await send();
+  await browse(`/d/${first}/freeze`, "", { picked: "1", rev: "1" });
+  let step = await browse(`/d/${first}/code`, "", { n: "1" });
+  const challenge = /\?c=([\w-]+)#sign$/.exec(step.headers.get("location")!)![1]!;
+  const page = await (await browse(`/d/${first}?c=${challenge}`)).text();
+  assert.match(page, /name="remember" value="1" checked/);
+  step = await browse(`/d/${first}/sign`, "", { ...signing, challenge, code: `code: ${lastCode()}`, remember: "1" });
+  assert.equal(step.headers.get("location"), `/d/${first}?signed=1`);
+  const remembered = step.headers.getSetCookie().find((one) => one.startsWith("yesdoc_signer="))!;
+  assert.match(remembered, /Path=\/d; HttpOnly; SameSite=Lax; Max-Age=2592000/);
+  const device = remembered.split(";")[0]!;
+
+  // The next agreement to the same address: no code to send, and it signs on the press.
+  const second = await send();
+  await browse(`/d/${second}/freeze`, device, { picked: "1", rev: "1" });
+  const codesBefore = mailer.sent.filter((mail) => mail.subject.includes("is your code")).length;
+  const ready = await (await browse(`/d/${second}`, device)).text();
+  assert.match(ready, /You confirmed <strong>s•••@example\.com<\/strong> with a code on this device on December 1,/);
+  assert.match(ready, /name="remembered" value="1"/);
+  assert.match(ready, /Send me a code instead/);
+  assert.doesNotMatch(ready, /name="code"/);
+  // Without the device's cookie, or with a forged one, it is a code as before.
+  assert.match(await (await browse(`/d/${second}`)).text(), /Send me a code/);
+  const forged = device.replace(/[0-9a-f]{64}$/, "0".repeat(64));
+  step = await browse(`/d/${second}/sign`, forged, { ...signing, remembered: "1" });
+  assert.equal(step.status, 400);
+  assert.match(await step.text(), /Confirm your email with a code/);
+  // Still a tick, a name and a drawing.
+  step = await browse(`/d/${second}/sign`, device, { ...signing, agree: "", remembered: "1" });
+  assert.equal(step.status, 400);
+  step = await browse(`/d/${second}/sign`, device, { ...signing, remembered: "1" });
+  assert.equal(step.headers.get("location"), `/d/${second}?signed=1`);
+  assert.equal(mailer.sent.filter((mail) => mail.subject.includes("is your code")).length, codesBefore);
+
+  // The record and the sealed signature page say how the email was confirmed.
+  const record = (await (await browse(`/d/${second}/record.json`)).json()) as any;
+  assert.equal(record.intact, true);
+  assert.ok(record.entries.some((entry: any) => /email confirmed by a code in this browser on 2026-12-01/.test(entry.says)), JSON.stringify(record.entries));
+  assert.doesNotMatch(JSON.stringify(record), /sam@example\.com/);
+
+  // Unticked, nothing is remembered; and a device can be forgotten.
+  const third = await send();
+  await browse(`/d/${third}/freeze`, "", { picked: "1", rev: "1" });
+  step = await browse(`/d/${third}/code`, "", { n: "1" });
+  const c3 = /\?c=([\w-]+)#sign$/.exec(step.headers.get("location")!)![1]!;
+  step = await browse(`/d/${third}/sign`, "", { ...signing, challenge: c3, code: lastCode(), remember: "0" });
+  assert.equal(step.headers.get("location"), `/d/${third}?signed=1`);
+  assert.equal(step.headers.getSetCookie().find((one) => one.startsWith("yesdoc_signer=")), undefined);
+  const fourth = await send();
+  const forgot = await browse(`/d/${fourth}/forget`, device, {});
+  assert.match(forgot.headers.getSetCookie().find((one) => one.startsWith("yesdoc_signer="))!, /Max-Age=0/);
+});

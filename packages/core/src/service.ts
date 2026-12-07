@@ -243,6 +243,15 @@ export type SignInput = {
   client?: { ip?: string; userAgent?: string };
 };
 
+/** A signature by someone whose email this host already confirmed with a
+ * code, in the same browser (see signConfirmed). */
+export type ConfirmedSignInput = Omit<SignInput, "challengeId" | "code"> & {
+  /** With several signers on the same address, which one. */
+  signerId?: string;
+  /** The earlier confirmation: the address, when, and the code it used. */
+  confirmed: { email: string; at: string; doc: string; challenge: string };
+};
+
 export type SealCheck = {
   /** The seal inside the file: the check that does not depend on this host. */
   seal: Status;
@@ -738,7 +747,7 @@ export class SigningService {
 
   /** The signer types the code and signs. Seals the version's pages plus a
    * signature page, and returns the sealed file's hash. */
-  async sign(docId: string, input: SignInput): Promise<{ n: number; sealed: string; waiting: { id: string; name: string }[] }> {
+  async sign(docId: string, input: SignInput): Promise<{ n: number; sealed: string; waiting: { id: string; name: string }[]; signer: { id: string; email: string } }> {
     const state = await this.state(docId);
     if (state.status === "signed") throw new YesdocError("signed", "This document is already signed.");
     if (input.agree !== true) throw new YesdocError("not_agreed", "Tick that you agree before signing.");
@@ -781,6 +790,50 @@ export class SigningService {
         challenge: challenge.id,
         to: challenge.to,
         demo: this.demo,
+        ...(input.client?.ip ? { ip: String(input.client.ip) } : {}),
+        ...(input.client?.userAgent ? { userAgent: String(input.client.userAgent).slice(0, 500) } : {}),
+      },
+    }, now);
+  }
+
+  /** Signs for someone whose email was already confirmed by a code, in the
+   * same browser, on an earlier signature. The host vouches for that (it
+   * keeps the confirmation in a cookie only it can sign) and names it here;
+   * the signer still ticks, types their name and draws, and the signature
+   * page and the record say how their email was confirmed. */
+  async signConfirmed(docId: string, input: ConfirmedSignInput): Promise<{ n: number; sealed: string; waiting: { id: string; name: string }[]; signer: { id: string; email: string } }> {
+    const state = await this.state(docId);
+    if (state.status === "signed") throw new YesdocError("signed", "This document is already signed.");
+    if (input.agree !== true) throw new YesdocError("not_agreed", "Tick that you agree before signing.");
+    const typedName = typeof input.typedName === "string" ? input.typedName.trim() : "";
+    if (!typedName || typedName.length > 200) throw new YesdocError("name_needed", "Type your name, up to 200 characters.");
+    let mark;
+    try {
+      mark = checkMark(input.mark);
+    } catch (error) {
+      throw new YesdocError("bad_mark", (error as Error).message);
+    }
+    const version = state.version;
+    if (!version || state.status !== "frozen") throw new YesdocError("not_frozen", "Tap Sign first, so there is a version to sign.");
+    const confirmed = input.confirmed;
+    const email = String(confirmed?.email ?? "").trim().toLowerCase();
+    const at = new Date(String(confirmed?.at ?? ""));
+    if (!email || Number.isNaN(at.getTime()) || typeof confirmed.challenge !== "string" || typeof confirmed.doc !== "string")
+      throw new YesdocError("not_confirmed", "Your email needs confirming with a code first.");
+    const frozen = await this.frozen(docId, version.n, version.fingerprint);
+    const pending = stillToSign(frozen.signers, version).filter((one) => one.email.trim().toLowerCase() === email);
+    const signer = input.signerId ? pending.find((one) => one.id === input.signerId) : pending.length === 1 ? pending[0] : undefined;
+    if (!signer) throw new YesdocError("not_confirmed", "This browser confirmed a different email. Send a code instead.");
+    const now = this.now();
+    const day = at.toISOString().slice(0, 10);
+    return this.sealSignature(state, version, frozen, signer, {
+      typedName,
+      mark,
+      proof: this.demo ? "Nothing: demo mode showed the code on screen" : `${maskEmail(signer.email)}, confirmed by a code in this browser on ${day}`,
+      log: {
+        to: signer.email,
+        demo: this.demo,
+        confirmed: { at: at.toISOString(), doc: confirmed.doc, challenge: confirmed.challenge },
         ...(input.client?.ip ? { ip: String(input.client.ip) } : {}),
         ...(input.client?.userAgent ? { userAgent: String(input.client.userAgent).slice(0, 500) } : {}),
       },
@@ -988,7 +1041,7 @@ export class SigningService {
     signer: FrozenDoc["signers"][number],
     sig: { typedName: string; mark: Mark; proof: string; challenge?: Pick<Challenge, "id" | "codeHash">; log: Record<string, unknown> },
     now: Date,
-  ): Promise<{ n: number; sealed: string; waiting: { id: string; name: string }[] }> {
+  ): Promise<{ n: number; sealed: string; waiting: { id: string; name: string }[]; signer: { id: string; email: string } }> {
     const docId = state.docId;
     const { typedName, mark, proof } = sig;
     const shown = await this.blob(version.pdf);
@@ -1062,7 +1115,7 @@ export class SigningService {
         }
       }
     }
-    return { n: version.n, sealed: sha, waiting: waiting.map((one) => ({ id: one.id, name: one.name })) };
+    return { n: version.n, sealed: sha, waiting: waiting.map((one) => ({ id: one.id, name: one.name })), signer: { id: signer.id, email: signer.email } };
   }
 
   /** Appends on top of the head this step read. */
