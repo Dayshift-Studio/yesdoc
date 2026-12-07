@@ -6,6 +6,8 @@ import { maskEmail, money, sayTime, stillToSign, nextSays, standingSays, stepSay
 import { dollars, draftFields, type Fields } from "./draft-form.ts";
 import type { Proposal } from "./proposals.ts";
 import { html, paragraphs, when, type Html } from "./html.ts";
+import type { AgentMark } from "./desk.ts";
+import { agentMark } from "./marks.ts";
 
 const notice = (kind: "error" | "ok" | "info", text: string | undefined | null) =>
   text ? html`<p class="notice ${kind}" role="${kind === "error" ? "alert" : "status"}">${text}</p>` : html``;
@@ -403,6 +405,44 @@ export function message(title: string, text: string, back?: { href: string; labe
   </section>`;
 }
 
+/** Connecting your own AI: add YesDoc to it once, and it reads what you're sent and answers you on the page. */
+export function connectPage(o: { email: string; address: string; connected?: { name: string; mark: AgentMark }; back?: { href: string; title: string }; routine: string }): Html {
+  const copy = (value: string, label: string) => html`<div class="copy-row"><input readonly value="${value}" aria-label="${label}"><button type="button" class="quiet" data-copy="${value}">Copy</button></div>`;
+  const routine = html`<li><p><strong>Then tell it:</strong></p><div class="copy-row say"><p class="say-this">“${o.routine}”</p><button type="button" class="quiet" data-copy="${o.routine}">Copy</button></div><p class="hint">If it can run things on a schedule, it checks every morning. Otherwise it checks whenever you ask.</p></li>`;
+  return html`<section class="card narrow connect">
+    <h1>${o.connected ? html`<span class="connect-face">${agentMark(o.connected.mark, 22)}<i class="live" aria-hidden="true"></i></span> ${o.connected.name} is connected` : "Connect your AI"}</h1>
+    <p class="lede">${o.connected ? `It reads the agreements sent to ${o.email}, leaves notes beside what matters, and answers what you ask from the page.` : `Your AI reads the agreements sent to ${o.email}, leaves notes beside what matters, and answers what you ask from the page. You never leave the agreement.`}</p>
+    ${o.connected ? (o.back ? html`<p><a class="button" href="${o.back.href}">Back to ${o.back.title}</a></p>` : "") : html`
+    <div class="connect-pick">
+      <details name="ai" open>
+        <summary>${agentMark("claude", 18)} Claude</summary>
+        <ol class="connect-steps">
+          <li><p><strong>Copy YesDoc's address</strong></p>${copy(o.address, "YesDoc's connector address")}</li>
+          <li><p><a class="button" href="https://claude.ai/settings/connectors" target="_blank" rel="noopener">Open Claude's connectors</a></p><p class="hint">Add custom connector, paste the address, and press Connect. Allow it here as ${o.email}.</p></li>
+          ${routine}
+        </ol>
+      </details>
+      <details name="ai">
+        <summary>${agentMark("chatgpt", 17)} ChatGPT</summary>
+        <ol class="connect-steps">
+          <li><p><strong>Copy YesDoc's address</strong></p>${copy(o.address, "YesDoc's connector address")}</li>
+          <li><p><a class="button" href="https://chatgpt.com/#settings/Connectors" target="_blank" rel="noopener">Open ChatGPT's connectors</a></p><p class="hint">Create a connector, paste the address, and sign in. Allow it here as ${o.email}.</p></li>
+          ${routine}
+        </ol>
+      </details>
+      <details name="ai">
+        <summary>${agentMark("other", 17)} Another AI or agent</summary>
+        <ol class="connect-steps">
+          <li><p><strong>Add this address</strong> wherever your AI takes connectors (MCP): Muse, Grok, Gemini, Cursor and others.</p>${copy(o.address, "YesDoc's connector address")}</li>
+          ${routine}
+        </ol>
+      </details>
+    </div>
+    <p class="connect-wait" data-connect-wait aria-live="polite"><i class="live waiting" aria-hidden="true"></i> Waiting for your AI to connect</p>
+    ${o.back ? html`<p class="hint"><a href="${o.back.href}">Back to ${o.back.title}</a></p>` : ""}`}
+  </section>`;
+}
+
 /** The person, from the email, about to undo what their agent signed. */
 export function undoAgent(o: { title: string; from: string; agent: string; until: string; action: string }): Html {
   return html`<section class="card narrow">
@@ -440,6 +480,7 @@ export function connectAssistant(options: { name: string; backTo: string; as?: s
     <ul>
       <li>read your documents and where each one stands</li>
       <li>write new documents, revisions and change orders for you to review</li>
+      <li>read the agreements sent to you, leave you notes beside them, and answer what you ask it from their pages</li>
     </ul>
     <p class="hint">You will be sent back to <strong>${options.backTo}</strong>. Only allow this if you started it from your own assistant. You can disconnect it from your Account page at any time.</p>
     <form method="post" action="/oauth/authorize">
@@ -1067,6 +1108,70 @@ function asideLinks(o: { notes: boolean; assistant: boolean; plainRead: boolean;
   return ask || links.length ? html`<p class="aside-links">${ask}${links.flatMap((link, i) => (i || ask ? [html`<span class="sep"> · </span>`, link] : [link]))}</p>` : html``;
 }
 
+/** The reader's own agent on their page. */
+export type PageAgent = {
+  /** No agent connected (or nobody signed in): where to connect one. */
+  connect?: string;
+  me?: {
+    name: string;
+    mark: AgentMark;
+    /** "Checked 4 min ago", or "Connected" before its first check. */
+    seen: string;
+    /** Where a question is posted. */
+    action: string;
+    asks: { id: string; at?: string; text: string; askedAt: string; answer?: { text: string; by?: string; at: string } }[];
+  };
+};
+
+/** In the column beside the agreement: connect your AI, or your AI with a ＋ to ask it about the whole agreement. */
+function aiControl(agent: PageAgent): Html {
+  const me = agent.me;
+  if (!me)
+    return agent.connect
+      ? html`<a class="ai-connect" href="${agent.connect}"><span class="ai-stack" aria-hidden="true"><span>${agentMark("claude", 13)}</span><span>${agentMark("chatgpt", 12)}</span><span>${agentMark("gemini", 12)}</span></span><span class="ai-connect-say">Connect your AI</span></a>`
+      : html``;
+  const whole = me.asks.filter((ask) => !ask.at);
+  return html`<div class="ai-ctl">
+    <details class="ai-me">
+      <summary>
+        <span class="ai-face">${agentMark(me.mark, 17)}<i class="live" aria-hidden="true"></i></span>
+        <span class="ai-name">${me.name}<small>${me.seen}</small></span>
+        <span class="ai-plus" aria-hidden="true">+</span><span class="visually-hidden">Ask ${me.name} about this agreement</span>
+      </summary>
+      ${compose(me, "")}
+    </details>
+    ${whole.length ? html`<div class="ai-threads">${whole.slice(-2).map((ask) => thread(me, ask))}</div>` : ""}
+  </div>`;
+}
+
+/** Ask your agent here: the questions on this part so far, and a ＋ to ask another. */
+function askHere(me: NonNullable<PageAgent["me"]>, partId: string): Html {
+  const mine = me.asks.filter((ask) => ask.at === partId);
+  return html`${mine.length ? html`<div class="ai-threads at-part">${mine.map((ask) => thread(me, ask))}</div>` : ""}<details class="ask-here">
+      <summary title="Ask ${me.name} about this"><span aria-hidden="true">+</span><span class="visually-hidden">Ask ${me.name} about this part</span></summary>
+      ${compose(me, partId)}
+    </details>`;
+}
+
+function compose(me: NonNullable<PageAgent["me"]>, at: string): Html {
+  return html`<div class="ai-compose">
+    <span class="ai-compose-face" aria-hidden="true">${agentMark(me.mark, 15)}</span>
+    <textarea form="agent-ask" name="q.${at}" rows="2" maxlength="400" placeholder="Ask ${me.name}${at ? " about this" : ""}…" aria-label="Your question for ${me.name}"></textarea>
+    <button form="agent-ask" name="at" value="${at}" class="ai-send" formnovalidate>Ask</button>
+  </div>`;
+}
+
+function thread(me: NonNullable<PageAgent["me"]>, ask: NonNullable<PageAgent["me"]>["asks"][number]): Html {
+  return html`<div class="ai-thread" id="q-${ask.id}">
+    <p class="ai-q">${ask.text}</p>
+    ${
+      ask.answer
+        ? html`<p class="ai-a"><span class="ai-a-face" aria-hidden="true">${agentMark(me.mark, 14)}</span><span>${ask.answer.text}</span></p>`
+        : html`<p class="ai-a waiting" data-agent-wait="${ask.id}"><span class="ai-a-face" aria-hidden="true">${agentMark(me.mark, 14)}</span><span>${me.name} answers here when it next checks in.</span></p>`
+    }
+  </div>`;
+}
+
 /** A moment, said in the reader's own time once the page's script runs; UTC until then. */
 function localWhen(iso: string): Html {
   const date = new Date(iso);
@@ -1344,6 +1449,8 @@ export function livePage(options: {
   draft?: { action: string; lit: Change[]; rev: number; status: Html };
   /** Where YesDoc's plain read of this agreement is served, when this install writes them. */
   plainRead?: string;
+  /** The reader's own agent: a way to connect one, or the one they connected, asked from right here. */
+  agent?: PageAgent;
 }): Html {
   const { doc, state, view, draft } = options;
   const { shown, answers } = view;
@@ -1515,8 +1622,14 @@ export function livePage(options: {
     const off = away.has(part.id);
     return html`<div class="when" id="w-${part.id}" ${off ? html`hidden` : ""}><fieldset class="when-box" ${off ? html`disabled` : ""}>${drawn}</fieldset></div>`;
   });
+  const me = options.agent?.me;
   const laid = boxed.map((drawn, i) => {
-    const one = noted[i] ? html`<div class="noted" id="note-${doc.parts[i]!.id}"><div class="noted-part">${options.assistant?.mark ? options.assistant.mark(doc.parts[i]!.id, drawn) : drawn}</div>${noted[i]}</div>` : drawn;
+    const here = me && !draft ? askHere(me, doc.parts[i]!.id) : undefined;
+    const one = noted[i]
+      ? html`<div class="noted" id="note-${doc.parts[i]!.id}"><div class="noted-part">${options.assistant?.mark ? options.assistant.mark(doc.parts[i]!.id, drawn) : drawn}${here ?? ""}</div>${noted[i]}</div>`
+      : here
+        ? html`<div class="askable" id="ask-${doc.parts[i]!.id}">${drawn}${here}</div>`
+        : drawn;
     // On a draft each part has a home the page can keep track of, so it moves smoothly when an edit lands rather than being redrawn in a jump.
     return draft ? html`<div class="part" data-part="${doc.parts[i]!.id}">${one}</div>` : one;
   });
@@ -1586,11 +1699,13 @@ export function livePage(options: {
           }</p>
           <p>${canPick && asks === 0 ? "Happy with your choices? " : ""}You sign right here, on this page, and you can change an answer until you do.</p>
         </div>
-        ${asideLinks({ notes: noted.some(Boolean), assistant: Boolean(options.assistant?.panel), plainRead: Boolean(options.plainRead), ...(options.assistant?.open ? { open: options.assistant.open } : {}) })}
+        ${options.agent ? aiControl(options.agent) : ""}
+        ${asideLinks({ notes: noted.some(Boolean), assistant: Boolean(options.assistant?.panel) && !options.agent, plainRead: Boolean(options.plainRead), ...(options.assistant?.open && !options.agent ? { open: options.assistant.open } : {}) })}
         <button formmethod="post" formaction="/d/${state.docId}/freeze">Continue to sign</button>
       </div>`
       }
     </form>
+    ${me && !draft ? html`<form id="agent-ask" method="post" action="${me.action}"></form>` : ""}
     ${
       options.assistant?.panel || options.plainRead
         ? html`<div class="after-doc">${options.assistant?.panel ?? ""}${options.plainRead ? plainReadSlot(options.plainRead, "reader") : ""}</div>`

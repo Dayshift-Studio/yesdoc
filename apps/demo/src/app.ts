@@ -76,6 +76,7 @@ import { seedMoves, sketchNote, stillToCome, type Sketcher } from "./sketch.ts";
 type Assistant = ReturnType<typeof createAssistant>;
 import { applyMoves, draftShape } from "@yesdoc/schema";
 import { anchorsOf, createReaderNotes, memoryReaderNotes, type ReaderNotes } from "./notes.ts";
+import { createDesk, memoryDesk, markOf, nameOf, type AgentDesk } from "./desk.ts";
 import { createAgentSigning } from "./agent-signing.ts";
 import type { Permissions } from "./permissions.ts";
 import * as notesView from "./notes-view.ts";
@@ -88,6 +89,7 @@ import type { WaitingSends } from "./sends.ts";
 import { guideMd, guidePage, guides, guidesIndex, sitemapXml } from "./guides.ts";
 import { sitePage } from "./site.ts";
 import * as views from "./views.ts";
+import type { PageAgent } from "./views.ts";
 import { HEARD_A_SCREEN, memoryScreens, SCREEN_MINUTES, type Screens } from "./screens.ts";
 import { screenPage } from "./screen-page.ts";
 import { brandCss, brandFits, brandLook, coverOf, keepBrand, TYPEFACES, typefaceOf, readBrand, textOn, wordmarkOn, wordmarkSvg, type Brand, type BrandLook } from "@yesdoc/core";
@@ -127,6 +129,8 @@ export type AppOptions = {
   sketcher?: Sketcher;
   /** Notes a reader's own assistant left for them. Private to the reader. */
   readerNotes?: ReaderNotes;
+  /** The agreements sent to each person and the questions they asked their own agent from the page (desk.ts). */
+  desk?: AgentDesk;
   /** Writes YesDoc's plain read: neutral notes both sides see. Without it, none are shown. */
   plainReader?: PlainReader;
   /** Where plain reads are kept. The signing service must read the same store (plainReadMark), so the signature page names the read both sides saw. */
@@ -224,6 +228,8 @@ export const STATIC: Record<string, string> = {
   "show.js": "text/javascript; charset=utf-8",
   "plain-read.js": "text/javascript; charset=utf-8",
   "notes.js": "text/javascript; charset=utf-8",
+  "agent.js": "text/javascript; charset=utf-8",
+  "connect.js": "text/javascript; charset=utf-8",
   "local-time.js": "text/javascript; charset=utf-8",
   "icon.svg": "image/svg+xml",
 };
@@ -1368,7 +1374,10 @@ export function createApp(options: AppOptions) {
     if (!asked) view.problems = [];
     const seen = seenBy(ctx, state.rev);
     const changed = seen.base < state.rev ? { ...(await service.changes(docId, seen.base)), returning: seen.returning } : undefined;
-    const noted = await readerNotes.shown(docId, notesKey(ctx), doc, state.rev);
+    // The person this was sent to, signed in: their own agent's notes and answers are here, and they can ask it from the page.
+    const me = oauth ? await desk.viewer(ctx.account, docId, doc) : undefined;
+    const noted = await readerNotes.shown(docId, notesKey(ctx) ?? me?.key, doc, state.rev);
+    const agent = oauth ? agentOnPage(docId, me, Boolean(ctx.account)) : undefined;
     show(
       ctx,
       status,
@@ -1376,7 +1385,7 @@ export function createApp(options: AppOptions) {
         title: doc.title,
         side: "signer",
         brand: await brandFor(doc),
-        scripts: ["/static/live.js", ...(doc.form ? ["/static/form.js"] : []), ...(plain.on ? ["/static/plain-read.js"] : []), ...(noted?.left ? ["/static/notes.js"] : [])],
+        scripts: ["/static/live.js", ...(doc.form ? ["/static/form.js"] : []), ...(plain.on ? ["/static/plain-read.js"] : []), ...(noted?.left ? ["/static/notes.js"] : []), ...(agent?.me?.asks.some((ask) => !ask.answer) ? ["/static/agent.js"] : [])],
         data: `/d/${docId}/doc.json`,
         body: views.livePage({
           doc,
@@ -1385,10 +1394,11 @@ export function createApp(options: AppOptions) {
           changed,
           order,
           dataUrl: `${linkOf(docId)}/doc.json`,
-          error: said.error,
+          error: said.error ?? q.get("agent") ?? undefined,
           info: said.info,
           pressed: said.pressed,
-          assistant: { open: notesView.openIn(`${publicUrl}/d/${docId}`), panel: notesView.panel({ docId, from: doc.from.name, notes: noted, publicUrl, connectorUrl }), beside: (partId) => notesView.beside(noted, partId, docId), mark: (partId, drawn) => notesView.markIn(drawn, noted, partId) },
+          assistant: { open: notesView.openIn(`${publicUrl}/d/${docId}`), panel: agent?.me && !noted?.left ? html`` : notesView.panel({ docId, from: doc.from.name, notes: noted, publicUrl, connectorUrl }), beside: (partId) => notesView.beside(noted, partId, docId), mark: (partId, drawn) => notesView.markIn(drawn, noted, partId) },
+          ...(agent ? { agent } : {}),
           asks: askSection(docId, doc, state, said, q, notesView.askFromNote(noted, q.get("ask"))),
           ...(plain.on ? { plainRead: `/d/${docId}/plain-read.json` } : {}),
         }),
@@ -1532,6 +1542,98 @@ export function createApp(options: AppOptions) {
       limit: (docId, kind) => limit(docId, kind, kind === "frozen" ? FREEZES_PER_HOUR : CODES_PER_HOUR),
     },
   });
+
+  // The person's own agent: the agreements sent to them and their questions from the page.
+  const desk = createDesk({
+    store: options.desk ?? memoryDesk(),
+    service,
+    notes: readerNotes,
+    accounts: options.accounts,
+    grants: oauth ? (account) => oauth.grants(account) : undefined,
+    secret: createHmac("sha256", options.businessKey).update("yesdoc-person-notes").digest(),
+    publicUrl,
+    now,
+  });
+  /** The reader's own agent as their page shows it: theirs, with its questions, or a way to connect one. */
+  function agentOnPage(docId: string, me: Awaited<ReturnType<typeof desk.viewer>>, signedIn: boolean): PageAgent | undefined {
+    if (me?.agent)
+      return {
+        me: {
+          name: me.agent.name,
+          mark: me.agent.mark,
+          seen: me.agent.checkedAt ? `Checked ${sinceSays(me.agent.checkedAt)}` : "Connected",
+          action: `/d/${docId}/agent/ask`,
+          asks: me.asks.map(({ id, at, text, askedAt, answer }) => ({ id, ...(at ? { at } : {}), text, askedAt, ...(answer ? { answer } : {}) })),
+        },
+      };
+    // Someone signed in who isn't a signer (the sender, say) is offered nothing.
+    if (signedIn && !me) return undefined;
+    return { connect: `/connect?doc=${docId}` };
+  }
+  /** "4 min ago", "2 hours ago", "yesterday". */
+  function sinceSays(iso: string): string {
+    const mins = Math.max(0, Math.round((now().getTime() - Date.parse(iso)) / 60_000));
+    if (mins < 1) return "just now";
+    if (mins < 60) return `${mins} min ago`;
+    const hours = Math.round(mins / 60);
+    if (hours < 24) return `${hours} ${hours === 1 ? "hour" : "hours"} ago`;
+    const days = Math.round(hours / 24);
+    return days === 1 ? "yesterday" : `${days} days ago`;
+  }
+
+  /** The person asks their own agent about a part (or the whole agreement), from the page. */
+  async function agentAsk(ctx: Ctx, docId: string) {
+    const form = new URLSearchParams((await read(ctx)).toString("utf8"));
+    const at = form.get("at") ?? "";
+    const done = await desk.ask(ctx.account, docId, at || undefined, form.get(`q.${at}`) ?? "");
+    if ("problem" in done) return redirect(ctx, `/d/${docId}?agent=${encodeURIComponent(done.problem)}${at ? `#ask-${at}` : ""}`);
+    redirect(ctx, `/d/${docId}#q-${done.id}`);
+  }
+
+  /** The page's questions and answers, for the script that waits for the agent. */
+  async function agentJson(ctx: Ctx, docId: string) {
+    const { doc } = await service.doc(docId);
+    const me = await desk.viewer(ctx.account, docId, doc);
+    const asks = (me?.asks ?? []).map(({ id, answer }) => ({ id, ...(answer ? { answer: answer.text } : {}) }));
+    send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ asks }), { "Cache-Control": "no-store" });
+  }
+
+  /** Connecting your own AI: sign in with your email, add YesDoc to it, and it checks your agreements for you. */
+  async function connectPage(ctx: Ctx) {
+    const docId = /^[A-Za-z0-9_-]{22}$/.test(ctx.url.searchParams.get("doc") ?? "") ? ctx.url.searchParams.get("doc")! : undefined;
+    const here = `/connect${docId ? `?doc=${docId}` : ""}`;
+    const email = await desk.emailOf(ctx.account);
+    if (!email) return redirect(ctx, "/business/signin", { "Set-Cookie": nextCookie(here) });
+    const agent = (await oauth?.grants(ctx.account!))?.[0];
+    let title: string | undefined;
+    if (docId) {
+      try {
+        title = (await service.doc(docId)).doc.title;
+      } catch (problem) {
+        if (!(problem instanceof YesdocError)) throw problem;
+      }
+    }
+    show(ctx, 200, {
+      title: "Connect your AI",
+      side: "public",
+      scripts: ["/static/connect.js"],
+      body: views.connectPage({
+        email,
+        address: `${connectorUrl}/mcp`,
+        ...(agent ? { connected: { name: nameOf(agent.clientName), mark: markOf(agent.clientName) } } : {}),
+        ...(docId && title ? { back: { href: `/d/${docId}`, title } } : {}),
+        routine: "Every morning, check my YesDoc inbox and leave notes on anything new I was sent. Answer any questions I asked you there.",
+      }),
+    });
+  }
+
+  /** Files a document that went out, and puts it on each signer's desk. */
+  async function fileDoc(docId: string, owner: string | undefined) {
+    const at = now().toISOString();
+    await docs.add(docId, at, owner);
+    const { doc } = await service.doc(docId);
+    for (const signer of doc.signers) if (signer.email) await desk.store.sent(normalEmail(signer.email), docId, at);
+  }
 
   /** The reader asks the business for a change, in words, from the page. */
   async function askStep(ctx: Ctx, docId: string) {
@@ -2004,7 +2106,7 @@ export function createApp(options: AppOptions) {
       if (!(problem instanceof YesdocError)) throw problem;
       return sent.again(400, problemsOf(problem));
     }
-    await docs.add(docId, now().toISOString(), ctx.account);
+    await fileDoc(docId, ctx.account);
     const mailed = await mailLink((await service.doc(docId)).doc, docId);
     redirect(ctx, `/business/d/${docId}?did=${options.links ? (mailed ? "sent-mailed" : "sent-unmailed") : "sent"}`);
   }
@@ -2077,6 +2179,8 @@ export function createApp(options: AppOptions) {
   const connector = createConnector({
     service,
     docs,
+    // With accounts, an agent connected as a person also works on what was sent to them.
+    ...(oauth ? { desk } : {}),
     proposals,
     drafts,
     screens,
@@ -2219,7 +2323,7 @@ export function createApp(options: AppOptions) {
         if (!(error instanceof LogConflict)) throw error;
         // An earlier request created this reserved document. Finish indexing it.
       }
-      await docs.add(docId, now().toISOString(), proposal.owner ?? OWNER);
+      await fileDoc(docId, proposal.owner ?? OWNER);
     } else {
       // A retry can arrive after the revision committed, even if a subsequent
       // change has moved the agreement again. Mail only the approved revision.
@@ -2344,7 +2448,7 @@ export function createApp(options: AppOptions) {
   const nextName = secure ? `__Host-${NEXT}` : NEXT;
   const nextCookie = (to: string) => `${nextName}=${encodeURIComponent(to)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${to ? 1800 : 0}${secure ? "; Secure" : ""}`;
   /** Only this install's own pages, never another site. */
-  const nextOk = (to: string) => /^\/(?:oauth\/authorize\?|business(?:[/?]|$)|live\/)/.test(to) && !/[\\\s]/.test(to);
+  const nextOk = (to: string) => /^\/(?:oauth\/authorize\?|business(?:[/?]|$)|live\/|connect(?:\?|$))/.test(to) && !/[\\\s]/.test(to);
   function nextOf(ctx: Ctx): string {
     const kept = new RegExp(`(?:^|;\\s*)(?:__Host-)?${NEXT}=([^;]{1,3000})`).exec(String(ctx.req.headers.cookie ?? ""))?.[1];
     let next = "";
@@ -2651,7 +2755,7 @@ export function createApp(options: AppOptions) {
       // A first request may already have created the document, even if it stopped before filing it.
       if (!(error instanceof LogConflict)) throw error;
     }
-    await docs.add(docId, now().toISOString(), owner);
+    await fileDoc(docId, owner);
     if (!(await sends.sent(confirmHash, docId))) {
       const existing = await sends.byConfirm(confirmHash);
       if (!existing?.docId) throw new HttpError(410, "This confirmation expired. Ask for a new agreement link.");
@@ -3025,6 +3129,13 @@ export function createApp(options: AppOptions) {
       if (method === "POST") return askStep(ctx, m[1]!);
       const q = ctx.url.searchParams;
       return askReview(ctx, m[1]!, { sha: q.get("wanted") ?? "", text: q.get("text") ?? "", about: q.get("about") ?? undefined });
+    }
+    if ((m = at(`/d/(${DOC_ID})/agent/ask`)) && method === "POST" && oauth) return agentAsk(ctx, m[1]!);
+    if ((m = at(`/d/(${DOC_ID})/agent\\.json`)) && method === "GET" && oauth) return agentJson(ctx, m[1]!);
+    if (path === "/connect" && method === "GET" && oauth) return connectPage(ctx);
+    if (path === "/connect/status.json" && method === "GET" && oauth) {
+      const grant = ctx.account ? (await oauth.grants(ctx.account))[0] : undefined;
+      return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(grant ? { connected: true, name: nameOf(grant.clientName) } : { connected: false }), { "Cache-Control": "no-store" });
     }
     if ((m = at(`/d/(${DOC_ID})/notes`)) && method === "POST") return notesLeave(ctx, m[1]!);
     if ((m = at(`/d/(${DOC_ID})/notes/(start|forget)`)) && method === "POST") return m[2] === "start" ? notesStart(ctx, m[1]!) : notesForget(ctx, m[1]!);

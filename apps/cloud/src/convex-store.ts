@@ -26,6 +26,7 @@ import type { Proposal, Proposals } from "@yesdoc/demo/src/proposals.ts";
 import type { Draft, Drafts } from "@yesdoc/demo/src/drafts.ts";
 import type { UsualPref, UsualPrefs } from "@yesdoc/demo/src/usuals.ts";
 import type { Screen, Screens } from "@yesdoc/demo/src/screens.ts";
+import type { AgentDesk, DeskAsk } from "@yesdoc/demo/src/desk.ts";
 import type { BrandChoice, Brands } from "@yesdoc/demo/src/brands.ts";
 import type { NoteSet, ReaderNotes } from "@yesdoc/demo/src/notes.ts";
 import type { PlainRead, PlainReads } from "@yesdoc/demo/src/plain-read.ts";
@@ -283,6 +284,25 @@ export class ConvexStore implements Store {
     return {
       get: async (key) => parse(await this.ask<string | null>("getPlainRead", { readKey: key })),
       keep: async (read) => parse(await this.tell<string>("keepPlainRead", { readKey: read.key, body: JSON.stringify(read) }))!,
+    };
+  }
+
+  desk(): AgentDesk {
+    return {
+      sent: async (email, docId, at) => void (await this.tell("deskPut", { email, kind: "sent", ref: docId, at, body: JSON.stringify({ docId, at }), replace: false })),
+      inbox: async (email, limit) => (await this.ask<string[]>("deskList", { email, kind: "sent", newest: limit })).map((body) => JSON.parse(body) as { docId: string; at: string }).reverse(),
+      ask: (one, cap) => this.tell<boolean>("deskAsk", { email: one.email, ref: one.id, at: one.askedAt, body: JSON.stringify(one), since: cap.since, most: cap.most }),
+      asks: async (email, docId) => (await this.ask<string[]>("deskList", { email, kind: "ask", newest: 500 })).map((body) => JSON.parse(body) as DeskAsk).filter((one) => !docId || one.docId === docId),
+      answer: async (email, id, answer) => {
+        const body = await this.ask<string | null>("deskGet", { email, kind: "ask", ref: id });
+        if (!body) return false;
+        return this.tell<boolean>("deskPatch", { email, kind: "ask", ref: id, body: JSON.stringify({ ...(JSON.parse(body) as DeskAsk), answer }) });
+      },
+      checked: async (email, by, at) => void (await this.tell("deskPut", { email, kind: "seen", ref: "", at, body: JSON.stringify({ by, at }), replace: true })),
+      lastChecked: async (email) => {
+        const body = await this.ask<string | null>("deskGet", { email, kind: "seen", ref: "" });
+        return body ? (JSON.parse(body) as { by: string; at: string }) : undefined;
+      },
     };
   }
 

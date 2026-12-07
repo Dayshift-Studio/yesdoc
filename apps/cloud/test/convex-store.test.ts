@@ -10,6 +10,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { holdsDrafts } from "@yesdoc/demo/test/drafts-store.ts";
+import { holdsDesk } from "@yesdoc/demo/test/desk-store.ts";
 import { holdsProposalReservation } from "@yesdoc/demo/test/proposals-store.ts";
 import { convexTest } from "convex-test";
 
@@ -302,3 +303,5 @@ test("a whole document on Convex: sent, answered, signed and sealed", async (t) 
 test("the person's choices about usuals: one record per usual, per business", async () => {
   await holdsUsualPrefs(fresh().usualPrefs());
 });
+
+test("a person's desk for their own agent is kept the same way", () => holdsDesk(fresh().desk()));

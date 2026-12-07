@@ -1175,3 +1175,64 @@ export const reownScreens = mutation({
     return null;
   },
 });
+
+// Each person's desk for their own agent (apps/demo/src/desk.ts).
+
+const deskRow = (ctx: { db: any }, email: string, kind: string, ref: string) =>
+  ctx.db.query("hostDesk").withIndex("by_ref", (q: any) => q.eq("email", email).eq("kind", kind).eq("ref", ref)).unique();
+
+/** Keeps a row once: "sent" and "ask" rows are never kept twice. */
+export const deskPut = mutation({
+  args: { key: v.string(), email: v.string(), kind: v.string(), ref: v.string(), at: v.string(), body: v.string(), replace: v.boolean() },
+  handler: async (ctx, { key, email, kind, ref, at, body, replace }) => {
+    guard(key);
+    const found = await deskRow(ctx, email, kind, ref);
+    if (found) {
+      if (replace) await ctx.db.patch(found._id, { at, body });
+      return replace;
+    }
+    await ctx.db.insert("hostDesk", { email, kind, ref, at, body });
+    return true;
+  },
+});
+
+/** A question, unless `most` were asked from this address since `since`: one transaction. */
+export const deskAsk = mutation({
+  args: { key: v.string(), email: v.string(), ref: v.string(), at: v.string(), body: v.string(), since: v.string(), most: v.number() },
+  handler: async (ctx, { key, email, ref, at, body, since, most }) => {
+    guard(key);
+    const lately = await ctx.db.query("hostDesk").withIndex("by_at", (q) => q.eq("email", email).eq("kind", "ask").gt("at", since)).take(most);
+    if (lately.length >= most || (await deskRow(ctx, email, "ask", ref))) return false;
+    await ctx.db.insert("hostDesk", { email, kind: "ask", ref, at, body });
+    return true;
+  },
+});
+
+/** Changes a row that is there: false when it isn't. */
+export const deskPatch = mutation({
+  args: { key: v.string(), email: v.string(), kind: v.string(), ref: v.string(), body: v.string() },
+  handler: async (ctx, { key, email, kind, ref, body }) => {
+    guard(key);
+    const found = await deskRow(ctx, email, kind, ref);
+    if (!found) return false;
+    await ctx.db.patch(found._id, { body });
+    return true;
+  },
+});
+
+export const deskList = query({
+  args: { key: v.string(), email: v.string(), kind: v.string(), newest: v.number() },
+  handler: async (ctx, { key, email, kind, newest }) => {
+    guard(key);
+    const rows = await ctx.db.query("hostDesk").withIndex("by_at", (q) => q.eq("email", email).eq("kind", kind)).order("desc").take(newest);
+    return rows.reverse().map((row) => row.body);
+  },
+});
+
+export const deskGet = query({
+  args: { key: v.string(), email: v.string(), kind: v.string(), ref: v.string() },
+  handler: async (ctx, { key, email, kind, ref }) => {
+    guard(key);
+    return ((await deskRow(ctx, email, kind, ref))?.body as string | undefined) ?? null;
+  },
+});

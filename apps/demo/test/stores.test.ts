@@ -14,6 +14,8 @@ import { memoryDrafts, sqliteDrafts } from "../src/drafts.ts";
 import { holdsDrafts } from "./drafts-store.ts";
 import { memoryPermissions, sqlitePermissions } from "../src/permissions.ts";
 import { holdsPermissions } from "./permissions-store.ts";
+import { holdsDesk } from "./desk-store.ts";
+import { memoryDesk, sqliteDesk } from "../src/desk.ts";
 
 const kinds: [string, () => { accounts: Accounts; docs: DocIndex; proposals: Proposals }][] = [
   ["memory", () => ({ accounts: memoryAccounts(), docs: memoryDocIndex(), proposals: memoryProposals() })],
@@ -120,3 +122,8 @@ for (const [name, make] of oauthKinds) {
 
 test("memory: standing permissions are kept, activated once, and their limits reserved in one step", () => holdsPermissions(memoryPermissions()));
 test("sqlite: standing permissions are kept, activated once, and their limits reserved in one step", () => holdsPermissions(sqlitePermissions(new DatabaseSync(":memory:"))));
+
+test("a desk keeps what was sent to each person and their questions, memory and SQLite alike", async () => {
+  await holdsDesk(memoryDesk());
+  await holdsDesk(sqliteDesk(new DatabaseSync(":memory:")));
+});
