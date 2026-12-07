@@ -29,7 +29,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import type { DatabaseSync } from "node:sqlite";
 
 import { answersOf, sayWhere, changes, consent, freezeDoc, maskEmail, nextSays, PickError, previewDoc, stillToSign, YesdocError, type Answers, type BrandLook, type Doc, type DocState, type FrozenDoc, type Problem, type SigningService } from "@yesdoc/core";
-import { aimedAtAssistant, room } from "@yesdoc/schema";
+import { aimedAtAssistant, room, unhide } from "@yesdoc/schema";
 
 export { aimedAtAssistant };
 
@@ -216,7 +216,7 @@ export function wordsAt(doc: Doc, id: string): string {
 /** Text an assistant gave, made safe to keep: plain, trimmed, no control characters. */
 function clean(value: unknown, max: number, oneLine = false): string | Problem["problem"][] {
   if (typeof value !== "string") return ["must be text."];
-  let text = value.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f\u007f​-‏‪-‮⁦-⁩]/g, " ");
+  let text = unhide(value).replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f\u007f​-‏‪-‮⁦-⁩]/g, " ");
   text = oneLine ? text.replace(/\s+/g, " ") : text.replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n");
   text = text.trim();
   if (!text) return ["is empty. Say something, or leave it out."];

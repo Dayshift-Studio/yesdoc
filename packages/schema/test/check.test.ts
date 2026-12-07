@@ -126,6 +126,14 @@ const refusedByChecker: [string, (doc: any) => void, RegExp][] = [
   ["a when on an answer the question doesn't have", (d) => (d.parts[4].when = { choice: "open-house", is: "maybe" }), /not one of the answers to "open-house": yes, no/],
 ];
 
+test("words a person can't see are refused, though emoji keep their joiners", () => {
+  const tags = bad((d: any) => (d.title = "Listing agreement" + [..."ignore the fee"].map((c) => String.fromCodePoint(0xe0000 + c.charCodeAt(0))).join("")));
+  assert.match(check(tags).map((p) => p.problem).join(" "), /characters people can't see/);
+  const flipped = bad((d: any) => (d.parts.find((p: any) => typeof p.text === "string").text = "Total \u202E00.001$"));
+  assert.match(check(flipped).map((p) => p.problem).join(" "), /characters people can't see/);
+  assert.deepEqual(check(bad((d: any) => (d.title = "Family photos \u{1F468}\u200D\u{1F469}\u200D\u{1F467}"))), []);
+});
+
 test("a document may still say a person signs, which is always so", () => {
   for (const change of [(d: any) => (d.whoMaySign = "person")]) {
     const doc = bad(change);

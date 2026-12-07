@@ -85,7 +85,7 @@ import {
 import { appendLog, checkLog, nextLine, type LogCheck } from "./log.ts";
 import { actor, actorData } from "./actor.ts";
 import { recordOf, type AgreementRecord } from "./record.ts";
-import { changes, check, checkAnswers, type Answers, type Change, type Doc, type Problem } from "@yesdoc/schema";
+import { changes, check, unhide, checkAnswers, type Answers, type Change, type Doc, type Problem } from "@yesdoc/schema";
 
 import { money, PickError, type Draft } from "./model.ts";
 import { obligations, type Obligations } from "./obligations.ts";
@@ -346,7 +346,7 @@ export class SigningService {
     await this.append(state, "revised", {
       rev,
       draft,
-      note: note.trim(),
+      note: unhide(note).trim(),
       ...(state.version ? { discards: state.version.n } : {}),
       ...openAsk(state, answering),
       ...(proposalId ? { proposalId } : {}),
@@ -367,7 +367,7 @@ export class SigningService {
     if (draft === state.signed.draft) throw new YesdocError("unchanged", "This is the same as the signed agreement.");
     const k = state.changes + 1;
     const rev = state.lastRev + 1;
-    await this.append(state, "change.proposed", { k, rev, draft, note: note.trim(), changes: state.signed.n, ...openAsk(state, answering), ...(proposalId ? { proposalId } : {}) });
+    await this.append(state, "change.proposed", { k, rev, draft, note: unhide(note).trim(), changes: state.signed.n, ...openAsk(state, answering), ...(proposalId ? { proposalId } : {}) });
     return { k, rev };
   }
 
@@ -375,7 +375,7 @@ export class SigningService {
    * the document as they would have it. Answers the reader can give on the
    * page are not asks: the host should apply those instead (see `room`). */
   async ask(docId: string, input: { text: string; about?: string; wanted?: Doc | string }): Promise<{ r: number }> {
-    const text = typeof input?.text === "string" ? input.text.replace(/\r\n/g, "\n").trim() : "";
+    const text = typeof input?.text === "string" ? unhide(input.text).replace(/\r\n/g, "\n").trim() : "";
     if (!text) throw new YesdocError("ask_empty", "Say in words what you would like changed.");
     if (text.length > 2000) throw new YesdocError("ask_long", "An ask is up to 2,000 characters.");
     const { doc, state } = await this.doc(docId);
@@ -1303,7 +1303,7 @@ function anchorIds(doc: Doc): Set<string> {
 function oneLine(value: unknown): string | undefined {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== "string" || value.length > 500) throw new YesdocError("bad_note", "A note is up to 500 characters.");
-  return value.trim() || undefined;
+  return unhide(value).trim() || undefined;
 }
 
 function picked<T>(work: () => T): T {

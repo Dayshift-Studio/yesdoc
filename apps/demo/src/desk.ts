@@ -23,6 +23,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
 import { type Doc, type SigningService, YesdocError } from "@yesdoc/core";
+import { unhide } from "@yesdoc/schema";
 
 import { isGuest, normalEmail, type Accounts } from "./accounts.ts";
 import { anchorsOf, wordsAt, type ReaderNotesApi } from "./notes.ts";
@@ -205,7 +206,7 @@ export function createDesk(options: DeskOptions) {
     const email = await emailOf(account);
     const { doc } = await service.doc(docId);
     if (!email || !signerOf(doc, email)) return { problem: "Only the person this was sent to can ask their AI about it here." };
-    const q = text.replace(/\s+/g, " ").trim();
+    const q = unhide(text).replace(/\s+/g, " ").trim();
     if (!q) return { problem: "Write what you'd like to ask." };
     if (q.length > MAX_QUESTION) return { problem: `Keep it under ${MAX_QUESTION} characters.` };
     const about = at && anchorsOf(doc).some((anchor) => anchor.id === at) ? at : undefined;
@@ -265,7 +266,7 @@ export function createDesk(options: DeskOptions) {
     await store.checked(email, clientName ?? (await options.grants?.(account))?.[0]?.clientName ?? "", now().toISOString());
     if (name === "answer_question") {
       const id = typeof args.id === "string" ? args.id : "";
-      const text = typeof args.answer === "string" ? args.answer.trim() : "";
+      const text = typeof args.answer === "string" ? unhide(args.answer).trim() : "";
       if (!text) return refused("Give the answer as plain text.");
       if (text.length > MAX_ANSWER) return refused(`Keep the answer under ${MAX_ANSWER} characters: one to three sentences.`);
       const by = nameOf(clientName ?? (await options.grants?.(account))?.[0]?.clientName);

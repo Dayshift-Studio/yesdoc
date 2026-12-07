@@ -2,7 +2,7 @@
 // proposal in `model.ts` is one arrangement of parts: `draftToDoc` turns it
 // into them, and `freezeDoc` works out the same totals `freeze` does.
 
-import { check, checkAnswers, hidden, settleLadder, settleSchedule, settleTerm, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Doc, type Form, type Part, type Problem } from "@yesdoc/schema";
+import { check, checkAnswers, hidden, unhide, settleLadder, settleSchedule, settleTerm, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Doc, type Form, type Part, type Problem } from "@yesdoc/schema";
 
 import { fingerprint } from "./canonical.ts";
 import { linesFor, PickError, type Draft, type FrozenLine, type Party, type Picks, type Signer } from "./model.ts";
@@ -207,6 +207,10 @@ function settle(doc: Doc, answers: Answers, n: number): ShownDoc {
  * field does not lose the rest. `todo` lists what is still to answer before
  * the document can be frozen. `doc` must already have passed `check`. */
 export function previewDoc(doc: Doc, answers: Answers = {}, n = 1): { shown: ShownDoc; answers: Answers; problems: Problem[]; todo: Problem[] } {
+  // What a reader typed keeps only what a person can see (see unseen.ts in @yesdoc/schema).
+  const typed = answers && typeof answers === "object" ? (answers as Answers).field : undefined;
+  if (typed && typeof typed === "object" && !Array.isArray(typed))
+    answers = { ...answers, field: Object.fromEntries(Object.entries(typed).map(([id, v]) => [id, typeof v === "string" ? unhide(v) : v])) };
   const problems = checkAnswers(doc, answers);
   const clean: Record<string, Record<string, unknown>> = {};
   if (answers && typeof answers === "object")

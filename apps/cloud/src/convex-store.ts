@@ -160,6 +160,7 @@ export class ConvexStore implements Store {
       add: async (docId, at, owner = OWNER) => void (await this.tell("addDoc", { docId, createdAt: at, owner })),
       list: (limit, owner) => this.ask<string[]>("listDocs", lean({ limit, owner })),
       ownerOf: async (docId) => (await this.ask<string | null>("ownerOfDoc", { docId })) ?? undefined,
+      countSince: (owner, since, most) => this.ask<number>("countDocsSince", { owner, since, most }),
     };
   }
 

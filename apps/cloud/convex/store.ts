@@ -269,6 +269,19 @@ export const listDocs = query({
   },
 });
 
+/** How many documents one business sent since a time, counting no higher than `most`. */
+export const countDocsSince = query({
+  args: { key: v.string(), owner: v.string(), since: v.string(), most: v.number() },
+  handler: async (ctx, { key, owner, since, most }) => {
+    guard(key);
+    const rows = await ctx.db
+      .query("hostDocs")
+      .withIndex("by_owner", (q) => q.eq("owner", owner).gt("createdAt", since))
+      .take(Math.max(0, Math.min(most, 1000)));
+    return rows.length;
+  },
+});
+
 export const ownerOfDoc = query({
   args: { key: v.string(), docId: v.string() },
   handler: async (ctx, { key, docId }) => {
