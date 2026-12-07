@@ -1379,7 +1379,13 @@ export function createApp(options: AppOptions) {
     // The person this was sent to, signed in: their own agent's notes and answers are here, and they can ask it from the page.
     const me = oauth ? await desk.viewer(ctx.account, docId, doc) : undefined;
     const noted = await readerNotes.shown(docId, notesKey(ctx) ?? me?.key, doc, state.rev);
-    const agent = agentOnPage(docId, doc, me, Boolean(ctx.account));
+    const agent = {
+      ...agentOnPage(docId, doc, me, Boolean(ctx.account)),
+      // An ask about a line sits beside the part the line is in.
+      toSender: state.asks.flatMap((ask) =>
+        ask.about && !ask.draft ? [{ at: partOf(doc, ask.about), text: ask.text, ...(ask.answered?.how === "replied" ? { answer: ask.answered.note } : ask.answered ? { answer: "Made this change." } : {}) }] : [],
+      ),
+    };
     show(
       ctx,
       status,
@@ -1399,7 +1405,7 @@ export function createApp(options: AppOptions) {
           error: said.error ?? q.get("agent") ?? undefined,
           info: said.info,
           pressed: said.pressed,
-          assistant: { open: notesView.openIn(`${publicUrl}/d/${docId}`), panel: agent.me && !noted?.left ? html`` : notesView.panel({ docId, from: doc.from.name, notes: noted, publicUrl, connectorUrl }), beside: (partId) => notesView.beside(noted, partId, docId), mark: (partId, drawn) => notesView.markIn(drawn, noted, partId) },
+          assistant: { open: notesView.openIn(`${publicUrl}/d/${docId}`), panel: agent.me && !noted?.left ? html`` : notesView.panel({ docId, from: doc.from.name, notes: noted, publicUrl, connectorUrl, fallback: Boolean(agent.connect) }), beside: (partId) => notesView.beside(noted, partId, docId), mark: (partId, drawn) => notesView.markIn(drawn, noted, partId) },
           agent,
           asks: askSection(docId, doc, state, said, q, notesView.askFromNote(noted, q.get("ask"))),
           ...(plain.on ? { plainRead: `/d/${docId}/plain-read.json` } : {}),
@@ -1576,6 +1582,12 @@ export function createApp(options: AppOptions) {
     return days === 1 ? "yesterday" : `${days} days ago`;
   }
 
+  /** The part an id names, or the part holding the line, step or option it names. */
+  function partOf(doc: Doc, id: string): string {
+    const holder = doc.parts.find((part) => part.id === id || JSON.stringify(part).includes(`"id":${JSON.stringify(id)}`));
+    return holder?.id ?? id;
+  }
+
   /** A question from the page, about a part or the whole agreement: to the sender (shared), or to the reader's own agent (private). */
   async function askHere(ctx: Ctx, docId: string) {
     const body = new URLSearchParams((await read(ctx)).toString("utf8"));
@@ -1589,7 +1601,7 @@ export function createApp(options: AppOptions) {
         if (!(problem instanceof YesdocError) || problem.code === "not_found") throw problem;
         return live(ctx, docId, { askError: problem.message }, 400);
       }
-      return redirect(ctx, `/d/${docId}?asked=1${(await service.state(docId)).status === "frozen" ? "&edit=1" : ""}#asks`);
+      return redirect(ctx, `/d/${docId}?asked=1${(await service.state(docId)).status === "frozen" ? "&edit=1" : ""}${at ? `#ask-${at}` : "#asks"}`);
     }
     if (to !== "agent" || !oauth) throw new HttpError(400, "Choose who to ask.");
     // YesDoc answers from the agreement's own words at once; the reader's agent adds what that leaves out.

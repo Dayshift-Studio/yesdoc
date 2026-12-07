@@ -233,6 +233,25 @@ test("on the live page, a part shown only when something is picked is hidden and
   assert.match(page, /I&#39;ll put up signs on the Thursday before/);
 });
 
+test("a question to the sender from a part's + stays beside that part, with their answer when it comes", async (t) => {
+  const { send, browser, sender } = await start(t);
+  const id = await send(doc());
+  const reader = browser();
+  const asked = await reader.post(`/d/${id}/ask-here`, { to: "sender:marketing", "q.marketing": "Can the photos be on a Saturday?" });
+  assert.equal(asked.status, 303);
+  assert.match(asked.headers.get("location")!, /#ask-marketing$/);
+  // One asked about a line, as an agent would, sits beside the part that holds it.
+  await reader.post(`/d/${id}/ask`, { text: "Is staging insured?", about: "staging" });
+  const page = await htmlOf(await reader.get(`/d/${id}`));
+  const beside = page.slice(page.indexOf('id="ask-marketing"')).slice(0, 6000);
+  assert.match(beside, /You asked .*Can the photos be on a Saturday\?.*Waiting for/);
+  assert.match(beside, /Is staging insured\?/);
+  assert.doesNotMatch(page, /For agents:.*Only share/);
+  assert.equal((await sender.post(`/business/d/${id}/ask/1/reply`, { note: "Saturday works." })).status, 303);
+  const answered = await htmlOf(await reader.get(`/d/${id}`));
+  assert.match(answered.slice(answered.indexOf('id="ask-marketing"')).slice(0, 6000), /Saturday works\./);
+});
+
 test("the business's agent sees what clients asked and answers on the person's word: in words, or by making the written-out change", async (t) => {
   const { send, tool, rpc, service, browser } = await start(t);
   const id = await send(doc());

@@ -206,7 +206,7 @@ test("an assistant reads what its person was sent and leaves notes only they see
   for (const other of [browser(), sender]) {
     page = await (await other.get(`/d/${docId}`)).text();
     assert.doesNotMatch(page, /owe the marketing costs|agent-note|tick box|has-notes/);
-    assert.match(page, /Have your own AI assistant read this first/);
+    assert.match(page, /Have your own AI read this first/);
     assert.ok(page.includes(`href="https://claude.ai/new?q=${encodeURIComponent(`Read this agreement for me before I sign it, and leave your notes on it: ${link}`)}"`));
     assert.match(page, /href="https:\/\/chatgpt\.com\/\?q=/);
   }
@@ -316,7 +316,7 @@ test("the reader makes a private link for their assistant, which leaves notes wi
   assert.equal(reader.jar.has("yesdoc_notes"), false);
   assert.equal((await fetch(`${base}/d/${docId}/notes/${key}`)).status, 404);
   assert.equal((await postJson(`/d/${docId}/notes`, { key, ...NOTES })).status, 400);
-  assert.match(await (await reader.get(`/d/${docId}`)).text(), /Have your own AI assistant read this first/);
+  assert.match(await (await reader.get(`/d/${docId}`)).text(), /Have your own AI read this first/);
 });
 
 test("a sender's words aimed at the reader's assistant arrive as data, and are pointed out", async (t) => {
