@@ -1925,6 +1925,17 @@ test("an agreement built live beside the chat: small moves, a page that redraws,
   assert.match(sent.headers.get("location")!, /^\/business\/d\//);
   assert.match((await get(`/live/${draftId}`, "business")).text, /Sent to .*See where it stands/s);
 
+  // A finished draft that no assistant has proposed yet is sent from its own page, in one press.
+  const ready = await tool("start_draft", { fields: { title: "Fence repair", to: { name: "Pat Kim" }, currency: "CAD", signers: [{ name: "Pat Kim", email: "pat@example.com" }] }, moves: [{ op: "add_part", part: { kind: "lines", id: "work", items: [{ id: "fence", text: "Replace six fence boards", qty: 1, unitCents: 42000 }] } }] });
+  // Who it's from comes from the business's last agreement, and the signer's id from their name.
+  assert.match(ready.content[0].text, /It is from Oak & Iron Builders/);
+  assert.equal(ready.structuredContent.ready, true, JSON.stringify(ready.structuredContent.stillToSettle));
+  const readyPage = await get(`/live/${ready.structuredContent.draftId}`);
+  assert.match(readyPage.text, new RegExp(`action="/live/${ready.structuredContent.draftId}/propose"`));
+  assert.match(readyPage.text, /Send it to Pat Kim/);
+  const pressed = await post(`/live/${ready.structuredContent.draftId}/propose`, {});
+  assert.match(pressed.headers.get("location")!, /^\/business\/proposed\//);
+
   // A draft still missing what a document needs can't be proposed.
   const bare = await tool("start_draft", { fields: { title: "Half done" } });
   const early = await tool("propose_document", { draftId: bare.structuredContent.draftId });

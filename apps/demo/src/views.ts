@@ -1402,7 +1402,7 @@ export function buildPage(o: { id: string; title?: string; chat: { role: "person
 /** Where a proposed draft stands for whoever has the page open: theirs to send now, sign in first, or already sent. */
 export type DraftSend = { proposalId: string; to: string; mine: boolean; sentDocId?: string; kind?: "new" | "revise" | "change" };
 
-export function draftStatus(o: { id: string; rev: number; problems: Problem[]; proposalId?: string; framed?: boolean; send?: DraftSend }): Html {
+export function draftStatus(o: { id: string; rev: number; problems: Problem[]; proposalId?: string; framed?: boolean; send?: DraftSend; to?: string }): Html {
   const left = o.problems.length;
   // Inside YesDoc's own chat the bar above says all this; the section stays for draft.js to read.
   if (o.framed) return html`<section class="live-draft" data-draft="${o.id}" data-rev="${o.rev}" hidden></section>`;
@@ -1419,7 +1419,7 @@ export function draftStatus(o: { id: string; rev: number; problems: Problem[]; p
             ? html`<p><a class="button" href="/business/proposed/${o.proposalId}">Send it${o.send ? html` to ${o.send.to}` : ""}</a> <span class="hint">You confirm your email with a code first, right here.</span></p>`
         : left
           ? html`<details><summary>${left} ${left === 1 ? "thing" : "things"} to settle before it can go out</summary><ul>${o.problems.map((p) => html`<li>${p.problem}</li>`)}</ul></details>`
-          : html`<p>Everything is there. Ask your AI to propose it, and a Send button appears here.</p>`
+          : html`<form method="post" action="/live/${o.id}/propose" class="draft-send"><p><button>Send it${o.to ? ` to ${o.to}` : ""}</button> <span class="hint">You look it over once more, then send.</span></p></form>`
     }
   </section>`;
 }

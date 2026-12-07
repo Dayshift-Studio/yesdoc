@@ -167,6 +167,18 @@ export function applyMoves(draft: DraftInput, moves: unknown): { draft: DraftInp
         const wrong = Object.keys(move.fields).filter((key) => !DOC_FIELDS.has(key));
         if (wrong.length) return refuse(`set_doc sets ${[...DOC_FIELDS].join(", ")}. Change parts with "set", "add_part" and "remove". Not: ${wrong.join(", ")}.`);
         merge(next, move.fields);
+        // Each signer needs an id that places and answers name them; one left out is made from the name.
+        if (Array.isArray(next.signers)) {
+          const taken = new Set(next.signers.flatMap((one) => (isRec(one) && typeof one.id === "string" && one.id ? [one.id] : [])));
+          next.signers = next.signers.map((one, i) => {
+            if (!isRec(one) || (typeof one.id === "string" && one.id)) return one;
+            const base = (typeof one.name === "string" ? one.name : "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24) || (i ? `signer-${i + 1}` : "client");
+            let id = base;
+            for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
+            taken.add(id);
+            return { ...one, id };
+          });
+        }
         touched.add("doc");
         break;
       }
