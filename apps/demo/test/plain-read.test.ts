@@ -270,3 +270,18 @@ test("both sides see the same read: the sender's page, the signer's page, and th
   await fetch(`${other.base}/d/${otherId}/plain-read.json`);
   assert.equal(failing.calls.length, 2);
 });
+
+test("a quick answer to a question rests on the agreement's own words, or is not given", async () => {
+  const doc = docOf();
+  const source = await sourceOf(doc);
+  const answer = async (reply: unknown) => createPlainReader({ apiKey: "k", fetch: gateway([reply]).call }).answer(doc, source, "Can I stop it?", "renewal");
+  assert.deepEqual(await answer({ answer: "It renews each year unless Maya Chen cancels in writing 60 days before it ends.", quote: "renews each year unless Maya Chen cancels in writing 60 days" }), {
+    text: "It renews each year unless Maya Chen cancels in writing 60 days before it ends.",
+    quote: "renews each year unless Maya Chen cancels in writing 60 days",
+  });
+  // Words the agreement doesn't have, advice, or a failed call: no quick answer at all.
+  assert.equal(await answer({ answer: "It stops whenever.", quote: "cancel any time without notice" }), undefined);
+  assert.equal(await answer({ answer: "You should negotiate this.", quote: "renews each year" }), undefined);
+  assert.equal(await createPlainReader({ apiKey: "k", fetch: gateway([new Error()]).call }).answer(doc, source, "Can I stop it?"), undefined);
+  assert.deepEqual(await answer({ answer: "The agreement doesn't say.", quote: "" }), { text: "The agreement doesn't say." });
+});

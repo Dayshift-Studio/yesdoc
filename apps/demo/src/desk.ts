@@ -38,6 +38,8 @@ export type DeskAsk = {
   text: string;
   askedAt: string;
   answer?: { text: string; by?: string; at: string };
+  /** YesDoc's quick answer from the agreement's own words, given at once. */
+  quick?: { text: string; quote?: string };
 };
 
 export interface AgentDesk {
@@ -161,7 +163,7 @@ const said = (text: string, structured?: Record<string, unknown>): ToolResult =>
 const refused = (text: string, structured?: Record<string, unknown>): ToolResult => ({ ...said(text, structured), isError: true });
 
 export const DESK_INSTRUCTIONS =
-  "Agreements sent TO your person come here too. Call inbox to see them, with the questions your person asked you from an agreement's page. For each agreement without your notes, call read_agreement with its link and then leave_notes, as its rules say. Answer each question with answer_question: one to three plain sentences, about the part it names. Your answers and notes appear beside the agreement on your person's page. When your person first connects, offer a routine if your app can schedule one: each morning, check the YesDoc inbox and leave notes on anything new.";
+  "Agreements sent TO your person come here too. Call inbox to see them, with the questions your person asked you from an agreement's page. For each agreement without your notes, call read_agreement with its link and then leave_notes, as its rules say. Answer each question with answer_question: one to three plain sentences, about the part it names, for your person (what it means for them, what to check). YesDoc may already have said what the agreement's words say (yesdocAlreadySaid); add what that leaves out rather than repeat it. Never say anything is agreed: only the agreement's own words bind. Your answers and notes appear beside the agreement on your person's page. When your person first connects, offer a routine if your app can schedule one: each morning, check the YesDoc inbox and leave notes on anything new.";
 
 export function createDesk(options: DeskOptions) {
   const { store, service, notes } = options;
@@ -199,7 +201,7 @@ export function createDesk(options: DeskOptions) {
   }
 
   /** The person asks their agent about a part, or the agreement as a whole. */
-  async function ask(account: string | undefined, docId: string, at: string | undefined, text: string): Promise<{ ok: true; id: string } | { problem: string }> {
+  async function ask(account: string | undefined, docId: string, at: string | undefined, text: string, quick?: (doc: Doc, q: string, at?: string) => Promise<DeskAsk["quick"]>): Promise<{ ok: true; id: string } | { problem: string }> {
     const email = await emailOf(account);
     const { doc } = await service.doc(docId);
     if (!email || !signerOf(doc, email)) return { problem: "Only the person this was sent to can ask their AI about it here." };
@@ -209,7 +211,10 @@ export function createDesk(options: DeskOptions) {
     const about = at && anchorsOf(doc).some((anchor) => anchor.id === at) ? at : undefined;
     const id = randomBytes(8).toString("base64url");
     const when = now();
-    const kept = await store.ask({ id, email, docId, ...(about ? { at: about } : {}), text: q, askedAt: when.toISOString() }, { since: new Date(when.getTime() - 3_600_000).toISOString(), most: ASKS_PER_HOUR });
+    if ((await store.asks(email)).filter((one) => one.askedAt > new Date(when.getTime() - 3_600_000).toISOString()).length >= ASKS_PER_HOUR)
+      return { problem: "That's a lot of questions in an hour. Try again a little later." };
+    const instant = quick ? await quick(doc, q, about) : undefined;
+    const kept = await store.ask({ id, email, docId, ...(about ? { at: about } : {}), text: q, askedAt: when.toISOString(), ...(instant ? { quick: instant } : {}) }, { since: new Date(when.getTime() - 3_600_000).toISOString(), most: ASKS_PER_HOUR });
     return kept ? { ok: true, id } : { problem: "That's a lot of questions in an hour. Try again a little later." };
   }
 
@@ -294,7 +299,7 @@ export function createDesk(options: DeskOptions) {
     for (const ask of asks) {
       try {
         const { doc } = await service.doc(ask.docId);
-        questions.push({ id: ask.id, agreement: doc.title, link: notes.linkOf(ask.docId, personKey(email, ask.docId)), about: ask.at ? { id: ask.at, says: wordsAt(doc, ask.at).slice(0, 400) } : "the agreement as a whole", question: ask.text, askedAt: ask.askedAt });
+        questions.push({ id: ask.id, agreement: doc.title, link: notes.linkOf(ask.docId, personKey(email, ask.docId)), about: ask.at ? { id: ask.at, says: wordsAt(doc, ask.at).slice(0, 400) } : "the agreement as a whole", question: ask.text, askedAt: ask.askedAt, ...(ask.quick ? { yesdocAlreadySaid: ask.quick.text } : {}) });
       } catch (problem) {
         if (!(problem instanceof YesdocError)) throw problem;
       }
