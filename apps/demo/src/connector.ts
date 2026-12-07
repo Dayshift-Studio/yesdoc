@@ -965,9 +965,14 @@ export function createConnector(options: ConnectorOptions) {
         const { moves, keys } = movesFrom(sketch, draft.input);
         // What it heard but isn't sure of, or that wouldn't fit beside what's there: for the agent to ask about.
         const unsure = stillToCome(sketch, draft.input).sections.filter((section) => !keys.includes(section.key)).map((section) => ({ part: section.key, says: section.title, sure: Math.round(section.p * 100) / 100 }));
-        const heard = { added: keys, unsure, read: sketch.read ? "decision model" : "rules" };
+        const heard = { added: keys, unsure, read: sketch.read ? "decision model" : "rules", ...(sketch.exact ? { keptOpen: sketch.exact } : {}) };
+        // A cutoff the parts can't hold exactly is never rounded: it is left open, and both the agent and the read-back say so.
+        const exactly = sketch.exact
+          ? ` They said ${sketch.exact.map((one) => `"${one}"`).join(" and ")}, which the refund steps can't hold exactly (they count whole days), so the cancelling terms are left open. Write them in their exact words with edit_draft, as a text part, and read that back.`
+          : "";
+        const exactSay = sketch.exact ? ` The cancelling cutoff of ${sketch.exact.join(" and ")} is left to write out exactly.` : "";
         if (!moves.length) {
-          const done = draftSaid(draft, `Nothing new to add from those words${unsure.length ? `; it may be asking for ${unsure.map((one) => one.says.toLowerCase()).join(", ")}, so ask them` : ""}. Carry on with edit_draft.`);
+          const done = draftSaid(draft, `Nothing new to add from those words${unsure.length ? `; it may be asking for ${unsure.map((one) => one.says.toLowerCase()).join(", ")}, so ask them` : ""}. Carry on with edit_draft.${exactly}`);
           return { ...done, structuredContent: { ...done.structuredContent, heard } };
         }
         const got = applyMoves(draft.input, moves);
@@ -975,8 +980,9 @@ export function createConnector(options: ConnectorOptions) {
         const next: Draft = { ...draft, rev: draft.rev + 1, input: got.draft, lit: litBetween(draft.input, got.draft), at: draft.at };
         if (!(await drafts.save(draft.rev, next))) return refused("The draft changed while those words were read. Call it again.");
         const at = { date: today() };
-        const say = sayBuilt(draftShape(draft.input, at).doc, draftShape(got.draft, at).doc);
-        const done = draftSaid(next, `Added from their words: ${keys.join(", ")}. Anything with an open slot still needs its number or wording from edit_draft; \`document\` has the ids.${say ? ` If you are talking out loud, say this as written: ${say}` : ""}`, true);
+        const built = sayBuilt(draftShape(draft.input, at).doc, draftShape(got.draft, at).doc);
+        const say = built ? built + exactSay : exactSay.trim();
+        const done = draftSaid(next, `Added from their words: ${keys.join(", ")}. Anything with an open slot still needs its number or wording from edit_draft; \`document\` has the ids.${exactly}${say ? ` If you are talking out loud, say this as written: ${say}` : ""}`, true);
         return { ...done, structuredContent: { ...done.structuredContent, say, heard } };
       }
       case "send_document": {

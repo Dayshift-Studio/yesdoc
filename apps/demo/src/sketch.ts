@@ -51,6 +51,8 @@ export type Sketch = {
   values: Values;
   /** True when the decision model answered; false when the rules here did. */
   read: boolean;
+  /** Times said that the parts can't hold exactly ("36 hours" in a ladder of whole days): left open, never rounded. */
+  exact?: string[];
 };
 
 const KIND: Question = {
@@ -140,7 +142,7 @@ export function readByRule(text: string): Record<string, Answer> {
   };
 }
 
-type Facts = { values: Values; from: Record<string, string>; who?: string };
+type Facts = { values: Values; from: Record<string, string>; who?: string; exact?: string[] };
 
 /** Numbers the words tie to a place. Code only reads what is unambiguous; the rest is left open. */
 /** A bare 4-digit number from 1900 to 2100 is a year, not a price; "$2,000" or "2,000" is a price. */
@@ -150,6 +152,8 @@ export function factsOf(text: string): Facts {
   const t = text.replace(/\s+/g, " ");
   const values: Values = {};
   const from: Record<string, string> = {};
+  /** Times said that a part can't hold exactly (a refund cutoff of "36 hours"): left open, and said so. */
+  const exact: string[] = [];
   const money = (raw: string) => {
     const k = /k$/i.test(raw);
     const v = Number(raw.replace(/[$,k\s]/gi, ""));
@@ -258,36 +262,54 @@ export function factsOf(text: string): Facts {
   if (/\b(renews?|renewal|rolls? over|auto-?renew)/i.test(t)) values.renews = "yes";
 
   // Cancelling.
-  const notice = take("cancel", /(?:cancel\w*|notice|resched\w*|end (?:it|the agreement))[^.;]{0,40}?(\d{1,3})\s*days?/i.exec(t) ?? /(\d{1,3})\s*days?'?\s*(?:notice|before)/i.exec(t));
+  const notice = take("cancel", /(?:cancel\w*|notice|resched\w*|end (?:it|the agreement))[^.;]{0,40}?(?<![\d.])(\d{1,3})\s*days?/i.exec(t) ?? /(?<![\d.])(\d{1,3})\s*days?'?\s*(?:notice|before)/i.exec(t));
   const weeksNotice = take("cancel", /\b(\d{1,2}|two|three|four|a)\s*weeks?'?s?\s*notice/i.exec(t));
   const monthNotice = take("cancel", /\b(?:a|one)\s*month'?s?\s*notice/i.exec(t));
   const noticeDays = notice ? Number(notice[1]) : weeksNotice ? n(weeksNotice[1]!) * 7 : monthNotice ? 30 : undefined;
   if (noticeDays !== undefined) values.noticeDays = noticeDays;
   // Refunds by notice. "Full refund 90 days out" holds from 90 days; "50% within 30 days" and "no refunds inside 14 days" hold below.
+  // A cutoff the ladder can only hold in whole days is kept exactly as said or not at all: "36 hours" is never made "2 days".
   const atLeast = new Map<number, number>();
   const below = new Map<number, number>();
-  for (const m of t.matchAll(/full refund[^.;,]{0,25}?(\d{1,3})\s*days/gi)) atLeast.set(Number(take("cancel", m)![1]), 100);
-  // "Cancel up to 48 hours before for a full refund", "cancel 14 days ahead and get a full refund": hours count in whole days.
-  for (const m of t.matchAll(/cancel\w*\s+(?:up to|at least|more than|by)?\s*(\d{1,3})\s*(days?|hours?|hrs?)\s+(?:before|ahead|out|in advance)[^.;]{0,30}?full refund/gi)) {
-    const days = /^h/i.test(m[2]!) ? Math.ceil(Number(m[1]) / 24) : Number(m[1]);
-    if (days > 0) {
+  const SPAN = String.raw`(?<![\d.])(\d{1,4}(?:\.\d+)?)\s*(days?|hours?|hrs?|minutes?|mins?|weeks?)\b`;
+  const inexact: string[] = [];
+  const daysOf = (m: RegExpMatchArray, at: number) => {
+    const said = Number(m[at]);
+    const unit = m[at + 1]!.toLowerCase();
+    const days = /^w/.test(unit) ? said * 7 : /^h/.test(unit) ? said / 24 : /^m/.test(unit) ? said / 1440 : said;
+    if (Number.isInteger(days) && days >= 0) return days;
+    inexact.push(`${m[at]} ${unit}`);
+    return undefined;
+  };
+  const each = (pattern: string, onMatch: (m: RegExpMatchArray) => void) => {
+    for (const m of t.matchAll(new RegExp(pattern, "gi"))) {
       take("cancel", m);
-      atLeast.set(days, 100);
+      onMatch(m);
     }
-  }
-  for (const m of t.matchAll(/no refunds?\s+(?:inside|within|less than|under|in the last)\s+(\d{1,3})\s*days/gi)) below.set(Number(take("cancel", m)![1]), 0);
-  for (const m of t.matchAll(/(\d{1,2})\s*%\s*(?:refund\w*|back)[^.;,]{0,12}?\b(within|inside|less than|under)?\s*(\d{1,3})\s*days/gi)) {
-    take("cancel", m);
-    (m[2] ? below : atLeast).set(Number(m[3]), Number(m[1]));
-  }
+  };
+  const set = (map: Map<number, number>, days: number | undefined, percent: number) => {
+    if (days !== undefined) map.set(days, percent);
+  };
+  // "full refund up to 90 days out", "full refund if they cancel at least 36 hours before"
+  each(String.raw`full refund[^.;,]{0,40}?${SPAN}`, (m) => set(atLeast, daysOf(m, 1), 100));
+  // "Cancel up to 48 hours before for a full refund", "cancel 14 days ahead and get a full refund"
+  each(String.raw`cancel\w*\s+(?:up to|at least|more than|by)?\s*${SPAN}\s+(?:before|ahead|out|in advance)[^.;]{0,30}?full refund`, (m) => set(atLeast, daysOf(m, 1), 100));
+  each(String.raw`no refunds?\s+(?:inside|within|less than|under|in the last)\s+${SPAN}`, (m) => set(below, daysOf(m, 1), 0));
+  each(String.raw`(\d{1,2})\s*%\s*(?:refund\w*|back)[^.;,]{0,12}?\b(within|inside|less than|under)?\s*${SPAN}`, (m) => set(m[2] ? below : atLeast, daysOf(m, 3), Number(m[1])));
   // "If they cancel more than 90 days out they get the deposit back"
-  for (const m of t.matchAll(/(?:more than|over|at least)\s+(\d{1,3})\s*days?[^.;]{0,40}?\b(?:gets?|receives?|are owed)\s+(?:the|their|a|all|everything|it)?\s*(?:deposit|money|payment|refund|everything)?[^.;]{0,12}?\b(?:back|refunded)/gi)) atLeast.set(Number(take("cancel", m)![1]), 100);
+  each(String.raw`(?:more than|over|at least)\s+${SPAN}[^.;]{0,40}?\b(?:gets?|receives?|are owed)\s+(?:the|their|a|all|everything|it)?\s*(?:deposit|money|payment|refund|everything)?[^.;]{0,12}?\b(?:back|refunded)`, (m) => set(atLeast, daysOf(m, 1), 100));
   // "no refunds within 30 days", "less than 14 days is non-refundable"
-  for (const m of t.matchAll(/(?:less than|within|inside|under)\s+(\d{1,3})\s*days?[^.;,]{0,30}?(?:non[- ]?refundable|no refunds?|nothing back|not refunded)/gi)) below.set(Number(take("cancel", m)![1]), 0);
+  each(String.raw`(?:less than|within|inside|under)\s+${SPAN}[^.;,]{0,30}?(?:non[- ]?refundable|no refunds?|nothing back|not refunded)`, (m) => set(below, daysOf(m, 1), 0));
   // "after that it's non-refundable": nothing back below the last step said.
   if (atLeast.size && /(?:after that|otherwise|closer than that|inside that|any later|later than that)[^.;]{0,25}?(?:non[- ]?refundable|no refunds?|nothing back|not refunded|(?:deposit|it) is kept|keeps? the deposit)/i.test(t)) {
     const last = Math.min(...atLeast.keys());
     if (!below.has(last)) below.set(last, 0);
+  }
+  if (inexact.length) {
+    // Part of the ladder can't be held in whole days: leave it all open for exact words, never a rounded half.
+    atLeast.clear();
+    below.clear();
+    exact.push(...new Set(inexact));
   }
   if (atLeast.size || below.size) {
     const edges = [...new Set([...atLeast.keys(), ...below.keys(), 0])].sort((a, b) => b - a);
@@ -316,7 +338,7 @@ export function factsOf(text: string): Facts {
   const forWho = /\bfor\s+(?:the\s+(?=[A-Z]))?([A-Za-z][a-z'-]+(?:\s+(?:and|&)\s+[A-Za-z][a-z'-]+)?(?:\s+[A-Z][a-z'-]+)?)/.exec(t);
   const named = forWho && !STOP.has(forWho[1]!.split(/\s+/)[0]!.toLowerCase()) ? forWho[1]!.replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace(/\bAnd\b/g, "and") : undefined;
   const who = named && /^for\s+the\s/i.test(forWho![0]) ? `the ${named}` : named;
-  return { values, from, ...(who ? { who } : {}) };
+  return { values, from, ...(who ? { who } : {}), ...(exact.length ? { exact } : {}) };
 }
 
 /** The second round: questions about the blocks just picked, for slots the words didn't settle. */
@@ -346,7 +368,7 @@ const sure = (answer: Answer | undefined, none: string) => (!answer ? 0 : answer
 export function sketchFrom(text: string, answers: Record<string, Answer>, read: boolean, details: Record<string, Answer> = {}): Sketch {
   const facts = factsOf(text);
   const values: Values = { ...facts.values };
-  for (const [slot, answer] of Object.entries(details)) if (answer.choice !== "unspecified" && answer.probability >= 0.5 && values[slot] === undefined) values[slot] = answer.choice;
+  for (const [slot, answer] of Object.entries(details)) if (answer.choice !== "unspecified" && answer.probability >= 0.5 && values[slot] === undefined && !(facts.exact && slot === "rungs")) values[slot] = answer.choice;
   const kind = answers.kind && answers.kind.probability >= 0.5 ? answers.kind.choice : "other";
   const context = { kind };
   const sections: Section[] = [];
@@ -366,7 +388,7 @@ export function sketchFrom(text: string, answers: Record<string, Answer>, read: 
     sections.push({ key: family.key, block: block.id, p, title, ...(facts.from[family.key] ? { from: facts.from[family.key] } : {}), ...look });
   }
   const label = LABELS[kind] ?? "Agreement";
-  return { kind, label, title: kind === "other" ? "Agreement" : `${label} agreement`, ...(facts.who ? { to: facts.who } : {}), order: SECTIONS, sections, values, read };
+  return { kind, label, title: kind === "other" ? "Agreement" : `${label} agreement`, ...(facts.who ? { to: facts.who } : {}), order: SECTIONS, sections, values, read, ...(facts.exact ? { exact: facts.exact } : {}) };
 }
 
 export type Sketcher = { read(text: string): Promise<Sketch> };
@@ -391,7 +413,9 @@ export function createSketcher(options: { decide?: Decide; log?: (said: string) 
       const read = Boolean(answers);
       answers ??= readByRule(words);
       const picked = Object.values(answers).map((answer) => answer.choice);
-      const ask = detailQuestions(picked, factsOf(words).values);
+      const facts = factsOf(words);
+      // A cutoff said in hours or minutes stays the person's words: nobody is asked to turn it into days.
+      const ask = Object.fromEntries(Object.entries(detailQuestions(picked, facts.values)).filter(([slot]) => !(facts.exact && slot === "rungs")));
       let details: Record<string, Answer> = {};
       if (Object.keys(ask).length) {
         if (read && options.decide) {
