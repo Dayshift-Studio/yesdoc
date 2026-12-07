@@ -1266,3 +1266,30 @@ body.branded .paper .next .ai-connect { justify-content: center; }
 body .paper .next .ask-to .ask-theirs, body.branded .paper .next .ask-to .ask-theirs { background: #fff; color: var(--ink); border: 1px solid var(--line); }
 body .paper .next .ask-to .ask-mine, body.branded .paper .next .ask-to .ask-mine { background: var(--ink); border-color: var(--ink); color: #fff; }
 body .paper .next .ask-to > * { padding: .5rem .75rem; height: auto; }
+
+
+/* The record: the agreement's history, who moved, what changed, what was signed. */
+.record { max-width: 46rem; margin-inline: auto; }
+.record h1 { margin: .2rem 0 .4rem; }
+.record-back { margin: 0; font-size: .92rem; }
+.record-lede { color: var(--soft); margin: 0 0 .8rem; }
+.record-check { margin: 0 0 1rem; font-weight: 600; }
+.record-check.ok { color: var(--yes); }
+.record-check.broken { color: var(--warn); }
+.record-signed { border: 1px solid var(--line); border-radius: 10px; padding: .9rem 1rem; margin: 0 0 1.2rem; }
+.record-signed h2 { margin: 0 0 .3rem; font-size: 1.05rem; }
+.record-signed dl { margin: .5rem 0; display: grid; gap: .15rem; }
+.record-signed dt { font-size: .85rem; color: var(--soft); }
+.record-signed dd { margin: 0 0 .35rem; }
+.record-signed code { font: .78rem var(--mono); word-break: break-all; }
+.record-steps { list-style: none; margin: 0; padding: 0; border-left: 2px solid var(--line); }
+.record-steps > li { position: relative; padding: .1rem 0 .9rem 1rem; }
+.record-steps > li::before { content: ""; position: absolute; left: -.38rem; top: .45rem; width: .62rem; height: .62rem; border-radius: 50%; background: var(--paper); border: 2px solid var(--ink); }
+.record-steps > li.by-agent::before { border-style: dashed; }
+.record-steps > li.quiet { padding-bottom: .5rem; font-size: .9rem; color: var(--soft); }
+.record-steps > li.quiet::before { width: .4rem; height: .4rem; left: -.27rem; border-width: 1px; }
+.record-says { margin: 0; }
+.record-meta { margin: .1rem 0 0; font-size: .85rem; color: var(--soft); }
+.record-steps .changes { margin: .35rem 0 0; padding-left: 1.1rem; font-size: .92rem; }
+.record-foot { margin: 1rem 0 0; font-size: .85rem; color: var(--soft); }
+.record-signed .button + .button { margin-left: .4rem; }

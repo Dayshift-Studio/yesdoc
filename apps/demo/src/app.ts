@@ -37,6 +37,9 @@ import {
   markForm,
   previewDoc,
   maskEmail,
+  actAs,
+  actor,
+  type Actor,
   LogConflict,
   YesdocError,
   OPEN_ASKS,
@@ -86,6 +89,7 @@ import type { WaitingSends } from "./sends.ts";
 import { guideMd, guidePage, guides, guidesIndex, sitemapXml } from "./guides.ts";
 import { sitePage } from "./site.ts";
 import * as views from "./views.ts";
+import { recordPage } from "./record-view.ts";
 import type { PageAgent } from "./views.ts";
 import { HEARD_A_SCREEN, memoryScreens, SCREEN_MINUTES, type Screens } from "./screens.ts";
 import { screenPage } from "./screen-page.ts";
@@ -1474,6 +1478,15 @@ export function createApp(options: AppOptions) {
     send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ about, forAssistants, ...rest }, null, 2));
   }
 
+  /** The record, for either side and their agents: every step, who took it, what changed, what was signed. */
+  async function recordStep(ctx: Ctx, docId: string, json: boolean) {
+    const { doc } = await service.doc(docId);
+    const record = await service.record(docId);
+    if (json)
+      return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ about: RECORD_ABOUT, page: linkOf(docId), title: doc.title, business: doc.from.name, ...record }, null, 2), { "Cache-Control": "private, no-store" });
+    show(ctx, 200, { title: `The record: ${doc.title}`, side: "signer", brand: doc.brand, body: recordPage({ record, title: doc.title, business: doc.from.name, signer: doc.signers.map((one) => one.name).join(" and "), link: linkOf(docId) }) }, { "Cache-Control": "private, no-store" });
+  }
+
   // The reader's own assistant, and the notes it leaves for them.
 
   const plain = plainReads({ reader: options.plainReader, reads: options.plainReads ?? memoryPlainReads(), store });
@@ -1785,6 +1798,10 @@ export function createApp(options: AppOptions) {
     } catch {
       return reply(400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "The body is not JSON." } });
     }
+    // The card's own buttons are the person pressing, not their model (see notes.ts).
+    const tool = (body as { params?: { name?: unknown } } | null)?.params?.name;
+    const by = actor();
+    if (by && typeof tool === "string" && tool.startsWith("card_")) by.via = "card";
     const answer = await readerNotes.mcp.handle(body);
     if (answer === undefined) {
       ctx.res.writeHead(202, HEADERS);
@@ -1839,7 +1856,8 @@ export function createApp(options: AppOptions) {
       ...(state.change && state.signed
         ? { changeOrder: { number: state.change.k, changes: `version ${state.signed.n}`, standsUntilSigned: true, ...(await service.changeOrder(docId)) } }
         : {}),
-      ...(state.signed ? { signed: { version: state.signed.n, at: state.signed.at, sealedPdf: `${linkOf(docId)}/signed/${state.signed.n}.pdf`, sha256: state.signed.sealed } } : {}),
+      ...(state.signed ? { signed: { version: state.signed.n, at: state.signed.at, fingerprint: state.signed.fingerprint, sealedPdf: `${linkOf(docId)}/signed/${state.signed.n}.pdf`, sha256: state.signed.sealed } } : {}),
+      record: `${linkOf(docId)}/record.json`,
       ...(business && state.asks.length
         ? {
             readerAsks: {
@@ -2212,6 +2230,8 @@ export function createApp(options: AppOptions) {
     else if (oauth && !keyInPath && bearer) {
       owner = await oauth.accountFor(bearer);
       if (owner) owner = await speaksFor(owner);
+      const by = actor();
+      if (owner && by?.via === "agent") by.agent = (await oauth.clientNameFor(bearer)) ?? by.agent;
     }
     if (!owner) {
       // An assistant's token that ran out is ordinary (it refreshes), and too long to guess, so only other wrong keys count.
@@ -2307,6 +2327,9 @@ export function createApp(options: AppOptions) {
     const docId = await proposals.reserveSend(proposal.id, proposal.docId ?? randomBytes(16).toString("base64url"));
     if (!docId) throw new YesdocError("dismissed", "This proposal was set aside.");
     const input = await stamp(proposal.input, proposal.owner);
+    // An AI wrote every proposal; a person pressing Send is who sends it.
+    const by = actor();
+    if (by?.via === "page") by.drafted = "agent";
     let rev = 1;
     let did: "sent" | "proposed" | "revised" = "sent";
     if (proposal.kind === "new") {
@@ -3087,6 +3110,7 @@ export function createApp(options: AppOptions) {
     // Open to anyone holding the document's link.
     if ((m = at(`/d/(${DOC_ID})`)) && method === "GET") return live(ctx, m[1]!);
     if ((m = at(`/d/(${DOC_ID})/doc\\.json`)) && method === "GET") return asData(ctx, m[1]!);
+    if ((m = at(`/d/(${DOC_ID})/record(\\.json)?`)) && method === "GET") return recordStep(ctx, m[1]!, Boolean(m[2]));
     if ((m = at(`/d/(${DOC_ID})/plain-read\\.json`)) && method === "GET") return plainReadJson(ctx, (await service.doc(m[1]!)).doc);
     if ((m = at(`/d/(${DOC_ID})/ask`))) {
       if (method === "POST") return askStep(ctx, m[1]!);
@@ -3264,6 +3288,18 @@ export function createApp(options: AppOptions) {
     throw new HttpError(404, "There is no such page.");
   }
 
+  const RECORD_ABOUT =
+    "The record of a YesDoc agreement: every step in order, from a hash-chained log. `by` says which side took each step (business or signer) and how: a person on the page, a person in their AI chat's card (card), their agent through a connector (agent, with its name), or the API. `changes` says what a revision, change order or written-out ask changes against the agreement before it. `signed` is the locked copy: the signed version's fingerprint and the sealed PDF's SHA-256. Only the agreement's own text binds anyone; what an agent said beside it is not agreed until it is in a signed version. Steps before 2026-12-07 carry no `by`.";
+
+  /** Who a request acts for, by where it came in; the record keeps it on each step (actor.ts). */
+  function actingOn(path: string): Actor {
+    if (path === "/mcp/reader") return { side: "signer", via: "agent" };
+    if (path === "/mcp" || path.startsWith("/mcp/")) return { side: "business", via: "agent" };
+    if (path.startsWith("/api/")) return { side: "business", via: "api" };
+    if (path.startsWith("/d/")) return { side: "signer", via: "page" };
+    return { side: "business", via: "page" };
+  }
+
   return async function handle(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? "/", "http://host");
     const account = accountOf(req);
@@ -3280,7 +3316,7 @@ export function createApp(options: AppOptions) {
       show(ctx, status, { title, side, body: views.message(title, text, back) });
     };
     try {
-      await route(ctx);
+      await actAs(actingOn(url.pathname), () => route(ctx));
     } catch (problem) {
       if (problem instanceof HttpError) return sorry(problem.status, problem.status === 404 ? "Not found" : "That didn't work", problem.message);
       if (problem instanceof YesdocError) {

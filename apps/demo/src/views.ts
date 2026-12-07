@@ -1,7 +1,7 @@
 // The page bodies. Nothing here decides anything: each function draws what
 // the handlers in app.ts hand it.
 
-import { maskEmail, money, stillToSign, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
+import { byWords, maskEmail, money, stillToSign, type RecordActor, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
 
 import { dollars, draftFields, type Fields } from "./draft-form.ts";
 import type { Proposal } from "./proposals.ts";
@@ -820,6 +820,14 @@ export function draftForm(options: { fields: Fields; error?: string; revise?: Re
     </form>`;
 }
 
+/** Who took a step, after what it was, when the line says. */
+function byLine(line: LogLine, draft: Pick<Doc, "signers">): string {
+  const by = line.data.actor as RecordActor | undefined;
+  if (!by) return "";
+  const words = byWords(by, { business: "You", signer: draft.signers.map((one) => one.name).join(" and ") || "The signer" });
+  return ` · by ${words.replace(/^You’s agent/, "your agent").replace(/^You, from a draft their AI wrote/, "you, from a draft your AI wrote").replace(/^You, through/, "you, through").replace(/^You$/, "you")}`;
+}
+
 function describe(line: LogLine, currency: string): string {
   const d = line.data;
   switch (line.kind) {
@@ -1017,6 +1025,7 @@ export function businessDoc(options: {
               : ""
           }
           ${state.signed ? html`<p class="hint">Sealed file <code class="hash">${state.signed.sealed}</code></p>` : ""}
+          <p class="hint"><a href="/d/${id}/record">The record</a>: every step and who took it, what each revision changed, and what was signed. Your client and their agent see the same.</p>
           <details class="log-details">
             <summary>The full log</summary>
             <p class="hint">Every step is a line, and each line's hash covers the one before. It holds email and network addresses: keep it to yourself.</p>
@@ -1028,7 +1037,7 @@ export function businessDoc(options: {
             <table class="log">
               <thead><tr><th>#</th><th>When</th><th>What happened</th></tr></thead>
               <tbody>
-                ${lines.map((line) => html`<tr><td>${line.seq}</td><td>${when(line.at)}</td><td>${describe(line, draft.currency)}</td></tr>`)}
+                ${lines.map((line) => html`<tr><td>${line.seq}</td><td>${when(line.at)}</td><td>${describe(line, draft.currency)}${byLine(line, draft)}</td></tr>`)}
               </tbody>
             </table>
           </details>
@@ -1896,7 +1905,7 @@ export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSi
       <div class="sig-blocks">${(options.signedBy?.length ? options.signedBy : frozen.signers.map((one) => one.name)).map(
               (name) => html`<div class="sig-block"><p class="sig">${name}</p><p class="sig-who"><b>${name}</b><br>Signed ${localWhen(signed.at)}</p></div>`,
             )}<div class="sig-block sent"><p class="sig"></p><p class="sig-who"><b>Sent by ${frozen.from.name}</b>${frozen.from.email ? html`<br>${frozen.from.email}` : ""}</p></div></div>
-      <p class="sig-pdf"><a href="${pdf}">Sealed PDF, version ${signed.n}</a></p>
+      <p class="sig-pdf"><a href="${pdf}">Sealed PDF, version ${signed.n}</a> · <a href="/d/${state.docId}/record">The record</a></p>
       ${
         frozen.change
           ? html`<div class="agreed-change">
