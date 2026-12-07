@@ -74,6 +74,9 @@ for (const [name, make] of kinds) {
     await docs.add("d3", "2026-12-01T00:00:02.000Z", "a1");
     assert.deepEqual(await docs.list(10, "a1"), ["d3", "d2"]);
     assert.deepEqual(await docs.list(10, OWNER), ["d1"]);
+    assert.equal(await docs.countSince("a1", "2026-12-01T00:00:00.500Z", 10), 2);
+    assert.equal(await docs.countSince("a1", "2026-12-01T00:00:01.500Z", 10), 1);
+    assert.equal(await docs.countSince("a1", "2026-12-01T00:00:00.500Z", 1), 1);
     assert.deepEqual(await docs.list(10), ["d3", "d2", "d1"]);
     assert.deepEqual([await docs.ownerOf("d1"), await docs.ownerOf("d2"), await docs.ownerOf("nope")], [OWNER, "a1", undefined]);
 

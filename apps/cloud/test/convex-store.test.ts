@@ -224,6 +224,11 @@ test("documents and proposals are listed per business, and waiting sends are kep
   assert.deepEqual(await docs.list(10, OWNER), ["d1"]);
   assert.deepEqual(await docs.list(10), ["d3", "d2", "d1"]);
   assert.deepEqual([await docs.ownerOf("d1"), await docs.ownerOf("d2"), await docs.ownerOf("nope")], [OWNER, "a1", undefined]);
+  // How many one business sent lately, capped: what keeps a taken-over account from mass sending.
+  assert.equal(await docs.countSince("a1", "2026-12-01T00:00:00.500Z", 10), 2);
+  assert.equal(await docs.countSince("a1", "2026-12-01T00:00:01.500Z", 10), 1);
+  assert.equal(await docs.countSince("a1", "2026-12-01T00:00:00.500Z", 1), 1);
+  assert.equal(await docs.countSince("a2", "2026-11-01T00:00:00.000Z", 10), 0);
 
   const proposals = store.proposals();
   const input = sampleDoc("2026-12-01");

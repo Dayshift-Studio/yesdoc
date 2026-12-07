@@ -13,14 +13,17 @@ export interface DocIndex {
   list(limit: number, owner?: string): Promise<string[]>;
   /** Whose document it is, if this host sent it. */
   ownerOf(docId: string): Promise<string | undefined>;
+  /** How many documents one business sent since `since` (ISO time), counting no higher than `most`. */
+  countSince(owner: string, since: string, most: number): Promise<number>;
 }
 
 export function memoryDocIndex(): DocIndex {
-  const rows: { docId: string; owner: string }[] = [];
+  const rows: { docId: string; owner: string; at: string }[] = [];
   return {
-    async add(docId, _at, owner = OWNER) {
-      if (!rows.some((row) => row.docId === docId)) rows.unshift({ docId, owner });
+    async add(docId, at, owner = OWNER) {
+      if (!rows.some((row) => row.docId === docId)) rows.unshift({ docId, owner, at });
     },
+    countSince: async (owner, since, most) => Math.min(most, rows.filter((row) => row.owner === owner && row.at > since).length),
     list: async (limit, owner) => rows.filter((row) => !owner || row.owner === owner).slice(0, limit).map((row) => row.docId),
     ownerOf: async (docId) => rows.find((row) => row.docId === docId)?.owner,
   };
@@ -41,6 +44,10 @@ export function sqliteDocIndex(db: DatabaseSync): DocIndex {
         ? db.prepare("SELECT doc_id FROM host_docs WHERE owner = ? ORDER BY created_at DESC, rowid DESC LIMIT ?").all(owner, limit)
         : db.prepare("SELECT doc_id FROM host_docs ORDER BY created_at DESC, rowid DESC LIMIT ?").all(limit);
       return rows.map((row) => String(row.doc_id));
+    },
+    async countSince(owner, since, most) {
+      const row = db.prepare("SELECT COUNT(*) AS n FROM (SELECT 1 FROM host_docs WHERE owner = ? AND created_at > ? LIMIT ?)").get(owner, since, most);
+      return Number(row?.n ?? 0);
     },
     async ownerOf(docId) {
       const row = db.prepare("SELECT owner FROM host_docs WHERE doc_id = ?").get(docId);

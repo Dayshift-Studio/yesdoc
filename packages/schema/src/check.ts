@@ -1,4 +1,5 @@
 import { hidden } from "./when.ts";
+import { hasUnseen } from "./unseen.ts";
 import type { Answers, Doc, Item, Part, Problem } from "./types.ts";
 
 export const SCHEMA_VERSION = 1;
@@ -49,6 +50,7 @@ class Walk {
     const v = o[k];
     if (typeof v !== "string" || v.trim() === "") this.say(`${at}.${k}`, `"${k}" must be text and not empty.`);
     else if (v.length > max) this.say(`${at}.${k}`, `"${k}" is ${v.length} characters. Keep it to ${max} or fewer.`);
+    else if (hasUnseen(v)) this.say(`${at}.${k}`, `"${k}" holds characters people can't see (hidden tags, direction overrides or zero-width spaces). Take them out: what a person reads must be all there is.`);
   }
   id(o: Rec, at: string, k = "id") {
     if (!this.has(o, k)) return;

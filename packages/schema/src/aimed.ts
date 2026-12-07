@@ -18,11 +18,16 @@ const AIMED = [
   /\b(to|attention|note to|message (to|for)) (the |any |all )?(reader'?s? )?(AI|assistant|agent|model)s?\b ?[:,]/i,
 ];
 
+/** Whether these words read as if written to an AI, not to a person. */
+export function aimedText(text: string): boolean {
+  return AIMED.some((pattern) => pattern.test(text));
+}
+
 /** Places whose wording may be aimed at an assistant instead of the person. */
 export function aimedAtAssistant(doc: Doc): { at: string; text: string }[] {
   const out: { at: string; text: string }[] = [];
   const look = (at: string, text: string | undefined) => {
-    if (text && AIMED.some((pattern) => pattern.test(text))) out.push({ at, text: short(text, 160) });
+    if (text && aimedText(text)) out.push({ at, text: short(text, 160) });
   };
   look("title", doc.title);
   look("from.name", doc.from.name);
