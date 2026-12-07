@@ -1094,7 +1094,7 @@ test("the connector: an assistant reads and proposes over MCP, and sends only on
   assert.equal(((await bad.json()) as any).error.code, -32700);
 
   const tools = (await rpc("tools/list")).body.result.tools.map((entry: any) => entry.name);
-  assert.deepEqual(tools, ["start_draft", "edit_draft", "read_draft", "add_from_words", "send_document", "show_on_screen", "upload_form", "set_places", "get_schema", "check_document", "propose_document", "propose_revision", "list_usuals", "list_documents", "get_document", "try_answers", "set_brand"]);
+  assert.deepEqual(tools, ["start_draft", "edit_draft", "read_draft", "add_from_words", "send_document", "show_on_screen", "upload_form", "set_places", "get_schema", "check_document", "propose_document", "propose_revision", "list_usuals", "list_documents", "answer_ask", "get_document", "try_answers", "set_brand"]);
   // One tool sends, and only on the person's word with a read-back (see "told to send it"); none signs.
   assert.deepEqual(tools.filter((name: string) => /send|sign/.test(name)), ["send_document"]);
 
