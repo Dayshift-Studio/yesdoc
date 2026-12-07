@@ -1533,6 +1533,7 @@ export function createApp(options: AppOptions) {
     service,
     notes: options.readerNotes ?? memoryReaderNotes(),
     publicUrl,
+    connectorUrl,
     now,
     read: (docId) => dataOf(docId),
     look: (sha) => lookOf(sha),
