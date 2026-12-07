@@ -2710,3 +2710,75 @@ test("a brand read as drawn: the site's own logo, a light version for the spine,
   assert.match(css2, /--spine: #0b6e4f/);
   assert.doesNotMatch(css2, /Fraunces/);
 });
+
+test("the person's own agent works on what was sent to them, and answers beside the part on their page", async (t) => {
+  const { base, get, post, signIn, mailer, service } = await start(t, { accounts: true, oauth: true });
+  await signIn();
+  const id = docIdOf(await post("/business/new", sample(), "business"));
+  const { doc } = await service.doc(id);
+  const signer = doc.signers[0]!.email;
+  const part = doc.parts.find((one) => one.kind !== "heading")!.id;
+  const form = (path: string, fields: Record<string, string>, cookie = "") =>
+    fetch(base + path, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie }, body: new URLSearchParams(fields) });
+  const json = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+    fetch(base + path, { method: "POST", redirect: "manual", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  const signInAs = async (email: string) => {
+    await post("/business/signin", { email });
+    const path = new URL(/https?:\/\/\S+\/business\/signin\/[\w-]{22}/.exec(mailer.sent.at(-1)!.text)![0]).pathname;
+    return (await form(path, {})).headers.getSetCookie()[0]!.split(";")[0]!;
+  };
+
+  // Nobody signed in, or the signer with no agent yet: one button to connect theirs.
+  assert.match(await (await get(`/d/${id}`)).text(), /href="\/connect\?doc=[\w-]{22}"[^>]*>.*Connect your AI/s);
+  const sam = await signInAs(signer);
+  assert.match(await (await fetch(`${base}/d/${id}`, { headers: { cookie: sam } })).text(), /Connect your AI/);
+  // The connect page gives the connector's address and the routine to ask for.
+  const connect = await (await fetch(`${base}/connect?doc=${id}`, { headers: { cookie: sam } })).text();
+  assert.match(connect, new RegExp(`value="${base}/mcp"`));
+  assert.match(connect, /Every morning, check my YesDoc inbox/);
+  assert.equal((await fetch(`${base}/connect`, { redirect: "manual" })).status, 303);
+
+  // Their Claude connects as them.
+  const redirectUri = "https://claude.ai/api/mcp/auth_callback";
+  const client = (await (await json("/oauth/register", { client_name: "Claude", redirect_uris: [redirectUri], token_endpoint_auth_method: "none" })).json()) as { client_id: string };
+  const verifier = "v".repeat(50);
+  const ask = { response_type: "code", client_id: client.client_id, redirect_uri: redirectUri, state: "s", code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256", resource: `${base}/mcp` };
+  const code = new URL(await leftFor(await form("/oauth/authorize", { ...ask, answer: "allow" }, sam))).searchParams.get("code")!;
+  const token = ((await (await form("/oauth/token", { client_id: client.client_id, grant_type: "authorization_code", code, redirect_uri: redirectUri, code_verifier: verifier })).json()) as { access_token: string }).access_token;
+  const call = async (name: string, args: unknown = {}) =>
+    ((await (await json("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, { authorization: `Bearer ${token}` })).json()) as { result: { isError?: boolean; content: { text: string }[]; structuredContent: Record<string, any> } }).result;
+
+  // The inbox has the agreement, without notes yet.
+  let inbox = await call("inbox");
+  assert.equal(inbox.structuredContent.agreements.length, 1);
+  assert.equal(inbox.structuredContent.agreements[0].yourNotes, "none yet");
+  const link = inbox.structuredContent.agreements[0].link as string;
+  assert.match(link, new RegExp(`/d/${id}/notes/[\\w-]{22}$`));
+
+  // The page now shows their Claude, and they ask it about a part.
+  const page = await (await fetch(`${base}/d/${id}`, { headers: { cookie: sam } })).text();
+  assert.match(page, /class="ai-name">Claude<small>Checked/);
+  assert.doesNotMatch(page, /Connect your AI/);
+  const asked = await form(`/d/${id}/agent/ask`, { at: part, [`q.${part}`]: "Can I change this later?" }, sam);
+  assert.equal(asked.status, 303);
+  // Only the person it was sent to asks their agent here.
+  assert.match((await form(`/d/${id}/agent/ask`, { at: part, [`q.${part}`]: "Sneaky" })).headers.get("location")!, /\?agent=/);
+  inbox = await call("inbox");
+  assert.equal(inbox.structuredContent.questions.length, 1);
+  assert.equal(inbox.structuredContent.questions[0].about.id, part);
+  assert.equal(inbox.structuredContent.questions[0].question, "Can I change this later?");
+
+  // Their agent answers, and leaves a note: both are on their page, beside the part, and nowhere else.
+  assert.equal((await call("answer_question", { id: inbox.structuredContent.questions[0].id, answer: "Yes, until you sign." })).isError, undefined);
+  assert.equal((await call("answer_question", { id: "nope", answer: "x" })).isError, true);
+  assert.equal((await call("leave_notes", { link: `${base}/d/${id}`, notes: [{ at: part, flag: "info", note: "Worth a look before signing." }] })).isError, undefined);
+  const theirs = await (await fetch(`${base}/d/${id}`, { headers: { cookie: sam } })).text();
+  assert.match(theirs, /Can I change this later\?/);
+  assert.match(theirs, /Yes, until you sign\./);
+  assert.match(theirs, /Worth a look before signing\./);
+  assert.deepEqual(((await (await fetch(`${base}/d/${id}/agent.json`, { headers: { cookie: sam } })).json()) as { asks: unknown[] }).asks.length, 1);
+  for (const other of [await (await get(`/d/${id}`)).text(), await (await get(`/d/${id}`, "business")).text(), await (await get(`/business/d/${id}`, "business")).text()]) {
+    assert.doesNotMatch(other, /Yes, until you sign|Worth a look|Can I change this later/);
+  }
+  assert.equal((await call("inbox")).structuredContent.agreements[0].yourNotes, "left");
+});

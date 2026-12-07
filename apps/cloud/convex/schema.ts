@@ -88,6 +88,10 @@ export default defineSchema({
     .index("by_doc_expiry", ["docId", "expiresAt"])
     .index("by_created", ["createdAt"])
     .index("by_sender", ["senderEmail", "createdAt"]),
+  /** Each person's desk for their own agent: agreements sent to them ("sent"), questions they asked it ("ask"), when it last checked ("seen"). */
+  hostDesk: defineTable({ email: v.string(), kind: v.string(), ref: v.string(), at: v.string(), body: v.string() })
+    .index("by_ref", ["email", "kind", "ref"])
+    .index("by_at", ["email", "kind", "at"]),
   /** Notes a reader's own assistant left for them. Found only by the hash of the reader's private key. */
   hostReaderNotes: defineTable({
     keyHash: v.string(),

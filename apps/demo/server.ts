@@ -38,6 +38,7 @@ import { sqliteScreens } from "./src/screens.ts";
 import { sqliteBrands } from "./src/brands.ts";
 import { sketcherFromEnv } from "./src/sketch.ts";
 import { sqliteReaderNotes } from "./src/notes.ts";
+import { sqliteDesk } from "./src/desk.ts";
 import { sqlitePermissions } from "./src/permissions.ts";
 import { plainReadMark, plainReaderFromEnv, sqlitePlainReads } from "./src/plain-read.ts";
 
@@ -106,6 +107,7 @@ const app = createApp({
   assistant: assistantFromEnv(env),
   sketcher: sketcherFromEnv(env),
   readerNotes: sqliteReaderNotes(store.db),
+  desk: sqliteDesk(store.db),
   plainReader: plainReaderFromEnv(env),
   plainReads: reads,
   permissions: sqlitePermissions(store.db),

@@ -1082,7 +1082,14 @@ export function createReaderNotes(options: ReaderNotesOptions) {
     }
   });
 
-  return { start, held, leave, shown, forget, guide, forAssistant, linkOf, writeOut, tried, mcp };
+  /** Starts the set a known key holds, if it isn't there yet: a person's own notes, kept under a key only this install makes. */
+  async function ensure(docId: string, key: string): Promise<void> {
+    if (await held(docId, key)) return;
+    // No cap: the key is the person's own, one per agreement. (A cap window in the future counts nothing.)
+    await store.start({ keyHash: hashOf(key), docId, createdAt: now().toISOString(), notes: [] }, { since: new Date(now().getTime() + 3_600_000).toISOString(), most: 1 });
+  }
+
+  return { start, held, leave, shown, forget, guide, forAssistant, linkOf, writeOut, tried, mcp, call, ensure };
 }
 
 const AGREEMENT_MIME = "text/html;profile=mcp-app";

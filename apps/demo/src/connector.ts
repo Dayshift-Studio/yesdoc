@@ -68,6 +68,8 @@ export type ConnectorOptions = {
   usuals?: (owner: string) => Promise<Usual[]>;
   /** Fetches a file the chat hands over. Tests pass their own. */
   fetch?: typeof fetch;
+  /** Agreements sent TO the person, for their own agent: the inbox, their questions, notes kept with them (desk.ts). */
+  desk?: { TOOLS: unknown[]; instructions: string; call(name: unknown, args: Record<string, unknown>, owner: string, clientName?: string): Promise<ToolResult | undefined> };
   now?: () => Date;
 };
 
@@ -1205,16 +1207,18 @@ export function createConnector(options: ConnectorOptions) {
           protocolVersion: PROTOCOLS.includes(asked) ? asked : PROTOCOLS[0],
           capabilities: { tools: {}, resources: {}, extensions: { "io.modelcontextprotocol/ui": {} } },
           serverInfo: { name: "yesdoc", title: "YesDoc", version: "0.1.0" },
-          instructions: INSTRUCTIONS,
+          instructions: options.desk ? `${INSTRUCTIONS} ${options.desk.instructions}` : INSTRUCTIONS,
         };
       }
       case "ping":
         return {};
       case "tools/list":
-        return { tools: options.brand ? TOOLS : TOOLS.filter((tool) => tool.name !== "set_brand") };
+        return { tools: [...(options.brand ? TOOLS : TOOLS.filter((tool) => tool.name !== "set_brand")), ...(options.desk?.TOOLS ?? [])] };
       case "tools/call": {
         const args = (params.arguments && typeof params.arguments === "object" ? params.arguments : {}) as Record<string, unknown>;
         try {
+          const theirs = await options.desk?.call(params.name, args, owner);
+          if (theirs) return theirs;
           return await call(params.name, args, owner);
         } catch (problem) {
           // What the service refuses is for the assistant to read and act on, not a protocol failure.
