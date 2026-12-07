@@ -489,18 +489,6 @@ mark.hl.blue { background: none; border-bottom: 2px dotted rgb(47 69 200 / .5); 
   .tour::before { top: 10rem; }
 }
 
-/* Signing within limits: the agent's mark and the person's limits. */
-.agent-sign { background: transparent; }
-.agent-mark { background: #fffdf8; border: 1px solid #e2ddd0; border-radius: 16px; padding: clamp(1.1rem, 3vw, 1.8rem); box-shadow: 0 30px 60px -40px rgb(12 18 51 / .45); }
-.agent-mark .from { margin: 0; font-weight: 600; font-size: .92rem; }
-.agent-mark .preview-title { display: flex; justify-content: space-between; gap: 1rem; }
-.agent-mark .preview-title span { font-variant-numeric: tabular-nums; }
-.agent-mark .sig { font-size: clamp(2.2rem, 5vw, 3rem); line-height: 1.15; color: #23307a; border-bottom: 1.5px solid var(--ink); padding: .6rem .2rem .1rem; margin: .8rem 0 .5rem; max-width: 22rem; }
-.mark-meta { margin: 0 0 1.2rem; font-size: .88rem; color: var(--soft); }
-.limits { border-left: 2px solid #2f8f62; padding-left: .9rem; }
-.limits p { margin: 0 0 .3rem; font-weight: 650; font-size: .92rem; }
-.limits ul { margin: 0; padding-left: 1.1rem; font-size: .92rem; display: grid; gap: .2rem; }
-
 /* The sample's signed PDF, over the page. */
 .pdf-pop { width: min(920px, calc(100vw - 32px)); height: min(90vh, 1100px); padding: 0; border: 2px solid var(--ink, #0c1233); border-radius: 10px; background: #fff; display: none; flex-direction: column; }
 .pdf-pop[open] { display: flex; }

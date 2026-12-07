@@ -111,17 +111,8 @@
       }
     },
     "whoMaySign": {
-      "enum": [
-        "person",
-        "person_or_agent"
-      ],
-      "description": "Who may sign. \"person\" (the default): only the signer, with the code emailed to them. \"person_or_agent\": the signer, or their own agent within a standing permission the signer signed beforehand; the signer can always sign themselves. Not allowed with `form` or with more than one signer."
-    },
-    "agentUndoHours": {
-      "type": "integer",
-      "minimum": 1,
-      "maximum": 168,
-      "description": "With \"person_or_agent\": hours after an agent signs during which the signer can undo it. Without it, an agent's signature stands."
+      "const": "person",
+      "description": "Always \"person\": people sign YesDoc agreements themselves, with a code emailed to them. Agents read, ask and propose; they never sign. Leave it out."
     },
     "brand": {
       "type": "string",

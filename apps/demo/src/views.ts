@@ -1,7 +1,7 @@
 // The page bodies. Nothing here decides anything: each function draws what
 // the handlers in app.ts hand it.
 
-import { maskEmail, money, sayTime, stillToSign, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
+import { maskEmail, money, stillToSign, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
 
 import { dollars, draftFields, type Fields } from "./draft-form.ts";
 import type { Proposal } from "./proposals.ts";
@@ -440,26 +440,6 @@ export function connectPage(o: { email: string; address: string; connected?: { n
     </div>
     <p class="connect-wait" data-connect-wait aria-live="polite"><i class="live waiting" aria-hidden="true"></i> Waiting for your AI to connect</p>
     ${o.back ? html`<p class="hint"><a href="${o.back.href}">Back to ${o.back.title}</a></p>` : ""}`}
-  </section>`;
-}
-
-/** The person, from the email, about to undo what their agent signed. */
-export function undoAgent(o: { title: string; from: string; agent: string; until: string; action: string }): Html {
-  return html`<section class="card narrow">
-    <h1>Undo your agent's signature?</h1>
-    <p>${o.agent} signed "${o.title}" from ${o.from} for you. ${o.from} lets you undo it until ${sayTime(o.until)}.</p>
-    <p>Undoing opens the agreement again, as it was before it was signed. You can then sign it yourself, or leave it.</p>
-    <form method="post" action="${o.action}"><p><button>Undo the signature</button></p></form>
-  </section>`;
-}
-
-/** The person, from the email, about to revoke their agent's standing permission. */
-export function revokePermission(o: { action: string; permission: string }): Html {
-  return html`<section class="card narrow">
-    <h1>Revoke your agent's permission?</h1>
-    <p>Your agent will no longer be able to sign anything for you. Everything already signed stays as it is. To let it sign again, you sign a new permission.</p>
-    <p><a href="${o.permission}">Read the permission you signed</a></p>
-    <form method="post" action="${o.action}"><p><button>Revoke it</button></p></form>
   </section>`;
 }
 
@@ -926,7 +906,7 @@ export function jsonForm(options: { json: string; note?: string; problems?: stri
 }
 
 export function businessDoc(options: {
-  draft: Pick<Doc, "title" | "to" | "signers" | "currency" | "whoMaySign" | "agentUndoHours">;
+  draft: Pick<Doc, "title" | "to" | "signers" | "currency">;
   state: DocState;
   link: string;
   /** The total in words, e.g. "$4,200.00 as it starts". */
@@ -957,16 +937,6 @@ export function businessDoc(options: {
       state.change && state.signed
         ? notice("info", `Change order ${state.change.k} is waiting for the signer. Version ${state.signed.n} stands until they sign it.`)
         : ""
-    }
-    ${
-      state.signed?.byAgent && !state.change
-        ? notice(
-            "info",
-            `Signed for ${draft.signers[0]?.name ?? "the signer"} by their agent, ${state.signed.byAgent.agent.label}, under a standing permission they signed: up to ${money(state.signed.byAgent.rules.perAgreementCents, state.signed.byAgent.rules.currency)} an agreement. ${state.signed.byAgent.undoUntil ? `They can undo it until ${sayTime(state.signed.byAgent.undoUntil)}.` : "It can't be undone."}`,
-          )
-        : draft.whoMaySign === "person_or_agent" && state.status !== "signed"
-          ? notice("info", `Your client, or their own assistant within limits they signed, can sign this.${draft.agentUndoHours ? ` They can undo an assistant's signature for ${draft.agentUndoHours} hours.` : ""}`)
-          : ""
     }`;
   return html`<header class="doc-bar">
       <p class="crumb"><a class="back" href="/business">${backArrow} Agreements</a><span class="crumb-title">${draft.title}</span></p>
@@ -1894,20 +1864,15 @@ export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSi
   const signed = state.signed!;
   const pdf = `/d/${state.docId}/signed/${signed.n}.pdf`;
   const head = options.justSigned ? "Signed. Thank you." : frozen.change ? `Change order ${frozen.change.k} is signed.` : "Signed";
-  const by = options.signedBy?.length ? options.signedBy : signed.byAgent ? [] : frozen.signers.map((one) => one.name);
+  const by = options.signedBy?.length ? options.signedBy : frozen.signers.map((one) => one.name);
   return html`<article class="paper">
     ${docHeader(frozen, "")}
     <p class="signed-line"><span class="tick" aria-hidden="true"></span><strong>${head}</strong>${by.length && !options.justSigned ? html` by ${by.join(" and ")}` : ""} <span class="at">${by.length && !options.justSigned ? "· " : ""}${localWhen(signed.at)}</span>${frozen.change ? html` <span class="at">· replaces version ${frozen.change.since}</span>` : ""} <a href="${pdf}?download=1">PDF</a></p>
     ${settled(frozen)}
     <section class="signed-by">
-      ${
-        signed.byAgent
-          ? html`<p class="sig agent">For ${frozen.signers[0]!.name}, by their agent</p>
-              <p class="hint">Signed by ${signed.byAgent.agent.label} under a <a href="/d/${signed.byAgent.permission}">standing permission</a> ${frozen.signers[0]!.name} signed, which YesDoc checked before signing.${signed.byAgent.undoUntil ? ` ${frozen.signers[0]!.name} can undo it until ${sayTime(signed.byAgent.undoUntil)}.` : ""}</p>`
-          : html`<div class="sig-blocks">${(options.signedBy?.length ? options.signedBy : frozen.signers.map((one) => one.name)).map(
+      <div class="sig-blocks">${(options.signedBy?.length ? options.signedBy : frozen.signers.map((one) => one.name)).map(
               (name) => html`<div class="sig-block"><p class="sig">${name}</p><p class="sig-who"><b>${name}</b><br>Signed ${localWhen(signed.at)}</p></div>`,
-            )}<div class="sig-block sent"><p class="sig"></p><p class="sig-who"><b>Sent by ${frozen.from.name}</b>${frozen.from.email ? html`<br>${frozen.from.email}` : ""}</p></div></div>`
-      }
+            )}<div class="sig-block sent"><p class="sig"></p><p class="sig-who"><b>Sent by ${frozen.from.name}</b>${frozen.from.email ? html`<br>${frozen.from.email}` : ""}</p></div></div>
       <p class="sig-pdf"><a href="${pdf}">Sealed PDF, version ${signed.n}</a></p>
       ${
         frozen.change
