@@ -2271,6 +2271,16 @@ test("the screen listens to the call and sketches what's still to come; the agen
   assert.deepEqual(again.structuredContent.heard.added, []);
   assert.match(again.content[0].text, /Nothing new to add/);
 
+  // A cutoff said in hours is never rounded to days: the terms stay open, and the agent and the read-back say so.
+  const hours = (await tool("start_draft", { fields: { title: "Deck repair", from: { name: "Oak & Iron" }, to: { name: "Pat" }, currency: "CAD" } })).structuredContent.draftId;
+  const cut = await tool("add_from_words", { draftId: hours, said: "Deck repair, $3,000. Full refund if they cancel at least 36 hours before." });
+  assert.equal(cut.isError, undefined, cut.content[0].text);
+  assert.deepEqual(cut.structuredContent.heard.keptOpen, ["36 hours"]);
+  assert.match(cut.content[0].text, /"36 hours".*can't hold exactly.*exact words/);
+  assert.match(cut.structuredContent.say, /36 hours is left to write out exactly/);
+  const kept = JSON.stringify((await tool("read_draft", { draftId: hours })).structuredContent.document);
+  assert.doesNotMatch(kept, /2 days|1 day/);
+
   // Now the screen sketches only what the draft still lacks, under it, with no title of its own.
   const later = (await (await heard(token, `${words}. Oh and no refunds inside 60 days`)).json()) as any;
   assert.equal(later.title, "");

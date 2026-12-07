@@ -239,3 +239,49 @@ test("said out loud, prices and terms are kept: the work's price, an extra 'for 
   assert.ok(items.some((item) => item.unitCents === 110000 && item.kind === "optional"), JSON.stringify(items));
   assert.doesNotMatch(JSON.stringify(got.draft.parts), /…/);
 });
+
+test("property: a spoken refund cutoff is kept exactly or left open and named, never rounded", async () => {
+  const units: [string, number][] = [];
+  for (let h = 1; h <= 240; h++) units.push([`${h} hours`, h / 24]);
+  for (const m of [15, 30, 45, 90, 1440, 2880]) units.push([`${m} minutes`, m / 1440]);
+  for (const d of [1, 2, 7, 14, 30, 90]) units.push([`${d} days`, d]);
+  for (const d of ["1.5", "2.5", "0.5"]) units.push([`${d} days`, Number(d)]);
+  for (const w of [1, 2, 3]) units.push([`${w} weeks`, w * 7]);
+  const phrasings = [
+    (x: string) => `Full refund if they cancel at least ${x} before.`,
+    (x: string) => `Cancel up to ${x} before for a full refund. Later than that, the deposit is kept.`,
+    (x: string) => `Cancel ${x} ahead and get a full refund.`,
+    (x: string) => `No refunds within ${x}.`,
+    (x: string) => `If they cancel more than ${x} out they get the deposit back.`,
+    (x: string) => `Less than ${x} before is non-refundable.`,
+  ];
+  // A decision model that would happily round, asked about the ladder's numbers.
+  const rounding = async (ask: { questions: Record<string, unknown> }) =>
+    Object.fromEntries(Object.keys(ask.questions).map((key) => [key, key === "cancel" ? { choice: "refund-ladder", probability: 0.95 } : key === "rungs" ? { choice: JSON.stringify([{ before: 2, percent: 100 }]), probability: 0.9 } : { choice: "unspecified", probability: 0.9 }]));
+  let checked = 0;
+  for (const [said, days] of units) {
+    const whole = Number.isInteger(days);
+    for (const phrase of phrasings) {
+      const words = `Deck repair, $3,000. ${phrase(said)}`;
+      const facts = factsOf(words);
+      const rungs = (facts.values.rungs as { before?: number }[] | undefined) ?? [];
+      const edges = rungs.map((rung) => rung.before).filter((before) => before !== 0);
+      if (whole) {
+        assert.deepEqual(edges, [days], `"${words}" should keep ${days} days, got ${JSON.stringify(rungs)}`);
+        assert.equal(facts.exact, undefined, words);
+      } else {
+        assert.deepEqual(rungs, [], `"${words}" must not round ${said}: ${JSON.stringify(rungs)}`);
+        assert.ok(facts.exact?.includes(said), `"${words}" must name ${said} as kept open, got ${JSON.stringify(facts.exact)}`);
+        // Nor through the sketch, even when a decision model offers a rounded ladder.
+        const sketch = await createSketcher({ decide: rounding }).read(words);
+        assert.deepEqual(sketch.exact, facts.exact);
+        assert.equal(sketch.values.rungs, undefined, `the model's rounded ladder was used for "${words}"`);
+        const { moves } = movesFrom(sketch, { parts: [] });
+        const parts = JSON.stringify(moves);
+        assert.doesNotMatch(parts, /\b\d+ days? or more before/, `"${words}" drew a day count: ${parts}`);
+      }
+      checked++;
+    }
+  }
+  assert.ok(checked > 1000);
+});
