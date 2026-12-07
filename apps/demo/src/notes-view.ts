@@ -22,16 +22,28 @@ export function openIn(link: string): { claude: string; chatgpt: string } {
 }
 
 /** Above the document: the offer to bring an assistant, the link to give it, or what it found. */
-export function panel(o: { docId: string; from: string; notes?: ShownNotes; publicUrl: string; connectorUrl: string; error?: string }): Html {
+export function panel(o: { docId: string; from: string; notes?: ShownNotes; publicUrl: string; connectorUrl: string; error?: string; fallback?: boolean }): Html {
   const { notes } = o;
   const at = `/d/${o.docId}`;
+  if (!notes && o.fallback) {
+    // Connecting their AI to the page is the way in; a chat of its own is the fallback, folded away.
+    const open = openIn(`${o.publicUrl}${at}`);
+    return html`<details class="assistant offer fallback" id="assistant" ${o.error ? html`open` : ""}>
+      <summary>Or open it in a chat with your AI</summary>
+      ${o.error ? html`<p class="notice error" role="alert">${o.error}</p>` : ""}
+      <p class="assistant-open"><a class="button quiet" href="${open.claude}" target="_blank" rel="noopener">Open in Claude</a>
+        <a class="button quiet" href="${open.chatgpt}" target="_blank" rel="noopener">Open in ChatGPT</a></p>
+      <p class="hint">A new chat starts with this agreement's link, ready to send. Its notes are yours alone: ${o.from} never sees them.</p>
+      <form method="post" action="${at}/notes/start"><button class="link">Get a private link for another assistant</button></form>
+    </details>`;
+  }
   if (!notes) {
     const open = openIn(`${o.publicUrl}${at}`);
     return html`<section class="assistant offer" id="assistant" aria-label="Your assistant">
-      <p class="assistant-ask">Have your own AI assistant read this first</p>
+      <p class="assistant-ask">Have your own AI read this first</p>
       <p class="assistant-open"><a class="button quiet" href="${open.claude}" target="_blank" rel="noopener">Open in Claude</a>
         <a class="button quiet" href="${open.chatgpt}" target="_blank" rel="noopener">Open in ChatGPT</a></p>
-      <p class="hint">Starts a chat with this agreement's link, for you to send. With the YesDoc reader connector (${o.connectorUrl}/mcp/reader) added, your assistant shows the agreement in the chat with its notes beside the parts that need you. ${o.from} never sees the notes.</p>
+      <p class="hint">A new chat starts with this agreement's link, ready to send. Your AI leaves its notes beside the parts that need you. ${o.from} never sees them.</p>
       <details ${o.error ? html`open` : ""}>
         <summary>Using another assistant?</summary>
         ${o.error ? html`<p class="notice error" role="alert">${o.error}</p>` : ""}

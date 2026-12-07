@@ -1091,6 +1091,8 @@ function asideLinks(o: { notes: boolean; assistant: boolean; plainRead: boolean;
 export type PageAgent = {
   /** Who sent it: asking them is shared with them, and needs no AI. */
   sender: string;
+  /** What the reader asked the sender about each part, and the answer once there is one: shown beside that part. */
+  toSender?: { at: string; text: string; answer?: string }[];
   /** Where a question is posted. */
   action: string;
   /** No agent connected (or nobody signed in): where to connect one. */
@@ -1130,7 +1132,18 @@ function aiControl(agent: PageAgent): Html {
 /** Ask about this part: the questions on it so far, and a + that says what it does. */
 function askHere(agent: PageAgent, partId: string): Html {
   const mine = agent.me?.asks.filter((ask) => ask.at === partId) ?? [];
-  return html`${mine.length ? html`<div class="ai-threads at-part">${mine.map((ask) => thread(agent.me!, ask))}</div>` : ""}<details class="ask-here">
+  const shared = agent.toSender?.filter((ask) => ask.at === partId) ?? [];
+  return html`${
+    shared.length
+      ? html`<div class="ai-threads at-part">${shared.map(
+          (ask) => html`<div class="ai-thread to-sender">
+            <p class="ai-q"><span class="ai-who">You asked ${agent.sender}</span><span class="ai-private">they see this</span></p>
+            <p class="ai-q-text">${ask.text}</p>
+            ${ask.answer ? html`<div class="ai-a"><p class="ai-who">${agent.sender}</p><p>${ask.answer}</p></div>` : html`<p class="ai-wait">Waiting for ${agent.sender}. The agreement stays as it is until they answer.</p>`}
+          </div>`,
+        )}</div>`
+      : ""
+  }${mine.length ? html`<div class="ai-threads at-part">${mine.map((ask) => thread(agent.me!, ask))}</div>` : ""}<details class="ask-here">
       <summary><span class="ask-plus" aria-hidden="true">+</span><span class="ask-say">Ask about this</span></summary>
       ${compose(agent, partId)}
     </details>`;
@@ -1722,7 +1735,7 @@ export function livePage(options: {
           </section>`
         : ""
     }
-    ${options.dataUrl ? html`<p class="hint for-ai">Using an AI assistant? It can read this document, and what changed, as data at <a href="${options.dataUrl}">${options.dataUrl}</a>. Only share the link with an assistant you trust: anyone with it can read the document.</p>` : ""}
+    ${options.dataUrl ? html`<p class="hint for-ai">For agents: this agreement, and what changed, as data at <a href="${options.dataUrl}">${options.dataUrl}</a>.</p>` : ""}
   </article>`;
 }
 

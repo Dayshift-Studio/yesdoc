@@ -1293,3 +1293,9 @@ body .paper .next .ask-to > * { padding: .5rem .75rem; height: auto; }
 .record-steps .changes { margin: .35rem 0 0; padding-left: 1.1rem; font-size: .92rem; }
 .record-foot { margin: 1rem 0 0; font-size: .85rem; color: var(--soft); }
 .record-signed .button + .button { margin-left: .4rem; }
+
+/* With Connect your AI on the page, opening a separate chat is a quiet fallback after the agreement. */
+details.assistant.fallback { background: none; border: 0; box-shadow: none; padding: 0; margin: 1.5rem 0 0; }
+details.assistant.fallback > summary { cursor: pointer; color: var(--soft); font: 400 .9rem var(--sans); }
+details.assistant.fallback[open] > summary { margin-bottom: .6rem; }
+.paper .ai-thread .ai-wait { color: var(--soft); font-size: .8rem; }
