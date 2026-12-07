@@ -1263,3 +1263,6 @@ body.branded .paper .next .ai-connect { justify-content: center; }
   .next .ai-me[open] > summary { width: max-content; margin-left: auto; }
   body.branded .paper .next .ai-ctl { margin-top: 0; order: 0; }
 }
+body .paper .next .ask-to .ask-theirs, body.branded .paper .next .ask-to .ask-theirs { background: #fff; color: var(--ink); border: 1px solid var(--line); }
+body .paper .next .ask-to .ask-mine, body.branded .paper .next .ask-to .ask-mine { background: var(--ink); border-color: var(--ink); color: #fff; }
+body .paper .next .ask-to > * { padding: .5rem .75rem; height: auto; }
