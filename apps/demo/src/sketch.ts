@@ -172,7 +172,9 @@ export function factsOf(text: string): Facts {
   const AMOUNT = String.raw`(\$\s?\d[\d,]*(?:\.\d\d)?k?|\b\d[\d,]*(?:\.\d\d)?k?)`;
   const extraPriced =
     new RegExp(String.raw`\b([A-Za-z][A-Za-z-]{2,20})\s+(?:is|as|for)\s+an?\s+(?:optional\s+)?(?:extra|add-?on|upgrade)\s+(?:of\s+|for\s+|at\s+)?${AMOUNT}`, "i").exec(t) ??
-    new RegExp(String.raw`\b([A-Za-z][A-Za-z-]{2,20})\s+(?:for|at|is)\s+(?:an?\s+)?${AMOUNT}\s+(?:extra|more|on top|as an?\s+(?:extra|add-?on|upgrade))\b`, "i").exec(t);
+    new RegExp(String.raw`\b([A-Za-z][A-Za-z-]{2,20})\s+(?:for|at|is)\s+(?:an?\s+)?${AMOUNT}\s+(?:extra|more|on top|as an?\s+(?:extra|add-?on|upgrade))\b`, "i").exec(t) ??
+    // "optional cabinet painting for another $1,100", "staging at an additional $600"
+    new RegExp(String.raw`\b([A-Za-z][A-Za-z-]{2,20}(?:\s+[A-Za-z][A-Za-z-]{2,20})?)\s+(?:for|at|is)\s+(?:another|an\s+(?:extra|additional)|an?\s+additional)\s+${AMOUNT}`, "i").exec(t);
   const extraAt = extraPriced ? extraPriced.index + extraPriced[0].lastIndexOf(extraPriced[2]!) : -1;
   if (extraPriced && !/^(and|the|for|with|one|two|three|work|it|that|this)$/i.test(extraPriced[1]!)) {
     const cents = money(extraPriced[2]!);
@@ -265,6 +267,14 @@ export function factsOf(text: string): Facts {
   const atLeast = new Map<number, number>();
   const below = new Map<number, number>();
   for (const m of t.matchAll(/full refund[^.;,]{0,25}?(\d{1,3})\s*days/gi)) atLeast.set(Number(take("cancel", m)![1]), 100);
+  // "Cancel up to 48 hours before for a full refund", "cancel 14 days ahead and get a full refund": hours count in whole days.
+  for (const m of t.matchAll(/cancel\w*\s+(?:up to|at least|more than|by)?\s*(\d{1,3})\s*(days?|hours?|hrs?)\s+(?:before|ahead|out|in advance)[^.;]{0,30}?full refund/gi)) {
+    const days = /^h/i.test(m[2]!) ? Math.ceil(Number(m[1]) / 24) : Number(m[1]);
+    if (days > 0) {
+      take("cancel", m);
+      atLeast.set(days, 100);
+    }
+  }
   for (const m of t.matchAll(/no refunds?\s+(?:inside|within|less than|under|in the last)\s+(\d{1,3})\s*days/gi)) below.set(Number(take("cancel", m)![1]), 0);
   for (const m of t.matchAll(/(\d{1,2})\s*%\s*(?:refund\w*|back)[^.;,]{0,12}?\b(within|inside|less than|under)?\s*(\d{1,3})\s*days/gi)) {
     take("cancel", m);
@@ -275,7 +285,7 @@ export function factsOf(text: string): Facts {
   // "no refunds within 30 days", "less than 14 days is non-refundable"
   for (const m of t.matchAll(/(?:less than|within|inside|under)\s+(\d{1,3})\s*days?[^.;,]{0,30}?(?:non[- ]?refundable|no refunds?|nothing back|not refunded)/gi)) below.set(Number(take("cancel", m)![1]), 0);
   // "after that it's non-refundable": nothing back below the last step said.
-  if (atLeast.size && /(?:after that|otherwise|closer than that|inside that|any later)[^.;]{0,25}?(?:non[- ]?refundable|no refunds?|nothing back|not refunded)/i.test(t)) {
+  if (atLeast.size && /(?:after that|otherwise|closer than that|inside that|any later|later than that)[^.;]{0,25}?(?:non[- ]?refundable|no refunds?|nothing back|not refunded|(?:deposit|it) is kept|keeps? the deposit)/i.test(t)) {
     const last = Math.min(...atLeast.keys());
     if (!below.has(last)) below.set(last, 0);
   }
@@ -302,7 +312,7 @@ export function factsOf(text: string): Facts {
     take("extras", extra);
   }
 
-  const STOP = new Set(["the", "a", "an", "my", "our", "their", "his", "her", "this", "that", "them", "him", "it", "each", "every", "per", "up", "half", "full", "two", "three", "four", "one", "all", "free", "financing", "inspection", "delivery"]);
+  const STOP = new Set(["the", "a", "an", "my", "our", "their", "his", "her", "this", "that", "them", "him", "it", "each", "every", "per", "up", "half", "full", "two", "three", "four", "one", "all", "free", "financing", "inspection", "delivery", "another", "extra", "additional", "more", "only", "just", "about", "around"]);
   const forWho = /\bfor\s+(?:the\s+(?=[A-Z]))?([A-Za-z][a-z'-]+(?:\s+(?:and|&)\s+[A-Za-z][a-z'-]+)?(?:\s+[A-Z][a-z'-]+)?)/.exec(t);
   const named = forWho && !STOP.has(forWho[1]!.split(/\s+/)[0]!.toLowerCase()) ? forWho[1]!.replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace(/\bAnd\b/g, "and") : undefined;
   const who = named && /^for\s+the\s/i.test(forWho![0]) ? `the ${named}` : named;
@@ -340,8 +350,13 @@ export function sketchFrom(text: string, answers: Record<string, Answer>, read: 
   const kind = answers.kind && answers.kind.probability >= 0.5 ? answers.kind.choice : "other";
   const context = { kind };
   const sections: Section[] = [];
+  // One plain price in the words ("$2,400"), with no packages, rate or commission: that is the price of the work,
+  // whatever the model guessed. Code reads the number, so it is shown, not left out as unsure.
+  const onePrice = values.price !== undefined && values.prices === undefined && values.count === undefined && values.rate === undefined && values.commission === undefined;
   for (const family of FAMILIES) {
-    const answer = answers[family.key];
+    let answer = answers[family.key];
+    if (family.key === "price" && onePrice && (!answer || answer.choice === "tiers" || answer.choice === family.none.id || answer.probability < SETTLE))
+      answer = { choice: "quote", probability: Math.max(SETTLE, answer?.choice === "quote" ? answer.probability : 0) };
     const block = answer && blockById(answer.choice);
     if (!block || block.family !== family.key) continue;
     const look = block.look(values, context);
