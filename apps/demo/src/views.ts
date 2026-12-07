@@ -1050,13 +1050,21 @@ export function formBlock(o: { form: NonNullable<Doc["form"]>; signers: Doc["sig
   </section>`;
 }
 
-/** Under the title, one quiet line: where the reader's own assistant and YesDoc's plain read are, below the document. Nothing else sits above it. */
-function asideLinks(o: { notes: boolean; assistant: boolean; plainRead: boolean }): Html {
+/**
+ * Beside the agreement: one tap to ask the reader's own AI about it (a new chat in Claude or
+ * ChatGPT with the agreement already in it), and where their assistant's notes and YesDoc's
+ * plain read are. Nothing else sits above the agreement.
+ */
+function asideLinks(o: { notes: boolean; assistant: boolean; plainRead: boolean; open?: { claude: string; chatgpt: string } }): Html {
+  const ask =
+    o.assistant && !o.notes && o.open
+      ? html`<span class="ask-ai"><span class="ask-ai-say">Ask your AI</span><a class="ai" href="${o.open.claude}" target="_blank" rel="noopener">Claude</a><a class="ai" href="${o.open.chatgpt}" target="_blank" rel="noopener">ChatGPT</a><a class="ai more" href="#assistant" aria-label="Other assistants">Other</a></span>`
+      : "";
   const links = [
-    o.assistant ? html`<a href="#assistant">${o.notes ? "Your assistant's notes" : "Read it with your own AI"}</a>` : "",
+    o.assistant && (o.notes || !o.open) ? html`<a href="#assistant">${o.notes ? "Your assistant's notes" : "Ask your own AI about it"}</a>` : "",
     o.plainRead ? html`<a href="#plain-read">YesDoc's plain read</a>` : "",
   ].filter(Boolean);
-  return links.length ? html`<p class="aside-links">${links.flatMap((link, i) => (i ? [html` · `, link] : [link]))}</p>` : html``;
+  return ask || links.length ? html`<p class="aside-links">${ask}${links.flatMap((link, i) => (i || ask ? [html`<span class="sep"> · </span>`, link] : [link]))}</p>` : html``;
 }
 
 /** A moment, said in the reader's own time once the page's script runs; UTC until then. */
@@ -1329,7 +1337,7 @@ export function livePage(options: {
   /** The reader tried to continue: what is still to answer is shown as wrong, not just as left to do. */
   pressed?: boolean;
   /** The reader's own assistant: what goes above the document, and its notes beside a part. Never the sender's. */
-  assistant?: { panel: Html; beside: (partId: string) => Html | undefined; mark?: (partId: string, drawn: Html) => Html };
+  assistant?: { panel: Html; beside: (partId: string) => Html | undefined; mark?: (partId: string, drawn: Html) => Html; open?: { claude: string; chatgpt: string } };
   /** The reader's asks for a change, and the way to ask. */
   asks?: Html;
   /** A draft an assistant is building: answers try things out here, nothing is signed, and what the last edit changed is marked. */
@@ -1538,7 +1546,7 @@ export function livePage(options: {
   return html`<article class="paper ${noted.some(Boolean) ? "has-notes" : ""}">
     ${docHeader(doc, draft ? `draft, revision ${draft.rev}` : order ? `change order ${order.k}` : state.rev > 1 ? `revision ${state.rev}` : "not signed yet")}
     ${draft?.status ?? ""}
-    ${order || draft ? asideLinks({ notes: noted.some(Boolean), assistant: Boolean(options.assistant?.panel), plainRead: Boolean(options.plainRead) }) : ""}
+    ${order || draft ? asideLinks({ notes: noted.some(Boolean), assistant: Boolean(options.assistant?.panel), plainRead: Boolean(options.plainRead), ...(options.assistant?.open ? { open: options.assistant.open } : {}) }) : ""}
     ${doc.form ? formBlock({ form: doc.form, signers: doc.signers, href: `/d/${state.docId}/form.pdf` }) : ""}
     ${
       changed
@@ -1578,7 +1586,7 @@ export function livePage(options: {
           }</p>
           <p>${canPick && asks === 0 ? "Happy with your choices? " : ""}You sign right here, on this page, and you can change an answer until you do.</p>
         </div>
-        ${asideLinks({ notes: noted.some(Boolean), assistant: Boolean(options.assistant?.panel), plainRead: Boolean(options.plainRead) })}
+        ${asideLinks({ notes: noted.some(Boolean), assistant: Boolean(options.assistant?.panel), plainRead: Boolean(options.plainRead), ...(options.assistant?.open ? { open: options.assistant.open } : {}) })}
         <button formmethod="post" formaction="/d/${state.docId}/freeze">Continue to sign</button>
       </div>`
       }

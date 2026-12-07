@@ -1388,7 +1388,7 @@ export function createApp(options: AppOptions) {
           error: said.error,
           info: said.info,
           pressed: said.pressed,
-          assistant: { panel: notesView.panel({ docId, from: doc.from.name, notes: noted, publicUrl, connectorUrl }), beside: (partId) => notesView.beside(noted, partId, docId), mark: (partId, drawn) => notesView.markIn(drawn, noted, partId) },
+          assistant: { open: notesView.openIn(`${publicUrl}/d/${docId}`), panel: notesView.panel({ docId, from: doc.from.name, notes: noted, publicUrl, connectorUrl }), beside: (partId) => notesView.beside(noted, partId, docId), mark: (partId, drawn) => notesView.markIn(drawn, noted, partId) },
           asks: askSection(docId, doc, state, said, q, notesView.askFromNote(noted, q.get("ask"))),
           ...(plain.on ? { plainRead: `/d/${docId}/plain-read.json` } : {}),
         }),

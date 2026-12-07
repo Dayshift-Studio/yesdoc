@@ -1155,3 +1155,21 @@ body.branded .paper .next .aside-links a { text-align: center; }
   body.branded .paper .doc-head .from::before { width: 3.25rem; height: 3.25rem; }
   body.branded .paper .next { margin-top: 1.6rem; }
 }
+
+/* Ask your own AI (2026-12): one tap opens a new chat in Claude or ChatGPT with the agreement in it. */
+.ask-ai { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .35rem; vertical-align: middle; }
+.ask-ai-say { color: var(--soft); margin-right: .15rem; }
+a.ai { display: inline-flex; align-items: center; gap: .35rem; padding: .22rem .6rem; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); text-decoration: none; font-weight: 500; line-height: 1.3; }
+a.ai::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: #d97757; }
+a.ai + a.ai::before { background: #10a37f; }
+a.ai.more::before { display: none; }
+a.ai.more { border-color: transparent; background: none; color: var(--soft); padding-inline: .3rem; }
+a.ai:hover { border-color: color-mix(in srgb, var(--ink) 30%, transparent); }
+.aside-links .sep { color: var(--faint); }
+/* On the brand's spine: the label, then the two side by side. */
+body.branded .paper .next .ask-ai { display: grid; grid-template-columns: 1fr 1fr; gap: .45rem; padding: .7rem 0 .2rem; border-top: 1px solid color-mix(in srgb, var(--on-spine) 16%, transparent); }
+body.branded .paper .next .ask-ai-say { grid-column: 1 / -1; font-size: .8rem; color: var(--spine-soft); margin: 0; }
+body.branded .paper .next .aside-links a.ai { display: inline-flex; font-size: .84rem; justify-content: center; padding: .5rem .4rem; border: 1px solid color-mix(in srgb, var(--on-spine) 22%, transparent); border-top: 1px solid color-mix(in srgb, var(--on-spine) 22%, transparent); background: color-mix(in srgb, var(--on-spine) 7%, transparent); color: var(--on-spine); }
+body.branded .paper .next .aside-links a.ai.more { grid-column: 1 / -1; border: 0; background: none; color: var(--spine-soft); padding: .1rem; font-size: .78rem; }
+body.branded .paper .next .aside-links .sep { display: none; }
+body:not(.branded) .next .ask-ai { flex-wrap: nowrap; white-space: nowrap; }
