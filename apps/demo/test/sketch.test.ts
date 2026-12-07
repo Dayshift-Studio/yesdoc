@@ -214,3 +214,28 @@ test("on a call, only what the draft doesn't have yet is sketched or added from 
   assert.ok("draft" in got);
   assert.equal(draftShape(got.draft, { date: "2026-12-04" }).doc.parts.filter((part) => part.kind === "schedule").length, 1);
 });
+
+test("said out loud, prices and terms are kept: the work's price, an extra 'for another' amount, and a refund in hours", async () => {
+  const said = "Repaint the kitchen, walls and ceiling, $2,400. Optional cabinet painting for another $1,100. 25% deposit up front, rest when done. Cancel up to 48 hours before for a full refund. Later than that, the deposit is kept.";
+  const facts = factsOf(said);
+  assert.equal(facts.values.price, 240000);
+  assert.equal(facts.values.prices, undefined);
+  assert.deepEqual([facts.values.extra, facts.values.extraPrice], ["cabinet painting", 110000]);
+  assert.deepEqual(facts.values.rungs, [{ before: 2, percent: 100 }, { before: 0, percent: 0 }]);
+  assert.equal(facts.who, undefined, "\"for another $1,100\" names no client");
+
+  // As the model read it live: packages for the price, and not sure enough to show them.
+  const decide = async (ask: { questions: Record<string, unknown> }) => {
+    const picks: Record<string, { choice: string; probability: number }> = { kind: { choice: "trades", probability: 0.9 }, price: { choice: "tiers", probability: 0.75 }, pay: { choice: "deposit", probability: 0.95 }, extras: { choice: "add-ons", probability: 0.95 }, cancel: { choice: "refund-ladder", probability: 0.95 } };
+    return Object.fromEntries(Object.keys(ask.questions).filter((key) => picks[key]).map((key) => [key, picks[key]!]));
+  };
+  const sketch = await createSketcher({ decide }).read(said);
+  const { moves, keys } = movesFrom(sketch, { parts: [] });
+  assert.ok(keys.includes("price"), `price was left out: ${keys.join(", ")}`);
+  const got = applyMoves({ parts: [] }, moves);
+  assert.ok(!("problems" in got));
+  const items = (got.draft.parts as { kind: string; items?: { text: string; unitCents: number; kind?: string }[] }[]).flatMap((part) => part.items ?? []);
+  assert.ok(items.some((item) => item.unitCents === 240000 && item.kind !== "optional"), JSON.stringify(items));
+  assert.ok(items.some((item) => item.unitCents === 110000 && item.kind === "optional"), JSON.stringify(items));
+  assert.doesNotMatch(JSON.stringify(got.draft.parts), /…/);
+});
