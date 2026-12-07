@@ -1108,8 +1108,12 @@ function asideLinks(o: { notes: boolean; assistant: boolean; plainRead: boolean;
   return ask || links.length ? html`<p class="aside-links">${ask}${links.flatMap((link, i) => (i || ask ? [html`<span class="sep"> · </span>`, link] : [link]))}</p>` : html``;
 }
 
-/** The reader's own agent on their page. */
+/** Asking about the agreement from its page: the sender (they see it) or the reader's own agent (private). */
 export type PageAgent = {
+  /** Who sent it: asking them is shared with them, and needs no AI. */
+  sender: string;
+  /** Where a question is posted. */
+  action: string;
   /** No agent connected (or nobody signed in): where to connect one. */
   connect?: string;
   me?: {
@@ -1117,57 +1121,73 @@ export type PageAgent = {
     mark: AgentMark;
     /** "Checked 4 min ago", or "Connected" before its first check. */
     seen: string;
-    /** Where a question is posted. */
-    action: string;
-    asks: { id: string; at?: string; text: string; askedAt: string; answer?: { text: string; by?: string; at: string } }[];
+    asks: { id: string; at?: string; text: string; askedAt: string; answer?: { text: string; by?: string; at: string }; quick?: { text: string; quote?: string } }[];
   };
 };
 
-/** In the column beside the agreement: connect your AI, or your AI with a ＋ to ask it about the whole agreement. */
+/** In the column beside the agreement: connect your AI, or your AI with what it still owes you and a + to ask it. */
 function aiControl(agent: PageAgent): Html {
   const me = agent.me;
   if (!me)
     return agent.connect
       ? html`<a class="ai-connect" href="${agent.connect}"><span class="ai-stack" aria-hidden="true"><span>${agentMark("claude", 13)}</span><span>${agentMark("chatgpt", 12)}</span><span>${agentMark("gemini", 12)}</span></span><span class="ai-connect-say">Connect your AI</span></a>`
       : html``;
+  const waiting = me.asks.filter((ask) => !ask.answer).length;
   const whole = me.asks.filter((ask) => !ask.at);
   return html`<div class="ai-ctl">
     <details class="ai-me">
       <summary>
-        <span class="ai-face">${agentMark(me.mark, 17)}<i class="live" aria-hidden="true"></i></span>
-        <span class="ai-name">${me.name}<small>${me.seen}</small></span>
-        <span class="ai-plus" aria-hidden="true">+</span><span class="visually-hidden">Ask ${me.name} about this agreement</span>
+        <span class="ai-face">${agentMark(me.mark, 17)}<i class="live ${waiting ? "owes" : ""}" aria-hidden="true"></i></span>
+        <span class="ai-name">Your ${me.name}<small>${waiting ? `${waiting} ${waiting === 1 ? "question" : "questions"} waiting` : me.seen}</small></span>
+        <span class="ai-ask-word" aria-hidden="true">Ask</span>
+        <span class="ai-plus" aria-hidden="true">+</span><span class="visually-hidden">Ask your ${me.name} about this agreement</span>
       </summary>
-      ${compose(me, "")}
+      ${compose(agent, "")}
     </details>
     ${whole.length ? html`<div class="ai-threads">${whole.slice(-2).map((ask) => thread(me, ask))}</div>` : ""}
   </div>`;
 }
 
-/** Ask your agent here: the questions on this part so far, and a ＋ to ask another. */
-function askHere(me: NonNullable<PageAgent["me"]>, partId: string): Html {
-  const mine = me.asks.filter((ask) => ask.at === partId);
-  return html`${mine.length ? html`<div class="ai-threads at-part">${mine.map((ask) => thread(me, ask))}</div>` : ""}<details class="ask-here">
-      <summary title="Ask ${me.name} about this"><span aria-hidden="true">+</span><span class="visually-hidden">Ask ${me.name} about this part</span></summary>
-      ${compose(me, partId)}
+/** Ask about this part: the questions on it so far, and a + that says what it does. */
+function askHere(agent: PageAgent, partId: string): Html {
+  const mine = agent.me?.asks.filter((ask) => ask.at === partId) ?? [];
+  return html`${mine.length ? html`<div class="ai-threads at-part">${mine.map((ask) => thread(agent.me!, ask))}</div>` : ""}<details class="ask-here">
+      <summary><span class="ask-plus" aria-hidden="true">+</span><span class="ask-say">Ask about this</span></summary>
+      ${compose(agent, partId)}
     </details>`;
 }
 
-function compose(me: NonNullable<PageAgent["me"]>, at: string): Html {
+/** Where the question goes is the reader's choice, and each button says who sees it. */
+function compose(agent: PageAgent, at: string): Html {
+  const me = agent.me;
   return html`<div class="ai-compose">
-    <span class="ai-compose-face" aria-hidden="true">${agentMark(me.mark, 15)}</span>
-    <textarea form="agent-ask" name="q.${at}" rows="2" maxlength="400" placeholder="Ask ${me.name}${at ? " about this" : ""}…" aria-label="Your question for ${me.name}"></textarea>
-    <button form="agent-ask" name="at" value="${at}" class="ai-send" formnovalidate>Ask</button>
+    <textarea form="ask-here" name="q.${at}" rows="2" maxlength="400" placeholder="${at ? "Ask about this…" : "Ask about this agreement…"}" aria-label="Your question"></textarea>
+    <div class="ask-to">
+      ${
+        me
+          ? html`<button form="ask-here" name="to" value="agent:${at}" class="ask-mine" formnovalidate>${agentMark(me.mark, 15)}<span>Ask your ${me.name}<small>Private to you</small></span></button>`
+          : agent.connect
+            ? html`<a class="ask-mine connect" href="${agent.connect}"><span class="ai-stack" aria-hidden="true"><span>${agentMark("claude", 11)}</span><span>${agentMark("chatgpt", 10)}</span></span><span>Ask your AI<small>Connect it first</small></span></a>`
+            : ""
+      }
+      <button form="ask-here" name="to" value="sender:${at}" class="ask-theirs" formnovalidate><span>Ask ${agent.sender}<small>They see it and can answer</small></span></button>
+    </div>
   </div>`;
 }
 
 function thread(me: NonNullable<PageAgent["me"]>, ask: NonNullable<PageAgent["me"]>["asks"][number]): Html {
   return html`<div class="ai-thread" id="q-${ask.id}">
-    <p class="ai-q">${ask.text}</p>
+    <p class="ai-q"><span class="ai-who">You asked your ${me.name}</span><span class="ai-private">private to you</span></p>
+    <p class="ai-q-text">${ask.text}</p>
+    ${
+      ask.quick
+        ? html`<div class="ai-a quick"><p class="ai-who">From the agreement's own words</p><p>${ask.quick.text}</p>${ask.quick.quote ? html`<p class="ai-quote">“${ask.quick.quote}”</p>` : ""}</div>`
+        : ""
+    }
     ${
       ask.answer
-        ? html`<p class="ai-a"><span class="ai-a-face" aria-hidden="true">${agentMark(me.mark, 14)}</span><span>${ask.answer.text}</span></p>`
-        : html`<p class="ai-a waiting" data-agent-wait="${ask.id}"><span class="ai-a-face" aria-hidden="true">${agentMark(me.mark, 14)}</span><span>${me.name} answers here when it next checks in.</span></p>`
+        ? html`<div class="ai-a"><p class="ai-who">${agentMark(me.mark, 13)} Your ${me.name}<span class="ai-private">not part of the agreement</span></p><p>${ask.answer.text}</p></div>`
+        : html`<div class="ai-a waiting" data-agent-wait="${ask.id}"><p class="ai-who">${agentMark(me.mark, 13)} Your ${me.name}<span class="ai-private" data-when-answered="not part of the agreement">answers when it next checks in</span></p><p>Nothing here changes the agreement.</p></div>`
     }
   </div>`;
 }
@@ -1622,9 +1642,12 @@ export function livePage(options: {
     const off = away.has(part.id);
     return html`<div class="when" id="w-${part.id}" ${off ? html`hidden` : ""}><fieldset class="when-box" ${off ? html`disabled` : ""}>${drawn}</fieldset></div>`;
   });
-  const me = options.agent?.me;
+  const asking = !draft && !order ? options.agent : undefined;
+  const aiPath = Boolean(options.agent?.connect || options.agent?.me);
   const laid = boxed.map((drawn, i) => {
-    const here = me && !draft ? askHere(me, doc.parts[i]!.id) : undefined;
+    const part = doc.parts[i]!;
+    // A part switched off by a "when" asks nothing, and nothing is asked about it.
+    const here = asking && part.kind !== "heading" && !("when" in part && part.when) ? askHere(asking, part.id) : undefined;
     const one = noted[i]
       ? html`<div class="noted" id="note-${doc.parts[i]!.id}"><div class="noted-part">${options.assistant?.mark ? options.assistant.mark(doc.parts[i]!.id, drawn) : drawn}${here ?? ""}</div>${noted[i]}</div>`
       : here
@@ -1700,12 +1723,12 @@ export function livePage(options: {
           <p>${canPick && asks === 0 ? "Happy with your choices? " : ""}You sign right here, on this page, and you can change an answer until you do.</p>
         </div>
         ${options.agent ? aiControl(options.agent) : ""}
-        ${asideLinks({ notes: noted.some(Boolean), assistant: Boolean(options.assistant?.panel) && !options.agent, plainRead: Boolean(options.plainRead), ...(options.assistant?.open && !options.agent ? { open: options.assistant.open } : {}) })}
+        ${asideLinks({ notes: noted.some(Boolean), assistant: Boolean(options.assistant?.panel) && !aiPath, plainRead: Boolean(options.plainRead), ...(options.assistant?.open && !aiPath ? { open: options.assistant.open } : {}) })}
         <button formmethod="post" formaction="/d/${state.docId}/freeze">Continue to sign</button>
       </div>`
       }
     </form>
-    ${me && !draft ? html`<form id="agent-ask" method="post" action="${me.action}"></form>` : ""}
+    ${asking ? html`<form id="ask-here" method="post" action="${asking.action}"></form>` : ""}
     ${
       options.assistant?.panel || options.plainRead
         ? html`<div class="after-doc">${options.assistant?.panel ?? ""}${options.plainRead ? plainReadSlot(options.plainRead, "reader") : ""}</div>`

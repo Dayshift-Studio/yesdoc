@@ -2729,7 +2729,11 @@ test("the person's own agent works on what was sent to them, and answers beside 
   };
 
   // Nobody signed in, or the signer with no agent yet: one button to connect theirs.
-  assert.match(await (await get(`/d/${id}`)).text(), /href="\/connect\?doc=[\w-]{22}"[^>]*>.*Connect your AI/s);
+  const open = await (await get(`/d/${id}`)).text();
+  assert.match(open, /href="\/connect\?doc=[\w-]{22}"[^>]*>.*Connect your AI/s);
+  // Asking needs no AI: every part says what its + does, and can go to the sender.
+  assert.match(open, /<span class="ask-say">Ask about this<\/span>/);
+  assert.match(open, /value="sender:[\w-]+"[^>]*><span>Ask /);
   const sam = await signInAs(signer);
   assert.match(await (await fetch(`${base}/d/${id}`, { headers: { cookie: sam } })).text(), /Connect your AI/);
   // The connect page gives the connector's address and the routine to ask for.
@@ -2757,12 +2761,16 @@ test("the person's own agent works on what was sent to them, and answers beside 
 
   // The page now shows their Claude, and they ask it about a part.
   const page = await (await fetch(`${base}/d/${id}`, { headers: { cookie: sam } })).text();
-  assert.match(page, /class="ai-name">Claude<small>Checked/);
+  assert.match(page, /class="ai-name">Your Claude<small>Checked/);
   assert.doesNotMatch(page, /Connect your AI/);
-  const asked = await form(`/d/${id}/agent/ask`, { at: part, [`q.${part}`]: "Can I change this later?" }, sam);
+  const asked = await form(`/d/${id}/ask-here`, { to: `agent:${part}`, [`q.${part}`]: "Can I change this later?" }, sam);
   assert.equal(asked.status, 303);
   // Only the person it was sent to asks their agent here.
-  assert.match((await form(`/d/${id}/agent/ask`, { at: part, [`q.${part}`]: "Sneaky" })).headers.get("location")!, /\?agent=/);
+  assert.match((await form(`/d/${id}/ask-here`, { to: `agent:${part}`, [`q.${part}`]: "Sneaky" })).headers.get("location")!, /\?agent=/);
+  // Anyone with the link can ask the sender about a part, with no AI: that ask is shared with them.
+  assert.match((await form(`/d/${id}/ask-here`, { to: `sender:${part}`, [`q.${part}`]: "Is the date flexible?" })).headers.get("location")!, /asked=1/);
+  assert.equal((await service.doc(id)).state.asks.at(-1)!.text, "Is the date flexible?");
+  assert.equal((await service.doc(id)).state.asks.at(-1)!.about, part);
   inbox = await call("inbox");
   assert.equal(inbox.structuredContent.questions.length, 1);
   assert.equal(inbox.structuredContent.questions[0].about.id, part);
@@ -2775,6 +2783,7 @@ test("the person's own agent works on what was sent to them, and answers beside 
   const theirs = await (await fetch(`${base}/d/${id}`, { headers: { cookie: sam } })).text();
   assert.match(theirs, /Can I change this later\?/);
   assert.match(theirs, /Yes, until you sign\./);
+  assert.match(theirs, /Your Claude<span class="ai-private">not part of the agreement/);
   assert.match(theirs, /Worth a look before signing\./);
   assert.deepEqual(((await (await fetch(`${base}/d/${id}/agent.json`, { headers: { cookie: sam } })).json()) as { asks: unknown[] }).asks.length, 1);
   for (const other of [await (await get(`/d/${id}`)).text(), await (await get(`/d/${id}`, "business")).text(), await (await get(`/business/d/${id}`, "business")).text()]) {

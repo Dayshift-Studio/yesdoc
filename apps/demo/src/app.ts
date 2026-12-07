@@ -1377,7 +1377,7 @@ export function createApp(options: AppOptions) {
     // The person this was sent to, signed in: their own agent's notes and answers are here, and they can ask it from the page.
     const me = oauth ? await desk.viewer(ctx.account, docId, doc) : undefined;
     const noted = await readerNotes.shown(docId, notesKey(ctx) ?? me?.key, doc, state.rev);
-    const agent = oauth ? agentOnPage(docId, me, Boolean(ctx.account)) : undefined;
+    const agent = agentOnPage(docId, doc, me, Boolean(ctx.account));
     show(
       ctx,
       status,
@@ -1385,7 +1385,7 @@ export function createApp(options: AppOptions) {
         title: doc.title,
         side: "signer",
         brand: await brandFor(doc),
-        scripts: ["/static/live.js", ...(doc.form ? ["/static/form.js"] : []), ...(plain.on ? ["/static/plain-read.js"] : []), ...(noted?.left ? ["/static/notes.js"] : []), ...(agent?.me?.asks.some((ask) => !ask.answer) ? ["/static/agent.js"] : [])],
+        scripts: ["/static/live.js", ...(doc.form ? ["/static/form.js"] : []), ...(plain.on ? ["/static/plain-read.js"] : []), ...(noted?.left ? ["/static/notes.js"] : []), ...(agent.me?.asks.some((ask) => !ask.answer) ? ["/static/agent.js"] : [])],
         data: `/d/${docId}/doc.json`,
         body: views.livePage({
           doc,
@@ -1397,8 +1397,8 @@ export function createApp(options: AppOptions) {
           error: said.error ?? q.get("agent") ?? undefined,
           info: said.info,
           pressed: said.pressed,
-          assistant: { open: notesView.openIn(`${publicUrl}/d/${docId}`), panel: agent?.me && !noted?.left ? html`` : notesView.panel({ docId, from: doc.from.name, notes: noted, publicUrl, connectorUrl }), beside: (partId) => notesView.beside(noted, partId, docId), mark: (partId, drawn) => notesView.markIn(drawn, noted, partId) },
-          ...(agent ? { agent } : {}),
+          assistant: { open: notesView.openIn(`${publicUrl}/d/${docId}`), panel: agent.me && !noted?.left ? html`` : notesView.panel({ docId, from: doc.from.name, notes: noted, publicUrl, connectorUrl }), beside: (partId) => notesView.beside(noted, partId, docId), mark: (partId, drawn) => notesView.markIn(drawn, noted, partId) },
+          agent,
           asks: askSection(docId, doc, state, said, q, notesView.askFromNote(noted, q.get("ask"))),
           ...(plain.on ? { plainRead: `/d/${docId}/plain-read.json` } : {}),
         }),
@@ -1554,21 +1554,22 @@ export function createApp(options: AppOptions) {
     publicUrl,
     now,
   });
-  /** The reader's own agent as their page shows it: theirs, with its questions, or a way to connect one. */
-  function agentOnPage(docId: string, me: Awaited<ReturnType<typeof desk.viewer>>, signedIn: boolean): PageAgent | undefined {
+  /** Asking from the page: the sender always; the reader's own agent once they connect one. */
+  function agentOnPage(docId: string, doc: Doc, me: Awaited<ReturnType<typeof desk.viewer>>, signedIn: boolean): PageAgent {
+    const base = { sender: doc.from.name, action: `/d/${docId}/ask-here` };
     if (me?.agent)
       return {
+        ...base,
         me: {
           name: me.agent.name,
           mark: me.agent.mark,
           seen: me.agent.checkedAt ? `Checked ${sinceSays(me.agent.checkedAt)}` : "Connected",
-          action: `/d/${docId}/agent/ask`,
-          asks: me.asks.map(({ id, at, text, askedAt, answer }) => ({ id, ...(at ? { at } : {}), text, askedAt, ...(answer ? { answer } : {}) })),
+          asks: me.asks.map(({ id, at, text, askedAt, answer, quick }) => ({ id, ...(at ? { at } : {}), text, askedAt, ...(answer ? { answer } : {}), ...(quick ? { quick } : {}) })),
         },
       };
-    // Someone signed in who isn't a signer (the sender, say) is offered nothing.
-    if (signedIn && !me) return undefined;
-    return { connect: `/connect?doc=${docId}` };
+    // Someone signed in who isn't a signer (the sender, say) is offered no AI of their own here.
+    if (!oauth || (signedIn && !me)) return base;
+    return { ...base, connect: `/connect?doc=${docId}` };
   }
   /** "4 min ago", "2 hours ago", "yesterday". */
   function sinceSays(iso: string): string {
@@ -1581,11 +1582,26 @@ export function createApp(options: AppOptions) {
     return days === 1 ? "yesterday" : `${days} days ago`;
   }
 
-  /** The person asks their own agent about a part (or the whole agreement), from the page. */
-  async function agentAsk(ctx: Ctx, docId: string) {
-    const form = new URLSearchParams((await read(ctx)).toString("utf8"));
-    const at = form.get("at") ?? "";
-    const done = await desk.ask(ctx.account, docId, at || undefined, form.get(`q.${at}`) ?? "");
+  /** A question from the page, about a part or the whole agreement: to the sender (shared), or to the reader's own agent (private). */
+  async function askHere(ctx: Ctx, docId: string) {
+    const body = new URLSearchParams((await read(ctx)).toString("utf8"));
+    const [to, at = ""] = (body.get("to") ?? "").split(/:(.*)/s);
+    const text = (body.get(`q.${at}`) ?? "").trim();
+    if (to === "sender") {
+      try {
+        const { r } = await service.ask(docId, { text, about: at || undefined });
+        await tellOfAsk(docId, r);
+      } catch (problem) {
+        if (!(problem instanceof YesdocError) || problem.code === "not_found") throw problem;
+        return live(ctx, docId, { askError: problem.message }, 400);
+      }
+      return redirect(ctx, `/d/${docId}?asked=1${(await service.state(docId)).status === "frozen" ? "&edit=1" : ""}#asks`);
+    }
+    if (to !== "agent" || !oauth) throw new HttpError(400, "Choose who to ask.");
+    // YesDoc answers from the agreement's own words at once; the reader's agent adds what that leaves out.
+    const quick = (doc: Doc, q: string, part?: string) =>
+      Promise.race([plain.quick(doc, q, part), new Promise<undefined>((done) => setTimeout(() => done(undefined), 12_000))]);
+    const done = await desk.ask(ctx.account, docId, at || undefined, text, quick);
     if ("problem" in done) return redirect(ctx, `/d/${docId}?agent=${encodeURIComponent(done.problem)}${at ? `#ask-${at}` : ""}`);
     redirect(ctx, `/d/${docId}#q-${done.id}`);
   }
@@ -3130,7 +3146,7 @@ export function createApp(options: AppOptions) {
       const q = ctx.url.searchParams;
       return askReview(ctx, m[1]!, { sha: q.get("wanted") ?? "", text: q.get("text") ?? "", about: q.get("about") ?? undefined });
     }
-    if ((m = at(`/d/(${DOC_ID})/agent/ask`)) && method === "POST" && oauth) return agentAsk(ctx, m[1]!);
+    if ((m = at(`/d/(${DOC_ID})/ask-here`)) && method === "POST") return askHere(ctx, m[1]!);
     if ((m = at(`/d/(${DOC_ID})/agent\\.json`)) && method === "GET" && oauth) return agentJson(ctx, m[1]!);
     if (path === "/connect" && method === "GET" && oauth) return connectPage(ctx);
     if (path === "/connect/status.json" && method === "GET" && oauth) {

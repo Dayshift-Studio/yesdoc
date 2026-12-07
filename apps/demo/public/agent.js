@@ -8,10 +8,12 @@ async function look() {
     for (const ask of got.asks ?? []) {
       const el = waiting.get(ask.id);
       if (!el || !ask.answer) continue;
-      el.classList.remove("waiting");
-      el.removeAttribute("data-agent-wait");
+      const said = el.querySelector("[data-when-answered]");
+      if (said) said.textContent = said.dataset.whenAnswered;
       el.lastElementChild.textContent = ask.answer;
+      el.classList.remove("waiting");
       el.classList.add("arrived");
+      el.removeAttribute("data-agent-wait");
       waiting.delete(ask.id);
     }
   } catch {}
