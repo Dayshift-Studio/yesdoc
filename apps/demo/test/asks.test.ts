@@ -251,3 +251,49 @@ test("a question to the sender from a part's + stays beside that part, with thei
   const answered = await htmlOf(await reader.get(`/d/${id}`));
   assert.match(answered.slice(answered.indexOf('id="ask-marketing"')).slice(0, 6000), /Saturday works\./);
 });
+
+test("the business's agent sees what clients asked and answers on the person's word: in words, or by making the written-out change", async (t) => {
+  const { send, tool, rpc, service, browser } = await start(t);
+  const id = await send(doc());
+  const business = async (name: string, args: unknown = {}) => (await rpc("tools/call", { name, arguments: args }, "/mcp", { authorization: `Bearer ${CONNECTOR_KEY}` })).body.result;
+
+  // The client asks a question in words, and their agent sends a written-out change.
+  await tool("ask_sender", { link: `/d/${id}`, text: "Does GST apply on top?" });
+  const read = await tool("read_agreement", { link: `/d/${id}` });
+  const cheaper = structuredClone(read.structuredContent.agreement.document);
+  cheaper.parts.find((part: any) => part.id === "marketing").items.find((item: any) => item.id === "photos").unitCents = 40000;
+  const written = await tool("write_out_change", { link: `/d/${id}`, text: "Could photography be $400?", about: "photos", wanted: cheaper });
+  await tool("ask_sender", { link: `/d/${id}`, text: "Could photography be $400?", change: written.structuredContent.change });
+
+  // The business's agent finds them without being told where to look.
+  const listed = await business("list_documents");
+  const row = listed.structuredContent.documents.find((one: any) => one.documentId === id);
+  assert.equal(row.asksWaiting, 2);
+  assert.match(listed.structuredContent.note, /answer_ask/);
+  const got = await business("get_document", { documentId: id });
+  const asks = got.structuredContent.readerAsks.asks;
+  assert.deepEqual(asks.map((ask: any) => ask.ask), [1, 2]);
+  assert.deepEqual(asks[1].writtenOut, ['"Professional photography" is now $400.00, was $450.00.']);
+
+  // Both or neither is refused; a question has no change to make.
+  assert.equal((await business("answer_ask", { documentId: id, ask: 1 })).isError, true);
+  assert.match((await business("answer_ask", { documentId: id, ask: 1, makeTheChange: true })).content[0].text, /words only/);
+
+  // The person said what to answer: a reply in words, shown to the client, the agreement unchanged.
+  const replied = await business("answer_ask", { documentId: id, ask: 1, reply: "Yes, GST is added at 5%." });
+  assert.equal(replied.isError, undefined, replied.content[0].text);
+  assert.equal(replied.structuredContent.did, "replied");
+  assert.equal((await service.state(id)).rev, 1);
+  assert.match((await (await browser().get(`/d/${id}`)).text()).replace(/\s+/g, " "), /Yes, GST is added at 5%\./);
+
+  // And the change as the client wrote it: revision 2, and the record says the business's agent made it.
+  const made = await business("answer_ask", { documentId: id, ask: 2, makeTheChange: true });
+  assert.equal(made.isError, undefined, made.content[0].text);
+  assert.equal(made.structuredContent.did, "revised");
+  const state = await service.state(id);
+  assert.deepEqual([state.rev, state.asks[1]?.answered?.how], [2, "revised"]);
+  assert.equal((await business("answer_ask", { documentId: id, ask: 2, reply: "Again" })).isError, true);
+  const record = await (await browser().get(`/d/${id}/record.json`)).json() as any;
+  assert.ok(JSON.stringify(record).includes('"agent"'), "the record names the agent's step");
+  assert.equal((await business("list_documents")).structuredContent.documents.find((one: any) => one.documentId === id).asksWaiting, undefined);
+});
