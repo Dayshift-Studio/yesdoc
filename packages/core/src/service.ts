@@ -83,6 +83,8 @@ import {
   type CodeSender,
 } from "./codes.ts";
 import { appendLog, checkLog, nextLine, type LogCheck } from "./log.ts";
+import { actor, actorData } from "./actor.ts";
+import { recordOf, type AgreementRecord } from "./record.ts";
 import { changes, check, checkAnswers, type Answers, type Change, type Doc, type Problem } from "@yesdoc/schema";
 
 import { money, PickError, type Draft } from "./model.ts";
@@ -322,7 +324,7 @@ export class SigningService {
    * unguessable document id. An existing log at that id causes LogConflict. */
   async create(input: DocInput | DraftInput, note?: string, docId = randomBytes(16).toString("base64url")): Promise<{ docId: string; rev: number }> {
     const draft = await this.keepDraft(docId, input);
-    const line = nextLine(docId, undefined, { kind: "sent", data: { rev: 1, draft, ...(note ? { note } : {}) }, at: this.now() });
+    const line = nextLine(docId, undefined, { kind: "sent", data: withActor({ rev: 1, draft, ...(note ? { note } : {}) }), at: this.now() });
     await this.store.appendEvent(docId, line, line.prev);
     return { docId, rev: 1 };
   }
@@ -843,6 +845,13 @@ export class SigningService {
     return { lines, check: checkLog(lines) };
   }
 
+  /** The record both sides and their agents read: every step, who took it,
+   * what each revision changed, and the locked copy of what was signed. */
+  async record(docId: string): Promise<AgreementRecord> {
+    const { lines, check } = await this.audit(docId);
+    return recordOf(docId, lines, check, (sha) => this.readDoc(sha));
+  }
+
   /** Keeps an uploaded PDF, such as a board form, to sign on its own pages.
    * Returns its id (its SHA-256), its pages' text and the places to sign. */
   async upload(bytes: Uint8Array): Promise<{ pdf: string } & ReadForm> {
@@ -1058,7 +1067,7 @@ export class SigningService {
 
   /** Appends on top of the head this step read. */
   private async append(state: DocState, kind: string, data: Record<string, unknown>, at = this.now(), record?: EventRecord) {
-    const line = nextLine(state.docId, state.head, { kind, data, at });
+    const line = nextLine(state.docId, state.head, { kind, data: withActor(data), at });
     if (record && this.store.commitEvent) {
       if (!(await this.store.commitEvent(line, record))) throw new YesdocError("code_unavailable", "That code is no longer available. Ask for a new one.");
     } else {
@@ -1073,12 +1082,18 @@ export class SigningService {
   /** Appends a line that doesn't depend on the state, retrying once if the head moved. */
   private async note(docId: string, kind: string, data: Record<string, unknown>) {
     try {
-      await appendLog(this.store, docId, { kind, data, at: this.now() });
+      await appendLog(this.store, docId, { kind, data: withActor(data), at: this.now() });
     } catch (error) {
       if (!(error instanceof LogConflict)) throw error;
-      await appendLog(this.store, docId, { kind, data, at: this.now() });
+      await appendLog(this.store, docId, { kind, data: withActor(data), at: this.now() });
     }
   }
+}
+
+/** The line's data with who is acting, when the host said (see actor.ts). */
+function withActor(data: Record<string, unknown>): Record<string, unknown> {
+  const by = actorData(actor());
+  return by && data.actor === undefined ? { ...data, actor: by } : data;
 }
 
 function checkBaseRevision(state: DocState, expected?: number) {

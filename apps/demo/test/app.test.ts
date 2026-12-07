@@ -2791,3 +2791,37 @@ test("the person's own agent works on what was sent to them, and answers beside 
   }
   assert.equal((await call("inbox")).structuredContent.agreements[0].yourNotes, "left");
 });
+
+test("the record says which side moved and whether their agent did it, for both sides and their agents", async (t) => {
+  const { base } = await start(t);
+  const tool = async (path: string, name: string, args: unknown, headers: Record<string, string> = {}) => {
+    const response = await fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
+    return ((await response.json()) as any).result;
+  };
+  const business = (name: string, args: unknown) => tool("/mcp", name, args, { authorization: `Bearer ${CONNECTOR_KEY}` });
+  const started = await business("start_draft", { fields: { title: "Deck repair", from: { name: "Northwind Builds" }, to: { name: "Sam Rivera" }, currency: "CAD", signers: [{ id: "sam", name: "Sam Rivera", email: "sam@example.com" }] } });
+  const draftId = started.structuredContent.draftId;
+  await business("edit_draft", { draftId, moves: [{ op: "add_part", part: { kind: "lines", id: "work", items: [{ id: "boards", text: "Replace boards", qty: 1, unitCents: 120000 }] } }] });
+  const sent = await business("send_document", { draftId, to: ["sam@example.com"], totalCents: 120000 });
+  const id = sent.structuredContent.documentId;
+  const asked = await tool("/mcp/reader", "ask_sender", { link: `/d/${id}`, text: "Can the railing be added?" });
+  assert.equal(asked.isError, undefined, JSON.stringify(asked));
+
+  const record = (await (await fetch(`${base}/d/${id}/record.json`)).json()) as any;
+  assert.equal(record.intact, true);
+  assert.match(record.about, /Only the agreement's own text binds anyone/);
+  const [made, ask] = record.entries;
+  assert.equal(made.kind, "sent");
+  assert.deepEqual(made.by, { side: "business", via: "agent" });
+  assert.equal(ask.kind, "asked");
+  assert.deepEqual(ask.by, { side: "signer", via: "agent" });
+  assert.doesNotMatch(JSON.stringify(record), /sam@example\.com/);
+
+  // The page says it in words, and the document's data points agents to it.
+  const page = await (await fetch(`${base}/d/${id}/record`)).text();
+  assert.match(page, /Northwind Builds’ agent/);
+  assert.match(page, /Sam Rivera’s agent/);
+  assert.match(page, /Can the railing be added\?/);
+  const data = (await (await fetch(`${base}/d/${id}/doc.json`)).json()) as any;
+  assert.equal(data.record, `${base}/d/${id}/record.json`);
+});
