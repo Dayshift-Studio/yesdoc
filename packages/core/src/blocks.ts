@@ -29,8 +29,11 @@ export type Slot = { id: string; type: SlotType; says: string };
 export type Rung = { before?: number; percent?: number };
 
 /** What the words gave for a block's slots, by slot id. Anything missing is open. */
+/** An optional extra said with its own price. */
+export type Extra = { text: string; cents: number };
+
 export type Values = {
-  [slot: string]: number | string | number[] | string[] | Rung[] | Stage[] | undefined;
+  [slot: string]: number | string | number[] | string[] | Rung[] | Stage[] | Extra[] | undefined;
 };
 
 /** A payment step as the words gave it: "a third at rough-in" is { text: "At rough-in", percent: 33.33 }. */
@@ -86,6 +89,11 @@ const OFFER_WORD: Record<string, string> = { photography: "Package", renovation:
 const DAY_WORD: Record<string, string> = { photography: "Date of the shoot", renovation: "Start date", services: "Start date", rental: "Move-in date", lessons: "First session", care: "First visit", realestate: "Closing date", events: "Date of the event", other: "Date" };
 
 const say = (id: string, kind: Part["kind"], words: string): Part => ({ kind, id, text: words }) as Part;
+/** The extras said, each with its price: several when the words priced several, else the one slot. */
+const extrasOf = (values: Values): { text: string; cents: number | undefined }[] =>
+  Array.isArray(values.extras) && values.extras.length && typeof values.extras[0] === "object"
+    ? (values.extras as Extra[]).map((one) => ({ text: cap(one.text), cents: one.cents }))
+    : [{ text: cap(text(values, "extra") ?? "Add-on"), cents: num(values, "extraPrice") }];
 const line = (id: string, words: string, cents: number | undefined, more: Partial<Item> = {}): Item => ({ id, text: words, qty: 1, unitCents: cents ?? 0, ...more });
 
 /** Refund steps, highest notice first, as sentences. */
@@ -185,8 +193,11 @@ export const FAMILIES: Family[] = [
           { id: "extra", type: "text", says: "what the extra is" },
           { id: "extraPrice", type: "cents", says: "its price" },
         ],
-        look: (values) => ({ look: "offers", offers: [{ id: "extras-1", text: cap(text(values, "extra") ?? "Add-on"), cents: num(values, "extraPrice") }] }),
-        parts: (values) => [{ kind: "lines", id: "extras", title: "Optional extra", items: [line("extras-1", cap(text(values, "extra") ?? "Add-on"), num(values, "extraPrice"), { kind: "optional" })] }],
+        look: (values) => ({ look: "offers", offers: extrasOf(values).map((one, i) => ({ id: `extras-${i + 1}`, text: one.text, cents: one.cents })) }),
+        parts: (values) => {
+          const all = extrasOf(values);
+          return [{ kind: "lines", id: "extras", title: all.length > 1 ? "Optional extras" : "Optional extra", items: all.map((one, i) => line(`extras-${i + 1}`, one.text, one.cents, { kind: "optional" })) }];
+        },
       },
     ],
   },

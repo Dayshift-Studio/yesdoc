@@ -285,3 +285,19 @@ test("property: a spoken refund cutoff is kept exactly or left open and named, n
   }
   assert.ok(checked > 1000);
 });
+
+test("a fee kept on cancelling is not a package, a second priced extra is an extra, and 'deposit back minus a fee' is never a full refund", () => {
+  const said =
+    "Eight hours of coverage is 3,800, or they can do the six-hour package for 3,100. Second shooter is another 650. A printed album is 900 if they want it. 30% deposit to hold the date. If they cancel more than 90 days out they get the deposit back minus a $250 booking fee, inside 90 days the deposit's kept. Plus GST.";
+  const facts = factsOf(said);
+  assert.deepEqual(facts.values.prices, [380000, 310000], "the $250 fee and the $900 album are not packages");
+  assert.deepEqual(facts.values.names, ["Eight hours of coverage", "six-hour package"]);
+  assert.deepEqual(facts.values.extras, [{ text: "second shooter", cents: 65000 }, { text: "printed album", cents: 90000 }]);
+  assert.equal(facts.values.rungs, undefined, "no ladder that says a full refund");
+  assert.deepEqual(facts.exact, ["the deposit back minus a $250 booking fee"]);
+  assert.equal(facts.values.taxSaid, "GST");
+  const parts = blockById("add-ons")!.parts(facts.values, { kind: "photography" });
+  assert.deepEqual((parts[0] as { items: { text: string; unitCents: number; kind: string }[] }).items.map((item) => [item.text, item.unitCents, item.kind]), [["Second shooter", 65000, "optional"], ["Printed album", 90000, "optional"]]);
+  // Without a fee, the deposit-kept wording still closes the ladder.
+  assert.deepEqual(factsOf("If they cancel more than 30 days out they get the deposit back, inside 30 days the deposit's kept.").values.rungs, [{ before: 30, percent: 100 }, { before: 0, percent: 0 }]);
+});

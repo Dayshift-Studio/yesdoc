@@ -2283,7 +2283,7 @@ test("the screen listens to the call and sketches what's still to come; the agen
   assert.equal(cut.isError, undefined, cut.content[0].text);
   assert.deepEqual(cut.structuredContent.heard.keptOpen, ["36 hours"]);
   assert.match(cut.content[0].text, /"36 hours".*can't hold exactly.*exact words/);
-  assert.match(cut.structuredContent.say, /36 hours is left to write out exactly/);
+  assert.match(cut.structuredContent.say, /cancelling terms \(36 hours\) are left to write out exactly/);
   const kept = JSON.stringify((await tool("read_draft", { draftId: hours })).structuredContent.document);
   assert.doesNotMatch(kept, /2 days|1 day/);
 
@@ -2970,4 +2970,21 @@ test("a signer whose email this device confirmed signs the next agreement withou
   const fourth = await send();
   const forgot = await browse(`/d/${fourth}/forget`, device, {});
   assert.match(forgot.headers.getSetCookie().find((one) => one.startsWith("yesdoc_signer="))!, /Max-Age=0/);
+});
+
+test("a draft for a named client with an email has them as its signer, and nothing asks for a currency it already shows", async (t) => {
+  const { base } = await start(t);
+  let nextId = 0;
+  const tool = async (name: string, args: unknown = {}) => {
+    const response = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: (nextId += 1), method: "tools/call", params: { name, arguments: args } }) });
+    return ((await response.json()) as any).result;
+  };
+  const started = await tool("start_draft", { fields: { title: "Wedding photography", from: { name: "North Light" }, currency: "CAD", to: { name: "Priya Shah", email: "priya@example.com" } } });
+  assert.equal(started.isError, undefined, started.content[0].text);
+  const draftId = started.structuredContent.draftId;
+  assert.deepEqual((await tool("read_draft", { draftId })).structuredContent.document.signers, [{ id: "client", name: "Priya Shah", email: "priya@example.com" }]);
+  assert.ok(!started.structuredContent.stillToSettle.some((one: { at: string }) => one.at === "signers"));
+  // Signers named by the agent are kept as they are.
+  const named = await tool("start_draft", { fields: { title: "Two of us", from: { name: "North Light" }, to: { name: "Sam", email: "sam@example.com" }, signers: [{ id: "a", name: "Alex", email: "alex@example.com" }] } });
+  assert.deepEqual((await tool("read_draft", { draftId: named.structuredContent.draftId })).structuredContent.document.signers, [{ id: "a", name: "Alex", email: "alex@example.com" }]);
 });
