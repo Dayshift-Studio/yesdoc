@@ -25,6 +25,7 @@
   --blue: #1b1b1a;
   --blue-deep: #000000;
   --dot: #25318f;
+  --marker: #ffe45c;
   --grey: #8a877f;
   --paper: #ffffff;
   --page: #fbfaf6;
@@ -73,7 +74,7 @@ code, pre { font-family: var(--mono); }
 .top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: 1.4rem; }
 /* The wordmark: the headline face, heavy and tight, with a small blue full stop. The same blue marks the one action: sending yourself one. */
 .brand { font-family: var(--sans); font-weight: 800; font-size: 1.4rem; letter-spacing: -.045em; text-decoration: none; margin: 0; }
-.brand::after { content: ""; display: inline-block; width: .13em; height: .13em; margin-left: .05em; border-radius: 50%; background: var(--dot); }
+.brand::after { content: ""; display: inline-block; width: .13em; height: .13em; margin-left: .05em; border-radius: 50%; background: var(--marker); box-shadow: 0 0 0 1px rgb(0 0 0 / .14); }
 .top nav { display: flex; align-items: center; gap: 1.75rem; font-size: .98rem; }
 .top nav a { text-decoration: none; }
 .top nav a:hover { text-decoration: underline; }
@@ -81,15 +82,15 @@ code, pre { font-family: var(--mono); }
 .top .signin:hover { background: var(--ink); color: #fff; text-decoration: none; }
 
 .intro { display: grid; grid-template-columns: minmax(0, 1fr); gap: clamp(1.75rem, 3vw, 2.75rem); padding-block: clamp(2.5rem, 6vw, 5rem) clamp(2.5rem, 5vw, 4rem); }
-h1 span { display: block; color: var(--grey); }
+h1 span { display: block; }
 h1 { font-size: clamp(3.2rem, 8.7vw, 8.1rem); text-wrap: balance; font-weight: 750; letter-spacing: -.045em; line-height: .92; }
 .pitch { font-size: 1.3rem; line-height: 1.45; color: var(--soft); display: flex; align-items: center; justify-content: space-between; gap: 1.5rem 3rem; flex-wrap: wrap; }
 .pitch > p { margin: 0; }
 .pitch strong { color: var(--ink); }
 .pitch > p:first-child { flex: 1 1 28rem; max-width: 44rem; }
 .ctas { display: flex; flex-wrap: wrap; align-items: center; gap: .9rem 1.4rem; margin: 1.6rem 0 0; }
-.cta { display: inline-block; background: var(--dot); color: #fff; font-weight: 650; text-decoration: none; padding: .85rem 1.35rem; border-radius: 999px; }
-.cta:hover { background: #1a2470; }
+.cta { display: inline-block; background: var(--marker); color: var(--ink); font-weight: 650; text-decoration: none; padding: .85rem 1.35rem; border-radius: 999px; }
+.cta:hover { background: #f5d630; }
 .chat-start { color: var(--ink); font-size: 1rem; }
 .tour-fallback { margin: 0; font-size: 1rem; }
 /* The product's name in running copy, set like the wordmark so it does not read as an ordinary word. */
@@ -358,8 +359,8 @@ mark.hl.blue { background: none; border-bottom: 2px dotted rgb(47 69 200 / .5); 
 .start p { max-width: 36rem; font-size: 1.12rem; }
 .prompt { display: flex; align-items: center; gap: 1.25rem; background: var(--paper); color: var(--ink); border-radius: 16px; padding: 1.2rem 1.2rem 1.2rem 1.5rem; margin: 1.75rem 0 1.25rem; max-width: 54rem; box-shadow: 0 0 0 1px var(--line), 0 30px 70px -40px rgb(0 0 0 / .35); }
 .prompt p { margin: 0; font-size: clamp(1.02rem, .9rem + .5vw, 1.25rem); line-height: 1.4; max-width: none; flex: 1; overflow-wrap: anywhere; }
-.prompt button { font: 650 1rem var(--sans); background: var(--dot); color: #fff; border: 0; border-radius: 999px; padding: .85rem 1.3rem; cursor: pointer; white-space: nowrap; min-width: 10.5rem; }
-.prompt button:hover { background: #1a2470; }
+.prompt button { font: 650 1rem var(--sans); background: var(--marker); color: var(--ink); border: 0; border-radius: 999px; padding: .85rem 1.3rem; cursor: pointer; white-space: nowrap; min-width: 10.5rem; }
+.prompt button:hover { background: #f5d630; }
 .or { color: var(--ink); }
 
 .foot { background: var(--ink); color: #b9b7b0; padding-block: 2.5rem; font-size: .95rem; }
