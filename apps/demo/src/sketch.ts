@@ -120,7 +120,7 @@ export function readByRule(text: string): Record<string, Answer> {
       ["delivery", /deliver|deadline|in \d+ weeks/],
     ]),
     cancel: first("cancel", [
-      ["refund-ladder", /refunds?[^.;]{0,30}\d+ days|full refund|\d+% (refund|back)/],
+      ["refund-ladder", /refunds?[^.;]{0,30}\d+ days|full refund|\d+% (refund|back)|\d+ days[^.;]{0,50}\b(back|refunded)\b/],
       ["nonrefundable", /non[- ]?refundable|no refunds?/],
       ["reschedule", /resched|move the date/],
       ["notice", /notice|cancel/],
@@ -188,7 +188,28 @@ export function factsOf(text: string): Facts {
       take("extras", extraPriced);
     }
   }
-  const notExtra = (m: RegExpMatchArray) => values.extraPrice === undefined || m.index !== extraAt;
+  // Further extras: "a printed album is 900 if they want it", "drone footage optional at $400".
+  const extraList: { text: string; cents: number }[] = values.extraPrice !== undefined ? [{ text: values.extra as string, cents: values.extraPrice as number }] : [];
+  const extraAts = new Set<number>(extraAt >= 0 && values.extraPrice !== undefined ? [extraAt] : []);
+  for (const m of t.matchAll(new RegExp(String.raw`(?:^|[,.;:]\s*|\b(?:and|or|plus)\s+)(?:(?:a|an|the)\s+)?([A-Za-z][A-Za-z-]{2,20}(?:\s+[A-Za-z][A-Za-z-]{2,20}){0,2})\s+(?:is|for|at|costs?)\s+(?:an?\s+(?:extra|additional)\s+|another\s+)?${AMOUNT}\s+(?:if (?:they|you|the client) (?:want|wants|would like|choose)|(?:as an?\s+)?(?:optional|extra|add-?on|on top))`, "gi"))) {
+    const at = m.index! + m[0].lastIndexOf(m[2]!);
+    const cents = money(m[2]!);
+    const name = m[1]!.replace(/^(?:if|they|you)\b.*$/i, "").trim();
+    if (!name || cents === undefined || cents <= 0 || extraAts.has(at) || /^(?:it|that|this|which|price|total)$/i.test(name)) continue;
+    extraAts.add(at);
+    extraList.push({ text: name.toLowerCase(), cents });
+    take("extras", m);
+    if (values.extraPrice === undefined) {
+      values.extra = name.toLowerCase();
+      values.extraPrice = cents;
+    }
+  }
+  if (extraList.length > 1) values.extras = extraList;
+  // An amount that is kept back or charged on cancelling ("minus a $250 booking fee", "a $100 late fee") is not a price of the work.
+  const isFee = (m: RegExpMatchArray) =>
+    /\b(?:minus|less|keep|keeps|kept|withhold|withholds|deduct|deducts|except|but)\s+(?:an?\s+|the\s+|our\s+)?$/i.test(t.slice(Math.max(0, m.index! - 20), m.index)) ||
+    /^\s*(?:[a-z-]+\s+){0,2}(?:fee|charge|penalty)\b/i.test(t.slice(m.index! + m[0].length));
+  const notExtra = (m: RegExpMatchArray) => !extraAts.has(m.index!) && !isFee(m);
   // Every other amount, in order: a $ sign, or a number of 3+ digits not tied to %, days, hours or a year.
   const amounts = [...t.matchAll(/(\$\s?\d[\d,]*(?:\.\d\d)?k?|\b\d{1,3}(?:,\d{3})+\b|\b\d{3,}k?\b|\b\d{2,3}k\b)(?!\s*(%|percent|days?|weeks?|months?|years?|hours?|hrs?|sq|ft|m2|walks?|visits?|sessions?))/gi)]
     .filter((m) => !rateSaid || m.index !== rateSaid.index)
@@ -206,7 +227,9 @@ export function factsOf(text: string): Facts {
     const named = /(?:^|[,.;:]\s*|\band\s+)([A-Z][A-Za-z-]*(?:\s+[A-Za-z-]+){0,2})\s*$/.exec(t.slice(Math.max(0, m.index! - 30), m.index));
     // "the full rebuild for 5800 with online booking": the name is before; what follows "with" is what it includes.
     const withAfter = after && /^\s*with\b/i.test(t.slice(m.index! + m[0].length));
-    const said = ((withAfter && before ? before[1] : undefined) ?? after?.[1] ?? before?.[1] ?? named?.[1])?.trim().replace(/^(?:(?:a|an|the|and|or)\s+)+/i, "").replace(/\s+(?:and|or|then)$/i, "");
+    // "or they can do the six-hour package for 3,100": the package's own name, however long the lead-in.
+    const pkg = /\b((?:[\w-]+\s+){0,2}(?:package|tier|plan|option|bundle))\s*(?:for|at|is|costs?|:|-|–|=)?\s*$/i.exec(t.slice(Math.max(0, m.index! - 40), m.index));
+    const said = ((withAfter && before ? before[1] : undefined) ?? after?.[1] ?? before?.[1] ?? named?.[1] ?? pkg?.[1])?.trim().replace(/^(?:(?:a|an|the|and|or)\s+)+/i, "").replace(/\s+(?:and|or|then)$/i, "");
     return said && said.split(/\s+/).length <= 6 && !/^(?:packages?|options?|tiers?|plans?|price|quote|it|that|which)$/i.test(said) ? said : "";
   });
   if (pricedAt.length >= 2 && names.some(Boolean)) values.names = names;
@@ -297,9 +320,14 @@ export function factsOf(text: string): Facts {
   each(String.raw`no refunds?\s+(?:inside|within|less than|under|in the last)\s+${SPAN}`, (m) => set(below, daysOf(m, 1), 0));
   each(String.raw`(\d{1,2})\s*%\s*(?:refund\w*|back)[^.;,]{0,12}?\b(within|inside|less than|under)?\s*${SPAN}`, (m) => set(m[2] ? below : atLeast, daysOf(m, 3), Number(m[1])));
   // "If they cancel more than 90 days out they get the deposit back"
-  each(String.raw`(?:more than|over|at least)\s+${SPAN}[^.;]{0,40}?\b(?:gets?|receives?|are owed)\s+(?:the|their|a|all|everything|it)?\s*(?:deposit|money|payment|refund|everything)?[^.;]{0,12}?\b(?:back|refunded)`, (m) => set(atLeast, daysOf(m, 1), 100));
+  each(String.raw`(?:more than|over|at least)\s+${SPAN}[^.;]{0,40}?\b(?:gets?|receives?|are owed)\s+(?:the|their|a|all|everything|it)?\s*(?:deposit|money|payment|refund|everything)?[^.;]{0,12}?\b(?:back|refunded)`, (m) => {
+    // "the deposit back minus a $250 booking fee": not all of it, and the steps hold only a share. Left open, in their words.
+    const held = /^[^.;,]{0,6}?\b(?:minus|less|except|keeping|withholding|but\s+(?:we|I)\s+keep)\b[^.;,]{0,40}/i.exec(t.slice(m.index! + m[0].length));
+    if (held) inexact.push(`${m[0].replace(/^.*?\b(gets?|receives?|are owed)\s+/i, "")}${held[0]}`.trim());
+    else set(atLeast, daysOf(m, 1), 100);
+  });
   // "no refunds within 30 days", "less than 14 days is non-refundable"
-  each(String.raw`(?:less than|within|inside|under)\s+${SPAN}[^.;,]{0,30}?(?:non[- ]?refundable|no refunds?|nothing back|not refunded)`, (m) => set(below, daysOf(m, 1), 0));
+  each(String.raw`(?:less than|within|inside|under)\s+${SPAN}[^.;,]{0,30}?(?:non[- ]?refundable|no refunds?|nothing back|not refunded|(?:the\s+)?deposit(?:'s|\s+is)\s+(?:kept|forfeited|lost)|(?:we\s+|I\s+)?keeps?\s+the\s+deposit|forfeits?\s+the\s+deposit)`, (m) => set(below, daysOf(m, 1), 0));
   // "after that it's non-refundable": nothing back below the last step said.
   if (atLeast.size && /(?:after that|otherwise|closer than that|inside that|any later|later than that)[^.;]{0,25}?(?:non[- ]?refundable|no refunds?|nothing back|not refunded|(?:deposit|it) is kept|keeps? the deposit)/i.test(t)) {
     const last = Math.min(...atLeast.keys());
@@ -333,6 +361,10 @@ export function factsOf(text: string): Facts {
     values.extra = extra[1]!.toLowerCase();
     take("extras", extra);
   }
+
+  // "Plus GST", "plus HST", "+ tax": the rate isn't guessed; it is said back as still to set.
+  const tax = /(?:\bplus|\+)\s*(GST|HST|PST|QST|VAT|sales tax|tax(?:es)?)\b/i.exec(t);
+  if (tax) values.taxSaid = /^(?:sales tax|tax(?:es)?)$/i.test(tax[1]!) ? "tax" : tax[1]!.toUpperCase();
 
   const STOP = new Set(["the", "a", "an", "my", "our", "their", "his", "her", "this", "that", "them", "him", "it", "each", "every", "per", "up", "half", "full", "two", "three", "four", "one", "all", "free", "financing", "inspection", "delivery", "another", "extra", "additional", "more", "only", "just", "about", "around"]);
   const forWho = /\bfor\s+(?:the\s+(?=[A-Z]))?([A-Za-z][a-z'-]+(?:\s+(?:and|&)\s+[A-Za-z][a-z'-]+)?(?:\s+[A-Z][a-z'-]+)?)/.exec(t);

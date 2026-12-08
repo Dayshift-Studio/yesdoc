@@ -410,6 +410,14 @@ const TOOLS = [
 ];
 
 /** A document's id, from the id itself or from its link. */
+/** Who signs, when nobody is named yet but who it's for has a name and an email: that person. */
+export function signersFromTo(input: DraftInput): DraftInput {
+  if (Array.isArray(input.signers) && input.signers.length) return input;
+  const to = input.to as { name?: unknown; email?: unknown } | undefined;
+  if (!to || typeof to.name !== "string" || !to.name.trim() || typeof to.email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to.email.trim())) return input;
+  return { ...input, signers: [{ id: "client", name: to.name.trim(), email: to.email.trim() }] };
+}
+
 const idOf = (value: unknown) => /(?:\/d\/)?([\w-]{22})(?:[/?#.]|$)/.exec(String(value ?? "").trim())?.[1] ?? String(value ?? "");
 
 
@@ -928,10 +936,12 @@ export function createConnector(options: ConnectorOptions) {
         if (!revises && !(input.from && typeof input.from === "object" && (input.from as { name?: unknown }).name)) {
           const [last] = await docs.list(1, owner);
           if (last) {
-            input = { ...input, from: (await service.doc(last)).doc.from };
+            const lastDoc = (await service.doc(last)).doc;
+            input = { ...input, from: lastDoc.from, ...(input.currency ? {} : { currency: lastDoc.currency }) };
             fromLast = true;
           }
         }
+        input = signersFromTo(input);
         const draft: Draft = { id: randomBytes(16).toString("base64url"), owner, rev: 1, input, lit: [], answers: {}, at: now().toISOString(), ...(revises ? { revises } : {}), ...(usual ? { usual: { key: usual.key, name: usual.name } } : {}) };
         await drafts.add(draft);
         const fromUsual = usual
@@ -945,7 +955,8 @@ export function createConnector(options: ConnectorOptions) {
           return refused(`The draft is at revision ${draft.rev}, not ${String(args.rev)}: it changed since you last saw it. Call read_draft, then send your moves again.`);
         const moved = applyMoves(draft.input, args.moves);
         if ("problems" in moved) return fix(moved.problems);
-        const got = draft.usual && !draft.usual.tweak ? { ...moved, draft: nameClient(moved.draft, draft.usual.name) } : moved;
+        const named = draft.usual && !draft.usual.tweak ? { ...moved, draft: nameClient(moved.draft, draft.usual.name) } : moved;
+        const got = { ...named, draft: signersFromTo(named.draft) };
         const next: Draft = { ...draft, rev: draft.rev + 1, input: got.draft, lit: litBetween(draft.input, got.draft), at: draft.at };
         if (!(await drafts.save(draft.rev, next))) return refused("The draft changed while these moves were made. Call read_draft, then send them again.");
         // On a call: what changed and what it now comes to, worked out here, for the agent to say as written.
@@ -965,12 +976,15 @@ export function createConnector(options: ConnectorOptions) {
         const { moves, keys } = movesFrom(sketch, draft.input);
         // What it heard but isn't sure of, or that wouldn't fit beside what's there: for the agent to ask about.
         const unsure = stillToCome(sketch, draft.input).sections.filter((section) => !keys.includes(section.key)).map((section) => ({ part: section.key, says: section.title, sure: Math.round(section.p * 100) / 100 }));
+        // "Plus GST": the rate isn't guessed, but it isn't dropped either.
+        const taxSaid = typeof sketch.values.taxSaid === "string" && !draft.input.tax ? sketch.values.taxSaid : undefined;
+        if (taxSaid) unsure.push({ part: "tax", says: `They said plus ${taxSaid}: set its rate with set_doc tax { label, bps }`, sure: 1 });
         const heard = { added: keys, unsure, read: sketch.read ? "decision model" : "rules", ...(sketch.exact ? { keptOpen: sketch.exact } : {}) };
         // A cutoff the parts can't hold exactly is never rounded: it is left open, and both the agent and the read-back say so.
         const exactly = sketch.exact
-          ? ` They said ${sketch.exact.map((one) => `"${one}"`).join(" and ")}, which the refund steps can't hold exactly (they count whole days), so the cancelling terms are left open. Write them in their exact words with edit_draft, as a text part, and read that back.`
+          ? ` They said ${sketch.exact.map((one) => `"${one}"`).join(" and ")}, which the refund steps can't hold exactly (they count whole days and shares of what was paid), so the cancelling terms are left open. Write them in their exact words with edit_draft, as a text part, and read that back.`
           : "";
-        const exactSay = sketch.exact ? ` The cancelling cutoff of ${sketch.exact.join(" and ")} is left to write out exactly.` : "";
+        const exactSay = sketch.exact ? ` The cancelling terms (${sketch.exact.join("; ")}) are left to write out exactly.` : "";
         if (!moves.length) {
           const done = draftSaid(draft, `Nothing new to add from those words${unsure.length ? `; it may be asking for ${unsure.map((one) => one.says.toLowerCase()).join(", ")}, so ask them` : ""}. Carry on with edit_draft.${exactly}`);
           return { ...done, structuredContent: { ...done.structuredContent, heard } };
