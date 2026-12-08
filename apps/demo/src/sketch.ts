@@ -105,7 +105,7 @@ export function readByRule(text: string): Record<string, Answer> {
       ["per-unit", /per (hour|guest|person|head|room|item|day)|an hour|\/ ?h(ou)?r/],
       ["quote", /\$?\d{3,}|quote|flat fee/],
     ]),
-    extras: first("extras", [["add-ons", /extra|add-?on|optional|upgrade/]]),
+    extras: first("extras", [["add-ons", /extra|add-?on|optional|upgrade|\banother \$?\d|\d\s+if (?:they|you) want/]]),
     pay: first("pay", [
       ["deposit", negated("deposit") ? NEVER : /deposit|down payment|half (up ?front|down)/],
       ["milestones", /milestone|stages|instal?lments/],
