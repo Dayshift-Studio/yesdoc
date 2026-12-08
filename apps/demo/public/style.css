@@ -18,6 +18,7 @@
   --blue: #1b1b1a;
   --mark: #ecebe6;
   --dot: #25318f;
+  --marker: #ffe45c;
   --soft: #5f5d58;
   --line: #e2e1dc;
   --bg: #f4f3ef;
@@ -73,7 +74,7 @@ code.hash { font: .78rem/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-
   margin: 0 auto;
 }
 .brand { font-family: var(--sans); font-weight: 800; font-size: 1.2rem; letter-spacing: -.045em; text-decoration: none; }
-.brand::after { content: ""; display: inline-block; width: .13em; height: .13em; margin-left: .05em; border-radius: 50%; background: var(--dot); }
+.brand::after { content: ""; display: inline-block; width: .13em; height: .13em; margin-left: .05em; border-radius: 50%; background: var(--marker); box-shadow: 0 0 0 1px rgb(0 0 0 / .14); }
 .top nav { display: flex; align-items: center; gap: 1.1rem; font-size: .9rem; flex-wrap: wrap; }
 .top nav form { margin: 0; }
 main { max-width: 46rem; margin: 0 auto; padding: .5rem 1rem 3rem; }
