@@ -1,0 +1,149 @@
+/**
+ * The email both sides get when an agreement is signed by everyone. Not a notice with a
+ * button: the agreement itself, as it was signed. What it comes to and who signed when,
+ * what each side agreed to in plain lines, and what happens next. The sealed PDF rides
+ * along, and the button opens the living page, which keeps going after this email.
+ * Everything here is worked out from the signed version: no model writes a word of it.
+ */
+import { money, type FrozenDoc, type Obligation, type Obligations } from "@yesdoc/core";
+
+import type { Letter } from "./email.ts";
+
+export type Signature = { name: string; at: string };
+
+export type CompletedInput = {
+  frozen: FrozenDoc;
+  /** Who this copy goes to, and which side they are on. */
+  person: { name: string; email: string };
+  side: "signer" | "sender";
+  /** Each signature on the version, as typed. */
+  signedBy: Signature[];
+  /** Where the signed schedule stands now. */
+  due?: Obligations;
+  /** The agreement's link, and the page that checks a sealed PDF. */
+  link: string;
+  check: string;
+  /** Who a reply reaches, when replies go to the other side. */
+  repliesReach?: string;
+};
+
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+const clip = (text: string, max = 160) => {
+  const flat = oneLine(text);
+  return flat.length <= max ? flat : `${flat.slice(0, max - 1).replace(/\s+\S*$/, "")}…`;
+};
+/** "8 Dec 2026": the day only, in UTC like every time YesDoc writes. */
+export const dayOf = (iso: string) => {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? iso.slice(0, 10) : date.toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
+};
+const both = (names: string[]) => (names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+
+/** A step of the schedule in a few words: "Deposit, $1,455.00, due 15 Dec 2026". */
+function stepLine(step: Obligation, currency: string): string {
+  const what = `${step.text}${step.cents !== undefined ? `, ${money(step.leftCents ?? step.cents, currency)}` : ""}`;
+  const day = step.date ? dayOf(`${step.date}T00:00:00Z`) : undefined;
+  switch (step.status) {
+    case "paid":
+      return `${step.text}, ${money(step.cents ?? 0, currency)}: paid`;
+    case "done":
+      return `${step.text}: done`;
+    case "overdue":
+      return `${what}, was due ${day}`;
+    case "today":
+      return `${what}, due today`;
+    case "upcoming":
+      return step.cents !== undefined ? `${what}, due ${day}` : `${what}: ${day}`;
+    case "open":
+      return `${what}${step.due ? `, ${step.due.charAt(0).toLowerCase()}${step.due.slice(1)}` : ""}`;
+  }
+}
+
+/** What each side agreed to, from the signed version: the business's lines, the client's total, answers and ticks. */
+export function agreedBySide(frozen: FrozenDoc): { business: string[]; client: string[]; both: string[] } {
+  const business: string[] = [];
+  const client: string[] = [];
+  const shared: string[] = [];
+  const currency = frozen.currency;
+  for (const part of frozen.parts) {
+    switch (part.kind) {
+      case "lines":
+        for (const line of part.lines) business.push(clip(line.qty === 1 && !line.unit ? line.text : `${line.text}, ${line.qty}${line.unit ? ` ${line.unit}` : ""}`));
+        break;
+      case "choice":
+        client.push(clip(`${part.ask.replace(/[?:]\s*$/, "")}: ${part.picked.text}`));
+        break;
+      case "field":
+        if (part.value !== undefined && part.value !== "") client.push(clip(`${part.ask.replace(/[?:]\s*$/, "")}: ${part.type === "date" && /^\d{4}-\d\d-\d\d$/.test(String(part.value)) ? dayOf(`${part.value}T00:00:00Z`) : part.value}`));
+        break;
+      case "acknowledge":
+        client.push(clip(part.text));
+        break;
+      case "term":
+        shared.push(clip(part.term.says));
+        break;
+    }
+  }
+  const scheduled = frozen.parts.some((part) => part.kind === "schedule" && part.steps.some((step) => step.cents !== undefined));
+  if (frozen.totalCents > 0) client.unshift(`Pay ${money(frozen.totalCents, currency)}${scheduled ? ", on the schedule below" : ""}`);
+  return { business, client, both: shared };
+}
+
+/** The completed-copy email for one person. */
+export function completedLetter(input: CompletedInput): Letter {
+  const { frozen, person, side, due } = input;
+  const business = oneLine(frozen.from.name);
+  const title = oneLine(frozen.title);
+  const signers = input.signedBy.length ? input.signedBy : frozen.signers.map((one) => ({ name: one.name, at: "" }));
+  const names = signers.map((one) => oneLine(one.name));
+  const last = signers.map((one) => one.at).filter(Boolean).sort().at(-1);
+  const order = frozen.change ? `Change order ${frozen.change.k} to ${title}` : title;
+  const first = oneLine(person.name).split(" ")[0] || oneLine(person.name);
+
+  const lead =
+    side === "sender"
+      ? [`${both(names)} signed ${order}${last ? ` on ${dayOf(last)}` : ""}. Here is what each side agreed to, as it was signed.`]
+      : [`Hello ${first},`, `${order} is signed by everyone. Here is what you and ${business} agreed, as it was signed.`];
+
+  const agreed = agreedBySide(frozen);
+  const isClient = (who: "business" | "client") => (side === "signer") === (who === "client");
+  const label = (who: "business" | "client") => (isClient(who) ? "You agreed to" : `${who === "business" ? business : both(names)} agreed to`);
+  const sections: NonNullable<Letter["sections"]> = [];
+  if (frozen.change?.changes.length) sections.push({ title: "What this change order changes", items: frozen.change.changes.map((one) => clip(one, 200)) });
+  // The reader's own side first.
+  const sides: ("business" | "client")[] = side === "signer" ? ["client", "business"] : ["business", "client"];
+  for (const who of sides) {
+    if (who === "business" && agreed.business.length) sections.push({ title: label(who), intro: "Provide, as written:", items: agreed.business });
+    if (who === "client" && agreed.client.length) sections.push({ title: label(who), items: agreed.client });
+  }
+  if (agreed.both.length) sections.push({ title: "Both sides", items: agreed.both });
+  const steps = due?.steps ?? [];
+  if (steps.length) {
+    sections.push({
+      title: "What happens next",
+      ...(due?.next ? {} : { intro: "Everything in the schedule is done." }),
+      items: steps.slice(0, 6).map((step) => `${step.id === due?.next?.id ? "Next: " : ""}${stepLine(step, frozen.currency)}`),
+      ...(steps.length > 6 ? { more: `And ${steps.length - 6} more on the page.` } : {}),
+    });
+  }
+
+  const check = input.check;
+  return {
+    preview: side === "sender" ? `${both(names)} signed. What each side agreed to, and what's next.` : `What you and ${business} agreed to, and what's next. Sealed PDF attached.`,
+    lead,
+    card: {
+      kicker: `Signed${last ? ` ${dayOf(last)}` : ""}`,
+      title: frozen.change ? `${title}, change order ${frozen.change.k}` : title,
+      from: business,
+      ...(frozen.totalCents ? { total: money(frozen.totalCents, frozen.currency) } : {}),
+      signed: `Signed by ${both(names)}, sent by ${business}`,
+    },
+    sections,
+    button: { label: "Open the signed agreement", href: input.link },
+    note: "It stays live on this link: payments, changes and questions all happen there.",
+    after: [
+      { before: "The sealed PDF is attached, exactly as signed. Check it any time at ", link: { label: check.replace(/^https?:\/\//, ""), href: check }, after: "." },
+      ...(input.repliesReach ? [{ before: `Reply to this email to reach ${input.repliesReach}.` }] : []),
+    ],
+  };
+}

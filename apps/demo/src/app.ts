@@ -85,6 +85,7 @@ import * as asksView from "./asks-view.ts";
 import { cents, docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, sampleDoc, sampleFields, type Fields } from "./draft-form.ts";
 import { escape, html, page, type PageOptions } from "./html.ts";
 import { letterHtml, letterText, plainLook, type Letter, type Look } from "./email.ts";
+import { completedLetter, type Signature } from "./completed-email.ts";
 import type { WaitingSends } from "./sends.ts";
 import { guideMd, guidePage, guides, guidesIndex, sitemapXml } from "./guides.ts";
 import { sitePage } from "./site.ts";
@@ -1106,7 +1107,20 @@ export function createApp(options: AppOptions) {
     }
   }
 
-  // When everyone has signed, each signer and the sender get the sealed PDF.
+  /** Every signature on a version, as typed, from the log lines that record them. */
+  async function signaturesOn(docId: string, n: number): Promise<Signature[]> {
+    const lines = (await service.audit(docId)).lines;
+    const last = lines.findLastIndex((one) => one.kind === "signed" && one.data.n === n);
+    // Earlier signatures are "signature" lines since the version was frozen.
+    const frozenAt = lines.findLastIndex((one, at) => at < last && one.kind === "frozen" && one.data.n === n);
+    return lines
+      .slice(frozenAt + 1, last + 1)
+      .filter((one) => (one.kind === "signature" || one.kind === "signed") && one.data.n === n && typeof one.data.typedName === "string")
+      .map((one) => ({ name: one.data.typedName as string, at: one.at }));
+  }
+
+  // When everyone has signed, each signer and the sender get the completed copy: the
+  // agreement as signed, what each side agreed to, what happens next, and the sealed PDF.
   // Best effort, like the bills: the link and the PDF on it are the record.
   if (options.links) {
     const links = options.links;
@@ -1115,6 +1129,9 @@ export function createApp(options: AppOptions) {
       const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
       const what = change ? `change order ${change} to ${oneLine(title)}` : oneLine(title);
       const filename = `${oneLine(title).replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "agreement"}${change ? `-change-${change}` : ""}-signed.pdf`;
+      const signedBy = await signaturesOn(docId, n).catch(() => []);
+      const due = await service.obligations(docId).catch(() => undefined);
+      const signerEmails = new Set(frozen.signers.map((one) => one.email.trim().toLowerCase()));
       const people = [...frozen.signers.map((one) => ({ name: one.name, email: one.email })), ...(frozen.from.email ? [{ name: frozen.from.name, email: frozen.from.email }] : [])];
       const seen = new Set<string>();
       for (const person of people) {
@@ -1122,21 +1139,18 @@ export function createApp(options: AppOptions) {
         if (!key || seen.has(key)) continue;
         seen.add(key);
         try {
-          const check = `${publicUrl}/check`;
           const senderReply = replyToOf(frozen.from.email);
           const replyTo = senderReply && senderReply.toLowerCase() !== key ? senderReply : undefined;
+          const side = signerEmails.has(key) ? "signer" : "sender";
           await links.mailer.send({
             to: person.email,
             ...(replyTo ? { replyTo } : {}),
             subject: oneLine(`Signed: ${what}`),
-            ...(await letter(frozen.brand, oneLine(frozen.from.name), {
-              preview: `The sealed PDF is attached.`,
-              lead: [`Hello ${oneLine(person.name)},`, `${what.charAt(0).toUpperCase()}${what.slice(1)} is signed. The sealed PDF is attached, exactly as it was signed.`],
-              card: { kicker: "Signed", title: oneLine(title), from: oneLine(frozen.from.name), ...(frozen.totalCents ? { total: money(frozen.totalCents, frozen.currency) } : {}) },
-              button: { label: "Open the agreement", href: linkOf(docId) },
-              note: "It stays on the same link, with whatever comes next.",
-              after: [{ before: "Check the PDF any time at ", link: { label: check.replace(/^https?:\/\//, ""), href: check }, after: "." }],
-            })),
+            ...(await letter(
+              frozen.brand,
+              oneLine(frozen.from.name),
+              completedLetter({ frozen, person, side, signedBy, due, link: linkOf(docId), check: `${publicUrl}/check`, ...(replyTo ? { repliesReach: oneLine(frozen.from.name) } : {}) }),
+            )),
             attachments: [{ filename, content: sealed }],
           });
         } catch (error) {
@@ -1388,15 +1402,7 @@ export function createApp(options: AppOptions) {
     const q = ctx.url.searchParams;
     if (state.status === "signed" && state.signed) {
       const frozen = await frozenOf(docId, state.signed.n);
-      // The name as the signer typed it, from the log line that records the signature.
-      const lines = (await service.audit(docId)).lines;
-      const last = lines.findLastIndex((one) => one.kind === "signed" && one.data.n === state.signed!.n);
-      // Every signature on that version: earlier ones are "signature" lines since it was frozen.
-      const frozenAt = lines.findLastIndex((one, at) => at < last && one.kind === "frozen" && one.data.n === state.signed!.n);
-      const signedBy = lines
-        .slice(frozenAt + 1, last + 1)
-        .filter((one) => (one.kind === "signature" || one.kind === "signed") && one.data.n === state.signed!.n && typeof one.data.typedName === "string")
-        .map((one) => one.data.typedName as string);
+      const signedBy = (await signaturesOn(docId, state.signed.n)).map((one) => one.name);
       return show(ctx, 200, { title: doc.title, side: "signer", brand: await brandFor(doc), scripts: ["/static/local-time.js"], body: views.signedPage({ frozen, state, justSigned: q.has("signed"), signedBy, due: await service.obligations(docId), asks: askSection(docId, doc, state, said, q) }) });
     }
     const asked = said.answers ?? (q.get("picked") === "1" ? answersFrom(doc, q) : undefined);

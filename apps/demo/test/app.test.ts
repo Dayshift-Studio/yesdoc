@@ -289,8 +289,24 @@ test("the business sends and revises, the signer picks, signs and downloads", as
     assert.equal(mail.attachments![0]!.filename, "Website-refresh-proposal-signed.pdf");
     assert.deepEqual(Buffer.from(mail.attachments![0]!.content), Buffer.from(sealed));
     assert.match(mail.text, new RegExp(`/d/${docId}\n`));
-    assert.match(mail.html!, />Signed<\/div><div[^>]*>Website refresh proposal</);
-    assert.match(mail.html!, new RegExp(`<a href="[^"]*/d/${docId}"[^>]*>Open the agreement</a>`));
+    assert.match(mail.html!, />Signed 1 Dec 2026<\/div><div[^>]*>Website refresh proposal</);
+    assert.match(mail.html!, new RegExp(`<a href="[^"]*/d/${docId}"[^>]*>Open the signed agreement</a>`));
+    // Not a bare notice: the total, who signed, what each side agreed to.
+    assert.match(mail.text, /Total: \$4,851\.00/);
+    assert.match(mail.text, /Signed by Sam Rivera, sent by /);
+    assert.match(mail.text, /agreed to:\n- Pay \$4,851\.00/);
+    assert.match(mail.text, /agreed to:\nProvide, as written:\n- Design and build, five pages\n/);
+  }
+  const toSam = copies.find((mail) => mail.to === "sam@example.com")!;
+  assert.match(toSam.text, /^Hello Sam,/);
+  assert.match(toSam.text, /is signed by everyone/);
+  assert.match(toSam.text, /You agreed to:\n- Pay \$4,851\.00/);
+  assert.match(toSam.text, /Dayshift Studio agreed to:\nProvide/);
+  const toBusiness = copies.find((mail) => mail.to !== "sam@example.com");
+  if (toBusiness) {
+    assert.match(toBusiness.text, /^Sam Rivera signed Website refresh proposal on 1 Dec 2026\./);
+    assert.match(toBusiness.text, /You agreed to:\nProvide/);
+    assert.match(toBusiness.text, /Sam Rivera agreed to:\n- Pay/);
   }
 
   // After signing: no more freezing or revising, and the business sees it signed.
