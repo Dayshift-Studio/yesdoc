@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import type { FrozenDoc, Obligations } from "@yesdoc/core";
+
+import { agreedBySide, completedLetter } from "../src/completed-email.ts";
+import { letterHtml, letterText, plainLook } from "../src/email.ts";
+
+/** A wedding booking with a pick, a field, a tick, a deposit schedule and a term. */
+export function weddingFrozen(): FrozenDoc {
+  return {
+    yesdoc: 1,
+    docId: "doc1",
+    n: 1,
+    title: "Wedding photography for Jordan & Priya",
+    from: { name: "Harbour Light Photo", email: "hello@harbourlight.example" },
+    to: { name: "Jordan Lee" },
+    date: "2026-12-08",
+    currency: "CAD",
+    parts: [
+      { kind: "heading", id: "h", text: "Your day" },
+      { kind: "lines", id: "pkg", title: "Coverage", lines: [
+        { id: "full", text: "Full-day coverage, two photographers", qty: 1, unitCents: 420000, cents: 420000, features: ["10 hours", "Online gallery"] },
+        { id: "album", text: "Printed album", qty: 1, unitCents: 65000, cents: 65000 },
+      ], left: [{ id: "drone", text: "Drone shots" }] },
+      { kind: "choice", id: "style", ask: "Editing style?", picked: { id: "warm", text: "Warm film look" }, left: [{ id: "clean", text: "Clean and bright" }] },
+      { kind: "field", id: "date", ask: "Wedding date", type: "date", value: "2027-06-14" },
+      { kind: "acknowledge", id: "ack", text: "We will share a shot list at least two weeks before the day.", ticked: true },
+      { kind: "schedule", id: "pay", steps: [
+        { id: "pay.0", text: "Deposit", cents: 145500, due: "Within 7 days of signing" },
+        { id: "pay.1", text: "Balance", cents: 339500, date: "2027-05-31" },
+      ] },
+      { kind: "term", id: "t", term: { months: 12, renews: false, startsSays: "from signing", says: "12 months from signing, then it ends." } },
+    ],
+    subtotalCents: 485000,
+    taxBps: 500,
+    taxLabel: "GST",
+    taxCents: 24250,
+    totalCents: 509250,
+    signers: [{ id: "s1", name: "Jordan Lee", email: "jordan@example.com" }, { id: "s2", name: "Priya Shah", email: "priya@example.com" }],
+  } as FrozenDoc;
+}
+
+export const weddingDue: Obligations = {
+  steps: [
+    { id: "pay.0", part: "pay", text: "Deposit", cents: 145500, leftCents: 145500, date: "2026-12-15", status: "upcoming", days: 7 },
+    { id: "pay.1", part: "pay", text: "Balance", cents: 339500, leftCents: 339500, date: "2027-05-31", status: "upcoming", days: 174 },
+    { id: "t.ends", part: "t", text: "Ends", date: "2027-12-08", status: "upcoming", days: 365 },
+  ],
+  next: { id: "pay.0", part: "pay", text: "Deposit", cents: 145500, leftCents: 145500, date: "2026-12-15", status: "upcoming", days: 7 },
+};
+
+const signedBy = [{ name: "Jordan Lee", at: "2026-12-08T14:02:00Z" }, { name: "Priya Shah", at: "2026-12-08T15:40:00Z" }];
+
+test("each side's part is worked out from the signed version alone", () => {
+  const agreed = agreedBySide(weddingFrozen());
+  assert.deepEqual(agreed.business, ["Full-day coverage, two photographers", "Printed album"]);
+  assert.deepEqual(agreed.client, [
+    "Pay $5,092.50, on the schedule below",
+    "Editing style: Warm film look",
+    "Wedding date: 14 Jun 2027",
+    "We will share a shot list at least two weeks before the day.",
+  ]);
+  assert.deepEqual(agreed.both, ["12 months from signing, then it ends."]);
+});
+
+test("a signer's copy leads with their side, then the business's, then what's next", () => {
+  const letter = completedLetter({ frozen: weddingFrozen(), person: { name: "Priya Shah", email: "priya@example.com" }, side: "signer", signedBy, due: weddingDue, link: "https://yesdoc.app/d/doc1", check: "https://yesdoc.app/check", repliesReach: "Harbour Light Photo" });
+  const text = letterText(letter);
+  assert.match(text, /^Hello Priya,\n\nWedding photography for Jordan & Priya is signed by everyone\. Here is what you and Harbour Light Photo agreed/);
+  assert.match(text, /Total: \$5,092\.50\nSigned by Jordan Lee and Priya Shah, sent by Harbour Light Photo/);
+  assert.ok(text.indexOf("You agreed to:") < text.indexOf("Harbour Light Photo agreed to:"));
+  assert.match(text, /What happens next:\n- Next: Deposit, \$1,455\.00, due 15 Dec 2026\n- Balance, \$3,395\.00, due 31 May 2027\n- Ends: 8 Dec 2027/);
+  assert.match(text, /Reply to this email to reach Harbour Light Photo\./);
+  assert.match(text, /Open the signed agreement:\nhttps:\/\/yesdoc\.app\/d\/doc1/);
+  assert.equal(letter.card?.kicker, "Signed 8 Dec 2026");
+  const html = letterHtml(plainLook(), letter);
+  assert.match(html, /Jordan &amp; Priya/);
+  assert.doesNotMatch(html, /<script/);
+});
+
+test("the business's copy names who signed and leads with its own side", () => {
+  const letter = completedLetter({ frozen: weddingFrozen(), person: { name: "Harbour Light Photo", email: "hello@harbourlight.example" }, side: "sender", signedBy, due: weddingDue, link: "https://yesdoc.app/d/doc1", check: "https://yesdoc.app/check" });
+  const text = letterText(letter);
+  assert.match(text, /^Jordan Lee and Priya Shah signed Wedding photography for Jordan & Priya on 8 Dec 2026\./);
+  assert.ok(text.indexOf("You agreed to:\nProvide, as written:") < text.indexOf("Jordan Lee and Priya Shah agreed to:"));
+  assert.doesNotMatch(text, /Reply to this email/);
+});
+
+test("a change order says what it changes", () => {
+  const frozen = { ...weddingFrozen(), change: { k: 1, since: 1, note: "Adding the album", changes: ["Adds a printed album, $650.00."], wasTotalCents: 441000 } };
+  const text = letterText(completedLetter({ frozen, person: { name: "Jordan Lee", email: "jordan@example.com" }, side: "signer", signedBy, link: "l", check: "c" }));
+  assert.match(text, /Change order 1 to Wedding photography/);
+  assert.match(text, /What this change order changes:\n- Adds a printed album, \$650\.00\./);
+});
