@@ -31,7 +31,7 @@ import { isPreviewUri, PREVIEW_HTML, PREVIEW_MIME, PREVIEW_URI, type FormView, t
 import { matchesDraft, MAX_WAITING, type Proposal, type Proposals } from "./proposals.ts";
 import { draftFrom, MAX_DRAFTS_A_DAY, memoryDrafts, noteOf, type Draft, type Drafts } from "./drafts.ts";
 import { SCREEN_MINUTES, type Screens } from "./screens.ts";
-import { movesFrom, stillToCome, type Sketcher } from "./sketch.ts";
+import { movesFrom, notYetIn, stillToCome, type Sketcher } from "./sketch.ts";
 import { CLIENT_SHOWN, matchUsual, nameClient, startFrom, type Usual } from "./usuals.ts";
 import { applyMoves, draftShape, MOVE_OPS, type DraftInput } from "@yesdoc/schema";
 
@@ -702,6 +702,15 @@ export function createConnector(options: ConnectorOptions) {
   const fix = (problems: Problem[]) =>
     refused(`The document has ${problems.length} ${problems.length === 1 ? "problem" : "problems"} to fix:\n${problems.map((p) => `- ${p.at}: ${p.problem}`).join("\n")}`, { ok: false, problems });
 
+  /** Keys a batch of moves brought in that the schema has no place for ("rateBp" for "bps"): the batch is refused, nothing changes, and the agent is told the keys there are. A part left incomplete is fine; one in the wrong shape is not. */
+  const wrongKeys = (before: DraftInput, after: DraftInput) => {
+    const at = { date: today() };
+    const had = new Set(draftShape(before, at).problems.map((p) => `${p.at}|${p.problem}`));
+    const fresh = draftShape(after, at).problems.filter((p) => !had.has(`${p.at}|${p.problem}`));
+    const roots = new Set(fresh.filter((p) => /has no key/.test(p.problem)).map((p) => p.at.split(".")[0]!));
+    return fresh.filter((p) => roots.has(p.at.split(".")[0]!));
+  };
+
   /** A document of another business is, to this one, not there at all. */
   async function theirs(docId: string, owner: string) {
     if ((await docs.ownerOf(docId)) !== owner) throw new YesdocError("not_found", `No document ${docId}`);
@@ -955,6 +964,8 @@ export function createConnector(options: ConnectorOptions) {
           return refused(`The draft is at revision ${draft.rev}, not ${String(args.rev)}: it changed since you last saw it. Call read_draft, then send your moves again.`);
         const moved = applyMoves(draft.input, args.moves);
         if ("problems" in moved) return fix(moved.problems);
+        const shapes = wrongKeys(draft.input, moved.draft);
+        if (shapes.length) return refused(`Nothing was changed: these moves have keys the schema has no place for. Send them again with the keys it names:\n${shapes.map((p) => `- ${p.at}: ${p.problem}`).join("\n")}`, { ok: false, problems: shapes });
         const named = draft.usual && !draft.usual.tweak ? { ...moved, draft: nameClient(moved.draft, draft.usual.name) } : moved;
         const got = { ...named, draft: signersFromTo(named.draft) };
         const next: Draft = { ...draft, rev: draft.rev + 1, input: got.draft, lit: litBetween(draft.input, got.draft), at: draft.at };
@@ -979,14 +990,20 @@ export function createConnector(options: ConnectorOptions) {
         // "Plus GST": the rate isn't guessed, but it isn't dropped either.
         const taxSaid = typeof sketch.values.taxSaid === "string" && !draft.input.tax ? sketch.values.taxSaid : undefined;
         if (taxSaid) unsure.push({ part: "tax", says: `They said plus ${taxSaid}: set its rate with set_doc tax { label, bps }`, sure: 1 });
-        const heard = { added: keys, unsure, read: sketch.read ? "decision model" : "rules", ...(sketch.exact ? { keptOpen: sketch.exact } : {}) };
+        // Whatever they said with a number or a date that the draft doesn't hold yet is said back, never dropped without a word.
+        const after = moves.length ? applyMoves(draft.input, moves) : { draft: draft.input };
+        const notInIt = notYetIn(words, "problems" in after ? draft.input : after.draft, sketch.exact ?? []);
+        const heard = { added: keys, unsure, read: sketch.read ? "decision model" : "rules", ...(sketch.exact ? { keptOpen: sketch.exact } : {}), ...(notInIt.length ? { notInIt } : {}) };
+        const notInItTold = notInIt.length ? ` Not in the draft yet, from what they said: ${notInIt.map((one) => `"${one}"`).join(", ")}. Add each with edit_draft (a text part keeps their words), or ask them.` : "";
+        const notInItSay = notInIt.length ? ` Not in it yet: ${notInIt.join("; ")}.` : "";
+        const taxSay = taxSaid ? ` That's before ${taxSaid}, which isn't set yet.` : "";
         // A cutoff the parts can't hold exactly is never rounded: it is left open, and both the agent and the read-back say so.
         const exactly = sketch.exact
           ? ` They said ${sketch.exact.map((one) => `"${one}"`).join(" and ")}, which the refund steps can't hold exactly (they count whole days and shares of what was paid), so the cancelling terms are left open. Write them in their exact words with edit_draft, as a text part, and read that back.`
           : "";
         const exactSay = sketch.exact ? ` The cancelling terms (${sketch.exact.join("; ")}) are left to write out exactly.` : "";
         if (!moves.length) {
-          const done = draftSaid(draft, `Nothing new to add from those words${unsure.length ? `; it may be asking for ${unsure.map((one) => one.says.toLowerCase()).join(", ")}, so ask them` : ""}. Carry on with edit_draft.${exactly}`);
+          const done = draftSaid(draft, `Nothing new to add from those words${unsure.length ? `; it may be asking for ${unsure.map((one) => one.says.toLowerCase()).join(", ")}, so ask them` : ""}. Carry on with edit_draft.${exactly}${notInItTold}`);
           return { ...done, structuredContent: { ...done.structuredContent, heard } };
         }
         const got = applyMoves(draft.input, moves);
@@ -995,8 +1012,8 @@ export function createConnector(options: ConnectorOptions) {
         if (!(await drafts.save(draft.rev, next))) return refused("The draft changed while those words were read. Call it again.");
         const at = { date: today() };
         const built = sayBuilt(draftShape(draft.input, at).doc, draftShape(got.draft, at).doc);
-        const say = built ? built + exactSay : exactSay.trim();
-        const done = draftSaid(next, `Added from their words: ${keys.join(", ")}. Anything with an open slot still needs its number or wording from edit_draft; \`document\` has the ids.${exactly}${say ? ` If you are talking out loud, say this as written: ${say}` : ""}`, true);
+        const say = ((built ?? "") + taxSay + exactSay + notInItSay).trim();
+        const done = draftSaid(next, `Added from their words: ${keys.join(", ")}. Anything with an open slot still needs its number or wording from edit_draft; \`document\` has the ids.${exactly}${notInItTold}${say ? ` If you are talking out loud, say this as written: ${say}` : ""}`, true);
         return { ...done, structuredContent: { ...done.structuredContent, say, heard } };
       }
       case "send_document": {
@@ -1238,7 +1255,7 @@ export function createConnector(options: ConnectorOptions) {
         const page = `${publicUrl}/d/${id}`;
         const text =
           done.did === "replied"
-            ? `Answered. The client sees the reply beside their ask at ${page}. The agreement is unchanged.`
+            ? `Answered. The client sees the reply beside their ask at ${page}${done.mailed === true ? " and was emailed it" : done.mailed === false ? ", but the email didn't go: give them the link" : ""}. The agreement is unchanged.`
             : `${done.did === "proposed" ? "Change order made" : "Revised"} as the client asked${done.mailed === false ? ", but the email didn't go: give them the link" : ", and the client was told"}: ${page}. Nothing is signed until they sign it.`;
         return said(text, { documentId: id, ask: r, did: done.did, page, ...(done.mailed !== undefined ? { mailed: done.mailed } : {}) });
       }

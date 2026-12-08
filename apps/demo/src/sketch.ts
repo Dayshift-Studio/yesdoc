@@ -539,3 +539,56 @@ export function sketchNote(sketch: Sketch, ids: string[]) {
 export function sketcherFromEnv(env: Record<string, string | undefined>, call?: typeof fetch) {
   return createSketcher({ decide: decideFromEnv(env, call, 2500), log: (said) => console.warn(said) });
 }
+
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+const SPOKEN: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20, thirty: 30, sixty: 60, ninety: 90 };
+
+/** What a draft says, as words and as the numbers a person would hear in it. */
+function heardIn(input: DraftInput): { words: string; numbers: Set<number> } {
+  const numbers = new Set<number>();
+  const words: string[] = [];
+  const walk = (value: unknown, key = "") => {
+    if (typeof value === "string") words.push(value.toLowerCase());
+    else if (typeof value === "number") {
+      if (/cents$/i.test(key)) numbers.add(value / 100);
+      else if (/^(percent|bps)$/.test(key)) numbers.add(value / 100).add(value);
+      else numbers.add(Math.abs(value));
+    } else if (Array.isArray(value)) for (const one of value) walk(one, key);
+    else if (value && typeof value === "object") for (const [k, v] of Object.entries(value)) if (k !== "id") walk(v, k);
+  };
+  walk(input);
+  return { words: words.join(" \n "), numbers };
+}
+
+/** The things they said, clause by clause, that carry a number or a date and that the draft doesn't hold yet: said back, so nothing they said is dropped without a word. */
+export function notYetIn(said: string, input: DraftInput, keptOpen: string[] = []): string[] {
+  const { words, numbers } = heardIn(input);
+  const out: string[] = [];
+  for (const raw of said.replace(/\s+/g, " ").split(/(?<=[.;!?])\s+/)) {
+    const clause = raw.trim().replace(/[.;!?]+$/, "");
+    if (!clause || keptOpen.some((one) => clause.toLowerCase().includes(one.toLowerCase().slice(0, 30)))) continue;
+    const lower = clause.toLowerCase();
+    const tokens: number[][] = [];
+    // A date: "June 14th", "14 June". Held only if the draft names that month and day.
+    let missing = false;
+    for (const m of lower.matchAll(new RegExp(String.raw`\b(${MONTHS.join("|")})\s+(\d{1,2})(?:st|nd|rd|th)?\b|\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(${MONTHS.join("|")})\b`, "g"))) {
+      const month = m[1] ?? m[4]!;
+      const day = Number(m[2] ?? m[3]);
+      const iso = `-${String(MONTHS.indexOf(month) + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      if (!words.includes(iso) && !new RegExp(String.raw`\b${month}\s+${day}\b|\b${day}\s+${month}\b`).test(words)) missing = true;
+    }
+    const rest = lower.replace(new RegExp(String.raw`\b(${MONTHS.join("|")})\s+\d{1,2}(?:st|nd|rd|th)?\b|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(${MONTHS.join("|")})\b`, "g"), " ");
+    for (const m of rest.matchAll(/\$?\s?(\d[\d,]*(?:\.\d+)?)\s*(k\b)?\s*(%|percent|weeks?|months?|years?|days?|hours?)?|\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|sixty|ninety)\b\s*(weeks?|months?|years?|days?|hours?)?/g)) {
+      const value = m[1] !== undefined ? Number(m[1].replace(/,/g, "")) * (m[2] ? 1000 : 1) : SPOKEN[m[4]!]!;
+      const unit = (m[3] ?? m[5] ?? "").toLowerCase();
+      if (!Number.isFinite(value)) continue;
+      const also = /^week/.test(unit) ? [value * 7] : /^month/.test(unit) ? [value * 30] : /^year/.test(unit) ? [value * 12, value * 365] : /^hour/.test(unit) ? [value * 60] : [];
+      // A spoken number may be in the draft as a word ("Eight hours of coverage").
+      if (m[4] && new RegExp(String.raw`\b${m[4]}\b`).test(words)) continue;
+      tokens.push([value, ...also]);
+    }
+    if (!missing && !tokens.length) continue;
+    if (missing || tokens.some((alts) => !alts.some((one) => numbers.has(one) || new RegExp(String.raw`(^|[^\d])${one}([^\d]|$)`).test(words)))) out.push(clause.length > 160 ? `${clause.slice(0, 157)}…` : clause);
+  }
+  return out;
+}
