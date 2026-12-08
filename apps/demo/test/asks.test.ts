@@ -105,7 +105,12 @@ test("the reader asks in words; the business replies, and the reader sees the an
 
   const mails = mailer.sent.length;
   assert.equal((await sender.post(`/business/d/${id}/ask/1/reply`, { note: "Yes, Saturday morning works." })).status, 303);
-  assert.equal(mailer.sent.length, mails);
+  // The client is emailed the reply once, with the link back to it.
+  assert.equal(mailer.sent.length, mails + 1);
+  const told = mailer.sent.at(-1)!;
+  assert.match(told.subject, /answered your question/);
+  assert.match(told.text, /Yes, Saturday morning works\./);
+  assert.match(told.text, new RegExp(`/d/${id}`));
   assert.match(await htmlOf(await reader.get(`/d/${id}`)), /replied .*:<\/span> Yes, Saturday morning works\./);
   assert.equal((await sender.post(`/business/d/${id}/ask/1/reply`, { note: "Again" })).status, 400);
 });

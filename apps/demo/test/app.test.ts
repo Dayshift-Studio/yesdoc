@@ -2988,3 +2988,23 @@ test("a draft for a named client with an email has them as its signer, and nothi
   const named = await tool("start_draft", { fields: { title: "Two of us", from: { name: "North Light" }, to: { name: "Sam", email: "sam@example.com" }, signers: [{ id: "a", name: "Alex", email: "alex@example.com" }] } });
   assert.deepEqual((await tool("read_draft", { draftId: named.structuredContent.draftId })).structuredContent.document.signers, [{ id: "a", name: "Alex", email: "alex@example.com" }]);
 });
+
+test("edit_draft refuses moves in the wrong shape and changes nothing, but keeps an incomplete part", async (t) => {
+  const { base } = await start(t);
+  let nextId = 0;
+  const tool = async (name: string, args: unknown = {}) => {
+    const response = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: (nextId += 1), method: "tools/call", params: { name, arguments: args } }) });
+    return ((await response.json()) as any).result;
+  };
+  const draftId = (await tool("start_draft", { fields: { title: "Wedding", from: { name: "North Light" }, currency: "CAD" } })).structuredContent.draftId;
+  const wrong = await tool("edit_draft", { draftId, moves: [{ op: "set_doc", fields: { tax: { label: "GST", rateBp: 500 } } }, { op: "add_part", part: { kind: "text", id: "t", text: "Hello." } }] });
+  assert.equal(wrong.isError, true);
+  assert.match(wrong.content[0].text, /Nothing was changed/);
+  assert.match(wrong.content[0].text, /bps/);
+  const after = (await tool("read_draft", { draftId })).structuredContent;
+  assert.equal(after.rev, 1);
+  assert.equal(after.document.tax, undefined);
+  // A part with something still to fill in is a draft, not a mistake.
+  const open = await tool("edit_draft", { draftId, moves: [{ op: "add_part", part: { kind: "field", id: "when", type: "date" } }] });
+  assert.equal(open.isError, undefined, open.content[0].text);
+});

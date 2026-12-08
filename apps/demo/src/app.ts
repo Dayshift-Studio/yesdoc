@@ -1079,7 +1079,7 @@ export function createApp(options: AppOptions) {
   }
 
   /** Tells the client about an invoice or a payment. Best effort: the page is the record. */
-  async function mailBill(draft: Pick<Doc, "title" | "from" | "signers">, docId: string, subject: string, say: string[]): Promise<boolean> {
+  async function mailBill(draft: Pick<Doc, "title" | "from" | "signers">, docId: string, subject: string, say: string[], tail = "It is on the same link as the agreement, with a sealed PDF to keep:"): Promise<boolean> {
     if (!options.links) return false;
     const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
     const from = oneLine(draft.from.name);
@@ -1095,7 +1095,7 @@ export function createApp(options: AppOptions) {
           "",
           ...say.filter(Boolean).map((text, at) => oneLine(at === 0 ? `${from} ${text}` : text)),
           "",
-          "It is on the same link as the agreement, with a sealed PDF to keep:",
+          tail,
           linkOf(docId),
         ].join("\n"),
       });
@@ -1748,7 +1748,22 @@ export function createApp(options: AppOptions) {
   async function answerAsk(docId: string, r: number, how: "accept" | "reply", note?: string): Promise<{ did: "replied" | "revised" | "proposed"; mailed?: boolean }> {
     if (how === "reply") {
       await service.replyToAsk(docId, r, note ?? "");
-      return { did: "replied" };
+      // The client hears back where they asked: one email with the reply, so nobody has to keep checking the page.
+      const { doc } = await service.doc(docId);
+      const asked = (await service.state(docId)).asks.find((one) => one.r === r);
+      const mailed = await mailBill(
+        doc,
+        docId,
+        `answered your question on ${doc.title}`,
+        [
+          `answered your question about "${doc.title}".`,
+          ...(asked?.text ? [`You asked: "${asked.text.slice(0, 300)}"`] : []),
+          `${doc.from.name} said: "${(note ?? "").slice(0, 1000)}"`,
+          "The agreement itself is unchanged.",
+        ],
+        "Read it beside your question, and sign when you're ready:",
+      );
+      return { did: "replied", ...(options.links ? { mailed } : {}) };
     }
     const made = await service.acceptAsk(docId, r);
     const last = (await service.state(docId)).nodes.at(-1);

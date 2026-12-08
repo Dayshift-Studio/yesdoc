@@ -301,3 +301,16 @@ test("a fee kept on cancelling is not a package, a second priced extra is an ext
   // Without a fee, the deposit-kept wording still closes the ladder.
   assert.deepEqual(factsOf("If they cancel more than 30 days out they get the deposit back, inside 30 days the deposit's kept.").values.rungs, [{ before: 30, percent: 100 }, { before: 0, percent: 0 }]);
 });
+
+test("what they said with a number or a date that the draft doesn't hold is said back", async () => {
+  const { notYetIn } = await import("../src/sketch.ts");
+  const said = "It's June 14th next year at the Glenbow. Eight hours of coverage is 3,800. Second shooter is another 650. 30% deposit, the rest due two weeks before. Galleries delivered within 6 weeks. Plus GST.";
+  const draft = { parts: [
+    { kind: "lines", id: "price", items: [{ id: "a", text: "Eight hours of coverage", qty: 1, unitCents: 380000 }, { id: "b", text: "Second shooter", qty: 1, unitCents: 65000, kind: "optional" }] },
+    { kind: "schedule", id: "pay", steps: [{ id: "d", text: "Deposit", percent: 3000, due: { afterSigning: 0 } }, { id: "r", text: "Balance", rest: true, due: { field: "when", days: -14 } }] },
+  ] };
+  assert.deepEqual(notYetIn(said, draft as never), ["It's June 14th next year at the Glenbow", "Galleries delivered within 6 weeks"]);
+  // Once the draft holds them, nothing is said back.
+  const held = { parts: [...draft.parts, { kind: "text", id: "t", text: "Wedding: 14 June 2027 at the Glenbow. Galleries are delivered within 6 weeks." }] };
+  assert.deepEqual(notYetIn(said, held as never), []);
+});
