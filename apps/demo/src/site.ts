@@ -157,11 +157,9 @@ function storySection(facts: SiteFacts): Html {
     ? html`<a class="cta" href="/try?example=photography-booking">Send yourself one</a>`
     : html`<a class="cta" href="/business">Sign in to send one</a>`;
   return html`<div class="story"><template shadowrootmode="open"><link rel="stylesheet" href="/static/story.css">
-<section class="split" id="split" data-sc-act="pin" data-sc-span="10">
+<section class="split hero2" id="split" data-sc-span="1">
   <div class="sc-stage stage" data-sc-stage>
     <header class="bar"><a class="mark" href="/" aria-label="YesDoc home">YesDoc</a><a class="in" href="/business">Sign in</a></header>
-    <div class="start" aria-hidden="true"><span class="mouse"><i></i></span>Scroll to play the story</div>
-    <div class="hint"><span class="run" aria-hidden="true"><b></b></span><span class="count" id="count" aria-hidden="true">1 / 22</span><button type="button" id="next" class="go">Next <span aria-hidden="true">&darr;</span></button><button type="button" id="replay" class="replay">Watch again</button></div>
 
     
     <div class="side back" aria-label="The old way">
@@ -241,16 +239,14 @@ function storySection(facts: SiteFacts): Html {
       <img class="plate wideplate" src="/static/storycloseplate.webp" alt="">
       <div class="wash"></div>
       <div class="inner">
-        <div class="copy">
-          <h2 class="big" data-sc-cue="0.41 1.01 0.07 0">More yes.</h2>
-          <div class="beat-copy yb">
-            <p data-sc-cue="0.43 0.5 0.02 0.015">Same booking. One link.</p>
-            <p data-sc-cue="0.5 0.555 0.08 0.08">Questions stay on the line they’re about.</p>
-            <p data-sc-cue="0.555 0.64 0.08 0.08">Approve the price beside the price.</p>
-            <p data-sc-cue="0.64 0.705 0.08 0.08">They sign on the page.</p>
-            <p data-sc-cue="0.705 0.85 0.08 0.08">Changes after signing land on the same agreement.</p>
+        <div class="copy hero">
+          <h1>Less back and forth. <span>More yes.</span></h1>
+          <p class="sub">Send a quote, proposal or booking as one live link instead of a PDF. Your client picks, asks, agrees changes and signs on the page.</p>
+          <div class="ctas">${cta}<a class="alt" href="#start">Start with your AI</a></div>
+          <div class="beats" role="group" aria-label="See how it works">
+            <button type="button" data-beat="0">Ask</button><button type="button" data-beat="1">Choose</button><button type="button" data-beat="2">Agree a price</button><button type="button" data-beat="3">Sign</button><button type="button" data-beat="4">After signing</button><button type="button" data-beat="5">Any AI</button>
           </div>
-          
+          <div class="cap" aria-live="polite"><p class="say" id="say">Press a step to watch one booking happen on one link.</p><p class="pdfway" id="pdfway"></p><button type="button" class="nextbeat" id="nextbeat">Play <span aria-hidden="true">&rarr;</span></button></div>
         </div>
         <div class="float yes-float"><div class="cursor" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 2l15 9.5-6.6 1.3L16 20l-3 1.4-3.6-7.3L4 18.5z"/></svg><span class="who"></span></div>
         <span class="tag link">yesdoc.app/d/<b>kim-wedding</b></span>
@@ -265,18 +261,14 @@ function storySection(facts: SiteFacts): Html {
               <div class="row full" data-on="2"><span><i class="tick"></i>Full day, 8 hours</span><span class="amt">$3,800</span><span class="mn"><p class="nt ask" data-a="1" data-b="4"><q>Alex</q> Does the full day cover getting-ready photos?</p><p class="nt re" data-a="2" data-b="4"><q>Half Light</q> Yes! I’ll be there at 10.</p><p class="nt ok" data-a="4">Getting-ready from 10am</p></span></div>
               <div class="lbl">Extras</div>
               <div class="row box was" data-on="1"><span><i class="tick"></i>Second photographer</span><span class="amt"><span class="new">$550 </span><span class="old">$600</span></span><span class="mn"><p class="nt ask" data-a="4" data-b="5"><q>Jordan</q> Any chance we could do $550? <u>Accept $550</u></p><p class="nt ok" data-a="5">$550 accepted</p></span></div>
-              <div class="added"><div class="row box on"><span><i class="tick"></i><span>Engagement session</span></span><span class="amt">$450</span><span class="mn"><p class="nt ask" data-a="7" data-b="8"><q>Alex</q> Can we add the engagement session? <u>Approve $450</u></p><p class="nt ask" data-a="8" data-b="9">Alex approved <u>Countersign</u></p><p class="nt ok" data-a="9">Agreed by both, Mar 3</p></span></div></div>
-              <p class="terms">Saturday, June 12, 2027. Cancel up to 60 days before for a full refund of the deposit.</p>
+              <div class="added"><div class="row box on"><span><i class="tick"></i><span>Engagement session</span></span><span class="amt">$450</span><span class="mn"><p class="nt ask" data-a="7" data-b="8"><q>Half Light</q> Added the engagement session you asked for. <u>Approve $450</u></p><p class="nt ask" data-a="8" data-b="9">Alex approved <u>Confirm</u></p><p class="nt ok" data-a="9">Agreed by both, Mar 3</p></span></div></div>
+              <div class="terms">Saturday, June 12, 2027. Cancel up to 60 days before for a full refund of the deposit.<span class="mn"><p class="nt aiq"><q>Alex</q> Anything I should know before we sign?</p><p class="nt ai"><q>Alex’s AI</q> The refund window closes April 13, 60 days out. Your venue’s closes in May.</p></span></div>
               <div class="total"><span>Total</span><span><span class="t-old">$4,400</span><span class="t-new">Pick a coverage</span></span></div>
               <div class="sign"><div class="line"><span class="ink">Alex Kim</span></div><button type="button" tabindex="-1"><span class="b1">Sign</span><span class="b2">Signed Feb 15</span></button><span class="mn"><p class="nt ok" data-a="6">Signed by Alex, Feb 15</p></span></div>
               <div class="next"><span>Next: deposit, due Mar 1</span><b>$1,200</b></div>
             </div>
           </article>
         </div>
-        </div>
-        <div class="closing" data-sc-cue="0.8 1.01 0.03 0">
-          <p>Send it from here, or from any AI or agent you already use.</p>
-          ${cta}<a class="alt" href="#start">Start with your AI</a>
         </div>
       </div>
     </div>
