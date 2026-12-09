@@ -582,7 +582,7 @@ export function createApp(options: AppOptions) {
       if (!pulled.found.includes("logo") && !pulled.found.includes("colour")) return;
       const { sha } = await keepBrand(store, pulled.brand);
       await brands.set(owner, sha, now().toISOString());
-      log(`Pulled a brand for a new business from ${domain}: ${pulled.found.join(", ")}.`);
+      log(`Pulled a brand for a new business from ${domain}: ${pulled.found.join(", ")} (read ${pulled.via ?? "?"}, picked by ${pulled.judged ?? "the html"}).`);
     } catch (error) {
       log(`No brand pulled for a new business: ${(error as Error)?.message ?? error}`);
     }
@@ -600,6 +600,7 @@ export function createApp(options: AppOptions) {
     const found: string[] = [];
     let via: Pulled["via"];
     let browserError: string | undefined;
+    let judged: string | undefined;
     let brand: Partial<Brand> = (await readBrand(store, await brandOf(owner))) ?? {};
     try {
       if (str("website")) {
@@ -608,6 +609,7 @@ export function createApp(options: AppOptions) {
         found.push(...pulled.found);
         via = pulled.via;
         browserError = pulled.browserError;
+        judged = pulled.judged;
       }
       if (str("logo")) {
         const logo = await pullImage(str("logo"), { fetch: options.fetch ?? fetch, put });
@@ -631,7 +633,7 @@ export function createApp(options: AppOptions) {
       str("website") && !found.length ? "The website gave nothing to use, so this is the name alone; give a logo link or a colour." : "",
       `The person can see it and tune it at ${tune}`,
     ].filter(Boolean).join(" ");
-    return { text, structured: { brand: { name: set.name, accent: set.accent, ink: set.ink, paper: set.paper, typeface: set.type, letterhead: set.letterhead, logo: Boolean(set.logo), wordmark: Boolean(set.wordmark) }, found, ...(via ? { read: via } : {}), ...(browserError ? { browserError } : {}), url: tune } };
+    return { text, structured: { brand: { name: set.name, accent: set.accent, ink: set.ink, paper: set.paper, typeface: set.type, letterhead: set.letterhead, logo: Boolean(set.logo), wordmark: Boolean(set.wordmark) }, found, ...(via ? { read: via } : {}), ...(judged ? { pickedBy: judged } : {}), ...(browserError ? { browserError } : {}), url: tune } };
   }
 
   async function serveBrand(ctx: Ctx, sha: string, what: "css" | "logo" | "logo-on-stage" | "icon" | "font" | "wordmark" | "wordmark-on-stage" | number) {
@@ -779,6 +781,7 @@ export function createApp(options: AppOptions) {
       const site = (f.get("site") ?? "").trim().slice(0, 300);
       try {
         const pulled = await pullSite(site, { reader: options.reader, judge: options.judge, fetch: options.fetch ?? fetch, put, timeoutMs: 9000 });
+        log(`Pulled a brand from ${site}: ${pulled.found.join(", ") || "nothing"} (read ${pulled.via ?? "?"}, picked by ${pulled.judged ?? "the html"}${pulled.browserError ? `; browser: ${pulled.browserError}` : ""}).`);
         if (!pulled.found.length) return brandPage(ctx, { ...BRAND_SAID.nothing, site }, 422);
         return useBrand(ctx, pulled.brand, "pulled");
       } catch (problem) {
