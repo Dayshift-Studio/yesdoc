@@ -242,7 +242,7 @@ function storySection(facts: SiteFacts): Html {
         <div class="copy hero">
           <h1>Less back and forth. <span>More yes.</span></h1>
           <p class="sub">Send a quote, proposal or booking as one live link instead of a PDF. Your client picks, asks, agrees changes and signs on the page.</p>
-          <div class="ctas">${cta}<a class="alt" href="#start">Start with your AI</a></div>
+          <div class="ctas">${cta}</div>
           <div class="beats" role="group" aria-label="See how it works">
             <button type="button" data-beat="0">Ask</button><button type="button" data-beat="1">Choose</button><button type="button" data-beat="2">Agree a price</button><button type="button" data-beat="3">Sign</button><button type="button" data-beat="4">After signing</button><button type="button" data-beat="5">Any AI</button>
           </div>
