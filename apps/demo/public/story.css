@@ -503,3 +503,12 @@ a { color: inherit; }
   .cap .pdfway { font-size: .8rem; }
   .cap .nextbeat { padding: .5rem .85rem; font-size: .85rem; }
 }
+
+/* v15: the wordmark sits on the page, no box; its yellow full stop sits on
+   the baseline. Sign in is a quiet outline. The bar lines up with the hero. */
+.hero2 .bar { padding: clamp(1.1rem, 2.6vh, 1.8rem) clamp(1.4rem, 4vw, 3.6rem); }
+.hero2 .mark { background: none; backdrop-filter: none; padding: 0; font-size: 1.7rem; color: #1b1b1a; }
+.hero2 .mark::after { width: .2em; height: .2em; margin-left: .04em; background: #f5c400; box-shadow: none; vertical-align: baseline; }
+.hero2 .bar a.in { background: transparent; backdrop-filter: none; box-shadow: inset 0 0 0 1.5px rgb(27 27 26 / .22); }
+.hero2 .bar a.in:hover { box-shadow: inset 0 0 0 1.5px #1b1b1a; }
+.cap .nextbeat { background: #1b1b1a; color: #fff; }
