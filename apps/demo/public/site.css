@@ -20,6 +20,23 @@
   font-display: swap;
 }
 
+@font-face {
+  font-family: "Instrument Sans";
+  src: url("/static/instrumentsans.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Newsreader";
+  src: url("/static/newsreader.woff2") format("woff2");
+  font-weight: 300 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Ink";
+  src: url("/static/signature.woff2") format("woff2");
+  font-display: swap;
+}
 :root {
   --ink: #1b1b1a;
   --blue: #1b1b1a;
@@ -498,3 +515,9 @@ mark.hl.blue { background: none; border-bottom: 2px dotted rgb(47 69 200 / .5); 
 .pdf-bar p { margin: 0; flex: 1 1 260px; font-size: 0.9rem; }
 .pdf-bar button { font: inherit; font-weight: 600; padding: 6px 14px; border: 0; border-radius: 8px; background: var(--ink, #0c1233); color: #fff; cursor: pointer; }
 .pdf-pop iframe { flex: 1; width: 100%; border: 0; }
+
+/* The opening story (story.css styles its inside), then the live example of the same booking. */
+.story { display: block; }
+.try { padding-top: clamp(3rem, 7vw, 5.5rem); }
+.try h2 { margin: 0 0 .5rem; }
+.try .lede { margin: 0 0 clamp(1.5rem, 3vw, 2.25rem); color: var(--soft); font-size: 1.2rem; }
