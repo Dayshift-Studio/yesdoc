@@ -273,7 +273,7 @@ const SCRIPT = `
     if (editable) {
       var add = el("div", "add");
       add.appendChild(el("span", "soft", "Tap the page to add a"));
-      ["signature", "initials", "date"].forEach(function (k) {
+      ["signature", "initials", "date", "name"].forEach(function (k) {
         var b = el("button", "kind", KINDS[k].toLowerCase());
         b.type = "button";
         b.addEventListener("click", function () { state.brush.kind = k; refresh(); });

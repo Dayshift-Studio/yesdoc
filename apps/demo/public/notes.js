@@ -27,6 +27,8 @@
     const n = note.id.slice(2);
     note.addEventListener("mouseenter", () => light(n, true));
     note.addEventListener("mouseleave", () => light(n, false));
+    note.addEventListener("focusin", () => light(n, true));
+    note.addEventListener("focusout", () => light(n, false));
     const pin = paper.querySelector(`.pin.text[data-n="${n}"]`);
     const mark = pin && pin.previousElementSibling;
     for (const node of [pin, mark]) if (node) {

@@ -23,13 +23,20 @@ function el(tag, attrs = {}, ...children) {
   return node;
 }
 
+function localTime(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  const node = el("time", { datetime: date.toISOString(), title: date.toUTCString() }, date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }));
+  return node;
+}
+
 async function check(file) {
-  result.replaceChildren(el("p", {}, `Checking ${file.name}…`));
+  result.replaceChildren(el("p", { class: "hint" }, `Checking ${file.name}…`));
   let checked;
   try {
     checked = await verifyPdf(new Uint8Array(await file.arrayBuffer()));
   } catch (error) {
-    result.replaceChildren(el("p", { class: "notice error" }, `This file could not be read as a PDF: ${error.message}`));
+    result.replaceChildren(el("p", { class: "notice error", role: "alert" }, `This file could not be read as a PDF: ${error.message}`));
     return;
   }
   const [kind, title, meaning] = SEAL[checked.status];
@@ -62,7 +69,7 @@ async function check(file) {
             : "The seal was made with a certificate that is not this install's. Another yesdoc install, or someone else, sealed this file.",
       ),
     );
-    if (seal.signedAt) out.push(el("p", { class: "hint" }, `The seal says it was made ${new Date(seal.signedAt).toUTCString()}. That time is the sealer's own claim.`));
+    if (seal.signedAt) out.push(el("p", { class: "hint" }, "The seal says it was made ", localTime(seal.signedAt), ". That time is the sealer's own claim."));
   }
 
   out.push(el("h2", {}, "2. What this install says"));
@@ -70,10 +77,22 @@ async function check(file) {
     !host
       ? el("p", { class: "notice error" }, "This install could not be asked just now. The answer above does not depend on it.")
       : host.found
-        ? el("p", { class: "notice ok" }, el("strong", {}, "This install sealed this exact file. "), `It is version ${host.n}, sealed ${new Date(host.sealedAt).toUTCString()}.`)
+        ? el("p", { class: "notice ok" }, el("strong", {}, "This install sealed this exact file. "), `It is version ${host.n}, sealed `, localTime(host.sealedAt), ".")
         : el("p", { class: "notice info" }, el("strong", {}, "This install has no record of this file. "), "It was sealed somewhere else, changed since, or never sealed."),
   );
-  out.push(el("p", { class: "hint" }, "File fingerprint (SHA-256): ", el("code", { class: "hash" }, checked.sha256)));
+  const copy = el("button", { type: "button", class: "link" }, "Copy");
+  let reset = 0;
+  copy.addEventListener("click", async () => {
+    clearTimeout(reset);
+    try {
+      await navigator.clipboard.writeText(checked.sha256);
+      copy.textContent = "Copied";
+    } catch {
+      copy.textContent = "Copy failed";
+    }
+    reset = setTimeout(() => (copy.textContent = "Copy"), 1800);
+  });
+  out.push(el("p", { class: "hint" }, "File fingerprint (SHA-256): ", el("code", { class: "hash" }, checked.sha256), " · ", copy));
   result.replaceChildren(...out);
 }
 

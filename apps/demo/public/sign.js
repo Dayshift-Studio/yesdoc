@@ -23,6 +23,7 @@ if (pad) {
   let current = null;
   let pointer = null;
   const warning = document.getElementById("pad-warning");
+  const clear = form.querySelector("[data-clear]");
 
   function draw() {
     ink.clearRect(0, 0, pad.width, pad.height);
@@ -32,12 +33,27 @@ if (pad) {
     ink.strokeStyle = "#14233b";
     for (const stroke of strokes) {
       ink.beginPath();
-      stroke.forEach(([x, y], i) => (i ? ink.lineTo(x, y) : ink.moveTo(x, y)));
-      if (stroke.length === 1) ink.lineTo(stroke[0][0] + 1, stroke[0][1] + 1);
+      if (stroke.length === 1) {
+        ink.moveTo(stroke[0][0], stroke[0][1]);
+        ink.lineTo(stroke[0][0] + 1, stroke[0][1] + 1);
+      } else if (stroke.length === 2) {
+        ink.moveTo(stroke[0][0], stroke[0][1]);
+        ink.lineTo(stroke[1][0], stroke[1][1]);
+      } else {
+        ink.moveTo(stroke[0][0], stroke[0][1]);
+        for (let i = 1; i < stroke.length - 1; i += 1) {
+          const midX = (stroke[i][0] + stroke[i + 1][0]) / 2;
+          const midY = (stroke[i][1] + stroke[i + 1][1]) / 2;
+          ink.quadraticCurveTo(stroke[i][0], stroke[i][1], midX, midY);
+        }
+        const last = stroke[stroke.length - 1];
+        ink.lineTo(last[0], last[1]);
+      }
       ink.stroke();
     }
     field.value = strokes.length ? JSON.stringify(strokes) : "";
     pad.classList.toggle("drawn", strokes.length > 0);
+    if (clear) clear.hidden = strokes.length === 0;
     if (strokes.some((stroke) => stroke.length >= 2) || strokes.length >= 2) {
       warning.hidden = true;
       pad.removeAttribute("aria-invalid");
@@ -77,9 +93,10 @@ if (pad) {
     }
   });
 
-  form.querySelector("[data-clear]")?.addEventListener("click", () => {
+  clear?.addEventListener("click", () => {
     strokes = [];
     draw();
+    pad.focus();
   });
 
   form.addEventListener("submit", (event) => {
@@ -100,11 +117,13 @@ for (const form of document.querySelectorAll("#sign form")) {
   const submit = form.querySelector("button:not([type=button])");
   if (!submit) continue;
   const label = submit.textContent;
+  const action = form.getAttribute("action") || "";
+  const busy = form.id === "sign-form" ? "Signing…" : action.endsWith("/forget") ? "Forgetting…" : "Sending code…";
   form.addEventListener("submit", (event) => {
     if (event.defaultPrevented) return;
     if (submit.disabled) return event.preventDefault();
     submit.disabled = true;
-    submit.textContent = form.id === "sign-form" ? "Signing…" : "Sending code…";
+    submit.textContent = busy;
   });
   window.addEventListener("pageshow", () => {
     submit.disabled = false;

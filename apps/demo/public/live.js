@@ -46,8 +46,14 @@ if (form) {
     for (const output of form.querySelectorAll("[data-live-output]")) {
       const fresh = next.getElementById(output.id);
       if (!fresh) return location.assign(url);
+      const changed = output.textContent !== fresh.textContent;
       output.className = fresh.className;
       output.replaceChildren(...fresh.childNodes);
+      if (changed && (output.id === "totals" || output.id === "next-total" || output.id === "change-total")) {
+        output.classList.remove("flash");
+        void output.offsetWidth;
+        output.classList.add("flash");
+      }
     }
     for (const ask of form.querySelectorAll(".ask[id]"))
       ask.classList.toggle("open", Boolean(next.getElementById(ask.id)?.classList.contains("open")));
@@ -68,5 +74,37 @@ if (form) {
     const input = event.target;
     if (input instanceof HTMLInputElement && (input.type === "number" || input.type === "date") && input.value !== "" && !input.checkValidity()) return input.reportValidity();
     refresh();
+  });
+
+  // When a required field is missed, keep it centered in view above the sticky bottom dock.
+  let scrolled = false;
+  form.addEventListener("invalid", (event) => {
+    if (scrolled) return;
+    scrolled = true;
+    requestAnimationFrame(() => (scrolled = false));
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+    const ask = target.closest(".ask, .item") ?? target;
+    ask.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    ask.classList.remove("nudge");
+    void ask.offsetWidth;
+    ask.classList.add("nudge");
+  }, true);
+
+  // Prevent accidental double-submits when continuing to sign.
+  form.addEventListener("submit", (event) => {
+    const submitter = event.submitter;
+    if (!(submitter instanceof HTMLButtonElement) || submitter.formMethod !== "post") return;
+    if (submitter.disabled) return event.preventDefault();
+    const label = submitter.textContent;
+    submitter.dataset.label = label;
+    submitter.disabled = true;
+    submitter.textContent = "Continuing…";
+  });
+  window.addEventListener("pageshow", () => {
+    for (const button of form.querySelectorAll("button[data-label]")) {
+      button.disabled = false;
+      button.textContent = button.dataset.label;
+    }
   });
 }

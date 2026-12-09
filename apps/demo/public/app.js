@@ -1,27 +1,42 @@
-// The business side's small touches: copy buttons, the upload drop zone, and
-// the phone menu closing when you tap elsewhere. Everything works without it.
+// The business side's small touches: copy buttons, the upload drop zone,
+// local times, line-item toggles, and the phone menu. Everything works without it.
 
 for (const button of document.querySelectorAll("[data-copy-button]")) {
   const source = button.parentElement?.querySelector("[data-copy-text]");
   if (!source) continue;
   const label = button.textContent;
+  let reset = 0;
   button.addEventListener("click", async () => {
     const text = "value" in source ? source.value : source.textContent;
+    clearTimeout(reset);
     try {
       await navigator.clipboard.writeText(text.trim());
       button.textContent = "Copied";
+      button.classList.add("copied");
     } catch {
       // No clipboard here: select it so it can be copied by hand.
       if ("select" in source) source.select();
       else getSelection()?.selectAllChildren(source);
       button.textContent = "Selected";
     }
-    setTimeout(() => (button.textContent = label), 1800);
+    reset = setTimeout(() => {
+      button.textContent = label;
+      button.classList.remove("copied");
+    }, 1800);
   });
 }
 
 // A readonly link selects itself whole when clicked.
 for (const input of document.querySelectorAll("input.copy[readonly]")) input.addEventListener("focus", () => input.select());
+
+// Moments in the viewer's own local time (UTC stays in title and for no-JS).
+for (const time of document.querySelectorAll("time[data-local]")) {
+  const date = new Date(time.getAttribute("datetime"));
+  if (Number.isNaN(date.getTime())) continue;
+  const year = date.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" };
+  time.textContent = date.toLocaleString(undefined, { month: "short", day: "numeric", ...year, hour: "numeric", minute: "2-digit" });
+  time.title = date.toISOString();
+}
 
 const zone = document.querySelector(".dropzone");
 const file = zone?.querySelector("input[type=file]");
@@ -37,11 +52,27 @@ if (zone && file) {
   });
 }
 
+// Proposal form: show Group and Starts on only when the line kind uses them.
+for (const row of document.querySelectorAll("[data-line-row]")) {
+  const kind = row.querySelector("[data-line-kind]");
+  const group = row.querySelector("[data-line-group]");
+  const on = row.querySelector("[data-line-on]");
+  if (!kind) continue;
+  const sync = () => {
+    const v = kind.value;
+    if (group) group.hidden = v !== "choice";
+    if (on) on.hidden = v === "fixed";
+  };
+  kind.addEventListener("change", sync);
+  sync();
+}
+
 const menu = document.querySelector(".app-menu");
 if (menu) {
   document.addEventListener("click", (event) => {
     if (menu.open && !menu.contains(event.target)) menu.open = false;
   });
+  for (const link of menu.querySelectorAll("a")) link.addEventListener("click", () => (menu.open = false));
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && menu.open) {
       menu.open = false;
@@ -49,6 +80,35 @@ if (menu) {
     }
   });
 }
+
+// Guard POST forms against accidental double-submits; restore on Back navigation.
+for (const form of document.querySelectorAll('form[method="post"]')) {
+  form.addEventListener("submit", (event) => {
+    if (event.defaultPrevented) return;
+    const submitter = event.submitter instanceof HTMLButtonElement ? event.submitter : form.querySelector("button:not([type=button])");
+    if (!submitter || submitter.disabled || form.hasAttribute("data-brand-tune")) return;
+    // Allow form data for named submit buttons to serialize before disabling.
+    if (submitter.name) {
+      const mirror = document.createElement("input");
+      mirror.type = "hidden";
+      mirror.name = submitter.name;
+      mirror.value = submitter.value;
+      mirror.dataset.submitMirror = "1";
+      form.append(mirror);
+    }
+    submitter.dataset.wasLabel = submitter.textContent;
+    submitter.disabled = true;
+    submitter.setAttribute("aria-busy", "true");
+  });
+}
+window.addEventListener("pageshow", () => {
+  for (const button of document.querySelectorAll("button[data-was-label]")) {
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+    button.textContent = button.dataset.wasLabel;
+  }
+  for (const mirror of document.querySelectorAll("input[data-submit-mirror]")) mirror.remove();
+});
 
 // The emailed code. However it arrives (typed, pasted on its own or with the
 // email's words around it, or filled in by the phone from Mail), the box keeps
@@ -61,6 +121,7 @@ for (const box of document.querySelectorAll("input[data-code]")) {
     const found = /(?:^|\D)(\d{3})[\s-]?(\d{3})(?!\d)/.exec(box.value);
     const code = digits.length === 6 ? digits : found ? found[1] + found[2] : digits.slice(0, 6);
     if (box.value !== code) box.value = code;
+    box.classList.toggle("complete", code.length === 6);
     if (code.length === 6 && box.hasAttribute("data-code-submit") && !sent) {
       sent = true;
       box.form?.requestSubmit();

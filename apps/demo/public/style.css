@@ -1,28 +1,27 @@
-/* The same faces, ink and wordmark as the front page, so the app reads as the same product:
-   white and charcoal, with colour only where a business's brand dresses its agreement. */
-@font-face {
-  font-family: "Bricolage Grotesque";
-  src: url("/static/bricolage.woff2") format("woff2");
-  font-weight: 200 800;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Martian Mono";
-  src: url("/static/martianmono.woff2") format("woff2");
-  font-weight: 100 800;
-  font-display: swap;
-}
+/* Letterhead and the signer's ink: the agreement is a sheet of paper on a pale
+   desk. The sender's words are printed in near-black; whatever the client
+   picks, types or signs is in ink blue. A business's brand is worn as
+   letterhead (its mark and one rule), never as a costume over the page. */
+@font-face { font-family: "Bricolage Grotesque"; src: url("/static/bricolage.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+@font-face { font-family: "Martian Mono"; src: url("/static/martianmono.woff2") format("woff2"); font-weight: 100 800; font-display: swap; }
+@font-face { font-family: "Newsreader"; src: url("/static/newsreader.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+@font-face { font-family: "Instrument Sans"; src: url("/static/instrumentsans.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+@font-face { font-family: "Signature"; src: url("/static/signature.woff2") format("woff2"); font-display: swap; }
 
 :root {
-  --ink: #1b1b1a;
+  --ink: #15171c;
   --blue: #1b1b1a;
   --mark: #ecebe6;
   --dot: #25318f;
   --marker: #ffe45c;
-  --soft: #5f5d58;
-  --line: #e2e1dc;
-  --bg: #f4f3ef;
+  --soft: #5d6270;
+  --faint: #8d92a0;
+  --line: #e3e5ea;
+  --bg: #eceef1;
   --paper: #ffffff;
+  --hand: #2433a0;
+  --hand-wash: #eef0fb;
+  --letterhead: var(--ink);
   --yes: #17694a;
   --yes-bg: #e6f3ec;
   --warn: #9a3412;
@@ -30,24 +29,24 @@
   --info-bg: #f0efeb;
   --demo: #7a4b00;
   --demo-bg: #fff1c9;
-  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
-  --sans: "Bricolage Grotesque", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --serif: "Newsreader", "Iowan Old Style", Georgia, serif;
+  --sans: "Instrument Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --wordmark: "Bricolage Grotesque", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 
 * { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; scroll-padding-bottom: 7.5rem; scroll-padding-top: 1.5rem; }
 body {
   margin: 0;
   background: var(--bg);
   color: var(--ink);
-  font: 16px/1.55 var(--sans);
+  font: 15px/1.5 var(--sans);
   -webkit-font-smoothing: antialiased;
 }
 a { color: inherit; text-underline-offset: 3px; }
 h1, h2 { font-family: var(--sans); font-weight: 700; letter-spacing: -.03em; line-height: 1.15; margin: 0 0 .5rem; }
-/* The agreement itself keeps its serif, as the client sees it. */
-.paper h1, .paper h2 { font-family: var(--serif); font-weight: 600; letter-spacing: -.01em; }
+.paper h1, .paper h2 { font-family: var(--serif); font-weight: 600; letter-spacing: -.012em; }
 h1 { font-size: 1.9rem; letter-spacing: -.01em; }
 h2 { font-size: 1.2rem; }
 p { margin: 0 0 .9rem; }
@@ -69,22 +68,26 @@ code.hash { font: .78rem/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  padding: .9rem 1.25rem;
-  max-width: 68rem;
+  padding: .85rem 1.75rem;
+  max-width: none;
   margin: 0 auto;
 }
-.brand { font-family: var(--sans); font-weight: 800; font-size: 1.2rem; letter-spacing: -.045em; text-decoration: none; }
+.brand { font-family: var(--wordmark); font-weight: 800; font-size: 1.2rem; letter-spacing: -.045em; text-decoration: none; }
 .brand::after { content: ""; display: inline-block; width: .13em; height: .13em; margin-left: .05em; border-radius: 50%; background: var(--marker); box-shadow: 0 0 0 1px rgb(0 0 0 / .14); }
-.top nav { display: flex; align-items: center; gap: 1.1rem; font-size: .9rem; flex-wrap: wrap; }
+.top .brand { font-size: 1.05rem; color: var(--faint); }
+.top .brand::after { background: var(--faint); }
+.top nav { display: flex; align-items: center; gap: 1.1rem; font-size: .85rem; color: var(--soft); flex-wrap: wrap; }
+.top nav a { color: inherit; text-decoration: none; }
 .top nav form { margin: 0; }
-main { max-width: 46rem; margin: 0 auto; padding: .5rem 1rem 3rem; }
+main { max-width: 49rem; margin: 0 auto; padding: .5rem 1rem 3rem; }
 main.wide { max-width: 68rem; }
-.foot { text-align: center; color: var(--soft); font-size: .8rem; padding: 0 1rem 2rem; }
+.foot { text-align: center; color: var(--faint); font-size: .78rem; padding: 0 1rem 2rem; }
+.foot a { color: inherit; }
 
 /* Buttons and fields */
 button, .button {
   display: inline-block;
-  font: 600 1rem var(--sans);
+  font: 600 .95rem var(--sans);
   padding: .65rem 1.15rem;
   border: 1px solid var(--ink);
   border-radius: 8px;
@@ -100,7 +103,9 @@ button.link { background: none; border: 0; padding: 0; color: inherit; font-weig
 :focus-visible { outline: 3px solid var(--dot); outline-offset: 2px; }
 
 .field { display: flex; flex-direction: column; gap: .25rem; margin: 0 0 .9rem; min-width: 0; }
-.field > span { font-size: .85rem; font-weight: 600; }
+fieldset.field { border: 0; padding: 0; gap: .5rem; }
+fieldset.field legend { font: 600 .95rem var(--sans); color: var(--ink); padding: 0; margin: 0 0 .45rem; }
+.field > span { font-family: var(--sans); font-size: .85rem; font-weight: 500; color: var(--soft); }
 input[type="text"], input[type="email"], input[type="password"], input[type="date"], input[type="number"], input:not([type]), select, textarea {
   font: inherit;
   color: inherit;
@@ -111,16 +116,15 @@ input[type="text"], input[type="email"], input[type="password"], input[type="dat
   background: #fff;
 }
 textarea { resize: vertical; }
-input[type="checkbox"], input[type="radio"] { width: 1.15rem; height: 1.15rem; accent-color: var(--yes); flex: none; margin: .2rem 0 0; }
+input[type="checkbox"], input[type="radio"] { width: 1.15rem; height: 1.15rem; accent-color: var(--hand); flex: none; margin: .2rem 0 0; }
 .check { display: flex; gap: .55rem; align-items: flex-start; }
 
 .notice { padding: .7rem .9rem; border-radius: 8px; border: 1px solid transparent; }
 /* A signed agreement says so in one quiet line, and the agreement follows at once. */
-.signed-line { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .45rem; margin: 0 0 1.4rem; padding: 0 0 .9rem; border-bottom: 1px solid var(--line); font-size: .92rem; color: var(--soft); }
-.signed-line strong { color: #0f4a33; font-weight: 600; }
-.signed-line .tick { width: 1.15rem; height: 1.15rem; border-radius: 50%; background: #1d7a52; flex: none; position: relative; }
-.signed-line .tick::after { content: ""; position: absolute; left: .4rem; top: .22rem; width: .26rem; height: .52rem; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
-.signed-line a { margin-left: auto; font-weight: 600; }
+.signed-line { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .45rem; margin: -1.2rem 0 2rem; padding: 0; font-size: .92rem; color: var(--soft); }
+.signed-line strong { color: #1f6b47; font-weight: 600; }
+.signed-line .tick { width: .5rem; height: .5rem; border-radius: 50%; background: #1f7a4d; flex: none; }
+.signed-line a { margin-left: auto; color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--line); font-weight: 500; }
 .notice.ok { background: var(--yes-bg); border-color: #b9dcc9; color: #0f4a33; }
 .notice.error { background: var(--warn-bg); border-color: #f1c4ae; color: var(--warn); }
 .notice.info { background: var(--info-bg); border-color: #e2e1dc; }
@@ -278,9 +282,13 @@ input.code-box.complete { border-color: var(--yes, #1f7a4d); }
 .agree { margin: .4rem 0 1.1rem; padding: .9rem; background: var(--bg); border-radius: 8px; font-weight: 500; }
 
 /* The check page */
-.drop { display: block; padding: 1.6rem 1rem; border: 2px dashed #c9c7c0; border-radius: 10px; text-align: center; cursor: pointer; margin: 0 0 1rem; }
+.drop { position: relative; display: flex; flex-direction: column; align-items: center; gap: .2rem; padding: 2.2rem 1rem 2rem; border: 1.5px dashed #c4c8d1; border-radius: 12px; background: #f7f8fa; text-align: center; cursor: pointer; margin: 0 0 1rem; transition: border-color .15s, background-color .15s; }
+.drop:hover, .drop.over { border-color: var(--ink); background: #fff; }
 .drop.over { border-color: var(--yes); background: var(--yes-bg); }
-.drop span { display: block; font-weight: 600; margin-bottom: .6rem; }
+.drop:has(input:focus-visible) { outline: 3px solid var(--dot); outline-offset: 2px; }
+.drop input[type="file"] { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+.drop strong { font-size: 1.02rem; }
+.drop-icon { display: block; width: 2.5rem; height: 2.5rem; border-radius: 10px; margin: 0 0 .55rem; background: #e9ebf0 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M10 13V4M6 7.5 10 4l4 3.5M4 13v2.5h12V13' fill='none' stroke='%2315171c' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 1.3rem no-repeat; }
 #result h2 { margin-top: 1.2rem; font-size: 1.05rem; }
 details { margin-top: 1.2rem; font-size: .9rem; }
 summary { cursor: pointer; font-weight: 600; margin-bottom: .6rem; }
@@ -412,30 +420,18 @@ dl.facts dd { margin: 0; }
 @media print { .assistant, .agent-notes { display: none; } }
 
 /* Answered and signed: the same parts as the live page, with the answers in ink. */
-@font-face {
-  font-family: "Signature";
-  src: url("/static/signature.woff2") format("woff2");
-  font-display: swap;
-}
-.ask.answered { border-left: 4px solid var(--yes); }
 .ask.answered p { margin: 0; }
 .ask.answered .asked { font-weight: 600; font-size: .9rem; color: var(--soft); display: flex; justify-content: space-between; gap: 1rem; }
 .ask.answered .answer { font-weight: 600; margin-top: .25rem; }
 .ask.answered .answer.ticked { display: flex; gap: .6rem; font-weight: 500; margin-top: 0; }
-.ask.answered .answer.ticked::before { content: "✓"; color: var(--yes); font-weight: 700; }
+.ask.answered .answer.ticked::before { content: "✓"; color: var(--hand); font-weight: 700; }
 .ask.answered .answer.ticked .change-answer { margin-left: auto; padding-left: 1rem; }
 .change-answer { font-weight: 500; font-size: .85rem; white-space: nowrap; }
-.item.left-off .text { text-decoration: line-through; color: #9a978f; }
-.item.left-off .amount { color: #9a978f; font-weight: 400; }
-.sign-here { margin-top: 2rem; padding-top: 1.4rem; border-top: 2px solid var(--ink); }
+.item.left-off .text { text-decoration: line-through; color: var(--faint); text-decoration-color: #c9ccd4; }
+.item.left-off .amount { color: var(--faint); font-weight: 400; }
 .sign-here form { margin: .8rem 0; }
 .version-pdf { display: block; width: 100%; height: clamp(20rem, 55vh, 42rem); border: 1px solid #ccc; }
-.signed-by { margin-top: 2rem; }
 .signed-by p { margin: 0; }
-.signed-by .sig { font: 400 3.2rem/1 "Signature", cursive; color: #1d2f8f; border-bottom: 1.5px solid var(--ink); width: min(100%, 16rem); padding: .4rem .3rem 0; margin-bottom: .45rem; }
-@media print {
-  .change-answer, .sign-here { display: none; }
-}
 
 /* A change order asks for its signature under the change itself, as part of the document. */
 .agree-change { margin: 1.2rem 0 0; padding: .2rem 0 .2rem 1rem; border-left: 4px solid var(--ink); }
@@ -534,9 +530,9 @@ dl.facts dd { margin: 0; }
 .due-next.overdue { border-left-color: #b3261e; }
 .due-steps { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
 .due-step { display: flex; gap: .75rem; align-items: flex-start; padding: .6rem 0; border-bottom: 1px solid var(--line); }
-.due-mark { flex: none; width: 1.3rem; height: 1.3rem; margin-top: .1rem; border-radius: 50%; border: 1px solid var(--soft); font-size: .8rem; font-weight: 700; display: grid; place-items: center; }
+.due-mark { flex: none; width: 1.4rem; height: 1.4rem; margin-top: .1rem; border-radius: 50%; border: 1.5px solid var(--line); background: #fff; color: var(--soft); font: 600 .75rem/1 var(--sans); font-variant-numeric: tabular-nums; display: grid; place-items: center; }
+.due-step.due-now .due-mark { background: var(--ink); border-color: var(--ink); color: #fff; }
 .due-step.paid .due-mark, .due-step.done .due-mark { background: var(--yes); border-color: var(--yes); color: #fff; }
-.due-step.due-now .due-mark { border: 2px solid var(--ink); }
 .due-what { flex: 1; min-width: 0; }
 .due-text { display: block; font-weight: 600; }
 .due-step.paid .due-text, .due-step.done .due-text { font-weight: 400; color: var(--soft); }
@@ -548,11 +544,29 @@ dl.facts dd { margin: 0; }
 .due-act input[name=note] { flex: 1; min-width: 10rem; }
 
 /* An uploaded form, shown as its own pages. */
-.form-block { margin: 1.5rem 0; }
-.form-pages { display: grid; gap: 12px; padding: 12px; max-height: 80vh; overflow-y: auto; border: 1px solid #ddd; border-radius: 6px; background: #ecebe6; }
-.form-pages canvas { display: block; width: 100%; height: auto; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15); }
-.form-pages .page-no { margin: -4px 0 0; font-size: 0.8rem; color: #666; text-align: center; }
-.form-places { margin: 0.5rem 0; padding-left: 1.2rem; }
+.form-block { margin: 1.5rem 0; font-family: var(--sans); }
+.form-places { list-style: none; margin: .6rem 0 .9rem; padding: 0; display: flex; flex-wrap: wrap; gap: .4rem 1rem; font-size: .9rem; }
+.form-places li { display: inline-flex; align-items: center; gap: .45rem; }
+.signer-dot { display: inline-block; width: .62rem; height: .62rem; border-radius: 50%; background: var(--ink); flex: none; }
+.signer-dot.c0 { background: #2747d4; }
+.signer-dot.c1 { background: #a3277a; }
+.signer-dot.c2 { background: #0b7f6e; }
+.signer-dot.c3 { background: #b06a00; }
+.signer-dot.c4 { background: #6b3fd4; }
+.signer-dot.c5 { background: #c2362b; }
+.form-places .signer-done { font-size: .76rem; font-weight: 600; color: var(--yes); background: #eaf7ee; padding: .08rem .45rem; border-radius: 999px; }
+.form-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem .8rem; padding: .5rem .75rem; background: #f5f6f8; border: 1px solid var(--line); border-bottom: 0; border-radius: 8px 8px 0 0; font-size: .82rem; color: var(--soft); }
+.form-count { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+.form-jumps { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; }
+.form-jumps-label { margin-right: .15rem; }
+.form-jump { font: 500 .78rem/1.2 var(--sans); padding: .26rem .58rem; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--ink); cursor: pointer; transition: border-color .15s, background-color .15s; }
+.form-jump:hover { border-color: var(--ink); background: #fff; }
+.form-pages { display: grid; gap: 14px; padding: 12px; max-height: 78vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; background: #e8eaee; margin: 0 0 .85rem; }
+.form-toolbar + .form-pages { border-radius: 0 0 8px 8px; }
+.form-sheet { margin: 0; scroll-margin-top: .75rem; }
+.form-pages canvas { display: block; width: 100%; height: auto; background: #fff; border-radius: 2px; box-shadow: 0 1px 3px rgba(0, 0, 0, .14); }
+.form-pages .page-no { margin: .35rem 0 0; font-size: .78rem; color: var(--soft); text-align: center; }
+.form-loading { margin: 2rem 0; text-align: center; color: var(--soft); font-size: .9rem; }
 
 /* A draft being built live beside the chat: what the last edit changed glows, then settles. */
 /* One quiet line above the agreement: that it is live, and the one thing to do next. */
@@ -602,6 +616,9 @@ body.bare:has(.studio) { overflow: hidden; background: #f4f3ef; }
 .msg.theirs { align-self: stretch; padding-left: .9rem; border-left: 3px solid var(--mark); }
 .msg.failed { border-left-color: var(--warn); color: var(--warn); }
 .msg-error { margin: 1rem 0 0; color: var(--warn); font-size: .9rem; }
+.studio-notice { margin: 0 1.1rem 1.1rem; padding: .8rem 1rem; border-radius: 10px; background: #f4f5f8; border: 1px solid var(--line); color: var(--soft); font-size: .88rem; line-height: 1.45; }
+.studio-notice code { font-family: var(--mono); font-size: .82em; color: var(--ink); }
+.studio-notice a { color: var(--ink); font-weight: 600; }
 .dots { display: inline-flex; gap: 4px; padding: .3rem 0; }
 .dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--ink); animation: dot 1.2s ease-in-out infinite; }
 .dots i:nth-child(2) { animation-delay: .15s; }
@@ -808,41 +825,6 @@ body.bare:has(.screen) { background: #f4f3ef; overflow: hidden; }
   .card { padding: 1.1rem; }
 }
 
-/* ---------------------------------------------------------------------------
-   Letterhead and the signer's ink (2026-12). The agreement is a sheet of paper
-   on a pale desk. The sender's words are printed in near-black; whatever the
-   client picks, types or signs is in ink blue. A business's brand is worn as
-   letterhead (its mark and one rule), never as a costume over the page.
-   --------------------------------------------------------------------------- */
-@font-face { font-family: "Newsreader"; src: url("/static/newsreader.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
-@font-face { font-family: "Instrument Sans"; src: url("/static/instrumentsans.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
-:root {
-  --ink: #15171c;
-  --soft: #5d6270;
-  --faint: #8d92a0;
-  --line: #e3e5ea;
-  --bg: #eceef1;
-  --paper: #ffffff;
-  --hand: #2433a0;
-  --hand-wash: #eef0fb;
-  --letterhead: var(--ink);
-  --serif: "Newsreader", "Iowan Old Style", Georgia, serif;
-  --sans: "Instrument Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --wordmark: "Bricolage Grotesque", system-ui, sans-serif;
-}
-body { font: 15px/1.5 var(--sans); }
-.brand { font-family: var(--wordmark); }
-button, .button { font-family: var(--sans); font-size: .95rem; border-radius: 8px; }
-input[type="checkbox"], input[type="radio"] { accent-color: var(--hand); }
-.top { max-width: none; padding: .85rem 1.75rem; }
-.top .brand { font-size: 1.05rem; color: var(--faint); }
-.top .brand::after { background: var(--faint); }
-.top nav { font-size: .85rem; color: var(--soft); }
-.top nav a { color: inherit; text-decoration: none; }
-.foot { color: var(--faint); font-size: .78rem; }
-.foot a { color: inherit; }
-main { max-width: 49rem; }
-
 /* The sheet */
 .paper {
   border: 0;
@@ -850,7 +832,6 @@ main { max-width: 49rem; }
   padding: 3.5rem 4.5rem 4rem;
   box-shadow: 0 0 0 1px rgba(21, 23, 28, .05), 0 1px 2px rgba(21, 23, 28, .04), 0 18px 48px -24px rgba(21, 23, 28, .18);
 }
-.paper h1, .paper h2 { font-family: var(--serif); letter-spacing: -.012em; }
 .paper p, .paper .part-text { font-family: var(--serif); font-size: 1.125rem; line-height: 1.6; font-variation-settings: "opsz" 16; }
 .paper .hint, .paper .next p, .paper .notice p, .paper .notice, .paper .agent-note p, .paper .assistant p, .paper .plain-read p, .paper .ask-meta, .paper .sign-here p, .paper .signed-line, .paper .sig-who, .paper .sig-pdf, .paper .due p, .paper .asks p, .paper .billing p, .paper form:not(#picks) p { font-family: var(--sans); font-size: .95rem; line-height: 1.5; }
 
@@ -906,12 +887,8 @@ fieldset.ask legend { font: 500 1rem var(--sans); padding: 0; margin-bottom: .4r
 .required-notice { border: 0; border-left: 3px solid var(--ink); border-radius: 0; padding: .2rem 0 .2rem 1rem; font: 600 1.05rem/1.5 var(--serif); }
 
 /* Answered (the sign step and the signed page): the answer in ink, under its question. */
-.ask.answered { border-left: 0; }
 .ask.answered .asked { font-family: var(--sans); font-weight: 500; font-size: .88rem; color: var(--soft); }
 .ask.answered .answer { font-family: var(--sans); color: var(--hand); font-weight: 550; }
-.ask.answered .answer.ticked::before { color: var(--hand); }
-.item.left-off .text { color: var(--faint); text-decoration-color: #c9ccd4; }
-.item.left-off .amount { color: var(--faint); }
 .change-answer { font-family: var(--sans); color: var(--soft); }
 
 /* What is left and the button: a dock that follows along the bottom of the screen. */
@@ -931,29 +908,41 @@ fieldset.ask legend { font: 500 1rem var(--sans); padding: 0; margin-bottom: .4r
 .aside-links a { text-decoration: none; border-bottom: 1px solid var(--line); }
 
 /* The sign step: at the end of the agreement, like the signature lines of any contract. */
-.sign-here { margin-top: 3rem; padding-top: 1.6rem; border-top: 1px solid var(--ink); }
+.sign-here { margin-top: 3rem; padding-top: 1.6rem; border-top: 1px solid var(--ink); scroll-margin-top: 2rem; }
 .sign-here h2 { margin-top: 0; }
 .sign-pdf { color: var(--soft); }
-.pad { border: 0; border-bottom: 1px solid var(--ink); border-radius: 0; background: #fff; aspect-ratio: 10 / 2.6; }
-.pad.drawn { border-style: solid; }
+.pad-wrap { position: relative; }
+.pad { display: block; border: 1.5px dashed #c4c8d1; border-radius: 8px; background: #fafbfd linear-gradient(#cfd4de, #cfd4de) no-repeat 5% 78% / 90% 1px; aspect-ratio: 10 / 2.6; transition: border-color .15s, background-color .15s; }
+.pad:hover { border-color: #9ba1b0; }
+.pad.drawn { border-style: solid; border-color: var(--ink); background-color: #fff; }
+.pad:focus-visible { outline: 3px solid var(--hand); outline-offset: 2px; }
+.pad-hint { position: absolute; left: 50%; top: 52%; transform: translate(-50%, -50%); font: 400 .9rem var(--sans); color: var(--faint); pointer-events: none; transition: opacity .15s; }
+.pad.drawn + .pad-hint { opacity: 0; }
+.pad-actions { margin: .35rem 0 0; min-height: 1.4rem; }
 .agree { background: var(--hand-wash); border-radius: 8px; font-family: var(--sans); font-weight: 500; }
-.field > span { font-family: var(--sans); font-weight: 500; color: var(--soft); }
 .code-field input { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
 
-/* Signed: one slim line at the head, and signature blocks at the end. */
-.signed-line { border-bottom: 0; margin: -1.2rem 0 2rem; padding: 0; color: var(--soft); }
-.signed-line strong { color: #1f6b47; font-weight: 600; }
-.signed-line .tick { width: .5rem; height: .5rem; background: #1f7a4d; }
-.signed-line .tick::after { content: none; }
-.signed-line a { color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--line); font-weight: 500; }
+/* Signed: signature blocks at the end. */
 .signed-by { margin-top: 3.4rem; }
-.sig-blocks { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 2.2rem 2.6rem; }
-.signed-by .sig { font: 400 2.6rem/1 "Signature", cursive; color: var(--hand); border-bottom: 1px solid var(--ink); width: auto; height: 3.6rem; display: flex; align-items: flex-end; padding: 0 0 .25rem; margin: 0 0 .55rem; }
-.paper .signed-by .sig { font-family: "Signature", cursive; font-size: 2.6rem; line-height: 1; }
+.sig-blocks { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 2.2rem 2.6rem; align-items: end; }
+.signed-by .sig { font: 400 2.6rem/1 "Signature", cursive; color: var(--hand); border-bottom: 1px solid var(--ink); width: auto; height: 3.8rem; display: flex; align-items: flex-end; padding: 0 0 .25rem; margin: 0 0 .55rem; }
+.paper .signed-by p.sig { font-family: "Signature", cursive; font-size: 2.6rem; line-height: 1; }
+.signed-by .sig-drawn { padding: .15rem 0 .25rem; }
+.signed-by .sig-drawn svg { display: block; width: auto; max-width: 100%; height: 100%; }
+.signed-by .sig-drawn + p.sig { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; padding: 0; margin: 0; }
+.sig-block.sent { padding-top: .75rem; border-top: 1px solid var(--line); }
 .paper .sig-who { color: var(--soft); font-size: .84rem; margin: 0; }
 .sig-who b { color: var(--ink); font-weight: 600; }
-.sig-pdf { margin-top: 1.6rem; }
+.signed-by .sig-pdf { margin-top: 1.4rem; }
 .due, .billing, .asks { font-family: var(--sans); }
+
+/* Keep interactive parts clear of the sticky bottom dock on validation scroll and anchor jumps. */
+.ask, .item, .noted, .askable { scroll-margin-bottom: 7.5rem; scroll-margin-top: 2rem; }
+@keyframes flash-total { from { background-color: var(--hand-wash); } to { background-color: transparent; } }
+@keyframes nudge-ask { 25% { transform: translateX(-4px); } 55% { transform: translateX(3px); } 80% { transform: translateX(-2px); } }
+.flash { animation: flash-total .9s ease-out; border-radius: 6px; }
+.nudge { animation: nudge-ask .42s ease-out; }
+@media (prefers-reduced-motion: reduce) { .flash, .nudge { animation: none; } }
 
 /* Phone: the sheet fills the screen; the dock is a bar along the bottom. */
 @media (max-width: 40rem) {
@@ -966,26 +955,32 @@ fieldset.ask legend { font: 500 1rem var(--sans); padding: 0; margin-bottom: .4r
   .doc-head h1, h1 { font-size: 1.95rem; }
   .paper p, .paper .part-text { font-size: 1.06rem; }
   .paper h2, .part-heading { font-size: 1.25rem; margin-top: 2rem; }
-  .next { margin: 2rem -1.35rem -2rem; padding: .8rem 1.35rem calc(.9rem + env(safe-area-inset-bottom)); grid-template-columns: 1fr auto; border-radius: 0; }
-  .next-say { display: none; }
+  .next { margin: 2rem -1.35rem -2rem; padding: .75rem 1.35rem calc(.85rem + env(safe-area-inset-bottom)); grid-template-columns: minmax(0, 1fr) auto; gap: .15rem .85rem; border-radius: 0; }
+  .next-total { grid-column: 1; grid-row: 1; }
+  .next-say { display: block; grid-column: 1; grid-row: 2; }
+  .paper .next .next-say p { font-size: .78rem; line-height: 1.25; }
   .next .aside-links { display: none; }
   .next-total strong { font-size: 1.3rem; }
   .foot { padding-top: 1rem; }
 }
-@media print { .next { display: none; } .paper { box-shadow: none; } }
-.card-pick { border-radius: 6px; border-color: var(--line); font-family: var(--sans); }
+@media print {
+  .next, .change-answer, .sign-here, .ask-here, .ai-ctl, .ai-connect, .aside-links, .actions, .pad-hint { display: none; }
+  .paper { box-shadow: none; }
+}
+.card-pick { border-radius: 6px; border-color: var(--line); font-family: var(--sans); transition: border-color .15s, background-color .15s, box-shadow .15s; }
+.card-pick:hover { border-color: #aeb3c2; }
+.card-pick:has(input:focus-visible) { outline: 3px solid var(--hand); outline-offset: 2px; }
 .card-pick .card-top { font-weight: 550; }
 .card-pick .amount { font-weight: 550; font-size: 1.05rem; }
 .cards { gap: .6rem; }
-.assistant, .agent-note { --mine: #4b3f8f; --mine-bg: #f7f6fc; --mine-line: #dcd8ef; }
 .assistant, .agent-note { border-style: solid; font-family: var(--sans); }
 .after-doc { border-top: 1px solid var(--line); }
 .paper .strip li { border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: .6rem 0; background: none; max-width: none; font-family: var(--sans); }
 .paper .strip { display: grid; gap: 0; }
 
 /* ---------------------------------------------------------------------------
-   The brand's spine (2026-12). On the signer's page a branded agreement is a
-   proposal with its own cover column: the brand's colour down the sheet's left,
+   The brand's spine. On the signer's page a branded agreement is a proposal
+   with its own cover column: the brand's colour down the sheet's left,
    holding its mark, where the agreement stands, the total and the way to sign.
    The agreement itself reads on the right, in the brand's paper and title face,
    and what the client picks is in the brand's colour. On a phone the column is
@@ -1029,19 +1024,20 @@ body.branded .paper .next .next-say p + p { display: none; }
 body.branded .paper .next .aside-links { order: 3; margin: .4rem 0 0; color: transparent; display: flex; flex-direction: column; gap: 0; font-size: 0; }
 body.branded .paper .next .aside-links a { font-size: .85rem; color: var(--on-spine); display: block; padding: .55rem 0; border-top: 1px solid color-mix(in srgb, var(--on-spine) 16%, transparent); text-decoration: none; }
 @media (max-width: 40rem) {
-  body.branded .paper { grid-template-columns: 1.35rem minmax(0, 1fr) 1.35rem; padding: 0 0 0; background: var(--brand-paper, #fff); }
+  body.branded .paper { grid-template-columns: 1.35rem minmax(0, 1fr) 1.35rem; padding: 0; background: var(--brand-paper, #fff); }
   body.branded .paper > *, body.branded .paper :where(#picks, .doc-head, .sheet) > * { grid-column: 2; }
   body.branded .paper .letterhead { grid-column: 1 / -1; grid-row: auto; flex-direction: row; align-items: center; justify-content: space-between; background: var(--spine); padding: 1.1rem 1.35rem; margin: 0 0 1.6rem; }
   body.branded .paper .doc-head h1 { grid-row: auto; font-size: 1.95rem; }
   body.branded .paper .next {
-    grid-column: 1 / -1; grid-row: auto; position: sticky; top: auto; bottom: 0; flex-direction: row; align-items: center; justify-content: space-between;
-    margin: 2rem 0 0; padding: .8rem 1.35rem calc(.9rem + env(safe-area-inset-bottom)); background: var(--spine); border: 0;
+    grid-column: 1 / -1; grid-row: auto; position: sticky; top: auto; bottom: 0;
+    display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: .15rem .85rem;
+    margin: 2rem 0 0; padding: .75rem 1.35rem calc(.85rem + env(safe-area-inset-bottom)); background: var(--spine); border: 0;
   }
-  body.branded .paper .next { flex-wrap: nowrap; }
-  body.branded .paper .next .next-total { flex: 1 1 auto; }
-  body.branded .paper .next button { width: auto; }
+  body.branded .paper .next .next-total { grid-column: 1; grid-row: 1; }
+  body.branded .paper .next .next-say { display: block; order: 0; grid-column: 1; grid-row: 2; }
+  body.branded .paper .next > button { order: 0; grid-column: 3; grid-row: 1 / span 2; width: auto; }
   body.branded .paper .next .next-total strong { font-size: 1.35rem; }
-  body.branded .paper .next .next-say, body.branded .paper .next .aside-links { display: none; }
+  body.branded .paper .next .aside-links { display: none; }
 }
 
 /* ---------------------------------------------------------------------------
@@ -1233,17 +1229,16 @@ body.branded .paper .next .ai-connect { justify-content: center; }
 .paper .ai-a.waiting p:last-child { color: var(--soft); }
 .ai-a.waiting .agent-mark { animation: ai-breathe 1.6s ease-in-out infinite; }
 .ai-a.arrived { animation: ai-arrive .5s ease-out; }
-@keyframes ai-arrive { from { opacity: 0; transform: translateY(4px); } }
-.askable { position: relative; }
-.ask-here { margin: .2rem 0 0; }
-.ask-here > summary { list-style: none; display: inline-flex; align-items: center; gap: .4rem; padding: .25rem .6rem .25rem .3rem; border-radius: 999px; color: var(--soft); font: 500 .8rem/1 var(--sans); cursor: pointer; opacity: .5; transition: opacity .15s; }
+.ask-here { margin: .15rem 0 0; }
+.ask-here > summary { list-style: none; display: inline-flex; align-items: center; gap: .35rem; padding: .2rem .55rem .2rem .25rem; border-radius: 999px; color: var(--soft); font: 500 .78rem/1 var(--sans); cursor: pointer; opacity: .55; transition: opacity .15s, background-color .15s, color .15s; }
+@media (hover: hover) { .ask-here > summary { opacity: 0; } }
 .ask-here > summary::-webkit-details-marker { display: none; }
-.ask-plus { width: 1.3rem; height: 1.3rem; border-radius: 50%; display: grid; place-items: center; box-shadow: 0 0 0 1px rgba(20, 23, 28, .18); font: 400 .95rem/1 var(--sans); }
+.ask-plus { width: 1.2rem; height: 1.2rem; border-radius: 50%; display: grid; place-items: center; box-shadow: 0 0 0 1px rgba(20, 23, 28, .18); font: 400 .9rem/1 var(--sans); transition: transform .15s; }
 .askable:hover .ask-here > summary, .noted-part:hover .ask-here > summary, .ask-here > summary:focus-visible, .ask-here[open] > summary, .askable:focus-within .ask-here > summary { opacity: 1; }
 .ask-here > summary:hover { color: var(--ink); background: #f4f4f2; }
 .ask-here[open] .ask-plus { transform: rotate(45deg); }
 .ai-threads.at-part { margin: .6rem 0 0; }
-@media (hover: none) { .ask-here > summary { opacity: 1; } }
+@media (hover: none) { .ask-here > summary { opacity: .65; } }
 /* Connecting your AI */
 .connect .lede { color: var(--soft); }
 .connect-pick { display: grid; gap: .5rem; margin: 1.2rem 0; }
@@ -1255,14 +1250,16 @@ body.branded .paper .next .ai-connect { justify-content: center; }
 .connect-steps p { margin: 0 0 .4rem; }
 .copy-row { display: flex; gap: .4rem; }
 .copy-row input { flex: 1; min-width: 0; font: 400 .84rem/1.3 var(--mono, monospace); }
+.copy-row button.copied { color: var(--yes); border-color: color-mix(in srgb, var(--yes) 45%, transparent); background: var(--yes-bg); }
 .connect-wait { display: flex; align-items: center; gap: .5rem; color: var(--soft); font-size: .9rem; }
 .next .ai-ctl, .next .ai-connect { grid-row: 2; justify-self: start; }
 .next .ai-ctl ~ .aside-links, .next .ai-connect ~ .aside-links { grid-row: 3; }
 .copy-row.say { align-items: flex-start; }
 .paper .say-this, .say-this { flex: 1; margin: 0; padding: .6rem .8rem; border-radius: 8px; background: #f4f4f2; font: 400 .92rem/1.45 var(--sans); color: var(--ink); }
 @media (max-width: 40rem) {
-  .next { grid-template-columns: 1fr auto auto; }
-  .next .ai-ctl { display: block; grid-row: 1; grid-column: 2; }
+  .next { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .next > button { grid-column: 3; grid-row: 1 / span 2; }
+  .next .ai-ctl { display: block; grid-row: 1 / span 2; grid-column: 2; align-self: center; }
   .next .ai-ctl .ai-name, .next .ai-ctl .ai-threads { display: none; }
   .next .ai-ctl .ai-ask-word { display: inline; }
   .next .ai-me > summary { padding: .25rem; gap: .25rem; }

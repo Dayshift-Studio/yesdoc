@@ -32,9 +32,13 @@ import {
   answersOf,
   changes,
   checkDoc,
+  checkMark,
+  type Mark,
   consent,
   FORM_BYTES,
   markForm,
+  stampForm,
+  sampleListingPdf,
   previewDoc,
   maskEmail,
   actAs,
@@ -1107,16 +1111,29 @@ export function createApp(options: AppOptions) {
     }
   }
 
-  /** Every signature on a version, as typed, from the log lines that record them. */
-  async function signaturesOn(docId: string, n: number): Promise<Signature[]> {
+  /** Every signature on a version, as typed and drawn, from the log lines that record them. */
+  async function signaturesOn(docId: string, n: number): Promise<(Signature & { mark?: Mark })[]> {
     const lines = (await service.audit(docId)).lines;
     const last = lines.findLastIndex((one) => one.kind === "signed" && one.data.n === n);
     // Earlier signatures are "signature" lines since the version was frozen.
     const frozenAt = lines.findLastIndex((one, at) => at < last && one.kind === "frozen" && one.data.n === n);
-    return lines
+    const sigLines = lines
       .slice(frozenAt + 1, last + 1)
-      .filter((one) => (one.kind === "signature" || one.kind === "signed") && one.data.n === n && typeof one.data.typedName === "string")
-      .map((one) => ({ name: one.data.typedName as string, at: one.at }));
+      .filter((one) => (one.kind === "signature" || one.kind === "signed") && one.data.n === n && typeof one.data.typedName === "string");
+    return Promise.all(
+      sigLines.map(async (one) => {
+        let mark: Mark | undefined;
+        if (typeof one.data.mark === "string") {
+          try {
+            const bytes = await store.getBlob(one.data.mark);
+            if (bytes) mark = checkMark(JSON.parse(new TextDecoder().decode(bytes)));
+          } catch {
+            // Fall back to typed signature when a stored mark is unreadable.
+          }
+        }
+        return { name: one.data.typedName as string, at: one.at, ...(mark ? { mark } : {}) };
+      }),
+    );
   }
 
   // When everyone has signed, each signer and the sender get the completed copy: the
@@ -1402,8 +1419,8 @@ export function createApp(options: AppOptions) {
     const q = ctx.url.searchParams;
     if (state.status === "signed" && state.signed) {
       const frozen = await frozenOf(docId, state.signed.n);
-      const signedBy = (await signaturesOn(docId, state.signed.n)).map((one) => one.name);
-      return show(ctx, 200, { title: doc.title, side: "signer", brand: await brandFor(doc), scripts: ["/static/local-time.js"], body: views.signedPage({ frozen, state, justSigned: q.has("signed"), signedBy, due: await service.obligations(docId), asks: askSection(docId, doc, state, said, q) }) });
+      const signatures = await signaturesOn(docId, state.signed.n);
+      return show(ctx, 200, { title: doc.title, side: "signer", brand: await brandFor(doc), scripts: ["/static/local-time.js", ...(frozen.form ? ["/static/form.js"] : [])], body: views.signedPage({ frozen, state, justSigned: q.has("signed"), signatures, due: await service.obligations(docId), asks: askSection(docId, doc, state, said, q) }) });
     }
     const asked = said.answers ?? (q.get("picked") === "1" ? answersFrom(doc, q) : undefined);
     // Answered and ready to sign: the same page, with the answers in ink and the signature under them.
@@ -1438,7 +1455,7 @@ export function createApp(options: AppOptions) {
         title: doc.title,
         side: "signer",
         brand: await brandFor(doc),
-        scripts: ["/static/live.js", ...(doc.form ? ["/static/form.js"] : []), ...(plain.on ? ["/static/plain-read.js"] : []), ...(noted?.left ? ["/static/notes.js"] : []), ...(agent.me?.asks.some((ask) => !ask.answer) ? ["/static/agent.js"] : [])],
+        scripts: ["/static/live.js", "/static/local-time.js", ...(doc.form ? ["/static/form.js"] : []), ...(plain.on ? ["/static/plain-read.js"] : []), ...(noted?.left ? ["/static/notes.js"] : []), ...(agent.me?.asks.some((ask) => !ask.answer) ? ["/static/agent.js"] : [])],
         data: `/d/${docId}/doc.json`,
         body: views.livePage({
           doc,
@@ -1485,7 +1502,7 @@ export function createApp(options: AppOptions) {
       title: `Sign ${frozen.title}`,
       side: "signer",
       brand: await brandFor(frozen),
-      scripts: ["/static/sign.js", ...(frozen.form ? ["/static/form.js"] : []), ...(plain.on ? ["/static/plain-read.js"] : [])],
+      scripts: ["/static/sign.js", "/static/local-time.js", ...(frozen.form ? ["/static/form.js"] : []), ...(plain.on ? ["/static/plain-read.js"] : [])],
       body: views.signPage({
         frozen,
         state,
@@ -1543,7 +1560,7 @@ export function createApp(options: AppOptions) {
     const record = await service.record(docId);
     if (json)
       return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ about: RECORD_ABOUT, page: linkOf(docId), title: doc.title, business: doc.from.name, ...record }, null, 2), { "Cache-Control": "private, no-store" });
-    show(ctx, 200, { title: `The record: ${doc.title}`, side: "signer", brand: doc.brand, body: recordPage({ record, title: doc.title, business: doc.from.name, signer: doc.signers.map((one) => one.name).join(" and "), link: linkOf(docId) }) }, { "Cache-Control": "private, no-store" });
+    show(ctx, 200, { title: `The record: ${doc.title}`, side: "signer", brand: await brandFor(doc), scripts: ["/static/local-time.js"], body: recordPage({ record, title: doc.title, business: doc.from.name, signer: doc.signers.map((one) => one.name).join(" and "), link: linkOf(docId) }) }, { "Cache-Control": "private, no-store" });
   }
 
   // The reader's own assistant, and the notes it leaves for them.
@@ -2280,10 +2297,32 @@ export function createApp(options: AppOptions) {
     unmailed: { error: "The email with the link could not be sent. Share the link below yourself." },
   };
 
-  /** An uploaded form with each signer's places outlined and named. */
-  async function markedForm(doc: Doc): Promise<Uint8Array> {
+  /** An uploaded form with completed signatures already stamped and remaining places outlined and named. */
+  async function markedForm(doc: Doc, state?: DocState): Promise<Uint8Array> {
     const names = Object.fromEntries(doc.signers.map((signer) => [signer.id, signer.name]));
-    return markForm(await service.formPdf(doc.form!.pdf), doc.form!.places, names);
+    let bytes = await service.formPdf(doc.form!.pdf);
+    let places = doc.form!.places;
+    const partial = state?.status === "frozen" ? state.version?.signatures : undefined;
+    if (partial?.length) {
+      const done = new Set(partial.map((one) => one.signer));
+      const stamps = await Promise.all(
+        partial.map(async (one) => {
+          let mark: Mark = [[[0, 150], [1000, 150]]];
+          if (one.mark) {
+            try {
+              const raw = await store.getBlob(one.mark);
+              if (raw) mark = checkMark(JSON.parse(new TextDecoder().decode(raw)));
+            } catch {
+              // Fall back to a simple baseline stroke if a stored mark blob cannot be parsed.
+            }
+          }
+          return { signer: one.signer, typedName: one.typedName, signedAt: one.at, mark };
+        }),
+      );
+      bytes = await (await stampForm(bytes, places, stamps)).save({ useObjectStreams: false });
+      places = places.filter((place) => !done.has(place.signer));
+    }
+    return markForm(bytes, places, names);
   }
 
   /** The business uploads a PDF form from the browser, for an assistant that can't hand files over. */
@@ -2294,12 +2333,77 @@ export function createApp(options: AppOptions) {
     if (!fromThisSite(ctx)) return reply(403, { error: OTHER_SITE });
     try {
       const got = await service.upload(new Uint8Array(await read(ctx, FORM_BYTES)));
-      reply(200, { pdf: got.pdf, pageCount: got.pages.length, spots: got.spots });
+      reply(200, {
+        pdf: got.pdf,
+        pageCount: got.pages.length,
+        pages: got.pages.map(({ page, width, height }) => ({ page, width, height })),
+        spots: got.spots,
+        pdfUrl: `/form/${got.pdf}.pdf`,
+      });
     } catch (problem) {
       if (problem instanceof HttpError) return reply(413, { error: `A form is up to ${FORM_BYTES / 1024 / 1024} MB.` });
       if (!(problem instanceof YesdocError)) throw problem;
       reply(400, { error: problem.message });
     }
+  }
+
+  /** Sends an uploaded PDF form directly from the Form Studio with the signers and places chosen on the page. */
+  async function uploadSend(ctx: Ctx) {
+    const reply = (status: number, body: unknown) => send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body));
+    if (!fromThisSite(ctx)) return reply(403, { error: OTHER_SITE });
+    let data: Record<string, unknown>;
+    try {
+      data = JSON.parse(new TextDecoder().decode(await read(ctx, 256 * 1024))) as Record<string, unknown>;
+    } catch {
+      return reply(400, { error: "Send the form details as JSON." });
+    }
+    const str = (key: string, max = 200) => (typeof data[key] === "string" ? (data[key] as string).trim().slice(0, max) : "");
+    const rawSigners = Array.isArray(data.signers) ? data.signers : [];
+    const signers = rawSigners
+      .map((one, i) => {
+        const rec = one && typeof one === "object" ? (one as Record<string, unknown>) : {};
+        const id = typeof rec.id === "string" && /^[a-zA-Z0-9_-]{1,40}$/.test(rec.id) ? rec.id : `s${i + 1}`;
+        const name = typeof rec.name === "string" ? rec.name.trim().slice(0, 120) : "";
+        const email = typeof rec.email === "string" ? rec.email.trim().slice(0, 200) : "";
+        return { id, name, email };
+      })
+      .filter((one) => one.name || one.email);
+    const pdf = str("pdf", 64);
+    const formName = str("formName", 200);
+    const title = str("title", 200) || formName || "Uploaded agreement";
+    const fromName = str("fromName", 120) || (await readBrand(store, await brandOf(ctx.account ?? OWNER)))?.name || ctx.email || "Your business";
+    const fromEmail = str("fromEmail", 200) || ctx.email || "";
+    const note = str("note", 2000);
+    const places = Array.isArray(data.places) ? data.places : [];
+    const input = {
+      yesdoc: 1 as const,
+      title,
+      from: { name: fromName, ...(fromEmail ? { email: fromEmail } : {}) },
+      to: { name: signers.map((one) => one.name).filter(Boolean).join(" and ") || "Client" },
+      date: today(),
+      currency: "CAD",
+      parts: [
+        {
+          kind: "text" as const,
+          id: "summary",
+          text: note || `Please review ${formName ? `“${formName}”` : "the attached form"} and sign where marked.`,
+        },
+      ],
+      signers,
+      form: { pdf, ...(formName ? { name: formName } : {}), places },
+    } as DocInput;
+    let docId: string;
+    try {
+      await sendRoom(ctx.account);
+      ({ docId } = await service.create(await stamp(input, ctx.account)));
+    } catch (problem) {
+      if (!(problem instanceof YesdocError)) throw problem;
+      return reply(400, { error: problemsOf(problem) });
+    }
+    await fileDoc(docId, ctx.account);
+    const mailed = await mailLink((await service.doc(docId)).doc, docId);
+    const did = options.links ? (mailed ? "sent-mailed" : "sent-unmailed") : "sent";
+    return reply(200, { ok: true, docId, url: `/business/d/${docId}?did=${did}`, mailed });
   }
 
   // The connector, and what it proposed.
@@ -2546,12 +2650,16 @@ export function createApp(options: AppOptions) {
       : priced && shown
         ? `${money(shown.totalCents, draft.currency)} as it starts`
         : "No prices";
+    const hasForm = Boolean(draft.form || frozen?.form);
+    const formHref = hasForm ? (state.signed ? `/d/${docId}/signed/${state.signed.n}.pdf` : `/d/${docId}/form.pdf`) : undefined;
+    const signedIds = state.status === "frozen" ? state.version?.signatures.map((one) => one.signer) : undefined;
+    const scripts = [...(plain.on ? ["/static/plain-read.js"] : []), ...(hasForm ? ["/static/form.js"] : [])];
     show(ctx, status, {
       title: draft.title,
       side: "business",
       wide: true,
       brand: draft.brand,
-      ...(plain.on ? { scripts: ["/static/plain-read.js"] } : {}),
+      ...(scripts.length ? { scripts } : {}),
       body: views.businessDoc({
         draft,
         state,
@@ -2571,7 +2679,7 @@ export function createApp(options: AppOptions) {
           changeOpen: Boolean(state.change),
         }),
         ...(plain.on ? { plainRead: `/d/${docId}/plain-read.json` } : {}),
-        agreement: views.businessAgreement(draft, { shown, frozen }),
+        agreement: views.businessAgreement(draft, { shown, frozen, formHref, signed: Boolean(state.signed), signedIds }),
         ...said,
       }),
     });
@@ -3187,9 +3295,17 @@ export function createApp(options: AppOptions) {
       }
       if (path === "/schema/v1.json") return send(ctx, 200, "application/schema+json; charset=utf-8", await schemaFile, PUBLIC);
       if ((m = at(`/api/send/(${TOKEN})`))) return openSendStatus(ctx, m[1]!);
+      const cached = (type: string, body: string | Uint8Array, extra: Record<string, string>) => {
+        const etag = `"${createHash("sha256").update(body).digest("base64url").slice(0, 16)}"`;
+        if (ctx.req.headers["if-none-match"] === etag) {
+          ctx.res.writeHead(304, { ...baseHeaders, ETag: etag, ...extra });
+          return void ctx.res.end();
+        }
+        return send(ctx, 200, type, body, { ETag: etag, ...extra });
+      };
       if ((m = at("/static/([a-z0-9.]+)")) && BINARY[m[1]!]) {
         const body = assets?.binary ? Buffer.from(assets.binary[m[1]!]!, "base64") : await readFile(new URL(`../public/${m[1]}`, import.meta.url));
-        return send(ctx, 200, BINARY[m[1]!]!, body, { "Cache-Control": "public, max-age=604800" });
+        return cached(BINARY[m[1]!]!, body, { "Cache-Control": "public, max-age=604800" });
       }
       // An uploaded form, as uploaded, by its SHA-256: whoever holds that has the file already, or was given it
       // with the proposal. The chat's form view draws the pages from here, so other origins may read it.
@@ -3200,16 +3316,16 @@ export function createApp(options: AppOptions) {
       if ((m = at("/static/pdfjs/([a-z.]+)")) && PDFJS[m[1]!]) {
         const body = assets?.pdfjs?.[m[1]!] ?? (await readFile(new URL(import.meta.resolve(PDFJS[m[1]!]!)), "utf8"));
         // The chat's form view loads it from inside the host's frame, on another origin.
-        return send(ctx, 200, "text/javascript; charset=utf-8", body, { "Cache-Control": "public, max-age=86400", "Access-Control-Allow-Origin": "*" });
+        return cached("text/javascript; charset=utf-8", body, { "Cache-Control": "public, max-age=86400", "Access-Control-Allow-Origin": "*" });
       }
       if (path === "/favicon.ico") return redirect(ctx, "/static/icon.svg", { "Cache-Control": "public, max-age=604800" });
       if ((m = at("/static/([a-z-]+\\.[a-z]+)")) && STATIC[m[1]!]) {
         const body = assets ? assets.static[m[1]!]! : await readFile(new URL(`../public/${m[1]}`, import.meta.url));
-        return send(ctx, 200, STATIC[m[1]!]!, body, { "Cache-Control": "no-cache" });
+        return cached(STATIC[m[1]!]!, body, { "Cache-Control": "no-cache" });
       }
       if ((m = at("/static/verify/([a-z]+\\.js)"))) {
         const body = (await verify).get(m[1]!);
-        if (body) return send(ctx, 200, "text/javascript; charset=utf-8", body, { "Cache-Control": "no-cache" });
+        if (body) return cached("text/javascript; charset=utf-8", body, { "Cache-Control": "no-cache" });
       }
       if (path === "/check")
         return show(ctx, 200, {
@@ -3261,9 +3377,9 @@ export function createApp(options: AppOptions) {
       return redirect(ctx, `/d/${m[1]}#sign`, { "Set-Cookie": signerCookie() });
     }
     if ((m = at(`/d/(${DOC_ID})/form\\.pdf`)) && method === "GET") {
-      const { doc } = await service.doc(m[1]!);
+      const { doc, state } = await service.doc(m[1]!);
       if (!doc.form) throw new HttpError(404, "This document is not signed on an uploaded form.");
-      return pdf(ctx, await markedForm(doc), doc.form.name ?? doc.title);
+      return pdf(ctx, await markedForm(doc, state), doc.form.name ?? doc.title);
     }
     if ((m = at(`/d/(${DOC_ID})/v/(\\d{1,6})\\.pdf`)) && method === "GET") {
       const { doc } = await service.doc(m[1]!);
@@ -3388,8 +3504,29 @@ export function createApp(options: AppOptions) {
       if (path === "/business/brand/preview" && method === "GET") return brandPreview(ctx);
       if (path === "/business/brand" && method === "POST") return brandStep(ctx);
       if (path === "/business/brand/file" && method === "POST") return brandFile(ctx);
-      if (path === "/business/upload" && method === "GET") return show(ctx, 200, { title: "Upload a form", side: "business", scripts: ["/static/upload.js"], body: views.uploadPage({}) });
+      if (path === "/business/upload" && method === "GET") {
+        const senderName = (await readBrand(store, await brandOf(ctx.account ?? OWNER)))?.name ?? "";
+        return show(ctx, 200, { title: "Upload a form", side: "business", wide: true, scripts: ["/static/upload.js"], body: views.uploadPage({ senderName, senderEmail: ctx.email }) });
+      }
       if (path === "/business/upload" && method === "POST") return uploadForm(ctx);
+      if (path === "/business/upload/sample" && method === "POST") {
+        if (!fromThisSite(ctx)) return send(ctx, 403, "application/json; charset=utf-8", JSON.stringify({ error: OTHER_SITE }));
+        const got = await service.upload(await sampleListingPdf());
+        return send(
+          ctx,
+          200,
+          "application/json; charset=utf-8",
+          JSON.stringify({
+            pdf: got.pdf,
+            fileName: "Exclusive-Seller-Listing-Agreement.pdf",
+            pageCount: got.pages.length,
+            pages: got.pages.map(({ page, width, height }) => ({ page, width, height })),
+            spots: got.spots,
+            pdfUrl: `/form/${got.pdf}.pdf`,
+          }),
+        );
+      }
+      if (path === "/business/upload/send" && method === "POST") return uploadSend(ctx);
       if ((m = at(`/business/proposed/(${DOC_ID})/(send|dismiss)`)) && method === "POST") return settleProposed(ctx, m[1]!, m[2] as "send" | "dismiss");
       if ((m = at(`/business/proposed/(${DOC_ID})/plain-read\\.json`)) && method === "GET") {
         const proposal = await proposalOf(ctx, m[1]!);

@@ -203,8 +203,9 @@ function area(fields: Fields, name: string, label: string, hint?: string): Html 
 
 function row(fields: Fields, k: number): Html {
   const kind = fields[`i${k}_kind`] ?? "fixed";
+  const hasRange = Boolean(fields[`i${k}_min`] || fields[`i${k}_max`]);
   const option = (value: string, label: string) => html`<option value="${value}" ${kind === value ? html`selected` : ""}>${label}</option>`;
-  return html`<fieldset class="line">
+  return html`<fieldset class="line" data-line-row>
     <legend>Line ${k + 1}</legend>
     <input type="hidden" name="i${k}_id" value="${fields[`i${k}_id`] ?? ""}">
     <label class="field grow"><span>What</span><input name="i${k}_text" value="${fields[`i${k}_text`] ?? ""}"></label>
@@ -212,16 +213,21 @@ function row(fields: Fields, k: number): Html {
     <label class="field unit"><span>Unit</span><input name="i${k}_unit" value="${fields[`i${k}_unit`] ?? ""}" placeholder="hours"></label>
     <label class="field num"><span>Price each</span><input name="i${k}_price" inputmode="decimal" value="${fields[`i${k}_price`] ?? ""}" placeholder="0.00"></label>
     <label class="field kind"><span>The reader</span>
-      <select name="i${k}_kind">
+      <select name="i${k}_kind" data-line-kind>
         ${option("fixed", "can't change it")}
         ${option("optional", "can tick it on or off")}
         ${option("choice", "picks one of a group")}
       </select>
     </label>
-    <label class="field unit"><span>Group</span><input name="i${k}_group" value="${fields[`i${k}_group`] ?? ""}" placeholder="for choices"></label>
-    <label class="check"><input type="checkbox" name="i${k}_on" value="1" ${fields[`i${k}_on`] === "1" ? html`checked` : ""}> Starts on</label>
-    <label class="field num"><span>Least</span><input name="i${k}_min" inputmode="numeric" value="${fields[`i${k}_min`] ?? ""}"></label>
-    <label class="field num"><span>Most</span><input name="i${k}_max" inputmode="numeric" value="${fields[`i${k}_max`] ?? ""}"></label>
+    <label class="field unit" data-line-group><span>Group</span><input name="i${k}_group" value="${fields[`i${k}_group`] ?? ""}" placeholder="for choices"></label>
+    <label class="check" data-line-on><input type="checkbox" name="i${k}_on" value="1" ${fields[`i${k}_on`] === "1" ? html`checked` : ""}> Starts on</label>
+    <details class="line-range"${hasRange ? html` open` : ""}>
+      <summary>Let the reader change quantity</summary>
+      <div class="line-range-fields">
+        <label class="field num"><span>Least</span><input name="i${k}_min" inputmode="numeric" value="${fields[`i${k}_min`] ?? ""}"></label>
+        <label class="field num"><span>Most</span><input name="i${k}_max" inputmode="numeric" value="${fields[`i${k}_max`] ?? ""}"></label>
+      </div>
+    </details>
   </fieldset>`;
 }
 

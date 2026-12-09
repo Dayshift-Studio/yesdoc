@@ -32,7 +32,7 @@ function side(title, notes) {
       go.href = "#" + target.id;
       go.addEventListener("click", (event) => {
         event.preventDefault();
-        target.scrollIntoView({ behavior: "smooth", block: "center" });
+        target.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
         target.classList.add("plain-lit");
         setTimeout(() => target.classList.remove("plain-lit"), 2200);
       });

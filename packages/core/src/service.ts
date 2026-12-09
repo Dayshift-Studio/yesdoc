@@ -1089,9 +1089,9 @@ export class SigningService {
       timestampUrl: this.timestampUrl,
     });
     const sha = await this.store.putBlob(sealed);
-    // A form's pages are redrawn with every signature so far, so each mark is kept.
+    // Keep each drawn mark so multi-signer forms can redraw and the signed page can show what was drawn.
     const several = frozen.signers.length > 1 || Boolean(frozen.form);
-    const markSha = several ? await this.store.putBlob(new TextEncoder().encode(JSON.stringify(mark))) : undefined;
+    const markSha = await this.store.putBlob(new TextEncoder().encode(JSON.stringify(mark)));
     // The signature page names the head it was drawn on, so "signed" must
     // follow that head directly. If anything was appended since, this
     // throws and nothing counts as signed.
@@ -1101,7 +1101,8 @@ export class SigningService {
       sealed: sha,
       ...sig.log,
       typedName,
-      ...(several ? { signer: signer.id, mark: markSha, proof } : {}),
+      mark: markSha,
+      ...(several ? { signer: signer.id, proof } : {}),
       ...(frozen.change ? { change: frozen.change.k } : {}),
     }, now, { seal: { sha256: sha, docId, n: version.n, sealedAt: signedAt }, ...(sig.challenge ? { consume: sig.challenge } : {}) });
     if (!waiting.length) {

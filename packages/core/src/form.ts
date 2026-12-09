@@ -10,7 +10,7 @@
 
 import { PDFDocument, rgb, StandardFonts, type PDFFont, type PDFPage } from "pdf-lib";
 
-import type { Mark } from "./pdf.ts";
+import { drawSmoothMark, type Mark } from "./pdf.ts";
 
 /** What can be put at a place. */
 export type PlaceKind = "signature" | "initials" | "date" | "name";
@@ -86,9 +86,29 @@ export function pdfjs() {
 export async function readForm(bytes: Uint8Array, options: { decide?: Decide } = {}): Promise<ReadForm> {
   if (bytes.length > FORM_BYTES) throw new Error(`A form is up to ${FORM_BYTES / 1024 / 1024} MB.`);
   if (!isPdf(bytes)) throw new Error("This is not a PDF.");
+  // Verify pdf-lib can open and stamp this PDF upfront so locked or password-protected board forms fail fast on upload instead of when a client signs.
+  try {
+    const loaded = await PDFDocument.load(bytes, { updateMetadata: false, ignoreEncryption: false });
+    if (loaded.getPageCount() === 0) throw new Error("empty");
+  } catch (problem) {
+    const msg = problem instanceof Error ? problem.message : String(problem);
+    if (/encrypt/i.test(msg)) {
+      throw new Error("This PDF is password-protected or locked against editing. Print or save an unlocked PDF copy first, then upload it again.");
+    }
+    throw new Error("This PDF could not be opened for signing. Save or export a fresh copy and try again.");
+  }
   const lib = await pdfjs();
   const task = lib.getDocument({ data: bytes.slice(), isEvalSupported: false, disableFontFace: true, useSystemFonts: false, verbosity: 0 });
-  const doc = await task.promise;
+  let doc;
+  try {
+    doc = await task.promise;
+  } catch (problem) {
+    const name = problem instanceof Error ? problem.name : "";
+    if (name === "PasswordException") {
+      throw new Error("This PDF is password-protected or locked against editing. Print or save an unlocked PDF copy first, then upload it again.");
+    }
+    throw new Error("This PDF could not be opened for signing. Save or export a fresh copy and try again.");
+  }
   try {
     if (doc.numPages > FORM_PAGES) throw new Error(`A form is up to ${FORM_PAGES} pages. This one has ${doc.numPages}.`);
     const pages: FormPage[] = [];
@@ -346,9 +366,9 @@ function drawnShapes(lib: { OPS: Record<string, number> }, list: { fnArray: numb
 
 /** Who signs: a line labelled only with one of these ("Buyer: ______", "(Seller)") is where that party signs. */
 const PARTY =
-  "buyer|seller|purchaser|vendor|landlord|tenant|lessor|lessee|client|owner|borrower|lender|guarantor|witness|spouse|applicant|agent|broker|brokerage|representative|salesperson|licensee|associate|contractor|customer|employee|employer|member|officer|director|trustee|grantor|grantee|mortgagor|mortgagee|co-?buyer|co-?seller|co-?applicant|co-?borrower";
+  "buyer|seller|purchaser|vendor|landlord|tenant|lessor|lessee|client|owner|borrower|lender|guarantor|witness|spouse|applicant|agent|broker|brokerage|representative|salesperson|licensee|associate|contractor|customer|employee|employer|member|officer|director|trustee|grantor|grantee|mortgagor|mortgagee|signatory|co-?buyer|co-?seller|co-?purchaser|co-?vendor|co-?tenant|co-?landlord|co-?owner|co-?applicant|co-?borrower|listing agent|selling agent|managing broker|designated agent|designated representative";
 const NAME = new RegExp(`\\bprint(ed)? (full |legal )?name\\b|\\bname \\(?(please )?print|^(full |legal |printed )?name( of (the )?(${PARTY}))?( \\d)?$|^(${PARTY})('?s)? (full |printed |legal )?name$`);
-const DATE = new RegExp(`^dated?( signed| of (signature|signing|execution|acceptance))?$|^(signature|signing) date$|^(${PARTY})('?s)? date$|^date (${PARTY})$`);
+const DATE = new RegExp(`^dated?( signed| of (signature|signing|execution|acceptance))?$|^date\\s*(/|&|and)\\s*time$|^(signature|signing) date$|^(${PARTY})('?s)? date$|^date (${PARTY})$`);
 const ONLY_PARTY = new RegExp(`^(the )?(${PARTY})s?('?s)?( ?\\d| [a-d])?$`);
 
 /** What the words beside a line say goes on it. A sentence, or a label for something to fill in ("Date of birth",
@@ -459,6 +479,15 @@ export type FormSignature = { signer: string; typedName: string; signedAt: strin
 
 const INK = rgb(0.08, 0.12, 0.35);
 const SOFT = rgb(0.35, 0.38, 0.45);
+/** Per-signer mark colours on preview PDFs, matching the interactive editor palette. */
+const MARK_COLORS = [
+  { fill: rgb(0.15, 0.28, 0.83), text: rgb(0.1, 0.18, 0.56) },
+  { fill: rgb(0.64, 0.15, 0.48), text: rgb(0.45, 0.09, 0.33) },
+  { fill: rgb(0.04, 0.5, 0.43), text: rgb(0.03, 0.34, 0.29) },
+  { fill: rgb(0.69, 0.42, 0), text: rgb(0.45, 0.27, 0) },
+  { fill: rgb(0.42, 0.25, 0.83), text: rgb(0.28, 0.15, 0.58) },
+  { fill: rgb(0.76, 0.21, 0.17), text: rgb(0.52, 0.12, 0.09) },
+];
 
 /** The original pages, with each signer's mark, initials, name and date at their places. */
 export async function stampForm(original: Uint8Array, places: Place[], signatures: FormSignature[], options: { timeZone?: string } = {}): Promise<PDFDocument> {
@@ -472,19 +501,26 @@ export async function stampForm(original: Uint8Array, places: Place[], signature
       if (!page) throw new Error(`Page ${place.page} is not in the form.`);
       const { x, y } = origin(page, place);
       switch (place.kind) {
-        case "signature":
-          drawMark(page, signature.mark, { x: x + 2, y: y + 1, w: place.w * 0.7, h: Math.max(place.h, 14) });
-          // A small line at the right end, above the rule, so the printed label under it stays clear.
-          tiny(page, fonts.roman, `${signature.typedName} · signed with yesdoc`, x + place.w - fonts.roman.widthOfTextAtSize(winAnsi(`${signature.typedName} · signed with yesdoc`), 4.5) - 1, y + 1.5);
+        case "signature": {
+          // Keep the full attribution line right-aligned inside the box, scaling slightly on narrow lines so it never overflows left.
+          const note = winAnsi(`${signature.typedName} · signed with yesdoc`);
+          let noteSize = 4.5;
+          while (noteSize > 3.2 && fonts.roman.widthOfTextAtSize(note, noteSize) > place.w - 4) noteSize -= 0.25;
+          const noteW = fonts.roman.widthOfTextAtSize(note, noteSize);
+          const roomForSig = place.w - noteW - 8;
+          const sigW = roomForSig >= place.w * 0.45 ? Math.min(place.w * 0.7, roomForSig) : Math.max(24, place.w * 0.65);
+          drawMark(page, signature.mark, { x: x + 2, y: y + 1, w: sigW, h: Math.max(place.h, 14) });
+          tiny(page, fonts.roman, note, Math.max(x + 2, x + place.w - noteW - 1), y + 1.5, noteSize);
           break;
+        }
         case "initials":
-          fit(page, fonts.italic, initialsOf(signature.typedName), x + 2, y + 2, place.w - 4, Math.min(place.h, 16));
+          fit(page, fonts.italic, initialsOf(signature.typedName), x, y, place.w, Math.min(place.h, 15), INK, { center: true, h: place.h });
           break;
         case "date":
-          fit(page, fonts.roman, dateOf(signature.signedAt, options.timeZone), x + 2, y + 2, place.w - 4, Math.min(place.h, 10));
+          fit(page, fonts.roman, dateOf(signature.signedAt, options.timeZone), x + 2, y, place.w - 4, Math.min(place.h, 10), INK, { h: place.h });
           break;
         case "name":
-          fit(page, fonts.roman, signature.typedName, x + 2, y + 2, place.w - 4, Math.min(place.h, 10));
+          fit(page, fonts.roman, signature.typedName, x + 2, y, place.w - 4, Math.min(place.h, 10), INK, { h: place.h });
           break;
       }
     }
@@ -531,16 +567,21 @@ export async function markForm(original: Uint8Array, places: Place[], names: Rec
   const font = await doc.embedFont(StandardFonts.HelveticaBold);
   const pages = doc.getPages();
   const say = { signature: "signs", initials: "initials", date: "date", name: "name" } as const;
+  const signerIds = [...new Set([...Object.keys(names), ...places.map((one) => one.signer)])];
+  const colorOf = (signer: string) => {
+    const idx = signerIds.indexOf(signer);
+    return MARK_COLORS[(idx < 0 ? 0 : idx) % MARK_COLORS.length]!;
+  };
   for (const place of places) {
     const page = pages[place.page - 1];
     if (!page) continue;
     const { x, y } = origin(page, place);
-    const color = rgb(0.96, 0.75, 0.1);
-    page.drawRectangle({ x, y, width: place.w, height: place.h, color, opacity: 0.25, borderColor: color, borderWidth: 0.8, borderOpacity: 0.9 });
+    const { fill, text } = colorOf(place.signer);
+    page.drawRectangle({ x, y, width: place.w, height: place.h, color: fill, opacity: 0.14, borderColor: fill, borderWidth: 0.9, borderOpacity: 0.85 });
     const name = names[place.signer] ?? place.signer;
     // A narrow place (initials in a footer) is named by initials, just above it, so it stays readable.
-    if (place.w < 90) fit(page, font, `${initialsOf(name)} ${say[place.kind]}`, x, y + place.h + 1.5, Math.max(place.w, 40), 6, rgb(0.45, 0.3, 0));
-    else fit(page, font, `${name} ${place.kind === "signature" ? "signs here" : `(${say[place.kind]})`}`, x + 2, y + 2, place.w - 4, 7, rgb(0.45, 0.3, 0));
+    if (place.w < 90) fit(page, font, `${initialsOf(name)} ${say[place.kind]}`, x, y + place.h + 1.5, Math.max(place.w, 44), 6, text);
+    else fit(page, font, `${name} ${place.kind === "signature" ? "signs here" : `(${say[place.kind]})`}`, x + 2, y + 2, place.w - 4, 7, text);
   }
   return doc.save({ useObjectStreams: false });
 }
@@ -560,23 +601,22 @@ function drawMark(page: PDFPage, mark: Mark, box: { x: number; y: number; w: num
     }
   const scale = Math.min(box.w / Math.max(maxX - minX, 1), box.h / Math.max(maxY - minY, 1));
   // Sits on the line, from the left.
-  const at = (px: number, py: number) => ({ x: box.x + (px - minX) * scale, y: box.y + (maxY - py) * scale });
-  for (const stroke of mark) {
-    for (let i = 1; i < stroke.length; i += 1)
-      page.drawLine({ start: at(stroke[i - 1]![0]!, stroke[i - 1]![1]!), end: at(stroke[i]![0]!, stroke[i]![1]!), thickness: 1.1, color: INK });
-    if (stroke.length === 1) page.drawCircle({ ...at(stroke[0]![0]!, stroke[0]![1]!), size: 0.6, color: INK });
-  }
+  drawSmoothMark(page, mark, (px, py) => ({ x: box.x + (px - minX) * scale, y: box.y + (maxY - py) * scale }), { thickness: 1.15, color: INK });
 }
 
-function fit(page: PDFPage, font: PDFFont, text: string, x: number, y: number, w: number, size: number, color = INK) {
+function fit(page: PDFPage, font: PDFFont, text: string, x: number, y: number, w: number, size: number, color = INK, opts: { center?: boolean; h?: number } = {}) {
   const clean = winAnsi(text);
   let s = size;
-  while (s > 5 && font.widthOfTextAtSize(clean, s) > w) s -= 0.5;
-  page.drawText(clean, { x, y, size: s, font, color });
+  const maxW = Math.max(8, opts.center ? w - 4 : w);
+  while (s > 5 && font.widthOfTextAtSize(clean, s) > maxW) s -= 0.5;
+  const tw = font.widthOfTextAtSize(clean, s);
+  const drawX = opts.center ? x + Math.max(2, (w - tw) / 2) : x;
+  const drawY = opts.h && opts.h > 16 ? y + Math.max(2, (opts.h - s * 0.72) / 2) : y + 2;
+  page.drawText(clean, { x: drawX, y: drawY, size: s, font, color });
 }
 
-function tiny(page: PDFPage, font: PDFFont, text: string, x: number, y: number) {
-  page.drawText(winAnsi(text), { x, y, size: 4.5, font, color: SOFT });
+function tiny(page: PDFPage, font: PDFFont, text: string, x: number, y: number, size = 4.5) {
+  page.drawText(winAnsi(text), { x, y, size, font, color: SOFT });
 }
 
 /** Characters the standard fonts can draw; others become "?". */
@@ -600,4 +640,70 @@ function dateOf(iso: string, timeZone = "UTC"): string {
   } catch {
     return iso.slice(0, 10);
   }
+}
+
+/** A realistic two-page sample listing agreement PDF for trying out form upload and signing. */
+export async function sampleListingPdf(): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const page1Clauses = [
+    "1. PROPERTY & LISTING PERIOD. The Seller hereby grants the Brokerage the exclusive authority to market and offer for sale the residential property located at 40 Sample Avenue (the \"Property\") from the date of signing until 11:59 p.m. on March 31, 2027.",
+    "2. LISTING PRICE. The Property shall be offered for sale at a listing price of $849,000.00 CAD, or such other price and terms as the Seller may accept in writing.",
+    "3. COMMISSION. The Seller agrees to pay the Brokerage a commission of 5% on the first $100,000 of the sale price and 2.5% on the balance, plus applicable taxes, upon completion of a binding sale.",
+    "4. MARKETING & SHOWINGS. The Brokerage will arrange professional photography, MLS listing entry, lockbox access, and buyer showings with at least 24 hours' notice to the Seller.",
+    "5. SELLER DISCLOSURES. The Seller confirms that all material latent defects known to the Seller have been disclosed in writing and that the Seller has received the Brokerage's Consumer Relationships Guide.",
+  ];
+  const wrap = (text: string, maxChars = 92): string[] => {
+    const out: string[] = [];
+    let cur = "";
+    for (const word of text.split(" ")) {
+      if (cur && cur.length + 1 + word.length > maxChars) {
+        out.push(cur);
+        cur = word;
+      } else cur = cur ? `${cur} ${word}` : word;
+    }
+    if (cur) out.push(cur);
+    return out;
+  };
+  for (let n = 1; n <= 2; n += 1) {
+    const page = doc.addPage([612, 792]);
+    page.drawText("EXCLUSIVE SELLER LISTING AGREEMENT", { x: 54, y: 742, size: 13.5, font: bold });
+    page.drawText("Residential Real Estate Board Standard Form (Sample)", { x: 54, y: 726, size: 8.5, font, color: SOFT });
+    page.drawLine({ start: { x: 54, y: 716 }, end: { x: 558, y: 716 }, thickness: 0.8, color: rgb(0.15, 0.15, 0.18) });
+    let y = 692;
+    if (n === 1) {
+      for (const clause of page1Clauses) {
+        for (const line of wrap(clause)) {
+          page.drawText(line, { x: 54, y, size: 9.5, font });
+          y -= 14;
+        }
+        y -= 10;
+      }
+    } else {
+      const closing = [
+        "6. BINDING AGREEMENT. Each party signing below acknowledges having read and received a copy of this Agreement and agrees to be bound by its terms. Electronic signatures and initials carry the same effect as ink on paper.",
+        "7. PROPERTY ADDRESS & EXECUTION. Signed by the Sellers and acknowledged by the Brokerage Representative below.",
+      ];
+      for (const clause of closing) {
+        for (const line of wrap(clause)) {
+          page.drawText(line, { x: 54, y, size: 9.5, font });
+          y -= 14;
+        }
+        y -= 10;
+      }
+      const block = (x: number, ly: number, label: string, w: number) => {
+        page.drawLine({ start: { x, y: ly }, end: { x: x + w, y: ly }, thickness: 0.75, color: rgb(0, 0, 0) });
+        page.drawText(label, { x, y: ly - 11, size: 7.5, font, color: SOFT });
+      };
+      block(54, 515, "Signature of Seller", 230);
+      block(312, 515, "Date", 125);
+      block(54, 455, "Signature of Seller", 230);
+      block(312, 455, "Date", 125);
+      block(54, 395, "Print name of Brokerage Representative", 230);
+    }
+    page.drawLine({ start: { x: 54, y: 62 }, end: { x: 558, y: 62 }, thickness: 0.5, color: rgb(0.75, 0.75, 0.78) });
+    page.drawText(`Seller's Initials ________  ________     Page ${n} of 2`, { x: 325, y: 40, size: 8.5, font });
+  }
+  return doc.save();
 }

@@ -5,7 +5,7 @@ import test from "node:test";
 
 import { PDFDocument } from "pdf-lib";
 
-import { readForm, stampForm } from "../src/form.ts";
+import { kindOf, markForm, readForm, stampForm } from "../src/form.ts";
 import { fillableForm, sampleForm } from "./form-fixture.ts";
 
 const mark = [[[10, 10], [200, 120], [400, 40]]];
@@ -40,4 +40,29 @@ test("a flat form's places come from its printed lines and labels", async () => 
     spots.filter((spot) => spot.page === 2).map((spot) => `${spot.kind}:${spot.label}`),
     ["signature:Signature of Seller", "date:Date", "signature:Signature of Seller", "date:Date", "name:Print name of Brokerage Representative", "initials:Seller's Initials", "initials:Seller's Initials"],
   );
+});
+
+test("real estate roles and Date / Time labels are recognized, and narrow signature boxes stamp cleanly", async () => {
+  assert.equal(kindOf("Co-Purchaser"), "signature");
+  assert.equal(kindOf("Listing Agent"), "signature");
+  assert.equal(kindOf("Designated Representative"), "signature");
+  assert.equal(kindOf("Date / Time"), "date");
+  assert.equal(kindOf("Date & Time"), "date");
+
+  const original = await sampleForm();
+  const narrowPlaces = [
+    { signer: "s1", kind: "signature" as const, page: 2, x: 54, y: 400, w: 95, h: 18 },
+    { signer: "s2", kind: "initials" as const, page: 2, x: 200, y: 400, w: 36, h: 20 },
+  ];
+  const marked = await markForm(original, narrowPlaces, { s1: "Christopher Alexander-Hamilton", s2: "Jo Olson" });
+  assert.equal((await PDFDocument.load(marked)).getPageCount(), 2);
+  const stamped = await stampForm(original, narrowPlaces, [
+    { signer: "s1", typedName: "Christopher Alexander-Hamilton", signedAt: "2026-12-09T18:00:00Z", mark },
+    { signer: "s2", typedName: "Jo Olson", signedAt: "2026-12-09T18:05:00Z", mark },
+  ]);
+  assert.equal((await PDFDocument.load(await stamped.save())).getPageCount(), 2);
+});
+
+test("readForm fails fast on corrupted or unreadable PDFs before spot detection", async () => {
+  await assert.rejects(() => readForm(new TextEncoder().encode("%PDF-1.7\nnot a valid pdf body")), /could not be opened for signing/i);
 });
