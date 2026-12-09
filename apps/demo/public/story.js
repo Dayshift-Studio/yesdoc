@@ -19,26 +19,34 @@
   var drift = Array.prototype.map.call(act.querySelectorAll('[data-sc-parallax]'), function (el) {
     return { el: el, rate: parseFloat(el.getAttribute('data-sc-parallax')) || 0 };
   });
-  /* The story plays on its own clock (t, 0 to 1 over PLAY seconds) while it is
-     on screen. Scrolling down through the track pulls the clock forward, at
-     most FAST per second, so a reader in a hurry skips ahead; scrolling back
-     up never rewinds it, so nothing flips back and forth. Reduced motion
-     follows the scroll position instead. */
-  var PLAY = 55, FAST = 0.14, t = 0, last = 0, replay = R.getElementById('replay');
+  /* Scrolling moves the story one moment at a time. The track is cut into
+     equal steps; the step under the scroll position is the target, and the
+     story (t) glides to that moment's resting point at its own calm pace.
+     Scrolling inside a step changes nothing, and a step only changes once the
+     scroll is well past the line between two, so nothing flickers when the
+     reader nudges up and down. Reduced motion jumps straight to the moment. */
+  var REST = [0, 0.065, 0.088, 0.115, 0.15, 0.182, 0.212, 0.242, 0.272, 0.298, 0.33, 0.455, 0.485, 0.515, 0.5425, 0.5775, 0.63, 0.685, 0.7275, 0.7625, 0.79, 1];
+  var N = REST.length, step = 0, t = 0, last = 0;
+  var replay = R.getElementById('replay'), next = R.getElementById('next'), count = R.getElementById('count');
   function layout() { act.style.height = span * 100 + 'vh'; }
-  if (replay) replay.addEventListener('click', function () {
-    t = 0;
-    var top = scrollY + act.getBoundingClientRect().top;
-    if (Math.abs(scrollY - top) > 2) scrollTo({ top: top, behavior: reduce ? 'auto' : 'smooth' });
-  });
+  function goTo(i) {
+    var r = act.getBoundingClientRect(), travel = Math.max(r.height - innerHeight, 1);
+    scrollTo({ top: Math.round(scrollY + r.top + travel * i / (N - 1)), behavior: reduce ? 'auto' : 'smooth' });
+  }
+  if (replay) replay.addEventListener('click', function () { goTo(0); });
+  if (next) next.addEventListener('click', function () { goTo(Math.min(step + 1, N - 1)); });
   function draw(now) {
     var r = act.getBoundingClientRect(), travel = Math.max(r.height - innerHeight, 1);
     var p = clamp01(-r.top / travel), dt = last ? Math.min((now - last) / 1000, 0.1) : 0;
     last = now;
-    var seen = Math.min(r.bottom, innerHeight) - Math.max(r.top, 0) > innerHeight * 0.5;
-    if (reduce) t = p;
-    else if (seen && !document.hidden && t < 1) t = Math.min(1, t + Math.min(Math.max(1 / PLAY, (p - t) * 3), FAST) * dt);
-    act.classList.toggle('done', t >= 1);
+    var at = p * (N - 1);
+    if (Math.abs(at - step) > 0.55) step = Math.max(0, Math.min(N - 1, Math.round(at)));
+    var goal = REST[step], d = goal - t;
+    if (reduce || Math.abs(d) < 0.0005) t = goal;
+    else { var v = Math.min(Math.max(Math.abs(d) * 3.2, 0.03), 0.5) * dt; t += Math.abs(d) <= v ? d : (d > 0 ? v : -v); }
+    if (count && count.textContent !== (step + 1) + ' / ' + N) count.textContent = (step + 1) + ' / ' + N;
+    act.classList.toggle('done', step === N - 1);
+    act.classList.toggle('first', step === 0);
     act.style.setProperty('--sc-t', t.toFixed(4));
     p = t;
     act.style.setProperty('--sc-p', p.toFixed(4));
