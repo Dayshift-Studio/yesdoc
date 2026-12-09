@@ -422,3 +422,26 @@ a { color: inherit; }
 @media (min-width: 1680px) and (min-height: 960px) {
   .closing { top: calc(clamp(5.5rem, 13vh, 8rem) + clamp(6rem, 6.4vw, 9rem) + 1.8rem); }
 }
+
+/* v13: the reader scrolls the story, one moment per step. The pill bottom
+   right counts the moments and has a Next button; at the very start a
+   prompt in the middle says to scroll. */
+.hint { font-size: .9rem; padding: .45rem .45rem .45rem 1rem; gap: .8rem; }
+.hint .count { font: 600 .85rem var(--sc-font-text); font-variant-numeric: tabular-nums; color: #e9e4da; min-width: 3.4em; }
+.hint .go { font: 650 .85rem var(--sc-font-text); color: #1b1b1a; background: var(--sc-accent, #ffe45c); border: 0; border-radius: 999px; padding: .45rem .95rem; cursor: pointer; }
+.hint .go:hover { filter: brightness(.95); }
+.done .hint .go, .done .hint .count { display: none; }
+.start { position: absolute; z-index: 31; left: 50%; bottom: clamp(1.6rem, 6vh, 3.2rem); translate: -50% 0; display: flex; align-items: center; gap: .8rem; padding: .7rem 1.3rem .7rem 1rem; border-radius: 999px; background: rgb(24 23 21 / .78); backdrop-filter: blur(8px); color: #fff; font: 600 1.05rem var(--sc-font-text); opacity: 0; transition: opacity 300ms ease; pointer-events: none; }
+.first .start { opacity: 1; }
+.start .mouse { width: 1.2rem; height: 1.9rem; border: 2px solid #fff; border-radius: 1rem; position: relative; }
+.start .mouse i { position: absolute; left: 50%; top: .3rem; width: 3px; height: .45rem; margin-left: -1.5px; border-radius: 2px; background: #fff; animation: wheel 1.4s ease-in-out infinite; }
+@keyframes wheel { 0% { transform: translateY(0); opacity: 1; } 70% { transform: translateY(.55rem); opacity: 0; } 100% { transform: translateY(0); opacity: 0; } }
+.first .hint { opacity: 0; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .start .mouse i { animation: none; } }
+@media (max-width: 760px) { .start { bottom: auto; top: 46svh; font-size: .95rem; } }
+.start { white-space: nowrap; }
+@media (max-width: 760px) {
+  .pops { bottom: 4.4rem; }
+  .hint { padding-left: .8rem; }
+  .hint .run { width: 2.6rem; }
+}

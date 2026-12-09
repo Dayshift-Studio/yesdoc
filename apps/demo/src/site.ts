@@ -157,10 +157,11 @@ function storySection(facts: SiteFacts): Html {
     ? html`<a class="cta" href="/try?example=photography-booking">Send yourself one</a>`
     : html`<a class="cta" href="/business">Sign in to send one</a>`;
   return html`<div class="story"><template shadowrootmode="open"><link rel="stylesheet" href="/static/story.css">
-<section class="split" id="split" data-sc-act="pin" data-sc-span="3">
+<section class="split" id="split" data-sc-act="pin" data-sc-span="10">
   <div class="sc-stage stage" data-sc-stage>
     <header class="bar"><a class="mark" href="/" aria-label="YesDoc home">YesDoc</a><a class="in" href="/business">Sign in</a></header>
-    <div class="hint"><span class="run" aria-hidden="true"><b></b></span><span class="say" aria-hidden="true">Scroll to skip ahead</span><button type="button" id="replay" class="replay">Watch again</button></div>
+    <div class="start" aria-hidden="true"><span class="mouse"><i></i></span>Scroll to play the story</div>
+    <div class="hint"><span class="run" aria-hidden="true"><b></b></span><span class="count" id="count" aria-hidden="true">1 / 22</span><button type="button" id="next" class="go">Next <span aria-hidden="true">&darr;</span></button><button type="button" id="replay" class="replay">Watch again</button></div>
 
     
     <div class="side back" aria-label="The old way">
@@ -174,11 +175,11 @@ function storySection(facts: SiteFacts): Html {
         <h1>Less back and forth.</h1>
         <div class="beat-copy">
           <p data-sc-cue="0 0.04 0 0.015">It starts with a PDF.</p>
-          <p data-sc-cue="0.04 0.095">A question comes by email.</p>
-          <p data-sc-cue="0.095 0.125">Answer it, send the PDF to sign.</p>
-          <p data-sc-cue="0.125 0.22">One price changes. Cancel it, fix the PDF, send it again.</p>
-          <p data-sc-cue="0.22 0.28">Then chase the signature.</p>
-          <p data-sc-cue="0.28 0.35">Signed. One more thing means another document.</p>
+          <p data-sc-cue="0.045 0.1 0.2 0.15">A question comes by email.</p>
+          <p data-sc-cue="0.1 0.13 0.2 0.2">Answer it, send the PDF to sign.</p>
+          <p data-sc-cue="0.13 0.225 0.1 0.1">One price changes. Cancel it, fix the PDF, send it again.</p>
+          <p data-sc-cue="0.225 0.285 0.15 0.15">Then chase the signature.</p>
+          <p data-sc-cue="0.285 0.35 0.15 0.15">Signed. One more thing means another document.</p>
         </div>
       </div>
       <div class="float pdf-float">
@@ -241,13 +242,13 @@ function storySection(facts: SiteFacts): Html {
       <div class="wash"></div>
       <div class="inner">
         <div class="copy">
-          <h2 class="big" data-sc-cue="0.42">More yes.</h2>
+          <h2 class="big" data-sc-cue="0.41 1.01 0.07 0">More yes.</h2>
           <div class="beat-copy yb">
             <p data-sc-cue="0.43 0.5 0.02 0.015">Same booking. One link.</p>
-            <p data-sc-cue="0.5 0.555">Questions stay on the line they’re about.</p>
-            <p data-sc-cue="0.555 0.64">Approve the price beside the price.</p>
-            <p data-sc-cue="0.64 0.705">They sign on the page.</p>
-            <p data-sc-cue="0.705 0.85">Changes after signing land on the same agreement.</p>
+            <p data-sc-cue="0.5 0.555 0.08 0.08">Questions stay on the line they’re about.</p>
+            <p data-sc-cue="0.555 0.64 0.08 0.08">Approve the price beside the price.</p>
+            <p data-sc-cue="0.64 0.705 0.08 0.08">They sign on the page.</p>
+            <p data-sc-cue="0.705 0.85 0.08 0.08">Changes after signing land on the same agreement.</p>
           </div>
           
         </div>
