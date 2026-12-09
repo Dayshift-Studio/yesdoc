@@ -146,6 +146,158 @@ function livingDocument(host: string): Html {
   </div>`;
 }
 
+/** The opening story: one wedding booking told twice. First the PDF way (a
+ * pile of PDFs, emails, texts and e-sign notices), then a line slides across
+ * and the same moments happen on one YesDoc link. It sits in a declarative
+ * shadow root so its styles (/static/story.css) and the site's never meet;
+ * /static/story.js plays it from the scroll position. Pictures are
+ * /static/story-*.webp. */
+function storySection(facts: SiteFacts): Html {
+  const cta = facts.openSend
+    ? html`<a class="cta" href="/try?example=photography-booking">Send yourself one</a>`
+    : html`<a class="cta" href="/business">Sign in to send one</a>`;
+  return html`<div class="story"><template shadowrootmode="open"><link rel="stylesheet" href="/static/story.css">
+<section class="split" id="split" data-sc-act="pin" data-sc-span="14">
+  <div class="sc-stage stage" data-sc-stage>
+    <header class="bar"><a class="mark" href="/" aria-label="YesDoc home">YesDoc</a><a class="in" href="/business">Sign in</a></header>
+
+    
+    <div class="side back" aria-label="The old way">
+      <img class="plate" data-plate="0" src="/static/storyleftplate.webp" alt="" data-sc-parallax="-1.2">
+      <img class="plate dim" data-plate="1" src="/static/storyinbox.webp" alt="">
+      <img class="plate dim" data-plate="2" src="/static/storyredline.webp" alt="">
+      <img class="plate dim" data-plate="3" src="/static/storyscan.webp" alt="">
+      <img class="fore" src="/static/storyleftfore.webp" alt="" data-sc-parallax="1.8">
+      <div class="shade"></div>
+      <div class="copy">
+        <h1>Less back and forth.</h1>
+        <div class="beat-copy">
+          <p data-sc-cue="0 0.04 0 0.015">It starts with a PDF.</p>
+          <p data-sc-cue="0.04 0.12">The question comes by email.</p>
+          <p data-sc-cue="0.12 0.215">One price changes. Cancel it, fix the PDF, send it again.</p>
+          <p data-sc-cue="0.215 0.275">Then chase the signature.</p>
+          <p data-sc-cue="0.275 0.35">Signed. One more thing means another document.</p>
+        </div>
+      </div>
+      <div class="float pdf-float">
+        <span class="tag pdfname" id="file">Booking.pdf</span>
+        <div class="stack"><div class="ghost" data-a="0.19"><div class="pdfbar"><span>Booking.pdf</span><span>Voided</span></div><div class="gpage"><b></b><i></i><i></i><i class="s"></i><i></i><i></i><i class="s"></i><i></i><i></i><i class="s"></i></div><em>VOID</em></div><article class="pdf" id="pdf" aria-label="A traditional PDF agreement">
+          <div class="pdfbar"><span id="pdfbar">Booking.pdf</span><span>Page 1 of 6</span></div>
+          <div class="envbar">Please review and sign <b>Sign here</b></div>
+          <div class="page">
+            <p class="pt">WEDDING PHOTOGRAPHY AGREEMENT</p>
+            <p class="pp">This Agreement is made between Half Light Photo ("Photographer") and Alex Kim and Jordan Kim ("Client") for photography services on the Event Date set out in Schedule A.</p>
+            <p class="ph">1. Coverage</p>
+            <p class="pp">Client selects one package by initialling below:</p>
+            <p class="pk"><span class="box"></span>Half day, 4 hours ............ $2,200 <span class="ini">____</span></p>
+            <p class="pk full"><span class="box"></span>Full day, 8 hours ............ $3,800 <span class="ini">____</span></p>
+            <p class="ph">2. Additional services</p>
+            <p class="pk second">Second photographer ............ <span class="price" id="pprice">$600</span></p>
+            <p class="pp">3. Cancellation. Client may cancel up to 60 days before the Event Date for a full refund of the deposit, see clause 9.4.</p>
+            <p class="pk tot">Total due: <span id="ptotal">$__________</span></p>
+            <div class="sigrow"><span class="sigline"><span class="sigink">Alex Kim</span></span><span class="flag">Sign</span></div>
+            <p class="pp small">Client signature &nbsp;&nbsp;&nbsp;&nbsp; Date</p>
+          </div>
+          <div class="stamp">VOID</div>
+          <div class="co">Change order #1<br><span>Add engagement session, $450</span></div>
+        </article>
+        <article class="pdf cosheet" id="cosheet" aria-hidden="true">
+          <div class="pdfbar"><span>Engagement_Addendum.pdf</span><span>Page 1 of 2</span></div>
+          <div class="envbar on">Please review and sign <b>Sign here</b></div>
+          <div class="page">
+            <p class="pt">ADDENDUM: ENGAGEMENT SESSION</p>
+            <p class="pp">Amends the Wedding Photography Agreement dated February 15 between Half Light Photo and Alex Kim and Jordan Kim.</p>
+            <p class="ph">1. Added services</p>
+            <p class="pk add">Engagement session ............ $450</p>
+            <p class="ph">2. Revised total</p>
+            <p class="pk">$4,350 + $450 = $4,800</p>
+            <p class="pp">All other terms of the Agreement remain unchanged.</p>
+            <div class="sigrow"><span class="sigline"></span><span class="flag on">Sign</span></div>
+            <p class="pp small">Client signature &nbsp;&nbsp;&nbsp;&nbsp; Date</p>
+          </div>
+        </article>
+        </div>
+      </div>
+      <div class="hint" aria-hidden="true"><i></i>Scroll to watch one booking</div>
+      <div class="pops" aria-hidden="true">
+        <div class="pop mail" data-a="0.04" data-b="0.085"><div class="pt"><i></i><span>Mail</span><em>now</em></div><b>Alex Kim</b><p>Quick question: does the full day cover getting-ready photos?</p></div>
+        <div class="pop out" data-a="0.065" data-b="0.1"><div class="pt"><i></i><span>Mail</span><em>now</em></div><b>Half Light Photo</b><p>Yes! I’ll be there at 10. Sending it over to sign.</p></div>
+        <div class="pop sign" data-a="0.09" data-b="0.13"><div class="pt"><i></i><span>eSign</span><em>now</em></div><b>Half Light Photo sent you Booking.pdf to sign</b></div>
+        <div class="pop msg" data-a="0.12" data-b="0.17"><div class="pt"><i></i><span>Messages</span><em>now</em></div><b>Jordan Kim</b><p>Any chance we could do $550 for the second photographer?</p></div>
+        <div class="pop void" data-a="0.165" data-b="0.2"><div class="pt"><i></i><span>eSign</span><em>now</em></div><b>Voided: Booking.pdf</b><p>Canceled by the sender.</p></div>
+        <div class="pop sign" data-a="0.195" data-b="0.225"><div class="pt"><i></i><span>eSign</span><em>now</em></div><b>Half Light Photo sent you Booking-revised.pdf to sign</b></div>
+        <div class="pop sign" data-a="0.22" data-b="0.252"><div class="pt"><i></i><span>eSign</span><em>now</em></div><b>Reminder: Booking-revised.pdf is waiting for your signature</b></div>
+        <div class="pop done" data-a="0.25" data-b="0.28"><div class="pt"><i></i><span>eSign</span><em>now</em></div><b>Completed: Booking-revised.pdf</b><p>Everyone has signed.</p></div>
+        <div class="pop mail" data-a="0.275" data-b="0.315"><div class="pt"><i></i><span>Mail</span><em>now</em></div><b>Alex Kim</b><p>One more thing: can we add the engagement session?</p></div>
+        <div class="pop sign" data-a="0.305" data-b="0.35"><div class="pt"><i></i><span>eSign</span><em>now</em></div><b>Half Light Photo sent you Engagement_Addendum.pdf to sign</b></div>
+      </div>
+      <div class="chips" aria-hidden="true">
+        <span class="chip" data-sc-cue="0 0.35 0.015 0.02">Booking.pdf</span>
+        <span class="chip mail" data-sc-cue="0.065 0.35 0.015 0.02">Re: getting-ready photos?</span>
+        <span class="chip env" data-sc-cue="0.085 0.35 0.015 0.02">Please sign: Wedding booking</span>
+        <span class="chip mail" data-sc-cue="0.11 0.35 0.015 0.02">Re: Re: second photographer at $550?</span>
+        <span class="chip void" data-sc-cue="0.16 0.35 0.015 0.02">Envelope voided: price changed</span>
+        <span class="chip env" data-sc-cue="0.185 0.35 0.015 0.02">Please sign: Wedding booking (corrected)</span>
+        <span class="chip mail" data-sc-cue="0.215 0.35 0.015 0.02">Reminder: 1 document is waiting for your signature</span>
+        <span class="chip" data-sc-cue="0.25 0.35 0.015 0.02">Completed: Wedding_booking_corrected.pdf</span>
+        <span class="chip env" data-sc-cue="0.28 0.35 0.015 0.02">Please sign: Change order #1</span>
+      </div>
+    </div>
+
+    
+    <div class="side yes">
+      <img class="plate" src="/static/storyrightplate.webp" alt="" data-sc-parallax="-0.6">
+      <img class="plate wideplate" src="/static/storycloseplate.webp" alt="">
+      <div class="wash"></div>
+      <div class="inner">
+        <div class="copy">
+          <h2 class="big" data-sc-cue="0.42">More yes.</h2>
+          <div class="beat-copy yb">
+            <p data-sc-cue="0.43 0.5 0.02 0.015">Same booking. One link.</p>
+            <p data-sc-cue="0.5 0.555">Questions stay on the line they’re about.</p>
+            <p data-sc-cue="0.555 0.64">Approve the price beside the price.</p>
+            <p data-sc-cue="0.64 0.705">They sign on the page.</p>
+            <p data-sc-cue="0.705 0.85">Changes after signing land on the same agreement.</p>
+          </div>
+          
+        </div>
+        <div class="float yes-float"><div class="cursor" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 2l15 9.5-6.6 1.3L16 20l-3 1.4-3.6-7.3L4 18.5z"/></svg><span class="who"></span></div>
+        <span class="tag link">yesdoc.app/d/<b>kim-wedding</b></span>
+        <div class="doc-wrap">
+          <article class="doc" id="doc" aria-label="Example agreement">
+            <header>Half Light Photo <span>Booking</span></header>
+            <div class="body">
+              <h3>Wedding photography booking</h3>
+              <p class="for">for Alex and Jordan Kim</p>
+              <div class="lbl">Coverage</div>
+              <div class="row" data-on="1"><span><i class="tick"></i>Half day, 4 hours</span><span class="amt">$2,200</span></div>
+              <div class="row full" data-on="2"><span><i class="tick"></i>Full day, 8 hours</span><span class="amt">$3,800</span><span class="mn"><p class="nt ask" data-a="1" data-b="4"><q>Alex</q> Does the full day cover getting-ready photos?</p><p class="nt re" data-a="2" data-b="4"><q>Half Light</q> Yes! I’ll be there at 10.</p><p class="nt ok" data-a="4">Getting-ready from 10am</p></span></div>
+              <div class="lbl">Extras</div>
+              <div class="row box was" data-on="1"><span><i class="tick"></i>Second photographer</span><span class="amt"><span class="new">$550 </span><span class="old">$600</span></span><span class="mn"><p class="nt ask" data-a="4" data-b="5"><q>Jordan</q> Any chance we could do $550? <u>Accept $550</u></p><p class="nt ok" data-a="5">$550 accepted</p></span></div>
+              <div class="added"><div class="row box on"><span><i class="tick"></i><span>Engagement session</span></span><span class="amt">$450</span><span class="mn"><p class="nt ask" data-a="7" data-b="8"><q>Alex</q> Can we add the engagement session? <u>Approve $450</u></p><p class="nt ask" data-a="8" data-b="9">Alex approved <u>Countersign</u></p><p class="nt ok" data-a="9">Agreed by both, Mar 3</p></span></div></div>
+              <p class="terms">Saturday, June 12, 2027. Cancel up to 60 days before for a full refund of the deposit.</p>
+              <div class="total"><span>Total</span><span><span class="t-old">$4,400</span><span class="t-new">Pick a coverage</span></span></div>
+              <div class="sign"><div class="line"><span class="ink">Alex Kim</span></div><button type="button" tabindex="-1"><span class="b1">Sign</span><span class="b2">Signed Feb 15</span></button><span class="mn"><p class="nt ok" data-a="6">Signed by Alex, Feb 15</p></span></div>
+              <div class="next"><span>Next: deposit, due Mar 1</span><b>$1,200</b></div>
+            </div>
+          </article>
+        </div>
+        </div>
+        <div class="closing" data-sc-cue="0.8 1.01 0.03 0">
+          <p>Send it from here, or from any AI or agent you already use. The same link carries the change orders, the invoice and what's due next.</p>
+          ${cta}<a class="alt" href="#start">Start with your AI</a>
+        </div>
+      </div>
+    </div>
+
+    
+    <div class="divider" aria-hidden="true">
+    </div>
+  </div>
+</section>
+</template></div>`;
+}
+
 /** The hero: the same card Claude and ChatGPT draw, run here with a sample booking (tour.ts). */
 function tourSection(host: string): Html {
   return html`<div class="tour">
@@ -236,7 +388,7 @@ function chatSection({ connector, publicUrl, connectorUrl = publicUrl }: SiteFac
             <li><span>Website design and build</span><span>$4,800.00</span></li>
             <li><span>No care plan <i>one of Care plan</i></span><span>$0.00</span></li>
             <li><span>Care plan, first year <i>one of Care plan</i></span><span>$1,800.00</span></li>
-            <li><span>Team photo shoot <i>optional</i></span><span>$650.00</span></li>
+            <li><span>Team photo shoot <i>optional</i></span><span>$600.00</span></li>
           </ul>
           <p class="preview-foot"><span>Total as it starts <b>$5,040.00</b></span><span class="fake-button">Review and send</span></p>
         </div>
@@ -472,6 +624,7 @@ export function sitePage(facts: SiteFacts): string {
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="preload" href="/static/bricolage.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/site.css">
+<link rel="preload" href="/static/story.css" as="style">
 <script type="application/ld+json">${new Html(JSON.stringify(data).replace(/</g, "\\u003c"))}</script>
 </head>
 <body>
@@ -481,30 +634,15 @@ ${
     : ""
 }
 <a class="skip" href="#main">Skip to the page</a>
-  <header class="top wrap">
-    <a class="brand" href="/" aria-label="YesDoc home">YesDoc</a>
-    <nav aria-label="Sections">
-      <a href="#assistant">For your business</a>
-      <a href="#reader">For your client</a>
-      <a href="#agents">For agents</a>
-      <a class="signin" href="/business">Sign in</a>
-    </nav>
-  </header>
 <main id="main">
-  <div class="hero">
-    <div class="wrap intro">
-      <h1>Less back and forth. <span>More yes.</span></h1>
-      <div class="pitch">
-        <p>Send a quote, proposal or booking in one link. Your client picks the options, sees the total and signs. You both keep a sealed PDF.</p>
-        <p class="ctas">
-          ${facts.openSend
-            ? html`<a class="cta" href="/try?example=photography-booking">Send yourself one</a><a class="chat-start" href="#start">Start with your AI</a>`
-            : html`<a class="cta" href="/business">Sign in to send one</a>`}
-        </p>
-      </div>
+${storySection(facts)}
+  <section class="section try" id="try">
+    <div class="wrap">
+      <h2>Try the same booking.</h2>
+      <p class="lede">Pick your coverage, see the total and sign it, right here.</p>
+      ${tourSection(host)}
     </div>
-    <div class="wrap">${tourSection(host)}</div>
-  </div>
+  </section>
 ${chatSection(facts)}
 ${partsSection()}
 ${notesSection()}
@@ -532,6 +670,7 @@ ${startSection(facts)}
     </nav>
   </div>
 </footer>
+<script src="/static/story.js" defer></script>
 <script type="module" src="/static/site.js"></script>
 </body>
 </html>`.text;
