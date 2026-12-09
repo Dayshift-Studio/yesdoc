@@ -360,10 +360,15 @@ a { color: inherit; }
 @media (min-width: 761px) and (max-width: 1400px) { .yes-float { width: min(44rem, 54vw); } }
 @media (min-width: 1680px) and (min-height: 960px) { .float, .pops { zoom: 1.22; } .back .copy h1 { font-size: clamp(6rem, 6.4vw, 9rem); } .yes .copy h2.big { font-size: clamp(6rem, 6.4vw, 9rem) !important; } }
 @media (min-width: 2200px) and (min-height: 1200px) { .float, .pops { zoom: 1.45; } }
-.hint { position: absolute; left: clamp(1.4rem, 4vw, 3.6rem); bottom: clamp(1.6rem, 5vh, 3rem); z-index: 4; display: flex; align-items: center; gap: .6rem; color: #e9e4da; font: 500 .9rem var(--sc-font-text); opacity: calc(1 - var(--sc-p, 0) * 40); pointer-events: none; }
-.hint i { width: 1px; height: 2.4rem; background: linear-gradient(#e9e4da, transparent); animation: drip 1.6s ease-in-out infinite; transform-origin: top; }
-@keyframes drip { 0% { transform: scaleY(0); } 50% { transform: scaleY(1); } 100% { transform: scaleY(1); opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .hint i { animation: none; } .cursor, #pdf, .ghost { transition: none !important; } }
+.hint { position: absolute; right: clamp(1.2rem, 3vw, 2.4rem); bottom: clamp(1.2rem, 4vh, 2.4rem); z-index: 31; display: flex; align-items: center; gap: .7rem; padding: .5rem .55rem .5rem .9rem; border-radius: 999px; background: rgb(24 23 21 / .72); backdrop-filter: blur(8px); color: #e9e4da; font: 500 .85rem var(--sc-font-text); }
+.hint .run { width: 4.5rem; height: 3px; border-radius: 3px; background: rgb(233 228 218 / .25); overflow: hidden; }
+.hint .run b { display: block; height: 100%; background: #e9e4da; transform-origin: left; transform: scaleX(var(--sc-t, 0)); }
+.hint .replay { font: 600 .82rem var(--sc-font-text); color: #e9e4da; background: rgb(233 228 218 / .12); border: 0; border-radius: 999px; padding: .35rem .75rem; cursor: pointer; }
+.hint .replay:hover { background: rgb(233 228 218 / .24); }
+.hint .replay { display: none; } .done .hint .replay { display: inline-block; }
+.done .hint .say, .done .hint .run { display: none; }
+.done .hint { padding-left: .55rem; }
+@media (prefers-reduced-motion: reduce) { .cursor, #pdf, .ghost { transition: none !important; } .hint .run, .hint .say { display: none; } }
 
 .envbar.on { display: flex; } .flag.on { display: inline-block; }
 
