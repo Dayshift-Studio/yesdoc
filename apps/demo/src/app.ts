@@ -223,6 +223,8 @@ export const STATIC: Record<string, string> = {
   "check.js": "text/javascript; charset=utf-8",
   "site.css": "text/css; charset=utf-8",
   "site.js": "text/javascript; charset=utf-8",
+  "story.css": "text/css; charset=utf-8",
+  "story.js": "text/javascript; charset=utf-8",
   "copy.js": "text/javascript; charset=utf-8",
   "app.css": "text/css; charset=utf-8",
   "app.js": "text/javascript; charset=utf-8",
@@ -248,6 +250,13 @@ export const BINARY: Record<string, string> = {
   "newsreader.woff2": "font/woff2",
   "instrumentsans.woff2": "font/woff2",
   "og.png": "image/png",
+  "storycloseplate.webp": "image/webp",
+  "storyinbox.webp": "image/webp",
+  "storyleftfore.webp": "image/webp",
+  "storyleftplate.webp": "image/webp",
+  "storyredline.webp": "image/webp",
+  "storyrightplate.webp": "image/webp",
+  "storyscan.webp": "image/webp",
 };
 
 /** @yesdoc/verify as the browser loads it: the same source, with the types
