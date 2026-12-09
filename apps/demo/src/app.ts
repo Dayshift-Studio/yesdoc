@@ -1232,7 +1232,7 @@ export function createApp(options: AppOptions) {
         }
       : undefined;
     const to = (draft.input.signers ?? []).map((one) => one.name).filter(Boolean).join(" and ") || undefined;
-    const status = views.draftStatus({ id: draft.id, rev: draft.rev, problems: shape.problems, proposalId: proposal?.id, framed: q.get("framed") === "1", send, to });
+    const status = views.draftStatus({ id: draft.id, rev: draft.rev, problems: shape.problems, proposalId: proposal?.id, framed: q.get("framed") === "1", send, to, total: shape.doc.parts.some((part) => part.kind === "lines") ? { cents: view.shown.totalCents, currency: shape.doc.currency } : undefined });
     const state = { docId: id, rev: draft.rev, invoices: [] } as unknown as DocState;
     show(ctx, 200, {
       title: `${shape.doc.title} (draft)`,

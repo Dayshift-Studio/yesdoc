@@ -1447,29 +1447,31 @@ export function buildPage(o: { id: string; title?: string; chat: { role: "person
   </div>`;
 }
 
-/** Above a draft's live page: that it is live, and what is left before it can go out. */
 /** Where a proposed draft stands for whoever has the page open: theirs to send now, sign in first, or already sent. */
 export type DraftSend = { proposalId: string; to: string; mine: boolean; sentDocId?: string; kind?: "new" | "revise" | "change" };
 
-export function draftStatus(o: { id: string; rev: number; problems: Problem[]; proposalId?: string; framed?: boolean; send?: DraftSend; to?: string }): Html {
+/** A draft's dock: where the signer's page has its total and Sign, the draft has its total and Send. Nothing sits above the agreement. */
+export function draftStatus(o: { id: string; rev: number; problems: Problem[]; proposalId?: string; framed?: boolean; send?: DraftSend; to?: string; total?: { cents: number; currency: string } }): Html {
   const left = o.problems.length;
-  // Inside YesDoc's own chat the bar above says all this; the section stays for draft.js to read.
+  // Inside YesDoc's own chat the bar above says all this; the dock stays for draft.js to read.
   if (o.framed) return html`<section class="live-draft" data-draft="${o.id}" data-rev="${o.rev}" hidden></section>`;
-  return html`<section class="notice info live-draft" data-draft="${o.id}" data-rev="${o.rev}" aria-live="polite">
-    <p><strong><span class="live-dot" aria-hidden="true"></span> Live draft</strong></p>
-    ${
-      o.send?.sentDocId
-        ? html`<p>Sent to ${o.send.to}. <a href="/business/d/${o.send.sentDocId}">See where it stands</a>.</p>`
-        : o.send?.mine
-          ? html`<form method="post" action="/business/proposed/${o.send.proposalId}/send" class="draft-send">
-              <p><button>${o.send.kind === "change" ? "Send the change" : o.send.kind === "revise" ? "Send the revision" : "Send it"} to ${o.send.to}</button> <a href="/business/proposed/${o.send.proposalId}">or look it over first</a></p>
-            </form>`
-          : o.proposalId
-            ? html`<p><a class="button" href="/business/proposed/${o.proposalId}">Send it${o.send ? html` to ${o.send.to}` : ""}</a> <span class="hint">You confirm your email with a code first, right here.</span></p>`
+  const to = o.send?.to ?? o.to;
+  const say = (line: Html) => html`<div class="next-say"><p>${line}</p></div>`;
+  const forWhom = to ? html`For <strong>${to}</strong>` : html``;
+  const body = o.send?.sentDocId
+    ? html`${say(html`Sent to <strong>${o.send.to}</strong>.`)}<a class="button" href="/business/d/${o.send.sentDocId}">See where it stands</a>`
+    : o.send?.mine
+      ? html`${say(html`${forWhom}. <a href="/business/proposed/${o.send.proposalId}">Look it over first</a>`)}
+          <button form="draft-send">${o.send.kind === "change" ? "Send the change" : o.send.kind === "revise" ? "Send the revision" : "Send it"}</button>
+          <form id="draft-send" method="post" action="/business/proposed/${o.send.proposalId}/send" hidden></form>`
+      : o.proposalId
+        ? html`${say(html`${forWhom}. You confirm your email with a code first.`)}<a class="button" href="/business/proposed/${o.proposalId}">Send it</a>`
         : left
-          ? html`<details><summary>${left} ${left === 1 ? "thing" : "things"} to settle before it can go out</summary><ul>${o.problems.map((p) => html`<li>${p.problem}</li>`)}</ul></details>`
-          : html`<form method="post" action="/live/${o.id}/propose" class="draft-send"><p><button>Send it${o.to ? ` to ${o.to}` : ""}</button> <span class="hint">You look it over once more, then send.</span></p></form>`
-    }
+          ? say(html`<details><summary><strong>${left} ${left === 1 ? "thing" : "things"} to settle</strong> before it can go out</summary><ul>${o.problems.map((p) => html`<li>${p.problem}</li>`)}</ul></details>`)
+          : html`${say(forWhom)}<button form="draft-send">Send it</button><form id="draft-send" method="post" action="/live/${o.id}/propose" hidden></form>`;
+  return html`<section class="next draft-next" aria-label="Send" data-draft="${o.id}" data-rev="${o.rev}" aria-live="polite">
+    ${o.total ? html`<p class="next-total"><span>Total</span> <strong>${money(o.total.cents, o.total.currency)}</strong></p>` : ""}
+    ${body}
   </section>`;
 }
 
@@ -1708,8 +1710,7 @@ export function livePage(options: {
   const todo = view.todo.length;
 
   return html`<article class="paper ${noted.some(Boolean) ? "has-notes" : ""}">
-    ${docHeader(doc, draft ? `draft, revision ${draft.rev}` : order ? `change order ${order.k}` : state.rev > 1 ? `revision ${state.rev}` : "not signed yet")}
-    ${draft?.status ?? ""}
+    ${docHeader(doc, draft ? `live draft, revision ${draft.rev}` : order ? `change order ${order.k}` : state.rev > 1 ? `revision ${state.rev}` : "not signed yet")}
     ${order || draft ? asideLinks({ notes: noted.some(Boolean), assistant: Boolean(options.assistant?.panel), plainRead: Boolean(options.plainRead), ...(options.assistant?.open ? { open: options.assistant.open } : {}) }) : ""}
     ${doc.form ? formBlock({ form: doc.form, signers: doc.signers, href: `/d/${state.docId}/form.pdf` }) : ""}
     ${
@@ -1756,6 +1757,7 @@ export function livePage(options: {
       </div>`
       }
     </form>
+    ${draft?.status ?? ""}
     ${asking ? html`<form id="ask-here" method="post" action="${asking.action}"></form>` : ""}
     ${
       options.assistant?.panel || options.plainRead
