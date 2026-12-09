@@ -316,10 +316,10 @@ test("realtor direct PDF upload flow: upload -> place & send without external AI
   const { verifyPdf } = await import("@yesdoc/verify");
   const { base, origin, cookie } = await start(t);
 
-  // /business/upload shows the Form Studio with accurate 15 MB limit and one-click sample button.
+  // /business/upload shows the Form Studio with accurate 4 MB limit (the web upload goes through Vercel, 4.5 MB at most) and one-click sample button.
   const uploadPageHtml = await (await fetch(`${base}/business/upload`, { headers: { cookie } })).text();
   assert.match(uploadPageHtml, /data-form-studio/);
-  assert.match(uploadPageHtml, /up to 15 MB, 60 pages/);
+  assert.match(uploadPageHtml, /up to 4 MB, 60 pages/);
   assert.match(uploadPageHtml, /data-upload-sample/);
 
   // One-click sample endpoint returns a 2-page listing agreement ready for the Form Studio.

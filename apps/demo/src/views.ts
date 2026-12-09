@@ -2083,7 +2083,7 @@ export function uploadPage(o: { mcpUrl?: string; senderName?: string; senderEmai
           <label class="dropzone">
             <span class="dropzone-icon" aria-hidden="true"></span>
             <strong>Choose a PDF</strong>
-            <span class="hint">or drop it here · up to 15 MB, 60 pages</span>
+            <span class="hint">or drop it here · up to 4 MB, 60 pages</span>
             <input type="file" accept="application/pdf,.pdf" required>
           </label>
           <p class="dropzone-file" data-file hidden></p>
