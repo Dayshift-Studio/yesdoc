@@ -157,9 +157,10 @@ function storySection(facts: SiteFacts): Html {
     ? html`<a class="cta" href="/try?example=photography-booking">Send yourself one</a>`
     : html`<a class="cta" href="/business">Sign in to send one</a>`;
   return html`<div class="story"><template shadowrootmode="open"><link rel="stylesheet" href="/static/story.css">
-<section class="split" id="split" data-sc-act="pin" data-sc-span="14">
+<section class="split" id="split" data-sc-act="pin" data-sc-span="3">
   <div class="sc-stage stage" data-sc-stage>
     <header class="bar"><a class="mark" href="/" aria-label="YesDoc home">YesDoc</a><a class="in" href="/business">Sign in</a></header>
+    <div class="hint"><span class="run" aria-hidden="true"><b></b></span><span class="say" aria-hidden="true">Scroll to skip ahead</span><button type="button" id="replay" class="replay">Watch again</button></div>
 
     
     <div class="side back" aria-label="The old way">
@@ -218,7 +219,6 @@ function storySection(facts: SiteFacts): Html {
         </article>
         </div>
       </div>
-      <div class="hint" aria-hidden="true"><i></i>Scroll to watch one booking</div>
       <div class="pops" aria-hidden="true">
         <div class="pop mail" data-a="0.04" data-b="0.075"><div class="pt"><i></i><span>Mail</span><em>now</em></div><b>Alex Kim</b><p>Quick question: does the full day cover getting-ready photos?</p></div>
         <div class="pop out" data-a="0.075" data-b="0.095"><div class="pt"><i></i><span>Mail</span><em>now</em></div><b>Half Light Photo</b><p>Yes! I’ll be there at 10. Sending it over to sign.</p></div>

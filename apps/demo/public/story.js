@@ -1,5 +1,5 @@
 // The front page's opening story (site.ts storySection). The section is a tall
-// track with a sticky stage; this publishes how far through it the reader is as
+// track with a sticky stage; this publishes how far the story has played as
 // --sc-p (0 to 1), fades the copy marked data-sc-cue="from to [in] [out]" and
 // drifts the data-sc-parallax pictures. The part below it plays the booking.
 // Pinned-act timing after scrollcraft by Nate Herk (MIT).
@@ -19,32 +19,28 @@
   var drift = Array.prototype.map.call(act.querySelectorAll('[data-sc-parallax]'), function (el) {
     return { el: el, rate: parseFloat(el.getAttribute('data-sc-parallax')) || 0 };
   });
-  /* Where the page comes to rest: the middle of each moment. When a scroll
-     gesture ends inside the story, the page glides on to the next moment in
-     the direction it was going, so it always stops on one thing happening
-     rather than between two. */
-  var REST = [0, 0.0575, 0.085, 0.11, 0.1425, 0.175, 0.205, 0.235, 0.265, 0.2925, 0.3275, 0.455, 0.485, 0.515, 0.5425, 0.5775, 0.63, 0.685, 0.7275, 0.7625, 0.83, 1];
+  /* The story plays on its own clock (t, 0 to 1 over PLAY seconds) while it is
+     on screen. Scrolling down through the track pulls the clock forward, at
+     most FAST per second, so a reader in a hurry skips ahead; scrolling back
+     up never rewinds it, so nothing flips back and forth. Reduced motion
+     follows the scroll position instead. */
+  var PLAY = 55, FAST = 0.14, t = 0, last = 0, replay = R.getElementById('replay');
   function layout() { act.style.height = span * 100 + 'vh'; }
-  var lastY = scrollY, dir = 0, gliding = false, idle = 0;
-  function settle() {
-    if (gliding) { gliding = false; return; }
-    var r = act.getBoundingClientRect(), travel = r.height - innerHeight;
-    if (r.top > 1 || r.bottom < innerHeight - 1 || travel <= 0) return;
-    var p = -r.top / travel, near = 14 / travel, to = null;
-    for (var i = 0; i < REST.length; i++) if (Math.abs(REST[i] - p) < near) return;
-    if (dir >= 0) { for (i = 0; i < REST.length; i++) if (REST[i] > p) { to = REST[i]; break; } }
-    else { for (i = REST.length - 1; i >= 0; i--) if (REST[i] < p) { to = REST[i]; break; } }
-    if (to === null) return;
-    gliding = true;
-    scrollTo({ top: Math.round(scrollY + r.top + to * travel), behavior: reduce ? 'auto' : 'smooth' });
-  }
-  addEventListener('scroll', function () {
-    var y = scrollY; if (y !== lastY) dir = y > lastY ? 1 : -1; lastY = y;
-    clearTimeout(idle); idle = setTimeout(settle, 160);
-  }, { passive: true });
-  function draw() {
+  if (replay) replay.addEventListener('click', function () {
+    t = 0;
+    var top = scrollY + act.getBoundingClientRect().top;
+    if (Math.abs(scrollY - top) > 2) scrollTo({ top: top, behavior: reduce ? 'auto' : 'smooth' });
+  });
+  function draw(now) {
     var r = act.getBoundingClientRect(), travel = Math.max(r.height - innerHeight, 1);
-    var p = clamp01(-r.top / travel);
+    var p = clamp01(-r.top / travel), dt = last ? Math.min((now - last) / 1000, 0.1) : 0;
+    last = now;
+    var seen = Math.min(r.bottom, innerHeight) - Math.max(r.top, 0) > innerHeight * 0.5;
+    if (reduce) t = p;
+    else if (seen && !document.hidden && t < 1) t = Math.min(1, t + Math.min(Math.max(1 / PLAY, (p - t) * 3), FAST) * dt);
+    act.classList.toggle('done', t >= 1);
+    act.style.setProperty('--sc-t', t.toFixed(4));
+    p = t;
     act.style.setProperty('--sc-p', p.toFixed(4));
     cues.forEach(function (q) {
       var vis;
@@ -59,11 +55,9 @@
     });
     if (!reduce) drift.forEach(function (d) { d.el.style.transform = 'translate3d(0,' + (d.rate * (p - 0.5) * 100).toFixed(2) + 'px,0)'; });
   }
-  var queued = false;
-  function ask() { if (!queued) { queued = true; requestAnimationFrame(function () { queued = false; draw(); }); } }
-  layout(); draw();
-  addEventListener('scroll', ask, { passive: true });
-  addEventListener('resize', function () { layout(); ask(); });
+  function frame(now) { draw(now); requestAnimationFrame(frame); }
+  layout(); requestAnimationFrame(frame);
+  addEventListener('resize', layout);
 })();
 
 /* One booking, told twice: the PDF pile on the left, the same moments on one link on the right. */
