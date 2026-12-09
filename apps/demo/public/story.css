@@ -401,3 +401,24 @@ a { color: inherit; }
 @media (min-width: 1600px) and (min-height: 900px) {
   .yes-float { zoom: var(--fz); width: calc(56vw / var(--fz)); right: calc(clamp(1.4rem, 5vw, 5rem) / var(--fz)); top: calc(clamp(5.5rem, 13vh, 8rem) / var(--fz)); }
 }
+
+/* v12: one place to look at a time (Fable's attention review, 2026-12-09).
+   One calm background for the old way; the beat line is bright and readable;
+   notifications land top right like a real one, just before the PDF reacts;
+   the e-sign chrome is neutral so the highlight is the only yellow; the end
+   puts the button under "More yes." as the only yellow on screen. */
+.back .plate:not([data-plate="0"]) { display: none; }
+.back .plate[data-plate="0"] { opacity: 1 !important; filter: brightness(.62) saturate(.75) blur(1.5px); }
+.back .fore { filter: brightness(.72) saturate(.7) drop-shadow(0 30px 40px rgb(0 0 0 / .45)); }
+.back .beat-copy p { color: #fff; text-shadow: 0 1px 2px rgb(0 0 0 / .6), 0 2px 24px rgb(0 0 0 / .7); }
+.back .copy::before { content: ""; position: absolute; z-index: -1; inset: -4rem -6rem -4rem -4rem; background: radial-gradient(closest-side, rgb(12 12 11 / .55), rgb(12 12 11 / 0)); pointer-events: none; }
+.envbar b, .flag { background: #3b3833; }
+.agreed .added .row { background: #eef6f0; }
+@media (min-width: 761px) {
+  .pops { top: calc(clamp(4.2rem, 8.5vh, 5.6rem) / var(--fz)); bottom: auto; right: calc(clamp(1rem, 2.2vw, 2rem) / var(--fz)); }
+  .closing { bottom: auto; top: calc(clamp(5.5rem, 13vh, 8rem) + clamp(3rem, 1rem + 6.2vw, 8.4rem) + 1.8rem); }
+  .done .hint { right: auto; left: clamp(1.2rem, 3vw, 2.4rem); }
+}
+@media (min-width: 1680px) and (min-height: 960px) {
+  .closing { top: calc(clamp(5.5rem, 13vh, 8rem) + clamp(6rem, 6.4vw, 9rem) + 1.8rem); }
+}

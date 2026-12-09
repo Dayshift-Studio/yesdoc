@@ -174,7 +174,8 @@ function storySection(facts: SiteFacts): Html {
         <h1>Less back and forth.</h1>
         <div class="beat-copy">
           <p data-sc-cue="0 0.04 0 0.015">It starts with a PDF.</p>
-          <p data-sc-cue="0.04 0.125">The question comes by email.</p>
+          <p data-sc-cue="0.04 0.095">A question comes by email.</p>
+          <p data-sc-cue="0.095 0.125">Answer it, send the PDF to sign.</p>
           <p data-sc-cue="0.125 0.22">One price changes. Cancel it, fix the PDF, send it again.</p>
           <p data-sc-cue="0.22 0.28">Then chase the signature.</p>
           <p data-sc-cue="0.28 0.35">Signed. One more thing means another document.</p>
@@ -273,7 +274,7 @@ function storySection(facts: SiteFacts): Html {
         </div>
         </div>
         <div class="closing" data-sc-cue="0.8 1.01 0.03 0">
-          <p>Send it from here, or from any AI or agent you already use. The same link carries the change orders, the invoice and what's due next.</p>
+          <p>Send it from here, or from any AI or agent you already use.</p>
           ${cta}<a class="alt" href="#start">Start with your AI</a>
         </div>
       </div>
