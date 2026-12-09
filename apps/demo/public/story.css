@@ -382,3 +382,22 @@ a { color: inherit; }
 .split { position: relative; }
 .mn .nt.in { animation-duration: 260ms; }
 @media (max-width: 760px) { .pops { height: 7.5rem; } }
+
+/* v11: on desktop the PDF and its notifications grow with the screen, so the
+   middle of the stage isn't empty. --fz scales them (zoom); lengths that place
+   them are divided by it so they stay where the viewport says. */
+.sc-stage { --fz: 1; }
+@media (min-width: 1200px) and (min-height: 760px) { .sc-stage { --fz: 1.2; } }
+@media (min-width: 1600px) and (min-height: 900px) { .sc-stage { --fz: 1.55; } }
+@media (min-width: 2200px) and (min-height: 1200px) { .sc-stage { --fz: 1.75; } }
+@media (min-width: 761px) {
+  .pdf-float { zoom: var(--fz); width: min(30rem, calc(42vw / var(--fz))); right: calc(clamp(1.4rem, 6vw, 7rem) / var(--fz)); top: calc(clamp(5.5rem, 13vh, 8rem) / var(--fz)); }
+  .pops { zoom: var(--fz); right: calc((clamp(1.4rem, 6vw, 7rem) + min(30rem * var(--fz), 42vw) * .42) / var(--fz)); bottom: calc(clamp(1.5rem, 6vh, 3.5rem) / var(--fz)); width: min(22rem, calc(30vw / var(--fz))); }
+}
+@media (min-width: 1200px) and (min-height: 700px) {
+  .back .copy h1 { font-size: clamp(5.4rem, 7.2vw, 11rem); }
+  .beat-copy p { font-size: clamp(1.3rem, .6rem + .9vw, 2rem); }
+}
+@media (min-width: 1600px) and (min-height: 900px) {
+  .yes-float { zoom: var(--fz); width: calc(56vw / var(--fz)); right: calc(clamp(1.4rem, 5vw, 5rem) / var(--fz)); top: calc(clamp(5.5rem, 13vh, 8rem) / var(--fz)); }
+}
