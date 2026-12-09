@@ -74,10 +74,10 @@
   function stage(list, p) { var n = 0; list.forEach(function (t, i) { if (p >= t) n = i + 1; }); return n; }
 
   /* PDF side: highlights only, no cursor */
-  var oldHl = [[0.04, '#pdf .pk.full'], [0.095, '#pdf .envbar'], [0.125, '#pdf .pk.second'], [0.16, '#pdf .envbar'], [0.19, '#pdf .pk.second'], [0.22, '#pdf .flag'], [0.25, '#pdf .sigrow'], [0.28, null], [0.305, '#cosheet .pk.add'], [0.35, null]];
+  var oldHl = [[0.052, '#pdf .pk.full'], [0.107, '#pdf .envbar'], [0.137, '#pdf .pk.second'], [0.172, '#pdf .envbar'], [0.202, '#pdf .pk.second'], [0.232, '#pdf .flag'], [0.262, '#pdf .sigrow'], [0.28, null], [0.317, '#cosheet .pk.add'], [0.35, null]];
   /* YesDoc side: highlight the line, the cursor clicks as the person named */
-  var yesHl = [[0.47, '.row.full'], [0.525, '.row.was'], [0.64, '.sign'], [0.71, '.added .row'], [0.78, '.total'], [0.86, null]];
-  var yesCur = [[0.492, '.row.full .tick', 'Alex'], [0.522, '.row.was .tick', 'Alex'], [0.578, '.was .nt.in u', 'Half Light Photo'], [0.645, '.sign button', 'Alex'], [0.73, '.added .nt.in u', 'Alex'], [0.762, '.added .nt.in u', 'Half Light Photo'], [0.86, null]];
+  var yesHl = [[0.47, '.row.full'], [0.525, '.row.was'], [0.64, '.sign'], [0.71, '.added .row'], [0.78, '.total'], [0.8, null]];
+  var yesCur = [[0.492, '.row.full .tick', 'Alex'], [0.522, '.row.was .tick', 'Alex'], [0.578, '.was .nt.in u', 'Half Light Photo'], [0.645, '.sign button', 'Alex'], [0.73, '.added .nt.in u', 'Alex'], [0.762, '.added .nt.in u', 'Half Light Photo'], [0.8, null]];
   var hlOn = {};
   function highlight(key, root, sel) {
     var el = sel && root.querySelector(sel);
@@ -118,7 +118,7 @@
     act.classList.toggle('wide', c > 0.55);
 
     /* PDF stages: 0 draft, 1 sent, 2 voided, 3 revised, 4 signed, 5 addendum on top */
-    var o = stage([0.095, 0.16, 0.19, 0.25, 0.305], p);
+    var o = stage([0.107, 0.172, 0.202, 0.262, 0.317], p);
     if (o !== lastOld) {
       var grew = o > lastOld && lastOld >= 0;
       lastOld = o;
