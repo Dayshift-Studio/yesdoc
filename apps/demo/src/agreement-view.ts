@@ -329,6 +329,11 @@ button.plain { font-weight: 500; color: inherit; background: transparent; border
 .signing.compact .pad { max-width: 340px; }
 .signing.compact .go { margin-top: 8px; }
 .busy { opacity: .6; }
+button, .card { transition: opacity .15s, border-color .15s, background-color .15s, box-shadow .15s; }
+.card:hover { border-color: var(--hand); }
+button:not([disabled]):hover { opacity: .9; }
+:focus-visible { outline: 2.5px solid var(--hand); outline-offset: 2px; border-radius: 4px; }
+.card:has(input:focus-visible) { outline: 2.5px solid var(--hand); outline-offset: 2px; }
 `;
 
 // Plain script, no build step: it runs as written inside the host's frame.
@@ -850,6 +855,7 @@ const SCRIPT = `
     canvas.width = 1000;
     canvas.height = 300;
     canvas.className = "pad";
+    canvas.tabIndex = 0;
     canvas.setAttribute("aria-label", "Draw your signature");
     var ink = canvas.getContext("2d");
     var current = null;

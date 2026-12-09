@@ -20,7 +20,7 @@ export function recordPage(o: { record: AgreementRecord; title: string; business
   const names = { business: o.business, signer: o.signer };
   const pdf = (n: number) => `${o.link}/signed/${n}.pdf`;
   return html`<article class="card record">
-    <p class="record-back"><a href="${o.link}">${o.title}</a></p>
+    <p class="record-back"><a href="${o.link}">← ${o.title}</a></p>
     <h1>The record</h1>
     <p class="record-lede">Every step on this agreement, in order, and who took it. Each line is chained to the one before, so none can be changed or left out without it showing.</p>
     ${

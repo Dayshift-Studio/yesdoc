@@ -46,13 +46,13 @@ export function paragraphs(text: string | undefined): Html {
     .map((p) => html`<p>${p.split("\n").map((line, i) => (i ? html`<br>${line}` : line))}</p>`)}`;
 }
 
-/** "Dec 1, 2026, 6:00 PM UTC": times are shown in UTC and say so. */
+/** "Dec 1, 2026, 6:00 PM UTC": shown in UTC without JS, and converted to local time by local-time.js / app.js. */
 export function when(iso: string): Html {
   const date = new Date(iso);
   const text = Number.isNaN(date.getTime())
     ? iso
     : `${date.toLocaleString("en-CA", { timeZone: "UTC", dateStyle: "medium", timeStyle: "short" })} UTC`;
-  return html`<time datetime="${iso}">${text}</time>`;
+  return html`<time datetime="${iso}" data-local>${text}</time>`;
 }
 
 export type PageOptions = {
@@ -98,9 +98,10 @@ function appShell(options: PageOptions): Html {
     (one) => html`<a href="${one.href}"${one.match(path) ? html` aria-current="page"` : ""}>${icon(one.icon)}<span>${one.label}</span></a>`,
   );
   const who = options.who ?? "Account";
+  const initial = (options.who ?? "Y").trim().charAt(0).toUpperCase();
   const here = path.startsWith("/business/account");
   const account = (cls: string) =>
-    html`<a class="${cls}" href="/business/account"${here ? html` aria-current="page"` : ""}><span class="acct-avatar" aria-hidden="true">${who.charAt(0).toUpperCase()}</span><span class="acct-name"><strong>${who}</strong><span>Account and your AI</span></span></a>`;
+    html`<a class="${cls}" href="/business/account"${here ? html` aria-current="page"` : ""}><span class="acct-avatar" aria-hidden="true">${initial}</span><span class="acct-name"><strong>${who}</strong><span>Account and your AI</span></span></a>`;
   return html`<div class="app">
   <aside class="app-side" aria-label="YesDoc">
     <div class="app-side-top">
@@ -132,7 +133,8 @@ export function page(options: PageOptions): string {
   if (options.brand && options.side === "signer") options = { ...options, body: sheeted(options.body) };
   const app = options.side === "business" && !options.bare;
   const shell = app && options.signedIn;
-  const nav = html`<nav><a href="/check">Check a PDF</a></nav>`;
+  const onCheck = options.path === "/check";
+  const nav = onCheck ? html`<nav><a href="/business">Sign in</a></nav>` : html`<nav><a href="/check">Check a PDF</a></nav>`;
   return html`<!doctype html>
 <html lang="en">
 <head>
@@ -157,7 +159,7 @@ ${
     : ""
 }
 ${shell ? appShell(options) : options.bare || (options.brand && options.side === "signer") ? "" : html`<header class="top">
-  <a class="brand" href="${options.side === "business" ? "/business" : "/"}" aria-label="YesDoc home">YesDoc</a>
+  <a class="brand" href="${options.side === "business" && options.signedIn ? "/business" : "/"}" aria-label="YesDoc home">YesDoc</a>
   ${options.side === "signer" ? "" : nav}
 </header>`}
 ${shell ? "" : html`<main class="${options.wide ? "wide" : ""}">
@@ -165,7 +167,7 @@ ${options.body}
 </main>`}
 ${options.bare || shell ? "" : html`<footer class="foot">
   ${options.brand && options.side === "signer" ? html`<p class="by"><a class="brand" href="/" aria-label="Sent with YesDoc"><span>Sent with</span> YesDoc</a></p>` : ""}
-  <p>Sealed PDFs are tamper-evident. <a href="/check">Check one</a> in your browser.</p>
+  <p>Sealed PDFs are tamper-evident.${onCheck ? "" : html` <a href="/check">Check one</a> in your browser.`}</p>
 </footer>`}
 ${app ? html`<script type="module" src="/static/app.js"></script>` : ""}
 ${(options.scripts ?? []).map((src) => html`<script type="module" src="${src}"></script>`)}

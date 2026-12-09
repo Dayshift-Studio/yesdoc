@@ -193,7 +193,9 @@ start?.addEventListener("input", () => {
 });
 
 const copy = document.querySelector("[data-copy]");
+let copyReset = 0;
 copy?.addEventListener("click", async () => {
+  clearTimeout(copyReset);
   const text = document.querySelector("[data-prompt]").textContent;
   try {
     await navigator.clipboard.writeText(text);
@@ -203,7 +205,7 @@ copy?.addEventListener("click", async () => {
     getSelection().selectAllChildren(document.querySelector("[data-prompt]"));
     copy.textContent = "Selected: now copy";
   }
-  setTimeout(() => (copy.textContent = "Copy the prompt"), 2500);
+  copyReset = setTimeout(() => (copy.textContent = "Copy the prompt"), 2500);
 });
 
 // The hero's agreement is the chat's own card in a frame. This page plays the

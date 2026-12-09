@@ -3,7 +3,7 @@
 // read are the pages that get sealed: the signature page is added after
 // them and the pages before it are copied as they were.
 import fontkit from "@pdf-lib/fontkit";
-import { PDFDocument, type PDFFont, type PDFPage, rgb } from "pdf-lib";
+import { LineCapStyle, PDFDocument, type PDFFont, type PDFPage, rgb } from "pdf-lib";
 
 import { money } from "./model.ts";
 import type { FrozenDoc } from "./parts.ts";
@@ -482,6 +482,50 @@ function bandText(band: [number, number, number]) {
 
 export type InkedSample = { name: string; on: string; mark: Mark; note?: string };
 
+/** Draws a pen mark smoothly with quadratic midpoint curves and round line caps. */
+export function drawSmoothMark(
+  page: PDFPage,
+  mark: Mark,
+  at: (px: number, py: number) => { x: number; y: number },
+  options: { thickness: number; color: ReturnType<typeof rgb> },
+) {
+  const { thickness, color } = options;
+  const line = (start: { x: number; y: number }, end: { x: number; y: number }) =>
+    page.drawLine({ start, end, thickness, color, lineCap: LineCapStyle.Round });
+  for (const stroke of mark) {
+    if (stroke.length === 0) continue;
+    if (stroke.length === 1) {
+      const p = at(stroke[0]![0] ?? 0, stroke[0]![1] ?? 0);
+      page.drawCircle({ ...p, size: thickness * 0.55, color });
+      continue;
+    }
+    if (stroke.length === 2) {
+      line(at(stroke[0]![0] ?? 0, stroke[0]![1] ?? 0), at(stroke[1]![0] ?? 0, stroke[1]![1] ?? 0));
+      continue;
+    }
+    const pts = stroke.map((p) => at(p[0] ?? 0, p[1] ?? 0));
+    let from = pts[0]!;
+    for (let i = 1; i < pts.length - 1; i += 1) {
+      const ctrl = pts[i]!;
+      const next = pts[i + 1]!;
+      const to = i === pts.length - 2 ? next : { x: (ctrl.x + next.x) / 2, y: (ctrl.y + next.y) / 2 };
+      const steps = 4;
+      let prev = from;
+      for (let s = 1; s <= steps; s += 1) {
+        const t = s / steps;
+        const u = 1 - t;
+        const cur = {
+          x: u * u * from.x + 2 * u * t * ctrl.x + t * t * to.x,
+          y: u * u * from.y + 2 * u * t * ctrl.y + t * t * to.y,
+        };
+        line(prev, cur);
+        prev = cur;
+      }
+      from = to;
+    }
+  }
+}
+
 function signedHere(pen: Pen, inked: InkedSample) {
   const w = 220;
   const h = 66;
@@ -489,13 +533,7 @@ function signedHere(pen: Pen, inked: InkedSample) {
   pen.y -= 18;
   const top = pen.y;
   const scale = w / 1000;
-  for (const stroke of inked.mark) {
-    for (let i = 1; i < stroke.length; i += 1) {
-      const a = stroke[i - 1]!;
-      const b = stroke[i]!;
-      pen.page.drawLine({ start: { x: MARGIN + a[0]! * scale, y: top - a[1]! * scale }, end: { x: MARGIN + b[0]! * scale, y: top - b[1]! * scale }, thickness: 1.2, color: INK });
-    }
-  }
+  drawSmoothMark(pen.page, inked.mark, (px, py) => ({ x: MARGIN + px * scale, y: top - py * scale }), { thickness: 1.2, color: INK });
   pen.y = top - h;
   pen.page.drawLine({ start: { x: MARGIN, y: pen.y }, end: { x: MARGIN + w, y: pen.y }, thickness: 0.6, color: INK });
   pen.y -= 14;
@@ -601,22 +639,7 @@ export async function addSignaturePage(shown: Uint8Array, facts: SignatureFacts)
     const top = pen.y - 6;
     pen.page.drawRectangle({ x: box.x, y: top - box.h, width: box.w, height: box.h, borderColor: RULE, borderWidth: 0.6 });
     const scale = box.w / 1000;
-    for (const stroke of one.mark) {
-      for (let i = 1; i < stroke.length; i += 1) {
-        const a = stroke[i - 1]!;
-        const b = stroke[i]!;
-        pen.page.drawLine({
-          start: { x: box.x + a[0]! * scale, y: top - a[1]! * scale },
-          end: { x: box.x + b[0]! * scale, y: top - b[1]! * scale },
-          thickness: 1.4,
-          color: INK,
-        });
-      }
-      if (stroke.length === 1) {
-        const p = stroke[0]!;
-        pen.page.drawCircle({ x: box.x + p[0]! * scale, y: top - p[1]! * scale, size: 0.8, color: INK });
-      }
-    }
+    drawSmoothMark(pen.page, one.mark, (px, py) => ({ x: box.x + px * scale, y: top - py * scale }), { thickness: 1.4, color: INK });
     pen.y = top - box.h - 14;
     fact("Confirmed by", one.proof);
     fact("Signed at", one.signedAt);

@@ -5,5 +5,5 @@ for (const time of document.querySelectorAll("time[data-local]")) {
   // This year's dates need no year.
   const year = date.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" };
   time.textContent = date.toLocaleString(undefined, { month: "short", day: "numeric", ...year, hour: "numeric", minute: "2-digit" });
-  time.title = date.toISOString();
+  time.title = `${date.toLocaleString("en-CA", { timeZone: "UTC", dateStyle: "medium", timeStyle: "short" })} UTC`;
 }

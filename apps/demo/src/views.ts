@@ -1,7 +1,7 @@
 // The page bodies. Nothing here decides anything: each function draws what
 // the handlers in app.ts hand it.
 
-import { byWords, maskEmail, money, stillToSign, type RecordActor, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
+import { byWords, maskEmail, money, stillToSign, type RecordActor, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Mark, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
 
 import { dollars, draftFields, type Fields } from "./draft-form.ts";
 import type { Proposal } from "./proposals.ts";
@@ -72,11 +72,11 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
     <h2>${next ? "What happens next" : "Everything in the schedule is done"}</h2>
     ${next ? html`<p class="due-next ${next.status}"><strong>Next:</strong> ${nextSays(next, currency)}</p>` : ""}
     <ol class="due-steps">
-      ${due.steps.map((step) => {
+      ${due.steps.map((step, index) => {
         const settled = step.status === "paid" || step.status === "done";
         const invoice = options.business && step.leftCents && options.canInvoiceCents ? Math.min(step.leftCents, options.canInvoiceCents) : 0;
         return html`<li class="due-step ${step.status}${step === next ? " due-now" : ""}">
-          <span class="due-mark" aria-hidden="true">${settled ? "✓" : ""}</span>
+          <span class="due-mark" aria-hidden="true">${settled ? "✓" : String(index + 1)}</span>
           <div class="due-what">
             <span class="due-text">${step.text}</span>
             <span class="due-when">${step.date && !settled ? html`${step.date} · ` : ""}${standingSays(step, currency)}</span>
@@ -167,6 +167,13 @@ export function billing(state: DocState, currency: string, options: { business?:
     </ol>`;
 }
 
+/** Singularizes common plural units when qty is 1 ("1 hour" instead of "1 hours"). */
+function unitWord(qty: number, unit?: string): string {
+  if (!unit) return "";
+  if (qty === 1 && /[a-rt-z]s$/i.test(unit) && !/(ss|us|is|pcs)$/i.test(unit)) return unit.slice(0, -1);
+  return unit;
+}
+
 /** One part in plain words, for the sender reading it over. */
 function readOver(part: Doc["parts"][number], currency: string): Html {
   switch (part.kind) {
@@ -182,7 +189,8 @@ function readOver(part: Doc["parts"][number], currency: string): Html {
           const kind = item.kind ?? "fixed";
           const how = kind === "optional" ? `optional, starts ${item.on ? "on" : "off"}` : kind === "choice" ? `one of "${item.group}"${item.on ? ", picked to start" : ""}` : "";
           const range = item.qtyRange ? `the reader may change the quantity from ${item.qtyRange.min} to ${item.qtyRange.max}` : "";
-          return html`<li>${item.text}: ${item.qty}${item.unit ? ` ${item.unit}` : ""} at ${money(item.unitCents, currency)}${[how, range].filter(Boolean).map((note) => html` <span class="hint">(${note})</span>`)}</li>`;
+          const unit = unitWord(item.qty, item.unit);
+          return html`<li>${item.text}: ${item.qty}${unit ? ` ${unit}` : ""} at ${money(item.unitCents, currency)}${[how, range].filter(Boolean).map((note) => html` <span class="hint">(${note})</span>`)}</li>`;
         })}</ul>`;
     case "choice":
       return html`<p>${part.ask} <span class="hint">(the reader picks one)</span></p><ul>${part.options.map((option) => html`<li>${option.text}</li>`)}</ul>`;
@@ -299,10 +307,10 @@ export function tryIt(o: { text: string; email: string; problems?: Problem[]; er
       ${
         o.ready
           ? html`<input type="hidden" name="document" value="${o.text}">`
-          : html`<label>The agreement your assistant wrote
+          : html`<label class="field"><span>The agreement your assistant wrote</span>
         <textarea name="document" rows="12" required spellcheck="false" placeholder='{ "yesdoc": 1, "title": ... }'>${o.text}</textarea></label>`
       }
-      <label>Your email
+      <label class="field"><span>Your email</span>
         <input type="email" name="email" value="${o.email}" autocomplete="email" required></label>
       <p><button>Send it to me to sign</button></p>
     </form>
@@ -551,7 +559,7 @@ export function businessList(rows: ListRow[], broken: number, waiting: WaitingRo
       waiting.length
         ? html`<section class="waiting-list" aria-labelledby="waiting-h">
             <h2 id="waiting-h"><span class="mark">Waiting for you</span> <span class="count">${waiting.length}</span></h2>
-            <p class="hint">Your AI wrote these, ready for you to read and send.</p>
+            <p class="hint">Ready for you to read and send.</p>
             <ul class="rows">
               ${waiting.map(
                 (row) => html`<li><a class="row" href="/business/proposed/${row.id}">
@@ -665,11 +673,12 @@ export function account(o: AccountView): Html {
 
 /** A document as its sender wrote it, to read before sending: what the
  * client will see and what they will be asked. */
-function preview(doc: Doc, shown: ShownDoc): Html {
+function preview(doc: Doc, shown: ShownDoc, lead: Html = html``): Html {
   const cash = (amount: number) => money(amount, doc.currency);
   const asked = (text: string) => html`<p class="asked"><span class="badge">The client answers</span> ${text}</p>`;
   return html`<article class="paper preview">
     ${docHeader(doc, `for ${doc.signers.map((signer) => signer.name).join(" and ")} to sign`)}
+    ${lead}
     ${doc.parts.map((part) => html`${onlyIf(part, doc)}${previewPart(part)}`)}
     ${
       hasLines(doc)
@@ -698,7 +707,7 @@ function preview(doc: Doc, shown: ShownDoc): Html {
                   <span class="what">
                     <span class="text">${item.text}</span>
                     <span class="detail">
-                      ${item.qty === 1 && !item.unit ? "" : html`<span>${item.qty}${item.unit ? ` ${item.unit}` : ""} at ${cash(item.unitCents)}</span>`}
+                      ${item.qty === 1 && !item.unit ? "" : html`<span>${item.qty}${item.unit ? ` ${unitWord(item.qty, item.unit)}` : ""} at ${cash(item.unitCents)}</span>`}
                       ${item.kind === "optional" ? html`<span class="badge">Optional, starts ${item.on ? "on" : "off"}</span>` : ""}
                       ${item.kind === "choice" ? html`<span class="badge">One of ${item.group}${item.on ? ", picked to start" : ""}</span>` : ""}
                       ${item.qtyRange ? html`<span class="badge">Client sets ${item.qtyRange.min} to ${item.qtyRange.max}</span>` : ""}
@@ -1053,24 +1062,47 @@ export function businessDoc(options: {
 const backArrow = html`<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M12 5 7 10l5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 /** The agreement itself on the business's page: as it starts, or as it was signed. */
-export function businessAgreement(doc: Doc, o: { shown?: ShownDoc; frozen?: FrozenDoc }): Html {
-  if (o.frozen) return html`<article class="paper agreement">${docHeader(doc, "")}${settled(o.frozen)}</article>`;
-  return o.shown ? preview(doc, o.shown) : html``;
+export function businessAgreement(
+  doc: Doc,
+  o: { shown?: ShownDoc; frozen?: FrozenDoc; formHref?: string; signed?: boolean; signedIds?: string[] },
+): Html {
+  const form = o.frozen?.form ?? doc.form;
+  const signers = o.frozen?.signers ?? doc.signers;
+  const formHtml =
+    form && o.formHref
+      ? formBlock({ form, signers, href: o.formHref, who: "business", signed: o.signed, signedIds: o.signedIds })
+      : html``;
+  if (o.frozen) return html`<article class="paper agreement">${docHeader(doc, "")}${formHtml}${settled(o.frozen)}</article>`;
+  return o.shown ? preview(doc, o.shown, formHtml) : html``;
 }
 
 // The signer's side.
 
-/** An uploaded form shown on the page: the pages themselves, with each signer's places marked. */
-export function formBlock(o: { form: NonNullable<Doc["form"]>; signers: Doc["signers"]; href: string; who?: "reader" | "business" }): Html {
+/** An uploaded form shown on the page: the pages themselves, with each signer's places marked (or stamped, once signed). */
+export function formBlock(o: { form: NonNullable<Doc["form"]>; signers: Doc["signers"]; href: string; who?: "reader" | "business"; signed?: boolean; signedIds?: string[] }): Html {
   const pages = [...new Set(o.form.places.map((place) => place.page))].sort((a, b) => a - b);
   const count = (id: string) => o.form.places.filter((place) => place.signer === id).length;
+  const doneSet = new Set(o.signedIds ?? []);
   return html`<section class="form-block" id="form">
-    <h2>${o.who === "business" ? "The form they sign" : "The form you sign"}</h2>
-    <p>${o.form.name ? html`<strong>${o.form.name}</strong>. ` : ""}This is the agreement: its own pages, unchanged. Signing puts each person's signature, initials and date where they are marked on ${pages.length === 1 ? `page ${pages[0]}` : `pages ${pages.join(", ")}`}, and adds a signing certificate at the end.</p>
-    <ul class="form-places">${o.signers.map((signer) => html`<li>${signer.name}: ${count(signer.id)} ${count(signer.id) === 1 ? "place" : "places"}</li>`)}</ul>
-    <div class="form-pages" data-form="${o.href}" aria-label="The form's pages"><noscript><p><a href="${o.href}">Open the form</a> to read it.</p></noscript></div>
-    <p><a class="button quiet" href="${o.href}" target="_blank" rel="noopener">Open the form (PDF)</a></p>
-    ${o.who === "business" ? "" : html`<p class="hint">Below, ${"in plain words"}: what the sender says the form agrees to. If the two ever differ, the form is what you sign.</p>`}
+    <h2>${o.signed ? "The signed form" : o.who === "business" ? "The form they sign" : "The form you sign"}</h2>
+    <p>${o.form.name ? html`<strong>${o.form.name}</strong>. ` : ""}${
+      o.signed
+        ? "These are the sealed pages with every signature, initial and date drawn where marked, followed by the signing certificate."
+        : doneSet.size
+          ? `Signatures already completed are stamped onto the pages below. Remaining signers' spots are still marked on ${pages.length === 1 ? `page ${pages[0]}` : `pages ${pages.join(", ")}`}.`
+          : `This is the agreement: its own pages, unchanged. Signing puts each person's signature, initials and date where they are marked on ${pages.length === 1 ? `page ${pages[0]}` : `pages ${pages.join(", ")}`}, and adds a signing certificate at the end.`
+    }</p>
+    ${
+      o.signed
+        ? ""
+        : html`<ul class="form-places">${o.signers.map(
+            (signer, i) =>
+              html`<li><span class="signer-dot c${i % 6}" aria-hidden="true"></span>${signer.name}: ${count(signer.id)} ${count(signer.id) === 1 ? "place" : "places"}${doneSet.has(signer.id) ? html` <span class="signer-done">signed</span>` : ""}</li>`,
+          )}</ul>`
+    }
+    <div class="form-pages" data-form="${o.href}" data-mark-pages="${pages.join(",")}"${o.signed ? html` data-signed="1"` : ""} aria-label="The form's pages"><noscript><p><a href="${o.href}">Open the form</a> to read it.</p></noscript></div>
+    <p><a class="button quiet" href="${o.href}" target="_blank" rel="noopener">${o.signed ? "Open the sealed PDF" : "Open the form (PDF)"}</a></p>
+    ${o.who === "business" || o.signed ? "" : html`<p class="hint">Below, ${"in plain words"}: what the sender says the form agrees to. If the two ever differ, the form is what you sign.</p>`}
   </section>`;
 }
 
@@ -1243,7 +1275,7 @@ export function buildStart(o: BuildOptions): Html {
           ? html`<form method="post" action="/business/build"><button class="way">
               <span class="way-icon type" aria-hidden="true"></span><strong>Build it here</strong><span>Type what it's for. YesDoc's own assistant builds it on the right as you go.</span>
             </button></form>`
-          : html`<a class="way" href="/business/new?form=1"><strong>Write a proposal</strong><span>Add the work, prices and client details in a form.</span></a>`
+          : html`<a class="way" href="/business/new?form=1"><span class="way-icon type" aria-hidden="true"></span><strong>Write a proposal</strong><span>Add the work, prices and client details in a form.</span></a>`
       }
     </div>
     <form method="post" action="/business/build" class="way-sample"><input type="hidden" name="sample" value="1"><button class="link">Or open the sample</button> <span class="hint">Preview a listing proposal from the client’s side.</span></form>
@@ -1398,7 +1430,7 @@ export function buildPage(o: { id: string; title?: string; chat: { role: "person
               <button aria-label="Send"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 16V4M4.5 9.5 10 4l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
             </form>
 `
-          : html`<p class="msg-error">This install has no model for the chat yet (AI_GATEWAY_API_KEY). You can still build this draft from your own AI.</p>`
+          : html`<p class="studio-notice">This install has no chat model configured yet (<code>AI_GATEWAY_API_KEY</code>). You can still build this draft from your own AI, or <a href="/business/new?form=1">write a proposal in a form</a>.</p>`
       }
     </section>
     <section class="studio-doc" aria-label="The agreement">
@@ -1505,7 +1537,7 @@ export function livePage(options: {
       return html`<span class="detail"><label>How many${item.unit ? html` ${item.unit}` : ""}
         <input type="number" name="qty.${item.id}" value="${qty}" min="${item.qtyRange.min}" max="${item.qtyRange.max}" step="1" inputmode="numeric"></label>
         <span>${item.qtyRange.min} to ${item.qtyRange.max}, ${each}</span>${wrong(`qty.${item.id}`, "")}</span>`;
-    return item.qty === 1 && !item.unit ? html`` : html`<span class="detail">${item.qty}${item.unit ? ` ${item.unit}` : ""} at ${each}</span>`;
+    return item.qty === 1 && !item.unit ? html`` : html`<span class="detail">${item.qty}${item.unit ? ` ${unitWord(item.qty, item.unit)}` : ""} at ${each}</span>`;
   };
   const allItems = doc.parts.flatMap((part) => (part.kind === "lines" ? part.items : []));
   const features = (item: Item) => (item.features?.length ? html`<ul class="features">${item.features.map((point) => html`<li>${point}</li>`)}</ul>` : html``);
@@ -1772,7 +1804,7 @@ function settled(frozen: FrozenDoc, changeHref?: string, changes: Change[] = [])
           <ul class="items">
             ${part.lines.map(
               (line) => html`<li class="item">
-                <span class="what"><span class="text">${line.text}${mark(line.id)}</span>${line.qty === 1 && !line.unit ? "" : html`<span class="detail">${line.qty}${line.unit ? ` ${line.unit}` : ""} at ${money(line.unitCents, currency)} each</span>`}${line.features?.length ? html`<ul class="features">${line.features.map((point) => html`<li>${point}</li>`)}</ul>` : ""}</span>
+                <span class="what"><span class="text">${line.text}${mark(line.id)}</span>${line.qty === 1 && !line.unit ? "" : html`<span class="detail">${line.qty}${line.unit ? ` ${unitWord(line.qty, line.unit)}` : ""} at ${money(line.unitCents, currency)} each</span>`}${line.features?.length ? html`<ul class="features">${line.features.map((point) => html`<li>${point}</li>`)}</ul>` : ""}</span>
                 <span class="amount">${money(line.cents, currency)}</span>
               </li>`,
             )}
@@ -1846,7 +1878,7 @@ export function signPage(options: {
   const order = frozen.change;
   return html`<article class="paper">
     ${docHeader(frozen, order ? `change order ${order.k}, ready to sign` : "ready to sign")}
-    ${frozen.form ? formBlock({ form: frozen.form, signers: frozen.signers, href: `/d/${id}/form.pdf` }) : ""}
+    ${frozen.form ? formBlock({ form: frozen.form, signers: frozen.signers, href: `/d/${id}/form.pdf`, signedIds: done.map((one) => one.signer) }) : ""}
     ${settled(frozen, done.length ? undefined : `/d/${id}?edit=1`, options.changes)}
     <section class="sign-here" id="sign">
       <h2>${order ? `Sign change order ${order.k}` : "Sign"}</h2>
@@ -1882,15 +1914,18 @@ export function signPage(options: {
               <form method="post" action="/d/${id}/code"><input type="hidden" name="n" value="${n}">${signer ? html`<input type="hidden" name="signer" value="${signer.id}">` : ""}<button class="link">Send a new code</button></form>
               <form method="post" action="/d/${id}/sign" id="sign-form">
                 <input type="hidden" name="challenge" value="${challengeId}">
-                <label class="field code-field"><span>Code</span><input class="code-box" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="64" required placeholder="123 456" data-code></label>
+                <label class="field code-field"><span>Code</span><input class="code-box" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="64" required ${options.error ? "" : html`autofocus `}placeholder="123 456" data-code></label>
                 <label class="field"><span>Your full name</span><input name="name" autocomplete="name" value="${options.typedName ?? ""}" maxlength="200" required></label>
                 <div class="field">
                   <span id="pad-label">Draw your signature</span>
-                  <canvas class="pad" width="1000" height="300" data-pad aria-labelledby="pad-label" aria-describedby="pad-warning" tabindex="0"></canvas>
+                  <div class="pad-wrap">
+                    <canvas class="pad" width="1000" height="300" data-pad aria-labelledby="pad-label" aria-describedby="pad-warning" tabindex="0"></canvas>
+                    <span class="pad-hint" aria-hidden="true">Sign here</span>
+                  </div>
                   <p class="problem" id="pad-warning" role="alert" hidden>Draw your signature in the box before signing.</p>
                   <input type="hidden" name="mark" value="${options.mark ?? ""}">
                   <noscript><p class="notice error">Drawing a signature needs JavaScript. Turn it on to sign.</p></noscript>
-                  <p><button type="button" class="link" data-clear>Clear and draw again</button></p>
+                  <p class="pad-actions"><button type="button" class="link" data-clear ${options.mark ? "" : html`hidden`}>Clear and draw again</button></p>
                 </div>
                 <label class="check agree"><input type="checkbox" name="agree" value="1" required> <span>${options.consent}</span></label>
                 <label class="check remember"><input type="checkbox" name="remember" value="1" checked><input type="hidden" name="remember" value="0"> <span>Remember me on this device for 30 days, so next time I sign without a code</span></label>
@@ -1903,11 +1938,14 @@ export function signPage(options: {
                 <label class="field"><span>Your full name</span><input name="name" autocomplete="name" value="${options.typedName ?? known.name}" maxlength="200" required></label>
                 <div class="field">
                   <span id="pad-label">Draw your signature</span>
-                  <canvas class="pad" width="1000" height="300" data-pad aria-labelledby="pad-label" aria-describedby="pad-warning" tabindex="0"></canvas>
+                  <div class="pad-wrap">
+                    <canvas class="pad" width="1000" height="300" data-pad aria-labelledby="pad-label" aria-describedby="pad-warning" tabindex="0"></canvas>
+                    <span class="pad-hint" aria-hidden="true">Sign here</span>
+                  </div>
                   <p class="problem" id="pad-warning" role="alert" hidden>Draw your signature in the box before signing.</p>
                   <input type="hidden" name="mark" value="${options.mark ?? ""}">
                   <noscript><p class="notice error">Drawing a signature needs JavaScript. Turn it on to sign.</p></noscript>
-                  <p><button type="button" class="link" data-clear>Clear and draw again</button></p>
+                  <p class="pad-actions"><button type="button" class="link" data-clear ${options.mark ? "" : html`hidden`}>Clear and draw again</button></p>
                 </div>
                 <label class="check agree"><input type="checkbox" name="agree" value="1" required> <span>${options.consent}</span></label>
                 <p><button>${order ? `Sign change order ${order.k}` : "Sign"}</button></p>
@@ -1933,20 +1971,52 @@ export function signPage(options: {
   </article>`;
 }
 
-export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSigned: boolean; signedBy?: string[]; asks?: Html; due?: Obligations }): Html {
+/** Smooth SVG paths for a drawn signature mark in the pad's 1000 × 300 space. */
+function signatureSvg(mark: Mark, name: string): Html {
+  const num = (v: number) => Math.round(v * 10) / 10;
+  const pt = (p: number[] | undefined): [number, number] => [p?.[0] ?? 0, p?.[1] ?? 0];
+  const d = mark
+    .map((stroke) => {
+      if (stroke.length === 0) return "";
+      const [x0, y0] = pt(stroke[0]);
+      if (stroke.length === 1) return `M${num(x0)} ${num(y0)}L${num(x0 + 1)} ${num(y0 + 1)}`;
+      if (stroke.length === 2) {
+        const [x1, y1] = pt(stroke[1]);
+        return `M${num(x0)} ${num(y0)}L${num(x1)} ${num(y1)}`;
+      }
+      const parts = [`M${num(x0)} ${num(y0)}`];
+      for (let i = 1; i < stroke.length - 1; i += 1) {
+        const [x, y] = pt(stroke[i]);
+        const [nx, ny] = pt(stroke[i + 1]);
+        parts.push(`Q${num(x)} ${num(y)} ${num((x + nx) / 2)} ${num((y + ny) / 2)}`);
+      }
+      const [lx, ly] = pt(stroke[stroke.length - 1]);
+      parts.push(`L${num(lx)} ${num(ly)}`);
+      return parts.join(" ");
+    })
+    .filter(Boolean)
+    .join(" ");
+  return html`<div class="sig sig-drawn"><svg viewBox="0 0 1000 300" preserveAspectRatio="xMinYMid meet" role="img" aria-label="Signature of ${name}"><path d="${d}" fill="none" stroke="currentColor" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div>`;
+}
+
+export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSigned: boolean; signedBy?: string[]; signatures?: { name: string; at: string; mark?: Mark }[]; asks?: Html; due?: Obligations }): Html {
   const { frozen, state } = options;
   const signed = state.signed!;
   const pdf = `/d/${state.docId}/signed/${signed.n}.pdf`;
   const head = options.justSigned ? "Signed. Thank you." : frozen.change ? `Change order ${frozen.change.k} is signed.` : "Signed";
-  const by = options.signedBy?.length ? options.signedBy : frozen.signers.map((one) => one.name);
+  const entries = options.signatures?.length
+    ? options.signatures
+    : (options.signedBy?.length ? options.signedBy : frozen.signers.map((one) => one.name)).map((name) => ({ name, at: signed.at, mark: undefined as Mark | undefined }));
+  const by = entries.map((one) => one.name);
   return html`<article class="paper">
     ${docHeader(frozen, "")}
-    <p class="signed-line"><span class="tick" aria-hidden="true"></span><strong>${head}</strong>${by.length && !options.justSigned ? html` by ${by.join(" and ")}` : ""} <span class="at">${by.length && !options.justSigned ? "· " : ""}${localWhen(signed.at)}</span>${frozen.change ? html` <span class="at">· replaces version ${frozen.change.since}</span>` : ""} <a href="${pdf}?download=1">PDF</a></p>
+    <p class="signed-line"><span class="tick" aria-hidden="true"></span><strong>${head}</strong>${by.length && !options.justSigned ? html` by ${by.join(" and ")}` : ""} <span class="at">${by.length && !options.justSigned ? "· " : ""}${localWhen(signed.at)}</span>${frozen.change ? html` <span class="at">· replaces version ${frozen.change.since}</span>` : ""} <a href="${pdf}?download=1">Download PDF</a></p>
+    ${frozen.form ? formBlock({ form: frozen.form, signers: frozen.signers, href: pdf, signed: true }) : ""}
     ${settled(frozen)}
     <section class="signed-by">
-      <div class="sig-blocks">${(options.signedBy?.length ? options.signedBy : frozen.signers.map((one) => one.name)).map(
-              (name) => html`<div class="sig-block"><p class="sig">${name}</p><p class="sig-who"><b>${name}</b><br>Signed ${localWhen(signed.at)}</p></div>`,
-            )}<div class="sig-block sent"><p class="sig"></p><p class="sig-who"><b>Sent by ${frozen.from.name}</b>${frozen.from.email ? html`<br>${frozen.from.email}` : ""}</p></div></div>
+      <div class="sig-blocks">${entries.map(
+              (entry) => html`<div class="sig-block">${entry.mark ? signatureSvg(entry.mark, entry.name) : ""}<p class="sig">${entry.name}</p><p class="sig-who"><b>${entry.name}</b><br>Signed ${localWhen(entry.at)}</p></div>`,
+            )}<div class="sig-block sent"><p class="sig-who"><b>Sent by ${frozen.from.name}</b>${frozen.from.email ? html`<br>${frozen.from.email}` : ""}</p></div></div>
       <p class="sig-pdf"><a href="${pdf}">Sealed PDF, version ${signed.n}</a> · <a href="/d/${state.docId}/record">The record</a></p>
       ${
         frozen.change
@@ -1982,7 +2052,12 @@ export function checkPage(options: { certificate: string; sealedBy: string; self
   return html`<section class="card narrow" id="check" data-certificate="${options.certificate}">
     <h1>Check a sealed PDF</h1>
     <p>Pick a PDF and your browser checks its seal. The file stays on your device: only its fingerprint (a SHA-256 hash) is sent, to ask whether ${options.sealedBy} sealed it.</p>
-    <label class="drop"><span>Choose a PDF, or drop one here</span><input type="file" accept="application/pdf,.pdf" data-file></label>
+    <label class="drop">
+      <span class="drop-icon" aria-hidden="true"></span>
+      <strong>Choose a PDF, or drop one here</strong>
+      <span class="hint">Checked locally in your browser · never uploaded</span>
+      <input type="file" accept="application/pdf,.pdf" data-file>
+    </label>
     <noscript><p class="notice error">Checking a file in your browser needs JavaScript.</p></noscript>
     <div id="result" aria-live="polite"></div>
     <details>
@@ -1994,28 +2069,31 @@ export function checkPage(options: { certificate: string; sealedBy: string; self
   </section>`;
 }
 
-/** The business uploads a PDF form for its assistant to send for signing. */
-export function uploadPage(o: { mcpUrl?: string }): Html {
+/** The business uploads a PDF form, verifies or adjusts where each person signs, and sends it directly (or hands it to their AI). */
+export function uploadPage(o: { mcpUrl?: string; senderName?: string; senderEmail?: string }): Html {
   return html`<header class="page-head">
       <div>
         <h1>Upload a form</h1>
-        <p class="sub">A PDF agreement or form you already use. It stays exactly as it is: people sign on its own pages, and a signing certificate is added at the end.</p>
+        <p class="sub">Any PDF agreement or board form you already use. Its pages stay untouched: each person signs, initials and dates right where marked, and a sealed signing certificate is added at the end.</p>
       </div>
     </header>
-    <section class="card upload-card">
-      <form data-upload>
-        <label class="dropzone">
-          <span class="dropzone-icon" aria-hidden="true"></span>
-          <strong>Choose a PDF</strong>
-          <span class="hint">or drop it here · up to 4 MB</span>
-          <input type="file" accept="application/pdf,.pdf" required>
-        </label>
-        <p class="dropzone-file" data-file hidden></p>
-        <p><button>Upload</button></p>
-      </form>
-      <div data-result aria-live="polite"></div>
-    </section>
-    <p class="hint">In ChatGPT you can attach the PDF in the chat instead, and it hands it over itself. Use this page when your AI can't.</p>`;
+    <div class="form-studio" data-form-studio data-sender-name="${o.senderName ?? ""}" data-sender-email="${o.senderEmail ?? ""}">
+      <section class="card upload-card">
+        <form data-upload>
+          <label class="dropzone">
+            <span class="dropzone-icon" aria-hidden="true"></span>
+            <strong>Choose a PDF</strong>
+            <span class="hint">or drop it here · up to 4 MB, 60 pages</span>
+            <input type="file" accept="application/pdf,.pdf" required>
+          </label>
+          <p class="dropzone-file" data-file hidden></p>
+          <p class="actions"><button>Upload and find signature spots</button><button type="button" class="quiet" data-upload-sample>Try a sample listing agreement</button></p>
+        </form>
+        <div data-result aria-live="polite"></div>
+      </section>
+      <section class="form-editor" data-editor hidden aria-label="Place signatures and send"></section>
+    </div>
+    <p class="hint">In Claude or ChatGPT you can attach the PDF in the chat instead, and it hands it over itself. Use this page to prepare and send any PDF form directly.</p>`;
 }
 
 /** Where YesDoc's plain read appears; /static/plain-read.js fills it. The same notes on both sides: only the words around them differ. */

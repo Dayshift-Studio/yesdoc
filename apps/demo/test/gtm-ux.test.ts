@@ -211,3 +211,240 @@ test("unfinished drafts appear on /business, and blocked proposals can be opened
   const buildHtml = await (await fetch(`${base}${buildPath}`, { headers: { cookie } })).text();
   assert.match(buildHtml, /Half-finished roof estimate/);
 });
+
+test("UX polish: ETag 304 on static assets, local-time on /record, singular units, signed-out home link, and check nav", async (t) => {
+  const { base, origin, cookie } = await start(t);
+
+  // Static CSS returns an ETag and answers 304 Not Modified on matching If-None-Match.
+  const firstCss = await fetch(`${base}/static/style.css`);
+  assert.equal(firstCss.status, 200);
+  const etag = firstCss.headers.get("etag");
+  assert.ok(etag, "style.css includes an ETag");
+  const cachedCss = await fetch(`${base}/static/style.css`, { headers: { "if-none-match": etag } });
+  assert.equal(cachedCss.status, 304);
+
+  // Signed-out sign-in page logo points to / instead of looping back to /business.
+  const signInHtml = await (await fetch(`${base}/business/signin`)).text();
+  assert.match(signInHtml, /<a class="brand" href="\/" aria-label="YesDoc home">YesDoc<\/a>/);
+
+  // /check avoids self-referential header/footer links and uses the polished dropzone.
+  const checkHtml = await (await fetch(`${base}/check`)).text();
+  assert.doesNotMatch(checkHtml, /<nav><a href="\/check">/);
+  assert.match(checkHtml, /class="drop-icon"/);
+
+  // /try uses .field labels and natural singular unit ("1 hour", not "1 hours").
+  const { base: openBase } = await start(t, { openSend: { sends: { add: async () => {}, byConfirm: async () => undefined, byStatus: async () => undefined, sent: async () => false, claimMail: async () => false, recordMail: async () => {}, countSince: async () => 0, clear: async () => {} } } });
+  const tryHtml = await (await fetch(`${openBase}/try?example=photography-booking`)).text();
+  assert.match(tryHtml, /<label class="field"><span>Your email<\/span>/);
+  assert.match(tryHtml, /Extra hours: 1 hour at \$350\.00/);
+  assert.doesNotMatch(tryHtml, /1 hours/);
+
+  // Create a document with a schedule and verify /record, /d/<id>, sign pad, and signed SVG signature.
+  const doc = {
+    yesdoc: 1,
+    title: "UX check quote",
+    from: { name: "Dayshift Studio", email: "hello@dayshift.example" },
+    to: { name: "Sam Rivera" },
+    date: "2026-12-09",
+    currency: "CAD",
+    signers: [{ id: "s1", name: "Sam Rivera", email: "sam@example.com" }],
+    parts: [
+      { kind: "lines", id: "work", items: [{ id: "w1", text: "Extra support", qty: 1, unit: "hours", unitCents: 15000 }] },
+      { kind: "schedule", id: "payments", steps: [{ id: "deposit", text: "Deposit", percent: 5000, due: { afterSigning: 0 } }, { id: "final", text: "Final balance", rest: true, due: { afterSigning: 30 } }] },
+    ],
+  };
+  const created = await fetch(`${base}/business/new`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin, cookie },
+    body: new URLSearchParams({ json: JSON.stringify(doc), note: "" }),
+  });
+  const docId = /\/business\/d\/([^?]+)/.exec(created.headers.get("location")!)![1]!;
+
+  const recordHtml = await (await fetch(`${base}/d/${docId}/record`)).text();
+  assert.match(recordHtml, /\/static\/local-time\.js/);
+  assert.match(recordHtml, /<time datetime="[^"]+" data-local>/);
+  assert.match(recordHtml, /← UX check quote/);
+
+  const liveHtml = await (await fetch(`${base}/d/${docId}`)).text();
+  assert.match(liveHtml, /1 hour at \$150\.00 each/);
+
+  // Freeze, request a code, check the sign pad hint, sign with strokes, and verify SVG signature + numbered steps.
+  const froze = await fetch(`${base}/d/${docId}/freeze`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin },
+    body: new URLSearchParams({ rev: "1" }),
+  });
+  assert.equal(froze.status, 303);
+  const coded = await fetch(`${base}/d/${docId}/code`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin },
+    body: new URLSearchParams({ n: "1", signer: "s1" }),
+  });
+  const signUrl = coded.headers.get("location")!;
+  const signHtml = await (await fetch(`${base}${signUrl}`)).text();
+  assert.match(signHtml, /class="pad-wrap"/);
+  assert.match(signHtml, /class="pad-hint"[^>]*>Sign here</);
+  const challenge = /name="challenge" value="([^"]+)"/.exec(signHtml)![1]!;
+  const demoCode = /class="code">([^<]+)</.exec(signHtml)![1]!;
+
+  const signedRes = await fetch(`${base}/d/${docId}/sign`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin },
+    body: new URLSearchParams({
+      challenge,
+      code: demoCode,
+      name: "Sam Rivera",
+      mark: JSON.stringify([[[40, 180], [180, 90], [340, 190], [520, 120]]]),
+      agree: "1",
+    }),
+  });
+  assert.equal(signedRes.status, 303);
+  const signedHtml = await (await fetch(`${base}${signedRes.headers.get("location")!}`)).text();
+  assert.match(signedHtml, /class="sig sig-drawn"/);
+  assert.match(signedHtml, /<svg viewBox="0 0 1000 300"[^>]*aria-label="Signature of Sam Rivera"/);
+  assert.match(signedHtml, />Download PDF<\/a>/);
+  assert.match(signedHtml, /<span class="due-mark" aria-hidden="true">1<\/span>/);
+  assert.match(signedHtml, /<span class="due-mark" aria-hidden="true">2<\/span>/);
+});
+
+test("realtor direct PDF upload flow: upload -> place & send without external AI -> sign -> inline sealed form & intact seal", async (t) => {
+  const { sampleForm } = await import("../../../packages/core/test/form-fixture.ts");
+  const { verifyPdf } = await import("@yesdoc/verify");
+  const { base, origin, cookie } = await start(t);
+
+  // /business/upload shows the Form Studio with accurate 4 MB limit (the web upload goes through Vercel, 4.5 MB at most) and one-click sample button.
+  const uploadPageHtml = await (await fetch(`${base}/business/upload`, { headers: { cookie } })).text();
+  assert.match(uploadPageHtml, /data-form-studio/);
+  assert.match(uploadPageHtml, /up to 4 MB, 60 pages/);
+  assert.match(uploadPageHtml, /data-upload-sample/);
+
+  // One-click sample endpoint returns a 2-page listing agreement ready for the Form Studio.
+  const sampleRes = await fetch(`${base}/business/upload/sample`, { method: "POST", headers: { origin, cookie } });
+  assert.equal(sampleRes.status, 200);
+  const sample = (await sampleRes.json()) as { pdf: string; pageCount: number; pages: unknown[]; spots: { kind: string; suggested?: true }[] };
+  assert.equal(sample.pageCount, 2);
+  assert.equal(sample.pages.length, 2);
+  assert.ok(sample.spots.filter((s) => s.kind === "signature" && !s.suggested).length >= 2);
+
+  // Upload a 2-page listing agreement PDF; response returns page dimensions, pdfUrl, and detected spots.
+  const original = await sampleForm();
+  const upRes = await fetch(`${base}/business/upload`, {
+    method: "POST",
+    headers: { "content-type": "application/pdf", origin, cookie },
+    body: Buffer.from(original),
+  });
+  assert.equal(upRes.status, 200);
+  const up = (await upRes.json()) as {
+    pdf: string;
+    pageCount: number;
+    pages: { page: number; width: number; height: number }[];
+    spots: { page: number; kind: string; x: number; y: number; w: number; h: number; suggested?: true }[];
+    pdfUrl: string;
+  };
+  assert.equal(up.pageCount, 2);
+  assert.equal(up.pages.length, 2);
+  assert.equal(up.pdfUrl, `/form/${up.pdf}.pdf`);
+  const sigs = up.spots.filter((s) => s.kind === "signature" && !s.suggested);
+  assert.ok(sigs.length >= 2);
+
+  // Send directly from the Form Studio with two signers.
+  const places = [
+    { signer: "s1", kind: "signature", page: sigs[0]!.page, x: sigs[0]!.x, y: sigs[0]!.y, w: sigs[0]!.w, h: sigs[0]!.h },
+    { signer: "s2", kind: "signature", page: sigs[1]!.page, x: sigs[1]!.x, y: sigs[1]!.y, w: sigs[1]!.w, h: sigs[1]!.h },
+  ];
+  const sentRes = await fetch(`${base}/business/upload/send`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin, cookie },
+    body: JSON.stringify({
+      pdf: up.pdf,
+      formName: "Exclusive Seller Listing Agreement",
+      title: "Listing agreement — 40 Sample Ave",
+      fromName: "Northwind Realty",
+      signers: [
+        { id: "s1", name: "Pat Olson", email: "pat@example.com" },
+        { id: "s2", name: "Jo Olson", email: "jo@example.com" },
+      ],
+      places,
+    }),
+  });
+  assert.equal(sentRes.status, 200);
+  const sent = (await sentRes.json()) as { ok: boolean; docId: string; url: string };
+  assert.equal(sent.ok, true);
+  assert.match(sent.url, new RegExp(`^/business/d/${sent.docId}\\?did=`));
+
+  // Business dashboard shows the uploaded form inline right after sending.
+  const bizUnsignedHtml = await (await fetch(`${base}/business/d/${sent.docId}`, { headers: { cookie } })).text();
+  assert.match(bizUnsignedHtml, /The form they sign/);
+  assert.match(bizUnsignedHtml, /\/static\/form\.js/);
+  assert.match(bizUnsignedHtml, new RegExp(`data-form="/d/${sent.docId}/form\\.pdf"`));
+
+  // Signer page shows CSP-safe color-coded signer dots and jump-to-page metadata.
+  const liveHtml = await (await fetch(`${base}/d/${sent.docId}`)).text();
+  assert.match(liveHtml, /class="signer-dot c0"/);
+  assert.doesNotMatch(liveHtml, /class="signer-dot" style=/);
+  assert.match(liveHtml, /data-mark-pages="[12](?:,2)?"/);
+
+  // Freeze and have both sellers sign; after Seller 1 signs, /form.pdf stamps Seller 1 live while keeping Seller 2 marked.
+  assert.equal(
+    (await fetch(`${base}/d/${sent.docId}/freeze`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { "content-type": "application/x-www-form-urlencoded", origin },
+      body: new URLSearchParams({ rev: "1" }),
+    })).status,
+    303,
+  );
+  for (const [idx, [id, name]] of ([["s1", "Pat Olson"], ["s2", "Jo Olson"]] as const).entries()) {
+    const coded = await fetch(`${base}/d/${sent.docId}/code`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { "content-type": "application/x-www-form-urlencoded", origin },
+      body: new URLSearchParams({ n: "1", signer: id }),
+    });
+    const signHtml = await (await fetch(`${base}${coded.headers.get("location")!}`)).text();
+    const challenge = /name="challenge" value="([^"]+)"/.exec(signHtml)![1]!;
+    const code = /class="code">([^<]+)</.exec(signHtml)![1]!;
+    const signedRes = await fetch(`${base}/d/${sent.docId}/sign`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { "content-type": "application/x-www-form-urlencoded", origin },
+      body: new URLSearchParams({
+        challenge,
+        code,
+        name,
+        mark: JSON.stringify([[[20, 170], [180, 90], [340, 180]]]),
+        agree: "1",
+      }),
+    });
+    assert.equal(signedRes.status, 303);
+
+    if (idx === 0) {
+      // Between Seller 1 and Seller 2: sign page shows Pat signed and /form.pdf stamps Pat while still marking Jo.
+      const midHtml = await (await fetch(`${base}/d/${sent.docId}`)).text();
+      assert.match(midHtml, /Pat Olson: 1 place <span class="signer-done">signed<\/span>/);
+      const midPdf = new Uint8Array(await (await fetch(`${base}/d/${sent.docId}/form.pdf`)).arrayBuffer());
+      const { readForm } = await import("@yesdoc/core");
+      const midText = (await readForm(midPdf)).pages.map((p) => p.text).join("\n");
+      assert.match(midText, /Pat Olson · signed with yesdoc/);
+      assert.match(midText, /Jo Olson signs here/);
+    }
+  }
+
+  // Signed HTML page and business dashboard both render the sealed form inline with form.js + Certificate jump metadata.
+  const signedPageHtml = await (await fetch(`${base}/d/${sent.docId}?signed=1`)).text();
+  assert.match(signedPageHtml, /The signed form/);
+  assert.match(signedPageHtml, /\/static\/form\.js/);
+  assert.match(signedPageHtml, /data-signed="1"/);
+  assert.match(signedPageHtml, new RegExp(`data-form="/d/${sent.docId}/signed/1\\.pdf"`));
+  const bizSignedHtml = await (await fetch(`${base}/business/d/${sent.docId}`, { headers: { cookie } })).text();
+  assert.match(bizSignedHtml, /The signed form/);
+  assert.match(bizSignedHtml, /\/static\/form\.js/);
+  assert.match(bizSignedHtml, /data-signed="1"/);
+  assert.match(bizSignedHtml, new RegExp(`data-form="/d/${sent.docId}/signed/1\\.pdf"`));
+  const sealedBytes = new Uint8Array(await (await fetch(`${base}/d/${sent.docId}/signed/1.pdf`)).arrayBuffer());
+  assert.equal((await verifyPdf(sealedBytes)).status, "intact");
+});
