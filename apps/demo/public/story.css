@@ -366,3 +366,14 @@ a { color: inherit; }
 @media (prefers-reduced-motion: reduce) { .hint i { animation: none; } .cursor, #pdf, .ghost { transition: none !important; } }
 
 .envbar.on { display: flex; } .flag.on { display: inline-block; }
+
+/* v10: one moment at a time. One notification on screen, cross-fading in place
+   (no reflow); story.js lets the page settle on each moment. */
+.pops { display: block; height: 8.5rem; }
+.pop, .pop.in { display: block; position: absolute; left: 0; right: 0; bottom: 0; animation: none; }
+.pop { opacity: 0; transform: translateY(14px) scale(.97); transition: opacity 220ms ease, transform 380ms cubic-bezier(.2,.9,.25,1.1); pointer-events: none; }
+.pop.in { opacity: 1; transform: none; }
+.pop.out { margin-left: 0; }
+.split { position: relative; }
+.mn .nt.in { animation-duration: 260ms; }
+@media (max-width: 760px) { .pops { height: 7.5rem; } }
