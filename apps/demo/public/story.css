@@ -445,3 +445,61 @@ a { color: inherit; }
   .hint { padding-left: .8rem; }
   .hint .run { width: 2.6rem; }
 }
+
+/* v14: hero + the agreement, with six steps that each play one moment on it
+   (Fable, Astra and Neon review, 2026-12-09). The old PDF act is gone from
+   the screen; each step names what the PDF way would have needed instead. */
+.hero2 .side.back, .hero2 .divider, .hero2 .pops, .hero2 .tag.file, .hero2 .yes .beat-copy, .hero2 .yes h2.big { display: none !important; }
+.hero2 { height: auto !important; }
+.hero2 .sc-stage { position: relative; height: auto; min-height: 100vh; min-height: 100svh; }
+.hero2 .yes .copy.hero { position: absolute; left: clamp(1.4rem, 4vw, 3.6rem); top: clamp(6rem, 15vh, 9rem); max-width: min(36rem, 38vw); z-index: 4; }
+.hero2 .yes-float { width: min(46rem, 52vw); right: clamp(1.4rem, 4vw, 4rem); top: clamp(5.5rem, 13vh, 8rem); }
+.hero h1 { font: 750 clamp(2.8rem, 1rem + 4vw, 6rem)/.95 var(--sc-font-display); letter-spacing: -.045em; margin: 0; color: var(--sc-ink, #1b1b1a); text-wrap: balance; }
+.hero h1 span { display: block; }
+.hero .sub { margin: 1.3rem 0 1.5rem; font: 450 clamp(1.08rem, .95rem + .35vw, 1.3rem)/1.45 var(--sc-font-text); color: #3c3a36; max-width: 34ch; }
+.hero .ctas { display: flex; align-items: center; gap: 1.2rem; flex-wrap: wrap; }
+.hero .alt { font: 600 1rem var(--sc-font-text); color: #1b1b1a; text-underline-offset: 4px; }
+.beats { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: 2.2rem; }
+.beats button { font: 600 .88rem var(--sc-font-text); color: #1b1b1a; background: rgb(255 255 255 / .75); border: 1px solid rgb(27 27 26 / .16); border-radius: 999px; padding: .5rem .9rem; cursor: pointer; transition: background 200ms, color 200ms; }
+.beats button:hover { background: #fff; }
+.beats button.seen { color: #5b574f; }
+.beats button.on { background: #1b1b1a; color: #fff; border-color: #1b1b1a; }
+.cap { margin-top: 1.1rem; display: grid; grid-template-columns: 1fr auto; column-gap: 1rem; align-items: start; background: rgb(255 255 255 / .72); backdrop-filter: blur(6px); border-radius: 14px; padding: .95rem 1rem .95rem 1.15rem; box-shadow: 0 0 0 1px rgb(27 27 26 / .08); }
+.cap .say { margin: 0; font: 600 1.05rem/1.4 var(--sc-font-text); color: #1b1b1a; min-height: 2.8em; }
+.cap .pdfway { grid-column: 1; margin: .35rem 0 0; font: 450 .9rem/1.35 var(--sc-font-text); color: #8a8377; }
+.cap .pdfway:empty { display: none; }
+.cap .nextbeat { grid-column: 2; grid-row: 1 / span 2; align-self: center; font: 650 .9rem var(--sc-font-text); color: #1b1b1a; background: var(--sc-accent, #ffe45c); border: 0; border-radius: 999px; padding: .6rem 1.05rem; cursor: pointer; white-space: nowrap; }
+.split:not(.started) .cap .nextbeat { animation: nudge 1.8s ease-in-out infinite; }
+@keyframes nudge { 0%, 100% { transform: none; } 50% { transform: translateX(4px); } }
+.terms { position: relative; }
+.mn .nt.aiq, .mn .nt.ai { display: none; }
+.ai-on .terms .nt.aiq { display: block; animation: popin 380ms cubic-bezier(.2,.9,.25,1.15) both; }
+.ai-says .terms .nt.ai { display: block; animation: popin 380ms cubic-bezier(.2,.9,.25,1.15) both; background: #fff; border-color: #d9d6cc; box-shadow: inset 3px 0 0 #8a8377, 0 4px 12px -6px rgb(0 0 0 / .2); }
+.terms.hl { border-radius: 6px; box-shadow: 0 0 0 2px #ffd21f; }
+@media (prefers-reduced-motion: reduce) { .split:not(.started) .cap .nextbeat { animation: none; } }
+@media (max-width: 1100px) and (min-width: 761px) { .hero2 .yes .copy.hero { max-width: 40vw; } .hero2 .yes-float { width: 54vw; } .beats button { font-size: .8rem; padding: .42rem .7rem; } }
+@media (max-width: 760px) {
+  .hero2 .stage { display: block; }
+  .hero2 .side.yes { position: relative; clip-path: none; }
+  .hero2 .yes .inner { position: relative; display: flex; flex-direction: column; gap: 1.4rem; padding: 5rem 1rem 2rem; }
+  .hero2 .yes .copy.hero { position: static; max-width: none; }
+  .hero2 .yes-float { position: relative !important; top: auto !important; left: auto; right: auto; width: auto; }
+  .hero h1 { font-size: 2.6rem; }
+  .beats { margin-top: 1.4rem; }
+}
+@media (min-width: 761px) {
+  .hero2 .yes-float { zoom: var(--fz); width: calc(52vw / var(--fz)); right: calc(clamp(1.4rem, 4vw, 4rem) / var(--fz)); top: calc(clamp(6rem, 15vh, 9rem) / var(--fz)); }
+}
+@media (max-width: 760px) {
+  .hero2 .yes .copy.hero { display: contents; }
+  .hero h1 { order: 1; } .hero .sub { order: 2; margin: 0; } .hero .ctas { order: 3; }
+  .hero2 .yes-float { order: 4; }
+  .hero .beats { order: 5; margin-top: 0; }
+  .hero .cap { order: 6; position: sticky; bottom: .8rem; z-index: 6; margin-top: 0; background: rgb(255 255 255 / .92); }
+}
+@media (max-width: 760px) {
+  .cap { padding: .7rem .8rem .7rem .95rem; }
+  .cap .say { font-size: .95rem; min-height: 0; }
+  .cap .pdfway { font-size: .8rem; }
+  .cap .nextbeat { padding: .5rem .85rem; font-size: .85rem; }
+}

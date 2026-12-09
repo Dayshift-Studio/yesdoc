@@ -19,36 +19,48 @@
   var drift = Array.prototype.map.call(act.querySelectorAll('[data-sc-parallax]'), function (el) {
     return { el: el, rate: parseFloat(el.getAttribute('data-sc-parallax')) || 0 };
   });
-  /* Scrolling moves the story one moment at a time. The track is cut into
-     equal steps; the step under the scroll position is the target, and the
-     story (t) glides to that moment's resting point at its own calm pace.
-     Scrolling inside a step changes nothing, and a step only changes once the
-     scroll is well past the line between two, so nothing flickers when the
-     reader nudges up and down. Reduced motion jumps straight to the moment. */
-  var REST = [0, 0.065, 0.088, 0.115, 0.15, 0.182, 0.212, 0.242, 0.272, 0.298, 0.33, 0.455, 0.485, 0.515, 0.5425, 0.5775, 0.63, 0.685, 0.7275, 0.7625, 0.79, 1];
-  var N = REST.length, step = 0, t = 0, last = 0;
-  var replay = R.getElementById('replay'), next = R.getElementById('next'), count = R.getElementById('count');
-  function layout() { act.style.height = span * 100 + 'vh'; }
-  function goTo(i) {
-    var r = act.getBoundingClientRect(), travel = Math.max(r.height - innerHeight, 1);
-    scrollTo({ top: Math.round(scrollY + r.top + travel * i / (N - 1)), behavior: reduce ? 'auto' : 'smooth' });
+  /* The opening is a hero with the agreement beside it. Six steps play one
+     moment each on the agreement: pressing a step (or Play / Next) glides the
+     story (t) from where that step starts to where it rests, at a pace you
+     can follow. Nothing moves until the visitor asks, and scrolling the page
+     never drives it. Reduced motion jumps straight to the result. */
+  var BEATS = [
+    { from: 0.455, to: 0.515, say: 'Alex asks a question on the line it\u2019s about. Half Light answers right there.', pdf: 'With a PDF: an email thread, separate from the document.' },
+    { from: 0.515, to: 0.5425, say: 'Alex picks the coverage and extras. The total updates as they go.', pdf: 'With a PDF: \u201cTotal due: $______\u201d.' },
+    { from: 0.5425, to: 0.63, say: 'Jordan asks for $550. Half Light accepts it beside the old price.', pdf: 'With a PDF: void it, fix it, send it again.' },
+    { from: 0.63, to: 0.685, say: 'Alex signs right on the page. You both keep a sealed PDF.', pdf: 'With a PDF: a signing request, then a reminder.' },
+    { from: 0.685, to: 0.79, say: 'Later, an engagement session is added to the same agreement. Both approve it; the first signature stands.', pdf: 'With a PDF: an addendum to sign separately.' },
+    { from: 0.79, to: 0.9, say: 'Send it from any AI or agent you use. Your client\u2019s AI can read it and note what matters. A person signs.', pdf: '' }
+  ];
+  var RATE = 0.026, beat = -1, t = BEATS[0].from, goal = t, last = 0;
+  var yesFloatEl = R.querySelector('.yes-float'), pills = act.querySelectorAll('.beats button'), say = R.getElementById('say'), pdfway = R.getElementById('pdfway'), nextb = R.getElementById('nextbeat');
+  function layout() {}
+  function play(i) {
+    if (i >= BEATS.length) i = 0;
+    var B = BEATS[i];
+    if (!(i === beat + 1 && Math.abs(t - B.from) < 0.001)) t = B.from;
+    beat = i; goal = B.to;
+    say.textContent = B.say; pdfway.textContent = B.pdf;
+    pills.forEach(function (p, k) { p.classList.toggle('on', k === i); p.classList.toggle('seen', k < i); });
+    nextb.innerHTML = i === BEATS.length - 1 ? 'Watch again <span aria-hidden="true">&#8635;</span>' : 'Next <span aria-hidden="true">&rarr;</span>';
+    act.classList.add('started');
+    if (matchMedia('(max-width: 760px)').matches) {
+      var top = yesFloatEl.getBoundingClientRect().top;
+      if (top < 40 || top > innerHeight * 0.3) scrollTo({ top: Math.round(scrollY + top - 64), behavior: reduce ? 'auto' : 'smooth' });
+    }
   }
-  if (replay) replay.addEventListener('click', function () { goTo(0); });
-  if (next) next.addEventListener('click', function () { goTo(Math.min(step + 1, N - 1)); });
+  pills.forEach(function (p) { p.addEventListener('click', function () { play(+p.getAttribute('data-beat')); }); });
+  nextb.addEventListener('click', function () { play(beat + 1); });
   function draw(now) {
-    var r = act.getBoundingClientRect(), travel = Math.max(r.height - innerHeight, 1);
-    var p = clamp01(-r.top / travel), dt = last ? Math.min((now - last) / 1000, 0.1) : 0;
+    var dt = last ? Math.min((now - last) / 1000, 0.1) : 0;
     last = now;
-    var at = p * (N - 1);
-    if (Math.abs(at - step) > 0.55) step = Math.max(0, Math.min(N - 1, Math.round(at)));
-    var goal = REST[step], d = goal - t;
+    var d = goal - t;
     if (reduce || Math.abs(d) < 0.0005) t = goal;
-    else { var v = Math.min(Math.max(Math.abs(d) * 3.2, 0.03), 0.5) * dt; t += Math.abs(d) <= v ? d : (d > 0 ? v : -v); }
-    if (count && count.textContent !== (step + 1) + ' / ' + N) count.textContent = (step + 1) + ' / ' + N;
-    act.classList.toggle('done', step === N - 1);
-    act.classList.toggle('first', step === 0);
+    else t += Math.sign(d) * Math.min(Math.abs(d), RATE * dt);
+    act.classList.toggle('ai-on', t > 0.815);
+    act.classList.toggle('ai-says', t > 0.85);
     act.style.setProperty('--sc-t', t.toFixed(4));
-    p = t;
+    var p = t;
     act.style.setProperty('--sc-p', p.toFixed(4));
     cues.forEach(function (q) {
       var vis;
@@ -64,8 +76,7 @@
     if (!reduce) drift.forEach(function (d) { d.el.style.transform = 'translate3d(0,' + (d.rate * (p - 0.5) * 100).toFixed(2) + 'px,0)'; });
   }
   function frame(now) { draw(now); requestAnimationFrame(frame); }
-  layout(); requestAnimationFrame(frame);
-  addEventListener('resize', layout);
+  requestAnimationFrame(frame);
 })();
 
 /* One booking, told twice: the PDF pile on the left, the same moments on one link on the right. */
@@ -84,7 +95,7 @@
   /* PDF side: highlights only, no cursor */
   var oldHl = [[0.052, '#pdf .pk.full'], [0.107, '#pdf .envbar'], [0.137, '#pdf .pk.second'], [0.172, '#pdf .envbar'], [0.202, '#pdf .pk.second'], [0.232, '#pdf .flag'], [0.262, '#pdf .sigrow'], [0.28, null], [0.317, '#cosheet .pk.add'], [0.35, null]];
   /* YesDoc side: highlight the line, the cursor clicks as the person named */
-  var yesHl = [[0.47, '.row.full'], [0.525, '.row.was'], [0.64, '.sign'], [0.71, '.added .row'], [0.78, '.total'], [0.8, null]];
+  var yesHl = [[0.47, '.row.full'], [0.525, '.row.was'], [0.64, '.sign'], [0.71, '.added .row'], [0.78, '.total'], [0.8, null], [0.815, '.terms']];
   var yesCur = [[0.492, '.row.full .tick', 'Alex'], [0.522, '.row.was .tick', 'Alex'], [0.578, '.was .nt.in u', 'Half Light Photo'], [0.645, '.sign button', 'Alex'], [0.73, '.added .nt.in u', 'Alex'], [0.762, '.added .nt.in u', 'Half Light Photo'], [0.8, null]];
   var hlOn = {};
   function highlight(key, root, sel) {
