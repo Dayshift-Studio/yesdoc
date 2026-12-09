@@ -570,11 +570,11 @@ dl.facts dd { margin: 0; }
 
 /* A draft being built live beside the chat: what the last edit changed glows, then settles. */
 /* One quiet line above the agreement: that it is live, and the one thing to do next. */
-.live-draft { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .8rem; margin-bottom: 1rem; padding: .45rem .8rem; font-size: .9rem; }
-.live-draft > p, .live-draft form, .live-draft details { margin: 0; }
-.live-draft form p { margin: 0; }
-.live-draft details { margin-top: .3rem; }
-.live-draft ul { margin: .3rem 0 0; padding-left: 1.2rem; }
+/* A draft's dock: total and Send where the signer's page has total and Sign. */
+.draft-next .next-say details summary { cursor: pointer; }
+.draft-next .next-say details ul { margin: .35rem 0 0; padding-left: 1.1rem; }
+.draft-next:not(:has(.next-total)) { grid-template-columns: minmax(0, 1fr) auto; }
+.draft-next:not(:has(.next-total)) .next-say { grid-column: 1; grid-row: 1; }
 .live-dot { display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; background: #2f8f5b; margin-right: .2rem; vertical-align: .05rem; animation: live-pulse 1.6s ease-in-out infinite; }
 @keyframes live-pulse { 50% { opacity: .35; } }
 .drafting li:has(> * em.changed:not(.seen)), .drafting li:has(em.changed:not(.seen)),
@@ -894,15 +894,15 @@ fieldset.ask legend { font: 500 1rem var(--sans); padding: 0; margin-bottom: .4r
 /* What is left and the button: a dock that follows along the bottom of the screen. */
 .next { position: sticky; bottom: 0; z-index: 4; margin: 2.4rem -4.5rem -4rem; padding: 1rem 4.5rem 1.1rem; border-radius: 0 0 3px 3px; background: #fff; border-top: 1px solid var(--line); box-shadow: 0 -12px 24px -20px rgba(21, 23, 28, .25); display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: .3rem 1.4rem; }
 .next-total { margin: 0; display: flex; flex-direction: column; line-height: 1.15; grid-row: span 2; }
-.next > button { grid-row: span 2; }
+.next > button, .next > .button { grid-row: span 2; }
 .paper .next .next-total span { font: 400 .78rem var(--sans); color: var(--soft); }
 .next-total strong { font: 500 1.45rem var(--serif); font-variant-numeric: tabular-nums; color: var(--hand); white-space: nowrap; }
 .next-say p { margin: 0; color: var(--soft); }
 .paper .next .next-say p { font-size: .85rem; }
 .next-say p + p { display: none; }
 .next-say strong { color: var(--ink); font-weight: 600; }
-.next button, .sign-here button:not(.link), .agree-row button { background: var(--hand); border-color: var(--hand); color: #fff; padding: .75rem 1.3rem; white-space: nowrap; }
-.next button:hover, .sign-here button:not(.link):hover { background: #1b2780; }
+.next button, .next > .button, .sign-here button:not(.link), .agree-row button { background: var(--hand); border-color: var(--hand); color: #fff; padding: .75rem 1.3rem; white-space: nowrap; }
+.next button:hover, .next > .button:hover, .sign-here button:not(.link):hover { background: #1b2780; }
 .next .aside-links { grid-column: 2; grid-row: 2; margin: -.1rem 0 0; }
 .paper .next .aside-links { font-size: .8rem; color: var(--soft); }
 .aside-links a { text-decoration: none; border-bottom: 1px solid var(--line); }
@@ -1015,8 +1015,8 @@ body.branded .paper .next {
 body.branded .paper .next > * { flex: none; height: auto; margin: 0; }
 body.branded .paper .next .next-total span { color: var(--spine-soft); }
 body.branded .paper .next .next-total strong { color: var(--on-spine); font-family: var(--brand-title); font-size: 1.9rem; letter-spacing: -.02em; }
-body.branded .paper .next button { order: 1; background: var(--on-spine); border-color: var(--on-spine); color: var(--spine); width: 100%; }
-body.branded .paper .next button:hover { background: color-mix(in srgb, var(--on-spine) 88%, var(--spine)); }
+body.branded .paper .next button, body.branded .paper .next > .button { order: 1; background: var(--on-spine); border-color: var(--on-spine); color: var(--spine); width: 100%; }
+body.branded .paper .next button:hover, body.branded .paper .next > .button:hover { background: color-mix(in srgb, var(--on-spine) 88%, var(--spine)); }
 body.branded .paper .next .next-say { order: 2; }
 body.branded .paper .next .next-say p, body.branded .paper .next .next-say strong { color: var(--spine-soft); }
 body.branded .paper .next .next-say strong { color: var(--on-spine); }
@@ -1035,7 +1035,7 @@ body.branded .paper .next .aside-links a { font-size: .85rem; color: var(--on-sp
   }
   body.branded .paper .next .next-total { grid-column: 1; grid-row: 1; }
   body.branded .paper .next .next-say { display: block; order: 0; grid-column: 1; grid-row: 2; }
-  body.branded .paper .next > button { order: 0; grid-column: 3; grid-row: 1 / span 2; width: auto; }
+  body.branded .paper .next > button, body.branded .paper .next > .button { order: 0; grid-column: 3; grid-row: 1 / span 2; width: auto; }
   body.branded .paper .next .next-total strong { font-size: 1.35rem; }
   body.branded .paper .next .aside-links { display: none; }
 }

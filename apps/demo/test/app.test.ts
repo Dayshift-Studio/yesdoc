@@ -1954,7 +1954,8 @@ test("an agreement built live beside the chat: small moves, a page that redraws,
   assert.equal(ready.structuredContent.ready, true, JSON.stringify(ready.structuredContent.stillToSettle));
   const readyPage = await get(`/live/${ready.structuredContent.draftId}`);
   assert.match(readyPage.text, new RegExp(`action="/live/${ready.structuredContent.draftId}/propose"`));
-  assert.match(readyPage.text, /Send it to Pat Kim/);
+  assert.match(readyPage.text, /For <strong>Pat Kim<\/strong>/);
+  assert.match(readyPage.text, /<button form="draft-send">Send it<\/button>/);
   const pressed = await post(`/live/${ready.structuredContent.draftId}/propose`, {});
   assert.match(pressed.headers.get("location")!, /^\/business\/proposed\//);
 
@@ -2466,7 +2467,9 @@ test("one way to build: new, the sample, a revision and a change order all start
   assert.equal(revised.structuredContent.kind, "revision");
   assert.match(revised.content[0].text, /Professional photography/);
   // The live page offers to send the revision, and sending it revises the same link, with a note of what changed.
-  assert.match((await get(`/live/${draftId}`)).text, /Send the revision to Sam Rivera/);
+  const revisePage = (await get(`/live/${draftId}`)).text;
+  assert.match(revisePage, /For <strong>Sam Rivera<\/strong>/);
+  assert.match(revisePage, />Send the revision</);
   const done = await post(`/business/proposed/${revised.structuredContent.proposalId}/send`, {}, "business");
   assert.match(done.headers.get("location")!, new RegExp(`/business/d/${docId}\\?did=revised`));
   assert.match((await get(`/d/${docId}`)).text, /Professional photography/);
