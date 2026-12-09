@@ -19,7 +19,29 @@
   var drift = Array.prototype.map.call(act.querySelectorAll('[data-sc-parallax]'), function (el) {
     return { el: el, rate: parseFloat(el.getAttribute('data-sc-parallax')) || 0 };
   });
+  /* Where the page comes to rest: the middle of each moment. When a scroll
+     gesture ends inside the story, the page glides on to the next moment in
+     the direction it was going, so it always stops on one thing happening
+     rather than between two. */
+  var REST = [0, 0.0575, 0.085, 0.11, 0.1425, 0.175, 0.205, 0.235, 0.265, 0.2925, 0.3275, 0.455, 0.485, 0.515, 0.5425, 0.5775, 0.63, 0.685, 0.7275, 0.7625, 0.83, 1];
   function layout() { act.style.height = span * 100 + 'vh'; }
+  var lastY = scrollY, dir = 0, gliding = false, idle = 0;
+  function settle() {
+    if (gliding) { gliding = false; return; }
+    var r = act.getBoundingClientRect(), travel = r.height - innerHeight;
+    if (r.top > 1 || r.bottom < innerHeight - 1 || travel <= 0) return;
+    var p = -r.top / travel, near = 14 / travel, to = null;
+    for (var i = 0; i < REST.length; i++) if (Math.abs(REST[i] - p) < near) return;
+    if (dir >= 0) { for (i = 0; i < REST.length; i++) if (REST[i] > p) { to = REST[i]; break; } }
+    else { for (i = REST.length - 1; i >= 0; i--) if (REST[i] < p) { to = REST[i]; break; } }
+    if (to === null) return;
+    gliding = true;
+    scrollTo({ top: Math.round(scrollY + r.top + to * travel), behavior: reduce ? 'auto' : 'smooth' });
+  }
+  addEventListener('scroll', function () {
+    var y = scrollY; if (y !== lastY) dir = y > lastY ? 1 : -1; lastY = y;
+    clearTimeout(idle); idle = setTimeout(settle, 160);
+  }, { passive: true });
   function draw() {
     var r = act.getBoundingClientRect(), travel = Math.max(r.height - innerHeight, 1);
     var p = clamp01(-r.top / travel);
@@ -58,7 +80,7 @@
   function stage(list, p) { var n = 0; list.forEach(function (t, i) { if (p >= t) n = i + 1; }); return n; }
 
   /* PDF side: highlights only, no cursor */
-  var oldHl = [[0.04, '#pdf .pk.full'], [0.12, '#pdf .pk.second'], [0.165, '#pdf .envbar'], [0.195, '#pdf .pk.second'], [0.22, '#pdf .flag'], [0.25, '#pdf .sigrow'], [0.305, '#cosheet .pk.add'], [0.35, null]];
+  var oldHl = [[0.04, '#pdf .pk.full'], [0.095, '#pdf .envbar'], [0.125, '#pdf .pk.second'], [0.16, '#pdf .envbar'], [0.19, '#pdf .pk.second'], [0.22, '#pdf .flag'], [0.25, '#pdf .sigrow'], [0.28, null], [0.305, '#cosheet .pk.add'], [0.35, null]];
   /* YesDoc side: highlight the line, the cursor clicks as the person named */
   var yesHl = [[0.47, '.row.full'], [0.525, '.row.was'], [0.64, '.sign'], [0.71, '.added .row'], [0.78, '.total'], [0.86, null]];
   var yesCur = [[0.492, '.row.full .tick', 'Alex'], [0.522, '.row.was .tick', 'Alex'], [0.578, '.was .nt.in u', 'Half Light Photo'], [0.645, '.sign button', 'Alex'], [0.73, '.added .nt.in u', 'Alex'], [0.762, '.added .nt.in u', 'Half Light Photo'], [0.86, null]];
@@ -102,7 +124,7 @@
     act.classList.toggle('wide', c > 0.55);
 
     /* PDF stages: 0 draft, 1 sent, 2 voided, 3 revised, 4 signed, 5 addendum on top */
-    var o = stage([0.09, 0.165, 0.195, 0.25, 0.305], p);
+    var o = stage([0.095, 0.16, 0.19, 0.25, 0.305], p);
     if (o !== lastOld) {
       var grew = o > lastOld && lastOld >= 0;
       lastOld = o;

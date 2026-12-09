@@ -173,10 +173,10 @@ function storySection(facts: SiteFacts): Html {
         <h1>Less back and forth.</h1>
         <div class="beat-copy">
           <p data-sc-cue="0 0.04 0 0.015">It starts with a PDF.</p>
-          <p data-sc-cue="0.04 0.12">The question comes by email.</p>
-          <p data-sc-cue="0.12 0.215">One price changes. Cancel it, fix the PDF, send it again.</p>
-          <p data-sc-cue="0.215 0.275">Then chase the signature.</p>
-          <p data-sc-cue="0.275 0.35">Signed. One more thing means another document.</p>
+          <p data-sc-cue="0.04 0.125">The question comes by email.</p>
+          <p data-sc-cue="0.125 0.22">One price changes. Cancel it, fix the PDF, send it again.</p>
+          <p data-sc-cue="0.22 0.28">Then chase the signature.</p>
+          <p data-sc-cue="0.28 0.35">Signed. One more thing means another document.</p>
         </div>
       </div>
       <div class="float pdf-float">
@@ -220,27 +220,16 @@ function storySection(facts: SiteFacts): Html {
       </div>
       <div class="hint" aria-hidden="true"><i></i>Scroll to watch one booking</div>
       <div class="pops" aria-hidden="true">
-        <div class="pop mail" data-a="0.04" data-b="0.085"><div class="pt"><i></i><span>Mail</span><em>now</em></div><b>Alex Kim</b><p>Quick question: does the full day cover getting-ready photos?</p></div>
-        <div class="pop out" data-a="0.065" data-b="0.1"><div class="pt"><i></i><span>Mail</span><em>now</em></div><b>Half Light Photo</b><p>Yes! I’ll be there at 10. Sending it over to sign.</p></div>
-        <div class="pop sign" data-a="0.09" data-b="0.13"><div class="pt"><i></i><span>eSign</span><em>now</em></div><b>Half Light Photo sent you Booking.pdf to sign</b></div>
-        <div class="pop msg" data-a="0.12" data-b="0.17"><div class="pt"><i></i><span>Messages</span><em>now</em></div><b>Jordan Kim</b><p>Any chance we could do $550 for the second photographer?</p></div>
-        <div class="pop void" data-a="0.165" data-b="0.2"><div class="pt"><i></i><span>eSign</span><em>now</em></div><b>Voided: Booking.pdf</b><p>Canceled by the sender.</p></div>
-        <div class="pop sign" data-a="0.195" data-b="0.225"><div class="pt"><i></i><span>eSign</span><em>now</em></div><b>Half Light Photo sent you Booking-revised.pdf to sign</b></div>
-        <div class="pop sign" data-a="0.22" data-b="0.252"><div class="pt"><i></i><span>eSign</span><em>now</em></div><b>Reminder: Booking-revised.pdf is waiting for your signature</b></div>
+        <div class="pop mail" data-a="0.04" data-b="0.075"><div class="pt"><i></i><span>Mail</span><em>now</em></div><b>Alex Kim</b><p>Quick question: does the full day cover getting-ready photos?</p></div>
+        <div class="pop out" data-a="0.075" data-b="0.095"><div class="pt"><i></i><span>Mail</span><em>now</em></div><b>Half Light Photo</b><p>Yes! I’ll be there at 10. Sending it over to sign.</p></div>
+        <div class="pop sign" data-a="0.095" data-b="0.125"><div class="pt"><i></i><span>eSign</span><em>now</em></div><b>Half Light Photo sent you Booking.pdf to sign</b></div>
+        <div class="pop msg" data-a="0.125" data-b="0.16"><div class="pt"><i></i><span>Messages</span><em>now</em></div><b>Jordan Kim</b><p>Any chance we could do $550 for the second photographer?</p></div>
+        <div class="pop void" data-a="0.16" data-b="0.19"><div class="pt"><i></i><span>eSign</span><em>now</em></div><b>Voided: Booking.pdf</b><p>Canceled by the sender.</p></div>
+        <div class="pop sign" data-a="0.19" data-b="0.22"><div class="pt"><i></i><span>eSign</span><em>now</em></div><b>Half Light Photo sent you Booking-revised.pdf to sign</b></div>
+        <div class="pop sign" data-a="0.22" data-b="0.25"><div class="pt"><i></i><span>eSign</span><em>now</em></div><b>Reminder: Booking-revised.pdf is waiting for your signature</b></div>
         <div class="pop done" data-a="0.25" data-b="0.28"><div class="pt"><i></i><span>eSign</span><em>now</em></div><b>Completed: Booking-revised.pdf</b><p>Everyone has signed.</p></div>
-        <div class="pop mail" data-a="0.275" data-b="0.315"><div class="pt"><i></i><span>Mail</span><em>now</em></div><b>Alex Kim</b><p>One more thing: can we add the engagement session?</p></div>
+        <div class="pop mail" data-a="0.28" data-b="0.305"><div class="pt"><i></i><span>Mail</span><em>now</em></div><b>Alex Kim</b><p>One more thing: can we add the engagement session?</p></div>
         <div class="pop sign" data-a="0.305" data-b="0.35"><div class="pt"><i></i><span>eSign</span><em>now</em></div><b>Half Light Photo sent you Engagement_Addendum.pdf to sign</b></div>
-      </div>
-      <div class="chips" aria-hidden="true">
-        <span class="chip" data-sc-cue="0 0.35 0.015 0.02">Booking.pdf</span>
-        <span class="chip mail" data-sc-cue="0.065 0.35 0.015 0.02">Re: getting-ready photos?</span>
-        <span class="chip env" data-sc-cue="0.085 0.35 0.015 0.02">Please sign: Wedding booking</span>
-        <span class="chip mail" data-sc-cue="0.11 0.35 0.015 0.02">Re: Re: second photographer at $550?</span>
-        <span class="chip void" data-sc-cue="0.16 0.35 0.015 0.02">Envelope voided: price changed</span>
-        <span class="chip env" data-sc-cue="0.185 0.35 0.015 0.02">Please sign: Wedding booking (corrected)</span>
-        <span class="chip mail" data-sc-cue="0.215 0.35 0.015 0.02">Reminder: 1 document is waiting for your signature</span>
-        <span class="chip" data-sc-cue="0.25 0.35 0.015 0.02">Completed: Wedding_booking_corrected.pdf</span>
-        <span class="chip env" data-sc-cue="0.28 0.35 0.015 0.02">Please sign: Change order #1</span>
       </div>
     </div>
 
