@@ -92,7 +92,7 @@ import { obligations, type Obligations } from "./obligations.ts";
 import { answersOf, draftToDoc, freezeDoc, previewDoc, type FrozenDoc, type ShownDoc } from "./parts.ts";
 import { pdfLook } from "./brand.ts";
 import { addSignaturePage, checkMark, drawStatement, drawVersion, type Mark, type PlainReadFact, type StatementFacts } from "./pdf.ts";
-import { FORM_BYTES, FORM_PAGES, isPdf, readForm, stampForm, type Decide, type ReadForm } from "./form.ts";
+import { fillForm, FORM_BYTES, FORM_PAGES, isPdf, mergeForms, readForm, stampForm, type Decide, type ReadForm } from "./form.ts";
 import type { SealKey } from "./seal-key.ts";
 import { saveSealedPdf } from "./seal/pdf-seal.ts";
 import { LogConflict, type Challenge, type EventRecord, type LogLine, type Store } from "./store.ts";
@@ -687,8 +687,12 @@ export class SigningService {
     let n = state.lastN + 1;
     while (await this.store.getVersion(docId, n)) n++;
     const { frozen, fingerprint: print } = picked(() => freezeDoc(doc, answers, n, change));
-    // A form is signed on its own pages: what the signer reads is the file as uploaded.
-    const pdf = frozen.form ? (await this.blob(frozen.form.pdf), frozen.form.pdf) : await this.store.putBlob(await drawVersion(frozen, print, undefined, await pdfLook(this.store, frozen.brand)));
+    // A form is signed on its own pages: bake any sender-filled text/checkmarks into the frozen version PDF.
+    const pdf = frozen.form
+      ? frozen.form.fills?.length
+        ? await this.store.putBlob(await fillForm(await this.blob(frozen.form.pdf), frozen.form.fills))
+        : (await this.blob(frozen.form.pdf), frozen.form.pdf)
+      : await this.store.putBlob(await drawVersion(frozen, print, undefined, await pdfLook(this.store, frozen.brand)));
     await this.append(state, "frozen", { n, fingerprint: print, pdf, rev, ...(state.version ? { discards: state.version.n } : {}) }, this.now(),
       { version: { docId, n, bytes: canonical(frozen), fingerprint: print } });
     return { n, fingerprint: print, pdf };
@@ -937,9 +941,23 @@ export class SigningService {
     return { pdf, ...(await readForm(await this.formPdf(pdf), { decide: this.decide })) };
   }
 
+  /** Combines multiple already-uploaded PDF forms into one PDF packet and reads its spots. */
+  async mergeUploads(pdfs: string[]): Promise<{ pdf: string } & ReadForm> {
+    if (!pdfs.length || pdfs.length > 20) throw new YesdocError("bad_pdf", "Combine between 1 and 20 uploaded PDFs.");
+    if (pdfs.length === 1) return this.readUpload(pdfs[0]!);
+    const loaded = await Promise.all(pdfs.map((id) => this.formPdf(id)));
+    let merged: Uint8Array;
+    try {
+      merged = await mergeForms(loaded);
+    } catch (error) {
+      throw new YesdocError("bad_pdf", error instanceof Error ? error.message : String(error));
+    }
+    return this.upload(merged);
+  }
+
   // Helpers.
 
-  /** A document on a form must name a form that was uploaded, with every place on a page of it. */
+  /** A document on a form must name a form that was uploaded, with every place and fill on a page of it. */
   async checkForm(doc: Doc) {
     if (!doc.form) return;
     const bytes = await this.store.getBlob(doc.form.pdf);
@@ -952,6 +970,13 @@ export class SigningService {
       const { width, height } = page.getCropBox();
       if (place.x + place.w > width + 1 || place.y + place.h > height + 1)
         problems.push({ at: `form.places[${i}]`, problem: `The place runs off page ${place.page}, which is ${Math.round(width)} by ${Math.round(height)} points.` });
+    });
+    doc.form.fills?.forEach((fill, i) => {
+      const page = pages[fill.page - 1];
+      if (!page) return void problems.push({ at: `form.fills[${i}].page`, problem: `The form has ${pages.length} ${pages.length === 1 ? "page" : "pages"}.` });
+      const { width, height } = page.getCropBox();
+      if (fill.x + fill.w > width + 1 || fill.y + fill.h > height + 1)
+        problems.push({ at: `form.fills[${i}]`, problem: `The filled field runs off page ${fill.page}, which is ${Math.round(width)} by ${Math.round(height)} points.` });
     });
     if (pages.length > FORM_PAGES) problems.push({ at: "form.pdf", problem: `A form is up to ${FORM_PAGES} pages.` });
     if (problems.length) throw new YesdocError("bad_draft", `${problems[0]!.at}: ${problems[0]!.problem}`, { problems });

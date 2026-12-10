@@ -8,9 +8,12 @@
 // mark, initials, name or the date are drawn at their places on a copy of
 // the original pages: `stampForm`. Nothing else on the pages is touched.
 
-import { PDFDocument, rgb, StandardFonts, type PDFFont, type PDFPage } from "pdf-lib";
+import { LineCapStyle, PDFDocument, rgb, StandardFonts, type PDFFont, type PDFPage } from "pdf-lib";
+import type { FormFill } from "@yesdoc/schema";
 
 import { drawSmoothMark, type Mark } from "./pdf.ts";
+
+export type { FormFill };
 
 /** What can be put at a place. */
 export type PlaceKind = "signature" | "initials" | "date" | "name";
@@ -528,8 +531,105 @@ export async function stampForm(original: Uint8Array, places: Place[], signature
   return doc;
 }
 
-/** A fillable field where a mark is drawn would sit on top of it, and could be typed over later: it goes, and only it. */
-function clearFieldsAt(doc: PDFDocument, places: Place[]) {
+/** Draws the sender's pre-filled text and checkmarks onto a copy of the original form before it is signed. */
+export async function fillForm(original: Uint8Array, fills: FormFill[]): Promise<Uint8Array> {
+  if (!fills.length) return original;
+  const doc = await PDFDocument.load(original, { updateMetadata: false, ignoreEncryption: false });
+  clearFieldsAt(doc, fills);
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const pages = doc.getPages();
+  for (const fill of fills) {
+    const page = pages[fill.page - 1];
+    if (!page) throw new Error(`Page ${fill.page} is not in the form.`);
+    const { x, y } = origin(page, fill);
+    if (fill.kind === "check") {
+      // Crisp vector checkmark centered inside the box, scaled cleanly to box size.
+      const pad = Math.max(1.5, Math.min(fill.w, fill.h) * 0.16);
+      const iw = Math.max(4, fill.w - pad * 2);
+      const ih = Math.max(4, fill.h - pad * 2);
+      const cx = x + pad;
+      const cy = y + pad;
+      const thickness = Math.max(1.2, Math.min(2.2, Math.min(iw, ih) * 0.15));
+      const mid = { x: cx + iw * 0.36, y: cy + ih * 0.14 };
+      page.drawLine({ start: { x: cx + iw * 0.08, y: cy + ih * 0.48 }, end: mid, thickness, color: INK, lineCap: LineCapStyle.Round });
+      page.drawLine({ start: mid, end: { x: cx + iw * 0.94, y: cy + ih * 0.88 }, thickness, color: INK, lineCap: LineCapStyle.Round });
+    } else {
+      drawFillText(page, font, fill.text, x + 2, y, Math.max(8, fill.w - 4), fill.h);
+    }
+  }
+  return doc.save({ useObjectStreams: false });
+}
+
+/** Draws sender-filled text inside a box: wraps across lines if the box is tall enough, otherwise shrinks cleanly to fit on one line. */
+function drawFillText(page: PDFPage, font: PDFFont, raw: string, x: number, y: number, w: number, h: number) {
+  const clean = winAnsi(raw.replace(/\r\n?/g, "\n").trim());
+  if (!clean) return;
+  const baseSize = Math.min(10.5, Math.max(7.5, h * 0.62));
+  const needsWrap = clean.includes("\n") || (h >= 24 && font.widthOfTextAtSize(clean, baseSize) > w);
+  if (!needsWrap) {
+    fit(page, font, clean, x, y, w, baseSize, INK, { h });
+    return;
+  }
+  const size = Math.min(9.5, baseSize);
+  const leading = size * 1.25;
+  const maxLines = Math.max(1, Math.floor((h - 2) / leading));
+  const lines: string[] = [];
+  for (const para of clean.split("\n")) {
+    const words = para.trim().split(/\s+/).filter(Boolean);
+    if (!words.length) {
+      if (lines.length < maxLines) lines.push("");
+      continue;
+    }
+    let cur = words[0]!;
+    for (let i = 1; i < words.length; i += 1) {
+      const next = `${cur} ${words[i]!}`;
+      if (font.widthOfTextAtSize(next, size) <= w) cur = next;
+      else {
+        lines.push(cur);
+        cur = words[i]!;
+      }
+    }
+    lines.push(cur);
+  }
+  const shown = lines.slice(0, maxLines);
+  let drawY = y + h - size - 1;
+  for (const line of shown) {
+    if (line) fit(page, font, line, x, drawY - 2, w, size, INK);
+    drawY -= leading;
+  }
+}
+
+/** Combines multiple PDF forms in order into one PDF packet while respecting FORM_PAGES. */
+export async function mergeForms(pdfs: Uint8Array[]): Promise<Uint8Array> {
+  if (!pdfs.length) throw new Error("Choose at least one PDF.");
+  if (pdfs.length === 1) return pdfs[0]!;
+  const out = await PDFDocument.create();
+  let totalPages = 0;
+  for (const bytes of pdfs) {
+    if (!isPdf(bytes)) throw new Error("Every file in a packet must be a PDF.");
+    let src: PDFDocument;
+    try {
+      src = await PDFDocument.load(bytes, { updateMetadata: false, ignoreEncryption: false });
+    } catch (problem) {
+      const msg = problem instanceof Error ? problem.message : String(problem);
+      if (/encrypt/i.test(msg)) {
+        throw new Error("One of the PDFs is password-protected or locked against editing. Save an unlocked copy first.");
+      }
+      throw new Error("One of the PDFs could not be opened for combining.");
+    }
+    const indices = src.getPageIndices();
+    totalPages += indices.length;
+    if (totalPages > FORM_PAGES) {
+      throw new Error(`Combined forms can be up to ${FORM_PAGES} pages (this packet has ${totalPages}).`);
+    }
+    const copied = await out.copyPages(src, indices);
+    for (const page of copied) out.addPage(page);
+  }
+  return out.save({ useObjectStreams: false });
+}
+
+/** A fillable field where a mark or fill is drawn would sit on top of it, and could be typed over later: it goes, and only it. */
+function clearFieldsAt(doc: PDFDocument, rects: { page: number; x: number; y: number; w: number; h: number }[]) {
   let form;
   try {
     form = doc.getForm();
@@ -541,9 +641,11 @@ function clearFieldsAt(doc: PDFDocument, places: Place[]) {
     const hit = field.acroField.getWidgets().some((widget) => {
       const rect = widget.getRectangle();
       const at = widget.P() ? pages.findIndex((page) => page.ref === widget.P()) : -1;
-      return places.some((place) => {
+      return rects.some((place) => {
         if (at >= 0 && at !== place.page - 1) return false;
-        const { x, y } = origin(pages[place.page - 1]!, place);
+        const page = pages[place.page - 1];
+        if (!page) return false;
+        const { x, y } = origin(page, place);
         return overlap({ x, y, w: place.w, h: place.h }, { x: rect.x, y: rect.y, w: rect.width, h: rect.height });
       });
     });
@@ -587,7 +689,7 @@ export async function markForm(original: Uint8Array, places: Place[], names: Rec
 }
 
 /** A place's corner on the page as pdf-lib draws, allowing for a crop box that doesn't start at 0. */
-function origin(page: PDFPage, place: Place) {
+function origin(page: PDFPage, place: { x: number; y: number }) {
   const box = page.getCropBox();
   return { x: box.x + place.x, y: box.y + place.y };
 }

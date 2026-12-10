@@ -36,6 +36,7 @@ import {
   type Mark,
   consent,
   FORM_BYTES,
+  fillForm,
   markForm,
   stampForm,
   sampleListingPdf,
@@ -2309,10 +2310,11 @@ export function createApp(options: AppOptions) {
     unmailed: { error: "The email with the link could not be sent. Share the link below yourself." },
   };
 
-  /** An uploaded form with completed signatures already stamped and remaining places outlined and named. */
+  /** An uploaded form with sender fills and completed signatures already stamped, and remaining places outlined and named. */
   async function markedForm(doc: Doc, state?: DocState): Promise<Uint8Array> {
     const names = Object.fromEntries(doc.signers.map((signer) => [signer.id, signer.name]));
     let bytes = await service.formPdf(doc.form!.pdf);
+    if (doc.form!.fills?.length) bytes = await fillForm(bytes, doc.form!.fills);
     let places = doc.form!.places;
     const partial = state?.status === "frozen" ? state.version?.signatures : undefined;
     if (partial?.length) {
@@ -2359,7 +2361,66 @@ export function createApp(options: AppOptions) {
     }
   }
 
-  /** Sends an uploaded PDF form directly from the Form Studio with the signers and places chosen on the page. */
+  /** Combines multiple already-uploaded PDF forms into one signing packet and reads its spots. */
+  async function uploadMerge(ctx: Ctx) {
+    const reply = (status: number, body: unknown) => send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body));
+    if (!fromThisSite(ctx)) return reply(403, { error: OTHER_SITE });
+    let data: Record<string, unknown>;
+    try {
+      data = JSON.parse(new TextDecoder().decode(await read(ctx, 64 * 1024))) as Record<string, unknown>;
+    } catch {
+      return reply(400, { error: "Send the list of PDF ids as JSON." });
+    }
+    const pdfs = Array.isArray(data.pdfs) ? data.pdfs.filter((id): id is string => typeof id === "string" && /^[0-9a-f]{64}$/.test(id)) : [];
+    if (!pdfs.length) return reply(400, { error: "Choose at least one uploaded PDF to combine." });
+    try {
+      const got = await service.mergeUploads(pdfs);
+      reply(200, {
+        pdf: got.pdf,
+        pageCount: got.pages.length,
+        pages: got.pages.map(({ page, width, height }) => ({ page, width, height })),
+        spots: got.spots,
+        pdfUrl: `/form/${got.pdf}.pdf`,
+      });
+    } catch (problem) {
+      if (!(problem instanceof YesdocError)) throw problem;
+      reply(400, { error: problem.message });
+    }
+  }
+
+  /** Recent spot layouts from forms this business already sent, so a freshly filled board PDF can reuse them in one click. */
+  async function uploadLayouts(ctx: Ctx) {
+    const owner = ctx.account ?? OWNER;
+    const ids = await docs.list(40, owner);
+    const seen = new Set<string>();
+    const layouts: { id: string; name: string; signerCount: number; maxPage: number; places: NonNullable<Doc["form"]>["places"] }[] = [];
+    for (const docId of ids) {
+      if (layouts.length >= 12) break;
+      let doc: Doc;
+      try {
+        doc = (await service.doc(docId)).doc;
+      } catch {
+        continue;
+      }
+      if (!doc.form?.places.length) continue;
+      const name = (doc.form.name || doc.title).trim();
+      const key = `${name.toLowerCase()}::${doc.signers.length}::${doc.form.places.length}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      // Normalize signer ids to s1..sN in order so the layout maps cleanly onto any new signers.
+      const idMap = new Map<string, string>();
+      doc.signers.forEach((s, i) => idMap.set(s.id, `s${i + 1}`));
+      const places = doc.form.places.map((p) => ({
+        ...p,
+        signer: idMap.get(p.signer) ?? "s1",
+      }));
+      const maxPage = Math.max(...places.map((p) => p.page));
+      layouts.push({ id: docId, name, signerCount: Math.max(1, doc.signers.length), maxPage, places });
+    }
+    return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ layouts }), { "Cache-Control": "no-store" });
+  }
+
+  /** Sends an uploaded PDF form directly from the Form Studio with the signers, places and optional sender fills chosen on the page. */
   async function uploadSend(ctx: Ctx) {
     const reply = (status: number, body: unknown) => send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body));
     if (!fromThisSite(ctx)) return reply(403, { error: OTHER_SITE });
@@ -2387,6 +2448,13 @@ export function createApp(options: AppOptions) {
     const fromEmail = str("fromEmail", 200) || ctx.email || "";
     const note = str("note", 2000);
     const places = Array.isArray(data.places) ? data.places : [];
+    const fills = Array.isArray(data.fills)
+      ? data.fills.filter((one) => {
+          if (!one || typeof one !== "object") return false;
+          const rec = one as Record<string, unknown>;
+          return rec.kind === "check" || (rec.kind === "text" && typeof rec.text === "string" && rec.text.trim().length > 0);
+        })
+      : [];
     const input = {
       yesdoc: 1 as const,
       title,
@@ -2402,7 +2470,7 @@ export function createApp(options: AppOptions) {
         },
       ],
       signers,
-      form: { pdf, ...(formName ? { name: formName } : {}), places },
+      form: { pdf, ...(formName ? { name: formName } : {}), places, ...(fills.length ? { fills } : {}) },
     } as DocInput;
     let docId: string;
     try {
@@ -3521,6 +3589,8 @@ export function createApp(options: AppOptions) {
         return show(ctx, 200, { title: "Upload a form", side: "business", wide: true, scripts: ["/static/upload.js"], body: views.uploadPage({ senderName, senderEmail: ctx.email }) });
       }
       if (path === "/business/upload" && method === "POST") return uploadForm(ctx);
+      if (path === "/business/upload/merge" && method === "POST") return uploadMerge(ctx);
+      if (path === "/business/upload/layouts.json" && method === "GET") return uploadLayouts(ctx);
       if (path === "/business/upload/sample" && method === "POST") {
         if (!fromThisSite(ctx)) return send(ctx, 403, "application/json; charset=utf-8", JSON.stringify({ error: OTHER_SITE }));
         const got = await service.upload(await sampleListingPdf());

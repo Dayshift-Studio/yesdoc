@@ -448,3 +448,115 @@ test("realtor direct PDF upload flow: upload -> place & send without external AI
   const sealedBytes = new Uint8Array(await (await fetch(`${base}/d/${sent.docId}/signed/1.pdf`)).arrayBuffer());
   assert.equal((await verifyPdf(sealedBytes)).status, "intact");
 });
+
+test("realtor Form Studio v2: multi-PDF merge, sender text/check fills, guided data-places, and saved layout reuse", async (t) => {
+  const { base, cookie, origin } = await start(t);
+  const { readForm, sampleListingPdf } = await import("@yesdoc/core");
+  const { verifyPdf } = await import("@yesdoc/verify");
+  const sampleBytes = await sampleListingPdf();
+
+  // Upload two PDFs and combine them into one 4-page signing packet via /business/upload/merge.
+  const up1 = (await (await fetch(`${base}/business/upload`, {
+    method: "POST",
+    headers: { "content-type": "application/pdf", origin, cookie },
+    body: Buffer.from(sampleBytes),
+  })).json()) as { pdf: string; pageCount: number };
+  const up2 = (await (await fetch(`${base}/business/upload`, {
+    method: "POST",
+    headers: { "content-type": "application/pdf", origin, cookie },
+    body: Buffer.from(sampleBytes),
+  })).json()) as { pdf: string; pageCount: number };
+
+  const mergeRes = await fetch(`${base}/business/upload/merge`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin, cookie },
+    body: JSON.stringify({ pdfs: [up1.pdf, up2.pdf] }),
+  });
+  assert.equal(mergeRes.status, 200);
+  const merged = (await mergeRes.json()) as {
+    pdf: string;
+    pageCount: number;
+    pages: { page: number; width: number; height: number }[];
+    spots: { page: number; kind: string; x: number; y: number; w: number; h: number; suggested?: true }[];
+  };
+  assert.equal(merged.pageCount, 4);
+  assert.equal(merged.pages.length, 4);
+
+  const sig = merged.spots.find((s) => s.kind === "signature" && !s.suggested)!;
+  const sentRes = await fetch(`${base}/business/upload/send`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin, cookie },
+    body: JSON.stringify({
+      pdf: merged.pdf,
+      formName: "Combined Listing Packet",
+      title: "Combined Listing Packet — 42 Cedar Lane",
+      fromName: "Northwind Realty",
+      signers: [{ id: "s1", name: "Pat Olson", email: "pat@example.com" }],
+      places: [{ signer: "s1", kind: "signature", page: sig.page, x: sig.x, y: sig.y, w: sig.w, h: sig.h }],
+      fills: [
+        { kind: "text", text: "$849,000 — 42 Cedar Lane", page: 1, x: 72, y: 650, w: 220, h: 18 },
+        { kind: "check", page: 1, x: 54, y: 650, w: 14, h: 14 },
+      ],
+    }),
+  });
+  assert.equal(sentRes.status, 200);
+  const sent = (await sentRes.json()) as { ok: boolean; docId: string };
+  assert.equal(sent.ok, true);
+
+  // Live signer page carries CSP-safe data-places JSON for the guided walkthrough, and /form.pdf already renders the filled text.
+  const liveHtml = await (await fetch(`${base}/d/${sent.docId}`)).text();
+  assert.match(liveHtml, /data-places="/);
+  const formPdfBytes = new Uint8Array(await (await fetch(`${base}/d/${sent.docId}/form.pdf`)).arrayBuffer());
+  const formText = (await readForm(formPdfBytes)).pages.map((p) => p.text).join("\n");
+  assert.match(formText, /\$849,000/);
+
+  // Freeze & sign: sealed PDF retains both sender fills and stamped signature, and verifies intact.
+  assert.equal(
+    (await fetch(`${base}/d/${sent.docId}/freeze`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { "content-type": "application/x-www-form-urlencoded", origin },
+      body: new URLSearchParams({ rev: "1" }),
+    })).status,
+    303,
+  );
+  const coded = await fetch(`${base}/d/${sent.docId}/code`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin },
+    body: new URLSearchParams({ n: "1", signer: "s1" }),
+  });
+  const signHtml = await (await fetch(`${base}${coded.headers.get("location")!}`)).text();
+  const challenge = /name="challenge" value="([^"]+)"/.exec(signHtml)![1]!;
+  const code = /class="code">([^<]+)</.exec(signHtml)![1]!;
+  assert.equal(
+    (await fetch(`${base}/d/${sent.docId}/sign`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { "content-type": "application/x-www-form-urlencoded", origin },
+      body: new URLSearchParams({
+        challenge,
+        code,
+        name: "Pat Olson",
+        mark: JSON.stringify([[[20, 170], [180, 90], [340, 180]]]),
+        agree: "1",
+      }),
+    })).status,
+    303,
+  );
+
+  const sealedBytes = new Uint8Array(await (await fetch(`${base}/d/${sent.docId}/signed/1.pdf`)).arrayBuffer());
+  assert.equal((await verifyPdf(sealedBytes)).status, "intact");
+  const sealedText = (await readForm(sealedBytes)).pages.map((p) => p.text).join("\n");
+  assert.match(sealedText, /\$849,000/);
+  assert.match(sealedText, /Pat Olson · signed with yesdoc/);
+
+  // Saved layouts API immediately exposes the sent form's spot layout for reuse on future deals.
+  const layoutsRes = await fetch(`${base}/business/upload/layouts.json`, { headers: { cookie } });
+  assert.equal(layoutsRes.status, 200);
+  const { layouts } = (await layoutsRes.json()) as { layouts: { name: string; signerCount: number; maxPage: number; places: unknown[] }[] };
+  assert.equal(layouts.length, 1);
+  assert.equal(layouts[0]!.name, "Combined Listing Packet");
+  assert.equal(layouts[0]!.signerCount, 1);
+  assert.equal(layouts[0]!.places.length, 1);
+});
