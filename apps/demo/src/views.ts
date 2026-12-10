@@ -964,7 +964,7 @@ export function jsonForm(options: { json: string; note?: string; problems?: stri
 }
 
 export function businessDoc(options: {
-  draft: Pick<Doc, "title" | "to" | "signers" | "currency" | "cc" | "expiresAt">;
+  draft: Pick<Doc, "title" | "to" | "signers" | "currency" | "cc" | "expiresAt" | "form">;
   state: DocState;
   link: string;
   /** The total in words, e.g. "$4,200.00 as it starts". */
@@ -994,7 +994,8 @@ export function businessDoc(options: {
   const readyIds = new Set(state.status === "signed" ? [] : readyToSign(draft.signers, state.version).map((one) => one.id));
   const nextSigners = draft.signers.filter((one) => readyIds.has(one.id));
   const smsWho = nextSigners.length ? nextSigners.map((one) => one.name.split(" ")[0]).join(" & ") : draft.to.name;
-  const smsText = `Hi ${smsWho}, please review and sign "${draft.title}": ${options.link}`;
+  const smsLink = nextSigners.length === 1 && draft.signers.length > 1 ? `${options.link}?as=${encodeURIComponent(nextSigners[0]!.id)}` : options.link;
+  const smsText = `Hi ${smsWho}, please review and sign "${draft.title}": ${smsLink}`;
   // The agreement leads: one slim bar above it (where you are, where it stands, what to do), everything else beside or below it.
   const notes = html`${notice("ok", options.ok)}${notice("error", options.error)}
     ${
@@ -1005,8 +1006,10 @@ export function businessDoc(options: {
   return html`<header class="doc-bar">
       <p class="crumb"><a class="back" href="/business">${backArrow} Agreements</a><span class="crumb-title">${draft.title}</span></p>
       <div class="actions">
-        ${pill(state.status, Boolean(state.change))}
+        ${pill(state.status, Boolean(state.change), options.expired)}
         ${state.signed ? html`<a class="button quiet small" href="/d/${id}/signed/${state.signed.n}.pdf">Sealed PDF</a>` : ""}
+        ${state.status === "frozen" && state.version?.signatures.length ? html`<a class="button quiet small" href="/d/${id}/v/${state.version.n}.pdf?download=1">In-progress PDF</a>` : ""}
+        ${draft.form ? html`<a class="button quiet small" href="/business/upload?from=${id}">Use for a new client</a>` : ""}
         ${state.change ? html`<form method="post" action="/business/d/${id}/withdraw"><button class="quiet small">Withdraw the change</button></form>` : ""}
         <form method="post" action="/business/build"><input type="hidden" name="from" value="${id}"><button class="small">${state.status !== "signed" ? (state.change ? "Revise the change" : "Revise") : "Propose a change"}</button></form>
       </div>
@@ -1072,7 +1075,20 @@ export function businessDoc(options: {
                   const isDone = doneIds.has(one.id);
                   const isUp = readyIds.has(one.id);
                   const statusLabel = isDone ? "Signed" : isUp ? "Up next" : `Waiting for step ${Math.min(...stillToSign(draft.signers, state.version).map((s) => s.order ?? 1))}`;
-                  return html`<li><span>${hasOrder ? html`<span class="step-tag">Step ${one.order ?? 1}</span>` : ""}${one.name}</span><span class="route-status${isDone ? " done" : isUp ? " up" : ""}">${statusLabel}</span></li>`;
+                  const personalLink = `${options.link}?as=${encodeURIComponent(one.id)}`;
+                  const firstName = one.name.split(" ")[0] || one.name;
+                  const personalSms = `Hi ${firstName}, please review and sign "${draft.title}": ${personalLink}`;
+                  return html`<li>
+                    <div class="route-row"><span>${hasOrder ? html`<span class="step-tag">Step ${one.order ?? 1}</span>` : ""}${one.name}</span><span class="route-status${isDone ? " done" : isUp ? " up" : ""}">${statusLabel}</span></div>
+                    ${
+                      !isDone && !options.expired
+                        ? html`<div class="route-actions">
+                            <span class="sms-copy-wrap"><textarea class="visually-hidden" readonly data-copy-text>${personalLink}</textarea><button type="button" class="link route-copy" data-copy-button>Copy ${firstName}'s link</button></span>
+                            <span class="sms-copy-wrap"><textarea class="visually-hidden" readonly data-copy-text>${personalSms}</textarea><button type="button" class="link route-copy" data-copy-button>Copy SMS</button></span>
+                          </div>`
+                        : ""
+                    }
+                  </li>`;
                 })}</ul>`
               : ""
           }
@@ -1588,6 +1604,8 @@ export function livePage(options: {
   order?: { k: number; since: number; changes: Change[]; notes: { rev: number; at: string; note: string }[]; wasTotalCents: number };
   /** Where this document is served as data. */
   dataUrl?: string;
+  /** Optional signer id from a direct ?as= link, preserved when advancing to #sign. */
+  asSigner?: string;
   error?: string;
   info?: string;
   /** The reader tried to continue: what is still to answer is shown as wrong, not just as left to do. */
@@ -1837,6 +1855,7 @@ export function livePage(options: {
     <form method="get" action="${draft?.action ?? `/d/${state.docId}`}" id="picks" data-live>
       <input type="hidden" name="picked" value="1">
       <input type="hidden" name="rev" value="${state.rev}">
+      ${options.asSigner ? html`<input type="hidden" name="as" value="${options.asSigner}">` : ""}
       ${draft && !doc.parts.length ? html`<p class="draft-empty">The agreement appears here as you talk.</p><div class="sketch" data-sketch hidden></div>` : ""}
       ${laid}
       ${draft && doc.parts.length ? html`<div class="sketch sketch-after" data-sketch hidden></div>` : ""}
@@ -1968,6 +1987,8 @@ export function signPage(options: {
   changes?: Change[];
   /** A signer still to sign whose email this browser confirmed with a code before: they sign without a new one. */
   remembered?: { signer: string; on: string };
+  /** Optional signer id from a direct ?as= link to pre-select that signer. */
+  preferredSigner?: string;
 }): Html {
   const { frozen, state } = options;
   const id = state.docId;
@@ -1977,16 +1998,22 @@ export function signPage(options: {
   const ready = readyToSign(frozen.signers, state.version);
   const later = pending.filter((one) => !ready.some((r) => r.id === one.id));
   const nameOf = (signerId: string) => frozen.signers.find((one) => one.id === signerId)?.name ?? signerId;
-  // Who the code on screen was sent for, or who is up next when only one is ready.
+  // Who the code on screen was sent for, who their direct ?as= link names, or who is up next when only one is ready.
   const coded = options.challengeId ? state.codeFor[options.challengeId] : undefined;
   const codedSigner = ready.find((one) => one.id === coded);
-  const signer = codedSigner ?? (ready.length === 1 ? ready[0] : undefined);
+  const preferred = !codedSigner && options.preferredSigner ? ready.find((one) => one.id === options.preferredSigner) : undefined;
+  const preferredDone = !codedSigner && !preferred && options.preferredSigner && done.some((one) => one.signer === options.preferredSigner)
+    ? frozen.signers.find((one) => one.id === options.preferredSigner)
+    : undefined;
+  const signer = codedSigner ?? preferred ?? (ready.length === 1 ? ready[0] : undefined);
   // A link to a code used by an earlier signer now belongs on the waiting
   // step. Codes from before multiple signers were supported have no signer id.
   const challengeId = codedSigner || (!coded && frozen.signers.length === 1) ? options.challengeId : undefined;
   const to = maskEmail(signer?.email ?? "");
-  // No code in hand and this device already confirmed a signer whose turn it is now.
-  const known = !challengeId && options.remembered ? ready.find((one) => one.id === options.remembered!.signer) : undefined;
+  // No code in hand and this device already confirmed a signer whose turn it is now (and not overridden by a different ?as= link).
+  const known = !challengeId && options.remembered && (!preferred || options.remembered.signer === preferred.id)
+    ? ready.find((one) => one.id === options.remembered!.signer)
+    : undefined;
   const activeSigner = !options.expired && (challengeId || known) ? (known ?? signer) : undefined;
   const signerFields =
     frozen.form && activeSigner
@@ -2036,7 +2063,7 @@ export function signPage(options: {
             </div>`
           : ""
       }
-      ${notice("info", options.info)}${notice("error", options.error)}
+      ${notice("info", options.info ?? (preferredDone ? `${preferredDone.name} has already signed this agreement.` : undefined))}${notice("error", options.error)}
       ${
         done.length
           ? html`<ul class="signed-so-far">${done.map((one) => html`<li><strong>${nameOf(one.signer)}</strong> signed ${when(one.at)}.</li>`)}</ul>
@@ -2086,8 +2113,9 @@ export function signPage(options: {
                 <form method="post" action="/d/${id}/forget"><button class="link">Not ${known.name}? Forget this device</button></form>
               </div>`
           : signer
-            ? html`<p>To sign, we send a one-time code to <strong>${to}</strong>, the address ${frozen.from.name} set for ${signer.name}. You type it here with your name and draw your signature.</p>
-              <form method="post" action="/d/${id}/code"><input type="hidden" name="n" value="${n}"><input type="hidden" name="signer" value="${signer.id}"><button>Send me a code</button></form>`
+            ? html`<p>To sign${preferred ? html` as <strong>${signer.name}</strong>` : ""}, we send a one-time code to <strong>${to}</strong>, the address ${frozen.from.name} set for ${signer.name}. You type it here with your name and draw your signature.</p>
+              <form method="post" action="/d/${id}/code"><input type="hidden" name="n" value="${n}"><input type="hidden" name="signer" value="${signer.id}"><button>Send me a code</button></form>
+              ${preferred && ready.length > 1 ? html`<p class="hint"><a href="/d/${id}#sign">Not ${signer.name}? Choose another signer</a></p>` : ""}`
             : html`<form method="post" action="/d/${id}/code"><input type="hidden" name="n" value="${n}">
                 <fieldset class="field"><legend>Who is signing now?</legend>
                   ${ready.map((one) => html`<label class="check"><input type="radio" name="signer" value="${one.id}" required> <span>${one.name}, code to ${maskEmail(one.email)}</span></label>`)}
@@ -2230,7 +2258,12 @@ export function checkPage(options: { certificate: string; sealedBy: string; self
 }
 
 /** The business uploads a PDF form, verifies or adjusts where each person signs, and sends it directly (or hands it to their AI). */
-export function uploadPage(o: { mcpUrl?: string; senderName?: string; senderEmail?: string }): Html {
+export function uploadPage(o: {
+  mcpUrl?: string;
+  senderName?: string;
+  senderEmail?: string;
+  recentForms?: { docId: string; title: string; formName: string; signerCount: number; placeCount: number }[];
+}): Html {
   return html`<header class="page-head">
       <div>
         <h1>Upload a form</h1>
@@ -2251,6 +2284,23 @@ export function uploadPage(o: { mcpUrl?: string; senderName?: string; senderEmai
         </form>
         <div data-result aria-live="polite"></div>
       </section>
+      ${
+        o.recentForms?.length
+          ? html`<section class="card recent-forms" data-recent-forms aria-labelledby="recent-forms-h">
+              <h2 id="recent-forms-h">Reuse a recent form</h2>
+              <p class="hint">Open a form you already prepared with all signature spots and fields in place, ready for a new client.</p>
+              <ul class="recent-form-grid">
+                ${o.recentForms.map(
+                  (f) => html`<li><a class="recent-form-card" href="/business/upload?from=${f.docId}">
+                    <strong>${f.formName}</strong>
+                    <span class="recent-form-meta">${f.signerCount} ${f.signerCount === 1 ? "signer" : "signers"} · ${f.placeCount} ${f.placeCount === 1 ? "spot" : "spots"}</span>
+                    <span class="recent-form-go">Use again →</span>
+                  </a></li>`,
+                )}
+              </ul>
+            </section>`
+          : ""
+      }
       <section class="form-editor" data-editor hidden aria-label="Place signatures and send"></section>
     </div>
     <p class="hint">In Claude or ChatGPT you can attach the PDF in the chat instead, and it hands it over itself. Use this page to prepare and send any PDF form directly.</p>`;

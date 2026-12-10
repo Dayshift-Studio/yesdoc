@@ -971,3 +971,246 @@ test("realtor pro signing: Form Studio page reorder/delete, /business deal searc
   assert.match(signHtml, /data-style="italic"/);
   assert.match(signHtml, /data-undo/);
 });
+
+test("realtor deal lifecycle: visual Form Studio revise & change orders, recent forms / clone, direct ?as= signer links, and in-progress PDF", async (t) => {
+  const { base, cookie, origin, mailer } = await start(t);
+  const mails = mailer.sent;
+  const { sampleListingPdf } = await import("@yesdoc/core");
+  const up = (await (await fetch(`${base}/business/upload`, {
+    method: "POST",
+    headers: { "content-type": "application/pdf", origin, cookie },
+    body: Buffer.from(await sampleListingPdf()),
+  })).json()) as { pdf: string; spots: { kind: string; page: number; x: number; y: number; w: number; h: number; suggested?: true }[] };
+  const sigs = up.spots.filter((s) => s.kind === "signature" && !s.suggested);
+  assert.ok(sigs.length >= 2);
+
+  // Send a 2-signer parallel PDF deal with a sender fill.
+  const sentRes = await fetch(`${base}/business/upload/send`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin, cookie },
+    body: JSON.stringify({
+      pdf: up.pdf,
+      formName: "Exclusive Listing Agreement",
+      title: "Listing — 88 Maple Ave",
+      fromName: "Northwind Realty",
+      signers: [
+        { id: "s1", name: "Pat Olson", email: "pat.old@example.com" },
+        { id: "s2", name: "Jo Olson", email: "jo@example.com" },
+      ],
+      places: [
+        { signer: "s1", kind: "signature", page: sigs[0]!.page, x: sigs[0]!.x, y: sigs[0]!.y, w: sigs[0]!.w, h: sigs[0]!.h },
+        { signer: "s2", kind: "signature", page: sigs[1]!.page, x: sigs[1]!.x, y: sigs[1]!.y, w: sigs[1]!.w, h: sigs[1]!.h },
+      ],
+      fills: [{ kind: "text", text: "July 15, 2027", page: 1, x: 72, y: 650, w: 140, h: 18 }],
+    }),
+  });
+  assert.equal(sentRes.status, 200);
+  const sent = (await sentRes.json()) as { docId: string };
+
+  // Multi-signer invite emails carry direct ?as=<signerId> links.
+  const patMail = mails.find((m) => m.to === "pat.old@example.com");
+  const joMail = mails.find((m) => m.to === "jo@example.com");
+  assert.ok(patMail && joMail);
+  assert.match(patMail.html ?? "", new RegExp(`/d/${sent.docId}\\?as=s1`));
+  assert.match(joMail.html ?? "", new RegExp(`/d/${sent.docId}\\?as=s2`));
+
+  // /business/d/:id shows "Use for a new client" and per-signer direct links & Copy SMS.
+  const docHtml = await (await fetch(`${base}/business/d/${sent.docId}`, { headers: { cookie } })).text();
+  assert.match(docHtml, new RegExp(`href="/business/upload\\?from=${sent.docId}"`));
+  assert.match(docHtml, /Use for a new client/);
+  assert.match(docHtml, /Copy Pat's link/);
+  assert.match(docHtml, /Copy Jo's link/);
+  assert.match(docHtml, new RegExp(`/d/${sent.docId}\\?as=s2`));
+
+  // /business/upload lists "Reuse a recent form" linking to ?from=<docId>.
+  const uploadHtml = await (await fetch(`${base}/business/upload`, { headers: { cookie } })).text();
+  assert.match(uploadHtml, /Reuse a recent form/);
+  assert.match(uploadHtml, new RegExp(`href="/business/upload\\?from=${sent.docId}"`));
+
+  // Clicking "Revise" (POST /business/build with from) routes PDF deals into Form Studio (?revise=), not raw JSON.
+  const revRedirect = await fetch(`${base}/business/build`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin, cookie },
+    body: new URLSearchParams({ from: sent.docId }),
+  });
+  assert.equal(revRedirect.status, 303);
+  assert.equal(revRedirect.headers.get("location"), `/business/upload?revise=${sent.docId}`);
+
+  // Seed endpoint returns full deal in revise mode, and clears signer names/emails in clone (from) mode.
+  const revSeed = (await (await fetch(`${base}/business/upload/doc/${sent.docId}?mode=revise`, { headers: { cookie } })).json()) as {
+    mode: string;
+    baseRev: number;
+    signers: { id: string; name: string; email: string }[];
+    places: unknown[];
+    fills: { text?: string }[];
+  };
+  assert.equal(revSeed.mode, "revise");
+  assert.equal(revSeed.baseRev, 1);
+  assert.equal(revSeed.signers[0]!.email, "pat.old@example.com");
+  assert.equal(revSeed.places.length, 2);
+  assert.equal(revSeed.fills[0]!.text, "July 15, 2027");
+
+  const fromSeed = (await (await fetch(`${base}/business/upload/doc/${sent.docId}?mode=from`, { headers: { cookie } })).json()) as {
+    mode: string;
+    signers: { id: string; name: string; email: string }[];
+    places: unknown[];
+    fills: unknown[];
+  };
+  assert.equal(fromSeed.mode, "from");
+  assert.equal(fromSeed.signers[0]!.name, "");
+  assert.equal(fromSeed.signers[0]!.email, "");
+  assert.equal(fromSeed.places.length, 2);
+  assert.equal(fromSeed.fills.length, 1);
+
+  // Visual revision requires a note, enforces baseRev, and updates signer email & fill on the same link.
+  const missingNote = await fetch(`${base}/business/upload/revise/${sent.docId}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin, cookie },
+    body: JSON.stringify({ pdf: up.pdf, title: "Listing — 88 Maple Ave", signers: revSeed.signers, places: revSeed.places, baseRev: 1 }),
+  });
+  assert.equal(missingNote.status, 400);
+
+  const staleRev = await fetch(`${base}/business/upload/revise/${sent.docId}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin, cookie },
+    body: JSON.stringify({
+      pdf: up.pdf,
+      formName: "Exclusive Listing Agreement",
+      title: "Listing — 88 Maple Ave",
+      fromName: "Northwind Realty",
+      signers: [
+        { id: "s1", name: "Pat Olson", email: "pat.new@example.com" },
+        { id: "s2", name: "Jo Olson", email: "jo@example.com" },
+      ],
+      places: revSeed.places,
+      revisionNote: "Updated Pat's email",
+      baseRev: 99,
+    }),
+  });
+  assert.equal(staleRev.status, 409);
+
+  const okRev = await fetch(`${base}/business/upload/revise/${sent.docId}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin, cookie },
+    body: JSON.stringify({
+      pdf: up.pdf,
+      formName: "Exclusive Listing Agreement",
+      title: "Listing — 88 Maple Ave",
+      fromName: "Northwind Realty",
+      signers: [
+        { id: "s1", name: "Pat Olson", email: "pat.new@example.com" },
+        { id: "s2", name: "Jo Olson", email: "jo@example.com" },
+      ],
+      places: revSeed.places,
+      fills: [{ kind: "text", text: "July 20, 2027", page: 1, x: 72, y: 650, w: 140, h: 18 }],
+      revisionNote: "Updated Pat's email and closing date",
+      baseRev: 1,
+    }),
+  });
+  assert.equal(okRev.status, 200);
+  assert.ok(mails.some((m) => m.to === "pat.new@example.com" && /Updated Pat's email/.test(m.text)));
+
+  // Opening /d/:id?as=s2 preserves ?as=s2 through freeze and pre-selects Jo Olson at #sign.
+  const liveAsJo = await (await fetch(`${base}/d/${sent.docId}?as=s2`)).text();
+  assert.match(liveAsJo, /<input type="hidden" name="as" value="s2">/);
+  const freezeRes = await fetch(`${base}/d/${sent.docId}/freeze`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin },
+    body: new URLSearchParams({ rev: "2", as: "s2" }),
+  });
+  assert.equal(freezeRes.status, 303);
+  assert.equal(freezeRes.headers.get("location"), `/d/${sent.docId}?as=s2#sign`);
+
+  const signAsJo = await (await fetch(`${base}/d/${sent.docId}?as=s2`)).text();
+  assert.match(signAsJo, /To sign as <strong>Jo Olson<\/strong>/);
+  assert.match(signAsJo, /Not Jo Olson\? Choose another signer/);
+
+  // Jo signs; dashboard shows "In-progress PDF" download, and revisiting ?as=s2 notes Jo already signed.
+  const joCodeRes = await fetch(`${base}/d/${sent.docId}/code`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin },
+    body: new URLSearchParams({ n: "1", signer: "s2" }),
+  });
+  const joSignHtml = await (await fetch(`${base}${joCodeRes.headers.get("location")!}`)).text();
+  const joChallenge = /name="challenge" value="([^"]+)"/.exec(joSignHtml)![1]!;
+  const joCode = /class="code">([^<]+)</.exec(joSignHtml)![1]!;
+  assert.equal(
+    (await fetch(`${base}/d/${sent.docId}/sign`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { "content-type": "application/x-www-form-urlencoded", origin },
+      body: new URLSearchParams({
+        challenge: joChallenge,
+        code: joCode,
+        name: "Jo Olson",
+        mark: JSON.stringify([[[20, 150], [200, 90], [380, 160]]]),
+        agree: "1",
+      }),
+    })).status,
+    303,
+  );
+
+  const midBiz = await (await fetch(`${base}/business/d/${sent.docId}`, { headers: { cookie } })).text();
+  assert.match(midBiz, /In-progress PDF/);
+  assert.match(midBiz, new RegExp(`/d/${sent.docId}/v/1\\.pdf\\?download=1`));
+  const joAgain = await (await fetch(`${base}/d/${sent.docId}?as=s2`)).text();
+  assert.match(joAgain, /Jo Olson has already signed this agreement\./);
+
+  // Pat signs to seal; then "Propose a change" redirects to ?change=<docId> and posts via /business/upload/change/:id.
+  const patCodeRes = await fetch(`${base}/d/${sent.docId}/code`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin },
+    body: new URLSearchParams({ n: "1", signer: "s1" }),
+  });
+  const patSignHtml = await (await fetch(`${base}${patCodeRes.headers.get("location")!}`)).text();
+  const patChallenge = /name="challenge" value="([^"]+)"/.exec(patSignHtml)![1]!;
+  const patCode = /class="code">([^<]+)</.exec(patSignHtml)![1]!;
+  assert.equal(
+    (await fetch(`${base}/d/${sent.docId}/sign`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { "content-type": "application/x-www-form-urlencoded", origin },
+      body: new URLSearchParams({
+        challenge: patChallenge,
+        code: patCode,
+        name: "Pat Olson",
+        mark: JSON.stringify([[[20, 150], [200, 90], [380, 160]]]),
+        agree: "1",
+      }),
+    })).status,
+    303,
+  );
+
+  const changeRedirect = await fetch(`${base}/business/build`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin, cookie },
+    body: new URLSearchParams({ from: sent.docId }),
+  });
+  assert.equal(changeRedirect.status, 303);
+  assert.equal(changeRedirect.headers.get("location"), `/business/upload?change=${sent.docId}`);
+
+  const changeRes = await fetch(`${base}/business/upload/change/${sent.docId}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin, cookie },
+    body: JSON.stringify({
+      pdf: up.pdf,
+      formName: "Exclusive Listing Agreement",
+      title: "Listing — 88 Maple Ave",
+      fromName: "Northwind Realty",
+      signers: [
+        { id: "s1", name: "Pat Olson", email: "pat.new@example.com" },
+        { id: "s2", name: "Jo Olson", email: "jo@example.com" },
+      ],
+      places: revSeed.places,
+      fills: [{ kind: "text", text: "August 1, 2027", page: 1, x: 72, y: 650, w: 140, h: 18 }],
+      revisionNote: "Extended closing to August 1, 2027",
+      baseRev: 2,
+    }),
+  });
+  assert.equal(changeRes.status, 200);
+});
