@@ -12,7 +12,7 @@ const editor = document.querySelector("[data-editor]");
 const uploadCard = uploadForm?.closest(".upload-card");
 
 const COLORS = ["#2747d4", "#a3277a", "#0b7f6e", "#b06a00", "#6b3fd4", "#c2362b"];
-const SIGNER_KINDS = { signature: "Signature", initials: "Initials", date: "Date", name: "Name" };
+const SIGNER_KINDS = { signature: "Signature", initials: "Initials", date: "Date", name: "Name", text: "Client text", check: "Client ☑" };
 const FILL_KINDS = { fill_text: "Fill text", fill_check: "Check ✓" };
 const ALL_KINDS = { ...SIGNER_KINDS, ...FILL_KINDS };
 const SIZES = {
@@ -20,6 +20,8 @@ const SIZES = {
   initials: [44, 18],
   date: [90, 16],
   name: [150, 16],
+  text: [150, 18],
+  check: [16, 16],
   fill_text: [160, 18],
   fill_check: [16, 16],
 };
@@ -284,6 +286,13 @@ function openStudio(fileName, uploaded, sourceNames = [fileName]) {
     refresh();
   }
 
+  function nextFieldId() {
+    const used = new Set(state.places.map((p) => p.id).filter(Boolean));
+    let n = 1;
+    while (used.has(`f${n}`)) n += 1;
+    return `f${n}`;
+  }
+
   function selectedItem() {
     if (!state.selected) return null;
     const list = state.selected.type === "fill" ? state.fills : state.places;
@@ -324,6 +333,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName]) {
       snapshot();
       const copy = {
         ...sel.item,
+        ...(sel.type === "place" && (sel.item.kind === "text" || sel.item.kind === "check") ? { id: nextFieldId() } : {}),
         x: Math.max(0, Math.min(Math.round(pg.width - sel.item.w), sel.item.x + 14)),
         y: Math.max(0, Math.min(Math.round(pg.height - sel.item.h), sel.item.y - 14)),
       };
@@ -592,6 +602,21 @@ function openStudio(fileName, uploaded, sourceNames = [fileName]) {
             ? { kind: "check", page: f.page, x: Math.round(f.x), y: Math.round(f.y), w: Math.round(f.w), h: Math.round(f.h) }
             : { kind: "text", text: f.text.trim(), page: f.page, x: Math.round(f.x), y: Math.round(f.y), w: Math.round(f.w), h: Math.round(f.h) },
         );
+      const cleanPlaces = state.places.map((p) => {
+        const out = {
+          signer: p.signer,
+          kind: p.kind,
+          page: p.page,
+          x: Math.round(p.x),
+          y: Math.round(p.y),
+          w: Math.round(p.w),
+          h: Math.round(p.h),
+        };
+        if (p.id) out.id = p.id;
+        if (typeof p.label === "string" && p.label.trim()) out.label = p.label.trim().slice(0, 120);
+        if (p.required) out.required = true;
+        return out;
+      });
       const res = await fetch("/business/upload/send", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -610,7 +635,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName]) {
           })),
           ...(cc.length ? { cc } : {}),
           ...(expiresAt ? { expiresAt } : {}),
-          places: state.places,
+          places: cleanPlaces,
           fills: cleanFills,
         }),
       });
@@ -670,9 +695,11 @@ function openStudio(fileName, uploaded, sourceNames = [fileName]) {
   const toolsRow = el("div", "fe-tools-row");
   const brushKinds = el("div", "fe-kinds");
   const kindBtns = [];
-  for (const k of ["signature", "initials", "date", "name"]) {
+  for (const k of ["signature", "initials", "date", "name", "text", "check"]) {
     const b = el("button", "fe-kind", SIGNER_KINDS[k]);
     b.type = "button";
+    if (k === "text") b.title = "Place a text field the signer fills in before signing (e.g. lawyer name, forwarding address)";
+    else if (k === "check") b.title = "Place a checkbox the signer ticks before signing";
     b.addEventListener("click", () => {
       state.brush.kind = k;
       state.preview = false;
@@ -752,13 +779,39 @@ function openStudio(fileName, uploaded, sourceNames = [fileName]) {
   const savedBar = el("div", "fe-saved-bar");
   savedBar.hidden = true;
 
+  const spotInspector = el("div", "fe-spot-inspector");
+  spotInspector.hidden = true;
+  const spotLabelTitle = el("span", "fe-insp-title", "Selected client field:");
+  const spotLabelIn = Object.assign(el("input", "fe-insp-input"), {
+    type: "text",
+    maxLength: 120,
+    placeholder: "Field label (e.g. Lawyer name, Septic system)",
+  });
+  spotLabelIn.setAttribute("aria-label", "Selected client field label");
+  spotLabelIn.addEventListener("input", () => {
+    const sel = selectedItem();
+    if (!sel || sel.type !== "place") return;
+    sel.item.label = spotLabelIn.value;
+    refreshPlaceLabels();
+  });
+  const spotReqWrap = el("label", "fe-insp-req");
+  const spotReqIn = Object.assign(document.createElement("input"), { type: "checkbox" });
+  spotReqIn.addEventListener("change", () => {
+    const sel = selectedItem();
+    if (!sel || sel.type !== "place") return;
+    sel.item.required = spotReqIn.checked;
+    refreshPlaceLabels();
+  });
+  spotReqWrap.append(spotReqIn, el("span", "", "Required"));
+  spotInspector.append(spotLabelTitle, spotLabelIn, spotReqWrap);
+
   toolsRow.append(brushKinds, actionsBar);
   const tip = el(
     "p",
     "fe-tip",
     "Click a page to place, drag to move, drag the corner to resize, or select a box to nudge with arrow keys (⌘/Ctrl+D to duplicate).",
   );
-  toolbar.append(brushPeople, toolsRow, savedBar, tip);
+  toolbar.append(brushPeople, toolsRow, spotInspector, savedBar, tip);
   main.append(toolbar);
 
   const pagesWrap = el("div", "fe-pages");
@@ -818,6 +871,9 @@ function openStudio(fileName, uploaded, sourceNames = [fileName]) {
             return {
               signer: idByNum.get(p.signer) || state.signers[0].id,
               kind: p.kind,
+              ...(p.id ? { id: p.id } : {}),
+              ...(p.label ? { label: p.label } : {}),
+              ...(p.required ? { required: true } : {}),
               page: p.page,
               x: Math.max(0, Math.min(Math.round(pg.width - w), Math.round(p.x))),
               y: Math.max(0, Math.min(Math.round(pg.height - h), Math.round(p.y))),
@@ -909,7 +965,17 @@ function openStudio(fileName, uploaded, sourceNames = [fileName]) {
           state.selected = { type: "fill", idx: state.fills.length - 1 };
           state.editingFillIdx = -1;
         } else {
-          state.places.push({ signer: state.brush.signer, kind: state.brush.kind, page: pg.page, x, y, w: bw, h: bh });
+          const isField = state.brush.kind === "text" || state.brush.kind === "check";
+          state.places.push({
+            signer: state.brush.signer,
+            kind: state.brush.kind,
+            ...(isField ? { id: nextFieldId() } : {}),
+            page: pg.page,
+            x,
+            y,
+            w: bw,
+            h: bh,
+          });
           state.selected = { type: "place", idx: state.places.length - 1 };
           state.editingFillIdx = -1;
         }
@@ -1059,6 +1125,16 @@ function openStudio(fileName, uploaded, sourceNames = [fileName]) {
       repeatInitBtn.textContent = allCovered ? "Initials on every page ✓" : "Initials on every page";
     }
 
+    const sel = !state.preview ? selectedItem() : null;
+    const isClientField = sel && sel.type === "place" && (sel.item.kind === "text" || sel.item.kind === "check");
+    spotInspector.hidden = !isClientField;
+    if (isClientField) {
+      const who = signerOf(sel.item.signer);
+      spotLabelTitle.textContent = `${who ? labelOf(who) : sel.item.signer} · ${sel.item.kind === "check" ? "Checkbox" : "Text"}:`;
+      if (document.activeElement !== spotLabelIn) spotLabelIn.value = sel.item.label || "";
+      spotReqIn.checked = Boolean(sel.item.required);
+    }
+
     const fillCount = state.fills.filter((f) => f.kind === "check" || f.text.trim()).length;
     const fillBit = fillCount ? ` · ${fillCount} filled ${fillCount === 1 ? "field" : "fields"}` : "";
     const missing = state.signers.filter((s) => !state.places.some((p) => p.signer === s.id && p.kind === "signature"));
@@ -1076,6 +1152,17 @@ function openStudio(fileName, uploaded, sourceNames = [fileName]) {
     }
   }
 
+  function placeCaption(p, name) {
+    if (p.kind === "initials") return initialsOf(name);
+    if (p.kind === "date") return "Date";
+    if (p.kind === "check") return p.required ? "☑*" : "☐";
+    if (p.kind === "text") {
+      const base = (p.label || "").trim() || `${name} text`;
+      return p.required ? `${base} *` : base;
+    }
+    return name;
+  }
+
   function refreshPlaceLabels() {
     pagesWrap.querySelectorAll(".fe-place.placed").forEach((node) => {
       const idx = Number(node.dataset.placeIdx);
@@ -1084,8 +1171,9 @@ function openStudio(fileName, uploaded, sourceNames = [fileName]) {
       const who = signerOf(p.signer);
       const name = who ? labelOf(who) : p.signer;
       const span = node.querySelector(".fe-place-text");
-      if (span) span.textContent = p.kind === "initials" ? initialsOf(name) : p.kind === "date" ? "Date" : name;
-      node.title = `${name}: ${SIGNER_KINDS[p.kind]} (drag to move, corner to resize)`;
+      if (span) span.textContent = placeCaption(p, name);
+      const extra = p.label?.trim() ? ` (${p.label.trim()})` : "";
+      node.title = `${name}: ${SIGNER_KINDS[p.kind]}${extra}${p.required ? " · required" : ""} (drag to move, corner to resize)`;
     });
   }
 
@@ -1340,9 +1428,10 @@ function openStudio(fileName, uploaded, sourceNames = [fileName]) {
       const node = putBox(s, p, `placed ${p.kind}${isSelected ? " selected" : ""}`);
       node.dataset.placeIdx = String(idx);
       node.style.setProperty("--ink", colorOf(p.signer));
-      node.title = `${name}: ${SIGNER_KINDS[p.kind]} (drag to move, corner to resize)`;
+      const extra = p.label?.trim() ? ` (${p.label.trim()})` : "";
+      node.title = `${name}: ${SIGNER_KINDS[p.kind]}${extra}${p.required ? " · required" : ""} (drag to move, corner to resize)`;
 
-      const labelText = p.kind === "initials" ? initialsOf(name) : p.kind === "date" ? "Date" : name;
+      const labelText = placeCaption(p, name);
       node.append(el("span", "fe-place-text", labelText));
 
       const rm = el("button", "fe-place-x", "×");

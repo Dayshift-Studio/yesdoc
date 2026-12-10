@@ -135,11 +135,25 @@ export type Doc = {
 export type WhoMaySign = "person";
 
 /** What a signer puts at a place on the form. */
-export type PlaceKind = "signature" | "initials" | "date" | "name";
+export type PlaceKind = "signature" | "initials" | "date" | "name" | "text" | "check";
 
-/** Where one signer signs, initials, dates or prints their name. Points
- * from the bottom left of the page; `y` is the line the mark sits on. */
-export type Place = { signer: string; kind: PlaceKind; page: number; x: number; y: number; w: number; h: number };
+/** Where one signer signs, initials, dates, prints their name, or fills a text/checkbox field.
+ * Points from the bottom left of the page; `y` is the line the mark sits on. */
+export type Place = {
+  signer: string;
+  kind: PlaceKind;
+  page: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Optional stable identifier for a signer-filled field (`text` or `check`). */
+  id?: string;
+  /** Optional short label shown to the signer for a `text` or `check` field. */
+  label?: string;
+  /** Whether a `text` or `check` field must be completed before signing. */
+  required?: boolean;
+};
 
 /** Text or a checkmark filled onto the form by the sender before it is signed. */
 export type FormFill =

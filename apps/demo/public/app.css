@@ -203,6 +203,8 @@ body.biz .section-label { font-size: .84rem; font-weight: 500; letter-spacing: 0
 .pill.frozen::before { background: var(--blue); }
 .pill.signed::before { background: var(--yes); }
 .pill.waiting::before { background: var(--ink); }
+.pill.expired { color: #b42318; }
+.pill.expired::before { background: #d92d20; }
 
 /* ── Agreements ────────────────────────────────────────────── */
 .tabs { display: flex; flex-wrap: wrap; gap: .3rem; margin: 0 0 .9rem; }
@@ -440,8 +442,13 @@ body.biz button.fe-tool-btn { padding: .28rem .6rem; min-height: 0; border-radiu
 body.biz button.fe-tool-btn:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
 body.biz button.fe-tool-btn.on { background: var(--ink); color: #fff; box-shadow: none; }
 body.biz button.fe-tool-btn:disabled { opacity: .45; cursor: default; }
+.fe-spot-inspector { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .65rem; padding: .48rem .65rem; border-radius: 8px; background: #fff9ef; border: 1px solid #ead8b5; font-size: .8rem; color: #5c400a; }
+.fe-insp-title { font-weight: 600; white-space: nowrap; }
+body.biz input.fe-insp-input { flex: 1; min-width: 12rem; height: 2rem; padding: .2rem .55rem; font-size: .82rem; background: #fff; }
+.fe-insp-req { display: inline-flex; align-items: center; gap: .35rem; font-weight: 550; cursor: pointer; white-space: nowrap; }
+.fe-insp-req input { width: auto; height: auto; margin: 0; }
 .fe-saved-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .6rem; padding: .48rem .65rem; border-radius: 8px; background: #f4f6fc; border: 1px solid #d5ddf3; font-size: .8rem; color: #22305c; }
-.fe-saved-bar select { height: 1.9rem; padding: .15rem .45rem; font-size: .8rem; border-radius: 6px; border: 1px solid #c2cce8; background: #fff; color: var(--ink); max-width: 18rem; }
+.fe-saved-bar select { height: 1.9rem; padding: .15rem .45rem; font-size: .8rem; border-radius: 6px; border: 1px solid #c2cce8; background: #fff; color: var(--ink); max-width: 24rem; }
 .fe-tip { margin: 0; font-size: .8rem; color: var(--soft); }
 
 .fe-pages { display: grid; gap: 1rem; }

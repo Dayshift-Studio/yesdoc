@@ -1524,7 +1524,7 @@ export function createApp(options: AppOptions) {
   async function signStep(
     ctx: Ctx,
     docId: string,
-    said: { error?: string; info?: string; challengeId?: string; typedName?: string; mark?: string; forget?: boolean } = {},
+    said: { error?: string; info?: string; challengeId?: string; typedName?: string; mark?: string; fields?: Record<string, string | boolean>; forget?: boolean } = {},
     status = 200,
   ) {
     const state = await service.state(docId);
@@ -1557,6 +1557,7 @@ export function createApp(options: AppOptions) {
         remembered: known && knownAs.length === 1 ? { signer: knownAs[0]!.id, on: new Date(known.at).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" }) } : undefined,
         typedName: said.typedName,
         mark: said.mark,
+        fields: said.fields,
         error: said.error,
         info: said.info,
         expired: isExpired(frozen, now()),
@@ -2101,6 +2102,12 @@ export function createApp(options: AppOptions) {
     const challengeId = body.get("challenge") ?? "";
     const typedName = body.get("name") ?? "";
     const drawn = body.get("mark") ?? "";
+    const fields: Record<string, string | boolean> = {};
+    for (const [k, v] of body.entries()) {
+      if (k.startsWith("field_t_")) fields[k.slice(8)] = v;
+      else if (k.startsWith("field_c_") && v === "1") fields[k.slice(8)] = true;
+    }
+    const hasFields = Object.keys(fields).length > 0;
     let mark: unknown;
     try {
       mark = JSON.parse(drawn);
@@ -2114,12 +2121,13 @@ export function createApp(options: AppOptions) {
     const known = body.get("remembered") === "1" ? rememberedOf(ctx.req) : undefined;
     try {
       if (body.get("remembered") === "1") {
-        if (!known) return signStep(ctx, docId, { error: "Confirm your email with a code to sign.", typedName, mark: mark ? drawn : undefined, forget: true }, 400);
+        if (!known) return signStep(ctx, docId, { error: "Confirm your email with a code to sign.", typedName, mark: mark ? drawn : undefined, ...(hasFields ? { fields } : {}), forget: true }, 400);
         ({ waiting, nextUp } = await service.signConfirmed(docId, {
           signerId: body.get("signer") || undefined,
           typedName,
           mark,
           agree: body.get("agree") === "1",
+          ...(hasFields ? { fields } : {}),
           client: clientOf(ctx.req),
           confirmed: { email: known.email, at: new Date(known.at).toISOString(), doc: known.doc, challenge: known.challenge },
         }));
@@ -2130,6 +2138,7 @@ export function createApp(options: AppOptions) {
           typedName,
           mark,
           agree: body.get("agree") === "1",
+          ...(hasFields ? { fields } : {}),
           client: clientOf(ctx.req),
         });
         waiting = done.waiting;
@@ -2139,11 +2148,11 @@ export function createApp(options: AppOptions) {
       }
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
-      if (problem.code === "not_confirmed") return signStep(ctx, docId, { error: problem.message, typedName, mark: mark ? drawn : undefined, forget: true }, 400);
+      if (problem.code === "not_confirmed") return signStep(ctx, docId, { error: problem.message, typedName, mark: mark ? drawn : undefined, ...(hasFields ? { fields } : {}), forget: true }, 400);
       // A code that can no longer be used: back to "Get your code".
       const spent = ["code_missing", "code_expired", "code_used", "code_locked", "code_superseded", "code_unavailable"].includes(problem.code);
       const error = problem.code === "bad_mark" ? "Draw your signature in the box before signing." : problem.message;
-      return signStep(ctx, docId, { error, challengeId: spent ? "" : challengeId, typedName, mark: mark ? drawn : undefined }, 400);
+      return signStep(ctx, docId, { error, challengeId: spent ? "" : challengeId, typedName, mark: mark ? drawn : undefined, ...(hasFields ? { fields } : {}) }, 400);
     }
     if (nextUp.length && options.links) {
       try {
@@ -2167,7 +2176,22 @@ export function createApp(options: AppOptions) {
     for (const docId of await docs.list(200, ctx.account!)) {
       try {
         const { doc, state } = await service.doc(docId);
-        rows.push({ docId, title: doc.title, to: doc.to.name, status: state.status, rev: state.rev, at: state.head.at, change: Boolean(state.change) });
+        const expired = state.status !== "signed" && isExpired(doc, now());
+        const signedCount = state.status === "signed" ? doc.signers.length : (state.version?.signatures.length ?? 0);
+        const ready = state.status === "signed" ? [] : readyToSign(doc.signers, state.version);
+        const sequential = doc.signers.some((one) => (one.order ?? 1) > 1);
+        rows.push({
+          docId,
+          title: doc.title,
+          to: doc.to.name,
+          status: state.status,
+          rev: state.rev,
+          at: state.head.at,
+          change: Boolean(state.change),
+          ...(doc.expiresAt && state.status !== "signed" ? { expiresAt: doc.expiresAt, expired } : {}),
+          ...(doc.signers.length > 1 ? { signedCount, signerCount: doc.signers.length } : {}),
+          ...(sequential && ready.length && state.status !== "signed" && !expired ? { upNext: ready.map((one) => one.name).join(" & ") } : {}),
+        });
       } catch (problem) {
         broken += 1;
         log(`Document ${docId} could not be read: ${(problem as Error)?.message ?? problem}`);
@@ -2372,7 +2396,7 @@ export function createApp(options: AppOptions) {
               // Fall back to a simple baseline stroke if a stored mark blob cannot be parsed.
             }
           }
-          return { signer: one.signer, typedName: one.typedName, signedAt: one.at, mark };
+          return { signer: one.signer, typedName: one.typedName, signedAt: one.at, mark, ...(one.fields ? { fields: one.fields } : {}) };
         }),
       );
       bytes = await (await stampForm(bytes, places, stamps)).save({ useObjectStreams: false });

@@ -44,8 +44,8 @@ export type FormView = {
   worker: string;
   pages: { page: number; width: number; height: number }[];
   signers: { id: string; name: string }[];
-  places: { signer: string; kind: "signature" | "initials" | "date" | "name"; page: number; x: number; y: number; w: number; h: number }[];
-  spots: { id: string; kind: "signature" | "initials" | "date" | "name"; label: string; page: number; x: number; y: number; w: number; h: number; field?: string; suggested?: true }[];
+  places: { signer: string; kind: "signature" | "initials" | "date" | "name" | "text" | "check"; id?: string; label?: string; required?: boolean; page: number; x: number; y: number; w: number; h: number }[];
+  spots: { id: string; kind: "signature" | "initials" | "date" | "name" | "text" | "check"; label: string; page: number; x: number; y: number; w: number; h: number; field?: string; suggested?: true }[];
   proposalId?: string;
 };
 

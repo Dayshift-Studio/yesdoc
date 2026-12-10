@@ -922,3 +922,73 @@ test("an expired agreement rejects freeze, code requests, and signing once expir
   const { docId: alreadyExpired } = await service.create(expiring);
   await assert.rejects(service.freeze(alreadyExpired, 1, {}), fails("expired"));
 });
+
+test("signers can fill text and checkbox fields on a form; required and hidden-char checks do not burn the code", async () => {
+  const { service, lastCode } = setup();
+  const { sampleForm } = await import("./form-fixture.ts");
+  const up = await service.upload(await sampleForm());
+  const sigs = up.spots.filter((s) => s.kind === "signature" && s.page === 2);
+
+  const { docId } = await service.create({
+    yesdoc: 1,
+    title: "Disclosure + Listing",
+    from: { name: "Northwind Realty" },
+    to: { name: "Pat and Jo Olson" },
+    date: "2026-12-02",
+    currency: "CAD",
+    parts: [{ kind: "text", id: "what", text: "Complete your disclosure fields and sign." }],
+    signers: [
+      { id: "pat", name: "Pat Olson", email: "pat@example.com" },
+      { id: "jo", name: "Jo Olson", email: "jo@example.com" },
+    ],
+    form: {
+      pdf: up.pdf,
+      places: [
+        { signer: "pat", kind: "signature", page: sigs[0]!.page, x: sigs[0]!.x, y: sigs[0]!.y, w: sigs[0]!.w, h: sigs[0]!.h },
+        { signer: "pat", kind: "text", id: "roof_year", label: "Roof replacement year", required: true, page: 1, x: 72, y: 200, w: 180, h: 18 },
+        { signer: "pat", kind: "check", id: "confirmed", label: "Disclosure accurate", required: true, page: 1, x: 54, y: 200, w: 14, h: 14 },
+        { signer: "jo", kind: "signature", page: sigs[1]!.page, x: sigs[1]!.x, y: sigs[1]!.y, w: sigs[1]!.w, h: sigs[1]!.h },
+        { signer: "jo", kind: "text", id: "lawyer", label: "Seller lawyer", required: true, page: 1, x: 72, y: 170, w: 200, h: 18 },
+      ],
+    },
+  });
+  await service.freeze(docId, 1, {});
+
+  const r1 = await service.requestCode(docId, 1, "pat");
+  const c1 = lastCode();
+  // Missing required text field rejects AND leaves the one-time code usable!
+  await assert.rejects(
+    service.sign(docId, { challengeId: r1.challengeId, code: c1, typedName: "Pat Olson", mark, agree: true, fields: { confirmed: true } }),
+    fails("field_required"),
+  );
+  // Hidden characters in text field reject AND still leave the code usable!
+  await assert.rejects(
+    service.sign(docId, { challengeId: r1.challengeId, code: c1, typedName: "Pat Olson", mark, agree: true, fields: { roof_year: "2022\u202E", confirmed: true } }),
+    fails("field_invalid"),
+  );
+  // Same code succeeds once fields are valid.
+  await service.sign(docId, {
+    challengeId: r1.challengeId,
+    code: c1,
+    typedName: "Pat Olson",
+    mark,
+    agree: true,
+    fields: { roof_year: "Replaced in 2022", confirmed: true },
+  });
+
+  const r2 = await service.requestCode(docId, 1, "jo");
+  await service.sign(docId, {
+    challengeId: r2.challengeId,
+    code: lastCode(),
+    typedName: "Jo Olson",
+    mark,
+    agree: true,
+    fields: { lawyer: "Sarah Chen LLP" },
+  });
+
+  const sealed = await service.sealedPdf(docId);
+  assert.equal((await service.check(sealed)).seal, "intact");
+  const words = await text(sealed);
+  assert.match(words, /Replaced in 2022/);
+  assert.match(words, /Sarah Chen LLP/);
+});

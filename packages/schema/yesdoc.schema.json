@@ -968,7 +968,7 @@
     },
     "place": {
       "type": "object",
-      "description": "Where one signer signs, initials, dates or prints their name. Points from the bottom left of the page; `y` is the line the mark sits on. Every signer needs at least one place of kind signature.",
+      "description": "Where one signer signs, initials, dates, prints their name, or fills a text or checkbox field. Points from the bottom left of the page; `y` is the line the mark sits on. Every signer needs at least one place of kind signature.",
       "required": [
         "signer",
         "kind",
@@ -989,28 +989,49 @@
             "signature",
             "initials",
             "date",
-            "name"
+            "name",
+            "text",
+            "check"
           ]
+        },
+        "id": {
+          "$ref": "#/$defs/id",
+          "description": "Optional stable identifier for a signer-filled text or checkbox field."
+        },
+        "label": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 120,
+          "description": "Optional short prompt shown to the signer for a text or checkbox field."
+        },
+        "required": {
+          "type": "boolean",
+          "description": "Whether the signer must complete this text or checkbox field before signing."
         },
         "page": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "maximum": 1000
         },
         "x": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 20000
         },
         "y": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 20000
         },
         "w": {
           "type": "integer",
-          "minimum": 8
+          "minimum": 8,
+          "maximum": 20000
         },
         "h": {
           "type": "integer",
-          "minimum": 6
+          "minimum": 6,
+          "maximum": 20000
         }
       }
     },

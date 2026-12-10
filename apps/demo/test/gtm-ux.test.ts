@@ -724,3 +724,152 @@ test("realtor deal routing: sequential signing order + handoff email, CC copies,
   assert.equal(expiredFreeze.status, 400);
   assert.match(await expiredFreeze.text(), /expired/i);
 });
+
+test("signer-fillable PDF fields: interactive fields per signer, validation preserves values & code, live partial stamping, and /business list visibility", async (t) => {
+  const { base, cookie, origin } = await start(t);
+  const { readForm, sampleListingPdf } = await import("@yesdoc/core");
+  const { verifyPdf } = await import("@yesdoc/verify");
+  const sampleBytes = await sampleListingPdf();
+
+  const up = (await (await fetch(`${base}/business/upload`, {
+    method: "POST",
+    headers: { "content-type": "application/pdf", origin, cookie },
+    body: Buffer.from(sampleBytes),
+  })).json()) as { pdf: string; spots: { page: number; kind: string; x: number; y: number; w: number; h: number; suggested?: true }[] };
+  const sigs = up.spots.filter((s) => s.kind === "signature" && !s.suggested);
+
+  const sentRes = await fetch(`${base}/business/upload/send`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin, cookie },
+    body: JSON.stringify({
+      pdf: up.pdf,
+      formName: "Property Disclosure Statement",
+      title: "SPDS — 42 Cedar Lane",
+      fromName: "Northwind Realty",
+      signers: [
+        { id: "s1", name: "Pat Olson", email: "pat@example.com", order: 1 },
+        { id: "s2", name: "Jo Olson", email: "jo@example.com", order: 2 },
+      ],
+      places: [
+        { signer: "s1", kind: "signature", page: sigs[0]!.page, x: sigs[0]!.x, y: sigs[0]!.y, w: sigs[0]!.w, h: sigs[0]!.h },
+        { signer: "s1", kind: "text", id: "lawyer", label: "Buyer lawyer", required: true, page: 1, x: 72, y: 200, w: 180, h: 18 },
+        { signer: "s1", kind: "check", id: "inspection", label: "Home inspection condition", required: true, page: 1, x: 54, y: 200, w: 14, h: 14 },
+        { signer: "s2", kind: "signature", page: sigs[1]!.page, x: sigs[1]!.x, y: sigs[1]!.y, w: sigs[1]!.w, h: sigs[1]!.h },
+        { signer: "s2", kind: "text", id: "forwarding", label: "Forwarding address", required: true, page: 1, x: 72, y: 168, w: 200, h: 18 },
+      ],
+    }),
+  });
+  assert.equal(sentRes.status, 200);
+  const sent = (await sentRes.json()) as { docId: string };
+
+  // /business list surfaces persisted multi-signer progress and Up next right from the log.
+  const listBefore = await (await fetch(`${base}/business`, { headers: { cookie } })).text();
+  assert.match(listBefore, /0\/2 signed/);
+  assert.match(listBefore, /Up next: Pat Olson/);
+
+  // Freeze and request code for Step 1 (Pat Olson).
+  assert.equal(
+    (await fetch(`${base}/d/${sent.docId}/freeze`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { "content-type": "application/x-www-form-urlencoded", origin },
+      body: new URLSearchParams({ rev: "1" }),
+    })).status,
+    303,
+  );
+  const c1Res = await fetch(`${base}/d/${sent.docId}/code`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin },
+    body: new URLSearchParams({ n: "1", signer: "s1" }),
+  });
+  const signHtml1 = await (await fetch(`${base}${c1Res.headers.get("location")!}`)).text();
+  assert.match(signHtml1, /data-active-signer="s1"/);
+  assert.match(signHtml1, /name="field_t_lawyer"/);
+  assert.match(signHtml1, /name="field_c_inspection"/);
+  assert.doesNotMatch(signHtml1, /name="field_t_forwarding"/);
+  const ch1 = /name="challenge" value="([^"]+)"/.exec(signHtml1)![1]!;
+  const code1 = /class="code">([^<]+)</.exec(signHtml1)![1]!;
+
+  // Missing required text field returns 400, preserves checkbox, and keeps the code valid.
+  const missingField = await fetch(`${base}/d/${sent.docId}/sign`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin },
+    body: new URLSearchParams({
+      challenge: ch1,
+      code: code1,
+      name: "Pat Olson",
+      mark: JSON.stringify([[[20, 170], [180, 90], [340, 180]]]),
+      field_c_inspection: "1",
+      agree: "1",
+    }),
+  });
+  assert.equal(missingField.status, 400);
+  const errHtml = await missingField.text();
+  assert.match(errHtml, /Fill in &quot;Buyer lawyer&quot; before signing/);
+  assert.match(errHtml, /name="field_c_inspection" value="1" data-pdf-field="inspection" checked/);
+
+  // Re-submitting with the same code + completed fields succeeds.
+  assert.equal(
+    (await fetch(`${base}/d/${sent.docId}/sign`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { "content-type": "application/x-www-form-urlencoded", origin },
+      body: new URLSearchParams({
+        challenge: ch1,
+        code: code1,
+        name: "Pat Olson",
+        mark: JSON.stringify([[[20, 170], [180, 90], [340, 180]]]),
+        field_t_lawyer: "Sarah Chen LLP",
+        field_c_inspection: "1",
+        agree: "1",
+      }),
+    })).status,
+    303,
+  );
+
+  // Between Step 1 and Step 2: /form.pdf already stamps Pat's text live, and /business shows 1/2 signed · Up next: Jo Olson.
+  const midPdf = new Uint8Array(await (await fetch(`${base}/d/${sent.docId}/form.pdf`)).arrayBuffer());
+  assert.match((await readForm(midPdf)).pages.map((p) => p.text).join("\n"), /Sarah Chen LLP/);
+  const listMid = await (await fetch(`${base}/business`, { headers: { cookie } })).text();
+  assert.match(listMid, /1\/2 signed/);
+  assert.match(listMid, /Up next: Jo Olson/);
+
+  // Step 2 (Jo Olson) sees only Jo's field, fills it, and completes the deal.
+  const c2Res = await fetch(`${base}/d/${sent.docId}/code`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin },
+    body: new URLSearchParams({ n: "1", signer: "s2" }),
+  });
+  const signHtml2 = await (await fetch(`${base}${c2Res.headers.get("location")!}`)).text();
+  assert.match(signHtml2, /data-active-signer="s2"/);
+  assert.match(signHtml2, /name="field_t_forwarding"/);
+  assert.doesNotMatch(signHtml2, /name="field_t_lawyer"/);
+  const ch2 = /name="challenge" value="([^"]+)"/.exec(signHtml2)![1]!;
+  const code2 = /class="code">([^<]+)</.exec(signHtml2)![1]!;
+  assert.equal(
+    (await fetch(`${base}/d/${sent.docId}/sign`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { "content-type": "application/x-www-form-urlencoded", origin },
+      body: new URLSearchParams({
+        challenge: ch2,
+        code: code2,
+        name: "Jo Olson",
+        mark: JSON.stringify([[[30, 160], [190, 80], [350, 170]]]),
+        field_t_forwarding: "55 Harbour Rd, Victoria",
+        agree: "1",
+      }),
+    })).status,
+    303,
+  );
+
+  // Final sealed PDF is intact and contains both signers' filled text.
+  const sealedBytes = new Uint8Array(await (await fetch(`${base}/d/${sent.docId}/signed/1.pdf`)).arrayBuffer());
+  assert.equal((await verifyPdf(sealedBytes)).status, "intact");
+  const sealedText = (await readForm(sealedBytes)).pages.map((p) => p.text).join("\n");
+  assert.match(sealedText, /Sarah Chen LLP/);
+  assert.match(sealedText, /55 Harbour Rd, Victoria/);
+});
