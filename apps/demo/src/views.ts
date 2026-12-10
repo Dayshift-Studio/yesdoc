@@ -542,7 +542,7 @@ const pill = (status: DocState["status"], change = false, expired = false) =>
       : html`<span class="pill ${status}">${{ open: "Out for signing", frozen: "Signing now", signed: "Signed" }[status]}</span>`;
 
 /** The ways to start an agreement, as the empty page shows them: one live draft, built from your own AI or here, or the sample. */
-type BuildOptions = { mcpUrl?: string; studio: boolean; drafts?: DraftRow[]; usuals?: UsualRow[] };
+type BuildOptions = { mcpUrl?: string; studio: boolean; drafts?: DraftRow[]; usuals?: UsualRow[]; query?: string };
 
 function starts(options: BuildOptions): Html {
   return html`<ul class="starts">
@@ -555,25 +555,35 @@ function starts(options: BuildOptions): Html {
 }
 
 export function businessList(rows: ListRow[], broken: number, waiting: WaitingRow[], show: string, options: BuildOptions): Html {
+  const query = options.query?.trim() ?? "";
   const out = rows.filter((row) => row.status !== "signed" || row.change);
   const signed = rows.filter((row) => row.status === "signed");
   const shown = show === "out" ? out : show === "signed" ? signed : rows;
+  const tabHref = (key: string) => {
+    const params = new URLSearchParams();
+    if (key) params.set("show", key);
+    if (query) params.set("q", query);
+    const qs = params.toString();
+    return qs ? `/business?${qs}` : "/business";
+  };
   const tab = (key: string, label: string, count: number) =>
-    html`<a href="/business${key ? `?show=${key}` : ""}"${show === key ? html` aria-current="true"` : ""}>${label} <span class="count">${count}</span></a>`;
+    html`<a href="${tabHref(key)}"${show === key ? html` aria-current="true"` : ""}>${label} <span class="count">${count}</span></a>`;
   return html`<header class="page-head">
       <div>
         <h1>Agreements</h1>
         <p class="sub">${
-          rows.length
-            ? `${out.length} out for signing · ${signed.length} signed`
-            : "Everything you send lives here, before and after it's signed."
+          query
+            ? `${rows.length} ${rows.length === 1 ? "agreement" : "agreements"} matching “${query}”`
+            : rows.length
+              ? `${out.length} out for signing · ${signed.length} signed`
+              : "Everything you send lives here, before and after it's signed."
         }</p>
       </div>
     </header>
-    ${options.usuals?.length ? html`<div class="usual-strip"><span class="usual-label">Start from your usual</span>${usualChips(options.usuals)}<a class="usual-manage" href="/business/usual">Manage</a></div>` : ""}
+    ${!query && options.usuals?.length ? html`<div class="usual-strip"><span class="usual-label">Start from your usual</span>${usualChips(options.usuals)}<a class="usual-manage" href="/business/usual">Manage</a></div>` : ""}
     ${notice("error", broken ? `${broken} ${broken === 1 ? "document" : "documents"} could not be read and ${broken === 1 ? "is" : "are"} not listed.` : null)}
     ${
-      waiting.length
+      !query && waiting.length
         ? html`<section class="waiting-list" aria-labelledby="waiting-h">
             <h2 id="waiting-h"><span class="mark">Waiting for you</span> <span class="count">${waiting.length}</span></h2>
             <p class="hint">Ready for you to read and send.</p>
@@ -589,7 +599,7 @@ export function businessList(rows: ListRow[], broken: number, waiting: WaitingRo
         : ""
     }
     ${
-      options.drafts?.length
+      !query && options.drafts?.length
         ? html`<section class="waiting-list drafts-list" aria-labelledby="drafts-h">
             <h2 id="drafts-h"><span>Drafts in progress</span> <span class="count">${options.drafts.length}</span></h2>
             <p class="hint">Pick up an unfinished draft where you left off.</p>
@@ -605,13 +615,21 @@ export function businessList(rows: ListRow[], broken: number, waiting: WaitingRo
         : ""
     }
     ${
-      rows.length === 0
+      rows.length === 0 && !query
         ? html`<section class="empty">
             <h2>Start your first agreement</h2>
             <p>Your client gets one link to review the agreement, choose options and sign.</p>
             ${starts(options)}
           </section>`
-        : html`<nav class="tabs" aria-label="Show">${tab("", "All", rows.length)}${tab("out", "Out for signing", out.length)}${tab("signed", "Signed", signed.length)}</nav>
+        : html`<div class="list-controls">
+            <nav class="tabs" aria-label="Show">${tab("", "All", rows.length)}${tab("out", "Out for signing", out.length)}${tab("signed", "Signed", signed.length)}</nav>
+            <form class="search-bar" method="get" action="/business" role="search">
+              ${show ? html`<input type="hidden" name="show" value="${show}">` : ""}
+              <input type="search" name="q" value="${query}" placeholder="Search deals, clients or email…" aria-label="Search agreements" maxlength="120">
+              <button class="quiet small">Search</button>
+              ${query ? html`<a class="search-clear" href="${show ? `/business?show=${show}` : "/business"}">Clear</a>` : ""}
+            </form>
+          </div>
           ${
             shown.length
               ? html`<ul class="rows docs">
@@ -624,7 +642,7 @@ export function businessList(rows: ListRow[], broken: number, waiting: WaitingRo
                     </a></li>`,
                   )}
                 </ul>`
-              : html`<p class="rows-none">${show === "signed" ? "Nothing is signed yet." : "Nothing is out for signing right now."}</p>`
+              : html`<p class="rows-none">${query ? html`No agreements match “${query}”. <a href="/business">Show all agreements</a>` : show === "signed" ? "Nothing is signed yet." : "Nothing is out for signing right now."}</p>`
           }`
     }
 `;
@@ -2048,17 +2066,7 @@ export function signPage(options: {
                 ${fieldsHtml}
                 <label class="field code-field"><span>Code</span><input class="code-box" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="64" required ${options.error ? "" : html`autofocus `}placeholder="123 456" data-code></label>
                 <label class="field"><span>Your full name</span><input name="name" autocomplete="name" value="${options.typedName ?? ""}" maxlength="200" required></label>
-                <div class="field">
-                  <span id="pad-label">Draw your signature</span>
-                  <div class="pad-wrap">
-                    <canvas class="pad" width="1000" height="300" data-pad aria-labelledby="pad-label" aria-describedby="pad-warning" tabindex="0"></canvas>
-                    <span class="pad-hint" aria-hidden="true">Sign here</span>
-                  </div>
-                  <p class="problem" id="pad-warning" role="alert" hidden>Draw your signature in the box before signing.</p>
-                  <input type="hidden" name="mark" value="${options.mark ?? ""}">
-                  <noscript><p class="notice error">Drawing a signature needs JavaScript. Turn it on to sign.</p></noscript>
-                  <p class="pad-actions"><button type="button" class="link" data-clear ${options.mark ? "" : html`hidden`}>Clear and draw again</button></p>
-                </div>
+                ${signaturePadField(options.mark)}
                 <label class="check agree"><input type="checkbox" name="agree" value="1" required> <span>${options.consent}</span></label>
                 <label class="check remember"><input type="checkbox" name="remember" value="1" checked><input type="hidden" name="remember" value="0"> <span>Remember me on this device for 30 days, so next time I sign without a code</span></label>
                 <p><button>${order ? `Sign change order ${order.k}` : "Sign"}</button></p>
@@ -2069,17 +2077,7 @@ export function signPage(options: {
                 <input type="hidden" name="remembered" value="1"><input type="hidden" name="signer" value="${known.id}">
                 ${fieldsHtml}
                 <label class="field"><span>Your full name</span><input name="name" autocomplete="name" value="${options.typedName ?? known.name}" maxlength="200" required></label>
-                <div class="field">
-                  <span id="pad-label">Draw your signature</span>
-                  <div class="pad-wrap">
-                    <canvas class="pad" width="1000" height="300" data-pad aria-labelledby="pad-label" aria-describedby="pad-warning" tabindex="0"></canvas>
-                    <span class="pad-hint" aria-hidden="true">Sign here</span>
-                  </div>
-                  <p class="problem" id="pad-warning" role="alert" hidden>Draw your signature in the box before signing.</p>
-                  <input type="hidden" name="mark" value="${options.mark ?? ""}">
-                  <noscript><p class="notice error">Drawing a signature needs JavaScript. Turn it on to sign.</p></noscript>
-                  <p class="pad-actions"><button type="button" class="link" data-clear ${options.mark ? "" : html`hidden`}>Clear and draw again</button></p>
-                </div>
+                ${signaturePadField(options.mark)}
                 <label class="check agree"><input type="checkbox" name="agree" value="1" required> <span>${options.consent}</span></label>
                 <p><button>${order ? `Sign change order ${order.k}` : "Sign"}</button></p>
               </form>
@@ -2102,6 +2100,35 @@ export function signPage(options: {
     </section>
     ${options.plainRead ? html`<div class="after-doc">${plainReadSlot(options.plainRead, "reader")}</div>` : ""}
   </article>`;
+}
+
+/** Signature pad with Draw/Type mode toggle, style selector for typed signatures, and Undo stroke. */
+function signaturePadField(mark?: string): Html {
+  return html`<div class="field">
+    <div class="pad-head">
+      <span id="pad-label">Your signature</span>
+      <div class="pad-modes" data-pad-modes hidden role="group" aria-label="Signature method">
+        <button type="button" class="pad-mode on" data-mode="draw" aria-pressed="true">Draw</button>
+        <button type="button" class="pad-mode" data-mode="type" aria-pressed="false">Type</button>
+      </div>
+    </div>
+    <div class="pad-styles" data-pad-styles hidden role="group" aria-label="Typed signature style">
+      <button type="button" class="pad-style on" data-style="script" aria-pressed="true">Script</button>
+      <button type="button" class="pad-style" data-style="italic" aria-pressed="false">Print italic</button>
+      <span class="pad-type-hint">Generated from “Your full name” above.</span>
+    </div>
+    <div class="pad-wrap">
+      <canvas class="pad" width="1000" height="300" data-pad aria-labelledby="pad-label" aria-describedby="pad-warning" tabindex="0"></canvas>
+      <span class="pad-hint" aria-hidden="true">Sign here</span>
+    </div>
+    <p class="problem" id="pad-warning" role="alert" hidden>Draw or type your signature before signing.</p>
+    <input type="hidden" name="mark" value="${mark ?? ""}">
+    <noscript><p class="notice error">Drawing a signature needs JavaScript. Turn it on to sign.</p></noscript>
+    <p class="pad-actions">
+      <button type="button" class="link" data-undo hidden>Undo stroke</button>
+      <button type="button" class="link" data-clear ${mark ? "" : html`hidden`}>Clear and draw again</button>
+    </p>
+  </div>`;
 }
 
 /** Smooth SVG paths for a drawn signature mark in the pad's 1000 × 300 space. */

@@ -570,6 +570,8 @@ export type SignatureMark = {
   proof: string;
   signedAt: string;
   mark: Mark;
+  /** Form fields this signer completed before signing, listed verbatim on the certificate. */
+  fields?: { label: string; value: string; page: number }[];
 };
 
 /** The neutral notes YesDoc wrote on the version, the same for both sides, as the signature page names them. */
@@ -614,10 +616,11 @@ export async function addSignaturePage(shown: Uint8Array, facts: SignatureFacts)
   text(pen, facts.form ? "Signing certificate" : "Signature page", { size: 18, bold: true, gap: 6 });
   const pages = facts.shownPages === 1 ? "page" : `${facts.shownPages} pages`;
   const are = facts.shownPages === 1 ? "is" : "are";
+  const hasFields = facts.signatures.some((one) => one.fields && one.fields.length > 0);
   text(
     pen,
     facts.form
-      ? `${facts.title}, version ${facts.n}. The ${pages} before this one ${are} the form ${facts.form.name ? `"${facts.form.name}" ` : ""}as uploaded, with each signature, set of initials, name and date drawn at the place marked for that signer. Nothing else on ${facts.shownPages === 1 ? "it" : "them"} was changed.`
+      ? `${facts.title}, version ${facts.n}. The ${pages} before this one ${are} the form ${facts.form.name ? `"${facts.form.name}" ` : ""}as uploaded, with each signature, set of initials, name${hasFields ? ", date and filled field" : " and date"} drawn at the place marked for that signer. Nothing else on ${facts.shownPages === 1 ? "it" : "them"} was changed.`
       : `${facts.title}, version ${facts.n}. The ${pages} before this one ${are} the version ${facts.signatures.length + (facts.waiting?.length ?? 0) > 1 ? "every signer was" : "the signer was"} shown, unchanged.`,
     { gap: 10 },
   );
@@ -643,6 +646,13 @@ export async function addSignaturePage(shown: Uint8Array, facts: SignatureFacts)
     pen.y = top - box.h - 14;
     fact("Confirmed by", one.proof);
     fact("Signed at", one.signedAt);
+    if (one.fields?.length) {
+      text(pen, "Filled in on the form", { size: 8, bold: true, color: SOFT });
+      for (const entry of one.fields) {
+        text(pen, `• ${entry.label} (page ${entry.page}): ${entry.value}`, { size: 9, gap: 2 });
+      }
+      pen.y -= 2;
+    }
     pen.y -= 8;
   }
   if (facts.waiting?.length) fact("Still to sign", facts.waiting.join(", "));

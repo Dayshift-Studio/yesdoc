@@ -92,7 +92,7 @@ import { obligations, type Obligations } from "./obligations.ts";
 import { answersOf, draftToDoc, freezeDoc, previewDoc, type FrozenDoc, type ShownDoc } from "./parts.ts";
 import { pdfLook } from "./brand.ts";
 import { addSignaturePage, checkMark, drawStatement, drawVersion, type Mark, type PlainReadFact, type StatementFacts } from "./pdf.ts";
-import { fillForm, FORM_BYTES, FORM_PAGES, isPdf, mergeForms, placeKey, readForm, stampForm, type Decide, type ReadForm } from "./form.ts";
+import { editFormPages, fillForm, FORM_BYTES, FORM_PAGES, isPdf, mergeForms, placeKey, readForm, stampForm, type Decide, type ReadForm } from "./form.ts";
 import type { SealKey } from "./seal-key.ts";
 import { saveSealedPdf } from "./seal/pdf-seal.ts";
 import { LogConflict, type Challenge, type EventRecord, type LogLine, type Store } from "./store.ts";
@@ -985,6 +985,18 @@ export class SigningService {
     return this.upload(merged);
   }
 
+  /** Reorders or deletes pages of an already-uploaded PDF form and re-reads its spots. */
+  async editUploadPages(pdf: string, pageNumbers: number[]): Promise<{ pdf: string } & ReadForm> {
+    const bytes = await this.formPdf(pdf);
+    let edited: Uint8Array;
+    try {
+      edited = await editFormPages(bytes, pageNumbers);
+    } catch (error) {
+      throw new YesdocError("bad_pdf", error instanceof Error ? error.message : String(error));
+    }
+    return this.upload(edited);
+  }
+
   // Helpers.
 
   /** A document on a form must name a form that was uploaded, with every place and fill on a page of it. */
@@ -1104,14 +1116,19 @@ export class SigningService {
     const signedAt = now.toISOString();
     const nameOf = (id: string) => frozen.signers.find((one) => one.id === id)?.name ?? id;
     const before = await Promise.all(
-      version.signatures.map(async (one) => ({
-        signerName: nameOf(one.signer),
-        typedName: one.typedName,
-        proof: one.proof,
-        signedAt: one.at,
-        mark: one.mark ? checkMark(JSON.parse(new TextDecoder().decode(await this.blob(one.mark)))) : [[[0, 150], [1000, 150]]],
-      })),
+      version.signatures.map(async (one) => {
+        const filled = fieldSummary(frozen.form, one.signer, one.fields);
+        return {
+          signerName: nameOf(one.signer),
+          typedName: one.typedName,
+          proof: one.proof,
+          signedAt: one.at,
+          mark: one.mark ? checkMark(JSON.parse(new TextDecoder().decode(await this.blob(one.mark)))) : [[[0, 150], [1000, 150]]],
+          ...(filled.length ? { fields: filled } : {}),
+        };
+      }),
     );
+    const currentFields = fieldSummary(frozen.form, signer.id, fields);
     const done = new Set([...version.signatures.map((one) => one.signer), signer.id]);
     const waiting = frozen.signers.filter((one) => !done.has(one.id));
     const pages = frozen.form
@@ -1137,7 +1154,7 @@ export class SigningService {
       versionFingerprint: version.fingerprint,
       shownPdfSha256: version.pdf,
       shownPages,
-      signatures: [...before, { signerName: signer.name, typedName, proof, signedAt, mark }],
+      signatures: [...before, { signerName: signer.name, typedName, proof, signedAt, mark, ...(currentFields.length ? { fields: currentFields } : {}) }],
       waiting: waiting.map((one) => one.name),
       ...(frozen.form ? { form: { sha256: frozen.form.pdf, ...(frozen.form.name ? { name: frozen.form.name } : {}) } } : {}),
       consent: consent(frozen),
@@ -1469,6 +1486,27 @@ export function validateSignerFields(
     }
   });
   return hasAny ? out : undefined;
+}
+
+/** Human-readable summary of the text and checkbox fields one signer completed, for the signing certificate. */
+function fieldSummary(
+  form: FrozenDoc["form"],
+  signerId: string,
+  fields: Record<string, string | boolean> | undefined,
+): { label: string; value: string; page: number }[] {
+  if (!form || !fields) return [];
+  const entries: { label: string; value: string; page: number }[] = [];
+  form.places.forEach((place, idx) => {
+    if (place.signer !== signerId || (place.kind !== "text" && place.kind !== "check")) return;
+    const key = placeKey(place, idx);
+    const val = fields[key];
+    if (place.kind === "text" && typeof val === "string" && val.trim()) {
+      entries.push({ label: place.label?.trim() || "Text field", value: val.trim(), page: place.page });
+    } else if (place.kind === "check" && val === true) {
+      entries.push({ label: place.label?.trim() || "Checkbox", value: "Checked", page: place.page });
+    }
+  });
+  return entries;
 }
 
 /** A whole number of cents above zero. */

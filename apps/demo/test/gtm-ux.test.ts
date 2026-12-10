@@ -873,3 +873,101 @@ test("signer-fillable PDF fields: interactive fields per signer, validation pres
   assert.match(sealedText, /Sarah Chen LLP/);
   assert.match(sealedText, /55 Harbour Rd, Victoria/);
 });
+
+test("realtor pro signing: Form Studio page reorder/delete, /business deal search (?q=), and Type/Draw/Undo signature controls", async (t) => {
+  const { base, cookie, origin } = await start(t);
+  const { sampleListingPdf } = await import("@yesdoc/core");
+  const sampleBytes = await sampleListingPdf();
+
+  // Upload 2-page form, reorder pages [2, 1], and drop page 1 via /business/upload/pages.
+  const up = (await (await fetch(`${base}/business/upload`, {
+    method: "POST",
+    headers: { "content-type": "application/pdf", origin, cookie },
+    body: Buffer.from(sampleBytes),
+  })).json()) as { pdf: string; pageCount: number };
+  assert.equal(up.pageCount, 2);
+
+  const reorderedRes = await fetch(`${base}/business/upload/pages`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin, cookie },
+    body: JSON.stringify({ pdf: up.pdf, pages: [2, 1] }),
+  });
+  assert.equal(reorderedRes.status, 200);
+  const reordered = (await reorderedRes.json()) as { pdf: string; pageCount: number; spots: { page: number; kind: string }[] };
+  assert.equal(reordered.pageCount, 2);
+  assert.ok(reordered.spots.some((s) => s.kind === "signature" && s.page === 1));
+
+  const trimmedRes = await fetch(`${base}/business/upload/pages`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin, cookie },
+    body: JSON.stringify({ pdf: up.pdf, pages: [2] }),
+  });
+  assert.equal(trimmedRes.status, 200);
+  const trimmed = (await trimmedRes.json()) as { pdf: string; pageCount: number; spots: { page: number; kind: string; x: number; y: number; w: number; h: number; suggested?: true }[] };
+  assert.equal(trimmed.pageCount, 1);
+
+  const badPages = await fetch(`${base}/business/upload/pages`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin, cookie },
+    body: JSON.stringify({ pdf: up.pdf, pages: [1, 9] }),
+  });
+  assert.equal(badPages.status, 400);
+
+  // Send two distinct deals and verify /business?q= search filters by title and signer email.
+  const sig = trimmed.spots.find((s) => s.kind === "signature" && !s.suggested)!;
+  const sendDeal = async (title: string, name: string, email: string) => {
+    const res = await fetch(`${base}/business/upload/send`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin, cookie },
+      body: JSON.stringify({
+        pdf: trimmed.pdf,
+        formName: title,
+        title,
+        fromName: "Northwind Realty",
+        signers: [{ id: "s1", name, email }],
+        places: [{ signer: "s1", kind: "signature", page: sig.page, x: sig.x, y: sig.y, w: sig.w, h: sig.h }],
+      }),
+    });
+    assert.equal(res.status, 200);
+    return (await res.json()) as { docId: string };
+  };
+  const cedar = await sendDeal("Listing — 42 Cedar Lane", "Pat Olson", "pat.olson@example.com");
+  await sendDeal("Purchase — 19 Harbour Blvd", "Maya Lin", "maya.lin@example.com");
+
+  const searchTitle = await (await fetch(`${base}/business?q=Cedar`, { headers: { cookie } })).text();
+  assert.match(searchTitle, /1 agreement matching/);
+  assert.match(searchTitle, /42 Cedar Lane/);
+  assert.doesNotMatch(searchTitle, /19 Harbour Blvd/);
+  assert.match(searchTitle, /class="search-clear"/);
+
+  const searchEmail = await (await fetch(`${base}/business?q=maya.lin%40example.com`, { headers: { cookie } })).text();
+  assert.match(searchEmail, /19 Harbour Blvd/);
+  assert.doesNotMatch(searchEmail, /42 Cedar Lane/);
+
+  const searchNone = await (await fetch(`${base}/business?q=nonexistent-address`, { headers: { cookie } })).text();
+  assert.match(searchNone, /No agreements match/);
+  assert.match(searchNone, /Show all agreements/);
+
+  // Sign step renders progressive-enhancement Draw/Type mode toggle, style buttons, and Undo stroke.
+  assert.equal(
+    (await fetch(`${base}/d/${cedar.docId}/freeze`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { "content-type": "application/x-www-form-urlencoded", origin },
+      body: new URLSearchParams({ rev: "1" }),
+    })).status,
+    303,
+  );
+  const codeRes = await fetch(`${base}/d/${cedar.docId}/code`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin },
+    body: new URLSearchParams({ n: "1", signer: "s1" }),
+  });
+  const signHtml = await (await fetch(`${base}${codeRes.headers.get("location")!}`)).text();
+  assert.match(signHtml, /data-pad-modes/);
+  assert.match(signHtml, /data-mode="type"/);
+  assert.match(signHtml, /data-style="script"/);
+  assert.match(signHtml, /data-style="italic"/);
+  assert.match(signHtml, /data-undo/);
+});

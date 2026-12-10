@@ -662,6 +662,36 @@ export async function mergeForms(pdfs: Uint8Array[]): Promise<Uint8Array> {
   return out.save({ useObjectStreams: false });
 }
 
+/** Reorders or deletes pages of a PDF form by 1-indexed page numbers (keeps at least 1 page). */
+export async function editFormPages(bytes: Uint8Array, pageNumbers: number[]): Promise<Uint8Array> {
+  if (!isPdf(bytes)) throw new Error("This is not a PDF.");
+  if (!Array.isArray(pageNumbers) || pageNumbers.length === 0) throw new Error("Keep at least one page.");
+  if (pageNumbers.length > FORM_PAGES) throw new Error(`A form is up to ${FORM_PAGES} pages.`);
+  let src: PDFDocument;
+  try {
+    src = await PDFDocument.load(bytes, { updateMetadata: false, ignoreEncryption: false });
+  } catch (problem) {
+    const msg = problem instanceof Error ? problem.message : String(problem);
+    if (/encrypt/i.test(msg)) {
+      throw new Error("This PDF is password-protected or locked against editing. Save an unlocked copy first.");
+    }
+    throw new Error("This PDF could not be opened for page editing.");
+  }
+  const total = src.getPageCount();
+  const seen = new Set<number>();
+  const zeroBased: number[] = [];
+  for (const n of pageNumbers) {
+    if (!Number.isInteger(n) || n < 1 || n > total) throw new Error(`Page ${n} is out of range (1 to ${total}).`);
+    if (seen.has(n)) throw new Error(`Page ${n} is listed more than once.`);
+    seen.add(n);
+    zeroBased.push(n - 1);
+  }
+  const out = await PDFDocument.create();
+  const copied = await out.copyPages(src, zeroBased);
+  for (const page of copied) out.addPage(page);
+  return out.save({ useObjectStreams: false });
+}
+
 /** A fillable field where a mark or fill is drawn would sit on top of it, and could be typed over later: it goes, and only it. */
 function clearFieldsAt(doc: PDFDocument, rects: { page: number; x: number; y: number; w: number; h: number }[]) {
   let form;

@@ -273,6 +273,10 @@ function openStudio(fileName, uploaded, sourceNames = [fileName]) {
     state.history.push({
       places: state.places.map((p) => ({ ...p })),
       fills: state.fills.map((f) => ({ ...f })),
+      pdf: state.pdf,
+      pdfUrl: state.pdfUrl,
+      pages: pages.map((pg) => ({ ...pg })),
+      spots: spots.map((sp) => ({ ...sp })),
     });
     if (state.history.length > 35) state.history.shift();
   }
@@ -283,6 +287,17 @@ function openStudio(fileName, uploaded, sourceNames = [fileName]) {
     state.fills = prev.fills;
     state.selected = null;
     state.editingFillIdx = -1;
+    if (prev.pdf && prev.pdf !== state.pdf) {
+      state.pdf = prev.pdf;
+      state.pdfUrl = prev.pdfUrl;
+      pages = prev.pages;
+      spots = prev.spots;
+      realSpots = spots.filter((s) => !s.suggested);
+      pdfPromise = null;
+      rebuildSheets();
+      syncFileMeta();
+      syncAiPrompt();
+    }
     refresh();
   }
 
@@ -924,18 +939,99 @@ function openStudio(fileName, uploaded, sourceNames = [fileName]) {
       });
   }
 
+  let pageBusy = false;
+  async function applyPageOrder(pageOrder) {
+    if (pageBusy || !pageOrder.length) return;
+    pageBusy = true;
+    addPdfErr.hidden = true;
+    try {
+      const response = await fetch("/business/upload/pages", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pdf: state.pdf, pages: pageOrder }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Could not update pages.");
+      snapshot();
+      const remap = new Map();
+      pageOrder.forEach((oldPage, idx) => remap.set(oldPage, idx + 1));
+      state.places = state.places
+        .filter((p) => remap.has(p.page))
+        .map((p) => ({ ...p, page: remap.get(p.page) }));
+      state.fills = state.fills
+        .filter((f) => remap.has(f.page))
+        .map((f) => ({ ...f, page: remap.get(f.page) }));
+      state.openPages = {};
+      state.selected = null;
+      state.editingFillIdx = -1;
+      state.pdf = data.pdf;
+      state.pdfUrl = data.pdfUrl || `/form/${data.pdf}.pdf`;
+      pages = Array.isArray(data.pages) ? data.pages : [];
+      spots = Array.isArray(data.spots) ? data.spots : [];
+      realSpots = spots.filter((s) => !s.suggested);
+      pdfPromise = null;
+      rebuildSheets();
+      syncFileMeta();
+      syncAiPrompt();
+      refresh();
+    } catch (problem) {
+      addPdfErr.textContent = problem instanceof Error ? problem.message : "Could not update pages.";
+      addPdfErr.hidden = false;
+    } finally {
+      pageBusy = false;
+    }
+  }
+
   function rebuildSheets() {
     pagesWrap.textContent = "";
     state.sheets = {};
-    for (const pg of pages) {
+    pages.forEach((pg, pageIdx) => {
       const wrap = el("div", "fe-page");
+      const head = el("div", "fe-pagehead");
       const bar = el("button", "fe-pagebar");
       bar.type = "button";
+      head.append(bar);
+      if (pages.length > 1) {
+        const ops = el("div", "fe-page-ops");
+        const upBtn = el("button", "fe-page-op", "↑");
+        upBtn.type = "button";
+        upBtn.title = "Move page up";
+        upBtn.setAttribute("aria-label", `Move page ${pg.page} up`);
+        upBtn.disabled = pageIdx === 0;
+        upBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const order = pages.map((one) => one.page);
+          [order[pageIdx - 1], order[pageIdx]] = [order[pageIdx], order[pageIdx - 1]];
+          applyPageOrder(order);
+        });
+        const downBtn = el("button", "fe-page-op", "↓");
+        downBtn.type = "button";
+        downBtn.title = "Move page down";
+        downBtn.setAttribute("aria-label", `Move page ${pg.page} down`);
+        downBtn.disabled = pageIdx === pages.length - 1;
+        downBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const order = pages.map((one) => one.page);
+          [order[pageIdx], order[pageIdx + 1]] = [order[pageIdx + 1], order[pageIdx]];
+          applyPageOrder(order);
+        });
+        const delBtn = el("button", "fe-page-op del", "Remove");
+        delBtn.type = "button";
+        delBtn.title = "Remove this page from the PDF packet (Undo restores it)";
+        delBtn.setAttribute("aria-label", `Remove page ${pg.page}`);
+        delBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const order = pages.map((one) => one.page).filter((n) => n !== pg.page);
+          applyPageOrder(order);
+        });
+        ops.append(upBtn, downBtn, delBtn);
+        head.append(ops);
+      }
       const sheet = el("div", "fe-sheet");
       const blank = el("div", "fe-blank");
       blank.style.aspectRatio = `${pg.width} / ${pg.height}`;
       sheet.append(blank);
-      wrap.append(bar, sheet);
+      wrap.append(head, sheet);
       pagesWrap.append(wrap);
       const sheetObj = { node: sheet, wrap, bar, pg, drawn: false };
       state.sheets[pg.page] = sheetObj;
@@ -981,7 +1077,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName]) {
         }
         refresh();
       });
-    }
+    });
   }
   rebuildSheets();
 

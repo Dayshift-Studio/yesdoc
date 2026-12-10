@@ -991,4 +991,32 @@ test("signers can fill text and checkbox fields on a form; required and hidden-c
   const words = await text(sealed);
   assert.match(words, /Replaced in 2022/);
   assert.match(words, /Sarah Chen LLP/);
+  // The Signing Certificate (last page) lists every completed field verbatim under its signer.
+  const certPage = words.split("\f").filter((p) => p.trim()).at(-1)!;
+  assert.match(certPage, /Filled in on the form/);
+  assert.match(certPage, /Roof replacement year \(page 1\): Replaced in 2022/);
+  assert.match(certPage, /Disclosure accurate \(page 1\): Checked/);
+  assert.match(certPage, /Seller lawyer \(page 1\): Sarah Chen LLP/);
+});
+
+test("editUploadPages reorders or drops unwanted pages from an uploaded PDF form", async () => {
+  const { service } = setup();
+  const { sampleForm } = await import("./form-fixture.ts");
+  const up = await service.upload(await sampleForm());
+  assert.equal(up.pages.length, 2);
+
+  // Swap pages 2 and 1: signature lines move onto page 1.
+  const swapped = await service.editUploadPages(up.pdf, [2, 1]);
+  assert.equal(swapped.pages.length, 2);
+  assert.ok(swapped.spots.some((s) => s.kind === "signature" && s.page === 1));
+
+  // Keep only page 2 (drops page 1).
+  const trimmed = await service.editUploadPages(up.pdf, [2]);
+  assert.equal(trimmed.pages.length, 1);
+  assert.ok(trimmed.spots.some((s) => s.kind === "signature" && s.page === 1));
+
+  // Rejects empty, out-of-range, or duplicate page lists.
+  await assert.rejects(service.editUploadPages(up.pdf, []), fails("bad_pdf"));
+  await assert.rejects(service.editUploadPages(up.pdf, [1, 3]), fails("bad_pdf"));
+  await assert.rejects(service.editUploadPages(up.pdf, [1, 1]), fails("bad_pdf"));
 });

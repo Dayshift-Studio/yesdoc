@@ -2171,11 +2171,24 @@ export function createApp(options: AppOptions) {
   const buildOptions = { mcpUrl: oauth?.resource ?? (connectorOn ? `${connectorUrl}/mcp` : undefined), studio: Boolean(options.assistant) };
 
   async function list(ctx: Ctx) {
+    const query = (ctx.url.searchParams.get("q") ?? "").trim().slice(0, 120);
+    const needle = query.toLowerCase();
     const rows: views.ListRow[] = [];
     let broken = 0;
     for (const docId of await docs.list(200, ctx.account!)) {
       try {
         const { doc, state } = await service.doc(docId);
+        if (needle) {
+          const hay = [
+            doc.title,
+            doc.to.name,
+            doc.form?.name ?? "",
+            ...doc.signers.flatMap((s) => [s.name, s.email]),
+          ]
+            .join(" ")
+            .toLowerCase();
+          if (!hay.includes(needle)) continue;
+        }
         const expired = state.status !== "signed" && isExpired(doc, now());
         const signedCount = state.status === "signed" ? doc.signers.length : (state.version?.signatures.length ?? 0);
         const ready = state.status === "signed" ? [] : readyToSign(doc.signers, state.version);
@@ -2217,7 +2230,7 @@ export function createApp(options: AppOptions) {
         if (inProgress.length >= 10) break;
       }
     }
-    show(ctx, 200, { title: "Agreements", side: "business", wide: true, body: views.businessList(rows, broken, waiting, ctx.url.searchParams.get("show") ?? "", { ...buildOptions, drafts: inProgress, usuals: (await usualsOf(ctx.account!)).map(usualRow) }) });
+    show(ctx, 200, { title: "Agreements", side: "business", wide: true, body: views.businessList(rows, broken, waiting, ctx.url.searchParams.get("show") ?? "", { ...buildOptions, drafts: inProgress, usuals: (await usualsOf(ctx.account!)).map(usualRow), query }) });
   }
 
   async function accountPage(ctx: Ctx) {
@@ -2441,6 +2454,34 @@ export function createApp(options: AppOptions) {
     if (!pdfs.length) return reply(400, { error: "Choose at least one uploaded PDF to combine." });
     try {
       const got = await service.mergeUploads(pdfs);
+      reply(200, {
+        pdf: got.pdf,
+        pageCount: got.pages.length,
+        pages: got.pages.map(({ page, width, height }) => ({ page, width, height })),
+        spots: got.spots,
+        pdfUrl: `/form/${got.pdf}.pdf`,
+      });
+    } catch (problem) {
+      if (!(problem instanceof YesdocError)) throw problem;
+      reply(400, { error: problem.message });
+    }
+  }
+
+  /** Reorders or removes pages from an uploaded PDF form and re-reads its spots. */
+  async function uploadPages(ctx: Ctx) {
+    const reply = (status: number, body: unknown) => send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body));
+    if (!fromThisSite(ctx)) return reply(403, { error: OTHER_SITE });
+    let data: Record<string, unknown>;
+    try {
+      data = JSON.parse(new TextDecoder().decode(await read(ctx, 64 * 1024))) as Record<string, unknown>;
+    } catch {
+      return reply(400, { error: "Send the page order as JSON." });
+    }
+    const pdf = typeof data.pdf === "string" ? data.pdf.trim() : "";
+    const pages = Array.isArray(data.pages) ? data.pages.filter((n): n is number => typeof n === "number" && Number.isInteger(n)) : [];
+    if (!/^[0-9a-f]{64}$/.test(pdf) || !pages.length) return reply(400, { error: "Send a valid PDF id and at least one page number." });
+    try {
+      const got = await service.editUploadPages(pdf, pages);
       reply(200, {
         pdf: got.pdf,
         pageCount: got.pages.length,
@@ -3670,6 +3711,7 @@ export function createApp(options: AppOptions) {
       }
       if (path === "/business/upload" && method === "POST") return uploadForm(ctx);
       if (path === "/business/upload/merge" && method === "POST") return uploadMerge(ctx);
+      if (path === "/business/upload/pages" && method === "POST") return uploadPages(ctx);
       if (path === "/business/upload/layouts.json" && method === "GET") return uploadLayouts(ctx);
       if (path === "/business/upload/sample" && method === "POST") {
         if (!fromThisSite(ctx)) return send(ctx, 403, "application/json; charset=utf-8", JSON.stringify({ error: OTHER_SITE }));
