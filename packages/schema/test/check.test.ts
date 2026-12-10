@@ -306,6 +306,6 @@ test("a form can carry what the sender filled in, and the checker and the schema
   });
   assert.deepEqual(check(doc), []);
   assert.equal(bySchema(doc), true, JSON.stringify(ajv.errors));
-  doc.form.fills[0].text = "418 Alder Lane‮";
+  (doc as any).form.fills[0].text = "418 Alder Lane\u202E";
   assert.match(check(doc).map((p) => p.problem).join(" "), /characters people can't see/);
 });
