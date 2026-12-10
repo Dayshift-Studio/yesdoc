@@ -8,7 +8,12 @@ export type Signer = {
   name: string;
   /** Where the one-time code goes. Set by the sender, never typed by the signer. */
   email: string;
+  /** Optional signing step (1, 2, ...). Signers in a later step wait until earlier steps finish. */
+  order?: number;
 };
+
+/** Someone who does not sign, but receives the completed sealed copy once everyone signs. */
+export type CopyRecipient = { name?: string; email: string };
 
 /** A priced line. Money is in cents.
  *  - "fixed": always on.
@@ -109,6 +114,10 @@ export type Doc = {
   tax?: { bps: number; label?: string };
   parts: Part[];
   signers: Signer[];
+  /** People who do not sign, but automatically receive the sealed copy once everyone signs. */
+  cc?: CopyRecipient[];
+  /** Optional ISO-8601 timestamp with timezone after which the agreement expires and can no longer be signed. */
+  expiresAt?: string;
   /** A PDF the sender already uses (such as a board form), signed on its own
    * pages. The parts then say what the form agrees to and what comes next;
    * the form's pages are what is signed. */

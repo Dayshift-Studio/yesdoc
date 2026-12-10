@@ -560,3 +560,172 @@ test("realtor Form Studio v2: multi-PDF merge, sender text/check fills, guided d
   assert.equal(layouts[0]!.signerCount, 1);
   assert.equal(layouts[0]!.places.length, 1);
 });
+
+test("realtor deal routing: sequential signing order + handoff email, CC copies, offer expiry, viewed receipt, and Copy SMS", async (t) => {
+  const { base, cookie, origin, mailer } = await start(t);
+  const { sampleListingPdf } = await import("@yesdoc/core");
+  const { verifyPdf } = await import("@yesdoc/verify");
+  const sampleBytes = await sampleListingPdf();
+
+  const up = (await (await fetch(`${base}/business/upload`, {
+    method: "POST",
+    headers: { "content-type": "application/pdf", origin, cookie },
+    body: Buffer.from(sampleBytes),
+  })).json()) as { pdf: string; spots: { page: number; kind: string; x: number; y: number; w: number; h: number; suggested?: true }[] };
+  const sigs = up.spots.filter((s) => s.kind === "signature" && !s.suggested);
+  assert.ok(sigs.length >= 2);
+
+  const futureExpiry = new Date(Date.now() + 48 * 3600_000).toISOString();
+  const sentRes = await fetch(`${base}/business/upload/send`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin, cookie },
+    body: JSON.stringify({
+      pdf: up.pdf,
+      formName: "Sequential Listing Agreement",
+      title: "Offer to Purchase — 88 Maple Ave",
+      fromName: "Northwind Realty",
+      expiresAt: futureExpiry,
+      cc: [{ name: "Brokerage Desk", email: "deals@northwind.example" }],
+      signers: [
+        { id: "s1", name: "Pat Olson", email: "pat@example.com", order: 1 },
+        { id: "s2", name: "Jo Olson", email: "jo@example.com", order: 2 },
+      ],
+      places: [
+        { signer: "s1", kind: "signature", page: sigs[0]!.page, x: sigs[0]!.x, y: sigs[0]!.y, w: sigs[0]!.w, h: sigs[0]!.h },
+        { signer: "s2", kind: "signature", page: sigs[1]!.page, x: sigs[1]!.x, y: sigs[1]!.y, w: sigs[1]!.w, h: sigs[1]!.h },
+      ],
+    }),
+  });
+  assert.equal(sentRes.status, 200);
+  const sent = (await sentRes.json()) as { ok: boolean; docId: string };
+  assert.equal(sent.ok, true);
+
+  // Initial link email goes ONLY to Step 1 (Pat), NOT Step 2 (Jo) or CC.
+  const initialRecipients = mailer.sent.map((m) => m.to);
+  assert.deepEqual(initialRecipients, ["pat@example.com"]);
+
+  // Business view before client opens: shows Not opened yet, Expires pill, Step 1 Up next, Step 2 Waiting, CC line, and Copy SMS.
+  const bizBefore = await (await fetch(`${base}/business/d/${sent.docId}`, { headers: { cookie } })).text();
+  assert.match(bizBefore, /Not opened yet/);
+  assert.match(bizBefore, /Expires /);
+  assert.match(bizBefore, /Step 1/);
+  assert.match(bizBefore, /Up next/);
+  assert.match(bizBefore, /Step 2/);
+  assert.match(bizBefore, /Waiting for step 1/);
+  assert.match(bizBefore, /Brokerage Desk/);
+  assert.match(bizBefore, /Copy SMS/);
+
+  // Client opens /d/<docId> without business cookie -> records Opened receipt; page shows deadline banner & Signing in order note.
+  const liveHtml = await (await fetch(`${base}/d/${sent.docId}`)).text();
+  assert.match(liveHtml, /class="deadline-banner"/);
+  assert.match(liveHtml, /Signing in order: <strong>Pat Olson<\/strong> signs first, then Jo Olson\./);
+
+  // Business view now shows live Opened receipt.
+  const bizAfterOpen = await (await fetch(`${base}/business/d/${sent.docId}`, { headers: { cookie } })).text();
+  assert.match(bizAfterOpen, /Opened <time/);
+
+  // Freeze revision 1. Step 2 (Jo) cannot request a code yet.
+  assert.equal(
+    (await fetch(`${base}/d/${sent.docId}/freeze`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { "content-type": "application/x-www-form-urlencoded", origin },
+      body: new URLSearchParams({ rev: "1" }),
+    })).status,
+    303,
+  );
+  const joTooEarly = await fetch(`${base}/d/${sent.docId}/code`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin },
+    body: new URLSearchParams({ n: "1", signer: "s2" }),
+  });
+  assert.equal(joTooEarly.status, 400);
+  assert.match(await joTooEarly.text(), /Waiting on Pat Olson to sign first/);
+
+  // Step 1 (Pat) signs -> Jo automatically receives a "Your turn to sign:" handoff email.
+  const patCodeRes = await fetch(`${base}/d/${sent.docId}/code`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin },
+    body: new URLSearchParams({ n: "1", signer: "s1" }),
+  });
+  const patSignHtml = await (await fetch(`${base}${patCodeRes.headers.get("location")!}`)).text();
+  const patChallenge = /name="challenge" value="([^"]+)"/.exec(patSignHtml)![1]!;
+  const patCode = /class="code">([^<]+)</.exec(patSignHtml)![1]!;
+  assert.equal(
+    (await fetch(`${base}/d/${sent.docId}/sign`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { "content-type": "application/x-www-form-urlencoded", origin },
+      body: new URLSearchParams({
+        challenge: patChallenge,
+        code: patCode,
+        name: "Pat Olson",
+        mark: JSON.stringify([[[20, 170], [180, 90], [340, 180]]]),
+        agree: "1",
+      }),
+    })).status,
+    303,
+  );
+  const handoffMail = mailer.sent.find((m) => m.to === "jo@example.com" && /Your turn to sign/.test(m.subject));
+  assert.ok(handoffMail, `expected handoff email to jo@example.com, got: ${JSON.stringify(mailer.sent.map((m) => [m.to, m.subject]))}`);
+
+  // Step 2 (Jo) can now sign -> completes deal and emails sealed PDF to signers + CC recipient.
+  const joCodeRes = await fetch(`${base}/d/${sent.docId}/code`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin },
+    body: new URLSearchParams({ n: "1", signer: "s2" }),
+  });
+  const joSignHtml = await (await fetch(`${base}${joCodeRes.headers.get("location")!}`)).text();
+  const joChallenge = /name="challenge" value="([^"]+)"/.exec(joSignHtml)![1]!;
+  const joCode = /class="code">([^<]+)</.exec(joSignHtml)![1]!;
+  assert.equal(
+    (await fetch(`${base}/d/${sent.docId}/sign`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { "content-type": "application/x-www-form-urlencoded", origin },
+      body: new URLSearchParams({
+        challenge: joChallenge,
+        code: joCode,
+        name: "Jo Olson",
+        mark: JSON.stringify([[[30, 160], [190, 80], [350, 170]]]),
+        agree: "1",
+      }),
+    })).status,
+    303,
+  );
+  const ccMail = mailer.sent.find((m) => m.to === "deals@northwind.example" && /^Signed:/.test(m.subject));
+  assert.ok(ccMail, "expected completed sealed PDF email to CC recipient");
+  assert.ok(ccMail.attachments?.length === 1, "expected sealed PDF attachment on CC email");
+  assert.equal((await verifyPdf(ccMail.attachments![0]!.content)).status, "intact");
+
+  // Expired offer: /d/<id> shows expired banner + disabled button, and POST /freeze is rejected.
+  const expiredRes = await fetch(`${base}/business/upload/send`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin, cookie },
+    body: JSON.stringify({
+      pdf: up.pdf,
+      formName: "Expired Offer",
+      title: "Expired Offer — 99 Oak St",
+      fromName: "Northwind Realty",
+      expiresAt: "2020-01-01T12:00:00Z",
+      signers: [{ id: "s1", name: "Pat Olson", email: "pat@example.com" }],
+      places: [{ signer: "s1", kind: "signature", page: sigs[0]!.page, x: sigs[0]!.x, y: sigs[0]!.y, w: sigs[0]!.w, h: sigs[0]!.h }],
+    }),
+  });
+  assert.equal(expiredRes.status, 200);
+  const expiredDoc = (await expiredRes.json()) as { docId: string };
+  const expiredLiveHtml = await (await fetch(`${base}/d/${expiredDoc.docId}`)).text();
+  assert.match(expiredLiveHtml, /class="deadline-banner expired"/);
+  assert.match(expiredLiveHtml, /Offer expired/);
+  const expiredFreeze = await fetch(`${base}/d/${expiredDoc.docId}/freeze`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin },
+    body: new URLSearchParams({ rev: "1" }),
+  });
+  assert.equal(expiredFreeze.status, 400);
+  assert.match(await expiredFreeze.text(), /expired/i);
+});

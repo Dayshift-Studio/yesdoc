@@ -665,6 +665,8 @@ export class SigningService {
   async freeze(docId: string, rev: number, answers: Answers = {}): Promise<{ n: number; fingerprint: string; pdf: string }> {
     const { doc, state } = await this.doc(docId);
     if (state.status === "signed") throw new YesdocError("signed", "This document is already signed.");
+    if (isExpired(doc, this.now()))
+      throw new YesdocError("expired", "This agreement has expired and can no longer be signed. Ask the sender for a new version.");
     if (rev !== state.rev)
       throw new YesdocError("revised", `The business sent revision ${state.rev}. Read it before signing.`, { rev: state.rev });
     if (state.version?.signatures.length)
@@ -710,15 +712,24 @@ export class SigningService {
     const state = await this.state(docId);
     const version = this.waiting(state, n);
     const frozen = await this.frozen(docId, version.n, version.fingerprint);
-    const signer = signerId ? frozen.signers.find((one) => one.id === signerId) : frozen.signers.length === 1 ? frozen.signers[0] : undefined;
-    if (!signer) throw new YesdocError("which_signer", "Say who is signing.", { signers: stillToSign(frozen.signers, version).map((one) => ({ id: one.id, name: one.name })) });
+    const now = this.now();
+    if (isExpired(frozen, now))
+      throw new YesdocError("expired", "This agreement has expired and can no longer be signed. Ask the sender for a new version.");
+    const ready = readyToSign(frozen.signers, version);
+    const signer = signerId
+      ? frozen.signers.find((one) => one.id === signerId)
+      : ready.length === 1
+        ? ready[0]
+        : undefined;
+    if (!signer) throw new YesdocError("which_signer", "Say who is signing.", { signers: ready.map((one) => ({ id: one.id, name: one.name })) });
     if (version.signatures.some((one) => one.signer === signer.id)) throw new YesdocError("already_signed", `${signer.name} already signed this version.`);
+    if (!ready.some((one) => one.id === signer.id))
+      throw new YesdocError("waiting_turn", `Waiting on ${ready.map((one) => one.name).join(" and ")} to sign first.`);
     const cap = CODES_PER_VERSION * frozen.signers.length;
     if (state.codes >= cap)
       throw new YesdocError("too_many_codes", `${cap} codes were already sent for this version. Ask the business to send it again.`);
     const challengeId = newChallengeId();
     const code = newCode();
-    const now = this.now();
     const expiresAt = new Date(now.getTime() + CODE_TTL_MS);
     await this.store.createChallenge({
       id: challengeId,
@@ -751,7 +762,7 @@ export class SigningService {
 
   /** The signer types the code and signs. Seals the version's pages plus a
    * signature page, and returns the sealed file's hash. */
-  async sign(docId: string, input: SignInput): Promise<{ n: number; sealed: string; waiting: { id: string; name: string }[]; signer: { id: string; email: string } }> {
+  async sign(docId: string, input: SignInput): Promise<{ n: number; sealed: string; waiting: { id: string; name: string }[]; nextUp: { id: string; name: string; email: string }[]; signer: { id: string; email: string } }> {
     const state = await this.state(docId);
     if (state.status === "signed") throw new YesdocError("signed", "This document is already signed.");
     if (input.agree !== true) throw new YesdocError("not_agreed", "Tick that you agree before signing.");
@@ -767,6 +778,9 @@ export class SigningService {
     if (!version || state.status !== "frozen") throw new YesdocError("not_frozen", "Tap Sign first, so there is a version to sign.");
 
     const now = this.now();
+    const frozen = await this.frozen(docId, version.n, version.fingerprint);
+    if (isExpired(frozen, now))
+      throw new YesdocError("expired", "This agreement has expired and can no longer be signed. Ask the sender for a new version.");
     const result = await this.store.consumeChallenge(input.challengeId, codeHash(input.challengeId, String(input.code ?? "")), now.getTime(), Boolean(this.store.commitEvent));
     if (!result.ok) {
       if (result.reason === "wrong") {
@@ -780,11 +794,13 @@ export class SigningService {
     if (challenge.docId !== docId || challenge.n !== version.n || challenge.fingerprint !== version.fingerprint)
       throw new YesdocError("code_superseded", "That code was for another version. Ask for a new one.");
 
-    const frozen = await this.frozen(docId, version.n, version.fingerprint);
     // Codes sent before there were several signers name no signer: they were for the only one.
     const signer = frozen.signers.find((one) => one.id === (state.codeFor[challenge.id] ?? frozen.signers[0]!.id));
     if (!signer || signer.email !== challenge.to) throw new YesdocError("code_superseded", "That code was for another version. Ask for a new one.");
     if (version.signatures.some((one) => one.signer === signer.id)) throw new YesdocError("already_signed", `${signer.name} already signed this version.`);
+    const ready = readyToSign(frozen.signers, version);
+    if (!ready.some((one) => one.id === signer.id))
+      throw new YesdocError("waiting_turn", `Waiting on ${ready.map((one) => one.name).join(" and ")} to sign first.`);
     return this.sealSignature(state, version, frozen, signer, {
       typedName,
       mark,
@@ -805,7 +821,7 @@ export class SigningService {
    * keeps the confirmation in a cookie only it can sign) and names it here;
    * the signer still ticks, types their name and draws, and the signature
    * page and the record say how their email was confirmed. */
-  async signConfirmed(docId: string, input: ConfirmedSignInput): Promise<{ n: number; sealed: string; waiting: { id: string; name: string }[]; signer: { id: string; email: string } }> {
+  async signConfirmed(docId: string, input: ConfirmedSignInput): Promise<{ n: number; sealed: string; waiting: { id: string; name: string }[]; nextUp: { id: string; name: string; email: string }[]; signer: { id: string; email: string } }> {
     const state = await this.state(docId);
     if (state.status === "signed") throw new YesdocError("signed", "This document is already signed.");
     if (input.agree !== true) throw new YesdocError("not_agreed", "Tick that you agree before signing.");
@@ -824,11 +840,14 @@ export class SigningService {
     const at = new Date(String(confirmed?.at ?? ""));
     if (!email || Number.isNaN(at.getTime()) || typeof confirmed.challenge !== "string" || typeof confirmed.doc !== "string")
       throw new YesdocError("not_confirmed", "Your email needs confirming with a code first.");
+    const now = this.now();
     const frozen = await this.frozen(docId, version.n, version.fingerprint);
-    const pending = stillToSign(frozen.signers, version).filter((one) => one.email.trim().toLowerCase() === email);
+    if (isExpired(frozen, now))
+      throw new YesdocError("expired", "This agreement has expired and can no longer be signed. Ask the sender for a new version.");
+    const ready = readyToSign(frozen.signers, version);
+    const pending = ready.filter((one) => one.email.trim().toLowerCase() === email);
     const signer = input.signerId ? pending.find((one) => one.id === input.signerId) : pending.length === 1 ? pending[0] : undefined;
     if (!signer) throw new YesdocError("not_confirmed", "This browser confirmed a different email. Send a code instead.");
-    const now = this.now();
     const day = at.toISOString().slice(0, 10);
     return this.sealSignature(state, version, frozen, signer, {
       typedName,
@@ -1066,7 +1085,7 @@ export class SigningService {
     signer: FrozenDoc["signers"][number],
     sig: { typedName: string; mark: Mark; proof: string; challenge?: Pick<Challenge, "id" | "codeHash">; log: Record<string, unknown> },
     now: Date,
-  ): Promise<{ n: number; sealed: string; waiting: { id: string; name: string }[]; signer: { id: string; email: string } }> {
+  ): Promise<{ n: number; sealed: string; waiting: { id: string; name: string }[]; nextUp: { id: string; name: string; email: string }[]; signer: { id: string; email: string } }> {
     const docId = state.docId;
     const { typedName, mark, proof } = sig;
     const shown = await this.blob(version.pdf);
@@ -1141,7 +1160,12 @@ export class SigningService {
         }
       }
     }
-    return { n: version.n, sealed: sha, waiting: waiting.map((one) => ({ id: one.id, name: one.name })), signer: { id: signer.id, email: signer.email } };
+    const readyBefore = new Set(readyToSign(frozen.signers, version).map((one) => one.id));
+    const afterVersion = { signatures: [...version.signatures, { signer: signer.id, at: signedAt, typedName, sealed: sha, proof }] };
+    const nextUp = readyToSign(frozen.signers, afterVersion)
+      .filter((one) => !readyBefore.has(one.id))
+      .map((one) => ({ id: one.id, name: one.name, email: one.email }));
+    return { n: version.n, sealed: sha, waiting: waiting.map((one) => ({ id: one.id, name: one.name })), nextUp, signer: { id: signer.id, email: signer.email } };
   }
 
   /** Appends on top of the head this step read. */
@@ -1355,6 +1379,21 @@ export function consent(frozen: Pick<FrozenDoc, "title" | "n" | "totalCents" | "
 /** The signers who have not signed this version yet, in the order the business listed them. */
 export function stillToSign<T extends { id: string }>(signers: T[], version: { signatures: Signature[] } | undefined): T[] {
   return signers.filter((one) => !version?.signatures.some((done) => done.signer === one.id));
+}
+
+/** The remaining signers whose turn it is right now (the lowest unfinished `order` step; signers without `order` are step 1). */
+export function readyToSign<T extends { id: string; order?: number }>(signers: T[], version: { signatures: Signature[] } | undefined): T[] {
+  const remaining = stillToSign(signers, version);
+  if (!remaining.length) return [];
+  const minOrder = Math.min(...remaining.map((one) => one.order ?? 1));
+  return remaining.filter((one) => (one.order ?? 1) === minOrder);
+}
+
+/** True when the document has an `expiresAt` timestamp strictly in the past. */
+export function isExpired(doc: { expiresAt?: string }, now: Date = new Date()): boolean {
+  if (!doc.expiresAt) return false;
+  const deadline = Date.parse(doc.expiresAt);
+  return !Number.isNaN(deadline) && now.getTime() > deadline;
 }
 
 /** A whole number of cents above zero. */

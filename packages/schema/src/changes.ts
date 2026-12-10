@@ -167,6 +167,8 @@ export function changes(before: Doc, after: Doc): Change[] {
     top("tax", after.tax ? `${name} is now ${percent(after.tax.bps)}${before.tax ? `, was ${percent(before.tax.bps)}` : ""}.` : `${name} is no longer added.`);
   }
   if (!same(before.signers, after.signers)) top("signers", "Who signs changed.");
+  if (!same(before.cc ?? [], after.cc ?? [])) top("cc", "Who receives a copy changed.");
+  if (before.expiresAt !== after.expiresAt) top("expiresAt", after.expiresAt ? `The signing deadline is now ${after.expiresAt}.` : "The signing deadline was removed.");
   if (before.form?.pdf !== after.form?.pdf) top("form", after.form ? (before.form ? "The form is a different file." : "It is now signed on an uploaded form.") : "It is no longer signed on an uploaded form.");
   else {
     if (!same(before.form?.places, after.form?.places)) top("form", "Where people sign on the form changed.");

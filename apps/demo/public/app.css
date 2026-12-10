@@ -384,6 +384,8 @@ body.biz form.draft .grid { grid-template-columns: repeat(auto-fit, minmax(12rem
 .fe-file-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .65rem; }
 .fe-row-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin: 0 0 .7rem; }
 .fe-row-head h2 { margin: 0 !important; }
+.fe-order-row { display: flex; align-items: center; gap: .45rem; font-size: .82rem; color: var(--soft); margin: 0 0 .65rem; cursor: pointer; }
+.fe-order-row input { width: auto; height: auto; margin: 0; }
 .fe-signers { display: grid; gap: .6rem; margin: 0 0 .7rem; }
 .fe-signer { border: 1.5px solid var(--line); border-radius: 10px; padding: .65rem .7rem; background: #fff; transition: border-color .15s var(--ease), box-shadow .15s var(--ease); }
 .fe-signer.active { border-color: var(--ink); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ink) 12%, transparent); }
@@ -391,12 +393,25 @@ body.biz form.draft .grid { grid-template-columns: repeat(auto-fit, minmax(12rem
 body.biz button.fe-signer-pick { display: inline-flex; align-items: center; gap: .45rem; background: none; color: var(--ink); padding: 0; min-height: 0; font-size: .84rem; font-weight: 650; }
 body.biz button.fe-signer-pick:hover { background: none; }
 .fe-signer .signer-dot { background: var(--ink); }
+body.biz select.fe-signer-order { height: 1.65rem; padding: 0 .35rem; font-size: .74rem; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--hover); color: var(--ink); width: auto; }
 .fe-signer-count { margin-left: auto; font-size: .76rem; color: var(--soft); font-variant-numeric: tabular-nums; }
 .fe-signer-count.lacking { color: #a04a00; font-weight: 600; }
 body.biz button.fe-signer-del { font-size: .76rem; color: var(--soft); margin-left: .25rem; }
 .fe-signer-fields { display: grid; gap: .4rem; }
 body.biz .fe-signer-fields input { height: 2.35rem; padding: .4rem .6rem; font-size: .88rem; }
 .fe-add-signer { width: 100%; }
+body.biz .fe-cc-field { margin: .85rem 0 0; padding-top: .7rem; border-top: 1px dashed var(--rule); }
+.deal-meta { display: flex; flex-wrap: wrap; gap: .4rem .85rem; margin: .55rem 0 0; font-size: .8rem; color: var(--soft); }
+.deal-meta-pill { display: inline-flex; align-items: center; gap: .3rem; padding: .15rem .5rem; border-radius: 999px; background: var(--hover); color: var(--ink); font-weight: 550; }
+.deal-meta-pill.viewed { background: #eaf7ee; color: var(--yes); }
+.deal-meta-pill.expired { background: #fdecec; color: #b42318; }
+.signer-route { list-style: none; margin: .65rem 0 .75rem; padding: 0; display: grid; gap: .35rem; font-size: .84rem; }
+.signer-route li { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .35rem .55rem; border-radius: 8px; background: var(--hover); }
+.signer-route .step-tag { font-size: .72rem; font-weight: 650; color: var(--soft); margin-right: .35rem; }
+.signer-route .route-status { font-size: .74rem; font-weight: 600; color: var(--soft); white-space: nowrap; }
+.signer-route .route-status.done { color: var(--yes); }
+.signer-route .route-status.up { color: #2747d4; }
+.sms-copy-wrap { display: inline-flex; align-items: center; }
 .fe-status { margin: 0 0 .75rem; font-size: .86rem; color: var(--soft); line-height: 1.4; }
 .fe-status.ok { color: var(--yes); font-weight: 550; }
 .fe-status.warn { color: #a04a00; font-weight: 550; }

@@ -1,7 +1,7 @@
 // The page bodies. Nothing here decides anything: each function draws what
 // the handlers in app.ts hand it.
 
-import { byWords, maskEmail, money, stillToSign, type RecordActor, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Mark, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
+import { byWords, maskEmail, money, readyToSign, stillToSign, type RecordActor, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Mark, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
 
 import { dollars, draftFields, type Fields } from "./draft-form.ts";
 import type { Proposal } from "./proposals.ts";
@@ -927,14 +927,15 @@ export function jsonForm(options: { json: string; note?: string; problems?: stri
 }
 
 export function businessDoc(options: {
-  draft: Pick<Doc, "title" | "to" | "signers" | "currency">;
+  draft: Pick<Doc, "title" | "to" | "signers" | "currency" | "cc" | "expiresAt">;
   state: DocState;
   link: string;
   /** The total in words, e.g. "$4,200.00 as it starts". */
   amount: string;
   /** The signed total, when the document is signed and has priced lines. */
   signedTotal?: number;
-  
+  viewed?: { at: string; count: number };
+  expired?: boolean;
   lines: LogLine[];
   check: LogCheck;
   mails: boolean;
@@ -952,6 +953,12 @@ export function businessDoc(options: {
   const { draft, state, lines, check } = options;
   const id = state.docId;
   const signers = draft.signers.map((one) => one.name).join(" and ");
+  const hasOrder = draft.signers.some((one) => (one.order ?? 1) > 1);
+  const doneIds = new Set(state.status === "signed" ? draft.signers.map((one) => one.id) : (state.version?.signatures ?? []).map((one) => one.signer));
+  const readyIds = new Set(state.status === "signed" ? [] : readyToSign(draft.signers, state.version).map((one) => one.id));
+  const nextSigners = draft.signers.filter((one) => readyIds.has(one.id));
+  const smsWho = nextSigners.length ? nextSigners.map((one) => one.name.split(" ")[0]).join(" & ") : draft.to.name;
+  const smsText = `Hi ${smsWho}, please review and sign "${draft.title}": ${options.link}`;
   // The agreement leads: one slim bar above it (where you are, where it stands, what to do), everything else beside or below it.
   const notes = html`${notice("ok", options.ok)}${notice("error", options.error)}
     ${
@@ -1008,12 +1015,43 @@ export function businessDoc(options: {
         <section class="card sum-card">
           <p class="sum-label">${state.signed ? "Signed for" : "For"} ${draft.to.name}${state.rev > 1 ? `, revision ${state.rev}` : ""}</p>
           <p class="sum-amount">${options.amount}</p>
+          <div class="deal-meta">
+            ${
+              state.status !== "signed"
+                ? options.viewed
+                  ? html`<span class="deal-meta-pill viewed">Opened ${when(options.viewed.at)}</span>`
+                  : html`<span class="deal-meta-pill">Not opened yet</span>`
+                : ""
+            }
+            ${
+              draft.expiresAt && state.status !== "signed"
+                ? options.expired
+                  ? html`<span class="deal-meta-pill expired">Expired ${when(draft.expiresAt)}</span>`
+                  : html`<span class="deal-meta-pill">Expires ${when(draft.expiresAt)}</span>`
+                : ""
+            }
+          </div>
         </section>
         ${notes}
         <section class="card link-card">
           <h2>${draft.signers.length > 1 ? "The signers' link" : "The signer's link"}</h2>
           <div class="link-box"><input class="copy" readonly value="${options.link}" aria-label="Link for ${signers}" data-copy-text><button type="button" class="quiet small" data-copy-button>Copy</button></div>
           <p class="hint">Anyone with it can read and answer. Signing needs the code sent to ${draft.signers.map((one) => `${one.name} (${one.email})`).join(" or ")}${draft.signers.length > 1 ? ", and everyone signs" : ""}.</p>
+          ${
+            hasOrder || draft.signers.length > 1
+              ? html`<ul class="signer-route">${draft.signers.map((one) => {
+                  const isDone = doneIds.has(one.id);
+                  const isUp = readyIds.has(one.id);
+                  const statusLabel = isDone ? "Signed" : isUp ? "Up next" : `Waiting for step ${Math.min(...stillToSign(draft.signers, state.version).map((s) => s.order ?? 1))}`;
+                  return html`<li><span>${hasOrder ? html`<span class="step-tag">Step ${one.order ?? 1}</span>` : ""}${one.name}</span><span class="route-status${isDone ? " done" : isUp ? " up" : ""}">${statusLabel}</span></li>`;
+                })}</ul>`
+              : ""
+          }
+          ${
+            draft.cc?.length
+              ? html`<p class="hint">Completed copy also goes to ${draft.cc.map((one) => (one.name ? `${one.name} (${one.email})` : one.email)).join(", ")}.</p>`
+              : ""
+          }
           ${
             state.status === "frozen" && state.version?.signatures.length
               ? html`<p class="notice info">Signed so far by ${state.version.signatures.map((one) => draft.signers.find((s) => s.id === one.signer)?.name ?? one.signer).join(", ")}. Still to sign: ${stillToSign(draft.signers, state.version).map((one) => one.name).join(", ")}.</p>`
@@ -1022,8 +1060,13 @@ export function businessDoc(options: {
           <div class="actions">
             <a class="button quiet small" href="/d/${id}" target="_blank" rel="noopener">Open as ${draft.signers.length > 1 ? "a signer" : "the signer"}</a>
             ${
-              options.mails && state.status !== "signed"
-                ? html`<form method="post" action="/business/d/${id}/send"><button class="quiet small">Email it again</button></form>`
+              state.status !== "signed" && !options.expired
+                ? html`<span class="sms-copy-wrap"><textarea class="visually-hidden" readonly data-copy-text>${smsText}</textarea><button type="button" class="quiet small" data-copy-button>Copy SMS</button></span>`
+                : ""
+            }
+            ${
+              options.mails && state.status !== "signed" && !options.expired
+                ? html`<form method="post" action="/business/d/${id}/send"><button class="quiet small">Email reminder</button></form>`
                 : ""
             }
           </div>
@@ -1514,6 +1557,8 @@ export function livePage(options: {
   asks?: Html;
   /** A draft an assistant is building: answers try things out here, nothing is signed, and what the last edit changed is marked. */
   draft?: { action: string; lit: Change[]; rev: number; status: Html };
+  /** True when the agreement's expiresAt deadline has passed. */
+  expired?: boolean;
   /** Where YesDoc's plain read of this agreement is served, when this install writes them. */
   plainRead?: string;
   /** The reader's own agent: a way to connect one, or the one they connected, asked from right here. */
@@ -1726,8 +1771,23 @@ export function livePage(options: {
   const asks = doc.parts.filter((part) => part.kind === "choice" || part.kind === "field" || part.kind === "acknowledge").length;
   const todo = view.todo.length;
 
+  const liveReady = readyToSign(doc.signers, state.version);
+  const liveLater = doc.signers.filter((one) => !liveReady.some((r) => r.id === one.id));
+
   return html`<article class="paper ${noted.some(Boolean) ? "has-notes" : ""}">
-    ${docHeader(doc, draft ? `live draft, revision ${draft.rev}` : order ? `change order ${order.k}` : state.rev > 1 ? `revision ${state.rev}` : "not signed yet")}
+    ${docHeader(doc, draft ? `live draft, revision ${draft.rev}` : order ? `change order ${order.k}` : options.expired ? "expired" : state.rev > 1 ? `revision ${state.rev}` : "not signed yet")}
+    ${
+      doc.expiresAt && !draft
+        ? options.expired
+          ? html`<p class="deadline-banner expired" role="alert">This agreement expired ${when(doc.expiresAt)} and can no longer be signed. Contact ${doc.from.name} if you need a new copy.</p>`
+          : html`<p class="deadline-banner">Open for signing until ${when(doc.expiresAt)}.</p>`
+        : ""
+    }
+    ${
+      liveLater.length && !draft && !options.expired
+        ? html`<p class="notice info">Signing in order: <strong>${liveReady.map((one) => one.name).join(" and ")}</strong> ${liveReady.length === 1 ? "signs" : "sign"} first, then ${liveLater.map((one) => one.name).join(", ")}.</p>`
+        : ""
+    }
     ${order || draft ? asideLinks({ notes: noted.some(Boolean), assistant: Boolean(options.assistant?.panel), plainRead: Boolean(options.plainRead), ...(options.assistant?.open ? { open: options.assistant.open } : {}) }) : ""}
     ${doc.form ? formBlock({ form: doc.form, signers: doc.signers, href: `/d/${state.docId}/form.pdf` }) : ""}
     ${
@@ -1760,17 +1820,19 @@ export function livePage(options: {
         ${hasLines(doc) ? html`<p class="next-total" id="next-total" data-live-output><span>Total</span> <strong>${money(shown.totalCents, currency)}</strong></p>` : ""}
         <div class="next-say">
           <p id="todo" aria-live="polite" data-live-output>${
-            asks === 0
-              ? ""
-              : todo === 0
-                ? html`<strong>Everything is answered.</strong> `
-                : html`<strong>${todo} ${todo === 1 ? "thing" : "things"} left to answer</strong> before you can continue. `
+            options.expired
+              ? html`<strong>This offer has expired.</strong> `
+              : asks === 0
+                ? ""
+                : todo === 0
+                  ? html`<strong>Everything is answered.</strong> `
+                  : html`<strong>${todo} ${todo === 1 ? "thing" : "things"} left to answer</strong> before you can continue. `
           }</p>
-          <p>${canPick && asks === 0 ? "Happy with your choices? " : ""}You sign right here, on this page, and you can change an answer until you do.</p>
+          <p>${options.expired ? `Ask ${doc.from.name} to send an updated copy if you still want to sign.` : `${canPick && asks === 0 ? "Happy with your choices? " : ""}You sign right here, on this page, and you can change an answer until you do.`}</p>
         </div>
         ${options.agent ? aiControl(options.agent) : ""}
         ${asideLinks({ notes: noted.some(Boolean), assistant: Boolean(options.assistant?.panel) && !aiPath, plainRead: Boolean(options.plainRead), ...(options.assistant?.open && !aiPath ? { open: options.assistant.open } : {}) })}
-        <button formmethod="post" formaction="/d/${state.docId}/freeze">Continue to sign</button>
+        ${options.expired ? html`<button type="button" disabled>Offer expired</button>` : html`<button formmethod="post" formaction="/d/${state.docId}/freeze">Continue to sign</button>`}
       </div>`
       }
     </form>
@@ -1867,6 +1929,7 @@ export function signPage(options: {
   mark?: string;
   error?: string;
   info?: string;
+  expired?: boolean;
   /** What the reader's own assistant flagged, shown once more before they sign. */
   assistant?: Html;
   /** Where YesDoc's plain read of this revision is served. */
@@ -1881,24 +1944,33 @@ export function signPage(options: {
   const n = frozen.n;
   const done = state.version?.signatures ?? [];
   const pending = stillToSign(frozen.signers, state.version);
+  const ready = readyToSign(frozen.signers, state.version);
+  const later = pending.filter((one) => !ready.some((r) => r.id === one.id));
   const nameOf = (signerId: string) => frozen.signers.find((one) => one.id === signerId)?.name ?? signerId;
-  // Who the code on screen was sent for, or who is left when only one is.
+  // Who the code on screen was sent for, or who is up next when only one is ready.
   const coded = options.challengeId ? state.codeFor[options.challengeId] : undefined;
-  const codedSigner = pending.find((one) => one.id === coded);
-  const signer = codedSigner ?? (pending.length === 1 ? pending[0] : undefined);
+  const codedSigner = ready.find((one) => one.id === coded);
+  const signer = codedSigner ?? (ready.length === 1 ? ready[0] : undefined);
   // A link to a code used by an earlier signer now belongs on the waiting
   // step. Codes from before multiple signers were supported have no signer id.
   const challengeId = codedSigner || (!coded && frozen.signers.length === 1) ? options.challengeId : undefined;
   const to = maskEmail(signer?.email ?? "");
-  // No code in hand and this device already confirmed a signer still to sign.
-  const known = !challengeId && options.remembered ? pending.find((one) => one.id === options.remembered!.signer) : undefined;
+  // No code in hand and this device already confirmed a signer whose turn it is now.
+  const known = !challengeId && options.remembered ? ready.find((one) => one.id === options.remembered!.signer) : undefined;
   const several = frozen.signers.length > 1;
   const pdf = `/d/${id}/v/${n}.pdf`;
   const order = frozen.change;
   return html`<article class="paper">
-    ${docHeader(frozen, order ? `change order ${order.k}, ready to sign` : "ready to sign")}
+    ${docHeader(frozen, options.expired ? "expired" : order ? `change order ${order.k}, ready to sign` : "ready to sign")}
+    ${
+      frozen.expiresAt
+        ? options.expired
+          ? html`<p class="deadline-banner expired" role="alert">This agreement expired ${when(frozen.expiresAt)} and can no longer be signed. Contact ${frozen.from.name} if you need a new copy.</p>`
+          : html`<p class="deadline-banner">Open for signing until ${when(frozen.expiresAt)}.</p>`
+        : ""
+    }
     ${frozen.form ? formBlock({ form: frozen.form, signers: frozen.signers, href: `/d/${id}/form.pdf`, signedIds: done.map((one) => one.signer) }) : ""}
-    ${settled(frozen, done.length ? undefined : `/d/${id}?edit=1`, options.changes)}
+    ${settled(frozen, done.length || options.expired ? undefined : `/d/${id}?edit=1`, options.changes)}
     <section class="sign-here" id="sign">
       <h2>${order ? `Sign change order ${order.k}` : "Sign"}</h2>
       <p class="sign-pdf">Version ${n}. <a href="${pdf}" target="_blank" rel="noopener">Its PDF</a> is this page, printed.</p>
@@ -1923,7 +1995,14 @@ export function signPage(options: {
             : ""
       }
       ${
-        challengeId
+        later.length && !options.expired
+          ? html`<p class="notice info">Signing in order: <strong>${ready.map((one) => one.name).join(" and ")}</strong> ${ready.length === 1 ? "signs" : "sign"} first, then ${later.map((one) => one.name).join(", ")}.</p>`
+          : ""
+      }
+      ${
+        options.expired
+          ? html`<p class="notice error" role="alert">This agreement expired ${frozen.expiresAt ? when(frozen.expiresAt) : ""} and can no longer be signed. Ask ${frozen.from.name} to send a new copy.</p>`
+          : challengeId
           ? html`<p>A code was sent${several && signer ? html` for <strong>${signer.name}</strong>` : ""} to <strong>${to}</strong>. It works for 10 minutes and only for the document as it reads above.</p>
               ${
                 options.demoCode
@@ -1978,13 +2057,13 @@ export function signPage(options: {
               <form method="post" action="/d/${id}/code"><input type="hidden" name="n" value="${n}"><input type="hidden" name="signer" value="${signer.id}"><button>Send me a code</button></form>`
             : html`<form method="post" action="/d/${id}/code"><input type="hidden" name="n" value="${n}">
                 <fieldset class="field"><legend>Who is signing now?</legend>
-                  ${pending.map((one) => html`<label class="check"><input type="radio" name="signer" value="${one.id}" required> <span>${one.name}, code to ${maskEmail(one.email)}</span></label>`)}
+                  ${ready.map((one) => html`<label class="check"><input type="radio" name="signer" value="${one.id}" required> <span>${one.name}, code to ${maskEmail(one.email)}</span></label>`)}
                 </fieldset>
                 <p>We send a one-time code to the address ${frozen.from.name} set for that person. You type it here with your name and draw your signature.</p>
                 <p><button>Send me a code</button></p>
               </form>`
       }
-      ${done.length ? "" : html`<p class="hint">You can still <a href="/d/${id}?edit=1">change your answers</a>.</p>`}
+      ${done.length || options.expired ? "" : html`<p class="hint">You can still <a href="/d/${id}?edit=1">change your answers</a>.</p>`}
     </section>
     ${options.plainRead ? html`<div class="after-doc">${plainReadSlot(options.plainRead, "reader")}</div>` : ""}
   </article>`;
