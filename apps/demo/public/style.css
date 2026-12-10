@@ -919,7 +919,8 @@ fieldset.ask legend { font: 500 1rem var(--sans); padding: 0; margin-bottom: .4r
 .next-say p + p { display: none; }
 .next-say strong { color: var(--ink); font-weight: 600; }
 .next button, .next > .button, .sign-here button:not(.link), .agree-row button { background: var(--hand); border-color: var(--hand); color: #fff; padding: .75rem 1.3rem; white-space: nowrap; }
-.next button:hover, .next > .button:hover, .sign-here button:not(.link):hover { background: #1b2780; }
+.next button:hover:not(:disabled), .next > .button:hover, .sign-here button:not(.link):hover:not(:disabled) { background: #1b2780; }
+.next button:disabled, .sign-here button:disabled { background: var(--soft); border-color: var(--soft); opacity: .55; cursor: not-allowed; }
 .next .aside-links { grid-column: 2; grid-row: 2; margin: -.1rem 0 0; }
 .paper .next .aside-links { font-size: .8rem; color: var(--soft); }
 .aside-links a { text-decoration: none; border-bottom: 1px solid var(--line); }

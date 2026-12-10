@@ -226,8 +226,20 @@ function openStudio(fileName, uploaded, sourceNames = [fileName]) {
   let nextSignerNum = 1;
   const makeSigner = () => {
     const n = nextSignerNum++;
-    return { id: `s${n}`, name: "", email: "" };
+    return { id: `s${n}`, name: "", email: "", order: n };
   };
+
+  function parseCc(raw) {
+    return (raw || "")
+      .split(/[\n,;]+/)
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .map((part) => {
+        const angled = /^(.+?)\s*<([^<>\s]+@[^<>\s]+\.[^<>\s]+)>$/.exec(part);
+        if (angled) return { name: angled[1].trim(), email: angled[2].trim() };
+        return { email: part };
+      });
+  }
 
   const state = {
     pdf: uploaded.pdf,
@@ -239,6 +251,9 @@ function openStudio(fileName, uploaded, sourceNames = [fileName]) {
     fromName: defaultSender,
     fromEmail: defaultEmail,
     note: "",
+    expiresLocal: "",
+    ordered: false,
+    ccText: "",
     signers: looksMulti ? [makeSigner(), makeSigner()] : [makeSigner()],
     places: [],
     fills: [],
@@ -474,6 +489,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName]) {
       textarea: true,
       placeholder: "Please review and sign where marked.",
     }),
+    mkField("Offer expires (optional)", state.expiresLocal, (v) => { state.expiresLocal = v; }, { type: "datetime-local" }),
   );
   side.append(detailsCard);
 
@@ -493,6 +509,20 @@ function openStudio(fileName, uploaded, sourceNames = [fileName]) {
   signersHead.append(autoBtn);
   signersCard.append(signersHead);
 
+  const orderToggleWrap = el("label", "fe-order-row");
+  const orderCheck = Object.assign(document.createElement("input"), { type: "checkbox", checked: state.ordered });
+  orderCheck.addEventListener("change", () => {
+    state.ordered = orderCheck.checked;
+    if (state.ordered) {
+      state.signers.forEach((s, i) => {
+        if (!s.order) s.order = i + 1;
+      });
+    }
+    renderSigners();
+  });
+  orderToggleWrap.append(orderCheck, el("span", "", "Sign in order (Step 1 signs before Step 2)"));
+  signersCard.append(orderToggleWrap);
+
   const signersList = el("div", "fe-signers");
   signersCard.append(signersList);
 
@@ -500,6 +530,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName]) {
   addSignerBtn.type = "button";
   addSignerBtn.addEventListener("click", () => {
     const created = makeSigner();
+    created.order = state.signers.length + 1;
     state.signers.push(created);
     state.brush.signer = created.id;
     renderSigners();
@@ -508,6 +539,12 @@ function openStudio(fileName, uploaded, sourceNames = [fileName]) {
     inputs[inputs.length - 1]?.focus();
   });
   signersCard.append(addSignerBtn);
+
+  const ccField = mkField("Copy others when signed (CC, optional)", state.ccText, (v) => { state.ccText = v; }, {
+    placeholder: "deals@brokerage.com, lawyer@firm.com",
+  });
+  ccField.classList.add("fe-cc-field");
+  signersCard.append(ccField);
   side.append(signersCard);
 
   // Send card.
@@ -526,6 +563,24 @@ function openStudio(fileName, uploaded, sourceNames = [fileName]) {
       sendErr.textContent = problem;
       sendErr.hidden = false;
       return;
+    }
+    const cc = parseCc(state.ccText);
+    for (const entry of cc) {
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(entry.email)) {
+        sendErr.textContent = `Check the CC email address "${entry.email}".`;
+        sendErr.hidden = false;
+        return;
+      }
+    }
+    let expiresAt = "";
+    if (state.expiresLocal) {
+      const parsed = new Date(state.expiresLocal);
+      if (Number.isNaN(parsed.getTime())) {
+        sendErr.textContent = "Enter a valid expiry date and time, or leave it blank.";
+        sendErr.hidden = false;
+        return;
+      }
+      expiresAt = parsed.toISOString();
     }
     sendBtn.disabled = true;
     sendBtn.textContent = "Sending…";
@@ -547,7 +602,14 @@ function openStudio(fileName, uploaded, sourceNames = [fileName]) {
           fromName: state.fromName.trim(),
           fromEmail: state.fromEmail.trim(),
           note: state.note.trim(),
-          signers: state.signers.map((s) => ({ id: s.id, name: s.name.trim(), email: s.email.trim() })),
+          signers: state.signers.map((s, i) => ({
+            id: s.id,
+            name: s.name.trim(),
+            email: s.email.trim(),
+            ...(state.ordered ? { order: s.order || i + 1 } : {}),
+          })),
+          ...(cc.length ? { cc } : {}),
+          ...(expiresAt ? { expiresAt } : {}),
           places: state.places,
           fills: cleanFills,
         }),
@@ -858,6 +920,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName]) {
   rebuildSheets();
 
   function renderSigners() {
+    orderToggleWrap.hidden = state.signers.length < 2;
     signersList.textContent = "";
     state.signers.forEach((s, idx) => {
       const card = el("div", `fe-signer${state.brush.signer === s.id ? " active" : ""}`);
@@ -872,9 +935,25 @@ function openStudio(fileName, uploaded, sourceNames = [fileName]) {
         renderSigners();
         refresh();
       });
+      top.append(pickBtn);
+      if (state.ordered && state.signers.length > 1) {
+        const stepSel = el("select", "fe-signer-order");
+        stepSel.setAttribute("aria-label", `Signing step for Signer ${idx + 1}`);
+        for (let step = 1; step <= state.signers.length; step += 1) {
+          const opt = document.createElement("option");
+          opt.value = String(step);
+          opt.textContent = `Step ${step}`;
+          if ((s.order || idx + 1) === step) opt.selected = true;
+          stepSel.append(opt);
+        }
+        stepSel.addEventListener("change", () => {
+          s.order = Number(stepSel.value) || 1;
+        });
+        top.append(stepSel);
+      }
       const countBadge = el("span", "fe-signer-count", "");
       countBadge.dataset.countFor = s.id;
-      top.append(pickBtn, countBadge);
+      top.append(countBadge);
       if (state.signers.length > 1) {
         const del = el("button", "link fe-signer-del", "Remove");
         del.type = "button";

@@ -309,3 +309,36 @@ test("a form can carry what the sender filled in, and the checker and the schema
   (doc as any).form.fills[0].text = "418 Alder Lane\u202E";
   assert.match(check(doc).map((p) => p.problem).join(" "), /characters people can't see/);
 });
+
+test("signing order, cc recipients, and offer expiry pass both checker and JSON schema", () => {
+  const doc = good();
+  doc.signers = [
+    { id: "s1", name: "Sam Rivera", email: "sam@example.com", order: 1 },
+    { id: "s2", name: "Alex Rivera", email: "alex@example.com", order: 2 },
+  ];
+  doc.cc = [
+    { name: "Brokerage Desk", email: "deals@northwind.example" },
+    { email: "lawyer@example.com" },
+  ];
+  doc.expiresAt = "2026-12-15T17:00:00-08:00";
+  assert.deepEqual(check(doc), []);
+  assert.equal(bySchema(doc), true, JSON.stringify(ajv.errors));
+  const hiddenCc = structuredClone(doc);
+  hiddenCc.cc![0]!.name = "Brokerage\u202E";
+  assert.match(check(hiddenCc).map((p) => p.problem).join(" "), /characters people can't see/);
+
+  for (const [label, mutate, says] of [
+    ["order zero", (d: any) => (d.signers[0].order = 0), /1 to 20/],
+    ["order over 20", (d: any) => (d.signers[0].order = 21), /1 to 20/],
+    ["cc bad email", (d: any) => (d.cc = [{ email: "not-an-email" }]), /email address/],
+    ["cc over 10", (d: any) => (d.cc = Array.from({ length: 11 }, (_, i) => ({ email: `c${i}@example.com` }))), /up to 10/],
+    ["expiresAt without timezone", (d: any) => (d.expiresAt = "2026-12-15T17:00:00"), /ISO timestamp with a timezone/],
+    ["expiresAt date only", (d: any) => (d.expiresAt = "2026-12-15"), /ISO timestamp with a timezone/],
+  ] as [string, (d: any) => void, RegExp][]) {
+    const invalid = structuredClone(doc);
+    mutate(invalid);
+    const problems = check(invalid);
+    assert.ok(problems.some((p) => says.test(p.problem)), `${label}: ${JSON.stringify(problems)}`);
+    assert.equal(bySchema(invalid), false, `schema allowed: ${label}`);
+  }
+});

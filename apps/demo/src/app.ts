@@ -53,6 +53,8 @@ import {
   nextSays,
   standingSays,
   stillToSign,
+  readyToSign,
+  isExpired,
   type Answers,
   type Doc,
   type DocInput,
@@ -365,6 +367,7 @@ export function createApp(options: AppOptions) {
   const screens = options.screens ?? memoryScreens();
   const brands = options.brands ?? memoryBrands();
   const usualPrefs = options.usualPrefs ?? memoryUsualPrefs();
+  // Lightweight host-side view receipts (ephemeral telemetry; never mutates the cryptographic signing log).
   // Learned from what was sent, so worked out when asked. Typing asks often, so the answer is kept for as
   // long as nothing it was learned from changed: the same agreements sent, the same choices, the same drafts.
   const usualsSeen = new Map<string, { sig: string; at: number; usuals: Usual[] }>();
@@ -1018,7 +1021,14 @@ export function createApp(options: AppOptions) {
     }
   }
 
-  async function mailLink(draft: Pick<Doc, "title" | "from" | "signers"> & Partial<Pick<Doc, "parts" | "currency">> & { brand?: string }, docId: string, revisedNote?: string, change = false): Promise<boolean> {
+  async function mailLink(
+    draft: Pick<Doc, "title" | "from" | "signers"> & Partial<Pick<Doc, "parts" | "currency">> & { brand?: string },
+    docId: string,
+    revisedNote?: string,
+    change = false,
+    targets?: Doc["signers"],
+    turnReady = false,
+  ): Promise<boolean> {
     if (!options.links) return false;
     const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
     const title = oneLine(draft.title);
@@ -1027,19 +1037,29 @@ export function createApp(options: AppOptions) {
     const open = notesView.openIn(link);
     const total = draft.parts ? totalOf(draft as Doc) : undefined;
     const others = (signer: Doc["signers"][number]) => draft.signers.filter((one) => one.id !== signer.id).map((one) => oneLine(one.name));
+    const hasOrder = draft.signers.some((one) => (one.order ?? 1) > 1);
+    const recipients = targets ?? (hasOrder ? readyToSign(draft.signers, undefined) : draft.signers);
     let mailed = true;
-    for (const signer of draft.signers) {
+    for (const signer of recipients) {
       try {
         const also = others(signer);
         const write: Letter = {
-          preview: change ? `${from} is asking to change ${title}.` : revisedNote ? `${from} revised ${title}.` : `${from} sent you ${title} to read and sign.`,
+          preview: turnReady
+            ? `It is now your turn to sign ${title}.`
+            : change
+              ? `${from} is asking to change ${title}.`
+              : revisedNote
+                ? `${from} revised ${title}.`
+                : `${from} sent you ${title} to read and sign.`,
           lead: [
             `Hello ${oneLine(signer.name)},`,
-            change
-              ? `${from} is asking to change this agreement, which you signed: ${oneLine(revisedNote ?? "")}`
-              : revisedNote
-                ? `${from} revised this agreement: ${oneLine(revisedNote)}`
-                : `${from} sent you this agreement to read and sign.`,
+            turnReady
+              ? `Earlier signers have finished. It is now your turn to review and sign "${title}" from ${from}.`
+              : change
+                ? `${from} is asking to change this agreement, which you signed: ${oneLine(revisedNote ?? "")}`
+                : revisedNote
+                  ? `${from} revised this agreement: ${oneLine(revisedNote)}`
+                  : `${from} sent you this agreement to read and sign.`,
           ],
           card: { title, from, ...(total && !change ? { total, totalLabel: "As it starts" } : {}) },
           button: { label: change ? "See the change" : "Open the agreement", href: link },
@@ -1055,7 +1075,13 @@ export function createApp(options: AppOptions) {
         await options.links.mailer.send({
           to: signer.email,
           ...(replyTo ? { replyTo } : {}),
-          subject: change ? `${from} asks to change ${title}` : revisedNote ? `${from} revised ${title}` : `${from} sent you ${title}`,
+          subject: turnReady
+            ? `Your turn to sign: ${title}`
+            : change
+              ? `${from} asks to change ${title}`
+              : revisedNote
+                ? `${from} revised ${title}`
+                : `${from} sent you ${title}`,
           ...(await letter(draft.brand, from, write)),
         });
       } catch (error) {
@@ -1162,7 +1188,11 @@ export function createApp(options: AppOptions) {
       const signedBy = await signaturesOn(docId, n).catch(() => []);
       const due = await service.obligations(docId).catch(() => undefined);
       const signerEmails = new Set(frozen.signers.map((one) => one.email.trim().toLowerCase()));
-      const people = [...frozen.signers.map((one) => ({ name: one.name, email: one.email })), ...(frozen.from.email ? [{ name: frozen.from.name, email: frozen.from.email }] : [])];
+      const people = [
+        ...frozen.signers.map((one) => ({ name: one.name, email: one.email })),
+        ...(frozen.from.email ? [{ name: frozen.from.name, email: frozen.from.email }] : []),
+        ...(frozen.cc ?? []).map((one) => ({ name: one.name || one.email, email: one.email })),
+      ];
       const seen = new Set<string>();
       for (const person of people) {
         const key = person.email.trim().toLowerCase();
@@ -1476,6 +1506,7 @@ export function createApp(options: AppOptions) {
           view,
           changed,
           order,
+          expired: isExpired(doc, now()),
           dataUrl: `${linkOf(docId)}/doc.json`,
           error: said.error ?? q.get("agent") ?? undefined,
           info: said.info,
@@ -1503,12 +1534,13 @@ export function createApp(options: AppOptions) {
     const frozen = await frozenOf(docId, state.version.n);
     const challengeId = said.challengeId ?? ctx.url.searchParams.get("c") ?? undefined;
     const waiting = stillToSign(frozen.signers, state.version);
+    const ready = readyToSign(frozen.signers, state.version);
     if (ctx.url.searchParams.has("one") && !said.info && !said.error && state.version.signatures.length)
       said = { ...said, info: `Signed. Thank you. ${waiting.map((one) => one.name).join(" and ")} still ${waiting.length === 1 ? "signs" : "sign"} on this same link, with a code sent to their own address.` };
     const demo = challengeId ? demoCodes.get(challengeId) : undefined;
-    // Someone this browser already confirmed, still to sign here, signs without a new code.
+    // Someone this browser already confirmed, whose turn it is to sign now, signs without a new code.
     const known = said.forget || challengeId ? undefined : rememberedOf(ctx.req);
-    const knownAs = known ? waiting.filter((one) => one.email.trim().toLowerCase() === known.email.toLowerCase()) : [];
+    const knownAs = known ? ready.filter((one) => one.email.trim().toLowerCase() === known.email.toLowerCase()) : [];
     const current = await service.doc(docId);
     const noted = await readerNotes.shown(docId, notesKey(ctx), current.doc, current.state.rev);
     show(ctx, status, {
@@ -1527,6 +1559,7 @@ export function createApp(options: AppOptions) {
         mark: said.mark,
         error: said.error,
         info: said.info,
+        expired: isExpired(frozen, now()),
         assistant: notesView.atSigning({ docId, from: frozen.from.name, notes: noted }),
         ...(plain.on ? { plainRead: `/d/${docId}/plain-read.json` } : {}),
         changes: state.change && state.signed ? (await service.changeOrder(docId))?.changes : undefined,
@@ -2075,13 +2108,14 @@ export function createApp(options: AppOptions) {
       mark = undefined;
     }
     let waiting: { id: string; name: string }[] = [];
+    let nextUp: { id: string; name: string; email: string }[] = [];
     let remember: string | undefined;
     // Their email was confirmed by a code in this browser before: no new code.
     const known = body.get("remembered") === "1" ? rememberedOf(ctx.req) : undefined;
     try {
       if (body.get("remembered") === "1") {
         if (!known) return signStep(ctx, docId, { error: "Confirm your email with a code to sign.", typedName, mark: mark ? drawn : undefined, forget: true }, 400);
-        ({ waiting } = await service.signConfirmed(docId, {
+        ({ waiting, nextUp } = await service.signConfirmed(docId, {
           signerId: body.get("signer") || undefined,
           typedName,
           mark,
@@ -2099,6 +2133,7 @@ export function createApp(options: AppOptions) {
           client: clientOf(ctx.req),
         });
         waiting = done.waiting;
+        nextUp = done.nextUp;
         // Remembered in this browser for 30 days, unless they asked not to be.
         if (!options.demo && body.get("remember") !== "0") remember = signerCookie({ email: done.signer.email, at: now().getTime(), doc: docId, challenge: challengeId });
       }
@@ -2109,6 +2144,13 @@ export function createApp(options: AppOptions) {
       const spent = ["code_missing", "code_expired", "code_used", "code_locked", "code_superseded", "code_unavailable"].includes(problem.code);
       const error = problem.code === "bad_mark" ? "Draw your signature in the box before signing." : problem.message;
       return signStep(ctx, docId, { error, challengeId: spent ? "" : challengeId, typedName, mark: mark ? drawn : undefined }, 400);
+    }
+    if (nextUp.length && options.links) {
+      try {
+        await mailLink((await service.doc(docId)).doc, docId, undefined, false, nextUp, true);
+      } catch (error) {
+        log(`Next-step signing invite for ${docId} failed: ${(error as Error)?.message ?? error}`);
+      }
     }
     const kept: Record<string, string> = remember ? { "Set-Cookie": remember } : {};
     if (waiting.length) return redirect(ctx, `/d/${docId}?one=1#sign`, kept);
@@ -2438,9 +2480,20 @@ export function createApp(options: AppOptions) {
         const id = typeof rec.id === "string" && /^[a-zA-Z0-9_-]{1,40}$/.test(rec.id) ? rec.id : `s${i + 1}`;
         const name = typeof rec.name === "string" ? rec.name.trim().slice(0, 120) : "";
         const email = typeof rec.email === "string" ? rec.email.trim().slice(0, 200) : "";
-        return { id, name, email };
+        const order = typeof rec.order === "number" && Number.isInteger(rec.order) && rec.order >= 1 && rec.order <= 20 ? rec.order : undefined;
+        return { id, name, email, ...(order !== undefined ? { order } : {}) };
       })
       .filter((one) => one.name || one.email);
+    const rawCc = Array.isArray(data.cc) ? data.cc : [];
+    const cc = rawCc
+      .map((one) => {
+        const rec = one && typeof one === "object" ? (one as Record<string, unknown>) : {};
+        const email = typeof rec.email === "string" ? rec.email.trim().slice(0, 200) : "";
+        const name = typeof rec.name === "string" ? rec.name.trim().slice(0, 120) : "";
+        return email ? { email, ...(name ? { name } : {}) } : undefined;
+      })
+      .filter((one): one is { email: string; name?: string } => Boolean(one));
+    const expiresAt = str("expiresAt", 64);
     const pdf = str("pdf", 64);
     const formName = str("formName", 200);
     const title = str("title", 200) || formName || "Uploaded agreement";
@@ -2470,6 +2523,8 @@ export function createApp(options: AppOptions) {
         },
       ],
       signers,
+      ...(cc.length ? { cc } : {}),
+      ...(expiresAt ? { expiresAt } : {}),
       form: { pdf, ...(formName ? { name: formName } : {}), places, ...(fills.length ? { fills } : {}) },
     } as DocInput;
     let docId: string;
@@ -2746,6 +2801,7 @@ export function createApp(options: AppOptions) {
         link: linkOf(docId),
         amount,
         signedTotal,
+        expired: isExpired(draft, now()),
         due: await service.obligations(docId),
         lines,
         check,
@@ -3644,8 +3700,9 @@ export function createApp(options: AppOptions) {
       if ((m = at(`/business/d/(${DOC_ID})/invoice`)) && method === "POST") return billStep(ctx, m[1]!, "invoice");
       if ((m = at(`/business/d/(${DOC_ID})/invoice/(\\d{1,6})/(paid|void)`)) && method === "POST") return billStep(ctx, m[1]!, m[3] as "paid" | "void", Number(m[2]));
       if ((m = at(`/business/d/(${DOC_ID})/send`)) && method === "POST") {
-        const { doc } = await service.doc(m[1]!);
-        return redirect(ctx, `/business/d/${m[1]}?did=${(await mailLink(doc, m[1]!)) ? "mailed" : "unmailed"}`);
+        const { doc, state } = await service.doc(m[1]!);
+        const targets = readyToSign(doc.signers, state.version);
+        return redirect(ctx, `/business/d/${m[1]}?did=${(await mailLink(doc, m[1]!, undefined, false, targets.length ? targets : undefined)) ? "mailed" : "unmailed"}`);
       }
     }
     throw new HttpError(404, "There is no such page.");

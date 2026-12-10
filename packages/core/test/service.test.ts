@@ -847,3 +847,78 @@ test("a fillable form signs and seals cleanly, with its filled-in fields kept", 
   assert.match(words, /\$450,000\.00/);
   assert.match(words, /Sam Rivera · signed with yesdoc/);
 });
+
+test("sequential signing order enforces turns and reports newly unlocked signers", async () => {
+  const { service, sent, lastCode } = setup();
+  const ordered = {
+    ...draft,
+    signers: [
+      { id: "buyer", name: "Sam Rivera", email: "sam@example.com", order: 1 },
+      { id: "seller", name: "Pat Olson", email: "pat@example.com", order: 2 },
+    ],
+  };
+  const { docId } = await service.create(ordered);
+  await service.freeze(docId, 1, {});
+
+  // Step 2 cannot request a code until Step 1 signs.
+  await assert.rejects(service.requestCode(docId, 1, "seller"), fails("waiting_turn"));
+
+  // Only Step 1 is ready, so omitting signer auto-selects Step 1.
+  const first = await service.requestCode(docId, 1);
+  assert.equal(first.sentTo, "s•••@example.com");
+  assert.equal(sent.at(-1)!.to, "sam@example.com");
+  const step1 = await service.sign(docId, {
+    challengeId: first.challengeId,
+    code: lastCode(),
+    typedName: "Sam Rivera",
+    mark,
+    agree: true,
+  });
+  assert.deepEqual(step1.nextUp, [{ id: "seller", name: "Pat Olson", email: "pat@example.com" }]);
+
+  // Now Step 2 is unlocked and completes the agreement.
+  const second = await service.requestCode(docId, 1, "seller");
+  assert.equal(sent.at(-1)!.to, "pat@example.com");
+  const step2 = await service.sign(docId, {
+    challengeId: second.challengeId,
+    code: lastCode(),
+    typedName: "Pat Olson",
+    mark,
+    agree: true,
+  });
+  assert.deepEqual(step2.nextUp, []);
+  assert.deepEqual(step2.waiting, []);
+  assert.equal((await service.state(docId)).status, "signed");
+});
+
+test("an expired agreement rejects freeze, code requests, and signing once expiresAt passes", async () => {
+  const clock = { t: Date.parse("2026-12-01T18:00:00Z") };
+  const { service, lastCode } = setup({ clock });
+  const expiring: DocInput = {
+    yesdoc: 1,
+    title: "Irrevocable Offer — 42 Cedar Lane",
+    from: { name: "Northwind Realty" },
+    to: { name: "Sam Rivera" },
+    date: "2026-12-01",
+    currency: "CAD",
+    expiresAt: "2026-12-01T19:00:00Z",
+    parts: [{ kind: "text", id: "offer", text: "Offer irrevocable until 7:00 PM UTC." }],
+    signers: [{ id: "s1", name: "Sam Rivera", email: "sam@example.com" }],
+  };
+  const { docId } = await service.create(expiring);
+  await service.freeze(docId, 1, {});
+  const req = await service.requestCode(docId, 1);
+  const code = lastCode();
+
+  // Advance clock past expiresAt: signing, requesting new codes, and freezing all reject with "expired".
+  clock.t = Date.parse("2026-12-01T19:00:01Z");
+  await assert.rejects(
+    service.sign(docId, { challengeId: req.challengeId, code, typedName: "Sam Rivera", mark, agree: true }),
+    fails("expired"),
+  );
+  await assert.rejects(service.requestCode(docId, 1), fails("expired"));
+
+  // A second doc created already past expiry cannot even be frozen.
+  const { docId: alreadyExpired } = await service.create(expiring);
+  await assert.rejects(service.freeze(alreadyExpired, 1, {}), fails("expired"));
+});

@@ -25,6 +25,8 @@ export type Signer = {
   name: string;
   /** Where the one-time code goes. Set by the sender, never typed by the signer. */
   email: string;
+  /** Optional signing step (1, 2, ...). Later steps wait until earlier steps finish. */
+  order?: number;
 };
 
 export type Party = { name: string; address?: string; email?: string; phone?: string };

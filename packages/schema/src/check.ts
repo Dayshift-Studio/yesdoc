@@ -317,7 +317,7 @@ function whenShape(w: Walk, o: Rec, at: string) {
  * valid. Each problem says where it is and what to change. */
 export function check(value: unknown): Problem[] {
   const w = new Walk();
-  const doc = w.rec(value, "", "A document", ["yesdoc", "id", "title", "from", "to", "date", "currency", "parts", "signers"], ["tax", "form", "whoMaySign", "brand"]);
+  const doc = w.rec(value, "", "A document", ["yesdoc", "id", "title", "from", "to", "date", "currency", "parts", "signers"], ["tax", "form", "cc", "expiresAt", "whoMaySign", "brand"]);
   if (!doc) return w.problems;
   if (w.has(doc, "brand") && (typeof doc.brand !== "string" || !/^[0-9a-f]{64}$/.test(doc.brand)))
     w.say("brand", `"brand" is set by YesDoc from the sender's brand. Leave it out, or keep it as it was.`);
@@ -327,6 +327,12 @@ export function check(value: unknown): Problem[] {
   if (w.has(doc, "from")) party(w, doc.from, "from");
   if (w.has(doc, "to")) party(w, doc.to, "to");
   w.date(doc, "date", "");
+  if (w.has(doc, "expiresAt")) {
+    const v = doc.expiresAt;
+    const iso = typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(v);
+    if (!iso || Number.isNaN(Date.parse(v as string)))
+      w.say("expiresAt", `"expiresAt" must be an ISO timestamp with a timezone, such as 2026-12-10T17:00:00Z.`);
+  }
   if (w.has(doc, "currency") && (typeof doc.currency !== "string" || !CURRENCY.test(doc.currency)))
     w.say("currency", `"currency" must be three capital letters, such as CAD or USD.`);
   if (w.has(doc, "tax")) {
@@ -344,13 +350,27 @@ export function check(value: unknown): Problem[] {
       const seen = new Set<unknown>();
       doc.signers.forEach((s, i) => {
         const at = `signers[${i}]`;
-        const o = w.rec(s, at, "A signer", ["id", "name", "email"]);
+        const o = w.rec(s, at, "A signer", ["id", "name", "email"], ["order"]);
         if (!o) return;
         w.id(o, at);
         w.str(o, "name", at);
         w.email(o, "email", at);
+        w.int(o, "order", at, 1, 20);
         if (typeof o.id === "string" && seen.has(o.id)) w.say(`${at}.id`, `Two signers are called "${o.id}". Give each its own id.`);
         seen.add(o.id);
+      });
+    }
+  }
+  if (w.has(doc, "cc")) {
+    if (!Array.isArray(doc.cc) || doc.cc.length > 10)
+      w.say("cc", `"cc" must be a list of up to 10 recipients, each with an "email" and optional "name".`);
+    else {
+      doc.cc.forEach((entry, i) => {
+        const at = `cc[${i}]`;
+        const o = w.rec(entry, at, "A copy recipient", ["email"], ["name"]);
+        if (!o) return;
+        w.email(o, "email", at);
+        w.str(o, "name", at, 120);
       });
     }
   }
