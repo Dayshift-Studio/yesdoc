@@ -391,9 +391,8 @@ function form(w: Walk, value: unknown, signers: unknown[]) {
         if (!FILL_KINDS.includes(o.kind as string)) {
           w.say(`${at}.kind`, `"kind" is one of ${FILL_KINDS.map((k) => `"${k}"`).join(", ")}.`);
         } else if (o.kind === "text") {
-          if (typeof o.text !== "string" || !o.text.trim() || o.text.length > 500) {
-            w.say(`${at}.text`, `"text" must be a non-empty string up to 500 characters.`);
-          }
+          if (!w.has(o, "text")) w.say(`${at}.text`, `A text fill needs "text".`);
+          else w.str(o, "text", at, 500);
         }
         w.int(o, "page", at, 1, 1000);
         for (const k of ["x", "y", "w", "h"]) {

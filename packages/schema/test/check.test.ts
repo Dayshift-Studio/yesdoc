@@ -291,3 +291,21 @@ for (const [name, change, says, schemaToo] of [
     assert.ok(check(doc).some((p) => says.test(p.problem)), JSON.stringify(check(doc)));
     assert.equal(bySchema(doc), !schemaToo, name);
   });
+
+test("a form can carry what the sender filled in, and the checker and the schema agree on it", () => {
+  const doc = bad((d: any) => {
+    d.signers = [{ id: "s1", name: "Sam Rivera", email: "sam@example.com" }];
+    d.form = {
+      pdf: "a".repeat(64),
+      places: [{ signer: "s1", kind: "signature", page: 1, x: 72, y: 100, w: 200, h: 30 }],
+      fills: [
+        { kind: "text", text: "418 Alder Lane", page: 1, x: 72, y: 600, w: 200, h: 14 },
+        { kind: "check", page: 1, x: 72, y: 560, w: 10, h: 10 },
+      ],
+    };
+  });
+  assert.deepEqual(check(doc), []);
+  assert.equal(bySchema(doc), true, JSON.stringify(ajv.errors));
+  doc.form.fills[0].text = "418 Alder Lane‮";
+  assert.match(check(doc).map((p) => p.problem).join(" "), /characters people can't see/);
+});
