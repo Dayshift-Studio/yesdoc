@@ -1,7 +1,9 @@
-// The upload page & Form Studio: uploads a PDF form as-is, shows every page
-// with auto-detected signature, initials, date and name spots, lets the sender
-// assign signers, drag or add spots, and send directly for signing (or hand
-// the uploaded form to their AI). All text is written via textContent only.
+// The upload page & Form Studio: uploads one or more PDF forms as-is (merging
+// multi-PDF packets cleanly), shows every page with auto-detected signature,
+// initials, date and name spots, lets the sender fill text or checkmarks onto
+// flat forms, drag/resize/nudge/duplicate spots, apply saved layouts from prior
+// sends, preview as a signer, and send directly for signing (or hand off to AI).
+// All text is written via textContent only.
 
 const studio = document.querySelector("[data-form-studio]");
 const uploadForm = document.querySelector("[data-upload]");
@@ -10,8 +12,17 @@ const editor = document.querySelector("[data-editor]");
 const uploadCard = uploadForm?.closest(".upload-card");
 
 const COLORS = ["#2747d4", "#a3277a", "#0b7f6e", "#b06a00", "#6b3fd4", "#c2362b"];
-const KINDS = { signature: "Signature", initials: "Initials", date: "Date", name: "Name" };
-const SIZES = { signature: [170, 24], initials: [44, 18], date: [90, 16], name: [150, 16] };
+const SIGNER_KINDS = { signature: "Signature", initials: "Initials", date: "Date", name: "Name" };
+const FILL_KINDS = { fill_text: "Fill text", fill_check: "Check ✓" };
+const ALL_KINDS = { ...SIGNER_KINDS, ...FILL_KINDS };
+const SIZES = {
+  signature: [170, 24],
+  initials: [44, 18],
+  date: [90, 16],
+  name: [150, 16],
+  fill_text: [160, 18],
+  fill_check: [16, 16],
+};
 
 function el(tag, cls, text) {
   const node = document.createElement(tag);
@@ -21,13 +32,15 @@ function el(tag, cls, text) {
 }
 
 function initialsOf(name) {
-  return (name || "")
-    .trim()
-    .split(/[\s-]+/)
-    .filter(Boolean)
-    .map((w) => w.charAt(0).toUpperCase())
-    .join("")
-    .slice(0, 4) || "IN";
+  return (
+    (name || "")
+      .trim()
+      .split(/[\s-]+/)
+      .filter(Boolean)
+      .map((w) => w.charAt(0).toUpperCase())
+      .join("")
+      .slice(0, 4) || "IN"
+  );
 }
 
 function cleanTitle(filename) {
@@ -38,28 +51,33 @@ function cleanTitle(filename) {
     .trim();
 }
 
+function titleWords(text) {
+  return new Set(
+    (text || "")
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length > 2),
+  );
+}
+
 /** Smartly distributes detected non-suggested spots across the current signers. */
 function autoAssign(spots, signers) {
   const real = spots.filter((s) => !s.suggested);
   if (!real.length || !signers.length) return [];
   const places = [];
   const counters = { signature: 0, initials: 0, date: 0, name: 0 };
-  // Sort top-to-bottom per page so paired rows (signature + date, initials 1 + 2) match signers cleanly.
   const ordered = [...real].sort((a, b) => a.page - b.page || b.y - a.y || a.x - b.x);
   let lastSignerIdx = 0;
   let lastPage = -1;
   let lastY = -1;
   for (const spot of ordered) {
-    // Leave brokerage/agent/witness spots unassigned for manual confirmation unless explicitly matched.
     if (spot.kind === "name" && /broker|agent|witness|representative|salesperson/i.test(`${spot.field || ""} ${spot.label || ""}`)) {
       continue;
     }
     let idx;
-    // A date or printed name sitting on the same row as the preceding signature belongs to that signer.
     if ((spot.kind === "date" || spot.kind === "name") && spot.page === lastPage && Math.abs(spot.y - lastY) < 28) {
       idx = lastSignerIdx;
     } else {
-      // Check if label explicitly names signer number ("Buyer 2", "Seller 2", etc.).
       const numMatch = /(?:^|\D)([1-6])(?:\D|$)/.exec(`${spot.field || ""} ${spot.label || ""}`);
       const explicit = numMatch ? Number(numMatch[1]) - 1 : -1;
       if (explicit >= 0 && explicit < signers.length) idx = explicit;
@@ -80,6 +98,28 @@ function autoAssign(spots, signers) {
     });
   }
   return places;
+}
+
+async function uploadSinglePdf(file) {
+  const response = await fetch("/business/upload", {
+    method: "POST",
+    headers: { "Content-Type": "application/pdf", "X-File-Name": encodeURIComponent(file.name) },
+    body: file,
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.error ?? `Couldn't read "${file.name}".`);
+  return body;
+}
+
+async function mergePdfIds(pdfs) {
+  const response = await fetch("/business/upload/merge", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ pdfs }),
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.error ?? "Couldn't combine those PDFs.");
+  return body;
 }
 
 if (uploadForm && out) {
@@ -111,28 +151,35 @@ if (uploadForm && out) {
     }
   });
 
-  async function uploadSelectedFile(file) {
-    if (!file || submit?.disabled) return;
+  async function uploadSelectedFiles(fileList) {
+    const files = [...(fileList || [])].filter(Boolean);
+    if (!files.length || submit?.disabled) return;
     if (submit) {
       submit.disabled = true;
-      submit.textContent = "Reading the form…";
+      submit.textContent = files.length > 1 ? `Reading ${files.length} PDFs…` : "Reading the form…";
     }
-    out.replaceChildren(el("p", "hint", "Reading pages and finding signature spots…"));
+    out.replaceChildren(
+      el("p", "hint", files.length > 1 ? `Uploading and combining ${files.length} PDFs into one signing packet…` : "Reading pages and finding signature spots…"),
+    );
     try {
-      const response = await fetch("/business/upload", {
-        method: "POST",
-        headers: { "Content-Type": "application/pdf", "X-File-Name": encodeURIComponent(file.name) },
-        body: file,
-      });
-      const body = await response.json();
-      out.textContent = "";
-      if (!response.ok) {
-        out.append(Object.assign(el("p", "notice error", body.error ?? "That didn't work."), { role: "alert" }));
-        return;
+      if (files.length === 1) {
+        const body = await uploadSinglePdf(files[0]);
+        out.textContent = "";
+        openStudio(files[0].name, body);
+      } else {
+        const uploaded = [];
+        for (const f of files) uploaded.push(await uploadSinglePdf(f));
+        const merged = await mergePdfIds(uploaded.map((u) => u.pdf));
+        const packetName =
+          files.length === 2
+            ? `${cleanTitle(files[0].name)} + ${cleanTitle(files[1].name)}.pdf`
+            : `${cleanTitle(files[0].name)} + ${files.length - 1} more.pdf`;
+        out.textContent = "";
+        openStudio(packetName, merged, files.map((f) => f.name));
       }
-      openStudio(file.name, body);
-    } catch {
-      out.replaceChildren(Object.assign(el("p", "notice error", "The upload failed. Check your connection and try again."), { role: "alert" }));
+    } catch (problem) {
+      const msg = problem instanceof Error ? problem.message : "The upload failed. Check your connection and try again.";
+      out.replaceChildren(Object.assign(el("p", "notice error", msg), { role: "alert" }));
     } finally {
       if (submit) {
         submit.disabled = false;
@@ -143,21 +190,21 @@ if (uploadForm && out) {
 
   uploadForm.addEventListener("submit", (event) => {
     event.preventDefault();
-    uploadSelectedFile(fileInput.files[0]);
+    uploadSelectedFiles(fileInput.files);
   });
 
-  // Dropping a PDF onto the dropzone opens the Form Studio right away.
+  // Dropping one or more PDFs onto the dropzone opens the Form Studio right away.
   const dropzone = uploadForm.querySelector(".dropzone");
   dropzone?.addEventListener("dragover", (event) => event.preventDefault());
   dropzone?.addEventListener("drop", (event) => {
-    const dropped = event.dataTransfer?.files?.[0];
-    if (!dropped) return;
+    const dropped = event.dataTransfer?.files;
+    if (!dropped?.length) return;
     event.preventDefault();
-    uploadSelectedFile(dropped);
+    uploadSelectedFiles(dropped);
   });
 }
 
-function openStudio(fileName, uploaded) {
+function openStudio(fileName, uploaded, sourceNames = [fileName]) {
   if (!editor) return;
   if (uploadCard) uploadCard.hidden = true;
   editor.hidden = false;
@@ -166,11 +213,10 @@ function openStudio(fileName, uploaded) {
   const defaultSender = studio?.dataset.senderName || "";
   const defaultEmail = studio?.dataset.senderEmail || "";
   const formName = cleanTitle(fileName) || "Uploaded form";
-  const spots = Array.isArray(uploaded.spots) ? uploaded.spots : [];
-  const pages = Array.isArray(uploaded.pages) ? uploaded.pages : [];
-  const realSpots = spots.filter((s) => !s.suggested);
+  let spots = Array.isArray(uploaded.spots) ? uploaded.spots : [];
+  let pages = Array.isArray(uploaded.pages) ? uploaded.pages : [];
+  let realSpots = spots.filter((s) => !s.suggested);
 
-  // Suggest 2 signers automatically when the form clearly has 2+ signature lines on the same page or numbered Buyer/Seller 2 labels.
   const sigSpots = realSpots.filter((s) => s.kind === "signature");
   const looksMulti =
     sigSpots.length >= 2 &&
@@ -186,6 +232,8 @@ function openStudio(fileName, uploaded) {
   const state = {
     pdf: uploaded.pdf,
     pdfUrl: uploaded.pdfUrl || `/form/${uploaded.pdf}.pdf`,
+    fileName,
+    sourceNames: [...sourceNames],
     formName,
     title: formName,
     fromName: defaultSender,
@@ -193,30 +241,107 @@ function openStudio(fileName, uploaded) {
     note: "",
     signers: looksMulti ? [makeSigner(), makeSigner()] : [makeSigner()],
     places: [],
+    fills: [],
     history: [],
     brush: { signer: "s1", kind: "signature" },
+    selected: null, // { type: "place" | "fill", idx: number }
+    editingFillIdx: -1,
+    preview: false,
     openPages: {},
     sheets: {},
   };
   state.places = autoAssign(spots, state.signers);
 
   function snapshot() {
-    state.history.push(state.places.map((p) => ({ ...p })));
-    if (state.history.length > 30) state.history.shift();
+    state.history.push({
+      places: state.places.map((p) => ({ ...p })),
+      fills: state.fills.map((f) => ({ ...f })),
+    });
+    if (state.history.length > 35) state.history.shift();
   }
   function undo() {
     if (!state.history.length) return;
-    state.places = state.history.pop();
+    const prev = state.history.pop();
+    state.places = prev.places;
+    state.fills = prev.fills;
+    state.selected = null;
+    state.editingFillIdx = -1;
     refresh();
   }
+
+  function selectedItem() {
+    if (!state.selected) return null;
+    const list = state.selected.type === "fill" ? state.fills : state.places;
+    const item = list[state.selected.idx];
+    return item ? { ...state.selected, item, list } : null;
+  }
+
   const onKeyDown = (event) => {
     if (editor.hidden) return;
+    const tag = document.activeElement?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+    if (event.key === "Escape") {
+      if (state.preview) {
+        state.preview = false;
+        refresh();
+      } else if (state.selected) {
+        state.selected = null;
+        refresh();
+      }
+      return;
+    }
     if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === "z") {
-      const tag = document.activeElement?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA") return;
       if (!state.history.length) return;
       event.preventDefault();
       undo();
+      return;
+    }
+    if (state.preview) return;
+
+    const sel = selectedItem();
+    if (!sel) return;
+
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "d") {
+      event.preventDefault();
+      const pg = pages.find((p) => p.page === sel.item.page);
+      if (!pg) return;
+      snapshot();
+      const copy = {
+        ...sel.item,
+        x: Math.max(0, Math.min(Math.round(pg.width - sel.item.w), sel.item.x + 14)),
+        y: Math.max(0, Math.min(Math.round(pg.height - sel.item.h), sel.item.y - 14)),
+      };
+      sel.list.push(copy);
+      state.selected = { type: sel.type, idx: sel.list.length - 1 };
+      refresh();
+      return;
+    }
+
+    if (event.key === "Delete" || event.key === "Backspace") {
+      event.preventDefault();
+      snapshot();
+      sel.list.splice(sel.idx, 1);
+      state.selected = null;
+      refresh();
+      return;
+    }
+
+    const step = event.shiftKey ? 8 : 1;
+    let dx = 0;
+    let dy = 0;
+    if (event.key === "ArrowLeft") dx = -step;
+    else if (event.key === "ArrowRight") dx = step;
+    else if (event.key === "ArrowUp") dy = step;
+    else if (event.key === "ArrowDown") dy = -step;
+    if (dx || dy) {
+      event.preventDefault();
+      const pg = pages.find((p) => p.page === sel.item.page);
+      if (!pg) return;
+      snapshot();
+      sel.item.x = Math.max(0, Math.min(Math.round(pg.width - sel.item.w), sel.item.x + dx));
+      sel.item.y = Math.max(0, Math.min(Math.round(pg.height - sel.item.h), sel.item.y + dy));
+      refresh();
     }
   };
   document.addEventListener("keydown", onKeyDown);
@@ -244,18 +369,72 @@ function openStudio(fileName, uploaded) {
   layout.append(side, main);
   editor.append(layout);
 
-  // ── Left panel: file summary, details, signers, send, AI fallback ──
+  // ── Left panel: file summary (+ Add PDF packet merger), details, signers, send, AI fallback ──
   const headCard = el("section", "card fe-card");
   const fileRow = el("div", "fe-file-head");
   const fileInfo = el("div");
-  fileInfo.append(el("strong", "", fileName));
-  fileInfo.append(
-    el(
-      "p",
-      "hint fe-file-meta",
-      `${uploaded.pageCount} ${uploaded.pageCount === 1 ? "page" : "pages"} · ${realSpots.length} ${realSpots.length === 1 ? "spot detected" : "spots detected"}`,
-    ),
-  );
+  const fileTitleEl = el("strong", "", state.fileName);
+  const fileMetaEl = el("p", "hint fe-file-meta", "");
+  const syncFileMeta = () => {
+    fileTitleEl.textContent = state.fileName;
+    const filesBit = state.sourceNames.length > 1 ? `${state.sourceNames.length} PDFs · ` : "";
+    fileMetaEl.textContent = `${filesBit}${pages.length} ${pages.length === 1 ? "page" : "pages"} · ${realSpots.length} ${realSpots.length === 1 ? "spot detected" : "spots detected"}`;
+  };
+  syncFileMeta();
+  fileInfo.append(fileTitleEl, fileMetaEl);
+  fileRow.append(fileInfo);
+
+  const fileActions = el("div", "fe-file-actions");
+  const addPdfInput = Object.assign(document.createElement("input"), { type: "file", accept: "application/pdf,.pdf", multiple: true, hidden: true });
+  const addPdfBtn = el("button", "quiet small", "+ Add PDF");
+  addPdfBtn.type = "button";
+  addPdfBtn.title = "Append another PDF (e.g. disclosure or addendum) to this signing packet";
+  addPdfBtn.addEventListener("click", () => addPdfInput.click());
+  const addPdfErr = el("p", "notice error", "");
+  addPdfErr.hidden = true;
+  addPdfInput.addEventListener("change", async () => {
+    const more = [...(addPdfInput.files || [])].filter(Boolean);
+    addPdfInput.value = "";
+    if (!more.length) return;
+    addPdfErr.hidden = true;
+    const origLabel = addPdfBtn.textContent;
+    addPdfBtn.disabled = true;
+    addPdfBtn.textContent = "Combining…";
+    try {
+      const oldPageCount = pages.length;
+      const moreIds = [];
+      for (const f of more) moreIds.push((await uploadSinglePdf(f)).pdf);
+      const merged = await mergePdfIds([state.pdf, ...moreIds]);
+      state.pdf = merged.pdf;
+      state.pdfUrl = merged.pdfUrl || `/form/${merged.pdf}.pdf`;
+      state.sourceNames.push(...more.map((f) => f.name));
+      state.fileName =
+        state.sourceNames.length === 2
+          ? `${cleanTitle(state.sourceNames[0])} + ${cleanTitle(state.sourceNames[1])}.pdf`
+          : `${cleanTitle(state.sourceNames[0])} + ${state.sourceNames.length - 1} more.pdf`;
+      pages = Array.isArray(merged.pages) ? merged.pages : [];
+      spots = Array.isArray(merged.spots) ? merged.spots : [];
+      realSpots = spots.filter((s) => !s.suggested);
+      // Auto-assign spots only on the newly appended pages so existing placements stay untouched.
+      const newSpots = spots.filter((s) => s.page > oldPageCount);
+      if (newSpots.length) {
+        snapshot();
+        state.places.push(...autoAssign(newSpots, state.signers));
+      }
+      pdfPromise = null;
+      rebuildSheets();
+      syncFileMeta();
+      syncAiPrompt();
+      refresh();
+    } catch (problem) {
+      addPdfErr.textContent = problem instanceof Error ? problem.message : "Couldn't append that PDF.";
+      addPdfErr.hidden = false;
+    } finally {
+      addPdfBtn.disabled = false;
+      addPdfBtn.textContent = origLabel;
+    }
+  });
+
   const swapBtn = el("button", "quiet small", "Change PDF");
   swapBtn.type = "button";
   swapBtn.addEventListener("click", () => {
@@ -269,8 +448,8 @@ function openStudio(fileName, uploaded) {
     const chosen = uploadForm?.querySelector("[data-file]");
     if (chosen) chosen.hidden = true;
   });
-  fileRow.append(fileInfo, swapBtn);
-  headCard.append(fileRow);
+  fileActions.append(addPdfBtn, swapBtn, addPdfInput);
+  headCard.append(fileRow, fileActions, addPdfErr);
   side.append(headCard);
 
   // Agreement details card.
@@ -308,9 +487,10 @@ function openStudio(fileName, uploaded) {
   autoBtn.addEventListener("click", () => {
     snapshot();
     state.places = autoAssign(spots, state.signers);
+    state.selected = null;
     refresh();
   });
-  if (realSpots.length) signersHead.append(autoBtn);
+  signersHead.append(autoBtn);
   signersCard.append(signersHead);
 
   const signersList = el("div", "fe-signers");
@@ -324,7 +504,6 @@ function openStudio(fileName, uploaded) {
     state.brush.signer = created.id;
     renderSigners();
     refresh();
-    // Focus the new signer's name input.
     const inputs = signersList.querySelectorAll('input[data-role="name"]');
     inputs[inputs.length - 1]?.focus();
   });
@@ -341,6 +520,7 @@ function openStudio(fileName, uploaded) {
   sendBtn.type = "button";
   sendBtn.addEventListener("click", async () => {
     sendErr.hidden = true;
+    state.editingFillIdx = -1;
     const problem = readinessProblem();
     if (problem) {
       sendErr.textContent = problem;
@@ -350,6 +530,13 @@ function openStudio(fileName, uploaded) {
     sendBtn.disabled = true;
     sendBtn.textContent = "Sending…";
     try {
+      const cleanFills = state.fills
+        .filter((f) => f.kind === "check" || (f.kind === "text" && f.text.trim().length > 0))
+        .map((f) =>
+          f.kind === "check"
+            ? { kind: "check", page: f.page, x: Math.round(f.x), y: Math.round(f.y), w: Math.round(f.w), h: Math.round(f.h) }
+            : { kind: "text", text: f.text.trim(), page: f.page, x: Math.round(f.x), y: Math.round(f.y), w: Math.round(f.w), h: Math.round(f.h) },
+        );
       const res = await fetch("/business/upload/send", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -362,6 +549,7 @@ function openStudio(fileName, uploaded) {
           note: state.note.trim(),
           signers: state.signers.map((s) => ({ id: s.id, name: s.name.trim(), email: s.email.trim() })),
           places: state.places,
+          fills: cleanFills,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -386,8 +574,11 @@ function openStudio(fileName, uploaded) {
   // AI handoff fallback tucked cleanly below.
   const aiDetails = el("details", "fe-ai-handoff");
   aiDetails.append(el("summary", "", "Or hand this form to your AI"));
-  const aiLine = `I uploaded the form "${fileName}" to yesdoc. Its form id is ${uploaded.pdf}. Read it with upload_form and propose it for signing.`;
-  const aiArea = Object.assign(el("textarea", "copy"), { readOnly: true, rows: 3, value: aiLine });
+  const aiArea = Object.assign(el("textarea", "copy"), { readOnly: true, rows: 3 });
+  const syncAiPrompt = () => {
+    aiArea.value = `I uploaded the form "${state.fileName}" to yesdoc. Its form id is ${state.pdf}. Read it with upload_form and propose it for signing.`;
+  };
+  syncAiPrompt();
   aiArea.addEventListener("focus", () => aiArea.select());
   const aiCopy = el("button", "quiet small", "Copy prompt");
   aiCopy.type = "button";
@@ -395,7 +586,7 @@ function openStudio(fileName, uploaded) {
   aiCopy.addEventListener("click", async () => {
     clearTimeout(copyTimer);
     try {
-      await navigator.clipboard.writeText(aiLine);
+      await navigator.clipboard.writeText(aiArea.value);
       aiCopy.textContent = "Copied";
       aiCopy.classList.add("copied");
     } catch {
@@ -411,17 +602,31 @@ function openStudio(fileName, uploaded) {
   aiDetails.lastElementChild.append(aiCopy);
   side.append(aiDetails);
 
-  // ── Right panel: brush toolbar + quick actions + PDF pages canvas ──
+  // ── Right panel: brush toolbar + saved-layout bar + quick actions + PDF pages canvas ──
   const toolbar = el("div", "fe-toolbar");
   const brushPeople = el("div", "fe-chips");
   const toolsRow = el("div", "fe-tools-row");
   const brushKinds = el("div", "fe-kinds");
   const kindBtns = [];
   for (const k of ["signature", "initials", "date", "name"]) {
-    const b = el("button", "fe-kind", KINDS[k]);
+    const b = el("button", "fe-kind", SIGNER_KINDS[k]);
     b.type = "button";
     b.addEventListener("click", () => {
       state.brush.kind = k;
+      state.preview = false;
+      refresh();
+    });
+    kindBtns.push([b, k]);
+    brushKinds.append(b);
+  }
+  brushKinds.append(el("span", "fe-sep"));
+  for (const k of ["fill_text", "fill_check"]) {
+    const b = el("button", "fe-kind fill-tool", FILL_KINDS[k]);
+    b.type = "button";
+    b.title = k === "fill_text" ? "Type text directly onto the PDF before sending (e.g. price, address, date)" : "Place a checkmark ✓ on any checkbox before sending";
+    b.addEventListener("click", () => {
+      state.brush.kind = k;
+      state.preview = false;
       refresh();
     });
     kindBtns.push([b, k]);
@@ -453,30 +658,119 @@ function openStudio(fileName, uploaded) {
     }
     refresh();
   });
-  if (pages.length >= 2) actionsBar.append(repeatInitBtn);
+
+  const previewBtn = el("button", "fe-tool-btn", "Preview");
+  previewBtn.type = "button";
+  previewBtn.title = "Preview the form as signers will see it";
+  previewBtn.addEventListener("click", () => {
+    state.preview = !state.preview;
+    state.selected = null;
+    state.editingFillIdx = -1;
+    refresh();
+  });
 
   const undoBtn = el("button", "fe-tool-btn", "Undo");
   undoBtn.type = "button";
-  undoBtn.title = "Undo last spot change (Ctrl/Cmd+Z)";
+  undoBtn.title = "Undo last change (Ctrl/Cmd+Z)";
   undoBtn.addEventListener("click", () => undo());
 
-  const clearBtn = el("button", "fe-tool-btn", "Clear spots");
+  const clearBtn = el("button", "fe-tool-btn", "Clear");
   clearBtn.type = "button";
   clearBtn.addEventListener("click", () => {
-    if (!state.places.length) return;
+    if (!state.places.length && !state.fills.length) return;
     snapshot();
     state.places = [];
+    state.fills = [];
+    state.selected = null;
+    state.editingFillIdx = -1;
     refresh();
   });
-  actionsBar.append(undoBtn, clearBtn);
+  actionsBar.append(repeatInitBtn, previewBtn, undoBtn, clearBtn);
+
+  const savedBar = el("div", "fe-saved-bar");
+  savedBar.hidden = true;
 
   toolsRow.append(brushKinds, actionsBar);
-  const tip = el("p", "fe-tip", "Tap a dashed spot to assign, click a page to place, drag a box to move, or drag its bottom-right corner to resize.");
-  toolbar.append(brushPeople, toolsRow, tip);
+  const tip = el(
+    "p",
+    "fe-tip",
+    "Click a page to place, drag to move, drag the corner to resize, or select a box to nudge with arrow keys (⌘/Ctrl+D to duplicate).",
+  );
+  toolbar.append(brushPeople, toolsRow, savedBar, tip);
   main.append(toolbar);
 
   const pagesWrap = el("div", "fe-pages");
   main.append(pagesWrap);
+
+  // Quietly load saved layouts from previously sent forms so freshly filled board PDFs can reuse spots in 1 click.
+  fetch("/business/upload/layouts.json")
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data) => {
+      const all = Array.isArray(data?.layouts) ? data.layouts : [];
+      const compat = all.filter((l) => l.maxPage <= pages.length && Array.isArray(l.places) && l.places.length > 0);
+      if (!compat.length) return;
+      const curWords = titleWords(state.formName);
+      compat.sort((a, b) => {
+        const score = (l) => {
+          let s = 0;
+          for (const w of titleWords(l.name)) if (curWords.has(w)) s += 3;
+          if (l.maxPage === pages.length) s += 1;
+          return s;
+        };
+        return score(b) - score(a);
+      });
+      savedBar.textContent = "";
+      savedBar.append(el("span", "", "Reuse spots from a previous form:"));
+      let pickedIdx = 0;
+      if (compat.length === 1) {
+        savedBar.append(el("strong", "", `${compat[0].name} (${compat[0].places.length} spots)`));
+      } else {
+        const sel = document.createElement("select");
+        sel.setAttribute("aria-label", "Choose a previous form layout");
+        compat.forEach((l, i) => {
+          const opt = document.createElement("option");
+          opt.value = String(i);
+          opt.textContent = `${l.name} (${l.places.length} spots · ${l.signerCount} ${l.signerCount === 1 ? "signer" : "signers"})`;
+          sel.append(opt);
+        });
+        sel.addEventListener("change", () => {
+          pickedIdx = Number(sel.value) || 0;
+        });
+        savedBar.append(sel);
+      }
+      const applyBtn = el("button", "fe-tool-btn", "Apply saved layout");
+      applyBtn.type = "button";
+      applyBtn.addEventListener("click", () => {
+        const chosen = compat[pickedIdx];
+        if (!chosen) return;
+        snapshot();
+        while (state.signers.length < chosen.signerCount) state.signers.push(makeSigner());
+        const idByNum = new Map();
+        state.signers.forEach((s, i) => idByNum.set(`s${i + 1}`, s.id));
+        state.places = chosen.places
+          .filter((p) => pages.some((pg) => pg.page === p.page))
+          .map((p) => {
+            const pg = pages.find((one) => one.page === p.page);
+            const w = Math.min(Math.round(p.w), Math.round(pg.width));
+            const h = Math.min(Math.round(p.h), Math.round(pg.height));
+            return {
+              signer: idByNum.get(p.signer) || state.signers[0].id,
+              kind: p.kind,
+              page: p.page,
+              x: Math.max(0, Math.min(Math.round(pg.width - w), Math.round(p.x))),
+              y: Math.max(0, Math.min(Math.round(pg.height - h), Math.round(p.y))),
+              w,
+              h,
+            };
+          });
+        state.selected = null;
+        renderSigners();
+        refresh();
+      });
+      savedBar.append(applyBtn);
+      savedBar.hidden = false;
+    })
+    .catch(() => {});
 
   // Lazy PDF loader.
   let pdfPromise = null;
@@ -512,37 +806,56 @@ function openStudio(fileName, uploaded) {
       });
   }
 
-  for (const pg of pages) {
-    const wrap = el("div", "fe-page");
-    const bar = el("button", "fe-pagebar");
-    bar.type = "button";
-    const sheet = el("div", "fe-sheet");
-    const blank = el("div", "fe-blank");
-    blank.style.aspectRatio = `${pg.width} / ${pg.height}`;
-    sheet.append(blank);
-    wrap.append(bar, sheet);
-    pagesWrap.append(wrap);
-    const sheetObj = { node: sheet, wrap, bar, pg, drawn: false };
-    state.sheets[pg.page] = sheetObj;
+  function rebuildSheets() {
+    pagesWrap.textContent = "";
+    state.sheets = {};
+    for (const pg of pages) {
+      const wrap = el("div", "fe-page");
+      const bar = el("button", "fe-pagebar");
+      bar.type = "button";
+      const sheet = el("div", "fe-sheet");
+      const blank = el("div", "fe-blank");
+      blank.style.aspectRatio = `${pg.width} / ${pg.height}`;
+      sheet.append(blank);
+      wrap.append(bar, sheet);
+      pagesWrap.append(wrap);
+      const sheetObj = { node: sheet, wrap, bar, pg, drawn: false };
+      state.sheets[pg.page] = sheetObj;
 
-    bar.addEventListener("click", () => {
-      state.openPages[pg.page] = wrap.classList.contains("shut");
-      refresh();
-    });
+      bar.addEventListener("click", () => {
+        state.openPages[pg.page] = wrap.classList.contains("shut");
+        refresh();
+      });
 
-    sheet.addEventListener("click", (event) => {
-      if (event.target !== sheet && event.target.tagName !== "CANVAS" && !event.target.classList.contains("fe-blank")) return;
-      const r = sheet.getBoundingClientRect();
-      const [bw, bh] = SIZES[state.brush.kind];
-      const rawX = ((event.clientX - r.left) / r.width) * pg.width - bw / 2;
-      const rawY = (1 - (event.clientY - r.top) / r.height) * pg.height - bh / 2;
-      const x = Math.max(0, Math.min(Math.round(pg.width - bw), Math.round(rawX)));
-      const y = Math.max(0, Math.min(Math.round(pg.height - bh), Math.round(rawY)));
-      snapshot();
-      state.places.push({ signer: state.brush.signer, kind: state.brush.kind, page: pg.page, x, y, w: bw, h: bh });
-      refresh();
-    });
+      sheet.addEventListener("click", (event) => {
+        if (state.preview) return;
+        if (event.target !== sheet && event.target.tagName !== "CANVAS" && !event.target.classList.contains("fe-blank")) return;
+        const r = sheet.getBoundingClientRect();
+        const [bw, bh] = SIZES[state.brush.kind];
+        const rawX = ((event.clientX - r.left) / r.width) * pg.width - bw / 2;
+        const rawY = (1 - (event.clientY - r.top) / r.height) * pg.height - bh / 2;
+        const x = Math.max(0, Math.min(Math.round(pg.width - bw), Math.round(rawX)));
+        const y = Math.max(0, Math.min(Math.round(pg.height - bh), Math.round(rawY)));
+        snapshot();
+        if (state.brush.kind === "fill_text") {
+          state.fills.push({ kind: "text", text: "", page: pg.page, x, y, w: bw, h: bh });
+          const idx = state.fills.length - 1;
+          state.selected = { type: "fill", idx };
+          state.editingFillIdx = idx;
+        } else if (state.brush.kind === "fill_check") {
+          state.fills.push({ kind: "check", page: pg.page, x, y, w: bw, h: bh });
+          state.selected = { type: "fill", idx: state.fills.length - 1 };
+          state.editingFillIdx = -1;
+        } else {
+          state.places.push({ signer: state.brush.signer, kind: state.brush.kind, page: pg.page, x, y, w: bw, h: bh });
+          state.selected = { type: "place", idx: state.places.length - 1 };
+          state.editingFillIdx = -1;
+        }
+        refresh();
+      });
+    }
   }
+  rebuildSheets();
 
   function renderSigners() {
     signersList.textContent = "";
@@ -555,6 +868,7 @@ function openStudio(fileName, uploaded) {
       pickBtn.append(el("span", "signer-dot"), el("span", "fe-signer-title", `Signer ${idx + 1}`));
       pickBtn.addEventListener("click", () => {
         state.brush.signer = s.id;
+        if (state.brush.kind.startsWith("fill_")) state.brush.kind = "signature";
         renderSigners();
         refresh();
       });
@@ -569,6 +883,7 @@ function openStudio(fileName, uploaded) {
           state.signers = state.signers.filter((one) => one.id !== s.id);
           state.places = state.places.filter((p) => p.signer !== s.id);
           if (state.brush.signer === s.id) state.brush.signer = state.signers[0].id;
+          state.selected = null;
           renderSigners();
           refresh();
         });
@@ -624,16 +939,19 @@ function openStudio(fileName, uploaded) {
   }
 
   function refreshToolbarAndStatus() {
+    autoBtn.hidden = realSpots.length === 0;
     brushPeople.textContent = "";
     state.signers.forEach((s, idx) => {
       const mine = state.places.filter((p) => p.signer === s.id);
       const hasSig = mine.some((p) => p.kind === "signature");
-      const chip = el("button", `fe-chip${s.id === state.brush.signer ? " on" : ""}${hasSig ? "" : " lacking"}`);
+      const chip = el("button", `fe-chip${s.id === state.brush.signer && !state.brush.kind.startsWith("fill_") ? " on" : ""}${hasSig ? "" : " lacking"}`);
       chip.type = "button";
       chip.style.setProperty("--ink", colorOf(s.id));
       chip.append(el("span", "signer-dot"), el("span", "", labelOf(s, idx)), el("span", "fe-chip-n", String(mine.length)));
       chip.addEventListener("click", () => {
         state.brush.signer = s.id;
+        if (state.brush.kind.startsWith("fill_")) state.brush.kind = "signature";
+        state.preview = false;
         syncActiveSignerClasses();
         refresh();
       });
@@ -646,10 +964,15 @@ function openStudio(fileName, uploaded) {
       }
     });
 
-    for (const [b, k] of kindBtns) b.classList.toggle("on", k === state.brush.kind);
+    for (const [b, k] of kindBtns) b.classList.toggle("on", !state.preview && k === state.brush.kind);
 
     undoBtn.disabled = state.history.length === 0;
-    clearBtn.disabled = state.places.length === 0;
+    clearBtn.disabled = state.places.length === 0 && state.fills.length === 0;
+    previewBtn.classList.toggle("on", state.preview);
+    previewBtn.textContent = state.preview ? "Exit preview" : "Preview";
+    main.classList.toggle("fe-preview", state.preview);
+
+    repeatInitBtn.hidden = pages.length < 2;
     if (pages.length >= 2) {
       const initPages = new Set(state.places.filter((p) => p.signer === state.brush.signer && p.kind === "initials").map((p) => p.page));
       const allCovered = pages.every((pg) => initPages.has(pg.page));
@@ -657,16 +980,19 @@ function openStudio(fileName, uploaded) {
       repeatInitBtn.textContent = allCovered ? "Initials on every page ✓" : "Initials on every page";
     }
 
+    const fillCount = state.fills.filter((f) => f.kind === "check" || f.text.trim()).length;
+    const fillBit = fillCount ? ` · ${fillCount} filled ${fillCount === 1 ? "field" : "fields"}` : "";
     const missing = state.signers.filter((s) => !state.places.some((p) => p.signer === s.id && p.kind === "signature"));
     const unassigned = realSpots.filter((s) => !covered(s));
     if (missing.length) {
       statusMsg.textContent = `${missing.map((s) => labelOf(s)).join(" and ")} ${missing.length === 1 ? "needs" : "need"} a signature spot.`;
       statusMsg.className = "fe-status warn";
     } else if (unassigned.length) {
-      statusMsg.textContent = `Ready to send (${state.places.length} spots assigned · ${unassigned.length} detected ${unassigned.length === 1 ? "spot" : "spots"} left unassigned).`;
+      statusMsg.textContent = `Ready to send (${state.places.length} spots assigned${fillBit} · ${unassigned.length} detected ${unassigned.length === 1 ? "spot" : "spots"} left unassigned).`;
       statusMsg.className = "fe-status";
     } else {
-      statusMsg.textContent = `Ready to send · ${state.places.length} ${state.places.length === 1 ? "spot" : "spots"} assigned across ${new Set(state.places.map((p) => p.page)).size} ${new Set(state.places.map((p) => p.page)).size === 1 ? "page" : "pages"}.`;
+      const pageCount = new Set(state.places.map((p) => p.page)).size;
+      statusMsg.textContent = `Ready to send · ${state.places.length} ${state.places.length === 1 ? "spot" : "spots"}${fillBit} across ${pageCount} ${pageCount === 1 ? "page" : "pages"}.`;
       statusMsg.className = "fe-status ok";
     }
   }
@@ -680,7 +1006,7 @@ function openStudio(fileName, uploaded) {
       const name = who ? labelOf(who) : p.signer;
       const span = node.querySelector(".fe-place-text");
       if (span) span.textContent = p.kind === "initials" ? initialsOf(name) : p.kind === "date" ? "Date" : name;
-      node.title = `${name}: ${KINDS[p.kind]} (drag to move, corner to resize)`;
+      node.title = `${name}: ${SIGNER_KINDS[p.kind]} (drag to move, corner to resize)`;
     });
   }
 
@@ -694,21 +1020,119 @@ function openStudio(fileName, uploaded) {
     return node;
   }
 
+  function attachBoxInteractions({ node, box, sheetObj, rm, type, idx, minW = 18, minH = 12, onSimpleClick }) {
+    const handle = el("span", "fe-place-resize");
+    handle.title = "Drag to resize";
+    handle.addEventListener("pointerdown", (event) => {
+      if (state.preview || event.button !== 0) return;
+      event.stopPropagation();
+      state.selected = { type, idx };
+      const rect = sheetObj.node.getBoundingClientRect();
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const origW = box.w;
+      const origY = box.y;
+      const origTop = box.y + box.h;
+      let resized = false;
+      handle.setPointerCapture(event.pointerId);
+      node.classList.add("resizing");
+
+      const onMove = (e) => {
+        const dxPx = e.clientX - startX;
+        const dyPx = e.clientY - startY;
+        if (!resized && Math.abs(dxPx) + Math.abs(dyPx) < 3) return;
+        if (!resized) {
+          snapshot();
+          resized = true;
+        }
+        const dxPt = (dxPx / rect.width) * sheetObj.pg.width;
+        const dyPt = (dyPx / rect.height) * sheetObj.pg.height;
+        box.w = Math.max(minW, Math.min(Math.round(sheetObj.pg.width - box.x), Math.round(origW + dxPt)));
+        const newY = Math.max(0, Math.min(origTop - minH, Math.round(origY - dyPt)));
+        box.y = newY;
+        box.h = Math.max(minH, origTop - newY);
+        node.style.width = `${(box.w / sheetObj.pg.width) * 100}%`;
+        node.style.bottom = `${(box.y / sheetObj.pg.height) * 100}%`;
+        node.style.height = `${Math.max((box.h / sheetObj.pg.height) * 100, 1.8)}%`;
+      };
+      const onUp = () => {
+        handle.removeEventListener("pointermove", onMove);
+        handle.removeEventListener("pointerup", onUp);
+        handle.removeEventListener("pointercancel", onUp);
+        node.classList.remove("resizing");
+        if (resized) refreshToolbarAndStatus();
+      };
+      handle.addEventListener("pointermove", onMove);
+      handle.addEventListener("pointerup", onUp);
+      handle.addEventListener("pointercancel", onUp);
+    });
+    node.append(handle);
+
+    node.addEventListener("pointerdown", (event) => {
+      if (state.preview || event.button !== 0 || event.target === rm || event.target === handle || event.target.tagName === "INPUT") return;
+      event.stopPropagation();
+      const rect = sheetObj.node.getBoundingClientRect();
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const origX = box.x;
+      const origY = box.y;
+      let moved = false;
+      node.setPointerCapture(event.pointerId);
+      node.classList.add("dragging");
+
+      const onMove = (e) => {
+        const dxPx = e.clientX - startX;
+        const dyPx = e.clientY - startY;
+        if (!moved && Math.abs(dxPx) + Math.abs(dyPx) < 4) return;
+        if (!moved) {
+          snapshot();
+          moved = true;
+        }
+        const dxPt = (dxPx / rect.width) * sheetObj.pg.width;
+        const dyPt = -(dyPx / rect.height) * sheetObj.pg.height;
+        box.x = Math.max(0, Math.min(Math.round(sheetObj.pg.width - box.w), Math.round(origX + dxPt)));
+        box.y = Math.max(0, Math.min(Math.round(sheetObj.pg.height - box.h), Math.round(origY + dyPt)));
+        node.style.left = `${(box.x / sheetObj.pg.width) * 100}%`;
+        node.style.bottom = `${(box.y / sheetObj.pg.height) * 100}%`;
+      };
+      const onUp = () => {
+        node.removeEventListener("pointermove", onMove);
+        node.removeEventListener("pointerup", onUp);
+        node.removeEventListener("pointercancel", onUp);
+        node.classList.remove("dragging");
+        state.selected = { type, idx };
+        if (moved) {
+          refresh();
+        } else if (onSimpleClick) {
+          onSimpleClick();
+        } else {
+          refresh();
+        }
+      };
+      node.addEventListener("pointermove", onMove);
+      node.addEventListener("pointerup", onUp);
+      node.addEventListener("pointercancel", onUp);
+    });
+  }
+
   function refresh() {
     refreshToolbarAndStatus();
     const unassigned = realSpots.filter((s) => !covered(s));
 
     for (const pg of pages) {
       const s = state.sheets[pg.page];
+      if (!s) continue;
       s.node.querySelectorAll(".fe-place").forEach((n) => n.remove());
       const here = state.places.filter((p) => p.page === pg.page).length;
+      const fillsHere = state.fills.filter((f) => f.page === pg.page).length;
       const openHere = unassigned.filter((sp) => sp.page === pg.page).length;
-      const shut = state.openPages[pg.page] === undefined ? !here && !openHere && pages.length > 2 : !state.openPages[pg.page];
+      const shut = state.openPages[pg.page] === undefined ? !here && !fillsHere && !openHere && pages.length > 2 : !state.openPages[pg.page];
       s.wrap.classList.toggle("shut", shut);
       const bits = [`Page ${pg.page}`];
       if (here) bits.push(`${here} ${here === 1 ? "spot" : "spots"}`);
-      if (openHere) bits.push(`${openHere} unassigned`);
-      if (!here && !openHere) bits.push("no spots");
+      if (fillsHere) bits.push(`${fillsHere} ${fillsHere === 1 ? "fill" : "fills"}`);
+      if (openHere && !state.preview) bits.push(`${openHere} unassigned`);
+      if (!here && !fillsHere && !openHere) bits.push("no spots");
       s.bar.textContent = bits.join(" · ");
       s.bar.setAttribute("aria-expanded", String(!shut));
       if (!shut) renderPageCanvas(s);
@@ -721,9 +1145,10 @@ function openStudio(fileName, uploaded) {
       const node = putBox(s, spot, `open${spot.suggested ? " faint" : ""}`);
       node.tabIndex = 0;
       node.setAttribute("role", "button");
-      node.append(el("span", "fe-place-text", KINDS[spot.kind].toLowerCase()));
-      node.title = `${spot.label || KINDS[spot.kind]} — click to assign`;
+      node.append(el("span", "fe-place-text", SIGNER_KINDS[spot.kind].toLowerCase()));
+      node.title = `${spot.label || SIGNER_KINDS[spot.kind]} — click to assign`;
       const assign = (event) => {
+        if (state.preview) return;
         event.stopPropagation();
         snapshot();
         state.places.push({
@@ -735,6 +1160,7 @@ function openStudio(fileName, uploaded) {
           w: Math.round(spot.w),
           h: Math.round(spot.h),
         });
+        state.selected = { type: "place", idx: state.places.length - 1 };
         refresh();
       };
       node.addEventListener("click", assign);
@@ -746,129 +1172,132 @@ function openStudio(fileName, uploaded) {
       });
     }
 
-    // Draw assigned places (draggable + resizable + reassignable + removable).
+    // Draw sender pre-filled text & checkmarks.
+    state.fills.forEach((f, idx) => {
+      const s = state.sheets[f.page];
+      if (!s) return;
+      const isSelected = !state.preview && state.selected?.type === "fill" && state.selected.idx === idx;
+      const isEmptyText = f.kind === "text" && !f.text.trim();
+      const node = putBox(s, f, `fill ${f.kind}${isSelected ? " selected" : ""}${isEmptyText ? " empty" : ""}`);
+      node.title = f.kind === "check" ? "Checkmark (drag to move, corner to resize)" : `${f.text || "Click or double-click to type"} (drag to move, double-click to edit)`;
+
+      if (f.kind === "check") {
+        node.append(el("span", "fe-place-text", "✓"));
+      } else if (state.editingFillIdx === idx && !state.preview) {
+        const input = Object.assign(el("input", "fe-fill-input"), { type: "text", value: f.text, placeholder: "Type text…" });
+        input.setAttribute("aria-label", "Filled text on PDF");
+        input.addEventListener("pointerdown", (e) => e.stopPropagation());
+        input.addEventListener("click", (e) => e.stopPropagation());
+        input.addEventListener("input", () => {
+          f.text = input.value;
+          refreshToolbarAndStatus();
+        });
+        const commit = () => {
+          state.editingFillIdx = -1;
+          refresh();
+        };
+        input.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === "Escape") {
+            e.preventDefault();
+            commit();
+          }
+        });
+        input.addEventListener("blur", commit);
+        node.append(input);
+        queueMicrotask(() => {
+          input.focus();
+          input.select();
+        });
+      } else {
+        node.append(el("span", "fe-place-text", f.text.trim() || (state.preview ? "" : "Type text…")));
+        node.addEventListener("dblclick", (e) => {
+          if (state.preview) return;
+          e.stopPropagation();
+          state.selected = { type: "fill", idx };
+          state.editingFillIdx = idx;
+          refresh();
+        });
+      }
+
+      const rm = el("button", "fe-place-x", "×");
+      rm.type = "button";
+      rm.setAttribute("aria-label", f.kind === "check" ? "Remove checkmark" : "Remove filled text");
+      rm.addEventListener("pointerdown", (e) => e.stopPropagation());
+      rm.addEventListener("click", (e) => {
+        e.stopPropagation();
+        snapshot();
+        state.fills.splice(idx, 1);
+        state.selected = null;
+        state.editingFillIdx = -1;
+        refresh();
+      });
+      node.append(rm);
+
+      attachBoxInteractions({
+        node,
+        box: f,
+        sheetObj: s,
+        rm,
+        type: "fill",
+        idx,
+        minW: f.kind === "check" ? 10 : 28,
+        minH: 10,
+        onSimpleClick: () => {
+          if (f.kind === "text" && !f.text.trim()) {
+            state.editingFillIdx = idx;
+          }
+          refresh();
+        },
+      });
+    });
+
+    // Draw assigned signer places (draggable + resizable + selectable + reassignable + removable).
     state.places.forEach((p, idx) => {
       const s = state.sheets[p.page];
       if (!s) return;
       const who = signerOf(p.signer);
       const name = who ? labelOf(who) : p.signer;
-      const node = putBox(s, p, `placed ${p.kind}`);
+      const isSelected = !state.preview && state.selected?.type === "place" && state.selected.idx === idx;
+      const node = putBox(s, p, `placed ${p.kind}${isSelected ? " selected" : ""}`);
       node.dataset.placeIdx = String(idx);
       node.style.setProperty("--ink", colorOf(p.signer));
-      node.title = `${name}: ${KINDS[p.kind]} (drag to move, corner to resize)`;
+      node.title = `${name}: ${SIGNER_KINDS[p.kind]} (drag to move, corner to resize)`;
 
       const labelText = p.kind === "initials" ? initialsOf(name) : p.kind === "date" ? "Date" : name;
       node.append(el("span", "fe-place-text", labelText));
 
       const rm = el("button", "fe-place-x", "×");
       rm.type = "button";
-      rm.setAttribute("aria-label", `Remove ${name} ${KINDS[p.kind]}`);
+      rm.setAttribute("aria-label", `Remove ${name} ${SIGNER_KINDS[p.kind]}`);
       rm.addEventListener("pointerdown", (e) => e.stopPropagation());
       rm.addEventListener("click", (e) => {
         e.stopPropagation();
         snapshot();
         state.places.splice(idx, 1);
+        state.selected = null;
         refresh();
       });
       node.append(rm);
 
-      // Bottom-right corner handle to resize width/height onto any printed line or box.
-      const handle = el("span", "fe-place-resize");
-      handle.title = "Drag to resize";
-      handle.addEventListener("pointerdown", (event) => {
-        if (event.button !== 0) return;
-        event.stopPropagation();
-        const rect = s.node.getBoundingClientRect();
-        const startX = event.clientX;
-        const startY = event.clientY;
-        const origW = p.w;
-        const origY = p.y;
-        const origTop = p.y + p.h;
-        let resized = false;
-        handle.setPointerCapture(event.pointerId);
-        node.classList.add("resizing");
-
-        const onMove = (e) => {
-          const dxPx = e.clientX - startX;
-          const dyPx = e.clientY - startY;
-          if (!resized && Math.abs(dxPx) + Math.abs(dyPx) < 3) return;
-          if (!resized) {
-            snapshot();
-            resized = true;
-          }
-          const dxPt = (dxPx / rect.width) * s.pg.width;
-          const dyPt = (dyPx / rect.height) * s.pg.height;
-          p.w = Math.max(18, Math.min(Math.round(s.pg.width - p.x), Math.round(origW + dxPt)));
-          const newY = Math.max(0, Math.min(origTop - 12, Math.round(origY - dyPt)));
-          p.y = newY;
-          p.h = Math.max(12, origTop - newY);
-          node.style.width = `${(p.w / s.pg.width) * 100}%`;
-          node.style.bottom = `${(p.y / s.pg.height) * 100}%`;
-          node.style.height = `${Math.max((p.h / s.pg.height) * 100, 1.8)}%`;
-        };
-        const onUp = () => {
-          handle.removeEventListener("pointermove", onMove);
-          handle.removeEventListener("pointerup", onUp);
-          handle.removeEventListener("pointercancel", onUp);
-          node.classList.remove("resizing");
-          if (resized) refreshToolbarAndStatus();
-        };
-        handle.addEventListener("pointermove", onMove);
-        handle.addEventListener("pointerup", onUp);
-        handle.addEventListener("pointercancel", onUp);
-      });
-      node.append(handle);
-
-      // Smooth pointer drag to reposition a spot accurately onto any printed line.
-      node.addEventListener("pointerdown", (event) => {
-        if (event.button !== 0 || event.target === rm || event.target === handle) return;
-        event.stopPropagation();
-        const rect = s.node.getBoundingClientRect();
-        const startX = event.clientX;
-        const startY = event.clientY;
-        const origX = p.x;
-        const origY = p.y;
-        let moved = false;
-        node.setPointerCapture(event.pointerId);
-        node.classList.add("dragging");
-
-        const onMove = (e) => {
-          const dxPx = e.clientX - startX;
-          const dyPx = e.clientY - startY;
-          if (!moved && Math.abs(dxPx) + Math.abs(dyPx) < 4) return;
-          if (!moved) {
-            snapshot();
-            moved = true;
-          }
-          const dxPt = (dxPx / rect.width) * s.pg.width;
-          const dyPt = -(dyPx / rect.height) * s.pg.height;
-          p.x = Math.max(0, Math.min(Math.round(s.pg.width - p.w), Math.round(origX + dxPt)));
-          p.y = Math.max(0, Math.min(Math.round(s.pg.height - p.h), Math.round(origY + dyPt)));
-          node.style.left = `${(p.x / s.pg.width) * 100}%`;
-          node.style.bottom = `${(p.y / s.pg.height) * 100}%`;
-        };
-        const onUp = () => {
-          node.removeEventListener("pointermove", onMove);
-          node.removeEventListener("pointerup", onUp);
-          node.removeEventListener("pointercancel", onUp);
-          node.classList.remove("dragging");
-          if (moved) {
-            refreshToolbarAndStatus();
-          } else if (p.signer !== state.brush.signer) {
+      attachBoxInteractions({
+        node,
+        box: p,
+        sheetObj: s,
+        rm,
+        type: "place",
+        idx,
+        onSimpleClick: () => {
+          if (!state.brush.kind.startsWith("fill_") && p.signer !== state.brush.signer) {
             snapshot();
             p.signer = state.brush.signer;
-            refresh();
           }
-        };
-        node.addEventListener("pointermove", onMove);
-        node.addEventListener("pointerup", onUp);
-        node.addEventListener("pointercancel", onUp);
+          refresh();
+        },
       });
     });
   }
 
   renderSigners();
   refresh();
-  // Focus the first signer's name so the realtor can type immediately.
-  signersList.querySelector('input[data-role="name"]')?.focus();
+  signersList.querySelector('input[data-role="name"]')?.focus({ preventScroll: true });
 }

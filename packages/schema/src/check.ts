@@ -370,15 +370,40 @@ export function check(value: unknown): Problem[] {
 }
 
 const PLACE_KINDS = ["signature", "initials", "date", "name"];
+const FILL_KINDS = ["text", "check"];
 
 /** An uploaded form and who signs where on it. Whether the pages exist is
  * the host's check: it holds the file. */
 function form(w: Walk, value: unknown, signers: unknown[]) {
-  const f = w.rec(value, "form", `"form"`, ["pdf", "places"], ["name"]);
+  const f = w.rec(value, "form", `"form"`, ["pdf", "places"], ["name", "fills"]);
   if (!f) return;
   if (w.has(f, "pdf") && (typeof f.pdf !== "string" || !/^[0-9a-f]{64}$/.test(f.pdf)))
     w.say("form.pdf", `"pdf" is the id the upload gave: 64 lowercase hex characters.`);
   w.str(f, "name", "form", 200);
+  if (w.has(f, "fills")) {
+    if (!Array.isArray(f.fills) || f.fills.length > 400) {
+      w.say("form.fills", `"fills" must be a list of up to 400 filled fields.`);
+    } else {
+      f.fills.forEach((fill, i) => {
+        const at = `form.fills[${i}]`;
+        const o = w.rec(fill, at, "A fill", ["kind", "page", "x", "y", "w", "h"], ["text"]);
+        if (!o) return;
+        if (!FILL_KINDS.includes(o.kind as string)) {
+          w.say(`${at}.kind`, `"kind" is one of ${FILL_KINDS.map((k) => `"${k}"`).join(", ")}.`);
+        } else if (o.kind === "text") {
+          if (!w.has(o, "text")) w.say(`${at}.text`, `A text fill needs "text".`);
+          else w.str(o, "text", at, 500);
+        }
+        w.int(o, "page", at, 1, 1000);
+        for (const k of ["x", "y", "w", "h"]) {
+          const v = o[k];
+          if (!isInt(v) || v < 0 || v > 20000) w.say(`${at}.${k}`, `"${k}" is a whole number of points from 0.`);
+        }
+        if (typeof o.w === "number" && o.w < 6) w.say(`${at}.w`, "A fill is at least 6 points wide.");
+        if (typeof o.h === "number" && o.h < 6) w.say(`${at}.h`, "A fill is at least 6 points high.");
+      });
+    }
+  }
   if (!w.has(f, "places")) return;
   if (!Array.isArray(f.places) || f.places.length === 0 || f.places.length > 400) {
     w.say("form.places", `"places" must be a list of 1 to 400 places, each { "signer", "kind", "page", "x", "y", "w", "h" }.`);

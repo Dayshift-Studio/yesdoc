@@ -46,9 +46,16 @@ if (zone && file) {
   for (const type of ["dragleave", "drop"]) zone.addEventListener(type, () => zone.classList.remove("over"));
   file.addEventListener("change", () => {
     if (!chosen) return;
-    const one = file.files?.[0];
-    chosen.hidden = !one;
-    chosen.textContent = one ? `${one.name} · ${Math.max(1, Math.round(one.size / 1024))} KB` : "";
+    const list = [...(file.files ?? [])];
+    chosen.hidden = list.length === 0;
+    if (!list.length) {
+      chosen.textContent = "";
+    } else if (list.length === 1) {
+      chosen.textContent = `${list[0].name} · ${Math.max(1, Math.round(list[0].size / 1024))} KB`;
+    } else {
+      const totalKb = Math.max(1, Math.round(list.reduce((sum, f) => sum + f.size, 0) / 1024));
+      chosen.textContent = `${list.length} PDFs selected (${list.map((f) => f.name).join(", ")}) · ${totalKb} KB total`;
+    }
   });
 }
 

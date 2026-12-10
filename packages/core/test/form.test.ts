@@ -5,7 +5,7 @@ import test from "node:test";
 
 import { PDFDocument } from "pdf-lib";
 
-import { kindOf, markForm, readForm, stampForm } from "../src/form.ts";
+import { fillForm, kindOf, markForm, mergeForms, readForm, stampForm } from "../src/form.ts";
 import { fillableForm, sampleForm } from "./form-fixture.ts";
 
 const mark = [[[10, 10], [200, 120], [400, 40]]];
@@ -65,4 +65,22 @@ test("real estate roles and Date / Time labels are recognized, and narrow signat
 
 test("readForm fails fast on corrupted or unreadable PDFs before spot detection", async () => {
   await assert.rejects(() => readForm(new TextEncoder().encode("%PDF-1.7\nnot a valid pdf body")), /could not be opened for signing/i);
+});
+
+test("fillForm stamps sender text and vector checkmarks cleanly and mergeForms combines multiple PDFs in order", async () => {
+  const original = await sampleForm();
+  const filled = await fillForm(original, [
+    { kind: "text", text: "12 Elm St, Victoria BC", page: 1, x: 72, y: 600, w: 200, h: 16 },
+    { kind: "text", text: "Subject to buyer financing approval and satisfactory home inspection within 7 business days.", page: 1, x: 72, y: 500, w: 180, h: 48 },
+    { kind: "check", page: 1, x: 54, y: 600, w: 14, h: 14 },
+  ]);
+  const read = await readForm(filled);
+  assert.equal(read.pages.length, 2);
+  assert.match(read.pages[0]!.text, /12 Elm St, Victoria BC/);
+  assert.match(read.pages[0]!.text, /Subject to buyer financing/);
+
+  const merged = await mergeForms([filled, original]);
+  const mergedRead = await readForm(merged);
+  assert.equal(mergedRead.pages.length, 4);
+  assert.match(mergedRead.pages[0]!.text, /12 Elm St, Victoria BC/);
 });

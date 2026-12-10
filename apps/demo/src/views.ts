@@ -1083,6 +1083,23 @@ export function formBlock(o: { form: NonNullable<Doc["form"]>; signers: Doc["sig
   const pages = [...new Set(o.form.places.map((place) => place.page))].sort((a, b) => a - b);
   const count = (id: string) => o.form.places.filter((place) => place.signer === id).length;
   const doneSet = new Set(o.signedIds ?? []);
+  const signerMeta = new Map(o.signers.map((s, i) => [s.id, { name: s.name, colorIdx: i % 6 }]));
+  const guidePlaces = o.signed
+    ? []
+    : o.form.places
+        .filter((p) => !doneSet.has(p.signer))
+        .sort((a, b) => a.page - b.page || b.y - a.y || a.x - b.x)
+        .map((p) => ({
+          signer: p.signer,
+          name: signerMeta.get(p.signer)?.name ?? p.signer,
+          colorIdx: signerMeta.get(p.signer)?.colorIdx ?? 0,
+          kind: p.kind,
+          page: p.page,
+          x: p.x,
+          y: p.y,
+          w: p.w,
+          h: p.h,
+        }));
   return html`<section class="form-block" id="form">
     <h2>${o.signed ? "The signed form" : o.who === "business" ? "The form they sign" : "The form you sign"}</h2>
     <p>${o.form.name ? html`<strong>${o.form.name}</strong>. ` : ""}${
@@ -1100,7 +1117,7 @@ export function formBlock(o: { form: NonNullable<Doc["form"]>; signers: Doc["sig
               html`<li><span class="signer-dot c${i % 6}" aria-hidden="true"></span>${signer.name}: ${count(signer.id)} ${count(signer.id) === 1 ? "place" : "places"}${doneSet.has(signer.id) ? html` <span class="signer-done">signed</span>` : ""}</li>`,
           )}</ul>`
     }
-    <div class="form-pages" data-form="${o.href}" data-mark-pages="${pages.join(",")}"${o.signed ? html` data-signed="1"` : ""} aria-label="The form's pages"><noscript><p><a href="${o.href}">Open the form</a> to read it.</p></noscript></div>
+    <div class="form-pages" data-form="${o.href}" data-mark-pages="${pages.join(",")}"${o.signed ? html` data-signed="1"` : ""}${guidePlaces.length && o.who !== "business" ? html` data-places="${JSON.stringify(guidePlaces)}"` : ""} aria-label="The form's pages"><noscript><p><a href="${o.href}">Open the form</a> to read it.</p></noscript></div>
     <p><a class="button quiet" href="${o.href}" target="_blank" rel="noopener">${o.signed ? "Open the sealed PDF" : "Open the form (PDF)"}</a></p>
     ${o.who === "business" || o.signed ? "" : html`<p class="hint">Below, ${"in plain words"}: what the sender says the form agrees to. If the two ever differ, the form is what you sign.</p>`}
   </section>`;
@@ -2084,9 +2101,9 @@ export function uploadPage(o: { mcpUrl?: string; senderName?: string; senderEmai
         <form data-upload>
           <label class="dropzone">
             <span class="dropzone-icon" aria-hidden="true"></span>
-            <strong>Choose a PDF</strong>
-            <span class="hint">or drop it here · up to 4 MB, 60 pages</span>
-            <input type="file" accept="application/pdf,.pdf" required>
+            <strong>Choose one or more PDFs</strong>
+            <span class="hint">or drop PDFs here · up to 4 MB, 60 pages</span>
+            <input type="file" accept="application/pdf,.pdf" multiple required>
           </label>
           <p class="dropzone-file" data-file hidden></p>
           <p class="actions"><button>Upload and find signature spots</button><button type="button" class="quiet" data-upload-sample>Try a sample listing agreement</button></p>

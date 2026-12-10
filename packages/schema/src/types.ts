@@ -132,12 +132,19 @@ export type PlaceKind = "signature" | "initials" | "date" | "name";
  * from the bottom left of the page; `y` is the line the mark sits on. */
 export type Place = { signer: string; kind: PlaceKind; page: number; x: number; y: number; w: number; h: number };
 
+/** Text or a checkmark filled onto the form by the sender before it is signed. */
+export type FormFill =
+  | { kind: "text"; text: string; page: number; x: number; y: number; w: number; h: number }
+  | { kind: "check"; page: number; x: number; y: number; w: number; h: number };
+
 export type Form = {
   /** SHA-256 of the uploaded PDF, as the upload gave it. */
   pdf: string;
   /** The file's name, for people. */
   name?: string;
   places: Place[];
+  /** Optional text or checkmarks filled onto the form by the sender before sending. */
+  fills?: FormFill[];
 };
 
 /** What the reader changed or filled in. Keys are ids from the document. */

@@ -168,7 +168,10 @@ export function changes(before: Doc, after: Doc): Change[] {
   }
   if (!same(before.signers, after.signers)) top("signers", "Who signs changed.");
   if (before.form?.pdf !== after.form?.pdf) top("form", after.form ? (before.form ? "The form is a different file." : "It is now signed on an uploaded form.") : "It is no longer signed on an uploaded form.");
-  else if (!same(before.form?.places, after.form?.places)) top("form", "Where people sign on the form changed.");
+  else {
+    if (!same(before.form?.places, after.form?.places)) top("form", "Where people sign on the form changed.");
+    if (!same(before.form?.fills ?? [], after.form?.fills ?? [])) top("form", "What the sender filled in on the form changed.");
+  }
 
   const itemsOf = (doc: Doc) => new Map(doc.parts.flatMap((part) => (part.kind === "lines" ? part.items : [])).map((item) => [item.id, item]));
   const oldItems = itemsOf(before);
