@@ -934,7 +934,6 @@ export function businessDoc(options: {
   amount: string;
   /** The signed total, when the document is signed and has priced lines. */
   signedTotal?: number;
-  viewed?: { at: string; count: number };
   expired?: boolean;
   lines: LogLine[];
   check: LogCheck;
@@ -1016,13 +1015,6 @@ export function businessDoc(options: {
           <p class="sum-label">${state.signed ? "Signed for" : "For"} ${draft.to.name}${state.rev > 1 ? `, revision ${state.rev}` : ""}</p>
           <p class="sum-amount">${options.amount}</p>
           <div class="deal-meta">
-            ${
-              state.status !== "signed"
-                ? options.viewed
-                  ? html`<span class="deal-meta-pill viewed">Opened ${when(options.viewed.at)}</span>`
-                  : html`<span class="deal-meta-pill">Not opened yet</span>`
-                : ""
-            }
             ${
               draft.expiresAt && state.status !== "signed"
                 ? options.expired
@@ -1295,7 +1287,7 @@ function longDate(date: string): string {
   return month ? `${month} ${Number(m[3])}, ${m[1]}` : date;
 }
 
-function docHeader(doc: Pick<Doc, "title" | "from" | "to" | "date">, sub: string): Html {
+function docHeader(doc: Pick<Doc, "title" | "from" | "to" | "date">, sub: string, until?: string): Html {
   // A draft not yet told who it is from or for says nothing there, rather than a placeholder.
   const known = (name: string) => (name && name !== "…" ? name : "");
   const from = known(doc.from.name);
@@ -1304,7 +1296,7 @@ function docHeader(doc: Pick<Doc, "title" | "from" | "to" | "date">, sub: string
   // Under the title, one line in words: who it is for, from whom, and when.
   const parties = [to ? html`Prepared for <b>${to}</b>` : "", from ? html`${to ? " by " : "From "}<b>${from}</b>` : ""];
   return html`<header class="doc-head">
-    <div class="letterhead">${from ? html`<p class="from">${from}</p>` : html`<span></span>`}${sub ? html`<p class="doc-state">${sub.charAt(0).toUpperCase() + sub.slice(1)}</p>` : ""}</div>
+    <div class="letterhead">${from ? html`<p class="from">${from}</p>` : html`<span></span>`}${sub ? html`<p class="doc-state">${sub.charAt(0).toUpperCase() + sub.slice(1)}${until ? html`, open until ${when(until)}` : ""}</p>` : ""}</div>
     <h1>${doc.title}</h1>
     <p class="sub">${parties}${doc.date ? html`${to || from ? ", " : ""}${longDate(doc.date)}` : ""}</p>
   </header>`;
@@ -1775,19 +1767,7 @@ export function livePage(options: {
   const liveLater = doc.signers.filter((one) => !liveReady.some((r) => r.id === one.id));
 
   return html`<article class="paper ${noted.some(Boolean) ? "has-notes" : ""}">
-    ${docHeader(doc, draft ? `live draft, revision ${draft.rev}` : order ? `change order ${order.k}` : options.expired ? "expired" : state.rev > 1 ? `revision ${state.rev}` : "not signed yet")}
-    ${
-      doc.expiresAt && !draft
-        ? options.expired
-          ? html`<p class="deadline-banner expired" role="alert">This agreement expired ${when(doc.expiresAt)} and can no longer be signed. Contact ${doc.from.name} if you need a new copy.</p>`
-          : html`<p class="deadline-banner">Open for signing until ${when(doc.expiresAt)}.</p>`
-        : ""
-    }
-    ${
-      liveLater.length && !draft && !options.expired
-        ? html`<p class="notice info">Signing in order: <strong>${liveReady.map((one) => one.name).join(" and ")}</strong> ${liveReady.length === 1 ? "signs" : "sign"} first, then ${liveLater.map((one) => one.name).join(", ")}.</p>`
-        : ""
-    }
+    ${docHeader(doc, draft ? `live draft, revision ${draft.rev}` : order ? `change order ${order.k}` : options.expired ? "expired" : state.rev > 1 ? `revision ${state.rev}` : "not signed yet", doc.expiresAt && !draft && !options.expired ? doc.expiresAt : undefined)}
     ${order || draft ? asideLinks({ notes: noted.some(Boolean), assistant: Boolean(options.assistant?.panel), plainRead: Boolean(options.plainRead), ...(options.assistant?.open ? { open: options.assistant.open } : {}) }) : ""}
     ${doc.form ? formBlock({ form: doc.form, signers: doc.signers, href: `/d/${state.docId}/form.pdf` }) : ""}
     ${
@@ -1961,14 +1941,7 @@ export function signPage(options: {
   const pdf = `/d/${id}/v/${n}.pdf`;
   const order = frozen.change;
   return html`<article class="paper">
-    ${docHeader(frozen, options.expired ? "expired" : order ? `change order ${order.k}, ready to sign` : "ready to sign")}
-    ${
-      frozen.expiresAt
-        ? options.expired
-          ? html`<p class="deadline-banner expired" role="alert">This agreement expired ${when(frozen.expiresAt)} and can no longer be signed. Contact ${frozen.from.name} if you need a new copy.</p>`
-          : html`<p class="deadline-banner">Open for signing until ${when(frozen.expiresAt)}.</p>`
-        : ""
-    }
+    ${docHeader(frozen, options.expired ? "expired" : order ? `change order ${order.k}, ready to sign` : "ready to sign", frozen.expiresAt && !options.expired ? frozen.expiresAt : undefined)}
     ${frozen.form ? formBlock({ form: frozen.form, signers: frozen.signers, href: `/d/${id}/form.pdf`, signedIds: done.map((one) => one.signer) }) : ""}
     ${settled(frozen, done.length || options.expired ? undefined : `/d/${id}?edit=1`, options.changes)}
     <section class="sign-here" id="sign">

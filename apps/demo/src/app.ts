@@ -368,7 +368,6 @@ export function createApp(options: AppOptions) {
   const brands = options.brands ?? memoryBrands();
   const usualPrefs = options.usualPrefs ?? memoryUsualPrefs();
   // Lightweight host-side view receipts (ephemeral telemetry; never mutates the cryptographic signing log).
-  const viewed = new Map<string, { at: string; count: number }>();
   // Learned from what was sent, so worked out when asked. Typing asks often, so the answer is kept for as
   // long as nothing it was learned from changed: the same agreements sent, the same choices, the same drafts.
   const usualsSeen = new Map<string, { sig: string; at: number; usuals: Usual[] }>();
@@ -1465,10 +1464,6 @@ export function createApp(options: AppOptions) {
       const frozen = await frozenOf(docId, state.signed.n);
       const signatures = await signaturesOn(docId, state.signed.n);
       return show(ctx, 200, { title: doc.title, side: "signer", brand: await brandFor(doc), scripts: ["/static/local-time.js", ...(frozen.form ? ["/static/form.js"] : [])], body: views.signedPage({ frozen, state, justSigned: q.has("signed"), signatures, due: await service.obligations(docId), asks: askSection(docId, doc, state, said, q) }) });
-    }
-    if (!ctx.account && ctx.req.method === "GET") {
-      const prev = viewed.get(docId);
-      viewed.set(docId, { at: now().toISOString(), count: (prev?.count ?? 0) + 1 });
     }
     const asked = said.answers ?? (q.get("picked") === "1" ? answersFrom(doc, q) : undefined);
     // Answered and ready to sign: the same page, with the answers in ink and the signature under them.
@@ -2806,7 +2801,6 @@ export function createApp(options: AppOptions) {
         link: linkOf(docId),
         amount,
         signedTotal,
-        viewed: viewed.get(docId),
         expired: isExpired(draft, now()),
         due: await service.obligations(docId),
         lines,

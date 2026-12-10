@@ -561,7 +561,7 @@ test("realtor Form Studio v2: multi-PDF merge, sender text/check fills, guided d
   assert.equal(layouts[0]!.places.length, 1);
 });
 
-test("realtor deal routing: sequential signing order + handoff email, CC copies, offer expiry, viewed receipt, and Copy SMS", async (t) => {
+test("realtor deal routing: sequential signing order + handoff email, CC copies, offer expiry and Copy SMS", async (t) => {
   const { base, cookie, origin, mailer } = await start(t);
   const { sampleListingPdf } = await import("@yesdoc/core");
   const { verifyPdf } = await import("@yesdoc/verify");
@@ -604,9 +604,8 @@ test("realtor deal routing: sequential signing order + handoff email, CC copies,
   const initialRecipients = mailer.sent.map((m) => m.to);
   assert.deepEqual(initialRecipients, ["pat@example.com"]);
 
-  // Business view before client opens: shows Not opened yet, Expires pill, Step 1 Up next, Step 2 Waiting, CC line, and Copy SMS.
+  // Business view: Expires pill, Step 1 Up next, Step 2 Waiting, CC line, and Copy SMS.
   const bizBefore = await (await fetch(`${base}/business/d/${sent.docId}`, { headers: { cookie } })).text();
-  assert.match(bizBefore, /Not opened yet/);
   assert.match(bizBefore, /Expires /);
   assert.match(bizBefore, /Step 1/);
   assert.match(bizBefore, /Up next/);
@@ -615,14 +614,10 @@ test("realtor deal routing: sequential signing order + handoff email, CC copies,
   assert.match(bizBefore, /Brokerage Desk/);
   assert.match(bizBefore, /Copy SMS/);
 
-  // Client opens /d/<docId> without business cookie -> records Opened receipt; page shows deadline banner & Signing in order note.
+  // The client's page says the deadline in the header's one status line, with nothing stacked above the agreement.
   const liveHtml = await (await fetch(`${base}/d/${sent.docId}`)).text();
-  assert.match(liveHtml, /class="deadline-banner"/);
-  assert.match(liveHtml, /Signing in order: <strong>Pat Olson<\/strong> signs first, then Jo Olson\./);
-
-  // Business view now shows live Opened receipt.
-  const bizAfterOpen = await (await fetch(`${base}/business/d/${sent.docId}`, { headers: { cookie } })).text();
-  assert.match(bizAfterOpen, /Opened <time/);
+  assert.match(liveHtml, /class="doc-state">Not signed yet, open until <time/);
+  assert.doesNotMatch(liveHtml, /deadline-banner/);
 
   // Freeze revision 1. Step 2 (Jo) cannot request a code yet.
   assert.equal(
@@ -718,7 +713,7 @@ test("realtor deal routing: sequential signing order + handoff email, CC copies,
   assert.equal(expiredRes.status, 200);
   const expiredDoc = (await expiredRes.json()) as { docId: string };
   const expiredLiveHtml = await (await fetch(`${base}/d/${expiredDoc.docId}`)).text();
-  assert.match(expiredLiveHtml, /class="deadline-banner expired"/);
+  assert.match(expiredLiveHtml, /class="doc-state">Expired</);
   assert.match(expiredLiveHtml, /Offer expired/);
   const expiredFreeze = await fetch(`${base}/d/${expiredDoc.docId}/freeze`, {
     method: "POST",
