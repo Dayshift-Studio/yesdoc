@@ -785,7 +785,7 @@ export class SigningService {
     if (!result.ok) {
       if (result.reason === "wrong") {
         await this.note(docId, "code.wrong", { challenge: input.challengeId, triesLeft: result.triesLeft });
-        throw new YesdocError("code_wrong", `That code is not right. ${result.triesLeft} ${result.triesLeft === 1 ? "try" : "tries"} left.`, { triesLeft: result.triesLeft });
+        throw new YesdocError("code_wrong", `That code doesn't match. ${result.triesLeft} ${result.triesLeft === 1 ? "try" : "tries"} left.`, { triesLeft: result.triesLeft });
       }
       const why = { missing: "There is no such code.", expired: "That code has expired.", used: "That code was already used.", locked: "Too many wrong tries on that code." }[result.reason];
       throw new YesdocError(`code_${result.reason}`, `${why} Ask for a new one.`);
