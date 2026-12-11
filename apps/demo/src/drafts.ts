@@ -47,6 +47,11 @@ export interface Drafts {
   recent?(owner: string, limit: number): Promise<Draft[]>;
   /** Hands every draft of one business to another (a guest confirming its email). */
   reown(from: string, to: string): Promise<void>;
+  /** The draft's revision alone, or undefined when there is no such draft. */
+  rev?(id: string): Promise<number | undefined>;
+  /** Answers as soon as the draft is past revision `since` (with the new one), or after `ms` with `since`;
+   * undefined when there is no such draft. The live page waits on this instead of asking every second. */
+  waitForRev?(id: string, since: number, ms: number, signal?: AbortSignal): Promise<number | undefined>;
 }
 
 /** An agreement already sent, as a draft to change: everything but its address. */
