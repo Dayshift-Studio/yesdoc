@@ -1898,6 +1898,32 @@ function settled(frozen: FrozenDoc, changeHref?: string, changes: Change[] = [])
   })}`;
 }
 
+
+/** The signature line at the foot of the agreement: drawn on, never in a box. */
+function sigLine(mark: string | undefined): Html {
+  return html`<div class="sig-line">
+    <span id="pad-label" class="visually-hidden">Draw your signature</span>
+    <div class="pad-wrap">
+      <span class="pad-x" aria-hidden="true">×</span>
+      <canvas class="pad" width="1000" height="300" data-pad aria-labelledby="pad-label" aria-describedby="pad-warning" tabindex="0"></canvas>
+      <span class="pad-hint" aria-hidden="true">Sign here</span>
+      <button type="button" class="link pad-clear" data-clear ${mark ? "" : html`hidden`}>Clear</button>
+    </div>
+    <p class="problem" id="pad-warning" role="alert" hidden>Draw your signature on the line before signing.</p>
+    <input type="hidden" name="mark" value="${mark ?? ""}">
+    <noscript><p class="notice error">Drawing a signature needs JavaScript. Turn it on to sign.</p></noscript>
+  </div>`;
+}
+
+/** Under the line: the signer's name, typed in their ink, and the day. */
+function sigUnder(name: string): Html {
+  const today = new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+  return html`<div class="sig-under">
+    <input name="name" aria-label="Your full name" placeholder="Your full name" autocomplete="name" value="${name}" maxlength="200" required>
+    <span class="sig-date" data-today>${today}</span>
+  </div>`;
+}
+
 export function signPage(options: {
   frozen: FrozenDoc;
   state: DocState;
@@ -1976,50 +2002,30 @@ export function signPage(options: {
         options.expired
           ? html`<p class="notice error" role="alert">This agreement expired ${frozen.expiresAt ? when(frozen.expiresAt) : ""} and can no longer be signed. Ask ${frozen.from.name} to send a new copy.</p>`
           : challengeId
-          ? html`<p>A code was sent${several && signer ? html` for <strong>${signer.name}</strong>` : ""} to <strong>${to}</strong>. It works for 10 minutes and only for the document as it reads above.</p>
-              ${
-                options.demoCode
-                  ? html`<p class="notice demo">Demo mode: your code is <strong class="code">${options.demoCode}</strong>. On a real install it arrives by email.</p>`
-                  : ""
-              }
-              <form method="post" action="/d/${id}/code"><input type="hidden" name="n" value="${n}">${signer ? html`<input type="hidden" name="signer" value="${signer.id}">` : ""}<button class="link">Send a new code</button></form>
-              <form method="post" action="/d/${id}/sign" id="sign-form">
+          ? html`<form method="post" action="/d/${id}/code" id="resend-code" hidden><input type="hidden" name="n" value="${n}">${signer ? html`<input type="hidden" name="signer" value="${signer.id}">` : ""}</form>
+              <form method="post" action="/d/${id}/sign" id="sign-form" class="sig-block">
                 <input type="hidden" name="challenge" value="${challengeId}">
-                <label class="field code-field"><span>Code</span><input class="code-box" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="64" required ${options.error ? "" : html`autofocus `}placeholder="123 456" data-code></label>
-                <label class="field"><span>Your full name</span><input name="name" autocomplete="name" value="${options.typedName ?? ""}" maxlength="200" required></label>
-                <div class="field">
-                  <span id="pad-label">Draw your signature</span>
-                  <div class="pad-wrap">
-                    <canvas class="pad" width="1000" height="300" data-pad aria-labelledby="pad-label" aria-describedby="pad-warning" tabindex="0"></canvas>
-                    <span class="pad-hint" aria-hidden="true">Sign here</span>
-                  </div>
-                  <p class="problem" id="pad-warning" role="alert" hidden>Draw your signature in the box before signing.</p>
-                  <input type="hidden" name="mark" value="${options.mark ?? ""}">
-                  <noscript><p class="notice error">Drawing a signature needs JavaScript. Turn it on to sign.</p></noscript>
-                  <p class="pad-actions"><button type="button" class="link" data-clear ${options.mark ? "" : html`hidden`}>Clear and draw again</button></p>
-                </div>
                 <label class="check agree"><input type="checkbox" name="agree" value="1" required> <span>${options.consent}</span></label>
+                ${sigLine(options.mark)}
+                ${sigUnder(options.typedName ?? "")}
+                <div class="sig-code">
+                  <p class="code-said">A code was sent${several && signer ? html` for <strong>${signer.name}</strong>` : ""} to <strong>${to}</strong>. <button class="link" form="resend-code">Send again</button></p>
+                  ${options.demoCode ? html`<p class="code-demo">Demo mode: your code is <strong class="code">${options.demoCode}</strong>.</p>` : ""}
+                  <div class="sig-go">
+                    <input class="code-box cells" name="code" aria-label="Code" inputmode="numeric" autocomplete="one-time-code" maxlength="64" required ${options.error ? "" : html`autofocus `}data-code>
+                    <button data-sign>${order ? `Sign change order ${order.k}` : "Sign"}</button>
+                  </div>
+                </div>
                 <label class="check remember"><input type="checkbox" name="remember" value="1" checked><input type="hidden" name="remember" value="0"> <span>Remember me on this device for 30 days, so next time I sign without a code</span></label>
-                <p><button>${order ? `Sign change order ${order.k}` : "Sign"}</button></p>
               </form>`
           : known
             ? html`<p>Signing as <strong>${known.name}</strong>. You confirmed <strong>${maskEmail(known.email)}</strong> with a code on this device on ${options.remembered!.on}, so no new code is needed.</p>
-              <form method="post" action="/d/${id}/sign" id="sign-form">
+              <form method="post" action="/d/${id}/sign" id="sign-form" class="sig-block">
                 <input type="hidden" name="remembered" value="1"><input type="hidden" name="signer" value="${known.id}">
-                <label class="field"><span>Your full name</span><input name="name" autocomplete="name" value="${options.typedName ?? known.name}" maxlength="200" required></label>
-                <div class="field">
-                  <span id="pad-label">Draw your signature</span>
-                  <div class="pad-wrap">
-                    <canvas class="pad" width="1000" height="300" data-pad aria-labelledby="pad-label" aria-describedby="pad-warning" tabindex="0"></canvas>
-                    <span class="pad-hint" aria-hidden="true">Sign here</span>
-                  </div>
-                  <p class="problem" id="pad-warning" role="alert" hidden>Draw your signature in the box before signing.</p>
-                  <input type="hidden" name="mark" value="${options.mark ?? ""}">
-                  <noscript><p class="notice error">Drawing a signature needs JavaScript. Turn it on to sign.</p></noscript>
-                  <p class="pad-actions"><button type="button" class="link" data-clear ${options.mark ? "" : html`hidden`}>Clear and draw again</button></p>
-                </div>
                 <label class="check agree"><input type="checkbox" name="agree" value="1" required> <span>${options.consent}</span></label>
-                <p><button>${order ? `Sign change order ${order.k}` : "Sign"}</button></p>
+                ${sigLine(options.mark)}
+                ${sigUnder(options.typedName ?? known.name)}
+                <div class="sig-go"><button data-sign>${order ? `Sign change order ${order.k}` : "Sign"}</button></div>
               </form>
               <div class="not-me">
                 <form method="post" action="/d/${id}/code"><input type="hidden" name="n" value="${n}"><input type="hidden" name="signer" value="${known.id}"><button class="link">Send me a code instead</button></form>
