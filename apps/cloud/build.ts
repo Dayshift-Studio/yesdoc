@@ -25,8 +25,8 @@ const assets = await readAssets();
 // Every file in apps/demo/public/ (styles, scripts, icons, fonts, OG image) goes to Vercel's static CDN.
 // The front page's styles and scripts are minified on the way (whitespace and syntax
 // only: names are kept, since classic scripts share globals). The function's copies
-// stay as written. The app's files could join SITE once they have been checked.
-const SITE = new Set(["site.css", "story.css", "site.js", "story.js"]);
+// stay as written. The app's two stylesheets are minified too; its scripts could join once checked.
+const SITE = new Set(["site.css", "story.css", "site.js", "story.js", "style.css", "app.css"]);
 for (const entry of await readdir(pub)) {
   if (entry.endsWith(".txt")) continue;
   const loader = !SITE.has(entry) ? undefined : entry.endsWith(".css") ? "css" : "js";
@@ -68,10 +68,13 @@ await writeFile(
   JSON.stringify(
     {
       version: 3,
+      // Where several routes match, the last one's headers win, so the general rule goes first.
       routes: [
+        { src: "^/static/(.*)$", headers: { ...baseSec, "Cache-Control": "public, max-age=300, stale-while-revalidate=86400" }, continue: true },
         { src: "^/static/pdfjs/(.*)$", headers: { ...baseSec, "Cache-Control": "public, max-age=86400", "Access-Control-Allow-Origin": "*" }, continue: true },
         { src: `^/static/.*\\.(${binaryExt})$`, headers: { ...baseSec, "Cache-Control": "public, max-age=604800" }, continue: true },
-        { src: "^/static/(.*)$", headers: { ...baseSec, "Cache-Control": "public, max-age=300, stale-while-revalidate=86400" }, continue: true },
+        // App pages link to their styles and scripts as /static/<name>?v=<hash of the file>: that link always names the same bytes.
+        { src: "^/static/[a-z-]+\\.(css|js)$", has: [{ type: "query", key: "v" }], headers: { ...baseSec, "Cache-Control": "public, max-age=31536000, immutable" }, continue: true },
         { handle: "filesystem" },
         { src: "/(.*)", dest: "/index" },
       ],
