@@ -18,6 +18,7 @@ On Vercel:
 | `YESDOC_STORE_KEY` | The same value as on the Convex deployment. |
 | `YESDOC_SEAL_PEM` | The seal key and its certificate. Make one with `node --no-warnings apps/cloud/make-seal-key.ts`. Not needed once the KMS settings below are set. |
 | `YESDOC_SEAL_KMS_KEY`, `YESDOC_SEAL_CERT_PEM`, `YESDOC_GCP_CREDENTIALS` | A seal Adobe trusts (below): the Cloud KMS key version, the certificate chain issued for it, and the service account's JSON key. |
+| `YESDOC_ESIGNER_USERNAME`, `YESDOC_ESIGNER_PASSWORD`, `YESDOC_ESIGNER_CLIENT_ID`, `YESDOC_ESIGNER_CLIENT_SECRET` | A seal Adobe trusts, with the key held by SSL.com eSigner (below). Optional: `YESDOC_ESIGNER_CREDENTIAL_ID` (defaults to the account's first eSeal), `YESDOC_ESIGNER_TOTP_SECRET` (only for a certificate that still asks for a code), `YESDOC_ESIGNER_SANDBOX=1`. Takes precedence over the KMS settings. |
 | `YESDOC_TIMESTAMP_URL` | The time-stamping service for each seal. Default `http://ts.ssl.com`; `off` for none. |
 | `YESDOC_PUBLIC_URL` | Where people reach the install, e.g. `https://yesdoc.dev`. |
 | `YESDOC_BUSINESS_KEY` | What the business types to sign in. 12 characters or more. |
@@ -38,6 +39,15 @@ With its own certificate, an install's seal shows in Adobe Acrobat as "signer un
 3. **A service account** that may only sign with it: create one, grant it `roles/cloudkms.signerVerifier` on that key (and `roles/cloudkms.publicKeyViewer`), and download a JSON key for it.
 4. **The request and the attestation.** `node --no-warnings apps/cloud/make-seal-csr.ts "Registered Name" CA Alberta City > seal.csr` with `YESDOC_SEAL_KMS_KEY` and `YESDOC_GCP_CREDENTIALS` set. Download the key version's attestation from the console (Key version, Actions, Verify attestation, Download attestation bundle). Send both to SSL.com.
 5. **Install** what SSL.com issues: put the chain (your certificate first, then the intermediates) in `YESDOC_SEAL_CERT_PEM`, the key version name (`projects/…/cryptoKeyVersions/1`) in `YESDOC_SEAL_KMS_KEY`, and the JSON key in `YESDOC_GCP_CREDENTIALS`. Deploy, sign one agreement, and open the PDF in Acrobat: the signature panel should say the signature is valid and name the organization.
+
+### The cheaper route: SSL.com eSigner
+
+SSL.com can hold the key in its own HSM instead, which skips the HSM attestation fee ($1,500 for Google Cloud HSM at the time of writing) for an eSigner plan ($15 a month for 240 signatures).
+
+1. **Order** the OV Document Signing certificate with "Enable eSigner cloud signing" ticked, and finish SSL.com's validation.
+2. **Make it an eSeal**: in the SSL.com account, on the certificate's order, use "Remove 2FA". An eSeal signs with no one-time code, which is what an unattended server needs. (If you keep 2FA, put the TOTP secret from enrollment in `YESDOC_ESIGNER_TOTP_SECRET` instead.)
+3. **Register an application** for the eSigner CSC API in the account (SSL.com's guide: "register application esigner csc api"). It gives a client id and secret.
+4. **Install**: set `YESDOC_ESIGNER_USERNAME`, `YESDOC_ESIGNER_PASSWORD`, `YESDOC_ESIGNER_CLIENT_ID` and `YESDOC_ESIGNER_CLIENT_SECRET`. The certificate chain comes from eSigner itself. Deploy, sign one agreement, and open the PDF in Acrobat.
 
 Each signature checks itself against the certificate before it is used, so a key and a certificate that don't belong together fail at the first signing rather than sealing files Acrobat can't verify. PDFs sealed before the switch keep their old seal and still check as intact on `/check`; the page publishes the new certificate's fingerprint.
 

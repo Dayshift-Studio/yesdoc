@@ -26,7 +26,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { ConvexClient, ConvexHttpClient } from "convex/browser";
 
-import { cloudKmsSealKey, codeSenderFromEnv, decideFromEnv, demoFromEnv, mailerFromEnv, pemSealKey, SigningService, type GcpCredentials, type SealKey } from "@yesdoc/core";
+import { cloudKmsSealKey, eSignerSealKey, codeSenderFromEnv, decideFromEnv, demoFromEnv, mailerFromEnv, pemSealKey, SigningService, type GcpCredentials, type SealKey } from "@yesdoc/core";
 import { apiKeysFrom, createApp, type Assets } from "@yesdoc/demo/src/app.ts";
 import { plainReadMark, plainReaderFromEnv } from "@yesdoc/demo/src/plain-read.ts";
 
@@ -127,6 +127,17 @@ export const DEFAULT_TIMESTAMP_URL = "http://ts.ssl.com";
 export function sealKeyFrom(env: NodeJS.ProcessEnv, need: (name: string, why: string) => string): SealKey {
   // In a setting, a PEM's line breaks often arrive as the two characters \n.
   const pem = (value: string) => value.replace(/\\n/g, "\n");
+  const esigner = env.YESDOC_ESIGNER_USERNAME?.trim();
+  if (esigner)
+    return eSignerSealKey({
+      username: esigner,
+      password: need("YESDOC_ESIGNER_PASSWORD", "Set it to the SSL.com account's password."),
+      clientId: need("YESDOC_ESIGNER_CLIENT_ID", "Register an application for the eSigner CSC API in the SSL.com account."),
+      clientSecret: need("YESDOC_ESIGNER_CLIENT_SECRET", "It comes with the application's client id."),
+      credentialId: env.YESDOC_ESIGNER_CREDENTIAL_ID?.trim() || undefined,
+      totpSecret: env.YESDOC_ESIGNER_TOTP_SECRET?.trim() || undefined,
+      sandbox: env.YESDOC_ESIGNER_SANDBOX === "1",
+    });
   const kmsKey = env.YESDOC_SEAL_KMS_KEY?.trim();
   if (!kmsKey) return pemSealKey(pem(need("YESDOC_SEAL_PEM", "Make one with apps/cloud/make-seal-key.ts.")));
   let credentials: GcpCredentials;
