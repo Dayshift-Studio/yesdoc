@@ -4,7 +4,7 @@
    letterhead (its mark and one rule), never as a costume over the page. */
 @font-face { font-family: "Bricolage Grotesque"; src: url("/static/bricolage.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
 @font-face { font-family: "Martian Mono"; src: url("/static/martianmono.woff2") format("woff2"); font-weight: 100 800; font-display: swap; }
-@font-face { font-family: "Newsreader"; src: url("/static/newsreader.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+@font-face { font-family: "Newsreader"; src: url("/static/newsreader.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
 @font-face { font-family: "Instrument Sans"; src: url("/static/instrumentsans.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
 @font-face { font-family: "Signature"; src: url("/static/signature.woff2") format("woff2"); font-display: swap; }
 

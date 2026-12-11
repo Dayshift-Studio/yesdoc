@@ -129,6 +129,27 @@ export function sheeted(body: Html): Html {
   return new Html(body.text.replace(/(<article class="paper[^"]*">\s*<header class="doc-head">[\s\S]*?<\/header>)([\s\S]*?)(<\/article>)/, '$1<div class="sheet">$2</div>$3'));
 }
 
+/** Each static file's version (a short hash of its bytes), when the app knows it. */
+let versions: Record<string, string> = {};
+
+/** Tells pages the version of each static file, so they link to `/static/<name>?v=<version>`, which
+ * the CDN and browsers keep for good: a changed file gets a new link. */
+export function setStaticVersions(next: Record<string, string>) {
+  versions = { ...next };
+}
+
+/** The version pages link to for a static file, if known. */
+export function staticVersion(name: string): string | undefined {
+  return versions[name];
+}
+
+/** A static file's link, versioned when its version is known. */
+export function staticUrl(src: string): string {
+  const name = src.startsWith("/static/") ? src.slice("/static/".length) : undefined;
+  const version = name && versions[name];
+  return version ? `${src}?v=${version}` : src;
+}
+
 export function page(options: PageOptions): string {
   if (options.brand && options.side === "signer") options = { ...options, body: sheeted(options.body) };
   const app = options.side === "business" && !options.bare;
@@ -147,8 +168,8 @@ ${options.goTo ? html`<meta http-equiv="refresh" content="0;url=${options.goTo}"
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 ${options.side === "public" ? html`<link rel="preload" href="/static/bricolage.woff2" as="font" type="font/woff2" crossorigin>` : html`<link rel="preload" href="/static/instrumentsans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/newsreader.woff2" as="font" type="font/woff2" crossorigin>`}
-<link rel="stylesheet" href="/static/style.css">
-${app ? html`<link rel="stylesheet" href="/static/app.css">` : ""}
+<link rel="stylesheet" href="${staticUrl("/static/style.css")}">
+${app ? html`<link rel="stylesheet" href="${staticUrl("/static/app.css")}">` : ""}
 ${options.brand ? html`<link rel="stylesheet" href="/brand/${options.brand}.css">` : ""}
 ${options.data ? html`<link rel="alternate" type="application/json" href="${options.data}">` : ""}
 </head>
@@ -169,8 +190,8 @@ ${options.bare || shell ? "" : html`<footer class="foot">
   ${options.brand && options.side === "signer" ? html`<p class="by"><a class="brand" href="/" aria-label="Sent with YesDoc"><span>Sent with</span> YesDoc</a></p>` : ""}
   <p>Sealed PDFs are tamper-evident.${onCheck ? "" : html` <a href="/check">Check one</a> in your browser.`}</p>
 </footer>`}
-${app ? html`<script type="module" src="/static/app.js"></script>` : ""}
-${(options.scripts ?? []).map((src) => html`<script type="module" src="${src}"></script>`)}
+${app ? html`<script type="module" src="${staticUrl("/static/app.js")}"></script>` : ""}
+${(options.scripts ?? []).map((src) => html`<script type="module" src="${staticUrl(src)}"></script>`)}
 </body>
 </html>`.text;
 }

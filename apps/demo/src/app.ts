@@ -91,7 +91,7 @@ import * as notesView from "./notes-view.ts";
 import { privacyPage, supportPage, termsPage, trustPage } from "./legal.ts";
 import * as asksView from "./asks-view.ts";
 import { cents, docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, sampleDoc, sampleFields, type Fields } from "./draft-form.ts";
-import { escape, html, page, type PageOptions } from "./html.ts";
+import { escape, html, page, setStaticVersions, staticVersion, type PageOptions } from "./html.ts";
 import { letterHtml, letterText, plainLook, type Letter, type Look } from "./email.ts";
 import { completedLetter, type Signature } from "./completed-email.ts";
 import type { WaitingSends } from "./sends.ts";
@@ -365,6 +365,8 @@ export function createApp(options: AppOptions) {
     return { email: Buffer.from(kept[1]!, "base64url").toString(), at, doc: kept[3]!, challenge: kept[4]! };
   }
   const assets = options.assets;
+  // Pages link to each style and script by a hash of what it holds, so a browser keeps it until it changes.
+  if (assets) setStaticVersions(Object.fromEntries(Object.entries(assets.static).map(([name, text]) => [name, createHash("sha256").update(text).digest("hex").slice(0, 10)])));
   const verify = assets ? Promise.resolve(new Map(Object.entries(assets.verify))) : verifyModules();
   const failedSignIns: number[] = [];
   const proposals = options.proposals ?? memoryProposals();
@@ -3489,7 +3491,9 @@ export function createApp(options: AppOptions) {
       if (path === "/favicon.ico") return redirect(ctx, "/static/icon.svg", { "Cache-Control": "public, max-age=604800" });
       if ((m = at("/static/([a-z-]+\\.[a-z]+)")) && STATIC[m[1]!]) {
         const body = assets ? assets.static[m[1]!]! : await readFile(new URL(`../public/${m[1]}`, import.meta.url));
-        return cached(STATIC[m[1]!]!, body, { "Cache-Control": "no-cache" });
+        // A versioned link names these exact bytes: kept for good. Any other is checked each time.
+        const versioned = Boolean(url.searchParams.get("v")) && url.searchParams.get("v") === staticVersion(m[1]!);
+        return cached(STATIC[m[1]!]!, body, { "Cache-Control": versioned ? "public, max-age=31536000, immutable" : "no-cache" });
       }
       if ((m = at("/static/verify/([a-z]+\\.js)"))) {
         const body = (await verify).get(m[1]!);
