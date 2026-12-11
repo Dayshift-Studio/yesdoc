@@ -638,6 +638,12 @@ test("realtor deal routing: sequential signing order + handoff email, CC copies,
   assert.equal(joTooEarly.status, 400);
   assert.match(await joTooEarly.text(), /Waiting on Pat Olson to sign first/);
 
+  // Opening Jo's personal link (?as=s2) before Pat signs shows a waiting message rather than Pat's OTP button.
+  const joWaitingHtml = await (await fetch(`${base}/d/${sent.docId}?as=s2`)).text();
+  assert.match(joWaitingHtml, /This link is for <strong>Jo Olson<\/strong>/);
+  assert.match(joWaitingHtml, /Are you Pat Olson\? Sign now/);
+  assert.doesNotMatch(joWaitingHtml, /Send me a code/);
+
   // Step 1 (Pat) signs -> Jo automatically receives a "Your turn to sign:" handoff email.
   const patCodeRes = await fetch(`${base}/d/${sent.docId}/code`, {
     method: "POST",

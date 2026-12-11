@@ -299,6 +299,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     initialSigners = looksMulti ? [makeSigner(), makeSigner()] : [makeSigner()];
   }
 
+  const seedOrdered = Boolean(seed && Array.isArray(seed.signers) && seed.signers.some((s) => (s.order || 1) > 1));
   const isReviseMode = seed?.mode === "revise" || seed?.mode === "change";
   const state = {
     pdf: uploaded.pdf,
@@ -312,7 +313,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     note: seed?.note || "",
     revisionNote: "",
     expiresLocal: seed?.expiresAt ? isoToLocalInput(seed.expiresAt) : "",
-    ordered: initialSigners.some((s) => (s.order || 1) > 1),
+    ordered: seedOrdered,
     ccText: seed?.cc ? formatCc(seed.cc) : "",
     signers: initialSigners,
     places: [],

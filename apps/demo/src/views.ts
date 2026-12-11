@@ -2002,16 +2002,17 @@ export function signPage(options: {
   const coded = options.challengeId ? state.codeFor[options.challengeId] : undefined;
   const codedSigner = ready.find((one) => one.id === coded);
   const preferred = !codedSigner && options.preferredSigner ? ready.find((one) => one.id === options.preferredSigner) : undefined;
-  const preferredDone = !codedSigner && !preferred && options.preferredSigner && done.some((one) => one.signer === options.preferredSigner)
+  const preferredLater = !codedSigner && !preferred && options.preferredSigner ? later.find((one) => one.id === options.preferredSigner) : undefined;
+  const preferredDone = !codedSigner && !preferred && !preferredLater && options.preferredSigner && done.some((one) => one.signer === options.preferredSigner)
     ? frozen.signers.find((one) => one.id === options.preferredSigner)
     : undefined;
-  const signer = codedSigner ?? preferred ?? (ready.length === 1 ? ready[0] : undefined);
+  const signer = codedSigner ?? preferred ?? (preferredLater ? undefined : ready.length === 1 ? ready[0] : undefined);
   // A link to a code used by an earlier signer now belongs on the waiting
   // step. Codes from before multiple signers were supported have no signer id.
   const challengeId = codedSigner || (!coded && frozen.signers.length === 1) ? options.challengeId : undefined;
   const to = maskEmail(signer?.email ?? "");
   // No code in hand and this device already confirmed a signer whose turn it is now (and not overridden by a different ?as= link).
-  const known = !challengeId && options.remembered && (!preferred || options.remembered.signer === preferred.id)
+  const known = !challengeId && !preferredLater && options.remembered && (!preferred || options.remembered.signer === preferred.id)
     ? ready.find((one) => one.id === options.remembered!.signer)
     : undefined;
   const activeSigner = !options.expired && (challengeId || known) ? (known ?? signer) : undefined;
@@ -2112,6 +2113,9 @@ export function signPage(options: {
                 <form method="post" action="/d/${id}/code"><input type="hidden" name="n" value="${n}"><input type="hidden" name="signer" value="${known.id}"><button class="link">Send me a code instead</button></form>
                 <form method="post" action="/d/${id}/forget"><button class="link">Not ${known.name}? Forget this device</button></form>
               </div>`
+          : preferredLater
+            ? html`<p>This link is for <strong>${preferredLater.name}</strong>. You can read the agreement now; once <strong>${ready.map((one) => one.name).join(" and ")}</strong> ${ready.length === 1 ? "finishes" : "finish"} signing, it will be your turn to sign right here.</p>
+              <p class="hint"><a href="/d/${id}#sign">Are you ${ready.map((one) => one.name).join(" or ")}? Sign now</a></p>`
           : signer
             ? html`<p>To sign${preferred ? html` as <strong>${signer.name}</strong>` : ""}, we send a one-time code to <strong>${to}</strong>, the address ${frozen.from.name} set for ${signer.name}. You type it here with your name and draw your signature.</p>
               <form method="post" action="/d/${id}/code"><input type="hidden" name="n" value="${n}"><input type="hidden" name="signer" value="${signer.id}"><button>Send me a code</button></form>
