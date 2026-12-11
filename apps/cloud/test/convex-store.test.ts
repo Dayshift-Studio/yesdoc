@@ -135,6 +135,38 @@ test("one request reads a log from Convex once, a write drops it, and stored byt
   assert.equal(asked.filter((name) => name.endsWith("getBlobPart")).length, 1);
 });
 
+test("a live draft's page waits until the draft moves, and is told at once when Convex can tell", async () => {
+  const calls = convex();
+  const draft = { id: "w".repeat(22), owner: "a1", rev: 1, input: { title: "Deck", parts: [] }, lit: [], answers: {}, at: "2026-12-03T10:00:00.000Z" };
+  const drafts = new ConvexStore(calls, KEY).drafts();
+  await drafts.add(draft);
+  assert.equal(await drafts.rev!(draft.id), 1);
+  assert.equal(await drafts.rev!("nope"), undefined);
+  assert.equal(await drafts.waitForRev!("nope", 1, 2000), undefined);
+  // Nothing moves: it answers with the same revision once the wait is up.
+  assert.equal(await drafts.waitForRev!(draft.id, 1, 50), 1);
+  // It moves while the page waits: answered with the new revision.
+  const waiting = drafts.waitForRev!(draft.id, 1, 5000);
+  await drafts.save(1, { ...draft, rev: 2 });
+  assert.equal(await waiting, 2);
+  // The page went away: the wait ends.
+  const gone = new AbortController();
+  const left = drafts.waitForRev!(draft.id, 2, 5000, gone.signal);
+  gone.abort();
+  assert.equal(await left, 2);
+
+  // Where Convex tells of changes, the answer comes from that, not from the next look.
+  let tell: ((value: unknown) => void) | undefined;
+  let stopped = false;
+  const told = new ConvexStore({ ...calls, onUpdate: (_fn, _args, then) => ((tell = then), () => (stopped = true)) }, KEY).drafts();
+  const quick = told.waitForRev!(draft.id, 2, 5000);
+  const startedAt = Date.now();
+  tell!(3);
+  assert.equal(await quick, 3);
+  assert.ok(Date.now() - startedAt < 500);
+  assert.equal(stopped, true);
+});
+
 test("an append on a stale head is refused, and of two racing appends one wins", async () => {
   const store = fresh();
   const first = await appendLog(store, "d1", { kind: "created" });

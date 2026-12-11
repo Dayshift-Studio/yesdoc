@@ -37,7 +37,13 @@ import type { WaitingSend, WaitingSends } from "@yesdoc/demo/src/sends.ts";
 export type ConvexCalls = {
   query(fn: FunctionReference<"query">, args: Record<string, unknown>): Promise<unknown>;
   mutation(fn: FunctionReference<"mutation">, args: Record<string, unknown>): Promise<unknown>;
+  /** Optional: Convex tells as soon as a query's answer changes (`ConvexClient.onUpdate`). Returns a way to stop. */
+  onUpdate?(fn: FunctionReference<"query">, args: Record<string, unknown>, then: (value: unknown) => void, failed: (error: Error) => void): () => void;
 };
+
+/** How often a waiting live page looks at its draft's revision directly: always when Convex can't tell
+ * us of changes, and as a backstop when it can, in case its socket dropped while the function slept. */
+const LOOK_EVERY = { told: 2000, untold: 700 };
 
 const fns = anyApi.store!;
 /** Under Convex's 1 MiB a document, with room to spare. */
@@ -298,6 +304,36 @@ export class ConvexStore implements Store {
       countSince: (owner, since) => this.ask<number>("countDrafts", { owner, since }),
       recent: async (owner, limit) => (await this.ask<string[]>("listDrafts", { owner, limit })).map((body) => JSON.parse(body) as Draft),
       reown: async (from, to) => void (await this.tell("reownDrafts", { from, to })),
+      rev: async (id) => (await this.ask<number | null>("draftRev", { id })) ?? undefined,
+      waitForRev: (id, since, ms, signal) =>
+        new Promise<number | undefined>((done) => {
+          const stops: (() => void)[] = [];
+          let over = false;
+          const finish = (rev: number | undefined) => {
+            if (over) return;
+            over = true;
+            for (const stop of stops) stop();
+            done(rev);
+          };
+          const seen = (rev: unknown) => {
+            if (rev === null) finish(undefined);
+            else if (typeof rev === "number" && rev !== since) finish(rev);
+          };
+          const look = () => void this.ask<number | null>("draftRev", { id }).then(seen, () => {});
+          if (this.convex.onUpdate) {
+            try {
+              stops.push(this.convex.onUpdate(fns.draftRev as FunctionReference<"query">, { key: this.key, id }, seen, () => {}));
+            } catch {
+              // No socket: looking directly still answers.
+            }
+          }
+          look();
+          const every = setInterval(look, this.convex.onUpdate ? LOOK_EVERY.told : LOOK_EVERY.untold);
+          const end = setTimeout(() => finish(since), ms);
+          stops.push(() => clearInterval(every), () => clearTimeout(end));
+          if (signal?.aborted) finish(since);
+          signal?.addEventListener("abort", () => finish(since), { once: true });
+        }),
     };
   }
 

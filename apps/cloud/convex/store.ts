@@ -878,6 +878,19 @@ export const getDraft = query({
   },
 });
 
+/** Only a draft's revision: what its live page watches, without carrying the whole draft. */
+export const draftRev = query({
+  args: { key: v.string(), id: v.string() },
+  handler: async (ctx, { key, id }) => {
+    guard(key);
+    const row = await ctx.db
+      .query("hostDrafts")
+      .withIndex("by_draft", (q) => q.eq("id", id))
+      .unique();
+    return row ? row.rev : null;
+  },
+});
+
 export const addDraft = mutation({
   args: { key: v.string(), draft: v.object(draftRow) },
   handler: async (ctx, { key, draft }) => {

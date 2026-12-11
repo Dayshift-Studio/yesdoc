@@ -184,6 +184,8 @@ const HOUR = 60 * 60 * 1000;
 /** How often a link holder may freeze a version or ask for a code, per document. */
 export const FREEZES_PER_HOUR = 20;
 export const CODES_PER_HOUR = 10;
+/** How long a live draft's page waits on one look for the draft to move, well under the function's 30 seconds. */
+export const LIVE_WAIT_MS = 12_000;
 const SIGN_IN_TRIES_PER_MINUTE = 10;
 /** A sign-in link works once, for this long. */
 const SIGN_IN_LINK_MS = 15 * 60 * 1000;
@@ -1248,6 +1250,21 @@ export function createApp(options: AppOptions) {
     const draft = await drafts.get(id);
     if (!draft) throw new HttpError(404, "There is no such draft.");
     return draft;
+  }
+  /** The draft's revision. Given the one the page shows (`since`), and where the store can, this waits
+   * until the draft moves past it, so the page redraws the moment an assistant edits, not on its next look. */
+  async function draftRev(ctx: Ctx, id: string) {
+    const since = Number(ctx.url.searchParams.get("since"));
+    let rev: number | undefined;
+    let waited = false;
+    if (drafts.waitForRev && Number.isSafeInteger(since) && since > 0) {
+      const gone = new AbortController();
+      ctx.res.once("close", () => gone.abort());
+      rev = await drafts.waitForRev(id, since, LIVE_WAIT_MS, gone.signal);
+      waited = true;
+    } else rev = drafts.rev ? await drafts.rev(id) : (await drafts.get(id))?.rev;
+    if (rev === undefined) throw new HttpError(404, "There is no such draft.");
+    return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(waited ? { rev, waited } : { rev }), { "Cache-Control": "no-store" });
   }
   async function livePageOfDraft(ctx: Ctx, id: string) {
     const draft = await draftOf(id);
@@ -3567,10 +3584,7 @@ export function createApp(options: AppOptions) {
     if ((m = at(`/show/(${TOKEN})(\\.json)?`)) && method === "GET") return showScreen(ctx, m[1]!, Boolean(m[2]));
     if ((m = at(`/show/(${TOKEN})/heard`)) && method === "POST") return screenHeard(ctx, m[1]!);
     if ((m = at(`/live/(${DOC_ID})`)) && method === "GET") return livePageOfDraft(ctx, m[1]!);
-    if ((m = at(`/live/(${DOC_ID})/rev`)) && method === "GET") {
-      const draft = await draftOf(m[1]!);
-      return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ rev: draft.rev }));
-    }
+    if ((m = at(`/live/(${DOC_ID})/rev`)) && method === "GET") return draftRev(ctx, m[1]!);
     // A finished draft is sent from the page it was built on: proposing here does what the assistant's
     // propose_document would, then the proposal page sends it (asking for a code first if needed).
     if ((m = at(`/live/(${DOC_ID})/propose`)) && method === "POST") {
