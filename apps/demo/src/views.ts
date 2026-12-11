@@ -1201,9 +1201,11 @@ export function formBlock(o: {
           h: p.h,
         }));
   return html`<section class="form-block" id="form">
-    <h2>${o.signed ? "The signed form" : o.who === "business" ? "The form they sign" : "The form you sign"}</h2>
+    <h2>${o.form.signedOnPaper ? "The signed agreement" : o.signed ? "The signed form" : o.who === "business" ? "The form they sign" : "The form you sign"}</h2>
     <p>${o.form.name ? html`<strong>${o.form.name}</strong>. ` : ""}${
-      o.signed
+      o.form.signedOnPaper
+        ? "Signed in ink, in person. These are its pages as they were signed, sealed, followed by the signing certificate."
+        : o.signed
         ? "These are the sealed pages with every signature, initial, date and filled field drawn where marked, followed by the signing certificate."
         : doneSet.size
           ? `Signatures already completed are stamped onto the pages below. Remaining signers' spots are still marked on ${pages.length === 1 ? `page ${pages[0]}` : `pages ${pages.join(", ")}`}.`

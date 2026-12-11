@@ -168,6 +168,11 @@ export type Form = {
   places: Place[];
   /** Optional text or checkmarks filled onto the form by the sender before sending. */
   fills?: FormFill[];
+  /** Set by YesDoc, never by an agent: the form's pages already carry each
+   * signer's ink signature, signed in person on the business's own device.
+   * Nobody signs it at the link; YesDoc records and seals it as it was
+   * signed. `places` is then empty. */
+  signedOnPaper?: true;
 };
 
 /** What the reader changed or filled in. Keys are ids from the document. */

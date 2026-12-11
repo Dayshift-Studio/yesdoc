@@ -61,6 +61,7 @@ import {
   type Doc,
   type DocInput,
   type DraftInput,
+  type InPersonInput,
   type Draft as ItemsDraft,
   draftToDoc,
   type LogLine,
@@ -112,6 +113,19 @@ import * as brandView from "./brand-view.ts";
 import { CLIENT_SHOWN, learnUsuals, matchUsual, memoryUsualPrefs, startFrom, type Usual, type UsualPrefs } from "./usuals.ts";
 import { memoryPlainReads, plainReads, type PlainRead, type PlainReader, type PlainReads } from "./plain-read.ts";
 
+/** YESDOC_API_KEYS: `<sha256 of key>=<account email>`, separated by commas. Only the hash is kept in settings. */
+export function apiKeysFrom(value: string | undefined): Record<string, string> | undefined {
+  if (!value?.trim()) return undefined;
+  const keys: Record<string, string> = {};
+  for (const entry of value.split(",").map((one) => one.trim()).filter(Boolean)) {
+    const [hash, email] = entry.split("=").map((one) => one?.trim() ?? "");
+    if (!/^[0-9a-f]{64}$/.test(hash ?? "") || !email || !email.includes("@"))
+      throw new Error("YESDOC_API_KEYS is a list of <sha256 hex of the key>=<account email>, separated by commas.");
+    keys[hash!] = email.toLowerCase();
+  }
+  return keys;
+}
+
 export type AppOptions = {
   service: SigningService;
   store: Store;
@@ -122,6 +136,9 @@ export type AppOptions = {
   accounts?: Accounts;
   /** What the business's assistant presents at /mcp. Without it, and without `oauth`, there is no connector. */
   connectorKey?: string;
+  /** Keys a business's own software presents at /api/in-person, each kept as its SHA-256 (hex) with the
+   * account's email it speaks for. Without any, there is no /api/in-person. */
+  apiKeys?: Record<string, string>;
   /** Lets an assistant connect at /mcp by OAuth: the business signs in and allows it. */
   oauth?: OAuthStore;
   /** What the assistant proposed and a person has not sent yet. */
@@ -1178,7 +1195,9 @@ export function createApp(options: AppOptions) {
             // Fall back to typed signature when a stored mark is unreadable.
           }
         }
-        return { name: one.data.typedName as string, at: one.at, ...(mark ? { mark } : {}) };
+        // Ink signed in person shows when it was signed, not when it was recorded.
+        const ink = (one.data.inPerson as { inkAt?: unknown } | undefined)?.inkAt;
+        return { name: one.data.typedName as string, at: typeof ink === "string" ? ink : one.at, ...(mark ? { mark } : {}) };
       }),
     );
   }
@@ -1188,7 +1207,9 @@ export function createApp(options: AppOptions) {
   // Best effort, like the bills: the link and the PDF on it are the record.
   if (options.links) {
     const links = options.links;
-    service.onSigned(async ({ docId, n, title, change, sealed }) => {
+    service.onSigned(async ({ docId, n, title, change, sealed, quiet }) => {
+      // A business that recorded an in-person signing tells its customer itself.
+      if (quiet) return;
       const frozen = await service.version(docId, n);
       const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
       const what = change ? `change order ${change} to ${oneLine(title)}` : oneLine(title);
@@ -3394,6 +3415,64 @@ export function createApp(options: AppOptions) {
     return { docId, statusToken, mailed };
   }
 
+  /** A business's own software records an agreement its customer signed in ink, in person (its own
+   * tablet or paper), and gets back the link that agreement lives at from then on. The key names the
+   * account; `ref` makes a retry land on the same agreement. The business tells its customer itself
+   * unless it asks YesDoc to email the signed copy. */
+  async function inPerson(ctx: Ctx) {
+    const keys = options.apiKeys ?? {};
+    if (!Object.keys(keys).length) return json(ctx, 404, { error: "This install takes no in-person records." });
+    const since = now().getTime() - 60_000;
+    while (failedSignIns.length && failedSignIns[0]! < since) failedSignIns.shift();
+    if (failedSignIns.length >= SIGN_IN_TRIES_PER_MINUTE) return json(ctx, 429, { error: "Too many wrong keys. Wait a minute, then try again." });
+    const bearer = /^Bearer\s+(\S{24,200})$/i.exec(String(ctx.req.headers.authorization ?? ""))?.[1];
+    const email = bearer ? keys[hashOf(bearer)] : undefined;
+    if (!email) {
+      failedSignIns.push(now().getTime());
+      return send(ctx, 401, "application/json; charset=utf-8", JSON.stringify({ error: "The key is missing or wrong." }), { "WWW-Authenticate": "Bearer" });
+    }
+    if (!String(ctx.req.headers["content-type"] ?? "").startsWith("application/json"))
+      return json(ctx, 415, { error: 'Send JSON, with "Content-Type: application/json".' });
+    let body: Record<string, unknown>;
+    try {
+      // The signed pages come base64 encoded, so the body may be a third larger than the form limit.
+      body = JSON.parse((await read(ctx, Math.ceil(FORM_BYTES * 1.4) + BODY_LIMIT)).toString("utf8"));
+      if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("not an object");
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      return json(ctx, 400, { error: "The body is not a JSON object." });
+    }
+    const ref = typeof body.ref === "string" ? body.ref : "";
+    if (!/^[A-Za-z0-9_.:-]{1,120}$/.test(ref)) return json(ctx, 400, { error: '"ref" is your own id for this signing (letters, digits, _ . : -), so a retry finds it.' });
+    const owner = options.accounts ? (await options.accounts.ensure({ id: randomBytes(16).toString("base64url"), email: normalEmail(email), createdAt: now().toISOString() })).id : OWNER;
+    // The same account and ref always name the same agreement.
+    const docId = createHash("sha256").update(`yesdoc-in-person:${owner}:${ref}`).digest().subarray(0, 16).toString("base64url");
+    const done = async () => {
+      const state = await service.state(docId);
+      return json(ctx, 200, { status: "recorded", page: linkOf(docId), data: `${linkOf(docId)}/doc.json`, n: state.lastN, signed: state.status === "signed" });
+    };
+    if ((await docs.ownerOf(docId)) === owner) return done();
+    if (typeof body.pdf !== "string" || !body.pdf) return json(ctx, 400, { error: '"pdf" is the signed agreement as a PDF, base64 encoded.' });
+    const posted = postedDoc(body.document);
+    if ("problems" in posted) return json(ctx, 400, { problems: posted.problems });
+    try {
+      await sendRoom(owner);
+      const { pdf } = await service.upload(new Uint8Array(Buffer.from(body.pdf, "base64")));
+      const input = await stamp({ ...posted.input, form: { pdf, ...(typeof body.name === "string" && body.name.trim() ? { name: body.name.trim().slice(0, 200) } : {}), places: [], signedOnPaper: true } } as DocInput, owner);
+      try {
+        await service.recordInPerson({ doc: input, signatures: body.signatures as InPersonInput["signatures"], recordedBy: String(body.recordedBy ?? ""), quiet: body.mail !== true }, docId);
+      } catch (error) {
+        // A first request may already have made it, and stopped before filing it.
+        if (!(error instanceof LogConflict)) throw error;
+      }
+      await fileDoc(docId, owner);
+    } catch (error) {
+      if (error instanceof YesdocError) return json(ctx, error.code === "slow_down" ? 429 : 400, { error: error.message, ...(error.details?.problems ? { problems: error.details.problems } : {}) });
+      throw error;
+    }
+    return done();
+  }
+
   async function openSend(ctx: Ctx) {
     const sends = options.openSend?.sends;
     if (!sends) return json(ctx, 404, { error: "This install does not take sends from outside. See /agents.md." });
@@ -3609,7 +3688,7 @@ export function createApp(options: AppOptions) {
     if (method === "POST") {
       // Browser form routes must come from this site. Stateless API, MCP and OAuth public client
       // endpoints use bearer/PKCE/email-confirmation secrets rather than session cookies.
-      const statelessApi = path === "/mcp/reader" || path === "/mcp" || /^\/mcp\/k\/[A-Za-z0-9_-]{16,200}$/.test(path) || path === "/oauth/register" || path === "/oauth/token" || path === "/api/send";
+      const statelessApi = path === "/mcp/reader" || path === "/mcp" || /^\/mcp\/k\/[A-Za-z0-9_-]{16,200}$/.test(path) || path === "/oauth/register" || path === "/oauth/token" || path === "/api/send" || path === "/api/in-person";
       if (!statelessApi && (req.headers["sec-fetch-site"] === "cross-site" || (req.headers.origin !== "null" && !fromThisSite(ctx))))
         throw new HttpError(403, "This form was sent from another site.");
     }
@@ -3709,6 +3788,7 @@ export function createApp(options: AppOptions) {
 
     // A send with no account, and the sender confirming it from their email.
     if (path === "/api/send" && method === "POST") return openSend(ctx);
+    if (path === "/api/in-person" && method === "POST") return inPerson(ctx);
     if (path === "/try" && (method === "GET" || method === "POST")) return tryPage(ctx);
     if ((m = at(`/confirm/(${TOKEN})`))) return confirmSend(ctx, m[1]!, method === "POST");
 

@@ -7,6 +7,7 @@
 //   YESDOC_ACCOUNTS=1      businesses sign in by a code (or link) emailed to them, and each sees only its own documents;
 //                          an assistant then connects at /mcp by OAuth, as the business that allows it
 //   YESDOC_CONNECTOR_KEY   what the business's assistant presents at /mcp (no connector if unset)
+//   YESDOC_API_KEYS        <sha256 of key>=<account email>, comma separated: keys for POST /api/in-person
 //   YESDOC_HOME            where the seal key and the database live (default ~/.yesdoc)
 //   YESDOC_SEALED_BY       how signature pages name this install
 //   YESDOC_TRUST_PROXY=1   behind one reverse proxy: read the client address from X-Forwarded-For
@@ -22,7 +23,7 @@ import { join } from "node:path";
 
 import { codeSenderFromEnv, decideFromEnv, defaultHome, demoFromEnv, fileSealKey, mailerFromEnv, SigningService, SqliteStore } from "@yesdoc/core";
 
-import { createApp } from "./src/app.ts";
+import { apiKeysFrom, createApp } from "./src/app.ts";
 import { cdpReader } from "./src/brand-read.ts";
 import { judgeFromEnv } from "./src/brand-judge.ts";
 import { sqliteAccounts } from "./src/accounts.ts";
@@ -91,6 +92,7 @@ const app = createApp({
   supportEmail: env.YESDOC_SUPPORT_EMAIL?.trim() || undefined,
   accounts: env.YESDOC_ACCOUNTS === "1" ? sqliteAccounts(store.db) : undefined,
   connectorKey,
+  apiKeys: apiKeysFrom(env.YESDOC_API_KEYS),
   // With accounts on, an assistant connects by OAuth: each business signs in and allows its own.
   oauth: env.YESDOC_ACCOUNTS === "1" ? sqliteOAuth(store.db) : undefined,
   proposals: sqliteProposals(store.db),

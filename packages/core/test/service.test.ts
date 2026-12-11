@@ -1020,3 +1020,53 @@ test("editUploadPages reorders or drops unwanted pages from an uploaded PDF form
   await assert.rejects(service.editUploadPages(up.pdf, [1, 3]), fails("bad_pdf"));
   await assert.rejects(service.editUploadPages(up.pdf, [1, 1]), fails("bad_pdf"));
 });
+
+test("an agreement signed in ink, in person, is recorded and sealed, and nobody signs it at the link", async () => {
+  const { service, sent, clock } = setup();
+  const { sampleForm } = await import("./form-fixture.ts");
+  const up = await service.upload(await sampleForm());
+  const doc: DocInput = {
+    yesdoc: 1,
+    title: "Window agreement, WO 1042",
+    from: { name: "Northwind Windows", email: "office@example.com" },
+    to: { name: "Pat and Jo Olson", phone: "780-555-0142" },
+    date: "2026-12-01",
+    currency: "CAD",
+    parts: [{ kind: "text", id: "what", text: "Supply and install six windows, as signed on the pages of this agreement." }],
+    signers: [{ id: "pat", name: "Pat Olson", email: "pat@example.com" }, { id: "jo", name: "Jo Olson", email: "jo@example.com" }],
+    form: { pdf: up.pdf, name: "Window agreement", places: [], signedOnPaper: true },
+  };
+  const inkAt = new Date(clock.t - 20 * 60_000).toISOString();
+  const ink = [{ signerId: "pat", typedName: "Pat Olson", signedAt: inkAt }, { signerId: "jo", typedName: "Jo Olson", signedAt: inkAt }];
+
+  // Only an in-person record may set signedOnPaper; a link can't be used to sign it.
+  await assert.rejects(service.create(doc), fails("bad_draft"));
+  await assert.rejects(service.recordInPerson({ doc: { ...doc, form: { ...doc.form!, signedOnPaper: undefined } }, signatures: ink, recordedBy: "Dee Smith" }), fails("bad_record"));
+  await assert.rejects(service.recordInPerson({ doc, signatures: ink.slice(0, 1), recordedBy: "Dee Smith" }), fails("bad_record"));
+  await assert.rejects(service.recordInPerson({ doc, signatures: [ink[0]!, { ...ink[1]!, signedAt: new Date(clock.t + 3_600_000).toISOString() }], recordedBy: "Dee Smith" }), fails("bad_record"));
+  await assert.rejects(service.recordInPerson({ doc, signatures: ink, recordedBy: " " }), fails("bad_record"));
+
+  const quiet: boolean[] = [];
+  service.onSigned(async (done) => void quiet.push(done.quiet === true));
+  const { docId, n } = await service.recordInPerson({ doc, signatures: ink, recordedBy: "Dee Smith, Northwind Windows", quiet: true });
+  assert.equal(n, 1);
+  const state = await service.state(docId);
+  assert.equal(state.status, "signed");
+  assert.deepEqual(quiet, [true]);
+  assert.equal(sent.length, 0, "no code goes to anyone");
+  await assert.rejects(service.freeze(docId, 1, {}), fails("signed"));
+
+  const sealed = await service.sealedPdf(docId);
+  assert.equal((await service.check(sealed)).seal, "intact");
+  assert.equal((await PDFDocument.load(sealed)).getPageCount(), 3);
+  const words = (await text(sealed)).replace(/\s+/g, " ");
+  assert.match(words, /commission of 7%/, "the signed pages are kept as they were");
+  assert.match(words, /Signing certificate/);
+  assert.match(words, /signed in ink, in person\. Nothing on them was changed/);
+  assert.match(words, /Signed in ink on the pages before/);
+  assert.match(words, /Recorded by Dee Smith, Northwind Windows\. YesDoc did not confirm who signed\./);
+  assert.doesNotMatch(words, /Confirmed by/);
+  const { lines } = await service.audit(docId);
+  assert.deepEqual(lines.map((line) => line.kind), ["sent", "frozen", "signature", "signed"]);
+  assert.deepEqual(lines.at(-1)!.data.inPerson, { recordedBy: "Dee Smith, Northwind Windows", inkAt });
+});
