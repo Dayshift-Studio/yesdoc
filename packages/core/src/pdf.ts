@@ -329,7 +329,7 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string,
         if (part === lastLines) {
           sum("Subtotal", frozen.subtotalCents);
           if (frozen.taxBps > 0 || frozen.taxLabel)
-            sum(`${frozen.taxLabel ?? "Tax"} (${(frozen.taxBps / 100).toFixed(2).replace(/\.?0+$/, "")}%)`, frozen.taxCents);
+            sum(`${frozen.taxLabel ?? "Tax"} (${(frozen.taxBps / 100).toFixed(2).replace(/\.?0+$/, "")}%)${frozen.taxNumber ? `, no. ${frozen.taxNumber}` : ""}`, frozen.taxCents);
           sum("Total", frozen.totalCents, true);
         }
         pen.y -= 6;
@@ -700,6 +700,11 @@ export type StatementFacts = {
   version: { n: number; signedAt: string; fingerprint: string; totalCents?: number };
   /** For a receipt: the invoice's amount and what has been received on it, this payment included. */
   invoice?: { amountCents: number; paidCents: number };
+  /** For a receipt for a step of the schedule: the step, its amount, what is
+   * now paid on it, how the money came and who vouches for it. */
+  step?: { text: string; cents: number; paidCents: number; method: string; paidOn: string; reference?: string; heldBy?: string; source: "recorded" | "stripe" };
+  /** The tax on the signed total, and the business's tax registration number. */
+  tax?: { label: string; cents: number; number?: string };
   /** Across the document, this one included. */
   invoicedCents: number;
   paidCents: number;
@@ -711,7 +716,7 @@ export type StatementFacts = {
 
 /** One page: an invoice under a signed agreement, or the receipt for a payment on one. */
 export async function drawStatement(facts: StatementFacts): Promise<PDFDocument> {
-  const name = facts.kind === "invoice" ? `Invoice ${facts.i}` : `Receipt for invoice ${facts.i}`;
+  const name = facts.kind === "invoice" ? `Invoice ${facts.i}` : facts.step ? `Receipt: ${facts.step.text}` : `Receipt for invoice ${facts.i}`;
   const pen = await start(`${facts.title} · ${name.toLowerCase()}`);
   pen.doc.setTitle(safe(pen.regular, `${facts.title} (${name.toLowerCase()})`));
   const cash = (cents: number) => money(cents, facts.currency);
@@ -739,7 +744,14 @@ export async function drawStatement(facts: StatementFacts): Promise<PDFDocument>
     row("Amount due", cash(facts.amountCents), true);
     if (facts.due) row("Due", facts.due);
   } else {
-    row("Payment received", cash(facts.amountCents), true);
+    row(facts.step?.heldBy ? `Held in trust by ${facts.step.heldBy}` : "Payment received", cash(facts.amountCents), true);
+    if (facts.step) {
+      row("Paid on", facts.step.paidOn);
+      if (facts.step.method) row("How", facts.step.method);
+      if (facts.step.reference) row("Reference", facts.step.reference);
+      row(facts.step.text, cash(facts.step.cents));
+      row(`Still to pay on ${facts.step.text}`, cash(Math.max(0, facts.step.cents - facts.step.paidCents)));
+    }
     if (facts.invoice) {
       row(`Invoice ${facts.i}`, cash(facts.invoice.amountCents));
       row(`Still owing on invoice ${facts.i}`, cash(facts.invoice.amountCents - facts.invoice.paidCents));
@@ -755,9 +767,10 @@ export async function drawStatement(facts: StatementFacts): Promise<PDFDocument>
 
   text(pen, "Where the agreement stands", { size: 8, bold: true, color: SOFT, gap: 2 });
   if (facts.version.totalCents !== undefined) row(`Signed total (version ${facts.version.n})`, cash(facts.version.totalCents));
-  row("Invoiced so far", cash(facts.invoicedCents));
+  if (facts.tax) row(`${facts.tax.label} in the signed total${facts.tax.number ? `, registration no. ${facts.tax.number}` : ""}`, cash(facts.tax.cents));
+  if (!facts.step || facts.invoicedCents) row("Invoiced so far", cash(facts.invoicedCents));
   row("Received so far", cash(facts.paidCents));
-  if (facts.version.totalCents !== undefined) row("Not yet invoiced", cash(facts.version.totalCents - facts.invoicedCents));
+  if (facts.version.totalCents !== undefined && !facts.step) row("Not yet invoiced", cash(facts.version.totalCents - facts.invoicedCents));
   rule(pen);
 
   const fact = (label: string, value: string) => {
@@ -767,7 +780,7 @@ export async function drawStatement(facts: StatementFacts): Promise<PDFDocument>
   fact("Version fingerprint (SHA-256 of the signed version)", facts.version.fingerprint);
   fact(`Log head before this ${facts.kind} (${facts.logLength} ${facts.logLength === 1 ? "entry" : "entries"})`, facts.logHead);
   pen.y -= 6;
-  const who = facts.kind === "invoice" ? "This invoice was issued by the business" : "This payment was recorded by the business";
+  const who = facts.kind === "invoice" ? "This invoice was issued by the business" : facts.step?.source === "stripe" ? "This payment was confirmed by the payment processor" : "This payment was recorded by the business";
   text(pen, `${who}, not signed by the client. The file is sealed by ${facts.sealedBy}, so any change after sealing shows in a PDF reader as a broken seal.${facts.verifyUrl ? ` Check it at ${facts.verifyUrl}.` : ""}`, { size: 9, color: SOFT });
   footers(pen);
   return pen.doc;

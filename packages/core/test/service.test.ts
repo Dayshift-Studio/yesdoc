@@ -690,6 +690,92 @@ test("a signed schedule says what is next: payments settle in order as they are 
   assert.deepEqual(lines.slice(-2).map((line) => line.kind), ["step.done", "step.reopened"]);
 });
 
+test("money belongs to a step: recorded e-Transfers, partial payments, money held in trust, refunds, and paid steps keep their amount through a change order", async () => {
+  const { service, lastCode } = setup();
+  const booking: DocInput = {
+    yesdoc: 1,
+    title: "Wedding photography booking",
+    from: { name: "Half Light Photo" },
+    to: { name: "Alex Kim" },
+    date: "2026-12-01",
+    currency: "CAD",
+    tax: { bps: 500, label: "GST", number: "123456789 RT0001" },
+    parts: [
+      { kind: "lines" as const, id: "coverage", items: [{ id: "full", text: "Full day", qty: 1, unitCents: 380000 }] },
+      { kind: "field" as const, id: "wedding-date", ask: "What is the wedding date?", type: "date" as const },
+      {
+        kind: "schedule" as const,
+        id: "payments",
+        steps: [
+          { id: "deposit", text: "Deposit", percent: 3000, due: { afterSigning: 0 } },
+          { id: "balance", text: "Balance", rest: true, due: { field: "wedding-date", days: -14 } },
+          { id: "delivery", text: "Photos delivered", due: { field: "wedding-date", days: 42 } },
+        ],
+      },
+    ],
+    signers: [{ id: "s1", name: "Alex Kim", email: "alex@example.com" }],
+  };
+  const signIt = async (n: number) => {
+    const request = await service.requestCode(docId, n);
+    await service.sign(docId, { challengeId: request.challengeId, code: lastCode(), typedName: "Alex Kim", mark, agree: true });
+  };
+  const { docId } = await service.create(booking);
+  await assert.rejects(service.payStep(docId, "deposit", { method: "e-transfer" }), fails("not_signed"));
+  await service.freeze(docId, 1, { field: { "wedding-date": "2027-06-12" } });
+  await signIt(1);
+  // $3,800 + 5% GST = $3,990: the deposit is $1,197, the balance $2,793.
+  let due = (await service.obligations(docId))!;
+  assert.deepEqual(due.steps.slice(0, 2).map((step) => [step.id, step.cents]), [["deposit", 119700], ["balance", 279300]]);
+
+  // Part of the deposit by e-Transfer, then the rest. More than is left is refused.
+  const first = await service.payStep(docId, "deposit", { amountCents: 100000, method: "e-transfer", reference: "CA1234" });
+  assert.deepEqual([first.leftCents, first.settled], [19700, false]);
+  await assert.rejects(service.payStep(docId, "deposit", { amountCents: 20000, method: "e-transfer" }), fails("over_step"));
+  await assert.rejects(service.payStep(docId, "deposit", { method: "venmo" as never }), fails("bad_method"));
+  await assert.rejects(service.payStep(docId, "deposit", { method: "cash", paidOn: "2030-01-01" }), fails("bad_date"));
+  await assert.rejects(service.payStep(docId, "delivery", { method: "cash" }), fails("not_payment"));
+  due = (await service.obligations(docId))!;
+  assert.equal(standingSays(due.steps[0]!, "CAD"), "$197.00 still to pay, due today");
+  const second = await service.payStep(docId, "deposit", { method: "e-transfer" });
+  assert.deepEqual([second.leftCents, second.settled], [0, true]);
+  await assert.rejects(service.payStep(docId, "deposit", { method: "cash" }), fails("paid"));
+  due = (await service.obligations(docId))!;
+  assert.deepEqual([due.steps[0]!.status, due.steps[0]!.paidCents, due.next!.id], ["paid", 119700, "balance"]);
+  assert.equal(standingSays(due.steps[0]!, "CAD", "Half Light Photo"), "Paid 2026-12-01 by e-Transfer, recorded by Half Light Photo");
+
+  // Each payment has a sealed receipt that stands as a tax receipt.
+  const receipt = await text(await service.statementPdf(docId, "receipt", second.p));
+  for (const words of ["Receipt: Deposit", "e-Transfer", "123456789 RT0001", "recorded by the business"]) assert.ok(receipt.includes(words), `the receipt is missing "${words}"`);
+
+  // A change order adds a second shooter: the paid deposit stays $1,197 and the balance takes the difference.
+  const more = structuredClone(booking);
+  (more.parts[0] as { items: unknown[] }).items.push({ id: "second", text: "Second shooter", qty: 1, unitCents: 60000 });
+  const { rev } = await service.proposeChange(docId, more, "Adding a second shooter");
+  await service.freeze(docId, rev, { field: { "wedding-date": "2027-06-12" } });
+  await signIt(2);
+  due = (await service.obligations(docId))!;
+  assert.deepEqual(due.steps.slice(0, 2).map((step) => [step.id, step.cents, step.status]), [["deposit", 119700, "paid"], ["balance", 342300, "upcoming"]]);
+
+  // A deposit held in trust satisfies the step, but is said to be held, not paid.
+  await assert.rejects(service.payStep(docId, "balance", { amountCents: 50000, method: "trust" }), fails("held_by"));
+  await service.payStep(docId, "balance", { amountCents: 50000, method: "trust", heldBy: "Northside Realty" });
+  due = (await service.obligations(docId))!;
+  assert.deepEqual([due.steps[1]!.heldCents, due.steps[1]!.leftCents], [50000, 292300]);
+
+  // A refund on the deposit, never more than was paid on it.
+  await assert.rejects(service.refundStep(docId, "deposit", { amountCents: 200000, method: "e-transfer" }), fails("over_refund"));
+  await service.refundStep(docId, "deposit", { amountCents: 10000, method: "e-transfer", note: "Shorter coverage" });
+  due = (await service.obligations(docId))!;
+  assert.deepEqual([due.steps[0]!.status, standingSays(due.steps[0]!, "CAD")], ["refunded", "$100.00 refunded"]);
+
+  const record = await service.record(docId);
+  const says = record.entries.map((entry) => entry.says);
+  assert.ok(says.some((line) => line.startsWith('Paid by e-Transfer on step "deposit"') && line.includes("recorded by the business") && line.includes("(ref. CA1234)")));
+  assert.ok(says.some((line) => line.startsWith("Held in trust by Northside Realty")));
+  assert.ok(says.some((line) => line.startsWith('Refunded on step "deposit"')));
+  assert.equal((await service.audit(docId)).check.ok, true);
+});
+
 test("two signers sign the same version, each with a code to their own address", async () => {
   const { service, sent, lastCode } = setup();
   const both = { ...draft, signers: [{ id: "buyer1", name: "Sam Rivera", email: "sam@example.com" }, { id: "buyer2", name: "Alex Rivera", email: "alex@example.com" }] };

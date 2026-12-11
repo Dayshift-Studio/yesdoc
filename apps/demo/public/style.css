@@ -495,6 +495,25 @@ dl.facts dd { margin: 0; }
 .step-due { font-size: .86rem; color: var(--soft); }
 .step-due strong { color: var(--ink); font-weight: 600; }
 .sched-step .amount small { font-weight: 400; color: var(--soft); margin-left: .25rem; }
+/* Once signed, each payment line says where it stands, and who vouches for the money. */
+.step-standing { font-size: .86rem; color: var(--soft); }
+.sched-step.paid::before, .sched-step.done::before { content: "✓"; background: #1f7a4d; border-color: #1f7a4d; color: #fff; }
+.sched-step.paid .step-standing, .sched-step.done .step-standing { color: #1f6b47; font-weight: 500; }
+.sched-step.upcoming::before, .sched-step.open::before { border-style: dashed; color: var(--soft); }
+.sched-step.overdue .step-standing { color: #a3361f; font-weight: 600; }
+.sched-step.today .step-standing { color: var(--ink); font-weight: 600; }
+.sched-step.refunded::before { content: "↺"; }
+.sched-owed { font-size: .9rem; color: #a3361f; }
+.signed-line .pay-standing { color: var(--soft); }
+.signed-line .pay-standing.settled { color: #1f6b47; font-weight: 500; }
+.signed-line .pay-standing.late { color: #a3361f; font-weight: 600; }
+.tax-number { font-weight: 400; color: var(--soft); }
+.pay-record { display: block; }
+.pay-record summary { cursor: pointer; font-size: .88rem; font-weight: 600; }
+.pay-record form { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .5rem .75rem; margin-top: .5rem; align-items: end; }
+.pay-record label span { display: block; font-size: .78rem; color: var(--soft); }
+.pay-record label input, .pay-record label select { width: 100%; }
+.pay-record button { grid-column: 1 / -1; justify-self: start; }
 /* Refunds by notice: a bar per step, filled to what comes back; today's step lit. */
 .ladder { list-style: none; margin: 0 0 1rem; padding: .9rem 0 0; border-top: 1px solid var(--line); display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: .7rem; align-items: stretch; }
 .rung { display: grid; grid-template-rows: auto 4.2rem auto; gap: .35rem; align-content: start; text-align: center; padding: .55rem .45rem .6rem; border-radius: 10px; border: 1px solid transparent; transition: background-color .2s, border-color .2s; }

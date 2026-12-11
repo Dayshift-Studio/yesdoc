@@ -336,11 +336,12 @@ export function check(value: unknown): Problem[] {
   if (w.has(doc, "currency") && (typeof doc.currency !== "string" || !CURRENCY.test(doc.currency)))
     w.say("currency", `"currency" must be three capital letters, such as CAD or USD.`);
   if (w.has(doc, "tax")) {
-    const t = w.rec(doc.tax, "tax", `"tax"`, ["bps"], ["label"]);
+    const t = w.rec(doc.tax, "tax", `"tax"`, ["bps"], ["label", "number"]);
     if (t) {
       if (w.has(t, "bps") && (!isInt(t.bps) || t.bps < 0 || t.bps > 10000))
         w.say("tax.bps", `"bps" is the tax rate in hundredths of a percent, a whole number from 0 to 10000: 500 for 5%.`);
       w.str(t, "label", "tax", 32);
+      w.str(t, "number", "tax", 40);
     }
   }
   if (w.has(doc, "signers")) {

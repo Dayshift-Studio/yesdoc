@@ -42,6 +42,8 @@ export type FrozenDoc = {
   subtotalCents: number;
   taxBps: number;
   taxLabel?: string;
+  /** The sender's tax registration number (a GST/HST number), when given. */
+  taxNumber?: string;
   taxCents: number;
   totalCents: number;
   signers: Signer[];
@@ -198,6 +200,7 @@ function settle(doc: Doc, answers: Answers, n: number): ShownDoc {
     subtotalCents,
     taxBps,
     taxLabel: doc.tax?.label,
+    ...(doc.tax?.number ? { taxNumber: doc.tax.number } : {}),
     taxCents,
     totalCents,
     signers: doc.signers,

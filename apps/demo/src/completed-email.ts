@@ -46,6 +46,8 @@ function stepLine(step: Obligation, currency: string): string {
   switch (step.status) {
     case "paid":
       return `${step.text}, ${money(step.cents ?? 0, currency)}: paid`;
+    case "refunded":
+      return `${step.text}: ${money(step.refundedCents ?? 0, currency)} refunded`;
     case "done":
       return `${step.text}: done`;
     case "overdue":

@@ -110,8 +110,10 @@ export type Doc = {
   date: string;
   /** Three capital letters, such as CAD. */
   currency: string;
-  /** Tax on the lines, in basis points (500 = 5%). */
-  tax?: { bps: number; label?: string };
+  /** Tax on the lines, in basis points (500 = 5%), with the sender's tax
+   * registration number when they have one (a GST/HST number in Canada), so
+   * the agreement and its receipts can stand as tax invoices. */
+  tax?: { bps: number; label?: string; number?: string };
   parts: Part[];
   signers: Signer[];
   /** People who do not sign, but automatically receive the sealed copy once everyone signs. */

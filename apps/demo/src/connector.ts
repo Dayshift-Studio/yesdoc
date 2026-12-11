@@ -21,7 +21,7 @@
 import { inTurns } from "./in-turns.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { FORM_BYTES, changes, checkDoc, money, previewDoc, sayBuilt, spokenMoney, stepSays, ladderSays, refundSays, termSays, whenSays, YesdocError, type Answers, type Doc, type DocInput, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
+import { FORM_BYTES, changes, checkDoc, money, previewDoc, sayBuilt, spokenMoney, stepSays, ladderSays, refundSays, termSays, whenSays, YesdocError, PAYMENT_METHODS, type PaymentMethod, type Answers, type Doc, type DocInput, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
 
 import { OWNER } from "./accounts.ts";
 import { assertPublicHost, fetchable, PullError } from "./brand-pull.ts";
@@ -57,6 +57,13 @@ export type ConnectorOptions = {
   send?: (proposal: Proposal) => Promise<{ docId: string; did: "sent" | "proposed" | "revised"; mailed?: boolean; link: string } | "unconfirmed">;
   /** Answers a client's ask for the business: in words, or by making the change they wrote out (and telling the client). */
   answerAsk?: (docId: string, r: number, how: "reply" | "accept", note?: string) => Promise<{ did: "replied" | "revised" | "proposed"; mailed?: boolean }>;
+  /** Records money on a step of a signed schedule (or money given back), on the person's word. */
+  recordPayment?: (
+    docId: string,
+    step: string,
+    how: "paid" | "refund",
+    input: { amountCents?: number; method: PaymentMethod; paidOn?: string; reference?: string; note?: string; heldBy?: string },
+  ) => Promise<{ p: number; leftCents?: number; settled?: boolean; mailed: boolean; receipt?: string; standing: string }>;
   /** Reads what a person said into the standard parts it asks for. Without it, there is no add_from_words. */
   sketcher?: Sketcher;
   /** Where this install is reached. Links in tool results start with it. */
@@ -342,6 +349,29 @@ const TOOLS = [
         makeTheChange: { type: "boolean", description: "Make the change as the client wrote it out, instead of replying." },
       },
       required: ["documentId", "ask"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  },
+  {
+    name: "record_payment",
+    title: "Record a payment on the agreement, on the person's word",
+    description:
+      "Records money on one payment step of a signed agreement's schedule (the steps get_document lists under schedule, with their ids): an e-Transfer, cheque, cash or wire that came outside YesDoc, or a deposit held in trust by a brokerage or law firm. Only when the person you're working for tells you it arrived: read back the step, amount, how it came and the day, and call it once they say yes. By default it records all that is left on the step. The line on the agreement then reads paid (or held in trust), marked as recorded by the business, and the client is emailed a sealed receipt. `refund: true` records money given back instead. You never move money with this.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        documentId: { type: "string", description: "The agreement's id or link." },
+        step: { type: "string", description: "The payment step's id, from get_document's schedule." },
+        amountCents: { type: "integer", minimum: 1, description: "In cents. Leave it out for all that is left on the step." },
+        method: { type: "string", enum: [...PAYMENT_METHODS], description: '"e-transfer", "cheque", "cash", "wire", "card" (taken elsewhere), "trust" (held in trust; give heldBy), or "other".' },
+        paidOn: { type: "string", description: "The day the money moved, YYYY-MM-DD. Today if left out." },
+        reference: { type: "string", maxLength: 80, description: "The e-Transfer, cheque or wire reference, if the person gave one." },
+        heldBy: { type: "string", maxLength: 120, description: "For method trust: who holds the money, such as the brokerage." },
+        note: { type: "string", maxLength: 200, description: "A line for the client, if the person gave one." },
+        refund: { type: "boolean", description: "Record money given back on the step instead (needs amountCents)." },
+      },
+      required: ["documentId", "step", "method"],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
@@ -1257,6 +1287,34 @@ export function createConnector(options: ConnectorOptions) {
             ? `Answered. The client sees the reply beside their ask at ${page}${done.mailed === true ? " and was emailed it" : done.mailed === false ? ", but the email didn't go: give them the link" : ""}. The agreement is unchanged.`
             : `${done.did === "proposed" ? "Change order made" : "Revised"} as the client asked${done.mailed === false ? ", but the email didn't go: give them the link" : ", and the client was told"}: ${page}. Nothing is signed until they sign it.`;
         return said(text, { documentId: id, ask: r, did: done.did, page, ...(done.mailed !== undefined ? { mailed: done.mailed } : {}) });
+      }
+      case "record_payment": {
+        const id = idOf(args.documentId);
+        await theirs(id, owner);
+        if (!options.recordPayment) return refused("This install can't record payments from here. The person records them on the agreement's business page.");
+        const method = String(args.method) as PaymentMethod;
+        if (!PAYMENT_METHODS.includes(method)) return refused(`Say how it came: one of ${PAYMENT_METHODS.join(", ")}.`);
+        const refund = args.refund === true;
+        if (refund && typeof args.amountCents !== "number") return refused("A refund needs amountCents.");
+        const text = (key: string) => (typeof args[key] === "string" && (args[key] as string).trim() ? { [key]: (args[key] as string).trim() } : {});
+        try {
+          const done = await options.recordPayment(id, String(args.step), refund ? "refund" : "paid", {
+            ...(typeof args.amountCents === "number" ? { amountCents: args.amountCents } : {}),
+            method,
+            ...text("paidOn"),
+            ...text("reference"),
+            ...text("note"),
+            ...text("heldBy"),
+          });
+          const page = `${publicUrl}/d/${id}`;
+          return said(
+            `${refund ? "Refund recorded" : "Recorded"}. The line now reads: ${done.standing}.${done.mailed ? " The client was emailed" : " The email didn't go: give the client the link"}${done.receipt ? `, with a sealed receipt (${done.receipt})` : ""}. ${page}`,
+            { documentId: id, step: args.step, ...done, page },
+          );
+        } catch (problem) {
+          if (problem instanceof YesdocError) return refused(problem.message);
+          throw problem;
+        }
       }
       case "get_document": {
         const since = args.since === undefined ? undefined : Number(args.since);

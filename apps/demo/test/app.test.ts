@@ -1111,7 +1111,7 @@ test("the connector: an assistant reads and proposes over MCP, and sends only on
   assert.equal(((await bad.json()) as any).error.code, -32700);
 
   const tools = (await rpc("tools/list")).body.result.tools.map((entry: any) => entry.name);
-  assert.deepEqual(tools, ["start_draft", "edit_draft", "read_draft", "add_from_words", "send_document", "show_on_screen", "upload_form", "set_places", "get_schema", "check_document", "propose_document", "propose_revision", "list_usuals", "list_documents", "answer_ask", "get_document", "try_answers", "set_brand"]);
+  assert.deepEqual(tools, ["start_draft", "edit_draft", "read_draft", "add_from_words", "send_document", "show_on_screen", "upload_form", "set_places", "get_schema", "check_document", "propose_document", "propose_revision", "list_usuals", "list_documents", "answer_ask", "record_payment", "get_document", "try_answers", "set_brand"]);
   // One tool sends, and only on the person's word with a read-back (see "told to send it"); none signs.
   assert.deepEqual(tools.filter((name: string) => /send|sign/.test(name)), ["send_document"]);
 
@@ -1600,14 +1600,30 @@ test("after signing, the link says what is next in the schedule, and the busines
   assert.match(page, /2027-05-29 · Due in 179 days/);
   assert.doesNotMatch(page, /Mark done|\/step\//);
 
-  // The business invoices the step with one press, and records the payment: the deposit is settled.
+  // On the agreement itself, each payment line says when it is due, and the slim line says what is owed now.
+  assert.match(page, /<span class="step-standing today">Due today<\/span>/);
+  assert.match(page, /<span class="step-standing upcoming">Due 2027-05-29<\/span>/);
+  assert.match(page, /class="pay-standing">· Deposit, which holds the date due</);
+
+  // The business records an e-Transfer on the deposit line: part, then the rest.
   let mine = await flat(`/business/d/${docId}`, "business");
-  assert.match(mine, /<input type="hidden" name="amount" value="1140\.00"> <input type="hidden" name="due" value="2026-12-01"> <input type="hidden" name="note" value="Deposit, which holds the date"> <button class="quiet">Invoice \$1,140\.00<\/button>/);
-  await post(`/business/d/${docId}/invoice`, { amount: "1140.00", due: "2026-12-01", note: "Deposit, which holds the date" }, "business");
-  await post(`/business/d/${docId}/invoice/1/paid`, {}, "business");
+  assert.match(mine, /<form method="post" action="\/business\/d\/[\w-]+\/step\/deposit\/paid"> <label><span>Amount<\/span><input name="amount" inputmode="decimal" value="1140\.00" required>/);
+  assert.doesNotMatch(mine, /Invoice \$1,140\.00/);
+  assert.equal((await post(`/business/d/${docId}/step/deposit/paid`, { amount: "2000", method: "e-transfer" }, "business")).status, 400);
+  assert.equal((await post(`/business/d/${docId}/step/deposit/paid`, { amount: "140", method: "e-transfer", reference: "CA88" }, "business")).headers.get("location"), `/business/d/${docId}?did=step-paid#due`);
+  assert.match(mailer.sent.at(-1)!.subject, /Deposit, which holds the date: \$140\.00 received/);
+  assert.match(mailer.sent.at(-1)!.text, /recorded your e-Transfer of \$140\.00/);
+  assert.match(mailer.sent.at(-1)!.text, /\$1,000\.00 is still to pay on it/);
+  assert.match(mailer.sent.at(-1)!.text, /\/receipt\/1\.pdf/);
+  page = await flat(`/d/${docId}`);
+  assert.match(page, /<span class="step-standing today">\$1,000\.00 left, due today<\/span>/);
+  await post(`/business/d/${docId}/step/deposit/paid`, { method: "e-transfer" }, "business");
   page = await flat(`/d/${docId}`);
   assert.match(page, /<strong>Next:<\/strong> Balance, \$2,660\.00, due 2027-05-29 \(in 179 days\)\./);
   assert.match(page, /class="due-step paid"/);
+  assert.match(page, /<span class="step-standing paid">Paid 2026-12-01 by e-Transfer, recorded by Half Light Photo<\/span>/);
+  assert.match(page, /class="pay-standing settled">· Deposit, which holds the date paid</);
+  assert.equal((await get(`/d/${docId}/receipt/2.pdf`)).status, 200);
 
   // A delivery is done when the business says so. The reader is told, and sees it.
   assert.equal((await post(`/business/d/${docId}/step/balance/done`, {}, "business")).status, 400);
@@ -1625,6 +1641,10 @@ test("after signing, the link says what is next in the schedule, and the busines
   const data = (await (await get(`/d/${docId}/doc.json`)).json()) as any;
   assert.equal(data.schedule.next, "Balance, $2,660.00, due 2027-05-29 (in 179 days).");
   assert.deepEqual(data.schedule.steps.map((one: any) => [one.id, one.status]), [["deposit", "paid"], ["balance", "upcoming"], ["step.delivery", "done"]]);
+  assert.deepEqual(
+    data.schedule.steps[0].payments.map((one: any) => [one.amountCents, one.method, one.vouchedBy, one.reference ?? null]),
+    [[14000, "e-transfer", "business", "CA88"], [100000, "e-transfer", "business", null]],
+  );
 
   mine = await flat(`/business/d/${docId}`, "business");
   assert.match(mine, /Not done after all/);
