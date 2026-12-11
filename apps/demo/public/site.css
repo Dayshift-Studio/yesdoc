@@ -28,8 +28,10 @@
 }
 @font-face {
   font-family: "Newsreader";
-  src: url("/static/newsreader.woff2") format("woff2");
-  font-weight: 300 800;
+  /* The front page sets Newsreader only at 500 and 21px (the story's
+     agreement headings), so it loads that one cut: 24 KB, not 130 KB. */
+  src: url("/static/newsreadersite.woff2") format("woff2");
+  font-weight: 500;
   font-display: swap;
 }
 @font-face {
