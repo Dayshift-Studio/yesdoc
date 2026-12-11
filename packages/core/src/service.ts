@@ -290,6 +290,28 @@ export type Completed = {
   /** The sealed PDF, as signed. */
   sealed: Uint8Array;
   sha256: string;
+  /** Set when the business recorded an in-person signing and tells the signers itself. */
+  quiet?: boolean;
+};
+
+/** One signer's ink signature, made in person on the business's own device. */
+export type InkSignature = {
+  signerId: string;
+  /** The name the signer printed or the business took down. */
+  typedName: string;
+  /** When they signed in ink (ISO 8601). */
+  signedAt: string;
+};
+
+/** An agreement signed in ink, in person, that the business records with YesDoc. */
+export type InPersonInput = {
+  /** The document, with `form.signedOnPaper: true` and the signed pages uploaded as the form. */
+  doc: DocInput;
+  signatures: InkSignature[];
+  /** Who took the signatures, e.g. "Delton Smith, Yellowhead Home & Glass". */
+  recordedBy: string;
+  /** The business tells the signers itself, so YesDoc sends no completed copy. */
+  quiet?: boolean;
 };
 
 export type ServiceOptions = {
@@ -344,8 +366,8 @@ export class SigningService {
 
   /** The business sends a new document. A host resuming a send may supply its own
    * unguessable document id. An existing log at that id causes LogConflict. */
-  async create(input: DocInput | DraftInput, note?: string, docId = randomBytes(16).toString("base64url")): Promise<{ docId: string; rev: number }> {
-    const draft = await this.keepDraft(docId, input);
+  async create(input: DocInput | DraftInput, note?: string, docId = randomBytes(16).toString("base64url"), onPaper = false): Promise<{ docId: string; rev: number }> {
+    const draft = await this.keepDraft(docId, input, onPaper);
     const line = nextLine(docId, undefined, { kind: "sent", data: withActor({ rev: 1, draft, ...(note ? { note } : {}) }), at: this.now() });
     await this.store.appendEvent(docId, line, line.prev);
     return { docId, rev: 1 };
@@ -767,9 +789,10 @@ export class SigningService {
   /** The signer taps Sign. The picks become version N, drawn as the PDF the
    * signer will read and sign. `rev` is the revision the signer was looking
    * at: if the business revised since, nothing is frozen. */
-  async freeze(docId: string, rev: number, answers: Answers = {}): Promise<{ n: number; fingerprint: string; pdf: string }> {
+  async freeze(docId: string, rev: number, answers: Answers = {}, onPaper = false): Promise<{ n: number; fingerprint: string; pdf: string }> {
     const { doc, state } = await this.doc(docId);
     if (state.status === "signed") throw new YesdocError("signed", "This document is already signed.");
+    if (doc.form?.signedOnPaper && !onPaper) throw new YesdocError("in_person", "This agreement was signed in person. There is nothing to sign here.");
     if (isExpired(doc, this.now()))
       throw new YesdocError("expired", "This agreement has expired and can no longer be signed. Ask the sender for a new version.");
     if (rev !== state.rev)
@@ -817,6 +840,7 @@ export class SigningService {
     const state = await this.state(docId);
     const version = this.waiting(state, n);
     const frozen = await this.frozen(docId, version.n, version.fingerprint);
+    if (frozen.form?.signedOnPaper) throw new YesdocError("in_person", "This agreement was signed in person. There is nothing to sign here.");
     const now = this.now();
     if (isExpired(frozen, now))
       throw new YesdocError("expired", "This agreement has expired and can no longer be signed. Ask the sender for a new version.");
@@ -884,6 +908,7 @@ export class SigningService {
 
     const now = this.now();
     const frozen = await this.frozen(docId, version.n, version.fingerprint);
+    if (frozen.form?.signedOnPaper) throw new YesdocError("in_person", "This agreement was signed in person. There is nothing to sign here.");
     if (isExpired(frozen, now))
       throw new YesdocError("expired", "This agreement has expired and can no longer be signed. Ask the sender for a new version.");
     // Validate signer-filled form fields before consuming the one-time code so a missing required field never burns the code.
@@ -952,6 +977,7 @@ export class SigningService {
       throw new YesdocError("not_confirmed", "Your email needs confirming with a code first.");
     const now = this.now();
     const frozen = await this.frozen(docId, version.n, version.fingerprint);
+    if (frozen.form?.signedOnPaper) throw new YesdocError("in_person", "This agreement was signed in person. There is nothing to sign here.");
     if (isExpired(frozen, now))
       throw new YesdocError("expired", "This agreement has expired and can no longer be signed. Ask the sender for a new version.");
     const ready = readyToSign(frozen.signers, version);
@@ -973,6 +999,50 @@ export class SigningService {
         ...(input.client?.userAgent ? { userAgent: String(input.client.userAgent).slice(0, 500) } : {}),
       },
     }, now);
+  }
+
+  /** The business records an agreement its customer signed in ink, in person,
+   * on the business's own device. The signed pages are the form; YesDoc did
+   * not see who signed, and the signature page says so: "Recorded by" the
+   * business, never "confirmed by a code". From here the link lives on like
+   * any signed agreement (change orders, invoices, payments). */
+  async recordInPerson(input: InPersonInput, docId = randomBytes(16).toString("base64url")): Promise<{ docId: string; n: number; sealed: string }> {
+    const recordedBy = typeof input.recordedBy === "string" ? input.recordedBy.replace(/\s+/g, " ").trim() : "";
+    if (!recordedBy || recordedBy.length > 200) throw new YesdocError("bad_record", "Say who took the signatures, up to 200 characters.");
+    const doc = input.doc;
+    if (!doc?.form?.signedOnPaper) throw new YesdocError("bad_record", "Record the signed pages as a form with signedOnPaper set.");
+    const signatures = Array.isArray(input.signatures) ? input.signatures : [];
+    const ids = Array.isArray(doc.signers) ? doc.signers.map((one) => one.id) : [];
+    const given = signatures.map((one) => one?.signerId);
+    if (given.length !== ids.length || new Set(given).size !== given.length || !ids.every((id) => given.includes(id)))
+      throw new YesdocError("bad_record", "Give one ink signature for each signer, and no more.");
+    const now = this.now();
+    for (const one of signatures) {
+      const typed = typeof one.typedName === "string" ? one.typedName.trim() : "";
+      if (!typed || typed.length > 200) throw new YesdocError("bad_record", "Each signature needs the signer's name, up to 200 characters.");
+      const at = Date.parse(String(one.signedAt ?? ""));
+      if (!Number.isFinite(at) || at > now.getTime() + 5 * 60_000 || at < now.getTime() - 366 * 24 * 3_600_000)
+        throw new YesdocError("bad_record", "Each signature needs the time it was signed: in the last year, and not in the future.");
+    }
+    await this.create(doc, `Signed in person; recorded by ${recordedBy}`, docId, true);
+    const { n } = await this.freeze(docId, 1, {}, true);
+    let sealed = "";
+    for (const one of signatures) {
+      const state = await this.state(docId);
+      const version = state.version!;
+      const frozen = await this.frozen(docId, version.n, version.fingerprint);
+      const signer = frozen.signers.find((s) => s.id === one.signerId)!;
+      const inkAt = new Date(Date.parse(one.signedAt)).toISOString();
+      const done = await this.sealSignature(state, version, frozen, signer, {
+        typedName: one.typedName.trim(),
+        proof: `Signed in ink, in person. Recorded by ${recordedBy}. YesDoc did not confirm who signed.`,
+        signedAt: inkAt,
+        log: { inPerson: { recordedBy, inkAt } },
+        ...(input.quiet ? { quiet: true } : {}),
+      }, this.now());
+      sealed = done.sealed;
+    }
+    return { docId, n, sealed };
   }
 
   /** The sealed PDF of a signed document: the version that stands, or with
@@ -1125,8 +1195,10 @@ export class SigningService {
     if (problems.length) throw new YesdocError("bad_draft", `${problems[0]!.at}: ${problems[0]!.problem}`, { problems });
   }
 
-  private async keepDraft(docId: string, input: DocInput | DraftInput): Promise<string> {
+  private async keepDraft(docId: string, input: DocInput | DraftInput, onPaper = false): Promise<string> {
     const doc = checkDoc(asDoc(input, docId));
+    if (Boolean(doc.form?.signedOnPaper) !== onPaper)
+      throw new YesdocError("bad_draft", onPaper ? "form.signedOnPaper: An in-person record is a form signed on paper." : "form.signedOnPaper: Only a business recording an in-person signing sets this. Leave it out.", { problems: [{ at: "form.signedOnPaper", problem: onPaper ? "Set it to true." : "Leave it out." }] });
     await this.checkForm(doc);
     return this.store.putBlob(new TextEncoder().encode(canonical(doc)));
   }
@@ -1207,14 +1279,15 @@ export class SigningService {
     version: NonNullable<DocState["version"]>,
     frozen: FrozenDoc,
     signer: FrozenDoc["signers"][number],
-    sig: { typedName: string; mark: Mark; fields?: Record<string, string | boolean>; proof: string; challenge?: Pick<Challenge, "id" | "codeHash">; log: Record<string, unknown> },
+    sig: { typedName: string; mark?: Mark; fields?: Record<string, string | boolean>; proof: string; challenge?: Pick<Challenge, "id" | "codeHash">; log: Record<string, unknown>; quiet?: boolean; signedAt?: string },
     now: Date,
   ): Promise<{ n: number; sealed: string; waiting: { id: string; name: string }[]; nextUp: { id: string; name: string; email: string }[]; signer: { id: string; email: string } }> {
     const docId = state.docId;
     const { typedName, mark, fields, proof } = sig;
     const shown = await this.blob(version.pdf);
     const shownPages = (await PDFDocument.load(shown, { updateMetadata: false })).getPageCount();
-    const signedAt = now.toISOString();
+    // Ink signed in person keeps the time it was signed, which can be well before it reached here.
+    const signedAt = sig.signedAt ?? now.toISOString();
     const nameOf = (id: string) => frozen.signers.find((one) => one.id === id)?.name ?? id;
     const before = await Promise.all(
       version.signatures.map(async (one) => {
@@ -1224,7 +1297,8 @@ export class SigningService {
           typedName: one.typedName,
           proof: one.proof,
           signedAt: one.at,
-          mark: one.mark ? checkMark(JSON.parse(new TextDecoder().decode(await this.blob(one.mark)))) : [[[0, 150], [1000, 150]]],
+          // Ink signed in person was never drawn here: the pages before carry it.
+          mark: one.mark ? checkMark(JSON.parse(new TextDecoder().decode(await this.blob(one.mark)))) : frozen.form?.signedOnPaper ? undefined : ([[[0, 150], [1000, 150]]] as Mark),
           ...(filled.length ? { fields: filled } : {}),
         };
       }),
@@ -1232,17 +1306,17 @@ export class SigningService {
     const currentFields = fieldSummary(frozen.form, signer.id, fields);
     const done = new Set([...version.signatures.map((one) => one.signer), signer.id]);
     const waiting = frozen.signers.filter((one) => !done.has(one.id));
-    const pages = frozen.form
+    const pages = frozen.form && !frozen.form.signedOnPaper
       ? await (
           await stampForm(shown, frozen.form.places, [
             ...version.signatures.map((one, at) => ({
               signer: one.signer,
               typedName: one.typedName,
               signedAt: one.at,
-              mark: before[at]!.mark,
+              mark: before[at]!.mark!,
               ...(one.fields ? { fields: one.fields } : {}),
             })),
-            { signer: signer.id, typedName, signedAt, mark, ...(fields ? { fields } : {}) },
+            { signer: signer.id, typedName, signedAt, mark: mark!, ...(fields ? { fields } : {}) },
           ])
         ).save({ useObjectStreams: false })
       : shown;
@@ -1257,7 +1331,7 @@ export class SigningService {
       shownPages,
       signatures: [...before, { signerName: signer.name, typedName, proof, signedAt, mark, ...(currentFields.length ? { fields: currentFields } : {}) }],
       waiting: waiting.map((one) => one.name),
-      ...(frozen.form ? { form: { sha256: frozen.form.pdf, ...(frozen.form.name ? { name: frozen.form.name } : {}) } } : {}),
+      ...(frozen.form ? { form: { sha256: frozen.form.pdf, ...(frozen.form.name ? { name: frozen.form.name } : {}), ...(frozen.form.signedOnPaper ? { signedOnPaper: true } : {}) } } : {}),
       consent: consent(frozen),
       logHead: state.head.hash,
       logLength: state.head.seq,
@@ -1275,7 +1349,7 @@ export class SigningService {
     const sha = await this.store.putBlob(sealed);
     // Keep each drawn mark so multi-signer forms can redraw and the signed page can show what was drawn.
     const several = frozen.signers.length > 1 || Boolean(frozen.form);
-    const markSha = await this.store.putBlob(new TextEncoder().encode(JSON.stringify(mark)));
+    const markSha = mark ? await this.store.putBlob(new TextEncoder().encode(JSON.stringify(mark))) : undefined;
     // The signature page names the head it was drawn on, so "signed" must
     // follow that head directly. If anything was appended since, this
     // throws and nothing counts as signed.
@@ -1285,7 +1359,7 @@ export class SigningService {
       sealed: sha,
       ...sig.log,
       typedName,
-      mark: markSha,
+      ...(markSha ? { mark: markSha } : {}),
       ...(fields ? { fields } : {}),
       ...(several ? { signer: signer.id, proof } : {}),
       ...(frozen.change ? { change: frozen.change.k } : {}),
@@ -1295,7 +1369,7 @@ export class SigningService {
       // sealed PDF are the record, and a failed email never undoes a signature.
       for (const listener of this.signedListeners) {
         try {
-          await listener({ docId, n: version.n, title: frozen.title, change: frozen.change?.k, sealed, sha256: sha });
+          await listener({ docId, n: version.n, title: frozen.title, change: frozen.change?.k, sealed, sha256: sha, ...(sig.quiet ? { quiet: true } : {}) });
         } catch (error) {
           console.warn(`After signing ${docId}: ${(error as Error)?.message ?? error}`);
         }
@@ -1465,7 +1539,7 @@ export function fold(docId: string, lines: LogLine[]): DocState {
       case "signature":
         state.version?.signatures.push({
           signer: d.signer as string,
-          at: line.at,
+          at: inkAt(d) ?? line.at,
           typedName: d.typedName as string,
           sealed: d.sealed as string,
           proof: d.proof as string,
@@ -1477,7 +1551,7 @@ export function fold(docId: string, lines: LogLine[]): DocState {
         if (state.version && typeof d.signer === "string")
           state.version.signatures.push({
             signer: d.signer,
-            at: line.at,
+            at: inkAt(d) ?? line.at,
             typedName: d.typedName as string,
             sealed: d.sealed as string,
             proof: d.proof as string,
@@ -1487,7 +1561,7 @@ export function fold(docId: string, lines: LogLine[]): DocState {
         const rev = state.version?.rev ?? state.rev;
         signedVersion = state.version;
         state.status = "signed";
-        state.signed = { n: d.n as number, fingerprint: d.fingerprint as string, sealed: d.sealed as string, at: line.at, rev, draft: drafts.get(rev) ?? state.draft };
+        state.signed = { n: d.n as number, fingerprint: d.fingerprint as string, sealed: d.sealed as string, at: inkAt(d) ?? line.at, rev, draft: drafts.get(rev) ?? state.draft };
         if (state.change) state.nodes.push({ kind: "change", seq: line.seq, at: line.at, k: state.change.k, n: d.n as number, sealed: d.sealed as string });
         else state.nodes.push({ kind: "signed", seq: line.seq, at: line.at, n: d.n as number, sealed: d.sealed as string });
         state.change = undefined;
@@ -1541,12 +1615,19 @@ export function consent(frozen: Pick<FrozenDoc, "title" | "n" | "totalCents" | "
   const what = frozen.change
     ? `change order ${frozen.change.k} to ${frozen.title}, which replaces version ${frozen.change.since} with version ${frozen.n}`
     : `${frozen.title}, version ${frozen.n}`;
+  if (frozen.form?.signedOnPaper) return `I agree to ${what}, as set out on the pages before this one, which I signed in ink, in person.`;
   if (frozen.form) return `I agree to ${what}, as set out in the form ${frozen.form.name ? `"${frozen.form.name}" ` : ""}shown with it, and to sign it electronically where it is marked for me.`;
   // A document with no priced lines has no total to agree to.
   if (!frozen.parts.some((part) => part.kind === "lines")) return `I agree to ${what}, and to sign it electronically.`;
   const total = money(frozen.totalCents, frozen.currency);
   const named = frozen.currency === "CAD" || frozen.currency === "USD" ? `${total} ${frozen.currency}` : total;
   return `I agree to ${what}, for a ${frozen.change ? "new total" : "total"} of ${named}, and to sign it electronically.`;
+}
+
+/** When an in-person signer signed in ink, as the business recorded it. */
+function inkAt(data: Record<string, unknown>): string | undefined {
+  const ink = data.inPerson as { inkAt?: unknown } | undefined;
+  return typeof ink?.inkAt === "string" ? ink.inkAt : undefined;
 }
 
 /** The signers who have not signed this version yet, in the order the business listed them. */

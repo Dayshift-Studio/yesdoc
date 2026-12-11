@@ -137,11 +137,11 @@
         },
         "places": {
           "type": "array",
-          "minItems": 1,
           "maxItems": 400,
           "items": {
             "$ref": "#/$defs/place"
-          }
+          },
+          "description": "Who signs where. At least one place, except on a form signed on paper, which has none."
         },
         "fills": {
           "type": "array",
@@ -198,6 +198,10 @@
               }
             }
           }
+        },
+        "signedOnPaper": {
+          "const": true,
+          "description": "Set by YesDoc, never by an agent: the form's pages already carry each signer's ink signature, signed in person. Nobody signs it at the link, and `places` is then empty. Leave it out."
         }
       }
     },

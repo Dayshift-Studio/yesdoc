@@ -396,7 +396,7 @@ const FILL_KINDS = ["text", "check"];
 /** An uploaded form and who signs where on it. Whether the pages exist is
  * the host's check: it holds the file. */
 function form(w: Walk, value: unknown, signers: unknown[]) {
-  const f = w.rec(value, "form", `"form"`, ["pdf", "places"], ["name", "fills"]);
+  const f = w.rec(value, "form", `"form"`, ["pdf", "places"], ["name", "fills", "signedOnPaper"]);
   if (!f) return;
   if (w.has(f, "pdf") && (typeof f.pdf !== "string" || !/^[0-9a-f]{64}$/.test(f.pdf)))
     w.say("form.pdf", `"pdf" is the id the upload gave: 64 lowercase hex characters.`);
@@ -425,7 +425,15 @@ function form(w: Walk, value: unknown, signers: unknown[]) {
       });
     }
   }
+  const onPaper = w.has(f, "signedOnPaper");
+  if (onPaper && f.signedOnPaper !== true)
+    w.say("form.signedOnPaper", `"signedOnPaper" is set by YesDoc when a business records a form signed in ink. Leave it out.`);
   if (!w.has(f, "places")) return;
+  if (onPaper) {
+    // Signed in ink already: there is nowhere left to sign.
+    if (!Array.isArray(f.places) || f.places.length !== 0) w.say("form.places", `A form signed on paper has no places to sign: "places" is [].`);
+    return;
+  }
   if (!Array.isArray(f.places) || f.places.length === 0 || f.places.length > 400) {
     w.say("form.places", `"places" must be a list of 1 to 400 places, each { "signer", "kind", "page", "x", "y", "w", "h" }.`);
     return;

@@ -574,7 +574,8 @@ export type SignatureMark = {
   typedName: string;
   proof: string;
   signedAt: string;
-  mark: Mark;
+  /** What they drew. Absent when they signed in ink on the pages before. */
+  mark?: Mark;
   /** Form fields this signer completed before signing, listed verbatim on the certificate. */
   fields?: { label: string; value: string; page: number }[];
 };
@@ -595,7 +596,7 @@ export type SignatureFacts = {
   /** Signers still to sign this version, by name. */
   waiting?: string[];
   /** Set when the pages before are an uploaded form, signed on its own pages. */
-  form?: { name?: string; sha256: string };
+  form?: { name?: string; sha256: string; signedOnPaper?: boolean };
   consent: string;
   logHead: string;
   logLength: number;
@@ -624,7 +625,9 @@ export async function addSignaturePage(shown: Uint8Array, facts: SignatureFacts)
   const hasFields = facts.signatures.some((one) => one.fields && one.fields.length > 0);
   text(
     pen,
-    facts.form
+    facts.form?.signedOnPaper
+      ? `${facts.title}, version ${facts.n}. The ${pages} before this one ${are} the agreement as the business recorded it, signed in ink, in person. Nothing on ${facts.shownPages === 1 ? "it" : "them"} was changed.`
+      : facts.form
       ? `${facts.title}, version ${facts.n}. The ${pages} before this one ${are} the form ${facts.form.name ? `"${facts.form.name}" ` : ""}as uploaded, with each signature, set of initials, name${hasFields ? ", date and filled field" : " and date"} drawn at the place marked for that signer. Nothing else on ${facts.shownPages === 1 ? "it" : "them"} was changed.`
       : `${facts.title}, version ${facts.n}. The ${pages} before this one ${are} the version ${facts.signatures.length + (facts.waiting?.length ?? 0) > 1 ? "every signer was" : "the signer was"} shown, unchanged.`,
     { gap: 10 },
@@ -647,9 +650,10 @@ export async function addSignaturePage(shown: Uint8Array, facts: SignatureFacts)
     const top = pen.y - 6;
     pen.page.drawRectangle({ x: box.x, y: top - box.h, width: box.w, height: box.h, borderColor: RULE, borderWidth: 0.6 });
     const scale = box.w / 1000;
-    drawSmoothMark(pen.page, one.mark, (px, py) => ({ x: box.x + px * scale, y: top - py * scale }), { thickness: 1.4, color: INK });
+    if (one.mark) drawSmoothMark(pen.page, one.mark, (px, py) => ({ x: box.x + px * scale, y: top - py * scale }), { thickness: 1.4, color: INK });
+    else pen.page.drawText(safe(pen.regular, "Signed in ink on the pages before"), { x: box.x + 10, y: top - box.h / 2 - 4, size: 10, font: pen.regular, color: SOFT });
     pen.y = top - box.h - 14;
-    fact("Confirmed by", one.proof);
+    fact(one.mark ? "Confirmed by" : "How it was signed", one.proof);
     fact("Signed at", one.signedAt);
     if (one.fields?.length) {
       text(pen, "Filled in on the form", { size: 8, bold: true, color: SOFT });

@@ -12,7 +12,7 @@
 //   YESDOC_PUBLIC_URL      where people reach this install, e.g. https://yesdoc.app: every link people get starts with it
 //   YESDOC_CONNECTOR_URL   where assistants connect (MCP and OAuth), if not the same, e.g. https://yesdoc.dev
 //   YESDOC_BUSINESS_KEY    what the business types to sign in (12 characters or more)
-//   YESDOC_CONNECTOR_KEY, YESDOC_OPEN_SEND, YESDOC_ACCOUNTS, YESDOC_SEALED_BY, YESDOC_TRUST_PROXY,
+//   YESDOC_CONNECTOR_KEY, YESDOC_API_KEYS, YESDOC_OPEN_SEND, YESDOC_ACCOUNTS, YESDOC_SEALED_BY, YESDOC_TRUST_PROXY,
 //   YESDOC_MAIL_FROM, YESDOC_RESEND_API_KEY / YESDOC_SMTP_URL, YESDOC_DEMO_SHOW_CODE,
 //   YESDOC_SUPPORT_EMAIL, YESDOC_REVIEWER ("email passcode"), YESDOC_OPENAI_CHALLENGE,
 //   YESDOC_LISTEN=1 (the /show screen listens to the call)
@@ -27,7 +27,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { ConvexClient, ConvexHttpClient } from "convex/browser";
 
 import { cloudKmsSealKey, codeSenderFromEnv, decideFromEnv, demoFromEnv, mailerFromEnv, pemSealKey, SigningService, type GcpCredentials, type SealKey } from "@yesdoc/core";
-import { createApp, type Assets } from "@yesdoc/demo/src/app.ts";
+import { apiKeysFrom, createApp, type Assets } from "@yesdoc/demo/src/app.ts";
 import { plainReadMark, plainReaderFromEnv } from "@yesdoc/demo/src/plain-read.ts";
 
 import { ConvexStore, oneRequest, type ConvexCalls } from "./convex-store.ts";
@@ -72,6 +72,7 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
     docs: store.docIndex(),
     businessKey,
     connectorKey,
+    apiKeys: apiKeysFrom(env.YESDOC_API_KEYS),
     proposals: store.proposals(),
     drafts: store.drafts(),
     screens: store.screens(),

@@ -38,7 +38,7 @@ const sealKey = fileSealKey({ dir: join(home, "key") });
 
 const mark = JSON.stringify([[[10, 10], [200, 120], [400, 40]]]);
 
-async function start(t: { after(fn: () => unknown): void }, options: { proposals?: AppOptions["proposals"]; demo?: boolean; openSend?: boolean; connector?: boolean; accounts?: boolean; oauth?: boolean; fetch?: typeof fetch; reviewer?: { email: string; passcode: string }; supportEmail?: string; appsChallenge?: string; assistant?: AppOptions["assistant"]; sketcher?: AppOptions["sketcher"]; connectorUrl?: string; reader?: AppOptions["reader"]; judge?: AppOptions["judge"]; assets?: AppOptions["assets"] } = {}) {
+async function start(t: { after(fn: () => unknown): void }, options: { proposals?: AppOptions["proposals"]; demo?: boolean; openSend?: boolean; connector?: boolean; accounts?: boolean; oauth?: boolean; fetch?: typeof fetch; reviewer?: { email: string; passcode: string }; supportEmail?: string; appsChallenge?: string; apiKeys?: AppOptions["apiKeys"]; assistant?: AppOptions["assistant"]; sketcher?: AppOptions["sketcher"]; connectorUrl?: string; reader?: AppOptions["reader"]; judge?: AppOptions["judge"]; assets?: AppOptions["assets"] } = {}) {
   const store = new SqliteStore(":memory:");
   const mailer = memoryMailer();
   const clock = { t: Date.parse("2026-12-01T18:00:00Z") };
@@ -77,6 +77,7 @@ async function start(t: { after(fn: () => unknown): void }, options: { proposals
     reviewer: options.reviewer,
     supportEmail: options.supportEmail,
     appsChallenge: options.appsChallenge,
+    apiKeys: options.apiKeys,
     now,
     log: () => {},
     assets: options.assets,
@@ -3061,4 +3062,53 @@ test("pages link styles and scripts by version, and a versioned link is kept for
   assert.equal((await get(style[1]!)).headers.get("cache-control"), "public, max-age=31536000, immutable");
   assert.equal((await get("/static/style.css?v=0000000000")).headers.get("cache-control"), "no-cache");
   assert.equal((await get("/static/style.css")).headers.get("cache-control"), "no-cache");
+});
+
+test("a business's own software records an agreement signed in ink, in person, and gets its link", async (t) => {
+  const API_KEY = "yellowhead-test-key-0123456789";
+  const { base, mailer, get } = await start(t, { accounts: true, apiKeys: { [createHash("sha256").update(API_KEY).digest("hex")]: "office@example.com" } });
+  const { sampleForm } = await import("../../../packages/core/test/form-fixture.ts");
+  const pdf = Buffer.from(await sampleForm()).toString("base64");
+  const body = {
+    ref: "job-1042-agreement",
+    pdf,
+    name: "Window agreement",
+    recordedBy: "Dee Smith, Northwind Windows",
+    document: {
+      yesdoc: 1, title: "Window agreement, WO 1042", from: { name: "Northwind Windows", email: "office@example.com" }, to: { name: "Pat Olson", phone: "780-555-0142" },
+      date: "2026-12-01", currency: "CAD", parts: [{ kind: "text", id: "what", text: "Supply and install six windows." }],
+      signers: [{ id: "pat", name: "Pat Olson", email: "pat@example.com" }],
+    },
+    signatures: [{ signerId: "pat", typedName: "Pat Olson", signedAt: "2026-12-01T17:40:00Z" }],
+  };
+  const call = (key: string | undefined, payload: unknown = body) =>
+    fetch(base + "/api/in-person", { method: "POST", headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) }, body: JSON.stringify(payload) });
+
+  assert.equal((await call(undefined)).status, 401);
+  assert.equal((await call("a-wrong-key-that-is-long-enough")).status, 401);
+  assert.equal((await call(API_KEY, { ...body, ref: "has spaces" })).status, 400);
+  const bad = await call(API_KEY, { ...body, ref: "other", signatures: [] });
+  assert.equal(bad.status, 400);
+  assert.match((await bad.json()).error, /one ink signature for each signer/);
+
+  const first = await call(API_KEY);
+  assert.equal(first.status, 200);
+  const made = await first.json();
+  assert.equal(made.status, "recorded");
+  assert.equal(made.signed, true);
+  assert.match(made.page, /\/d\/[\w-]{22}$/);
+  // A retry lands on the same agreement.
+  assert.equal((await (await call(API_KEY)).json()).page, made.page);
+  // The business tells its customer; YesDoc sends nothing.
+  assert.equal(mailer.sent.length, 0);
+
+  const page = await get(new URL(made.page).pathname);
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  if (process.env.YESDOC_KEEP_PAGE) (await import("node:fs")).writeFileSync(process.env.YESDOC_KEEP_PAGE, html);
+  assert.match(html, /Window agreement, WO 1042/);
+  assert.match(html, /Signed in ink, in person/);
+  assert.match(html, /5:40 PM UTC/, "the time it was signed in ink, not when it was recorded");
+  const data = await (await get(new URL(made.page).pathname + "/doc.json")).json();
+  assert.equal(data.status ?? data.state?.status, "signed");
 });
