@@ -3,7 +3,7 @@
 // read are the pages that get sealed: the signature page is added after
 // them and the pages before it are copied as they were.
 import fontkit from "@pdf-lib/fontkit";
-import { LineCapStyle, PDFDocument, type PDFFont, type PDFPage, rgb } from "pdf-lib";
+import { LineCapStyle, PDFDocument, type ColorTypes, type PDFFont, type PDFPage, type RGB, rgb } from "pdf-lib";
 
 import { money } from "./model.ts";
 import type { FrozenDoc } from "./parts.ts";
@@ -13,15 +13,20 @@ import { INSTRUMENT, INSTRUMENT_SEMIBOLD, NEWSREADER_TEXT, NEWSREADER_TITLE } fr
 
 const bytesOf = (b64: string) => Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
 
+/** What pdf-lib's rgb() makes, made without it: a hosted build loads pdf-lib only when a PDF is drawn. */
+export function colour(red: number, green: number, blue: number): RGB {
+  return { type: "RGB" as ColorTypes.RGB, red, green, blue };
+}
+
 const LETTER: [number, number] = [612, 792];
 const MARGIN = 54;
-const INK = rgb(0.1, 0.1, 0.12);
-const SOFT = rgb(0.42, 0.42, 0.46);
-const RULE = rgb(0.82, 0.82, 0.85);
-const RED = rgb(0.72, 0.1, 0.1);
+const INK = colour(0.1, 0.1, 0.12);
+const SOFT = colour(0.42, 0.42, 0.46);
+const RULE = colour(0.82, 0.82, 0.85);
+const RED = colour(0.72, 0.1, 0.1);
 // The colours of the page: answers carry the same green rule, lines not taken the same grey.
-const YES = rgb(0.09, 0.41, 0.29);
-const OFF = rgb(0.6, 0.63, 0.68);
+const YES = colour(0.09, 0.41, 0.29);
+const OFF = colour(0.6, 0.63, 0.68);
 
 /** A fixed date so the same version always gives the same bytes. */
 const FIXED_DATE = new Date("2000-01-01T00:00:00Z");

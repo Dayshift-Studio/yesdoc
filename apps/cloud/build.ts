@@ -8,6 +8,8 @@ import { build, transform } from "esbuild";
 
 import { BINARY, readAssets } from "@yesdoc/demo/src/app.ts";
 
+import { buildLater, loadLater } from "./later.ts";
+
 const here = (path: string) => new URL(path, import.meta.url);
 const out = here(".vercel/output/");
 const fn = new URL("functions/index.func/", out);
@@ -45,13 +47,21 @@ for (const [name, source] of Object.entries(assets.verify)) await writeFile(new 
 await writeFile(here(".build/assets.json"), JSON.stringify({ static: assets.static, verify: assets.verify, schema: assets.schema }));
 await writeFile(here(".build/entry.ts"), 'import assets from "./assets.json";\nimport { vercelHandler } from "../src/vercel.ts";\n\nexport default vercelHandler(assets);\n');
 
+// PDF and mail libraries go in a second file, read only when first used (see later.ts).
+await buildLater(new URL("later.js", fn).pathname);
+
 await build({
   entryPoints: [here(".build/entry.ts").pathname],
+  plugins: [loadLater],
+  external: ["./later.js"],
   outfile: new URL("index.js", fn).pathname,
   bundle: true,
   platform: "node",
   target: "node22",
   format: "cjs",
+  minifyWhitespace: true,
+  minifySyntax: true,
+  legalComments: "none",
   // The app only reads files when it is not handed them; here it always is.
   define: { "import.meta.url": "undefined", "import.meta.resolve": "undefined" },
   logLevel: "warning",

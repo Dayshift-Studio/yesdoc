@@ -11,7 +11,7 @@
 import { LineCapStyle, PDFDocument, rgb, StandardFonts, type PDFFont, type PDFPage } from "pdf-lib";
 import type { FormFill } from "@yesdoc/schema";
 
-import { drawSmoothMark, type Mark } from "./pdf.ts";
+import { colour, drawSmoothMark, type Mark } from "./pdf.ts";
 
 export type { FormFill };
 
@@ -480,16 +480,16 @@ const round = (value: number) => Math.round(value);
 /** One signer's signature, as drawn at their places. */
 export type FormSignature = { signer: string; typedName: string; signedAt: string; mark: Mark };
 
-const INK = rgb(0.08, 0.12, 0.35);
-const SOFT = rgb(0.35, 0.38, 0.45);
+const INK = colour(0.08, 0.12, 0.35);
+const SOFT = colour(0.35, 0.38, 0.45);
 /** Per-signer mark colours on preview PDFs, matching the interactive editor palette. */
 const MARK_COLORS = [
-  { fill: rgb(0.15, 0.28, 0.83), text: rgb(0.1, 0.18, 0.56) },
-  { fill: rgb(0.64, 0.15, 0.48), text: rgb(0.45, 0.09, 0.33) },
-  { fill: rgb(0.04, 0.5, 0.43), text: rgb(0.03, 0.34, 0.29) },
-  { fill: rgb(0.69, 0.42, 0), text: rgb(0.45, 0.27, 0) },
-  { fill: rgb(0.42, 0.25, 0.83), text: rgb(0.28, 0.15, 0.58) },
-  { fill: rgb(0.76, 0.21, 0.17), text: rgb(0.52, 0.12, 0.09) },
+  { fill: colour(0.15, 0.28, 0.83), text: colour(0.1, 0.18, 0.56) },
+  { fill: colour(0.64, 0.15, 0.48), text: colour(0.45, 0.09, 0.33) },
+  { fill: colour(0.04, 0.5, 0.43), text: colour(0.03, 0.34, 0.29) },
+  { fill: colour(0.69, 0.42, 0), text: colour(0.45, 0.27, 0) },
+  { fill: colour(0.42, 0.25, 0.83), text: colour(0.28, 0.15, 0.58) },
+  { fill: colour(0.76, 0.21, 0.17), text: colour(0.52, 0.12, 0.09) },
 ];
 
 /** The original pages, with each signer's mark, initials, name and date at their places. */
