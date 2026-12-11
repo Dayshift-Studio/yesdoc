@@ -23,6 +23,7 @@
 // business set. The link holder can make the host send codes there, so
 // freezes and codes are capped per document per hour.
 
+import { inTurns } from "./in-turns.ts";
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -372,13 +373,12 @@ export function createApp(options: AppOptions) {
   // long as nothing it was learned from changed: the same agreements sent, the same choices, the same drafts.
   const usualsSeen = new Map<string, { sig: string; at: number; usuals: Usual[] }>();
   async function usualsOf(owner: string, fresh = false): Promise<Usual[]> {
-    const ids = await docs.list(60, owner);
-    const prefs = await usualPrefs.list(owner);
+    const [ids, prefs] = await Promise.all([docs.list(60, owner), usualPrefs.list(owner)]);
     const tweaks = new Map<string, Draft["input"]>();
     const revs: string[] = [];
-    for (const pref of prefs) {
-      if (!pref.draftId || pref.forgotten) continue;
-      const draft = await drafts.get(pref.draftId);
+    const tweaked = prefs.filter((pref) => pref.draftId && !pref.forgotten);
+    const tweakDrafts = await inTurns(tweaked, (pref) => drafts.get(pref.draftId!));
+    for (const draft of tweakDrafts) {
       // Opened but not changed yet: still learned from what was sent.
       if (draft && draft.owner === owner && draft.rev > 1) {
         tweaks.set(draft.id, draft.input);
@@ -2164,20 +2164,32 @@ export function createApp(options: AppOptions) {
   async function list(ctx: Ctx) {
     const rows: views.ListRow[] = [];
     let broken = 0;
-    for (const docId of await docs.list(200, ctx.account!)) {
-      try {
-        const { doc, state } = await service.doc(docId);
-        rows.push({ docId, title: doc.title, to: doc.to.name, status: state.status, rev: state.rev, at: state.head.at, change: Boolean(state.change) });
-      } catch (problem) {
-        broken += 1;
-        log(`Document ${docId} could not be read: ${(problem as Error)?.message ?? problem}`);
-      }
+    // Everything on the page is read at once: the agreements (a few at a time), what waits, the drafts and the usuals.
+    const [read, waitingRaw, recentDrafts, usualsNow] = await Promise.all([
+      docs.list(200, ctx.account!).then((ids) =>
+        inTurns(ids, async (docId) => {
+          try {
+            return { docId, ...(await service.doc(docId)) };
+          } catch (problem) {
+            log(`Document ${docId} could not be read: ${(problem as Error)?.message ?? problem}`);
+            return undefined;
+          }
+        }),
+      ),
+      proposals.waiting(50, ctx.account!),
+      drafts.recent ? drafts.recent(ctx.account!, 20) : Promise.resolve([]),
+      usualsOf(ctx.account!),
+    ]);
+    for (const one of read) {
+      if (!one) broken += 1;
+      else rows.push({ docId: one.docId, title: one.doc.title, to: one.doc.to.name, status: one.state.status, rev: one.state.rev, at: one.state.head.at, change: Boolean(one.state.change) });
     }
-    const waiting = (await proposals.waiting(50, ctx.account!)).map((proposal) => ({ id: proposal.id, kind: KIND[proposal.kind], title: proposal.input.title, at: proposal.at }));
+    const waiting = waitingRaw.map((proposal) => ({ id: proposal.id, kind: KIND[proposal.kind], title: proposal.input.title, at: proposal.at }));
     const inProgress: views.DraftRow[] = [];
     if (drafts.recent) {
-      for (const draft of await drafts.recent(ctx.account!, 20)) {
-        const linked = draft.proposalId ? await proposals.get(draft.proposalId) : undefined;
+      const linkedOf = await inTurns(recentDrafts, (draft) => (draft.proposalId ? proposals.get(draft.proposalId) : Promise.resolve(undefined)));
+      for (const [i, draft] of recentDrafts.entries()) {
+        const linked = linkedOf[i];
         if (linked?.status === "sent") continue;
         if (linked?.status === "waiting" && matchesDraft(draft, linked)) continue;
         const hasContent = Boolean(draft.input.title?.trim() || draft.input.parts?.length || draft.chat?.length || draft.revises);
@@ -2193,7 +2205,7 @@ export function createApp(options: AppOptions) {
         if (inProgress.length >= 10) break;
       }
     }
-    show(ctx, 200, { title: "Agreements", side: "business", wide: true, body: views.businessList(rows, broken, waiting, ctx.url.searchParams.get("show") ?? "", { ...buildOptions, drafts: inProgress, usuals: (await usualsOf(ctx.account!)).map(usualRow) }) });
+    show(ctx, 200, { title: "Agreements", side: "business", wide: true, body: views.businessList(rows, broken, waiting, ctx.url.searchParams.get("show") ?? "", { ...buildOptions, drafts: inProgress, usuals: usualsNow.map(usualRow) }) });
   }
 
   async function accountPage(ctx: Ctx) {
@@ -2436,14 +2448,11 @@ export function createApp(options: AppOptions) {
     const ids = await docs.list(40, owner);
     const seen = new Set<string>();
     const layouts: { id: string; name: string; signerCount: number; maxPage: number; places: NonNullable<Doc["form"]>["places"] }[] = [];
-    for (const docId of ids) {
+    const read = await inTurns(ids, (docId) => service.doc(docId).then((one) => one.doc, () => undefined));
+    for (const [i, docId] of ids.entries()) {
       if (layouts.length >= 12) break;
-      let doc: Doc;
-      try {
-        doc = (await service.doc(docId)).doc;
-      } catch {
-        continue;
-      }
+      const doc = read[i];
+      if (!doc) continue;
       if (!doc.form?.places.length) continue;
       const name = (doc.form.name || doc.title).trim();
       const key = `${name.toLowerCase()}::${doc.signers.length}::${doc.form.places.length}`;

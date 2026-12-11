@@ -18,6 +18,7 @@
 // message (or a batch) per POST, answered as JSON. There are no sessions and
 // no server-sent events, because no tool here takes long or calls back.
 
+import { inTurns } from "./in-turns.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { FORM_BYTES, changes, checkDoc, money, previewDoc, sayBuilt, spokenMoney, stepSays, ladderSays, refundSays, termSays, whenSays, YesdocError, type Answers, type Doc, type DocInput, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
@@ -1209,25 +1210,23 @@ export function createConnector(options: ConnectorOptions) {
       case "list_documents": {
         const limit = Number.isInteger(args.limit) ? Math.min(Math.max(args.limit as number, 1), 100) : 25;
         const rows = [];
-        for (const docId of await docs.list(limit, owner)) {
-          try {
-            const { doc, state } = await service.doc(docId);
-            rows.push({
-              documentId: docId,
-              title: doc.title,
-              to: doc.to.name,
-              status: state.change ? "signed, change order waiting for the client" : state.status === "signed" ? "signed" : "waiting for the client",
-              revision: state.rev,
-              lastStepAt: state.head.at,
-              ...(state.asks.some((ask) => !ask.answered) ? { asksWaiting: state.asks.filter((ask) => !ask.answered).length } : {}),
-              ...(state.invoices.length ? { invoicedCents: state.invoicedCents, receivedCents: state.paidCents } : {}),
-              page: `${publicUrl}/d/${docId}`,
-            });
-          } catch {
-            // A document that can't be read is left out, as on the business's own list.
-          }
+        const [read, waitingRaw] = await Promise.all([docs.list(limit, owner).then((ids) => inTurns(ids, (docId) => service.doc(docId).then((one) => ({ docId, ...one }), () => undefined))), proposals.waiting(MAX_WAITING, owner)]);
+        for (const one of read) {
+          if (!one) continue; // A document that can't be read is left out, as on the business's own list.
+          const { docId, doc, state } = one;
+          rows.push({
+            documentId: docId,
+            title: doc.title,
+            to: doc.to.name,
+            status: state.change ? "signed, change order waiting for the client" : state.status === "signed" ? "signed" : "waiting for the client",
+            revision: state.rev,
+            lastStepAt: state.head.at,
+            ...(state.asks.some((ask) => !ask.answered) ? { asksWaiting: state.asks.filter((ask) => !ask.answered).length } : {}),
+            ...(state.invoices.length ? { invoicedCents: state.invoicedCents, receivedCents: state.paidCents } : {}),
+            page: `${publicUrl}/d/${docId}`,
+          });
         }
-        const waiting = (await proposals.waiting(MAX_WAITING, owner)).map((proposal) => ({
+        const waiting = waitingRaw.map((proposal) => ({
           proposalId: proposal.id,
           kind: proposal.kind === "new" ? "new document" : proposal.kind === "change" ? "change order" : "revision",
           title: proposal.input.title,
