@@ -389,7 +389,7 @@ export function check(value: unknown): Problem[] {
   return w.problems;
 }
 
-const PLACE_KINDS = ["signature", "initials", "date", "name"];
+const PLACE_KINDS = ["signature", "initials", "date", "name", "text", "check"];
 const FILL_KINDS = ["text", "check"];
 
 /** An uploaded form and who signs where on it. Whether the pages exist is
@@ -430,13 +430,21 @@ function form(w: Walk, value: unknown, signers: unknown[]) {
     return;
   }
   const signing = new Set<unknown>();
+  const placeIds = new Set<string>();
   f.places.forEach((p, i) => {
     const at = `form.places[${i}]`;
-    const o = w.rec(p, at, "A place", ["signer", "kind", "page", "x", "y", "w", "h"]);
+    const o = w.rec(p, at, "A place", ["signer", "kind", "page", "x", "y", "w", "h"], ["id", "label", "required"]);
     if (!o) return;
     if (!signers.includes(o.signer)) w.say(`${at}.signer`, `"signer" must be the id of one of the signers.`);
     if (!PLACE_KINDS.includes(o.kind as string)) w.say(`${at}.kind`, `"kind" is one of ${PLACE_KINDS.map((k) => `"${k}"`).join(", ")}.`);
     else if (o.kind === "signature") signing.add(o.signer);
+    w.id(o, at);
+    if (typeof o.id === "string") {
+      if (placeIds.has(o.id)) w.say(`${at}.id`, `Two form places use the id "${o.id}". Give each its own id.`);
+      placeIds.add(o.id);
+    }
+    w.str(o, "label", at, 120);
+    w.bool(o, "required", at);
     w.int(o, "page", at, 1, 1000);
     for (const k of ["x", "y", "w", "h"]) {
       const v = o[k];

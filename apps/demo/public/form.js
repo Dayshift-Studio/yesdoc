@@ -25,7 +25,8 @@ if (holder) {
 
     const isSigned = holder.dataset.signed === "1";
     const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const KIND_LABELS = { signature: "Signature", initials: "Initials", date: "Date", name: "Name" };
+    const KIND_LABELS = { signature: "Signature", initials: "Initials", date: "Date", name: "Name", text: "Fill in", check: "Checkbox" };
+    const overlayInputs = new Map();
 
     holder.replaceChildren();
     const pageEls = new Map();
@@ -35,10 +36,11 @@ if (holder) {
     const needsBar = doc.numPages > 1 || allPlaces.length > 0;
     let guideIdx = -1;
     let focusNode = null;
-    let activeSigner = "";
+    let activeSigner = holder.dataset.activeSigner || "";
 
     const signerRadios = [...document.querySelectorAll('input[name="signer"][type="radio"]')];
     const readActiveSigner = () => {
+      if (holder.dataset.activeSigner) return holder.dataset.activeSigner;
       const checked = signerRadios.find((r) => r.checked);
       return checked ? checked.value : "";
     };
@@ -111,11 +113,14 @@ if (holder) {
         ring.style.height = `${Math.max((spot.h / info.height) * 100, 1.8)}%`;
         const tag = document.createElement("span");
         tag.className = "form-spot-tag";
-        tag.textContent = `${spot.name} · ${KIND_LABELS[spot.kind] || spot.kind} (${guideIdx + 1}/${list.length})`;
+        const desc = spot.label || KIND_LABELS[spot.kind] || spot.kind;
+        tag.textContent = `${spot.name} · ${desc} (${guideIdx + 1}/${list.length})`;
         ring.append(tag);
         info.canvasWrap.append(ring);
         focusNode = ring;
         ring.scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "center" });
+        const overlay = spot.key ? overlayInputs.get(spot.key) : undefined;
+        if (overlay instanceof HTMLElement) overlay.focus({ preventScroll: true });
       }
       syncGuideButtons();
     }
@@ -187,8 +192,19 @@ if (holder) {
       });
     }
 
+    // Wire "Page N" locate buttons inside the signer fields checklist to jump directly to the field on the PDF.
+    for (const btn of document.querySelectorAll("[data-jump-spot]")) {
+      btn.addEventListener("click", () => {
+        const key = btn.getAttribute("data-jump-spot");
+        const list = filteredPlaces();
+        const idx = list.findIndex((p) => p.key === key);
+        if (idx >= 0) focusSpot(idx);
+      });
+    }
+
     const width = Math.max(holder.clientWidth - 24, 280);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const interactiveSigner = holder.dataset.activeSigner || "";
     for (let n = 1; n <= doc.numPages; n += 1) {
       const page = await doc.getPage(n);
       const base = page.getViewport({ scale: 1 });
@@ -211,6 +227,47 @@ if (holder) {
       pageEls.set(n, wrap);
       pageBoxes.set(n, { canvasWrap, width: base.width, height: base.height });
       await page.render({ canvasContext: canvas.getContext("2d"), viewport: view }).promise;
+
+      // Mount live interactive text & checkbox overlays right on the PDF for the active signer, two-way synced with #sign-form.
+      if (interactiveSigner && !isSigned) {
+        const pageFields = allPlaces.filter((p) => p.page === n && p.signer === interactiveSigner && (p.kind === "text" || p.kind === "check") && p.key);
+        for (const p of pageFields) {
+          const linked = document.querySelector(`#sign-form [data-pdf-field="${CSS.escape(p.key)}"]`);
+          if (!(linked instanceof HTMLInputElement)) continue;
+          const input = document.createElement("input");
+          input.type = p.kind === "check" ? "checkbox" : "text";
+          input.className = p.kind === "check" ? "pdf-field-check" : "pdf-field-input";
+          input.style.left = `${(p.x / base.width) * 100}%`;
+          input.style.bottom = `${(p.y / base.height) * 100}%`;
+          input.style.width = `${(p.w / base.width) * 100}%`;
+          input.style.height = `${Math.max((p.h / base.height) * 100, p.kind === "check" ? 1.8 : 2.2)}%`;
+          input.setAttribute("aria-label", p.label || (p.kind === "check" ? `Checkbox on page ${n}` : `Text field on page ${n}`));
+          if (p.kind === "text") {
+            input.maxLength = 500;
+            input.placeholder = p.label || "Type here";
+            input.value = linked.value;
+            input.addEventListener("input", () => {
+              linked.value = input.value;
+              input.classList.toggle("filled", input.value.trim().length > 0);
+            });
+            linked.addEventListener("input", () => {
+              input.value = linked.value;
+              input.classList.toggle("filled", input.value.trim().length > 0);
+            });
+            input.classList.toggle("filled", input.value.trim().length > 0);
+          } else {
+            input.checked = linked.checked;
+            input.addEventListener("change", () => {
+              linked.checked = input.checked;
+            });
+            linked.addEventListener("change", () => {
+              input.checked = linked.checked;
+            });
+          }
+          canvasWrap.append(input);
+          overlayInputs.set(p.key, input);
+        }
+      }
     }
   })().catch(() => say("The form couldn't be drawn here. Use “Open the form (PDF)” below."));
 }

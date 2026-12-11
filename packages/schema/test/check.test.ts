@@ -342,3 +342,27 @@ test("signing order, cc recipients, and offer expiry pass both checker and JSON 
     assert.equal(bySchema(invalid), false, `schema allowed: ${label}`);
   }
 });
+
+test("signer-fillable text and check places pass both checker and JSON schema, and block hidden chars or duplicate ids", () => {
+  const doc = bad((d: any) => {
+    d.signers = [{ id: "s1", name: "Sam Rivera", email: "sam@example.com" }];
+    d.form = {
+      pdf: "a".repeat(64),
+      places: [
+        { signer: "s1", kind: "signature", page: 1, x: 72, y: 100, w: 200, h: 30 },
+        { signer: "s1", kind: "text", id: "lawyer", label: "Buyer lawyer", required: true, page: 1, x: 72, y: 200, w: 180, h: 18 },
+        { signer: "s1", kind: "check", id: "inspection", label: "Home inspection condition", required: false, page: 1, x: 54, y: 240, w: 14, h: 14 },
+      ],
+    };
+  });
+  assert.deepEqual(check(doc), []);
+  assert.equal(bySchema(doc), true, JSON.stringify(ajv.errors));
+
+  const hiddenLabel = structuredClone(doc) as any;
+  hiddenLabel.form.places[1].label = "Lawyer\u202E";
+  assert.match(check(hiddenLabel).map((p) => p.problem).join(" "), /characters people can't see/);
+
+  const dupId = structuredClone(doc) as any;
+  dupId.form.places[2].id = "lawyer";
+  assert.match(check(dupId).map((p) => p.problem).join(" "), /Two form places use the id "lawyer"/);
+});

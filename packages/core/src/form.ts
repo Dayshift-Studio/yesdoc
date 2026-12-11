@@ -16,11 +16,27 @@ import { colour, drawSmoothMark, type Mark } from "./pdf.ts";
 export type { FormFill };
 
 /** What can be put at a place. */
-export type PlaceKind = "signature" | "initials" | "date" | "name";
+export type PlaceKind = "signature" | "initials" | "date" | "name" | "text" | "check";
 
 /** Where one signer puts one thing on the form. Points from the bottom left
  * of the page, as in the PDF itself: `y` is the line the mark sits on. */
-export type Place = { signer: string; kind: PlaceKind; page: number; x: number; y: number; w: number; h: number };
+export type Place = {
+  signer: string;
+  kind: PlaceKind;
+  page: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  id?: string;
+  label?: string;
+  required?: boolean;
+};
+
+/** Stable key for a signer-fillable place (`text` or `check`): uses `place.id` when set, otherwise `f<index>`. */
+export function placeKey(place: { id?: string }, index: number): string {
+  return place.id ?? `f${index}`;
+}
 
 /** A place found on the form, for the business or its assistant to give to a signer. */
 export type Spot = {
@@ -477,8 +493,8 @@ function boxSpots(page: number, boxes: Box[], items: Line[]): Candidate[] {
 /** Whole points: a place is kept in canonical JSON, which holds whole numbers only. */
 const round = (value: number) => Math.round(value);
 
-/** One signer's signature, as drawn at their places. */
-export type FormSignature = { signer: string; typedName: string; signedAt: string; mark: Mark };
+/** One signer's signature and optional filled form fields, as drawn at their places. */
+export type FormSignature = { signer: string; typedName: string; signedAt: string; mark: Mark; fields?: Record<string, string | boolean> };
 
 const INK = colour(0.08, 0.12, 0.35);
 const SOFT = colour(0.35, 0.38, 0.45);
@@ -492,14 +508,15 @@ const MARK_COLORS = [
   { fill: colour(0.76, 0.21, 0.17), text: colour(0.52, 0.12, 0.09) },
 ];
 
-/** The original pages, with each signer's mark, initials, name and date at their places. */
+/** The original pages, with each signer's mark, initials, name, date, and filled text/checkmarks at their places. */
 export async function stampForm(original: Uint8Array, places: Place[], signatures: FormSignature[], options: { timeZone?: string } = {}): Promise<PDFDocument> {
   const doc = await PDFDocument.load(original, { updateMetadata: false, ignoreEncryption: false });
   clearFieldsAt(doc, places.filter((place) => signatures.some((one) => one.signer === place.signer)));
   const fonts = { roman: await doc.embedFont(StandardFonts.Helvetica), italic: await doc.embedFont(StandardFonts.TimesRomanItalic) };
   const pages = doc.getPages();
   for (const signature of signatures) {
-    for (const place of places.filter((one) => one.signer === signature.signer)) {
+    places.forEach((place, idx) => {
+      if (place.signer !== signature.signer) return;
       const page = pages[place.page - 1];
       if (!page) throw new Error(`Page ${place.page} is not in the form.`);
       const { x, y } = origin(page, place);
@@ -525,10 +542,36 @@ export async function stampForm(original: Uint8Array, places: Place[], signature
         case "name":
           fit(page, fonts.roman, signature.typedName, x + 2, y, place.w - 4, Math.min(place.h, 10), INK, { h: place.h });
           break;
+        case "text": {
+          const val = signature.fields?.[placeKey(place, idx)];
+          if (typeof val === "string" && val.trim()) {
+            drawFillText(page, fonts.roman, val, x + 2, y, Math.max(8, place.w - 4), place.h);
+          }
+          break;
+        }
+        case "check": {
+          if (signature.fields?.[placeKey(place, idx)] === true) {
+            drawCheck(page, x, y, place.w, place.h);
+          }
+          break;
+        }
       }
-    }
+    });
   }
   return doc;
+}
+
+/** Draws a crisp vector checkmark centered inside a box. */
+function drawCheck(page: PDFPage, x: number, y: number, w: number, h: number) {
+  const pad = Math.max(1.5, Math.min(w, h) * 0.16);
+  const iw = Math.max(4, w - pad * 2);
+  const ih = Math.max(4, h - pad * 2);
+  const cx = x + pad;
+  const cy = y + pad;
+  const thickness = Math.max(1.2, Math.min(2.2, Math.min(iw, ih) * 0.15));
+  const mid = { x: cx + iw * 0.36, y: cy + ih * 0.14 };
+  page.drawLine({ start: { x: cx + iw * 0.08, y: cy + ih * 0.48 }, end: mid, thickness, color: INK, lineCap: LineCapStyle.Round });
+  page.drawLine({ start: mid, end: { x: cx + iw * 0.94, y: cy + ih * 0.88 }, thickness, color: INK, lineCap: LineCapStyle.Round });
 }
 
 /** Draws the sender's pre-filled text and checkmarks onto a copy of the original form before it is signed. */
@@ -543,16 +586,7 @@ export async function fillForm(original: Uint8Array, fills: FormFill[]): Promise
     if (!page) throw new Error(`Page ${fill.page} is not in the form.`);
     const { x, y } = origin(page, fill);
     if (fill.kind === "check") {
-      // Crisp vector checkmark centered inside the box, scaled cleanly to box size.
-      const pad = Math.max(1.5, Math.min(fill.w, fill.h) * 0.16);
-      const iw = Math.max(4, fill.w - pad * 2);
-      const ih = Math.max(4, fill.h - pad * 2);
-      const cx = x + pad;
-      const cy = y + pad;
-      const thickness = Math.max(1.2, Math.min(2.2, Math.min(iw, ih) * 0.15));
-      const mid = { x: cx + iw * 0.36, y: cy + ih * 0.14 };
-      page.drawLine({ start: { x: cx + iw * 0.08, y: cy + ih * 0.48 }, end: mid, thickness, color: INK, lineCap: LineCapStyle.Round });
-      page.drawLine({ start: mid, end: { x: cx + iw * 0.94, y: cy + ih * 0.88 }, thickness, color: INK, lineCap: LineCapStyle.Round });
+      drawCheck(page, x, y, fill.w, fill.h);
     } else {
       drawFillText(page, font, fill.text, x + 2, y, Math.max(8, fill.w - 4), fill.h);
     }
@@ -628,6 +662,36 @@ export async function mergeForms(pdfs: Uint8Array[]): Promise<Uint8Array> {
   return out.save({ useObjectStreams: false });
 }
 
+/** Reorders or deletes pages of a PDF form by 1-indexed page numbers (keeps at least 1 page). */
+export async function editFormPages(bytes: Uint8Array, pageNumbers: number[]): Promise<Uint8Array> {
+  if (!isPdf(bytes)) throw new Error("This is not a PDF.");
+  if (!Array.isArray(pageNumbers) || pageNumbers.length === 0) throw new Error("Keep at least one page.");
+  if (pageNumbers.length > FORM_PAGES) throw new Error(`A form is up to ${FORM_PAGES} pages.`);
+  let src: PDFDocument;
+  try {
+    src = await PDFDocument.load(bytes, { updateMetadata: false, ignoreEncryption: false });
+  } catch (problem) {
+    const msg = problem instanceof Error ? problem.message : String(problem);
+    if (/encrypt/i.test(msg)) {
+      throw new Error("This PDF is password-protected or locked against editing. Save an unlocked copy first.");
+    }
+    throw new Error("This PDF could not be opened for page editing.");
+  }
+  const total = src.getPageCount();
+  const seen = new Set<number>();
+  const zeroBased: number[] = [];
+  for (const n of pageNumbers) {
+    if (!Number.isInteger(n) || n < 1 || n > total) throw new Error(`Page ${n} is out of range (1 to ${total}).`);
+    if (seen.has(n)) throw new Error(`Page ${n} is listed more than once.`);
+    seen.add(n);
+    zeroBased.push(n - 1);
+  }
+  const out = await PDFDocument.create();
+  const copied = await out.copyPages(src, zeroBased);
+  for (const page of copied) out.addPage(page);
+  return out.save({ useObjectStreams: false });
+}
+
 /** A fillable field where a mark or fill is drawn would sit on top of it, and could be typed over later: it goes, and only it. */
 function clearFieldsAt(doc: PDFDocument, rects: { page: number; x: number; y: number; w: number; h: number }[]) {
   let form;
@@ -668,7 +732,7 @@ export async function markForm(original: Uint8Array, places: Place[], names: Rec
   const doc = await PDFDocument.load(original, { updateMetadata: false });
   const font = await doc.embedFont(StandardFonts.HelveticaBold);
   const pages = doc.getPages();
-  const say = { signature: "signs", initials: "initials", date: "date", name: "name" } as const;
+  const say: Record<PlaceKind, string> = { signature: "signs", initials: "initials", date: "date", name: "name", text: "text", check: "check" };
   const signerIds = [...new Set([...Object.keys(names), ...places.map((one) => one.signer)])];
   const colorOf = (signer: string) => {
     const idx = signerIds.indexOf(signer);
@@ -681,9 +745,20 @@ export async function markForm(original: Uint8Array, places: Place[], names: Rec
     const { fill, text } = colorOf(place.signer);
     page.drawRectangle({ x, y, width: place.w, height: place.h, color: fill, opacity: 0.14, borderColor: fill, borderWidth: 0.9, borderOpacity: 0.85 });
     const name = names[place.signer] ?? place.signer;
-    // A narrow place (initials in a footer) is named by initials, just above it, so it stays readable.
-    if (place.w < 90) fit(page, font, `${initialsOf(name)} ${say[place.kind]}`, x, y + place.h + 1.5, Math.max(place.w, 44), 6, text);
-    else fit(page, font, `${name} ${place.kind === "signature" ? "signs here" : `(${say[place.kind]})`}`, x + 2, y + 2, place.w - 4, 7, text);
+    const customLabel = place.label?.trim();
+    // A narrow place (initials or checkbox) is named just above it so it stays readable.
+    if (place.w < 90) {
+      const caption = customLabel ? `${initialsOf(name)} ${customLabel}` : `${initialsOf(name)} ${say[place.kind]}`;
+      fit(page, font, caption, x, y + place.h + 3, Math.max(place.w, 48), 6, text);
+    } else {
+      const caption =
+        place.kind === "signature"
+          ? `${name} signs here`
+          : customLabel
+            ? `${name}: ${customLabel}`
+            : `${name} (${say[place.kind]})`;
+      fit(page, font, caption, x + 2, y + 2, place.w - 4, 7, text);
+    }
   }
   return doc.save({ useObjectStreams: false });
 }

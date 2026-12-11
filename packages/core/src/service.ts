@@ -85,14 +85,14 @@ import {
 import { appendLog, checkLog, nextLine, type LogCheck } from "./log.ts";
 import { actor, actorData } from "./actor.ts";
 import { recordOf, type AgreementRecord } from "./record.ts";
-import { changes, check, unhide, checkAnswers, type Answers, type Change, type Doc, type Problem } from "@yesdoc/schema";
+import { changes, check, hasUnseen, unhide, checkAnswers, type Answers, type Change, type Doc, type Problem } from "@yesdoc/schema";
 
 import { money, PickError, type Draft } from "./model.ts";
 import { obligations, type Obligations } from "./obligations.ts";
 import { answersOf, draftToDoc, freezeDoc, previewDoc, type FrozenDoc, type ShownDoc } from "./parts.ts";
 import { pdfLook } from "./brand.ts";
 import { addSignaturePage, checkMark, drawStatement, drawVersion, type Mark, type PlainReadFact, type StatementFacts } from "./pdf.ts";
-import { fillForm, FORM_BYTES, FORM_PAGES, isPdf, mergeForms, readForm, stampForm, type Decide, type ReadForm } from "./form.ts";
+import { editFormPages, fillForm, FORM_BYTES, FORM_PAGES, isPdf, mergeForms, placeKey, readForm, stampForm, type Decide, type ReadForm } from "./form.ts";
 import type { SealKey } from "./seal-key.ts";
 import { saveSealedPdf } from "./seal/pdf-seal.ts";
 import { LogConflict, type Challenge, type EventRecord, type LogLine, type Store } from "./store.ts";
@@ -180,6 +180,8 @@ export type Signature = {
   /** The drawn mark, kept as a blob. */
   mark?: string;
   proof: string;
+  /** Values this signer filled into their `text` or `check` places on an uploaded form. */
+  fields?: Record<string, string | boolean>;
 };
 
 /** At most this many asks can wait for an answer at once. */
@@ -239,6 +241,8 @@ export type SignInput = {
   mark: unknown;
   /** The signer ticked that they agree to the consent sentence. */
   agree: boolean;
+  /** Values filled into this signer's `text` and `check` places on an uploaded form. */
+  fields?: Record<string, string | boolean>;
   /** Where the signing came from, for the log. */
   client?: { ip?: string; userAgent?: string };
 };
@@ -781,6 +785,9 @@ export class SigningService {
     const frozen = await this.frozen(docId, version.n, version.fingerprint);
     if (isExpired(frozen, now))
       throw new YesdocError("expired", "This agreement has expired and can no longer be signed. Ask the sender for a new version.");
+    // Validate signer-filled form fields before consuming the one-time code so a missing required field never burns the code.
+    const expectedSignerId = state.codeFor[input.challengeId] ?? frozen.signers[0]?.id;
+    if (expectedSignerId) validateSignerFields(frozen.form, expectedSignerId, input.fields);
     const result = await this.store.consumeChallenge(input.challengeId, codeHash(input.challengeId, String(input.code ?? "")), now.getTime(), Boolean(this.store.commitEvent));
     if (!result.ok) {
       if (result.reason === "wrong") {
@@ -801,9 +808,11 @@ export class SigningService {
     const ready = readyToSign(frozen.signers, version);
     if (!ready.some((one) => one.id === signer.id))
       throw new YesdocError("waiting_turn", `Waiting on ${ready.map((one) => one.name).join(" and ")} to sign first.`);
+    const fields = validateSignerFields(frozen.form, signer.id, input.fields);
     return this.sealSignature(state, version, frozen, signer, {
       typedName,
       mark,
+      ...(fields ? { fields } : {}),
       challenge: { id: challenge.id, codeHash: challenge.codeHash },
       proof: this.demo ? "Nothing: demo mode showed the code on screen" : `A code sent to ${maskEmail(challenge.to)}`,
       log: {
@@ -848,10 +857,12 @@ export class SigningService {
     const pending = ready.filter((one) => one.email.trim().toLowerCase() === email);
     const signer = input.signerId ? pending.find((one) => one.id === input.signerId) : pending.length === 1 ? pending[0] : undefined;
     if (!signer) throw new YesdocError("not_confirmed", "This browser confirmed a different email. Send a code instead.");
+    const fields = validateSignerFields(frozen.form, signer.id, input.fields);
     const day = at.toISOString().slice(0, 10);
     return this.sealSignature(state, version, frozen, signer, {
       typedName,
       mark,
+      ...(fields ? { fields } : {}),
       proof: this.demo ? "Nothing: demo mode showed the code on screen" : `${maskEmail(signer.email)}, confirmed by a code in this browser on ${day}`,
       log: {
         to: signer.email,
@@ -974,6 +985,18 @@ export class SigningService {
     return this.upload(merged);
   }
 
+  /** Reorders or deletes pages of an already-uploaded PDF form and re-reads its spots. */
+  async editUploadPages(pdf: string, pageNumbers: number[]): Promise<{ pdf: string } & ReadForm> {
+    const bytes = await this.formPdf(pdf);
+    let edited: Uint8Array;
+    try {
+      edited = await editFormPages(bytes, pageNumbers);
+    } catch (error) {
+      throw new YesdocError("bad_pdf", error instanceof Error ? error.message : String(error));
+    }
+    return this.upload(edited);
+  }
+
   // Helpers.
 
   /** A document on a form must name a form that was uploaded, with every place and fill on a page of it. */
@@ -1083,28 +1106,44 @@ export class SigningService {
     version: NonNullable<DocState["version"]>,
     frozen: FrozenDoc,
     signer: FrozenDoc["signers"][number],
-    sig: { typedName: string; mark: Mark; proof: string; challenge?: Pick<Challenge, "id" | "codeHash">; log: Record<string, unknown> },
+    sig: { typedName: string; mark: Mark; fields?: Record<string, string | boolean>; proof: string; challenge?: Pick<Challenge, "id" | "codeHash">; log: Record<string, unknown> },
     now: Date,
   ): Promise<{ n: number; sealed: string; waiting: { id: string; name: string }[]; nextUp: { id: string; name: string; email: string }[]; signer: { id: string; email: string } }> {
     const docId = state.docId;
-    const { typedName, mark, proof } = sig;
+    const { typedName, mark, fields, proof } = sig;
     const shown = await this.blob(version.pdf);
     const shownPages = (await PDFDocument.load(shown, { updateMetadata: false })).getPageCount();
     const signedAt = now.toISOString();
     const nameOf = (id: string) => frozen.signers.find((one) => one.id === id)?.name ?? id;
     const before = await Promise.all(
-      version.signatures.map(async (one) => ({
-        signerName: nameOf(one.signer),
-        typedName: one.typedName,
-        proof: one.proof,
-        signedAt: one.at,
-        mark: one.mark ? checkMark(JSON.parse(new TextDecoder().decode(await this.blob(one.mark)))) : [[[0, 150], [1000, 150]]],
-      })),
+      version.signatures.map(async (one) => {
+        const filled = fieldSummary(frozen.form, one.signer, one.fields);
+        return {
+          signerName: nameOf(one.signer),
+          typedName: one.typedName,
+          proof: one.proof,
+          signedAt: one.at,
+          mark: one.mark ? checkMark(JSON.parse(new TextDecoder().decode(await this.blob(one.mark)))) : [[[0, 150], [1000, 150]]],
+          ...(filled.length ? { fields: filled } : {}),
+        };
+      }),
     );
+    const currentFields = fieldSummary(frozen.form, signer.id, fields);
     const done = new Set([...version.signatures.map((one) => one.signer), signer.id]);
     const waiting = frozen.signers.filter((one) => !done.has(one.id));
     const pages = frozen.form
-      ? await (await stampForm(shown, frozen.form.places, [...version.signatures.map((one, at) => ({ signer: one.signer, typedName: one.typedName, signedAt: one.at, mark: before[at]!.mark })), { signer: signer.id, typedName, signedAt, mark }])).save({ useObjectStreams: false })
+      ? await (
+          await stampForm(shown, frozen.form.places, [
+            ...version.signatures.map((one, at) => ({
+              signer: one.signer,
+              typedName: one.typedName,
+              signedAt: one.at,
+              mark: before[at]!.mark,
+              ...(one.fields ? { fields: one.fields } : {}),
+            })),
+            { signer: signer.id, typedName, signedAt, mark, ...(fields ? { fields } : {}) },
+          ])
+        ).save({ useObjectStreams: false })
       : shown;
     // A plain read that can't be found leaves the page without it; it never stops a signature.
     const plainRead = await this.plainRead?.(docId, version.rev).catch(() => undefined);
@@ -1115,7 +1154,7 @@ export class SigningService {
       versionFingerprint: version.fingerprint,
       shownPdfSha256: version.pdf,
       shownPages,
-      signatures: [...before, { signerName: signer.name, typedName, proof, signedAt, mark }],
+      signatures: [...before, { signerName: signer.name, typedName, proof, signedAt, mark, ...(currentFields.length ? { fields: currentFields } : {}) }],
       waiting: waiting.map((one) => one.name),
       ...(frozen.form ? { form: { sha256: frozen.form.pdf, ...(frozen.form.name ? { name: frozen.form.name } : {}) } } : {}),
       consent: consent(frozen),
@@ -1146,6 +1185,7 @@ export class SigningService {
       ...sig.log,
       typedName,
       mark: markSha,
+      ...(fields ? { fields } : {}),
       ...(several ? { signer: signer.id, proof } : {}),
       ...(frozen.change ? { change: frozen.change.k } : {}),
     }, now, { seal: { sha256: sha, docId, n: version.n, sealedAt: signedAt }, ...(sig.challenge ? { consume: sig.challenge } : {}) });
@@ -1306,11 +1346,20 @@ export function fold(docId: string, lines: LogLine[]): DocState {
           sealed: d.sealed as string,
           proof: d.proof as string,
           ...(typeof d.mark === "string" ? { mark: d.mark } : {}),
+          ...(d.fields && typeof d.fields === "object" ? { fields: d.fields as Record<string, string | boolean> } : {}),
         });
         break;
       case "signed": {
         if (state.version && typeof d.signer === "string")
-          state.version.signatures.push({ signer: d.signer, at: line.at, typedName: d.typedName as string, sealed: d.sealed as string, proof: d.proof as string, ...(typeof d.mark === "string" ? { mark: d.mark } : {}) });
+          state.version.signatures.push({
+            signer: d.signer,
+            at: line.at,
+            typedName: d.typedName as string,
+            sealed: d.sealed as string,
+            proof: d.proof as string,
+            ...(typeof d.mark === "string" ? { mark: d.mark } : {}),
+            ...(d.fields && typeof d.fields === "object" ? { fields: d.fields as Record<string, string | boolean> } : {}),
+          });
         const rev = state.version?.rev ?? state.rev;
         signedVersion = state.version;
         state.status = "signed";
@@ -1394,6 +1443,70 @@ export function isExpired(doc: { expiresAt?: string }, now: Date = new Date()): 
   if (!doc.expiresAt) return false;
   const deadline = Date.parse(doc.expiresAt);
   return !Number.isNaN(deadline) && now.getTime() > deadline;
+}
+
+/** Validates and normalizes values a signer filled into their `text` and `check` places on a form. */
+export function validateSignerFields(
+  form: FrozenDoc["form"],
+  signerId: string,
+  raw: Record<string, string | boolean> | undefined,
+): Record<string, string | boolean> | undefined {
+  if (!form) return undefined;
+  const out: Record<string, string | boolean> = {};
+  let hasAny = false;
+  form.places.forEach((place, idx) => {
+    if (place.signer !== signerId || (place.kind !== "text" && place.kind !== "check")) return;
+    const key = placeKey(place, idx);
+    const name = place.label?.trim() || (place.kind === "check" ? "checkbox" : "field");
+    const val = raw?.[key];
+    if (place.kind === "text") {
+      const text = typeof val === "string" ? val.trim() : "";
+      if (place.required && !text) {
+        throw new YesdocError("field_required", `Fill in "${name}" before signing.`, { field: key });
+      }
+      if (text.length > 500) {
+        throw new YesdocError("field_invalid", `"${name}" must be 500 characters or fewer.`, { field: key });
+      }
+      if (text && hasUnseen(text)) {
+        throw new YesdocError("field_invalid", `"${name}" holds characters people can't see. Remove them before signing.`, { field: key });
+      }
+      if (text) {
+        out[key] = text;
+        hasAny = true;
+      }
+    } else {
+      const checked = val === true;
+      if (place.required && !checked) {
+        throw new YesdocError("field_required", `Tick "${name}" before signing.`, { field: key });
+      }
+      if (checked) {
+        out[key] = true;
+        hasAny = true;
+      }
+    }
+  });
+  return hasAny ? out : undefined;
+}
+
+/** Human-readable summary of the text and checkbox fields one signer completed, for the signing certificate. */
+function fieldSummary(
+  form: FrozenDoc["form"],
+  signerId: string,
+  fields: Record<string, string | boolean> | undefined,
+): { label: string; value: string; page: number }[] {
+  if (!form || !fields) return [];
+  const entries: { label: string; value: string; page: number }[] = [];
+  form.places.forEach((place, idx) => {
+    if (place.signer !== signerId || (place.kind !== "text" && place.kind !== "check")) return;
+    const key = placeKey(place, idx);
+    const val = fields[key];
+    if (place.kind === "text" && typeof val === "string" && val.trim()) {
+      entries.push({ label: place.label?.trim() || "Text field", value: val.trim(), page: place.page });
+    } else if (place.kind === "check" && val === true) {
+      entries.push({ label: place.label?.trim() || "Checkbox", value: "Checked", page: place.page });
+    }
+  });
+  return entries;
 }
 
 /** A whole number of cents above zero. */
