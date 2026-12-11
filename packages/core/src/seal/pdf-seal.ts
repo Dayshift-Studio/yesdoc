@@ -23,7 +23,6 @@ import { children, elementBytes, readTlv } from "./der.ts";
 // an organization that wants its name verified can supply a certificate from
 // a certificate authority instead (SEAL_P12_BASE64).
 
-const asn1 = forge.asn1;
 const OID = {
   contentType: "1.2.840.113549.1.9.3",
   data: "1.2.840.113549.1.7.1",
@@ -74,41 +73,41 @@ export function sha256Hex(bytes: Uint8Array): string {
 }
 
 function oid(value: string) {
-  return asn1.create(
-    asn1.Class.UNIVERSAL,
-    asn1.Type.OID,
+  return forge.asn1.create(
+    forge.asn1.Class.UNIVERSAL,
+    forge.asn1.Type.OID,
     false,
-    asn1.oidToDer(value).getBytes(),
+    forge.asn1.oidToDer(value).getBytes(),
   );
 }
 
 function seq(values: forge.asn1.Asn1[]) {
-  return asn1.create(asn1.Class.UNIVERSAL, asn1.Type.SEQUENCE, true, values);
+  return forge.asn1.create(forge.asn1.Class.UNIVERSAL, forge.asn1.Type.SEQUENCE, true, values);
 }
 
 function set(values: forge.asn1.Asn1[]) {
-  return asn1.create(asn1.Class.UNIVERSAL, asn1.Type.SET, true, values);
+  return forge.asn1.create(forge.asn1.Class.UNIVERSAL, forge.asn1.Type.SET, true, values);
 }
 
 function octets(binary: string) {
-  return asn1.create(
-    asn1.Class.UNIVERSAL,
-    asn1.Type.OCTETSTRING,
+  return forge.asn1.create(
+    forge.asn1.Class.UNIVERSAL,
+    forge.asn1.Type.OCTETSTRING,
     false,
     binary,
   );
 }
 
 function integer(binary: string) {
-  return asn1.create(asn1.Class.UNIVERSAL, asn1.Type.INTEGER, false, binary);
+  return forge.asn1.create(forge.asn1.Class.UNIVERSAL, forge.asn1.Type.INTEGER, false, binary);
 }
 
 function nullValue() {
-  return asn1.create(asn1.Class.UNIVERSAL, asn1.Type.NULL, false, "");
+  return forge.asn1.create(forge.asn1.Class.UNIVERSAL, forge.asn1.Type.NULL, false, "");
 }
 
 function contextTag(tag: number, values: forge.asn1.Asn1[]) {
-  return asn1.create(asn1.Class.CONTEXT_SPECIFIC, tag, true, values);
+  return forge.asn1.create(forge.asn1.Class.CONTEXT_SPECIFIC, tag, true, values);
 }
 
 function attribute(type: string, value: forge.asn1.Asn1) {
@@ -120,7 +119,7 @@ function toBinary(bytes: Uint8Array): string {
 }
 
 function derOf(value: forge.asn1.Asn1): string {
-  return asn1.toDer(value).getBytes();
+  return forge.asn1.toDer(value).getBytes();
 }
 
 async function signWith(identity: SealIdentity, data: Buffer): Promise<Buffer> {
@@ -249,12 +248,12 @@ function assertTokenMatchesRequest(
     const [contentType, explicitContent] =
       encapsulated.value as forge.asn1.Asn1[];
 
-    if (asn1.derToOid(contentType!.value as string) !== OID.tstInfo) {
+    if (forge.asn1.derToOid(contentType!.value as string) !== OID.tstInfo) {
       throw new Error("not a TSTInfo");
     }
 
     const octetString = (explicitContent!.value as forge.asn1.Asn1[])[0]!;
-    const tstInfo = asn1.fromDer(octetString.value as string);
+    const tstInfo = forge.asn1.fromDer(octetString.value as string);
     // TSTInfo { version, policy, messageImprint, serialNumber, genTime,
     //           accuracy?, ordering?, nonce?, ... }
     const fields = tstInfo.value as forge.asn1.Asn1[];
@@ -264,8 +263,8 @@ function assertTokenMatchesRequest(
       .slice(5)
       .find(
         (field) =>
-          field.tagClass === asn1.Class.UNIVERSAL &&
-          field.type === asn1.Type.INTEGER,
+          field.tagClass === forge.asn1.Class.UNIVERSAL &&
+          field.type === forge.asn1.Type.INTEGER,
       )?.value as string | undefined;
 
     if (
@@ -319,9 +318,9 @@ async function fetchTimestampToken(
       octets(imprint.toString("binary")),
     ]),
     integer(nonce.toString("binary")),
-    asn1.create(
-      asn1.Class.UNIVERSAL,
-      asn1.Type.BOOLEAN,
+    forge.asn1.create(
+      forge.asn1.Class.UNIVERSAL,
+      forge.asn1.Type.BOOLEAN,
       false,
       String.fromCharCode(0xff),
     ),
@@ -352,7 +351,7 @@ async function fetchTimestampToken(
   let tokenDer: Buffer | null = null;
 
   try {
-    parsed = asn1.fromDer(body.toString("binary"));
+    parsed = forge.asn1.fromDer(body.toString("binary"));
 
     const [, token] = children(body, readTlv(body));
 
@@ -385,23 +384,29 @@ async function fetchTimestampToken(
   return { asn1: parts[1], der: tokenDer };
 }
 
-class CadesSigner extends Signer {
-  readonly identity: SealIdentity;
-  readonly timestampUrl: string | null;
+/** The seal's signer for @signpdf, which takes only a subclass of its Signer. The class is made the first
+ * time a PDF is sealed, so that loading this module doesn't load @signpdf. */
+let CadesSigner: (new (identity: SealIdentity, timestampUrl: string | null) => Signer) | undefined;
+function cadesSigner(identity: SealIdentity, timestampUrl: string | null): Signer {
+  CadesSigner ??= class extends Signer {
+    readonly identity: SealIdentity;
+    readonly timestampUrl: string | null;
 
-  constructor(identity: SealIdentity, timestampUrl: string | null) {
-    super();
-    this.identity = identity;
-    this.timestampUrl = timestampUrl;
-  }
+    constructor(identity: SealIdentity, timestampUrl: string | null) {
+      super();
+      this.identity = identity;
+      this.timestampUrl = timestampUrl;
+    }
 
-  async sign(content: Buffer): Promise<Buffer> {
-    return Buffer.from(
-      await buildCadesSignature(new Uint8Array(content), this.identity, {
-        timestampUrl: this.timestampUrl,
-      }),
-    );
-  }
+    override async sign(content: Buffer): Promise<Buffer> {
+      return Buffer.from(
+        await buildCadesSignature(new Uint8Array(content), this.identity, {
+          timestampUrl: this.timestampUrl,
+        }),
+      );
+    }
+  };
+  return new CadesSigner(identity, timestampUrl);
 }
 
 /**
@@ -430,7 +435,7 @@ export async function saveSealedPdf(
   const unsigned = await pdfDocument.save({ useObjectStreams: false });
   const signed = await new SignPdf().sign(
     Buffer.from(unsigned),
-    new CadesSigner(identity, options.timestampUrl ?? null),
+    cadesSigner(identity, options.timestampUrl ?? null),
     signingTime,
   );
 
@@ -514,7 +519,7 @@ export function sealIdentityFromPkcs12(
   passphrase: string,
 ): SealIdentity {
   const parsed = forge.pkcs12.pkcs12FromAsn1(
-    asn1.fromDer(toBinary(p12)),
+    forge.asn1.fromDer(toBinary(p12)),
     false,
     passphrase,
   );

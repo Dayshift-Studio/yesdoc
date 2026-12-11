@@ -78,19 +78,25 @@ if (start) {
     }
   }
 
+  // Where the server can, it holds each look open until the draft moves, so an edit shows the moment it lands;
+  // then the next look starts at once. Otherwise the page looks about once a second.
   async function tick() {
+    let waited = false;
     try {
-      const response = await fetch(`/live/${id}/rev`, { cache: "no-store" });
+      const response = await fetch(`/live/${id}/rev?since=${rev}`, { cache: "no-store" });
       if (response.ok) {
-        const now = (await response.json()).rev;
-        if (now !== rev) await redraw(true);
+        const got = await response.json();
+        const before = rev;
+        if (got.rev !== rev) await redraw(true);
+        // Straight back only when this page is up to date; a redraw that failed waits a second first.
+        waited = Boolean(got.waited) && (got.rev === before || rev !== before);
       }
     } catch {
       // Offline for a moment: try again on the next tick.
     }
-    setTimeout(tick, document.hidden ? 5000 : sketch.waiting ? 350 : 900);
+    setTimeout(tick, document.hidden ? 5000 : waited ? 0 : sketch.waiting ? 350 : 900);
   }
-  setTimeout(tick, 900);
+  setTimeout(tick, 300);
 
   document.querySelector("[data-update]")?.closest("p")?.setAttribute("hidden", "");
   // The person tries a choice: keep it for the assistant, then redraw with it.

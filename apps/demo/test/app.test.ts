@@ -18,7 +18,7 @@ import { draftToDoc, fileSealKey, memoryMailer, mailCodeSender, sha256, SigningS
 import { check } from "@yesdoc/schema";
 import { verifyPdf } from "@yesdoc/verify";
 
-import { BINARY, CODES_PER_HOUR, createApp, OPEN_SENDS_PER_SENDER_PER_HOUR, STATIC, type AppOptions } from "../src/app.ts";
+import { BINARY, CODES_PER_HOUR, createApp, readAssets, OPEN_SENDS_PER_SENDER_PER_HOUR, STATIC, type AppOptions } from "../src/app.ts";
 import { SCHEMA_ID, skillMd } from "../src/agents.ts";
 import { memoryOAuth } from "../src/oauth.ts";
 import { memoryAccounts } from "../src/accounts.ts";
@@ -38,7 +38,7 @@ const sealKey = fileSealKey({ dir: join(home, "key") });
 
 const mark = JSON.stringify([[[10, 10], [200, 120], [400, 40]]]);
 
-async function start(t: { after(fn: () => unknown): void }, options: { proposals?: AppOptions["proposals"]; demo?: boolean; openSend?: boolean; connector?: boolean; accounts?: boolean; oauth?: boolean; fetch?: typeof fetch; reviewer?: { email: string; passcode: string }; supportEmail?: string; appsChallenge?: string; assistant?: AppOptions["assistant"]; sketcher?: AppOptions["sketcher"]; connectorUrl?: string; reader?: AppOptions["reader"]; judge?: AppOptions["judge"] } = {}) {
+async function start(t: { after(fn: () => unknown): void }, options: { proposals?: AppOptions["proposals"]; demo?: boolean; openSend?: boolean; connector?: boolean; accounts?: boolean; oauth?: boolean; fetch?: typeof fetch; reviewer?: { email: string; passcode: string }; supportEmail?: string; appsChallenge?: string; assistant?: AppOptions["assistant"]; sketcher?: AppOptions["sketcher"]; connectorUrl?: string; reader?: AppOptions["reader"]; judge?: AppOptions["judge"]; assets?: AppOptions["assets"] } = {}) {
   const store = new SqliteStore(":memory:");
   const mailer = memoryMailer();
   const clock = { t: Date.parse("2026-12-01T18:00:00Z") };
@@ -79,6 +79,7 @@ async function start(t: { after(fn: () => unknown): void }, options: { proposals
     appsChallenge: options.appsChallenge,
     now,
     log: () => {},
+    assets: options.assets,
   };
   const app = createApp(appOptions);
   t.after(() => server.close());
@@ -259,7 +260,7 @@ test("the business sends and revises, the signer picks, signs and downloads", as
   step = await post(`/d/${docId}/sign`, { ...signing, code: lastCode() === "000000" ? "000001" : "000000" });
   assert.equal(step.status, 400);
   page = await step.text();
-  assert.match(page, /That code is not right\. 4 tries left/);
+  assert.match(page, /That code doesn(?:'|&#39;|&#x27;)t match\. 4 tries left/);
   assert.match(page, /value="Sam Rivera"/);
   step = await post(`/d/${docId}/sign`, { ...signing, mark: "", code: lastCode() });
   assert.match(await step.text(), /Draw your signature/);
@@ -3026,4 +3027,18 @@ test("edit_draft refuses moves in the wrong shape and changes nothing, but keeps
   // A part with something still to fill in is a draft, not a mistake.
   const open = await tool("edit_draft", { draftId, moves: [{ op: "add_part", part: { kind: "field", id: "when", type: "date" } }] });
   assert.equal(open.isError, undefined, open.content[0].text);
+});
+
+test("pages link styles and scripts by version, and a versioned link is kept for good", async (t) => {
+  const { get } = await start(t, { assets: await readAssets() });
+  const page = await (await get("/business/signin")).text();
+  const style = /href="(\/static\/style\.css\?v=([0-9a-f]{10}))"/.exec(page);
+  assert.ok(style, "style.css is linked with its version");
+  assert.equal(style[2], createHash("sha256").update(readFileSync(new URL("../public/style.css", import.meta.url), "utf8")).digest("hex").slice(0, 10));
+  assert.match(page, /src="\/static\/app\.js\?v=[0-9a-f]{10}"/);
+  // Fonts are linked as they are named in the stylesheet, so the preload is the font the page uses.
+  assert.match(page, /href="\/static\/newsreader\.woff2"/);
+  assert.equal((await get(style[1]!)).headers.get("cache-control"), "public, max-age=31536000, immutable");
+  assert.equal((await get("/static/style.css?v=0000000000")).headers.get("cache-control"), "no-cache");
+  assert.equal((await get("/static/style.css")).headers.get("cache-control"), "no-cache");
 });

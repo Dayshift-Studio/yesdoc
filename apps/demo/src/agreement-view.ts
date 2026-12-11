@@ -235,8 +235,8 @@ input[type=radio], input[type=checkbox] { accent-color: var(--hand); }
 .branded { --hand: var(--brand-accent); --hand-wash: color-mix(in srgb, var(--brand-accent) 9%, transparent); }
 .spined .head > :first-child { margin: -16px -16px 16px; padding: 14px 16px; border: 0; background: var(--spine); color: var(--on-spine); }
 .spined .head > :first-child .soft, .spined .head > p.from { color: var(--on-spine); }
-.spined.dark-spine button:not(.plain) { background: var(--spine); color: var(--on-spine); }
-.spined:not(.dark-spine) button:not(.plain) { background: var(--brand-accent); color: #fff; }
+.spined.dark-spine button:not(.plain):not(.link) { background: var(--spine); color: var(--on-spine); }
+.spined:not(.dark-spine) button:not(.plain):not(.link) { background: var(--brand-accent); color: #fff; }
 .signed-by { margin: 4px 0 16px; padding-top: 8px; border-top: 1px solid var(--color-border-secondary, light-dark(#c9c4b6, #4a4a46)); }
 .signed-by .mark { display: block; width: 100%; max-width: 320px; aspect-ratio: 10 / 3; color: var(--color-text-primary, light-dark(#16203a, #ecebe6)); border-bottom: 1px solid currentColor; }
 .signed-by p { margin: 4px 0 0; }
@@ -304,12 +304,12 @@ button.plain.note-ask:hover { background: none; text-decoration: underline; text
 button { font: inherit; font-weight: 600; cursor: pointer; border: 0; border-radius: var(--border-radius-md, 8px); padding: 8px 14px; color: var(--color-text-inverse, light-dark(#fff, #16203a)); background: var(--color-background-inverse, light-dark(#16203a, #ecebe6)); }
 button[disabled] { opacity: .45; cursor: default; }
 /* The main buttons, what is picked and what is answered are in the signer's ink, whoever sent it. */
-button:not(.plain) { color: var(--on-hand); background: var(--hand); }
+button:not(.plain):not(.link) { color: var(--on-hand); background: var(--hand); }
 .row:has(input:checked) label, .row:has(input:checked) .amount { color: var(--hand); }
 .card.on { border-color: var(--hand); box-shadow: inset 0 0 0 1px var(--hand); background: var(--hand-wash); }
 .card.on .name, .card.on .amount { color: var(--hand); }
 .ask.done { border-left-color: var(--hand); }
-.ask input, .ask textarea, .signing input[type="text"] { color: var(--hand); }
+.ask input, .ask textarea { color: var(--hand); }
 .letterhead { display: flex; align-items: center; gap: 10px; font-weight: 600; }
 .letterhead.band { padding: 12px 14px; border-radius: var(--border-radius-md, 8px); }
 .letterhead img { display: block; object-fit: contain; object-position: left center; }
@@ -318,16 +318,37 @@ button:not(.plain) { color: var(--on-hand); background: var(--hand); }
 button.plain { font-weight: 500; color: inherit; background: transparent; border: 1px solid var(--color-border-secondary, light-dark(#c9c4b6, #55554f)); }
 .go { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; margin-left: auto; }
 .thanks { margin: 14px 0 0; font-weight: 600; }
-.signing { margin-top: 16px; padding-top: 4px; border-top: 2px solid currentColor; max-width: 460px; }
-.signing .q { font-weight: 600; margin: 12px 0 4px; }
-.signing label { display: flex; gap: 8px; align-items: baseline; margin: 4px 0; }
-.signing input[type="text"] { width: 100%; font: inherit; padding: 7px 9px; color: inherit; background: transparent; border: 1px solid var(--color-border-secondary, light-dark(#c9c4b6, #55554f)); border-radius: var(--border-radius-md, 8px); }
-.signing .pad { display: block; width: 100%; aspect-ratio: 10 / 3; touch-action: none; cursor: crosshair; margin-bottom: 6px; border: 1px dashed var(--color-border-secondary, light-dark(#c9c4b6, #55554f)); border-radius: var(--border-radius-md, 8px); }
-.signing .go { margin-top: 14px; }
-.signing.compact { max-width: 520px; }
-.signing.compact .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
-.signing.compact .pad { max-width: 340px; }
-.signing.compact .go { margin-top: 8px; }
+/* Signing: the signature block at the foot of the agreement, as on paper. */
+.signing { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--color-border-secondary, light-dark(#d9d4c7, #45453f)); max-width: 480px; }
+.signing .agree { display: flex; gap: 10px; align-items: baseline; margin: 0 0 6px; font: 15px/1.5 var(--font-serif, "Iowan Old Style", "Palatino Linotype", Georgia, serif); cursor: pointer; }
+.signing .agree input { flex: none; width: 15px; height: 15px; margin: 0; position: relative; top: 2px; }
+.signing .who { border: 0; padding: 0; margin: 10px 0 0; }
+.signing .who legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
+.signing .who label { display: flex; gap: 8px; align-items: baseline; margin: 3px 0; }
+.signing .line { position: relative; margin-top: 4px; color: var(--hand); background: linear-gradient(var(--color-text-primary, light-dark(#16203a, #ecebe6)), var(--color-text-primary, light-dark(#16203a, #ecebe6))) 0 78% / 100% 1px no-repeat; }
+.signing .line .x { position: absolute; left: 2px; top: calc(78% - 26px); font: 300 22px/1 var(--font-serif, Georgia, serif); color: var(--color-text-secondary, light-dark(#646a7a, #a5a49e)); pointer-events: none; }
+.signing .line .hint { position: absolute; left: 30px; top: calc(78% - 24px); font-size: 13px; color: var(--color-text-secondary, light-dark(#8a8f9c, #8d8c86)); pointer-events: none; transition: opacity .2s; }
+.signing .line.inked .hint { opacity: 0; }
+.signing .line .clear { position: absolute; right: 0; top: calc(78% - 26px); font-size: 12px; }
+.signing .pad { display: block; width: 100%; aspect-ratio: 10 / 3; touch-action: none; cursor: crosshair; color: var(--hand); }
+.signing .under { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-top: calc(-6.6% + 4px); position: relative; }
+.signing .under input { flex: 1; min-width: 0; padding: 2px 0; border: 0; border-bottom: 1px dashed transparent; border-radius: 0; background: transparent; color: var(--hand); font: 15px/1.4 var(--font-serif, "Iowan Old Style", "Palatino Linotype", Georgia, serif); }
+.signing .under input:hover, .signing .under input:focus { border-bottom-color: var(--color-border-secondary, light-dark(#c9c4b6, #55554f)); outline: none; }
+.signing .under input::placeholder { color: var(--color-text-secondary, light-dark(#8a8f9c, #8d8c86)); }
+.signing .under .date { font-size: 13px; color: var(--color-text-secondary, light-dark(#646a7a, #a5a49e)); white-space: nowrap; }
+.signing .go { margin-top: 22px; display: block; }
+.signing .otp { flex: 1; min-width: 0; }
+.signing .otp .said { display: flex; gap: 10px; align-items: baseline; font-size: 13px; color: var(--color-text-secondary, light-dark(#646a7a, #a5a49e)); margin-bottom: 6px; }
+.signing .otp input { --cell: 30px; width: calc(var(--cell) * 6 + 16px); padding: 4px 0 6px calc((var(--cell) - 8px - 1ch) / 2); border: 0; border-radius: 0; outline: none; color: var(--hand); font: 500 21px/1.2 ui-monospace, "Geist Mono", "SF Mono", Menlo, monospace; letter-spacing: calc(var(--cell) - 1ch); background: repeating-linear-gradient(90deg, var(--color-border-secondary, light-dark(#b9b3a4, #5c5c55)) 0 calc(var(--cell) - 8px), transparent calc(var(--cell) - 8px) var(--cell)) 0 100% / calc(var(--cell) * 6 - 8px) 1.5px no-repeat; }
+.signing .otp input:focus { background-image: repeating-linear-gradient(90deg, var(--hand) 0 calc(var(--cell) - 8px), transparent calc(var(--cell) - 8px) var(--cell)); }
+.signing .row-go { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px 18px; }
+.signing .links { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 16px; }
+.signing .row-go .sign { margin-left: auto; min-width: 132px; padding: 11px 22px; font-size: 15px; border-radius: 999px; }
+.signing .said-wrong { margin: 10px 0 0; color: light-dark(#a8361b, #f2a48c); font-size: 13px; }
+button.link { padding: 0; border: 0; border-radius: 0; background: none; color: var(--color-text-secondary, light-dark(#646a7a, #a5a49e)); font-weight: 500; font-size: 13px; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 3px; }
+button.link:hover { color: var(--color-text-primary, light-dark(#16203a, #ecebe6)); opacity: 1; }
+.signing.compact .pad { max-width: none; }
+@media (max-width: 440px) { .signing .row-go .sign { flex: 1 1 100%; } .signing .otp .said { flex-wrap: wrap; } }
 .busy { opacity: .6; }
 button, .card { transition: opacity .15s, border-color .15s, background-color .15s, box-shadow .15s; }
 .card:hover { border-color: var(--hand); }
@@ -787,16 +808,19 @@ const SCRIPT = `
       which.code = digits.slice(0, typed);
       var box = root.querySelector('input[name="code"]');
       if (box) box.value = which.code;
+      if (which.ready) which.ready();
       if (typed < digits.length) setTimeout(step, 90);
     }, 900);
   }
   function signNow() {
     if (root.inert) return;
+    // On the sample the code is filling itself in: use all of it.
+    if (signing.demoCode) signing.code = String(signing.demoCode);
     var points = signing.strokes.reduce(function (sum, stroke) { return sum + stroke.length; }, 0);
     if (!signing.agree) return fail("Tick that you agree before signing.");
     if (!signing.name.trim()) return fail("Type your name.");
     if (points < 2) return fail("Draw your signature in the box.");
-    if (!signing.code.trim()) return fail("Type the code from your email.");
+    if (signing.code.length !== 6) return fail("Type the six-digit code from your email.");
     var which = signing;
     sending(true);
     callTool("card_sign", { link: view.link, pass: pass, challenge: signing.challenge, code: signing.code, name: signing.name, mark: signing.strokes, agree: true }).then(function (result) {
@@ -862,6 +886,7 @@ const SCRIPT = `
     function paint() {
       if (!ink) return;
       ink.clearRect(0, 0, 1000, 300);
+      if (canvas.parentNode) canvas.parentNode.classList.toggle("inked", signing.strokes.length > 0);
       ink.lineWidth = 5;
       ink.lineCap = "round";
       ink.lineJoin = "round";
@@ -902,24 +927,19 @@ const SCRIPT = `
     return canvas;
   }
   function signPanel() {
-    // On the front page's sample everything fills itself in, so the panel is kept short: name and code side by side, a smaller pad.
+    // The signature block that closes the agreement: the promise, the signature on its line with the
+    // name and date under it, the code, and one way forward. Everything the signer gives is in their ink.
     var box = el("div", demoMode ? "signing compact" : "signing");
-    if (!demoMode) box.appendChild(el("h2", "", "Sign"));
-    if (signing.pdf) {
-      var pdf = el("button", "plain", "Review PDF · version " + signing.n);
-      pdf.type = "button";
-      pdf.addEventListener("click", function () { openUrl(signing.pdf); });
-      box.appendChild(pdf);
-    }
     var agree = el("label", "agree");
     var tick = input("checkbox", "agree");
     tick.checked = signing.agree;
-    tick.addEventListener("change", function () { signing.agree = tick.checked; });
+    tick.addEventListener("change", function () { signing.agree = tick.checked; ready(); });
     agree.appendChild(tick);
     agree.appendChild(el("span", "", signing.consent));
     box.appendChild(agree);
     if (signing.signers.length > 1) {
-      box.appendChild(el("div", "q", "Who is signing?"));
+      var who = el("fieldset", "who");
+      who.appendChild(el("legend", "", "Who is signing?"));
       signing.signers.forEach(function (one) {
         var label = el("label");
         var pick = input("radio", "signer");
@@ -928,27 +948,51 @@ const SCRIPT = `
         pick.addEventListener("change", function () { signing.signer = one.id; });
         label.appendChild(pick);
         label.appendChild(el("span", "", one.name));
-        box.appendChild(label);
+        who.appendChild(label);
       });
+      box.appendChild(who);
     }
-    var row = demoMode ? el("div", "pair") : box;
-    var who = demoMode ? el("div") : box;
-    who.appendChild(el("div", "q", "Your full name"));
+    // The signature line: drawn on, never a box.
+    var line = el("div", "line" + (signing.strokes.length ? " inked" : ""));
+    line.appendChild(el("span", "x", "×"));
+    line.appendChild(el("span", "hint", "Sign here"));
+    line.appendChild(pad());
+    if (!demoMode) {
+      var clear = el("button", "link clear", "Clear");
+      clear.type = "button";
+      clear.addEventListener("click", function () { signing.strokes = []; draw(view); });
+      line.appendChild(clear);
+    }
+    box.appendChild(line);
+    var under = el("div", "under");
     var name = input("text", "name", signing.name);
     name.setAttribute("aria-label", "Your full name");
+    name.placeholder = "Your full name";
     name.maxLength = 200;
     name.autocomplete = "name";
-    name.addEventListener("input", function () { signing.name = name.value; });
-    who.appendChild(name);
-    if (demoMode) { row.appendChild(who); box.appendChild(row); }
-    function codeField(into) {
-      into.appendChild(el("div", "q", demoMode ? "Code" : "The code we emailed to " + signing.sentTo));
-      if (signing.demoCode && !demoMode) into.appendChild(el("p", "soft", "Demo mode: nothing is emailed, so the code fills itself in."));
+    name.addEventListener("input", function () { signing.name = name.value; ready(); });
+    under.appendChild(name);
+    under.appendChild(el("span", "date", new Date().toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })));
+    box.appendChild(under);
+    var go = el("div", "go");
+    var sign = null;
+    if (signing.challenge) {
+      var otp = el("div", "otp");
+      var said = el("div", "said");
+      said.appendChild(el("span", "", signing.sentTo ? "Code sent to " + signing.sentTo : "Code"));
+      if (!demoMode) {
+        var again = el("button", "link", "Send again");
+        again.type = "button";
+        again.addEventListener("click", sendCode);
+        said.appendChild(again);
+      }
+      otp.appendChild(said);
       var code = input("text", "code", signing.code);
       code.setAttribute("aria-label", "Code");
       code.inputMode = "numeric";
       code.autocomplete = "one-time-code";
       code.maxLength = 12;
+      code.spellcheck = false;
       // However the code arrives (typed, pasted with the email's words, filled from Mail), keep the six digits.
       function tidy() {
         var digits = code.value.replace(/\\D/g, "");
@@ -956,47 +1000,47 @@ const SCRIPT = `
         var six = digits.length === 6 ? digits : found ? found[1] + found[2] : digits.slice(0, 6);
         if (code.value !== six) code.value = six;
         signing.code = six;
+        ready();
       }
       code.addEventListener("input", tidy);
       code.addEventListener("paste", function () { setTimeout(tidy, 0); });
-      into.appendChild(code);
-    }
-    if (demoMode) {
-      var cell = el("div");
-      if (signing.challenge) codeField(cell);
-      row.appendChild(cell);
-    }
-    box.appendChild(el("div", "q", demoMode ? "Signature" : "Draw your signature"));
-    box.appendChild(pad());
-    if (!demoMode) {
-      var clear = el("button", "plain", "Clear");
-      clear.type = "button";
-      clear.addEventListener("click", function () { signing.strokes = []; draw(view); });
-      box.appendChild(clear);
-    }
-    if (signing.challenge && !demoMode) codeField(box);
-    if (signing.error) box.appendChild(el("p", "problems", signing.error));
-    var go = el("div", "go");
-    var back = el("button", "plain", "Change my answers");
-    back.type = "button";
-    back.addEventListener("click", function () { signing = null; draw(view); });
-    if (!view.sign.locked) go.appendChild(back);
-    if (signing.challenge) {
-      var again = el("button", "plain", "Send a new code");
-      again.type = "button";
-      again.addEventListener("click", sendCode);
-      go.appendChild(again);
-      var sign = el("button", "", "Sign");
+      code.addEventListener("keydown", function (event) { if (event.key === "Enter") signNow(); });
+      otp.appendChild(code);
+      go.appendChild(otp);
+      sign = el("button", "sign", "Sign");
       sign.type = "button";
       sign.addEventListener("click", signNow);
-      go.appendChild(sign);
     } else {
-      var send = el("button", "", "Email me a code");
-      send.type = "button";
-      send.addEventListener("click", sendCode);
-      go.appendChild(send);
+      sign = el("button", "sign", "Email me a code");
+      sign.type = "button";
+      sign.addEventListener("click", sendCode);
     }
+    var main = el("div", "row-go");
+    if (go.firstChild) main.appendChild(go.firstChild);
+    main.appendChild(sign);
+    go.appendChild(main);
+    if (signing.error) go.appendChild(el("p", "said-wrong", signing.error));
+    var links = el("div", "links");
+    if (!view.sign.locked) {
+      var back = el("button", "link", "Change my answers");
+      back.type = "button";
+      back.addEventListener("click", function () { signing = null; draw(view); });
+      links.appendChild(back);
+    }
+    if (signing.pdf) {
+      var pdf = el("button", "link", "Review PDF \u00b7 version " + signing.n);
+      pdf.type = "button";
+      pdf.addEventListener("click", function () { openUrl(signing.pdf); });
+      links.appendChild(pdf);
+    }
+    if (links.firstChild) go.appendChild(links);
     box.appendChild(go);
+    // Sign waits for the whole code, so a half-typed one is never sent.
+    function ready() {
+      if (signing && signing.challenge && sign) sign.disabled = signing.code.length !== 6;
+    }
+    signing.ready = ready;
+    ready();
     return box;
   }
   function draw(v) {

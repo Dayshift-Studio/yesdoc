@@ -24,13 +24,13 @@ import { cdpReader } from "@yesdoc/demo/src/brand-read.ts";
 import { judgeFromEnv } from "@yesdoc/demo/src/brand-judge.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import { ConvexHttpClient } from "convex/browser";
+import { ConvexClient, ConvexHttpClient } from "convex/browser";
 
 import { cloudKmsSealKey, codeSenderFromEnv, decideFromEnv, demoFromEnv, mailerFromEnv, pemSealKey, SigningService, type GcpCredentials, type SealKey } from "@yesdoc/core";
 import { createApp, type Assets } from "@yesdoc/demo/src/app.ts";
 import { plainReadMark, plainReaderFromEnv } from "@yesdoc/demo/src/plain-read.ts";
 
-import { ConvexStore, type ConvexCalls } from "./convex-store.ts";
+import { ConvexStore, oneRequest, type ConvexCalls } from "./convex-store.ts";
 
 export class SettingError extends Error {}
 
@@ -53,10 +53,7 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
   if (!sender && !demo)
     throw new SettingError("yesdoc has no way to send one-time codes. Set YESDOC_MAIL_FROM with YESDOC_RESEND_API_KEY or YESDOC_SMTP_URL, or YESDOC_DEMO_SHOW_CODE=1 to try it with codes on screen.");
 
-  const store = new ConvexStore(
-    calls ?? (new ConvexHttpClient(need("CONVEX_URL", "Set it to the Convex deployment's address.")) as unknown as ConvexCalls),
-    need("YESDOC_STORE_KEY", "Set it to the same value as on the Convex deployment."),
-  );
+  const store = new ConvexStore(calls ?? convexCalls(need("CONVEX_URL", "Set it to the Convex deployment's address.")), need("YESDOC_STORE_KEY", "Set it to the same value as on the Convex deployment."));
   const sealKey = sealKeyFrom(env, need);
   const timestamp = env.YESDOC_TIMESTAMP_URL?.trim() || DEFAULT_TIMESTAMP_URL;
   const timestampUrl = timestamp === "off" ? undefined : timestamp;
@@ -66,7 +63,7 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
   const mailer = mailerFromEnv(env);
   const from = env.YESDOC_MAIL_FROM?.trim();
   const reviewer = reviewerFrom(env.YESDOC_REVIEWER, businessKey);
-  return createApp({
+  const app = createApp({
     supportEmail: env.YESDOC_SUPPORT_EMAIL?.trim() || undefined,
     reviewer,
     appsChallenge: env.YESDOC_OPENAI_CHALLENGE?.trim() || undefined,
@@ -103,6 +100,22 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
     openSend: env.YESDOC_OPEN_SEND === "1" ? { sends: store.waitingSends() } : undefined,
     assets,
   });
+  // Each request reads a document's log and blobs from Convex once, however often the page asks.
+  return (req, res) => oneRequest(() => app(req, res));
+}
+
+/** Calls go over HTTP. A live draft's page waits on Convex's socket, opened the first time one waits. */
+function convexCalls(url: string): ConvexCalls {
+  const http = new ConvexHttpClient(url);
+  let socket: ConvexClient | undefined;
+  return {
+    query: (fn, args) => http.query(fn, args),
+    mutation: (fn, args) => http.mutation(fn, args),
+    onUpdate: (fn, args, then, failed) => {
+      socket ??= new ConvexClient(url, { unsavedChangesWarning: false });
+      return socket.onUpdate(fn, args, then, failed);
+    },
+  };
 }
 
 /** SSL.com's time-stamping service: free, and on Adobe's trust list. */

@@ -23,6 +23,7 @@
 // business set. The link holder can make the host send codes there, so
 // freezes and codes are capped per document per hour.
 
+import { inTurns } from "./in-turns.ts";
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -91,7 +92,7 @@ import * as notesView from "./notes-view.ts";
 import { privacyPage, supportPage, termsPage, trustPage } from "./legal.ts";
 import * as asksView from "./asks-view.ts";
 import { cents, docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, sampleDoc, sampleFields, type Fields } from "./draft-form.ts";
-import { escape, html, page, type PageOptions } from "./html.ts";
+import { escape, html, page, setStaticVersions, staticVersion, type PageOptions } from "./html.ts";
 import { letterHtml, letterText, plainLook, type Letter, type Look } from "./email.ts";
 import { completedLetter, type Signature } from "./completed-email.ts";
 import type { WaitingSends } from "./sends.ts";
@@ -184,6 +185,8 @@ const HOUR = 60 * 60 * 1000;
 /** How often a link holder may freeze a version or ask for a code, per document. */
 export const FREEZES_PER_HOUR = 20;
 export const CODES_PER_HOUR = 10;
+/** How long a live draft's page waits on one look for the draft to move, well under the function's 30 seconds. */
+export const LIVE_WAIT_MS = 12_000;
 const SIGN_IN_TRIES_PER_MINUTE = 10;
 /** A sign-in link works once, for this long. */
 const SIGN_IN_LINK_MS = 15 * 60 * 1000;
@@ -252,9 +255,11 @@ export const BINARY: Record<string, string> = {
   "martianmono.woff2": "font/woff2",
   "signature.woff2": "font/woff2",
   "newsreader.woff2": "font/woff2",
+  "newsreadersite.woff2": "font/woff2",
   "instrumentsans.woff2": "font/woff2",
   "og.png": "image/png",
   "storycloseplate.webp": "image/webp",
+  "storycloseplatesmall.webp": "image/webp",
   "storyinbox.webp": "image/webp",
   "storyleftfore.webp": "image/webp",
   "storyleftplate.webp": "image/webp",
@@ -361,6 +366,8 @@ export function createApp(options: AppOptions) {
     return { email: Buffer.from(kept[1]!, "base64url").toString(), at, doc: kept[3]!, challenge: kept[4]! };
   }
   const assets = options.assets;
+  // Pages link to each style and script by a hash of what it holds, so a browser keeps it until it changes.
+  if (assets) setStaticVersions(Object.fromEntries(Object.entries(assets.static).map(([name, text]) => [name, createHash("sha256").update(text).digest("hex").slice(0, 10)])));
   const verify = assets ? Promise.resolve(new Map(Object.entries(assets.verify))) : verifyModules();
   const failedSignIns: number[] = [];
   const proposals = options.proposals ?? memoryProposals();
@@ -373,13 +380,12 @@ export function createApp(options: AppOptions) {
   // long as nothing it was learned from changed: the same agreements sent, the same choices, the same drafts.
   const usualsSeen = new Map<string, { sig: string; at: number; usuals: Usual[] }>();
   async function usualsOf(owner: string, fresh = false): Promise<Usual[]> {
-    const ids = await docs.list(60, owner);
-    const prefs = await usualPrefs.list(owner);
+    const [ids, prefs] = await Promise.all([docs.list(60, owner), usualPrefs.list(owner)]);
     const tweaks = new Map<string, Draft["input"]>();
     const revs: string[] = [];
-    for (const pref of prefs) {
-      if (!pref.draftId || pref.forgotten) continue;
-      const draft = await drafts.get(pref.draftId);
+    const tweaked = prefs.filter((pref) => pref.draftId && !pref.forgotten);
+    const tweakDrafts = await inTurns(tweaked, (pref) => drafts.get(pref.draftId!));
+    for (const draft of tweakDrafts) {
       // Opened but not changed yet: still learned from what was sent.
       if (draft && draft.owner === owner && draft.rev > 1) {
         tweaks.set(draft.id, draft.input);
@@ -1248,6 +1254,21 @@ export function createApp(options: AppOptions) {
     const draft = await drafts.get(id);
     if (!draft) throw new HttpError(404, "There is no such draft.");
     return draft;
+  }
+  /** The draft's revision. Given the one the page shows (`since`), and where the store can, this waits
+   * until the draft moves past it, so the page redraws the moment an assistant edits, not on its next look. */
+  async function draftRev(ctx: Ctx, id: string) {
+    const since = Number(ctx.url.searchParams.get("since"));
+    let rev: number | undefined;
+    let waited = false;
+    if (drafts.waitForRev && Number.isSafeInteger(since) && since > 0) {
+      const gone = new AbortController();
+      ctx.res.once("close", () => gone.abort());
+      rev = await drafts.waitForRev(id, since, LIVE_WAIT_MS, gone.signal);
+      waited = true;
+    } else rev = drafts.rev ? await drafts.rev(id) : (await drafts.get(id))?.rev;
+    if (rev === undefined) throw new HttpError(404, "There is no such draft.");
+    return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(waited ? { rev, waited } : { rev }), { "Cache-Control": "no-store" });
   }
   async function livePageOfDraft(ctx: Ctx, id: string) {
     const draft = await draftOf(id);
@@ -2189,46 +2210,55 @@ export function createApp(options: AppOptions) {
     const needle = query.toLowerCase();
     const rows: views.ListRow[] = [];
     let broken = 0;
-    for (const docId of await docs.list(200, ctx.account!)) {
-      try {
-        const { doc, state } = await service.doc(docId);
-        if (needle) {
-          const hay = [
-            doc.title,
-            doc.to.name,
-            doc.form?.name ?? "",
-            ...doc.signers.flatMap((s) => [s.name, s.email]),
-          ]
-            .join(" ")
-            .toLowerCase();
-          if (!hay.includes(needle)) continue;
-        }
-        const expired = state.status !== "signed" && isExpired(doc, now());
-        const signedCount = state.status === "signed" ? doc.signers.length : (state.version?.signatures.length ?? 0);
-        const ready = state.status === "signed" ? [] : readyToSign(doc.signers, state.version);
-        const sequential = doc.signers.some((one) => (one.order ?? 1) > 1);
-        rows.push({
-          docId,
-          title: doc.title,
-          to: doc.to.name,
-          status: state.status,
-          rev: state.rev,
-          at: state.head.at,
-          change: Boolean(state.change),
-          ...(doc.expiresAt && state.status !== "signed" ? { expiresAt: doc.expiresAt, expired } : {}),
-          ...(doc.signers.length > 1 ? { signedCount, signerCount: doc.signers.length } : {}),
-          ...(sequential && ready.length && state.status !== "signed" && !expired ? { upNext: ready.map((one) => one.name).join(" & ") } : {}),
-        });
-      } catch (problem) {
+    // Everything on the page is read at once: the agreements (a few at a time), what waits, the drafts and the usuals.
+    const [read, waitingRaw, recentDrafts, usualsNow] = await Promise.all([
+      docs.list(200, ctx.account!).then((ids) =>
+        inTurns(ids, async (docId) => {
+          try {
+            return { docId, ...(await service.doc(docId)) };
+          } catch (problem) {
+            log(`Document ${docId} could not be read: ${(problem as Error)?.message ?? problem}`);
+            return undefined;
+          }
+        }),
+      ),
+      proposals.waiting(50, ctx.account!),
+      drafts.recent ? drafts.recent(ctx.account!, 20) : Promise.resolve([]),
+      usualsOf(ctx.account!),
+    ]);
+    for (const one of read) {
+      if (!one) {
         broken += 1;
-        log(`Document ${docId} could not be read: ${(problem as Error)?.message ?? problem}`);
+        continue;
       }
+      const { docId, doc, state } = one;
+      if (needle) {
+        const hay = [doc.title, doc.to.name, doc.form?.name ?? "", ...doc.signers.flatMap((s) => [s.name, s.email])].join(" ").toLowerCase();
+        if (!hay.includes(needle)) continue;
+      }
+      const expired = state.status !== "signed" && isExpired(doc, now());
+      const signedCount = state.status === "signed" ? doc.signers.length : (state.version?.signatures.length ?? 0);
+      const ready = state.status === "signed" ? [] : readyToSign(doc.signers, state.version);
+      const sequential = doc.signers.some((s) => (s.order ?? 1) > 1);
+      rows.push({
+        docId,
+        title: doc.title,
+        to: doc.to.name,
+        status: state.status,
+        rev: state.rev,
+        at: state.head.at,
+        change: Boolean(state.change),
+        ...(doc.expiresAt && state.status !== "signed" ? { expiresAt: doc.expiresAt, expired } : {}),
+        ...(doc.signers.length > 1 ? { signedCount, signerCount: doc.signers.length } : {}),
+        ...(sequential && ready.length && state.status !== "signed" && !expired ? { upNext: ready.map((s) => s.name).join(" & ") } : {}),
+      });
     }
-    const waiting = (await proposals.waiting(50, ctx.account!)).map((proposal) => ({ id: proposal.id, kind: KIND[proposal.kind], title: proposal.input.title, at: proposal.at }));
+    const waiting = waitingRaw.map((proposal) => ({ id: proposal.id, kind: KIND[proposal.kind], title: proposal.input.title, at: proposal.at }));
     const inProgress: views.DraftRow[] = [];
     if (drafts.recent) {
-      for (const draft of await drafts.recent(ctx.account!, 20)) {
-        const linked = draft.proposalId ? await proposals.get(draft.proposalId) : undefined;
+      const linkedOf = await inTurns(recentDrafts, (draft) => (draft.proposalId ? proposals.get(draft.proposalId) : Promise.resolve(undefined)));
+      for (const [i, draft] of recentDrafts.entries()) {
+        const linked = linkedOf[i];
         if (linked?.status === "sent") continue;
         if (linked?.status === "waiting" && matchesDraft(draft, linked)) continue;
         const hasContent = Boolean(draft.input.title?.trim() || draft.input.parts?.length || draft.chat?.length || draft.revises);
@@ -2244,7 +2274,7 @@ export function createApp(options: AppOptions) {
         if (inProgress.length >= 10) break;
       }
     }
-    show(ctx, 200, { title: "Agreements", side: "business", wide: true, body: views.businessList(rows, broken, waiting, ctx.url.searchParams.get("show") ?? "", { ...buildOptions, drafts: inProgress, usuals: (await usualsOf(ctx.account!)).map(usualRow), query }) });
+    show(ctx, 200, { title: "Agreements", side: "business", wide: true, body: views.businessList(rows, broken, waiting, ctx.url.searchParams.get("show") ?? "", { ...buildOptions, drafts: inProgress, usuals: usualsNow.map(usualRow), query }) });
   }
 
   async function accountPage(ctx: Ctx) {
@@ -2515,14 +2545,11 @@ export function createApp(options: AppOptions) {
     const ids = await docs.list(40, owner);
     const seen = new Set<string>();
     const layouts: { id: string; name: string; signerCount: number; maxPage: number; places: NonNullable<Doc["form"]>["places"] }[] = [];
-    for (const docId of ids) {
+    const read = await inTurns(ids, (docId) => service.doc(docId).then((one) => one.doc, () => undefined));
+    for (const [i, docId] of ids.entries()) {
       if (layouts.length >= 12) break;
-      let doc: Doc;
-      try {
-        doc = (await service.doc(docId)).doc;
-      } catch {
-        continue;
-      }
+      const doc = read[i];
+      if (!doc) continue;
       if (!doc.form?.places.length) continue;
       const name = (doc.form.name || doc.title).trim();
       const key = `${name.toLowerCase()}::${doc.signers.length}::${doc.form.places.length}`;
@@ -3287,6 +3314,8 @@ export function createApp(options: AppOptions) {
 
   const facts = () => ({ publicUrl, connectorUrl, openSend: Boolean(options.openSend), connector: connectorOn, demo: options.demo, sample: sampleDoc(today()) });
   const PUBLIC = { "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" };
+  /** Kept at Vercel's edge only, never by the browser; a response that sets a cookie is never kept. */
+  const EDGE = { "Vercel-CDN-Cache-Control": "max-age=300, stale-while-revalidate=86400" };
   const schemaFile = (assets ? Promise.resolve(assets.schema) : readFile(new URL(import.meta.resolve("@yesdoc/schema/yesdoc.schema.json")), "utf8")).then((text) =>
     JSON.stringify({ ...JSON.parse(text), $id: SCHEMA_ID }, null, 2),
   );
@@ -3591,15 +3620,17 @@ export function createApp(options: AppOptions) {
       if ((m = at("/brand/([0-9a-f]{64})\\.css"))) return serveBrand(ctx, m[1]!, "css");
       if ((m = at("/brand/([0-9a-f]{64})/(logo-on-stage|logo|icon|font|wordmark|wordmark-on-stage)"))) return serveBrand(ctx, m[1]!, m[2] as "logo" | "logo-on-stage" | "icon" | "font" | "wordmark" | "wordmark-on-stage");
       if ((m = at("/brand/([0-9a-f]{64})/choice/(\\d{1,2})"))) return serveBrand(ctx, m[1]!, Number(m[2]));
-      if (path === "/") return send(ctx, 200, "text/html; charset=utf-8", sitePage(facts()));
+      // The front page and its sample are the same for everyone, so Vercel's edge keeps
+      // them (browsers still ask each time). A deploy starts a fresh cache.
+      if (path === "/") return send(ctx, 200, "text/html; charset=utf-8", sitePage(facts()), EDGE);
       // The front page's sample agreement: the chat's own card, in a frame.
-      if (path === "/tour/card") return send(ctx, 200, "text/html; charset=utf-8", AGREEMENT_HTML, { "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'" });
+      if (path === "/tour/card") return send(ctx, 200, "text/html; charset=utf-8", AGREEMENT_HTML, { ...EDGE, "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'" });
       if (path === "/tour/pdf") {
         const bytes = await tourPdf(String(ctx.url.searchParams.get("d") ?? ""), today());
         if (!bytes) return send(ctx, 400, "text/plain; charset=utf-8", "This sample PDF could not be drawn.");
         return pdf(ctx, bytes, "Sample wedding photography booking, signed");
       }
-      if (path === "/tour/start") return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(tourStart(today())));
+      if (path === "/tour/start") return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(tourStart(today())), { "Vercel-CDN-Cache-Control": "max-age=300, stale-while-revalidate=600" });
       if (path === "/llms.txt") return send(ctx, 200, "text/plain; charset=utf-8", llmsTxt(facts()), PUBLIC);
       if (path === "/agents.md") return send(ctx, 200, "text/markdown; charset=utf-8", agentsMd(facts()), PUBLIC);
       if (path === "/robots.txt") return send(ctx, 200, "text/plain; charset=utf-8", robotsTxt(publicUrl), PUBLIC);
@@ -3652,7 +3683,9 @@ export function createApp(options: AppOptions) {
       if (path === "/favicon.ico") return redirect(ctx, "/static/icon.svg", { "Cache-Control": "public, max-age=604800" });
       if ((m = at("/static/([a-z-]+\\.[a-z]+)")) && STATIC[m[1]!]) {
         const body = assets ? assets.static[m[1]!]! : await readFile(new URL(`../public/${m[1]}`, import.meta.url));
-        return cached(STATIC[m[1]!]!, body, { "Cache-Control": "no-cache" });
+        // A versioned link names these exact bytes: kept for good. Any other is checked each time.
+        const versioned = Boolean(url.searchParams.get("v")) && url.searchParams.get("v") === staticVersion(m[1]!);
+        return cached(STATIC[m[1]!]!, body, { "Cache-Control": versioned ? "public, max-age=31536000, immutable" : "no-cache" });
       }
       if ((m = at("/static/verify/([a-z]+\\.js)"))) {
         const body = (await verify).get(m[1]!);
@@ -3747,10 +3780,7 @@ export function createApp(options: AppOptions) {
     if ((m = at(`/show/(${TOKEN})(\\.json)?`)) && method === "GET") return showScreen(ctx, m[1]!, Boolean(m[2]));
     if ((m = at(`/show/(${TOKEN})/heard`)) && method === "POST") return screenHeard(ctx, m[1]!);
     if ((m = at(`/live/(${DOC_ID})`)) && method === "GET") return livePageOfDraft(ctx, m[1]!);
-    if ((m = at(`/live/(${DOC_ID})/rev`)) && method === "GET") {
-      const draft = await draftOf(m[1]!);
-      return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ rev: draft.rev }));
-    }
+    if ((m = at(`/live/(${DOC_ID})/rev`)) && method === "GET") return draftRev(ctx, m[1]!);
     // A finished draft is sent from the page it was built on: proposing here does what the assistant's
     // propose_document would, then the proposal page sends it (asking for a code first if needed).
     if ((m = at(`/live/(${DOC_ID})/propose`)) && method === "POST") {

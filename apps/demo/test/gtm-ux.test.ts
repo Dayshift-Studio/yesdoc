@@ -880,7 +880,7 @@ test("signer-fillable PDF fields: interactive fields per signer, validation pres
   assert.match(sealedText, /55 Harbour Rd, Victoria/);
 });
 
-test("realtor pro signing: Form Studio page reorder/delete, /business deal search (?q=), and Type/Draw/Undo signature controls", async (t) => {
+test("realtor pro signing: Form Studio page reorder/delete, /business deal search (?q=), and the signature block", async (t) => {
   const { base, cookie, origin } = await start(t);
   const { sampleListingPdf } = await import("@yesdoc/core");
   const sampleBytes = await sampleListingPdf();
@@ -971,11 +971,9 @@ test("realtor pro signing: Form Studio page reorder/delete, /business deal searc
     body: new URLSearchParams({ n: "1", signer: "s1" }),
   });
   const signHtml = await (await fetch(`${base}${codeRes.headers.get("location")!}`)).text();
-  assert.match(signHtml, /data-pad-modes/);
-  assert.match(signHtml, /data-mode="type"/);
-  assert.match(signHtml, /data-style="script"/);
-  assert.match(signHtml, /data-style="italic"/);
-  assert.match(signHtml, /data-undo/);
+  // The signature is drawn on main's signature block (#187); typed-as-handwriting marks were left out.
+  assert.match(signHtml, /class="sig-block"/);
+  assert.doesNotMatch(signHtml, /data-pad-modes/);
 });
 
 test("realtor deal lifecycle: visual Form Studio revise & change orders, recent forms / clone, direct ?as= signer links, and in-progress PDF", async (t) => {
