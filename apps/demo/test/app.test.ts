@@ -259,7 +259,7 @@ test("the business sends and revises, the signer picks, signs and downloads", as
   step = await post(`/d/${docId}/sign`, { ...signing, code: lastCode() === "000000" ? "000001" : "000000" });
   assert.equal(step.status, 400);
   page = await step.text();
-  assert.match(page, /That code is not right\. 4 tries left/);
+  assert.match(page, /That code doesn(?:'|&#39;|&#x27;)t match\. 4 tries left/);
   assert.match(page, /value="Sam Rivera"/);
   step = await post(`/d/${docId}/sign`, { ...signing, mark: "", code: lastCode() });
   assert.match(await step.text(), /Draw your signature/);

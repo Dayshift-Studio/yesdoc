@@ -502,7 +502,7 @@ test("in a browser, a second signer reviews the first signer's frozen terms and 
   if (process.env.YESDOC_SHOT) await page.screenshot({ path: `${process.env.YESDOC_SHOT}/8-sign-in-the-card.png`, clip: { x: 0, y: 0, width: 720, height: 1500 } });
   await app.locator('input[name="code"]').fill("000000");
   await app.getByRole("button", { name: "Sign", exact: true }).click();
-  await app.getByText(/That code is not right/).waitFor();
+  await app.getByText(/That code doesn't match/).waitFor();
   const code = /^\s{4}(\d{6})$/m.exec(mailer.sent.findLast((mail: any) => mail.subject.includes("code"))!.text)![1]!;
   await app.locator('input[name="code"]').fill(code);
   await app.getByRole("button", { name: "Sign", exact: true }).click();

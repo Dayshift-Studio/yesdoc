@@ -138,7 +138,7 @@ export function tourCall(name: unknown, args: Record<string, unknown>, today: st
     case "card_send_code":
       return said("A code went to a•••@example.com.", { ok: true, challenge: "tour", sentTo: "a•••@example.com", demoCode: TOUR_CODE });
     case "card_sign": {
-      if (String(args.code ?? "").replace(/\s/g, "") !== TOUR_CODE) return said(`That code is not right. Here it is always ${TOUR_CODE}.`, { code: "code_wrong" }, true);
+      if (String(args.code ?? "").replace(/\s/g, "") !== TOUR_CODE) return said(`That code doesn't match. This example's code is ${TOUR_CODE}.`, { code: "code_wrong" }, true);
       const answers = clean(args.answers);
       let mark: Mark;
       try {
