@@ -339,7 +339,7 @@ button.plain { font-weight: 500; color: inherit; background: transparent; border
 .signing .go { margin-top: 22px; display: block; }
 .signing .otp { flex: 1; min-width: 0; }
 .signing .otp .said { display: flex; gap: 10px; align-items: baseline; font-size: 13px; color: var(--color-text-secondary, light-dark(#646a7a, #a5a49e)); margin-bottom: 6px; }
-.signing .otp input { --cell: 30px; width: calc(var(--cell) * 6); padding: 4px 0 6px calc((var(--cell) - 8px - 1ch) / 2); border: 0; border-radius: 0; outline: none; color: var(--hand); font: 500 21px/1.2 ui-monospace, "Geist Mono", "SF Mono", Menlo, monospace; letter-spacing: calc(var(--cell) - 1ch); background: repeating-linear-gradient(90deg, var(--color-border-secondary, light-dark(#b9b3a4, #5c5c55)) 0 calc(var(--cell) - 8px), transparent calc(var(--cell) - 8px) var(--cell)) 0 100% / 100% 1.5px no-repeat; }
+.signing .otp input { --cell: 30px; width: calc(var(--cell) * 6 + 16px); padding: 4px 0 6px calc((var(--cell) - 8px - 1ch) / 2); border: 0; border-radius: 0; outline: none; color: var(--hand); font: 500 21px/1.2 ui-monospace, "Geist Mono", "SF Mono", Menlo, monospace; letter-spacing: calc(var(--cell) - 1ch); background: repeating-linear-gradient(90deg, var(--color-border-secondary, light-dark(#b9b3a4, #5c5c55)) 0 calc(var(--cell) - 8px), transparent calc(var(--cell) - 8px) var(--cell)) 0 100% / calc(var(--cell) * 6 - 8px) 1.5px no-repeat; }
 .signing .otp input:focus { background-image: repeating-linear-gradient(90deg, var(--hand) 0 calc(var(--cell) - 8px), transparent calc(var(--cell) - 8px) var(--cell)); }
 .signing .row-go { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px 18px; }
 .signing .links { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 16px; }

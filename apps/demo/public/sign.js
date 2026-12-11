@@ -30,7 +30,7 @@ if (pad) {
     ink.lineWidth = 5;
     ink.lineCap = "round";
     ink.lineJoin = "round";
-    ink.strokeStyle = "#14233b";
+    ink.strokeStyle = getComputedStyle(pad).color || "#2433a0";
     for (const stroke of strokes) {
       ink.beginPath();
       if (stroke.length === 1) {
@@ -114,7 +114,7 @@ if (pad) {
 // Sending a fresh code or a signature can take a moment. A double tap
 // should make one request. Restore the controls when returning with Back.
 for (const form of document.querySelectorAll("#sign form")) {
-  const submit = form.querySelector("button:not([type=button])");
+  const submit = form.querySelector("button:not([type=button]):not([form])");
   if (!submit) continue;
   const label = submit.textContent;
   const action = form.getAttribute("action") || "";
@@ -141,7 +141,17 @@ for (const box of document.querySelectorAll("input[data-code]")) {
     const code = digits.length === 6 ? digits : found ? found[1] + found[2] : digits.slice(0, 6);
     if (box.value !== code) box.value = code;
     box.classList.toggle("complete", code.length === 6);
+    // Sign waits for the whole code, so a half-typed one is never sent.
+    if (sign) sign.disabled = code.length !== 6;
   };
+  const sign = box.form?.querySelector("button[data-sign]");
   box.addEventListener("input", tidy);
   box.addEventListener("paste", () => setTimeout(tidy, 0));
+  window.addEventListener("pageshow", tidy);
+  tidy();
+}
+
+// The date under the signature line, in the signer's own calendar.
+for (const day of document.querySelectorAll("[data-today]")) {
+  day.textContent = new Date().toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
 }

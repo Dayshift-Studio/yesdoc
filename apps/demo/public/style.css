@@ -929,15 +929,33 @@ fieldset.ask legend { font: 500 1rem var(--sans); padding: 0; margin-bottom: .4r
 .sign-here { margin-top: 3rem; padding-top: 1.6rem; border-top: 1px solid var(--ink); scroll-margin-top: 2rem; }
 .sign-here h2 { margin-top: 0; }
 .sign-pdf { color: var(--soft); }
-.pad-wrap { position: relative; }
-.pad { display: block; border: 1.5px dashed #c4c8d1; border-radius: 8px; background: #fafbfd linear-gradient(#cfd4de, #cfd4de) no-repeat 5% 78% / 90% 1px; aspect-ratio: 10 / 2.6; transition: border-color .15s, background-color .15s; }
-.pad:hover { border-color: #9ba1b0; }
-.pad.drawn { border-style: solid; border-color: var(--ink); background-color: #fff; }
-.pad:focus-visible { outline: 3px solid var(--hand); outline-offset: 2px; }
-.pad-hint { position: absolute; left: 50%; top: 52%; transform: translate(-50%, -50%); font: 400 .9rem var(--sans); color: var(--faint); pointer-events: none; transition: opacity .15s; }
+/* The signature block: the promise, the signature on its line, name and date under it, the code and one Sign. */
+.sig-block { max-width: 34rem; }
+.sig-block .agree { margin: 0 0 .6rem; padding: 0; background: none; border-radius: 0; font: 400 1.05rem/1.5 var(--serif, Georgia, serif); }
+.sig-block .agree input { margin-top: .3rem; }
+.pad-wrap { position: relative; color: var(--hand); background: linear-gradient(var(--ink), var(--ink)) no-repeat 0 78% / 100% 1px; }
+.pad { display: block; width: 100%; aspect-ratio: 10 / 3; touch-action: none; cursor: crosshair; color: var(--hand); border: 0; background: none; }
+.pad:focus-visible { outline: 2px solid var(--hand); outline-offset: 4px; border-radius: 4px; }
+.pad-x { position: absolute; left: .1rem; top: calc(78% - 1.7rem); font: 300 1.4rem/1 var(--serif, Georgia, serif); color: var(--soft); pointer-events: none; }
+.pad-hint { position: absolute; left: 2rem; top: calc(78% - 1.55rem); font: 400 .85rem var(--sans); color: var(--faint); pointer-events: none; transition: opacity .2s; }
 .pad.drawn + .pad-hint { opacity: 0; }
-.pad-actions { margin: .35rem 0 0; min-height: 1.4rem; }
-.agree { background: var(--hand-wash); border-radius: 8px; font-family: var(--sans); font-weight: 500; }
+.pad-clear { position: absolute; right: 0; top: calc(78% - 1.6rem); font-size: .8rem; }
+.sig-under { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin-top: calc(-6.6% + .3rem); position: relative; }
+.sig-under input { flex: 1; min-width: 0; padding: .1rem 0; border: 0; border-bottom: 1px dashed transparent; border-radius: 0; background: transparent; color: var(--hand); font: 400 1.05rem/1.4 var(--serif, Georgia, serif); box-shadow: none; }
+.sig-under input:hover, .sig-under input:focus { border-bottom-color: var(--line); outline: none; }
+.sig-under input::placeholder { color: var(--faint); }
+.sig-date { font: .85rem var(--sans); color: var(--soft); white-space: nowrap; }
+.sig-code { margin-top: 1.6rem; }
+.paper .sign-here .code-said, .paper .sign-here .code-demo { font-size: .85rem; color: var(--soft); margin: 0 0 .35rem; }
+.code-said .link { margin-left: .4rem; font-size: inherit; }
+.paper .sign-here .code-demo .code { font: 600 .95rem ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .06em; color: var(--ink); }
+.sig-go { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 1rem 1.4rem; margin-top: .3rem; }
+.sig-go button[data-sign] { margin-left: auto; min-width: 9rem; border-radius: 999px; padding: .8rem 1.6rem; font-size: 1rem; }
+input.code-box.cells { --cell: 2.1rem; --gap: .55rem; flex: none; width: calc(var(--cell) * 6 + 1rem); padding: .2rem 0 .4rem calc((var(--cell) - var(--gap) - 1ch) / 2); border: 0; border-radius: 0; box-shadow: none; text-align: left; color: var(--hand); font: 500 1.45rem/1.2 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: calc(var(--cell) - 1ch); background: repeating-linear-gradient(90deg, #b9bdc7 0 calc(var(--cell) - var(--gap)), transparent calc(var(--cell) - var(--gap)) var(--cell)) 0 100% / calc(var(--cell) * 6 - var(--gap)) 1.5px no-repeat; }
+input.code-box.cells:focus { outline: none; background-image: repeating-linear-gradient(90deg, var(--hand) 0 calc(var(--cell) - var(--gap)), transparent calc(var(--cell) - var(--gap)) var(--cell)); }
+input.code-box.cells.complete { border: 0; }
+.sig-block .remember { margin-top: 1.2rem; font-size: .85rem; color: var(--soft); }
+@media (max-width: 520px) { .sig-go button[data-sign] { flex: 1 1 100%; } }
 .code-field input { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
 
 /* Signed: signature blocks at the end. */
