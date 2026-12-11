@@ -54,6 +54,8 @@ import {
   money,
   nextSays,
   standingSays,
+  methodSays,
+  type PaymentMethod,
   stillToSign,
   readyToSign,
   isExpired,
@@ -1909,6 +1911,68 @@ export function createApp(options: AppOptions) {
     }
   }
 
+  /** The business records money on a step of the signed schedule, or money
+   * given back, and the client is emailed with the sealed receipt. The page
+   * form and the business's agent both come here. */
+  async function recordStepMoney(
+    docId: string,
+    stepId: string,
+    how: "paid" | "refund",
+    input: { amountCents?: number; method: PaymentMethod; paidOn?: string; reference?: string; note?: string; heldBy?: string },
+  ): Promise<{ p: number; leftCents?: number; settled?: boolean; mailed: boolean; receipt?: string; standing: string }> {
+    const { doc } = await service.doc(docId);
+    const before = (await service.obligations(docId))?.steps.find((one) => one.id === stepId);
+    const text = before?.text ?? stepId;
+    if (how === "refund") {
+      const done = await service.refundStep(docId, stepId, { amountCents: input.amountCents ?? 0, method: input.method, paidOn: input.paidOn, reference: input.reference, note: input.note });
+      const mailed = await mailBill(doc, docId, `Refund on ${text}`, [`recorded a refund of ${money(input.amountCents ?? 0, doc.currency)} on "${text}" under "${doc.title}"${methodSays(input.method) ? `, by ${methodSays(input.method)}` : ""}.`, input.note ?? ""]);
+      const after = (await service.obligations(docId))?.steps.find((one) => one.id === stepId);
+      return { p: done.p, mailed, standing: after ? standingSays(after, doc.currency, doc.from.name) : "" };
+    }
+    const done = await service.payStep(docId, stepId, input);
+    const due = await service.obligations(docId);
+    const after = due?.steps.find((one) => one.id === stepId);
+    const amount = after?.payments?.at(-1)?.amountCents ?? input.amountCents ?? 0;
+    const receipt = `${linkOf(docId)}/receipt/${done.p}.pdf`;
+    const held = input.method === "trust";
+    const mailed = await mailBill(
+      doc,
+      docId,
+      held ? `${text} held in trust` : `${text}: ${money(amount, doc.currency)} received`,
+      [
+        held
+          ? `recorded that ${money(amount, doc.currency)} for "${text}" is held in trust by ${input.heldBy}.`
+          : `recorded your ${methodSays(input.method) ? `${methodSays(input.method)} of ` : "payment of "}${money(amount, doc.currency)} for "${text}" under "${doc.title}".`,
+        done.leftCents ? `${money(done.leftCents, doc.currency)} is still to pay on it.` : "",
+        due?.next ? `Next: ${nextSays(due.next, doc.currency)}` : "",
+        `Your sealed receipt: ${receipt}`,
+      ],
+      "It is on the agreement's own link, beside the line it pays:",
+    );
+    return { p: done.p, leftCents: done.leftCents, settled: done.settled, mailed, receipt, standing: after ? standingSays(after, doc.currency, doc.from.name) : "" };
+  }
+
+  async function payStepForm(ctx: Ctx, docId: string, stepId: string, how: "paid" | "refund") {
+    const body = await form(ctx);
+    const said = (name: string) => (body.get(name) ?? "").trim();
+    try {
+      const amount = said("amount");
+      const method = said("method") as PaymentMethod;
+      await recordStepMoney(docId, stepId, how, {
+        ...(amount ? { amountCents: cents(amount, "Amount") } : {}),
+        method,
+        ...(said("paidOn") ? { paidOn: said("paidOn") } : {}),
+        ...(said("reference") ? { reference: said("reference") } : {}),
+        ...(said("note") ? { note: said("note") } : {}),
+        ...(method === "trust" && said("heldBy") ? { heldBy: said("heldBy") } : {}),
+      });
+      redirect(ctx, `/business/d/${docId}?did=${how === "paid" ? "step-paid" : "step-refunded"}#due`);
+    } catch (problem) {
+      if (!(problem instanceof YesdocError) && !(problem instanceof FormError)) throw problem;
+      return businessDoc(ctx, docId, { error: problem.message }, 400);
+    }
+  }
+
   /** The reader asks for a private link to give their assistant. */
   async function notesStart(ctx: Ctx, docId: string) {
     await form(ctx);
@@ -2043,6 +2107,9 @@ export function createApp(options: AppOptions) {
             return { kind: "invoice voided", at: node.at, invoice: node.i, note: node.note };
           case "paid":
             return { kind: "payment received", at: node.at, invoice: node.i, amountCents: node.amountCents };
+          case "step-paid":
+          case "step-refunded":
+            return { kind: node.kind === "step-paid" ? "payment" : "refund", at: node.at, step: node.step, amountCents: node.amountCents, method: node.method, vouchedBy: node.source === "stripe" ? "payment processor" : "business", ...(node.sealed ? { receipt: `${linkOf(docId)}/receipt/${node.p}.pdf` } : {}) };
           default:
             return { kind: node.kind, at: node.at, revision: node.rev, ...(node.note && node.kind === "revised" ? { note: node.note } : {}) };
         }
@@ -2085,9 +2152,28 @@ export function createApp(options: AppOptions) {
       ...(due
         ? {
             schedule: {
-              about: "Where each step of the signed schedule stands today. Payments are settled by what the business recorded as received, in order; other steps are done when the business says so.",
+              about: `Where each step of the signed schedule stands today, as the page shows it on each line. Money belongs to a step. Each payment says how it came and who vouches for it: "business" means ${doc.from.name} recorded it (an e-Transfer, cheque, cash or wire); "payment processor" means the processor confirmed it. Money held in trust (method "trust") satisfies the step but is held by heldBy, not paid to the business. Other steps are done when the business says so.`,
               ...(due.next ? { next: nextSays(due.next, doc.currency) } : { next: "Everything in the schedule is done." }),
-              steps: due.steps.map((step) => ({ ...step, standing: standingSays(step, doc.currency) })),
+              ...(due.owedBackCents ? { owedBackCents: due.owedBackCents } : {}),
+              steps: due.steps.map(({ payments, ...step }) => ({
+                ...step,
+                standing: standingSays({ ...step, ...(payments ? { payments } : {}) }, doc.currency, doc.from.name),
+                ...(payments
+                  ? {
+                      payments: payments.map((one) => ({
+                        kind: one.kind,
+                        amountCents: one.amountCents,
+                        method: one.method,
+                        paidOn: one.paidOn,
+                        vouchedBy: one.source === "stripe" ? "payment processor" : "business",
+                        ...(one.reference ? { reference: one.reference } : {}),
+                        ...(one.heldBy ? { heldBy: one.heldBy } : {}),
+                        ...(one.note ? { note: one.note } : {}),
+                        ...(one.sealed ? { receipt: `${linkOf(docId)}/receipt/${one.p}.pdf` } : {}),
+                      })),
+                    }
+                  : {}),
+              })),
             },
           }
         : {}),
@@ -2426,6 +2512,8 @@ export function createApp(options: AppOptions) {
     "invoiced-mailed": { ok: "Invoice sent. The client was emailed that there is an invoice." },
     "invoiced-unmailed": { error: "The invoice is live on the same link, but the email about it could not be sent." },
     paid: { ok: "Payment recorded. The invoice is paid in full, and the link shows the sealed receipt." },
+    "step-paid": { ok: "Payment recorded. Your client sees it on the line, with a sealed receipt, and was emailed." },
+    "step-refunded": { ok: "Refund recorded. Your client sees it on the line." },
     "part-paid": { ok: "Payment recorded. The link shows the sealed receipt and what is still owing." },
     voided: { ok: "Invoice voided. Its amount can be invoiced again." },
     mailed: { ok: "The signer was emailed their link." },
@@ -2784,6 +2872,7 @@ export function createApp(options: AppOptions) {
     },
     brand: brandFromAgent,
     answerAsk,
+    recordPayment: recordStepMoney,
     publicUrl, now, fetch: options.fetch, read: (docId, since) => dataOf(docId, since, true), tried: (docId, answers) => readerNotes.tried(docId, answers, "sender") });
 
   const MCP_CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Content-Type, Authorization, MCP-Protocol-Version", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Expose-Headers": "WWW-Authenticate" };
@@ -3011,6 +3100,7 @@ export function createApp(options: AppOptions) {
     const formHref = hasForm ? (state.signed ? `/d/${docId}/signed/${state.signed.n}.pdf` : `/d/${docId}/form.pdf`) : undefined;
     const signedIds = state.status === "frozen" ? state.version?.signatures.map((one) => one.signer) : undefined;
     const scripts = [...(plain.on ? ["/static/plain-read.js"] : []), ...(hasForm ? ["/static/form.js"] : [])];
+    const due = await service.obligations(docId);
     show(ctx, status, {
       title: draft.title,
       side: "business",
@@ -3024,7 +3114,7 @@ export function createApp(options: AppOptions) {
         amount,
         signedTotal,
         expired: isExpired(draft, now()),
-        due: await service.obligations(docId),
+        due,
         lines,
         check,
         mails: Boolean(options.links),
@@ -3037,7 +3127,7 @@ export function createApp(options: AppOptions) {
           changeOpen: Boolean(state.change),
         }),
         ...(plain.on ? { plainRead: `/d/${docId}/plain-read.json` } : {}),
-        agreement: views.businessAgreement(draft, { shown, frozen, formHref, signed: Boolean(state.signed), signedIds }),
+        agreement: views.businessAgreement(draft, { shown, frozen, formHref, signed: Boolean(state.signed), signedIds, ...(due ? { due } : {}) }),
         ...said,
       }),
     });
@@ -3926,6 +4016,7 @@ export function createApp(options: AppOptions) {
         return redirect(ctx, `/business/d/${m[1]}?did=withdrawn`);
       }
       if ((m = at(`/business/d/(${DOC_ID})/step/([A-Za-z0-9._-]{1,64})/(done|reopen)`)) && method === "POST") return markStep(ctx, m[1]!, m[2]!, m[3] as "done" | "reopen");
+      if ((m = at(`/business/d/(${DOC_ID})/step/([A-Za-z0-9._-]{1,64})/(paid|refund)`)) && method === "POST") return payStepForm(ctx, m[1]!, m[2]!, m[3] as "paid" | "refund");
       if ((m = at(`/business/d/(${DOC_ID})/invoice`)) && method === "POST") return billStep(ctx, m[1]!, "invoice");
       if ((m = at(`/business/d/(${DOC_ID})/invoice/(\\d{1,6})/(paid|void)`)) && method === "POST") return billStep(ctx, m[1]!, m[3] as "paid" | "void", Number(m[2]));
       if ((m = at(`/business/d/(${DOC_ID})/send`)) && method === "POST") {

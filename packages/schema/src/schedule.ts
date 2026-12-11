@@ -39,8 +39,11 @@ function dueOf(due: Due, doc: Doc, answers: Answers, signedOn?: string): { date?
 
 /** Works out each step's amount and date. `totalCents` is the document's
  * total for these answers. `signedOn` (YYYY-MM-DD) is known once signed. */
-export function settleSchedule(part: SchedulePart, doc: Doc, totalCents: number, answers: Answers = {}, signedOn?: string): SettledStep[] {
-  const amount = (step: Step) => (step.percent !== undefined ? Math.floor((totalCents * step.percent + 5000) / 10000) : step.cents);
+/** `fixed` holds amounts that no longer move, by step id: a step that was
+ * paid in full keeps what was paid, even when a change order moves the
+ * total. What the total gains or loses then falls to the "rest" step. */
+export function settleSchedule(part: SchedulePart, doc: Doc, totalCents: number, answers: Answers = {}, signedOn?: string, fixed: Record<string, number> = {}): SettledStep[] {
+  const amount = (step: Step) => (fixed[step.id] !== undefined && !step.rest ? fixed[step.id] : step.percent !== undefined ? Math.floor((totalCents * step.percent + 5000) / 10000) : step.cents);
   const set = part.steps.reduce((sum, step) => sum + (amount(step) ?? 0), 0);
   return part.steps.map((step) => {
     const cents = step.rest ? Math.max(0, totalCents - set) : amount(step);

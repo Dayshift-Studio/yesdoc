@@ -302,3 +302,34 @@ test("the business's agent sees what clients asked and answers on the person's w
   assert.ok(JSON.stringify(record).includes('"agent"'), "the record names the agent's step");
   assert.equal((await business("list_documents")).structuredContent.documents.find((one: any) => one.documentId === id).asksWaiting, undefined);
 });
+
+test("the business's agent records an e-Transfer on a payment line, on the person's word, and both agents read the line as paid and who vouches for it", async (t) => {
+  const { service, rpc, tool, mailer, send } = await start(t);
+  const business = async (name: string, args: unknown = {}) => (await rpc("tools/call", { name, arguments: args }, "/mcp", { authorization: `Bearer ${CONNECTOR_KEY}` })).body.result;
+  const booking: DocInput = {
+    ...doc(),
+    parts: [
+      { kind: "lines", id: "work", items: [{ id: "shoot", text: "Shoot", qty: 1, unitCents: 200000 }] },
+      { kind: "schedule", id: "payments", steps: [{ id: "deposit", text: "Deposit", percent: 5000, due: { afterSigning: 0 } }, { id: "balance", text: "Balance", rest: true, due: { afterSigning: 30 } }] },
+    ],
+  };
+  const id = await send(booking);
+  await service.freeze(id, (await service.state(id)).rev, {});
+  const request = await service.requestCode(id, 1);
+  const code = /\b(\d{6})\b/.exec(mailer.sent.at(-1)!.text)![1]!;
+  await service.sign(id, { challengeId: request.challengeId, code, typedName: booking.signers[0]!.name, mark: [[[10, 10], [200, 120]]], agree: true });
+
+  assert.equal((await business("record_payment", { documentId: id, step: "deposit", method: "venmo" })).isError, true);
+  assert.equal((await business("record_payment", { documentId: id, step: "deposit", method: "trust" })).isError, true);
+  const done = await business("record_payment", { documentId: id, step: "deposit", method: "e-transfer", reference: "CA77" });
+  assert.equal(done.isError, undefined, done.content[0].text);
+  assert.match(done.content[0].text, /The line now reads: Paid 2026-12-01 by e-Transfer, recorded by /);
+  assert.match(done.content[0].text, /sealed receipt/);
+  assert.match(mailer.sent.at(-1)!.text, /recorded your e-Transfer of /);
+
+  const got = await business("get_document", { documentId: id });
+  const deposit = got.structuredContent.schedule.steps.find((one: any) => one.id === "deposit");
+  assert.deepEqual([deposit.status, deposit.payments[0].vouchedBy, deposit.payments[0].reference], ["paid", "business", "CA77"]);
+  const read = await tool("read_agreement", { link: `/d/${id}` });
+  assert.match(JSON.stringify(read.structuredContent), /recorded by/);
+});

@@ -58,7 +58,12 @@
 //                                      no, or what it did about it
 //
 // A signed schedule is followed on the same link. Payment steps are settled
-// by the payments recorded; any other step is done when the business says so.
+// by the money on them; any other step is done when the business says so.
+//
+//   payStep        "step.paid"         money on a step: recorded by the business
+//                                      (e-Transfer, cheque, cash, held in trust)
+//                                      or confirmed by the payment processor
+//   refundStep     "step.refunded"     money given back on a step
 //
 //   markStep       "step.done"         the business says a step is done
 //   reopenStep     "step.reopened"     the business takes that back
@@ -88,7 +93,7 @@ import { recordOf, type AgreementRecord } from "./record.ts";
 import { changes, check, hasUnseen, unhide, checkAnswers, type Answers, type Change, type Doc, type Problem } from "@yesdoc/schema";
 
 import { money, PickError, type Draft } from "./model.ts";
-import { obligations, type Obligations } from "./obligations.ts";
+import { methodSays, obligations, PAYMENT_METHODS, type Obligations, type PaymentMethod, type StepPayment } from "./obligations.ts";
 import { answersOf, draftToDoc, freezeDoc, previewDoc, type FrozenDoc, type ShownDoc } from "./parts.ts";
 import { pdfLook } from "./brand.ts";
 import { addSignaturePage, checkMark, drawStatement, drawVersion, type Mark, type PlainReadFact, type StatementFacts } from "./pdf.ts";
@@ -137,7 +142,9 @@ export type DocNode =
   | { kind: "invoice"; seq: number; at: string; i: number; amountCents: number; sealed: string }
   | { kind: "voided"; seq: number; at: string; i: number; note: string }
   /** A payment the business recorded on invoice i. */
-  | { kind: "paid"; seq: number; at: string; i: number; p: number; amountCents: number; sealed: string };
+  | { kind: "paid"; seq: number; at: string; i: number; p: number; amountCents: number; sealed: string }
+  /** Money on a step of the schedule, or given back on one. */
+  | { kind: "step-paid" | "step-refunded"; seq: number; at: string; p: number; step: string; amountCents: number; method: PaymentMethod; source: "recorded" | "stripe"; sealed?: string };
 
 /** An invoice under a signed document. */
 export type Invoice = {
@@ -220,6 +227,8 @@ export type DocState = {
   asks: Ask[];
   /** Steps of the schedule the business marked done, by step id. */
   done: Record<string, { at: string; note?: string }>;
+  /** Money on steps of the schedule, and money given back, oldest first. */
+  stepPayments: StepPayment[];
   head: LogLine;
 };
 
@@ -481,9 +490,101 @@ export class SigningService {
       signedOn: first.slice(0, 10),
       today: this.now().toISOString().slice(0, 10),
       paidCents: state.paidCents,
+      payments: state.stepPayments,
       done: state.done,
       shown: (partId) => kept.has(partId),
     });
+  }
+
+  /** Money on a step of the signed schedule. The business records money that
+   * came outside the payment processor (an e-Transfer, a cheque, cash, or a
+   * deposit held in trust); `source: "stripe"` is for the processor's own
+   * confirmation. By default it is all that is left on the step. A step paid
+   * in full keeps that amount from then on. A sealed receipt is made for both
+   * sides. */
+  async payStep(
+    docId: string,
+    stepId: string,
+    input: { amountCents?: number; method: PaymentMethod; paidOn?: string; reference?: string; note?: string; heldBy?: string; source?: "recorded" | "stripe" },
+  ): Promise<{ p: number; sealed: string; leftCents: number; settled: boolean }> {
+    const state = await this.state(docId);
+    if (!state.signed) throw new YesdocError("not_signed", "This agreement is not signed yet. Payments are recorded on a signed schedule.");
+    const step = (await this.obligations(docId))?.steps.find((one) => one.id === stepId);
+    if (!step) throw new YesdocError("not_found", `The signed agreement has no step "${stepId}".`);
+    if (step.cents === undefined || step.leftCents === undefined) throw new YesdocError("not_payment", `"${step.text}" is not a payment. Mark it done instead.`);
+    if (step.status === "refunded") throw new YesdocError("refunded", `"${step.text}" was refunded.`);
+    if (step.leftCents === 0) throw new YesdocError("paid", `"${step.text}" is already paid in full.`);
+    if (!PAYMENT_METHODS.includes(input.method)) throw new YesdocError("bad_method", `Say how it was paid: one of ${PAYMENT_METHODS.join(", ")}.`);
+    const amountCents = input.amountCents === undefined ? step.leftCents : cents(input.amountCents, "The payment");
+    const signed = await this.version(docId, state.signed.n);
+    if (amountCents > step.leftCents)
+      throw new YesdocError("over_step", `Only ${money(step.leftCents, signed.currency)} is left to pay on "${step.text}".`, { leftCents: step.leftCents });
+    const now = this.now();
+    const paidOn = input.paidOn ?? now.toISOString().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(paidOn) || Number.isNaN(Date.parse(paidOn))) throw new YesdocError("bad_date", "Give the day it was paid as YYYY-MM-DD.");
+    if (paidOn > now.toISOString().slice(0, 10)) throw new YesdocError("bad_date", "The day it was paid can't be in the future.");
+    const heldBy = input.method === "trust" ? oneLine(input.heldBy) : undefined;
+    if (input.method === "trust" && !heldBy) throw new YesdocError("held_by", "Say who holds the money in trust, such as the brokerage or the law firm.");
+    const reference = oneLine(input.reference)?.slice(0, 80);
+    const note = oneLine(input.note);
+    const source = input.source ?? "recorded";
+    const paidCents = (step.paidCents ?? 0) + (step.heldCents ?? 0) + amountCents;
+    const leftCents = step.leftCents - amountCents;
+    const p = state.payments + 1;
+    const due = await this.obligations(docId);
+    const received = (due?.steps ?? []).reduce((total, one) => total + (one.paidCents ?? 0) + (one.heldCents ?? 0), 0) + state.paidCents + amountCents;
+    const sealed = await this.seal(state, signed, now, {
+      kind: "receipt",
+      i: 0,
+      at: now.toISOString(),
+      amountCents,
+      note,
+      step: { text: step.text, cents: step.cents, paidCents, method: methodSays(input.method), paidOn, source, ...(reference ? { reference } : {}), ...(heldBy ? { heldBy } : {}) },
+      ...(signed.taxCents > 0 ? { tax: { label: signed.taxLabel ?? "Tax", cents: signed.taxCents, ...(signed.taxNumber ? { number: signed.taxNumber } : {}) } } : {}),
+      invoicedCents: state.invoicedCents,
+      paidCents: received,
+    }, signed.parts.some((part) => part.kind === "lines"));
+    await this.append(
+      state,
+      "step.paid",
+      {
+        step: stepId,
+        p,
+        amountCents,
+        method: input.method,
+        source,
+        paidOn,
+        sealed,
+        ...(reference ? { reference } : {}),
+        ...(note ? { note } : {}),
+        ...(heldBy ? { heldBy } : {}),
+        ...(leftCents === 0 ? { settles: step.cents } : {}),
+      },
+      now,
+      { seal: { sha256: sealed, docId, n: state.signed.n, sealedAt: now.toISOString() } },
+    );
+    return { p, sealed, leftCents, settled: leftCents === 0 };
+  }
+
+  /** Money given back on a step: by the business, outside the payment
+   * processor, or confirmed by it. It can't be more than was paid on it. */
+  async refundStep(docId: string, stepId: string, input: { amountCents: number; method: PaymentMethod; paidOn?: string; reference?: string; note?: string; source?: "recorded" | "stripe" }): Promise<{ p: number }> {
+    const state = await this.state(docId);
+    const step = (await this.obligations(docId))?.steps.find((one) => one.id === stepId);
+    if (!step || step.cents === undefined) throw new YesdocError("not_found", `The signed agreement has no payment step "${stepId}".`);
+    if (!PAYMENT_METHODS.includes(input.method)) throw new YesdocError("bad_method", `Say how it was given back: one of ${PAYMENT_METHODS.join(", ")}.`);
+    const amountCents = cents(input.amountCents, "The refund");
+    const paid = (step.paidCents ?? 0) + (step.heldCents ?? 0) - (step.refundedCents ?? 0);
+    const signed = await this.version(docId, state.signed!.n);
+    if (amountCents > paid) throw new YesdocError("over_refund", `Only ${money(paid, signed.currency)} was paid on "${step.text}".`, { paidCents: paid });
+    const now = this.now();
+    const paidOn = input.paidOn ?? now.toISOString().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(paidOn) || Number.isNaN(Date.parse(paidOn))) throw new YesdocError("bad_date", "Give the day it was given back as YYYY-MM-DD.");
+    const reference = oneLine(input.reference)?.slice(0, 80);
+    const note = oneLine(input.note);
+    const p = state.payments + 1;
+    await this.append(state, "step.refunded", { step: stepId, p, amountCents, method: input.method, source: input.source ?? "recorded", paidOn, ...(reference ? { reference } : {}), ...(note ? { note } : {}) }, now);
+    return { p };
   }
 
   /** The business says a step of the signed schedule is done. Payment steps
@@ -492,7 +593,7 @@ export class SigningService {
     const state = await this.state(docId);
     const step = (await this.obligations(docId))?.steps.find((one) => one.id === stepId);
     if (!step) throw new YesdocError("not_found", `The signed document has no step "${stepId}".`);
-    if (step.cents !== undefined) throw new YesdocError("is_payment", "This step is a payment. Record the payment on an invoice and it is settled.");
+    if (step.cents !== undefined) throw new YesdocError("is_payment", "This step is a payment. Record the payment on it and it is settled.");
     if (step.status === "done") throw new YesdocError("step_done", "That step is already marked done.");
     const said = oneLine(note);
     await this.append(state, "step.done", { step: stepId, ...(said ? { note: said } : {}) });
@@ -609,9 +710,9 @@ export class SigningService {
     const found =
       kind === "invoice"
         ? state.invoices.find((invoice) => invoice.i === number)
-        : state.invoices.flatMap((invoice) => invoice.payments).find((payment) => payment.p === number);
+        : (state.invoices.flatMap((invoice) => invoice.payments).find((payment) => payment.p === number) ?? state.stepPayments.find((payment) => payment.p === number && payment.sealed));
     if (!found) throw new YesdocError("not_found", `No ${kind} ${number} of ${docId}`);
-    return this.blob(found.sealed);
+    return this.blob(found.sealed!);
   }
 
   /** Where the document stands, worked out from its log. */
@@ -1069,7 +1170,7 @@ export class SigningService {
     state: DocState,
     version: FrozenDoc,
     now: Date,
-    facts: Pick<StatementFacts, "kind" | "i" | "at" | "amountCents" | "due" | "note" | "invoice" | "invoicedCents" | "paidCents">,
+    facts: Pick<StatementFacts, "kind" | "i" | "at" | "amountCents" | "due" | "note" | "invoice" | "step" | "tax" | "invoicedCents" | "paidCents">,
     priced: boolean,
   ): Promise<string> {
     const signed = state.signed!;
@@ -1085,7 +1186,7 @@ export class SigningService {
       sealedBy: this.sealedBy,
       verifyUrl: this.verifyUrl,
     });
-    const what = facts.kind === "invoice" ? `invoice ${facts.i}` : `receipt for invoice ${facts.i}`;
+    const what = facts.kind === "invoice" ? `invoice ${facts.i}` : facts.step ? `receipt for ${facts.step.text}` : `receipt for invoice ${facts.i}`;
     const sealed = await saveSealedPdf(doc, await this.sealKey.identity(), { name: this.sealedBy, reason: `${version.title}, ${what}`, signingTime: now, timestampUrl: this.timestampUrl });
     return this.store.putBlob(sealed);
   }
@@ -1255,7 +1356,7 @@ export function fold(docId: string, lines: LogLine[]): DocState {
   for (const line of lines) {
     const d = line.data;
     if (line.kind === "sent") {
-      state = { docId, status: "open", rev: 1, draft: d.draft as string, lastRev: 1, lastN: 0, codes: 0, codeFor: {}, changes: 0, invoices: [], invoicedCents: 0, paidCents: 0, payments: 0, nodes: [], asks: [], done: {} };
+      state = { docId, status: "open", rev: 1, draft: d.draft as string, lastRev: 1, lastN: 0, codes: 0, codeFor: {}, changes: 0, invoices: [], invoicedCents: 0, paidCents: 0, payments: 0, nodes: [], asks: [], done: {}, stepPayments: [] };
       drafts.set(1, state.draft);
       state.nodes.push({ kind: "sent", seq: line.seq, at: line.at, rev: 1, ...(d.note ? { note: d.note as string } : {}) });
       continue;
@@ -1322,6 +1423,29 @@ export function fold(docId: string, lines: LogLine[]): DocState {
       case "step.reopened":
         delete state.done[d.step as string];
         break;
+      case "step.paid":
+      case "step.refunded": {
+        const kind = line.kind === "step.paid" ? "payment" : "refund";
+        const payment: StepPayment = {
+          p: d.p as number,
+          at: line.at,
+          step: d.step as string,
+          kind,
+          amountCents: d.amountCents as number,
+          method: d.method as PaymentMethod,
+          source: d.source as "recorded" | "stripe",
+          paidOn: d.paidOn as string,
+          ...(d.reference ? { reference: d.reference as string } : {}),
+          ...(d.note ? { note: d.note as string } : {}),
+          ...(d.heldBy ? { heldBy: d.heldBy as string } : {}),
+          ...(d.sealed ? { sealed: d.sealed as string } : {}),
+          ...(d.settles !== undefined ? { settles: d.settles as number } : {}),
+        };
+        state.payments = payment.p;
+        state.stepPayments.push(payment);
+        state.nodes.push({ kind: kind === "payment" ? "step-paid" : "step-refunded", seq: line.seq, at: line.at, p: payment.p, step: payment.step, amountCents: payment.amountCents, method: payment.method, source: payment.source, ...(payment.sealed ? { sealed: payment.sealed } : {}) });
+        break;
+      }
       case "ask.replied": {
         const ask = state.asks.find((one) => one.r === d.r);
         if (ask) ask.answered = { at: line.at, how: "replied", note: d.note as string };

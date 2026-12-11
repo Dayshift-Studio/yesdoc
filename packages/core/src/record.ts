@@ -7,6 +7,7 @@
 // Only what both sides may see goes in: no IP addresses, browsers, code ids
 // or full email addresses. The business's own page still shows its full log.
 
+import { methodSays, type PaymentMethod } from "./obligations.ts";
 import type { Change, Doc } from "@yesdoc/schema";
 import { changes } from "@yesdoc/schema";
 
@@ -152,6 +153,16 @@ export async function recordOf(docId: string, lines: LogLine[], check: LogCheck,
         break;
       case "step.reopened":
         entries.push({ ...base, says: `Step "${text("step")}" marked not done` });
+        break;
+      case "step.paid": {
+        const how = methodSays(text("method") as PaymentMethod);
+        const who = text("source") === "stripe" ? "confirmed by the payment processor" : "recorded by the business";
+        const what = text("method") === "trust" ? `Held in trust by ${text("heldBy")}` : `Paid${how ? ` by ${how}` : ""}`;
+        entries.push({ ...base, ...(text("sealed") ? { sealed: text("sealed") } : {}), says: `${what} on step "${text("step")}", ${((num("amountCents") ?? 0) / 100).toFixed(2)} on ${text("paidOn")}, ${who}${text("reference") ? ` (ref. ${text("reference")})` : ""}` });
+        break;
+      }
+      case "step.refunded":
+        entries.push({ ...base, says: `Refunded on step "${text("step")}", ${((num("amountCents") ?? 0) / 100).toFixed(2)} on ${text("paidOn")}, ${text("source") === "stripe" ? "confirmed by the payment processor" : "recorded by the business"}` });
         break;
       default:
         entries.push({ ...base, says: line.kind });
