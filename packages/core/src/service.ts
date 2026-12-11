@@ -82,7 +82,10 @@ import {
   CODE_TTL_MS,
   CODES_PER_VERSION,
   codeHash,
+  codeTarget,
   maskEmail,
+  maskPhone,
+  maskTo,
   newChallengeId,
   newCode,
   type CodeSender,
@@ -836,20 +839,21 @@ export class SigningService {
     const challengeId = newChallengeId();
     const code = newCode();
     const expiresAt = new Date(now.getTime() + CODE_TTL_MS);
+    const target = codeTarget(signer, this.texts);
     await this.store.createChallenge({
       id: challengeId,
       docId,
       n: version.n,
       fingerprint: version.fingerprint,
-      to: signer.email,
+      to: target.to,
       codeHash: codeHash(challengeId, code),
       expiresAt: expiresAt.getTime(),
       maxTries: CODE_TRIES,
     });
-    await this.append(state, "code.sent", { n: version.n, challenge: challengeId, to: signer.email, signer: signer.id, demo: this.demo });
+    await this.append(state, "code.sent", { n: version.n, challenge: challengeId, to: target.to, by: target.by, signer: signer.id, demo: this.demo });
     if (this.sender) {
       try {
-        await this.sender.send({ to: signer.email, code, title: frozen.title, n: version.n, expiresAt });
+        await this.sender.send({ to: target.to, by: target.by, code, title: frozen.title, n: version.n, expiresAt });
       } catch (error) {
         // The log says a code went out, so it must also say this one didn't.
         // The reason stays in the log; the signer only hears that it failed.
@@ -859,7 +863,7 @@ export class SigningService {
     }
     return {
       challengeId,
-      sentTo: maskEmail(signer.email),
+      sentTo: maskTo(target.to),
       expiresAt: expiresAt.toISOString(),
       ...(this.demo ? { demoCode: code } : {}),
     };
@@ -904,7 +908,7 @@ export class SigningService {
 
     // Codes sent before there were several signers name no signer: they were for the only one.
     const signer = frozen.signers.find((one) => one.id === (state.codeFor[challenge.id] ?? frozen.signers[0]!.id));
-    if (!signer || signer.email !== challenge.to) throw new YesdocError("code_superseded", "That code was for another version. Ask for a new one.");
+    if (!signer || (challenge.to !== signer.email && challenge.to !== signer.phone)) throw new YesdocError("code_superseded", "That code was for another version. Ask for a new one.");
     if (version.signatures.some((one) => one.signer === signer.id)) throw new YesdocError("already_signed", `${signer.name} already signed this version.`);
     const ready = readyToSign(frozen.signers, version);
     if (!ready.some((one) => one.id === signer.id))
@@ -915,7 +919,7 @@ export class SigningService {
       mark,
       ...(fields ? { fields } : {}),
       challenge: { id: challenge.id, codeHash: challenge.codeHash },
-      proof: this.demo ? "Nothing: demo mode showed the code on screen" : `A code sent to ${maskEmail(challenge.to)}`,
+      proof: this.demo ? "Nothing: demo mode showed the code on screen" : challenge.to.startsWith("+") ? `A code sent by text to ${maskPhone(challenge.to)}` : `A code sent to ${maskEmail(challenge.to)}`,
       log: {
         challenge: challenge.id,
         to: challenge.to,
@@ -1001,6 +1005,17 @@ export class SigningService {
       sealedByThisInstall: certificate !== null && certificate === (await this.sealCertificate()),
       host: record ? { n: record.n, sealedAt: record.sealedAt } : null,
     };
+  }
+
+  /** Whether codes can go by text message, to signers who have a phone.
+   * Demo mode shows codes on screen, so it acts as if it could. */
+  get texts(): boolean {
+    return Boolean(this.sender?.texts) || this.demo;
+  }
+
+  /** Where a signer's code would go, masked, as the signing page names it. */
+  codeGoesTo(signer: { email: string; phone?: string }): string {
+    return maskTo(codeTarget(signer, this.texts).to);
   }
 
   /** Whether seals carry a time from a time-stamping service. */

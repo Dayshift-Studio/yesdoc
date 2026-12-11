@@ -2084,6 +2084,8 @@ export function signPage(options: {
   remembered?: { signer: string; on: string };
   /** Optional signer id from a direct ?as= link to pre-select that signer. */
   preferredSigner?: string;
+  /** Where a signer's code goes, masked: their email, or their phone when codes go by text. */
+  codeGoesTo?: (signer: { email: string; phone?: string }) => string;
 }): Html {
   const { frozen, state } = options;
   const id = state.docId;
@@ -2105,7 +2107,7 @@ export function signPage(options: {
   // A link to a code used by an earlier signer now belongs on the waiting
   // step. Codes from before multiple signers were supported have no signer id.
   const challengeId = codedSigner || (!coded && frozen.signers.length === 1) ? options.challengeId : undefined;
-  const to = maskEmail(signer?.email ?? "");
+  const to = signer ? (options.codeGoesTo?.(signer) ?? maskEmail(signer.email)) : maskEmail("");
   // No code in hand and this device already confirmed a signer whose turn it is now (and not overridden by a different ?as= link).
   const known = !challengeId && !preferredLater && options.remembered && (!preferred || options.remembered.signer === preferred.id)
     ? ready.find((one) => one.id === options.remembered!.signer)
@@ -2217,7 +2219,7 @@ export function signPage(options: {
               ${preferred && ready.length > 1 ? html`<p class="hint"><a href="/d/${id}#sign">Not ${signer.name}? Choose another signer</a></p>` : ""}`
             : html`<form method="post" action="/d/${id}/code"><input type="hidden" name="n" value="${n}">
                 <fieldset class="field"><legend>Who is signing now?</legend>
-                  ${ready.map((one) => html`<label class="check"><input type="radio" name="signer" value="${one.id}" required> <span>${one.name}, code to ${maskEmail(one.email)}</span></label>`)}
+                  ${ready.map((one) => html`<label class="check"><input type="radio" name="signer" value="${one.id}" required> <span>${one.name}, code to ${options.codeGoesTo?.(one) ?? maskEmail(one.email)}</span></label>`)}
                 </fieldset>
                 <p>We send a one-time code to the address ${frozen.from.name} set for that person. You type it here with your name and draw your signature.</p>
                 <p><button>Send me a code</button></p>

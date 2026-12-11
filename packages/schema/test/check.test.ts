@@ -366,3 +366,12 @@ test("signer-fillable text and check places pass both checker and JSON schema, a
   dupId.form.places[2].id = "lawyer";
   assert.match(check(dupId).map((p) => p.problem).join(" "), /Two form places use the id "lawyer"/);
 });
+
+test("a signer's phone: international form passes both, local form is refused by both", () => {
+  const ok = bad((d) => (d.signers[0].phone = "+17805739863"));
+  assert.deepEqual(check(ok), []);
+  assert.equal(bySchema(ok), true);
+  const local = bad((d) => (d.signers[0].phone = "780-573-9863"));
+  assert.ok(check(local).some((p) => /international form/.test(p.problem)));
+  assert.equal(bySchema(local), false);
+});

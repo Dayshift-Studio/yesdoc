@@ -13,7 +13,10 @@ export const CODES_PER_VERSION = 5;
 
 /** What a sender needs to deliver a code. */
 export type CodeMessage = {
+  /** An email address, or for a text a phone number in international form. */
   to: string;
+  /** How it goes. Email unless said. */
+  by?: "email" | "text";
   code: string;
   /** The document's title, and the version the code is tied to. */
   title: string;
@@ -25,6 +28,71 @@ export type CodeMessage = {
  * plug in its own mail or text service. mailer.ts has the email one. */
 export interface CodeSender {
   send(message: CodeMessage): Promise<void>;
+  /** Whether it can send codes by text message, to signers who have a phone. */
+  texts?: boolean;
+}
+
+/** Where a signer's code goes: their phone by text when they have one and
+ * the install can text, otherwise their email. */
+export function codeTarget(signer: { email: string; phone?: string }, texts: boolean): { to: string; by: "email" | "text" } {
+  return signer.phone && texts ? { to: signer.phone, by: "text" } : { to: signer.email, by: "email" };
+}
+
+/** +1 •••-•••-9863 style: the last four digits, enough to recognise. */
+export function maskPhone(phone: string): string {
+  const digits = phone.replace(/\D/g, "");
+  return digits.length < 4 ? "•••" : `•••${digits.slice(-4)}`;
+}
+
+/** A signer as someone other than the sender may see them: email and phone masked. */
+export function maskSigner<T extends { email: string; phone?: string }>(signer: T): T {
+  return { ...signer, email: maskEmail(signer.email), ...(signer.phone ? { phone: maskPhone(signer.phone) } : {}) };
+}
+
+/** A code destination as the signer sees it: a masked email or phone. */
+export function maskTo(to: string): string {
+  return to.startsWith("+") ? maskPhone(to) : maskEmail(to);
+}
+
+/** Sends codes as text messages through Twilio's API. */
+export function twilioCodeSender(options: { accountSid: string; authToken: string; from: string; fetch?: typeof fetch; timeoutMs?: number }): CodeSender {
+  const call = options.fetch ?? fetch;
+  const url = `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(options.accountSid)}/Messages.json`;
+  const auth = Buffer.from(`${options.accountSid}:${options.authToken}`).toString("base64");
+  return {
+    texts: true,
+    async send(message) {
+      const minutes = Math.round(CODE_TTL_MS / 60_000);
+      const title = message.title.replace(/\s+/g, " ").trim().slice(0, 60);
+      const body = new URLSearchParams({
+        To: message.to,
+        // A Messaging Service id (MG…) or a phone number.
+        [options.from.startsWith("MG") ? "MessagingServiceSid" : "From"]: options.from,
+        Body: `${message.code} is your YesDoc code to sign "${title}". It works once, for ${minutes} minutes. Don't share it: whoever types it signs as you.`,
+      });
+      let response: Response;
+      try {
+        response = await call(url, {
+          method: "POST",
+          headers: { authorization: `Basic ${auth}`, "content-type": "application/x-www-form-urlencoded" },
+          body: body.toString(),
+          signal: AbortSignal.timeout(options.timeoutMs ?? 15_000),
+        });
+      } catch (error) {
+        throw new Error(`Twilio could not be reached: ${(error as Error).message}`, { cause: error });
+      }
+      if (!response.ok) {
+        const text = await response.text().catch(() => "");
+        throw new Error(`Twilio refused the text (${response.status}): ${text.slice(0, 300)}`);
+      }
+    },
+  };
+}
+
+/** Sends each code the way it says: texts through one sender, email through the other. */
+export function codeSenders(email: CodeSender, text?: CodeSender): CodeSender {
+  if (!text) return email;
+  return { texts: true, send: (message) => (message.by === "text" ? text.send(message) : email.send(message)) };
 }
 
 /** Six digits, from the system's secure random source. */
