@@ -303,6 +303,19 @@ if (tour) {
     pop.querySelector("iframe").src = url;
     pop.showModal();
   }
-  // Loaded only now, so the card's first request finds this page listening.
-  tour.src = tour.dataset.src;
+  // Loaded only now, so the card's first request finds this page listening, and
+  // only once the first screen has loaded (or the visitor nears it first): it
+  // sits below the story, whose pictures should have the bandwidth to themselves.
+  const load = () => { if (!tour.src) tour.src = tour.dataset.src; };
+  if (document.readyState === "complete") load();
+  else window.addEventListener("load", load, { once: true });
+  const near = tour.closest(".tour") || tour.parentElement;
+  if ("IntersectionObserver" in window && near) {
+    const watch = new IntersectionObserver((seen) => {
+      if (!seen.some((one) => one.isIntersecting)) return;
+      watch.disconnect();
+      load();
+    }, { rootMargin: "400px 0px" });
+    watch.observe(near);
+  }
 }

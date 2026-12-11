@@ -251,9 +251,11 @@ export const BINARY: Record<string, string> = {
   "martianmono.woff2": "font/woff2",
   "signature.woff2": "font/woff2",
   "newsreader.woff2": "font/woff2",
+  "newsreadersite.woff2": "font/woff2",
   "instrumentsans.woff2": "font/woff2",
   "og.png": "image/png",
   "storycloseplate.webp": "image/webp",
+  "storycloseplatesmall.webp": "image/webp",
   "storyinbox.webp": "image/webp",
   "storyleftfore.webp": "image/webp",
   "storyleftplate.webp": "image/webp",
@@ -3092,6 +3094,8 @@ export function createApp(options: AppOptions) {
 
   const facts = () => ({ publicUrl, connectorUrl, openSend: Boolean(options.openSend), connector: connectorOn, demo: options.demo, sample: sampleDoc(today()) });
   const PUBLIC = { "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" };
+  /** Kept at Vercel's edge only, never by the browser; a response that sets a cookie is never kept. */
+  const EDGE = { "Vercel-CDN-Cache-Control": "max-age=300, stale-while-revalidate=86400" };
   const schemaFile = (assets ? Promise.resolve(assets.schema) : readFile(new URL(import.meta.resolve("@yesdoc/schema/yesdoc.schema.json")), "utf8")).then((text) =>
     JSON.stringify({ ...JSON.parse(text), $id: SCHEMA_ID }, null, 2),
   );
@@ -3396,15 +3400,17 @@ export function createApp(options: AppOptions) {
       if ((m = at("/brand/([0-9a-f]{64})\\.css"))) return serveBrand(ctx, m[1]!, "css");
       if ((m = at("/brand/([0-9a-f]{64})/(logo-on-stage|logo|icon|font|wordmark|wordmark-on-stage)"))) return serveBrand(ctx, m[1]!, m[2] as "logo" | "logo-on-stage" | "icon" | "font" | "wordmark" | "wordmark-on-stage");
       if ((m = at("/brand/([0-9a-f]{64})/choice/(\\d{1,2})"))) return serveBrand(ctx, m[1]!, Number(m[2]));
-      if (path === "/") return send(ctx, 200, "text/html; charset=utf-8", sitePage(facts()));
+      // The front page and its sample are the same for everyone, so Vercel's edge keeps
+      // them (browsers still ask each time). A deploy starts a fresh cache.
+      if (path === "/") return send(ctx, 200, "text/html; charset=utf-8", sitePage(facts()), EDGE);
       // The front page's sample agreement: the chat's own card, in a frame.
-      if (path === "/tour/card") return send(ctx, 200, "text/html; charset=utf-8", AGREEMENT_HTML, { "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'" });
+      if (path === "/tour/card") return send(ctx, 200, "text/html; charset=utf-8", AGREEMENT_HTML, { ...EDGE, "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'" });
       if (path === "/tour/pdf") {
         const bytes = await tourPdf(String(ctx.url.searchParams.get("d") ?? ""), today());
         if (!bytes) return send(ctx, 400, "text/plain; charset=utf-8", "This sample PDF could not be drawn.");
         return pdf(ctx, bytes, "Sample wedding photography booking, signed");
       }
-      if (path === "/tour/start") return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(tourStart(today())));
+      if (path === "/tour/start") return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(tourStart(today())), { "Vercel-CDN-Cache-Control": "max-age=300, stale-while-revalidate=600" });
       if (path === "/llms.txt") return send(ctx, 200, "text/plain; charset=utf-8", llmsTxt(facts()), PUBLIC);
       if (path === "/agents.md") return send(ctx, 200, "text/markdown; charset=utf-8", agentsMd(facts()), PUBLIC);
       if (path === "/robots.txt") return send(ctx, 200, "text/plain; charset=utf-8", robotsTxt(publicUrl), PUBLIC);

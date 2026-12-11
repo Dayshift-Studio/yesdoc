@@ -163,10 +163,10 @@ function storySection(facts: SiteFacts): Html {
 
     
     <div class="side back" aria-label="The old way">
-      <img class="plate" data-plate="0" src="/static/storyleftplate.webp" alt="" data-sc-parallax="-1.2">
-      <img class="plate dim" data-plate="1" src="/static/storyinbox.webp" alt="">
-      <img class="plate dim" data-plate="2" src="/static/storyredline.webp" alt="">
-      <img class="plate dim" data-plate="3" src="/static/storyscan.webp" alt="">
+      <img class="plate" data-plate="0" src="/static/storyleftplate.webp" alt="" fetchpriority="high" data-sc-parallax="-1.2">
+      <img class="plate dim" data-plate="1" src="/static/storyinbox.webp" alt="" loading="lazy">
+      <img class="plate dim" data-plate="2" src="/static/storyredline.webp" alt="" loading="lazy">
+      <img class="plate dim" data-plate="3" src="/static/storyscan.webp" alt="" loading="lazy">
       <img class="fore" src="/static/storyleftfore.webp" alt="" data-sc-parallax="1.8">
       <div class="shade"></div>
       <div class="copy">
@@ -235,8 +235,8 @@ function storySection(facts: SiteFacts): Html {
 
     
     <div class="side yes">
-      <img class="plate" src="/static/storyrightplate.webp" alt="" data-sc-parallax="-0.6">
-      <img class="plate wideplate" src="/static/storycloseplate.webp" alt="">
+      <img class="plate" src="/static/storyrightplate.webp" alt="" fetchpriority="high" data-sc-parallax="-0.6">
+      <img class="plate wideplate" src="/static/storycloseplate.webp" srcset="/static/storycloseplatesmall.webp 1200w, /static/storycloseplate.webp 2400w" sizes="100vw" alt="" fetchpriority="low" decoding="async">
       <div class="wash"></div>
       <div class="inner">
         <div class="copy hero">
@@ -606,6 +606,7 @@ export function sitePage(facts: SiteFacts): string {
 <link rel="alternate" type="text/markdown" href="/llms.txt" title="For AI agents">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="preload" href="/static/bricolage.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/instrumentsans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/site.css">
 <link rel="preload" href="/static/story.css" as="style">
 <script type="application/ld+json">${new Html(JSON.stringify(data).replace(/</g, "\\u003c"))}</script>

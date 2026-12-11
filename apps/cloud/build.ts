@@ -4,7 +4,7 @@
 
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 
-import { build } from "esbuild";
+import { build, transform } from "esbuild";
 
 import { BINARY, readAssets } from "@yesdoc/demo/src/app.ts";
 
@@ -23,9 +23,20 @@ await mkdir(here(".build/"), { recursive: true });
 const assets = await readAssets();
 
 // Every file in apps/demo/public/ (styles, scripts, icons, fonts, OG image) goes to Vercel's static CDN.
+// The front page's styles and scripts are minified on the way (whitespace and syntax
+// only: names are kept, since classic scripts share globals). The function's copies
+// stay as written. The app's files could join SITE once they have been checked.
+const SITE = new Set(["site.css", "story.css", "site.js", "story.js"]);
 for (const entry of await readdir(pub)) {
   if (entry.endsWith(".txt")) continue;
-  await writeFile(new URL(entry, stat), await readFile(new URL(entry, pub)));
+  const loader = !SITE.has(entry) ? undefined : entry.endsWith(".css") ? "css" : "js";
+  const bytes = await readFile(new URL(entry, pub));
+  if (!loader) {
+    await writeFile(new URL(entry, stat), bytes);
+    continue;
+  }
+  const { code } = await transform(bytes.toString("utf8"), { loader, minifyWhitespace: true, minifySyntax: true, legalComments: "none", target: loader === "css" ? ["chrome111", "safari16.4", "firefox128"] : "es2022", logLevel: "warning" });
+  await writeFile(new URL(entry, stat), code);
 }
 for (const [name, source] of Object.entries(assets.pdfjs ?? {})) await writeFile(new URL(`pdfjs/${name}`, stat), source);
 for (const [name, source] of Object.entries(assets.verify)) await writeFile(new URL(`verify/${name}`, stat), source);
@@ -60,7 +71,7 @@ await writeFile(
       routes: [
         { src: "^/static/pdfjs/(.*)$", headers: { ...baseSec, "Cache-Control": "public, max-age=86400", "Access-Control-Allow-Origin": "*" }, continue: true },
         { src: `^/static/.*\\.(${binaryExt})$`, headers: { ...baseSec, "Cache-Control": "public, max-age=604800" }, continue: true },
-        { src: "^/static/(.*)$", headers: { ...baseSec, "Cache-Control": "public, max-age=300" }, continue: true },
+        { src: "^/static/(.*)$", headers: { ...baseSec, "Cache-Control": "public, max-age=300, stale-while-revalidate=86400" }, continue: true },
         { handle: "filesystem" },
         { src: "/(.*)", dest: "/index" },
       ],
