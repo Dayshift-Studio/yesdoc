@@ -44,6 +44,7 @@ import {
   sampleListingPdf,
   previewDoc,
   maskEmail,
+  maskSigner,
   actAs,
   actor,
   type Actor,
@@ -1609,6 +1610,7 @@ export function createApp(options: AppOptions) {
         consent: consent(frozen),
         challengeId,
         preferredSigner,
+        codeGoesTo: (signer) => service.codeGoesTo(signer),
         demoCode: demo && demo.until > now().getTime() ? demo.code : undefined,
         remembered: known && knownAs.length === 1 ? { signer: knownAs[0]!.id, on: new Date(known.at).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" }) } : undefined,
         typedName: said.typedName,
@@ -2103,7 +2105,7 @@ export function createApp(options: AppOptions) {
       status: state.status,
       revision: state.rev,
       // The page only ever shows the signer's address masked, so this does too.
-      document: business ? doc : { ...doc, signers: doc.signers.map((signer) => ({ ...signer, email: maskEmail(signer.email) })) },
+      document: business ? doc : { ...doc, signers: doc.signers.map(maskSigner) },
       asItStarts: await (async () => {
         const { shown, todo } = await service.preview(docId);
         return { subtotalCents: shown.subtotalCents, taxCents: shown.taxCents, totalCents: shown.totalCents, stillToAnswer: todo };

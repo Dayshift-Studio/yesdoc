@@ -25,6 +25,10 @@ export type Signer = {
   name: string;
   /** Where the one-time code goes. Set by the sender, never typed by the signer. */
   email: string;
+  /** A mobile number in international form, such as +15875550123. When set,
+   * and the install can send texts, the one-time code goes to this number by
+   * text message instead of to the email. Set by the sender. */
+  phone?: string;
   /** Optional signing step (1, 2, ...). Later steps wait until earlier steps finish. */
   order?: number;
 };

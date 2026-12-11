@@ -2,6 +2,9 @@ import { hidden } from "./when.ts";
 import { hasUnseen } from "./unseen.ts";
 import type { Answers, Doc, Item, Part, Problem } from "./types.ts";
 
+/** A mobile number in international (E.164) form. */
+export const PHONE = /^\+[1-9]\d{7,14}$/;
+
 export const SCHEMA_VERSION = 1;
 export const PART_KINDS = ["heading", "text", "notice", "lines", "choice", "field", "acknowledge", "schedule", "ladder", "term"] as const;
 
@@ -351,11 +354,13 @@ export function check(value: unknown): Problem[] {
       const seen = new Set<unknown>();
       doc.signers.forEach((s, i) => {
         const at = `signers[${i}]`;
-        const o = w.rec(s, at, "A signer", ["id", "name", "email"], ["order"]);
+        const o = w.rec(s, at, "A signer", ["id", "name", "email"], ["order", "phone"]);
         if (!o) return;
         w.id(o, at);
         w.str(o, "name", at);
         w.email(o, "email", at);
+        if (w.has(o, "phone") && (typeof o.phone !== "string" || !PHONE.test(o.phone)))
+          w.say(`${at}.phone`, `"phone" must be a mobile number in international form, such as "+15875550123".`);
         w.int(o, "order", at, 1, 20);
         if (typeof o.id === "string" && seen.has(o.id)) w.say(`${at}.id`, `Two signers are called "${o.id}". Give each its own id.`);
         seen.add(o.id);

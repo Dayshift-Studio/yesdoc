@@ -252,7 +252,7 @@
       }
     },
     "signer": {
-      "description": "Someone who signs. The one-time code goes to `email`.",
+      "description": "Someone who signs. The one-time code goes to `email`, or by text message to `phone` when it is set.",
       "type": "object",
       "required": [
         "id",
@@ -273,6 +273,11 @@
           "type": "string",
           "maxLength": 254,
           "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "phone": {
+          "type": "string",
+          "pattern": "^\\+[1-9]\\d{7,14}$",
+          "description": "A mobile number in international form, such as +15875550123. When set, the signer's one-time code goes to it by text message instead of email."
         },
         "order": {
           "type": "integer",

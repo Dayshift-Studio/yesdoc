@@ -15,7 +15,7 @@
 
 import { createTransport } from "nodemailer";
 
-import { CODE_TTL_MS, type CodeMessage, type CodeSender } from "./codes.ts";
+import { CODE_TTL_MS, codeSenders, twilioCodeSender, type CodeMessage, type CodeSender } from "./codes.ts";
 
 /** One email, as plain text with an optional HTML twin. */
 export type Mail = {
@@ -233,7 +233,20 @@ export function codeSenderFromEnv(env: NodeJS.ProcessEnv = process.env): CodeSen
   if (!mailer) return undefined;
   const from = env.YESDOC_MAIL_FROM?.trim();
   if (!from) throw new MailError("Set YESDOC_MAIL_FROM to the address codes come from, e.g. Northwind Plumbing <sign@example.com>");
-  return mailCodeSender(mailer, { from });
+  return codeSenders(mailCodeSender(mailer, { from }), textSenderFromEnv(env));
+}
+
+/** Text-message codes, when Twilio is set: YESDOC_TWILIO_ACCOUNT_SID,
+ * YESDOC_TWILIO_AUTH_TOKEN and YESDOC_TWILIO_FROM (a number such as
+ * +15875550123, or a Messaging Service id starting MG). */
+export function textSenderFromEnv(env: NodeJS.ProcessEnv = process.env): CodeSender | undefined {
+  const accountSid = env.YESDOC_TWILIO_ACCOUNT_SID?.trim();
+  const authToken = env.YESDOC_TWILIO_AUTH_TOKEN?.trim();
+  const from = env.YESDOC_TWILIO_FROM?.trim();
+  if (!accountSid && !authToken && !from) return undefined;
+  if (!accountSid || !authToken || !from)
+    throw new MailError("Text-message codes need all three of YESDOC_TWILIO_ACCOUNT_SID, YESDOC_TWILIO_AUTH_TOKEN and YESDOC_TWILIO_FROM.");
+  return twilioCodeSender({ accountSid, authToken, from });
 }
 
 // Helpers.

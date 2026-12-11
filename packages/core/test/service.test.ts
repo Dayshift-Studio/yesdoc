@@ -230,6 +230,29 @@ test("a code is used once, expires, and locks after five wrong tries", async () 
   await assert.rejects(service.sign(docId, { ...base, challengeId: good.challengeId, code }), fails("signed"));
 });
 
+test("a signer with a phone gets the code by text when the install can text, and the certificate says so", async () => {
+  const store = new SqliteStore(":memory:");
+  const sent: CodeMessage[] = [];
+  const texting = new SigningService({ store, sealKey, sender: { texts: true, send: async (m) => void sent.push(m) }, sealedBy: "the test install", now: () => new Date("2026-12-01T18:00:00Z") });
+  const withPhone = { ...draft, signers: [{ id: "s1", name: "Sam Rivera", email: "sam@example.com", phone: "+17805739863" }] };
+  const { docId } = await texting.create(withPhone);
+  await texting.freeze(docId, 1);
+  const asked = await texting.requestCode(docId, 1);
+  assert.equal(asked.sentTo, "•••9863");
+  assert.deepEqual([sent.at(-1)!.to, sent.at(-1)!.by], ["+17805739863", "text"]);
+  assert.equal(texting.codeGoesTo(withPhone.signers[0]!), "•••9863");
+  await texting.sign(docId, { typedName: "Sam Rivera", mark, agree: true, challengeId: asked.challengeId, code: sent.at(-1)!.code });
+  const pdf = await texting.sealedPdf(docId);
+  assert.match(await text(pdf), /A code sent by text to •••9863/);
+
+  // An install that can't text sends it to the email, phone or not.
+  const { service, sent: mailed } = setup();
+  const other = await service.create(withPhone);
+  await service.freeze(other.docId, 1);
+  assert.equal((await service.requestCode(other.docId, 1)).sentTo, maskEmail("sam@example.com"));
+  assert.deepEqual([mailed.at(-1)!.to, mailed.at(-1)!.by], ["sam@example.com", "email"]);
+});
+
 test("only so many codes per version", async () => {
   const { service } = setup();
   const { docId } = await service.create(draft);

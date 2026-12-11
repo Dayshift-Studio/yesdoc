@@ -28,7 +28,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
-import { answersOf, sayWhere, changes, consent, freezeDoc, maskEmail, nextSays, PickError, previewDoc, stillToSign, YesdocError, type Answers, type BrandLook, type Doc, type DocState, type FrozenDoc, type Problem, type SigningService } from "@yesdoc/core";
+import { answersOf, sayWhere, changes, consent, freezeDoc, maskEmail, maskSigner, nextSays, PickError, previewDoc, stillToSign, YesdocError, type Answers, type BrandLook, type Doc, type DocState, type FrozenDoc, type Problem, type SigningService } from "@yesdoc/core";
 import { aimedAtAssistant, room, unhide } from "@yesdoc/schema";
 
 export { aimedAtAssistant };
@@ -613,7 +613,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
     const byId = new Map(given.flatMap((part) => (isObject(part) && typeof part.id === "string" && ids.has(part.id) ? [[part.id, part as unknown as Doc["parts"][number]] as const] : [])));
     if (given.length > 0 && byId.size === given.length && given.length * 2 <= doc.parts.length) want.parts = doc.parts.map((part) => byId.get(part.id) ?? part);
     // The assistant was shown the signers' addresses masked. Kept as shown, they are the same signers.
-    const masked = doc.signers.map((signer) => ({ ...signer, email: maskEmail(signer.email) }));
+    const masked = doc.signers.map(maskSigner);
     if (JSON.stringify(want.signers) === JSON.stringify(masked)) want.signers = doc.signers;
     return want;
   }
