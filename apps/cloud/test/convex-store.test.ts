@@ -13,6 +13,7 @@ import { holdsDrafts } from "@yesdoc/demo/test/drafts-store.ts";
 import { holdsDesk } from "@yesdoc/demo/test/desk-store.ts";
 import { holdsProposalReservation } from "@yesdoc/demo/test/proposals-store.ts";
 import { convexTest } from "convex-test";
+import { getFunctionName } from "convex/server";
 
 import { appendLog, canonical, fileSealKey, fingerprint, GENESIS, LogConflict, nextLine, SigningService, VersionConflict } from "@yesdoc/core";
 import { OWNER } from "@yesdoc/demo/src/accounts.ts";
@@ -25,7 +26,7 @@ import { holdsUsualPrefs } from "@yesdoc/demo/test/usuals-store.ts";
 import { verifyPdf } from "@yesdoc/verify";
 
 import schema from "../convex/schema.ts";
-import { ConvexStore, type ConvexCalls } from "../src/convex-store.ts";
+import { ConvexStore, oneRequest, type ConvexCalls } from "../src/convex-store.ts";
 
 const KEY = "a-store-key-of-24-characters-or-more";
 process.env.YESDOC_STORE_KEY = KEY;
@@ -95,6 +96,43 @@ test("the log chains each line to the one before, and keeps ids Convex would ref
   assert.deepEqual(await store.logHead("d1"), second);
   assert.equal(await store.logHead("d3"), undefined);
   assert.deepEqual(await store.readLog("d3"), []);
+});
+
+test("one request reads a log from Convex once, a write drops it, and stored bytes are read once", async () => {
+  const calls = convex();
+  const asked: string[] = [];
+  const counted: ConvexCalls = {
+    query: (fn, args) => (asked.push(getFunctionName(fn)), calls.query(fn, args)),
+    mutation: (fn, args) => calls.mutation(fn, args),
+  };
+  const store = new ConvexStore(counted, KEY);
+  const at = new Date("2026-12-01T10:00:00Z");
+  const first = await appendLog(store, "d1", { kind: "created", at });
+  await oneRequest(async () => {
+    asked.length = 0;
+    assert.deepEqual(await store.readLog("d1"), [first]);
+    assert.deepEqual(await store.readLog("d1"), [first]);
+    assert.deepEqual(await store.logHead("d1"), first);
+    assert.equal(asked.filter((name) => name.endsWith("readLog")).length, 1);
+    assert.equal(asked.filter((name) => name.endsWith("logHead")).length, 0);
+    // A line added in the same request is seen by the next read.
+    const second = await appendLog(store, "d1", { kind: "frozen", data: { n: 1, fingerprint: sha("v1") }, at });
+    assert.deepEqual(await store.readLog("d1"), [first, second]);
+  });
+  // Outside a request, every read goes to Convex.
+  asked.length = 0;
+  await store.readLog("d1");
+  await store.readLog("d1");
+  assert.equal(asked.filter((name) => name.endsWith("readLog")).length, 2);
+
+  // Bytes are found by their hash and never change: a second read, even by another store, is the same bytes.
+  const bytes = new Uint8Array(randomBytes(1000));
+  const sha256 = await new ConvexStore(calls, KEY).putBlob(bytes);
+  asked.length = 0;
+  const got = await store.getBlob(sha256);
+  got![0] = got![0]! ^ 0xff;
+  assert.deepEqual(await store.getBlob(sha256), bytes);
+  assert.equal(asked.filter((name) => name.endsWith("getBlobPart")).length, 1);
 });
 
 test("an append on a stale head is refused, and of two racing appends one wins", async () => {

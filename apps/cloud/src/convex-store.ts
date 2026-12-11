@@ -2,6 +2,7 @@
 // three lists, each a thin call to a function in ../convex/store.ts. The
 // atomic steps are single Convex mutations, which run as transactions.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 
 import { anyApi, type FunctionReference } from "convex/server";
@@ -45,9 +46,54 @@ const PIECE = 512 * 1024;
 /** Convex has no `undefined`: an absent optional field is left out. */
 const lean = <T extends Record<string, unknown>>(row: T): T => Object.fromEntries(Object.entries(row).filter(([, value]) => value !== undefined)) as T;
 
+/** What one request has read already. A page reads a document's log several
+ * times while it is drawn; each read past the first is free. A write to a
+ * document drops what was read of it. */
+const reads = new AsyncLocalStorage<Map<string, Promise<unknown>>>();
+
+/** Runs `fn` as one request: reads of the same thing inside it go to Convex once. */
+export function oneRequest<T>(fn: () => T): T {
+  return reads.run(new Map(), fn);
+}
+
+/** Blobs and frozen versions never change once stored, so a warm function keeps
+ * the ones it read lately, up to a budget. Nothing is kept only here. */
+class Lately<V> {
+  private readonly kept = new Map<string, { value: V; size: number }>();
+  private used = 0;
+  private readonly budget: number;
+  constructor(budget: number) {
+    this.budget = budget;
+  }
+  get(key: string) {
+    const found = this.kept.get(key);
+    if (!found) return undefined;
+    this.kept.delete(key);
+    this.kept.set(key, found);
+    return found.value;
+  }
+  set(key: string, value: V, size: number) {
+    if (size > this.budget / 4) return;
+    const had = this.kept.get(key);
+    if (had) {
+      this.used -= had.size;
+      this.kept.delete(key);
+    }
+    this.kept.set(key, { value, size });
+    this.used += size;
+    for (const [old, { size: oldSize }] of this.kept) {
+      if (this.used <= this.budget) break;
+      this.kept.delete(old);
+      this.used -= oldSize;
+    }
+  }
+}
+
 export class ConvexStore implements Store {
   private readonly convex: ConvexCalls;
   private readonly key: string;
+  private readonly blobs = new Lately<Uint8Array>(32 * 1024 * 1024);
+  private readonly versions = new Lately<StoredVersion>(8 * 1024 * 1024);
 
   /** `key` is YESDOC_STORE_KEY, the same value set on the Convex deployment. */
   constructor(convex: ConvexCalls, key: string) {
@@ -59,6 +105,21 @@ export class ConvexStore implements Store {
   private ask<T>(name: string, args: Record<string, unknown> = {}) {
     return this.convex.query(fns[name] as FunctionReference<"query">, { key: this.key, ...args }) as Promise<T>;
   }
+  /** Read once per request: the same `key` read again in the same request is answered from the first read. */
+  private once<T>(key: string, read: () => Promise<T>): Promise<T> {
+    const memo = reads.getStore();
+    if (!memo) return read();
+    let found = memo.get(key) as Promise<T> | undefined;
+    if (!found) {
+      found = read();
+      memo.set(key, found);
+      found.catch(() => memo.delete(key));
+    }
+    return found;
+  }
+  private forget(docId: string) {
+    reads.getStore()?.delete(`log:${docId}`);
+  }
   private tell<T>(name: string, args: Record<string, unknown> = {}) {
     return this.convex.mutation(fns[name] as FunctionReference<"mutation">, { key: this.key, ...args }) as Promise<T>;
   }
@@ -69,7 +130,12 @@ export class ConvexStore implements Store {
   }
 
   async getVersion(docId: string, n: number) {
-    return (await this.ask<StoredVersion | null>("getVersion", { docId, n })) ?? undefined;
+    const key = `${docId}/${n}`;
+    const kept = this.versions.get(key);
+    if (kept) return { ...kept };
+    const found = (await this.ask<StoredVersion | null>("getVersion", { docId, n })) ?? undefined;
+    if (found) this.versions.set(key, { ...found }, found.bytes.length);
+    return found;
   }
 
   async appendEvent(docId: string, line: LogLine, expectedHead: string) {
@@ -83,6 +149,15 @@ export class ConvexStore implements Store {
   }
 
   private async append(line: LogLine, record?: EventRecord) {
+    this.forget(line.docId);
+    try {
+      return await this.appendOnce(line, record);
+    } finally {
+      this.forget(line.docId);
+    }
+  }
+
+  private async appendOnce(line: LogLine, record?: EventRecord) {
     const said = await this.tell<{ ok: true } | { ok: false; actual?: string; wantSeq?: number; versionConflict?: number; challengeChanged?: boolean }>("appendEvent", {
       line: { ...line, data: canonical(line.data) }, expectedHead: line.prev, ...(record ? { record } : {}),
     });
@@ -94,10 +169,16 @@ export class ConvexStore implements Store {
   }
 
   async readLog(docId: string) {
-    return (await this.ask<StoredLine[]>("readLog", { docId })).map(toLine);
+    return (await this.once(`log:${docId}`, () => this.ask<StoredLine[]>("readLog", { docId }))).map(toLine);
   }
 
   async logHead(docId: string) {
+    // When this request has the whole log already, its last line is the head.
+    const memo = reads.getStore()?.get(`log:${docId}`) as Promise<StoredLine[]> | undefined;
+    if (memo) {
+      const lines = await memo.catch(() => undefined);
+      if (lines) return lines.length ? toLine(lines[lines.length - 1]!) : undefined;
+    }
     const row = await this.ask<StoredLine | null>("logHead", { docId });
     return row ? toLine(row) : undefined;
   }
@@ -110,10 +191,20 @@ export class ConvexStore implements Store {
       const piece = bytes.slice(part * PIECE, (part + 1) * PIECE);
       await this.tell("putBlobPart", { sha256, part, parts, bytes: piece.buffer.slice(piece.byteOffset, piece.byteOffset + piece.byteLength) });
     }
+    this.blobs.set(sha256, bytes.slice(), bytes.length);
     return sha256;
   }
 
   async getBlob(sha256: string) {
+    const kept = this.blobs.get(sha256);
+    if (kept) return kept.slice();
+    const whole = await this.once(`blob:${sha256}`, () => this.readBlob(sha256));
+    if (!whole) return undefined;
+    this.blobs.set(sha256, whole, whole.length);
+    return whole.slice();
+  }
+
+  private async readBlob(sha256: string) {
     type Piece = { parts: number; bytes: ArrayBuffer };
     const first = await this.ask<Piece | null>("getBlobPart", { sha256, part: 0 });
     if (!first) return undefined;

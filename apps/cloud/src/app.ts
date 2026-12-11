@@ -30,7 +30,7 @@ import { cloudKmsSealKey, codeSenderFromEnv, decideFromEnv, demoFromEnv, mailerF
 import { createApp, type Assets } from "@yesdoc/demo/src/app.ts";
 import { plainReadMark, plainReaderFromEnv } from "@yesdoc/demo/src/plain-read.ts";
 
-import { ConvexStore, type ConvexCalls } from "./convex-store.ts";
+import { ConvexStore, oneRequest, type ConvexCalls } from "./convex-store.ts";
 
 export class SettingError extends Error {}
 
@@ -66,7 +66,7 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
   const mailer = mailerFromEnv(env);
   const from = env.YESDOC_MAIL_FROM?.trim();
   const reviewer = reviewerFrom(env.YESDOC_REVIEWER, businessKey);
-  return createApp({
+  const app = createApp({
     supportEmail: env.YESDOC_SUPPORT_EMAIL?.trim() || undefined,
     reviewer,
     appsChallenge: env.YESDOC_OPENAI_CHALLENGE?.trim() || undefined,
@@ -103,6 +103,8 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
     openSend: env.YESDOC_OPEN_SEND === "1" ? { sends: store.waitingSends() } : undefined,
     assets,
   });
+  // Each request reads a document's log and blobs from Convex once, however often the page asks.
+  return (req, res) => oneRequest(() => app(req, res));
 }
 
 /** SSL.com's time-stamping service: free, and on Adobe's trust list. */
