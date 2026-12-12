@@ -9,6 +9,13 @@ body{max-width:var(--preview-width,100%);overflow-wrap:anywhere}
 .closed.state{background:#f1f5f2;color:#305845;font-size:13px;font-weight:600;min-height:35px;margin:0 0 5px;padding:5px 10px}
 button.plain.quiet{font-size:13px;padding:4px 0;border:none;color:inherit;text-decoration:underline;text-underline-offset:3px;background:none}
 button.plain.quiet:hover{color:#101c15}
+button.plain.gateAsk{display:block;color:var(--spine);margin-left:21px;min-height:28px}
+.row.gatePending,.row.gateRevised{display:grid;grid-template-columns:1fr auto;row-gap:2px;background:#fff8df;border-radius:7px;margin:0 -6px;padding:8px 6px}
+.row.gateRevised{background:#eff8f1}
+.gateStatus{grid-column:1/-1;color:#705603;font-size:12px;padding-left:21px}
+.gateRevised .gateStatus{color:#226243}
+.totals{max-width:none;margin-top:6px}
+.totals .total{border-top:0;margin-top:0}
 .settled .paidMark{display:inline-flex;align-items:center;margin-left:auto;white-space:nowrap;background:#e8f7ee;border:1px solid #a6d6b8;border-radius:6px;padding:2px 7px;color:#16623c;font-size:12px;font-weight:700}
 .settled .amount{color:#165c39;font-weight:600}
 .balance{font-weight:650;margin-bottom:10px;flex-wrap:wrap;row-gap:3px}

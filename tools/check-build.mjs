@@ -25,11 +25,15 @@ process.env = {
 };
 
 const handler = createRequire(import.meta.url)(fileURLToPath(new URL("functions/index.func/index.js", output))).default;
-const assets = new Map(["home.js", "upload.js"].map((name) =>
-  [`/static/${name}`, readFileSync(new URL(`static/static/${name}`, output))]));
+const assets = new Map([
+  ["home.js", "text/javascript"], ["upload.js", "text/javascript"],
+  ["og.png", "image/png"], ["sample.pdf", "application/pdf"],
+].map(([name, type]) =>
+  [`/static/${name}`, { type, bytes: readFileSync(new URL(`static/static/${name}`, output)) }]));
 const server = createServer((req, res) => {
   if (req.method !== "GET") return res.writeHead(405).end();
-  if (assets.has(req.url)) return res.writeHead(200, { "Content-Type": "text/javascript" }).end(assets.get(req.url));
+  const asset = assets.get(req.url.split("?")[0]);
+  if (asset) return res.writeHead(200, { "Content-Type": asset.type }).end(asset.bytes);
   return handler(req, res);
 });
 server.listen(0, "127.0.0.1");

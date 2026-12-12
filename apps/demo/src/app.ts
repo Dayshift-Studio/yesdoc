@@ -290,6 +290,7 @@ export const BINARY: Record<string, string> = {
   "newsreadersite.woff2": "font/woff2",
   "instrumentsans.woff2": "font/woff2",
   "og.png": "image/png",
+  "sample.pdf": "application/pdf",
   "storycloseplate.webp": "image/webp",
   "storycloseplatesmall.webp": "image/webp",
   "storyinbox.webp": "image/webp",
@@ -3877,7 +3878,7 @@ export function createApp(options: AppOptions) {
   async function tryPage(ctx: Ctx) {
     const sends = options.openSend?.sends;
     if (!sends) throw new HttpError(404, "This install does not take documents from outside.");
-    const render = (status: number, o: Parameters<typeof views.tryIt>[0]) => show(ctx, status, { title: "Try it on yourself", side: "public", body: views.tryIt({ ...o, demo: options.demo, byEmail: Boolean(options.accounts) }) });
+    const render = (status: number, o: Parameters<typeof views.tryIt>[0]) => show(ctx, status, { title: "Try the client view", side: "public", body: views.tryIt({ ...o, demo: options.demo, byEmail: Boolean(options.accounts) }) });
     if (ctx.req.method !== "POST") {
       const receipt = ctx.url.searchParams.get("sent");
       if (receipt !== null) {

@@ -6,6 +6,19 @@ export function siteAsset(name: string): string {
   return staticUrl("/static/" + name);
 }
 
+export function shareImage(origin: string) {
+  const url = origin + "/static/og.png?v=b448414e85";
+  const alt = "YesDoc. From a sentence to a signed contract. A signed fence quote for $4,950.";
+  return html`<meta property="og:image" content="${url}">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:alt" content="${alt}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="${url}">
+<meta name="twitter:image:alt" content="${alt}">`;
+}
+
 const product = [
   ["/#try", "Interactive demo", "Try a contract as the client"],
   ["/ai", "Use your AI assistant", "Draft in chat and compare quotes"],

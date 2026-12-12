@@ -1,5 +1,8 @@
 // A public smoke test. No account, messages, submitted forms or writes.
 // A nonzero exit means the public path needs attention.
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+
 const [base, mode] = process.argv.slice(2);
 const origin = new URL(base);
 if (
@@ -13,9 +16,15 @@ if (
   throw Error("Use the public HTTPS origin or a local preview.");
 }
 const demo = mode === "--demo";
+const asset = (name) => readFileSync(new URL(`../apps/demo/public/${name}`, import.meta.url));
+const image = asset("og.png");
+const imagePath = "/static/og.png?v=" + createHash("sha256").update(image).digest("hex").slice(0, 10);
+const sample = asset("sample.pdf");
+const fingerprint = createHash("sha256").update(sample).digest("hex");
 const checks = [
   ["/health", (text) => text.trim() === "ok"],
-  ["/", (text) => text.includes("Preview contract") && text.includes('id="widget-data"') && text.includes("Demo mode.") === demo],
+  ["/", (text) => text.includes("Preview contract") && text.includes('id="widget-data"') && text.includes("Demo mode.") === demo &&
+    text.includes("Describe the job. Send one link.") && text.includes("Request a 48-inch gate") && text.includes(imagePath)],
   ["/pricing", (text) => text.includes("Clients sign for free") && text.includes("Planned monthly prices") &&
     (demo || (text.includes('href="/pilot?plan=solo"') && text.includes('href="/pilot?plan=business"')))],
   ["/contractors", (text) => text.includes("Get the extras approved")],
@@ -23,18 +32,23 @@ const checks = [
   ["/static/upload.js", (text) => text.includes("Review before sending") && text.includes("Apply saved layout")],
   ["/tour/example", (text, headers) => text.includes("Initial change") && headers.get("content-security-policy")?.includes("sandbox allow-scripts")],
   ["/business/signin", (text) => text.includes("<form")],
-  ["/check", (text) => text.includes("Check a sealed PDF")],
+  ["/check", (text) => text.includes("Check a sealed PDF") && text.includes(`data-sample-sha256="${fingerprint}"`)],
+  ["/trust", (text) => text.includes('href="/check?sample=1"') && text.includes('href="/static/sample.pdf"')],
+  ["/support", (text) => text.includes("Keep your agreement link") && (demo || text.includes("mailto:"))],
+  [imagePath, (body, headers) => headers.get("content-type")?.startsWith("image/png") && image.equals(body), true],
+  ["/static/sample.pdf", (body, headers) => headers.get("content-type")?.startsWith("application/pdf") && sample.equals(body), true],
 ];
 if (!demo) for (const plan of ["solo", "business"]) {
   checks.push([`/pilot?plan=${plan}`, (text, headers) => text.includes(`action="/pilot?plan=${plan}"`) &&
     text.includes('name="email"') && headers.get("cache-control")?.includes("no-store")]);
 }
-for (const [path, check] of checks) {
+for (const [path, check, binary] of checks) {
   const then = performance.now();
   let ok = false;
   try {
     const response = await fetch(new URL(path, origin), { redirect: "error", signal: AbortSignal.timeout(8000) });
-    ok = Boolean(response.ok && check(await response.text(), response.headers));
+    const body = binary ? Buffer.from(await response.arrayBuffer()) : await response.text();
+    ok = Boolean(response.ok && check(body, response.headers));
   } catch {
     /* No response, body or address is copied into alert logs. */
   }

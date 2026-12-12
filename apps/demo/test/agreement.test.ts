@@ -872,3 +872,98 @@ test("visitors can reach examples and compare plans from the desktop and phone m
     await page.close();
   }
 });
+
+test("the client requests a wider gate and signs Dale’s revised terms on the same link", async (t) => {
+  let chromium;
+  try {
+    const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
+    ({ chromium } = found.default ?? found);
+  } catch {
+    return t.skip("no browser here");
+  }
+  const { base, mailer } = await start(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const width of [390, 1366]) {
+    const page = await browser.newPage({ viewport: { width, height: 844 }, reducedMotion: "reduce" });
+    const writes: string[] = [];
+    page.on("request", (req: any) => { if (req.method() !== "GET") writes.push(req.url()); });
+    page.setDefaultTimeout(4500);
+    await page.goto(base);
+    await page.getByRole("button", { name: "Preview contract" }).click();
+    const card = page.frameLocator("#inline iframe");
+    await card.getByText(/Client view · Barb McLeod/).waitFor();
+    if (width === 1366) {
+      await card.getByRole("button", { name: "Sign here" }).click();
+      await card.getByRole("button", { name: "Change my answers" }).click();
+    }
+    await page.getByRole("button", { name: "Compare quotes" }).click();
+    await page.getByText(/mower needs 42 inches/).waitFor();
+    await page.getByRole("button", { name: "Request a 48-inch gate" }).click();
+    await card.getByText(/Waiting for Dale/).waitFor();
+    assert.ok(await page.locator('[data-do="show-change"]').isDisabled());
+    await card.getByText("Matching gate · 48 inches").waitFor();
+    assert.ok(await page.locator('[data-do="show-change"]').isEnabled());
+    await card.getByText(/Dale.*\+\$100/).waitFor();
+    await card.getByText("$5,050.00").first().waitFor();
+    await card.getByText("$1,262.50").waitFor();
+    await card.getByText("Pressure-treated pine", { exact: false }).click();
+    await card.getByText("$3,650.00").first().waitFor();
+    assert.ok(await card.getByLabel("Matching gate · 48 inches").isChecked());
+    await card.getByText("Western red cedar", { exact: false }).click();
+    await card.getByText("$5,050.00").first().waitFor();
+    if (width === 390) {
+      await card.getByRole("button", { name: "Sign here" }).click();
+      await card.getByText("Dec 11, 2026", { exact: true }).waitFor();
+      await card.getByRole("button", { name: "Sign", exact: true }).click({ timeout: 9000 });
+      await card.getByText("✓ Paid").waitFor();
+      await card.getByText("$1,262.50").waitFor();
+      await page.getByRole("button", { name: "See Dale’s update" }).click();
+      await card.getByRole("button", { name: "Initial change" }).click();
+      await card.getByText(/Change approved/).waitFor();
+      await card.getByText("$5,550.00").first().waitFor();
+      await card.getByText("$4,287.50").waitFor();
+      await card.getByText("$1,262.50").waitFor();
+      await card.getByRole("button", { name: "View original" }).click();
+      await card.getByText("$5,050.00").first().waitFor();
+      await card.getByText("Matching gate · 48 inches").waitFor();
+      await page.getByRole("button", { name: "Start over" }).click();
+      await card.getByText("Matching gate · 36 inches").waitFor();
+    }
+    assert.deepEqual(writes, []);
+    await page.close();
+  }
+  assert.equal(mailer.sent.length, 0);
+});
+
+test("a failed sample offers a retry that restores the same preview without reloading the page", async (t) => {
+  let chromium;
+  try {
+    const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
+    ({ chromium } = found.default ?? found);
+  } catch {
+    return t.skip("no browser here");
+  }
+  const { base } = await start(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 668 }, reducedMotion: "reduce" });
+  page.setDefaultTimeout(3000);
+  await page.route("**/tour/example", (route: any) => route.fulfill({ status: 503, body: "Unavailable" }), { times: 1 });
+  await page.goto(base);
+  await page.getByRole("button", { name: "Preview contract" }).click();
+  const notice = page.getByRole("status");
+  await notice.getByText(/Loading sample/).waitFor();
+  const retry = notice.getByRole("button", { name: "Try again" });
+  await retry.waitFor({ timeout: 8000 });
+  assert.ok(await notice.getByRole("link", { name: "View sample PDF" }).isVisible());
+  await retry.click();
+  const card = page.frameLocator("#inline iframe");
+  await card.getByText("Matching gate · 36 inches").waitFor();
+  assert.ok(await retry.isHidden());
+  await card.getByRole("button", { name: "Request a 48-inch gate" }).click();
+  await card.getByText("Matching gate · 48 inches").waitFor();
+  assert.ok(await card.locator("body").evaluate((body: HTMLElement) => body.scrollWidth <= body.clientWidth + 1));
+  await page.getByRole("button", { name: "Hide contract" }).click();
+  assert.ok(await notice.isHidden());
+});

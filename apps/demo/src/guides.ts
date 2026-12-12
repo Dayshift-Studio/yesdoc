@@ -9,7 +9,7 @@ import type { DocInput } from "@yesdoc/core";
 
 import type { Example } from "./examples.ts";
 import { html, Html } from "./html.ts";
-import { siteAsset, siteFooter, siteHeader } from "./navigation.ts";
+import { shareImage, siteAsset, siteFooter, siteHeader } from "./navigation.ts";
 import { publicPages, type SiteFacts } from "./site.ts";
 
 /** What the guide for one example is called and who it is for. Keyed by the example's slug. */
@@ -181,8 +181,7 @@ export function shell(facts: SiteFacts, options: { path: string; title: string; 
 <meta property="og:title" content="${options.title}">
 <meta property="og:description" content="${options.description}">
 <meta property="og:url" content="${publicUrl}${options.path}">
-<meta property="og:image" content="${publicUrl}/static/og.png">
-<meta name="twitter:card" content="summary_large_image">
+${shareImage(publicUrl)}
 <link rel="canonical" href="${publicUrl}${options.path}">
 ${options.markdown ? html`<link rel="alternate" type="text/markdown" href="${options.markdown}" title="This guide as markdown">` : html`<link rel="alternate" type="text/markdown" href="/llms.txt" title="For AI agents">`}
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">

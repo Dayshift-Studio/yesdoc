@@ -46,7 +46,7 @@ const cases = [
     note: [
       "Disposal and gate size",
       "Dale includes disposal. K&L quoted $2,950 for pine plus $450 for hauling. That puts K&L $200 higher.",
-      "Both quotes specify a 36-inch gate. Your mower needs 42 inches. Ask Dale about a wider opening before signing.",
+      "Your mower needs 42 inches of clearance. Both quotes offer a 36-inch gate. Ask Dale for a wider opening before signing.",
     ],
     quotes: [
       ["Dale’s Decks & Fences", "Pine, including removal", "$3,200"],
@@ -134,7 +134,9 @@ const cases = [
 
 type Example = (typeof cases)[number];
 const slugs = ["fence", "web", "photo"];
-function documentFor({ lines, terms, ack, company, title, client, pct, due, signer }: Example, index: number): Doc {
+function documentFor({ lines, terms, ack, company, title, client, pct, due, signer }: Example, index: number, wideGate = false): Doc {
+  // Dale's answer is a different quote, with its own price and payment schedule.
+  const scope = wideGate && slugs[index] === "fence" ? [...lines.slice(0, 2), ["Matching gate · 48 inches", 450]] : lines;
   return {
     yesdoc: 1,
     date,
@@ -148,7 +150,7 @@ function documentFor({ lines, terms, ack, company, title, client, pct, due, sign
       {
         kind: "lines",
         id: "scope",
-        items: lines.map(([text, amount], i) => ({
+        items: scope.map(([text, amount], i) => ({
           text: String(text),
           qty: 1,
           unitCents: Number(amount) * 100,
@@ -174,10 +176,11 @@ function documentFor({ lines, terms, ack, company, title, client, pct, due, sign
 export function sampleForSelf(slug: string, today: string, picks?: string | null): DocInput | undefined {
   const i = slugs.indexOf(slug);
   if (!cases[i]) return;
-  const { id, ...sample } = documentFor(cases[i], i);
-  if (picks && /^(base|plus)[01]$/.test(picks)) {
+  const selected = /^(base|plus)([01])(wide)?$/.exec(picks ?? "");
+  const { id, ...sample } = documentFor(cases[i], i, Boolean(selected?.[3]));
+  if (selected) {
     const scope = sample.parts.find((p) => p.kind === "lines")!;
-    for (const line of scope.items) line.on = line.id === "extra" ? picks.endsWith("1") : picks.startsWith(line.id);
+    for (const line of scope.items) line.on = line.id === "extra" ? selected[2] === "1" : selected[1] === line.id;
   }
   return { ...sample, date: today };
 }
@@ -185,7 +188,6 @@ export function sampleForSelf(slug: string, today: string, picks?: string | null
 function buildExample(example: Example, index: number) {
   const { lines, terms, ack, ...info } = example;
   const { company, title, pct, due, change, price, stage, accent } = info;
-  const fixture = documentFor(example, index);
   const look = {
     name: company,
     stage,
@@ -199,7 +201,9 @@ function buildExample(example: Example, index: number) {
   };
   const choices: Record<string, { view: AgreementView; consent: string; amount: number; deposit: number; revised: number; remaining: number }> = {};
   for (const Scope of ["base", "plus"])
-    for (const extra of [false, true]) {
+    for (const variant of slugs[index] === "fence" ? ["0", "1", "0wide", "1wide"] : ["0", "1"]) {
+      const extra = variant.startsWith("1");
+      const fixture = documentFor(example, index, variant.endsWith("wide"));
       const picks = { group: { Scope }, on: { extra } };
       const confirmed = { ...picks, ack: { "ack-terms": true } };
       const shown = previewDoc(fixture, picks, 1);
@@ -253,7 +257,7 @@ function buildExample(example: Example, index: number) {
         paid !== (frozen.totalCents * pct) / 100
       )
         throw Error("Unexpected payment schedule for " + title);
-      choices[Scope + Number(extra)] = {
+      choices[Scope + variant] = {
         view,
         consent: consent(frozen),
         amount: frozen.totalCents / 100,

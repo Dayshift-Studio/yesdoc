@@ -10,10 +10,10 @@ const drop = root.querySelector(".drop");
 const result = document.getElementById("result");
 
 const SEAL = {
-  intact: ["ok", "The seal is intact", "This file is byte for byte what was sealed. Nothing was changed or added afterwards."],
+  intact: ["ok", "The seal is intact", "The file matches the sealed copy. Nothing has been changed or added since."],
   appended: ["error", "Something was added after sealing", "The seal itself checks out, but the file has extra content after it. Don't rely on what was added."],
   broken: ["error", "The seal is broken", "This file was changed after it was sealed, or its seal is damaged."],
-  unsealed: ["info", "No seal found", "This PDF has no seal. It may be the version shown before signing, or not a yesdoc file."],
+  unsealed: ["info", "No seal found", "This PDF has no seal. It may be the version shown before signing, or it may come from outside YesDoc."],
 };
 
 function el(tag, attrs = {}, ...children) {
@@ -30,56 +30,53 @@ function localTime(value) {
   return node;
 }
 
-async function check(file) {
+// A slower check must never overwrite the result for a more recent file.
+let latest = 0;
+async function check(file, id = ++latest) {
   result.replaceChildren(el("p", { class: "hint" }, `Checking ${file.name}…`));
   let checked;
   try {
     checked = await verifyPdf(new Uint8Array(await file.arrayBuffer()));
   } catch (error) {
+    if (id !== latest) return;
     result.replaceChildren(el("p", { class: "notice error", role: "alert" }, `This file could not be read as a PDF: ${error.message}`));
     return;
   }
+  if (id !== latest) return;
   const [kind, title, meaning] = SEAL[checked.status];
   const seal = checked.signatures.at(-1);
   const out = [
-    el("h2", {}, "1. The seal in the file"),
+    el("h2", {}, file.name),
     el("p", { class: `notice ${kind}` }, el("strong", {}, `${title}. `), meaning),
   ];
   const problems = checked.signatures.flatMap((signature) => signature.problems);
   if (problems.length) out.push(el("ul", {}, ...problems.map((problem) => el("li", {}, problem))));
-  // Ask the install first: a file it recorded sealing is its own, even under a certificate it has since replaced.
-  let host;
-  try {
-    const response = await fetch(`/check/lookup?sha256=${checked.sha256}`);
-    if (!response.ok) throw new Error(String(response.status));
-    host = await response.json();
-  } catch {
-    host = undefined;
+  const sample = checked.status === "intact" && checked.sha256 === root.dataset.sampleSha256;
+  if (sample) {
+    out.push(el("p", {}, "This fictional agreement uses a sample certificate. It has no live signing record."));
+  } else {
+    result.replaceChildren(...out, el("p", { class: "hint" }, "Looking up signing record…"));
+    let host;
+    try {
+      const response = await fetch(`/check/lookup?sha256=${checked.sha256}`, { signal: AbortSignal.timeout(8000) });
+      if (!response.ok) throw new Error(String(response.status));
+      host = await response.json();
+    } catch {
+      host = undefined;
+    }
+    if (id !== latest) return;
+    if (seal?.certificate) {
+      const ours = seal.certificate.sha256 === root.dataset.certificate;
+      out.push(el("p", {}, ours ? "The seal uses this site’s current certificate."
+        : host?.found ? "The seal uses an earlier certificate from this site."
+        : "The seal uses a different certificate. Check the source of this file with the sender."));
+      if (seal.signedAt) out.push(el("p", { class: "hint" }, "Time recorded in the seal: ", localTime(seal.signedAt), "."));
+    }
+    out.push(el("h2", {}, "Signing record"));
+    out.push(!host ? el("p", { class: "notice error" }, "The record is unavailable right now. The seal result above was checked locally.")
+      : host.found ? el("p", { class: "notice ok" }, el("strong", {}, "YesDoc recorded this exact file. "), `Version ${host.n}, sealed `, localTime(host.sealedAt), ".")
+      : el("p", { class: "notice info" }, "No matching file here. It may have been sealed elsewhere, changed since sealing or never sealed."));
   }
-  if (seal?.certificate) {
-    const ours = seal.certificate.sha256 === root.dataset.certificate;
-    out.push(
-      el(
-        "p",
-        {},
-        ours
-          ? "The seal was made with this install's certificate."
-          : host?.found
-            ? "The seal was made with an earlier certificate of this install."
-            : "The seal was made with a certificate that is not this install's. Another yesdoc install, or someone else, sealed this file.",
-      ),
-    );
-    if (seal.signedAt) out.push(el("p", { class: "hint" }, "The seal says it was made ", localTime(seal.signedAt), ". That time is the sealer's own claim."));
-  }
-
-  out.push(el("h2", {}, "2. What this install says"));
-  out.push(
-    !host
-      ? el("p", { class: "notice error" }, "This install could not be asked just now. The answer above does not depend on it.")
-      : host.found
-        ? el("p", { class: "notice ok" }, el("strong", {}, "This install sealed this exact file. "), `It is version ${host.n}, sealed `, localTime(host.sealedAt), ".")
-        : el("p", { class: "notice info" }, el("strong", {}, "This install has no record of this file. "), "It was sealed somewhere else, changed since, or never sealed."),
-  );
   const copy = el("button", { type: "button", class: "link" }, "Copy");
   let reset = 0;
   copy.addEventListener("click", async () => {
@@ -92,11 +89,37 @@ async function check(file) {
     }
     reset = setTimeout(() => (copy.textContent = "Copy"), 1800);
   });
-  out.push(el("p", { class: "hint" }, "File fingerprint (SHA-256): ", el("code", { class: "hash" }, checked.sha256), " · ", copy));
+  out.push(el("details", {}, el("summary", {}, "File fingerprint (SHA-256)"), el("code", { class: "hash" }, checked.sha256), " ", copy));
   result.replaceChildren(...out);
 }
 
-input.addEventListener("change", () => input.files[0] && check(input.files[0]));
+async function checkSample() {
+  const id = ++latest;
+  input.value = "";
+  result.replaceChildren(el("p", { class: "hint" }, "Opening the sample agreement…"));
+  try {
+    const response = await fetch("/static/sample.pdf", { signal: AbortSignal.timeout(12000) });
+    if (!response.ok) throw new Error();
+    const file = new File([await response.blob()], "Sample fence agreement.pdf", { type: "application/pdf" });
+    if (id === latest) await check(file, id);
+  } catch {
+    if (id === latest) result.replaceChildren(el("p", { class: "notice error", role: "alert" }, "Couldn’t open the sample. Check your connection and try again."));
+  }
+}
+
+root.querySelector("[data-verify-sample]")?.addEventListener("click", checkSample);
+const url = new URL(location.href);
+if (url.searchParams.get("sample") === "1") {
+  url.searchParams.delete("sample");
+  history.replaceState(history.state, "", url);
+  checkSample();
+}
+
+input.addEventListener("change", () => {
+  const file = input.files[0];
+  input.value = "";
+  if (file) check(file);
+});
 for (const name of ["dragenter", "dragover"])
   drop.addEventListener(name, (event) => {
     event.preventDefault();

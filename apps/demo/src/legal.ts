@@ -9,18 +9,23 @@ import type { SiteFacts } from "./site.ts";
 /** Where people write to us. Set where the site runs (YESDOC_SUPPORT_EMAIL). */
 export type Contact = { email?: string };
 
-const write = (contact: Contact): Html =>
-  contact.email ? html`<a href="mailto:${contact.email}">${contact.email}</a>` : html`us through <a href="https://dayshift.studio">dayshift.studio</a>`;
+const contactFor = (facts: SiteFacts, contact: Contact) =>
+  contact.email || facts.supportEmail || (facts.publicUrl === "https://yesdoc.app" ? "zach@dayshift.studio" : undefined);
+
+function write(facts: SiteFacts, contact: Contact): Html {
+  const email = contactFor(facts, contact);
+  return email ? html`<a href="mailto:${email}">${email}</a>` : html`us through <a href="https://dayshift.studio">Dayshift Studio</a>`;
+}
 
 function page(facts: SiteFacts, path: string, title: string, description: string, body: Html): string {
   return shell(facts, {
     path,
     title,
     description,
-    data: [{ "@context": "https://schema.org", "@type": "WebPage", name: `${title} · YesDoc`, url: `${facts.publicUrl}${path}`, dateModified: path === "/privacy" ? "2026-12-11" : "2026-12-05" }],
+    data: [{ "@context": "https://schema.org", "@type": "WebPage", name: `${title} · YesDoc`, url: `${facts.publicUrl}${path}`, dateModified: path !== "/terms" ? "2026-12-11" : "2026-12-05" }],
     body: html`<article class="guide-body legal">
       <h1>${title}</h1>
-      <p class="sub">Last updated ${path === "/privacy" ? "December 11, 2026" : "December 5, 2026"}</p>
+      <p class="sub">Last updated ${path !== "/terms" ? "December 11, 2026" : "December 5, 2026"}</p>
       ${body}
     </article>`,
   });
@@ -65,7 +70,7 @@ export function privacyPage(facts: SiteFacts, contact: Contact): string {
     <p>Signed agreements and their records are kept for as long as the sender's account exists, because they are the proof of what was agreed. Sign-in links and codes stop working after a short time. Ask us and we will delete your account and the agreements you sent. Records of agreements you signed for someone else are theirs to keep as proof, but we will remove your details from anything that was never signed.</p>
 
     <h2>Your choices</h2>
-    <p>You can disconnect an assistant at any time from your Account page. To see, correct or delete what we hold about you, write to ${write(contact)}. We answer within 30 days.</p>
+    <p>You can disconnect an assistant at any time from your Account page. To see, correct or delete what we hold about you, write to ${write(facts, contact)}. We answer within 30 days.</p>
 
     <h2>Children</h2>
     <p>YesDoc is for adults making agreements. It is not meant for children under 13.</p>
@@ -112,17 +117,24 @@ export function termsPage(facts: SiteFacts, contact: Contact): string {
     <p>You can stop using YesDoc at any time. We may suspend accounts that break these terms. Signed records stay as the proof the people who signed them rely on.</p>
 
     <h2>Changes and law</h2>
-    <p>If these terms change, this page changes and its date moves. These terms are governed by the laws of Alberta, Canada. Questions go to ${write(contact)}.</p>`,
+    <p>If these terms change, this page changes and its date moves. These terms are governed by the laws of Alberta, Canada. Questions go to ${write(facts, contact)}.</p>`,
   );
 }
 
 export function supportPage(facts: SiteFacts, contact: Contact): string {
+  const email = contactFor(facts, contact);
   return page(
     facts,
     "/support",
     "Support",
     "How to get help with YesDoc, its connector for Claude and ChatGPT, and signing.",
-    html`<p>Write to ${write(contact)} with what you tried and the link of the agreement, if there is one. We usually answer within two working days.</p>
+    html`<div class="guideAction">
+      <h2>Talk to a person</h2>
+      <p>Tell us what you tried and where you got stuck. We usually reply within two working days.</p>
+      ${email ? html`<a class="primary" href="mailto:${email}?subject=YesDoc%20support">Email YesDoc support</a><span>${email}</span>`
+        : html`<p>Write to ${write(facts, contact)}.</p>`}
+      <p class="safety">Keep your agreement link and verification codes private. If you include a screenshot, hide names, contact details and signatures.</p>
+    </div>
 
     <h2>Common questions</h2>
     <h3>I didn't get my code or link</h3>
@@ -147,6 +159,14 @@ export function trustPage(facts: SiteFacts, contact: Contact, seal: { certificat
     "See what the signer agreed to, how signing was confirmed and how to check the seal on the PDF.",
     html`<p>The signed PDF keeps the agreement as it stood when it was signed. The signing certificate at the end records the version, the consent statement, the time and how signing was confirmed.</p>
 
+    <section class="guideAction">
+      <h2>See what both sides keep</h2>
+      <p>Open a fictional fence agreement and its signing certificate. You can check the file’s seal in your browser with one click.</p>
+      <a class="primary" href="/static/sample.pdf" target="_blank" rel="noopener">View signed sample (PDF) ↗</a>
+      <a href="/check?sample=1">Check its seal →</a>
+      <p class="safety">This example uses a sample certificate. It has no live signing record.</p>
+    </section>
+
     <h2>What the signer agreed to</h2>
     <p>YesDoc freezes the answers and calculates the total before signing. A person signing accepts the consent statement, types their name and draws their mark. The statement names the agreement and its version, and includes the total for priced agreements drawn by YesDoc. For an uploaded form, the signature goes in the place marked for that signer.</p>
     <p>A later change order has its own version. The previously signed terms stand until the change order is signed, and each signed version keeps its own PDF.</p>
@@ -168,6 +188,6 @@ export function trustPage(facts: SiteFacts, contact: Contact, seal: { certificat
     <p>You can download the sealed PDF from the agreement link.${seal.mailed ? " Once everyone has signed, YesDoc also attempts to email the PDF to each signer and to the sender if the sender supplied an email address." : ""}</p>
 
     <h2>Questions about a signing record</h2>
-    <p>The <a href="/privacy">privacy policy</a> explains how Dayshift Studio handles the information in an agreement. For help with a signing record, contact ${write(contact)}.</p>`,
+    <p>The <a href="/privacy">privacy policy</a> explains how Dayshift Studio handles the information in an agreement. For help with a signing record, contact ${write(facts, contact)}.</p>`,
   );
 }

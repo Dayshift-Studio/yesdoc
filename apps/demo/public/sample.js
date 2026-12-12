@@ -6,7 +6,6 @@ function decorateAgreement(root, u, el, send) {
   const pending = phase === "proposed" || phase === "accepted";
   const done = phase === "complete";
   const declined = phase === "declined";
-  const first = sender.split(" ")[0];
   const initials = (name) =>
     name
       .split(" ")
@@ -18,6 +17,39 @@ function decorateAgreement(root, u, el, send) {
     b.onclick = () => send(command);
     return b;
   }
+  // Keep the reader's role and the fictional dates explicit throughout,
+  // including the signature pad (which normally uses the visitor's date).
+  const byline = root.querySelector(".head p.soft");
+  byline.textContent = byline.textContent.replace(/^for /, "Client view · ").replace("2026-12-11", "Dec 11, 2026");
+  const date = root.querySelector(".signing .date");
+  if (date) date.textContent = "Dec 11, 2026";
+  const edit = root.querySelector(".signing .links .link");
+  if (edit) edit.addEventListener("click", () => send("review"));
+  const totals = root.querySelector(".totals");
+  // These examples have no tax or fees. A second identical subtotal adds noise.
+  const total = totals.querySelector(".total");
+  totals.replaceChildren(total);
+  const [deposit, balance] = root.querySelector("h3.soft").parentElement.querySelectorAll(".row");
+  balance.querySelector(".due").textContent = "Due " + u.deadline + ", 2027";
+  if (phase === "review") {
+    if (!u.gate || date) return;
+    const row = root.querySelector('[name="on.extra"]').closest(".row");
+    if (u.gate === "standard") {
+      row.firstChild.append(button("Request a 48-inch gate", "gate", "plain quiet gateAsk"));
+    } else {
+      const waiting = u.gate === "requested";
+      const status = el("div", "gateStatus",
+        waiting ? "48-inch gate requested · Waiting for Dale" : "Dale’s update · +$100 vs. the 36-inch gate");
+      status.setAttribute("role", "status");
+      row.classList.add(waiting ? "gatePending" : "gateRevised");
+      row.append(status);
+      if (waiting) {
+        root.querySelectorAll("input, .foot button").forEach((control) => { control.disabled = true; });
+      }
+    }
+    return;
+  }
+  const first = sender.split(" ")[0];
   const bar = root.querySelector(".closed");
   bar.classList.add("state");
   bar.setAttribute("role", "status");
@@ -31,18 +63,12 @@ function decorateAgreement(root, u, el, send) {
           ? "Signed · Change pending"
           : "✓ Signed · Dec 11, 2026";
   if (done || declined) bar.append(button(original ? "Back to current" : "View original", "version"));
-  const totals = root.querySelector(".totals");
-  // These examples have no tax or fees. A second identical subtotal adds noise.
-  const total = totals.querySelector(".total");
-  totals.replaceChildren(total);
   root.querySelector(".signed-by p").textContent = "Original signed by " + signer + " · Dec 11, 2026";
   if (original || phase === "signed") return;
-  const [deposit, balance] = root.querySelector("h3.soft").parentElement.querySelectorAll(".row");
   deposit.classList.add("settled");
   deposit.querySelector(".due").textContent = "e-Transfer · Confirmed by " + first + " on Dec 12";
   deposit.querySelector(".amount").before(el("span", "paidMark", "✓ Paid"));
   balance.classList.add("balance");
-  balance.querySelector(".due").textContent = "Due " + u.deadline + ", 2027";
   if (phase === "paid") return;
   const line = el("section", "amendment " + (done ? "agreed" : declined ? "rejected" : ""));
   line.setAttribute("aria-label", "Change order 1");

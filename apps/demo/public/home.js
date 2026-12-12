@@ -47,6 +47,7 @@ function mountCard() {
 
   const wide = matchMedia("(min-width:1030px)");
   let phase = "review",
+    gate = "standard",
     notesWanted = wide.matches;
   const panel = $(".composer"),
     hints = $(".hintBtn"),
@@ -57,6 +58,7 @@ function mountCard() {
     examples = $(".examples");
   const buttons = examples.querySelectorAll("[data-example]");
   const requests = $(".requests").children;
+  const gateAsk = $(".gateAsk");
   let rotating = !still.matches && !opening.hasAttribute("data-fixed"),
     timer,
     hovering = false;
@@ -83,6 +85,7 @@ function mountCard() {
     tourEnd.hidden = true;
     showOriginal = false;
     phase = "review";
+    gate = "standard";
     signing = false;
     notesWanted = wide.matches;
     buttons.forEach((b, k) => {
@@ -100,8 +103,35 @@ function mountCard() {
     panel.style.setProperty("--sender", example.stage);
     changeExample();
   }
+  const loading = $(".sampleLoad");
+  const retry = loading.querySelector("button");
+  const samplePdf = loading.querySelector("a");
+  let slow, stalled;
+  function clearLoading() {
+    clearTimeout(slow);
+    clearTimeout(stalled);
+    loading.hidden = true;
+    slot.style.visibility = "";
+  }
   function loadCard() {
+    clearLoading();
     loaded = false;
+    syncNotes();
+    // A blocked or unavailable frame may still fire "load". Only a real
+    // size message from the current card counts as a successful render.
+    slot.style.visibility = "hidden";
+    slow = setTimeout(() => {
+      loading.querySelector("span").textContent = "Loading sample agreement…";
+      loading.hidden = false;
+      retry.hidden = samplePdf.hidden = true;
+      resize("open");
+    }, 200);
+    stalled = setTimeout(() => {
+      loading.querySelector("span").textContent = "The preview is taking longer than expected.";
+      retry.hidden = false;
+      samplePdf.hidden = example.slug !== "fence";
+      resize("open");
+    }, 4500);
     const fresh = frame.cloneNode(false);
     fresh.height = "1";
     fresh.src = "/tour/example";
@@ -109,6 +139,11 @@ function mountCard() {
     frame = fresh;
     frameExample = index;
   }
+  listen(retry, "click", () => {
+    trigger.focus({ preventScroll: true });
+    autoFollow = true;
+    loadCard();
+  });
   listen(rotation, "click", () => {
     rotating = !rotating;
     rotation.blur();
@@ -148,14 +183,15 @@ function mountCard() {
     }),
   );
   function syncNotes() {
-    const allowed = expanded && phase === "review";
+    const allowed = expanded && loaded && phase === "review" && !signing;
     const show = allowed && notesWanted;
     hints.hidden = !allowed;
     $(".promptFoot .light").hidden = allowed;
     hints.setAttribute("aria-expanded", String(show));
+    gateAsk.hidden = example.slug !== "fence" || gate !== "standard";
     panel.style.setProperty("--notes-y", tray.offsetTop + 18 + "px");
     notes.inert = !show;
-    slot.inert = show && !wide.matches;
+    slot.inert = !loaded || (show && !wide.matches);
     panel.classList.toggle("withNotes", show);
   }
   listen(hints, "click", () => {
@@ -186,9 +222,31 @@ function mountCard() {
   const tourNext = $(".tourNext");
   const tourEnd = $(".tourEnd");
   const stopUpdates = () => clearTimeout(delayedUpdate);
+  // One explicit request. The sender's response is simulated and the client
+  // can review it before signing. No choice ever triggers another suggestion.
+  function requestGate() {
+    if (!loaded || signing || phase !== "review" || gate !== "standard" || example.slug !== "fence") return;
+    gate = "requested";
+    $("[data-do=show-change]").disabled = true;
+    if (!wide.matches) closeNotes();
+    else syncNotes();
+    pushView();
+    continueLater();
+  }
+  listen(gateAsk, "click", requestGate);
   function continueLater() {
     stopUpdates();
     if (!expanded || document.hidden) return;
+    if (phase === "review" && gate === "requested") {
+      delayedUpdate = setTimeout(() => {
+        gate = "wide";
+        current = example.choices[current.view.answers.group.Scope + "1wide"];
+        $(".observations p:last-child").textContent = "The revised 48-inch gate clears your 42-inch mower.";
+        changeExample();
+        pushView();
+      }, 1450);
+      return;
+    }
     const next = { signed: "paid", accepted: "complete" }[phase];
     if (next) delayedUpdate = setTimeout(() => advance(next), phase === "signed" ? 1700 : 2100);
   }
@@ -220,7 +278,7 @@ function mountCard() {
      ${action("show-change", (done || kept ? "View agreement" : "View change order") + " " + icon("next", 16))}</div>`;
   }
   listen($(".changeDemo"), "click", (e) => {
-    if (!e.target.closest("button")) return;
+    if (gate === "requested" || !e.target.closest("button")) return;
     // A sample already signed and paid, even when opened before the main preview.
     if (phase === "review") {
       const { name, strokes } = sampleSignature();
@@ -236,7 +294,10 @@ function mountCard() {
   });
 
   function currentView() {
-    if (!signedView) return current.view;
+    if (!signedView) return {
+      ...current.view,
+      update: { phase, gate: example.slug === "fence" ? gate : undefined, deadline: example.deadline },
+    };
     const { change, sender, deadline, price } = example;
     const dollars = (n) => "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     return {
@@ -323,7 +384,11 @@ function mountCard() {
     continueLater();
     rotating = false;
     schedule();
-    if (expanded && phase === "review" && frameExample !== index) loadCard();
+    if (expanded && frameExample !== index) loadCard();
+    if (!expanded && !loaded) {
+      frameExample = -1;
+      clearLoading();
+    }
     if (expanded) {
       if (!opening.classList.contains("unfolded")) {
         scrollStart = scrollY;
@@ -364,11 +429,20 @@ function mountCard() {
     return { name: example.signer, strokes };
   }
   function answer(name, args) {
+    if (name === "demo_decide" && args.command === "review") {
+      signing = false;
+      syncNotes();
+      return {};
+    }
+    if (name === "demo_decide" && args.command === "gate") {
+      requestGate();
+      return {};
+    }
     if (name === "try_answers" || name === "card_start_signing") {
       const a = args.answers;
-      current = example.choices[a.group.Scope + Number(Boolean(a.on?.extra))];
+      current = example.choices[a.group.Scope + Number(Boolean(a.on?.extra)) + (gate === "wide" ? "wide" : "")];
       changeExample();
-      if (name === "try_answers") return { view: current.view };
+      if (name === "try_answers") return { view: currentView() };
       signing = true;
       notesWanted = false;
       syncNotes();
@@ -414,8 +488,13 @@ function mountCard() {
       if (!(next > 120 && next < 6000)) return;
       const before = Number(frame.height);
       const first = !loaded;
-      loaded = true;
       const oldHeight = tray.getBoundingClientRect().height;
+      loaded = true;
+      if (first) {
+        clearLoading();
+        syncNotes();
+        tray.style.height = oldHeight + "px";
+      }
       frame.height = String(next);
       if (!expanded || next === before) return;
       if (phase !== "review") {

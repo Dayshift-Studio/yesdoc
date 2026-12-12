@@ -59,22 +59,25 @@ export type PilotScreen = {
 export function pilotContent({ plan, full, error, email, sentTo, joined }: PilotScreen) {
   const path = plan === "general" ? "/pilot" : "/pilot?plan=" + plan;
   const waiting = joined ? joined.status === "waitlist" : full;
-  const heading = joined ? (waiting ? "You’re on the waitlist." : "You’re on the list.")
+  const heading = joined ? (waiting ? "You’re on the waitlist." : "You’re in the pilot.")
     : sentTo ? "Check your email." : waiting ? "Join the waitlist." : "Join the free pilot.";
-  const detail = joined ? html`We’ll email <strong>${email}</strong> ${waiting ? "when a spot opens up." : "about getting started with the pilot."} You can draft an agreement now.`
+  const detail = joined
+    ? waiting
+      ? html`Your account is ready. You can start drafting now. We’ll email <strong>${email}</strong> when a pilot spot opens up.`
+      : html`You’re signed in as <strong>${email}</strong>. Describe a job or upload a PDF. You’ll review everything before it goes to a client.`
     : sentTo ? html`Enter the six-digit code we sent to <strong>${sentTo}</strong>. It expires in 15 minutes.`
     : waiting ? html`The first group is full. We’ll email you when a spot opens up.`
-    : html`Try YesDoc with a real client. Send an agreement, get it signed and tell us what you’d change.`;
+    : html`Send your first agreement for free. We’ll follow up to hear how it went and what you’d change.`;
   return html`<section class="pilot" aria-labelledby="pilot-title">
     <h1 id="pilot-title">${heading}</h1><p class="lead">${detail}</p>
-    ${joined ? html`<a class="action" href="/business/build">Create a contract →</a>` : html`
+    ${joined ? html`<a class="action" href="/business/build">${waiting ? "Start a draft" : "Create your first contract"} <span aria-hidden="true">→</span></a>` : html`
       <form method="post" action="${path}">
         ${error ? html`<p class="pilotError" role="alert">${error}</p>` : ""}
         ${sentTo ? html`<input type="hidden" name="email" value="${sentTo}">
           <label>Verification code<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required autofocus></label>`
           : email ? html`<p>Signed in as <strong>${email}</strong></p><input type="hidden" name="join" value="1">`
           : html`<label>Work email<input type="email" name="email" autocomplete="email" placeholder="you@company.com" maxlength="254" required></label>`}
-        <button class="action">${sentTo || email ? (waiting ? "Join waitlist" : "Confirm my request") : "Send me a code"} <span aria-hidden="true">→</span></button>
+        <button class="action">${sentTo || email ? (waiting ? "Join waitlist" : "Join the free pilot") : "Send me a code"} <span aria-hidden="true">→</span></button>
         ${sentTo ? html`<a href="${path}">Change email or request a new code</a>` : html`
           <small>No card required. No automatic charges.</small>`}
       </form>

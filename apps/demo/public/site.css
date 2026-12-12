@@ -517,3 +517,11 @@ mark.hl.blue { background: none; border-bottom: 2px dotted rgb(47 69 200 / .5); 
   .thread .preview { padding: 14px; }
   .thread .preview-title { font-size: 1.1rem; }
 }
+
+.guideAction{margin:1.8rem 0 2.2rem;padding:clamp(1.25rem,4vw,2rem);border:1px solid var(--line);border-radius:20px;background:#faf9f4;overflow-wrap:anywhere}
+.guide .guideAction h2{font-size:1.65rem;letter-spacing:-.025em;margin:0 0 .65rem}
+.guideAction a{display:inline-block;margin:.25rem 1rem .25rem 0;font-size:1rem;font-weight:630}
+.guideAction .primary{border-radius:40px;color:#1e1f1b;background:#ffe254;text-decoration:none;padding:.78rem 1.15rem}
+.guideAction .primary:hover{background:#ffdb28}
+.guideAction span{font-size:1rem}
+.guideAction .safety{font-size:.96rem;line-height:1.5;color:var(--soft);margin:1rem 0 0}

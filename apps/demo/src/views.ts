@@ -3,6 +3,7 @@
 
 import { pendingSignerAsk, byWords, maskEmail, methodSays, money, paidSays, settledStatus, placeKey, readyToSign, stillToSign, type RecordActor, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Mark, type Obligation, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
 
+import { SAMPLE_PDF_SHA256 } from "./sample-proof.ts";
 import { dollars, draftFields, type Fields } from "./draft-form.ts";
 import type { Proposal } from "./proposals.ts";
 import { html, paragraphs, when, type Html } from "./html.ts";
@@ -361,38 +362,41 @@ export function confirmSend(o: { input: Pick<Doc, "title" | "from" | "to" | "sig
 /** Try it on yourself: paste what an assistant wrote, get it in your own inbox, and sign it. */
 export function tryIt(o: { text: string; email: string; problems?: Problem[]; error?: string; ready?: Pick<Doc, "title" | "from" | "parts" | "currency">; sentTo?: string; link?: string; open?: { claude: string; chatgpt: string }; mailed?: boolean; title?: string; demo?: boolean; byEmail?: boolean }): Html {
   if (o.sentTo)
-    return html`<section class="card narrow">
+    return html`<section class="entry-intro">
       <h1>Now be the client.</h1>
-      ${notice("ok", o.mailed ? `We sent “${o.title}” to ${o.sentTo}.` : `“${o.title}” is ready to open here.`)}
-      <p>Choose your options and see the total. When you sign, ${o.demo ? "this demo shows your code on screen." : "your code goes to your email."}</p>
-      ${o.link ? html`<p><a class="button" href="${o.link}">Open your agreement</a></p>` : ""}
-      ${o.open ? html`<p>To read it with your assistant, <a href="${o.open.claude}" target="_blank" rel="noopener">Open in Claude</a> or <a href="${o.open.chatgpt}" target="_blank" rel="noopener">Open in ChatGPT</a>.</p>` : ""}
-      ${o.byEmail ? html`<p class="hint">Afterwards, <a href="/business">sign in with your email</a> to see it from the sender's side.</p>` : ""}
-    </section>`;
-  return html`<section class="card narrow">
-    <h1>Try it on yourself</h1>
+      <p>${o.mailed ? html`We sent “${o.title}” to <strong>${o.sentTo}</strong>.` : html`“${o.title}” is ready to open here.`}</p>
+    </section>
+    <section class="entry-panel">
+      ${o.link ? html`<a class="entry-action" href="${o.link}">Open your agreement</a>` : ""}
+      <p class="hint">Review the terms and try signing. ${o.demo ? "This demo shows your code on screen." : "Your signing code goes to your email."}</p>
+    </section>
+    ${o.open ? html`<p class="entry-extra"><a href="${o.open.claude}" target="_blank" rel="noopener">Open in Claude</a> or <a href="${o.open.chatgpt}" target="_blank" rel="noopener">Open in ChatGPT</a></p>` : ""}
+    ${o.byEmail ? html`<p class="entry-extra">Ready to send your own? <a href="/business/build">Start an agreement</a></p>` : ""}`;
+  return html`<section class="entry-intro">
+    <h1>Try the client view.</h1>
     ${o.ready
-      ? html`<p>Review the agreement, then enter your email to try it from the client’s side. It goes only to you.</p>`
-      : html`<p>Paste the agreement your assistant wrote, or <a href="/try?example=photography-booking">start with a sample photography booking</a>.</p>`}
+      ? html`<p>See how it feels to review and sign an agreement. We’ll send the link only to you.</p>`
+      : html`<p>Paste the agreement your assistant wrote or <a href="/try?example=fence">start with a sample quote</a>.</p>`}
+  </section>
+  <section class="entry-panel">
     ${notice("error", o.error)}
-    ${
-      o.problems?.length
-        ? html`<div class="notice error" role="alert"><p>Your assistant needs to fix this first. Paste these back to it:</p><ul>${o.problems.map((one) => html`<li><code>${one.at}</code>: ${one.problem}</li>`)}</ul></div>`
-        : ""
-    }
-    ${o.ready ? html`<h2>${o.ready.title}</h2><p class="sub">From ${o.ready.from.name}</p><details><summary>Read it over first</summary>${o.ready.parts.map((part) => html`${onlyIf(part, o.ready!)}${readOver(part, o.ready!.currency)}`)}</details>` : ""}
+    ${o.problems?.length
+      ? html`<div class="notice error" role="alert"><p>Your assistant needs to fix a few details. Paste these back to it.</p><ul>${o.problems.map((one) => html`<li><code>${one.at}</code> · ${one.problem}</li>`)}</ul></div>`
+      : ""}
+    ${o.ready ? html`<h2>${o.ready.title}</h2><p class="sub">From ${o.ready.from.name}</p>
+      <details class="entry-preview"><summary>Read it over first</summary>
+        ${o.ready.parts.map((part) => html`${onlyIf(part, o.ready!)}${readOver(part, o.ready!.currency)}`)}
+      </details>` : ""}
     <form method="post" action="/try">
-      ${
-        o.ready
-          ? html`<input type="hidden" name="document" value="${o.text}">`
-          : html`<label class="field"><span>The agreement your assistant wrote</span>
-        <textarea name="document" rows="12" required spellcheck="false" placeholder='{ "yesdoc": 1, "title": ... }'>${o.text}</textarea></label>`
-      }
+      ${o.ready
+        ? html`<input type="hidden" name="document" value="${o.text}">`
+        : html`<label class="field"><span>Your agreement</span>
+          <textarea name="document" rows="6" required spellcheck="false" placeholder='{ "yesdoc": 1, "title": ... }'>${o.text}</textarea></label>`}
       <label class="field"><span>Your email</span>
-        <input type="email" name="email" value="${o.email}" autocomplete="email" required></label>
-      <p><button>Send it to me to sign</button></p>
+        <input type="email" name="email" value="${o.email}" autocomplete="email" placeholder="you@company.com" required></label>
+      <button class="entry-action">Email me the agreement</button>
     </form>
-    ${o.ready ? "" : html`<p class="hint">It goes only to you, whatever names are in it.</p>`}
+    ${o.ready ? "" : html`<p class="hint">We’ll send the link only to you.</p>`}
   </section>`;
 }
 
@@ -427,64 +431,66 @@ export function signIn(
   } = {},
 ): Html {
   const c = options.connecting;
-  const heading = c ? html`Connect ${c.name} to YesDoc` : options.sending ? "Confirm your email to send" : "Sign in to YesDoc";
-  const sub = c
-    ? html`<p class="sub">${c.name} will be able to read your agreements and write new ones for you to send. Your email is your account: there's no password, and the first time makes one.</p>`
-    : options.sending
-      ? html`<p class="sub">Your email is your account: there's no password, and the first time makes one. Then you're back to send it.</p>`
-      : html`<p class="sub">Your agreements, and everything that happens after they're signed.</p>`;
+  const building = options.then === "/business/build";
+  const heading = c ? html`Connect ${c.name} to YesDoc` : options.sending ? "Confirm your email to send" : "Sign in to YesDoc.";
+  const lead = c ? html`${c.name} will be able to read your agreements and draft new ones for you to send.`
+    : options.sending ? "Confirm your address to return to the agreement and send it."
+    : building ? "Create your first draft. You’ll review it before anyone else sees it."
+    : "Open your agreements or start a new one.";
   const allowing = c ? html`<input type="hidden" name="allowing" value="1">` : "";
   if (options.byEmail && options.sentTo)
-    return html`<section class="card narrow auth">
-      <h1>${heading}</h1>
-      <p class="sub">We emailed a 6-digit code to <strong>${options.sentTo}</strong>. Paste or type it here, or open the link in the email: either way this page carries on from where you were.</p>
+    return html`<section class="entry-intro">
+      <h1>${c || options.sending ? heading : "Check your email."}</h1>
+      <p>We emailed a 6-digit code to <strong>${options.sentTo}</strong>. Enter it here or use the link in your email.</p>
+    </section>
+    <section class="entry-panel">
       ${notice("error", options.error)}
-      ${options.demoCode ? html`<p class="notice info">Demo mode shows the code here instead of emailing it: <strong>${options.demoCode}</strong> (or <a href="${options.demoLink}">the link</a>).</p>` : ""}
+      ${options.demoCode ? html`<p class="notice info">Use this demo code <strong>${options.demoCode}</strong> or <a href="${options.demoLink}">open the demo link</a>.</p>` : ""}
       <form method="post" action="/business/signin" data-code-form data-wait-for-link="${options.then ?? "/business"}">
         <input type="hidden" name="email" value="${options.sentTo}">
         ${allowing}
-        <label class="field"><span>Code</span><input class="code-box" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="64" required autofocus placeholder="123 456" data-code ${c ? "" : "data-code-submit"}></label>
-        ${c ? html`<p class="hint">Continuing allows ${c.name} and sends you back to <strong>${c.backTo}</strong>. Only continue if you started this from your own assistant. You can disconnect it from your Account page at any time.</p>` : ""}
-        <p><button class="wide">${c ? html`Connect ${c.name}` : "Continue"}</button></p>
+        <label class="field"><span>Verification code</span><input class="code-box" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="64" required autofocus placeholder="123 456" data-code ${c ? "" : "data-code-submit"}></label>
+        ${c ? html`<p class="hint">Continuing allows ${c.name} to read and draft agreements and sends you back to <strong>${c.backTo}</strong>. Only continue if you started this from your own assistant. You can disconnect it from your Account page at any time.</p>` : ""}
+        <button class="entry-action">${c ? html`Connect ${c.name}` : "Continue"}</button>
       </form>
-      <form method="post" action="/business/signin" class="quiet-form">
+      <form method="post" action="/business/signin" class="code-options">
         <input type="hidden" name="email" value="${options.sentTo}">
-        <p class="hint">No email? Check spam, or <button class="link">send a new code</button>.</p>
+        <button>Send a new code</button>
+        <a href="/business/signin">Change email</a>
       </form>
-    </section>`;
-  return html`<section class="card narrow auth">
+    </section>
+    <p class="entry-extra">Your code expires in 15 minutes. Check your spam folder if you don’t see it.</p>`;
+  const key = html`<form method="post" action="/business/signin">
+    <label class="field"><span>Business key</span><input name="key" type="password" autocomplete="current-password" required ${options.byEmail ? "" : "autofocus"}></label>
+    <button class="entry-action">Sign in</button>
+  </form>`;
+  return html`<section class="entry-intro">
     <h1>${heading}</h1>
-    ${sub}
+    <p>${lead}</p>
+  </section>
+  <section class="entry-panel">
     ${notice("error", options.error)}
-    ${
-      options.byEmail
-        ? html`<form method="post" action="/business/signin">
-            <label class="field"><span>Your email</span><input name="email" type="email" autocomplete="email" value="${options.lastEmail ?? ""}" required autofocus></label>
-            <p class="hint">We email you a 6-digit code to type here.</p>
-            <p><button class="wide">Email me a code</button></p>
-          </form>
-          <details>
-            <summary>Sign in with this install's business key</summary>
-            <form method="post" action="/business/signin">
-              <label class="field"><span>Business key</span><input name="key" type="password" autocomplete="current-password" required></label>
-              <p><button class="quiet">Sign in</button></p>
-            </form>
-          </details>`
-        : html`<form method="post" action="/business/signin">
-            <label class="field"><span>Business key</span><input name="key" type="password" autocomplete="current-password" required autofocus></label>
-            <p class="hint">The key is set where this install runs (YESDOC_BUSINESS_KEY), or printed when it starts.</p>
-            <p><button>Sign in</button></p>
-          </form>`
-    }
-  </section>`;
+    ${options.byEmail ? html`<form method="post" action="/business/signin">
+      <label class="field"><span>Your email</span><input name="email" type="email" autocomplete="email" value="${options.lastEmail ?? ""}" placeholder="you@company.com" required autofocus></label>
+      <button class="entry-action">Email me a code</button>
+      <p class="hint">We’ll create an account if you’re new here.</p>
+    </form>` : key}
+  </section>
+  ${options.byEmail ? html`<details class="entry-extra admin-access">
+    <summary>Admin sign-in</summary>
+    ${key}
+  </details>` : ""}`;
 }
 
 export function signInConfirm(email: string, token: string): Html {
-  return html`<section class="card narrow auth">
-    <h1>Sign in to YesDoc</h1>
+  return html`<section class="entry-intro">
+    <h1>Sign in to YesDoc.</h1>
     <p>Sign in as <strong>${email}</strong>?</p>
-    <form method="post" action="/business/signin/${token}"><p><button class="wide">Sign in</button></p></form>
-  </section>`;
+  </section>
+  <form class="entry-panel" method="post" action="/business/signin/${token}">
+    <button class="entry-action">Sign in</button>
+  </form>
+  <p class="entry-extra"><a href="/business/signin">Use another email</a></p>`;
 }
 
 export function message(title: string, text: string, back?: { href: string; label: string }): Html {
@@ -622,18 +628,10 @@ const pill = (status: DocState["status"], change = false, expired = false) =>
 /** The ways to start an agreement, as the empty page shows them: one live draft, built from your own AI or here, or the sample. */
 type BuildOptions = { mcpUrl?: string; studio: boolean; drafts?: DraftRow[]; usuals?: UsualRow[]; query?: string };
 
-function starts(options: BuildOptions): Html {
-  return html`<ul class="starts">
-    ${options.mcpUrl ? html`<li><a href="/business/build#your-ai"><span class="starts-icon ai" aria-hidden="true"></span><strong>Use your AI</strong><span>Open the agreement beside your chat as your assistant writes it.</span></a></li>` : ""}
-    ${options.studio
-      ? html`<li><form method="post" action="/business/build"><button class="start"><span class="starts-icon talk" aria-hidden="true"></span><strong>Build it here</strong><span>Describe the work, prices and dates to draft your agreement.</span></button></form></li>`
-      : html`<li><a href="/business/new?form=1"><span class="starts-icon sample" aria-hidden="true"></span><strong>Write a proposal</strong><span>Add the work, prices and client details in a form.</span></a></li>`}
-    <li><form method="post" action="/business/build"><input type="hidden" name="sample" value="1"><button class="start"><span class="starts-icon sample" aria-hidden="true"></span><strong>Open the sample</strong><span>Preview a listing proposal and try the choices your client can make.</span></button></form></li>
-  </ul>`;
-}
-
 export function businessList(rows: ListRow[], broken: number, waiting: WaitingRow[], show: string, options: BuildOptions): Html {
   const query = options.query?.trim() ?? "";
+  // A new sender can start the same way from Sign in or from New agreement.
+  if (!rows.length && !query && !broken && !waiting.length && !options.drafts?.length && !options.usuals?.length) return buildStart(options);
   const out = rows.filter((row) => row.status !== "signed" || row.change);
   const signed = rows.filter((row) => row.status === "signed");
   const shown = show === "out" ? out : show === "signed" ? signed : rows;
@@ -694,11 +692,7 @@ export function businessList(rows: ListRow[], broken: number, waiting: WaitingRo
     }
     ${
       rows.length === 0 && !query
-        ? html`<section class="empty">
-            <h2>Start your first agreement</h2>
-            <p>Your client gets one link to review the agreement, choose options and sign.</p>
-            ${starts(options)}
-          </section>`
+        ? ""
         : html`<div class="list-controls">
             <nav class="tabs" aria-label="Show">${tab("", "All", rows.length)}${tab("out", "Out for signing", out.length)}${tab("signed", "Signed", signed.length)}</nav>
             <form class="search-bar" method="get" action="/business" role="search">
@@ -1458,32 +1452,36 @@ function docHeader(doc: Pick<Doc, "title" | "from" | "to" | "date">, sub: string
 const hasLines = (doc: { parts: { kind: string }[] }) => doc.parts.some((part) => part.kind === "lines");
 
 /** What the live page was handed by the service's preview. */
-/** Where every agreement starts: one live draft, with two doors. Your own AI builds it beside your chat, or YesDoc's studio does here. */
+/** Both new senders and returning businesses can start from a description or their own PDF. */
 export function buildStart(o: BuildOptions): Html {
   return html`<section class="build-start">
-    <h1>What are we putting in writing?</h1>
-    <p class="sub">${o.studio || o.mcpUrl ? "Say who it's between and what's agreed. Your client can choose options, check the total and sign on the same link." : "Add your client, prices and terms, then send a link they can review and sign."}</p>
+    <h1>Start an agreement.</h1>
+    <p class="sub">Your client gets one link to review and sign. You’ll see the draft before you send it.</p>
     ${o.usuals?.length ? html`<div class="usual-starts"><p class="usual-label">Your usual</p>${usualChips(o.usuals)}</div>` : ""}
     <div class="build-ways">
-      ${
-        o.mcpUrl
-          ? html`<div class="way" id="your-ai">
-              <span class="way-icon ai" aria-hidden="true"></span><strong>Use your AI</strong>
-              <span>Add YesDoc to Claude, ChatGPT or any AI or agent you use, then ask it for the agreement. It opens the live draft beside your chat.</span>
-              <div class="connect-address"><code data-copy-text>${o.mcpUrl}</code><button type="button" class="quiet small" data-copy-button>Copy</button></div>
-              <p class="way-ask">Then ask: <q>Use YesDoc to draft a quote for…</q></p>
-            </div>`
-          : ""
-      }
-      ${
-        o.studio
-          ? html`<form method="post" action="/business/build"><button class="way">
-              <span class="way-icon type" aria-hidden="true"></span><strong>Build it here</strong><span>Type what it's for. YesDoc's own assistant builds it on the right as you go.</span>
-            </button></form>`
-          : html`<a class="way" href="/business/new?form=1"><span class="way-icon type" aria-hidden="true"></span><strong>Write a proposal</strong><span>Add the work, prices and client details in a form.</span></a>`
-      }
+      ${o.studio
+        ? html`<form method="post" action="/business/build"><button class="way">
+            <span class="way-icon type" aria-hidden="true"></span><strong>Describe the job</strong>
+            <span>Start with a sentence about the work and price. YesDoc builds the draft.</span>
+          </button></form>`
+        : html`<a class="way" href="/business/new?form=1"><span class="way-icon type" aria-hidden="true"></span>
+            <strong>Write a proposal</strong><span>Add the work, prices and client details in a form.</span>
+          </a>`}
+      <a class="way" href="/business/upload"><span class="dropzone-icon" aria-hidden="true"></span>
+        <strong>Upload a PDF</strong><span>Keep your own layout. Add fields and show each person where to sign.</span>
+      </a>
     </div>
-    <form method="post" action="/business/build" class="way-sample"><input type="hidden" name="sample" value="1"><button class="link">Or open the sample</button> <span class="hint">Preview a listing proposal from the client’s side.</span></form>
+    ${o.mcpUrl ? html`<details class="build-connect">
+      <summary>Use your AI assistant</summary>
+      <div id="your-ai">
+        <p>Add YesDoc to Claude, ChatGPT or another assistant with this connector address.</p>
+        <div class="connect-address"><code data-copy-text>${o.mcpUrl}</code><button type="button" class="quiet small" data-copy-button>Copy</button></div>
+        <p>Then ask your assistant to draft an agreement with YesDoc.</p>
+      </div>
+    </details>` : ""}
+    <form method="post" action="/business/build" class="way-sample">
+      <input type="hidden" name="sample" value="1"><button class="link">Open the sample</button> <span class="hint">Explore a listing proposal as a client.</span>
+    </form>
   </section>`;
 }
 
@@ -1560,10 +1558,9 @@ export function formUsualPage(o: { key: string; name: string; form: string; sign
 
 /** Ways to start, across the kinds of agreements people send. */
 const STARTERS = [
-  "Wedding photography: half day or full day, an optional album, a retainer to hold the date",
-  "Kitchen renovation quote with two counter options and a 30% deposit",
-  "Monthly dog walking, 3 or 5 days a week, cancel with 2 weeks' notice",
-  "Listing agreement for a house, 4% commission, 90 days",
+  "Quote $3,200 for a fence with an optional $350 gate and 25% down.",
+  "Offer a website refresh for $2,500, with two rounds of edits.",
+  "Offer half-day or full-day wedding photos and an optional album.",
 ];
 
 /** YesDoc's own chat beside a draft: the conversation on one side, the agreement on the other. */
@@ -1581,7 +1578,8 @@ export function buildPage(o: { id: string; title?: string; chat: { role: "person
   // A first message that names one of their usuals starts from it: the page says so as they type.
   const asksUsual = o.on && !o.chat.length && !o.revises && !o.usual && Boolean(o.usuals?.length);
   const usualAt = asksUsual ? html` data-usual="/business/build/${o.id}/usual"` : "";
-  return html`<div class="studio" data-build="${o.id}"${sketch}${usualAt}>
+  const starting = o.on && !o.title && !o.chat.length && !o.revises && !o.usual;
+  return html`<div class="studio${starting ? " starting" : ""}" data-build="${o.id}"${sketch}${usualAt}>
     <section class="studio-chat" aria-label="Chat">
       <header class="studio-top">
         <a class="brand" href="/business" aria-label="YesDoc">YesDoc</a>
@@ -1615,12 +1613,12 @@ export function buildPage(o: { id: string; title?: string; chat: { role: "person
                   </div>`
               : html`<div class="studio-hello" id="hello">
                 <h1>What are we putting in writing?</h1>
-                <p>Say who it's between and what's agreed. The agreement builds on the right as you talk, with choices your client can pick, and prices and dates worked out.</p>
+                <p>Describe the work, the price and who it’s for. You can adjust the draft before you send it.</p>
                 ${
                   o.on && !o.title && o.usuals?.length
                     ? html`<p class="starters-label">Your usual</p><ul class="starters">${o.usuals.map((one) => html`<li><button type="button" class="starter usual" data-fill="${one.name} for ">${one.name}<span class="count">sent ${one.count} times</span></button></li>`)}</ul>`
                     : o.on && !o.title
-                      ? html`<p class="starters-label">Or start from one of these</p><ul class="starters">${STARTERS.map((one) => html`<li><button type="button" class="starter">${one}</button></li>`)}</ul>`
+                      ? html`<p class="starters-label">Try an example</p><ul class="starters">${STARTERS.map((one) => html`<li><button type="button" class="starter">${one}</button></li>`)}</ul>`
                       : ""
                 }
               </div>`
@@ -1632,17 +1630,18 @@ export function buildPage(o: { id: string; title?: string; chat: { role: "person
         o.on
           ? html`${asksUsual ? html`<p class="usual-hint" id="usual-hint" hidden>Starts from your usual <strong></strong><span class="usual-count"></span>. <button type="button" class="link">Start fresh</button></p>` : ""}<form class="composer" method="post" action="/business/build/${o.id}/say">
               <label class="visually-hidden" for="say-text">Message</label>
-              <textarea id="say-text" name="text" rows="1" maxlength="4000" required placeholder="Describe it, or ask for a change"></textarea>
+              <textarea id="say-text" name="text" rows="1" maxlength="4000" required placeholder="${starting ? "Describe the job" : "Ask for a change"}"></textarea>
               <button aria-label="Send"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 16V4M4.5 9.5 10 4l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
             </form>
 `
-          : html`<p class="studio-notice">This install has no chat model configured yet (<code>AI_GATEWAY_API_KEY</code>). You can still build this draft from your own AI, or <a href="/business/new?form=1">write a proposal in a form</a>.</p>`
+          : html`<p class="studio-notice">Drafting by chat is unavailable. You can still <a href="/business/new?form=1">write a proposal in a form</a>.</p>
+            <details class="studio-notice"><summary>Admin setup</summary>Configure <code>AI_GATEWAY_API_KEY</code> to use chat.</details>`
       }
     </section>
     <section class="studio-doc" aria-label="The agreement">
       <div class="studio-window">
         <div class="studio-bar">
-          <span class="live"><span class="live-dot" aria-hidden="true"></span> Live</span>
+          <span class="studio-live"><span class="live-dot" aria-hidden="true"></span> Live</span>
           <a class="studio-address" href="/live/${o.id}" target="_blank" rel="noopener" title="Open on its own">/live/${o.id.slice(0, 8)}…</a>
           <span class="studio-spacer"></span>
           ${status}
@@ -1990,7 +1989,7 @@ export function livePage(options: {
           </section>`
         : ""
     }
-    ${options.dataUrl ? html`<p class="hint for-ai">For agents: this agreement, and what changed, as data at <a href="${options.dataUrl}">${options.dataUrl}</a>.</p>` : ""}
+    ${options.dataUrl ? html`<p class="hint for-ai"><a href="${options.dataUrl}">Agreement and changes for AI assistants (JSON)</a></p>` : ""}
   </article>`;
 }
 
@@ -2335,24 +2334,31 @@ export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSi
 }
 
 export function checkPage(options: { certificate: string; sealedBy: string; selfMade?: boolean }): Html {
-  return html`<section class="card narrow" id="check" data-certificate="${options.certificate}">
+  return html`<section class="entry-intro">
     <h1>Check a sealed PDF</h1>
-    <p>Pick a PDF and your browser checks its seal. The file stays on your device: only its fingerprint (a SHA-256 hash) is sent, to ask whether ${options.sealedBy} sealed it.</p>
+    <p>Your browser checks the file for changes. The PDF stays on your device. Only its fingerprint goes to YesDoc.</p>
+  </section>
+  <section class="entry-panel" id="check" data-certificate="${options.certificate}" data-sample-sha256="${SAMPLE_PDF_SHA256}">
+    <div id="result" aria-live="polite"></div>
     <label class="drop">
       <span class="drop-icon" aria-hidden="true"></span>
       <strong>Choose a PDF, or drop one here</strong>
-      <span class="hint">Checked locally in your browser · never uploaded</span>
+      <span class="hint">Checked in your browser</span>
       <input type="file" accept="application/pdf,.pdf" data-file>
     </label>
     <noscript><p class="notice error">Checking a file in your browser needs JavaScript.</p></noscript>
-    <div id="result" aria-live="polite"></div>
+    <div class="checkSample">
+      <a href="/static/sample.pdf" target="_blank" rel="noopener">View signed sample (PDF)</a>
+      <button type="button" class="link" data-verify-sample>Check the sample</button>
+    </div>
     <details>
-      <summary>What the two answers mean</summary>
-      <p><strong>The seal in the file</strong> is checked by your browser alone. A pass means the file is byte for byte what was sealed. It is the answer that doesn't depend on this site.</p>
-      <p><strong>What this install says</strong> only shows that this install still has a record of sealing that exact file. It gives the version and the time, never names or contents.</p>
-      <p>This install's current seal certificate has the SHA-256 fingerprint <code class="hash">${options.certificate}</code>. ${options.selfMade ? "This install uses a self-issued certificate. " : ""}Your PDF reader applies its own certificate trust settings. The signing certificate inside the PDF records how signing was confirmed.</p>
+      <summary>How verification works</summary>
+      <p><strong>The PDF seal</strong> tells you if the file changed after sealing. Your browser checks it directly.</p>
+      <p><strong>The signing record</strong> shows whether ${options.sealedBy} recorded this exact file. We use the file’s SHA-256 fingerprint to look up its version and seal time without sharing names or contents.</p>
+      <p>Current certificate fingerprint <code class="hash">${options.certificate}</code>. ${options.selfMade ? "This site uses a self-issued certificate. " : ""}Your PDF reader applies its own certificate trust settings. The signing certificate in the PDF explains how signing was confirmed.</p>
     </details>
-  </section>`;
+  </section>
+  <p class="entry-extra"><a href="/trust">What a signed agreement records</a></p>`;
 }
 
 /** The business uploads a PDF form, verifies or adjusts where each person signs, and sends it directly (or hands it to their AI). */

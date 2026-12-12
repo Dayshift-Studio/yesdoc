@@ -152,9 +152,12 @@ export function staticUrl(src: string): string {
 
 export function page(options: PageOptions): string {
   if (options.brand && options.side === "signer") options = { ...options, body: sheeted(options.body) };
-  const app = options.side === "business" && !options.bare;
-  const shell = app && options.signedIn;
   const onCheck = options.path === "/check";
+  const entry = onCheck || options.path === "/try" || options.path === "/business/signin" || options.path?.startsWith("/business/signin/");
+  const business = options.side === "business" && !options.bare;
+  const reader = options.side === "signer" && !options.brand && !options.bare;
+  const app = business && !entry;
+  const shell = app && options.signedIn;
   const nav = onCheck ? html`<nav><a href="/business">Sign in</a></nav>` : html`<nav><a href="/check">Check a PDF</a></nav>`;
   return html`<!doctype html>
 <html lang="en">
@@ -166,14 +169,15 @@ ${options.index ? html`<link rel="alternate" type="text/markdown" href="/llms.tx
 ${options.goTo ? html`<meta http-equiv="refresh" content="0;url=${options.goTo}">` : ""}
 <title>${options.title} · YesDoc</title>
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
-${options.side === "public" ? html`<link rel="preload" href="/static/bricolage.woff2" as="font" type="font/woff2" crossorigin>` : html`<link rel="preload" href="/static/instrumentsans.woff2" as="font" type="font/woff2" crossorigin>
+${entry || options.side === "public" ? html`<link rel="preload" href="/static/bricolage.woff2" as="font" type="font/woff2" crossorigin>` : html`<link rel="preload" href="/static/instrumentsans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/newsreader.woff2" as="font" type="font/woff2" crossorigin>`}
+${entry ? html`<link rel="preload" href="/static/instrumentsans.woff2" as="font" type="font/woff2" crossorigin>` : ""}
 <link rel="stylesheet" href="${staticUrl("/static/style.css")}">
 ${app ? html`<link rel="stylesheet" href="${staticUrl("/static/app.css")}">` : ""}
 ${options.brand ? html`<link rel="stylesheet" href="/brand/${options.brand}.css">` : ""}
 ${options.data ? html`<link rel="alternate" type="application/json" href="${options.data}">` : ""}
 </head>
-<body class="${[options.bare ? "bare" : "", app ? "biz" : "", shell ? "in" : "", options.brand ? (options.side === "signer" ? "branded" : "branded-doc") : ""].filter(Boolean).join(" ")}">
+<body class="${[options.bare ? "bare" : "", entry ? "entry" : "", reader ? "reader" : "", app ? "biz" : "", shell ? "in" : "", options.brand ? (options.side === "signer" ? "branded" : "branded-doc") : ""].filter(Boolean).join(" ")}">
 ${
   options.demo && !options.bare
     ? html`<p class="demo-banner" role="note"><strong>Demo mode.</strong> Codes are shown on screen instead of being emailed, so a signature made here carries no proof of who signed.</p>`
@@ -188,9 +192,11 @@ ${options.body}
 </main>`}
 ${options.bare || shell ? "" : html`<footer class="foot">
   ${options.brand && options.side === "signer" ? html`<p class="by"><a class="brand" href="/" aria-label="Sent with YesDoc"><span>Sent with</span> YesDoc</a></p>` : ""}
-  <p>Sealed PDFs are tamper-evident.${onCheck ? "" : html` <a href="/check">Check one</a> in your browser.`}</p>
+  ${entry && !onCheck
+    ? html`<nav aria-label="Help and policies"><a href="/support">Support</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></nav>`
+    : html`<p>Sealed PDFs are tamper-evident.${onCheck ? "" : html` <a href="/check">Check one</a> in your browser.`}</p>`}
 </footer>`}
-${app ? html`<script type="module" src="${staticUrl("/static/app.js")}"></script>` : ""}
+${business ? html`<script type="module" src="${staticUrl("/static/app.js")}"></script>` : ""}
 ${(options.scripts ?? []).map((src) => html`<script type="module" src="${staticUrl(src)}"></script>`)}
 </body>
 </html>`.text;

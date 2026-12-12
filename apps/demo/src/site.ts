@@ -1,6 +1,6 @@
 // Public pages share the host's capabilities. Examples use synthetic data only.
 import { html, Html } from "./html.ts";
-import { siteAsset as asset, siteFooter, siteHeader } from "./navigation.ts";
+import { shareImage, siteAsset as asset, siteFooter, siteHeader } from "./navigation.ts";
 import { homeExamples } from "./home-examples.ts";
 import { pilotContent, type PilotScreen } from "./pilot.ts";
 export type SiteFacts = {
@@ -194,7 +194,7 @@ function startSection({ publicUrl, openSend, demo }: SiteFacts): Html {
 const pages = {
   "/": [
     "Quotes, proposals and contracts on one link",
-    "Describe the job in your own words. Review the draft, then send your client one link to choose options and sign.",
+    "Describe the job. Send one link. Your client can choose options, sign and approve changes as the work evolves.",
     0,
   ],
   "/pricing": ["Pricing", "Compare proposed Free, Solo and Business plans for sending agreements. Clients sign for free.", 0],
@@ -316,7 +316,7 @@ function pricingPage({ pilot }: SiteFacts) {
     <p class="previewNote">${pilot ? "The pilot gives you access to YesDoc as it works today. The plans above show what’s coming." : "Trying a sample won’t start a subscription."} No credit card required.</p>
   </section>
   <section class="priceFaq" aria-labelledby="price-faq-title">
-    <div><h2 id="price-faq-title">How it works</h2><p>Have a different question? <a href="/support">Get in touch</a>.</p></div>
+    <div><h2 id="price-faq-title">How it works</h2><p>Have a different question? <a href="/support">Contact YesDoc support</a>.</p></div>
     <div class="questions">
       <details open><summary>What counts as one agreement?</summary><p>Under these plans, a new agreement counts once when you send it. Two signers, a revised price and a change order on the same link still count as one agreement.</p></details>
       <details><summary>Are deposits processed by YesDoc?</summary><p>You collect payment the way you do today. Record the deposit on the agreement so your client can see what’s paid and what’s left.</p></details>
@@ -345,10 +345,16 @@ function mainPage(facts: SiteFacts, path: string, heading: Html, lead: string, f
        <h3><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5c.5 6 2 7.5 8 8-6 .5-7.5 2-8 8-.5-6-2-7.5-8-8 6-.5 7.5-2 8-8ZM19 2v6M16 5h6"/></svg> Your assistant<button aria-label="Close notes"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button></h3>
        <div class="privacy"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg> <span></span></div>
        <div class="observations"></div>
+       <button class="gateAsk" type="button" hidden>Request a 48-inch gate</button>
        <details><summary></summary><dl></dl></details>
      </aside>
      <div class="unfold" id="inline" inert>
        <div class="widgetBody">
+         <div class="sampleLoad" role="status" hidden>
+           <span>Loading sample agreement…</span>
+           <button type="button" hidden>Try again</button>
+           <a href="/static/sample.pdf" hidden>View sample PDF</a>
+         </div>
          <div class="cardSlot"><iframe sandbox="allow-scripts" height="1" title="Interactive YesDoc contract example"></iframe></div>
          <div class="tourNext" hidden><span>Next in demo</span><button type="button">See next update</button></div>
          <div class="tourNext tourEnd" hidden><span>Demo complete</span>${facts.pilot ? html`<a href="/pilot">Join the free pilot ${arrow}</a>` : html`<a href="/business/build">Create your own ${arrow}</a>`}</div>
@@ -362,7 +368,12 @@ function mainPage(facts: SiteFacts, path: string, heading: Html, lead: string, f
      <div class="intro">
        <h2 class="promise" id="benefit">Less back and forth.<br>More <span class="under">yes.<svg viewBox="0 0 335 22" preserveAspectRatio="none" aria-hidden="true"><path fill="#ffdf42" d="M4 12Q124 -6 309 5L332 10Q338 12 331 14Q176 9 6 21L0 20Z"/></svg></span></h2>
        <p class="lead">Your client picks a package, sees the total and signs. All on one page.</p>
-       <p class="note">Record a deposit or get a price change approved on the same link. Both sides can still open the signed original.</p>
+       <p class="note">Record a deposit or get a price change approved on the same link. Both sides keep a sealed PDF of every signed version.</p>
+       <div class="proofLinks">
+         <a href="/static/sample.pdf" target="_blank" rel="noopener">View signed sample <span>(PDF)</span>
+           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m3 13 10-10M4 3h9v9"/></svg></a>
+         <a href="/check?sample=1">Check its seal ${arrow}</a>
+       </div>
      </div>
      <div class="desk">
        <img src="${asset("storycloseplatesmall.webp")}" alt="" width="1200" height="675" loading="lazy" decoding="async">
@@ -437,8 +448,7 @@ ${signup ? html`<meta name="robots" content="noindex">` : ""}
 <meta property="og:title" content="${title} · YesDoc">
 <meta property="og:description" content="${description}">
 <meta property="og:url" content="${canonical}">
-<meta property="og:image" content="${facts.publicUrl}/static/og.png">
-<meta name="twitter:card" content="summary_large_image">
+${shareImage(facts.publicUrl)}
 <link rel="canonical" href="${canonical}">
 <link rel="alternate" type="text/markdown" href="/llms.txt" title="For AI agents">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">

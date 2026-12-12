@@ -69,6 +69,11 @@ body main{display:block}
 .opening.unfolded{align-items:start;padding-block:var(--air)}
 .unfold{height:0;overflow:clip}
 .widgetBody{padding-top:18px}
+.sampleLoad{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 18px;text-align:center;background:#faf9f4;padding:24px 16px;color:var(--text);font-size:15px;border-radius:14px}
+.sampleLoad span{width:100%}
+.sampleLoad :is(button,a){padding:10px 3px;font-weight:650;color:var(--ink);text-decoration:underline;text-underline-offset:4px}
+.gateAsk{width:100%;padding:11px 8px;font-weight:650;font-size:14px;border-radius:22px;border:1px solid #bcb394;margin-top:15px}
+.gateAsk:hover{background:#fff3b6;border-color:#d3bc57}
 .widgetBody iframe{width:100%;border:1px solid #e2e1db;border-radius:14px;display:block;background:white}
 .widgetBody small{display:block;text-align:center;font-size:13px;color:#63665f;margin:12px 0 0}
 .widgetBody small button,.historyLink{text-decoration:underline;text-underline-offset:3px;font-weight:600}
@@ -117,6 +122,11 @@ body main{display:block}
 .client .split{max-width:1200px;grid-template-columns:.97fr 1.1fr;padding-block:clamp(72px,7vw,112px)}
 .client h2.promise{font:705 min(4.55vw,58px)/1.045 Display;letter-spacing:-.051em}
 .client .intro{isolation:isolate}
+.proofLinks{margin-top:17px;display:flex;align-items:center;gap:0 24px;flex-wrap:wrap}
+.proofLinks a{display:inline-flex;align-items:center;gap:5px;font-weight:630;font-size:15px;letter-spacing:-.012em;min-height:44px}
+.proofLinks a:hover{text-decoration:underline;text-underline-offset:4px}
+.proofLinks svg{width:15px;height:15px}
+.proofLinks span{font-weight:500;color:var(--text);font-size:14px}
 .client .lead{max-width:21em;margin:28px 0 19px}
 .client .note{max-width:24em;color:var(--text);font-size:17px;line-height:1.5;text-wrap:pretty}
 @media(min-width:1051px) and (max-height:800px){
@@ -142,6 +152,7 @@ h1{font-size:clamp(42px,9.9vw,69px)}
 .chat h1{font-size:clamp(41px,9vw,72px)}
 .client h2.promise{font-size:min(9.25vw,58px)}
 .client .lead,.client .note{margin-inline:auto}
+.proofLinks{justify-content:center;gap:0 18px}
 .client .split{padding:65px 0 76px;gap:42px}
 .client .note{font-size:16px}
 .client .lead{margin-block:20px 14px}

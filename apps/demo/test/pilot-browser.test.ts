@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -11,7 +11,7 @@ import { memoryAccounts } from "../src/accounts.ts";
 import { createApp } from "../src/app.ts";
 import { memoryDocIndex } from "../src/docs.ts";
 
-test("on mobile, See pricing and Solo lead to a verified pilot signup and the sender workspace", async (t) => {
+async function openSite(t: import("node:test").TestContext) {
   let chromium;
   try {
     const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
@@ -43,6 +43,52 @@ test("on mobile, See pricing and Solo lead to a verified pilot signup and the se
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), page.url());
   };
 
+  return { page, base, fits, mailer };
+}
+
+test("a visitor can verify the sample locally and a modified file never gets the example result", async (t) => {
+  const site = await openSite(t);
+  if (!site) return;
+  const { base, page, fits } = site;
+  const requests: string[] = [];
+  page.on("request", (req: any) => requests.push(req.method() + " " + req.url()));
+  await page.goto(base + "/trust");
+  await page.locator('a[href="/check?sample=1"]').first().click();
+  const result = page.locator("#result");
+  await result.getByText("The seal is intact.", {exact:true}).waitFor();
+  assert.match(await result.innerText(), /sample certificate/);
+  assert.equal(page.url(), base + "/check");
+  assert.ok(!requests.some(url => url.includes("/check/lookup")));
+  await fits();
+  const buffer = readFileSync(new URL("../public/sample.pdf", import.meta.url));
+  let resume!: () => void;
+  const slowLookup = new Promise<void>(resolve => { resume = resolve; });
+  await page.route("**/check/lookup?*", async (route: any) => {
+    await slowLookup;
+    await route.fulfill({json:{ found: false }});
+  });
+  buffer[7] = buffer[7] === 55 ? 54 : 55;
+  await page.locator("[data-file]").setInputFiles({ name: "sample.pdf", mimeType: "application/pdf", buffer });
+  await result.getByText("The seal is broken.", {exact:true}).waitFor();
+  assert.doesNotMatch(await result.innerText(), /sample certificate/);
+  assert.match(await result.innerText(), /Looking up signing record/);
+  assert.ok(requests.every(url => url.startsWith("GET ")));
+  assert.ok(requests.some(url => /check\/lookup\?sha256=[a-f0-9]{64}$/.test(url)));
+  await page.getByRole("button", {name:"Check the sample"}).click();
+  await result.getByText("The seal is intact.", {exact:true}).waitFor();
+  const finished = page.waitForResponse(/check\/lookup/);
+  resume();
+  await finished;
+  await page.waitForLoadState("networkidle");
+  assert.match(await result.innerText(), /sample certificate/);
+  assert.doesNotMatch(await result.innerText(), /No matching file/);
+  await fits();
+});
+
+test("on mobile, See pricing and Solo lead to a verified pilot signup and the sender workspace", async (t) => {
+  const site = await openSite(t);
+  if (!site) return;
+  const { page, base, fits, mailer } = site;
   await page.goto(base + "/");
   await page.getByRole("link", { name: "See pricing", exact: true }).click();
   await page.waitForURL(base + "/pricing");

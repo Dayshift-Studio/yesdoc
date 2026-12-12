@@ -3075,7 +3075,8 @@ test("pages link styles and scripts by version, and a versioned link is kept for
   assert.equal(style[2], createHash("sha256").update(readFileSync(new URL("../public/style.css", import.meta.url), "utf8")).digest("hex").slice(0, 10));
   assert.match(page, /src="\/static\/app\.js\?v=[0-9a-f]{10}"/);
   // Fonts are linked as they are named in the stylesheet, so the preload is the font the page uses.
-  assert.match(page, /href="\/static\/newsreader\.woff2"/);
+  assert.match(page, /href="\/static\/bricolage\.woff2"/);
+  assert.match(page, /href="\/static\/instrumentsans\.woff2"/);
   assert.equal((await get(style[1]!)).headers.get("cache-control"), "public, max-age=31536000, immutable");
   assert.equal((await get("/static/style.css?v=0000000000")).headers.get("cache-control"), "no-cache");
   assert.equal((await get("/static/style.css")).headers.get("cache-control"), "no-cache");
