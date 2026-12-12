@@ -1,6 +1,4 @@
-/* The front page. It shares nothing with style.css: the app's pages are quiet
-   paper, and this page is white with charcoal type and no colour of its own: the
-   only colour on it is the example agreement's, which wears its sender's brand. */
+/* Product details, guides and policies. Public navigation lives in navigation.css. */
 
 @font-face {
   font-family: "Bricolage Grotesque";
@@ -67,8 +65,7 @@
 html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
 body {
   margin: 0;
-  /* Warm white with a very faint paper grain: noticed only as "not flat". */
-  background: var(--page) var(--grain) repeat;
+  background: #fff;
   color: var(--ink);
   font: 400 1.0625rem/1.55 var(--sans);
   -webkit-font-smoothing: antialiased;
@@ -81,7 +78,6 @@ h2 { font-size: clamp(1.9rem, 1.2rem + 2.6vw, 3.1rem); margin-bottom: 1.25rem; }
 code, pre { font-family: var(--mono); }
 :focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; border-radius: 4px; }
 .section :focus-visible, .demo :focus-visible { outline-color: var(--blue); }
-.agents :focus-visible, .foot :focus-visible { outline-color: #fff; }
 
 .wrap { width: min(100% - 2.5rem, 74rem); margin-inline: auto; }
 .skip { position: absolute; left: -999px; top: .5rem; background: var(--mark); color: var(--ink); padding: .5rem .9rem; border-radius: 6px; z-index: 5; }
@@ -90,15 +86,6 @@ code, pre { font-family: var(--mono); }
 
 /* Hero */
 .hero { background: transparent; color: var(--ink); overflow-x: clip; }
-.top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: 1.4rem; }
-/* The wordmark: the headline face, heavy and tight, with a small blue full stop. The same blue marks the one action: sending yourself one. */
-.brand { font-family: var(--sans); font-weight: 800; font-size: 1.4rem; letter-spacing: -.045em; text-decoration: none; margin: 0; }
-.brand::after { content: ""; display: inline-block; width: .13em; height: .13em; margin-left: .05em; border-radius: 50%; background: var(--marker); box-shadow: 0 0 0 1px rgb(0 0 0 / .14); }
-.top nav { display: flex; align-items: center; gap: 1.75rem; font-size: .98rem; }
-.top nav a { text-decoration: none; }
-.top nav a:hover { text-decoration: underline; }
-.top .signin { border: 1.5px solid var(--ink); padding: .4rem .95rem; border-radius: 999px; }
-.top .signin:hover { background: var(--ink); color: #fff; text-decoration: none; }
 
 .intro { display: grid; grid-template-columns: minmax(0, 1fr); gap: clamp(1.75rem, 3vw, 2.75rem); padding-block: clamp(2.5rem, 6vw, 5rem) clamp(2.5rem, 5vw, 4rem); }
 h1 span { display: block; }
@@ -320,7 +307,6 @@ button.wish-button:hover { background: var(--ink); color: #fff; }
 .preview li span:last-child { white-space: nowrap; color: var(--soft); }
 .preview i { font-style: normal; font-size: .76rem; font-weight: 600; background: var(--desk); border-radius: 999px; padding: .1rem .5rem; white-space: nowrap; }
 .preview-foot { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 1rem 0 0; }
-.fake-button { background: var(--ink); color: #fff; font-weight: 650; border-radius: 9px; padding: .55rem 1rem; white-space: nowrap; }
 
 .reader { background: transparent; }
 .margin { background: #fff; border-radius: 16px; padding: clamp(1.1rem, 3vw, 2rem); box-shadow: 0 1px 0 var(--line), 0 18px 40px -28px rgb(28 34 51 / .35); display: grid; gap: 1.1rem; }
@@ -360,14 +346,12 @@ mark.hl.blue { background: none; border-bottom: 2px dotted rgb(47 69 200 / .5); 
 .compare tbody td:nth-child(2) { color: var(--soft); width: 33%; }
 .compare tbody td:last-child { font-weight: 600; }
 
-.agents { background: var(--ink); color: #ecebe6; }
 .agents .split { align-items: start; }
-.agents h2 { color: #fff; }
 .links { list-style: none; padding: 0; margin: 1.6rem 0 0; font-size: .98rem; }
-.links li { padding: .7rem 0; border-top: 1px solid rgb(255 255 255 / .16); color: #fff; display: flex; flex-direction: column; gap: .15rem; }
-.links a, .links code { font-family: var(--mono); font-size: .88rem; color: #e8e6df; overflow-wrap: anywhere; }
+.links li { padding: .7rem 0; border-top: 1px solid var(--line); color: var(--ink); display: flex; flex-direction: column; gap: .15rem; }
+.links a, .links code { font-family: var(--mono); font-size: .88rem; color: var(--soft); overflow-wrap: anywhere; }
 .call pre { margin: 0 0 1rem; background: #0e0e0d; border: 1px solid rgb(255 255 255 / .14); border-radius: 14px; padding: 1.3rem 1.4rem; font-size: .82rem; line-height: 1.65; color: #ecebe6; overflow-x: auto; }
-.call p { color: #b9b7b0; font-size: 1rem; max-width: 34rem; }
+.call p { color: var(--soft); font-size: 1rem; max-width: 34rem; }
 
 .proof { background: transparent; padding-block: clamp(3rem, 6vw, 5rem); }
 .three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(1.5rem, 4vw, 3.5rem); }
@@ -384,11 +368,6 @@ mark.hl.blue { background: none; border-bottom: 2px dotted rgb(47 69 200 / .5); 
 .prompt button:hover { background: #f5d630; }
 .or { color: var(--ink); }
 
-.foot { background: var(--ink); color: #b9b7b0; padding-block: 2.5rem; font-size: .95rem; }
-.foot .wrap { display: flex; flex-wrap: wrap; align-items: baseline; gap: .75rem 2rem; }
-.foot .brand { color: #fff; }
-.foot p { margin: 0; }
-.foot nav { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; margin-left: auto; }
 
 @media (max-width: 60rem) {
   .intro, .split, .split.flip, .parts .wrap { grid-template-columns: minmax(0, 1fr); }
@@ -397,7 +376,6 @@ mark.hl.blue { background: none; border-bottom: 2px dotted rgb(47 69 200 / .5); 
   .parts .lede { position: static; grid-row: auto; }
   .aside { grid-column: 1; }
   .reader .margin { order: 2; }
-  .top nav a:not(.signin) { display: none; }
   .stagebox { grid-template-columns: minmax(0, 1fr); }
   .rail { display: flex; gap: .4rem; overflow-x: auto; padding: .75rem 2rem .75rem .75rem; border-right: 0; border-bottom: 1px solid var(--line); scrollbar-width: none; scroll-padding-inline: 1rem; -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 2.2rem), transparent); mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 2.2rem), transparent); }
   .rail li { padding: 0; flex: none; }
@@ -423,7 +401,6 @@ mark.hl.blue { background: none; border-bottom: 2px dotted rgb(47 69 200 / .5); 
   .compare tbody tr { padding: 1rem 0; border-bottom: 1px solid var(--line); }
   .compare tbody th, .compare tbody td { border: 0; padding: .15rem 0; }
   .compare tbody td:nth-child(2) { text-decoration: line-through; text-decoration-color: rgb(88 96 131 / .5); }
-  .foot nav { margin-left: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
@@ -431,7 +408,6 @@ mark.hl.blue { background: none; border-bottom: 2px dotted rgb(47 69 200 / .5); 
 }
 
 /* Guides: plain pages that answer one question each. */
-.guide-top { background: var(--mark); }
 .guide { max-width: 46rem; padding-block: clamp(2.5rem, 6vw, 4.5rem) clamp(3.5rem, 8vw, 6rem); }
 .guide h1 { font-size: clamp(2.2rem, 1.3rem + 3.6vw, 3.6rem); line-height: 1; letter-spacing: -.04em; margin-bottom: 1.5rem; }
 .guide h2 { font-size: clamp(1.5rem, 1.2rem + 1.2vw, 2rem); margin: 2.75rem 0 1rem; }
@@ -452,9 +428,7 @@ mark.hl.blue { background: none; border-bottom: 2px dotted rgb(47 69 200 / .5); 
 .guide-list span { display: block; color: var(--soft); margin-top: .3rem; }
 
 /* The hero's agreement: the chat's own card in a frame (tour.ts), with the page playing the chat. */
-/* The agreement sits centred, with a light band behind its lower half that reaches the screen's edges. Its colour is its sender's brand (tour.ts). */
 .tour { position: relative; display: grid; grid-template-columns: minmax(0, 52rem); justify-content: center; }
-.tour::before { content: ""; position: absolute; top: 14rem; bottom: 0; left: 50%; width: 100vw; margin-left: -50vw; background: var(--desk); }
 .chatframe { position: relative; background: #fff; color: var(--ink); border-radius: 18px; padding: clamp(.9rem, 2.5vw, 1.5rem); box-shadow: 0 0 0 1px var(--line), 0 40px 80px -50px rgb(0 0 0 / .45); display: flex; flex-direction: column; gap: .8rem; }
 .chatframe .bubble.you { background: var(--ink); color: #fff; }
 .chatframe .bubble.them { background: var(--desk); color: var(--ink); }
@@ -498,7 +472,6 @@ mark.hl.blue { background: none; border-bottom: 2px dotted rgb(47 69 200 / .5); 
 .life .lede { max-width: 46rem; margin-bottom: 2rem; }
 /* Keep the explanation, first action and start of the sample together on a phone. */
 @media (max-width: 60rem) {
-  .top { padding-block: .8rem; }
   .intro { padding-block: 1.25rem 1rem; gap: .8rem; }
   h1 { font-size: clamp(2.3rem, 11vw, 3.3rem); }
   .pitch { display: grid; gap: .8rem; }
@@ -508,7 +481,6 @@ mark.hl.blue { background: none; border-bottom: 2px dotted rgb(47 69 200 / .5); 
   /* The reader's question stays, kept short, so the assistant's reply answers something. */
   .chatframe .bubble { font-size: .92rem; padding: .6rem .85rem; max-width: 88%; }
   .chatframe .bubble.you .link-said { display: none; }
-  .tour::before { top: 10rem; }
 }
 
 /* The sample's signed PDF, over the page. */
@@ -526,13 +498,22 @@ mark.hl.blue { background: none; border-bottom: 2px dotted rgb(47 69 200 / .5); 
 .try h2 { margin: 0 0 .5rem; }
 .try .lede { margin: 0 0 clamp(1.5rem, 3vw, 2.25rem); color: var(--soft); font-size: 1.2rem; }
 
-/* Navigation for the focused product pages. */
-header.wrap,header.wrap nav{display:flex;align-items:center;gap:24px}
-header.wrap{padding-block:22px;justify-content:space-between}
-header.wrap .cta{background:#ffe254;color:#171815;border:0;padding:11px 19px;font-size:15px}
-header.wrap a{text-decoration:none}
-header.wrap .brand{font:800 32px/1 "Bricolage Grotesque",sans-serif;letter-spacing:-.065em}
-header.wrap .brand:after{width:.21em;height:.21em;box-shadow:none}
-#main>.section:first-child h1{max-width:18em;font-size:clamp(42px,6vw,76px);line-height:1.04;letter-spacing:-.045em;margin:0 0 .45em}
-#main>.section:first-child p{max-width:32em}
-@media(max-width:540px){header.wrap nav{gap:12px;font-size:14px}header.wrap .brand{font-size:26px}header.wrap .cta{font-size:13px;padding:10px 12px}}
+#main>.section:first-child { padding-block: clamp(48px,6vw,94px) clamp(80px,9vw,145px); }
+#main>.section:first-child h1 { font-size: clamp(48px,5.3vw,76px); line-height: 1.02; letter-spacing: -.05em; font-weight: 710; margin-bottom: .4em; }
+.section .lede p,.section .ctas,.section .thread,.section .call p,.section .links,.try p.lede,.section.start p { font-family: "Instrument Sans",sans-serif; }
+.section .lede p { color: var(--soft); font-size: clamp(17px,1.4vw,20px); text-wrap: pretty; }
+.section .ctas { font-size: 16px; font-weight: 575; }
+.section .ctas .cta { background: #ffe254; }
+.section .ctas .cta:hover { background: #ffdb28; }
+.section .lede p.address-line { margin: 24px 0 0; font-size: 14px; overflow-wrap: anywhere; }
+.section.try { background: #f8f7f1; }
+.section.try h2,.section.try p.lede { text-align: center; }
+.section .call pre { margin-top: .65rem; }
+@media (max-width:60rem) {
+  #main>.section:first-child .split { max-width: 640px; gap: 48px; }
+  #main>.section:first-child h1 { font-size: clamp(40px,9vw,64px); }
+}
+@media (max-width:420px) {
+  .thread .preview { padding: 14px; }
+  .thread .preview-title { font-size: 1.1rem; }
+}

@@ -80,6 +80,7 @@ function mountCard() {
     stopUpdates();
     signedView = null;
     tourNext.hidden = true;
+    tourEnd.hidden = true;
     showOriginal = false;
     phase = "review";
     signing = false;
@@ -183,6 +184,7 @@ function mountCard() {
     signedView,
     showOriginal = false;
   const tourNext = $(".tourNext");
+  const tourEnd = $(".tourEnd");
   const stopUpdates = () => clearTimeout(delayedUpdate);
   function continueLater() {
     stopUpdates();
@@ -211,7 +213,7 @@ function mountCard() {
     const picks = Object.keys(example.choices).find((key) => example.choices[key] === current);
     if (self) self.href = "/try?example=" + example.slug + "&picks=" + picks;
     $(".changeDemo").innerHTML = `<div class="brand"><span>${icon("pen", 19)}</span> ${company}</div>
-     <h3>${done ? "Change approved" : kept ? "Original terms kept" : change + "?"}</h3>
+     <h3>${done ? "Change approved" : kept ? "Original terms kept" : "Proposed change"}</h3>
      <p class="meta">Original contract · ${money(current.amount)}</p>
      <div class="row">${change} <strong>${kept ? "Declined" : "+ " + money(price)}</strong></div>
      <div class="approval"><p>${done || kept ? "Signed" : "Proposed"} total &nbsp;<b>${money(kept ? current.amount : current.revised)}</b></p>
@@ -262,6 +264,7 @@ function mountCard() {
     signing = false;
     syncNotes();
     tourNext.hidden = phase !== "paid";
+    tourEnd.hidden = phase !== "complete" && phase !== "declined";
     if (phase === "paid") tourNext.querySelector("button").innerHTML = "See " + example.sender.split(" ")[0] + "’s update " + icon("next", 16);
     changeExample();
     continueLater();
@@ -439,7 +442,39 @@ function mountCard() {
   });
   selectExample(index);
   schedule();
-  if (location.hash === "#try") trigger.click();
+  // In-page links must also work after the first visit, including when the
+  // visitor hid the preview without changing the hash.
+  function showPreview() {
+    trigger.focus({ preventScroll: true });
+    if (!expanded) trigger.click();
+    else {
+      autoFollow = true;
+      resize("open");
+    }
+  }
+  for (const link of document.querySelectorAll('a[href="#try"], a[href="/#try"]')) {
+    // Keep the chosen industry and any options on the current page.
+    link.href = "#try";
+    link.addEventListener("click", (event) => {
+      if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      if (location.hash !== "#try") history.pushState(null, "", "#try");
+      showPreview();
+    });
+  }
+  if (location.hash === "#try") showPreview();
   if (location.hash === "#change") $("[data-do=show-change]").click();
 }
-mountCard();
+// Sections of the old homepage have their own URLs now. Keep shared links working.
+const moved = new Map([
+  ["#assistant", "/ai"],
+  ["#reader", "/ai#reader"],
+  ["#forms", "/pdf"],
+  ["#pdf", "/pdf"],
+  ["#agents", "/developers"],
+  ["#proof", "/trust"],
+  ["#pricing", "/pricing"],
+]);
+const destination = moved.get(location.hash);
+if (destination) location.replace(destination);
+else mountCard();

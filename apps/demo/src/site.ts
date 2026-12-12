@@ -1,9 +1,10 @@
 // Public pages share the host's capabilities. Examples use synthetic data only.
-import { html, Html, staticVersion } from "./html.ts";
+import { html, Html } from "./html.ts";
+import { siteAsset as asset, siteFooter, siteHeader } from "./navigation.ts";
 import { homeExamples } from "./home-examples.ts";
 export type SiteFacts = {
   publicUrl: string;
-  pilotPricing?: boolean;
+  supportEmail?: string;
   /** Where assistants connect (MCP and OAuth). Defaults to publicUrl; kept on its own so existing connectors keep their address when people's links move. */
   connectorUrl?: string;
   /** This install takes a first send with no account (POST /api/send). */
@@ -13,8 +14,6 @@ export type SiteFacts = {
   /** Demo mode: every page carries the banner. */
   demo: boolean;
 };
-
-const REPO = "https://github.com/Dayshift-Studio/yesdoc";
 
 function tourSection(host: string): Html {
   return html`<div class="tour">
@@ -27,28 +26,27 @@ function tourSection(host: string): Html {
   </div>`;
 }
 
-function chatSection({ connector, publicUrl, connectorUrl = publicUrl }: SiteFacts): Html {
+function chatSection({ connector, publicUrl, connectorUrl = publicUrl, openSend }: SiteFacts): Html {
   return html`<section class="section chat" id="assistant">
     <div class="wrap split">
       <div class="lede">
-        <h2>You write it in your chat. They answer it in theirs.</h2>
-        <p>Ask the AI you already use for an agreement, the way you would ask a colleague. The draft shows up in the chat as the real document, with every option your client will see, and you can try their choices before it goes.</p>
-        <p>Your assistant drafts it, and you send it. The email they get has a button to open it with their own AI, or they can answer it on the page.</p>
+        <h1>${pages["/ai"][0]}</h1>
+        <p>Tell your assistant the job, price and options. Review the same choices your client will see before you send the link.</p>
+        <p>Your client can sign in the browser or ask their own assistant for a second opinion.</p>
+        <div class="ctas"><a class="cta" href="#client-example">Try the client view</a>${openSend ? html`<a href="#start">Get the prompt</a>` : ""}</div>
         ${connector ? html`<p class="address-line">Connector address <code>${connectorUrl}/mcp</code></p>` : ""}
       </div>
       <div class="thread" role="img" aria-label="A chat where an assistant drafts a website proposal and shows it as a document to review and send">
-        <p class="bubble you">Quote Pat’s Lunch Counter $4,800 plus 5% GST for a website. Let them choose a care plan or none, and make the photo shoot optional.</p>
-        <p class="bubble them">Here’s the proposal for Pat’s Lunch Counter. They can pick a care plan and add the photo shoot if they want it. Want anything changed before it goes out?</p>
+        <p class="bubble you">Quote Pat’s Lunch Counter $4,200 for a five-page site. Add copywriting for $750 if they want it. Half up front.</p>
+        <p class="bubble them">Here’s the draft. If Pat adds copywriting, the deposit goes from $2,100 to $2,475.</p>
         <div class="preview">
           <p class="from">Nikki Tran Design</p>
           <p class="preview-title">Website proposal: Pat’s Lunch Counter</p>
           <ul>
-            <li><span>Website design and build</span><span>$4,800.00</span></li>
-            <li><span>No care plan <i>one of Care plan</i></span><span>$0.00</span></li>
-            <li><span>Care plan, first year <i>one of Care plan</i></span><span>$1,800.00</span></li>
-            <li><span>Team photo shoot <i>optional</i></span><span>$600.00</span></li>
+            <li><span>Five-page website</span><span>$4,200.00</span></li>
+            <li><span>Copywriting <i>optional</i></span><span>+ $750.00</span></li>
           </ul>
-          <p class="preview-foot"><span>Total as it starts <b>$5,040.00</b></span><span class="fake-button">Review and send</span></p>
+          <p class="preview-foot"><span>Deposit (50%)</span><b>$2,100.00</b></p>
         </div>
       </div>
     </div>
@@ -81,14 +79,13 @@ function notesSection(): Html {
             <p class="wish-words">“Can the minimum be 100 guests, and can the deposit move with us if our date changes?”</p>
             <span class="wish-button">Ask</span>
           </div>
-          <div class="note"><span class="pin blue">✓</span><p><span class="says">I wrote that out as two changes: minimum guests 100, was 120, and the deposit carries over to a new date. Press Ask and the venue sees exactly what would change.</span></p></div>
+          <div class="note"><span class="pin blue">✓</span><p><span class="says">The venue will see the request. Your guest count and notes stay private.</span></p></div>
         </div>
       </div>
       <div class="lede">
-        <h2>Your client sees what they are agreeing to, beside the part that asks for it.</h2>
-        <p>People already paste contracts into a chatbot and ask what they mean. <strong class="wordmark">YesDoc</strong> gives that a proper place. The client’s own assistant reads the agreement and leaves plain notes next to the clauses and tick boxes that deserve a second look.</p>
-        <p>When they want something different, they ask on the same page. Their assistant writes out the exact change, and you make it with one tap instead of retyping the agreement.</p>
-        <p>The notes belong to the reader. The sender never sees them, and they are never part of what gets signed. A client who understands the agreement signs sooner and is not surprised by it later.</p>
+        <h2>A second opinion, just for your client.</h2>
+        <p>With 96 guests confirmed, a 120-person minimum matters. Your client’s assistant can flag the difference beside the clause and help ask the venue for a change.</p>
+        <p>Only the reader sees those notes. You see what they choose to ask, and the notes stay out of the signed copy.</p>
       </div>
     </div>
   </section>`;
@@ -96,7 +93,13 @@ function notesSection(): Html {
 
 function formsSection(): Html {
   return html`<section class="section forms" id="forms">
-    <div class="wrap split flip">
+    <div class="wrap split">
+      <div class="lede">
+        <h1>${pages["/pdf"][0]}</h1>
+        <p>Keep your layout and wording. Upload your form, check the suggested spots for signatures, initials and dates, then send one link.</p>
+        <p>Each person signs with their own code. The finished PDF includes the original pages and a signing certificate.</p>
+        <div class="ctas"><a class="cta" href="/business/upload">Prepare your PDF</a><a href="/trust">See the signing record</a></div>
+      </div>
       <div class="formpage" role="img" aria-label="Page 3 of an uploaded residential purchase contract, with places marked for two buyers to sign, date and initial">
         <p class="chips"><span class="chip one">Pat Olson <small>3 places</small></span><span class="chip two">Jo Olson <small>3 places</small></span></p>
         <div class="sheet-page">
@@ -115,11 +118,6 @@ function formsSection(): Html {
           <p class="form-foot"><span>Buyer's initials</span><span class="place one tiny">PO</span><span class="place two tiny">JO</span><span class="spacer"></span><span>Seller's initials</span><span class="blank"></span><span class="blank"></span></p>
         </div>
       </div>
-      <div class="lede">
-        <h2>Bring the forms you already use.</h2>
-        <p>Drop a PDF into the chat, whether it's a board form, a brokerage agreement or your own contract. <strong class="wordmark">YesDoc</strong> finds every place someone signs, initials or dates, and you move any it got wrong with a tap.</p>
-        <p>Signers share one agreement link. Each person signs with their own code, and their signature goes in their marked places on the form. The signing certificate follows the form’s pages.</p>
-      </div>
     </div>
   </section>`;
 }
@@ -128,15 +126,15 @@ function agentsSection({ publicUrl, connectorUrl = publicUrl, openSend, connecto
   return html`<section class="section agents" id="agents">
     <div class="wrap split">
       <div class="lede">
-        <h2>Build with the YesDoc document format.</h2>
-        <p>When someone asks their assistant to get an agreement signed, <strong class="wordmark">YesDoc</strong> is built to be the tool it picks up. Everything it needs to know is published here as plain text.</p>
+        <h1>${pages["/developers"][0]}</h1>
+        <p>Build an agreement from structured data, preview the client’s options and read back the signed terms.</p>
         <ul class="links">
           <li><span>What it is and when to use it</span> <a href="/llms.txt">/llms.txt</a></li>
           <li><span>How to write, send and read a document</span> <a href="/agents.md">/agents.md</a></li>
           <li><span>The document format (JSON Schema, MIT)</span> <a href="/schema/v1.json">/schema/v1.json</a></li>
           <li><span>A full sample to start from</span> <a href="/sample.json">/sample.json</a></li>
-          ${connector ? html`<li><span>The connector for a business, with a preview in the chat</span> <code>${connectorUrl}/mcp</code></li>` : ""}
-          <li><span>The connector for a client’s assistant: read an agreement, leave private notes and write out a change, no key needed</span> <code>${connectorUrl}/mcp/reader</code></li>
+          ${connector ? html`<li><span>Sender connector with an in-chat preview</span> <code>${connectorUrl}/mcp</code></li>` : ""}
+          <li><span>Reader connector for private notes and change requests</span> <code>${connectorUrl}/mcp/reader</code></li>
         </ul>
       </div>
       <div class="call">
@@ -146,11 +144,11 @@ function agentsSection({ publicUrl, connectorUrl = publicUrl, openSend, connecto
 Content-Type: application/json
 
 { "document": {
-    "title": "Listing proposal: 12 Elm Street",
-    "from": { "name": "Dana Okafor Realty",
-              "email": "dana@example.com" },
-    "signers": [{ "name": "Sam Rivera",
-                  "email": "sam@example.com" }],
+    "title": "Website proposal for Pat’s Lunch Counter",
+    "from": { "name": "Nikki Tran Design",
+              "email": "nikki@example.com" },
+    "signers": [{ "name": "Pat Olson",
+                  "email": "pat@example.com" }],
     "parts": [ ... ] } }
 
 202 Accepted
@@ -164,7 +162,7 @@ Content-Type: application/json
   "changed": [ ... ],
   "history": [ ... ],
   "billing": { ... } }</code></pre>
-              <p>Every document link has the same document as data: its parts, where it stands, what changed, and what has been billed and paid.</p>`
+              <p>Read the terms, revision history, invoices and payments as JSON from the same agreement link.</p>`
         }
       </div>
     </div>
@@ -183,9 +181,9 @@ function startSection({ publicUrl, openSend, demo }: SiteFacts): Html {
                 <p data-prompt>${prompt}</p>
                 <button type="button" data-copy>Copy the prompt</button>
               </div>
-              <p class="or">If your assistant gives you the agreement as JSON, <a href="/try">paste it into YesDoc</a>. You can also <a href="/business">sign in to write your own</a>.</p>`
+              <p class="or">If your assistant gives you the agreement as JSON, <a href="/try">paste it into YesDoc</a>. You can also <a href="/business/build">sign in to write your own</a>.</p>`
           : html`<p>Sign in, write a document, and send your client one link.</p>
-              <p><a class="cta" href="/business">Sign in to send one</a></p>`
+              <p><a class="cta" href="/business/build">Sign in to send one</a></p>`
       }
     </div>
   </section>`;
@@ -197,6 +195,7 @@ const pages = {
     "Describe the job in your own words. Review the draft, then send your client one link to choose options and sign.",
     0,
   ],
+  "/pricing": ["Pricing", "Compare proposed Free, Solo and Business plans for sending agreements. Clients sign for free.", 0],
   "/contractors": [
     "Get the extras approved before you start.",
     "Send the quote, collect a signature and get every change in writing. Your customer keeps the same link from deposit to final balance.",
@@ -213,7 +212,114 @@ const pages = {
   "/developers": ["Integrate YesDoc.", "Use structured documents, preview the result and verify a signed copy independently.", 0],
 } as const;
 export const publicPages = Object.keys(pages);
-const asset = (name: string) => "/static/" + name + (staticVersion(name) ? "?v=" + staticVersion(name) : "");
+const arrow = html`<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>`;
+
+// Repeat the folded-paper motif without loading a separate icon font.
+const drawings = {
+  note: html`<g transform="rotate(-8 48 40)">
+    <path fill="#ffe254" d="M16 14h56v39L55 70H16z"/>
+    <path fill="#fff6c0" d="M55 70l1-17h16Z"/>
+    <path d="M26 29h29m-29 9h21M26 47h12"/>
+    <path fill="#fff" d="m42 55 3-11L77 12q3-3 7 1t1 7L53 52Z"/>
+    <path d="m45 44 8 8m18-34 8 8M49 48l26-26"/><path fill="currentColor" d="m42 55 2-5 3 3Z"/>
+  </g>`,
+  chat: html`<g transform="rotate(6 48 40)">
+    <path d="M83 57q7-6 7-15c0-14-13-23-27-23S35 28 35 42s14 23 29 23q5 0 10-2l13 5Z" fill="#fff"/>
+    <path d="M21 54Q8 48 8 33C8 18 22 8 40 8s32 10 32 25-14 26-32 26q-5 0-9-1l-14 8Z" fill="#ffe254"/>
+    <path d="M38 17q0 14 14 16-14 2-14 16-2-14-15-16 13-2 15-16Z" fill="#fff"/>
+    <path d="M55 17v10m-5-5h10"/>
+  </g>`,
+  form: html`<g transform="rotate(-10 47 40)"><path fill="#ffe254" d="M20 13h47v56H20z"/></g>
+    <g transform="rotate(7 50 40)"><path fill="white" d="M29 6h33l14 14v48H29Z"/><path fill="#fff5be" d="M62 6v14h14Z"/>
+    <path d="M39 20h13M39 30h26M39 38h21"/><path stroke="#ffd939" stroke-width="7" d="M40 57h25"/>
+    <path d="M39 56C59 40 40 41 43 56c1 6 12-8 10-3s4-2 6 0 2 2 7-1"/>
+    </g>`,
+};
+
+function waysToStart() {
+  const ways = [
+    ["note", "A few words", "Describe the work, price and deposit. Review your draft before anyone sees it.", "/business/build", "Start a draft"],
+    [
+      "chat",
+      "A chat with your AI",
+      "Ask your assistant to prepare the quote. Try your client’s options right in the conversation.",
+      "/ai",
+      "See how it works",
+    ],
+    ["form", "A PDF you already use", "Keep your wording and layout. Check where each person signs, dates or initials.", "/pdf", "See a sample PDF"],
+  ] as const;
+  return html`<section class="ways" aria-labelledby="ways-title">
+    <h2 id="ways-title">Start with what you have.</h2>
+    <div class="waysGrid">${ways.map(
+      ([drawing, title, copy, path, label]) => html`
+      <a href="${path}">
+        <svg width="96" height="78" viewBox="0 0 96 78" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${drawings[drawing]}</svg>
+        <h3>${title}</h3><p>${copy}</p><span>${label} ${arrow}</span>
+      </a>`,
+    )}
+    </div>
+  </section>`;
+}
+
+function signingQuestions() {
+  return html`<details><summary>Does my client need an account?</summary>
+      <p>No. Signers share one agreement link. Anyone with the link can read it. For a real agreement, each signer confirms their signature with a code sent to their email.</p>
+    </details>
+    <details><summary>Can the price change after signing?</summary>
+      <p>You can propose a new price on the same link. The signed terms stand until the change is signed. The demo uses initials to illustrate that decision.</p>
+    </details>
+    <details><summary>What do both sides keep?</summary>
+      <p>Each signed version has a downloadable, sealed PDF with a signing certificate. <a href="/trust">See what the signing record contains</a>.</p>
+    </details>`;
+}
+
+const plans = [
+  {
+    name: "Free",
+    price: 0,
+    audience: "For occasional jobs",
+    features: ["3 new agreements a month", "Client choices and signatures", "A sealed PDF of each signed version"],
+  },
+  { name: "Solo", price: 19, audience: "For independent businesses", features: ["Unlimited agreements", "Your logo and colours", "AI drafting"] },
+  {
+    name: "Business",
+    price: 49,
+    audience: "For teams working together",
+    features: ["Everything in Solo", "Shared templates", "One set of records for the team"],
+  },
+] as const;
+
+function pricingPage({ supportEmail }: SiteFacts) {
+  return html`<section class="pricing" aria-labelledby="price-title">
+    <h1 id="price-title">Pricing</h1>
+    <p class="lead">Clients sign for free. These are our proposed monthly plans for senders, in Canadian dollars.</p>
+    <div class="priceGrid">
+    ${plans.map(
+      ({ name, price, audience, features }) => html`
+      <article class="plan ${name === "Solo" ? "solo" : ""}">
+        <h2>${name}</h2><p>${audience}</p>
+        <div class="rate"><strong>$${price}</strong> CAD / month</div>
+        <ul>${features.map((feature) => html`<li>${feature}</li>`)}</ul>
+        ${
+          price === 0
+            ? html`<a class="planAction" href="/#try">Try a sample contract ${arrow}</a>`
+            : html`<a class="planAction" href="${supportEmail ? "mailto:" + supportEmail + "?subject=" + encodeURIComponent("Question about YesDoc " + name) : "/support"}">Ask about ${name} ${arrow}</a>`
+        }
+      </article>`,
+    )}
+    </div>
+    <p class="previewNote">Plans are in preview. Trying the demo or asking about a plan won’t start a subscription.</p>
+  </section>
+  <section class="priceFaq" aria-labelledby="price-faq-title">
+    <div><h2 id="price-faq-title">How it works</h2><p>Have a different question? <a href="/support">Get in touch</a>.</p></div>
+    <div class="questions">
+      <details open><summary>What counts as one agreement?</summary><p>Under these plans, a new agreement counts once when you send it. Two signers, a revised price and a change order on the same link still count as one agreement.</p></details>
+      <details><summary>Are deposits processed by YesDoc?</summary><p>You collect payment the way you do today. Record the deposit on the agreement so your client can see what’s paid and what’s left.</p></details>
+      ${signingQuestions()}
+    </div>
+  </section>`;
+}
+
 function mainPage(facts: SiteFacts, path: string, heading: Html, lead: string, first: number): Html {
   const sample = homeExamples();
   return html`
@@ -240,58 +346,67 @@ function mainPage(facts: SiteFacts, path: string, heading: Html, lead: string, f
        <div class="widgetBody">
          <div class="cardSlot"><iframe sandbox="allow-scripts" height="1" title="Interactive YesDoc contract example"></iframe></div>
          <div class="tourNext" hidden><span>Next in demo</span><button type="button">See next update</button></div>
+         <div class="tourNext tourEnd" hidden><span>Demo complete</span><a href="/business/build">Create your own ${arrow}</a></div>
          <small>Demo only. No email, payment or real signature. &nbsp;<button data-do="restart">Start over</button></small>
        </div>
      </div>
    </div>
  </section></div>
- <section class="client" aria-labelledby="benefit">
+ <section class="client" id="after" aria-labelledby="benefit">
    <div class="split">
      <div class="intro">
        <h2 class="promise" id="benefit">Less back and forth.<br>More <span class="under">yes.<svg viewBox="0 0 335 22" preserveAspectRatio="none" aria-hidden="true"><path fill="#ffdf42" d="M4 12Q124 -6 309 5L332 10Q338 12 331 14Q176 9 6 21L0 20Z"/></svg></span></h2>
        <p class="lead">Your client picks a package, sees the total and signs. All on one page.</p>
-       <p class="note">A deposit comes in? Mark it paid. The scope changes? Send the new price for approval on the same link. The signed original stays available.</p>
+       <p class="note">Record a deposit or get a price change approved on the same link. Both sides can still open the signed original.</p>
      </div>
-     <article class="changeDemo" aria-label="Example of a later change"><h3>What happens when the job changes?</h3><p>Both sides can review the new price and sign a change order.</p></article>
+     <div class="desk">
+       <img src="${asset("storycloseplatesmall.webp")}" alt="" width="1200" height="675" loading="lazy" decoding="async">
+       <article class="changeDemo" aria-label="Example of a later change"><h3>What happens when the job changes?</h3><p>Both sides can review the new price and sign a change order.</p></article>
+     </div>
    </div>
-
  </section>
- <section class="finish" id="start">
-   <h2>What’s your first sentence?</h2>
-   <p>Start with the job, the price and when you want to get paid.</p>
-   <a href="/business/build" class="action">Create a contract</a>
-   ${facts.openSend ? html`<a class="cta" href="/try?example=${sample.cases[first]!.slug}" data-self>Send yourself one</a>` : ""}
-   <details id="pricing"><summary>What does it cost?</summary>
-   ${
-     facts.pilotPricing
-       ? html`<p>We’re testing these monthly prices in Canadian dollars. Signing would stay free for clients. Changes to an agreement would be included.</p>
-   <dl class="plans">
-     <div><dt>Free <b>$0</b></dt><dd>Up to three new agreements a month.</dd></div>
-     <div><dt>Solo <b>$19</b></dt><dd>Unlimited agreements, your branding and AI drafting.</dd></div>
-     <div><dt>Business <b>$49</b></dt><dd>Shared templates and records for a team.</dd></div>
-   </dl>
-   <p>These are proposed plans. This example is free and won’t start a subscription. <a href="/support">Tell us what fits your business</a>.</p>`
-       : html`<p>Trying the example is free. Your client can review and sign without buying a plan. <a href="/support">Ask about sender pricing</a> before your first job.</p>`
-   }</details>
-   <details><summary>What do both sides keep?</summary>
-   <p>Signers share one agreement link. Each signed version has a sealed PDF you can download and check. Real changes require a new signature. The example uses initials to show the decision.</p>
-   <a href="/trust">See what the signing record contains</a></details>
+ ${waysToStart()}
+ <section class="finish" id="start" aria-labelledby="start-title">
+   <div>
+     <h2 id="start-title">What’s your first sentence?</h2>
+     <p>Your clients sign for free. <a href="/pricing">Preview sender plans</a> from $${plans[0].price} to $${plans[2].price} CAD a month.</p>
+     <div class="startActions">
+       <a href="/business/build" class="action">Create a contract ${arrow}</a>
+       ${facts.openSend ? html`<a class="cta" href="/try?example=${sample.cases[first]!.slug}" data-self>Send yourself one</a>` : ""}
+     </div>
+   </div>
+   <div class="questions">
+     <details><summary>What does my client see?</summary>
+       <p>They open one link, choose options and see the total before signing. If they have a question, they can ask it on the agreement. <a href="#try">Try the client view</a>.</p>
+     </details>
+     ${signingQuestions()}
+   </div>
  </section>
  <script type="application/json" id="widget-data">${new Html(JSON.stringify(sample).replaceAll("<", "\\u003c"))}</script>`;
 }
 export function sitePage(facts: SiteFacts, path = "/"): string {
   const [title, lead, first] = pages[path as keyof typeof pages];
   const canonical = facts.publicUrl + path;
-  const home = !["/ai", "/pdf", "/developers"].includes(path);
+  const detail = ["/ai", "/pdf", "/developers"].includes(path);
+  const pricing = path === "/pricing";
+  const script = path === "/ai" ? "site.js" : detail || pricing ? null : "home.js";
   const heading = path === "/" ? html`From a sentence<br>to a signed contract.` : html`${title}`;
-  const description = lead + " Both sides keep a sealed PDF.";
+  const description = pricing ? lead : lead + " Both sides keep a sealed PDF.";
   const host = new URL(facts.publicUrl).host;
-  const content = home
-    ? mainPage(facts, path, heading, lead, first)
-    : html`
- <section class="section"><div class="wrap"><h1>${heading}</h1><p class="lede">${lead}</p></div></section>
- ${path === "/ai" ? html`${chatSection(facts)}<section class="section try"><div class="wrap"><h2>Try it as the client.</h2>${tourSection(host)}</div></section>${notesSection()}` : path === "/pdf" ? formsSection() : agentsSection(facts)}
- ${path === "/pdf" ? html`<section class="section start"><div class="wrap"><a class="cta" href="/business">Sign in to prepare your PDF</a></div></section>` : startSection(facts)}`;
+  function content(): Html {
+    if (pricing) return pricingPage(facts);
+    if (path === "/pdf") return formsSection();
+    if (path === "/developers") return agentsSection(facts);
+    if (path === "/ai")
+      return html`${chatSection(facts)}
+      <section class="section try" id="client-example"><div class="wrap">
+        <h2>Try it as the client.</h2>
+        <p class="lede">Explore a sample booking in chat. No messages or payments are sent.</p>
+        ${tourSection(host)}
+      </div></section>
+      ${notesSection()}${startSection(facts)}`;
+    return mainPage(facts, path, heading, lead, first);
+  }
   const data = {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
@@ -323,22 +438,18 @@ export function sitePage(facts: SiteFacts, path = "/"): string {
 <link rel="preload" href="/static/bricolage.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/instrumentsans.woff2" as="font" type="font/woff2" crossorigin>
 
-<link rel="stylesheet" href="${asset(home ? "home.css" : "site.css")}">
+<link rel="stylesheet" href="${asset(detail ? "site.css" : "home.css")}">
+<link rel="stylesheet" href="${asset("navigation.css")}">
 <script type="application/ld+json">${new Html(JSON.stringify(data).replaceAll("<", "\\u003c"))}</script>
 </head>
 <body>
 ${facts.demo ? html`<p class="demo-banner" role="note"><strong>Demo mode.</strong> Codes are shown on screen. Use fictional details only.</p>` : ""}
 <div id="page">
 <a class="skip" href="#main">Skip to the page</a>
-<header class="wrap"><a class="${home ? "logo" : "brand"}" href="/" aria-label="YesDoc home">YesDoc</a>
-<nav class="bnav"><a href="/business">Sign in</a><a class="action cta" href="/business/build">Create a contract</a></nav></header>
-<main id="main">${content}</main>
-<footer class="foot"><div class="wrap"><a href="/trust">Both sides keep a sealed PDF</a>
-<nav aria-label="Footer">
-<a href="/contractors">Contractors</a><a href="/agencies">Agencies</a><a href="/photographers">Photographers</a>
-<a href="/ai">Use with AI</a><a href="/pdf">Sign a PDF</a><a href="/developers">Developers</a>
-<a href="/guides">Guides</a><a href="/check">Verify a PDF</a><a href="${REPO}">Source</a>
-<a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/support">Support</a></nav></div></footer>
+${siteHeader(path)}
+<main id="main">${content()}</main>
+${siteFooter()}
 </div>
-<script type="module" src="${asset(home ? "home.js" : "site.js")}"></script></body></html>`.text;
+<script type="module" src="${asset("navigation.js")}"></script>
+${script ? html`<script type="module" src="${asset(script)}"></script>` : ""}</body></html>`.text;
 }

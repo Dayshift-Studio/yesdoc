@@ -1,0 +1,88 @@
+// Shared by the public product, guide and policy pages. Keep the signing and
+// account screens separate: visitors to an agreement have a different task.
+import { html, staticUrl } from "./html.ts";
+
+export function siteAsset(name: string): string {
+  return staticUrl("/static/" + name);
+}
+
+const product = [
+  ["/#try", "Interactive demo", "Try a contract as the client"],
+  ["/ai", "Use your AI assistant", "Draft in chat and compare quotes"],
+  ["/pdf", "Sign an existing PDF", "Keep the layout of your own forms"],
+  ["/trust", "Signing and verification", "See what each side keeps"],
+] as const;
+const examples = [
+  ["/contractors", "Contractors", "Fence quote with a change order"],
+  ["/agencies", "Agencies", "Web proposal with optional copywriting"],
+  ["/photographers", "Photographers", "Wedding booking with a deposit"],
+] as const;
+const menus = [
+  ["Product", product],
+  ["Examples", examples],
+] as const;
+
+const logo = html`<a class="wordLogo" href="/" aria-label="YesDoc home">YesDoc</a>`;
+
+export function siteHeader(path: string) {
+  const link = ([href, label, hint]: readonly [string, string, string?]) =>
+    html`<a href="${href}" ${path === href ? html`aria-current="page"` : ""}>${label}${hint ? html`<small>${hint}</small>` : ""}</a>`;
+  return html`<header class="masthead">
+    ${logo}
+    <nav class="siteNav" aria-label="Main">
+      ${menus.map(
+        ([name, items]) => html`<details name="navigation" class="desktopMenu">
+        <summary>${name}<svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="m3 5 4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
+        <div class="navPanel">${items.map(link)}</div>
+      </details>`,
+      )}
+      ${link(["/pricing", "Pricing"])}
+      <a class="accountLink" href="/business">Sign in</a>
+      <a class="begin" href="/business/build">Create a contract</a>
+      <details class="phoneMenu">
+        <summary aria-label="Menu"><svg width="22" height="22" viewBox="0 0 22 22" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M2 5h18M2 11h18M2 17h18"/><path d="m4 4 14 14M4 18 18 4"/></svg></summary>
+        <div class="navPanel">
+          <a href="/business">Sign in</a>
+          ${menus.map(([name, items]) => html`<strong>${name}</strong>${items.map(([url, text]) => link([url, text]))}`)}
+          <strong>Help</strong><a href="/guides">Guides</a><a href="/support">Support</a>
+        </div>
+      </details>
+    </nav>
+  </header>`;
+}
+
+const footerGroups = [
+  ["Product", [...product.slice(0, 3), ["/pricing", "Pricing"]]],
+  ["Examples", examples],
+  [
+    "Resources",
+    [
+      ["/guides", "Guides"],
+      ["/developers", "Developers"],
+      ["/llms.txt", "For AI agents"],
+      ["https://github.com/Dayshift-Studio/yesdoc", "Source code"],
+    ],
+  ],
+  [
+    "Help & trust",
+    [
+      ["/support", "Contact support"],
+      ["/trust", "How signing works"],
+      ["/check", "Verify a PDF"],
+      ["/business", "Sign in"],
+    ],
+  ],
+] as const;
+
+export function siteFooter() {
+  return html`<footer class="siteFooter">
+    <div class="footerGrid">
+      <div class="footerBrand">${logo}<p>From a sentence to a signed contract.</p></div>
+      <nav aria-label="Footer">${footerGroups.map(
+        ([label, links]) => html`<div><strong>${label}</strong>${links.map(([path, title]) => html`<a href="${path}">${title}</a>`)}</div>`,
+      )}
+      </nav>
+    </div>
+    <div class="finePrint"><span>Made by <a href="https://dayshift.studio">Dayshift Studio</a></span><a href="/privacy">Privacy</a><a href="/terms">Terms</a></div>
+  </footer>`;
+}

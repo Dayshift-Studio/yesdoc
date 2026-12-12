@@ -1,0 +1,71 @@
+/* One quiet frame around the public pages, including help and guides. */
+@font-face{font-family:SiteText;src:url(/static/instrumentsans.woff2);font-display:swap;font-weight:400 700}
+@font-face{font-family:SiteDisplay;src:url(/static/bricolage.woff2);font-display:swap;font-weight:200 800}
+.masthead,.siteFooter{color:#1e1f1b;font:500 15px/1.45 SiteText,Arial,sans-serif}
+.masthead,.footerGrid,.finePrint{width:min(89%,1232px);margin-inline:auto}
+.masthead a,.siteFooter a{text-decoration:none;color:inherit}
+.masthead .wordLogo,.siteFooter .wordLogo{font:800 32px/1 SiteDisplay,Arial,sans-serif;letter-spacing:-.065em;color:#1e1f1b;display:inline-block}
+.wordLogo:after{display:inline-block;content:'';background:#f5c31b;width:.21em;height:.21em;border-radius:100%;margin-left:.035em}
+.masthead{display:flex;position:relative;z-index:4;align-items:center;gap:clamp(32px,5.4vw,84px);height:clamp(78px,11svh,108px)}
+.siteNav{display:flex;align-items:center;gap:clamp(20px,2.4vw,38px);flex:1;font-weight:580;letter-spacing:-.012em}
+.siteNav .accountLink{margin-left:auto}
+.siteNav .begin{background:#ffe254;border-radius:30px;padding:11px 21px;font-weight:670;letter-spacing:-.02em;transition:background .16s}
+.siteNav .begin:hover{background:#ffdb28}
+.siteNav summary{cursor:pointer;display:flex;align-items:center;gap:7px}
+.siteNav summary::-webkit-details-marker{display:none}
+.desktopMenu{position:relative}
+.desktopMenu[open] summary svg{transform:rotate(180deg)}
+.siteNav summary,.siteNav>a:not(.begin){padding:10px 0}
+.siteNav summary:hover,.siteNav>a:not(.begin):hover{color:#62635e}
+.siteNav>a[aria-current]{text-decoration:underline;text-decoration-color:#ffda35;text-decoration-thickness:3px;text-underline-offset:6px}
+.navPanel{position:absolute;left:-20px;top:calc(100% + 6px);background:#fff;box-shadow:0 16px 48px -12px #29241730,0 2px 7px #29241708;border-radius:18px;border:1px solid #e2e2da;padding:8px;width:302px}
+.navPanel a{display:block;padding:12px 14px;border-radius:11px;line-height:1.3;font-weight:630}
+.navPanel a:hover,.navPanel a:focus-visible,.navPanel a[aria-current]{background:#f8f7f1}
+.navPanel small{display:block;font-size:13px;font-weight:430;color:#61625d;margin-top:4px}
+.phoneMenu{display:none}
+.siteFooter{background:#f8f7f2;border-top:1px solid #ebeae4;padding:62px 0 20px}
+.footerGrid,.footerGrid nav{display:grid;align-items:start;gap:28px}
+.footerGrid{grid-template-columns:1fr 3.1fr}
+.footerBrand p{max-width:13em;margin:15px 0 0;color:#656660;font-weight:430;text-wrap:balance}
+.footerGrid nav{grid-template-columns:repeat(4,1fr);font:inherit}
+.footerGrid nav strong{display:block;margin-bottom:10px;font-weight:660}
+.footerGrid nav a,.finePrint{font-size:14px;color:#565751;font-weight:460}
+.footerGrid nav a{display:block;width:fit-content;padding:5px 0}
+.siteFooter a:not(.wordLogo):hover{color:#161710;text-decoration:underline;text-underline-offset:4px}
+.finePrint{display:flex;gap:20px;border-top:1px solid #dedfd6;padding-top:20px;margin-top:42px;font-size:13px}
+.finePrint span{margin-right:auto}
+@media(max-width:960px){
+  .masthead,.footerGrid,.finePrint{width:92%}
+  .footerGrid{grid-template-columns:1fr}
+  .footerBrand{display:flex;gap:24px;align-items:center}
+  .footerBrand p{margin:0;max-width:none}
+}
+@media(max-width:765px){
+  .masthead{height:70px;gap:12px}
+  .masthead .wordLogo{font-size:28px}
+  .siteNav{font-size:14px;gap:18px;justify-content:flex-end}
+  .siteNav .begin{padding:10px 15px}
+  .siteNav .accountLink,.desktopMenu,.phoneMenu:not([open]) path+path,.phoneMenu[open] path:first-child{display:none}
+  .phoneMenu{display:block}
+  .phoneMenu summary{padding:11px;margin-inline:-7px -9px}
+  .navPanel{width:min(100%,380px);right:0;left:auto;top:100%;overflow:auto;max-height:calc(100dvh - 154px);overscroll-behavior:contain}
+  .navPanel strong{font-size:12px;display:block;margin:3px 14px 0;padding-top:12px;color:#70716c;border-top:1px solid #ecebe5}
+  .navPanel a{font-size:15px}
+  .siteFooter{padding:40px 0 22px}
+  .footerGrid,.finePrint{width:88%}
+  .footerGrid nav{grid-template-columns:repeat(2,1fr);gap:26px 14px}
+  .footerGrid nav a{padding:8px 0}
+  .footerBrand{display:block}
+  .footerBrand p{font-size:14px;margin-top:8px}
+  .finePrint{margin-top:26px;gap:14px;flex-wrap:wrap}
+}
+@media(max-width:390px){
+  .masthead .wordLogo{font-size:25px}
+  .siteNav{gap:12px;font-size:13px}
+  .siteNav .begin{padding:10px 11px}
+}
+@media(max-width:339px){
+  .masthead .wordLogo{font-size:23px}
+  .siteNav{gap:9px}
+  .siteNav .begin{padding:9px}
+}

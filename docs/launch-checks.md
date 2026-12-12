@@ -14,7 +14,7 @@
 
 ## Preview configuration
 
-The public site shows the working contract before any email prompt. The general site rotates examples. Use `/contractors#change` for the proposed extra, `/agencies` for a web proposal and `/photographers` for a booking. `/ai`, `/pdf` and `/developers` cover the other entry points. Set `YESDOC_PILOT_PRICING=1` on an isolated interview preview only to see the proposed plans after the example. It changes the displayed copy only. Leave it unset for a normal release.
+The public site shows the working contract before any email prompt. The general site rotates examples. Use `/contractors#change` for the proposed extra, `/agencies` for a web proposal and `/photographers` for a booking. `/ai`, `/pdf` and `/developers` cover the other entry points. The homepage and `/pricing` show the proposed plans in CAD. Prices are public copy only. The site has no checkout, subscription activation or quota enforcement. Check the plan details before release and confirm that paid plan enquiries reach the configured support email (or `/support` if none is set).
 
 ## Public checks and alerts
 
@@ -23,7 +23,7 @@ npm run check:public -- http://127.0.0.1:18789 --demo
 npm run check:public -- https://your-public-origin.example
 ```
 
-The public checks use GET requests to the health endpoint, homepage, contractor page, script, sandboxed example, sign-in and verification page. The production check fails if it sees the demo banner. No credentials or customer documents are needed. Set the repository variable `YESDOC_MONITOR_URL` to the approved public origin after rollout to enable the 15-minute GitHub Actions schedule. Assign the workflow failure notifications to the operator. A green public check says nothing about the mail provider or seal key.
+The public checks use GET requests to the health endpoint, homepage, pricing page, contractor page, script, sandboxed example, sign-in and verification page. The production check fails if it sees the demo banner. No credentials or customer documents are needed. Set the repository variable `YESDOC_MONITOR_URL` to the approved public origin after rollout to enable the 15-minute GitHub Actions schedule. Assign the workflow failure notifications to the operator. A green public check says nothing about the mail provider or seal key.
 
 | Signal | Response |
 |---|---|

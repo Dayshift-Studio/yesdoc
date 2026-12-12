@@ -9,9 +9,8 @@ import type { DocInput } from "@yesdoc/core";
 
 import type { Example } from "./examples.ts";
 import { html, Html } from "./html.ts";
+import { siteAsset, siteFooter, siteHeader } from "./navigation.ts";
 import { publicPages, type SiteFacts } from "./site.ts";
-
-const REPO = "https://github.com/Dayshift-Studio/yesdoc";
 
 /** What the guide for one example is called and who it is for. Keyed by the example's slug. */
 const ABOUT: Record<string, { thing: string; things: string; sender: string; reader: string }> = {
@@ -188,42 +187,19 @@ export function shell(facts: SiteFacts, options: { path: string; title: string; 
 ${options.markdown ? html`<link rel="alternate" type="text/markdown" href="${options.markdown}" title="This guide as markdown">` : html`<link rel="alternate" type="text/markdown" href="/llms.txt" title="For AI agents">`}
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="preload" href="/static/bricolage.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/site.css">
+<link rel="stylesheet" href="${siteAsset("site.css")}">
+<link rel="stylesheet" href="${siteAsset("navigation.css")}">
 ${options.data.map((one) => html`<script type="application/ld+json">${new Html(JSON.stringify(one).replace(/</g, "\\u003c"))}</script>`)}
 </head>
 <body>
 ${demo ? html`<p class="demo-banner" role="note"><strong>Demo mode.</strong> Codes are shown on screen instead of being emailed, so a signature made here carries no proof of who signed.</p>` : ""}
 <a class="skip" href="#main">Skip to the page</a>
-<div class="guide-top">
-  <header class="top wrap">
-    <a class="brand" href="/" aria-label="YesDoc home">YesDoc</a>
-    <nav aria-label="Sections">
-      <a href="/guides">Guides</a>
-      <a href="/#agents">For agents</a>
-      <a class="signin" href="/business">Sign in</a>
-    </nav>
-  </header>
-</div>
+${siteHeader(options.path)}
 <main id="main" class="guide wrap">
 ${options.body}
 </main>
-<footer class="foot">
-  <div class="wrap">
-    <p class="brand">YesDoc</p>
-    <p>Made by <a href="https://dayshift.studio">Dayshift Studio</a>.</p>
-    <nav aria-label="Footer">
-      <a href="/guides">Guides</a>
-      <a href="/business">Sign in</a>
-      <a href="/trust">Why it holds up</a>
-      <a href="/check">Check a sealed PDF</a>
-      <a href="/llms.txt">llms.txt</a>
-      <a href="${REPO}">Source</a>
-      <a href="/privacy">Privacy</a>
-      <a href="/terms">Terms</a>
-      <a href="/support">Support</a>
-    </nav>
-  </div>
-</footer>
+${siteFooter()}
+<script type="module" src="${siteAsset("navigation.js")}"></script>
 <script type="module" src="/static/copy.js"></script>
 </body>
 </html>`.text;

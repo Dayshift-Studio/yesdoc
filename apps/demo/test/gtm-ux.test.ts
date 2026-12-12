@@ -1219,13 +1219,22 @@ test("realtor deal lifecycle: visual Form Studio revise & change orders, recent 
   assert.equal(changeRes.status, 200);
 });
 
-test("interview pricing is explicit, opt-in and never takes payment", async t => {
-  const {base} = await start(t, {pilotPricing:true});
-  const page = await (await fetch(base + "/contractors")).text();
-  assert.match(page,/proposed plans/);
-  assert.match(page,/\$19/);
-  assert.match(page,/\$49/);
-  assert.doesNotMatch(page,/checkout|subscribe now/i);
-  const normal = await start(t);
-  assert.doesNotMatch(await (await fetch(normal.base + "/")).text(), /proposed plans/);
+test("visitors can compare proposed prices without starting a subscription", async (t) => {
+  const { base } = await start(t);
+  for (const path of ["/", "/contractors", "/ai", "/pdf", "/developers", "/guides", "/trust"]) {
+    const page = await (await fetch(base + path)).text();
+    assert.match(page, /<header[^]*?href="\/pricing"[^>]*>Pricing<\/a>[^]*?<\/header>/, path);
+    assert.match(page, /<footer[^]*?href="\/pricing">Pricing<\/a>/, path);
+  }
+  const page = await (await fetch(base + "/pricing")).text();
+  assert.match(page, /proposed monthly plans/);
+  assert.match(page, /3 new agreements a month/);
+  for (const amount of [0, 19, 49]) assert.ok(page.includes("$" + amount + "</strong> CAD / month"));
+  assert.match(page, /href="\/support">Ask about Solo/);
+  assert.doesNotMatch(page, /checkout|subscribe now|<form|home\.js|widget-data/i);
+  assert.match(await (await fetch(base + "/sitemap.xml")).text(), /<loc>https:\/\/yesdoc\.test\/pricing<\/loc>/);
+  assert.match(await (await fetch(base + "/robots.txt")).text(), /Allow: \/pricing\$/);
+  const contact = await start(t, { supportEmail: "hello@yesdoc.test" });
+  const withEmail = await (await fetch(contact.base + "/pricing")).text();
+  assert.match(withEmail, /mailto:hello@yesdoc.test\?subject=Question%20about%20YesDoc%20Business/);
 });

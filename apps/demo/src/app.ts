@@ -134,8 +134,6 @@ export type AppOptions = {
   service: SigningService;
   store: Store;
   docs: DocIndex;
-  /** Show proposed prices during interviews. No billing. */
-  pilotPricing?: boolean;
   /** What the business types to sign in. */
   businessKey: string;
   /** The businesses that sign in by email. Without it, only the business key signs in. */
@@ -253,6 +251,8 @@ export const STATIC: Record<string, string> = {
   "check.js": "text/javascript; charset=utf-8",
   "site.css": "text/css; charset=utf-8",
   "site.js": "text/javascript; charset=utf-8",
+  "navigation.css": "text/css; charset=utf-8",
+  "navigation.js": "text/javascript; charset=utf-8",
   "home.css": "text/css; charset=utf-8",
   "home.js": "text/javascript; charset=utf-8",
   "sample.css": "text/css; charset=utf-8",
@@ -3452,7 +3452,7 @@ export function createApp(options: AppOptions) {
 
   // For agents: what this install is, the schema, and a send with no account.
 
-  const facts = () => ({ publicUrl, connectorUrl, pilotPricing: options.pilotPricing, openSend: Boolean(options.openSend), connector: connectorOn, demo: options.demo, sample: sampleDoc(today()) });
+  const facts = () => ({ publicUrl, connectorUrl, supportEmail: options.supportEmail, openSend: Boolean(options.openSend), connector: connectorOn, demo: options.demo, sample: sampleDoc(today()) });
   const PUBLIC = { "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" };
   /** Kept at Vercel's edge only, never by the browser; a response that sets a cookie is never kept. */
   const EDGE = { "Vercel-CDN-Cache-Control": "max-age=300, stale-while-revalidate=86400" };

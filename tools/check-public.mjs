@@ -16,6 +16,7 @@ const demo = mode === "--demo";
 const checks = [
   ["/health", (text) => text.trim() === "ok"],
   ["/", (text) => text.includes("Preview contract") && text.includes('id="widget-data"') && text.includes("Demo mode.") === demo],
+  ["/pricing", (text) => text.includes("Clients sign for free") && text.includes("Ask about Solo") && text.includes("Ask about Business")],
   ["/contractors", (text) => text.includes("Get the extras approved")],
   ["/static/home.js", (text) => text.includes("ui/initialize")],
   ["/tour/example", (text, headers) => text.includes("Initial change") && headers.get("content-security-policy")?.includes("sandbox allow-scripts")],

@@ -28,7 +28,7 @@ const assets = await readAssets();
 // The front page's styles and scripts are minified on the way (whitespace and syntax
 // only: names are kept, since classic scripts share globals). The function's copies
 // stay as written. The app's two stylesheets are minified too; its scripts could join once checked.
-const SITE = new Set(["site.css", "home.css", "site.js", "home.js", "style.css", "app.css"]);
+const SITE = new Set(["navigation.css", "navigation.js", "site.css", "home.css", "site.js", "home.js", "style.css", "app.css"]);
 for (const entry of await readdir(pub)) {
   if (entry.endsWith(".txt")) continue;
   const loader = !SITE.has(entry) ? undefined : entry.endsWith(".css") ? "css" : "js";

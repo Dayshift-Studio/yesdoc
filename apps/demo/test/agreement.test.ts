@@ -637,17 +637,22 @@ test("the homepage contract stays local, with a paid receipt and a separate chan
     await card.getByRole("button", { name: "Initial change" }).click();
     await card.getByText(/Waiting for Dale/).waitFor();
     await card.getByText(/Change approved/).waitFor();
+    const own = page.getByRole("link", { name: "Create your own" });
+    await own.waitFor();
+    assert.equal(await own.getAttribute("href"), "/business/build");
     await card.getByText("$5,450.00").first().waitFor();
     await card.getByText("$4,212.50").first().waitFor();
     await card.getByRole("button", { name: "View original" }).click();
     await card.getByText(/Signed original/).waitFor();
     await card.getByText("$4,950.00").first().waitFor();
     await page.getByRole("button", { name: "Start over" }).click();
+    assert.ok(await own.isHidden());
     await card.getByText("Matching gate", { exact: false }).first().waitFor();
     await page.getByRole("button", { name: "View change order" }).click();
     await card.getByRole("button", { name: "Keep original" }).click();
     await card.getByText(/Original terms kept/).waitFor();
-    for (const path of ["/contractors", "/photographers", "/agencies", "/pdf", "/developers", "/ai"]) {
+    await own.waitFor();
+    for (const path of ["/contractors", "/photographers", "/agencies", "/pdf", "/developers", "/ai", "/pricing"]) {
       await page.goto(base + path);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), path + " must fit the viewport");
     }
@@ -655,4 +660,58 @@ test("the homepage contract stays local, with a paid receipt and a separate chan
     await page.close();
   }
   assert.equal(mailer.sent.length, 0);
+});
+
+test("visitors can reach examples and compare plans from the desktop and phone menus", async (t) => {
+  let chromium;
+  try {
+    const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
+    ({ chromium } = found.default ?? found);
+  } catch {
+    return t.skip("no browser here");
+  }
+  const { base } = await start(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const width of [360, 1440]) {
+    const page = await browser.newPage({ viewport: { width, height: 850 }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(5000);
+    await page.goto(base);
+    const header = page.locator("header");
+    const pricing = header.getByRole("link", { name: "Pricing", exact: true });
+    assert.ok(await pricing.isVisible(), "pricing is discoverable even with the menu closed");
+    if (width === 360) {
+      await header.locator("details.phoneMenu > summary").click();
+    } else {
+      const product = header.locator("summary:visible").filter({ hasText: /^\s*Product\s*$/ });
+      await product.press("Enter");
+      const ai = header.locator('a[href="/ai"]:visible');
+      await ai.focus();
+      await page.keyboard.press("Escape");
+      assert.ok(await ai.isHidden());
+      assert.ok(await product.evaluate((node: Element) => node === document.activeElement));
+      await header.locator("summary:visible").filter({ hasText: /^\s*Examples\s*$/ }).click();
+    }
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "open menu fits the viewport");
+    await header.locator('a[href="/agencies"]:visible').click();
+    await page.waitForURL(base + "/agencies");
+    await page.locator("footer").getByRole("link", { name: "Interactive demo" }).click();
+    await page.frameLocator("#inline iframe").getByText("Website proposal", { exact: false }).first().waitFor();
+    assert.equal(page.url(), base + "/agencies#try");
+    await pricing.click();
+    await page.waitForURL(base + "/pricing");
+    const plans = page.locator("main .plan");
+    for (const name of ["Free", "Solo", "Business"]) {
+      await plans.getByRole("heading", { name, exact: true }).waitFor();
+    }
+    for (const path of ["/developers", "/guides", "/trust", "/pricing"]) {
+      assert.ok(await page.locator(`footer nav a[href="${path}"]`).count(), path + " is linked from the footer");
+    }
+    await page.getByRole("link", { name: "Try a sample contract" }).click();
+    await page.frameLocator("#inline iframe").getByText("Backyard fence replacement", { exact: false }).first().waitFor();
+    await page.goto(base + "/pricing");
+    await page.goto(base + "/#agents");
+    await page.waitForURL(base + "/developers");
+    await page.close();
+  }
 });
