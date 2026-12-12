@@ -68,8 +68,9 @@ export class SqliteStore implements Store {
   readonly db: DatabaseSync;
 
   /** `path` is a file, or ":memory:" for a store that lasts as long as this object. */
-  constructor(path: string) {
-    this.db = new DatabaseSync(path, { timeout: 5000 });
+  constructor(path: string, { readOnly = false } = {}) {
+    this.db = new DatabaseSync(path, { timeout: 5000, readOnly });
+    if (readOnly) return;
     if (path !== ":memory:") this.db.exec("PRAGMA journal_mode = WAL");
     this.db.exec("PRAGMA foreign_keys = ON");
     this.db.exec(SCHEMA);

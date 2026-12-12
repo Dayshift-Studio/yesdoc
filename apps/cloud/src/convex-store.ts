@@ -21,6 +21,7 @@ import {
   type StoredVersion,
 } from "@yesdoc/core";
 import { OWNER, type Account, type Accounts } from "@yesdoc/demo/src/accounts.ts";
+import type { Delivery } from "@yesdoc/demo/src/delivery.ts";
 import type { DocIndex } from "@yesdoc/demo/src/docs.ts";
 import type { OAuthClient, OAuthCode, OAuthGrant, OAuthStore, OAuthToken } from "@yesdoc/demo/src/oauth.ts";
 import type { Proposal, Proposals } from "@yesdoc/demo/src/proposals.ts";
@@ -254,6 +255,8 @@ export class ConvexStore implements Store {
 
   docIndex(): DocIndex {
     return {
+      delivery: async docId => (await this.ask<Delivery | null>("getDelivery", { docId })) ?? undefined,
+      recordDelivery: async (docId, event) => void await this.tell("recordDelivery", { docId, event }),
       add: async (docId, at, owner = OWNER) => void (await this.tell("addDoc", { docId, createdAt: at, owner })),
       list: (limit, owner) => this.ask<string[]>("listDocs", lean({ limit, owner })),
       ownerOf: async (docId) => (await this.ask<string | null>("ownerOfDoc", { docId })) ?? undefined,

@@ -289,6 +289,10 @@ test("documents and proposals are listed per business, and waiting sends are kep
   await docs.add("d2", "2026-12-01T00:00:01.000Z", "a1");
   await docs.add("d3", "2026-12-01T00:00:02.000Z", "a1");
   await docs.add("d3", "2026-12-01T00:00:09.000Z", "a2");
+  await docs.recordDelivery("d2", { rev: 1, attempted: ["a","b"], failed: ["b"], acceptedAt: "2026-12-01" });
+  await docs.recordDelivery("d2", { returned: true });
+  await docs.recordDelivery("d2", { rev: 1, attempted: ["b"], failed: [] });
+  assert.deepEqual(await docs.delivery("d2"), {rev: 1, failed: [], acceptedAt:"2026-12-01", returned:true});
   assert.deepEqual(await docs.list(10, "a1"), ["d3", "d2"]);
   assert.deepEqual(await docs.list(1, "a1"), ["d3"]);
   assert.deepEqual(await docs.list(10, OWNER), ["d1"]);

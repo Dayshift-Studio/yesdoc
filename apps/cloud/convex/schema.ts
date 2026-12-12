@@ -35,7 +35,7 @@ export default defineSchema({
   }).index("by_challenge", ["id"]),
   seals: defineTable({ sha256: v.string(), docId: v.string(), n: v.number(), sealedAt: v.string() }).index("by_sha", ["sha256"]),
 
-  hostDocs: defineTable({ docId: v.string(), createdAt: v.string(), owner: v.string() })
+  hostDocs: defineTable({ docId: v.string(), createdAt: v.string(), owner: v.string(), delivery: v.optional(v.string()) })
     .index("by_doc", ["docId"])
     .index("by_created", ["createdAt"])
     .index("by_owner", ["owner", "createdAt"]),

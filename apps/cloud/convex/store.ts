@@ -10,6 +10,7 @@ import { mutationGeneric, queryGeneric, type DataModelFromSchemaDefinition, type
 import { v } from "convex/values";
 
 import type { SealRecord, StoredVersion } from "@yesdoc/core";
+import { updateDelivery } from "../../demo/src/delivery.ts";
 import type schema from "./schema.ts";
 
 // No generated code: the builders are typed straight from the schema.
@@ -251,6 +252,28 @@ export const addDoc = mutation({
       .unique();
     if (!found) await ctx.db.insert("hostDocs", { docId, createdAt, owner });
     return null;
+  },
+});
+
+export const recordDelivery = mutation({
+  args: { key: v.string(), docId: v.string(), event: v.union(v.object({ returned: v.literal(true) }),
+    v.object({ rev: v.number(), attempted: v.array(v.string()), failed: v.array(v.string()), acceptedAt: v.optional(v.string()) })) },
+  handler: async (ctx, { key, docId, event }) => {
+    guard(key);
+    const row = await ctx.db.query("hostDocs").withIndex("by_doc", q => q.eq("docId", docId)).unique();
+    if (!row) throw new Error("File the agreement before recording delivery.");
+    const next = JSON.stringify(updateDelivery(row.delivery ? JSON.parse(row.delivery) : undefined, event));
+    if (next !== row.delivery) await ctx.db.patch(row._id, { delivery: next });
+    return null;
+  },
+});
+
+export const getDelivery = query({
+  args: { key: v.string(), docId: v.string() },
+  handler: async (ctx, { key, docId }) => {
+    guard(key);
+    const row = await ctx.db.query("hostDocs").withIndex("by_doc", q => q.eq("docId", docId)).unique();
+    return row?.delivery ? JSON.parse(row.delivery) : null;
   },
 });
 
