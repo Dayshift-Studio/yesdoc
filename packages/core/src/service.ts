@@ -283,6 +283,8 @@ export type SignInput = {
 /** A signature by someone whose email this host already confirmed with a
  * code, in the same browser (see signConfirmed). */
 export type ConfirmedSignInput = Omit<SignInput, "challengeId" | "code"> & {
+  /** The frozen version the signer reviewed. A new set of choices can change it without a revision. */
+  n: number;
   /** With several signers on the same address, which one. */
   signerId?: string;
   /** The earlier confirmation: the address, when, and the code it used. */
@@ -1056,7 +1058,7 @@ export class SigningService {
    * page and the record say how their email was confirmed. */
   async signConfirmed(docId: string, input: ConfirmedSignInput): Promise<{ n: number; sealed: string; waiting: { id: string; name: string }[]; nextUp: { id: string; name: string; email: string }[]; signer: { id: string; email: string } }> {
     const state = await this.state(docId);
-    if (state.status === "signed") throw new YesdocError("signed", "This document is already signed.");
+    const version = this.waiting(state, input.n);
     if (input.agree !== true) throw new YesdocError("not_agreed", "Tick that you agree before signing.");
     const typedName = typeof input.typedName === "string" ? input.typedName.trim() : "";
     if (!typedName || typedName.length > 200) throw new YesdocError("name_needed", "Type your name, up to 200 characters.");
@@ -1066,8 +1068,6 @@ export class SigningService {
     } catch (error) {
       throw new YesdocError("bad_mark", (error as Error).message);
     }
-    const version = state.version;
-    if (!version || state.status !== "frozen") throw new YesdocError("not_frozen", "Tap Sign first, so there is a version to sign.");
     const confirmed = input.confirmed;
     const email = String(confirmed?.email ?? "").trim().toLowerCase();
     const at = new Date(String(confirmed?.at ?? ""));

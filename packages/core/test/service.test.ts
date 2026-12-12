@@ -90,6 +90,20 @@ async function pdfsig(pdf: Uint8Array) {
   }
 }
 
+test("a remembered signer must review the current frozen version, even if only the choices changed", async () => {
+  const { service } = setup();
+  const { docId } = await service.create(draft);
+  const reviewed = await service.freeze(docId, 1);
+  const current = await service.freeze(docId, 1, { on: { pan: true } });
+  const signature = {
+    typedName: "Sam Rivera", mark, agree: true,
+    confirmed: { email: "sam@example.com", at: "2026-12-01T17:30:00Z", doc: "earlier", challenge: "prior" },
+  };
+  await assert.rejects(service.signConfirmed(docId, { ...signature, n: reviewed.n }), fails("superseded"));
+  assert.equal((await service.state(docId)).version?.signatures.length, 0);
+  assert.equal((await service.signConfirmed(docId, { ...signature, n: current.n })).n, current.n);
+});
+
 test("send, revise, freeze, sign, seal and check, end to end", async (t) => {
   const { service, sent, lastCode } = setup();
 
@@ -643,7 +657,7 @@ test("only a verified request pauses its own signer, without consuming a previou
   assert.equal(sent.length, 1);
   await assert.rejects(service.sign(docId, sam), fails("ask_pending"));
   await assert.rejects(service.signConfirmed(docId, {
-    typedName: sam.typedName, mark, agree: true, signerId: "sam",
+    n: frozen.n, typedName: sam.typedName, mark, agree: true, signerId: "sam",
     confirmed: { email: "sam@example.com", at: "2026-12-01T17:30:00Z", doc: "earlier", challenge: "prior" },
   }), fails("ask_pending"));
   const pat = await service.requestCode(docId, 1, "pat");
@@ -922,7 +936,7 @@ test("a signed schedule says what is next: payments settle in order as they are 
   assert.deepEqual(lines.slice(-2).map((line) => line.kind), ["step.done", "step.reopened"]);
 });
 
-async function pricedBooking() {
+async function pricedBooking(finalPayment: { rest: true } | { percent: number } = { rest: true }) {
   const { service, lastCode } = setup();
   const booking: DocInput = {
     yesdoc: 1,
@@ -940,7 +954,7 @@ async function pricedBooking() {
         id: "payments",
         steps: [
           { id: "deposit", text: "Deposit", percent: 3000, due: { afterSigning: 0 } },
-          { id: "balance", text: "Balance", rest: true, due: { field: "wedding-date", days: -14 } },
+          { id: "balance", text: "Balance", ...finalPayment, due: { field: "wedding-date", days: -14 } },
           { id: "delivery", text: "Photos delivered", due: { field: "wedding-date", days: 42 } },
         ],
       },
@@ -954,6 +968,56 @@ async function pricedBooking() {
   const { docId } = await service.create(booking);
   return { service, docId, signIt, booking };
 }
+
+test("a signed 30/70 split keeps both percentages and credits the original deposit when the price rises", async () => {
+  const { service, docId, signIt, booking } = await pricedBooking({ percent: 7000 });
+  const answers = { field: { "wedding-date": "2027-06-12" } };
+  await service.freeze(docId, 1, answers);
+  await signIt(1);
+  const original = await service.sealedPdf(docId);
+  const first = await service.payStep(docId, "deposit", { method: "wire" });
+  const receipt = await service.statementPdf(docId, "receipt", first.p);
+  booking.parts.find(p => p.kind === "lines")!.items[0]!.unitCents = 440000;
+  const { rev } = await service.proposeChange(docId, booking, "Additional coverage");
+  const preview = await service.preview(docId, answers);
+  assert.deepEqual(preview.shown.parts.find(p => p.kind === "schedule")!.steps.slice(0, 2).map(s => s.cents), [138600, 323400]);
+  await service.freeze(docId, rev, answers);
+  await signIt(2);
+  const printed = await text(await service.sealedPdf(docId));
+  assert.match(printed, /^\s*Deposit .*\$1,386\.00/m);
+  assert.match(printed, /^\s*Balance .*\$3,234\.00/m);
+  const due = (await service.obligations(docId))!;
+  assert.deepEqual(due.steps.slice(0, 2).map(s => [s.cents, s.leftCents]), [[138600, 18900], [323400, 323400]]);
+  await service.payStep(docId, "balance", { method: "wire" });
+  assert.equal((await service.obligations(docId))!.next!.leftCents, 18900);
+  const last = await service.payStep(docId, "deposit", { method: "wire" });
+  assert.match(await text(await service.statementPdf(docId, "receipt", last.p)), /Received so far\s+\$4,620\.00/);
+  assert.deepEqual(await service.sealedPdf(docId, 1), original);
+  assert.deepEqual(await service.statementPdf(docId, "receipt", first.p), receipt);
+});
+
+test("a price cut on a 30/70 split applies surplus credit before collecting the balance", async () => {
+  const { service, docId, signIt, booking } = await pricedBooking({ percent: 7000 });
+  const answers = { field: { "wedding-date": "2027-06-12" } };
+  await service.freeze(docId, 1, answers);
+  await signIt(1);
+  await service.payStep(docId, "deposit", { method: "wire" });
+  booking.parts.find(p => p.kind === "lines")!.items[0]!.unitCents = 220000;
+  const { rev } = await service.proposeChange(docId, booking, "Reduced coverage");
+  await service.freeze(docId, rev, answers);
+  await signIt(2);
+  const reduced = await service.sealedPdf(docId);
+  const printed = await text(reduced);
+  assert.match(printed, /^\s*Deposit .*\$693\.00/m);
+  assert.match(printed, /^\s*Balance .*\$1,617\.00/m);
+  const due = (await service.obligations(docId))!;
+  // $504 of the $1,197 deposit covers part of the new $1,617 step.
+  assert.deepEqual(due.steps.slice(0, 2).map(s => [s.cents, s.leftCents]), [[69300, 0], [161700, 111300]]);
+  await assert.rejects(service.payStep(docId, "balance", { method: "wire", amountCents: 111301 }), fails("over_step"));
+  const last = await service.payStep(docId, "balance", { method: "wire" });
+  assert.match(await text(await service.statementPdf(docId, "receipt", last.p)), /Received so far\s+\$2,310\.00/);
+  assert.deepEqual(await service.sealedPdf(docId), reduced);
+});
 
 test("a change cannot lose an existing receipt or silently change its currency", async () => {
   const { service, docId, signIt, booking } = await pricedBooking();
@@ -1508,7 +1572,7 @@ test("PDF text must fit before sending and before consuming the signer's code", 
   for (const lawyer of [overflow, "Unknown 王"]) {
     await assert.rejects(service.sign(docId, { ...signer, ...challenge, fields: { lawyer } }), invalid);
     await assert.rejects(service.signConfirmed(docId, {
-      ...signer, fields: { lawyer },
+      ...signer, n: version.n, fields: { lawyer },
       confirmed: { email: "pat@example.com", at: "2026-12-01T17:30:00Z", doc: "earlier", challenge: "prior" },
     }), invalid);
   }

@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 
-import { fileSealKey, memoryMailer, mailCodeSender, sampleListingPdf, sha256, SigningService, SqliteStore, stampForm, type DocInput } from "@yesdoc/core";
+import { fileSealKey, freezeDoc, memoryMailer, mailCodeSender, sampleListingPdf, sha256, SigningService, SqliteStore, stampForm, type DocInput } from "@yesdoc/core";
 
 import { AGREEMENT_HTML, AGREEMENT_URI } from "../src/agreement-view.ts";
 import { createApp } from "../src/app.ts";
@@ -577,6 +577,38 @@ test("in a browser, the page draws the agreement, asks the host for new totals o
   assert.equal(sign.searchParams.get("field.venue"), "A new venue");
   assert.equal(sign.searchParams.get("on.extra-hours"), "1");
   assert.equal(sign.searchParams.get("qty.extra-hours"), "2");
+});
+
+test("a second signer can finish a legacy change with the exact schedule the first signer reviewed", async t => {
+  const { send, tool, service, base } = await start(t);
+  const doc = booking();
+  doc.signers.push({ id: "s2", name: "Jules Park", email: "jules@example.com" });
+  const id = await send(doc);
+  const link = `${base}/d/${id}`;
+  const snapshot = await service.doc(id);
+  const answers = { ...ANSWERED, ack: { "ack-cancel": true } };
+  // Legacy change orders froze the quote without applying any receipts.
+  // Replay what the card receives from storage, including a paid deposit.
+  const { frozen, fingerprint } = freezeDoc(snapshot.doc, answers, 2,
+    { k: 1, since: 1, note: "More time", wasTotalCents: 200000, changes: ["One extra hour"] });
+  const at = "2026-12-01T17:00:00Z";
+  const signer = doc.signers[0]!;
+  snapshot.state.status = "frozen";
+  snapshot.state.lastN = snapshot.state.rev = 2;
+  snapshot.state.version = { n: 2, pdf: "original", rev: 2, fingerprint,
+    signatures: [{ signer: signer.id, typedName: signer.name, sealed: "first", proof: "Test email code", at }] };
+  snapshot.state.stepPayments.push({ p: 1, kind: "payment", step: "deposit", amountCents: 60000, settles: 60000,
+    paidOn: "2026-12-01", method: "wire", source: "recorded", at });
+  t.mock.method(service, "doc", async () => snapshot);
+  t.mock.method(service, "version", async () => frozen);
+  const drawn = await tool("try_answers", { link });
+  const schedule = drawn.structuredContent.view.parts.find((part: any) => part.id === "payments");
+  assert.equal(schedule.steps[0].amount, "$660.00");
+  assert.doesNotMatch(drawn.structuredContent.spoken.say, /of it is due/);
+  const started = await tool("card_start_signing", { link, pass: drawn._meta["yesdoc/pass"], rev: 2, answers });
+  assert.equal(started.structuredContent.ok, true);
+  assert.equal(started.structuredContent.signing.n, 2);
+  assert.equal(started.structuredContent.signing.signers[0].id, "s2");
 });
 
 test("in a browser, a second signer reviews the first signer's frozen terms and signs them in the card", async (t) => {

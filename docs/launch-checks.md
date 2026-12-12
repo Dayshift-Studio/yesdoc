@@ -14,7 +14,7 @@ Use fictional agreements and an isolated mail sink for rehearsals. Never repoint
 
 3. Verify that the linked Convex project matches the target environment. From `apps/cloud`, `npx convex function-spec --prod` reads the production function list. This release needs `store.js:recordDelivery` and `store.js:getDelivery`. If missing, include the additive schema and functions in the authorized backend rollout first. Check the function list again. Preserve existing store and seal keys.
 4. After the staging rehearsal and release decision, stage the tested build from `apps/cloud` with `vercel deploy --prebuilt --prod --skip-domain`. This uploads production code. It can access production services even before promotion. Use only read-only checks there. Verify the staged deployment ID, project, environment, routing, homepage and sign-in. Promote that same deployment with `vercel promote <deployment-url>` when cleared.
-5. Confirm the domain points to the promoted ID. Run `npm run check:public -- https://yesdoc.app` from the root and inspect runtime errors. For a web regression, restore the recorded prior deployment with `vercel rollback <previous-deployment-url>` and verify again. Check domain assignment before a subsequent release. See the data recovery notes below.
+5. Confirm the domain points to the promoted ID. Run `npm run check:public -- https://yesdoc.app` from the root and inspect runtime errors. For a web regression, follow the rollback compatibility checks below before restoring a previous deployment. Check domain assignment before a subsequent release. See the data recovery notes below.
 
 ## Before inviting a customer
 
@@ -51,7 +51,13 @@ The public checks use GET requests to the health endpoint, homepage, pricing pag
 
 **Invitation recovery** — The sender opens the existing agreement and checks the named recipients. **Retry failed emails** uses the current revision and eligible signers. A sequential second retry after success sends nothing. Avoid concurrent retries. Signed-copy, account-code and invoice notifications are separate. Confirm their status with the provider and reopen the existing signing record, receipt or sign-in flow. Never recreate an agreement or record another payment to recover an email.
 
-**Rollback** — Restore the previous web code without removing the additive storage field. Preserve every immutable version, seal and receipt. If the failure affects billing or revision pricing, pause affected changes and collections until a verified forward fix is available. Rolling back code does not repair a previously issued PDF. Preserve that version and handle any correction as an explicitly reviewed change.
+## Rollback compatibility
+
+Keep the additive delivery field and functions in place. Preserve every version, seal and receipt.
+
+- Before routing public traffic to a release, keep the last verified deployment available. Use `vercel rollback <previous-deployment-url>` only when the previous build can read all the stored events and preserve signer privacy. Then check the domain and public pages again.
+- Once verified change requests are enabled, treat `714335b` and earlier releases as incompatible. Those readers can disclose a private request on a shared record and reopen a withdrawn request. Use a forward fix that retains the current event reader, redaction, signing holds, payment handling and version checks. For a request intake failure, pause new requests in the page and submission handler, including confirmations already in progress. Preserve withdrawals, sender decisions and access to signed copies.
+- If billing or revision pricing fails, pause affected changes and collections until a verified fix is available. Software updates cannot repair a previously issued PDF. Preserve the original and handle corrections as explicitly reviewed changes.
 
 ## Pilot reporting
 

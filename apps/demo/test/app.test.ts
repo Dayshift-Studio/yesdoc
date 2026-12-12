@@ -2969,7 +2969,7 @@ test("signing in sticks: a pasted code goes straight in, the email's link signs 
 });
 
 test("a signer whose email this device confirmed signs the next agreement without a new code, and the record says how", async (t) => {
-  const { base, signIn, post, mailer, lastCode } = await start(t);
+  const { base, signIn, post, mailer, lastCode, service } = await start(t);
   await signIn();
   const send = async () => docIdOf(await post("/business/new", sample(), "business"));
   const browse = (path: string, cookie = "", fields?: Record<string, string>) =>
@@ -2994,6 +2994,11 @@ test("a signer whose email this device confirmed signs the next agreement withou
   await browse(`/d/${second}/freeze`, device, { picked: "1", rev: "1" });
   const codesBefore = mailer.sent.filter((mail) => mail.subject.includes("is your code")).length;
   const ready = await (await browse(`/d/${second}`, device)).text();
+  const reviewedVersion = (page: string) => {
+    const form = /id="sign-form"[^>]*>([\s\S]*?)<\/form>/.exec(page)![1]!;
+    return /name="n" value="(\d+)"/.exec(form)![1]!;
+  };
+  assert.equal(reviewedVersion(ready), "1");
   assert.match(ready, /You confirmed <strong>s•••@example\.com<\/strong> with a code on this device on December 1,/);
   assert.match(ready, /name="remembered" value="1"/);
   assert.match(ready, /Send me a code instead/);
@@ -3005,9 +3010,22 @@ test("a signer whose email this device confirmed signs the next agreement withou
   assert.equal(step.status, 400);
   assert.match(await step.text(), /Confirm your email with a code/);
   // Still a tick, a name and a drawing.
-  step = await browse(`/d/${second}/sign`, device, { ...signing, agree: "", remembered: "1" });
+  step = await browse(`/d/${second}/sign`, device, { ...signing, agree: "", remembered: "1", n: "1" });
   assert.equal(step.status, 400);
+  // A second tab changes the price. The old page, including a page opened before
+  // version binding was added, cannot sign the new terms or carry the mark over.
+  await browse(`/d/${second}/freeze`, device, { picked: "1", rev: "1", "on.booking": "1" });
+  assert.equal((await service.state(second)).version?.n, 2);
+  step = await browse(`/d/${second}/sign`, device, { ...signing, remembered: "1", n: reviewedVersion(ready) });
+  assert.equal(step.status, 409);
+  const refreshed = await step.text();
+  assert.match(refreshed, /Review the current version before signing/);
+  assert.match(refreshed, /name="mark" value=""/);
+  assert.equal(reviewedVersion(refreshed), "2");
   step = await browse(`/d/${second}/sign`, device, { ...signing, remembered: "1" });
+  assert.equal(step.status, 409);
+  assert.equal((await service.state(second)).version?.signatures.length, 0);
+  step = await browse(`/d/${second}/sign`, device, { ...signing, remembered: "1", n: reviewedVersion(refreshed) });
   assert.equal(step.headers.get("location"), `/d/${second}?signed=1`);
   assert.equal(mailer.sent.filter((mail) => mail.subject.includes("is your code")).length, codesBefore);
 

@@ -2223,6 +2223,7 @@ export function signPage(options: {
             ? html`<p>Signing as <strong>${known.name}</strong>. You confirmed <strong>${maskEmail(known.email)}</strong> with a code on this device on ${options.remembered!.on}, so no new code is needed.</p>
               <form method="post" action="/d/${id}/sign" id="sign-form" class="sig-block">
                 <input type="hidden" name="remembered" value="1"><input type="hidden" name="signer" value="${known.id}">
+                <input type="hidden" name="n" value="${n}">
                 ${fieldsHtml}
                 <label class="check agree"><input type="checkbox" name="agree" value="1" required> <span>${options.consent}</span></label>
                 ${sigLine(options.mark)}

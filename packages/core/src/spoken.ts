@@ -38,10 +38,12 @@ const the = (text: string) => (/^(a|an|the|some|any|my|your|\d)\b/i.test(text) ?
 const or = (list: string[]) => (list.length <= 1 ? list.join("") : `${list.slice(0, -1).join(", ")} or ${list.at(-1)}`);
 
 /** What it comes to, in a sentence: the total, and what is due first. */
-export function sayTotal(doc: Doc, answers: Answers = {}): string {
+export function sayTotal(doc: Doc, answers: Answers = {}, options: { hasPayments?: boolean } = {}): string {
   const { shown } = previewDoc(doc, answers);
   if (!doc.parts.some((part) => part.kind === "lines")) return "";
   const total = `That comes to ${spokenMoney(shown.totalCents, doc.currency)}${doc.tax ? `, with ${doc.tax.label ?? "tax"}` : ""}`;
+  // A quoted payment is not necessarily outstanding after a payment or refund.
+  if (options.hasPayments) return `${total}. Check the payment history on the agreement for the remaining balance.`;
   const away = hidden(doc, answers);
   for (const part of doc.parts) {
     if (part.kind !== "schedule" || away.has(part.id)) continue;
@@ -116,12 +118,12 @@ export function openItems(doc: Doc, answers: Answers = {}, skipped: string[] = [
 
 /** Where the caller is: what it comes to, the next thing to ask, and what is
  * left for them to do on the page themselves. */
-export function sayWhere(doc: Doc, answers: Answers = {}, skipped: string[] = []): { say: string; ask?: string; open: Open[]; toTick: number; problems: Problem[] } {
+export function sayWhere(doc: Doc, answers: Answers = {}, skipped: string[] = [], options: { hasPayments?: boolean } = {}): { say: string; ask?: string; open: Open[]; toTick: number; problems: Problem[] } {
   const { answers: kept, problems } = previewDoc(doc, answers);
   const open = openItems(doc, kept, skipped);
   const away = hidden(doc, kept);
   const toTick = doc.parts.filter((part) => part.kind === "acknowledge" && !away.has(part.id)).length;
-  const total = sayTotal(doc, kept);
+  const total = sayTotal(doc, kept, options);
   const ask = open[0] ? sayable(open[0].ask, doc.currency) : undefined;
   const done = open.length
     ? ""

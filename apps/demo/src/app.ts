@@ -2376,6 +2376,7 @@ export function createApp(options: AppOptions) {
       if (body.get("remembered") === "1") {
         if (!known) return signStep(ctx, docId, { error: "Confirm your email with a code to sign.", typedName, mark: mark ? drawn : undefined, ...(hasFields ? { fields } : {}), forget: true }, 400);
         ({ waiting, nextUp } = await service.signConfirmed(docId, {
+          n: Number(body.get("n")),
           signerId: body.get("signer") || undefined,
           typedName,
           mark,
@@ -2401,6 +2402,8 @@ export function createApp(options: AppOptions) {
       }
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
+      if (problem.code === "superseded")
+        return signStep(ctx, docId, { error: "The agreement changed. Review the current version before signing." }, 409);
       if (problem.code === "not_confirmed") return signStep(ctx, docId, { error: problem.message, typedName, mark: mark ? drawn : undefined, ...(hasFields ? { fields } : {}), forget: true }, 400);
       // A code that can no longer be used: back to "Get your code".
       const spent = ["code_missing", "code_expired", "code_used", "code_locked", "code_superseded", "code_unavailable"].includes(problem.code);

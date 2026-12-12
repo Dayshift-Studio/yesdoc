@@ -542,9 +542,15 @@ export function createReaderNotes(options: ReaderNotesOptions) {
     return `${publicUrl}/d/${docId}?${q}`;
   }
 
+  // Before receipts were included in the quote, a frozen schedule was
+  // calculated without them. A second signer must see and sign that same copy.
+  function reviewPayments(state: DocState, frozen?: FrozenDoc) {
+    return frozen ? state.stepPayments.slice(0, frozen.change?.stepPaymentCount ?? 0) : state.stepPayments;
+  }
+
   /** The agreement for these answers, as the chat draws it: the server's own
    * totals, what shows, and what is left. Nothing is kept. */
-  async function tried(docId: string, answers: Answers = {}, side: "reader" | "sender" = "reader", key?: string, review?: { doc: Doc; state: DocState; frozen: FrozenDoc }): Promise<AgreementView> {
+  async function tried(docId: string, answers: Answers = {}, side: "reader" | "sender" = "reader", key?: string, review?: { doc: Doc; state: DocState; frozen?: FrozenDoc }): Promise<AgreementView> {
     const { doc, state } = review ?? await service.doc(docId);
     const signed = state.status === "signed" && state.signed && !state.change ? state.signed : undefined;
     // Statements to accept are ticked by the person on the page, never here.
@@ -553,7 +559,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
     const begun = !signed && state.status === "frozen" && state.version?.signatures.length ? state.version : undefined;
     const fixed = signed ?? begun;
     const frozen = review?.frozen ?? (fixed ? await service.version(docId, fixed.n) : undefined);
-    const view = previewDoc(doc, frozen ? answersOf(doc, frozen) : given, frozen?.n ?? state.lastN + 1, state.stepPayments.slice(0, frozen?.change?.stepPaymentCount));
+    const view = previewDoc(doc, frozen ? answersOf(doc, frozen) : given, frozen?.n ?? state.lastN + 1, reviewPayments(state, frozen));
     const ticks = view.todo.filter((p) => p.at.startsWith("ack."));
     // The reader's own notes come along when the private link is what was given.
     const noted = side === "reader" ? await shown(docId, key, doc, state.rev) : undefined;
@@ -898,7 +904,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
         let sameTerms = false;
         if (args.rev === state.rev) {
           try {
-            sameTerms = freezeDoc(doc, answers, n, frozen.change, state.stepPayments).fingerprint === state.version.fingerprint;
+            sameTerms = freezeDoc(doc, answers, n, frozen.change, reviewPayments(state, frozen)).fingerprint === state.version.fingerprint;
           } catch (error) {
             if (!(error instanceof PickError)) throw error;
           }
@@ -953,11 +959,12 @@ export function createReaderNotes(options: ReaderNotesOptions) {
     }
     if (name === "try_answers") {
       const given = args.answers && typeof args.answers === "object" && !Array.isArray(args.answers) ? (args.answers as Answers) : {};
-      const view = await tried(at.docId, given, "reader", at.key);
+      const snapshot = await service.doc(at.docId);
+      const view = await tried(at.docId, given, "reader", at.key, snapshot);
       if (view.closed) return said(view.closed, { ok: true, view });
       const total = view.totals?.find((row) => row.total)?.value;
       // On a voice call nobody sees the card: what to say, worked out from the agreement, so the numbers heard are the page's.
-      const voice = sayWhere((await service.doc(at.docId)).doc, view.answers);
+      const voice = sayWhere(snapshot.doc, view.answers, [], { hasPayments: Boolean(snapshot.state.stepPayments.length || snapshot.state.paidCents) });
       return said(
         [
           `With these answers${total ? ` the total is ${total}` : ""}.`,
