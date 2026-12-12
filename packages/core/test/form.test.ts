@@ -67,6 +67,33 @@ test("readForm fails fast on corrupted or unreadable PDFs before spot detection"
   await assert.rejects(() => readForm(new TextEncoder().encode("%PDF-1.7\nnot a valid pdf body")), /could not be opened for signing/i);
 });
 
+test("sender and signer text reflows without losing the end of a condition", async () => {
+  const form = await PDFDocument.create();
+  form.addPage([612, 792]);
+  const original = await form.save();
+  const box = { kind: "text" as const, page: 1, x: 50, y: 250, w: 145, h: 26 };
+  const text = "Offer expires at 5 pm on Friday unless extended in writing by both parties.";
+  const sender = await fillForm(original, [{ ...box, text }]);
+  const signer = await stampForm(original, [{ ...box, signer: "a", id: "condition" }], [
+    { signer: "a", typedName: "Pat Olson", signedAt: "2026-12-02T18:00:00Z", mark, fields: { condition: text } },
+  ]);
+  for (const bytes of [sender, await signer.save()]) {
+    assert.equal((await readForm(bytes)).pages[0]!.text.replace(/\s+/g, " ").trim(), text);
+  }
+});
+
+test("the PDF renderer refuses overflowing lines, long words and unsupported glyphs", async () => {
+  const original = await sampleForm();
+  const box = { kind: "text" as const, page: 1, x: 50, y: 250, w: 120, h: 18 };
+  for (const text of ["One line\nAnother", "W".repeat(60), "Buyer 王"]) {
+    const problem = /does not fit|cannot display/;
+    await assert.rejects(fillForm(original, [{ ...box, text }]), problem);
+    await assert.rejects(stampForm(original, [{ ...box, signer: "a" }], [
+      { signer: "a", typedName: "Pat Olson", signedAt: "2026-12-02T18:00:00Z", mark, fields: { f0: text } },
+    ]), problem);
+  }
+});
+
 test("fillForm stamps sender text and vector checkmarks cleanly and mergeForms combines multiple PDFs in order", async () => {
   const original = await sampleForm();
   const filled = await fillForm(original, [

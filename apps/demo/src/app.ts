@@ -37,6 +37,7 @@ import {
   type Mark,
   consent,
   FORM_BYTES,
+  FormTextError,
   fillForm,
   markForm,
   readForm,
@@ -2571,8 +2572,15 @@ export function createApp(options: AppOptions) {
   /** An uploaded form with sender fills and completed signatures already stamped, and remaining places outlined and named. */
   async function markedForm(doc: Doc, state?: DocState): Promise<Uint8Array> {
     const names = Object.fromEntries(doc.signers.map((signer) => [signer.id, signer.name]));
-    let bytes = await service.formPdf(doc.form!.pdf);
-    if (doc.form!.fills?.length) bytes = await fillForm(bytes, doc.form!.fills);
+    // A signer must see the same sender text in the same position as the
+    // frozen copy, even if the layout engine has changed in the meantime.
+    let bytes: Uint8Array;
+    if (state && state.version?.rev === state.rev) {
+      bytes = await service.versionPdf(state.docId, state.version.n);
+    } else {
+      bytes = await service.formPdf(doc.form!.pdf);
+      if (doc.form!.fills?.length) bytes = await fillForm(bytes, doc.form!.fills);
+    }
     let places = doc.form!.places;
     const partial = state?.status === "frozen" ? state.version?.signatures : undefined;
     if (partial?.length) {
@@ -2674,6 +2682,18 @@ export function createApp(options: AppOptions) {
     }
   }
 
+  /** Layouts travel between clients. Free text, field identifiers and signer
+   * identifiers can all name the previous client. Only copy placement data. */
+  function reusablePlaces(signers: Doc["signers"], places: NonNullable<Doc["form"]>["places"]) {
+    const ids = new Map(signers.map((s, i) => [s.id, `s${i + 1}`]));
+    return places.map(({ signer, kind, page, x, y, w, h, required }, i) => ({
+      signer: ids.get(signer)!,
+      kind, page, x, y, w, h,
+      ...(kind === "text" || kind === "check" ? { id: `f${i + 1}` } : {}),
+      ...(required ? { required } : {}),
+    }));
+  }
+
   /** Recent spot layouts from forms this business already sent, so a freshly filled board PDF can reuse them in one click. */
   async function uploadLayouts(ctx: Ctx) {
     const owner = ctx.account ?? OWNER;
@@ -2690,13 +2710,7 @@ export function createApp(options: AppOptions) {
       const key = `${name.toLowerCase()}::${doc.signers.length}::${doc.form.places.length}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      // Normalize signer ids to s1..sN in order so the layout maps cleanly onto any new signers.
-      const idMap = new Map<string, string>();
-      doc.signers.forEach((s, i) => idMap.set(s.id, `s${i + 1}`));
-      const places = doc.form.places.map((p) => ({
-        ...p,
-        signer: idMap.get(p.signer) ?? "s1",
-      }));
+      const places = reusablePlaces(doc.signers, doc.form.places);
       const maxPage = Math.max(...places.map((p) => p.page));
       layouts.push({ id: docId, name, signerCount: Math.max(1, doc.signers.length), maxPage, places });
     }
@@ -2726,7 +2740,7 @@ export function createApp(options: AppOptions) {
     return out;
   }
 
-  /** Returns an existing uploaded-form deal's full Form Studio seed so the realtor can visually revise, propose a change, or clone it for a new client. */
+  /** A revision and a change stay with the same client. New clients get only a layout. */
   async function uploadDocSeed(ctx: Ctx, docId: string) {
     const reply = (status: number, body: unknown) =>
       send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body), { "Cache-Control": "no-store" });
@@ -2753,14 +2767,20 @@ export function createApp(options: AppOptions) {
       return reply(404, { error: "The uploaded PDF for this agreement could not be loaded." });
     }
     const info = await readForm(bytes);
+    const pages = info.pages.map(({ page, width, height }) => ({ page, width, height }));
+    if (mode === "from") {
+      // Even before any signatures or fills, the PDF itself can contain a customer's details.
+      return reply(200, {
+        mode, pages, cc: [], fills: [],
+        signers: doc.signers.map(({ order }, i) => ({ id: `s${i + 1}`, name: "", email: "", ...(order !== undefined ? { order } : {}) })),
+        places: reusablePlaces(doc.signers, doc.form.places),
+      });
+    }
     const formName = (doc.form.name || doc.title).trim();
     const notePart = doc.parts.find((part) => part.kind === "text");
     const noteText = notePart && "text" in notePart ? notePart.text : "";
     const defaultNote = `Please review ${formName ? `“${formName}”` : "the attached form"} and sign where marked.`;
-    const signers =
-      mode === "from"
-        ? doc.signers.map((s) => ({ id: s.id, name: "", email: "", ...(s.order !== undefined ? { order: s.order } : {}) }))
-        : doc.signers.map((s) => ({ id: s.id, name: s.name, email: s.email, ...(s.order !== undefined ? { order: s.order } : {}) }));
+    const signers = doc.signers.map((s) => ({ id: s.id, name: s.name, email: s.email, ...(s.order !== undefined ? { order: s.order } : {}) }));
     return reply(200, {
       mode,
       docId,
@@ -2769,16 +2789,16 @@ export function createApp(options: AppOptions) {
       pdfUrl: `/form/${doc.form.pdf}.pdf`,
       fileName: `${formName}.pdf`,
       formName,
-      title: mode === "from" ? formName : doc.title,
+      title: doc.title,
       fromName: doc.from.name,
       fromEmail: doc.from.email ?? "",
-      note: mode === "from" || noteText === defaultNote ? "" : noteText,
-      expiresAt: mode === "from" ? "" : (doc.expiresAt ?? ""),
+      note: noteText === defaultNote ? "" : noteText,
+      expiresAt: doc.expiresAt ?? "",
       cc: doc.cc ?? [],
       signers,
       places: doc.form.places,
       fills: doc.form.fills ?? [],
-      pages: info.pages.map(({ page, width, height }) => ({ page, width, height })),
+      pages,
       spots: info.spots,
       partialSigned: mode === "revise" && state.status === "frozen" && (state.version?.signatures.length ?? 0) > 0,
     });
@@ -2787,13 +2807,15 @@ export function createApp(options: AppOptions) {
   /** Parses Form Studio JSON into a validated DocInput shared by uploadSend and uploadRevise. */
   async function buildFormDocInput(data: Record<string, unknown>, ctx: Ctx): Promise<DocInput> {
     const str = (key: string, max = 200) => (typeof data[key] === "string" ? (data[key] as string).trim().slice(0, max) : "");
+    // Let the schema reject an overlong address. Its prefix could be a different valid mailbox.
+    const address = (value: unknown) => typeof value === "string" ? value.trim() : "";
     const rawSigners = Array.isArray(data.signers) ? data.signers : [];
     const signers = rawSigners
       .map((one, i) => {
         const rec = one && typeof one === "object" ? (one as Record<string, unknown>) : {};
         const id = typeof rec.id === "string" && /^[a-zA-Z0-9_-]{1,40}$/.test(rec.id) ? rec.id : `s${i + 1}`;
         const name = typeof rec.name === "string" ? rec.name.trim().slice(0, 120) : "";
-        const email = typeof rec.email === "string" ? rec.email.trim().slice(0, 200) : "";
+        const email = address(rec.email);
         const order = typeof rec.order === "number" && Number.isInteger(rec.order) && rec.order >= 1 && rec.order <= 20 ? rec.order : undefined;
         return { id, name, email, ...(order !== undefined ? { order } : {}) };
       })
@@ -2802,7 +2824,7 @@ export function createApp(options: AppOptions) {
     const cc = rawCc
       .map((one) => {
         const rec = one && typeof one === "object" ? (one as Record<string, unknown>) : {};
-        const email = typeof rec.email === "string" ? rec.email.trim().slice(0, 200) : "";
+        const email = address(rec.email);
         const name = typeof rec.name === "string" ? rec.name.trim().slice(0, 120) : "";
         return email ? { email, ...(name ? { name } : {}) } : undefined;
       })
@@ -2812,7 +2834,7 @@ export function createApp(options: AppOptions) {
     const formName = str("formName", 200);
     const title = str("title", 200) || formName || "Uploaded agreement";
     const fromName = str("fromName", 120) || (await readBrand(store, await brandOf(ctx.account ?? OWNER)))?.name || ctx.email || "Your business";
-    const fromEmail = str("fromEmail", 200) || ctx.email || "";
+    const fromEmail = address(data.fromEmail) || ctx.email || "";
     const note = str("note", 2000);
     const places = Array.isArray(data.places) ? data.places : [];
     const fills = Array.isArray(data.fills)
@@ -4189,6 +4211,8 @@ export function createApp(options: AppOptions) {
       await actAs(actingOn(url.pathname), () => route(ctx));
     } catch (problem) {
       if (problem instanceof HttpError) return sorry(problem.status, problem.status === 404 ? "Not found" : "That didn't work", problem.message);
+      if (problem instanceof FormTextError)
+        return sorry(409, "This form needs a revision", `Ask the sender to revise this form before signing. ${problem.message}`);
       if (problem instanceof YesdocError) {
         if (problem.code === "not_found")
           return sorry(404, "Not found", "There is no document at this address. Check the link, or ask whoever sent it for a new one.");

@@ -9,9 +9,9 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 
-import { fileSealKey, memoryMailer, mailCodeSender, SigningService, SqliteStore, type DocInput } from "@yesdoc/core";
+import { fileSealKey, memoryMailer, mailCodeSender, sampleListingPdf, sha256, SigningService, SqliteStore, stampForm, type DocInput } from "@yesdoc/core";
 
 import { AGREEMENT_HTML, AGREEMENT_URI } from "../src/agreement-view.ts";
 import { createApp } from "../src/app.ts";
@@ -46,8 +46,165 @@ async function start(t: { after(fn: () => unknown): void }) {
     return (await response.json()) as any;
   };
   const tool = async (name: string, args: unknown = {}) => (await rpc("tools/call", { name, arguments: args })).result;
-  return { base, send, rpc, tool, service, mailer };
+  return { base, cookie, send, rpc, tool, service, mailer };
 }
+
+async function formStudio(t: TestContext) {
+  let chromium;
+  try {
+    const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
+    ({ chromium } = found.default ?? found);
+  } catch {
+    t.skip("no browser here");
+    return;
+  }
+  const { base, cookie, mailer } = await start(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ reducedMotion: "reduce" });
+  page.setDefaultTimeout(6000);
+  const [name, value] = cookie.split("=");
+  await page.context().addCookies([{ url: base, name, value }]);
+  let sends = 0;
+  await page.route("**/*", (route: any) => {
+    const url = route.request().url();
+    if (!url.startsWith(base + "/")) return route.abort();
+    if (url === base + "/business/upload/send") sends++;
+    return route.continue();
+  });
+  await page.goto(base + "/business/upload");
+  return { base, page, mailer, sends: () => sends };
+}
+
+test("Form Studio restores the correct filename and PDF after undoing a same-client swap", async (t) => {
+  const studio = await formStudio(t);
+  if (!studio) return;
+  const { page, base } = studio;
+  const first = Buffer.from(await sampleListingPdf());
+  const revision = await stampForm(first, [], []);
+  revision.getPage(0).drawText("Revised", { x: 50, y: 760, size: 10 });
+  const updated = Buffer.from(await revision.save());
+  const preview = async (name: string, bytes: Buffer, select: () => Promise<void>) => {
+    const [drawn] = await Promise.all([page.waitForResponse(base + "/form/" + sha256(bytes) + ".pdf"), select()]);
+    assert.ok((await drawn.body()).equals(bytes));
+    assert.equal(await page.locator(".fe-file-head strong").innerText(), name);
+  };
+  await preview("First.pdf", first, async () => {
+    await page.locator('[data-upload] input[type=file]').setInputFiles({ name: "First.pdf", mimeType: "application/pdf", buffer: first });
+    await page.getByRole("button", { name: /Upload and find signature spots/ }).click();
+  });
+  const swap = page.getByRole("button", { name: /Swap PDF/i });
+  const replace = async () => {
+    const [picker] = await Promise.all([page.waitForEvent("filechooser"), swap.click()]);
+    await picker.setFiles({ name: "Updated.pdf", mimeType: "application/pdf", buffer: updated });
+  };
+  await preview("Updated.pdf", updated, replace);
+  await preview("First.pdf", first, () => page.getByRole("button", { name: "Undo" }).click());
+  await preview("Updated.pdf", updated, replace);
+  assert.match([await swap.innerText(), await swap.getAttribute("title")].join(" "), /same client/i);
+  assert.equal(studio.sends(), 0);
+});
+
+test("Form Studio confirms unassigned spots before sending and reuses only the layout for a new client", async (t) => {
+  const studio = await formStudio(t);
+  if (!studio) return;
+  const { page, mailer, sends } = studio;
+  await page.getByRole("button", { name: "Try a sample listing agreement" }).click();
+  await page.getByLabel("From (your name or brokerage)").fill("Sample Realty");
+  await page.getByLabel(/Short note for signers/).fill("Pat and Jo, please check the listing price.");
+  await page.getByLabel("Signer 1 full name").fill("Pat Olson");
+  await page.getByLabel("Signer 1 email").fill("pat@example.com");
+  await page.getByLabel("Signer 2 full name").fill("Jo Olson");
+  await page.getByLabel("Signer 2 email").fill("jo@example.com");
+  await page.getByLabel(/Copy others when signed/).fill("records@example.com");
+  await page.getByRole("button", { name: /^Remove .* Initials$/ }).first().click();
+  const layout = () => page.locator(".fe-place.placed").evaluateAll((spots: HTMLElement[]) =>
+    spots.map(({ className, style }) => [className, style.left, style.bottom, style.width, style.height]),
+  );
+  const original = await layout();
+  const count = await page.locator(".fe-place.open:not(.faint)").count();
+  assert.ok(count > 0);
+  const unassigned = new RegExp("\\b" + count + " unassigned spots?\\b", "i");
+  const status = await page.locator(".fe-status").innerText();
+  assert.match(status, unassigned);
+  assert.match(status, /review/i);
+  assert.doesNotMatch(status, /ready to send/i);
+
+  const review = page.getByRole("button", { name: "Review and send", exact: true });
+  await review.click();
+  const dialog = page.getByRole("dialog", { name: "Review before sending" });
+  const summary = await dialog.innerText();
+  assert.match(summary, unassigned);
+  for (const recipient of ["Pat Olson", "pat@example.com", "Jo Olson", "jo@example.com", "records@example.com"]) {
+    assert.ok(summary.includes(recipient), recipient);
+  }
+  await dialog.getByRole("button", { name: "Go back" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(sends(), 0);
+  assert.equal(mailer.sent.length, 0);
+  await review.click();
+  const confirm = dialog.getByRole("button", { name: "Send for signing" });
+  const leaveBlank = dialog.getByRole("checkbox", { name: /Leave (?:this spot|these spots) blank/ });
+  assert.ok(await confirm.isDisabled());
+  await leaveBlank.check();
+  await confirm.click();
+  await page.waitForURL(/\/business\/d\/[\w-]{22}/);
+  await page.getByRole("heading", { name: "The form they sign" }).waitFor();
+  assert.equal(sends(), 1);
+  assert.deepEqual(mailer.sent.map((mail) => mail.to).sort(), ["jo@example.com", "pat@example.com"]);
+
+  await page.getByRole("link", { name: "Use for a new client" }).click();
+  await page.getByRole("heading", { name: /Choose the new client.s PDF/ }).waitFor();
+  const upload = page.locator("[data-upload]");
+  assert.ok(await page.locator("[data-editor]").isHidden());
+  const file = upload.locator('input[type="file"]');
+  assert.equal(await file.inputValue(), "");
+  await file.setInputFiles({ name: "New Listing.pdf", mimeType: "application/pdf", buffer: Buffer.from(await sampleListingPdf()) });
+  await upload.getByRole("button", { name: /Upload and find signature spots/ }).click();
+  assert.equal(await page.getByLabel("Title", { exact: true }).inputValue(), "New Listing");
+  for (const label of ["Signer 1 full name", "Signer 1 email", "Signer 2 full name", "Signer 2 email", /Copy others when signed/, /Short note for signers/]) {
+    assert.equal(await page.getByLabel(label).inputValue(), "", String(label));
+  }
+  assert.deepEqual(await layout(), original);
+  assert.equal(await page.locator(".fe-place.open:not(.faint)").count(), count);
+  assert.equal(sends(), 1);
+
+  const apply = page.getByRole("button", { name: "Apply saved layout" });
+  const applyLayout = async () => {
+    await apply.click();
+    await page.locator('[aria-busy="true"]').filter({ hasText: "Apply saved layout" }).waitFor({ state: "hidden" });
+  };
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await applyLayout();
+  assert.deepEqual(await layout(), original);
+  const keepFields = async (reason: string) => {
+    const before = await layout();
+    assert.ok(before.length > 0);
+    if (await apply.isVisible()) {
+      await applyLayout();
+      await page.getByRole("alert").filter({ hasText: /page count or size/i }).waitFor();
+    }
+    assert.deepEqual(await layout(), before, reason);
+  };
+  await page.getByRole("button", { name: "Remove page 1" }).click();
+  await page.locator(".fe-page").nth(1).waitFor({ state: "detached" });
+  await keepFields("a saved two-page layout cannot replace the remaining page's fields");
+  await page.getByRole("button", { name: "Undo" }).click();
+  assert.deepEqual(await layout(), original);
+  await page.getByRole("button", { name: "Move page 1 down" }).click();
+  await page.locator(".fe-page").first().locator(".fe-place.placed.signature").first().waitFor();
+  assert.ok(await apply.isHidden(), "same-size pages in a different order must not silently receive old assignments");
+
+  // Page count alone is insufficient. Enlarge just the second page of the same sample.
+  const resized = await stampForm(await sampleListingPdf(), [], []);
+  resized.getPage(1).setSize(792, 1008);
+  await page.goto(studio.base + "/business/upload");
+  await file.setInputFiles({ name: "Larger page.pdf", mimeType: "application/pdf", buffer: Buffer.from(await resized.save()) });
+  await upload.getByRole("button", { name: /Upload and find signature spots/ }).click();
+  await apply.waitFor();
+  await keepFields("a saved layout cannot be used on different page dimensions");
+  assert.equal(sends(), 1);
+});
 
 const booking = (): DocInput => examples("2026-12-01").find((example) => example.slug === "photography-booking")!.doc as DocInput;
 const part = (view: any, id: string) => view.parts.find((one: any) => one.id === id);

@@ -52,8 +52,40 @@ async function start(t: { after(fn: () => unknown): void }, extra: Partial<Param
     body: new URLSearchParams({ key: KEY }),
   });
   const cookie = signIn.headers.getSetCookie()[0]!.split(";")[0]!;
-  return { base, origin, cookie, mailer, service, docs, drafts, proposals };
+  return { base, origin, cookie, mailer, service, docs, drafts, proposals, store };
 }
+
+test("a legacy form previews the exact frozen pages or explains why a revision is needed", async (t) => {
+  const { base, store } = await start(t);
+  const { appendLog, fillForm, readForm, sampleListingPdf } = await import("@yesdoc/core");
+  const original = await sampleListingPdf();
+  const pdf = await store.putBlob(original);
+  const docId = "legacy".padEnd(22, "0");
+  const box = { kind: "text" as const, page: 1, x: 72, y: 650, w: 120, h: 18 };
+  // An old renderer accepted a longer value than today's renderer can print.
+  const doc = {
+    ...sampleDoc("2026-12-01"),
+    form: { pdf, places: [], fills: [{ ...box, text: "Private seller instructions ".repeat(6) }] },
+  };
+  const draft = await store.putBlob(Buffer.from(JSON.stringify(doc)));
+  await appendLog(store, docId, { kind: "sent", data: { draft, rev: 1 } });
+  const url = `${base}/d/${docId}/form.pdf`;
+  const open = await fetch(url);
+  assert.equal(open.status, 409);
+  const html = await open.text();
+  assert.match(html, /revise.*page 1/i);
+  assert.doesNotMatch(html, /Private seller instructions/);
+
+  // The archived preview is evidence of what was actually shown, even after
+  // the text layout algorithm changes. Render guides over that copy.
+  const snapshot = await fillForm(original, [{ ...box, text: "Archived pages" }]);
+  const saved = await store.putBlob(snapshot);
+  await appendLog(store, docId, { kind: "frozen", data: { pdf: saved, rev: 1, n: 1, fingerprint: "a".repeat(64) } });
+  const frozen = await fetch(url);
+  assert.equal(frozen.status, 200);
+  const preview = await readForm(new Uint8Array(await frozen.arrayBuffer()));
+  assert.match(preview.pages[0]!.text, /Archived pages/);
+});
 
 test("agreement, billing and signed emails set Reply-To to the sender, link YesDoc in HTML footers, and show a post-sign CTA", async (t) => {
   const { base, origin, cookie, mailer } = await start(t);
@@ -997,6 +1029,8 @@ test("realtor deal lifecycle: visual Form Studio revise & change orders, recent 
       formName: "Exclusive Listing Agreement",
       title: "Listing — 88 Maple Ave",
       fromName: "Northwind Realty",
+      cc: [{ name: "Old transaction desk", email: "old-desk@example.com" }],
+      note: "Deposit receipt for the previous owners.",
       signers: [
         { id: "s1", name: "Pat Olson", email: "pat.old@example.com" },
         { id: "s2", name: "Jo Olson", email: "jo@example.com" },
@@ -1041,10 +1075,11 @@ test("realtor deal lifecycle: visual Form Studio revise & change orders, recent 
   assert.equal(revRedirect.status, 303);
   assert.equal(revRedirect.headers.get("location"), `/business/upload?revise=${sent.docId}`);
 
-  // Seed endpoint returns full deal in revise mode, and clears signer names/emails in clone (from) mode.
+  // Revision stays on the existing deal. A new client starts with field positions only.
   const revSeed = (await (await fetch(`${base}/business/upload/doc/${sent.docId}?mode=revise`, { headers: { cookie } })).json()) as {
     mode: string;
     baseRev: number;
+    cc: { email: string }[];
     signers: { id: string; name: string; email: string }[];
     places: unknown[];
     fills: { text?: string }[];
@@ -1052,6 +1087,7 @@ test("realtor deal lifecycle: visual Form Studio revise & change orders, recent 
   assert.equal(revSeed.mode, "revise");
   assert.equal(revSeed.baseRev, 1);
   assert.equal(revSeed.signers[0]!.email, "pat.old@example.com");
+  assert.equal(revSeed.cc[0]!.email, "old-desk@example.com");
   assert.equal(revSeed.places.length, 2);
   assert.equal(revSeed.fills[0]!.text, "July 15, 2027");
 
@@ -1065,7 +1101,9 @@ test("realtor deal lifecycle: visual Form Studio revise & change orders, recent 
   assert.equal(fromSeed.signers[0]!.name, "");
   assert.equal(fromSeed.signers[0]!.email, "");
   assert.equal(fromSeed.places.length, 2);
-  assert.equal(fromSeed.fills.length, 1);
+  assert.deepEqual(fromSeed.fills, []);
+  assert.doesNotMatch(JSON.stringify(fromSeed), /@example\.com|previous owners|88 Maple Ave|July 15, 2027/);
+  assert.ok(!JSON.stringify(fromSeed).includes(up.pdf), "the old PDF can itself contain the last client's details");
 
   // Visual revision requires a note, enforces baseRev, and updates signer email & fill on the same link.
   const missingNote = await fetch(`${base}/business/upload/revise/${sent.docId}`, {
@@ -1238,3 +1276,46 @@ test("visitors can compare proposed prices without starting a subscription", asy
   const withEmail = await (await fetch(contact.base + "/pricing")).text();
   assert.match(withEmail, /mailto:hello@yesdoc.test\?subject=Question%20about%20YesDoc%20Business/);
 });
+
+for (const tooLong of [null, "sender", "signer", "office"] as const) {
+  const scenario = tooLong ? `rejects a 255-character ${tooLong === "office" ? "CC" : tooLong} address before mailing` : "preserves 254-character sender, signer and CC addresses";
+  test(`Form Studio email review ${scenario}`, async (t) => {
+    const { base, origin, cookie, service, mailer } = await start(t);
+    const sample = await fetch(`${base}/business/upload/sample`, { method: "POST", headers: { origin, cookie } });
+    assert.equal(sample.status, 200);
+    const { pdf } = await sample.json() as { pdf: string };
+    // The first 200 characters are also syntactically valid but identify a different mailbox.
+    const email = (role: "sender" | "signer" | "office") => {
+      const length = role === tooLong ? 255 : 254;
+      const prefix = `${role}@${"a".repeat(60)}.${"b".repeat(60)}.${"c".repeat(60)}.`;
+      const suffix = ".example.test";
+      return prefix + "d".repeat(length - prefix.length - suffix.length) + suffix;
+    };
+    const result = await fetch(`${base}/business/upload/send`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin, cookie },
+      body: JSON.stringify({
+        pdf,
+        fromName: "Listing office",
+        fromEmail: email("sender"),
+        signers: [{ id: "s1", name: "Pat Olson", email: email("signer") }],
+        cc: [{ email: email("office") }],
+        places: [{ signer: "s1", kind: "signature", page: 1, x: 72, y: 150, w: 160, h: 22 }],
+      }),
+    });
+    if (tooLong) {
+      assert.equal(result.status, 400);
+      assert.match(await result.text(), /email/i);
+      assert.equal(mailer.sent.length, 0);
+      return;
+    }
+    assert.equal(result.status, 200);
+    const { docId } = await result.json() as { docId: string };
+    const { doc } = await service.doc(docId);
+    assert.equal(doc.from.email, email("sender"));
+    assert.equal(doc.signers[0]!.email, email("signer"));
+    assert.equal(doc.cc?.[0]?.email, email("office"));
+    assert.equal(mailer.sent[0]!.to, email("signer"));
+    assert.equal(mailer.sent[0]!.replyTo, email("sender"));
+  });
+}

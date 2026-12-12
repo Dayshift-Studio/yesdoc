@@ -101,7 +101,7 @@ import { answersOf, draftToDoc, freezeDoc, previewDoc, type FrozenDoc, type Show
 import { pdfLook } from "./brand.ts";
 import { receivedOnSteps } from "./payment-schedule.ts";
 import { addSignaturePage, checkMark, drawStatement, drawVersion, type Mark, type PlainReadFact, type StatementFacts } from "./pdf.ts";
-import { editFormPages, fillForm, FORM_BYTES, FORM_PAGES, isPdf, mergeForms, placeKey, readForm, stampForm, type Decide, type ReadForm } from "./form.ts";
+import { editFormPages, fillForm, FORM_BYTES, FORM_PAGES, formTextProblem, isPdf, mergeForms, placeKey, readForm, stampForm, type Decide, type ReadForm } from "./form.ts";
 import type { SealKey } from "./seal-key.ts";
 import { saveSealedPdf } from "./seal/pdf-seal.ts";
 import { LogConflict, type Challenge, type EventRecord, type LogLine, type Store } from "./store.ts";
@@ -560,8 +560,10 @@ export class SigningService {
     const reference = oneLine(input.reference)?.slice(0, 80);
     const note = oneLine(input.note);
     const source = input.source ?? "recorded";
-    const paidCents = (step.paidCents ?? 0) + (step.heldCents ?? 0) + amountCents;
     const leftCents = step.leftCents - amountCents;
+    // The receipt's remaining amount must match the line, including earlier
+    // refunds and credits already applied from invoices or a price cut.
+    const paidCents = step.cents - leftCents;
     const p = state.payments + 1;
     const received = receivedOnSteps(state.stepPayments) + state.paidCents + amountCents;
     const sealed = await this.seal(state, signed, now, {
@@ -601,7 +603,7 @@ export class SigningService {
    * processor, or confirmed by it. It can't be more than was paid on it. */
   async refundStep(docId: string, stepId: string, input: { amountCents: number; method: PaymentMethod; paidOn?: string; reference?: string; note?: string; source?: "recorded" | "stripe" }): Promise<{ p: number }> {
     const state = await this.state(docId);
-    const step = (await this.obligations(docId))?.steps.find((one) => one.id === stepId);
+    const step = (await this.scheduleFor(state))?.steps.find((one) => one.id === stepId);
     if (!step || step.cents === undefined) throw new YesdocError("not_found", `The signed agreement has no payment step "${stepId}".`);
     if (!PAYMENT_METHODS.includes(input.method)) throw new YesdocError("bad_method", `Say how it was given back: one of ${PAYMENT_METHODS.join(", ")}.`);
     const amountCents = cents(input.amountCents, "The refund");
@@ -611,6 +613,7 @@ export class SigningService {
     const now = this.now();
     const paidOn = input.paidOn ?? now.toISOString().slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(paidOn) || Number.isNaN(Date.parse(paidOn))) throw new YesdocError("bad_date", "Give the day it was given back as YYYY-MM-DD.");
+    if (paidOn > now.toISOString().slice(0, 10)) throw new YesdocError("bad_date", "The day it was given back can't be in the future.");
     const reference = oneLine(input.reference)?.slice(0, 80);
     const note = oneLine(input.note);
     const p = state.payments + 1;
@@ -811,6 +814,7 @@ export class SigningService {
       throw new YesdocError("revised", `The business sent revision ${state.rev}. Read it before signing.`, { rev: state.rev });
     if (state.version?.signatures.length)
       throw new YesdocError("signing_started", `Version ${state.version.n} already has a signature, so its answers stay as they are. Sign it as it reads, or ask the business for a change.`, { n: state.version.n });
+    checkStoredFormText(doc.form);
     const wrong = checkAnswers(doc, answers);
     if (wrong.length) throw new YesdocError("bad_pick", wrong[0]!.problem, { problems: wrong });
     const todo = checkAnswers(doc, answers, { complete: true });
@@ -858,6 +862,7 @@ export class SigningService {
     const now = this.now();
     if (isExpired(frozen, now))
       throw new YesdocError("expired", "This agreement has expired and can no longer be signed. Ask the sender for a new version.");
+    checkStoredFormText(frozen.form, version.signatures);
     const ready = readyToSign(frozen.signers, version);
     const signer = signerId
       ? frozen.signers.find((one) => one.id === signerId)
@@ -927,6 +932,7 @@ export class SigningService {
     if (isExpired(frozen, now))
       throw new YesdocError("expired", "This agreement has expired and can no longer be signed. Ask the sender for a new version.");
     // Validate signer-filled form fields before consuming the one-time code so a missing required field never burns the code.
+    checkStoredFormText(frozen.form, version.signatures);
     const expectedSignerId = state.codeFor[input.challengeId] ?? frozen.signers[0]?.id;
     if (expectedSignerId) validateSignerFields(frozen.form, expectedSignerId, input.fields);
     const result = await this.store.consumeChallenge(input.challengeId, codeHash(input.challengeId, String(input.code ?? "")), now.getTime(), Boolean(this.store.commitEvent));
@@ -999,6 +1005,7 @@ export class SigningService {
     const pending = ready.filter((one) => one.email.trim().toLowerCase() === email);
     const signer = input.signerId ? pending.find((one) => one.id === input.signerId) : pending.length === 1 ? pending[0] : undefined;
     if (!signer) throw new YesdocError("not_confirmed", "This browser confirmed a different email. Send a code instead.");
+    checkStoredFormText(frozen.form, version.signatures);
     const fields = validateSignerFields(frozen.form, signer.id, input.fields);
     const day = at.toISOString().slice(0, 10);
     return this.sealSignature(state, version, frozen, signer, {
@@ -1216,6 +1223,10 @@ export class SigningService {
       const { width, height } = page.getCropBox();
       if (fill.x + fill.w > width + 1 || fill.y + fill.h > height + 1)
         problems.push({ at: `form.fills[${i}]`, problem: `The filled field runs off page ${fill.page}, which is ${Math.round(width)} by ${Math.round(height)} points.` });
+      if (fill.kind === "text") {
+        const problem = formTextProblem(fill.text, fill);
+        if (problem) problems.push({ at: `form.fills[${i}].text`, problem });
+      }
     });
     if (pages.length > FORM_PAGES) problems.push({ at: "form.pdf", problem: `A form is up to ${FORM_PAGES} pages.` });
     if (problems.length) throw new YesdocError("bad_draft", `${problems[0]!.at}: ${problems[0]!.problem}`, { problems });
@@ -1692,6 +1703,23 @@ export function isExpired(doc: { expiresAt?: string }, now: Date = new Date()): 
   return !Number.isNaN(deadline) && now.getTime() > deadline;
 }
 
+/** Old drafts and partial signatures may predate fit checks. Require a revision
+ * if an earlier value cannot be printed. Never regenerate a stored sealed copy. */
+function checkStoredFormText(form: FrozenDoc["form"], signatures: Signature[] = []) {
+  if (!form || form.signedOnPaper) return;
+  const check = (problem: string | undefined) => {
+    if (problem) throw new YesdocError("bad_draft", `Ask the sender to revise this form before signing. ${problem}`);
+  };
+  for (const fill of form.fills ?? []) {
+    if (fill.kind === "text") check(formTextProblem(fill.text, fill));
+  }
+  if (signatures.length) form.places.forEach((place, index) => {
+    if (place.kind !== "text") return;
+    const value = signatures.find((sig) => sig.signer === place.signer)?.fields?.[placeKey(place, index)];
+    if (typeof value === "string" && value.trim()) check(formTextProblem(value, place));
+  });
+}
+
 /** Validates and normalizes values a signer filled into their `text` and `check` places on a form. */
 export function validateSignerFields(
   form: FrozenDoc["form"],
@@ -1718,6 +1746,8 @@ export function validateSignerFields(
         throw new YesdocError("field_invalid", `"${name}" holds characters people can't see. Remove them before signing.`, { field: key });
       }
       if (text) {
+        const problem = formTextProblem(text, place);
+        if (problem) throw new YesdocError("field_invalid", `Check "${name}". ${problem}`, { field: key });
         out[key] = text;
         hasAny = true;
       }

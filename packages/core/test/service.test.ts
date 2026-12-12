@@ -820,6 +820,79 @@ test("a deposit held in trust and invoice receipts count once, including on a cu
   assert.equal(after.steps[1]!.leftCents, 0);
 });
 
+test("a partial refund leaves the net deposit outstanding and a later receipt agrees with the schedule", async () => {
+  const { service, docId, signIt } = await pricedBooking();
+  await service.freeze(docId, 1, { field: { "wedding-date": "2027-06-12" } });
+  await signIt(1);
+  const signed = await service.sealedPdf(docId);
+  const first = await service.payStep(docId, "deposit", { method: "e-transfer", amountCents: 100000 });
+  const receipt = await service.statementPdf(docId, "receipt", first.p);
+  await assert.rejects(service.refundStep(docId, "deposit", { method: "cash", amountCents: 20000, paidOn: "2027-01-01" }), fails("bad_date"));
+  await service.refundStep(docId, "deposit", { method: "cash", amountCents: 20000 });
+  await assert.rejects(service.refundStep(docId, "deposit", { method: "cash", amountCents: 80001 }), fails("over_refund"));
+  await service.payStep(docId, "balance", { method: "wire" });
+  await service.markStep(docId, "delivery");
+  const due = (await service.obligations(docId))!;
+  assert.deepEqual([due.next?.id, due.next?.paidCents, due.next?.refundedCents, due.next?.leftCents], ["deposit", 100000, 20000, 39700]);
+  assert.equal(standingSays(due.next!, "CAD"), "$200.00 refunded · $397.00 still to pay, due today");
+  await assert.rejects(service.payStep(docId, "deposit", { method: "cash", amountCents: 39701 }), fails("over_step"));
+  const second = await service.payStep(docId, "deposit", { method: "cash", amountCents: 30000 });
+  assert.equal(second.leftCents, 9700);
+  const printed = await text(await service.statementPdf(docId, "receipt", second.p));
+  assert.match(printed, /Still to pay on Deposit\s+\$97\.00/);
+  assert.match(printed, /Received so far\s+\$3,893\.00/);
+  await service.payStep(docId, "deposit", { method: "cash" });
+  const done = (await service.obligations(docId))!;
+  assert.equal(done.next, undefined);
+  assert.deepEqual([done.steps[0]!.status, done.steps[0]!.leftCents], ["paid", 0]);
+  assert.deepEqual(await service.sealedPdf(docId), signed);
+  assert.deepEqual(await service.statementPdf(docId, "receipt", first.p), receipt);
+  assert.equal((await service.audit(docId)).check.ok, true);
+});
+
+test("refunding an overpayment after a signed price cut never collects the difference twice", async () => {
+  const { service, docId, signIt, booking } = await pricedBooking();
+  const answers = { field: { "wedding-date": "2027-06-12" } };
+  await service.freeze(docId, 1, answers);
+  await signIt(1);
+  const signed = await service.sealedPdf(docId);
+  const first = await service.payStep(docId, "deposit", { method: "wire" });
+  const receipt = await service.statementPdf(docId, "receipt", first.p);
+  // The deposit was $1,197. The entire contract now costs $1,050.
+  (booking.parts[0] as { items: { unitCents: number }[] }).items[0]!.unitCents = 100000;
+  const { rev } = await service.proposeChange(docId, booking, "Reduced coverage");
+  await service.freeze(docId, rev, answers);
+  await signIt(2);
+  assert.equal((await service.obligations(docId))!.owedBackCents, 14700);
+  await service.refundStep(docId, "deposit", { method: "wire", amountCents: 14700 });
+  const due = (await service.obligations(docId))!;
+  assert.equal(due.owedBackCents, undefined);
+  assert.deepEqual(due.steps.slice(0, 2).map(s => [s.cents, s.leftCents]), [[119700, 0], [0, 0]]);
+  assert.equal(due.next?.id, "delivery");
+  await assert.rejects(service.payStep(docId, "deposit", { method: "wire" }), fails("refunded"));
+  assert.deepEqual(await service.sealedPdf(docId, 1), signed);
+  assert.deepEqual(await service.statementPdf(docId, "receipt", first.p), receipt);
+});
+
+test("returning the excess on a prepaid balance still leaves the other step due at its revised amount", async () => {
+  const { service, docId, signIt, booking } = await pricedBooking();
+  const answers = { field: { "wedding-date": "2027-06-12" } };
+  await service.freeze(docId, 1, answers);
+  await signIt(1);
+  await service.payStep(docId, "balance", { method: "wire" });
+  (booking.parts[0] as { items: { unitCents: number }[] }).items[0]!.unitCents = 220000;
+  const { rev } = await service.proposeChange(docId, booking, "Half day");
+  await service.freeze(docId, rev, answers);
+  await signIt(2);
+  // Return the excess of the original $2,793 balance over the new $1,617 balance.
+  await service.refundStep(docId, "balance", { method: "wire", amountCents: 117600 });
+  const due = (await service.obligations(docId))!;
+  assert.deepEqual(due.steps.slice(0, 2).map(s => [s.cents, s.leftCents]), [[69300, 69300], [161700, 0]]);
+  assert.equal(due.next?.id, "deposit");
+  await service.payStep(docId, "deposit", { method: "wire" });
+  assert.equal((await service.obligations(docId))!.next?.id, "delivery");
+});
+
 test("money belongs to a step: recorded e-Transfers, partial payments, money held in trust, refunds, and paid steps keep their amount through a change order", async () => {
   const { service, docId, signIt, booking } = await pricedBooking();
   await assert.rejects(service.payStep(docId, "deposit", { method: "e-transfer" }), fails("not_signed"));
@@ -872,7 +945,8 @@ test("money belongs to a step: recorded e-Transfers, partial payments, money hel
   await assert.rejects(service.refundStep(docId, "deposit", { amountCents: 200000, method: "e-transfer" }), fails("over_refund"));
   await service.refundStep(docId, "deposit", { amountCents: 10000, method: "e-transfer", note: "Shorter coverage" });
   due = (await service.obligations(docId))!;
-  assert.deepEqual([due.steps[0]!.status, standingSays(due.steps[0]!, "CAD")], ["refunded", "$100.00 refunded"]);
+  assert.deepEqual([due.steps[0]!.status, due.steps[0]!.leftCents], ["today", 10000]);
+  assert.equal(standingSays(due.steps[0]!, "CAD"), "$100.00 refunded · $100.00 still to pay, due today");
 
   const record = await service.record(docId);
   const says = record.entries.map((entry) => entry.says);
@@ -1189,6 +1263,56 @@ test("signers can fill text and checkbox fields on a form; required and hidden-c
   assert.match(certPage, /Roof replacement year \(page 1\): Replaced in 2022/);
   assert.match(certPage, /Disclosure accurate \(page 1\): Checked/);
   assert.match(certPage, /Seller lawyer \(page 1\): Sarah Chen LLP/);
+});
+
+test("PDF text must fit before sending and before consuming the signer's code", async () => {
+  const { service, lastCode } = setup();
+  const form = await PDFDocument.create();
+  form.addPage([612, 792]);
+  const up = await service.upload(await form.save());
+  const field = { kind: "text" as const, page: 1, x: 50, y: 250, w: 145, h: 26 };
+  const terms = "Offer expires at 5 pm on Friday unless extended in writing by both parties.";
+  const proposal = (value: string): DocInput => ({
+    yesdoc: 1, title: "Offer", from: draft.from, to: draft.to, date: draft.date, currency: "CAD",
+    parts: [{ kind: "text", id: "terms", text: "Check the conditions." }],
+    signers: [{ id: "pat", name: "Pat Olson", email: "pat@example.com" }],
+    form: {
+      pdf: up.pdf,
+      fills: [{ ...field, text: value }],
+      places: [
+        { kind: "signature", signer: "pat", page: 1, x: 50, y: 100, w: 200, h: 26 },
+        { ...field, signer: "pat", id: "lawyer", label: "Lawyer", y: 165, required: true },
+      ],
+    },
+  });
+  const overflow = "W".repeat(60);
+  for (const value of [overflow, "Unknown 王"]) {
+    await assert.rejects(service.create(proposal(value)), (err) =>
+      err instanceof YesdocError && err.code === "bad_draft" && /form\.fills\[0\]\.text.*page 1/.test(err.message));
+  }
+  const { docId } = await service.create(proposal(terms));
+  const version = await service.freeze(docId, 1);
+  const { challengeId } = await service.requestCode(docId, 1, "pat");
+  const challenge = { challengeId, code: lastCode() };
+  const signer = { typedName: "Pat Olson", mark, agree: true };
+  const invalid = (err: unknown) => err instanceof YesdocError && err.code === "field_invalid" &&
+    err.details.field === "lawyer" && /Lawyer.*page 1/.test(err.message);
+  for (const lawyer of [overflow, "Unknown 王"]) {
+    await assert.rejects(service.sign(docId, { ...signer, ...challenge, fields: { lawyer } }), invalid);
+    await assert.rejects(service.signConfirmed(docId, {
+      ...signer, fields: { lawyer },
+      confirmed: { email: "pat@example.com", at: "2026-12-01T17:30:00Z", doc: "earlier", challenge: "prior" },
+    }), invalid);
+  }
+  const lawyer = "Renée Cœur – André";
+  await service.sign(docId, { ...signer, ...challenge, fields: { lawyer } });
+  const signed = await service.sealedPdf(docId);
+  assert.equal((await service.check(signed)).seal, "intact");
+  assert.equal(sha256(await service.versionPdf(docId, 1)), version.pdf);
+  const [page, certificate] = (await text(signed)).split("\f").map((p) => p.replace(/\s+/g, " "));
+  assert.ok(page!.includes(terms));
+  assert.ok(page!.includes(lawyer));
+  assert.ok(certificate!.includes(lawyer));
 });
 
 test("editUploadPages reorders or drops unwanted pages from an uploaded PDF form", async () => {

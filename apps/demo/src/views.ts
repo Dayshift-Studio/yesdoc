@@ -83,7 +83,8 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
   const id = state.docId;
   const next = due.next;
   return html`<section class="${options.business ? "card " : ""}due" id="due">
-    <h2>${next ? "What happens next" : "Everything in the schedule is done"}</h2>
+    <h2>${next || due.owedBackCents ? "What happens next" : "Everything in the schedule is done"}</h2>
+    ${due.owedBackCents ? html`<p class="due-next">${money(due.owedBackCents, currency)} is owed back to the client.</p>` : ""}
     ${next ? html`<p class="due-next ${next.status}"><strong>Next:</strong> ${nextSays(next, currency)}</p>` : ""}
     ${options.business ? "" : html`<details class="due-details"><summary>View schedule details</summary>`}
     <ol class="due-steps">
@@ -109,7 +110,7 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
                 : ""
             }
             ${
-              options.business && step.leftCents && step.status !== "refunded"
+              options.business && step.leftCents
                 ? html`<details class="due-act pay-record">
                     <summary>Record a payment</summary>
                     <form method="post" action="/business/d/${id}/step/${step.id}/paid">
@@ -129,6 +130,7 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
               options.business && paid > 0
                 ? html`<details class="due-act pay-record">
                     <summary>Record a refund</summary>
+                    <p class="hint">Record money you already returned. This leaves the signed price unchanged. To lower the price or waive a balance, send a change order.</p>
                     <form method="post" action="/business/d/${id}/step/${step.id}/refund">
                       <label><span>Amount</span><input name="amount" inputmode="decimal" required></label>
                       <label><span>How</span><select name="method">
@@ -277,19 +279,23 @@ function scheduleTable(title: string | undefined, steps: SettledStep[], currency
  * due rather than a count of days, and how it was paid once it is. */
 function lineSays(step: Obligation, currency: string, from: string): string {
   if (settledStatus(step.status) || !step.date) return standingSays(step, currency, from);
-  const left = step.cents !== undefined && step.leftCents !== undefined && step.leftCents > 0 && step.leftCents < step.cents ? `${money(step.leftCents, currency)} left, ` : "";
+  const refund = step.refundedCents ? `${money(step.refundedCents, currency)} refunded · ` : "";
+  const left = step.cents !== undefined && step.leftCents && (step.leftCents < step.cents || refund) ? `${money(step.leftCents, currency)} left, ` : "";
   const when = step.status === "overdue" ? `was due ${step.date}` : step.status === "today" ? "due today" : `due ${step.date}`;
-  return `${left}${when}`.replace(/^./, (first) => first.toUpperCase());
+  return `${refund}${left}${when}`.replace(/^./, (first) => first.toUpperCase());
 }
 
 /** Where the money stands, in two or three words for the slim line beside "Signed": "Deposit paid", "Balance due", "Paid in full". */
 export function payStanding(due: Obligations | undefined): { says: string; settled: boolean; late: boolean } | undefined {
+  if (due?.owedBackCents) return { says: "Refund due", settled: false, late: false };
   const pays = due?.steps.filter((step) => step.cents !== undefined && step.cents > 0) ?? [];
   if (!pays.length) return undefined;
   const open = pays.filter((step) => !settledStatus(step.status));
+  if (!open.length && pays.some((step) => step.status === "refunded")) return { says: "Nothing due", settled: true, late: false };
   if (!open.length) return { says: pays.length > 1 ? "Paid in full" : `${pays[0]!.text} paid`, settled: true, late: false };
   const first = open[0]!;
   if (first.status === "overdue") return { says: `${first.text} overdue`, settled: false, late: true };
+  if (first.refundedCents) return { says: `${first.text} due`, settled: false, late: false };
   const paid = pays.filter((step) => step.status === "paid").at(-1);
   return paid ? { says: `${paid.text} paid`, settled: true, late: false } : { says: `${first.text} due`, settled: false, late: false };
 }
@@ -2372,7 +2378,7 @@ export function uploadPage(o: {
         o.recentForms?.length
           ? html`<section class="card recent-forms" data-recent-forms aria-labelledby="recent-forms-h">
               <h2 id="recent-forms-h">Reuse a recent form</h2>
-              <p class="hint">Open a form you already prepared with all signature spots and fields in place, ready for a new client.</p>
+              <p class="hint">Choose a layout, then upload the new client’s PDF. Only signer positions and signing order carry over.</p>
               <ul class="recent-form-grid">
                 ${o.recentForms.map(
                   (f) => html`<li><a class="recent-form-card" href="/business/upload?from=${f.docId}">

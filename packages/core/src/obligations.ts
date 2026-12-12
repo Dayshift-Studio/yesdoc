@@ -134,19 +134,22 @@ export function obligations(
         const paidCents = sum((one) => one.kind === "payment" && one.method !== "trust");
         const heldCents = sum((one) => one.kind === "payment" && one.method === "trust");
         const refundedCents = sum((one) => one.kind === "refund");
-        const covered = Math.min(step.cents, paidCents + heldCents);
+        // Returning money changes the credit on this line. Only a signed
+        // change can reduce the price. The agreement-wide cap still applies
+        // when returning an overpayment after a price cut.
+        const covered = Math.min(step.cents, paidCents + heldCents - refundedCents);
         // Money recorded on invoices settles what is left, in the order the steps are written.
         const applied = Math.min(received, step.cents - covered);
         received -= applied;
         const leftCents = Math.min(collectible, step.cents - covered - applied);
-        if (!refundedCents) collectible -= leftCents;
-        const status = refundedCents > 0 ? "refunded" : leftCents === 0 ? "paid" : byDate;
+        collectible -= leftCents;
+        const status = leftCents > 0 ? byDate : payments.at(-1)?.kind === "refund" ? "refunded" : "paid";
         steps.push({
           ...base,
           cents: step.cents,
           leftCents,
           status,
-          ...(leftCents && days !== undefined && status !== "refunded" ? { days } : {}),
+          ...(leftCents && days !== undefined ? { days } : {}),
           ...(payments.length ? { payments, ...(paidCents ? { paidCents } : {}), ...(heldCents ? { heldCents } : {}), ...(refundedCents ? { refundedCents } : {}) } : {}),
         });
       } else {
@@ -182,10 +185,11 @@ export function paidSays(step: Obligation, from?: string): string {
 
 /** Where a step stands, in a few words: "due in 12 days", "was due 3 days ago". */
 export function standingSays(step: Obligation, currency: string, from?: string): string {
-  const left = step.cents !== undefined && step.leftCents !== undefined && step.leftCents < step.cents && step.leftCents > 0 ? `${money(step.leftCents, currency)} still to pay, ` : "";
+  const refund = step.refundedCents ? `${money(step.refundedCents, currency)} refunded · ` : "";
+  const left = step.cents !== undefined && step.leftCents && (step.leftCents < step.cents || refund) ? `${refund}${money(step.leftCents, currency)} still to pay, ` : "";
   switch (step.status) {
     case "paid":
-      return paidSays(step, from);
+      return refund + paidSays(step, from);
     case "refunded":
       return `${money(step.refundedCents ?? 0, currency)} refunded`;
     case "done":

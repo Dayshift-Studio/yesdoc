@@ -17,7 +17,8 @@ export function paymentSchedule(part: SchedulePart, doc: Doc, total: number, ans
     const receipts = payments.filter((p) => p.step === step.id);
     const settled = receipts.findLast((p) => p.settles !== undefined)?.settles;
     // On a price cut a partial deposit can already exceed the new percentage.
-    // Carry the excess into the balance. A refund never reopens a settled step.
+    // Carry the excess into the balance. Refunds affect the outstanding
+    // amount in obligations(), never the amount fixed in the signed terms.
     const paid = receivedOnSteps(receipts);
     if (settled !== undefined) fixed[step.id] = settled;
     else if (hasBalance && paid > quoted[i]!.cents!) fixed[step.id] = paid;

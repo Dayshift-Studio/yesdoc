@@ -8,7 +8,7 @@
 // mark, initials, name or the date are drawn at their places on a copy of
 // the original pages: `stampForm`. Nothing else on the pages is touched.
 
-import { LineCapStyle, PDFDocument, rgb, StandardFonts, type PDFFont, type PDFPage } from "pdf-lib";
+import { LineCapStyle, PDFDocument, rgb, StandardFontEmbedder, StandardFonts, type PDFFont, type PDFPage } from "pdf-lib";
 import type { FormFill } from "@yesdoc/schema";
 
 import { colour, drawSmoothMark, type Mark } from "./pdf.ts";
@@ -545,7 +545,7 @@ export async function stampForm(original: Uint8Array, places: Place[], signature
         case "text": {
           const val = signature.fields?.[placeKey(place, idx)];
           if (typeof val === "string" && val.trim()) {
-            drawFillText(page, fonts.roman, val, x + 2, y, Math.max(8, place.w - 4), place.h);
+            drawFillText(page, fonts.roman, val, place);
           }
           break;
         }
@@ -588,49 +588,85 @@ export async function fillForm(original: Uint8Array, fills: FormFill[]): Promise
     if (fill.kind === "check") {
       drawCheck(page, x, y, fill.w, fill.h);
     } else {
-      drawFillText(page, font, fill.text, x + 2, y, Math.max(8, fill.w - 4), fill.h);
+      drawFillText(page, font, fill.text, fill);
     }
   }
   return doc.save({ useObjectStreams: false });
 }
 
-/** Draws sender-filled text inside a box: wraps across lines if the box is tall enough, otherwise shrinks cleanly to fit on one line. */
-function drawFillText(page: PDFPage, font: PDFFont, raw: string, x: number, y: number, w: number, h: number) {
-  const clean = winAnsi(raw.replace(/\r\n?/g, "\n").trim());
-  if (!clean) return;
-  const baseSize = Math.min(10.5, Math.max(7.5, h * 0.62));
-  const needsWrap = clean.includes("\n") || (h >= 24 && font.widthOfTextAtSize(clean, baseSize) > w);
-  if (!needsWrap) {
-    fit(page, font, clean, x, y, w, baseSize, INK, { h });
-    return;
-  }
-  const size = Math.min(9.5, baseSize);
-  const leading = size * 1.25;
-  const maxLines = Math.max(1, Math.floor((h - 2) / leading));
-  const lines: string[] = [];
-  for (const para of clean.split("\n")) {
-    const words = para.trim().split(/\s+/).filter(Boolean);
-    if (!words.length) {
-      if (lines.length < maxLines) lines.push("");
-      continue;
+type TextBox = Pick<Place, "x" | "y" | "w" | "h" | "page">;
+// Keep pdf-lib lazy in the cloud bundle. Only text fields need these metrics.
+let fillMetrics: StandardFontEmbedder | undefined;
+
+/** A stored form needs a correction before the renderer can show every word. */
+export class FormTextError extends Error {
+  override name = "FormTextError";
+}
+
+/** Use the same layout before sending, before spending a code, and when stamping.
+ * Never drop a line, substitute '?' or let a long word spill onto another term. */
+function layoutFillText(raw: string, box: TextBox): { size: number; lines: string[] } | { problem: string } {
+  // pdf-lib exposes different enum types for its document and font APIs.
+  const fillFont = (fillMetrics ??= StandardFontEmbedder.for("Helvetica" as Parameters<typeof StandardFontEmbedder.for>[0]));
+  const text = raw.normalize("NFC").replace(/\r\n?/g, "\n").trim();
+  for (const char of text) {
+    if (char !== "\n" && !fillFont.encoding.canEncodeUnicodeCodePoint(char.codePointAt(0)!)) {
+      return { problem: `The PDF font cannot display “${char}” on page ${box.page}. Use a supported character or ask for a revised form.` };
     }
-    let cur = words[0]!;
-    for (let i = 1; i < words.length; i += 1) {
-      const next = `${cur} ${words[i]!}`;
-      if (font.widthOfTextAtSize(next, size) <= w) cur = next;
-      else {
-        lines.push(cur);
-        cur = words[i]!;
+  }
+  // drawText uses unkerned glyphs. Measuring a whole string instead can
+  // underestimate its printed width (especially for pairs like AV).
+  const paragraphs = text.split("\n").map((line) =>
+    line.split(" ").map((word) => ({
+      word,
+      width: [...word].reduce((sum, char) => sum + fillFont.widthOfTextAtSize(char, 1), 0),
+    })),
+  );
+  const space = fillFont.widthOfTextAtSize(" ", 1);
+  // Helvetica's tallest glyphs fit within 1 em above the baseline and
+  // 0.25 em below. Keep two points clear on each side of the field.
+  sizes: for (let size = 10.5; size >= 7.5; size -= 0.5) {
+    const available = (box.w - 4) / size;
+    const lines: string[] = [];
+    for (const paragraph of paragraphs) {
+      let line = "";
+      let used = 0;
+      for (const { word, width } of paragraph) {
+        if (width > available) continue sizes;
+        if (line && used + space + width > available) {
+          lines.push(line);
+          line = "";
+          used = 0;
+        }
+        if (line) {
+          line += " ";
+          used += space;
+        }
+        line += word;
+        used += width;
       }
+      lines.push(line);
     }
-    lines.push(cur);
+    if (lines.length * size * 1.25 <= box.h) return { size, lines };
   }
-  const shown = lines.slice(0, maxLines);
-  let drawY = y + h - size - 1;
-  for (const line of shown) {
-    if (line) fit(page, font, line, x, drawY - 2, w, size, INK);
-    drawY -= leading;
-  }
+  return { problem: `The full text does not fit in the field on page ${box.page}. Use shorter wording or a larger field.` };
+}
+
+export function formTextProblem(raw: string, box: TextBox): string | undefined {
+  const layout = layoutFillText(raw, box);
+  return "problem" in layout ? layout.problem : undefined;
+}
+
+function drawFillText(page: PDFPage, font: PDFFont, raw: string, box: TextBox) {
+  const layout = layoutFillText(raw, box);
+  if ("problem" in layout) throw new FormTextError(layout.problem);
+  const { x, y } = origin(page, box);
+  const { lines, size } = layout;
+  const leading = size * 1.25;
+  const baseline = y + box.h - (box.h - lines.length * leading) / 2 - size;
+  lines.forEach((line, i) => {
+    if (line) page.drawText(line, { x: x + 2, y: baseline - i * leading, size, font, color: INK });
+  });
 }
 
 /** Combines multiple PDF forms in order into one PDF packet while respecting FORM_PAGES. */

@@ -11,6 +11,7 @@ const out = document.querySelector("[data-result]");
 const editor = document.querySelector("[data-editor]");
 const uploadCard = uploadForm?.closest(".upload-card");
 const recentFormsCard = document.querySelector("[data-recent-forms]");
+let reusableLayout = null;
 
 const COLORS = ["#2747d4", "#a3277a", "#0b7f6e", "#b06a00", "#6b3fd4", "#c2362b"];
 const SIGNER_KINDS = { signature: "Signature", initials: "Initials", date: "Date", name: "Name", text: "Client text", check: "Client ☑" };
@@ -125,6 +126,13 @@ async function mergePdfIds(pdfs) {
   return body;
 }
 
+function requireMatchingPages(previous, next) {
+  if (!previous?.length || previous.length !== next?.length || !previous.every(({ width, height }, i) =>
+    Math.abs(width - next[i].width) < 1 && Math.abs(height - next[i].height) < 1)) {
+    throw new Error("This PDF has a different page count or size. Choose the matching PDF or start without the saved layout.");
+  }
+}
+
 if (uploadForm && out) {
   const fileInput = uploadForm.querySelector("input[type=file]");
   const submit = uploadForm.querySelector("button:not([type=button])");
@@ -154,6 +162,12 @@ if (uploadForm && out) {
     }
   });
 
+  function useUpload(name, packet, files) {
+    if (reusableLayout) requireMatchingPages(reusableLayout.pages, packet.pages);
+    out.textContent = "";
+    openStudio(name, packet, files.map((f) => f.name), reusableLayout);
+  }
+
   async function uploadSelectedFiles(fileList) {
     const files = [...(fileList || [])].filter(Boolean);
     if (!files.length || submit?.disabled) return;
@@ -167,8 +181,7 @@ if (uploadForm && out) {
     try {
       if (files.length === 1) {
         const body = await uploadSinglePdf(files[0]);
-        out.textContent = "";
-        openStudio(files[0].name, body);
+        useUpload(files[0].name, body, files);
       } else {
         const uploaded = [];
         for (const f of files) uploaded.push(await uploadSinglePdf(f));
@@ -177,8 +190,7 @@ if (uploadForm && out) {
           files.length === 2
             ? `${cleanTitle(files[0].name)} + ${cleanTitle(files[1].name)}.pdf`
             : `${cleanTitle(files[0].name)} + ${files.length - 1} more.pdf`;
-        out.textContent = "";
-        openStudio(packetName, merged, files.map((f) => f.name));
+        useUpload(packetName, merged, files);
       }
     } catch (problem) {
       const msg = problem instanceof Error ? problem.message : "The upload failed. Check your connection and try again.";
@@ -234,6 +246,22 @@ function formatCc(cc) {
       .then(async (res) => {
         const body = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(body.error || "Could not load that agreement.");
+        if (body.mode === "from") {
+          // A previous upload may already have client information printed on it.
+          // Reuse the positions against a freshly chosen file only.
+          reusableLayout = body;
+          editor.hidden = true;
+          uploadCard.hidden = false;
+          const notice = el("div", "fe-reuse");
+          notice.append(
+            el("h2", "", "Choose the new client’s PDF"),
+            el("p", "hint", `Saved layout · ${body.pages.length} ${body.pages.length === 1 ? "page" : "pages"} · ${body.places.length} spots. Previous names, copies, field labels and filled answers are cleared.`),
+            Object.assign(el("a", "", "Start without the saved layout"), { href: "/business/upload" }),
+          );
+          uploadCard.prepend(notice);
+          uploadForm.querySelector("[data-upload-sample]").hidden = true;
+          return;
+        }
         openStudio(body.fileName || "Uploaded-form.pdf", body, [body.fileName || "Uploaded-form.pdf"], body);
       })
       .catch((problem) => {
@@ -306,6 +334,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     pdfUrl: uploaded.pdfUrl || `/form/${uploaded.pdf}.pdf`,
     fileName,
     sourceNames: [...sourceNames],
+    reordered: false,
     formName,
     title: seed?.title || formName,
     fromName: seed?.fromName || defaultSender,
@@ -339,21 +368,27 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
       fills: state.fills.map((f) => ({ ...f })),
       pdf: state.pdf,
       pdfUrl: state.pdfUrl,
+      fileName: state.fileName,
+      sourceNames: [...state.sourceNames],
+      reordered: state.reordered,
       pages: pages.map((pg) => ({ ...pg })),
       spots: spots.map((sp) => ({ ...sp })),
     });
     if (state.history.length > 35) state.history.shift();
   }
   function undo() {
-    if (!state.history.length) return;
+    if (!state.history.length || pdfBusy()) return;
     const prev = state.history.pop();
     state.places = prev.places;
     state.fills = prev.fills;
     state.selected = null;
     state.editingFillIdx = -1;
-    if (prev.pdf && prev.pdf !== state.pdf) {
+    if (prev.pdf && (prev.pdf !== state.pdf || prev.fileName !== state.fileName || prev.reordered !== state.reordered)) {
       state.pdf = prev.pdf;
       state.pdfUrl = prev.pdfUrl;
+      state.fileName = prev.fileName;
+      state.sourceNames = prev.sourceNames;
+      state.reordered = prev.reordered;
       pages = prev.pages;
       spots = prev.spots;
       realSpots = spots.filter((s) => !s.suggested);
@@ -459,7 +494,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
   const covered = (spot) =>
     state.places.some(
       (p) =>
-        p.page === spot.page &&
+        p.page === spot.page && p.kind === spot.kind &&
         p.x < spot.x + spot.w &&
         spot.x < p.x + p.w &&
         p.y < spot.y + spot.h &&
@@ -494,7 +529,8 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
   } else if (seed?.mode === "from") {
     const cloneCard = el("section", "card fe-card fe-mode-card clone");
     cloneCard.append(
-      el("p", "hint", `Copied layout from “${seed.formName}”. Enter the new client's details below, or swap the PDF while keeping all spots.`),
+      el("h2", "", "New client"),
+      el("p", "hint", "Check each spot against the new PDF, including who signs where. Add any field labels you need."),
     );
     side.append(cloneCard);
   }
@@ -525,7 +561,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
   addPdfInput.addEventListener("change", async () => {
     const more = [...(addPdfInput.files || [])].filter(Boolean);
     addPdfInput.value = "";
-    if (!more.length) return;
+    if (!more.length || pdfBusy()) return;
     addPdfErr.hidden = true;
     const origLabel = addPdfBtn.textContent;
     addPdfBtn.disabled = true;
@@ -565,22 +601,23 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     }
   });
 
-  // Swap the underlying PDF while keeping all placed spots & fills clamped to the new pages.
+  // Replacing the attachment on this deal retains all client information.
   const swapKeepInput = Object.assign(document.createElement("input"), { type: "file", accept: "application/pdf,.pdf", hidden: true });
-  const swapKeepBtn = el("button", "quiet small", "Swap PDF (keep spots)");
+  const swapKeepBtn = el("button", "quiet small", "Swap PDF (same client)");
   swapKeepBtn.type = "button";
-  swapKeepBtn.title = "Upload a fresh PDF (e.g. for a new client or updated terms) and keep every placed signature and field";
+  swapKeepBtn.title = "Keep this client’s recipients, notes and filled fields. For a new client, start over and reuse only the layout.";
   swapKeepBtn.addEventListener("click", () => swapKeepInput.click());
   swapKeepInput.addEventListener("change", async () => {
     const file = swapKeepInput.files?.[0];
     swapKeepInput.value = "";
-    if (!file) return;
+    if (!file || pdfBusy()) return;
     addPdfErr.hidden = true;
     const origLabel = swapKeepBtn.textContent;
     swapKeepBtn.disabled = true;
     swapKeepBtn.textContent = "Swapping…";
     try {
       const uploadedNext = await uploadSinglePdf(file);
+      requireMatchingPages(pages, uploadedNext.pages);
       snapshot();
       state.pdf = uploadedNext.pdf;
       state.pdfUrl = uploadedNext.pdfUrl || `/form/${uploadedNext.pdf}.pdf`;
@@ -589,16 +626,6 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
       pages = Array.isArray(uploadedNext.pages) ? uploadedNext.pages : [];
       spots = Array.isArray(uploadedNext.spots) ? uploadedNext.spots : [];
       realSpots = spots.filter((s) => !s.suggested);
-      const byPage = new Map(pages.map((pg) => [pg.page, pg]));
-      const clampBox = (box) => {
-        const pg = byPage.get(box.page);
-        if (!pg) return null;
-        const w = Math.min(box.w, pg.width);
-        const h = Math.min(box.h, pg.height);
-        return { ...box, w, h, x: Math.max(0, Math.min(Math.round(pg.width - w), box.x)), y: Math.max(0, Math.min(Math.round(pg.height - h), box.y)) };
-      };
-      state.places = state.places.map(clampBox).filter(Boolean);
-      state.fills = state.fills.map(clampBox).filter(Boolean);
       state.selected = null;
       state.editingFillIdx = -1;
       pdfPromise = null;
@@ -618,6 +645,10 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
   const swapBtn = el("button", "quiet small", "Start over");
   swapBtn.type = "button";
   swapBtn.addEventListener("click", () => {
+    if (reusableLayout) {
+      location.assign("/business/upload");
+      return;
+    }
     document.removeEventListener("keydown", onKeyDown);
     editor.hidden = true;
     editor.textContent = "";
@@ -725,8 +756,68 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
         placeholder: seed.mode === "change" ? "Extended closing date to July 20" : "Updated buyer email and closing date",
       })
     : null;
-  const sendLabel = !isReviseMode ? "Send for signing" : seed.mode === "change" ? "Send change order" : "Send revision";
+  const sendLabel = "Review and send";
+  const confirmLabel = !isReviseMode ? "Send for signing" : seed.mode === "change" ? "Send change order" : "Send revision";
   const sendingLabel = !isReviseMode ? "Sending…" : seed.mode === "change" ? "Sending change order…" : "Sending revision…";
+  function reviewRecipients(cc) {
+    const dialog = el("dialog", "fe-review");
+    dialog.setAttribute("aria-labelledby", "fe-review-title");
+    // A keyboard shortcut in the editor must never edit fields under review.
+    dialog.addEventListener("keydown", (event) => event.stopPropagation());
+    const heading = el("h2", "", "Review before sending");
+    heading.id = "fe-review-title";
+    dialog.append(heading, el("p", "hint", state.title.trim() || state.formName));
+    if (cleanTitle(state.fileName) !== state.title.trim()) dialog.append(el("p", "hint", state.fileName));
+    const recipients = el("ul", "fe-recipients");
+    state.signers.forEach((person, i) => {
+      const item = el("li");
+      const fields = state.places.filter((p) => p.signer === person.id);
+      const numbers = [...new Set(fields.map((p) => p.page))].sort((a, b) => a - b);
+      const kinds = Object.entries(SIGNER_KINDS).flatMap(([kind, label]) => {
+        const count = fields.filter((p) => p.kind === kind).length;
+        return count ? [count > 1 ? `${label} × ${count}` : label] : [];
+      });
+      const prefix = state.ordered ? `Step ${person.order || i + 1} · ` : "";
+      item.append(el("strong", "", prefix + person.name.trim()), el("span", "", person.email.trim()),
+        el("small", "", `${kinds.join(", ")} · ${numbers.length === 1 ? "Page" : "Pages"} ${numbers.join(", ")}`));
+      recipients.append(item);
+    });
+    dialog.append(recipients);
+    if (cc.length) dialog.append(el("strong", "", "Also receives the signed PDF"), el("p", "", formatCc(cc)));
+    const confirm = el("button", "", confirmLabel);
+    const open = realSpots.filter((spot) => !covered(spot));
+    if (open.length) {
+      const warning = el("div", "fe-unassigned");
+      warning.append(el("strong", "", `${open.length} unassigned ${open.length === 1 ? "spot" : "spots"}`));
+      const list = el("ul");
+      for (const spot of open) {
+        list.append(el("li", "", `Page ${spot.page} · ${spot.label || SIGNER_KINDS[spot.kind] || "Field"}`));
+      }
+      const label = el("label");
+      const consent = Object.assign(document.createElement("input"), { type: "checkbox" });
+      confirm.disabled = true;
+      consent.addEventListener("change", () => { confirm.disabled = !consent.checked; });
+      label.append(consent, el("span", "", open.length === 1 ? "Leave this spot blank" : "Leave these spots blank"));
+      warning.append(list, label);
+      dialog.append(warning);
+    }
+    const actions = el("div", "fe-review-actions");
+    const back = el("button", "quiet", "Go back");
+    back.autofocus = true;
+    back.addEventListener("click", () => dialog.close());
+    confirm.addEventListener("click", () => dialog.close("send"));
+    actions.append(back, confirm);
+    dialog.append(actions);
+    sendCard.append(dialog);
+    return new Promise((resolve) => {
+      dialog.addEventListener("close", () => {
+        dialog.remove();
+        resolve(dialog.returnValue === "send");
+      }, { once: true });
+      dialog.showModal();
+    });
+  }
+
   const sendBtn = el("button", "wide", sendLabel);
   sendBtn.type = "button";
   sendBtn.addEventListener("click", async () => {
@@ -746,7 +837,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     }
     const cc = parseCc(state.ccText);
     for (const entry of cc) {
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(entry.email)) {
+      if (entry.email.length > 254 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(entry.email)) {
         sendErr.textContent = `Check the CC email address "${entry.email}".`;
         sendErr.hidden = false;
         return;
@@ -762,6 +853,12 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
       }
       expiresAt = parsed.toISOString();
     }
+    if (pdfBusy()) {
+      sendErr.textContent = "Wait for the PDF to finish updating.";
+      sendErr.hidden = false;
+      return;
+    }
+    if (!(await reviewRecipients(cc))) return;
     sendBtn.disabled = true;
     sendBtn.textContent = sendingLabel;
     try {
@@ -1028,39 +1125,43 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
         savedBar.append(sel);
       }
       const applyBtn = el("button", "fe-tool-btn", "Apply saved layout");
+      const layoutMessage = el("p", "notice error");
+      layoutMessage.setAttribute("role", "alert");
+      layoutMessage.hidden = true;
       applyBtn.type = "button";
-      applyBtn.addEventListener("click", () => {
+      applyBtn.addEventListener("click", async () => {
         const chosen = compat[pickedIdx];
-        if (!chosen) return;
-        snapshot();
-        while (state.signers.length < chosen.signerCount) state.signers.push(makeSigner());
-        const idByNum = new Map();
-        state.signers.forEach((s, i) => idByNum.set(`s${i + 1}`, s.id));
-        state.places = chosen.places
-          .filter((p) => pages.some((pg) => pg.page === p.page))
-          .map((p) => {
-            const pg = pages.find((one) => one.page === p.page);
-            const w = Math.min(Math.round(p.w), Math.round(pg.width));
-            const h = Math.min(Math.round(p.h), Math.round(pg.height));
-            return {
-              signer: idByNum.get(p.signer) || state.signers[0].id,
-              kind: p.kind,
-              ...(p.id ? { id: p.id } : {}),
-              ...(p.label ? { label: p.label } : {}),
-              ...(p.required ? { required: true } : {}),
-              page: p.page,
-              x: Math.max(0, Math.min(Math.round(pg.width - w), Math.round(p.x))),
-              y: Math.max(0, Math.min(Math.round(pg.height - h), Math.round(p.y))),
-              w,
-              h,
-            };
-          });
-        state.selected = null;
-        renderSigners();
-        refresh();
+        if (!chosen || state.reordered || pdfBusy()) return;
+        layoutBusy = true;
+        applyBtn.disabled = true;
+        applyBtn.setAttribute("aria-busy", "true");
+        layoutMessage.hidden = true;
+        try {
+          // Read just the chosen layout. Loading every earlier PDF when
+          // opening the editor is expensive and the user may edit pages.
+          const response = await fetch(`/business/upload/doc/${encodeURIComponent(chosen.id)}?mode=from`);
+          if (!response.ok) throw new Error("Could not load that layout. Choose another form.");
+          const source = await response.json();
+          if (source.mode !== "from" || source.pdf || !source.places?.length) throw new Error("Refresh to load the latest layout.");
+          requireMatchingPages(source.pages, pages);
+          snapshot();
+          while (state.signers.length < source.signers.length) state.signers.push(makeSigner());
+          const ids = new Map(source.signers.map((person, i) => [person.id, state.signers[i].id]));
+          state.places = source.places.map((p) => ({ ...p, signer: ids.get(p.signer) }));
+          state.selected = null;
+          renderSigners();
+          refresh();
+        } catch (problem) {
+          layoutMessage.textContent = problem instanceof Error ? problem.message : "Could not apply this layout.";
+          layoutMessage.hidden = false;
+        } finally {
+          layoutBusy = false;
+          applyBtn.disabled = false;
+          applyBtn.removeAttribute("aria-busy");
+        }
       });
-      savedBar.append(applyBtn);
-      savedBar.hidden = false;
+      savedBar.append(applyBtn, layoutMessage);
+      savedBar.hidden = state.reordered;
     })
     .catch(() => {});
 
@@ -1099,8 +1200,12 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
   }
 
   let pageBusy = false;
+  let layoutBusy = false;
+  function pdfBusy() {
+    return pageBusy || layoutBusy || swapKeepBtn.disabled || addPdfBtn.disabled;
+  }
   async function applyPageOrder(pageOrder) {
-    if (pageBusy || !pageOrder.length) return;
+    if (pdfBusy() || !pageOrder.length) return;
     pageBusy = true;
     addPdfErr.hidden = true;
     try {
@@ -1112,6 +1217,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || "Could not update pages.");
       snapshot();
+      if (pageOrder.some((num, i) => i > 0 && pageOrder[i - 1] > num)) state.reordered = true;
       const remap = new Map();
       pageOrder.forEach((oldPage, idx) => remap.set(oldPage, idx + 1));
       state.places = state.places
@@ -1327,11 +1433,13 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
   }
 
   function readinessProblem() {
+    if (state.fromEmail.trim().length > 254) return "Use a sender email address of up to 254 characters.";
     if (!state.signers.length) return "Add at least one signer.";
     for (let i = 0; i < state.signers.length; i += 1) {
       const s = state.signers[i];
       const who = labelOf(s, i);
       if (!s.name.trim()) return `Enter a name for ${who}.`;
+      if (s.email.trim().length > 254) return `Use an email address of up to 254 characters for ${who}.`;
       if (!s.email.trim() || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s.email.trim())) return `Enter a valid email address for ${who}.`;
       if (!state.places.some((p) => p.signer === s.id && p.kind === "signature")) return `Place at least one signature spot for ${who}.`;
     }
@@ -1339,6 +1447,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
   }
 
   function refreshToolbarAndStatus() {
+    savedBar.hidden = state.reordered || !savedBar.childElementCount;
     autoBtn.hidden = realSpots.length === 0;
     brushPeople.textContent = "";
     state.signers.forEach((s, idx) => {
@@ -1398,11 +1507,11 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
       statusMsg.textContent = `${missing.map((s) => labelOf(s)).join(" and ")} ${missing.length === 1 ? "needs" : "need"} a signature spot.`;
       statusMsg.className = "fe-status warn";
     } else if (unassigned.length) {
-      statusMsg.textContent = `Ready to send (${state.places.length} spots assigned${fillBit} · ${unassigned.length} detected ${unassigned.length === 1 ? "spot" : "spots"} left unassigned).`;
-      statusMsg.className = "fe-status";
+      statusMsg.textContent = `${unassigned.length} unassigned ${unassigned.length === 1 ? "spot" : "spots"}. Assign them or confirm they can stay blank when you review.`;
+      statusMsg.className = "fe-status warn";
     } else {
       const pageCount = new Set(state.places.map((p) => p.page)).size;
-      statusMsg.textContent = `Ready to send · ${state.places.length} ${state.places.length === 1 ? "spot" : "spots"}${fillBit} across ${pageCount} ${pageCount === 1 ? "page" : "pages"}.`;
+      statusMsg.textContent = `Check who signs where · ${state.places.length} ${state.places.length === 1 ? "spot" : "spots"}${fillBit} across ${pageCount} ${pageCount === 1 ? "page" : "pages"}.`;
       statusMsg.className = "fe-status ok";
     }
   }
