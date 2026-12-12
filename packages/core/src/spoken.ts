@@ -147,7 +147,7 @@ function contents(doc: Doc): string {
 
 /** What a business's edit changed, for the voice to read back: the changes,
  * a few at most, then what it comes to as it starts. */
-export function sayBuilt(before: Doc, after: Doc, missing: Problem[] = []): string {
+export function sayBuilt(before: Doc, after: Doc, missing: Problem[] = [], revising = false): string {
   const list = changes(before, after);
   const added = list.filter((change) => change.change === "added").length;
   const lines: string[] = [];
@@ -169,7 +169,10 @@ export function sayBuilt(before: Doc, after: Doc, missing: Problem[] = []): stri
   const after$ = previewDoc(after).shown.totalCents;
   const schedules = new Set(after.parts.flatMap((part) => (part.kind === "schedule" ? [part.id, ...part.steps.map((step) => step.id)] : [])));
   if (before$ !== after$ || list.length > 3 || list.some((change) => schedules.has(change.at))) {
-    const total = sayTotal(after);
+    // On revisions, the current payment record controls what remains due.
+    const total = revising && after.parts.some(p => p.kind === "lines")
+      ? `The proposed total is ${spokenMoney(after$, after.currency)}.`
+      : sayTotal(after);
     if (total) lines.push(total.replace(/^That comes to/, "As it starts, it comes to"));
   }
   if (missing.length) lines.push(`Still needed: ${lower(sayable(missing[0]!.problem, after.currency))}`);

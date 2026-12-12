@@ -11,7 +11,8 @@
 // order they are written. Any other step is done when the business says so
 // (a line in the log). The rest follows from today's date.
 
-import { settleSchedule, settleTerm, type Answers, type Doc } from "@yesdoc/schema";
+import { paymentSchedule, receivedOnSteps } from "./payment-schedule.ts";
+import { settleTerm, type Answers, type Doc } from "@yesdoc/schema";
 
 import { money } from "./model.ts";
 
@@ -97,14 +98,15 @@ const dayOf = (date: string) => Date.parse(`${date}T00:00:00Z`);
 export function obligations(
   doc: Doc,
   answers: Answers,
-  o: { totalCents: number; signedOn: string; today: string; paidCents: number; payments?: StepPayment[]; done?: Record<string, { at: string; note?: string }>; shown?: (partId: string) => boolean },
+  o: { totalCents: number; signedOn: string; today: string; paidCents: number; payments?: StepPayment[]; stepPaymentCount?: number; done?: Record<string, { at: string; note?: string }>; shown?: (partId: string) => boolean },
 ): Obligations {
   let received = o.paidCents;
   const on = (id: string) => (o.payments ?? []).filter((one) => one.step === id);
-  // A step paid in full keeps the amount it was paid at.
-  const fixed: Record<string, number> = {};
-  for (const one of o.payments ?? []) if (one.settles !== undefined) fixed[one.step] = one.settles;
-  let coveredCents = 0;
+  const history = (o.payments ?? []).slice(0, o.stepPaymentCount);
+  const coveredCents = o.paidCents + receivedOnSteps(o.payments ?? []);
+  const priced = doc.parts.some(part => part.kind === "lines" && (!o.shown || o.shown(part.id)));
+  // Allocate any credit even when the customer paid the last step first.
+  let collectible = priced ? Math.max(0, o.totalCents - coveredCents) : Infinity;
   const steps: Obligation[] = [];
   for (const part of doc.parts) {
     if (o.shown && !o.shown(part.id)) continue;
@@ -122,7 +124,7 @@ export function obligations(
       continue;
     }
     if (part.kind !== "schedule") continue;
-    for (const step of settleSchedule(part, doc, o.totalCents, answers, o.signedOn, fixed)) {
+    for (const step of paymentSchedule(part, doc, o.totalCents, answers, history, o.signedOn)) {
       const base = { id: step.id, part: part.id, text: step.text, ...(step.date ? { date: step.date } : {}), ...(step.due ? { due: step.due } : {}) };
       const days = step.date ? Math.round((dayOf(step.date) - dayOf(o.today)) / DAY) : undefined;
       const byDate = days === undefined ? ("open" as const) : days < 0 ? ("overdue" as const) : days === 0 ? ("today" as const) : ("upcoming" as const);
@@ -133,11 +135,11 @@ export function obligations(
         const heldCents = sum((one) => one.kind === "payment" && one.method === "trust");
         const refundedCents = sum((one) => one.kind === "refund");
         const covered = Math.min(step.cents, paidCents + heldCents);
-        coveredCents += paidCents + heldCents - refundedCents;
         // Money recorded on invoices settles what is left, in the order the steps are written.
         const applied = Math.min(received, step.cents - covered);
         received -= applied;
-        const leftCents = step.cents - covered - applied;
+        const leftCents = Math.min(collectible, step.cents - covered - applied);
+        if (!refundedCents) collectible -= leftCents;
         const status = refundedCents > 0 ? "refunded" : leftCents === 0 ? "paid" : byDate;
         steps.push({
           ...base,
@@ -157,7 +159,7 @@ export function obligations(
   const dated = open.filter((step) => step.date).sort((a, b) => a.date!.localeCompare(b.date!));
   const next = dated[0] ?? open[0];
   // Only an agreement with priced lines has a total to fall below.
-  const owedBackCents = o.totalCents > 0 ? Math.max(0, coveredCents - o.totalCents) : 0;
+  const owedBackCents = priced ? Math.max(0, coveredCents - o.totalCents) : 0;
   return { steps, ...(next ? { next } : {}), ...(owedBackCents ? { owedBackCents } : {}) };
 }
 

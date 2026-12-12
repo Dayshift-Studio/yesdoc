@@ -553,7 +553,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
     const begun = !signed && state.status === "frozen" && state.version?.signatures.length ? state.version : undefined;
     const fixed = signed ?? begun;
     const frozen = review?.frozen ?? (fixed ? await service.version(docId, fixed.n) : undefined);
-    const view = previewDoc(doc, frozen ? answersOf(doc, frozen) : given, frozen?.n ?? state.lastN + 1);
+    const view = previewDoc(doc, frozen ? answersOf(doc, frozen) : given, frozen?.n ?? state.lastN + 1, state.stepPayments.slice(0, frozen?.change?.stepPaymentCount));
     const ticks = view.todo.filter((p) => p.at.startsWith("ack."));
     // The reader's own notes come along when the private link is what was given.
     const noted = side === "reader" ? await shown(docId, key, doc, state.rev) : undefined;
@@ -898,7 +898,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
         let sameTerms = false;
         if (args.rev === state.rev) {
           try {
-            sameTerms = freezeDoc(doc, answers, n, frozen.change).fingerprint === state.version.fingerprint;
+            sameTerms = freezeDoc(doc, answers, n, frozen.change, state.stepPayments).fingerprint === state.version.fingerprint;
           } catch (error) {
             if (!(error instanceof PickError)) throw error;
           }

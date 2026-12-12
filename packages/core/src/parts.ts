@@ -2,8 +2,10 @@
 // proposal in `model.ts` is one arrangement of parts: `draftToDoc` turns it
 // into them, and `freezeDoc` works out the same totals `freeze` does.
 
-import { check, checkAnswers, hidden, unhide, settleLadder, settleSchedule, settleTerm, type Answers, type CopyRecipient, type SettledRung, type SettledStep, type SettledTerm, type Doc, type Form, type Part, type Problem } from "@yesdoc/schema";
+import { check, checkAnswers, hidden, unhide, settleLadder, settleTerm, type Answers, type CopyRecipient, type SettledRung, type SettledStep, type SettledTerm, type Doc, type Form, type Part, type Problem } from "@yesdoc/schema";
 
+import type { StepPayment } from "./obligations.ts";
+import { paymentSchedule } from "./payment-schedule.ts";
 import { fingerprint } from "./canonical.ts";
 import { linesFor, PickError, type Draft, type FrozenLine, type Party, type Picks, type Signer } from "./model.ts";
 
@@ -72,6 +74,8 @@ export type ChangeOrder = {
   changes: string[];
   /** The total of the signed version, to set beside the new one. */
   wasTotalCents: number;
+  /** Receipt history up to review. Later payments change the balance, never the signed terms. */
+  stepPaymentCount?: number;
 };
 
 /** Today's proposal as parts: the intro, the lines, the terms, the notices. */
@@ -129,7 +133,7 @@ const first = (problems: Problem[]) => `${problems[0]!.at}: ${problems[0]!.probl
 
 /** Writes the answers into the parts and works out the totals. The answers
  * must already have passed `checkAnswers`. */
-function settle(doc: Doc, answers: Answers, n: number): ShownDoc {
+function settle(doc: Doc, answers: Answers, n: number, payments: readonly StepPayment[]): ShownDoc {
   // Every line in the document is priced together, by the same rules as a proposal.
   const items = doc.parts.flatMap((part) => (part.kind === "lines" ? part.items : []));
   const { kept, left } = linesFor({ items } as Draft, { on: answers.on, choice: answers.group, qty: answers.qty });
@@ -179,7 +183,7 @@ function settle(doc: Doc, answers: Answers, n: number): ShownDoc {
       case "acknowledge":
         return { kind: "acknowledge", id: part.id, text: part.text, ticked: answers.ack?.[part.id] === true };
       case "schedule":
-        return { kind: "schedule", id: part.id, ...(part.title ? { title: part.title } : {}), steps: settleSchedule(part, doc, totalCents, answers) };
+        return { kind: "schedule", id: part.id, ...(part.title ? { title: part.title } : {}), steps: paymentSchedule(part, doc, totalCents, answers, payments) };
       case "ladder":
         return { kind: "ladder", id: part.id, ...(part.title ? { title: part.title } : {}), rungs: settleLadder(part, doc, answers) };
       case "term":
@@ -215,7 +219,7 @@ function settle(doc: Doc, answers: Answers, n: number): ShownDoc {
  * sender did not allow is set aside and listed in `problems`, so one bad
  * field does not lose the rest. `todo` lists what is still to answer before
  * the document can be frozen. `doc` must already have passed `check`. */
-export function previewDoc(doc: Doc, answers: Answers = {}, n = 1): { shown: ShownDoc; answers: Answers; problems: Problem[]; todo: Problem[] } {
+export function previewDoc(doc: Doc, answers: Answers = {}, n = 1, payments: readonly StepPayment[] = []): { shown: ShownDoc; answers: Answers; problems: Problem[]; todo: Problem[] } {
   // What a reader typed keeps only what a person can see (see unseen.ts in @yesdoc/schema).
   const typed = answers && typeof answers === "object" ? (answers as Answers).field : undefined;
   if (typed && typeof typed === "object" && !Array.isArray(typed))
@@ -233,20 +237,20 @@ export function previewDoc(doc: Doc, answers: Answers = {}, n = 1): { shown: Sho
     else delete clean[at.slice(0, dot)]?.[at.slice(dot + 1)];
   }
   const kept = clean as Answers;
-  return { shown: settle(doc, kept, n), answers: kept, problems, todo: checkAnswers(doc, kept, { complete: true }) };
+  return { shown: settle(doc, kept, n, payments), answers: kept, problems, todo: checkAnswers(doc, kept, { complete: true }) };
 }
 
 /** Checks the document and the answers, works out the totals and freezes
  * version `n`. Nothing the page worked out is trusted. Throws a `PickError`
  * that says what to fix, including anything the reader has still to answer. */
-export function freezeDoc(doc: Doc, answers: Answers, n: number, change?: ChangeOrder): { frozen: FrozenDoc; fingerprint: string } {
+export function freezeDoc(doc: Doc, answers: Answers, n: number, change?: ChangeOrder, payments: readonly StepPayment[] = []): { frozen: FrozenDoc; fingerprint: string } {
   const wrong = check(doc);
   if (wrong.length) throw new PickError(first(wrong));
   const unanswered = checkAnswers(doc, answers, { complete: true });
   if (unanswered.length) throw new PickError(first(unanswered));
   // Complete answers leave no choice open and no acknowledgement unticked.
   // A part that isn't shown for these answers isn't part of what is signed.
-  const shown = settle(doc, answers, n);
+  const shown = settle(doc, answers, n, payments.slice(0, change?.stepPaymentCount));
   const frozen = { ...shown, parts: shown.parts.filter((part) => !part.hidden), ...(change ? { change } : {}) } as FrozenDoc;
   return { frozen, fingerprint: fingerprint(frozen) };
 }

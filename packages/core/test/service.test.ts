@@ -416,6 +416,7 @@ test("after signing, a change is a change order: the signed version stands until
     note: "The old valves are seized Found them cheaper",
     changes: ['Added: "Shut-off valves", 2 at $20.00 each.'],
     wasTotalCents: total1,
+    stepPaymentCount: 0,
   });
   assert.equal(frozen.totalCents, total1 + 4000 * 1.05);
   const pages = await text(await service.versionPdf(docId, 2));
@@ -713,7 +714,7 @@ test("a signed schedule says what is next: payments settle in order as they are 
   assert.deepEqual(lines.slice(-2).map((line) => line.kind), ["step.done", "step.reopened"]);
 });
 
-test("money belongs to a step: recorded e-Transfers, partial payments, money held in trust, refunds, and paid steps keep their amount through a change order", async () => {
+async function pricedBooking() {
   const { service, lastCode } = setup();
   const booking: DocInput = {
     yesdoc: 1,
@@ -743,6 +744,84 @@ test("money belongs to a step: recorded e-Transfers, partial payments, money hel
     await service.sign(docId, { challengeId: request.challengeId, code: lastCode(), typedName: "Alex Kim", mark, agree: true });
   };
   const { docId } = await service.create(booking);
+  return { service, docId, signIt, booking };
+}
+
+test("a change cannot lose an existing receipt or silently change its currency", async () => {
+  const { service, docId, signIt, booking } = await pricedBooking();
+  const answers = { field: { "wedding-date": "2027-06-12" } };
+  await service.freeze(docId, 1, answers);
+  await signIt(1);
+  await service.payStep(docId, "deposit", { method: "e-transfer" });
+  const original = await service.sealedPdf(docId);
+  for (const code of ["paid_currency", "paid_step"]) {
+    const changed = structuredClone(booking);
+    if (code === "paid_currency") changed.currency = "USD";
+    else changed.parts.find(p => p.kind === "schedule")!.steps[0]!.id = "other";
+    const { rev } = await service.proposeChange(docId, changed, "Revised coverage");
+    await assert.rejects(service.freeze(docId, rev, answers), fails(code));
+    await service.withdrawChange(docId);
+  }
+  assert.deepEqual(await service.sealedPdf(docId), original);
+});
+
+test("a price cut credits the entire partial deposit in preview, signed terms and final receipt", async () => {
+  const { service, docId, signIt, booking } = await pricedBooking();
+  const answers = { field: { "wedding-date": "2027-06-12" } };
+  await service.freeze(docId, 1, answers);
+  await signIt(1);
+  await service.payStep(docId, "deposit", { amountCents: 100000, method: "e-transfer" });
+  (booking.parts[0] as { items: { unitCents: number }[] }).items[0]!.unitCents = 220000;
+  const { rev } = await service.proposeChange(docId, booking, "Half day");
+  const preview = await service.preview(docId, answers);
+  const plan = preview.shown.parts.find(p => p.kind === "schedule")!;
+  assert.deepEqual(plan.steps.map(s => s.cents), [100000, 131000, undefined]);
+  assert.equal(plan.steps[0]!.percent, undefined);
+  await service.freeze(docId, rev, answers);
+  await signIt(2);
+  assert.equal((await service.obligations(docId))!.next!.leftCents, 131000);
+  await assert.rejects(service.payStep(docId, "balance", { amountCents: 161700, method: "cash" }), fails("over_step"));
+  await service.payStep(docId, "balance", { method: "cash" });
+  const after = (await service.obligations(docId))!;
+  assert.equal(after.steps[1]!.paidCents, 131000);
+  assert.equal(after.owedBackCents, undefined);
+  assert.equal((await service.audit(docId)).check.ok, true);
+});
+
+test("payment during review changes the outstanding amount without rewriting the frozen terms", async () => {
+  const { service, docId, signIt, booking } = await pricedBooking();
+  const answers = { field: { "wedding-date": "2027-06-12" } };
+  await service.freeze(docId, 1, answers);
+  await signIt(1);
+  (booking.parts[0] as { items: { unitCents: number }[] }).items[0]!.unitCents = 440000;
+  const { rev } = await service.proposeChange(docId, booking, "Longer day");
+  await service.freeze(docId, rev, answers);
+  await service.payStep(docId, "deposit", { method: "cash" });
+  await signIt(2);
+  const after = (await service.obligations(docId))!;
+  assert.deepEqual(after.steps.slice(0, 2).map(s => [s.cents, s.leftCents]), [[138600, 18900], [323400, 323400]]);
+});
+
+test("a deposit held in trust and invoice receipts count once, including on a cut to zero", async () => {
+  const { service, docId, signIt, booking } = await pricedBooking();
+  const answers = { field: { "wedding-date": "2027-06-12" } };
+  await service.freeze(docId, 1, answers);
+  await signIt(1);
+  await service.payStep(docId, "deposit", { method: "trust", heldBy: "Broker" });
+  const { i } = await service.invoice(docId, { amountCents: 399000 });
+  await assert.rejects(service.recordPayment(docId, i), fails("over_total"));
+  await service.recordPayment(docId, i, { amountCents: 5000 });
+  (booking.parts[0] as { items: { unitCents: number }[] }).items[0]!.unitCents = 0;
+  const { rev } = await service.proposeChange(docId, booking, "Waive price");
+  await service.freeze(docId, rev, answers);
+  await signIt(2);
+  const after = (await service.obligations(docId))!;
+  assert.equal(after.owedBackCents, 124700);
+  assert.equal(after.steps[1]!.leftCents, 0);
+});
+
+test("money belongs to a step: recorded e-Transfers, partial payments, money held in trust, refunds, and paid steps keep their amount through a change order", async () => {
+  const { service, docId, signIt, booking } = await pricedBooking();
   await assert.rejects(service.payStep(docId, "deposit", { method: "e-transfer" }), fails("not_signed"));
   await service.freeze(docId, 1, { field: { "wedding-date": "2027-06-12" } });
   await signIt(1);
@@ -778,6 +857,10 @@ test("money belongs to a step: recorded e-Transfers, partial payments, money hel
   await signIt(2);
   due = (await service.obligations(docId))!;
   assert.deepEqual(due.steps.slice(0, 2).map((step) => [step.id, step.cents, step.status]), [["deposit", 119700, "paid"], ["balance", 342300, "upcoming"]]);
+
+  const printed = await text(await service.sealedPdf(docId));
+  assert.match(printed, /^\s*Deposit .*\$1,197\.00/m);
+  assert.match(printed, /^\s*Balance .*\$3,423\.00/m);
 
   // A deposit held in trust satisfies the step, but is said to be held, not paid.
   await assert.rejects(service.payStep(docId, "balance", { amountCents: 50000, method: "trust" }), fails("held_by"));

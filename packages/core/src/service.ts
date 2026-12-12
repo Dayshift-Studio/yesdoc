@@ -99,6 +99,7 @@ import { money, PickError, type Draft } from "./model.ts";
 import { methodSays, obligations, PAYMENT_METHODS, type Obligations, type PaymentMethod, type StepPayment } from "./obligations.ts";
 import { answersOf, draftToDoc, freezeDoc, previewDoc, type FrozenDoc, type ShownDoc } from "./parts.ts";
 import { pdfLook } from "./brand.ts";
+import { receivedOnSteps } from "./payment-schedule.ts";
 import { addSignaturePage, checkMark, drawStatement, drawVersion, type Mark, type PlainReadFact, type StatementFacts } from "./pdf.ts";
 import { editFormPages, fillForm, FORM_BYTES, FORM_PAGES, isPdf, mergeForms, placeKey, readForm, stampForm, type Decide, type ReadForm } from "./form.ts";
 import type { SealKey } from "./seal-key.ts";
@@ -502,7 +503,11 @@ export class SigningService {
   /** Where every step of the signed schedule stands today, and which is
    * next. Nothing when the document is not signed or has no schedule. */
   async obligations(docId: string): Promise<Obligations | undefined> {
-    const state = await this.state(docId);
+    return this.scheduleFor(await this.state(docId));
+  }
+
+  private async scheduleFor(state: DocState): Promise<Obligations | undefined> {
+    const { docId } = state;
     if (!state.signed) return undefined;
     const doc = await this.revision(docId, state.signed.rev);
     if (!doc.parts.some((part) => part.kind === "schedule" || part.kind === "term")) return undefined;
@@ -516,6 +521,7 @@ export class SigningService {
       today: this.now().toISOString().slice(0, 10),
       paidCents: state.paidCents,
       payments: state.stepPayments,
+      stepPaymentCount: frozen.change?.stepPaymentCount,
       done: state.done,
       shown: (partId) => kept.has(partId),
     });
@@ -534,7 +540,8 @@ export class SigningService {
   ): Promise<{ p: number; sealed: string; leftCents: number; settled: boolean }> {
     const state = await this.state(docId);
     if (!state.signed) throw new YesdocError("not_signed", "This agreement is not signed yet. Payments are recorded on a signed schedule.");
-    const step = (await this.obligations(docId))?.steps.find((one) => one.id === stepId);
+    const due = await this.scheduleFor(state);
+    const step = due?.steps.find((one) => one.id === stepId);
     if (!step) throw new YesdocError("not_found", `The signed agreement has no step "${stepId}".`);
     if (step.cents === undefined || step.leftCents === undefined) throw new YesdocError("not_payment", `"${step.text}" is not a payment. Mark it done instead.`);
     if (step.status === "refunded") throw new YesdocError("refunded", `"${step.text}" was refunded.`);
@@ -556,8 +563,7 @@ export class SigningService {
     const paidCents = (step.paidCents ?? 0) + (step.heldCents ?? 0) + amountCents;
     const leftCents = step.leftCents - amountCents;
     const p = state.payments + 1;
-    const due = await this.obligations(docId);
-    const received = (due?.steps ?? []).reduce((total, one) => total + (one.paidCents ?? 0) + (one.heldCents ?? 0), 0) + state.paidCents + amountCents;
+    const received = receivedOnSteps(state.stepPayments) + state.paidCents + amountCents;
     const sealed = await this.seal(state, signed, now, {
       kind: "receipt",
       i: 0,
@@ -714,6 +720,9 @@ export class SigningService {
     const p = state.payments + 1;
     const now = this.now();
     const signed = await this.version(docId, state.signed!.n);
+    const received = receivedOnSteps(state.stepPayments) + state.paidCents + amountCents;
+    if (signed.parts.some(part => part.kind === "lines") && received > signed.totalCents)
+      throw new YesdocError("over_total", "This payment would exceed the current signed total. Review payments and change orders first.");
     const sealed = await this.seal(state, signed, now, {
       kind: "receipt",
       i,
@@ -722,7 +731,7 @@ export class SigningService {
       note,
       invoice: { amountCents: invoice.amountCents, paidCents: invoice.paidCents + amountCents },
       invoicedCents: state.invoicedCents,
-      paidCents: state.paidCents + amountCents,
+      paidCents: received,
     }, signed.parts.some((part) => part.kind === "lines"));
     await this.append(state, "payment.received", { i, p, amountCents, sealed, ...(note ? { note } : {}) }, now,
       { seal: { sha256: sealed, docId, n: state.signed!.n, sealedAt: now.toISOString() } });
@@ -780,7 +789,7 @@ export class SigningService {
    * `problems`; `todo` lists what is still to answer before signing. */
   async preview(docId: string, answers: Answers = {}): Promise<{ shown: ShownDoc; answers: Answers; problems: Problem[]; todo: Problem[] }> {
     const { doc, state } = await this.doc(docId);
-    return previewDoc(doc, answers, state.lastN + 1);
+    return previewDoc(doc, answers, state.lastN + 1, state.stepPayments);
   }
 
   /** A frozen version, as it was or will be signed. */
@@ -814,12 +823,14 @@ export class SigningService {
       note: [...order.notes.map((entry) => entry.note)].join(" "),
       changes: order.changes.map((entry) => entry.say),
       wasTotalCents: (await this.version(docId, order.since)).totalCents,
+      stepPaymentCount: state.stepPayments.length,
     };
     // Older stores could reserve a number before the freeze event committed.
     // Keep those immutable bytes and use the next available number on retry.
     let n = state.lastN + 1;
     while (await this.store.getVersion(docId, n)) n++;
-    const { frozen, fingerprint: print } = picked(() => freezeDoc(doc, answers, n, change));
+    const { frozen, fingerprint: print } = picked(() => freezeDoc(doc, answers, n, change, state.stepPayments));
+    await this.checkPaymentHistory(state, frozen);
     // A form is signed on its own pages: bake any sender-filled text/checkmarks into the frozen version PDF.
     const pdf = frozen.form
       ? frozen.form.fills?.length
@@ -1287,6 +1298,21 @@ export class SigningService {
     return state.version;
   }
 
+  // A payment can arrive between review and the final signature. The original
+  // agreement remains payable until the change has actually been signed.
+  private async checkPaymentHistory(state: DocState, frozen: FrozenDoc) {
+    const { docId } = state;
+    const { change } = frozen;
+    if (change && (state.stepPayments.length || state.invoices.length)) {
+      const prior = await this.version(docId, change.since);
+      if (prior.currency !== frozen.currency)
+        throw new YesdocError("paid_currency", "Keep the currency of the original payments and invoices.");
+      const ids = new Set(frozen.parts.flatMap(part => part.kind === "schedule" ? part.steps.filter(s => s.cents !== undefined).map(s => s.id) : []));
+      if (state.stepPayments.some(p => !ids.has(p.step)))
+        throw new YesdocError("paid_step", "Keep each payment step with a receipt on the revised agreement.");
+    }
+  }
+
   /** Seals version N with one more signature,
    * and appends "signature" or "signed" on top of the head that was read. */
   private async sealSignature(
@@ -1298,6 +1324,7 @@ export class SigningService {
     now: Date,
   ): Promise<{ n: number; sealed: string; waiting: { id: string; name: string }[]; nextUp: { id: string; name: string; email: string }[]; signer: { id: string; email: string } }> {
     const docId = state.docId;
+    await this.checkPaymentHistory(state, frozen);
     const { typedName, mark, fields, proof } = sig;
     const shown = await this.blob(version.pdf);
     const shownPages = (await PDFDocument.load(shown, { updateMetadata: false })).getPageCount();

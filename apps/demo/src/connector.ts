@@ -644,10 +644,12 @@ export function createConnector(options: ConnectorOptions) {
   }
 
   /** A draft as the assistant reads it back: where it stands, what is missing, and what the person tried on the page. */
-  function draftSaid(draft: Draft, lead: string, withDocument = false): ToolResult {
+  async function draftSaid(draft: Draft, lead: string, withDocument = false): Promise<ToolResult> {
     const shape = draftShape(draft.input, { date: today() });
-    const { shown, todo } = previewDoc(shape.doc);
-    const tried = previewDoc(shape.doc, draft.answers);
+    if (draft.revises) await theirs(draft.revises.docId, draft.owner);
+    const payments = draft.revises ? (await service.state(draft.revises.docId)).stepPayments : [];
+    const { shown, todo } = previewDoc(shape.doc, {}, 1, payments);
+    const tried = previewDoc(shape.doc, draft.answers, 1, payments);
     const picked = Object.values(draft.answers).some((one) => one && Object.keys(one).length);
     const cash = (cents: number) => money(cents, shape.doc.currency);
     const priced = shape.doc.parts.some((part) => part.kind === "lines");
@@ -703,7 +705,7 @@ export function createConnector(options: ConnectorOptions) {
     const kept = await keep({ owner, kind, docId, baseRev: state.rev, input: got.input, note: note || noteOf(changed) }, stableId);
     if ("content" in kept) return kept;
     if (!(await linkDraft(from, kept))) return refused("The draft changed. Read it again before sending.");
-    const { shown, todo } = previewDoc(got.doc);
+    const { shown, todo } = previewDoc(got.doc, {}, 1, state.stepPayments);
     const what = kind === "change" ? "change order" : state.change ? `revision of change order ${state.change.k}` : "revision";
     return said(
       [
@@ -1003,8 +1005,8 @@ export function createConnector(options: ConnectorOptions) {
         if (!(await drafts.save(draft.rev, next))) return refused("The draft changed while these moves were made. Call read_draft, then send them again.");
         // On a call: what changed and what it now comes to, worked out here, for the agent to say as written.
         const at = { date: today() };
-        const say = next.lit.length ? sayBuilt(draftShape(draft.input, at).doc, draftShape(got.draft, at).doc) : "";
-        const done = draftSaid(next, next.lit.length ? `Edited.${say ? ` If you are talking out loud, say this as written rather than working out the numbers yourself: ${say}` : ""}` : "Edited, though nothing a reader sees is different.");
+        const say = next.lit.length ? sayBuilt(draftShape(draft.input, at).doc, draftShape(got.draft, at).doc, [], Boolean(draft.revises)) : "";
+        const done = await draftSaid(next, next.lit.length ? `Edited.${say ? ` If you are talking out loud, say this as written rather than working out the numbers yourself: ${say}` : ""}` : "Edited, though nothing a reader sees is different.");
         return say ? { ...done, structuredContent: { ...done.structuredContent, say } } : done;
       }
       case "read_draft":
@@ -1034,7 +1036,7 @@ export function createConnector(options: ConnectorOptions) {
           : "";
         const exactSay = sketch.exact ? ` The cancelling terms (${sketch.exact.join("; ")}) are left to write out exactly.` : "";
         if (!moves.length) {
-          const done = draftSaid(draft, `Nothing new to add from those words${unsure.length ? `; it may be asking for ${unsure.map((one) => one.says.toLowerCase()).join(", ")}, so ask them` : ""}. Carry on with edit_draft.${exactly}${notInItTold}`);
+          const done = await draftSaid(draft, `Nothing new to add from those words${unsure.length ? `; it may be asking for ${unsure.map((one) => one.says.toLowerCase()).join(", ")}, so ask them` : ""}. Carry on with edit_draft.${exactly}${notInItTold}`);
           return { ...done, structuredContent: { ...done.structuredContent, heard } };
         }
         const got = applyMoves(draft.input, moves);
@@ -1042,9 +1044,9 @@ export function createConnector(options: ConnectorOptions) {
         const next: Draft = { ...draft, rev: draft.rev + 1, input: got.draft, lit: litBetween(draft.input, got.draft), at: draft.at };
         if (!(await drafts.save(draft.rev, next))) return refused("The draft changed while those words were read. Call it again.");
         const at = { date: today() };
-        const built = sayBuilt(draftShape(draft.input, at).doc, draftShape(got.draft, at).doc);
+        const built = sayBuilt(draftShape(draft.input, at).doc, draftShape(got.draft, at).doc, [], Boolean(draft.revises));
         const say = ((built ?? "") + taxSay + exactSay + notInItSay).trim();
-        const done = draftSaid(next, `Added from their words: ${keys.join(", ")}. Anything with an open slot still needs its number or wording from edit_draft; \`document\` has the ids.${exactly}${notInItTold}${say ? ` If you are talking out loud, say this as written: ${say}` : ""}`, true);
+        const done = await draftSaid(next, `Added from their words: ${keys.join(", ")}. Anything with an open slot still needs its number or wording from edit_draft; \`document\` has the ids.${exactly}${notInItTold}${say ? ` If you are talking out loud, say this as written: ${say}` : ""}`, true);
         return { ...done, structuredContent: { ...done.structuredContent, say, heard } };
       }
       case "send_document": {
@@ -1194,7 +1196,7 @@ export function createConnector(options: ConnectorOptions) {
         const kind = state.status === "signed" && !state.change ? "change" : "revise";
         const kept = await keep({ owner, kind, docId, baseRev: state.rev, input: got.input, note });
         if ("content" in kept) return kept;
-        const { shown, todo } = previewDoc(got.doc);
+        const { shown, todo } = previewDoc(got.doc, {}, 1, state.stepPayments);
         const what = kind === "change" ? "change order" : state.change ? `revision of change order ${state.change.k}` : "revision";
         return said(
           [
