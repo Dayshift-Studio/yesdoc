@@ -42,6 +42,10 @@ const checks = [
   [imagePath, (body, headers) => headers.get("content-type")?.startsWith("image/png") && image.equals(body), true],
   ["/static/sample.pdf", (body, headers) => headers.get("content-type")?.startsWith("application/pdf") && sample.equals(body), true],
 ];
+// Exercise the hosted database with a synthetic, never-issued fingerprint.
+// The compiled loopback smoke test intentionally has no database connection.
+if (!demo) checks.push([`/check/lookup?sha256=${"0".repeat(64)}`, (text, headers) =>
+  headers.get("content-type")?.startsWith("application/json") && JSON.parse(text).found === false]);
 if (!demo) for (const plan of ["solo", "business"]) {
   checks.push([`/pilot?plan=${plan}`, (text, headers) => text.includes(`action="/pilot?plan=${plan}"`) &&
     text.includes('name="email"') && headers.get("cache-control")?.includes("no-store")]);

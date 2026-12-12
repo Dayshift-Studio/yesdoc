@@ -1,15 +1,21 @@
 name: Public availability
+run-name: ${{ inputs.alert_drill && 'Notification drill (intentional failure, no outage)' || 'Public availability' }}
 on:
   workflow_dispatch:
+    inputs:
+      alert_drill:
+        type: boolean
+        description: Exercise failure notifications against a closed loopback port only
+        default: false
   schedule:
     - cron: '7,22,37,52 * * * *'
 permissions:
   contents: read
 jobs:
   public:
-    if: vars.YESDOC_MONITOR_URL != ''
+    if: github.repository == 'Dayshift-Studio/yesdoc' || vars.YESDOC_MONITOR_URL != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,5 +25,5 @@ jobs:
           node-version: 22
       - name: Check the public site and agreement example
         env:
-          ORIGIN: ${{ vars.YESDOC_MONITOR_URL }}
+          ORIGIN: ${{ inputs.alert_drill && 'http://127.0.0.1:1' || vars.YESDOC_MONITOR_URL }}
         run: node tools/check-public.mjs "$ORIGIN"

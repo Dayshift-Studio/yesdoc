@@ -48,7 +48,11 @@ npm run check:public -- https://yesdoc.app
 
 Run from the repository root at the deployed revision. The checks use public GET requests and compare the live sample PDF and share image with local files. Production checks also expect both pilot forms, a support email and no demo banner. The checks do not send email, create an account or exercise a real signature.
 
-For scheduled checks, verify the default branch contains [the workflow](../.github/workflows/public-check.yml), [the checker](../tools/check-public.mjs) and matching assets. Set the repository variable `YESDOC_MONITOR_URL` to the approved public origin. Confirm a scheduled run completes and a controlled failure reaches the named operator. The schedule requests a run every 15 minutes. Record the last verified run and who covers failures.
+For scheduled checks, verify the default branch contains [the workflow](../.github/workflows/public-check.yml), [the checker](../tools/check-public.mjs) and matching assets. Set the repository variable `YESDOC_MONITOR_URL` to the approved public origin. The production check exercises the seal index with a synthetic all-zero hash. This catches a broken database connection even if the homepage loads. The compiled local test uses a disconnected store and skips that lookup.
+
+1. Request a normal run from Actions. Confirm the public job actually ran and every check passed. Confirm a separate scheduled run. The schedule requests a run every 15 minutes. Investigate silence lasting 90 minutes, disabled workflows and skipped jobs.
+2. Confirm the on-call operator has GitHub Actions failure notifications enabled. To rehearse, run the workflow manually with `alert_drill` checked. Only that run targets a closed loopback port and fails intentionally. Leave the production variable alone. Confirm the operator received the drill notification and record the channel, time and run link privately. A failed job alone does not establish delivery.
+3. Immediately dispatch a normal run to confirm recovery. Monitor scheduling independently of the workflow. During an incident check the failed routes and public origin first. Never post request bodies, emails, private links or credentials in the public repository.
 
 During an intentional pilot pause, expect the pricing and pilot form checks to fail. Keep checking every other route and confirm the expected failures clear when registration resumes. Never use `--demo` against production.
 
@@ -87,6 +91,16 @@ Use one source per invocation. The cloud command uses the existing operator envi
 - Historical agreements without delivery metadata and links shared manually have unknown delivery status. No backfill is inferred. The app records no comparison text, chat content, email bodies or reader identity in this delivery record.
 
 ## Restore drill
+
+Run `node --no-warnings --test apps/cloud/test/restore-drill.test.ts` for the fictional disk rehearsal. It checks two owners, the pilot register, issuer, agreement, deposit receipt and intentionally damaged copies.
+
+For a hosted backup, create a restricted directory outside the checkout on a trusted machine. Set a private file creation mask (`umask 077`). From `apps/cloud`, confirm the target with `../../node_modules/.bin/convex function-spec --prod`. Export with `../../node_modules/.bin/convex export --prod --include-file-storage --path "$PRIVATE_DIR/snapshot.zip"`. For a historical backup use an approved existing ZIP. With the matching code and dependencies installed, run from the repository root:
+
+```sh
+python3 -B tools/rehearse-convex.py "$PRIVATE_DIR/snapshot.zip" --backend "$CONVEX_LOCAL_BACKEND"
+```
+
+Supply a trusted absolute path to the Convex local backend executable. The helper starts a new loopback deployment without production settings, imports once, re-exports, compares every row and attachment, verifies blob hashes and the pilot register, then runs the agreement report. It discards the scratch deployment. The original ZIP remains private to the operator. Remove the temporary download after confirming protected backup coverage. Never import into the live service or a shared development environment. The test does not recover the production signing key or third-party configuration.
 
 1. In the source environment, record snapshot time, expected agreement and sealed-file counts, pilot and waitlist counts, and a known synthetic document’s version, certificate fingerprint and receipt digest in a restricted recovery log. Keep key recovery separate from data recovery.
 2. For the hosted service, restore a full backup to an isolated Convex deployment. Check the target deployment name and disable outbound mail, payment integrations and signing. For a disk host, restore a consistent SQLite online backup and the original protected key material into a separate environment. Never let a fresh key be silently generated during a restore.
