@@ -441,13 +441,13 @@ export function createReaderNotes(options: ReaderNotesOptions) {
             },
           }
         : {}),
-      ...(state.asks.length
+      ...(state.asks.some((a) => !a.signerId)
         ? {
-            yourPersonAsked: state.asks.map((ask) => ({
+            yourPersonAsked: state.asks.filter((a) => !a.signerId).map((ask) => ({
               text: ask.text,
               ...(ask.about ? { about: ask.about } : {}),
               at: ask.at,
-              answer: !ask.answered ? "waiting" : ask.answered.how === "replied" ? { replied: ask.answered.note } : { madeInRevision: ask.answered.rev },
+              answer: !ask.answered ? "waiting" : ask.answered.how === "replied" ? { replied: ask.answered.note } : "rev" in ask.answered ? { madeInRevision: ask.answered.rev } : ask.answered.how,
             })),
           }
         : {}),
@@ -637,7 +637,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
     try {
       const { r } = await service.ask(docId, { text, ...(about ? { about } : {}), ...(change ? { wanted: change } : {}) });
       await options.asked?.(docId, r);
-      const open = (await service.state(docId)).asks.filter((ask) => !ask.answered).length;
+      const open = (await service.state(docId)).asks.filter((ask) => !ask.signerId && !ask.answered).length;
       return { r, to: doc.from.name, withChange: Boolean(change), open };
     } catch (problem) {
       if (!(problem instanceof YesdocError) || problem.code === "not_found") throw problem;

@@ -1382,3 +1382,25 @@ details.assistant.fallback[open] > summary { margin-bottom: .6rem; }
   vertical-align: middle;
 }
 .due-details summary { cursor: pointer; color: var(--soft); font-size: .92rem; padding: .5rem 0; }
+
+/* A signer can request a decision at the same point where they sign. */
+.request-panel, .request-history, .request-confirm { font-family: var(--sans); overflow-wrap: anywhere; }
+.request-panel { margin: .9rem 0 1rem; scroll-margin: 2rem; }
+.request-panel summary, .request-history summary { cursor: pointer; padding: .65rem 0; color: var(--soft); font-size: .94rem; }
+.request-panel summary:hover, .request-panel details[open] summary { color: var(--ink); }
+.request-panel .ask-new form, .request-wait, .request-answer {
+  background: var(--paper, white); border: 1px solid var(--line); border-radius: 14px; padding: clamp(.95rem, 3vw, 1.5rem);
+}
+.request-panel .ask-new form { display: grid; gap: .85rem; margin: 0; }
+.request-panel .field, .request-panel .hint { margin: 0; }
+.request-panel .field, .request-panel select, .request-panel textarea { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; }
+.request-panel button { justify-self: start; }
+.request-wait, .request-answer { margin: .7rem 0; background: #fcfaf3; }
+.request-panel blockquote, .request-confirm blockquote { margin: 1rem 0; padding: .1rem 1rem; border-left: 3px solid #dfb632; }
+.request-panel blockquote p, .request-confirm blockquote p { margin: .3rem 0; }
+.request-answer p:last-child, .request-wait p:last-child { margin-bottom: 0; }
+.request-confirm input[name=code] { max-width: 14rem; letter-spacing: .28em; font-variant-numeric: tabular-nums; }
+.request-panel .hint a { display: inline-block; margin-right: .5rem; }
+@media print { .request-panel, .request-history { display: none; } }
+
+.paper:has(> .request-panel) #picks .next { margin-bottom: 0; }

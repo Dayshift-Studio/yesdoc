@@ -80,12 +80,105 @@ async function start(t: { after(fn: () => unknown): void }) {
 const doc = (): DocInput => sampleDoc("2026-12-01");
 const htmlOf = async (response: Response) => (await response.text()).replace(/\s+/g, " ");
 
+test("a change request needs its own code and only its verified signer can withdraw it", async (t) => {
+  const { send, browser, sender, service, lastCode, mailer } = await start(t);
+  const id = await send(doc());
+  const sam = browser(), guest = browser();
+  const path = `/d/${id}/request`;
+  const fields = { rev: "1", signer: "s1", text: "Use Saturday and include the garage", about: "photos" };
+  const verify = await sam.post(path, fields);
+  assert.equal(verify.status, 200);
+  const challenge = /name="challenge" value="([^"]+)"/.exec(await verify.text())![1]!;
+  const code = lastCode();
+  assert.equal(mailer.sent.at(-1)!.to, "sam@example.com");
+  assert.equal((await service.state(id)).asks.length, 0);
+  assert.equal((await sam.post(path, { ...fields, challenge, code, text: "Wrong text" })).status, 400);
+  assert.equal((await sam.post(path, { ...fields, challenge, code })).status, 303);
+  assert.equal((await service.state(id)).asks[0]?.signerId, "s1");
+  assert.equal((await guest.post(path, { ...fields, challenge, code })).status, 400);
+  const waiting = await htmlOf(await sam.get(`/d/${id}`));
+  assert.match(waiting, /Waiting for an update/);
+  assert.doesNotMatch(waiting, />Continue to sign</);
+  assert.match(waiting, /Use Saturday and include the garage/);
+  assert.doesNotMatch(await htmlOf(await guest.get(`/d/${id}?as=s1`)), /Use Saturday and include the garage/);
+  assert.doesNotMatch(await htmlOf(await guest.get(`/d/${id}/record.json`)), /Use Saturday and include the garage/);
+  const deal = await htmlOf(await sender.get(`/business/d/${id}`));
+  assert.match(deal, /action="\/business\/build"[^>]*>[^]*?name="ask" value="1"[^]*?>Prepare revision/);
+  const open = () => sender.post("/business/build", { from: id, ask: "1" });
+  const draft = await open();
+  assert.equal(draft.status, 303);
+  const editor = draft.headers.get("location")!;
+  assert.match(await htmlOf(await sender.get(editor)), /Use Saturday and include the garage/);
+  assert.match(await htmlOf(await sender.get(`/business/d/${id}/revise?form=1&ask=1`)), /Use Saturday and include the garage/);
+  assert.equal((await service.state(id)).rev, 1);
+  const withdraw = { rev: "1", signer: "s1", withdraw: "1" };
+  const other = await guest.post(path, withdraw);
+  assert.equal(other.status, 200);
+  assert.match(await other.text(), /verification code/i);
+  assert.equal((await service.state(id)).asks[0]?.answered, undefined);
+  assert.equal((await sam.post(path, withdraw)).status, 303);
+  assert.equal((await service.state(id)).asks[0]?.answered?.how, "withdrawn");
+  assert.equal((await open()).status, 409);
+  assert.doesNotMatch(await htmlOf(await sender.get(editor)), /Use Saturday and include the garage/);
+  assert.match(await htmlOf(await sam.get(`/d/${id}`)), />Continue to sign</);
+  assert.equal((await sender.post(`/business/d/${id}/ask/1/decline`, { rev: "1" })).status, 400);
+});
+
+test("the signer sees a reviewed revision on the original link without publishing the private request", async (t) => {
+  const { service, send, browser, sender, lastCode, tool } = await start(t);
+  const id = await send(doc());
+  const reader = browser();
+  const link = `/d/${id}`;
+  const wanted = (await tool("read_agreement", { link })).structuredContent.agreement.document;
+  wanted.parts.find((p: any) => p.id === "marketing").items.find((item: any) => item.id === "photos").unitCents = 30000;
+  const text = "Could you match my other quote?";
+  const written = await tool("write_out_change", { link, text, wanted });
+  const digest = new URL(written.structuredContent.link).searchParams.get("wanted")!;
+  const fields = { signer: "s1", rev: "1", wanted: digest, text };
+  const verification = await reader.post(link + "/request", fields);
+  const challenge = /name="challenge" value="([^"]+)"/.exec(await verification.text())![1]!;
+  assert.equal((await reader.post(link + "/request", { ...fields, challenge, code: lastCode() })).status, 303);
+  const review = await htmlOf(await sender.get(`/business/d/${id}`));
+  assert.match(review, /Review &amp; approve/);
+  assert.match(review, /is now \$300\.00, was \$450\.00/);
+  const accept = (rev: string) => sender.post(`/business/d/${id}/ask/1/accept`, { rev });
+  assert.equal((await accept("2")).status, 400);
+  assert.equal((await service.state(id)).rev, 1);
+  assert.equal((await accept("1")).status, 303);
+  assert.equal((await service.state(id)).asks[0]?.answered?.how, "revised");
+  assert.match(await htmlOf(await reader.get(link)), /Review the revised terms/);
+  assert.doesNotMatch(await htmlOf(await browser().get(link)), /match my other quote/);
+  assert.equal((await accept("1")).status, 400);
+});
+
+test("a signer waiting on a change cannot hide a second signer's code on a shared device", async (t) => {
+  const { send, browser, lastCode, service, sender } = await start(t);
+  const proposal = doc();
+  proposal.signers.push({ id: "s2", name: "Chris", email: "chris@example.com" });
+  const id = await send(proposal);
+  const reader = browser();
+  const path = `/d/${id}`;
+  const fields = { rev: "1", signer: "s1", text: "Move the start to Saturday." };
+  const verify = await reader.post(path + "/request", fields);
+  const challenge = /name="challenge" value="([^"]+)"/.exec(await verify.text())![1]!;
+  assert.equal((await reader.post(path + "/request", { ...fields, challenge, code: lastCode() })).status, 303);
+  await service.freeze(id, 1, { group: { Package: "pkg-premium" }, choice: { "open-house": "no" }, field: { "list-date": "2026-12-10", keys: 2 }, ack: { "ack-costs": true } });
+  const code = await reader.post(path + "/code", { signer: "s2", n: "1" });
+  const page = await htmlOf(await reader.get(code.headers.get("location")!));
+  assert.match(page, /id="sign-form"/);
+  assert.doesNotMatch(page, /Move the start to Saturday/);
+  assert.equal((await sender.post(`/business/d/${id}/ask/1/decline`, { rev: "1" })).status, 303);
+  const changed = { ...proposal, title: "Listing and photos" };
+  await service.revise(id, changed, "Revised title");
+  assert.doesNotMatch(await htmlOf(await reader.get(path)), /declined the change|The terms are unchanged/);
+});
+
 test("the reader asks in words; the business replies, and the reader sees the answer", async (t) => {
   const { send, browser, sender, mailer } = await start(t);
   const id = await send(doc());
   const reader = browser();
   const page = await htmlOf(await reader.get(`/d/${id}`));
-  assert.match(page, /Want something different\? Ask Dana/);
+  assert.match(page, /<summary>Request a change<\/summary>/);
 
   const empty = await reader.post(`/d/${id}/ask`, { text: " " });
   assert.equal(empty.status, 400);

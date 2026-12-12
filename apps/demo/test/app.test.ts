@@ -2816,9 +2816,9 @@ test("the person's own agent works on what was sent to them, and answers beside 
   // Nobody signed in, or the signer with no agent yet: one button to connect theirs.
   const open = await (await get(`/d/${id}`)).text();
   assert.match(open, /href="\/connect\?doc=[\w-]{22}"[^>]*>.*Connect your AI/s);
-  // Asking needs no AI: every part says what its + does, and can go to the sender.
-  assert.match(open, /<span class="ask-say">Ask about this<\/span>/);
-  assert.match(open, /value="sender:[\w-]+"[^>]*><span>Ask /);
+  // One request covers multiple changes. Only the private agent can take inline questions.
+  assert.equal(open.split("<summary>Request a change</summary>").length - 1, 1);
+  assert.doesNotMatch(open, /value="sender:|class="ask-theirs"/);
   const sam = await signInAs(signer);
   assert.match(await (await fetch(`${base}/d/${id}`, { headers: { cookie: sam } })).text(), /Connect your AI/);
   // The connect page gives the connector's address and the routine to ask for.

@@ -66,7 +66,8 @@ export function byWords(by: RecordActor | undefined, names: { business: string; 
 }
 
 /** Builds the record from the log. `readDoc` reads a kept draft by its hash. */
-export async function recordOf(docId: string, lines: LogLine[], check: LogCheck, readDoc: (sha: string) => Promise<Doc>): Promise<AgreementRecord> {
+export async function recordOf(docId: string, lines: LogLine[], check: LogCheck, readDoc: (sha: string) => Promise<Doc>, audience: "full" | "shared" = "full"): Promise<AgreementRecord> {
+  const privateRequests = new Set<number>();
   const entries: RecordEntry[] = [];
   const revs = new Map<number, string>();
   let inForce: string | undefined;
@@ -81,6 +82,19 @@ export async function recordOf(docId: string, lines: LogLine[], check: LogCheck,
     const base = { seq: line.seq, at: line.at, kind: line.kind, ...(by ? { by } : {}) };
     const num = (key: string) => (typeof d[key] === "number" ? (d[key] as number) : undefined);
     const text = (key: string) => (typeof d[key] === "string" ? (d[key] as string) : "");
+    // The shared audit trail contains the decision, not the signer's private
+    // explanation or an unaccepted proposal. The original log remains intact.
+    if (audience === "shared" && typeof d.r === "number") {
+      if (line.kind === "asked" && d.signerId) privateRequests.add(d.r);
+      if (privateRequests.has(d.r) && ["asked", "ask.declined", "ask.replied"].includes(line.kind)) {
+        const outcome = line.kind === "asked" ? "submitted" : line.kind === "ask.declined" ? "declined" : "answered";
+        entries.push({ ...base, says: `Change request ${d.r} ${outcome}.` });
+        continue;
+      }
+    }
+    const closed = Array.isArray(d.supersedes) && d.supersedes.length
+      ? `${/[.?!]$/.test(text("note")) ? "" : "."} Superseded change ${d.supersedes.length === 1 ? "request" : "requests"} ${d.supersedes.join(", ")}.`
+      : "";
     switch (line.kind) {
       case "sent":
         revs.set(1, text("draft"));
@@ -91,24 +105,33 @@ export async function recordOf(docId: string, lines: LogLine[], check: LogCheck,
         const before = inForce;
         inForce = text("draft");
         revs.set(num("rev")!, inForce);
-        entries.push({ ...base, rev: num("rev"), says: `Revised to revision ${num("rev")}${d.answers ? `, as asked in ask ${d.answers}` : ""}: ${text("note")}`, changes: await diff(before, inForce) });
+        entries.push({ ...base, rev: num("rev"), says: `Revised to revision ${num("rev")}${d.answers ? `, as asked in ask ${d.answers}` : ""}: ${text("note")}${closed}`, changes: await diff(before, inForce) });
         break;
       }
       case "change.proposed": {
         inForce = text("draft");
         revs.set(num("rev")!, inForce);
-        entries.push({ ...base, rev: num("rev"), says: `Change order ${num("k")} proposed${d.answers ? `, as asked in ask ${d.answers}` : ""}: ${text("note")}`, changes: await diff(signedDraft, inForce) });
+        entries.push({ ...base, rev: num("rev"), says: `Change order ${num("k")} proposed${d.answers ? `, as asked in ask ${d.answers}` : ""}: ${text("note")}${closed}`, changes: await diff(signedDraft, inForce) });
         break;
       }
       case "change.withdrawn":
         inForce = signedDraft;
-        entries.push({ ...base, says: `Change order ${num("k")} withdrawn; the signed version stands` });
+        entries.push({ ...base, says: `Change order ${num("k")} withdrawn. The signed version stands${closed}` });
+        break;
+      case "request.code":
+        entries.push({ ...base, says: "A verification code was requested for a change request." });
         break;
       case "asked": {
         const wanted = text("draft");
         entries.push({ ...base, rev: num("rev"), says: `Asked for a change (ask ${num("r")}): ${text("text")}`, ...(wanted ? { changes: await diff(revs.get(num("rev")!) ?? inForce, wanted) } : {}) });
         break;
       }
+      case "ask.withdrawn":
+        entries.push({ ...base, says: `Change request ${num("r")} withdrawn by the requester.` });
+        break;
+      case "ask.declined":
+        entries.push({ ...base, says: `Change request ${num("r")} declined. ${text("note")}` });
+        break;
       case "ask.replied":
         entries.push({ ...base, says: `Answered ask ${num("r")}: ${text("note")}` });
         break;

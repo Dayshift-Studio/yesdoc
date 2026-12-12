@@ -53,9 +53,10 @@
 // would have it. Only the business can make the change.
 //
 //   ask            "asked"             the reader asks for change r
+//   withdrawAsk    "ask.withdrawn"     that signer takes the request back
 //   acceptAsk      "revised" or "change.proposed", carrying `answers: r`
-//   replyToAsk     "ask.replied"       the business answers in words instead:
-//                                      no, or what it did about it
+//   replyToAsk     "ask.replied"       the business answers in words instead
+//                  "ask.declined"      the business explicitly declines
 //
 // A signed schedule is followed on the same link. Payment steps are settled
 // by the money on them; any other step is done when the business says so.
@@ -72,6 +73,7 @@
 // host's call; the service does not check it.
 
 import { randomBytes, X509Certificate } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 
 import { PDFDocument } from "pdf-lib";
 import { verifyPdf, type Status } from "@yesdoc/verify";
@@ -110,6 +112,8 @@ import { LogConflict, type Challenge, type EventRecord, type LogLine, type Store
 export type DocInput = Omit<Doc, "id">;
 /** A proposal in the older shape. It is turned into parts when it is sent. */
 export type DraftInput = Omit<Draft, "id">;
+/** The review link commits to both the proposed wording and the version it edits. */
+type KeptRequest = { baseRev: number; wanted: Doc };
 
 /** A step that can't go ahead, with a code an agent can act on and a
  * sentence a person can read. */
@@ -171,14 +175,19 @@ export type Ask = {
   r: number;
   at: string;
   text: string;
+  /** Only set when the host verified the requester as this signer. */
+  signerId?: string;
   /** The id of the part or line it is about. */
   about?: string;
   /** The document as the reader would have it, kept as a blob. */
   draft?: string;
   /** The revision it was asked against. */
   rev: number;
-  /** How the business answered: by a revision or change order, or no. */
-  answered?: { at: string; how: "revised" | "proposed"; rev: number } | { at: string; how: "replied"; note: string };
+  /** A different revision supersedes the request without claiming it was granted. */
+  answered?:
+    | { at: string; how: "revised" | "proposed" | "superseded"; rev: number }
+    | { at: string; how: "replied" | "declined"; note: string }
+    | { at: string; how: "withdrawn" };
 };
 
 /** One signer's signature on a version that has several. */
@@ -195,7 +204,7 @@ export type Signature = {
   fields?: Record<string, string | boolean>;
 };
 
-/** At most this many asks can wait for an answer at once. */
+/** Limit for requests left by readers who have not verified a signing identity. */
 export const OPEN_ASKS = 5;
 
 export type DocState = {
@@ -235,6 +244,17 @@ export type DocState = {
   stepPayments: StepPayment[];
   head: LogLine;
 };
+
+/** A reader with only the shared link can never pause another person's signature. */
+export function pendingSignerAsk(state: Pick<DocState, "asks">, signerId: string): Ask | undefined {
+  if (!signerId) return undefined;
+  return state.asks.find((ask) => ask.signerId === signerId && !ask.answered);
+}
+
+function checkPendingAsk(state: DocState, signerId: string) {
+  const ask = pendingSignerAsk(state, signerId);
+  if (ask) throw new YesdocError("ask_pending", "Your change request is waiting for a response. Wait for a reply or withdraw the request before signing.", { r: ask.r });
+}
 
 export type CodeRequest = {
   challengeId: string;
@@ -380,7 +400,7 @@ export class SigningService {
   /** The business sends a new revision before signing. A version frozen
    * from the old revision is thrown away: the signer starts again. */
   async revise(docId: string, input: DocInput | DraftInput, note: string, answering?: number, expectedRev?: number, proposalId?: string): Promise<{ rev: number }> {
-    if (typeof note !== "string" || !note.trim())
+    if (typeof note !== "string" || !unhide(note).trim())
       throw new YesdocError("note_needed", "Say in a line what changed, so the signer knows why there is a new revision.");
     const state = await this.state(docId);
     checkBaseRevision(state, expectedRev);
@@ -396,7 +416,7 @@ export class SigningService {
       draft,
       note: unhide(note).trim(),
       ...(state.version ? { discards: state.version.n } : {}),
-      ...openAsk(state, answering),
+      ...await this.requestChanges(state, draft, answering),
       ...(proposalId ? { proposalId } : {}),
     });
     return { rev };
@@ -405,7 +425,7 @@ export class SigningService {
   /** The business proposes a change to a signed document. The signed
    * version stands until the signer signs the change. */
   async proposeChange(docId: string, input: DocInput | DraftInput, note: string, answering?: number, expectedRev?: number, proposalId?: string): Promise<{ k: number; rev: number }> {
-    if (typeof note !== "string" || !note.trim())
+    if (typeof note !== "string" || !unhide(note).trim())
       throw new YesdocError("note_needed", "Say in a line what the change is for, so the signer knows why they are asked to sign again.");
     const state = await this.state(docId);
     checkBaseRevision(state, expectedRev);
@@ -415,26 +435,41 @@ export class SigningService {
     if (draft === state.signed.draft) throw new YesdocError("unchanged", "This is the same as the signed agreement.");
     const k = state.changes + 1;
     const rev = state.lastRev + 1;
-    await this.append(state, "change.proposed", { k, rev, draft, note: unhide(note).trim(), changes: state.signed.n, ...openAsk(state, answering), ...(proposalId ? { proposalId } : {}) });
+    await this.append(state, "change.proposed", { k, rev, draft, note: unhide(note).trim(), changes: state.signed.n, ...await this.requestChanges(state, draft, answering), ...(proposalId ? { proposalId } : {}) });
     return { k, rev };
   }
 
   /** The reader asks the business for a change, in words, optionally with
    * the document as they would have it. Answers the reader can give on the
-   * page are not asks: the host should apply those instead (see `room`). */
-  async ask(docId: string, input: { text: string; about?: string; wanted?: Doc | string }): Promise<{ r: number }> {
+   * page are not asks: the host should apply those instead (see `room`).
+   * Supply signerId only after the host verifies this signer's identity. */
+  async ask(docId: string, input: { text: string; about?: string; wanted?: Doc | string; signerId?: string; baseRev?: number }): Promise<{ r: number }> {
     const text = typeof input?.text === "string" ? unhide(input.text).replace(/\r\n/g, "\n").trim() : "";
     if (!text) throw new YesdocError("ask_empty", "Say in words what you would like changed.");
     if (text.length > 2000) throw new YesdocError("ask_long", "An ask is up to 2,000 characters.");
     const { doc, state } = await this.doc(docId);
-    if (state.asks.filter((one) => !one.answered).length >= OPEN_ASKS)
+    checkBaseRevision(state, input.baseRev);
+    if (input.signerId !== undefined) {
+      if (!doc.signers.some((signer) => signer.id === input.signerId)) throw new YesdocError("which_signer", "This signer is not on the agreement.");
+      checkPendingAsk(state, input.signerId);
+    } else if (state.asks.filter((one) => !one.signerId && !one.answered).length >= OPEN_ASKS)
       throw new YesdocError("asks_waiting", `${OPEN_ASKS} asks are already waiting for ${doc.from.name}. Wait for an answer before asking again.`);
     const about = input.about === undefined || input.about === "" ? undefined : String(input.about);
     if (about !== undefined && !anchorIds(doc).has(about)) throw new YesdocError("ask_about", `There is no part or line "${about}" in this document.`);
-    const draft = input.wanted === undefined || input.wanted === "" ? undefined : await this.keepWanted(docId, input.wanted);
+    const draft = input.wanted === undefined || input.wanted === "" ? undefined : (await this.prepareWanted(doc, state, input.wanted)).draft;
     const r = state.asks.length + 1;
-    await this.append(state, "asked", { r, text, rev: state.rev, ...(about ? { about } : {}), ...(draft ? { draft } : {}) });
+    await this.append(state, "asked", { r, text, rev: state.rev, ...(input.signerId ? { signerId: input.signerId } : {}), ...(about ? { about } : {}), ...(draft ? { draft } : {}) });
     return { r };
+  }
+
+  /** Only the requester, verified by the host, can resume signing this way. */
+  async withdrawAsk(docId: string, r: number, signerId: string): Promise<void> {
+    const state = await this.state(docId);
+    const ask = state.asks.find((one) => one.r === r);
+    if (!ask) throw new YesdocError("not_found", `No ask ${r} on ${docId}`);
+    if (!ask.signerId || ask.signerId !== signerId) throw new YesdocError("ask_owner", "Only the signer who requested this change can withdraw it.");
+    if (ask.answered) throw new YesdocError("ask_answered", "This request is already closed.");
+    await this.append(state, "ask.withdrawn", { r, signerId });
   }
 
   /** Keeps the document as the reader would have it, without asking for it
@@ -442,27 +477,45 @@ export class SigningService {
    * the document, or the hash an earlier call returned. Returns the hash. */
   async keepWanted(docId: string, wanted: Doc | string): Promise<string> {
     const { doc, state } = await this.doc(docId);
+    return (await this.prepareWanted(doc, state, wanted)).draft;
+  }
+
+  private async prepareWanted(doc: Doc, state: DocState, wanted: Doc | string) {
+    const docId = doc.id;
     let want: Doc;
     if (typeof wanted === "string") {
-      if (!/^[0-9a-f]{64}$/.test(wanted) || !(await this.store.getBlob(wanted))) throw new YesdocError("ask_gone", "That written-out change is not here any more. Ask your assistant to write it again.");
-      want = await this.readDoc(wanted);
-      if (want.id !== docId) throw new YesdocError("ask_gone", "That written-out change is for another document.");
+      const bytes = /^[0-9a-f]{64}$/.test(wanted) ? await this.store.getBlob(wanted) : undefined;
+      const gone = new YesdocError("ask_gone", "That written-out change is not here any more. Ask your assistant to write it again.");
+      if (!bytes || sha256(bytes) !== wanted) throw gone;
+      let kept: KeptRequest | Doc;
+      try {
+        kept = JSON.parse(new TextDecoder().decode(bytes));
+      } catch {
+        throw gone;
+      }
+      if (!kept || typeof kept !== "object") throw gone;
+      want = "wanted" in kept ? kept.wanted : kept;
+      if (want?.id !== docId || !Array.isArray(want.parts)) throw gone;
+      // A legacy review link carries no base. It is safe while there has only ever been one revision.
+      if ("wanted" in kept) {
+        if (!Number.isSafeInteger(kept.baseRev)) throw gone;
+        checkBaseRevision(state, kept.baseRev);
+      } else if (state.lastRev !== 1) throw new YesdocError("revised", "Prepare a new request from the current agreement.");
     } else want = { ...wanted, id: docId };
-    // A reader can ask about the terms, not about who the document is from, to, or signed by.
-    for (const key of ["from", "to", "signers", "currency"] as const)
-      if (JSON.stringify(want[key]) !== JSON.stringify(doc[key]))
-        throw new YesdocError("ask_parties", `An ask can't change "${key}". Only the parts, the title, the date and the tax can be asked about.`);
-    const draft = await this.keepDraft(docId, want);
-    if (draft === state.draft) throw new YesdocError("unchanged", "That is the document as it already reads.");
-    return draft;
+    checkRequestScope(doc, want);
+    const checked = await this.checkedDraft(docId, want);
+    const diff = changes(doc, checked);
+    if (!diff.length) throw new YesdocError("unchanged", "That is the document as it already reads.");
+    const kept: KeptRequest = { baseRev: state.rev, wanted: checked };
+    const draft = await this.store.putBlob(new TextEncoder().encode(canonical(kept)));
+    return { draft, wanted: checked, changes: diff };
   }
 
   /** A written-out change kept by keepWanted, and what it changes. */
   async wanted(docId: string, sha: string): Promise<{ wanted: Doc; changes: Change[] }> {
-    await this.keepWanted(docId, sha);
-    const { doc } = await this.doc(docId);
-    const wanted = await this.readDoc(sha);
-    return { wanted, changes: changes(doc, wanted) };
+    const { doc, state } = await this.doc(docId);
+    const checked = await this.prepareWanted(doc, state, sha);
+    return { wanted: checked.wanted, changes: checked.changes };
   }
 
   /** The document as the reader asked for it in ask r, if they gave one. */
@@ -472,7 +525,8 @@ export class SigningService {
     if (!ask) throw new YesdocError("not_found", `No ask ${r} on ${docId}`);
     if (!ask.draft) return { ask };
     const wanted = await this.readDoc(ask.draft);
-    return { ask, wanted, changes: changes(doc, wanted) };
+    const before = ask.rev === state.rev ? doc : await this.revision(docId, ask.rev);
+    return { ask, wanted, changes: changes(before, wanted) };
   }
 
   /** The business makes the change the reader asked for, as they asked
@@ -481,23 +535,44 @@ export class SigningService {
     const { ask, wanted } = await this.asked(docId, r);
     if (ask.answered) throw new YesdocError("ask_answered", `Ask ${r} was already answered.`);
     if (!wanted) throw new YesdocError("ask_words", "This ask is in words only. Revise the document to answer it.");
-    const said = oneLine(note) ?? `Changed as you asked: ${ask.text.replace(/\s+/g, " ").slice(0, 200)}`;
+    const said = oneLine(note) ?? (ask.signerId ? "Updated in response to a signer’s request. Review the changed terms." : `Changed as you asked: ${ask.text.replace(/\s+/g, " ").slice(0, 200)}`);
     const state = await this.state(docId);
-    if (state.status === "signed") return this.proposeChange(docId, wanted, said, r);
-    if (state.change) throw new YesdocError("change_open", `Change order ${state.change.k} is waiting. Revise it instead.`);
-    return this.revise(docId, wanted, said, r);
+    checkBaseRevision(state, ask.rev);
+    if (state.status === "signed") return this.proposeChange(docId, wanted, said, r, ask.rev);
+    if (state.change && !ask.signerId) throw new YesdocError("change_open", `Change order ${state.change.k} is waiting. Revise it instead.`);
+    return this.revise(docId, wanted, said, r, ask.rev);
+  }
+
+  /** Record the revision and the requests it closes in one event, even for a manual alternative. */
+  private async requestChanges(state: DocState, draft?: string, r?: number): Promise<{ answers?: number; supersedes?: number[] }> {
+    if (r !== undefined) {
+      const ask = state.asks.find((one) => one.r === r);
+      if (!ask) throw new YesdocError("not_found", `No ask ${r} on ${state.docId}`);
+      if (ask.answered) throw new YesdocError("ask_answered", `Ask ${r} was already answered.`);
+      checkBaseRevision(state, ask.rev);
+      if (ask.draft) {
+        // Older requests may predate the current restrictions. Check them again at acceptance.
+        const wanted = await this.readDoc(ask.draft);
+        const before = await this.readDoc(state.draft);
+        checkRequestScope(before, wanted);
+        if (!changes(before, wanted).length) throw new YesdocError("unchanged", "That is the document as it already reads.");
+        if (fingerprint(wanted) !== draft) throw new YesdocError("ask_mismatch", "These terms differ from the request. Send them as a separate revision.");
+      }
+    }
+    const supersedes = state.asks.filter((ask) => ask.signerId && !ask.answered && ask.r !== r).map((ask) => ask.r);
+    return { ...(r !== undefined ? { answers: r } : {}), ...(supersedes.length ? { supersedes } : {}) };
   }
 
   /** The business answers ask r in words instead of making the change as
    * asked: no, or what it did instead. The reader sees the reply. */
-  async replyToAsk(docId: string, r: number, note: string): Promise<void> {
+  async replyToAsk(docId: string, r: number, note: string, how?: "declined"): Promise<void> {
     const reason = oneLine(note);
     if (!reason) throw new YesdocError("note_needed", "Say in a line what you did about it, or why not, so the reader knows where they stand.");
     const state = await this.state(docId);
     const ask = state.asks.find((one) => one.r === r);
     if (!ask) throw new YesdocError("not_found", `No ask ${r} on ${docId}`);
     if (ask.answered) throw new YesdocError("ask_answered", `Ask ${r} was already answered.`);
-    await this.append(state, "ask.replied", { r, note: reason });
+    await this.append(state, how === "declined" ? "ask.declined" : "ask.replied", { r, note: reason });
   }
 
   /** Where every step of the signed schedule stands today, and which is
@@ -644,7 +719,7 @@ export class SigningService {
   async withdrawChange(docId: string): Promise<void> {
     const state = await this.state(docId);
     if (!state.change) throw new YesdocError("no_change", "There is no change order waiting.");
-    await this.append(state, "change.withdrawn", { k: state.change.k, ...(state.version ? { discards: state.version.n } : {}) });
+    await this.append(state, "change.withdrawn", { k: state.change.k, ...(state.version ? { discards: state.version.n } : {}), ...await this.requestChanges(state) });
   }
 
   /** The open change order as the signer reads it: what it changes from the
@@ -870,6 +945,7 @@ export class SigningService {
         ? ready[0]
         : undefined;
     if (!signer) throw new YesdocError("which_signer", "Say who is signing.", { signers: ready.map((one) => ({ id: one.id, name: one.name })) });
+    checkPendingAsk(state, signer.id);
     if (version.signatures.some((one) => one.signer === signer.id)) throw new YesdocError("already_signed", `${signer.name} already signed this version.`);
     if (!ready.some((one) => one.id === signer.id))
       throw new YesdocError("waiting_turn", `Waiting on ${ready.map((one) => one.name).join(" and ")} to sign first.`);
@@ -934,6 +1010,7 @@ export class SigningService {
     // Validate signer-filled form fields before consuming the one-time code so a missing required field never burns the code.
     checkStoredFormText(frozen.form, version.signatures);
     const expectedSignerId = state.codeFor[input.challengeId] ?? frozen.signers[0]?.id;
+    if (expectedSignerId) checkPendingAsk(state, expectedSignerId);
     if (expectedSignerId) validateSignerFields(frozen.form, expectedSignerId, input.fields);
     const result = await this.store.consumeChallenge(input.challengeId, codeHash(input.challengeId, String(input.code ?? "")), now.getTime(), Boolean(this.store.commitEvent));
     if (!result.ok) {
@@ -1005,6 +1082,7 @@ export class SigningService {
     const pending = ready.filter((one) => one.email.trim().toLowerCase() === email);
     const signer = input.signerId ? pending.find((one) => one.id === input.signerId) : pending.length === 1 ? pending[0] : undefined;
     if (!signer) throw new YesdocError("not_confirmed", "This browser confirmed a different email. Send a code instead.");
+    checkPendingAsk(state, signer.id);
     checkStoredFormText(frozen.form, version.signatures);
     const fields = validateSignerFields(frozen.form, signer.id, input.fields);
     const day = at.toISOString().slice(0, 10);
@@ -1138,9 +1216,9 @@ export class SigningService {
 
   /** The record both sides and their agents read: every step, who took it,
    * what each revision changed, and the locked copy of what was signed. */
-  async record(docId: string): Promise<AgreementRecord> {
+  async record(docId: string, audience: "full" | "shared" = "full"): Promise<AgreementRecord> {
     const { lines, check } = await this.audit(docId);
-    return recordOf(docId, lines, check, (sha) => this.readDoc(sha));
+    return recordOf(docId, lines, check, (sha) => this.readDoc(sha), audience);
   }
 
   /** Keeps an uploaded PDF, such as a board form, to sign on its own pages.
@@ -1232,16 +1310,22 @@ export class SigningService {
     if (problems.length) throw new YesdocError("bad_draft", `${problems[0]!.at}: ${problems[0]!.problem}`, { problems });
   }
 
-  private async keepDraft(docId: string, input: DocInput | DraftInput, onPaper = false): Promise<string> {
+  private async checkedDraft(docId: string, input: DocInput | DraftInput, onPaper = false): Promise<Doc> {
     const doc = checkDoc(asDoc(input, docId));
     if (Boolean(doc.form?.signedOnPaper) !== onPaper)
       throw new YesdocError("bad_draft", onPaper ? "form.signedOnPaper: An in-person record is a form signed on paper." : "form.signedOnPaper: Only a business recording an in-person signing sets this. Leave it out.", { problems: [{ at: "form.signedOnPaper", problem: onPaper ? "Set it to true." : "Leave it out." }] });
     await this.checkForm(doc);
+    return doc;
+  }
+
+  private async keepDraft(docId: string, input: DocInput | DraftInput, onPaper = false): Promise<string> {
+    const doc = await this.checkedDraft(docId, input, onPaper);
     return this.store.putBlob(new TextEncoder().encode(canonical(doc)));
   }
 
   private async readDoc(sha: string): Promise<Doc> {
-    const kept = JSON.parse(new TextDecoder().decode(await this.blob(sha))) as Doc | Draft;
+    const kept = JSON.parse(new TextDecoder().decode(await this.blob(sha))) as Doc | Draft | KeptRequest;
+    if ("wanted" in kept) return kept.wanted;
     // Documents sent before parts were kept as proposals.
     return "parts" in kept ? kept : draftToDoc(kept);
   }
@@ -1503,6 +1587,7 @@ export function fold(docId: string, lines: LogLine[]): DocState {
           const ask = state.asks.find((one) => one.r === d.answers);
           if (ask) ask.answered = { at: line.at, how: line.kind === "revised" ? "revised" : "proposed", rev: state.rev };
         }
+        supersedeRequests(state.asks, line, state.rev);
         if (line.kind === "revised") {
           if (state.change) state.change.rev = state.rev;
           state.nodes.push({ kind: "revised", seq: line.seq, at: line.at, rev: state.rev, note: d.note as string });
@@ -1517,6 +1602,7 @@ export function fold(docId: string, lines: LogLine[]): DocState {
         if (!state.signed) throw new Error(`The log of ${docId} withdraws a change with nothing signed`);
         state.rev = state.signed.rev;
         state.draft = state.signed.draft;
+        supersedeRequests(state.asks, line, state.rev);
         state.status = "signed";
         state.version = signedVersion;
         state.change = undefined;
@@ -1540,6 +1626,7 @@ export function fold(docId: string, lines: LogLine[]): DocState {
           at: line.at,
           text: d.text as string,
           rev: d.rev as number,
+          ...(d.signerId ? { signerId: d.signerId as string } : {}),
           ...(d.about ? { about: d.about as string } : {}),
           ...(d.draft ? { draft: d.draft as string } : {}),
         });
@@ -1573,9 +1660,15 @@ export function fold(docId: string, lines: LogLine[]): DocState {
         state.nodes.push({ kind: kind === "payment" ? "step-paid" : "step-refunded", seq: line.seq, at: line.at, p: payment.p, step: payment.step, amountCents: payment.amountCents, method: payment.method, source: payment.source, ...(payment.sealed ? { sealed: payment.sealed } : {}) });
         break;
       }
+      case "ask.withdrawn": {
+        const ask = state.asks.find((one) => one.r === d.r);
+        if (ask) ask.answered = { at: line.at, how: "withdrawn" };
+        break;
+      }
+      case "ask.declined":
       case "ask.replied": {
         const ask = state.asks.find((one) => one.r === d.r);
-        if (ask) ask.answered = { at: line.at, how: "replied", note: d.note as string };
+        if (ask) ask.answered = { at: line.at, how: line.kind === "ask.declined" ? "declined" : "replied", note: d.note as string };
         break;
       }
       case "frozen":
@@ -1793,14 +1886,19 @@ function cents(value: unknown, what: string): number {
   return value;
 }
 
-/** A note of one line, or nothing. */
-/** `answers: r` for a log line, if r is an ask still waiting. */
-function openAsk(state: DocState, r: number | undefined): { answers?: number } {
-  if (r === undefined) return {};
-  const ask = state.asks.find((one) => one.r === r);
-  if (!ask) throw new YesdocError("not_found", `No ask ${r} on ${state.docId}`);
-  if (ask.answered) throw new YesdocError("ask_answered", `Ask ${r} was already answered.`);
-  return { answers: r };
+/** An assistant may propose terms. Delivery, identity and the signed form stay with the sender. */
+function checkRequestScope(doc: Doc, wanted: Doc) {
+  for (const key of ["from", "to", "signers", "currency", "cc", "brand", "expiresAt", "whoMaySign", "form"] as const)
+    if (!isDeepStrictEqual(doc[key], wanted[key]))
+      throw new YesdocError("ask_parties", `An ask can't change "${key}". Only the parts, the title, the date and the tax can be asked about.`);
+}
+
+function supersedeRequests(asks: Ask[], line: LogLine, rev: number) {
+  if (!Array.isArray(line.data.supersedes)) return;
+  for (const r of line.data.supersedes) {
+    const ask = asks.find((one) => one.r === r);
+    if (ask) ask.answered = { at: line.at, how: "superseded", rev };
+  }
 }
 
 /** The ids an ask can be about: parts, and the lines inside them. */

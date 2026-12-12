@@ -1,7 +1,7 @@
 // The page bodies. Nothing here decides anything: each function draws what
 // the handlers in app.ts hand it.
 
-import { byWords, maskEmail, methodSays, money, paidSays, settledStatus, placeKey, readyToSign, stillToSign, type RecordActor, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Mark, type Obligation, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
+import { pendingSignerAsk, byWords, maskEmail, methodSays, money, paidSays, settledStatus, placeKey, readyToSign, stillToSign, type RecordActor, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Mark, type Obligation, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
 
 import { dollars, draftFields, type Fields } from "./draft-form.ts";
 import type { Proposal } from "./proposals.ts";
@@ -913,7 +913,11 @@ export function proposedPage(options: {
 }
 
 /** What a form is for when it isn't a new document: a revision, or a change order to a signed one. */
-export type Revise = { docId: string; title: string; rev: number; change?: boolean };
+export type Revise = { docId: string; title: string; rev: number; change?: boolean; requestText?: string };
+
+const requestContext = (text?: string) => text
+  ? html`<aside class="notice info"><strong>Signer’s request</strong>${paragraphs(text)}</aside>`
+  : "";
 
 export function draftForm(options: { fields: Fields; error?: string; revise?: Revise; mails: boolean }): Html {
   const { fields, revise } = options;
@@ -926,6 +930,7 @@ export function draftForm(options: { fields: Fields; error?: string; revise?: Re
       ${revise ? "" : html`<div class="actions"><a class="button quiet" href="/business/new?form=1&amp;sample=1">Fill in a sample</a><a class="button quiet" href="/business/new?parts=sample">Write it as parts</a></div>`}
     </header>
     ${notice("error", options.error)}
+    ${requestContext(revise?.requestText)}
     ${revise?.change ? notice("info", "This document is signed. Change it below and send: the signer sees exactly what changed and signs the change. Until they do, the signed version stands.") : ""}
     <form method="post" action="${revise ? `/business/d/${revise.docId}/${revise.change ? "change" : "revise"}` : "/business/new"}" class="draft">
       ${revise ? html`<input type="hidden" name="baseRev" value="${revise.rev}">` : ""}
@@ -1020,6 +1025,7 @@ export function jsonForm(options: { json: string; note?: string; problems?: stri
         ? html`<div class="notice error" role="alert"><p>${options.problems.length === 1 ? "One thing to fix:" : `${options.problems.length} things to fix:`}</p><ul>${options.problems.map((p) => html`<li>${p}</li>`)}</ul></div>`
         : ""
     }
+    ${requestContext(revise?.requestText)}
     ${revise?.change ? notice("info", "This document is signed. Change it below and send: the signer sees exactly what changed and signs the change. Until they do, the signed version stands.") : ""}
     <form method="post" action="${revise ? `/business/d/${revise.docId}/${revise.change ? "change" : "revise"}` : "/business/new"}" class="draft">
       <section class="card">
@@ -1070,6 +1076,7 @@ export function businessDoc(options: {
   const signers = draft.signers.map((one) => one.name).join(" and ");
   const hasOrder = draft.signers.some((one) => (one.order ?? 1) > 1);
   const doneIds = new Set(state.status === "signed" ? draft.signers.map((one) => one.id) : (state.version?.signatures ?? []).map((one) => one.signer));
+  const pendingDecision = state.asks.some((a) => a.signerId && !a.answered);
   const readyIds = new Set(state.status === "signed" ? [] : readyToSign(draft.signers, state.version).map((one) => one.id));
   const nextSigners = draft.signers.filter((one) => readyIds.has(one.id));
   const smsWho = nextSigners.length ? nextSigners.map((one) => one.name.split(" ")[0]).join(" & ") : draft.to.name;
@@ -1097,8 +1104,9 @@ export function businessDoc(options: {
 
     <div class="doc-grid">
       <div class="doc-main">
+        ${pendingDecision ? options.asks : ""}
         ${options.agreement ? html`<section class="the-agreement" aria-label="${state.signed ? `The agreement as signed, version ${state.signed.n}` : "The agreement as it starts"}">${options.agreement}</section>` : ""}
-        ${options.asks ?? ""}
+        ${pendingDecision ? "" : options.asks}
         ${obligationsList(state, options.due, draft.currency, { business: true, from: draft.from.name })}
         ${
           // With payment lines in the schedule, the agreement is the invoice: money is recorded on its lines.
@@ -1382,26 +1390,20 @@ function askHere(agent: PageAgent, partId: string): Html {
           </div>`,
         )}</div>`
       : ""
-  }${mine.length ? html`<div class="ai-threads at-part">${mine.map((ask) => thread(agent.me!, ask))}</div>` : ""}<details class="ask-here">
-      <summary><span class="ask-plus" aria-hidden="true">+</span><span class="ask-say">Ask about this</span></summary>
+  }${mine.length ? html`<div class="ai-threads at-part">${mine.map((ask) => thread(agent.me!, ask))}</div>` : ""}${agent.me ? html`<details class="ask-here">
+      <summary><span class="ask-plus" aria-hidden="true">+</span><span class="ask-say">Ask your ${agent.me.name} privately</span></summary>
       ${compose(agent, partId)}
-    </details>`;
+    </details>` : ""}`;
 }
 
-/** Where the question goes is the reader's choice, and each button says who sees it. */
+/** Questions to a connected assistant stay separate from requests sent to the business. */
 function compose(agent: PageAgent, at: string): Html {
+  if (!agent.me) return html``;
   const me = agent.me;
   return html`<div class="ai-compose">
-    <textarea form="ask-here" name="q.${at}" rows="2" maxlength="400" placeholder="${at ? "Ask about this…" : "Ask about this agreement…"}" aria-label="Your question"></textarea>
+    <textarea form="ask-here" name="q.${at}" rows="2" maxlength="400" placeholder="Ask your assistant…" aria-label="Your private question"></textarea>
     <div class="ask-to">
-      ${
-        me
-          ? html`<button form="ask-here" name="to" value="agent:${at}" class="ask-mine" formnovalidate>${agentMark(me.mark, 15)}<span>Ask your ${me.name}<small>Private to you</small></span></button>`
-          : agent.connect
-            ? html`<a class="ask-mine connect" href="${agent.connect}"><span class="ai-stack" aria-hidden="true"><span>${agentMark("claude", 11)}</span><span>${agentMark("chatgpt", 10)}</span></span><span>Ask your AI<small>Connect it first</small></span></a>`
-            : ""
-      }
-      <button form="ask-here" name="to" value="sender:${at}" class="ask-theirs" formnovalidate><span>Ask ${agent.sender}<small>They see it and can answer</small></span></button>
+      <button form="ask-here" name="to" value="agent:${at}" class="ask-mine" formnovalidate>${agentMark(me.mark, 15)}<span>Ask your ${me.name}<small>Private to you</small></span></button>
     </div>
   </div>`;
 }
@@ -1565,7 +1567,7 @@ const STARTERS = [
 ];
 
 /** YesDoc's own chat beside a draft: the conversation on one side, the agreement on the other. */
-export function buildPage(o: { id: string; title?: string; chat: { role: "person" | "assistant"; text: string }[]; on: boolean; error?: string; proposalId?: string; ready: boolean; left: number; sketch?: boolean; revises?: { docId: string; title: string; signed: boolean }; usual?: { key: string; name: string; tweak?: boolean }; usuals?: UsualRow[] }): Html {
+export function buildPage(o: { id: string; title?: string; chat: { role: "person" | "assistant"; text: string }[]; on: boolean; error?: string; proposalId?: string; ready: boolean; left: number; sketch?: boolean; revises?: { docId: string; title: string; signed: boolean; requestText?: string }; usual?: { key: string; name: string; tweak?: boolean }; usuals?: UsualRow[] }): Html {
   const what = o.revises ? (o.revises.signed ? "change order" : "revision") : "agreement";
   const said = o.chat.map((one) => html`<li class="msg ${one.role === "person" ? "mine" : "theirs"}"><p>${one.text}</p></li>`);
   const status = o.usual?.tweak
@@ -1587,6 +1589,7 @@ export function buildPage(o: { id: string; title?: string; chat: { role: "person
         ${o.revises ? html`<a class="studio-from" href="/business/d/${o.revises.docId}">The sent version</a>` : o.usual && !o.usual.tweak ? html`<a class="studio-from" href="/business/usual">From your usual</a>` : ""}
       </header>
       <div class="studio-said" id="scroll">
+        ${requestContext(o.revises?.requestText)}
         ${
           o.chat.length
             ? ""
@@ -1698,8 +1701,9 @@ export function livePage(options: {
   pressed?: boolean;
   /** The reader's own assistant: what goes above the document, and its notes beside a part. Never the sender's. */
   assistant?: { panel: Html; beside: (partId: string) => Html | undefined; mark?: (partId: string, drawn: Html) => Html; open?: { claude: string; chatgpt: string } };
-  /** The reader's asks for a change, and the way to ask. */
+  /** The request sits next to the signature action, including when it is paused. */
   asks?: Html;
+  paused?: boolean;
   /** A draft an assistant is building: answers try things out here, nothing is signed, and what the last edit changed is marked. */
   draft?: { action: string; lit: Change[]; rev: number; status: Html };
   /** True when the agreement's expiresAt deadline has passed. */
@@ -1884,7 +1888,7 @@ export function livePage(options: {
   const laid = boxed.map((drawn, i) => {
     const part = doc.parts[i]!;
     // A part switched off by a "when" asks nothing, and nothing is asked about it.
-    const here = asking && part.kind !== "heading" && !("when" in part && part.when) ? askHere(asking, part.id) : undefined;
+    const here = asking && (asking.me || asking.toSender?.some((a) => a.at === part.id)) && part.kind !== "heading" && !("when" in part && part.when) ? askHere(asking, part.id) : undefined;
     const one = noted[i]
       ? html`<div class="noted" id="note-${doc.parts[i]!.id}"><div class="noted-part">${options.assistant?.mark ? options.assistant.mark(doc.parts[i]!.id, drawn) : drawn}${here ?? ""}</div>${noted[i]}</div>`
       : here
@@ -1907,7 +1911,7 @@ export function livePage(options: {
         ${hasLines(doc) ? html`<p id="change-total" data-live-output>The total you signed was <strong>${money(order.wasTotalCents, currency)}</strong>. With the change it is <strong>${money(shown.totalCents, currency)}</strong>.</p>` : ""}
         <div class="agree-row">
           <p>Nothing changes unless you agree. Until then, <a href="/d/${state.docId}/signed/${order.since}.pdf">version ${order.since}, which you signed</a>, stands.</p>
-          <button formmethod="post" formaction="/d/${state.docId}/freeze">Agree and sign</button>
+          ${options.paused ? "" : html`<button formmethod="post" formaction="/d/${state.docId}/freeze">Agree and sign</button>`}
         </div>
       </section>`
     : html``;
@@ -1952,7 +1956,7 @@ export function livePage(options: {
           ? ""
           : html`<div class="next">
         ${hasLines(doc) ? html`<p class="next-total" id="next-total" data-live-output><span>Total</span> <strong>${money(shown.totalCents, currency)}</strong></p>` : ""}
-        <div class="next-say">
+        ${options.paused ? "" : html`<div class="next-say">
           <p id="todo" aria-live="polite" data-live-output>${
             options.expired
               ? html`<strong>This offer has expired.</strong> `
@@ -1963,21 +1967,21 @@ export function livePage(options: {
                   : html`<strong>${todo} ${todo === 1 ? "thing" : "things"} left to answer</strong> before you can continue. `
           }</p>
           <p>${options.expired ? `Ask ${doc.from.name} to send an updated copy if you still want to sign.` : `${canPick && asks === 0 ? "Happy with your choices? " : ""}You sign right here, on this page, and you can change an answer until you do.`}</p>
-        </div>
+        </div>`}
         ${options.agent ? aiControl(options.agent) : ""}
         ${asideLinks({ notes: noted.some(Boolean), assistant: Boolean(options.assistant?.panel) && !aiPath, plainRead: Boolean(options.plainRead), ...(options.assistant?.open && !aiPath ? { open: options.assistant.open } : {}) })}
-        ${options.expired ? html`<button type="button" disabled>Offer expired</button>` : html`<button formmethod="post" formaction="/d/${state.docId}/freeze">Continue to sign</button>`}
+        ${options.paused ? "" : options.expired ? html`<button type="button" disabled>Offer expired</button>` : html`<button formmethod="post" formaction="/d/${state.docId}/freeze">Continue to sign</button>`}
       </div>`
       }
     </form>
     ${draft?.status ?? ""}
+    ${options.asks ?? ""}
     ${asking ? html`<form id="ask-here" method="post" action="${asking.action}"></form>` : ""}
     ${
       options.assistant?.panel || options.plainRead
         ? html`<div class="after-doc">${options.assistant?.panel ?? ""}${options.plainRead ? plainReadSlot(options.plainRead, "reader") : ""}</div>`
         : ""
     }
-    ${options.asks ?? ""}
     ${
       state.invoices.length
         ? html`<section class="billing">
@@ -2079,6 +2083,8 @@ function sigUnder(name: string): Html {
 }
 
 export function signPage(options: {
+  paused?: boolean;
+  asks?: Html;
   frozen: FrozenDoc;
   state: DocState;
   consent: string;
@@ -2109,8 +2115,9 @@ export function signPage(options: {
   const n = frozen.n;
   const done = state.version?.signatures ?? [];
   const pending = stillToSign(frozen.signers, state.version);
-  const ready = readyToSign(frozen.signers, state.version);
-  const later = pending.filter((one) => !ready.some((r) => r.id === one.id));
+  const turn = readyToSign(frozen.signers, state.version);
+  const ready = turn.filter((one) => !pendingSignerAsk(state, one.id));
+  const later = pending.filter((one) => !turn.some((r) => r.id === one.id));
   const nameOf = (signerId: string) => frozen.signers.find((one) => one.id === signerId)?.name ?? signerId;
   // Who the code on screen was sent for, who their direct ?as= link names, or who is up next when only one is ready.
   const coded = options.challengeId ? state.codeFor[options.challengeId] : undefined;
@@ -2188,12 +2195,12 @@ export function signPage(options: {
             : ""
       }
       ${
-        later.length && !options.expired
+        later.length && !options.expired && ready.length
           ? html`<p class="notice info">Signing in order: <strong>${ready.map((one) => one.name).join(" and ")}</strong> ${ready.length === 1 ? "signs" : "sign"} first, then ${later.map((one) => one.name).join(", ")}.</p>`
           : ""
       }
       ${
-        options.expired
+        options.paused ? "" : options.expired
           ? html`<p class="notice error" role="alert">This agreement expired ${frozen.expiresAt ? when(frozen.expiresAt) : ""} and can no longer be signed. Ask ${frozen.from.name} to send a new copy.</p>`
           : challengeId
           ? html`<form method="post" action="/d/${id}/code" id="resend-code" hidden><input type="hidden" name="n" value="${n}">${signer ? html`<input type="hidden" name="signer" value="${signer.id}">` : ""}</form>
@@ -2242,8 +2249,9 @@ export function signPage(options: {
                 <p><button>Send me a code</button></p>
               </form>`
       }
-      ${done.length || options.expired ? "" : html`<p class="hint">You can still <a href="/d/${id}?edit=1">change your answers</a>.</p>`}
+      ${done.length || options.expired || options.paused ? "" : html`<p class="hint">You can still <a href="/d/${id}?edit=1">change your answers</a>.</p>`}
     </section>
+    ${options.asks ?? ""}
     ${options.plainRead ? html`<div class="after-doc">${plainReadSlot(options.plainRead, "reader")}</div>` : ""}
   </article>`;
 }

@@ -2,7 +2,7 @@
 // their assistant writes the change as parts. The reader sees where each ask
 // stands; the business sees what would change and makes it with one press.
 
-import type { Ask, Change } from "@yesdoc/core";
+import type { Ask, Change, Doc } from "@yesdoc/core";
 
 import { html, paragraphs, when, type Html } from "./html.ts";
 import type { Anchor } from "./notes.ts";
@@ -16,63 +16,105 @@ function standing(ask: Ask, from: string): Html {
   return html`<span class="ask-state made">${from} made this change ${when(done.at)}${done.how === "proposed" ? ", as a change order for you to sign" : ""}.</span>`;
 }
 
-/** On the reader's page, under the document: what they asked, and a way to ask. */
-export function readerAsks(o: { docId: string; from: string; asks: Ask[]; anchors: Anchor[]; signed: boolean; full: boolean; error?: string; asked?: boolean; prefill?: { about: string; text: string } }): Html {
-  return html`<section class="asks" id="asks" aria-label="Ask for a change">
-    <h2>${o.signed ? `Ask ${o.from} to change what you signed` : `Want something different? Ask ${o.from}`}</h2>
-    ${
-      o.asks.length
-        ? html`<ul class="ask-list">${o.asks
-            .slice()
-            .reverse()
-            .map(
-              (ask) => html`<li class="${ask.answered ? "answered" : "open"}">
-                <p class="ask-text">${labelOf(o.anchors, ask.about) ? html`<span class="about">On “${labelOf(o.anchors, ask.about)}”:</span> ` : ""}${ask.text}</p>
-                <p class="ask-meta">You asked ${when(ask.at)}${ask.draft ? ", with the change written out" : ""}. ${standing(ask, o.from)}</p>
-              </li>`,
-            )}</ul>`
-        : ""
-    }
-    ${o.error ? html`<p class="notice error" role="alert">${o.error}</p>` : ""}
-    ${o.asked ? html`<p class="notice ok" role="status">Sent to ${o.from}. The document stays as it is until they answer, and the answer shows up here.</p>` : ""}
-    ${
-      o.full
-        ? html`<p class="hint">You have asks waiting. When ${o.from} answers one, you can ask again.</p>`
-        : html`<details class="ask-new" ${o.error || o.prefill ? html`open` : ""}>
-            <summary>${o.asks.length ? "Ask for something else" : "Ask for a change"}</summary>
-            <form method="post" action="/d/${o.docId}/ask">
-              <label class="field"><span>What would you like changed?</span>
-                <textarea name="text" rows="3" maxlength="2000" required placeholder="Could the deposit be 25% instead of 50%?" ${o.prefill ? html`autofocus` : ""}>${o.prefill?.text ?? ""}</textarea></label>
-              <label class="field"><span>About (optional)</span>
-                <select name="about">
-                  <option value="">The agreement as a whole</option>
-                  ${o.anchors.filter((anchor) => anchor.kind !== "heading").map((anchor) => html`<option value="${anchor.id}" ${o.prefill?.about === anchor.id ? html`selected` : ""}>${anchor.kind === "line" ? "· " : ""}${anchor.label}</option>`)}
-                </select></label>
-              <button>Ask ${o.from}</button>
-            </form>
-            <p class="hint">Anything you can pick or fill in above is already yours to choose: no need to ask. ${o.from} sees your ask on their side. Your own AI assistant can also write the change out for you, part by part, through the YesDoc reader connector.</p>
-          </details>`
-    }
-  </section>`;
+/** Previously shared notes remain readable, without opening a second conversation. */
+export function readerHistory(o: { from: string; asks: Ask[]; anchors: Anchor[] }): Html {
+  return html`<details class="request-history"><summary>Earlier requests (${o.asks.length})</summary>
+    <ul class="ask-list">${o.asks.slice().reverse().map((ask) => html`<li>
+      <p class="ask-text">${labelOf(o.anchors, ask.about) ? html`<span class="about">On “${labelOf(o.anchors, ask.about)}”:</span> ` : ""}${ask.text}</p>
+      <p class="ask-meta">${standing(ask, o.from)}</p>
+    </li>`)}</ul>
+  </details>`;
 }
 
 /** On the business's page: asks waiting, with what would change, and the
  * ones already answered. */
-export function businessAsks(o: { docId: string; to: string; asks: { ask: Ask; changes?: Change[] }[]; anchors: Anchor[]; signed: boolean; changeOpen: boolean }): Html {
+export function businessAsks(o: {
+  docId: string;
+  doc: Doc;
+  rev: number;
+  to: string;
+  asks: { ask: Ask; changes?: Change[]; preview?: Html }[];
+  anchors: Anchor[];
+  signed: boolean;
+  changeOpen: boolean;
+  canBuild?: boolean;
+}): Html {
   if (!o.asks.length) return html``;
   const waiting = o.asks.filter(({ ask }) => !ask.answered);
   const done = o.asks.filter(({ ask }) => ask.answered);
   const at = `/business/d/${o.docId}/ask`;
+  const signerOf = (ask: Ask) => o.doc.signers.find((signer) => signer.id === ask.signerId);
+  const mode = o.signed && !o.changeOpen ? "change" : "revise";
+  const editor = o.doc.form ? `/business/upload?${mode}=${o.docId}` : `/business/d/${o.docId}/${mode}?form=1`;
+  const edit = o.changeOpen ? "Revise change order" : o.signed ? "Prepare change order" : "Prepare revision";
+  const approve = o.changeOpen ? "Send revised change order" : o.signed ? "Propose change order" : "Approve and send revision";
+  const heading = o.asks.some(({ ask }) => ask.signerId)
+    ? (waiting.length ? (waiting.length === 1 ? "Change request" : `${waiting.length} change requests`) : "Request history")
+    : (waiting.length ? `${o.to} asks for ${waiting.length === 1 ? "a change" : `${waiting.length} changes`}` : `What ${o.to} asked`);
+  const outcome = (answer: NonNullable<Ask["answered"]>) => {
+    switch (answer.how) {
+      case "withdrawn": return "Withdrawn by the signer";
+      case "superseded": return `Superseded by revision ${answer.rev}`;
+      case "proposed": return `You proposed a change order in revision ${answer.rev}`;
+      case "revised": return `You made the change in revision ${answer.rev}`;
+      case "replied": return html`You replied “${answer.note}”`;
+      case "declined": return answer.note ? html`You declined · “${answer.note}”` : "You declined";
+    }
+  };
   return html`<section class="card asks-business" id="asks">
-    <h2>${waiting.length ? `${o.to} asks for ${waiting.length === 1 ? "a change" : `${waiting.length} changes`}` : `What ${o.to} asked`}</h2>
-    ${waiting.map(({ ask, changes }) => {
-      const about = labelOf(o.anchors, ask.about);
-      const canMake = Boolean(changes?.length) && !(o.changeOpen && !o.signed);
+    <h2>${heading}</h2>
+    ${waiting.map(({ ask, changes, preview }) => {
+      const current = ask.rev === o.rev;
+      const about = current ? labelOf(o.anchors, ask.about) : undefined;
+      if (ask.signerId) {
+        const signer = current && signerOf(ask);
+        if (!signer) return html`<article class="ask-waiting">
+          <p class="ask-meta">${current ? "This signer is no longer on the agreement." : "This request is for an earlier revision."}</p>
+          <p class="ask-text">${ask.text}</p>
+        </article>`;
+        const canApprove = Boolean(ask.draft && changes?.length && preview);
+        return html`<article class="ask-waiting signer-request">
+          <p class="ask-meta"><strong>${signer.name}</strong> · ${when(ask.at)} · Revision ${ask.rev}</p>
+          ${about ? html`<p class="ask-meta">About “${about}”</p>` : ""}
+          <p class="ask-text">${ask.text}</p>
+          ${changes?.length ? html`<ul class="changes">${changes.map((c) => html`<li class="${c.change}">${c.say}</li>`)}</ul>` : ""}
+          ${o.signed ? html`<p class="hint">The signed agreement stands until everyone signs the change order.</p>` : ""}
+          ${canApprove ? html`<details class="request-review">
+            <summary>Review &amp; approve</summary>
+            ${preview}
+            <form method="post" action="${at}/${ask.r}/accept">
+              <input type="hidden" name="rev" value="${o.rev}">
+              <p class="hint">Signers will see the revised terms on the same link.</p>
+              <button>${approve}</button>
+            </form>
+          </details>` : ""}
+          <div class="actions">
+            ${o.canBuild && !o.doc.form ? html`<form method="post" action="/business/build">
+              <input type="hidden" name="from" value="${o.docId}">
+              <input type="hidden" name="ask" value="${ask.r}">
+              <button class="${canApprove ? "quiet" : ""}">${canApprove ? "Suggest an alternative" : edit}</button>
+            </form>` : html`<a class="${canApprove ? "button quiet" : "button"}" href="${editor}&amp;ask=${ask.r}">${canApprove ? "Suggest an alternative" : edit}</a>`}
+            <a href="mailto:${encodeURIComponent(signer.email).replace("%40", "@")}">Email ${signer.name}</a>
+          </div>
+          <details class="ask-reply">
+            <summary>Decline request</summary>
+            <form method="post" action="${at}/${ask.r}/decline">
+              <input type="hidden" name="rev" value="${o.rev}">
+              <label class="field"><span>Reason (optional)</span><textarea name="note" rows="2" maxlength="500"></textarea></label>
+              <p class="hint">${signer.name} will see your decision. The agreement stays as it is.</p>
+              <button class="quiet">Confirm decline</button>
+            </form>
+          </details>
+        </article>`;
+      }
+      const canMake = current && Boolean(changes?.length) && !o.changeOpen;
       return html`<article class="ask-waiting">
         <p class="ask-meta">Asked ${when(ask.at)}, on revision ${ask.rev}${about ? html` · about “${about}”` : ""}</p>
         <div class="ask-text">${paragraphs(ask.text)}</div>
         ${
-          changes?.length
+          !current
+            ? html`<p class="hint">This request is for an earlier revision. Reply to close it.</p>`
+            : changes?.length
             ? html`<p>What would change, as they wrote it out:</p><ul class="changes">${changes.map((c) => html`<li class="${c.change}">${c.say}</li>`)}</ul>`
             : ask.draft
               ? html`<p class="hint">The document already reads the way they asked.</p>`
@@ -96,11 +138,14 @@ export function businessAsks(o: { docId: string; to: string; asks: { ask: Ask; c
     })}
     ${
       done.length
-        ? html`<details><summary>Answered (${done.length})</summary><ul class="ask-list">${done.map(
-            ({ ask }) => html`<li><p class="ask-text">${ask.text}</p><p class="ask-meta">Asked ${when(ask.at)}. ${
-              ask.answered!.how === "replied" ? html`You replied: ${ask.answered!.note}` : html`You made the change in revision ${ask.answered!.rev}.`
-            }</p></li>`,
-          )}</ul></details>`
+        ? html`<details><summary>Closed (${done.length})</summary><ul class="ask-list">${done.map(({ ask }) => {
+            const answer = ask.answered!;
+            return html`<li>
+              <p class="ask-meta">Requested on revision ${ask.rev} · ${when(ask.at)}</p>
+              <p class="ask-text">${ask.text}</p>
+              <p class="ask-meta">${outcome(answer)} · ${when(answer.at)}</p>
+            </li>`;
+          })}</ul></details>`
         : ""
     }
   </section>`;
@@ -108,7 +153,7 @@ export function businessAsks(o: { docId: string; to: string; asks: { ask: Ask; c
 
 /** The reader's assistant wrote out a change. The reader reads exactly what
  * it would change and decides whether to ask for it. */
-export function reviewWanted(o: { docId: string; title: string; from: string; text: string; about?: string; aboutLabel?: string; sha: string; changes: Change[]; error?: string }): Html {
+export function reviewWanted(o: { docId: string; rev: number; signers: Doc["signers"]; verified?: string; title: string; from: string; text: string; about?: string; aboutLabel?: string; sha: string; changes: Change[]; error?: string }): Html {
   const at = `/d/${o.docId}`;
   return html`<article class="card narrow ask-review">
     <p class="assistant-tag">Written out by an assistant</p>
@@ -116,13 +161,18 @@ export function reviewWanted(o: { docId: string; title: string; from: string; te
     <p>For “${o.title}”. This is what would change in the agreement if ${o.from} agrees:</p>
     ${o.changes.length ? html`<ul class="changes">${o.changes.map((c) => html`<li class="${c.change}">${c.say}</li>`)}</ul>` : html`<p>Nothing in the document would read differently.</p>`}
     ${o.error ? html`<p class="notice error" role="alert">${o.error}</p>` : ""}
-    <form method="post" action="${at}/ask">
+    <form method="post" action="${at}/request">
+      <input type="hidden" name="rev" value="${o.rev}">
+      ${o.signers.length === 1 ? html`<input type="hidden" name="signer" value="${o.signers[0]!.id}">` :
+        html`<label class="field"><span>Your name</span><select name="signer" required><option value="">Choose a signer</option>
+          ${o.signers.map((s) => html`<option value="${s.id}" ${s.id === o.verified ? html`selected` : ""}>${s.name}</option>`)}
+        </select></label>`}
       <input type="hidden" name="wanted" value="${o.sha}">
       ${o.about ? html`<input type="hidden" name="about" value="${o.about}">` : ""}
       <label class="field"><span>Your ask to ${o.from}${o.aboutLabel ? html`, about “${o.aboutLabel}”` : ""}</span>
         <textarea name="text" rows="4" maxlength="2000" required>${o.text}</textarea></label>
       <div class="actions">
-        <button>Ask ${o.from}</button>
+        <button>${o.verified ? "Send request" : "Send verification code"}</button>
         <a href="${at}">Not now, back to the agreement</a>
       </div>
     </form>

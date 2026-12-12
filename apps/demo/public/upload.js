@@ -242,7 +242,8 @@ function formatCc(cc) {
     if (recentFormsCard) recentFormsCard.hidden = true;
     editor.hidden = false;
     editor.replaceChildren(el("p", "hint", seedMode === "from" ? "Loading your form layout…" : "Loading agreement into Form Studio…"));
-    fetch(`/business/upload/doc/${encodeURIComponent(seedId)}?mode=${encodeURIComponent(seedMode)}`)
+    const ask = seedMode !== "from" && params.get("ask");
+    fetch(`/business/upload/doc/${encodeURIComponent(seedId)}?mode=${encodeURIComponent(seedMode)}${ask ? "&ask=" + encodeURIComponent(ask) : ""}`)
       .then(async (res) => {
         const body = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(body.error || "Could not load that agreement.");
@@ -513,6 +514,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     const modeCard = el("section", "card fe-card fe-mode-card");
     const modeTitle = seed.mode === "change" ? "Proposing a change order" : "Revising agreement";
     modeCard.append(el("h2", "", modeTitle));
+    if (seed.requestText) modeCard.append(el("strong", "", "Signer’s request"), el("p", "", seed.requestText));
     if (seed.partialSigned) {
       modeCard.append(el("p", "fe-mode-warn", "At least one person already signed an earlier version. Sending a revision restarts signing on the updated form."));
     } else if (seed.mode === "change") {

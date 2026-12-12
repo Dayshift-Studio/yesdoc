@@ -676,3 +676,23 @@ body.biz button.usual-forget { margin-left: .3rem; color: var(--soft); font-size
 .fe-unassigned label { display: flex; align-items: center; gap: .5rem; font-weight: 600; cursor: pointer; }
 .fe-unassigned label input { margin: 0; width: 1.1rem; height: 1.1rem; }
 .fe-review-actions { margin: 1rem 0 0; display: flex; gap: .6rem; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+
+/* A signer's change request on the sender’s agreement. */
+body.biz .asks-business .signer-request { overflow-wrap: anywhere; }
+body.biz .signer-request > .ask-meta strong { color: var(--ink); }
+body.biz .signer-request > .ask-text { margin: .7rem 0 1rem; white-space: pre-wrap; }
+body.biz .signer-request > .changes { margin: -.2rem 0 1rem; padding-left: 1.2rem; }
+body.biz .signer-request > .actions { gap: .65rem 1rem; font-size: .9rem; }
+body.biz .signer-request > details { margin-top: .75rem; }
+body.biz .signer-request > details > summary { width: fit-content; margin: 0; padding-block: .35rem; }
+body.biz .signer-request > .ask-reply > summary { color: var(--soft); font-weight: 500; }
+body.biz .signer-request > .request-review { margin-bottom: .85rem; }
+body.biz .signer-request > .request-review > summary { padding: .65rem 1rem; border-radius: 8px; color: #fff; background: var(--ink); }
+body.biz .signer-request > .request-review > .preview { margin-top: .85rem; overflow-x: auto; }
+body.biz .signer-request .totals dd { white-space: nowrap; }
+body.biz .signer-request button, body.biz .signer-request .button { white-space: normal; text-align: center; }
+@media (max-width: 560px) {
+  body.biz .signer-request > .request-review > .preview { padding: 1rem; }
+  body.biz .signer-request .letterhead { flex-wrap: wrap; gap: .3rem .65rem; }
+  body.biz .signer-request .totals .total { font-size: 1.18rem; }
+}

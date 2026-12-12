@@ -1009,7 +1009,7 @@ test("realtor pro signing: Form Studio page reorder/delete, /business deal searc
 });
 
 test("realtor deal lifecycle: visual Form Studio revise & change orders, recent forms / clone, direct ?as= signer links, and in-progress PDF", async (t) => {
-  const { base, cookie, origin, mailer } = await start(t);
+  const { base, cookie, origin, mailer, service } = await start(t);
   const mails = mailer.sent;
   const { sampleListingPdf } = await import("@yesdoc/core");
   const up = (await (await fetch(`${base}/business/upload`, {
@@ -1074,6 +1074,14 @@ test("realtor deal lifecycle: visual Form Studio revise & change orders, recent 
   });
   assert.equal(revRedirect.status, 303);
   assert.equal(revRedirect.headers.get("location"), `/business/upload?revise=${sent.docId}`);
+
+  // Request details belong to this deal and must never travel to a new client.
+  const reason = "Please correct my closing date.";
+  await service.ask(sent.docId, { text: reason, baseRev: 1, signerId: "s1" });
+  const seedFor = async (mode: string) => (await fetch(`${base}/business/upload/doc/${sent.docId}?mode=${mode}&ask=1`, { headers: { cookie } })).json();
+  assert.equal((await seedFor("revise")).requestText, reason);
+  assert.doesNotMatch(JSON.stringify(await seedFor("from")), /correct my closing date/);
+  await service.withdrawAsk(sent.docId, 1, "s1");
 
   // Revision stays on the existing deal. A new client starts with field positions only.
   const revSeed = (await (await fetch(`${base}/business/upload/doc/${sent.docId}?mode=revise`, { headers: { cookie } })).json()) as {

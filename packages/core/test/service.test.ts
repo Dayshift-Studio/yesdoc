@@ -628,6 +628,214 @@ test("the reader asks for a change; the business makes it as asked, or replies i
   assert.deepEqual([state.change?.k, state.asks.at(-1)?.answered?.how], [1, "proposed"]);
 });
 
+test("only a verified request pauses its own signer, without consuming a previously issued code or changing the frozen copy", async () => {
+  const { service, lastCode, sent } = setup();
+  const { docId } = await service.create({ ...draft, signers: [
+    { id: "sam", name: "Sam Rivera", email: "sam@example.com" },
+    { id: "pat", name: "Pat Olson", email: "pat@example.com" },
+  ] });
+  const frozen = await service.freeze(docId, 1);
+  const { challengeId } = await service.requestCode(docId, 1, "sam");
+  const sam = { challengeId, code: lastCode(), typedName: "Sam Rivera", mark, agree: true };
+  for (let i = 0; i < 5; i++) await service.ask(docId, { text: "What is included?" });
+  await service.ask(docId, { text: "Can you include the pan?", signerId: "sam", baseRev: 1 });
+  await assert.rejects(service.requestCode(docId, 1, "sam"), fails("ask_pending"));
+  assert.equal(sent.length, 1);
+  await assert.rejects(service.sign(docId, sam), fails("ask_pending"));
+  await assert.rejects(service.signConfirmed(docId, {
+    typedName: sam.typedName, mark, agree: true, signerId: "sam",
+    confirmed: { email: "sam@example.com", at: "2026-12-01T17:30:00Z", doc: "earlier", challenge: "prior" },
+  }), fails("ask_pending"));
+  const pat = await service.requestCode(docId, 1, "pat");
+  const partial = await service.sign(docId, { challengeId: pat.challengeId, code: lastCode(), typedName: "Pat Olson", mark, agree: true });
+  assert.deepEqual(partial.waiting, [{ id: "sam", name: "Sam Rivera" }]);
+  await service.replyToAsk(docId, 6, "The pan costs extra.");
+  const state = await service.state(docId);
+  assert.equal(state.version?.fingerprint, frozen.fingerprint);
+  assert.equal(state.asks[5]!.signerId, "sam");
+  assert.equal(state.asks[5]!.answered?.how, "replied");
+  assert.deepEqual((await service.sign(docId, sam)).waiting, []);
+  assert.equal((await service.state(docId)).signed?.n, 1);
+});
+
+test("verification for a change request is recorded separately from sending a signing code or making the request", async () => {
+  const { service, store } = setup();
+  const { docId } = await service.create(draft);
+  await service.freeze(docId, 1);
+  await appendLog(store, docId, { kind: "request.code", data: { signer: "s1" } });
+  const state = await service.state(docId);
+  assert.equal(state.asks.length, 0);
+  assert.equal(state.codes, 0);
+  const record = await service.record(docId);
+  assert.ok(record.intact);
+  assert.equal(record.entries.at(-1)!.says, "A verification code was requested for a change request.");
+});
+
+test("an explicit decline records the reason, resumes signing and leaves ordinary replies distinct", async () => {
+  const { service } = setup();
+  const { docId } = await service.create(draft);
+  const original = await service.freeze(docId, 1);
+  const { r } = await service.ask(docId, { signerId: "s1", text: "Can the pan be included?" });
+  await assert.rejects(service.replyToAsk(docId, r, " ", "declined"), fails("note_needed"));
+  await assert.rejects(service.requestCode(docId, 1), fails("ask_pending"));
+  const note = "The pan is available only as an extra.";
+  await service.replyToAsk(docId, r, note, "declined");
+  const state = await service.state(docId);
+  assert.equal(state.version?.fingerprint, original.fingerprint);
+  const answer = state.asks[0]!.answered;
+  assert.ok(answer?.how === "declined" && answer.note === note);
+  const record = await service.record(docId);
+  assert.equal(record.entries.at(-1)!.kind, "ask.declined");
+  assert.match(record.entries.at(-1)!.says, /declined.*pan is available/i);
+  await assert.rejects(service.replyToAsk(docId, r, note, "declined"), fails("ask_answered"));
+  await service.requestCode(docId, 1);
+});
+
+test("a signer has one verified request, can withdraw only their own and can ask again on the same frozen copy", async () => {
+  const { service, lastCode } = setup();
+  const { docId } = await service.create(draft);
+  const frozen = await service.freeze(docId, 1);
+  const { challengeId } = await service.requestCode(docId, 1);
+  const sam = { challengeId, code: lastCode(), typedName: "Sam Rivera", mark, agree: true };
+  const ask = { text: "Could we use the other model?", signerId: "s1", baseRev: 1 };
+  await assert.rejects(service.ask(docId, { ...ask, signerId: "someone-else" }), fails("which_signer"));
+  await assert.rejects(service.ask(docId, { ...ask, baseRev: 2 }), fails("revised"));
+  const { r } = await service.ask(docId, ask);
+  await assert.rejects(service.ask(docId, ask), fails("ask_pending"));
+  for (let i = 0; i < 5; i++) await service.ask(docId, { text: "Question from the shared link" });
+  await assert.rejects(service.withdrawAsk(docId, 2, "s1"), fails("ask_owner"));
+  await assert.rejects(service.withdrawAsk(docId, r, "someone-else"), fails("ask_owner"));
+  await assert.rejects(service.sign(docId, sam), fails("ask_pending"));
+  await service.withdrawAsk(docId, r, "s1");
+  await assert.rejects(service.withdrawAsk(docId, r, "s1"), fails("ask_answered"));
+  await assert.rejects(service.replyToAsk(docId, r, "Too late"), fails("ask_answered"));
+  const state = await service.state(docId);
+  assert.equal(state.asks[0]!.answered?.how, "withdrawn");
+  assert.equal(state.version?.fingerprint, frozen.fingerprint);
+  const record = await service.record(docId);
+  assert.ok(record.intact);
+  assert.match(record.entries.at(-1)!.says, /withdrawn/i);
+  const again = await service.ask(docId, ask);
+  await service.withdrawAsk(docId, again.r, "s1");
+  assert.deepEqual((await service.sign(docId, sam)).waiting, []);
+});
+
+test("a written request can only alter visible terms, even when accepting a request saved by an older host", async () => {
+  const { service, store } = setup();
+  const { docId } = await service.create(draft);
+  const { doc } = await service.doc(docId);
+  const ask = { text: "Clarify the title", signerId: "s1" };
+  const wanted = { ...doc, title: "Basement" };
+  const cc = [{ email: "elsewhere@example.com" }];
+  for (const change of [
+    { cc }, { brand: "a".repeat(64) }, { whoMaySign: "person" as const },
+    { expiresAt: "2026-12-30T00:00:00Z" }, { form: { pdf: "b".repeat(64), places: [] } },
+  ]) {
+    await assert.rejects(service.ask(docId, { ...ask, wanted: { ...wanted, ...change } }), fails("ask_parties"));
+  }
+  await assert.rejects(service.ask(docId, { ...ask, wanted: { ...doc, parts: doc.parts.toReversed() } }), fails("unchanged"));
+  const old = await store.putBlob(new TextEncoder().encode(JSON.stringify({ ...wanted, cc })));
+  await appendLog(store, docId, { kind: "asked", data: { r: 1, rev: 1, text: ask.text, draft: old } });
+  await assert.rejects(service.acceptAsk(docId, 1), fails("ask_parties"));
+  assert.deepEqual((await service.doc(docId)).doc, doc);
+});
+
+test("a saved request cannot undo a later revision, and its history keeps the comparison the sender reviewed", async () => {
+  const { service } = setup();
+  const { docId } = await service.create(draft);
+  const { doc } = await service.doc(docId);
+  const wanted = { ...doc, title: "Basement work" };
+  const prepared = await service.keepWanted(docId, wanted);
+  assert.deepEqual((await service.wanted(docId, prepared)).wanted, wanted);
+  const { r } = await service.ask(docId, { text: "Clarify title", wanted: prepared });
+  const before = await service.asked(docId, r);
+  assert.equal(before.ask.draft, prepared);
+  await service.revise(docId, { ...doc, date: "2026-12-04" }, "Corrected date");
+  await assert.rejects(service.wanted(docId, prepared), fails("revised"));
+  await assert.rejects(service.ask(docId, { text: "Clarify title", signerId: "s1", baseRev: 2, wanted: prepared }), fails("revised"));
+  await assert.rejects(service.acceptAsk(docId, r), fails("revised"));
+  assert.deepEqual((await service.asked(docId, r)).changes, before.changes);
+  const record = await service.record(docId);
+  assert.deepEqual(record.entries.find(e => e.kind === "asked")!.changes, before.changes);
+  assert.equal((await service.state(docId)).asks.length, 1);
+});
+
+test("an invisible note or a different draft cannot present an alternative as the requested terms", async () => {
+  const { service } = setup();
+  const { docId } = await service.create(draft);
+  const { doc } = await service.doc(docId);
+  const wanted = { ...doc, title: "Basement work" };
+  const { r } = await service.ask(docId, { signerId: "s1", text: "Clarify title", wanted });
+  const alternate = { ...doc, title: "Water heater" };
+  await assert.rejects(service.revise(docId, alternate, "\u200b"), fails("note_needed"));
+  await assert.rejects(service.revise(docId, alternate, "Clarified", r), fails("ask_mismatch"));
+  assert.equal((await service.state(docId)).asks[0]!.answered, undefined);
+  await service.revise(docId, alternate, "Used the appliance name instead");
+  assert.equal((await service.state(docId)).asks[0]!.answered?.how, "superseded");
+});
+
+test("a real revision answers the chosen request and supersedes the others without claiming acceptance", async () => {
+  const { service } = setup();
+  const { docId } = await service.create({ ...draft, signers: [
+    { id: "sam", name: "Sam Rivera", email: "sam@example.com" },
+    { id: "pat", name: "Pat Olson", email: "pat@example.com" },
+  ] });
+  const { doc } = await service.doc(docId);
+  const wanted = { ...doc, title: "Estimate for the basement" };
+  const sam = await service.ask(docId, { text: "Clarify the title", signerId: "sam", wanted });
+  await service.ask(docId, { text: "Can the price be lower?", signerId: "pat" });
+  const legacy = await service.ask(docId, { text: "Title change", wanted });
+  await assert.rejects(service.revise(docId, doc, "No changes"), fails("unchanged"));
+  assert.equal((await service.state(docId)).asks.filter(a => !a.answered).length, 3);
+  await service.acceptAsk(docId, sam.r);
+  assert.deepEqual((await service.state(docId)).asks.map(a => a.answered?.how), ["revised", "superseded", undefined]);
+  const ask = await service.ask(docId, { text: "Can the price be lower?", signerId: "pat", baseRev: 2 });
+  await service.revise(docId, { ...wanted, title: "Estimate for basement work" }, "Clarified the scope");
+  const closed = (await service.asked(docId, ask.r)).ask.answered;
+  assert.ok(closed?.how === "superseded" && closed.rev === 3);
+  await assert.rejects(service.acceptAsk(docId, legacy.r), fails("revised"));
+  await assert.rejects(service.revise(docId, wanted, "From an older request", legacy.r), fails("revised"));
+  await service.freeze(docId, 3);
+  await service.requestCode(docId, 1, "pat");
+});
+
+test("a verified request can revise an unsigned change order, and withdrawing the proposal closes all its pending requests", async () => {
+  const { service, lastCode } = setup();
+  const { docId } = await service.create(draft);
+  await service.freeze(docId, 1);
+  const { challengeId } = await service.requestCode(docId, 1);
+  await service.sign(docId, { challengeId, code: lastCode(), typedName: "Sam Rivera", mark, agree: true });
+  const original = await service.sealedPdf(docId);
+  const { doc } = await service.doc(docId);
+  const signerId = "s1";
+  const first = await service.ask(docId, { signerId, text: "Please clarify the scope." });
+  await service.proposeChange(docId, { ...doc, title: "Basement estimate" }, "Describe work");
+  assert.equal((await service.asked(docId, first.r)).ask.answered?.how, "superseded");
+  const next = { ...doc, title: "Water heater estimate" };
+  const second = await service.ask(docId, { signerId, text: "Specify the water heater.", baseRev: 2, wanted: next });
+  assert.deepEqual(await service.acceptAsk(docId, second.r), { rev: 3 });
+  const revised = await service.state(docId);
+  assert.equal(revised.change?.k, 1);
+  assert.equal(revised.signed?.rev, 1);
+  assert.equal(revised.asks.at(-1)!.answered?.how, "revised");
+  await service.freeze(docId, 3);
+  const final = await service.ask(docId, { signerId, text: "Could we keep the original instead?", baseRev: 3 });
+  await service.withdrawChange(docId);
+  const restored = await service.state(docId);
+  assert.equal(restored.status, "signed");
+  assert.equal(restored.rev, 1);
+  const answer = restored.asks.at(-1)!.answered;
+  assert.ok(answer?.how === "superseded" && answer.rev === 1);
+  const record = await service.record(docId);
+  assert.match(record.entries.at(-1)!.says, /superseded.*3/i);
+  await assert.rejects(service.withdrawAsk(docId, final.r, signerId), fails("ask_answered"));
+  await assert.rejects(service.ask(docId, { text: "Out of date", signerId, baseRev: 3 }), fails("revised"));
+  const current = await service.ask(docId, { signerId, text: "Please name the appliance.", wanted: next, baseRev: 1 });
+  assert.deepEqual(await service.acceptAsk(docId, current.r), { k: 2, rev: 4 });
+  assert.deepEqual(await service.sealedPdf(docId), original);
+  assert.equal((await service.audit(docId)).check.ok, true);
+});
+
 test("only a few asks can wait at once", async () => {
   const { service } = setup();
   const { docId } = await service.create(draft);
