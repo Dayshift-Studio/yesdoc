@@ -24,7 +24,7 @@ const menus = [
 
 const logo = html`<a class="wordLogo" href="/" aria-label="YesDoc home">YesDoc</a>`;
 
-export function siteHeader(path: string) {
+export function siteHeader(path: string, pilot = false) {
   const link = ([href, label, hint]: readonly [string, string, string?]) =>
     html`<a href="${href}" ${path === href ? html`aria-current="page"` : ""}>${label}${hint ? html`<small>${hint}</small>` : ""}</a>`;
   return html`<header class="masthead">
@@ -37,12 +37,13 @@ export function siteHeader(path: string) {
       </details>`,
       )}
       ${link(["/pricing", "Pricing"])}
-      <a class="accountLink" href="/business">Sign in</a>
-      <a class="begin" href="/business/build">Create a contract</a>
+      ${path === "/pilot" ? html`<a class="pilotSignIn" href="/business">Sign in</a>` : html`
+        <a class="accountLink" href="/business">Sign in</a>
+        ${pilot ? html`<a class="begin" href="/pilot">Join free pilot</a>` : html`<a class="begin" href="/business/build">Create a contract</a>`}`}
       <details class="phoneMenu">
         <summary aria-label="Menu"><svg width="22" height="22" viewBox="0 0 22 22" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M2 5h18M2 11h18M2 17h18"/><path d="m4 4 14 14M4 18 18 4"/></svg></summary>
         <div class="navPanel">
-          <a href="/business">Sign in</a>
+          ${path === "/pilot" ? "" : html`<a href="/business">Sign in</a>`}
           ${menus.map(([name, items]) => html`<strong>${name}</strong>${items.map(([url, text]) => link([url, text]))}`)}
           <strong>Help</strong><a href="/guides">Guides</a><a href="/support">Support</a>
         </div>

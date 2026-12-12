@@ -107,6 +107,7 @@ import type { WaitingSends } from "./sends.ts";
 import { guideMd, guidePage, guides, guidesIndex, sitemapXml } from "./guides.ts";
 import { sampleCard, sampleForSelf } from "./home-examples.ts";
 import { publicPages, sitePage } from "./site.ts";
+import { interest, joinPilot, pilotEntries, pilotReport, PILOT_LIMIT } from "./pilot.ts";
 import * as views from "./views.ts";
 import { recordPage } from "./record-view.ts";
 import type { PageAgent } from "./views.ts";
@@ -196,6 +197,8 @@ export type AppOptions = {
   assets?: Assets;
   /** Where people write for help, shown on the privacy, terms and support pages. */
   supportEmail?: string;
+  /** Offer the hosted sender pilot only on an explicitly participating site. */
+  pilot?: boolean;
   /** One account a directory reviewer signs in to with a passcode, typed where the business key goes. Holds only sample documents. */
   reviewer?: { email: string; passcode: string };
   /** The token OpenAI asks a ChatGPT app's domain to serve at /.well-known/openai-apps-challenge. */
@@ -3439,9 +3442,45 @@ export function createApp(options: AppOptions) {
     show(ctx, 200, { title: "Connect an assistant", side: "business", body: views.connectAssistant({ name: request.client.name, backTo: new URL(request.redirectUri).host, as, fields }) });
   }
 
+  function eligible(email: string) {
+    return email && !email.startsWith(GUEST) && email !== normalEmail(options.reviewer?.email ?? "");
+  }
+
+  async function pilotScreen(ctx: Ctx, status: number, said: { sentTo?: string; error?: string } = {}) {
+    const email = ctx.account && ctx.account !== OWNER ? (await options.accounts?.get(ctx.account))?.email : undefined;
+    const entries = await pilotEntries(store);
+    const joined = email && eligible(email) ? entries.find((row) => row.account === ctx.account) : undefined;
+    send(ctx, status, "text/html; charset=utf-8", sitePage(facts(), "/pilot", {
+      plan: interest(ctx.url), full: entries.length >= PILOT_LIMIT, email: email && eligible(email) ? email : undefined, joined, ...said,
+    }), { "Referrer-Policy": "same-origin" });
+  }
+
+  async function registerPilot(ctx: Ctx, account: string, email: string) {
+    if (!eligible(email)) throw new HttpError(403, "Use your own business email to join the pilot.");
+    await joinPilot(store, account, interest(ctx.url), now());
+    return redirect(ctx, "/pilot", { "Set-Cookie": [sessionCookie(account)["Set-Cookie"], emailCookie(email)] });
+  }
+
+  async function pilotRoute(ctx: Ctx, method: string) {
+    if (method === "GET") return pilotScreen(ctx, 200);
+    if (ctx.req.headers.origin === "null") throw new HttpError(403, "Please join from YesDoc.");
+    const body = await form(ctx);
+    if (body.has("join")) {
+      const account = ctx.account && ctx.account !== OWNER ? await options.accounts?.get(ctx.account) : undefined;
+      if (!account) return pilotScreen(ctx, 403, { error: "Confirm your email to join the pilot." });
+      return registerPilot(ctx, account.id, account.email);
+    }
+    const email = normalEmail(body.get("email") ?? "");
+    if (email.length > 254 || !/^[^\s@<>"]{1,64}@[^\s@<>"]+\.[^\s@<>"]{2,}$/.test(email) || !eligible(email))
+      return pilotScreen(ctx, 400, { error: "Enter a valid business email address." });
+    if (body.has("code")) return codeSignIn(ctx, email, body.get("code")!, false);
+    return emailSignIn(ctx, email);
+  }
+
   /** The sign-in page. On the way to connecting an assistant it says which one, and that
    * signing in allows it, so the code is the one step; the page may then leave for the assistant. */
   async function signInPage(ctx: Ctx, status: number, said: { error?: string; sentTo?: string; demoLink?: string; demoCode?: string } = {}) {
+    if (ctx.url.pathname === "/pilot") return pilotScreen(ctx, status, said);
     const connecting = options.accounts ? await connectingOf(ctx) : undefined;
     const headedTo = nextOf(ctx);
     show(
@@ -3484,7 +3523,9 @@ export function createApp(options: AppOptions) {
   }
 
   /** What a typed code is kept as: tied to its address, so the same digits mean nothing for another. */
-  const codeHash = (email: string, code: string) => hashOf(`signin-code:${email}:${code}`);
+  const codeHash = (ctx: Ctx, email: string, code: string) => ctx.url.pathname === "/pilot"
+    ? hashOf(`pilot-code:${interest(ctx.url)}:${email}:${code}`)
+    : hashOf(`signin-code:${email}:${code}`);
 
   /** The code from the email, typed on the page that asked for it. */
   async function codeSignIn(ctx: Ctx, typed: string, code: string, allowing: boolean) {
@@ -3495,12 +3536,13 @@ export function createApp(options: AppOptions) {
     const digits = code.replace(/\D/g, "");
     if (!/^\d{6}$/.test(digits)) return signInPage(ctx, 400, { sentTo: email, error: "The code is the 6 digits in the email." });
     const at = now().toISOString();
-    if (!(await accounts.useCode(email, codeHash(email, digits), at))) {
+    if (!(await accounts.useCode(email, codeHash(ctx, email, digits), at))) {
       failedSignIns.push(now().getTime());
       return signInPage(ctx, 400, { sentTo: email, error: "That code isn't right, or it has run out. Check the newest email, or ask for a new code." });
     }
     const account = await accounts.ensure({ id: randomBytes(16).toString("base64url"), email, createdAt: at });
     if (account.createdAt === at) await autoBrand(account.id, email);
+    if (ctx.url.pathname === "/pilot") return registerPilot(ctx, account.id, email);
     return signedInAs(ctx, account.id, allowing, email);
   }
 
@@ -3517,7 +3559,7 @@ export function createApp(options: AppOptions) {
     const token = randomBytes(16).toString("base64url");
     const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
     const spaced = `${code.slice(0, 3)} ${code.slice(3)}`;
-    await accounts.putLink({ hash: hashOf(token), email, createdAt: at.toISOString(), expiresAt: new Date(at.getTime() + SIGN_IN_LINK_MS).toISOString(), code: codeHash(email, code) });
+    await accounts.putLink({ hash: hashOf(token), email, createdAt: at.toISOString(), expiresAt: new Date(at.getTime() + SIGN_IN_LINK_MS).toISOString(), code: codeHash(ctx, email, code) });
     const link = `${publicUrl}/business/signin/${token}`;
     // With no mailer, demo mode shows the code and link on screen, as it does signing codes.
     if (!options.links) {
@@ -3530,7 +3572,11 @@ export function createApp(options: AppOptions) {
         to: email,
         // The code is in the subject, so it can be read off the notification without opening the email.
         subject: `${spaced} is your YesDoc code`,
-        text: [
+        text: ctx.url.pathname === "/pilot" ? [
+          `Your YesDoc pilot code is ${spaced}`, "",
+          "Enter this code on the pilot page to confirm your email and sign in to YesDoc.",
+          "It expires in 15 minutes. If you didn’t ask for this code, ignore this email.",
+        ].join("\n") : [
           `Your YesDoc sign-in code is ${spaced}`,
           "",
           "Type it on the page that asked for it. Or open this link to sign in here instead:",
@@ -3567,7 +3613,8 @@ export function createApp(options: AppOptions) {
 
   // For agents: what this install is, the schema, and a send with no account.
 
-  const facts = () => ({ publicUrl, connectorUrl, supportEmail: options.supportEmail, openSend: Boolean(options.openSend), connector: connectorOn, demo: options.demo, sample: sampleDoc(today()) });
+  const pilotEnabled = Boolean(options.pilot && options.accounts && options.links);
+  const facts = () => ({ publicUrl, connectorUrl, pilot: pilotEnabled, supportEmail: options.supportEmail, openSend: Boolean(options.openSend), connector: connectorOn, demo: options.demo, sample: sampleDoc(today()) });
   const PUBLIC = { "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" };
   /** Kept at Vercel's edge only, never by the browser; a response that sets a cookie is never kept. */
   const EDGE = { "Vercel-CDN-Cache-Control": "max-age=300, stale-while-revalidate=86400" };
@@ -3928,6 +3975,8 @@ export function createApp(options: AppOptions) {
         throw new HttpError(403, "This form was sent from another site.");
     }
 
+    if (pilotEnabled && path === "/pilot") return pilotRoute(ctx, method);
+
     // Open to anyone.
     if (method === "GET") {
       if (path === "/health") return send(ctx, 200, "text/plain; charset=utf-8", "ok");
@@ -4154,6 +4203,8 @@ export function createApp(options: AppOptions) {
       }
       // A document of another business is, to this one, not there at all.
       if ((m = at(`/business/d/(${DOC_ID})(?:/.*)?`)) && (await docs.ownerOf(m[1]!)) !== ctx.account) throw new HttpError(404, "There is no such page.");
+      if (path === "/business/pilots" && method === "GET" && options.pilot && options.accounts && ctx.account === OWNER)
+        return show(ctx, 200, { title: "Free pilot", side: "business", body: await pilotReport(store, options.accounts) });
       if (path === "/business" && method === "GET") return list(ctx);
       if (path === "/business/build" && method === "POST") return startBuild(ctx);
       if (path === "/business/build" && method === "GET") return show(ctx, 200, { title: "New agreement", side: "business", body: views.buildStart({ ...buildOptions, usuals: (await usualsOf(ctx.account!)).map(usualRow) }) });

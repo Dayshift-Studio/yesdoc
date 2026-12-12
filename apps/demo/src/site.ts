@@ -2,9 +2,11 @@
 import { html, Html } from "./html.ts";
 import { siteAsset as asset, siteFooter, siteHeader } from "./navigation.ts";
 import { homeExamples } from "./home-examples.ts";
+import { pilotContent, type PilotScreen } from "./pilot.ts";
 export type SiteFacts = {
   publicUrl: string;
   supportEmail?: string;
+  pilot?: boolean;
   /** Where assistants connect (MCP and OAuth). Defaults to publicUrl; kept on its own so existing connectors keep their address when people's links move. */
   connectorUrl?: string;
   /** This install takes a first send with no account (POST /api/send). */
@@ -289,10 +291,11 @@ const plans = [
   },
 ] as const;
 
-function pricingPage({ supportEmail }: SiteFacts) {
+function pricingPage({ pilot }: SiteFacts) {
   return html`<section class="pricing" aria-labelledby="price-title">
     <h1 id="price-title">Pricing</h1>
-    <p class="lead">Clients sign for free. These are our proposed monthly plans for senders, in Canadian dollars.</p>
+    <p class="lead">${pilot ? html`<a href="/pilot">Join the free pilot</a> to send agreements with YesDoc. ` : ""}Clients sign for free.</p>
+    <p class="priceCaption">Planned monthly prices in Canadian dollars</p>
     <div class="priceGrid">
     ${plans.map(
       ({ name, price, audience, features }) => html`
@@ -301,14 +304,16 @@ function pricingPage({ supportEmail }: SiteFacts) {
         <div class="rate"><strong>$${price}</strong> CAD / month</div>
         <ul>${features.map((feature) => html`<li>${feature}</li>`)}</ul>
         ${
-          price === 0
-            ? html`<a class="planAction" href="/#try">Try a sample contract ${arrow}</a>`
-            : html`<a class="planAction" href="${supportEmail ? "mailto:" + supportEmail + "?subject=" + encodeURIComponent("Question about YesDoc " + name) : "/support"}">Ask about ${name} ${arrow}</a>`
+          pilot && price > 0
+            ? html`<a class="planAction" href="/pilot?plan=${name.toLowerCase()}">Join the free pilot ${arrow}</a>`
+            : price === 0
+              ? html`<a class="planAction" href="/#try">Try a sample contract ${arrow}</a>`
+              : html`<a class="planAction" href="/business/build">Create a contract ${arrow}</a>`
         }
       </article>`,
     )}
     </div>
-    <p class="previewNote">Plans are in preview. Trying the demo or asking about a plan won’t start a subscription.</p>
+    <p class="previewNote">${pilot ? "The pilot gives you access to YesDoc as it works today. The plans above show what’s coming." : "Trying a sample won’t start a subscription."} No credit card required.</p>
   </section>
   <section class="priceFaq" aria-labelledby="price-faq-title">
     <div><h2 id="price-faq-title">How it works</h2><p>Have a different question? <a href="/support">Get in touch</a>.</p></div>
@@ -346,7 +351,7 @@ function mainPage(facts: SiteFacts, path: string, heading: Html, lead: string, f
        <div class="widgetBody">
          <div class="cardSlot"><iframe sandbox="allow-scripts" height="1" title="Interactive YesDoc contract example"></iframe></div>
          <div class="tourNext" hidden><span>Next in demo</span><button type="button">See next update</button></div>
-         <div class="tourNext tourEnd" hidden><span>Demo complete</span><a href="/business/build">Create your own ${arrow}</a></div>
+         <div class="tourNext tourEnd" hidden><span>Demo complete</span>${facts.pilot ? html`<a href="/pilot">Join the free pilot ${arrow}</a>` : html`<a href="/business/build">Create your own ${arrow}</a>`}</div>
          <small>Demo only. No email, payment or real signature. &nbsp;<button data-do="restart">Start over</button></small>
        </div>
      </div>
@@ -368,10 +373,10 @@ function mainPage(facts: SiteFacts, path: string, heading: Html, lead: string, f
  ${waysToStart()}
  <section class="finish" id="start" aria-labelledby="start-title">
    <div>
-     <h2 id="start-title">What’s your first sentence?</h2>
-     <p>Your clients sign for free. <a href="/pricing">Preview sender plans</a> from $${plans[0].price} to $${plans[2].price} CAD a month.</p>
+     <h2 id="start-title">${facts.pilot ? "Ready to send your first contract?" : "What’s your first sentence?"}</h2>
+     <p>${facts.pilot ? "Try YesDoc with your clients for free." : "Your clients sign for free."} <a href="/pricing">See pricing</a></p>
      <div class="startActions">
-       <a href="/business/build" class="action">Create a contract ${arrow}</a>
+       ${facts.pilot ? html`<a href="/pilot" class="action">Join the free pilot ${arrow}</a>` : html`<a href="/business/build" class="action">Create a contract ${arrow}</a>`}
        ${facts.openSend ? html`<a class="cta" href="/try?example=${sample.cases[first]!.slug}" data-self>Send yourself one</a>` : ""}
      </div>
    </div>
@@ -384,16 +389,17 @@ function mainPage(facts: SiteFacts, path: string, heading: Html, lead: string, f
  </section>
  <script type="application/json" id="widget-data">${new Html(JSON.stringify(sample).replaceAll("<", "\\u003c"))}</script>`;
 }
-export function sitePage(facts: SiteFacts, path = "/"): string {
-  const [title, lead, first] = pages[path as keyof typeof pages];
+export function sitePage(facts: SiteFacts, path = "/", signup?: PilotScreen): string {
+  const [title, lead, first] = signup ? ["Free pilot", "Join the YesDoc pilot for businesses that send agreements.", 0] as const : pages[path as keyof typeof pages];
   const canonical = facts.publicUrl + path;
   const detail = ["/ai", "/pdf", "/developers"].includes(path);
   const pricing = path === "/pricing";
-  const script = path === "/ai" ? "site.js" : detail || pricing ? null : "home.js";
+  const script = path === "/ai" ? "site.js" : detail || pricing || signup ? null : "home.js";
   const heading = path === "/" ? html`From a sentence<br>to a signed contract.` : html`${title}`;
-  const description = pricing ? lead : lead + " Both sides keep a sealed PDF.";
+  const description = pricing || signup ? lead : lead + " Both sides keep a sealed PDF.";
   const host = new URL(facts.publicUrl).host;
   function content(): Html {
+    if (signup) return pilotContent(signup);
     if (pricing) return pricingPage(facts);
     if (path === "/pdf") return formsSection();
     if (path === "/developers") return agentsSection(facts);
@@ -424,7 +430,8 @@ export function sitePage(facts: SiteFacts, path = "/"): string {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title} · YesDoc</title>
 <meta name="description" content="${description}">
-<meta name="referrer" content="no-referrer">
+${signup ? html`<meta name="robots" content="noindex">` : ""}
+<meta name="referrer" content="${signup ? "same-origin" : "no-referrer"}">
 <meta name="theme-color" content="#ffffff">
 <meta property="og:type" content="website">
 <meta property="og:title" content="${title} · YesDoc">
@@ -446,7 +453,7 @@ export function sitePage(facts: SiteFacts, path = "/"): string {
 ${facts.demo ? html`<p class="demo-banner" role="note"><strong>Demo mode.</strong> Codes are shown on screen. Use fictional details only.</p>` : ""}
 <div id="page">
 <a class="skip" href="#main">Skip to the page</a>
-${siteHeader(path)}
+${siteHeader(path, facts.pilot)}
 <main id="main">${content()}</main>
 ${siteFooter()}
 </div>

@@ -10,6 +10,7 @@ import test from "node:test";
 import { fileSealKey, memoryMailer, SigningService, SqliteStore } from "@yesdoc/core";
 
 import { createApp } from "../src/app.ts";
+import { memoryAccounts } from "../src/accounts.ts";
 import { memoryDocIndex } from "../src/docs.ts";
 import { sampleDoc } from "../src/draft-form.ts";
 import { memoryDrafts, sqliteDrafts } from "../src/drafts.ts";
@@ -1265,24 +1266,73 @@ test("realtor deal lifecycle: visual Form Studio revise & change orders, recent 
   assert.equal(changeRes.status, 200);
 });
 
-test("visitors can compare proposed prices without starting a subscription", async (t) => {
-  const { base } = await start(t);
+test("a pilot signup needs a valid email code, keeps plan interest private and creates one usable account", async (t) => {
+  const { base, origin, mailer, cookie } = await start(t, { accounts: memoryAccounts(), pilot: true });
+  const form = "/pilot?plan=solo";
+  const get = (path: string, session = "") => fetch(base + path, { headers: { cookie: session }, redirect: "manual" });
+  const post = (path: string, fields: Record<string, string>, session = "") => fetch(base + path, {
+    method: "POST", redirect: "manual", headers: { origin, cookie: session }, body: new URLSearchParams(fields),
+  });
+  const page = await get(form);
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get("cache-control")!, /no-store/);
+  assert.match(await page.text(), /<form method="post" action="\/pilot\?plan=solo"[^]*?name="email"/);
+  assert.equal((await post(form, { email: "not-an-address" })).status, 400);
+  assert.equal(mailer.sent.length, 0);
+  const email = "Jan@Example.test";
+  const sent = await post(form, { email });
+  assert.match(await sent.text(), /name="code"/);
+  assert.equal(mailer.sent[0]?.to, "jan@example.test");
+  const code = /(\d{3} \d{3})/.exec(mailer.sent[0]!.subject)![1]!;
+  assert.equal((await post(form, { email, code: code === "000 000" ? "123456" : "000000" })).status, 400);
+  const list = () => get("/business/pilots", cookie).then((r) => r.text());
+  assert.doesNotMatch(await list(), /jan@example/);
+  const joined = await post(form, { email, code });
+  assert.equal(joined.status, 303);
+  assert.equal(joined.headers.get("location"), "/pilot");
+  const session = joined.headers.getSetCookie()[0]!.split(";")[0]!;
+  assert.equal((await get("/business", session)).status, 200);
+  assert.equal((await get("/business/pilots", session)).status, 404);
+  assert.equal((await get("/business/pilots")).status, 303);
+  const confirmation = await (await get("/pilot", session)).text();
+  assert.match(confirmation, /jan@example\.test/);
+  assert.doesNotMatch(await (await get("/pilot")).text(), /jan@example/);
+  assert.equal((await post(form, { email, code })).status, 400);
+  assert.equal((await post("/pilot?plan=business", { join: "1" }, session)).status, 303);
+  const report = await list();
+  assert.equal(report.match(/jan@example\.test/g)?.length, 1);
+  assert.match(report, /Solo/);
+  assert.doesNotMatch(await (await get("/pricing")).text(), /jan@example/);
+});
+
+test("visitors can compare proposed prices and go straight to pilot signup without starting a subscription", async (t) => {
+  const { base } = await start(t, { accounts: memoryAccounts(), pilot: true });
+  const home = await (await fetch(base + "/")).text();
+  assert.ok(home.includes('href="/pricing">See pricing</a>'));
+  assert.doesNotMatch(home, /Preview sender plans/);
   for (const path of ["/", "/contractors", "/ai", "/pdf", "/developers", "/guides", "/trust"]) {
     const page = await (await fetch(base + path)).text();
     assert.match(page, /<header[^]*?href="\/pricing"[^>]*>Pricing<\/a>[^]*?<\/header>/, path);
     assert.match(page, /<footer[^]*?href="\/pricing">Pricing<\/a>/, path);
   }
   const page = await (await fetch(base + "/pricing")).text();
-  assert.match(page, /proposed monthly plans/);
+  assert.match(page, /Planned monthly prices/);
   assert.match(page, /3 new agreements a month/);
   for (const amount of [0, 19, 49]) assert.ok(page.includes("$" + amount + "</strong> CAD / month"));
-  assert.match(page, /href="\/support">Ask about Solo/);
+  assert.doesNotMatch(page, /Ask about (Solo|Business)|mailto:/);
+  for (const plan of ["solo", "business"]) {
+    assert.ok(page.includes(`href="/pilot?plan=${plan}">Join the free pilot`));
+  }
   assert.doesNotMatch(page, /checkout|subscribe now|<form|home\.js|widget-data/i);
   assert.match(await (await fetch(base + "/sitemap.xml")).text(), /<loc>https:\/\/yesdoc\.test\/pricing<\/loc>/);
   assert.match(await (await fetch(base + "/robots.txt")).text(), /Allow: \/pricing\$/);
-  const contact = await start(t, { supportEmail: "hello@yesdoc.test" });
+  const contact = await start(t, { accounts: memoryAccounts(), pilot: true, supportEmail: "hello@yesdoc.test" });
   const withEmail = await (await fetch(contact.base + "/pricing")).text();
-  assert.match(withEmail, /mailto:hello@yesdoc.test\?subject=Question%20about%20YesDoc%20Business/);
+  assert.ok(withEmail.includes('href="/pilot?plan=business"'));
+  assert.doesNotMatch(withEmail, /mailto:/);
+  const disabled = await start(t);
+  const fallback = await (await fetch(disabled.base + "/pricing")).text();
+  assert.doesNotMatch(fallback, /href="\/pilot|Ask about Solo/);
 });
 
 for (const tooLong of [null, "sender", "signer", "office"] as const) {

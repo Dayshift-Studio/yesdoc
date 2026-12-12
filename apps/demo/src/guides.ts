@@ -194,7 +194,7 @@ ${options.data.map((one) => html`<script type="application/ld+json">${new Html(J
 <body>
 ${demo ? html`<p class="demo-banner" role="note"><strong>Demo mode.</strong> Codes are shown on screen instead of being emailed, so a signature made here carries no proof of who signed.</p>` : ""}
 <a class="skip" href="#main">Skip to the page</a>
-${siteHeader(options.path)}
+${siteHeader(options.path, facts.pilot)}
 <main id="main" class="guide wrap">
 ${options.body}
 </main>

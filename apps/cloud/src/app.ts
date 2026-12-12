@@ -65,6 +65,7 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
   const reviewer = reviewerFrom(env.YESDOC_REVIEWER, businessKey);
   const app = createApp({
     supportEmail: env.YESDOC_SUPPORT_EMAIL?.trim() || undefined,
+    pilot: publicUrl === "https://yesdoc.app" && env.YESDOC_PILOT !== "off",
     reviewer,
     appsChallenge: env.YESDOC_OPENAI_CHALLENGE?.trim() || undefined,
     service,

@@ -8,7 +8,7 @@
 .wordLogo:after{display:inline-block;content:'';background:#f5c31b;width:.21em;height:.21em;border-radius:100%;margin-left:.035em}
 .masthead{display:flex;position:relative;z-index:4;align-items:center;gap:clamp(32px,5.4vw,84px);height:clamp(78px,11svh,108px)}
 .siteNav{display:flex;align-items:center;gap:clamp(20px,2.4vw,38px);flex:1;font-weight:580;letter-spacing:-.012em}
-.siteNav .accountLink{margin-left:auto}
+.siteNav .accountLink,.siteNav .pilotSignIn{margin-left:auto}
 .siteNav .begin{background:#ffe254;border-radius:30px;padding:11px 21px;font-weight:670;letter-spacing:-.02em;transition:background .16s}
 .siteNav .begin:hover{background:#ffdb28}
 .siteNav summary{cursor:pointer;display:flex;align-items:center;gap:7px}

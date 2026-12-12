@@ -9,8 +9,6 @@ import type { SiteFacts } from "./site.ts";
 /** Where people write to us. Set where the site runs (YESDOC_SUPPORT_EMAIL). */
 export type Contact = { email?: string };
 
-const UPDATED = "December 5, 2026";
-
 const write = (contact: Contact): Html =>
   contact.email ? html`<a href="mailto:${contact.email}">${contact.email}</a>` : html`us through <a href="https://dayshift.studio">dayshift.studio</a>`;
 
@@ -19,10 +17,10 @@ function page(facts: SiteFacts, path: string, title: string, description: string
     path,
     title,
     description,
-    data: [{ "@context": "https://schema.org", "@type": "WebPage", name: `${title} · YesDoc`, url: `${facts.publicUrl}${path}`, dateModified: "2026-12-05" }],
+    data: [{ "@context": "https://schema.org", "@type": "WebPage", name: `${title} · YesDoc`, url: `${facts.publicUrl}${path}`, dateModified: path === "/privacy" ? "2026-12-11" : "2026-12-05" }],
     body: html`<article class="guide-body legal">
       <h1>${title}</h1>
-      <p class="sub">Last updated ${UPDATED}</p>
+      <p class="sub">Last updated ${path === "/privacy" ? "December 11, 2026" : "December 5, 2026"}</p>
       ${body}
     </article>`,
   });
@@ -40,6 +38,7 @@ export function privacyPage(facts: SiteFacts, contact: Contact): string {
     <ul>
       <li><strong>Agreement activity.</strong> We record whether our mail provider accepted a link, which invitations need a retry, and whether a returning browser opened the link at least a day after signing. We use these details for delivery support and aggregate product measurement.</li>
       <li><strong>If you send agreements,</strong> we keep the email address you use to sign in, agreements you or your assistant write, forms you upload, and a record of recipients, revisions and signatures.</li>
+      ${facts.pilot ? html`<li><strong>If you request pilot access,</strong> we keep your account email, the plan you selected if any, the signup date and your pilot or waitlist status. We use these details to manage access and contact you about the pilot.</li>` : ""}
       <li><strong>If you sign,</strong> we keep the name and email address the sender provided, the answers fixed in the version you sign, the name you type, your drawn mark and the signing time. We keep a hash of the one-time code. The log can also include the IP address and browser information from a signing request.</li>
       <li><strong>Notes from your own assistant:</strong> if your AI assistant leaves notes on an agreement for you, they are kept with a private link only you hold. The sender never sees them, and they are not part of what is signed.</li>
       <li><strong>Assistants you connect:</strong> when you connect Claude, ChatGPT or another assistant, we keep the connection and the tokens it uses, until you disconnect it from your Account page.</li>
@@ -47,7 +46,7 @@ export function privacyPage(facts: SiteFacts, contact: Contact): string {
     <p>We don't read your chats. An assistant only sends us what it passes to YesDoc's tools, such as an agreement it wrote or a form you attached.</p>
 
     <h2>Why</h2>
-    <p>To show the agreement to the people it is for, send links and codes, seal the signed PDF and keep a record of the version signed, the time and how signing was confirmed. We use your email address only for these messages, never for marketing.</p>
+    <p>To show the agreement to the people it is for, send links and codes, seal the signed PDF and keep a record of the version signed, the time and how signing was confirmed. We use your email for account access, agreement messages and any pilot updates you request. We don’t use it for marketing.</p>
 
     <h2>Who else handles it</h2>
     <ul>

@@ -17,6 +17,7 @@ import { getFunctionName } from "convex/server";
 
 import { appendLog, canonical, fileSealKey, fingerprint, GENESIS, LogConflict, nextLine, SigningService, VersionConflict } from "@yesdoc/core";
 import { OWNER } from "@yesdoc/demo/src/accounts.ts";
+import { joinPilot, pilotEntries, PILOT_LIMIT } from "@yesdoc/demo/src/pilot.ts";
 import { sampleDoc } from "@yesdoc/demo/src/draft-form.ts";
 import type { Proposal } from "@yesdoc/demo/src/proposals.ts";
 import { holdsNotes } from "@yesdoc/demo/test/notes-store.ts";
@@ -39,6 +40,23 @@ const modules = {
 const convex = () => convexTest(schema, modules) as unknown as ConvexCalls;
 const fresh = () => new ConvexStore(convex(), KEY);
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+
+test("pilot enrollment is durable and concurrent claims for the last spot cannot overbook it", async () => {
+  const backend = convex();
+  const client = () => new ConvexStore(backend, KEY);
+  const date = new Date("2026-12-11T17:00:00Z");
+  for (let i = 1; i < PILOT_LIMIT; i++) await joinPilot(client(), "a" + i, "general", date);
+  const [one, two] = await Promise.all(["left", "right"].map((who) => joinPilot(client(), who, "solo", date)));
+  assert.deepEqual([one!.status, two!.status].sort(), ["pilot", "waitlist"]);
+  const same = await joinPilot(client(), "a1", "business", new Date("2026-12-12T21:00:00Z"));
+  assert.equal(same.status, "pilot");
+  assert.equal(same.plan, "general");
+  assert.equal(same.at, date.toISOString());
+  const entries = await pilotEntries(client());
+  assert.equal(entries.filter((row) => row.status === "pilot").length, PILOT_LIMIT);
+  assert.equal(entries.length, PILOT_LIMIT + 1);
+  assert.deepEqual(await client().docIndex().list(10), []);
+});
 
 test("the store is closed to a caller without the key", async () => {
   const calls = convex();

@@ -225,7 +225,9 @@ main,.enter{animation:appear .28s ease-out}
 .questions details:first-child summary{padding-top:5px}
 .pricing{text-align:center;padding:clamp(42px,5vw,72px) 0 68px}
 .pricing h1{font-size:clamp(54px,6vw,84px)}
-.pricing .lead{max-width:27em;margin:18px auto clamp(36px,4vw,56px);text-wrap:balance}
+.pricing .lead{max-width:27em;margin:18px auto 0;text-wrap:balance}
+.pricing .lead a{color:var(--ink);font-weight:640;text-decoration:underline;text-decoration-color:#efbc09;text-decoration-thickness:3px;text-underline-offset:4px}
+.priceCaption{color:var(--text);font-size:15px;margin:32px auto 16px;max-width:90%;text-wrap:balance}
 .priceGrid{gap:20px;text-align:left}
 .plan{border:1px solid #dbdcd5;border-radius:22px;padding:clamp(22px,2.3vw,35px);display:flex;flex-direction:column}
 .plan.solo{background:#fff9dd;border-color:#edda74}
@@ -240,6 +242,19 @@ main,.enter{animation:appear .28s ease-out}
 .solo .planAction{background:var(--yellow);border-color:var(--yellow)}
 .solo .planAction:hover{background:#ffdb28}
 .previewNote{font-size:15px;color:var(--text);text-wrap:balance;margin:24px 20px 0}
+.pilot{width:min(89%,630px);text-align:center;margin:clamp(30px,7vh,92px) auto clamp(76px,12vh,152px);overflow-wrap:anywhere}
+.pilot h1{font-size:clamp(43px,5.2vw,71px);text-wrap:balance}
+.pilot .lead{margin:18px auto 30px;max-width:26em;text-wrap:balance}
+.pilot form{width:min(100%,448px);margin:auto;padding:clamp(21px,3vw,34px);background:#fff;border:1px solid #deded5;border-radius:24px;box-shadow:0 10px 40px #24230309;display:grid;gap:18px}
+.pilot label{font-size:16px;font-weight:640;text-align:left}
+.pilot input{margin-top:8px;display:block;width:100%;min-width:0;height:54px;border-radius:12px;border:1px solid #bcbbb2;padding:0 15px;font-size:17px;font-weight:460;color:var(--ink)}
+.pilot input::placeholder{color:#72736d}
+.pilot [name=code]{font-size:24px;text-align:center;font-weight:600;letter-spacing:.22em;font-variant-numeric:tabular-nums}
+.pilot .action{padding:15px 19px;font-size:17px}
+.pilot .pilotError{color:#a42d19;font-weight:570}
+.pilot small,.pilot form a,.pilotFine{color:var(--text);font-size:14px;text-wrap:balance}
+.pilotFine{margin:24px auto 0;max-width:28em}
+.pilot a:not(.action){text-decoration:underline;text-underline-offset:3px}
 @media(max-width:1040px) and (min-width:821px){
  .priceGrid{width:94%;gap:12px}
  .plan{padding:21px 17px}
