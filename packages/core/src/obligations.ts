@@ -22,6 +22,28 @@ import { money } from "./model.ts";
 export const PAYMENT_METHODS = ["card", "pad", "ach", "e-transfer", "cheque", "cash", "wire", "trust", "other"] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
+/** A trustee's balance is separate from money received by the business.
+ * Old refunds could use one method against both sources. Cap the remaining
+ * balance by the combined net on that date so it cannot be returned twice. */
+export function stepRefundLimits(payments: readonly StepPayment[]) {
+  let receivedCents = 0;
+  let heldCents = 0;
+  for (const entry of payments) {
+    const delta = entry.kind === "refund" ? -entry.amountCents : entry.amountCents;
+    if (entry.method === "trust") heldCents += delta;
+    else receivedCents += delta;
+    if (heldCents < 0) {
+      receivedCents += heldCents;
+      heldCents = 0;
+    }
+    if (receivedCents < 0) {
+      heldCents += receivedCents;
+      receivedCents = 0;
+    }
+  }
+  return { receivedCents, heldCents };
+}
+
 /** Money on one step of the schedule, as the log records it. */
 export type StepPayment = {
   /** Counted with receipts across the document. */
@@ -30,7 +52,11 @@ export type StepPayment = {
   at: string;
   step: string;
   kind: "payment" | "refund";
+  /** Earlier records allowed one refund to span both sources. */
+  refundFrom?: "business" | "trust";
   amountCents: number;
+  /** Included tax, as a positive amount for either direction. Omitted when unknown. */
+  taxCents?: number;
   method: PaymentMethod;
   /** Who vouches for it: the business recorded it, or Stripe confirmed it. */
   source: "recorded" | "stripe";

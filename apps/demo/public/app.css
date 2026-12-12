@@ -696,3 +696,26 @@ body.biz .signer-request button, body.biz .signer-request .button { white-space:
   body.biz .signer-request .letterhead { flex-wrap: wrap; gap: .3rem .65rem; }
   body.biz .signer-request .totals .total { font-size: 1.18rem; }
 }
+
+body.biz .books .actions { display:flex; flex-wrap:wrap; align-items:flex-end; gap:12px; margin:18px 0 0; }
+body.biz .books .actions .field { margin:0; }
+body.biz .books .hint { margin:16px 0 0; }
+body.biz .books .field input { min-width:0; max-width:100%; }
+body.biz .books { overflow-wrap:anywhere; }
+body.biz .extra-totals { margin:24px 0; }
+body.biz .extra-totals div { display:flex; justify-content:space-between; flex-wrap:wrap; gap:4px 16px; padding:7px 0; }
+body.biz .extra-totals .total { margin-top:6px; padding-top:12px; font-weight:650; border-top:1px solid var(--line-strong); }
+body.biz .extra-totals dd { margin:0; font-variant-numeric:tabular-nums; }
+body.biz header + .books, body.biz h1 + .books, body.biz .books .hint + form { margin-top:1rem; }
+body.biz .books input[type=month] { font:inherit; padding:.6rem .8rem; color:var(--ink); background:white; border:1px solid var(--line-strong); border-radius:8px; }
+body.biz .trade-options { margin-bottom:1rem; gap:8px 20px; }
+body.biz .trade-options [aria-current] { font-weight:650; }
+body.biz .books + .draft { margin-top:1rem; }
+body.biz .books summary { cursor:pointer; font-weight:600; }
+body.biz #copies .due-act form { display:grid; gap:.6rem; justify-items:start; }
+body.biz #copies .due-act label { display:flex; gap:.45rem; align-items:start; }
+@media (max-width: 600px) {
+  body.biz .paper .letterhead { flex-wrap:wrap; gap:.35rem; }
+  body.biz .paper .letterhead .doc-state { white-space:normal; text-align:left; }
+  body.biz .draft .grid { grid-template-columns:minmax(0, 1fr); }
+}

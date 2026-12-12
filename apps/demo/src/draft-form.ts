@@ -118,6 +118,8 @@ export function readDraft(fields: Fields): DraftInput {
   if (intro) draft.intro = intro;
   const taxLabel = optional("tax_label");
   if (taxLabel) draft.taxLabel = taxLabel;
+  const taxNumber = optional("tax_number");
+  if (taxNumber) draft.taxNumber = taxNumber;
   const terms = optional("terms");
   if (terms) draft.terms = terms;
   if (notices.length) draft.notices = notices;
@@ -140,6 +142,7 @@ export function fieldsOf(draft: Draft | DraftInput): Fields {
     intro: draft.intro ?? "",
     tax: `${Math.floor(draft.taxBps / 100)}${draft.taxBps % 100 ? `.${String(draft.taxBps % 100).padStart(2, "0")}` : ""}`,
     tax_label: draft.taxLabel ?? "",
+    tax_number: draft.taxNumber ?? "",
     currency: draft.currency,
     terms: draft.terms ?? "",
     notices: (draft.notices ?? []).join("\n"),
@@ -273,6 +276,7 @@ export function draftFields(fields: Fields): Html {
       <div class="grid">
         ${input(fields, "tax", "Tax, in percent", { placeholder: "5" })}
         ${input(fields, "tax_label", "Tax name", { placeholder: "GST" })}
+        ${input(fields, "tax_number", "Tax registration number")}
         ${input(fields, "currency", "Currency", { placeholder: "CAD" })}
       </div>
       ${area(fields, "terms", "Terms")}
@@ -296,6 +300,7 @@ export function docToDraft(doc: Doc): DraftInput | undefined {
     signers: doc.signers,
   };
   if (doc.tax?.label) draft.taxLabel = doc.tax.label;
+  if (doc.tax?.number) draft.taxNumber = doc.tax.number;
   if (parts[0]?.kind === "text") draft.intro = (parts.shift() as { text: string }).text;
   const lines = parts.shift();
   if (lines?.kind !== "lines" || lines.title) return undefined;

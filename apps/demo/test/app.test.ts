@@ -636,7 +636,7 @@ test("after signing, the business invoices and records the payment, and the same
 
   step = await post(`/business/d/${docId}/invoice`, { amount: "500", due: "2026-12-15", note: "Deposit for photography" }, "business");
   assert.match(step.headers.get("location")!, /did=invoiced-mailed/);
-  assert.match(mailer.sent.at(-1)!.subject, /Invoice 1 for \$500\.00/);
+  assert.match(mailer.sent.at(-1)!.subject, /Invoice INV-000001 for \$500\.00/);
   assert.match(mailer.sent.at(-1)!.text, new RegExp(`/d/${docId}`));
 
   // The client's link now shows the invoice, with its own sealed PDF. The signed agreement is untouched.
@@ -646,7 +646,7 @@ test("after signing, the business invoices and records the payment, and the same
   assert.match(page, /\$500\.00 of the \$1,732\.50 signed is invoiced\. \$0\.00 is received\. \$500\.00 is owing\./);
   assert.match(page, /due 2026-12-15/);
   assert.match(page, /Deposit for photography/);
-  assert.match(page, /Invoice 1 sent/);
+  assert.match(page, /Invoice INV-000001 sent/);
   assert.doesNotMatch(page, /Record payment/);
   const invoice = new Uint8Array(await (await get(`/d/${docId}/invoice/1.pdf`)).arrayBuffer());
   assert.equal((await verifyPdf(invoice)).status, "intact");
@@ -656,7 +656,7 @@ test("after signing, the business invoices and records the payment, and the same
   // The business records part, then the rest.
   page = await (await get(`/business/d/${docId}`, "business")).text();
   assert.match(page, /Record payment/);
-  assert.match(page, /Invoice 1 sent for \$500\.00 under version 1, due 2026-12-15: Deposit for photography/);
+  assert.match(page, /Invoice INV-000001 sent for \$500\.00 under version 1, due 2026-12-15: Deposit for photography/);
   assert.equal((await post(`/business/d/${docId}/invoice/1/paid`, { amount: "200" })).status, 403);
   step = await post(`/business/d/${docId}/invoice/1/paid`, { amount: "200", note: "E-transfer" }, "business");
   assert.match(step.headers.get("location")!, /did=part-paid/);
@@ -668,7 +668,7 @@ test("after signing, the business invoices and records the payment, and the same
   page = await (await get(`/d/${docId}`)).text();
   assert.match(page, /<span class="badge paid">Paid<\/span>/);
   assert.match(page, /\$500\.00 is received\. Nothing is owing\./);
-  assert.match(page, /Payment on invoice 1/);
+  assert.match(page, /Payment on invoice INV-000001/);
   const receipt = new Uint8Array(await (await get(`/d/${docId}/receipt/2.pdf`)).arrayBuffer());
   assert.equal((await verifyPdf(receipt)).status, "intact");
 
@@ -683,15 +683,42 @@ test("after signing, the business invoices and records the payment, and the same
   );
   assert.deepEqual(data.history.map((entry: any) => entry.kind), ["sent", "signed", "invoice sent", "payment received", "payment received", "invoice sent", "invoice voided"]);
 
+  // The bookkeeping tools must stay private even when the signer has the agreement URL.
+  const zip = `/business/d/${docId}/records.zip`;
+  const csv = "/business/bookkeeping/activity.csv?month=2026-12";
+  assert.equal((await get(zip)).status, 303);
+  assert.equal((await get(csv)).status, 303);
+  assert.doesNotMatch(page, /Download job records|records\.zip|bookkeeping/);
+  assert.ok((await (await get(`/business/d/${docId}`, "business")).text()).includes(zip));
+  const bundle = await get(zip, "business");
+  assert.equal(bundle.status, 200);
+  assert.equal(bundle.headers.get("content-type"), "application/zip");
+  assert.ok(!bundle.headers.get("content-disposition")!.includes(docId));
+  assert.match(bundle.headers.get("cache-control")!, /no-store/);
+  const archived = Buffer.from(await bundle.arrayBuffer());
+  assert.ok(archived.includes(Buffer.from(invoice)) && archived.includes(Buffer.from(receipt)));
+  const records = await get(csv, "business");
+  assert.match(records.headers.get("content-type")!, /^text\/csv/);
+  const text = await records.text();
+  assert.ok(!text.includes(docId));
+  assert.match(text, /INV-000001/);
+  assert.equal((await get("/business/bookkeeping/activity.csv?month=other", "business")).status, 400);
+
+  // Pending recipients never inherit a notification for an earlier client's transaction.
+  await post(`/business/d/${docId}/invoice`, { amount: "90" }, "business");
   // With a change order open, the link still shows the billing.
   const doc = sampleDoc("2026-12-01");
   const lines = doc.parts.find((part) => part.kind === "lines")!;
   assert.ok(lines.kind === "lines");
   lines.items.push({ id: "drone", text: "Drone footage of the lot", qty: 1, unitCents: 25000 });
+  doc.signers[0]!.email = "otherparty@example.test";
   await post(`/business/d/${docId}/change`, { json: JSON.stringify(doc), note: "From above", send: "1" }, "business");
   page = await (await get(`/d/${docId}`)).text();
   assert.match(page, /Agree and sign/);
   assert.match(page, /Invoices and payments/);
+  const count = mailer.sent.length;
+  assert.equal((await post(`/business/d/${docId}/invoice/3/paid`, { amount: "90" }, "business")).status, 303);
+  assert.equal(mailer.sent.length, count);
 });
 
 test("an agent finds what this install is, the schema at its address, and a sample that passes it", async (t) => {
@@ -3260,4 +3287,115 @@ test("delivery state survives a SQLite host restart and late events cannot reope
   await docs.recordDelivery("example", { rev: 1, attempted: ["a"], failed: ["a"] });
   await docs.recordDelivery("example", { returned: true });
   assert.deepEqual(await sqliteDocIndex(store.db).delivery("example"), { rev: 2, failed:["b"], acceptedAt:"2026-12-04", returned:true });
+});
+
+test("business tax details are opt-in, editable before sending and frozen on the original agreement", async (t) => {
+  const { get, post, signIn, service } = await start(t);
+  const path = "/business/bookkeeping";
+  assert.equal((await get(path)).status, 303);
+  await signIn();
+  const page = await (await get(path, "business")).text();
+  assert.ok(page.includes("Tax registration"));
+  const details = { revision: "0", business: "Test Painting Ltd.", tax_label: "GST", tax: "5", tax_number: "000000000 RT0001" };
+  assert.equal((await post(path, { ...details, tax: "-5" }, "business")).status, 400);
+  assert.equal((await post(path, details, "business")).status, 303);
+  assert.equal((await post(path, { ...details, tax: "9" }, "business")).status, 409);
+  const fresh = await (await get("/business/new?form=1", "business")).text();
+  assert.match(fresh, /name="tax_number"[^>]*value="000000000 RT0001"/);
+  assert.match(fresh, /name="from_name"[^>]*value="Test Painting Ltd\."/);
+  const id = docIdOf(await post("/business/new", { ...sample(), from_name: details.business, tax_number: details.tax_number }, "business"));
+  const original = (await service.doc(id)).doc;
+  assert.deepEqual(original.tax, { bps: 500, label: "GST", number: details.tax_number });
+  assert.equal((await post(path, { revision: "1", clear: "1" }, "business")).status, 303);
+  assert.ok(!(await (await get("/business/new?form=1", "business")).text()).includes(details.tax_number));
+  assert.ok((await (await get("/business/d/" + id + "/revise?form=1", "business")).text()).includes(details.tax_number));
+  assert.deepEqual((await service.doc(id)).doc, original);
+});
+
+test("a priced extra is reviewed against the signed job, includes tax and credits the paid deposit only once", async (t) => {
+  const { post, get, service, lastCode, signIn, mailer, clock } = await start(t);
+  await signIn();
+  const input = {
+    yesdoc: 1, title: "Four rooms", from: { name: "Sample Painting" }, to: { name: "Lee Martin" },
+    date: "2026-12-01", currency: "CAD", tax: { bps: 500, label: "GST", number: "000000000 RT0001" },
+    signers: [{ id: "buyer", name: "Lee Martin", email: "lee@example.test" }],
+    parts: [
+      { kind: "lines", id: "labour", items: [{ id: "rooms", text: "Interior painting", qty: 4, unitCents: 50000 }] },
+      { kind: "schedule", id: "schedule", title: "Payments", steps: [
+        { id: "deposit", text: "Deposit", percent: 2500, due: { afterSigning: 0 } },
+        { id: "balance", text: "Balance", rest: true, due: { afterSigning: 10 } },
+      ] },
+    ],
+  };
+  const id = docIdOf(await post("/business/new", { json: JSON.stringify(input), send: "1" }, "business"));
+  const sign = async (version: number) => {
+    const freeze = await post(`/d/${id}/freeze`, { rev: String(version), picked: "1" });
+    assert.equal(freeze.status, 303);
+    const step = await post(`/d/${id}/code`, { n: String(version) });
+    const challenge = /\?c=([\w-]+)#sign$/.exec(step.headers.get("location")!)![1]!;
+    const done = await post(`/d/${id}/sign`, { challenge, name: "Lee Martin", mark, agree: "1", code: lastCode() });
+    assert.equal(done.status, 303);
+  };
+  await sign(1);
+  const job = "/business/d/" + id;
+  const extra = job + "/extra";
+  clock.t = Date.parse("2026-12-02T02:00:00Z");
+  await post(job + "/step/deposit/paid", { method: "e-transfer" }, "business");
+  assert.equal((await service.state(id)).stepPayments[0]!.paidOn, "2026-12-01");
+  const first = (await service.state(id)).signed!;
+  const form = { baseRev: "1", description: "Paint the hallway trim", amount: "400" };
+  assert.ok((await (await get(job, "business")).text()).includes(extra));
+  assert.equal((await post(extra, form)).status, 403);
+  const before = mailer.sent.length;
+  const preview = await (await post(extra, form, "business")).text();
+  for (const text of ["$2,100.00", "$400.00", "$20.00", "$2,520.00", "$525.00", "$1,995.00", "lee@example.test"]) assert.ok(preview.includes(text), text);
+  const review = /name="review" value="([a-f0-9]+)"/.exec(preview)![1]!;
+  assert.equal((await post(extra, { ...form, review, amount: "401" }, "business")).status, 409);
+  assert.equal(mailer.sent.length, before);
+  assert.ok(!(await service.state(id)).change);
+  const sent = await post(extra, { ...form, review }, "business");
+  assert.equal(sent.status, 303);
+  assert.equal(mailer.sent.length, before + 1);
+  assert.equal((await service.state(id)).signed?.sealed, first.sealed);
+  assert.equal((await post(extra, { ...form, review }, "business")).status, 409);
+  const signer = await (await get("/d/" + id)).text();
+  assert.ok(signer.includes("Paint the hallway trim") && signer.includes("$2,520.00"));
+  await sign(2);
+  const final = await service.version(id, 2);
+  assert.equal(final.totalCents, 252000);
+  assert.equal(final.taxNumber, input.tax.number);
+  assert.equal((await service.obligations(id))!.steps.find(step => step.id === "balance")!.cents, 199500);
+  assert.equal((await service.version(id, 1)).totalCents, 210000);
+  assert.equal((await post(extra, { ...form, review }, "business")).status, 409);
+});
+
+test("an Alberta contractor can review a dated job with two signers and a deposit before sending", async (t) => {
+  const { get, post, signIn, mailer, service } = await start(t, { connector: false });
+  await signIn();
+  const startPage = await (await get("/business/build", "business")).text();
+  assert.ok(startPage.includes("/business/trades"));
+  const page = await (await get("/business/trades?trade=flooring", "business")).text();
+  for (const text of ["Flooring", "prepaid-contracting-licence", "cancellation", "/business/upload", "Review quote"]) assert.ok(page.includes(text));
+  const fields = {
+    ...sample(), title: "Maple flooring", trade: "flooring", site: "4 Sample Ave, Edmonton",
+    from_name: "Example Floors", from_email: "office@example.test", business_signer: "Terry Hall",
+    to_name: "Kit Grant", signer_name: "Kit Grant", signer_email: "kit@example.test",
+    start: "2027-04-01", finish: "2027-04-08", deposit: "25", balance: "2027-04-10",
+    tax_number: "000000000 RT0001", rows: "1", i0_text: "Maple planks and install", i0_price: "2000", i0_qty: "1",
+  };
+  const path = "/business/trades";
+  assert.equal((await post(path, { ...fields, start: "2027-02-30" }, "business")).status, 400);
+  assert.equal((await post(path, { ...fields, finish: "2027-03-15" }, "business")).status, 400);
+  assert.equal((await post(path, { ...fields, deposit: "125" }, "business")).status, 400);
+  const review = (await post(path, fields, "business")).headers.get("location")!;
+  assert.ok(review?.startsWith("/business/proposed/"));
+  const html = await (await get(review, "business")).text();
+  for (const text of [fields.site, "$525.00", "$1,575.00", fields.from_email, fields.signer_email, fields.tax_number]) assert.ok(html.includes(text), text);
+  assert.equal(mailer.sent.length, 0);
+  const id = docIdOf(await post(review + "/send", {}, "business"));
+  const { doc } = await service.doc(id);
+  assert.deepEqual(doc.signers.map(s => s.name), ["Kit Grant", "Terry Hall"]);
+  assert.ok(JSON.stringify(doc.parts).includes("2027-04-08"));
+  assert.ok(mailer.sent.some(m => m.to === "kit@example.test"));
+  assert.equal((await post(review + "/send", {}, "business")).headers.get("location"), review);
 });

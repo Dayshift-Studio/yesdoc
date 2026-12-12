@@ -176,7 +176,7 @@ test("agreement, billing and signed emails set Reply-To to the sender, link YesD
     body: new URLSearchParams({ amount: "100.00", note: "Deposit" }),
   });
   assert.equal(invoiced.status, 303);
-  const billMail = mailer.sent.find((one) => one.subject.includes("Invoice 1"));
+  const billMail = mailer.sent.find((one) => one.subject.includes("Invoice INV-000001"));
   assert.ok(billMail);
   assert.equal(billMail.replyTo, "dana@okafor.example");
 });

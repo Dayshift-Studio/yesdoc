@@ -1,7 +1,7 @@
 // The page bodies. Nothing here decides anything: each function draws what
 // the handlers in app.ts hand it.
 
-import { pendingSignerAsk, byWords, maskEmail, methodSays, money, paidSays, settledStatus, placeKey, readyToSign, stillToSign, type RecordActor, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Mark, type Obligation, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
+import { billingLimits, stepRefundLimits, pendingSignerAsk, byWords, maskEmail, methodSays, money, paidSays, settledStatus, placeKey, readyToSign, stillToSign, type RecordActor, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Mark, type Obligation, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
 
 import { SAMPLE_PDF_SHA256 } from "./sample-proof.ts";
 import { dollars, draftFields, type Fields } from "./draft-form.ts";
@@ -23,7 +23,8 @@ const badge = (status: DocState["status"]) => html`<span class="badge ${status}"
 
 /** The strip of nodes: where the document has been. Each signed node links
  * to its sealed PDF, the document as it stood then. */
-export function strip(nodes: DocNode[], docId: string): Html {
+export function strip(nodes: DocNode[], docId: string, invoices: DocState["invoices"] = []): Html {
+  const number = (i: number) => invoices.find(invoice => invoice.i === i)?.number ?? i;
   const label = (node: DocNode) => {
     switch (node.kind) {
       case "sent":
@@ -41,11 +42,11 @@ export function strip(nodes: DocNode[], docId: string): Html {
       case "change":
         return `Change order ${node.k} signed, version ${node.n}`;
       case "invoice":
-        return `Invoice ${node.i} sent`;
+        return `Invoice ${number(node.i)} sent`;
       case "voided":
-        return `Invoice ${node.i} voided`;
+        return `Invoice ${number(node.i)} voided`;
       case "paid":
-        return `Payment on invoice ${node.i}`;
+        return `Payment on invoice ${number(node.i)}`;
       case "step-paid":
         return node.method === "trust" ? "Deposit held in trust" : `Paid${methodSays(node.method) ? ` by ${methodSays(node.method)}` : ""}${node.source === "recorded" ? ", recorded by the business" : ""}`;
       case "step-refunded":
@@ -91,7 +92,8 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
     <ol class="due-steps">
       ${due.steps.map((step, index) => {
         const settled = settledStatus(step.status);
-        const paid = (step.paidCents ?? 0) + (step.heldCents ?? 0) - (step.refundedCents ?? 0);
+        const { receivedCents, heldCents } = stepRefundLimits(step.payments ?? []);
+        const available = Math.min(step.leftCents ?? 0, options.canInvoiceCents ?? Infinity);
         return html`<li class="due-step ${step.status}${step === next ? " due-now" : ""}">
           <span class="due-mark" aria-hidden="true">${settled ? "✓" : String(index + 1)}</span>
           <div class="due-what">
@@ -111,32 +113,34 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
                 : ""
             }
             ${
-              options.business && step.leftCents
+              options.business && available > 0
                 ? html`<details class="due-act pay-record">
                     <summary>Record a payment</summary>
                     <p class="hint">Record money you’ve already received or hold in trust. Anyone with the agreement link can see the reference. Leave out bank and card details.</p>
                     <form method="post" action="/business/d/${id}/step/${step.id}/paid">
-                      <label><span>Amount</span><input name="amount" inputmode="decimal" value="${dollars(step.leftCents)}" required></label>
+                      <label><span>Amount</span><input name="amount" inputmode="decimal" value="${dollars(available)}" required></label>
                       <label><span>How</span><select name="method">
                         ${PAY_METHODS.map(([value, label]) => html`<option value="${value}">${label}</option>`)}
                       </select></label>
-                      <label><span>Paid on</span><input type="date" name="paidOn" aria-describedby="paid-on-${step.id}"></label><span class="hint" id="paid-on-${step.id}">Today, unless you pick a day</span>
+                      <label><span>Paid on</span><input type="date" name="paidOn" aria-describedby="paid-on-${step.id}"></label><span class="hint" id="paid-on-${step.id}">Today in Edmonton, unless you pick a day</span>
                       <label><span>Reference</span><input name="reference" maxlength="80" placeholder="Optional"></label>
                       <label><span>Held by</span><input name="heldBy" maxlength="120" placeholder="Only for money held in trust"></label>
-                      <button class="quiet">Record ${money(step.leftCents, currency)} or the amount above</button>
+                      <button class="quiet">Record payment</button>
                     </form>
                   </details>`
                 : ""
             }
             ${
-              options.business && paid > 0
+              options.business && (receivedCents > 0 || heldCents > 0)
                 ? html`<details class="due-act pay-record">
                     <summary>Record a refund</summary>
                     <p class="hint">Record money you already returned. This leaves the signed price unchanged. To lower the price or waive a balance, send a change order.</p>
+                    ${heldCents ? html`<p class="hint">Available to return from trust: ${money(heldCents, currency)}. From the business: ${money(receivedCents, currency)}. Enter separate returns for each.</p>` : ""}
                     <form method="post" action="/business/d/${id}/step/${step.id}/refund">
+                      <label><span>Returned on</span><input type="date" name="paidOn"></label>
                       <label><span>Amount</span><input name="amount" inputmode="decimal" required></label>
                       <label><span>How</span><select name="method">
-                        ${PAY_METHODS.filter(([value]) => value !== "trust").map(([value, label]) => html`<option value="${value}">${label}</option>`)}
+                        ${PAY_METHODS.filter(([value]) => value === "trust" ? heldCents > 0 : receivedCents > 0).map(([value, label]) => html`<option value="${value}">${value === "trust" ? "Returned from trust" : label}</option>`)}
                       </select></label>
                       <label><span>Why</span><input name="note" maxlength="200" placeholder="A line for the client (optional)"></label>
                       <button class="quiet">Record the refund</button>
@@ -161,23 +165,26 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
 export function billing(state: DocState, currency: string, options: { business?: boolean; signedTotal?: number } = {}): Html {
   const id = state.docId;
   const cash = (amount: number) => money(amount, currency);
-  const owing = state.invoicedCents - state.paidCents;
+  const { overcommittedCents, collectibleCents, netStepCents } = billingLimits(state, options.signedTotal);
+  const owing = state.invoicedCents - state.paidCents - overcommittedCents;
   const summary = [
     options.signedTotal !== undefined ? `${cash(state.invoicedCents)} of the ${cash(options.signedTotal)} signed is invoiced.` : `${cash(state.invoicedCents)} is invoiced.`,
-    `${cash(state.paidCents)} is received.`,
+    `${cash(state.paidCents)} is received${netStepCents ? " on invoices" : ""}.`,
+    netStepCents ? `${cash(netStepCents)} is credited separately on the schedule.` : "",
     owing > 0 ? `${cash(owing)} is owing.` : state.invoicedCents > 0 ? "Nothing is owing." : "",
   ];
-  return html`<p class="bill-sum">${summary.filter(Boolean).join(" ")}</p>
+  return html`${overcommittedCents ? html`<p class="notice info">Original invoice balances exceed the current signed balance by ${cash(overcommittedCents)}. Reconcile these invoices before another payment. The most that can still be collected is ${cash(owing)}.</p>` : ""}<p class="bill-sum">${summary.filter(Boolean).join(" ")}</p>
     <ol class="bill">
       ${state.invoices.map((invoice) => {
         const left = invoice.amountCents - invoice.paidCents;
+        const canCollect = Math.min(left, collectibleCents ?? left);
         const status = invoice.voided ? "voided" : left === 0 ? "paid" : invoice.paidCents ? "part" : "owing";
         const badge = { voided: "Voided", paid: "Paid", part: `${cash(left)} still owing`, owing: "Owing" }[status];
         return html`<li class="${status}">
           <p class="bill-head">
-            <strong>Invoice ${invoice.i}</strong>
+            <strong>Invoice ${invoice.number ?? invoice.i}</strong>
             <span class="bill-amount">${cash(invoice.amountCents)}</span>
-            <span class="badge ${status}">${badge}</span>
+            <span class="badge ${status}">${overcommittedCents && left && !invoice.voided ? "Review balance" : badge}</span>
           </p>
           <p class="hint">Sent ${when(invoice.at)}${invoice.due ? html` · due ${invoice.due}` : ""} · <a href="/d/${id}/invoice/${invoice.i}.pdf">Sealed invoice</a></p>
           ${invoice.note ? html`<p>${invoice.note}</p>` : ""}
@@ -188,16 +195,16 @@ export function billing(state: DocState, currency: string, options: { business?:
           ${
             options.business && !invoice.voided && left > 0
               ? html`<div class="bill-steps">
-                  <form method="post" action="/business/d/${id}/invoice/${invoice.i}/paid">
-                    <label class="field"><span>Amount received</span><input name="amount" inputmode="decimal" value="${dollars(left)}"></label>
+                  ${canCollect > 0 ? html`<form method="post" action="/business/d/${id}/invoice/${invoice.i}/paid">
+                    <label class="field"><span>Amount received</span><input name="amount" inputmode="decimal" value="${dollars(canCollect)}" required></label>
                     <label class="field"><span>Note visible to link holders (optional)</span><input name="note" maxlength="500" placeholder="E-transfer, cheque 114"></label>
                     <button>Record payment</button>
-                  </form>
+                  </form>` : ""}
                   ${
                     invoice.paidCents === 0
                       ? html`<form method="post" action="/business/d/${id}/invoice/${invoice.i}/void">
                           <label class="field"><span>Why void it</span><input name="note" maxlength="500" required></label>
-                          <button class="quiet">Void invoice ${invoice.i}</button>
+                          <button class="quiet">Void invoice ${invoice.number ?? invoice.i}</button>
                         </form>`
                       : ""
                   }
@@ -796,7 +803,7 @@ function preview(doc: Doc, shown: ShownDoc, lead: Html = html``): Html {
       hasLines(doc)
         ? html`<dl class="totals">
             <div><dt>Subtotal</dt><dd>${cash(shown.subtotalCents)}</dd></div>
-            ${doc.tax ? html`<div><dt>${doc.tax.label ?? "Tax"}</dt><dd>${cash(shown.taxCents)}</dd></div>` : ""}
+            ${doc.tax ? html`<div><dt>${doc.tax.label ?? "Tax"}${doc.tax.number ? html` <small>no. ${doc.tax.number}</small>` : ""}</dt><dd>${cash(shown.taxCents)}</dd></div>` : ""}
             <div class="total"><dt>Total as it starts</dt><dd>${cash(shown.totalCents)}</dd></div>
           </dl>`
         : ""
@@ -872,7 +879,7 @@ export function proposedPage(options: {
   return html`<a class="back" href="${proposal.docId ? `/business/d/${proposal.docId}` : "/business"}">${backArrow} ${proposal.docId ? "The agreement it changes" : "Agreements"}</a>
     <header class="page-head slim">
       <div>
-        <p class="eyebrow"><span class="pill ${proposal.status === "waiting" ? "waiting" : proposal.status === "sent" ? "signed" : "open"}">${{ waiting: "Waiting for you", sent: "Sent", dismissed: "Dismissed" }[proposal.status]}</span><span>Your AI proposed ${what} ${ago(proposal.at)}${waiting && proposal.kind === "change" ? ". The signed version stands until the client signs the change." : proposal.status === "dismissed" ? ". Dismissed." : ""}</span></p>
+        <p class="eyebrow"><span class="pill ${proposal.status === "waiting" ? "waiting" : proposal.status === "sent" ? "signed" : "open"}">${{ waiting: "Waiting for you", sent: "Sent", dismissed: "Dismissed" }[proposal.status]}</span><span>Draft of ${what} · ${ago(proposal.at)}${waiting && proposal.kind === "change" ? ". The signed version stands until the client signs the change." : proposal.status === "dismissed" ? ". Dismissed." : ""}</span></p>
         <h1>${proposal.input.title}</h1>
         ${waiting && doc && options.mails ? html`
           <p class="hint"><strong>Signers</strong> ${doc.signers.map(one => one.email).join(", ")}</p>
@@ -963,7 +970,8 @@ function byLine(line: LogLine, draft: Pick<Doc, "signers">): string {
   return ` · by ${words.replace(/^You’s agent/, "your agent").replace(/^You, from a draft their AI wrote/, "you, from a draft your AI wrote").replace(/^You, through/, "you, through").replace(/^You$/, "you")}`;
 }
 
-function describe(line: LogLine, currency: string): string {
+function describe(line: LogLine, currency: string, invoices: DocState["invoices"]): string {
+  const invoiceNumber = () => invoices.find(invoice => invoice.i === line.data.i)?.number ?? line.data.i;
   const d = line.data;
   switch (line.kind) {
     case "sent":
@@ -991,11 +999,11 @@ function describe(line: LogLine, currency: string): string {
     case "change.proposed":
       return `Change order ${d.k} proposed as revision ${d.rev}${d.answers ? `, as asked in ask ${d.answers}` : ""}: ${d.note}`;
     case "invoice.sent":
-      return `Invoice ${d.i} sent for ${money(d.amountCents as number, currency)} under version ${d.n}${d.due ? `, due ${d.due}` : ""}${d.note ? `: ${d.note}` : ""}`;
+      return `Invoice ${invoiceNumber()} sent for ${money(d.amountCents as number, currency)} under version ${d.n}${d.due ? `, due ${d.due}` : ""}${d.note ? `: ${d.note}` : ""}`;
     case "invoice.voided":
-      return `Invoice ${d.i} voided: ${d.note}`;
+      return `Invoice ${invoiceNumber()} voided: ${d.note}`;
     case "payment.received":
-      return `Payment of ${money(d.amountCents as number, currency)} recorded on invoice ${d.i}${d.note ? `: ${d.note}` : ""}`;
+      return `Payment of ${money(d.amountCents as number, currency)} recorded on invoice ${invoiceNumber()}${d.note ? `: ${d.note}` : ""}`;
     case "asked":
       return `The signer asked for a change (ask ${d.r})${d.draft ? ", written out" : ""}: ${d.text}`;
     case "ask.replied":
@@ -1050,6 +1058,8 @@ export function jsonForm(options: { json: string; note?: string; problems?: stri
 }
 
 export function businessDoc(options: {
+  copies?: Html;
+  canAddWork?: boolean;
   draft: Pick<Doc, "title" | "from" | "to" | "signers" | "currency" | "cc" | "expiresAt" | "form">;
   state: DocState;
   link: string;
@@ -1074,6 +1084,7 @@ export function businessDoc(options: {
   agreement?: Html;
 }): Html {
   const { draft, state, lines, check } = options;
+  const { unbilledCents } = billingLimits(state, options.signedTotal);
   const id = state.docId;
   const signers = draft.signers.map((one) => one.name).join(" and ");
   const hasOrder = draft.signers.some((one) => (one.order ?? 1) > 1);
@@ -1095,11 +1106,12 @@ export function businessDoc(options: {
       <p class="crumb"><a class="back" href="/business">${backArrow} Agreements</a><span class="crumb-title">${draft.title}</span></p>
       <div class="actions">
         ${pill(state.status, Boolean(state.change), options.expired)}
-        ${state.signed ? html`<a class="button quiet small" href="/d/${id}/signed/${state.signed.n}.pdf">Sealed PDF</a>` : ""}
+        ${state.signed ? html`<a class="button quiet small" href="/d/${id}/signed/${state.signed.n}.pdf">Sealed PDF</a><a class="button quiet small" href="/business/d/${id}/records.zip" download>Download job records</a>` : ""}
         ${state.status === "frozen" && state.version?.signatures.length ? html`<a class="button quiet small" href="/d/${id}/v/${state.version.n}.pdf?download=1">In-progress PDF</a>` : ""}
         ${draft.form ? html`<a class="button quiet small" href="/business/upload?from=${id}">Use for a new client</a>` : ""}
         ${state.change ? html`<form method="post" action="/business/d/${id}/withdraw"><button class="quiet small">Withdraw the change</button></form>` : ""}
-        <form method="post" action="/business/build"><input type="hidden" name="from" value="${id}"><button class="small">${state.status !== "signed" ? (state.change ? "Revise the change" : "Revise") : "Propose a change"}</button></form>
+        ${options.canAddWork && !options.expired ? html`<a class="button small" href="/business/d/${id}/extra">Propose a change</a>` :
+          html`<form method="post" action="/business/build"><input type="hidden" name="from" value="${id}"><button class="small">${state.status !== "signed" ? (state.change ? "Revise the change" : "Revise") : "Propose a change"}</button></form>`}
       </div>
     </header>
     <h1 class="visually-hidden">${draft.title}</h1>
@@ -1109,7 +1121,7 @@ export function businessDoc(options: {
         ${pendingDecision ? options.asks : ""}
         ${options.agreement ? html`<section class="the-agreement" aria-label="${state.signed ? `The agreement as signed, version ${state.signed.n}` : "The agreement as it starts"}">${options.agreement}</section>` : ""}
         ${pendingDecision ? "" : options.asks}
-        ${obligationsList(state, options.due, draft.currency, { business: true, from: draft.from.name })}
+        ${obligationsList(state, options.due, draft.currency, { business: true, from: draft.from.name, canInvoiceCents: unbilledCents })}
         ${
           // With payment lines in the schedule, the agreement is the invoice: money is recorded on its lines.
           state.signed && (state.invoices.length || !options.due?.steps.some((step) => step.cents !== undefined))
@@ -1121,16 +1133,19 @@ export function businessDoc(options: {
                     : html`<p class="hint">Nothing is invoiced yet. An invoice goes out on the same link, as its own sealed PDF. The signed agreement is not touched.</p>`
                 }
                 ${
-                  options.signedTotal !== undefined && options.signedTotal - state.invoicedCents <= 0
-                    ? html`<p class="hint">The signed total is fully invoiced. To bill more, propose a change.</p>`
+                  unbilledCents === 0
+                    ? html`<p class="hint">The signed total is covered by invoices or payments. To bill more, propose a change.</p>`
                     : html`<form class="bill-new" method="post" action="/business/d/${id}/invoice">
                         <h3>Send an invoice</h3>
+                        <details class="hint"><summary>Invoicing construction work in Alberta?</summary>
+                          <p>Check the <a href="https://www.alberta.ca/prompt-payment-rules-for-construction-industry" rel="noopener noreferrer" target="_blank">proper invoice requirements</a> before sending. Use a reviewed construction invoice where needed. This standard invoice does not add the required statement of intent.</p>
+                        </details>
                         <div class="bill-fields">
-                          <label class="field"><span>Amount (${draft.currency})</span><input name="amount" inputmode="decimal" required value="${options.signedTotal !== undefined ? dollars(options.signedTotal - state.invoicedCents) : ""}"></label>
+                          <label class="field"><span>Amount (${draft.currency})</span><input name="amount" inputmode="decimal" required value="${unbilledCents !== undefined ? dollars(unbilledCents) : ""}"></label>
                           <label class="field"><span>Due (optional)</span><input name="due" type="date"></label>
                         </div>
-                        <label class="field"><span>Note to the client (optional)</span><input name="note" maxlength="500" placeholder="Deposit before we order materials"></label>
-                        <p class="hint">${options.signedTotal !== undefined ? `Up to ${money(options.signedTotal - state.invoicedCents, draft.currency)} of the signed total is not invoiced yet. ` : ""}${options.mails ? "The client is emailed that there is an invoice. " : ""}You record the payment here when it arrives; no money moves through this page.</p>
+                        <label class="field"><span>Work, dates and payment terms (optional)</span><input name="note" maxlength="500" placeholder="Interior painting, May 3–5. Due in 14 days."></label>
+                        <p class="hint">${unbilledCents !== undefined ? `Up to ${money(unbilledCents, draft.currency)} is still available to invoice. ` : ""}${options.mails ? "The client is emailed that there is an invoice. " : ""}You record the payment here when it arrives; no money moves through this page.</p>
                         <button>Send the invoice</button>
                       </form>`
                 }
@@ -1158,7 +1173,7 @@ export function businessDoc(options: {
         <section class="card link-card">
           <h2>${draft.signers.length > 1 ? "The signers' link" : "The signer's link"}</h2>
           <div class="link-box"><input class="copy" readonly value="${options.link}" aria-label="Link for ${signers}" data-copy-text><button type="button" class="quiet small" data-copy-button>Copy</button></div>
-          <p class="hint">Anyone with it can read and answer. ${draft.signers.map((one) => `${one.name} (${one.email})`).join(" and ")} ${draft.signers.length > 1 ? "must each review and sign" : "must review and sign"}.</p>
+          ${state.status === "signed" ? html`<p class="hint">Signed by ${draft.signers.map(s => s.name).join(" and ")}. Anyone with this link can see the agreement and payment updates.</p>` : html`<p class="hint">Anyone with it can read and answer. ${draft.signers.map((one) => `${one.name} (${one.email})`).join(" and ")} ${draft.signers.length > 1 ? "must each review and sign" : "must review and sign"}.</p>`}
           ${
             hasOrder || draft.signers.length > 1
               ? html`<ul class="signer-route">${draft.signers.map((one) => {
@@ -1211,9 +1226,10 @@ export function businessDoc(options: {
           </div>
         </section>
 
+        ${options.copies}
         <section class="card">
           <h2>Where it has been</h2>
-          ${strip(state.nodes, state.docId)}
+          ${strip(state.nodes, state.docId, state.invoices)}
           ${
             state.status === "frozen" && state.version
               ? html`<p class="hint">The signer is at the sign step with <a href="/d/${id}/v/${state.version.n}.pdf">version ${state.version.n}</a>. Revising now throws that version away.</p>`
@@ -1232,7 +1248,7 @@ export function businessDoc(options: {
             <table class="log">
               <thead><tr><th>#</th><th>When</th><th>What happened</th></tr></thead>
               <tbody>
-                ${lines.map((line) => html`<tr><td>${line.seq}</td><td>${when(line.at)}</td><td>${describe(line, draft.currency)}${byLine(line, draft)}</td></tr>`)}
+                ${lines.map((line) => html`<tr><td>${line.seq}</td><td>${when(line.at)}</td><td>${describe(line, draft.currency, state.invoices)}${byLine(line, draft)}</td></tr>`)}
               </tbody>
             </table>
           </details>
@@ -1479,6 +1495,7 @@ export function buildStart(o: BuildOptions): Html {
         <strong>Upload a PDF</strong><span>Keep your own layout. Add fields and show each person where to sign.</span>
       </a>
     </div>
+    <p class="hint">Quoting a job? <a href="/business/trades">Start a trade quote</a> with work dates, deposits and a second signature.</p>
     ${o.mcpUrl ? html`<details class="build-connect">
       <summary>Use your AI assistant</summary>
       <div id="your-ai">
@@ -1813,7 +1830,7 @@ export function livePage(options: {
   const totals = html`<div id="totals" aria-live="polite" data-live-output>
     <dl class="totals">
       <div><dt>Subtotal</dt><dd>${money(shown.subtotalCents, currency)}</dd></div>
-      ${doc.tax ? html`<div><dt>${doc.tax.label ?? "Tax"} (${taxRate}%)</dt><dd>${money(shown.taxCents, currency)}</dd></div>` : ""}
+      ${doc.tax ? html`<div><dt>${doc.tax.label ?? "Tax"} (${taxRate}%)${doc.tax.number ? html` <small>no. ${doc.tax.number}</small>` : ""}</dt><dd>${money(shown.taxCents, currency)}</dd></div>` : ""}
       <div class="total"><dt>Total${currency === "CAD" || currency === "USD" ? ` (${currency})` : ""}</dt><dd>${money(shown.totalCents, currency)}</dd></div>
     </dl>
   </div>`;
@@ -1993,7 +2010,7 @@ export function livePage(options: {
       state.invoices.length
         ? html`<section class="billing">
             <h2>Invoices and payments</h2>
-            ${billing(state, doc.currency)}
+            ${billing(state, doc.currency, { signedTotal: order?.wasTotalCents })}
           </section>`
         : ""
     }
@@ -2338,7 +2355,7 @@ export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSi
     </p>
     ${options.justSigned ? html`<p class="hint">Send quotes, bookings or agreements of your own? <a href="/">Try YesDoc</a>.</p>` : ""}
     <h2>Where it has been</h2>
-    ${strip(state.nodes, state.docId)}
+    ${strip(state.nodes, state.docId, state.invoices)}
   </article>`;
 }
 
@@ -2380,6 +2397,7 @@ export function uploadPage(o: {
   return html`<header class="page-head">
       <div>
         <h1>Upload a form</h1>
+        <p class="hint">Alberta home project? <a href="/business/trades">Check the contract requirements</a> before sending.</p>
         <p class="sub">Any PDF agreement or board form you already use. Its pages stay untouched: each person signs, initials and dates right where marked, and a sealed signing certificate is added at the end.</p>
       </div>
     </header>

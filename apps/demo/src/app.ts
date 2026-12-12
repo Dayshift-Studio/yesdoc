@@ -30,7 +30,9 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { stripTypeScriptTypes } from "node:module";
 
 import {
+  billingLimits,
   answersOf,
+  PickError,
   changes,
   checkDoc,
   checkMark,
@@ -103,12 +105,17 @@ import { cents, docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, 
 import { escape, html, page, setStaticVersions, staticVersion, type PageOptions } from "./html.ts";
 import { letterHtml, letterText, plainLook, type Letter, type Look } from "./email.ts";
 import { completedLetter, type Signature } from "./completed-email.ts";
+import { copyAction, copyPanel, copyRecipients, recordCopy } from "./copy-delivery.ts";
 import type { WaitingSends } from "./sends.ts";
 import { guideMd, guidePage, guides, guidesIndex, sitemapXml } from "./guides.ts";
 import { sampleCard, sampleForSelf } from "./home-examples.ts";
 import { publicPages, sitePage } from "./site.ts";
 import { interest, joinPilot, pilotEntries, pilotReport, PILOT_LIMIT } from "./pilot.ts";
 import * as views from "./views.ts";
+import { bookkeepingCsv, ExportError, jobIdFor, jobRecordsZip } from "./job-records.ts";
+import { quoteOf, startQuote, tradePage } from "./trade-quote.ts";
+import { additionalWork, canAddWork, extraPage } from "./priced-extra.ts";
+import { bookkeepingDay, booksPage, saveProfile, taxProfile } from "./bookkeeping.ts";
 import { recordPage } from "./record-view.ts";
 import type { PageAgent } from "./views.ts";
 import { HEARD_A_SCREEN, memoryScreens, SCREEN_MINUTES, type Screens } from "./screens.ts";
@@ -462,10 +469,16 @@ export function createApp(options: AppOptions) {
     const signers = usual.form!.signers.map((id) => ({ id, name: (body.get(`name-${id}`) ?? "").trim().slice(0, 200), email: (body.get(`email-${id}`) ?? "").trim().slice(0, 200) }));
     if (!client || signers.some((one) => !one.name || !one.email)) return formUsualPage(ctx, usual, "Fill in who it's for, and a name and email for everyone who signs.", body);
     const document = { yesdoc: 1, ...startFrom(usual, client), to: { name: client }, date: today(), signers };
-    const reply = (await connector.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "propose_document", arguments: { document } } }, ctx.account!)) as { result?: { isError?: boolean; content?: { text: string }[]; structuredContent?: { proposalId?: string } } };
+    const reply = await proposeNew(ctx.account!, document);
+    if (!reply.id) return formUsualPage(ctx, usual, reply.error, body);
+    return redirect(ctx, `/business/proposed/${reply.id}`);
+  }
+
+  async function proposeNew(owner: string, document: unknown) {
+    const reply = (await connector.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "propose_document", arguments: { document } } }, owner)) as { result?: { isError?: boolean; content?: { text: string }[]; structuredContent?: { proposalId?: string } } };
     const proposalId = reply?.result?.structuredContent?.proposalId;
-    if (reply?.result?.isError || !proposalId) return formUsualPage(ctx, usual, reply?.result?.content?.[0]?.text ?? "It couldn't be put together.", body);
-    return redirect(ctx, `/business/proposed/${proposalId}`);
+    if (reply?.result?.isError || !proposalId) return { error: reply?.result?.content?.[0]?.text ?? "Review your details and try again." };
+    return { id: proposalId };
   }
   /** A usual as the business side lists it: what it holds, in a line, and what it picked up. */
   function usualRow(usual: Usual): views.UsualRow {
@@ -1179,6 +1192,29 @@ export function createApp(options: AppOptions) {
     }
   }
 
+  // Payment notices concern a signed version. Never redirect them to someone
+  // named only on a pending replacement, or send an old signer a new link.
+  async function signedNotice(docId: string, n: number, subject: string, say: string[], tail?: string) {
+    if (!options.links) return false;
+    try {
+      const { doc, state } = await service.doc(docId);
+      if (!state.signed) return false;
+      const frozen = await frozenOf(docId, n);
+      const current = state.signed.n === n ? frozen : await frozenOf(docId, state.signed.n);
+      const audience = (d: Pick<Doc, "signers" | "from">) => JSON.stringify([
+        d.from.email?.trim().toLowerCase(), d.signers.map(s => s.email.trim().toLowerCase()).sort(),
+      ]);
+      if (audience(frozen) !== audience(doc) || audience(frozen) !== audience(current)) {
+        log("yesdoc.delivery.notice_audience_changed");
+        return false;
+      }
+      return mailBill(frozen, docId, subject, say, tail);
+    } catch {
+      log("yesdoc.delivery.notice_failed");
+      return false;
+    }
+  }
+
   /** Tells the client about an invoice or a payment. Best effort: the page is the record. */
   async function mailBill(draft: Pick<Doc, "title" | "from" | "signers">, docId: string, subject: string, say: string[], tail = "It is on the same link as the agreement, with a sealed PDF to keep:"): Promise<boolean> {
     if (!options.links) return false;
@@ -1239,7 +1275,7 @@ export function createApp(options: AppOptions) {
   // Best effort, like the bills: the link and the PDF on it are the record.
   if (options.links) {
     const links = options.links;
-    service.onSigned(async ({ docId, n, title, change, sealed, quiet }) => {
+    service.onSigned(async ({ docId, n, title, change, sealed, sha256, quiet }) => {
       // A business that recorded an in-person signing tells its customer itself.
       if (quiet) return;
       const frozen = await service.version(docId, n);
@@ -1248,21 +1284,13 @@ export function createApp(options: AppOptions) {
       const filename = `${oneLine(title).replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "agreement"}${change ? `-change-${change}` : ""}-signed.pdf`;
       const signedBy = await signaturesOn(docId, n).catch(() => []);
       const due = await service.obligations(docId).catch(() => undefined);
-      const signerEmails = new Set(frozen.signers.map((one) => one.email.trim().toLowerCase()));
-      const people = [
-        ...frozen.signers.map((one) => ({ name: one.name, email: one.email })),
-        ...(frozen.from.email ? [{ name: frozen.from.name, email: frozen.from.email }] : []),
-        ...(frozen.cc ?? []).map((one) => ({ name: one.name || one.email, email: one.email })),
-      ];
-      const seen = new Set<string>();
-      for (const person of people) {
+      for (const person of copyRecipients(frozen)) {
         const key = person.email.trim().toLowerCase();
-        if (!key || seen.has(key)) continue;
-        seen.add(key);
+        let accepted = false;
         try {
           const senderReply = replyToOf(frozen.from.email);
           const replyTo = senderReply && senderReply.toLowerCase() !== key ? senderReply : undefined;
-          const side = signerEmails.has(key) ? "signer" : "sender";
+          const side = person.role === "Signer" ? "signer" : "sender";
           await links.mailer.send({
             to: person.email,
             ...(replyTo ? { replyTo } : {}),
@@ -1274,9 +1302,12 @@ export function createApp(options: AppOptions) {
             )),
             attachments: [{ filename, content: sealed }],
           });
-        } catch (error) {
+          accepted = true;
+        } catch {
           log("yesdoc.delivery.copy_failed");
         }
+        await recordCopy(store, docId, { n, slot: person.slot, sealed: sha256 }, accepted ? "accepted" : "unconfirmed", now)
+          .catch(() => log("yesdoc.delivery.copy_record_failed"));
       }
     });
   }
@@ -2032,10 +2063,11 @@ export function createApp(options: AppOptions) {
       }
       const note = (body.get("note") ?? "").trim();
       await service.markStep(docId, stepId, note);
-      const { doc } = await service.doc(docId);
+      const state = await service.state(docId);
+      const doc = await frozenOf(docId, state.signed!.n);
       const step = (await service.obligations(docId))?.steps.find((one) => one.id === stepId);
       const next = (await service.obligations(docId))?.next;
-      await mailBill(doc, docId, `Done: ${step?.text ?? stepId}`, [`marked "${step?.text ?? stepId}" as done under "${doc.title}".`, note, next ? `Next: ${nextSays(next, doc.currency)}` : ""]);
+      await signedNotice(docId, doc.n, `Done: ${step?.text ?? stepId}`, [`marked "${step?.text ?? stepId}" as done under "${doc.title}".`, note, next ? `Next: ${nextSays(next, doc.currency)}` : ""]);
       redirect(ctx, `/business/d/${docId}?did=step-done#due`);
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
@@ -2052,24 +2084,27 @@ export function createApp(options: AppOptions) {
     how: "paid" | "refund",
     input: { amountCents?: number; method: PaymentMethod; paidOn?: string; reference?: string; note?: string; heldBy?: string },
   ): Promise<{ p: number; leftCents?: number; settled?: boolean; mailed: boolean; receipt?: string; standing: string }> {
-    const { doc } = await service.doc(docId);
+    const state = await service.state(docId);
+    if (!state.signed) throw new YesdocError("not_signed", "This job has not been signed.");
+    const doc = await frozenOf(docId, state.signed.n);
+    const paidOn = input.paidOn ?? bookkeepingDay(now());
     const before = (await service.obligations(docId))?.steps.find((one) => one.id === stepId);
     const text = before?.text ?? stepId;
     if (how === "refund") {
-      const done = await service.refundStep(docId, stepId, { amountCents: input.amountCents ?? 0, method: input.method, paidOn: input.paidOn, reference: input.reference, note: input.note });
-      const mailed = await mailBill(doc, docId, `Refund on ${text}`, [`recorded a refund of ${money(input.amountCents ?? 0, doc.currency)} on "${text}" under "${doc.title}"${methodSays(input.method) ? `, by ${methodSays(input.method)}` : ""}.`, input.note ?? ""]);
+      const done = await service.refundStep(docId, stepId, { amountCents: input.amountCents ?? 0, method: input.method, paidOn, reference: input.reference, note: input.note });
+      const mailed = await signedNotice(docId, doc.n, `Refund on ${text}`, [`recorded a refund of ${money(input.amountCents ?? 0, doc.currency)} on "${text}" under "${doc.title}"${methodSays(input.method) ? `, by ${methodSays(input.method)}` : ""}.`, input.note ?? ""]);
       const after = (await service.obligations(docId))?.steps.find((one) => one.id === stepId);
       return { p: done.p, mailed, standing: after ? standingSays(after, doc.currency, doc.from.name) : "" };
     }
-    const done = await service.payStep(docId, stepId, input);
+    const done = await service.payStep(docId, stepId, { ...input, paidOn });
     const due = await service.obligations(docId);
     const after = due?.steps.find((one) => one.id === stepId);
-    const amount = after?.payments?.at(-1)?.amountCents ?? input.amountCents ?? 0;
+    const amount = after?.payments?.find(p => p.p === done.p)?.amountCents ?? input.amountCents ?? 0;
     const receipt = `${linkOf(docId)}/receipt/${done.p}.pdf`;
     const held = input.method === "trust";
-    const mailed = await mailBill(
-      doc,
+    const mailed = await signedNotice(
       docId,
+      doc.n,
       held ? `${text} held in trust` : `${text}: ${money(amount, doc.currency)} received`,
       [
         held
@@ -2205,6 +2240,8 @@ export function createApp(options: AppOptions) {
    * reader answered. */
   async function dataOf(docId: string, from?: number, business = false): Promise<Record<string, unknown>> {
     const { doc, state } = await service.doc(docId);
+    const billedVersion = state.invoices.length && state.signed ? await frozenOf(docId, state.signed.n) : undefined;
+    const { overcommittedCents } = billingLimits(state, billedVersion?.parts.some(p => p.kind === "lines") ? billedVersion.totalCents : undefined);
     const since = from ?? Math.max(1, state.rev - 1);
     const changed = await service.changes(docId, since);
     const due = await service.obligations(docId);
@@ -2317,9 +2354,12 @@ export function createApp(options: AppOptions) {
             billing: {
               invoicedCents: state.invoicedCents,
               receivedCents: state.paidCents,
-              owingCents: state.invoicedCents - state.paidCents,
+              owingCents: state.invoicedCents - state.paidCents - overcommittedCents,
+              ...(overcommittedCents ? { overcommittedCents } : {}),
               invoices: state.invoices.map((invoice) => ({
                 number: invoice.i,
+                ...(invoice.number ? { invoiceNumber: invoice.number } : {}),
+                ...(invoice.taxCents !== undefined ? { taxCents: invoice.taxCents } : {}),
                 at: invoice.at,
                 amountCents: invoice.amountCents,
                 receivedCents: invoice.paidCents,
@@ -2519,13 +2559,22 @@ export function createApp(options: AppOptions) {
 
   async function startFields(account: string): Promise<Fields> {
     const fields: Fields = { date: today(), currency: "CAD" };
-    const [latest] = await docs.list(1, account);
+    const [profile, [latest]] = await Promise.all([taxProfile(store, account), docs.list(1, account)]);
+    if (profile.saved) {
+      const { business, ...tax } = profile.saved;
+      Object.assign(fields, { from_name: business, ...tax });
+    }
     if (!latest) return fields;
     try {
       // The business's own details rarely change: start from the last ones used.
       const { from, tax, currency } = (await service.doc(latest)).doc;
+      if (profile.saved && profile.saved.business !== from.name) return fields;
       const last = fieldsOf({ title: "", from, to: { name: "" }, date: today(), items: [], taxBps: tax?.bps ?? 0, taxLabel: tax?.label, currency, signers: [] });
-      for (const name of ["from_name", "from_address", "from_email", "from_phone", "tax", "tax_label", "currency"]) fields[name] = last[name] ?? "";
+      for (const name of ["from_name", "from_address", "from_email", "from_phone", "currency"]) fields[name] = last[name] ?? "";
+      if (!profile.revision) {
+        fields.tax = last.tax ?? "";
+        fields.tax_label = last.tax_label ?? "";
+      }
     } catch {
       // A fresh form is fine.
     }
@@ -2616,6 +2665,33 @@ export function createApp(options: AppOptions) {
     await fileDoc(docId, ctx.account);
     const mailed = await mailLink((await service.doc(docId)).doc, docId);
     redirect(ctx, `/business/d/${docId}?did=${options.links ? (mailed ? "sent-mailed" : "sent-unmailed") : "sent"}`);
+  }
+
+  async function pricedExtra(ctx: Ctx, docId: string, posted: boolean) {
+    const { doc, state } = await service.doc(docId);
+    const fields = posted ? await form(ctx) : undefined;
+    if (!canAddWork(doc, state) || (fields && fields.get("baseRev") !== String(state.rev))) {
+      throw new HttpError(409, "Reopen the current signed job to propose a change.");
+    }
+    const signed = await frozenOf(docId, state.signed!.n);
+    if (isExpired(doc, now())) throw new HttpError(409, "Update the expiry in the full editor before sending a change.");
+    const display = (result?: ReturnType<typeof additionalWork>, error?: string) => show(ctx, error ? 400 : 200, {
+      title: "Propose a change", side: "business", body: extraPage(doc, state, signed, fields, result, error)
+    });
+    if (!fields || fields.has("edit")) return display();
+    let result;
+    try {
+      result = additionalWork(doc, state, signed, fields, sessionKey);
+      if (!fields.has("review")) return display(result);
+      if (!same(fields.get("review")!, result.review)) throw new HttpError(409, "The job or amount changed. Review the new total before sending.");
+      const { id: _id, ...input } = result.next;
+      await service.proposeChange(docId, input, result.description, undefined, state.rev);
+    } catch (error) {
+      if (error instanceof FormError || error instanceof PickError || error instanceof YesdocError) return display(undefined, error.message);
+      throw error;
+    }
+    const mailed = await mailLink(result.next, docId, result.description, true);
+    return redirect(ctx, `/business/d/${docId}?did=${options.links ? (mailed ? "proposed-mailed" : "proposed-unmailed") : "proposed"}`);
   }
 
   async function reviseDoc(ctx: Ctx, docId: string, change = false) {
@@ -3219,20 +3295,23 @@ export function createApp(options: AppOptions) {
     const said = (name: string) => (body.get(name) ?? "").trim();
     let did: string;
     try {
-      const { doc } = await service.doc(docId);
+      const state = await service.state(docId);
+      if (!state.signed) throw new YesdocError("not_signed", "Sign the agreement before invoicing.");
+      const doc = await frozenOf(docId, state.invoices.find(inv => inv.i === i)?.n ?? state.signed.n);
       if (step === "invoice") {
         const amountCents = cents(said("amount") || "0", "Amount");
-        const sent = await service.invoice(docId, { amountCents, due: said("due") || undefined, note: said("note") || undefined });
-        const mailed = await mailBill(doc, docId, `Invoice ${sent.i} for ${money(amountCents, doc.currency)}`, [
-          `sent you invoice ${sent.i} for ${money(amountCents, doc.currency)} under "${doc.title}"${said("due") ? `, due ${said("due")}` : ""}.`,
+        const sent = await service.invoice(docId, { owner: ctx.account!, amountCents, due: said("due") || undefined, note: said("note") || undefined });
+        const mailed = await signedNotice(docId, doc.n, `Invoice ${sent.number ?? sent.i} for ${money(amountCents, doc.currency)}`, [
+          `sent you invoice ${sent.number ?? sent.i} for ${money(amountCents, doc.currency)} under "${doc.title}"${said("due") ? `, due ${said("due")}` : ""}.`,
           said("note"),
         ]);
         did = options.links ? (mailed ? "invoiced-mailed" : "invoiced-unmailed") : "invoiced";
       } else if (step === "paid") {
         const amount = said("amount");
         const paid = await service.recordPayment(docId, i, { amountCents: amount ? cents(amount, "Amount") : undefined, note: said("note") || undefined });
-        await mailBill(doc, docId, `Payment received on invoice ${i}`, [
-          `recorded your payment on invoice ${i} under "${doc.title}". ${paid.owingCents ? `${money(paid.owingCents, doc.currency)} is still owing on it.` : "It is paid in full."}`,
+        const number = state.invoices.find(inv => inv.i === i)?.number ?? i;
+        await signedNotice(docId, doc.n, `Payment received on invoice ${number}`, [
+          `recorded your payment on invoice ${number} under "${doc.title}". ${paid.owingCents ? `${money(paid.owingCents, doc.currency)} is still owing on it.` : "It is paid in full."}`,
         ]);
         did = paid.owingCents ? "part-paid" : "paid";
       } else {
@@ -3274,6 +3353,9 @@ export function createApp(options: AppOptions) {
       brand: draft.brand,
       ...(scripts.length ? { scripts } : {}),
       body: views.businessDoc({
+        canAddWork: canAddWork(draft, state),
+        copies: frozen ? await copyPanel(store, service, state, frozen, ctx.url.searchParams.get("copyVersion"), Boolean(options.links && !options.demo))
+          .catch(() => html`<p class="notice error">Signed copy history is unavailable. Reload before resending.</p>`) : undefined,
         failed: failed.map(s => s.name),
         draft,
         state,
@@ -4215,6 +4297,51 @@ export function createApp(options: AppOptions) {
       if (path === "/business/pilots" && method === "GET" && options.pilot && options.accounts && ctx.account === OWNER)
         return show(ctx, 200, { title: "Free pilot", side: "business", body: await pilotReport(store, options.accounts) });
       if (path === "/business" && method === "GET") return list(ctx);
+      if (method === "GET" && (path === "/business/bookkeeping/activity.csv" || (m = at(`/business/d/(${DOC_ID})/records\\.zip`)))) {
+        try {
+          const access = { store, docs, owner: ctx.account! };
+          const download = (name: string) => ({ "Content-Disposition": `attachment; filename="${name}"`, "Cache-Control": "private, no-store" });
+          if (path === "/business/bookkeeping/activity.csv") {
+            const month = url.searchParams.get("month") ?? "";
+            const csv = await bookkeepingCsv({ ...access, month });
+            return send(ctx, 200, "text/csv; charset=utf-8", csv, download(`yesdoc-${month}.csv`));
+          }
+          const docId = m![1]!;
+          const archive = await jobRecordsZip({ ...access, docId });
+          return send(ctx, 200, "application/zip", archive, download(jobIdFor(docId) + ".zip"));
+        } catch (e) {
+          if (e instanceof ExportError) throw new HttpError(e.status, e.message);
+          throw e;
+        }
+      }
+      if (path === "/business/bookkeeping" && (method === "GET" || method === "POST")) {
+        const owner = ctx.account!;
+        const problem = method === "POST" ? await saveProfile(store, owner, await form(ctx), now()) : undefined;
+        if (method === "POST" && !problem) return redirect(ctx, "/business/bookkeeping?updated=1#tax");
+        const profile = await taxProfile(store, owner);
+        const message = !problem && url.searchParams.has("updated") ? profile.saved ? "Details saved." : "Defaults cleared." : undefined;
+        return show(ctx, problem?.status ?? 200, { title: "Bookkeeping", side: "business",
+          body: booksPage(profile, now(), message, problem?.error, problem?.values) });
+      }
+      if (path === "/business/trades" && (method === "GET" || method === "POST")) {
+        const body = method === "POST" ? await form(ctx) : undefined;
+        const fields = body ? Object.fromEntries(body) : startQuote({ ...await startFields(ctx.account!), date: bookkeepingDay(now()) }, url.searchParams.get("trade"));
+        const display = (problem?: string) => show(ctx, problem ? 400 : 200, { title: "Quote a job", side: "business", wide: true, body: tradePage(fields, problem) });
+        if (!body) return display();
+        if (body.has("more")) {
+          fields.rows = String(Math.min(rowCount(fields) + 1, MAX_ROWS));
+          return display();
+        }
+        try {
+          const document = quoteOf(fields);
+          const reply = await proposeNew(ctx.account!, document);
+          if (!reply.id) return display(reply.error);
+          return redirect(ctx, `/business/proposed/${reply.id}`);
+        } catch (e) {
+          if (e instanceof YesdocError || e instanceof FormError) return display(e.message);
+          throw e;
+        }
+      }
       if (path === "/business/build" && method === "POST") return startBuild(ctx);
       if (path === "/business/build" && method === "GET") return show(ctx, 200, { title: "New agreement", side: "business", body: views.buildStart({ ...buildOptions, usuals: (await usualsOf(ctx.account!)).map(usualRow) }) });
       if ((m = at(`/business/build/(${DOC_ID})`)) && method === "GET") return buildPage(ctx, m[1]!);
@@ -4283,6 +4410,17 @@ export function createApp(options: AppOptions) {
         return plainReadJson(ctx, checkDoc({ ...proposal.input, id: proposal.docId ?? "proposed" }));
       }
       if ((m = at(`/business/d/(${DOC_ID})`)) && method === "GET") return businessDoc(ctx, m[1]!);
+      if ((m = at(`/business/d/(${DOC_ID})/copy`)) && method === "POST") {
+        if (req.headers.origin === "null") throw new HttpError(403, OTHER_SITE);
+        const fields = await form(ctx);
+        const result = await copyAction(store, service, m[1]!, fields, now, options.demo ? undefined : options.links).catch(() => {
+          log("yesdoc.delivery.copy_record_failed");
+          throw new HttpError(503, "Copy status unavailable. Check with the signer before trying again.");
+        });
+        if ("error" in result) throw new HttpError(result.status, result.error);
+        return redirect(ctx, `/business/d/${m[1]}?copyVersion=${result.n}#copies`);
+      }
+      if ((m = at(`/business/d/(${DOC_ID})/extra`)) && (method === "GET" || method === "POST")) return pricedExtra(ctx, m[1]!, method === "POST");
       if ((m = at(`/business/d/(${DOC_ID})/revise`))) {
         if (method === "POST") return reviseDoc(ctx, m[1]!);
         const { doc, state } = await service.doc(m[1]!);

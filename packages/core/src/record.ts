@@ -163,13 +163,13 @@ export async function recordOf(docId: string, lines: LogLine[], check: LogCheck,
         entries.push({ ...base, n: num("n"), says: `An agent's signature on version ${num("n")} was undone` });
         break;
       case "invoice.sent":
-        entries.push({ ...base, n: num("n"), sealed: text("sealed"), says: `Invoice ${num("i")} sent${text("due") ? `, due ${text("due")}` : ""}` });
+        entries.push({ ...base, n: num("n"), sealed: text("sealed"), says: `Invoice ${text("number") || num("i")} sent${text("due") ? `, due ${text("due")}` : ""}` });
         break;
       case "invoice.voided":
-        entries.push({ ...base, says: `Invoice ${num("i")} voided: ${text("note")}` });
+        entries.push({ ...base, says: `Invoice ${text("number") || num("i")} voided: ${text("note")}` });
         break;
       case "payment.received":
-        entries.push({ ...base, sealed: text("sealed"), says: `A payment was recorded on invoice ${num("i")}` });
+        entries.push({ ...base, sealed: text("sealed"), says: `A payment was recorded on invoice ${text("number") || num("i")}` });
         break;
       case "step.done":
         entries.push({ ...base, says: `Step "${text("step")}" marked done${text("note") ? `: ${text("note")}` : ""}` });

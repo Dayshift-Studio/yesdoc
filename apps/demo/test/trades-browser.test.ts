@@ -1,0 +1,176 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import { fileSealKey, mailCodeSender, memoryMailer, sha256, SigningService, SqliteStore } from "@yesdoc/core";
+import { createApp } from "../src/app.ts";
+import { sqliteDocIndex } from "../src/docs.ts";
+
+test("a contractor saves tax settings, downloads monthly and job records and edits an extra before sending", async t => {
+  let chromium;
+  try {
+    const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
+    ({ chromium } = found.default ?? found);
+  } catch (error) {
+    if (process.env.PLAYWRIGHT_MODULE) throw error;
+    return t.skip("no browser here");
+  }
+  const home = mkdtempSync(join(tmpdir(), "yesdoc-trades-"));
+  const store = new SqliteStore(":memory:");
+  const docs = sqliteDocIndex(store.db);
+  const server = createServer();
+  t.after(() => {
+    server.close();
+    store.close();
+    rmSync(home, { recursive: true, force: true });
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const now = () => new Date("2026-12-09T19:30:00Z");
+  const mailer = memoryMailer();
+  const from = "YesDoc <office@example.test>";
+  const service = new SigningService({ store, now, sealKey: fileSealKey({ dir: home }), sender: mailCodeSender(mailer, { from }) });
+  const businessKey = "trades-browser-local-only";
+  server.on("request", createApp({ service, store, docs, businessKey, publicUrl: base, now, demo: false, links: { mailer, from } }));
+
+  const { docId } = await service.create({
+    yesdoc: 1, title: "Interior painting", date: "2026-12-09", currency: "CAD",
+    from: { name: "West End Painting" }, to: { name: "Lee Martin" },
+    signers: [{ id: "client", name: "Lee Martin", email: "lee@example.test" }],
+    tax: { bps: 500, label: "GST", number: "000000000 RT0001" },
+    parts: [
+      { kind: "lines", id: "work", items: [{ id: "paint", text: "Paint four bedrooms", qty: 4, unitCents: 50000 }] },
+      { kind: "schedule", id: "payments", title: "Payments", steps: [
+        { id: "deposit", text: "Deposit", percent: 2500, due: { afterSigning: 0 } },
+        { id: "balance", text: "Balance", rest: true, due: { afterSigning: 14 } },
+      ] },
+    ],
+  });
+  await docs.add(docId, now().toISOString());
+  const { n } = await service.freeze(docId, 1);
+  const { challengeId } = await service.requestCode(docId, n);
+  const code = /^\s{4}(\d{6})$/m.exec(mailer.sent.at(-1)!.text)![1]!;
+  const signed = await service.sign(docId, { challengeId, code, agree: true, typedName: "Lee Martin", mark: [[[5, 9], [110, 70], [250, 25]]] });
+  const deposit = await service.payStep(docId, "deposit", { method: "e-transfer" });
+  const mailCount = mailer.sent.length;
+
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const desktop = { width: 1366, height: 900 };
+  const mobile = { width: 390, height: 844 };
+  const page = await browser.newPage({ viewport: mobile, reducedMotion: "reduce", acceptDownloads: true });
+  page.setDefaultTimeout(8000);
+  await page.route("**/*", (route: any) => route.request().url().startsWith(base + "/") ? route.continue() : route.abort());
+  const images = process.env.YESDOC_TRADES_SHOTS === "1" ? mkdtempSync(join(tmpdir(), "yesdoc-trades-layout-")) : undefined;
+  if (images) t.diagnostic("Fictional job screenshots in " + images);
+  const inspect = async (name: string) => {
+    for (const viewport of [desktop, mobile]) {
+      await page.setViewportSize(viewport);
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        window.scrollTo({ top: 0, behavior: "instant" });
+      });
+      if (images) await page.screenshot({ path: join(images, name + "-" + viewport.width + ".png"), fullPage: true });
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      assert.ok(overflow <= 1, `${name} overflows ${viewport.width}px viewport by ${overflow}px`);
+    }
+  };
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const link = (name: string) => page.getByRole("link", { name, exact: true });
+  const input = (name: string) => page.locator(`input[name="${name}"]`);
+  await page.goto(base + "/business/signin");
+  await input("key").fill(businessKey);
+  await button("Sign in").click();
+  await page.waitForURL(base + "/business");
+  await page.locator(".app-menu summary").click();
+  await link("Bookkeeping").click();
+  await page.waitForURL(base + "/business/bookkeeping");
+  await input("business").fill("West End Painting Ltd.");
+  await input("tax_label").fill("GST");
+  await input("tax").fill("5");
+  await input("tax_number").fill("000000000 RT0002");
+  await button("Save details").click();
+  await page.getByText("Details saved.", { exact: true }).waitFor();
+  await inspect("bookkeeping");
+  assert.equal(await input("month").inputValue(), "2026-12");
+  const [csvDownload] = await Promise.all([page.waitForEvent("download"), button("Download CSV").click()]);
+  assert.equal(csvDownload.suggestedFilename(), "yesdoc-2026-12.csv");
+  const csv = readFileSync(await csvDownload.path(), "utf8");
+  assert.match(csv, /"step\.paid"/);
+  assert.match(csv, /"525\.00"/);
+  assert.ok(csv.includes(deposit.sealed));
+  assert.ok(!csv.includes(docId) && !csv.includes("lee@example.test"));
+  await link("trade quote").click();
+  await inspect("trade-quote");
+  await link("Flooring").click();
+  assert.equal(await input("title").inputValue(), "Flooring quote");
+  await input("site").fill("23 Sample Street, Edmonton");
+  await input("start").fill("2027-03-01");
+  await input("finish").fill("2027-03-04");
+  await input("to_name").fill("Jean Example");
+  await input("signer_email").fill("jean@example.test");
+  await input("from_email").fill("office@example.test");
+  await input("i0_price").fill("2000");
+  await input("deposit").fill("25");
+  await input("balance").fill("2027-03-04");
+  await input("business_signer").fill("Terry Hall");
+  const countBeforeReview = mailer.sent.length;
+  await button("Review quote").click();
+  await page.waitForURL(/\/business\/proposed\//);
+  await inspect("quote-review");
+  assert.equal(mailer.sent.length, countBeforeReview);
+  assert.ok((await page.locator("body").innerText()).includes("$525.00"));
+  await page.goto(base + "/business/bookkeeping");
+  await link("proposal form").click();
+  assert.equal(await input("from_name").inputValue(), "West End Painting Ltd.");
+  assert.equal(await input("tax_number").inputValue(), "000000000 RT0002");
+  await page.setViewportSize(desktop);
+  await link("Bookkeeping").click();
+  await link("signed agreement").click();
+  await page.getByRole("link", { name: /Interior painting/ }).click();
+  await page.waitForURL(base + "/business/d/" + docId);
+  await inspect("signed");
+  const [zip] = await Promise.all([page.waitForEvent("download"), link("Download job records").click()]);
+  assert.match(zip.suggestedFilename(), /^job-[a-f0-9]{24}\.zip$/);
+  const file = await zip.path();
+  const unzip = (name: string) => execFileSync("unzip", ["-p", file, name]);
+  assert.equal(sha256(unzip("agreements/version-1.pdf")), signed.sealed);
+  assert.equal(sha256(unzip("receipts/receipt-1.pdf")), deposit.sealed);
+  assert.equal(unzip("ledger.csv").toString(), csv);
+  await page.locator("#copies > summary").click();
+  await page.getByText(/Mail service accepted/).first().waitFor();
+  await page.getByText("Record a paper handoff", { exact: true }).click();
+  await inspect("copy-history");
+
+  await link("Propose a change").click();
+  await input("description").fill("Paint the hallway trim");
+  await input("amount").fill("400");
+  await inspect("add-work");
+  await button("Review change").click();
+  await button("Send change order").waitFor();
+  const totals = page.locator(".extra-totals");
+  for (const amount of ["$2,100.00", "$400.00", "$20.00", "$2,520.00", "$525.00", "$1,995.00"]) {
+    assert.ok((await totals.innerText()).includes(amount), amount);
+  }
+  await inspect("preview");
+  await button("Edit").click();
+  await button("Review change").waitFor();
+  assert.equal(await input("description").inputValue(), "Paint the hallway trim");
+  assert.equal(Number(await input("amount").inputValue()), 400);
+  await input("amount").fill("500");
+  await button("Review change").click();
+  const value = (heading: string) => totals.locator("div").filter({ hasText: heading }).locator("dd").innerText();
+  assert.equal(await value("Proposed total"), "$2,625.00");
+  assert.equal(await value("Remaining if signed"), "$2,100.00");
+  assert.equal(mailer.sent.length, mailCount);
+  assert.equal((await service.state(docId)).change, undefined);
+  assert.equal((await service.version(docId, 1)).taxNumber, "000000000 RT0001");
+  assert.equal(sha256(await service.sealedPdf(docId)), signed.sealed);
+});

@@ -10,6 +10,10 @@ Use [Privacy and signer support](privacy-operations.md) for intake, verification
 
 **No verified account-wide purge exists.** Only the first column describes current behavior. The middle columns guide case review. The last column proposes targets pending owner approval. These targets create no automatic cleanup or public promise. Act sooner on verified requests. Document the scope, reason, decision maker and review date of any hold.
 
+## Private bookkeeping and delivery records
+
+Include the owner’s private tax defaults and history (`host:bookkeeping:` plus SHA-256 of owner ID) in verified access and deletion reviews. Clearing defaults stops prefilling new quotes. Earlier settings remain in that register until handled through the privacy process. The separate `host:invoice:` register uses the same suffix and reserves sequence numbers without document contents. Preserve historical number uniqueness when restoring or reactivating a business. Check signed tax details and completed-copy history (`host:copies:` plus the agreement ID) separately for authorized retention, including failed attempts, manual handoff records and resends. Use the decision matrix below. The app builds CSV and ZIP downloads on request without keeping an additional server-side export. A sender may have retained their own copies.
+
 ## Decision matrix
 
 | Record and current behavior | Access and correction after verification | Removal decision and verification | Proposed timing and owner |

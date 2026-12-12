@@ -103,7 +103,7 @@ export function draftToDoc(draft: Draft): Doc {
     to: draft.to,
     date: draft.date,
     currency: draft.currency,
-    tax: { bps: draft.taxBps, ...(draft.taxLabel ? { label: draft.taxLabel } : {}) },
+    tax: { bps: draft.taxBps, ...(draft.taxLabel ? { label: draft.taxLabel } : {}), ...(draft.taxNumber ? { number: draft.taxNumber } : {}) },
     parts,
     signers: draft.signers,
   };

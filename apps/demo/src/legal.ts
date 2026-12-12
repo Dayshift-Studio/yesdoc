@@ -53,7 +53,7 @@ export function privacyPage(facts: SiteFacts, contact: Contact): string {
 
     <h2>What we keep</h2>
     <ul>
-      <li><strong>Sending.</strong> We keep your account email, drafts, forms, recipients, revisions, requests, signatures and any invoices, payments, refunds and receipts you record.</li>
+      <li><strong>Sending.</strong> We keep your account email, drafts, forms, recipients, revisions, requests, signatures and any invoices, payments, refunds and receipts you record. We also keep saved tax details, invoice numbering and the delivery or handoff history for completed copies. Only the sender can download a job archive or monthly activity report. Keep those files private.</li>
       ${facts.pilot ? html`<li><strong>Pilot access.</strong> We keep your account email, selected plan, signup date and pilot or waitlist status for access and pilot updates.</li>` : ""}
       <li><strong>Signing.</strong> We keep the name and contact details provided for you, your answers, typed name, drawn mark, signing time and how signing was confirmed. We store a hash of the verification code. The signing log can include your IP address and browser information. A sender who records an agreement signed on paper uploads that signed copy.</li>
       <li><strong>Delivery and visits.</strong> We record whether our mail provider accepted a link, which invitations need a retry and whether a returning browser opened the link at least a day after signing. These help us resolve delivery issues and measure usage in aggregate. A returning browser doesn’t tell us which person opened the link.</li>

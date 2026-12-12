@@ -502,6 +502,140 @@ test("a bad draft is refused when it is sent", async () => {
   assert.equal(maskEmail("jo@example.com"), "j•••@example.com");
 });
 
+async function signedJob(ctx: ReturnType<typeof setup>) {
+  const job: DocInput = {
+    yesdoc: 1, title: "Deck repairs", from: draft.from, to: draft.to, date: draft.date, currency: "CAD", signers: draft.signers,
+    tax: { bps: 500, label: "GST", number: "123456789 RT0001" },
+    parts: [{ kind: "lines", id: "work", items: [{ id: "deck", text: "Replace rail", qty: 1, unitCents: 10000 }] }],
+  };
+  const { docId } = await ctx.service.create(job);
+  const sign = async (rev: number) => {
+    const { n } = await ctx.service.freeze(docId, rev);
+    const { challengeId } = await ctx.service.requestCode(docId, n);
+    await ctx.service.sign(docId, { challengeId, code: ctx.lastCode(), typedName: "Sam Rivera", mark, agree: true });
+  };
+  await sign(1);
+  return { docId, job, sign };
+}
+
+test("invoice numbers span jobs for one business, survive concurrent issuance, and never identify the owner", async () => {
+  const ctx = setup();
+  const { service, store } = ctx;
+  const other = setup({ store }).service;
+  const a = await signedJob(ctx);
+  const b = await signedJob(ctx);
+  const c = await signedJob(ctx);
+  const owner = "private-account-987";
+  const amountCents = 2100;
+  const issued = await Promise.all([service.invoice(a.docId, { owner, amountCents }), other.invoice(b.docId, { owner, amountCents })]);
+  assert.deepEqual(issued.map(item => item.number).sort(), ["INV-000001", "INV-000002"]);
+  assert.deepEqual(issued.map(item => item.i), [1, 1]);
+  for (const [idx, id] of [a.docId, b.docId].entries()) {
+    const pdf = await service.statementPdf(id, "invoice", 1);
+    assert.ok((await text(pdf)).includes(`Invoice ${issued[idx]!.number}`));
+    assert.equal((await service.state(id)).invoices[0]!.number, issued[idx]!.number);
+    assert.ok(!JSON.stringify(await service.audit(id)).includes(owner));
+    assert.ok(!(await text(pdf)).includes(owner));
+  }
+  await service.voidInvoice(a.docId, 1, "Wrong work period");
+  assert.equal((await other.invoice(a.docId, { owner, amountCents })).number, "INV-000003");
+  assert.equal((await service.invoice(c.docId, { owner: "another business", amountCents })).number, "INV-000001");
+  const counter = await store.readLog("host:invoice:" + sha256(owner));
+  assert.equal(counter.length, 3);
+  assert.ok(counter.every(line => Object.keys(line.data).length === 0));
+});
+
+test("an interrupted invoice never reuses a reserved business number or changes the document index", async () => {
+  const store = new SqliteStore(":memory:");
+  const ctx = setup({ store });
+  const { docId } = await signedJob(ctx);
+  const commit = store.commitEvent.bind(store);
+  let fail = true;
+  store.commitEvent = async (line, record) => {
+    if (fail && line.kind === "invoice.sent") {
+      fail = false;
+      throw new Error("interrupted commit");
+    }
+    return commit(line, record);
+  };
+  const input = { owner: "private-account", amountCents: 5250 };
+  await assert.rejects(ctx.service.invoice(docId, input), /interrupted commit/);
+  assert.deepEqual((await ctx.service.state(docId)).invoices, []);
+  const invoice = await ctx.service.invoice(docId, input);
+  assert.equal(invoice.i, 1);
+  assert.equal(invoice.number, "INV-000002");
+  await ctx.service.voidInvoice(docId, invoice.i, "Duplicate request");
+  await assert.rejects(ctx.service.recordPayment(docId, invoice.i), /Invoice INV-000002 was voided/);
+});
+
+test("partial invoices and receipts allocate GST once to the penny and retain the invoiced version after a change", async () => {
+  const ctx = setup();
+  const { service, clock } = ctx;
+  const { docId, job, sign } = await signedJob(ctx);
+  const invoice = (amountCents: number) => service.invoice(docId, { owner: "deck-co", amountCents });
+  const first = await invoice(3333);
+  const second = await invoice(3333);
+  await invoice(3834);
+  const original = await service.statementPdf(docId, "invoice", first.i);
+  const words = await text(original);
+  assert.match(words, /GST \(5%\).*\$1\.59/);
+  assert.match(words, /123456789 RT0001/);
+  assert.match(words, /Before tax\s+\$31\.74/);
+  assert.deepEqual((await service.state(docId)).invoices.map(inv => inv.taxCents), [159, 158, 183]);
+  await service.voidInvoice(docId, second.i, "Revise scope");
+  await invoice(3333);
+  assert.equal((await service.state(docId)).invoices.at(-1)!.taxCents, 158);
+
+  await service.recordPayment(docId, first.i, { amountCents: 1667 });
+  clock.t += 86_400_000;
+  const { rev } = await service.proposeChange(docId, {
+    ...job, title: "Deck and stairs", tax: { label: "HST", bps: 1300, number: "changed" },
+  }, "Updated scope and tax");
+  await sign(rev);
+  const paid = await service.recordPayment(docId, first.i);
+  const receipt = await service.statementPdf(docId, "receipt", paid.p);
+  const str = await text(receipt);
+  assert.match(str, /Receipt for invoice INV-000001/);
+  assert.match(str, /Deck repairs, version 1, signed 2026-12-01/);
+  assert.match(str, /GST \(5%\).*\$0\.79/);
+  assert.match(str, /123456789 RT0001/);
+  assert.doesNotMatch(str, /HST|signed 2026-12-02/);
+  assert.equal((await service.check(receipt)).host?.n, 1);
+  assert.deepEqual((await service.state(docId)).invoices[0]!.payments.map(p => p.taxCents), [80, 79]);
+  assert.deepEqual(await service.statementPdf(docId, "invoice", first.i), original);
+});
+
+test("old invoices without tax allocations keep their identifiers and never invent payment tax", async () => {
+  const ctx = setup();
+  const { docId } = await signedJob(ctx);
+  await appendLog(ctx.store, docId, { kind: "invoice.sent", data: { n: 1, i: 1, amountCents: 1050, sealed: "original" } });
+  const { p } = await ctx.service.recordPayment(docId, 1);
+  const receipt = await text(await ctx.service.statementPdf(docId, "receipt", p));
+  assert.match(receipt, /Receipt for invoice 1/);
+  assert.doesNotMatch(receipt, /INV-|\$5\.00/);
+  const legacy = (await ctx.service.state(docId)).invoices[0]!;
+  assert.equal(legacy.number, undefined);
+  assert.equal(legacy.payments[0]!.taxCents, undefined);
+  const next = await ctx.service.invoice(docId, { owner: "deck-co", amountCents: 2100 });
+  assert.deepEqual([next.i, next.number], [2, "INV-000001"]);
+});
+
+test("a receipt after a signed price cut distinguishes the old invoice from the amount still collectible", async () => {
+  const ctx = setup();
+  const { docId, job, sign } = await signedJob(ctx);
+  const { service } = ctx;
+  const original = await service.invoice(docId, { amountCents: 10500 });
+  job.parts.find(p => p.kind === "lines")!.items[0]!.unitCents = 5000;
+  await sign((await service.proposeChange(docId, job, "Reduced scope")).rev);
+  await service.recordPayment(docId, original.i, { amountCents: 2000 });
+  const words = await text(await service.statementPdf(docId, "receipt", 1));
+  assert.match(words, /Original invoice balance\s+\$85\.00/);
+  assert.match(words, /Collectible across the agreement\s+\$32\.50/);
+  assert.doesNotMatch(words, /Still owing on invoice/);
+  assert.equal(sha256(await service.statementPdf(docId, "invoice", 1)), original.sealed);
+  await assert.rejects(service.recordPayment(docId, original.i, { amountCents: 3251 }), fails("over_total"));
+});
+
 test("a signed document is invoiced and paid on the same log, each as its own sealed PDF", async () => {
   const { service, lastCode } = setup();
   const { docId } = await service.create(draft, "First estimate");
@@ -1080,16 +1214,39 @@ test("a deposit held in trust and invoice receipts count once, including on a cu
   await service.freeze(docId, 1, answers);
   await signIt(1);
   await service.payStep(docId, "deposit", { method: "trust", heldBy: "Broker" });
-  const { i } = await service.invoice(docId, { amountCents: 399000 });
-  await assert.rejects(service.recordPayment(docId, i), fails("over_total"));
+  await assert.rejects(service.invoice(docId, { amountCents: 399000 }), fails("over_total"));
+  const { i } = await service.invoice(docId, { amountCents: 279300 });
   await service.recordPayment(docId, i, { amountCents: 5000 });
   (booking.parts[0] as { items: { unitCents: number }[] }).items[0]!.unitCents = 0;
   const { rev } = await service.proposeChange(docId, booking, "Waive price");
   await service.freeze(docId, rev, answers);
   await signIt(2);
+  await assert.rejects(service.recordPayment(docId, i), fails("over_total"));
   const after = (await service.obligations(docId))!;
   assert.equal(after.owedBackCents, 124700);
   assert.equal(after.steps[1]!.leftCents, 0);
+});
+
+test("invoices and direct payments reserve the same signed amount, in either order", async () => {
+  const { service, docId, signIt } = await pricedBooking();
+  await service.freeze(docId, 1, { field: { "wedding-date": "2027-06-12" } });
+  await signIt(1);
+  const invoice = (amountCents: number) => service.invoice(docId, { amountCents });
+  const full = await invoice(399000);
+  await assert.rejects(service.payStep(docId, "deposit", { method: "wire", amountCents: 1 }), fails("over_invoice_credit"));
+  await service.voidInvoice(docId, full.i, "Use a smaller invoice");
+  await service.payStep(docId, "deposit", { method: "wire" });
+  await assert.rejects(invoice(279301), fails("over_total"));
+  const balance = await invoice(279300);
+  const printed = await text(await service.statementPdf(docId, "invoice", balance.i));
+  assert.match(printed, /Available to invoice\s+\$0\.00/);
+  await service.recordPayment(docId, balance.i, { amountCents: 100000 });
+  await assert.rejects(service.payStep(docId, "balance", { method: "card", amountCents: 1 }), fails("over_invoice_credit"));
+  await service.refundStep(docId, "deposit", { method: "wire", amountCents: 2100 });
+  // The existing invoice payment now covers the deposit first.
+  await service.payStep(docId, "balance", { method: "cash", amountCents: 2100 });
+  await service.recordPayment(docId, balance.i);
+  assert.equal((await service.obligations(docId))?.next?.id, "delivery");
 });
 
 test("a partial refund leaves the net deposit outstanding and a later receipt agrees with the schedule", async () => {
@@ -1163,6 +1320,80 @@ test("returning the excess on a prepaid balance still leaves the other step due 
   assert.equal(due.next?.id, "deposit");
   await service.payStep(docId, "deposit", { method: "wire" });
   assert.equal((await service.obligations(docId))!.next?.id, "delivery");
+});
+
+test("a deposit held by a trustee has no seller tax allocation and does not erase GST on a later balance payment", async () => {
+  const { service, docId, signIt } = await pricedBooking();
+  await service.freeze(docId, 1, { field: { "wedding-date": "2027-06-12" } });
+  await signIt(1);
+  const deposit = await service.payStep(docId, "deposit", { method: "trust", heldBy: "Trust office" });
+  await service.payStep(docId, "balance", { method: "wire" });
+  assert.deepEqual((await service.state(docId)).stepPayments.map(p => p.taxCents), [undefined, 13300]);
+  const copy = await text(await service.statementPdf(docId, "receipt", deposit.p));
+  assert.doesNotMatch(copy, /Received from|Received so far/);
+  assert.match(copy, /Held in trust by Trust office/);
+});
+
+test("trust returns and business refunds each reverse only their own funds on a mixed deposit", async () => {
+  const { service, docId, signIt } = await pricedBooking();
+  await service.freeze(docId, 1, { field: { "wedding-date": "2027-06-12" } });
+  await signIt(1);
+  await service.payStep(docId, "deposit", { amountCents: 20000, method: "trust", heldBy: "Trust office" });
+  await assert.rejects(service.refundStep(docId, "deposit", { amountCents: 100, method: "cash" }), fails("over_refund"));
+  await service.payStep(docId, "deposit", { amountCents: 10500, method: "cash" });
+  await assert.rejects(service.refundStep(docId, "deposit", { amountCents: 20001, method: "trust" }), fails("over_refund"));
+  await service.refundStep(docId, "deposit", { amountCents: 20000, method: "trust" });
+  await assert.rejects(service.refundStep(docId, "deposit", { amountCents: 1, method: "trust" }), fails("over_refund"));
+  await service.refundStep(docId, "deposit", { amountCents: 2100, method: "wire" });
+  await service.payStep(docId, "deposit", { amountCents: 4200, method: "cash" });
+  assert.deepEqual((await service.state(docId)).stepPayments.map(p => p.taxCents), [undefined, 500, undefined, 100, 200]);
+  assert.deepEqual((await service.state(docId)).stepPayments.filter(p => p.kind === "refund").map(p => p.refundFrom), ["trust", "business"]);
+});
+
+test("impossible calendar days never reach a sealed invoice, receipt or refund record", async () => {
+  const { service, docId, signIt } = await pricedBooking();
+  await service.freeze(docId, 1, { field: { "wedding-date": "2027-06-12" } });
+  await signIt(1);
+  await assert.rejects(service.invoice(docId, { amountCents: 100, due: "2027-02-29" }), fails("bad_date"));
+  await assert.rejects(service.payStep(docId, "deposit", { method: "wire", paidOn: "2026-02-31" }), fails("bad_date"));
+  await service.payStep(docId, "deposit", { method: "wire", paidOn: "2024-02-29" });
+  await assert.rejects(service.refundStep(docId, "deposit", { method: "cash", amountCents: 100, paidOn: "2026-04-31" }), fails("bad_date"));
+  assert.equal((await service.state(docId)).stepPayments.length, 1);
+});
+
+test("an invoice and a direct receipt allocate each tax cent once, even with partial payment in between", async () => {
+  for (const invoiceFirst of [false, true]) {
+    const { service, docId, signIt } = await pricedBooking();
+    await service.freeze(docId, 1, { field: { "wedding-date": "2027-06-12" } });
+    await signIt(1);
+    const pay = () => service.payStep(docId, "deposit", { amountCents: 11, method: "wire" });
+    if (!invoiceFirst) await pay();
+    const { i } = await service.invoice(docId, { amountCents: 11 });
+    await service.recordPayment(docId, i, { amountCents: 4 });
+    if (invoiceFirst) await pay();
+    await service.recordPayment(docId, i);
+    const { invoices, stepPayments } = await service.state(docId);
+    const tax = invoices[0]!.payments.map(p => p.taxCents!);
+    assert.equal(stepPayments[0]!.taxCents! + tax[0]! + tax[1]!, 1);
+    assert.equal(invoices[0]!.taxCents, tax[0]! + tax[1]!);
+  }
+});
+
+test("a partial schedule receipt carries only its share of tax and a refund reverses its share", async () => {
+  const { service, docId, signIt } = await pricedBooking();
+  await service.freeze(docId, 1, { field: { "wedding-date": "2027-06-12" } });
+  await signIt(1);
+  const { p } = await service.payStep(docId, "deposit", { method: "e-transfer", amountCents: 10500 });
+  const receipt = await text(await service.statementPdf(docId, "receipt", p));
+  assert.match(receipt, /GST \(5%\) share of signed price\s+\$5\.00/);
+  assert.match(receipt, /does not establish when tax is due/);
+  assert.doesNotMatch(receipt, /\$190\.00/);
+  await service.refundStep(docId, "deposit", { method: "e-transfer", amountCents: 2100 });
+  await service.payStep(docId, "deposit", { method: "e-transfer" });
+  const held = await service.payStep(docId, "balance", { method: "trust", heldBy: "Trust office" });
+  assert.deepEqual((await service.state(docId)).stepPayments.map(p => p.taxCents), [500, 100, 5300, undefined]);
+  const trustReceipt = await text(await service.statementPdf(docId, "receipt", held.p));
+  assert.doesNotMatch(trustReceipt, /GST \(5%\)|\$190\.00/);
 });
 
 test("money belongs to a step: recorded e-Transfers, partial payments, money held in trust, refunds, and paid steps keep their amount through a change order", async () => {
@@ -1585,6 +1816,9 @@ test("PDF text must fit before sending and before consuming the signer's code", 
   assert.ok(page!.includes(terms));
   assert.ok(page!.includes(lawyer));
   assert.ok(certificate!.includes(lawyer));
+  assert.notEqual(version.pdf, up.pdf);
+  assert.ok(certificate!.includes(`Form fingerprint (SHA-256 of the PDF as uploaded, before signing) ${up.pdf}`));
+  assert.ok(certificate!.includes(`Shown pages fingerprint (SHA-256 of the PDF the signer was shown) ${version.pdf}`));
 });
 
 test("editUploadPages reorders or drops unwanted pages from an uploaded PDF form", async () => {

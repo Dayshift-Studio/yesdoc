@@ -48,6 +48,7 @@ export type Draft = {
   /** Tax in basis points (500 = 5%). */
   taxBps: number;
   taxLabel?: string;
+  taxNumber?: string;
   currency: string;
   terms?: string;
   /** Notices the sender is required to show, such as a cancellation right. */
@@ -87,6 +88,7 @@ export type Frozen = {
   subtotalCents: number;
   taxBps: number;
   taxLabel?: string;
+  taxNumber?: string;
   taxCents: number;
   totalCents: number;
   currency: string;
@@ -177,6 +179,7 @@ export function freeze(draft: Draft, picks: Picks, n: number): { frozen: Frozen;
     subtotalCents,
     taxBps: draft.taxBps,
     taxLabel: draft.taxLabel,
+    ...(draft.taxNumber ? { taxNumber: draft.taxNumber } : {}),
     taxCents,
     totalCents: subtotalCents + taxCents,
     currency: draft.currency,
