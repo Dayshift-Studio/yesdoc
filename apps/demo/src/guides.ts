@@ -59,25 +59,39 @@ export function asks(doc: DocInput): string[] {
   return out;
 }
 
-function shared({ publicUrl, connectorUrl = publicUrl, openSend, connector }: SiteFacts, reader: string): Pick<Guide, "steps" | "faq"> {
+function shared({ publicUrl, connectorUrl = publicUrl, openSend, connector, demo }: SiteFacts, reader: string): Pick<Guide, "steps" | "faq"> {
   const steps = openSend
     ? [
-        "Paste the prompt below into Claude, ChatGPT or the assistant you already use, and answer what it asks you: your business name, your email, who it is for and the prices.",
-        "The assistant writes the agreement and shows it to you in plain words.",
-        `YesDoc emails you a link to confirm. Open it and press Send it.`,
-        `Your ${reader} opens one link, makes the choices you left to them, and signs with a one-time code sent to their email. They need no account and install nothing.`,
-        "Both of you get a sealed PDF of exactly what was signed. The same link then carries any change order, invoice and receipt.",
+        "Paste the prompt below into your assistant. Give it your business name, your email, the recipient and the prices.",
+        "Review the draft, including who will sign and what each option costs.",
+        demo ? "Open the confirmation link shown in the demo." : "For a first send without an account, open the confirmation email from YesDoc and choose Send it.",
       ]
     : [
         `Sign in at ${publicUrl}/business and choose New agreement.`,
-        "Open the sample agreement, or choose an available drafting option to start your own.",
-        `Send it. Your ${reader} opens one link, makes the choices you left to them, and signs with a one-time code sent to their email.`,
-        "Both of you get a sealed PDF of exactly what was signed. The same link then carries any change order, invoice and receipt.",
+        "Start with a sample or create a draft. Review the terms and recipients, then send it.",
       ];
+  steps.push(
+    `Your ${reader} opens one link and makes their choices. Each signer reviews the final terms, agrees and signs.`,
+    "Once everyone signs, both sides can download a sealed PDF. Change orders, invoices and receipts stay on the same link.",
+  );
   const faq = [
     {
       q: `Does my ${reader} need an account or an app?`,
-      a: "No. They open the link in a browser, answer what is asked, and sign with a one-time code sent to their email.",
+      a: "No. They can review and sign in a browser. Anyone with the agreement link can read it, so share it only with the people involved.",
+    },
+    {
+      q: "Will they need a code to sign?",
+      a: demo
+        ? "This demo shows the code on screen. It does not verify access to an email account."
+        : "YesDoc can send a one-time code by email. A signer can let the browser remember that confirmation for 30 days and sign again without a new code. On a shared device, leave Remember me unchecked.",
+    },
+    {
+      q: "What if the terms need work before signing?",
+      a: "The signer can choose Request a change on the agreement, list all edits in one request and confirm their email if asked. Signing pauses for that person until you respond or they withdraw the request.",
+    },
+    {
+      q: "Who sees questions sent through an assistant?",
+      a: "If a client asks their assistant to contact you, anyone with the agreement link can read the question and reply. Signing stays open. The assistant’s private notes use a separate link that the client should keep to themselves.",
     },
     {
       q: "Which assistants does this work with?",
@@ -93,7 +107,7 @@ function shared({ publicUrl, connectorUrl = publicUrl, openSend, connector }: Si
     },
     {
       q: "What if something changes after it is signed?",
-      a: `You propose a change order on the same link. The signed version stands until your ${reader} signs the change, and each signed version keeps its own sealed PDF.`,
+      a: "You can propose a change order on the same link. The original terms stand until all required signers have signed the change. Each signed version has its own sealed PDF.",
     },
     {
       q: "Is my agreement locked into YesDoc?",
@@ -105,12 +119,13 @@ function shared({ publicUrl, connectorUrl = publicUrl, openSend, connector }: Si
 
 export function guides(facts: SiteFacts, examples: Example[]): Guide[] {
   const { publicUrl, openSend } = facts;
+  const review = "Ask me for any missing details. Show me the draft and recipients, then wait for my approval before sending.";
   const general: Guide = {
     slug: "send-for-signature-from-chatgpt-or-claude",
     title: "How to send an agreement for signature from ChatGPT or Claude",
-    answer: `Ask your assistant to write the agreement with YesDoc. It turns the agreement into one link where the other person picks the options you left open, fills in what you asked, and signs with a one-time code sent to their email. ${openSend ? "You need no account to send your first one." : "You sign in once to send."}`,
-    summary: "The short way to get a quote, proposal or booking signed without leaving the chat you already have open.",
-    prompt: openSend ? `Read ${publicUrl}/llms.txt, then write a proposal for my client with yesdoc and send it. Ask me for anything you need first.` : undefined,
+    answer: `Ask your assistant to draft the agreement with YesDoc. Your client gets one link to choose options, review the terms and sign. ${openSend ? "You need no account to send your first one." : "Sign in to send."}`,
+    summary: "Draft a quote, proposal or booking in chat and send your client one link to sign.",
+    prompt: openSend ? `Read ${publicUrl}/llms.txt, then draft a proposal for my client with YesDoc. ${review}` : undefined,
     asks: [
       "Pick one of several packages, and see the total follow the pick.",
       "Add optional extras, and set how many where you allow a range.",
@@ -128,9 +143,9 @@ export function guides(facts: SiteFacts, examples: Example[]): Guide[] {
       {
         slug: example.slug,
         title: `How to send ${about.thing} your ${about.reader} can sign, from ChatGPT or Claude`,
-        answer: `Ask your assistant to write ${about.thing} with YesDoc. Your ${about.reader} gets one link, settles the details you left to them on the page, and signs with a one-time code sent to their email. ${openSend ? "You need no account to send your first one." : "You sign in once to send."}`,
+        answer: `Ask your assistant to draft ${about.thing} with YesDoc. Your ${about.reader} gets one link to choose options, review the terms and sign. ${openSend ? "You need no account to send your first one." : "Sign in to send."}`,
         summary: `For ${about.sender}. ${example.about}`,
-        prompt: openSend ? `Read ${publicUrl}/llms.txt, then write ${about.thing} for my ${about.reader} with yesdoc, starting from ${url}, and send it. Ask me for anything you need first.` : undefined,
+        prompt: openSend ? `Read ${publicUrl}/llms.txt, then draft ${about.thing} for my ${about.reader} with YesDoc, starting from ${url}. ${review}` : undefined,
         asks: asks(example.doc),
         example: { title: example.doc.title, url, from: example.doc.from.name },
         ...shared(facts, about.reader),

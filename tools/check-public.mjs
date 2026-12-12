@@ -34,7 +34,11 @@ const checks = [
   ["/business/signin", (text) => text.includes("<form")],
   ["/check", (text) => text.includes("Check a sealed PDF") && text.includes(`data-sample-sha256="${fingerprint}"`)],
   ["/trust", (text) => text.includes('href="/check?sample=1"') && text.includes('href="/static/sample.pdf"')],
-  ["/support", (text) => text.includes("Keep your agreement link") && (demo || text.includes("mailto:"))],
+  ["/support", (text) => text.includes("Keep your agreement link") && text.includes("Retry failed emails") &&
+    text.includes("Withdraw request") && text.includes("Forget this device") && (demo || text.includes("mailto:"))],
+  ["/privacy", (text) => text.includes("Privacy policy") && text.includes("Your choices")],
+  ["/terms", (text) => text.includes("Terms of use") && text.includes('href="/privacy"')],
+  ["/guides/renovation-quote", (text) => text.includes("Request a change") && (demo || text.includes("30 days"))],
   [imagePath, (body, headers) => headers.get("content-type")?.startsWith("image/png") && image.equals(body), true],
   ["/static/sample.pdf", (body, headers) => headers.get("content-type")?.startsWith("application/pdf") && sample.equals(body), true],
 ];

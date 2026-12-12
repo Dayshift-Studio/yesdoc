@@ -114,6 +114,7 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
               options.business && step.leftCents
                 ? html`<details class="due-act pay-record">
                     <summary>Record a payment</summary>
+                    <p class="hint">Record money you’ve already received or hold in trust. Anyone with the agreement link can see the reference. Leave out bank and card details.</p>
                     <form method="post" action="/business/d/${id}/step/${step.id}/paid">
                       <label><span>Amount</span><input name="amount" inputmode="decimal" value="${dollars(step.leftCents)}" required></label>
                       <label><span>How</span><select name="method">
@@ -189,7 +190,7 @@ export function billing(state: DocState, currency: string, options: { business?:
               ? html`<div class="bill-steps">
                   <form method="post" action="/business/d/${id}/invoice/${invoice.i}/paid">
                     <label class="field"><span>Amount received</span><input name="amount" inputmode="decimal" value="${dollars(left)}"></label>
-                    <label class="field"><span>Note (optional)</span><input name="note" maxlength="500" placeholder="E-transfer, cheque 114"></label>
+                    <label class="field"><span>Note visible to link holders (optional)</span><input name="note" maxlength="500" placeholder="E-transfer, cheque 114"></label>
                     <button>Record payment</button>
                   </form>
                   ${
@@ -347,7 +348,7 @@ export function confirmSend(o: { input: Pick<Doc, "title" | "from" | "to" | "sig
     <p>This document was written for you and names you, ${o.input.from.name}, as the sender.</p>
     <dl class="facts">
       <dt>To</dt><dd>${o.input.to.name}</dd>
-      <dt>Signs</dt><dd>${o.input.signers.map((one) => `${one.name}, with a one-time code sent to ${one.email}`).join("; ")}</dd>
+      <dt>Signs</dt><dd>${o.input.signers.map((one) => `${one.name} (${one.email})`).join("; ")}</dd>
       ${o.priced ? html`<dt>Total as it starts</dt><dd>${money(o.totalCents, o.input.currency)}</dd>` : ""}
       <dt>In it</dt><dd>${o.input.parts.length} ${o.input.parts.length === 1 ? "part" : "parts"}, ${asks} for the reader to answer</dd>
     </dl>
@@ -409,7 +410,7 @@ export function confirmSent(o: { input: Pick<Doc, "title" | "signers">; link: st
     <div class="link-box"><input class="copy" readonly value="${o.link}" aria-label="Agreement link" data-copy-text><button type="button" class="quiet small" data-copy-button>Copy</button></div>
     <p><a href="${o.link}">Open the agreement</a></p>
     ${o.pending ? html`<p class="hint">An email attempt is in progress. Refresh this page to check delivery.</p>` : o.canRetry ? html`<form method="post"><button name="retryEmail" value="1">Email the link to all signers again</button></form>` : ""}
-    <p class="hint">Anyone with the link can read the document, so pass it only to people who should see it. Signing needs the code sent to ${signer.name}.</p>
+    <p class="hint">Anyone with the link can read the document, so pass it only to people who should see it. Only ${signer.name} should sign.</p>
   </section>`;
 }
 
@@ -1150,7 +1151,7 @@ export function businessDoc(options: {
         <section class="card link-card">
           <h2>${draft.signers.length > 1 ? "The signers' link" : "The signer's link"}</h2>
           <div class="link-box"><input class="copy" readonly value="${options.link}" aria-label="Link for ${signers}" data-copy-text><button type="button" class="quiet small" data-copy-button>Copy</button></div>
-          <p class="hint">Anyone with it can read and answer. Signing needs the code sent to ${draft.signers.map((one) => `${one.name} (${one.email})`).join(" or ")}${draft.signers.length > 1 ? ", and everyone signs" : ""}.</p>
+          <p class="hint">Anyone with it can read and answer. ${draft.signers.map((one) => `${one.name} (${one.email})`).join(" and ")} ${draft.signers.length > 1 ? "must each review and sign" : "must review and sign"}.</p>
           ${
             hasOrder || draft.signers.length > 1
               ? html`<ul class="signer-route">${draft.signers.map((one) => {
@@ -1613,7 +1614,7 @@ export function buildPage(o: { id: string; title?: string; chat: { role: "person
                   </div>`
               : html`<div class="studio-hello" id="hello">
                 <h1>What are we putting in writing?</h1>
-                <p>Describe the work, the price and who it’s for. You can adjust the draft before you send it.</p>
+                <p>Describe the work, the price and who it’s for. ${o.on ? html`AI helps write your draft. <a href="/privacy" target="_blank" rel="noopener">Privacy</a>` : ""} You can adjust the draft before you send it.</p>
                 ${
                   o.on && !o.title && o.usuals?.length
                     ? html`<p class="starters-label">Your usual</p><ul class="starters">${o.usuals.map((one) => html`<li><button type="button" class="starter usual" data-fill="${one.name} for ">${one.name}<span class="count">sent ${one.count} times</span></button></li>`)}</ul>`
@@ -2190,7 +2191,7 @@ export function signPage(options: {
           ? html`<ul class="signed-so-far">${done.map((one) => html`<li><strong>${nameOf(one.signer)}</strong> signed ${when(one.at)}.</li>`)}</ul>
               <p>Still to sign: ${pending.map((one) => one.name).join(", ")}. Everyone signs the document exactly as it reads above.</p>`
           : several
-            ? html`<p>${frozen.signers.length} people sign this: ${frozen.signers.map((one) => one.name).join(", ")}. Each gets their own code and signs the same document.</p>`
+            ? html`<p>${frozen.signers.length} people sign this: ${frozen.signers.map((one) => one.name).join(", ")}. Each reviews and signs the same document.</p>`
             : ""
       }
       ${
@@ -2217,7 +2218,7 @@ export function signPage(options: {
                     <button data-sign>${order ? `Sign change order ${order.k}` : "Sign"}</button>
                   </div>
                 </div>
-                <label class="check remember"><input type="checkbox" name="remember" value="1" checked><input type="hidden" name="remember" value="0"> <span>Remember me on this device for 30 days, so next time I sign without a code</span></label>
+                ${options.demoCode ? "" : html`<label class="check remember"><input type="checkbox" name="remember" value="1"> <span>Remember me on this browser for 30 days so I can sign without a new code. Leave unchecked on a shared device.</span></label>`}
               </form>`
           : known
             ? html`<p>Signing as <strong>${known.name}</strong>. You confirmed <strong>${maskEmail(known.email)}</strong> with a code on this device on ${options.remembered!.on}, so no new code is needed.</p>
@@ -2385,6 +2386,7 @@ export function uploadPage(o: {
             <input type="file" accept="application/pdf,.pdf" multiple required>
           </label>
           <p class="dropzone-file" data-file hidden></p>
+          <p class="hint">Only upload a form you’re allowed to share. AI may process text from its pages. <a href="/privacy" target="_blank" rel="noopener">Privacy policy</a></p>
           <p class="actions"><button>Upload and find signature spots</button><button type="button" class="quiet" data-upload-sample>Try a sample listing agreement</button></p>
         </form>
         <div data-result aria-live="polite"></div>

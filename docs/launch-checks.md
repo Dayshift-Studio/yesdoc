@@ -2,9 +2,11 @@
 
 Use fictional agreements and an isolated mail sink for rehearsals. Never repoint a real signing link at a demo. Keep production changes within the approved release scope.
 
+For a misdirected link, contested signature, privacy request or incident, use [Privacy and signer support](privacy-operations.md).
+
 ## Releasing an existing installation
 
-1. From `apps/cloud`, inspect the public domain with `vercel inspect <domain>` and match its deployment ID in `vercel list yesdoc --format=json`. Save the live deployment ID for rollback. Check the recorded source revision against GitHub main and the candidate. A manual deployment can differ from the Git branch. Review the full delta since the live version, including provider changes.
+1. From `apps/cloud`, inspect the public domain with `vercel inspect <domain>` and match its deployment ID in `vercel list yesdoc --format=json`. Save the live deployment ID and source revision. Compare the release with GitHub main and the candidate, including provider changes. Verify the exact source commit is recoverable from an approved remote or protected backup. A manual deployment can run code that exists only in a local checkout.
 2. Build and check the candidate from the repo root. The commands below use the same output as CI. Use a clean checkout of the candidate with the intended Vercel project linked in `apps/cloud`. Do not include local keys, prototype files or customer documents.
 
    ```sh
@@ -28,23 +30,32 @@ Use fictional agreements and an isolated mail sink for rehearsals. Never repoint
 - [ ] Complete the independent review below. Require a named owner and written disposition for findings before expansion. Review the wording of privacy, consent and the pricing experiment with the business.
 - [ ] Enable alert routing, rehearse a failure and confirm someone receives it. Only then approve the first contractor sessions.
 
-## Preview configuration
+## Pilot operations
 
-The public site shows the working contract before any email prompt. The general site rotates examples. Use `/contractors#change` for the proposed extra, `/agencies` for a web proposal and `/photographers` for a booking. `/ai`, `/pdf` and `/developers` cover the other entry points. The homepage and `/pricing` show the proposed plans in CAD. Prices are public copy only. The site has no checkout, subscription activation or quota enforcement. Check the plan details before release and confirm that paid plan enquiries reach the configured support email (or `/support` if none is set).
+The homepage simulation runs before any email prompt. Try `/contractors#change`, `/agencies` and `/photographers`. The demo simulates signatures, payments and change approvals. Use the separate signing rehearsal above to validate real records.
+
+- **Registration.** On `/pricing`, Solo and Business link to `/pilot?plan=solo` and `/pilot?plan=business`. Test both routes. The plan records interest. The planned CAD prices do not create a subscription, start a billing period or authorize a charge.
+- **Capacity.** The first 25 distinct verified accounts to join enter the first group. Later accounts join the waitlist and can still draft. Returning accounts keep their original entry. The limit governs onboarding and does not enforce sending quotas.
+- **Follow-up.** The installation owner can view `/business/pilots` in an owner session. Keep the emails private. Check the roster for new signups, arrange the promised feedback follow-up and contact waitlisted users when places open. There is no automatic promotion. Do not edit past signup events to move someone between groups.
+- **Pausing intake.** On the hosted site, set `YESDOC_PILOT=off` and redeploy the compatible release. Verify the registration links are gone and the public form and owner roster are unavailable. The records remain. Existing accounts, sending and signing stay active. Pausing the pilot alone cannot contain a signing or delivery incident. To resume, restore the previous pilot setting, redeploy and verify both plans and the roster counts.
 
 ## Public checks and alerts
 
 ```sh
-npm run check:public -- http://127.0.0.1:18789 --demo
-npm run check:public -- https://your-public-origin.example
+npm run check:public -- http://127.0.0.1:8787 --demo
+npm run check:public -- https://yesdoc.app
 ```
 
-The public checks use GET requests to the health endpoint, homepage, pricing page, contractor page, script, sandboxed example, sign-in and verification page. The production check fails if it sees the demo banner. No credentials or customer documents are needed. Set the repository variable `YESDOC_MONITOR_URL` to the approved public origin after rollout to enable the 15-minute GitHub Actions schedule. Assign the workflow failure notifications to the operator. A green public check says nothing about the mail provider or seal key.
+Run from the repository root at the deployed revision. The checks use public GET requests and compare the live sample PDF and share image with local files. Production checks also expect both pilot forms, a support email and no demo banner. The checks do not send email, create an account or exercise a real signature.
+
+For scheduled checks, verify the default branch contains [the workflow](../.github/workflows/public-check.yml), [the checker](../tools/check-public.mjs) and matching assets. Set the repository variable `YESDOC_MONITOR_URL` to the approved public origin. Confirm a scheduled run completes and a controlled failure reaches the named operator. The schedule requests a run every 15 minutes. Record the last verified run and who covers failures.
+
+During an intentional pilot pause, expect the pricing and pilot form checks to fail. Keep checking every other route and confirm the expected failures clear when registration resumes. Never use `--demo` against production.
 
 | Signal | Response |
 |---|---|
 | Any incorrect total, changed historical version, disclosure or verification failure | Stop new invitations. Preserve logs and original bytes. Identify affected records privately. Recheck the original version and payment history before resuming. |
-| Two consecutive failed public checks or repeated `yesdoc.request.failed` events | Check the affected service and build, restore the previous web bundle if needed, verify access to old links, then repeat checks. |
+| Two consecutive failed public checks or repeated `yesdoc.request.failed` events | Check the affected service and build. Apply the [rollback compatibility rules](#rollback-compatibility) before any restore. Verify access to existing test links and repeat the checks. |
 | Any `yesdoc.delivery.*_failed` event | Check provider acceptance and the sender’s agreement screen. Resolve the first failed invite promptly. Check spam filtering and address with the owner. A network error can occur after provider acceptance. Only retry if needed. |
 | `yesdoc.delivery.write_failed` or `read_failed` | Verify the host metadata schema and operator access. Reconcile against provider history privately before retrying. Treat reporting for that period as incomplete. |
 | `yesdoc.record.read_failed` or a restore check exits 2 | Stop expansion. Use a separate restore of the previous known-good backup and compare counts. Escalate to the storage owner. |
@@ -61,6 +72,8 @@ Keep the additive delivery field and functions in place. Preserve every version,
 
 ## Pilot reporting
 
+Use the private roster for signup and waitlist counts. This report measures activity on indexed agreements. It includes eligible accounts outside the pilot and misses signups with no invitations.
+
 ```sh
 npm run report:pilot -- --sqlite /path/to/yesdoc.sqlite --alert
 npm run report:pilot -- --cloud --alert
@@ -75,7 +88,7 @@ Use one source per invocation. The cloud command uses the existing operator envi
 
 ## Restore drill
 
-1. In the source environment, record snapshot time, expected agreement and sealed-file counts, and a known synthetic document’s version, certificate fingerprint and receipt digest in a restricted recovery log. Keep key recovery separate from data recovery.
+1. In the source environment, record snapshot time, expected agreement and sealed-file counts, pilot and waitlist counts, and a known synthetic document’s version, certificate fingerprint and receipt digest in a restricted recovery log. Keep key recovery separate from data recovery.
 2. For the hosted service, restore a full backup to an isolated Convex deployment. Check the target deployment name and disable outbound mail, payment integrations and signing. For a disk host, restore a consistent SQLite online backup and the original protected key material into a separate environment. Never let a fresh key be silently generated during a restore.
 3. Set the operator environment to the restored copy only. Run one of the following.
 
@@ -84,7 +97,7 @@ npm run report:pilot -- --cloud --verify-restore
 npm run report:pilot -- --sqlite /path/to/restored/yesdoc.sqlite --verify-restore
 ```
 
-4. Compare the printed counts with the source inventory. The command checks indexed log chains, historical version fingerprints, referenced files and PDF seals against the stored seal index. An empty archive or no sealed sample fails. Validate account ownership, unindexed records, attachments, forms, sender branding and key access separately. A complete missing document cannot be detected without the external inventory.
+4. Compare the printed counts with the source inventory. The command checks indexed log chains, historical version fingerprints, referenced files and PDF seals against the stored seal index. An empty archive or no sealed sample fails. Validate account ownership, unindexed records, attachments, forms, sender branding and key access separately. Compare first-group and waitlist counts with the source snapshot. The pilot register lives in a separate log outside the agreement scan. A complete missing document cannot be detected without the external inventory.
 5. Reopen the known sample, compare its totals, PDF hash and issuer fingerprint to the source. Verify access boundaries with two synthetic accounts. Record snapshot age, restore duration, missing records, operator and date. Run again after storage or key changes and once a month during the pilot. Escalate missing data before resuming sends.
 
 ## Independent review brief

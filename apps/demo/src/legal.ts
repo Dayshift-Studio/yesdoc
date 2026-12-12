@@ -128,7 +128,7 @@ export function supportPage(facts: SiteFacts, contact: Contact): string {
     "/support",
     "Support",
     "How to get help with YesDoc, its connector for Claude and ChatGPT, and signing.",
-    html`<div class="guideAction">
+    html`<div class="guideAction" id="contact">
       <h2>Talk to a person</h2>
       <p>Tell us what you tried and where you got stuck. We usually reply within two working days.</p>
       ${email ? html`<a class="primary" href="mailto:${email}?subject=YesDoc%20support">Email YesDoc support</a><span>${email}</span>`
@@ -136,17 +136,58 @@ export function supportPage(facts: SiteFacts, contact: Contact): string {
       <p class="safety">Keep your agreement link and verification codes private. If you include a screenshot, hide names, contact details and signatures.</p>
     </div>
 
-    <h2>Common questions</h2>
-    <h3>I didn't get my code or link</h3>
-    <p>${facts.demo ? "This demo shows the signing code on the agreement page." : "Check your spam folder for the email from YesDoc."} If your signing code has expired, ask for a new one on the agreement page.</p>
-    <h3>How do I connect Claude or ChatGPT?</h3>
-    <p>To send agreements, add a custom connector with the address <code>${facts.connectorUrl ?? facts.publicUrl}/mcp</code> and sign in when asked. To have your assistant read an agreement you were sent, use <code>${facts.connectorUrl ?? facts.publicUrl}/mcp/reader</code>, or press Open in Claude on the agreement.</p>
-    <h3>How do I disconnect an assistant?</h3>
-    <p>Sign in, and press Disconnect beside it on your Account page.</p>
-    <h3>How do I check a signed PDF?</h3>
-    <p>Drop it into <a href="/check">the checker</a>. It tells you whether the PDF is exactly what was signed.</p>
-    <h3>How do I delete my account?</h3>
-    <p>Write to us from the address you sign in with. The <a href="/privacy">privacy policy</a> says what is kept and why.</p>`,
+    <section class="help-questions" id="signing">
+      <h2>Reviewing and signing</h2>
+      <details>
+        <summary>I didn’t get my code or invitation</summary>
+        <p>${facts.demo ? "This demo shows the signing code on screen." : "Check spam and confirm the masked address matches your inbox. Request a fresh code on the agreement and use the newest one."} If the address is wrong, contact the sender. Keep codes to yourself.</p>
+      </details>
+      <details>
+        <summary>How do I ask for a change?</summary>
+        <p>Choose <strong>Request a change</strong> on the agreement. Include all your edits in one request, then verify your email if asked. A request code can’t sign the agreement.</p>
+        <p>While you wait, signing pauses for you. The sender can revise the agreement or decline. Choose <strong>Withdraw request</strong> to continue on the current terms. If you already signed, the signed terms stand until everyone required signs the change order.</p>
+      </details>
+      <details>
+        <summary>Why didn’t I need another code?</summary>
+        <p>This browser may remember a confirmed email for 30 days. On the signature screen, choose <strong>Send me a code instead</strong> or <strong>Forget this device</strong>. On a shared device, leave <strong>Remember me</strong> unchecked and clear site data when you finish.</p>
+      </details>
+      <details>
+        <summary>How do I check the copy I received?</summary>
+        <p><a href="/check">Check the PDF seal</a> in your browser. An intact seal means the file matches the sealed copy. Check the signing record and <a href="/trust">how signing was confirmed</a> too.</p>
+      </details>
+    </section>
+    <section class="help-questions" id="sending">
+      <h2>Sending and payments</h2>
+      <details>
+        <summary>An invitation failed. Should I start over?</summary>
+        <p>Open the existing agreement in your account and check the addresses. If the address is correct and you see <strong>Retry failed emails</strong>, use it once and check the result. Mail provider acceptance doesn’t guarantee inbox delivery.</p>
+      </details>
+      <details>
+        <summary>How do I record a deposit or refund?</summary>
+        <p>Open the signed agreement in your account. Use <strong>Record a payment</strong> after receiving money or <strong>Record a refund</strong> after returning it. These actions record what happened. They do not move funds.</p>
+        <p>Anyone with the link can see payment references. Leave out bank details. To change the price, propose a change order. Keep the original receipts.</p>
+      </details>
+      <details>
+        <summary>How do I reuse a PDF for another client?</summary>
+        <p>In Form Studio, choose the saved layout and upload the new client’s PDF. Check the wording, every marked field, who signs first and who gets a copy. Replacing pages in an existing draft can retain that client’s information.</p>
+      </details>
+    </section>
+    <section class="help-questions" id="privacy-help">
+      <h2>Privacy and access</h2>
+      <details>
+        <summary>A link went to the wrong person or I don’t recognize a signature</summary>
+        <p>Anyone with a link can read the agreement. Stop sharing it. If you received it by mistake, don’t sign, download or forward it. Contact the sender through a known channel and <a href="#contact">notify support</a> right away. Include the approximate time and what happened. Leave the link, codes and documents out of the message.</p>
+      </details>
+      <details>
+        <summary>How can I access, correct or delete my information?</summary>
+        <p>Contact ${email ? html`<a href="mailto:${email}?subject=YesDoc%20Privacy%20request">Dayshift Studio support</a>` : write(facts, contact)} from the address you used. Use <strong>Privacy request</strong> as the subject and tell us if you sent or signed the agreement. See <a href="/privacy">what we keep and why</a>.</p>
+      </details>
+      <details>
+        <summary>How do I connect or disconnect an assistant?</summary>
+        ${facts.connector ? html`<p>To send agreements, connect your assistant to <code>${facts.connectorUrl ?? facts.publicUrl}/mcp</code> and sign in when asked. To revoke its access, choose <strong>Disconnect</strong> beside it on your Account page.</p>` : ""}
+        <p>To review an agreement, use <code>${facts.connectorUrl ?? facts.publicUrl}/mcp/reader</code>. Keep the private notes link to yourself. Questions your assistant sends to the business can be visible to others on the agreement.</p>
+      </details>
+    </section>`,
   );
 }
 
@@ -172,9 +213,14 @@ export function trustPage(facts: SiteFacts, contact: Contact, seal: { certificat
     <p>A later change order has its own version. The previously signed terms stand until the change order is signed, and each signed version keeps its own PDF.</p>
 
     <h2>How signing is confirmed</h2>
-    <p>Everyone uses the same agreement link. ${facts.demo
+    <p>Everyone uses the same agreement link. Anyone who has it can read the agreement. ${facts.demo
       ? "This demo displays the one-time code on screen. The signing certificate records that the code provides no evidence of who signed."
-      : "Each person signs with a one-time code sent to the email address the sender specified for them. The code works only for that version. It is evidence of access to that inbox. YesDoc does not independently verify the person’s identity."}</p>
+      : "An email code is evidence of access to that inbox. YesDoc does not independently verify the person’s identity."}</p>
+    ${facts.demo ? "" : html`<p>When a signer chooses <strong>Remember me</strong>, the same browser can use the email confirmation for up to 30 days. The signer must still review and sign the current version. The certificate records how the address was confirmed. Choose <strong>Forget this device</strong> to clear a saved confirmation.</p>`}
+    <p>When the parties sign on paper, the sender can upload the signed pages and record the signing. The certificate identifies that method. YesDoc relies on the sender’s account of the in-person signing.</p>
+
+    <h2>What happens if someone requests a change?</h2>
+    <p>A verified request goes to the sender. It pauses signing for the requester. A request code can’t authorize a signature. A revised price or scope requires review, and a signed agreement stays in force in YesDoc until all required signers approve a change order. <a href="/support#signing">See how to request or withdraw a change</a>.</p>
 
     <h2>What the audit log records</h2>
     <p>The log records when an agreement was sent, revised, frozen for signing and signed. Each entry includes the fingerprint of the previous entry. The signing certificate gives the log fingerprint immediately before the signature, the fingerprint of the frozen version and the fingerprint of its PDF before signing.</p>
@@ -185,7 +231,7 @@ export function trustPage(facts: SiteFacts, contact: Contact, seal: { certificat
     <p>${seal.timestamped
       ? "This install requests an independent timestamp when it seals a PDF. If that request fails, the PDF is still sealed and the signing time comes from the install’s clock."
       : "This install records the signing time from its own clock."}</p>
-    <p>You can download the sealed PDF from the agreement link.${seal.mailed ? " Once everyone has signed, YesDoc also attempts to email the PDF to each signer and to the sender if the sender supplied an email address." : ""}</p>
+    <p>You can download the sealed PDF from the agreement link.${seal.mailed ? " Once everyone has signed, YesDoc also attempts to email the PDF to each signer, any CC recipients and the sender if the sender supplied an email address." : ""}</p>
 
     <h2>Questions about a signing record</h2>
     <p>The <a href="/privacy">privacy policy</a> explains how Dayshift Studio handles the information in an agreement. For help with a signing record, contact ${write(facts, contact)}.</p>`,

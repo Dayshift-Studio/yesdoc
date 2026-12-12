@@ -61,7 +61,7 @@ function notesSection(): Html {
       <div class="margin" role="img" aria-label="An agreement with the reader's assistant's private notes beside three clauses, each risky phrase highlighted with a numbered pin that matches its note, and a request for a change that the assistant has written out">
         <div class="clause clause-head">
           <p class="clause-title">Lakeside Hall · Event agreement</p>
-          <p class="notes-head"><b>Your assistant</b> · only you see these</p>
+          <p class="notes-head"><b>Your assistant</b> · private notes</p>
         </div>
         <div class="clause">
           <p>A deposit of 50% is due on signing and is <mark class="hl amber">non-refundable</mark><span class="pin amber">1</span>. The balance is due 30 days before the event.</p>
@@ -79,15 +79,16 @@ function notesSection(): Html {
           <div class="wish">
             <p><strong>Want something different? Ask Lakeside Hall.</strong></p>
             <p class="wish-words">“Can the minimum be 100 guests, and can the deposit move with us if our date changes?”</p>
-            <span class="wish-button">Ask</span>
+            <span class="wish-button">Request a change</span>
           </div>
-          <div class="note"><span class="pin blue">✓</span><p><span class="says">The venue will see the request. Your guest count and notes stay private.</span></p></div>
+          <div class="note"><span class="pin blue">✓</span><p><span class="says">The venue gets your request. Your assistant’s notes stay off the agreement.</span></p></div>
         </div>
       </div>
       <div class="lede">
         <h2>A second opinion, just for your client.</h2>
         <p>With 96 guests confirmed, a 120-person minimum matters. Your client’s assistant can flag the difference beside the clause and help ask the venue for a change.</p>
-        <p>Only the reader sees those notes. You see what they choose to ask, and the notes stay out of the signed copy.</p>
+        <p>Your client should keep their private notes link to themselves. If they ask their assistant to contact you, anyone with the agreement link can read the question and reply.</p>
+        <p>To ask for edits and pause signing, your client can choose <strong>Request a change</strong> on the agreement.</p>
       </div>
     </div>
   </section>`;
@@ -99,7 +100,7 @@ function formsSection(): Html {
       <div class="lede">
         <h1>${pages["/pdf"][0]}</h1>
         <p>Keep your layout and wording. Upload your form, check the suggested spots for signatures, initials and dates, then send one link.</p>
-        <p>Each person signs with their own code. The finished PDF includes the original pages and a signing certificate.</p>
+        <p>Review who signs where and in what order. The finished PDF includes the original pages and a signing certificate.</p>
         <div class="ctas"><a class="cta" href="/business/upload">Prepare your PDF</a><a href="/trust">See the signing record</a></div>
       </div>
       <div class="formpage" role="img" aria-label="Page 3 of an uploaded residential purchase contract, with places marked for two buyers to sign, date and initial">
@@ -136,7 +137,7 @@ function agentsSection({ publicUrl, connectorUrl = publicUrl, openSend, connecto
           <li><span>The document format (JSON Schema, MIT)</span> <a href="/schema/v1.json">/schema/v1.json</a></li>
           <li><span>A full sample to start from</span> <a href="/sample.json">/sample.json</a></li>
           ${connector ? html`<li><span>Sender connector with an in-chat preview</span> <code>${connectorUrl}/mcp</code></li>` : ""}
-          <li><span>Reader connector for private notes and change requests</span> <code>${connectorUrl}/mcp/reader</code></li>
+          <li><span>Reader connector for private notes and shared questions</span> <code>${connectorUrl}/mcp/reader</code></li>
         </ul>
       </div>
       <div class="call">
@@ -263,12 +264,13 @@ function waysToStart() {
   </section>`;
 }
 
-function signingQuestions() {
+function signingQuestions(demo: boolean) {
   return html`<details><summary>Does my client need an account?</summary>
-      <p>No. Signers share one agreement link. Anyone with the link can read it. For a real agreement, each signer confirms their signature with a code sent to their email.</p>
+      <p>No. Anyone with the link can read the agreement. Each signer reviews the terms, agrees and signs in their browser.</p>
+      <p>${demo ? "This demo shows the code on screen." : "Signers can confirm their email with a one-time code. If they choose Remember me, the same browser can recognize them for 30 days without another code."}</p>
     </details>
     <details><summary>Can the price change after signing?</summary>
-      <p>You can propose a new price on the same link. The signed terms stand until the change is signed. The demo uses initials to illustrate that decision.</p>
+      <p>You can propose a new price on the same link. The original terms stand until all required signers have signed the change order. The demo uses initials to illustrate that decision.</p>
     </details>
     <details><summary>What do both sides keep?</summary>
       <p>Each signed version has a downloadable, sealed PDF with a signing certificate. <a href="/trust">See what the signing record contains</a>.</p>
@@ -291,7 +293,7 @@ const plans = [
   },
 ] as const;
 
-function pricingPage({ pilot }: SiteFacts) {
+function pricingPage({ pilot, demo }: SiteFacts) {
   return html`<section class="pricing" aria-labelledby="price-title">
     <h1 id="price-title">Pricing</h1>
     <p class="lead">${pilot ? html`<a href="/pilot">Join the free pilot</a> to send agreements with YesDoc. ` : ""}Clients sign for free.</p>
@@ -320,7 +322,7 @@ function pricingPage({ pilot }: SiteFacts) {
     <div class="questions">
       <details open><summary>What counts as one agreement?</summary><p>Under these plans, a new agreement counts once when you send it. Two signers, a revised price and a change order on the same link still count as one agreement.</p></details>
       <details><summary>Are deposits processed by YesDoc?</summary><p>You collect payment the way you do today. Record the deposit on the agreement so your client can see what’s paid and what’s left.</p></details>
-      ${signingQuestions()}
+      ${signingQuestions(demo)}
     </div>
   </section>`;
 }
@@ -377,7 +379,7 @@ function mainPage(facts: SiteFacts, path: string, heading: Html, lead: string, f
      </div>
      <div class="desk">
        <img src="${asset("storycloseplatesmall.webp")}" alt="" width="1200" height="675" loading="lazy" decoding="async">
-       <article class="changeDemo" aria-label="Example of a later change"><h3>What happens when the job changes?</h3><p>Both sides can review the new price and sign a change order.</p></article>
+       <article class="changeDemo" aria-label="Example of a later change"><h3>What happens when the job changes?</h3><p>You propose a new price. Your client reviews and signs the change order.</p></article>
      </div>
    </div>
  </section>
@@ -393,9 +395,9 @@ function mainPage(facts: SiteFacts, path: string, heading: Html, lead: string, f
    </div>
    <div class="questions">
      <details><summary>What does my client see?</summary>
-       <p>They open one link, choose options and see the total before signing. If they have a question, they can ask it on the agreement. <a href="#try">Try the client view</a>.</p>
+       <p>They open one link, choose options and see the total. With <strong>Request a change</strong>, they can send you all their edits at once. Signing pauses for them until you respond or they withdraw the request. <a href="#try">Try the client view</a>.</p>
      </details>
-     ${signingQuestions()}
+     ${signingQuestions(facts.demo)}
    </div>
  </section>
  <script type="application/json" id="widget-data">${new Html(JSON.stringify(sample).replaceAll("<", "\\u003c"))}</script>`;

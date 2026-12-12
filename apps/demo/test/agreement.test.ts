@@ -19,6 +19,7 @@ import { memoryDocIndex } from "../src/docs.ts";
 import { examples } from "../src/examples.ts";
 
 const KEY = "a-long-business-key";
+const CONNECTOR_KEY = "a-connector-key-of-24-chars-or-more";
 const home = mkdtempSync(join(tmpdir(), "yesdoc-agreement-"));
 test.after(() => rmSync(home, { recursive: true, force: true }));
 const sealKey = fileSealKey({ dir: join(home, "key") });
@@ -32,7 +33,7 @@ async function start(t: { after(fn: () => unknown): void }) {
   const server: Server = createServer((req, res) => void app(req, res));
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const app = createApp({ service, store, docs: memoryDocIndex(), businessKey: KEY, connectorKey: "a-connector-key-of-24-chars-or-more", publicUrl: base, demo: false, links: { mailer, from }, now, log: () => {} });
+  const app = createApp({ service, store, docs: memoryDocIndex(), businessKey: KEY, connectorKey: CONNECTOR_KEY, publicUrl: base, demo: false, links: { mailer, from }, now, log: () => {} });
   t.after(() => server.close());
   const signedIn = await fetch(`${base}/business/signin`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ key: KEY }) });
   const cookie = signedIn.headers.get("set-cookie")!.split(";")[0]!;
@@ -289,6 +290,9 @@ test("the reader's connector offers the agreement as a page the host can draw", 
   assert.ok(init.capabilities.resources);
   assert.ok(init.capabilities.extensions["io.modelcontextprotocol/ui"]);
   const tools = (await rpc("tools/list")).result.tools;
+  const shared = tools.find((one: any) => one.name === "ask_sender");
+  assert.match(shared.description, /anyone with the agreement link/i);
+  assert.match(shared.description, /Request a change/);
   for (const name of ["leave_notes", "try_answers"]) {
     const entry = tools.find((one: any) => one.name === name);
     assert.equal(entry._meta.ui.resourceUri, AGREEMENT_URI);
@@ -432,6 +436,42 @@ test("the first read ends with the agreement drawn once, the notes beside the pa
 // A signature as the pad draws it.
 const MARK = [[[100, 150], [400, 60], [700, 200], [900, 120]]];
 const ANSWERED = { group: { Coverage: "pkg-half" }, field: { "wedding-date": "2027-06-12", venue: "The Old Mill" } };
+
+test("copy recipients stay with the sender and receive the sealed PDF without appearing on the shared link or reader tools", async (t) => {
+  const { send, tool, base, service, mailer, cookie } = await start(t);
+  const copy = { name: "Copy Desk", email: "copy-desk@example.test" };
+  const id = await send({ ...booking(), cc: [copy] });
+  const link = `${base}/d/${id}`;
+  async function checkReaders(status: "open" | "signed") {
+    const data = await (await fetch(link + "/doc.json")).json() as { status: string; document: DocInput };
+    const result = await tool("read_agreement", { link });
+    assert.equal(data.status, status);
+    assert.equal(result.structuredContent.agreement.status, status);
+    assert.equal(data.document.cc, undefined);
+    assert.equal(result.structuredContent.agreement.document.cc, undefined);
+    const page = await fetch(link, { headers: { accept: "text/html" } });
+    const record = await fetch(link + "/record.json");
+    assert.ok(page.ok && record.ok);
+    assert.doesNotMatch(JSON.stringify([data, result, await page.text(), await record.json()]), /Copy Desk|copy-desk@example\.test/);
+    const sender = await fetch(`${base}/business/d/${id}`, { headers: { cookie } });
+    assert.ok((await sender.text()).includes(copy.email));
+    const own = await fetch(base + "/mcp", {
+      method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_document", arguments: { documentId: id } } }),
+    });
+    assert.deepEqual((await own.json() as any).result.structuredContent.document.cc, [copy]);
+  }
+  await checkReaders("open");
+  assert.ok(!mailer.sent.some(mail => mail.to === copy.email));
+  const { n } = await service.freeze(id, 1, { ...ANSWERED, ack: { "ack-cancel": true } });
+  const { challengeId } = await service.requestCode(id, n);
+  const code = /^\s{4}(\d{6})$/m.exec(mailer.sent.at(-1)!.text)![1]!;
+  await service.sign(id, { challengeId, code, typedName: "Alex Kim", mark: MARK, agree: true });
+  await checkReaders("signed");
+  const sent = mailer.sent.filter(mail => mail.to === copy.email);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0]!.attachments?.[0]?.content, await service.sealedPdf(id));
+});
 
 test("the person signs in the card, with a pass the model is never given and a code sent to them", async (t) => {
   const { send, tool, base, service, mailer } = await start(t);

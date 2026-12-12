@@ -8,6 +8,16 @@ import { pilotContent } from "../src/pilot.ts";
 
 const facts = { publicUrl: "https://yesdoc.app", openSend: true, connector: true, pilot: true, demo: false };
 
+test("help and signing evidence explain real signer choices and recovery", () => {
+  const trust = trustPage(facts, {}, { certificate:"sample", timestamped:true, mailed:true, selfMade:true });
+  assert.ok(trust.includes("30 days") && trust.includes("paper"));
+  assert.ok(trust.includes("CC recipients") && trust.includes("Forget this device"));
+  const help = supportPage(facts, {});
+  for (const phrase of ["Request a change", "Withdraw request", "Retry failed emails", "wrong person",
+    "Record a payment", "payment references", "Forget this device", "Privacy request"]) assert.ok(help.includes(phrase), phrase);
+  assert.doesNotMatch(supportPage({ ...facts, connector: false }, {}), /<code>https:\/\/yesdoc.app\/mcp<\/code>/);
+});
+
 test("a shared link and the live demo tell the same sender-to-client story", () => {
   const home = sitePage(facts);
   assert.ok(home.includes("Describe the job. Send one link."));

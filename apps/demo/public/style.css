@@ -116,8 +116,8 @@ body.reader { --faint: #686c77; }
 .entry-extra { width: min(100%, 26rem); margin: 1.4rem auto 0; text-wrap: balance; color: var(--soft); font-size: .9375rem; text-align: center; }
 .entry .admin-access summary { width: fit-content; margin: auto; padding: .4rem; cursor: pointer; font-size: .9375rem; font-weight: 500; color: var(--soft); }
 .entry .admin-access form { margin: 1rem .75rem 0; text-align: left; }
-.entry .foot nav { display: flex; justify-content: center; gap: 1.5rem; color: var(--soft); font-size: .9375rem; }
-.entry .foot a { padding: .5rem 0; text-decoration: none; }
+.foot .policy-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 1.5rem; color: var(--soft); font-size: .9375rem; }
+.foot .policy-links a { padding: .5rem 0; text-decoration: none; }
 
 /* Buttons and fields */
 button, .button {

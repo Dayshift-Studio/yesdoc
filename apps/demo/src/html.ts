@@ -192,9 +192,10 @@ ${options.body}
 </main>`}
 ${options.bare || shell ? "" : html`<footer class="foot">
   ${options.brand && options.side === "signer" ? html`<p class="by"><a class="brand" href="/" aria-label="Sent with YesDoc"><span>Sent with</span> YesDoc</a></p>` : ""}
-  ${entry && !onCheck
-    ? html`<nav aria-label="Help and policies"><a href="/support">Support</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></nav>`
-    : html`<p>Sealed PDFs are tamper-evident.${onCheck ? "" : html` <a href="/check">Check one</a> in your browser.`}</p>`}
+  ${(entry && !onCheck) || options.side === "signer"
+    ? html`<nav class="policy-links" aria-label="Help and policies"><a href="/support">Support</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></nav>`
+    : ""}
+  ${entry && !onCheck ? "" : html`<p>Sealed PDFs are tamper-evident.${onCheck ? "" : html` <a href="/check">Check one</a> in your browser.`}</p>`}
 </footer>`}
 ${business ? html`<script type="module" src="${staticUrl("/static/app.js")}"></script>` : ""}
 ${(options.scripts ?? []).map((src) => html`<script type="module" src="${staticUrl(src)}"></script>`)}

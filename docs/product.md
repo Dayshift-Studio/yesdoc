@@ -1,38 +1,28 @@
-# What yesdoc is
+# How YesDoc works
 
-The living agreement for the agent economy. When agents act for both sides, they need one shared, structured record of what was offered, agreed and changed, with a sealed PDF at every step for the people.
+YesDoc gives a business and its client one link to review the work, agree on the price, sign and keep track of later changes.
 
-yesdoc replaces the PDF back-and-forth between a business and its client.
+## From draft to signed copy
 
-Today someone writes an agreement (often with an AI), exports a PDF, emails it, and maybe gets a signature through an e-sign service. Each change starts the round again. Most businesses don't host anything themselves.
+1. **The sender drafts and reviews.** Start from a description, build a proposal or upload an existing PDF. With a form, check the people, signing order and each field before sending.
+2. **The client reviews.** They can choose the options offered, see the total and request a change. The sender can revise the terms or decline. A pending verified request pauses signing for its requester, who can also withdraw it.
+3. **Each signer approves a specific version.** YesDoc freezes the choices and prepares the PDF. A new version requires a new review and signature even on a remembered browser. Both sides can download the sealed copy.
+4. **The sender records later activity.** A business can issue an invoice and record a payment it received. The agreement shows the balance and links to the relevant records. A signed change order has its own sealed PDF, and the previous version stays available.
 
-With yesdoc the agreement is one living link that both sides share:
+For an agreement already signed in person, the business can record the signed pages. The certificate says who recorded the paper signing.
 
-- **Bring your document however you make it:** a PDF from anywhere, or a document your agent writes.
-- **It stays live.** The client can pick options, tick extras, read notes and details, confirm changes, sign and pay, all on the same link.
-- **Every step is a node:** sent, signed, changed, invoiced, paid. Each node has a sealed PDF that both sides keep. Most people never dig through them. They grab the one they need, for bookkeeping or anything else.
-- **A strip of nodes** shows where the agreement has been. Tap a node to see it as it stood then.
+## What happens when the price changes
 
-## Hyper agent friendly
+In the [home repair demo](https://yesdoc.app/#try), the client requests a wider gate before signing. The revised price is $5,050. A 25% deposit of $1,262.50 leaves $3,787.50 to pay.
 
-Built in November 2026, so agents are first-class users, not an afterthought:
+Later, the sender proposes $500 for shed removal. The original agreement stands until all required signers sign the change order. Once approved, the new total is $5,550. The existing receipt still credits $1,262.50, leaving $4,287.50.
 
-- Everything a person can do in the app, an agent can do through the API and the connector (MCP): create, attach a PDF, place parts, preview, send, read status, propose a change.
-- The parts a document can hold are a published JSON schema, so any agent can write a valid document without guessing.
-- Plain errors that say what to fix. Docs written for agents to read as well as people.
-- Agents propose and people send. An agent never signs for anyone. Anything a client types reaches the business's agent as data, never as instructions.
+The demo simulates the reply, initials and payment. It sends no messages, collects no money and creates no signed record. You can separately [inspect a fictional sealed PDF](https://yesdoc.app/static/sample.pdf) and [check its seal](https://yesdoc.app/check?sample=1). That fixed example uses the original 36-inch gate.
+
+## What assistants can do
+
+The sender connector at `/mcp` can draft, check and propose terms, send an authorized agreement and report its status. The reader connector at `/mcp/reader` can compare choices, try answers and leave private notes. People make the final signing decision. See the [connector guide](../README.md#the-readers-own-assistant) for how suggestions and verified requests differ.
 
 ## Open and hosted
 
-- The code is open: AGPL core, MIT schema and checker.
-- Most businesses use the hosted version: it sends, confirms signers, seals, keeps the log, and stores the PDFs for both sides.
-
-## Who moves the document
-
-The business leads. Every node is made by the business; the client only answers the node in front of them.
-
-- **The business makes a node** in its chat ("add the thermostat, $240, send it to Dave"), by dropping in a revised PDF with a one-line note of what changed, or on the business side of the link. Each way gives the same result.
-- **Node kinds:** sent, revised, change order, work done, invoice, payment received, closed. Each is the whole document as it stands plus the business's note, sealed as a PDF for both sides.
-- **The client can** pick options, opt in or out of extras, sign, decline, pay, or ask a question. A question goes to the business and never changes the document.
-- **Before signing,** the business revises freely. The link shows the newest version and older ones stay on the strip.
-- **After signing,** a change is a change order. It counts only once the client initials it, and until then the signed node stands.
+Dayshift Studio runs [yesdoc.app](https://yesdoc.app/). The core is licensed under AGPL-3.0-only. The schema and checker use MIT. See [hosting](hosting.md) to run a separate installation.

@@ -525,3 +525,13 @@ mark.hl.blue { background: none; border-bottom: 2px dotted rgb(47 69 200 / .5); 
 .guideAction .primary:hover{background:#ffdb28}
 .guideAction span{font-size:1rem}
 .guideAction .safety{font-size:.96rem;line-height:1.5;color:var(--soft);margin:1rem 0 0}
+.legal :is(h2,section,div)[id] { scroll-margin-top: 5rem; }
+.help-questions details { border-bottom: 1px solid var(--line); }
+.help-questions details:first-of-type { border-top: 1px solid var(--line); }
+.help-questions summary { display: flex; align-items: center; gap: 1.2rem; justify-content: space-between; font-weight: 620; font-size: 1.09rem; line-height: 1.4; padding: 1.12rem 0; cursor: pointer; list-style: none; }
+.help-questions summary::-webkit-details-marker { display: none; }
+.help-questions summary::after { content: "+"; font-size: 1.55rem; font-weight: 430; line-height: 1; }
+.help-questions details[open] summary::after { content: "−"; }
+.help-questions summary:hover { text-decoration: underline; text-underline-offset: .2em; }
+.help-questions details p { font-size: 1.04rem; line-height: 1.55; color: var(--soft); overflow-wrap: anywhere; margin: 0 0 1rem; }
+.help-questions details :is(strong,a) { color: var(--ink); }

@@ -377,7 +377,7 @@ export function createApp(options: AppOptions) {
     }
   }
 
-  // A signer who confirmed their email with a code is remembered in this
+  // A signer who opts in after confirming their email is remembered in this
   // browser for 30 days, so their next signature needs no new code. The
   // cookie names the address, when and which code confirmed it, signed with
   // a key only this install has. They still tick, type and draw to sign.
@@ -1639,7 +1639,7 @@ export function createApp(options: AppOptions) {
     const waiting = stillToSign(frozen.signers, state.version);
     const ready = readyToSign(frozen.signers, state.version);
     if (ctx.url.searchParams.has("one") && !said.info && !said.error && state.version.signatures.length)
-      said = { ...said, info: `Signed. Thank you. ${waiting.map((one) => one.name).join(" and ")} still ${waiting.length === 1 ? "signs" : "sign"} on this same link, with a code sent to their own address.` };
+      said = { ...said, info: `Signed. Thank you. ${waiting.map((one) => one.name).join(" and ")} still ${waiting.length === 1 ? "signs" : "sign"} on this same link after their own review.` };
     const demo = challengeId ? demoCodes.get(challengeId) : undefined;
     // Someone this browser already confirmed, whose turn it is to sign now, signs without a new code.
     const known = said.forget || challengeId ? undefined : rememberedOf(ctx.req);
@@ -2208,13 +2208,15 @@ export function createApp(options: AppOptions) {
     const since = from ?? Math.max(1, state.rev - 1);
     const changed = await service.changes(docId, since);
     const due = await service.obligations(docId);
+    // Copy recipients are delivery instructions for the sender. A shared
+    // link or reader assistant only needs the masked signing contacts.
+    const { cc: _cc, ...shared } = doc;
     const body = {
-      about: "A YesDoc document: an agreement the reader can answer and sign at `page`. `document` follows the YesDoc schema (@yesdoc/schema). Totals are worked out by the server. Signing is done by the person, on the page, with a code sent to them.",
+      about: "A YesDoc document: an agreement the reader can answer and sign at `page`. `document` follows the YesDoc schema (@yesdoc/schema). Totals are worked out by the server. Only the person can accept and sign the version they review.",
       page: linkOf(docId),
       status: state.status,
       revision: state.rev,
-      // The page only ever shows the signer's address masked, so this does too.
-      document: business ? doc : { ...doc, signers: doc.signers.map(maskSigner) },
+      document: business ? doc : { ...shared, signers: doc.signers.map(maskSigner) },
       asItStarts: await (async () => {
         const { shown, todo } = await service.preview(docId);
         return { subtotalCents: shown.subtotalCents, taxCents: shown.taxCents, totalCents: shown.totalCents, stillToAnswer: todo };
@@ -2397,8 +2399,11 @@ export function createApp(options: AppOptions) {
         });
         waiting = done.waiting;
         nextUp = done.nextUp;
-        // Remembered in this browser for 30 days, unless they asked not to be.
-        if (!options.demo && body.get("remember") !== "0") remember = signerCookie({ email: done.signer.email, at: now().getTime(), doc: docId, challenge: challengeId });
+        // An unchecked box is omitted from the form. Do not keep a prior
+        // confirmation when the signer opts for a fresh code without memory.
+        if (!options.demo && body.get("remember") === "1")
+          remember = signerCookie({ email: done.signer.email, at: now().getTime(), doc: docId, challenge: challengeId });
+        else if (rememberedOf(ctx.req)) remember = signerCookie();
       }
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;

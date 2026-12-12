@@ -1861,7 +1861,7 @@ test("the privacy, terms and support pages, the reviewer's sign-in, and the Chat
   const homePage = await (await get("/")).text();
   assert.match(homePage, /href="\/privacy"/);
   assert.match(homePage, /href="\/trust">See what the signing record contains/);
-  assert.match(homePage, /Signers share one agreement link/);
+  assert.match(homePage, /Anyone with the link can read the agreement/);
   // The trust page publishes the same seal certificate fingerprint the check page does.
   const fingerprint = (await (await get("/check")).text()).match(/data-certificate="([0-9a-f]{64})"/)![1]!;
   const trust = await (await get("/trust")).text();
@@ -2976,13 +2976,16 @@ test("a signer whose email this device confirmed signs the next agreement withou
     fetch(base + path, fields ? { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie }, body: new URLSearchParams(fields) } : { redirect: "manual", headers: { cookie } });
   const signing = { name: "Sam Rivera", mark, agree: "1" };
 
-  // The first agreement: a code, as always. Signing remembers this device.
+  // On a new browser remembering the signer takes an explicit choice.
   const first = await send();
   await browse(`/d/${first}/freeze`, "", { picked: "1", rev: "1" });
   let step = await browse(`/d/${first}/code`, "", { n: "1" });
   const challenge = /\?c=([\w-]+)#sign$/.exec(step.headers.get("location")!)![1]!;
   const page = await (await browse(`/d/${first}?c=${challenge}`)).text();
-  assert.match(page, /name="remember" value="1" checked/);
+  assert.match(page, /name="remember" value="1"/);
+  assert.doesNotMatch(page, /name="remember"[^>]*checked/);
+  assert.match(page, /shared device/);
+  for (const href of ["/privacy", "/support", "/terms"]) assert.ok(page.includes(`href="${href}"`));
   step = await browse(`/d/${first}/sign`, "", { ...signing, challenge, code: `code: ${lastCode()}`, remember: "1" });
   assert.equal(step.headers.get("location"), `/d/${first}?signed=1`);
   const remembered = step.headers.getSetCookie().find((one) => one.startsWith("yesdoc_signer="))!;
@@ -3040,9 +3043,17 @@ test("a signer whose email this device confirmed signs the next agreement withou
   await browse(`/d/${third}/freeze`, "", { picked: "1", rev: "1" });
   step = await browse(`/d/${third}/code`, "", { n: "1" });
   const c3 = /\?c=([\w-]+)#sign$/.exec(step.headers.get("location")!)![1]!;
-  step = await browse(`/d/${third}/sign`, "", { ...signing, challenge: c3, code: lastCode(), remember: "0" });
+  step = await browse(`/d/${third}/sign`, "", { ...signing, challenge: c3, code: lastCode() });
   assert.equal(step.headers.get("location"), `/d/${third}?signed=1`);
   assert.equal(step.headers.getSetCookie().find((one) => one.startsWith("yesdoc_signer=")), undefined);
+  // When a remembered signer chooses a new code, declining memory clears the old choice.
+  const next = await send();
+  await browse(`/d/${next}/freeze`, device, { picked: "1", rev: "1" });
+  const asked = await browse(`/d/${next}/code`, device, { n: "1" });
+  const c4 = /\?c=([\w-]+)#sign$/.exec(asked.headers.get("location")!)![1]!;
+  step = await browse(`/d/${next}/sign`, device, { ...signing, challenge: c4, code: lastCode(), remember: "0" });
+  assert.equal(step.status, 303);
+  assert.match(step.headers.getSetCookie().find((one) => one.startsWith("yesdoc_signer="))!, /Max-Age=0/);
   const fourth = await send();
   const forgot = await browse(`/d/${fourth}/forget`, device, {});
   assert.match(forgot.headers.getSetCookie().find((one) => one.startsWith("yesdoc_signer="))!, /Max-Age=0/);
