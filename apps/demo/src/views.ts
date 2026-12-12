@@ -562,7 +562,7 @@ export type WaitingRow = { id: string; kind: string; title: string; at: string }
 export type DraftRow = { id: string; title: string; to: string; at: string; href: string; revises?: boolean };
 
 function assistantPermissions(): Html {
-  return html`<p>With account access, this assistant can read agreements you send and receive, prepare changes, leave notes and answer questions.</p>
+  return html`<p>With account access, this assistant can read agreements you send and receive, prepare changes for you to review, leave notes and answer questions.</p>
     <p>It can also <strong>send agreements</strong>, respond to change requests and <strong>record payments or refunds</strong> on your behalf. These actions can email clients. It cannot sign for you.</p>
     <p class="hint">Manage connections in Account. <a href="/privacy#ai" target="_blank" rel="noopener">What AI services receive</a></p>`;
 }

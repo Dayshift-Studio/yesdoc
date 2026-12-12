@@ -127,7 +127,7 @@ export function termsPage(facts: SiteFacts, contact: Contact): string {
     </ul>
 
     <h2>Assistants</h2>
-    <p>You decide when to send an agreement. You can review it and press Send on the page.${facts.connector ? " You can authorize a connected assistant to send it after reviewing the recipients and total. An assistant with account access can also respond to change requests and record payments or refunds. Check the recipients, including anyone copied, before you approve." : ""}</p>
+    <p>You decide when to send an agreement. You can review it and press Send on the page.${facts.connector ? " You can direct a connected assistant to send it after it reads back the recipients and the total and you approve. An assistant with account access can also respond to change requests and record payments or refunds. Check the recipients, including anyone copied, before you approve." : ""}</p>
     <p>An assistant can read an agreement, ask about it and propose changes. It can't sign. Every signature is made by the person reviewing the agreement. For online signing, YesDoc can send a one-time code or use a previous email confirmation on a browser the signer chose to remember for up to 30 days. Each version requires the signer’s agreement. If the parties signed on paper, the sender can upload that copy and record how it was signed.</p>
 
     <h2>Your content</h2>
