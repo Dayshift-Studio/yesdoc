@@ -89,6 +89,7 @@ const app = createApp({
   store,
   docs: sqliteDocIndex(store.db),
   businessKey,
+  pilotPricing: env.YESDOC_PILOT_PRICING === "1",
   supportEmail: env.YESDOC_SUPPORT_EMAIL?.trim() || undefined,
   accounts: env.YESDOC_ACCOUNTS === "1" ? sqliteAccounts(store.db) : undefined,
   connectorKey,

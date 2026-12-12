@@ -1218,3 +1218,14 @@ test("realtor deal lifecycle: visual Form Studio revise & change orders, recent 
   });
   assert.equal(changeRes.status, 200);
 });
+
+test("interview pricing is explicit, opt-in and never takes payment", async t => {
+  const {base} = await start(t, {pilotPricing:true});
+  const page = await (await fetch(base + "/contractors")).text();
+  assert.match(page,/proposed plans/);
+  assert.match(page,/\$19/);
+  assert.match(page,/\$49/);
+  assert.doesNotMatch(page,/checkout|subscribe now/i);
+  const normal = await start(t);
+  assert.doesNotMatch(await (await fetch(normal.base + "/")).text(), /proposed plans/);
+});

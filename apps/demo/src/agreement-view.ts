@@ -969,7 +969,8 @@ const SCRIPT = `
     name.setAttribute("aria-label", "Your full name");
     name.placeholder = "Your full name";
     name.maxLength = 200;
-    name.autocomplete = "name";
+    name.autocomplete = demoMode ? "off" : "name";
+    name.readOnly = demoMode;
     name.addEventListener("input", function () { signing.name = name.value; ready(); });
     under.appendChild(name);
     under.appendChild(el("span", "date", new Date().toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })));
@@ -990,7 +991,8 @@ const SCRIPT = `
       var code = input("text", "code", signing.code);
       code.setAttribute("aria-label", "Code");
       code.inputMode = "numeric";
-      code.autocomplete = "one-time-code";
+      code.autocomplete = demoMode ? "off" : "one-time-code";
+      code.readOnly = demoMode;
       code.maxLength = 12;
       code.spellcheck = false;
       // However the code arrives (typed, pasted with the email's words, filled from Mail), keep the six digits.
@@ -1011,7 +1013,7 @@ const SCRIPT = `
       sign.type = "button";
       sign.addEventListener("click", signNow);
     } else {
-      sign = el("button", "sign", "Email me a code");
+      sign = el("button", "sign", demoMode ? "Use demo code" : "Email me a code");
       sign.type = "button";
       sign.addEventListener("click", sendCode);
     }
@@ -1169,7 +1171,7 @@ const SCRIPT = `
     } else if (here()) {
       var unticked = v.parts.filter(function (part) { return part.kind === "ack" && !part.hidden && !acks[part.id]; }).length;
       var todo = (left ? left + (left === 1 ? " question" : " questions") + " left to answer. " : "") + (unticked ? unticked + (unticked === 1 ? " statement" : " statements") + " left to tick. " : "");
-      foot.appendChild(el("span", "soft", todo || "Everything is answered. You sign here, with a one-time code."));
+      foot.appendChild(el("span", "soft", todo || (demoMode ? "Try a sample signature. No email or payment." : "Everything is answered. You sign here, with a one-time code.")));
       var go = el("div", "go");
       if (canOpen) go.appendChild(opener("Open the page instead", true));
       var start = el("button", "", "Sign here");
@@ -1198,6 +1200,9 @@ const SCRIPT = `
       }
     }
     root.appendChild(foot);
+    // The isolated sample frame can illustrate a receipt and a proposed change.
+    if (demoMode && typeof decorateAgreement === "function")
+      decorateAgreement(root, v.update, el, function(command){callTool("demo_decide",{command:command});});
     floatNotes();
     if (pendingAnswers) foot.querySelectorAll("button").forEach(function (button) { button.disabled = true; });
     if (focused) {
@@ -1314,19 +1319,24 @@ const SCRIPT = `
 })();
 `;
 
-export const AGREEMENT_HTML = `<!doctype html>
+/** The only extra script and CSS are bundled, first-party demo assets. */
+export function agreementCardHTML(extraScript = "", extraStyle = "") {
+  return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>YesDoc agreement</title>
-<style>${STYLE}</style>
+<style>${STYLE}${extraStyle}</style>
 </head>
 <body>
 <div id="root"><p class="soft">Waiting for the agreement.</p></div>
-<script>${SCRIPT.replace(/<\/script/gi, "<\\/script")}</script>
+<script>${(extraScript + "\n" + SCRIPT).replace(/<\/script/gi, "<\\/script")}</script>
 </body>
 </html>`;
+}
+
+export const AGREEMENT_HTML = agreementCardHTML();
 
 // A chat keeps the page it fetched for an address, so the address carries a
 // mark of the page's contents: when the page changes, hosts fetch it again.

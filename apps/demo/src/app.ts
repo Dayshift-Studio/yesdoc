@@ -101,7 +101,8 @@ import { letterHtml, letterText, plainLook, type Letter, type Look } from "./ema
 import { completedLetter, type Signature } from "./completed-email.ts";
 import type { WaitingSends } from "./sends.ts";
 import { guideMd, guidePage, guides, guidesIndex, sitemapXml } from "./guides.ts";
-import { sitePage } from "./site.ts";
+import { sampleCard, sampleForSelf } from "./home-examples.ts";
+import { publicPages, sitePage } from "./site.ts";
 import * as views from "./views.ts";
 import { recordPage } from "./record-view.ts";
 import type { PageAgent } from "./views.ts";
@@ -133,6 +134,8 @@ export type AppOptions = {
   service: SigningService;
   store: Store;
   docs: DocIndex;
+  /** Show proposed prices during interviews. No billing. */
+  pilotPricing?: boolean;
   /** What the business types to sign in. */
   businessKey: string;
   /** The businesses that sign in by email. Without it, only the business key signs in. */
@@ -250,8 +253,10 @@ export const STATIC: Record<string, string> = {
   "check.js": "text/javascript; charset=utf-8",
   "site.css": "text/css; charset=utf-8",
   "site.js": "text/javascript; charset=utf-8",
-  "story.css": "text/css; charset=utf-8",
-  "story.js": "text/javascript; charset=utf-8",
+  "home.css": "text/css; charset=utf-8",
+  "home.js": "text/javascript; charset=utf-8",
+  "sample.css": "text/css; charset=utf-8",
+  "sample.js": "text/javascript; charset=utf-8",
   "copy.js": "text/javascript; charset=utf-8",
   "app.css": "text/css; charset=utf-8",
   "app.js": "text/javascript; charset=utf-8",
@@ -986,7 +991,7 @@ export function createApp(options: AppOptions) {
         })),
       });
     } catch (error) {
-      log(`The ask on ${docId} could not be emailed to its sender: ${(error as Error)?.message ?? error}`);
+      log("yesdoc.delivery.ask_failed");
     }
   }
 
@@ -1048,6 +1053,13 @@ export function createApp(options: AppOptions) {
     }
   }
 
+  // A bookkeeping failure must never trigger a second send or block a reader.
+  async function rememberDelivery(id: string, event: Parameters<DocIndex["recordDelivery"]>[1]) {
+    if (options.demo) return;
+    try { await docs.recordDelivery(id, event); }
+    catch { log("yesdoc.delivery.write_failed"); }
+  }
+
   async function mailLink(
     draft: Pick<Doc, "title" | "from" | "signers"> & Partial<Pick<Doc, "parts" | "currency">> & { brand?: string },
     docId: string,
@@ -1066,7 +1078,9 @@ export function createApp(options: AppOptions) {
     const others = (signer: Doc["signers"][number]) => draft.signers.filter((one) => one.id !== signer.id).map((one) => oneLine(one.name));
     const hasOrder = draft.signers.some((one) => (one.order ?? 1) > 1);
     const recipients = targets ?? (hasOrder ? readyToSign(draft.signers, undefined) : draft.signers);
-    let mailed = true;
+    const failed: string[] = [];
+    const revision = (await service.state(docId)).rev;
+    let external = false;
     for (const signer of recipients) {
       try {
         const also = others(signer);
@@ -1112,12 +1126,17 @@ export function createApp(options: AppOptions) {
                 : `${from} sent you ${title}`,
           ...(await letter(draft.brand, from, write)),
         });
-      } catch (error) {
-        mailed = false;
-        log(`An agreement link could not be emailed: ${(error as Error)?.message ?? error}`);
+        if (normalEmail(signer.email) !== normalEmail(draft.from.email ?? "")) external = true;
+      } catch {
+        failed.push(signer.id);
+        log("yesdoc.delivery.invite_failed");
       }
     }
-    return mailed;
+    await rememberDelivery(docId, {
+      rev: revision, attempted: recipients.map(s => s.id), failed,
+      ...(external ? { acceptedAt: now().toISOString() } : {}),
+    });
+    return failed.length === 0;
   }
 
   /** The one email for a document someone sent to their own address. They did the sender's part in their chat; this hands them the client's, then points back to the sender's side. */
@@ -1145,7 +1164,7 @@ export function createApp(options: AppOptions) {
       });
       return true;
     } catch (error) {
-      log(`The link for ${docId} could not be emailed: ${(error as Error)?.message ?? error}`);
+      log("yesdoc.delivery.self_failed");
       return false;
     }
   }
@@ -1173,7 +1192,7 @@ export function createApp(options: AppOptions) {
       });
       return true;
     } catch (error) {
-      log(`The email about ${docId} could not be sent: ${(error as Error)?.message ?? error}`);
+      log("yesdoc.delivery.notice_failed");
       return false;
     }
   }
@@ -1246,7 +1265,7 @@ export function createApp(options: AppOptions) {
             attachments: [{ filename, content: sealed }],
           });
         } catch (error) {
-          log(`The signed copy of ${docId} could not be sent to one of its people: ${(error as Error)?.message ?? error}`);
+          log("yesdoc.delivery.copy_failed");
         }
       }
     });
@@ -1299,7 +1318,9 @@ export function createApp(options: AppOptions) {
     const shape = draftShape(draft.input, { date: today(), id });
     const q = ctx.url.searchParams;
     const answers = q.get("picked") === "1" ? answersFrom(shape.doc, q) : draft.answers;
-    const view = previewDoc(shape.doc, answers);
+    const payments = draft.revises && draft.owner === await docs.ownerOf(draft.revises.docId)
+      ? (await service.state(draft.revises.docId)).stepPayments : [];
+    const view = previewDoc(shape.doc, answers, 1, payments);
     // Once proposed, the page it was built on is where it is sent from: no hunting for another page.
     const linked = draft.proposalId ? await proposals.get(draft.proposalId) : undefined;
     const proposal = linked && linked.status !== "dismissed" && matchesDraft(draft, linked) ? linked : undefined;
@@ -1434,7 +1455,7 @@ export function createApp(options: AppOptions) {
       turn = await options.assistant.turn(drafts, start, text, undefined, note);
     } catch (problem) {
       const said = problem instanceof Error ? problem.message : String(problem);
-      log(`The chat's model failed: ${said}`);
+      log("yesdoc.draft.model_failed");
       // Say what kind of trouble it is, so the person isn't left guessing; the details stay in the log.
       const why = /answered (401|403)\b/.test(said)
         ? "The model refused this install's key: the AI Gateway account may need credit or access to this model. Your draft is safe."
@@ -1512,6 +1533,9 @@ export function createApp(options: AppOptions) {
     const { doc, state } = await service.doc(docId);
     const q = ctx.url.searchParams;
     if (state.status === "signed" && state.signed) {
+      if (ctx.req.method === "GET" && !options.demo && !q.has("signed") && !ctx.account &&
+          seenBy(ctx, state.rev).returning && now().getTime() - Date.parse(state.signed.at) >= 86_400_000)
+        await rememberDelivery(docId, { returned: true });
       const frozen = await frozenOf(docId, state.signed.n);
       const signatures = await signaturesOn(docId, state.signed.n);
       return show(ctx, 200, { title: doc.title, side: "signer", brand: await brandFor(doc), scripts: ["/static/local-time.js", ...(frozen.form ? ["/static/form.js"] : [])], body: views.signedPage({ frozen, state, justSigned: q.has("signed"), signatures, due: await service.obligations(docId), asks: askSection(docId, doc, state, said, q) }) });
@@ -1679,7 +1703,7 @@ export function createApp(options: AppOptions) {
     try {
       read = await plain.of(doc);
     } catch (problem) {
-      log(`plain read: ${problem instanceof Error ? problem.message : String(problem)}`);
+      log("yesdoc.plain.read_failed");
       return send(ctx, 503, "application/json; charset=utf-8", JSON.stringify({ error: "YesDoc couldn't read this agreement just now. Reload the page to try again." }));
     }
     if (!read) throw new HttpError(404, "This install writes no plain reads.");
@@ -2302,7 +2326,7 @@ export function createApp(options: AppOptions) {
       try {
         await mailLink((await service.doc(docId)).doc, docId, undefined, false, nextUp, true);
       } catch (error) {
-        log(`Next-step signing invite for ${docId} failed: ${(error as Error)?.message ?? error}`);
+        log("yesdoc.delivery.next_failed");
       }
     }
     const kept: Record<string, string> = remember ? { "Set-Cookie": remember } : {};
@@ -2326,7 +2350,7 @@ export function createApp(options: AppOptions) {
           try {
             return { docId, ...(await service.doc(docId)) };
           } catch (problem) {
-            log(`Document ${docId} could not be read: ${(problem as Error)?.message ?? problem}`);
+            log("yesdoc.record.read_failed");
             return undefined;
           }
         }),
@@ -2980,7 +3004,7 @@ export function createApp(options: AppOptions) {
       body: views.proposedPage({
         proposal,
         doc,
-        view: doc && previewDoc(doc),
+        view: doc && previewDoc(doc, {}, 1, current?.state.stepPayments),
         problems,
         changed: doc && current ? changes(current.doc, doc) : undefined,
         // The document moved on since the assistant read it.
@@ -3124,6 +3148,8 @@ export function createApp(options: AppOptions) {
     const signedIds = state.status === "frozen" ? state.version?.signatures.map((one) => one.signer) : undefined;
     const scripts = [...(plain.on ? ["/static/plain-read.js"] : []), ...(hasForm ? ["/static/form.js"] : [])];
     const due = await service.obligations(docId);
+    const delivery = await docs.delivery(docId).catch(() => { log("yesdoc.delivery.read_failed"); return undefined; });
+    const failed = delivery?.rev === state.rev ? readyToSign(draft.signers, state.version).filter(s => delivery.failed.includes(s.id)) : [];
     show(ctx, status, {
       title: draft.title,
       side: "business",
@@ -3131,6 +3157,7 @@ export function createApp(options: AppOptions) {
       brand: draft.brand,
       ...(scripts.length ? { scripts } : {}),
       body: views.businessDoc({
+        failed: failed.map(s => s.name),
         draft,
         state,
         link: linkOf(docId),
@@ -3399,7 +3426,7 @@ export function createApp(options: AppOptions) {
         ].join("\n"),
       });
     } catch (error) {
-      log(`A sign-in code could not be emailed: ${(error as Error)?.message ?? error}`);
+      log("yesdoc.delivery.signin_failed");
       return signInPage(ctx, 502, { error: "The sign-in code could not be sent. Try again in a moment." });
     }
     signInPage(ctx, 200, { sentTo: email });
@@ -3425,7 +3452,7 @@ export function createApp(options: AppOptions) {
 
   // For agents: what this install is, the schema, and a send with no account.
 
-  const facts = () => ({ publicUrl, connectorUrl, openSend: Boolean(options.openSend), connector: connectorOn, demo: options.demo, sample: sampleDoc(today()) });
+  const facts = () => ({ publicUrl, connectorUrl, pilotPricing: options.pilotPricing, openSend: Boolean(options.openSend), connector: connectorOn, demo: options.demo, sample: sampleDoc(today()) });
   const PUBLIC = { "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" };
   /** Kept at Vercel's edge only, never by the browser; a response that sets a cookie is never kept. */
   const EDGE = { "Vercel-CDN-Cache-Control": "max-age=300, stale-while-revalidate=86400" };
@@ -3636,7 +3663,7 @@ export function createApp(options: AppOptions) {
           ].join("\n"),
         });
       } catch (error) {
-        log(`A confirmation email could not be sent: ${(error as Error)?.message ?? error}`);
+        log("yesdoc.delivery.confirm_failed");
         return json(ctx, 502, { error: "The confirmation email could not be sent. Try again in a moment." });
       }
     }
@@ -3702,7 +3729,8 @@ export function createApp(options: AppOptions) {
       if (!given) {
         const slug = ctx.url.searchParams.get("example");
         if (!slug) return render(200, { text: "", email: "" });
-        const example = examples(today()).find((one) => one.slug === slug);
+        const sample = sampleForSelf(slug, today(), ctx.url.searchParams.get("picks"));
+        const example = sample ? { doc: sample } : examples(today()).find((one) => one.slug === slug);
         if (!example) throw new HttpError(404, "This sample agreement could not be found.");
         return render(200, { text: JSON.stringify(example.doc), email: "", ready: example.doc });
       }
@@ -3793,7 +3821,14 @@ export function createApp(options: AppOptions) {
       if ((m = at("/brand/([0-9a-f]{64})/choice/(\\d{1,2})"))) return serveBrand(ctx, m[1]!, Number(m[2]));
       // The front page and its sample are the same for everyone, so Vercel's edge keeps
       // them (browsers still ask each time). A deploy starts a fresh cache.
-      if (path === "/") return send(ctx, 200, "text/html; charset=utf-8", sitePage(facts()), EDGE);
+      if (publicPages.includes(path)) return send(ctx, 200, "text/html; charset=utf-8", sitePage(facts(), path), EDGE);
+      if (path === "/tour/example") {
+        const asset = (name: string) => assets?.static[name] ?? readFile(new URL(`../public/${name}`, import.meta.url), "utf8");
+        const [js, css, font] = await Promise.all([asset("sample.js"), asset("sample.css"),
+          assets?.binary?.["signature.woff2"] ?? readFile(new URL("../public/signature.woff2", import.meta.url), "base64")]);
+        return send(ctx, 200, "text/html; charset=utf-8", sampleCard(js, css, font), { ...EDGE,
+          "Content-Security-Policy": "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'" });
+      }
       // The front page's sample agreement: the chat's own card, in a frame.
       if (path === "/tour/card") return send(ctx, 200, "text/html; charset=utf-8", AGREEMENT_HTML, { ...EDGE, "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'" });
       if (path === "/tour/pdf") {
@@ -3837,7 +3872,7 @@ export function createApp(options: AppOptions) {
         return send(ctx, 200, type, body, { ETag: etag, ...extra });
       };
       if ((m = at("/static/([a-z0-9.]+)")) && BINARY[m[1]!]) {
-        const body = assets?.binary ? Buffer.from(assets.binary[m[1]!]!, "base64") : await readFile(new URL(`../public/${m[1]}`, import.meta.url));
+        const body = assets?.binary?.[m[1]!] ? Buffer.from(assets.binary[m[1]!]!, "base64") : await readFile(new URL(`../public/${m[1]}`, import.meta.url));
         return cached(BINARY[m[1]!]!, body, { "Cache-Control": "public, max-age=604800" });
       }
       // An uploaded form, as uploaded, by its SHA-256: whoever holds that has the file already, or was given it
@@ -4103,8 +4138,17 @@ export function createApp(options: AppOptions) {
       if ((m = at(`/business/d/(${DOC_ID})/invoice/(\\d{1,6})/(paid|void)`)) && method === "POST") return billStep(ctx, m[1]!, m[3] as "paid" | "void", Number(m[2]));
       if ((m = at(`/business/d/(${DOC_ID})/send`)) && method === "POST") {
         const { doc, state } = await service.doc(m[1]!);
-        const targets = readyToSign(doc.signers, state.version);
-        return redirect(ctx, `/business/d/${m[1]}?did=${(await mailLink(doc, m[1]!, undefined, false, targets.length ? targets : undefined)) ? "mailed" : "unmailed"}`);
+        const retry = (await form(ctx)).get("retry");
+        if (state.status === "signed" || isExpired(doc, now())) throw new HttpError(409, "This agreement is no longer waiting for a signature.");
+        let targets = readyToSign(doc.signers, state.version);
+        if (retry !== null) {
+          const delivery = await docs.delivery(m[1]!);
+          if (delivery?.rev !== state.rev || retry !== String(state.rev)) throw new HttpError(409, "The agreement changed. Review it before sending.");
+          targets = targets.filter(s => delivery.failed.includes(s.id));
+        }
+        if (!targets.length) return redirect(ctx, `/business/d/${m[1]}`);
+        const mailed = await mailLink(doc, m[1]!, state.change?.note, Boolean(state.change), targets);
+        return redirect(ctx, `/business/d/${m[1]}?did=${mailed ? "mailed" : "unmailed"}`);
       }
     }
     throw new HttpError(404, "There is no such page.");
@@ -4152,7 +4196,8 @@ export function createApp(options: AppOptions) {
       }
       if (problem instanceof LogConflict)
         return sorry(409, "Try that again", "Something else changed this document at the same moment. Go back, reload the page, and try again.");
-      log(`${req.method} ${url.pathname.replace(new RegExp(DOC_ID, "g"), "<doc>")} failed: ${(problem as Error)?.stack ?? problem}`);
+      // Neither a bearer link nor a provider's raw error belongs in operational logs.
+      log(`yesdoc.request.failed side=${side} status=500`);
       sorry(500, "Something went wrong", "That is on our side. Try again in a moment.");
     }
   };

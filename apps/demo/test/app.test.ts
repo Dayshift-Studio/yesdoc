@@ -711,7 +711,7 @@ test("an agent finds what this install is, the schema at its address, and a samp
 
   // The front page says what yesdoc is, serves its own files, and offers only what this install does.
   const front = await (await get("/")).text();
-  assert.match(front, /More yes\./);
+  assert.match(front, /Less back and forth\.<br>More <span class="under">yes\./);
   assert.match(front, /data-demo/);
   assert.doesNotMatch(front, /\/api\/send|Copy the prompt/);
   assert.doesNotMatch(front, /href="\/try\b|id="agent-signing"/);
@@ -731,7 +731,17 @@ test("an agent finds what this install is, the schema at its address, and a samp
   for (const kind of ["schedule", "ladder", "term"]) assert.match(agentsText, new RegExp(`\\| \`${kind}\` \\|`));
 
   // The hero is the chat's own card, run against a sample with nothing kept.
-  assert.match(front, /data-tour data-src="\/tour\/card"/);
+  assert.match(front, /From a sentence<br>to a signed contract/);
+  assert.match(front, /sandbox="allow-scripts"/);
+  const demo = await get("/tour/example");
+  assert.match(demo.headers.get("content-security-policy")!, /sandbox allow-scripts/);
+  assert.match(await demo.text(), /Initial change/);
+  for (const path of ["/contractors", "/agencies", "/photographers", "/ai", "/pdf", "/developers"]) {
+    const page = await get(path);
+    assert.equal(page.status, 200);
+    assert.ok((await page.text()).includes(`<link rel="canonical" href="${base}${path}">`));
+  }
+  assert.match(await (await get("/ai")).text(), /data-tour data-src="\/tour\/card"/);
   const card = await get("/tour/card");
   assert.match(card.headers.get("content-security-policy")!, /frame-ancestors 'self'/);
   assert.match(await card.text(), /YesDoc agreement/);
@@ -901,9 +911,14 @@ test("a send with no account waits for its sender, who confirms it by email befo
 
 test("a first-time visitor opens a prepared agreement, then sends it only to their own email", async (t) => {
   const { get, post, mailer } = await start(t, { openSend: true });
-  const firstAction = /<a class="cta" href="([^"]+)">Send yourself one<\/a>/.exec(await (await get("/")).text())![1]!;
+  const firstAction = /<a class="cta" href="([^"]+)" data-self>Send yourself one<\/a>/.exec(await (await get("/")).text())![1]!;
   const sample = await (await get(firstAction)).text();
-  assert.match(sample, /Wedding photography booking/);
+  assert.match(sample, /Backyard fence replacement/);
+  const custom = await (await get("/try?example=fence&picks=base1")).text();
+  const prepared = JSON.parse(/name="document" value="([^"]+)"/.exec(custom)![1]!.replaceAll("&quot;", '"').replaceAll("&#39;", "'").replaceAll("&amp;", "&"));
+  assert.deepEqual(prepared.parts[0].items.map((item: {on:boolean})=>item.on), [true,false,true]);
+  assert.match(await (await get("/try?example=web")).text(), /Website proposal/);
+  assert.match(await (await get("/try?example=photo")).text(), /Wedding photography/);
   assert.match(sample, /type="email" name="email" value=""/);
   assert.doesNotMatch(sample, /<textarea/);
   assert.equal((await get("/try?example=unknown")).status, 404);
@@ -1011,7 +1026,7 @@ test("trying it on yourself: a send to your own address goes out at once, from a
   const { base, get, post, mailer, lastCode } = await start(t, { openSend: true });
   const send = (body: unknown) => fetch(`${base}/api/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   assert.match(await (await get("/llms.txt")).text(), /When your person wants to try it[\s\S]*\/try\?d=/);
-  assert.match(await (await get("/")).text(), /send it to my own email so I can sign it myself/);
+  assert.match(await (await get("/ai")).text(), /send it to my own email so I can sign it myself/);
 
   // An agent that can post: every signer is the sender, so one email goes out and the document exists now.
   const doc = sampleDoc("2026-12-01");
@@ -1435,7 +1450,7 @@ test("people's links move to the public address while connectors keep theirs", a
   assert.ok(llms.includes(`${connectorUrl}/mcp`));
   assert.ok(llms.includes(`${base}/agents.md`));
   assert.ok(!llms.includes(`${base}/mcp`));
-  assert.ok((await (await get("/")).text()).includes(`${connectorUrl}/mcp`));
+  assert.ok((await (await get("/developers")).text()).includes(`${connectorUrl}/mcp`));
 
   // An agreement's link is on the public address.
   const sent = await json("/api/send", { document: { yesdoc: 1, title: "Test", from: { name: "Me", email: "me@example.com" }, to: { name: "Me" }, date: "2026-12-01", currency: "CAD", signers: [{ id: "s1", name: "Me", email: "me@example.com" }], parts: [{ kind: "text", id: "t", text: "Hello." }] } });
@@ -1622,6 +1637,8 @@ test("after signing, the link says what is next in the schedule, and the busines
   page = await flat(`/d/${docId}`);
   assert.match(page, /<strong>Next:<\/strong> Balance, \$2,660\.00, due 2027-05-29 \(in 179 days\)\./);
   assert.match(page, /class="due-step paid"/);
+  assert.match(page, /<small class="paid-stamp">Paid<\/small>/);
+  assert.match(page, /<details class="due-details">/);
   assert.match(page, /<span class="step-standing paid">Paid 2026-12-01 by e-Transfer, recorded by Half Light Photo<\/span>/);
   assert.match(page, /class="pay-standing settled">· Deposit, which holds the date paid</);
   assert.equal((await get(`/d/${docId}/receipt/2.pdf`)).status, 200);
@@ -3111,4 +3128,40 @@ test("a business's own software records an agreement signed in ink, in person, a
   assert.match(html, /5:40 PM UTC/, "the time it was signed in ink, not when it was recorded");
   const data = await (await get(new URL(made.page).pathname + "/doc.json")).json();
   assert.equal(data.status ?? data.state?.status, "signed");
+});
+
+test("the sender can recover a partial delivery without re-mailing the other signer or creating a second document", async t => {
+  const { signIn, post, get, mailer, appOptions } = await start(t);
+  await signIn();
+  const input = sampleDoc("2026-12-01");
+  input.signers.push({ id: "s2", name: "Pat Dwyer", email: "pat@example.test" });
+  const send = mailer.send.bind(mailer);
+  mailer.send = async letter => {
+    if (letter.to === "pat@example.test") throw new Error("temporary provider error");
+    return send(letter);
+  };
+  const id = docIdOf(await post("/business/new", { json: JSON.stringify(input), send: "1" }, "business"));
+  const path = "/business/d/" + id;
+  assert.deepEqual((await appOptions.docs.delivery(id))?.failed, ["s2"]);
+  assert.match(await (await get(path, "business")).text(), /delivery unconfirmed for Pat Dwyer/);
+  assert.doesNotMatch(await (await get("/d/" + id)).text(), /Retry failed emails/);
+  assert.equal((await post(path + "/send", { retry: "1" })).status, 403);
+  assert.equal((await post(path + "/send", { retry: "2" }, "business")).status, 409);
+  mailer.send = send;
+  for (let i = 0; i < 2; i++) assert.equal((await post(path + "/send", { retry: "1" }, "business")).status, 303);
+  assert.deepEqual(mailer.sent.map(letter => letter.to), input.signers.map(signer => signer.email));
+  assert.deepEqual((await appOptions.docs.delivery(id))?.failed, []);
+  assert.doesNotMatch(await (await get(path, "business")).text(), /Retry failed emails/);
+  assert.deepEqual(await appOptions.docs.list(5), [id]);
+});
+
+test("delivery state survives a SQLite host restart and late events cannot reopen an earlier revision", async t => {
+  const { store } = await start(t);
+  const docs = sqliteDocIndex(store.db);
+  await docs.add("example", "2026-12-01");
+  await docs.recordDelivery("example", { rev: 2, attempted: ["a","b"], failed: ["a","b"] });
+  await docs.recordDelivery("example", { rev: 2, attempted: ["a"], failed: [], acceptedAt: "2026-12-04" });
+  await docs.recordDelivery("example", { rev: 1, attempted: ["a"], failed: ["a"] });
+  await docs.recordDelivery("example", { returned: true });
+  assert.deepEqual(await sqliteDocIndex(store.db).delivery("example"), { rev: 2, failed:["b"], acceptedAt:"2026-12-04", returned:true });
 });

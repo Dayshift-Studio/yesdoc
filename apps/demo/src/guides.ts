@@ -9,7 +9,7 @@ import type { DocInput } from "@yesdoc/core";
 
 import type { Example } from "./examples.ts";
 import { html, Html } from "./html.ts";
-import type { SiteFacts } from "./site.ts";
+import { publicPages, type SiteFacts } from "./site.ts";
 
 const REPO = "https://github.com/Dayshift-Studio/yesdoc";
 
@@ -303,6 +303,6 @@ export function guidesIndex(facts: SiteFacts, list: Guide[]): string {
 
 /** Every page a search engine may list. */
 export function sitemapXml({ publicUrl }: SiteFacts, list: Guide[]): string {
-  const paths = ["/", "/trust", "/support", "/guides", ...list.map((guide) => `/guides/${guide.slug}`)];
+  const paths = [...publicPages, "/trust", "/support", "/guides", ...list.map((guide) => `/guides/${guide.slug}`)];
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${paths.map((path) => `  <url><loc>${publicUrl}${path}</loc></url>`).join("\n")}\n</urlset>\n`;
 }

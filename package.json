@@ -12,6 +12,8 @@
   "scripts": {
     "test": "npm test --workspaces --if-present",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.seal.json && tsc -p packages/verify/tsconfig.json && tsc -p packages/schema/tsconfig.json",
+    "check:public": "node tools/check-public.mjs",
+    "report:pilot": "node --no-warnings apps/cloud/report.ts",
     "demo": "node --no-warnings apps/demo/server.ts",
     "eval:forms": "node --no-warnings packages/core/eval/run.ts"
   },

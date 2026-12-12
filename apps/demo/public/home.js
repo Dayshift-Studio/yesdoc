@@ -1,0 +1,445 @@
+const $ = (s) => document.querySelector(s);
+const icon = (name, size = 18) =>
+  '<svg width="' +
+  size +
+  '" height="' +
+  size +
+  '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' +
+  {
+    next: "M4 12h16m-7-7 7 7-7 7",
+    prev: "M20 12H4m7-7-7 7 7 7",
+    close: "M6 6l12 12M6 18 18 6",
+    check: "M4 12l5 5L20 6",
+    seal: "M12 2 3.5 5.5V11q0 7 8.5 11 8.5-4 8.5-11V5.5ZM8 12l3 3 5-6",
+    pen: "m15 5 4 4M3 21l5-1L21 7q2-2 0-4t-4 0L4 16Z",
+    pause: "M8 5v14M16 5v14",
+    play: "M7 4l12 8-12 8Z",
+    again: "M4 4v6h6M4 10a8.5 8.5 0 1 1 .7 6",
+    sparkle: "M10 5c.5 6 2 7.5 8 8-6 .5-7.5 2-8 8-.5-6-2-7.5-8-8 6-.5 7.5-2 8-8ZM19 2v6M16 5h6",
+    lock: "M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3",
+    link: "m10 14 4-4m-5-1 4.5-4.5a4.25 4.25 0 0 1 6 6L16 14M8 10l-3.5 3.5a4.25 4.25 0 0 0 6 6L15 15",
+  }[name] +
+  '"/></svg>';
+const cash = (n) => "$" + n.toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(n) ? 0 : 2 });
+const action = (key, text, dark = true) => '<button data-do="' + key + '" class="action ' + (dark ? "dark" : "") + '">' + text + "</button>";
+// All interpolated example strings originate in the bundled fictional fixtures.
+// The frame gets no account credentials or real signing or payment tools.
+const sample = JSON.parse($("#widget-data").textContent);
+function mountCard() {
+  const opening = $(".opening"),
+    trigger = $("[data-do=preview]"),
+    tray = $("#inline"),
+    body = $(".widgetBody");
+  let index = Number(opening.dataset.first),
+    example = sample.cases[index],
+    current = example.choices.plus0;
+  let frame = body.querySelector("iframe"),
+    frameExample = -1;
+  let expanded = false,
+    loaded = false,
+    animation = 0,
+    scrollStart = 0,
+    autoFollow = true,
+    signing = false;
+  const listen = (node, event, fn) => node.addEventListener(event, fn, { passive: true });
+
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+
+  const wide = matchMedia("(min-width:1030px)");
+  let phase = "review",
+    notesWanted = wide.matches;
+  const panel = $(".composer"),
+    hints = $(".hintBtn"),
+    notes = $(".assistant"),
+    slot = $(".cardSlot");
+  const money = cash;
+  const rotation = $(".rotation"),
+    examples = $(".examples");
+  const buttons = examples.querySelectorAll("[data-example]");
+  const requests = $(".requests").children;
+  let rotating = !still.matches && !opening.hasAttribute("data-fixed"),
+    timer,
+    hovering = false;
+  function schedule() {
+    clearTimeout(timer);
+    rotation.hidden = expanded;
+    rotation.setAttribute("aria-label", rotating ? "Pause examples" : "Play examples");
+    rotation.innerHTML = icon(rotating ? "pause" : "play", 16);
+    if (rotating && !expanded && !document.hidden && !hovering) {
+      timer = setTimeout(() => {
+        if (panel.getBoundingClientRect().top >= 0 && !panel.contains(document.activeElement)) selectExample((index + 1) % sample.cases.length);
+        schedule();
+      }, 8000);
+    }
+  }
+  function selectExample(i) {
+    index = i;
+    example = sample.cases[i];
+    current = example.choices.plus0;
+    frameExample = -1;
+    stopUpdates();
+    signedView = null;
+    tourNext.hidden = true;
+    showOriginal = false;
+    phase = "review";
+    signing = false;
+    notesWanted = wide.matches;
+    buttons.forEach((b, k) => {
+      b.setAttribute("aria-pressed", String(k === i));
+      requests[k].classList.toggle("active", k === i);
+    });
+    notes.querySelector(".privacy span").textContent = "Only you can see this, " + example.signer.split(" ")[0];
+    const [heading, reason, advice] = example.note;
+    $(".observations").innerHTML = "<strong>" + heading + "</strong><p>" + reason + "</p><p>" + advice + "</p>";
+    notes.querySelector("details").open = false;
+    notes.querySelector("summary").textContent = "Compare " + example.quotes.length + (example.job === "photographer" ? " full-day" : "") + " quotes";
+    notes.querySelector("dl").innerHTML = example.quotes
+      .map(([name, detail, price]) => "<dt>" + name + "<span>" + detail + "</span></dt><dd>" + price + "</dd>")
+      .join("");
+    panel.style.setProperty("--sender", example.stage);
+    changeExample();
+  }
+  function loadCard() {
+    loaded = false;
+    const fresh = frame.cloneNode(false);
+    fresh.height = "1";
+    fresh.src = "/tour/example";
+    frame.replaceWith(fresh);
+    frame = fresh;
+    frameExample = index;
+  }
+  listen(rotation, "click", () => {
+    rotating = !rotating;
+    rotation.blur();
+    if (rotating) {
+      hovering = false;
+      selectExample((index + 1) % sample.cases.length);
+    }
+    schedule();
+  });
+  listen(panel, "pointerenter", (e) => {
+    if (e.pointerType === "mouse") {
+      hovering = true;
+      schedule();
+    }
+  });
+  listen(panel, "pointerleave", () => {
+    hovering = false;
+    schedule();
+  });
+  listen(document, "visibilitychange", schedule);
+  listen(still, "change", () => {
+    if (still.matches) {
+      rotating = false;
+      schedule();
+    }
+  });
+  buttons.forEach((b, i) =>
+    listen(b, "click", () => {
+      if (!expanded) {
+        if (i !== index) selectExample(i);
+        trigger.click();
+      } else if (i !== index) restart(i);
+      else {
+        autoFollow = true;
+        resize("open");
+      }
+    }),
+  );
+  function syncNotes() {
+    const allowed = expanded && phase === "review";
+    const show = allowed && notesWanted;
+    hints.hidden = !allowed;
+    $(".promptFoot .light").hidden = allowed;
+    hints.setAttribute("aria-expanded", String(show));
+    panel.style.setProperty("--notes-y", tray.offsetTop + 18 + "px");
+    notes.inert = !show;
+    slot.inert = show && !wide.matches;
+    panel.classList.toggle("withNotes", show);
+  }
+  listen(hints, "click", () => {
+    notesWanted = !notesWanted;
+    syncNotes();
+    if (notesWanted && !wide.matches) notes.scrollIntoView({ block: "nearest", behavior: still.matches ? "instant" : "smooth" });
+  });
+  function closeNotes() {
+    notesWanted = false;
+    syncNotes();
+    hints.focus({ preventScroll: true });
+  }
+  listen($(".assistant button"), "click", closeNotes);
+  listen(window, "keydown", (e) => {
+    if (e.key === "Escape" && !notes.inert) closeNotes();
+  });
+  listen(wide, "change", () => {
+    notesWanted = wide.matches;
+    syncNotes();
+  });
+  listen(window, "resize", syncNotes);
+
+  // Preserve the signed original and render status changes on its rows.
+  // Only the signer’s choices are actionable. Sender events are simulated.
+  let delayedUpdate,
+    signedView,
+    showOriginal = false;
+  const tourNext = $(".tourNext");
+  const stopUpdates = () => clearTimeout(delayedUpdate);
+  function continueLater() {
+    stopUpdates();
+    if (!expanded || document.hidden) return;
+    const next = { signed: "paid", accepted: "complete" }[phase];
+    if (next) delayedUpdate = setTimeout(() => advance(next), phase === "signed" ? 1700 : 2100);
+  }
+  listen(document, "visibilitychange", continueLater);
+  function original(name, mark) {
+    const { sign, ...view } = current.view;
+    return {
+      ...view,
+      closed: "Original agreement · Signed",
+      signedBy: { name, mark, on: "2026-12-11" },
+      parts: view.parts.map((part) => {
+        if (part.kind === "lines") return { ...part, items: part.items.filter((item) => item.on).map(({ pick, group, ...line }) => line) };
+        return part;
+      }),
+    };
+  }
+  function changeExample() {
+    const done = phase === "complete",
+      kept = phase === "declined";
+    const { company, change, price } = example;
+    const self = $("[data-self]");
+    const picks = Object.keys(example.choices).find((key) => example.choices[key] === current);
+    if (self) self.href = "/try?example=" + example.slug + "&picks=" + picks;
+    $(".changeDemo").innerHTML = `<div class="brand"><span>${icon("pen", 19)}</span> ${company}</div>
+     <h3>${done ? "Change approved" : kept ? "Original terms kept" : change + "?"}</h3>
+     <p class="meta">Original contract · ${money(current.amount)}</p>
+     <div class="row">${change} <strong>${kept ? "Declined" : "+ " + money(price)}</strong></div>
+     <div class="approval"><p>${done || kept ? "Signed" : "Proposed"} total &nbsp;<b>${money(kept ? current.amount : current.revised)}</b></p>
+     ${action("show-change", (done || kept ? "View agreement" : "View change order") + " " + icon("next", 16))}</div>`;
+  }
+  listen($(".changeDemo"), "click", (e) => {
+    if (!e.target.closest("button")) return;
+    // A sample already signed and paid, even when opened before the main preview.
+    if (phase === "review") {
+      const { name, strokes } = sampleSignature();
+      signedView = original(name, strokes);
+      advance("proposed", false);
+      loadCard();
+    } else if (phase === "signed" || phase === "paid") advance("proposed");
+    autoFollow = true;
+    if (!expanded) {
+      trigger.click();
+      scrollStart = 0;
+    } else if (loaded) resize("follow");
+  });
+
+  function currentView() {
+    if (!signedView) return current.view;
+    const { change, sender, deadline, price } = example;
+    const dollars = (n) => "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return {
+      ...signedView,
+      update: {
+        phase,
+        original: showOriginal,
+        change,
+        sender,
+        signer: signedView.signedBy.name,
+        deadline,
+        price: dollars(price),
+        revised: dollars(current.revised),
+        remaining: dollars(current.remaining),
+      },
+    };
+  }
+  function pushView() {
+    reply({ method: "ui/notifications/tool-result", params: { structuredContent: { view: currentView() }, _meta: { "yesdoc/pass": "tour" } } });
+  }
+  function advance(next, refresh = true) {
+    stopUpdates();
+    phase = next;
+    showOriginal = false;
+    signing = false;
+    syncNotes();
+    tourNext.hidden = phase !== "paid";
+    if (phase === "paid") tourNext.querySelector("button").innerHTML = "See " + example.sender.split(" ")[0] + "’s update " + icon("next", 16);
+    changeExample();
+    continueLater();
+    if (refresh && loaded) pushView();
+  }
+  listen(tourNext.querySelector("button"), "click", () => {
+    if (phase === "paid") {
+      autoFollow = true;
+      advance("proposed");
+    }
+  });
+
+  // Pin the top of the sentence even while the grid would normally recenter it.
+  // Height and document scroll share a clock. A wheel or touch takes over scrolling.
+  const interrupt = () => {
+    autoFollow = false;
+  };
+  listen(window, "wheel", interrupt);
+  listen(window, "touchstart", interrupt);
+  listen(window, "keydown", (e) => {
+    if (["PageUp", "PageDown", "Home", "End", "ArrowDown", "ArrowUp", " "].includes(e.key)) interrupt();
+  });
+  function resize(reason) {
+    cancelAnimationFrame(animation);
+    const from = tray.getBoundingClientRect().height,
+      target = expanded ? body.offsetHeight : 0;
+    const start = scrollY,
+      top = tray.getBoundingClientRect().top + start;
+    const margin = 24;
+    const end = top + target + margin - innerHeight;
+    let dest = start;
+    if (reason === "open") dest = Math.min(top - 58, Math.max(start, end));
+    if (reason === "restart") dest = Math.min(top - 58, Math.max(0, end));
+    if (reason === "follow" || (reason === "open" && phase !== "review")) dest = Math.max(0, Math.min(top + 6, end));
+    if (reason === "close") dest = scrollStart;
+    if (reason === "sign") dest = Math.max(start, end);
+    if (reason === "reset") dest = Math.min(start, Math.max(top - 8, end));
+    const duration = still.matches ? 0 : reason === "open" ? 720 : reason === "close" || reason === "follow" ? 500 : 340;
+    const then = performance.now();
+    function tick(now) {
+      const t = duration ? Math.min(1, Math.max(0, (now - then) / duration)) : 1;
+      const mix = t * t * (3 - 2 * t);
+      tray.style.height = from + (target - from) * mix + "px";
+      if (autoFollow && dest !== start) window.scrollTo(0, start + (dest - start) * mix);
+      if (t < 1) animation = requestAnimationFrame(tick);
+      else {
+        if (!expanded) opening.classList.remove("unfolded");
+        else tray.style.height = "auto";
+        animation = 0;
+      }
+    }
+    tick(then);
+  }
+  listen(trigger, "click", () => {
+    expanded = !expanded;
+    continueLater();
+    rotating = false;
+    schedule();
+    if (expanded && phase === "review" && frameExample !== index) loadCard();
+    if (expanded) {
+      if (!opening.classList.contains("unfolded")) {
+        scrollStart = scrollY;
+        const pad = $(".chat").getBoundingClientRect().top - opening.getBoundingClientRect().top;
+        opening.style.setProperty("--air", Math.max(0, pad) + "px");
+        opening.classList.add("unfolded");
+      }
+    }
+    autoFollow = true;
+    tray.inert = !expanded;
+    syncNotes();
+    trigger.setAttribute("aria-expanded", String(expanded));
+    trigger.querySelector("span").textContent = expanded ? "Hide contract" : "Preview contract";
+    if (loaded || !expanded) resize(expanded ? "open" : "close");
+  });
+  listen($("[data-do=restart]"), "click", () => restart(index));
+  function restart(i) {
+    cancelAnimationFrame(animation);
+    tray.style.height = tray.getBoundingClientRect().height + "px";
+    selectExample(i);
+    syncNotes();
+    autoFollow = true;
+    loadCard();
+  }
+
+  // Resample each fictional signature for the demo widget's 1000 × 300 pad.
+  function sampleSignature() {
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    const strokes = example.mark.map((d) => {
+      path.setAttribute("d", d);
+      const length = path.getTotalLength(),
+        count = Math.ceil(length / 7);
+      return Array.from({ length: count + 1 }, (_, i) => {
+        const { x, y } = path.getPointAtLength((length * i) / count);
+        return [Math.round(x), Math.round(y)];
+      });
+    });
+    return { name: example.signer, strokes };
+  }
+  function answer(name, args) {
+    if (name === "try_answers" || name === "card_start_signing") {
+      const a = args.answers;
+      current = example.choices[a.group.Scope + Number(Boolean(a.on?.extra))];
+      changeExample();
+      if (name === "try_answers") return { view: current.view };
+      signing = true;
+      notesWanted = false;
+      syncNotes();
+      autoFollow = true;
+      return { signing: { n: 1, consent: current.consent, signers: [{ id: "s1", name: example.signer }], fill: sampleSignature() } };
+    }
+    if (name === "card_send_code") return { challenge: "demo", demoCode: sample.code };
+    if (name === "demo_decide" && signedView) {
+      if (args.command === "version" && ["complete", "declined"].includes(phase)) {
+        showOriginal = !showOriginal;
+        pushView();
+      } else if (phase === "proposed") {
+        if (args.command === "initial") advance("accepted");
+        if (args.command === "decline") advance("declined");
+      }
+      return {};
+    }
+    if (name === "card_sign") {
+      signedView = original(args.name, args.mark);
+      advance("signed", false);
+      autoFollow = true;
+      return { signed: true, say: "Agreement signed", view: currentView() };
+    }
+  }
+  const reply = (message) => frame.contentWindow.postMessage({ jsonrpc: "2.0", ...message }, "*");
+  const context = () => ({
+    theme: "light",
+    styles: { variables: { "--color-background-primary": "#ffffff", "--preview-width": frame.clientWidth + "px" } },
+  });
+  const observer = new ResizeObserver(() => reply({ method: "ui/notifications/host-context-changed", params: context() }));
+  observer.observe(body);
+  listen(window, "message", (event) => {
+    if (event.origin !== "null" || frameExample !== index || event.source !== frame.contentWindow || event.data?.jsonrpc !== "2.0") return;
+    const { id, method, params = {} } = event.data;
+    if (method === "ui/initialize")
+      return reply({
+        id,
+        result: { protocolVersion: "2026-01-26", hostInfo: { name: "YesDoc demo", version: "1" }, hostCapabilities: {}, hostContext: context() },
+      });
+    if (method === "ui/notifications/initialized") return pushView();
+    if (method === "ui/notifications/size-changed") {
+      const next = Math.ceil(Number(params.height)) + 2;
+      if (!(next > 120 && next < 6000)) return;
+      const before = Number(frame.height);
+      const first = !loaded;
+      loaded = true;
+      const oldHeight = tray.getBoundingClientRect().height;
+      frame.height = String(next);
+      if (!expanded || next === before) return;
+      if (phase !== "review") {
+        tray.style.height = oldHeight + "px";
+        resize(first && oldHeight === 0 ? "open" : "follow");
+        return;
+      }
+      if (first && before === 1 && tray.offsetHeight > 0) {
+        resize("restart");
+        return;
+      }
+      if (first || Math.abs(next - before) > 30) {
+        tray.style.height = body.offsetHeight - next + before + "px";
+        if (first) tray.style.height = before === 1 ? "0px" : tray.style.height;
+        resize(first && before === 1 ? "open" : signing && next > before ? "sign" : "reset");
+      }
+      return;
+    }
+    if (method === "tools/call") {
+      const data = answer(params.name, params.arguments);
+      return reply({ id, result: { content: [], structuredContent: { ok: true, ...data } } });
+    }
+    if (id !== undefined) reply({ id, result: {} });
+  });
+  selectExample(index);
+  schedule();
+  if (location.hash === "#try") trigger.click();
+  if (location.hash === "#change") $("[data-do=show-change]").click();
+}
+mountCard();

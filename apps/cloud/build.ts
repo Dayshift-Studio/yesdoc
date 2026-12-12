@@ -28,7 +28,7 @@ const assets = await readAssets();
 // The front page's styles and scripts are minified on the way (whitespace and syntax
 // only: names are kept, since classic scripts share globals). The function's copies
 // stay as written. The app's two stylesheets are minified too; its scripts could join once checked.
-const SITE = new Set(["site.css", "story.css", "site.js", "story.js", "style.css", "app.css"]);
+const SITE = new Set(["site.css", "home.css", "site.js", "home.js", "style.css", "app.css"]);
 for (const entry of await readdir(pub)) {
   if (entry.endsWith(".txt")) continue;
   const loader = !SITE.has(entry) ? undefined : entry.endsWith(".css") ? "css" : "js";
@@ -43,8 +43,8 @@ for (const entry of await readdir(pub)) {
 for (const [name, source] of Object.entries(assets.pdfjs ?? {})) await writeFile(new URL(`pdfjs/${name}`, stat), source);
 for (const [name, source] of Object.entries(assets.verify)) await writeFile(new URL(`verify/${name}`, stat), source);
 
-// Keep only small text fallbacks in the function bundle; binary fonts, og.png and pdf.js (~4 MB) live on the CDN.
-await writeFile(here(".build/assets.json"), JSON.stringify({ static: assets.static, verify: assets.verify, schema: assets.schema }));
+// Keep only small text fallbacks in the function bundle; the sample card needs one inline font. Other fonts, og.png and pdf.js (~4 MB) live on the CDN.
+await writeFile(here(".build/assets.json"), JSON.stringify({ static: assets.static, binary: { "signature.woff2": assets.binary!["signature.woff2"] }, verify: assets.verify, schema: assets.schema }));
 await writeFile(here(".build/entry.ts"), 'import assets from "./assets.json";\nimport { vercelHandler } from "../src/vercel.ts";\n\nexport default vercelHandler(assets);\n');
 
 // PDF and mail libraries go in a second file, read only when first used (see later.ts).

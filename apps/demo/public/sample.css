@@ -1,0 +1,48 @@
+html{overflow:hidden}
+body{max-width:var(--preview-width,100%);overflow-wrap:anywhere}
+.signed-by{margin-bottom:0;padding-top:3px}
+.signed-by .mark{max-width:232px}
+.signed-by p{font-size:12px}
+.signed-by ~ .thanks,.signed-by ~ .foot{display:none}
+.closed.state,.settled,.amendTop,.amendDetail,.amendActions,.ink{display:flex;align-items:center;gap:8px}
+.closed.state,.amendTop,.amendDetail{justify-content:space-between}
+.closed.state{background:#f1f5f2;color:#305845;font-size:13px;font-weight:600;min-height:35px;margin:0 0 5px;padding:5px 10px}
+button.plain.quiet{font-size:13px;padding:4px 0;border:none;color:inherit;text-decoration:underline;text-underline-offset:3px;background:none}
+button.plain.quiet:hover{color:#101c15}
+.settled .paidMark{display:inline-flex;align-items:center;margin-left:auto;white-space:nowrap;background:#e8f7ee;border:1px solid #a6d6b8;border-radius:6px;padding:2px 7px;color:#16623c;font-size:12px;font-weight:700}
+.settled .amount{color:#165c39;font-weight:600}
+.balance{font-weight:650;margin-bottom:10px;flex-wrap:wrap;row-gap:3px}
+.balance .due{font-weight:400}
+.balance .amount{text-align:right}
+.amendment{margin:6px -7px 0;padding:10px 8px;background:#fff8df;border:1px solid #ecd998;border-radius:9px}
+.amendTop{align-items:baseline}
+.amendTop strong{font-weight:650}
+.amendTop .amount{white-space:nowrap;font-variant-numeric:tabular-nums}
+.amendDetail{color:#685a31;font-size:12px;margin-top:4px;flex-wrap:wrap}
+.amendActions{gap:16px;flex-shrink:0}
+.amendActions button.approve{font-size:13px;min-height:36px;padding:7px 13px}
+.amendment.agreed{background:#f1f8f3;border-color:#c5e4cf}
+.agreed .amendDetail{color:#226243}
+.amendment.rejected{background:#f6f6f5;border-color:#e1e1de}
+.rejected .amendDetail{color:#5c615e}
+.ink{gap:12px;padding:0 6px}
+.ink span{display:inline-block;font:30px/1 Initials,cursive;min-width:40px;text-align:center;color:var(--spine);border-bottom:1px solid #a5b6b0}
+.ink span + span{margin-left:5px}
+.state ~ .block .totals{margin-top:8px;max-width:100%}
+.state ~ .block .total{border:0;margin:0;padding:2px 0}
+.forecast{color:#765100;font-weight:600;font-size:13px}
+.balance .forecast{display:flex;justify-content:space-between;width:100%;font-variant-numeric:tabular-nums}
+#root:has(.closed.state){container-type:inline-size}
+@container(max-width:440px){
+ .amendActions{width:100%;justify-content:space-between}
+ .amendDetail{gap:5px}
+ .settled{gap:5px}
+ .settled .paidMark{padding:2px 5px}
+ .settled .due{font-size:11px}
+ .closed.state{font-size:12px;flex-wrap:wrap}
+ .amendActions button{min-height:42px}
+}
+@media(prefers-reduced-motion:no-preference){
+ .ink span:last-child{animation:land .32s ease-out}
+ @keyframes land{from{opacity:0;transform:scale(1.15)}to{opacity:1;transform:none}}
+}

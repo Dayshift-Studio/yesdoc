@@ -593,3 +593,66 @@ test("the assistant's notes in the card read as lines at every width, numbered o
     await page.close();
   }
 });
+
+test("the homepage contract stays local, with a paid receipt and a separate change decision on mobile and desktop", async (t) => {
+  let chromium;
+  try {
+    const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
+    ({ chromium } = found.default ?? found);
+  } catch {
+    return t.skip("no browser here");
+  }
+  const { base, mailer } = await start(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const width of [390, 1440]) {
+    const page = await browser.newPage({ viewport: { width, height: 850 }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(4500);
+    const issues: string[] = [];
+    page.on("pageerror", (e: Error) => issues.push(e.message));
+    page.on("request", (req: any) => {
+      if (req.method() !== "GET" || (req.url().startsWith("http") && !req.url().startsWith(base + "/"))) issues.push(req.url());
+    });
+    page.on("console", (msg: any) => { if (msg.type() === "error") issues.push(msg.text()); });
+    await page.goto(base);
+    const card = page.frameLocator("#inline iframe");
+    for (const [name, title] of [["Photography", "Wedding photography"], ["Web design", "Website proposal"], ["Home repair", "Backyard fence replacement"]] as const) {
+      await page.getByRole("button", { name, exact: true }).click();
+      await card.getByText(title, { exact: false }).first().waitFor();
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), name);
+    }
+    await card.getByText("Matching gate", { exact: false }).first().click();
+    await card.getByText("$4,950.00").first().waitFor();
+    if (width === 390) {
+      await card.getByRole("button", { name: "Sign here" }).click();
+      const sign = card.getByRole("button", { name:"Sign", exact:true });
+      await sign.click({timeout:9000});
+      await card.getByText("✓ Paid").waitFor();
+      await page.getByRole("button", {name:"See Dale’s update"}).click();
+    } else {
+      await page.getByRole("button", { name: "View change order" }).click();
+    }
+    await card.getByText("✓ Paid").waitFor();
+    await card.getByText("$1,237.50").waitFor();
+    await card.getByRole("button", { name: "Initial change" }).click();
+    await card.getByText(/Waiting for Dale/).waitFor();
+    await card.getByText(/Change approved/).waitFor();
+    await card.getByText("$5,450.00").first().waitFor();
+    await card.getByText("$4,212.50").first().waitFor();
+    await card.getByRole("button", { name: "View original" }).click();
+    await card.getByText(/Signed original/).waitFor();
+    await card.getByText("$4,950.00").first().waitFor();
+    await page.getByRole("button", { name: "Start over" }).click();
+    await card.getByText("Matching gate", { exact: false }).first().waitFor();
+    await page.getByRole("button", { name: "View change order" }).click();
+    await card.getByRole("button", { name: "Keep original" }).click();
+    await card.getByText(/Original terms kept/).waitFor();
+    for (const path of ["/contractors", "/photographers", "/agencies", "/pdf", "/developers", "/ai"]) {
+      await page.goto(base + path);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), path + " must fit the viewport");
+    }
+    assert.deepEqual(issues, []);
+    await page.close();
+  }
+  assert.equal(mailer.sent.length, 0);
+});

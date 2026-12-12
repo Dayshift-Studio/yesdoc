@@ -85,6 +85,7 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
   return html`<section class="${options.business ? "card " : ""}due" id="due">
     <h2>${next ? "What happens next" : "Everything in the schedule is done"}</h2>
     ${next ? html`<p class="due-next ${next.status}"><strong>Next:</strong> ${nextSays(next, currency)}</p>` : ""}
+    ${options.business ? "" : html`<details class="due-details"><summary>View schedule details</summary>`}
     <ol class="due-steps">
       ${due.steps.map((step, index) => {
         const settled = settledStatus(step.status);
@@ -144,6 +145,7 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
         </li>`;
       })}
     </ol>
+    ${options.business ? "" : html`</details>`}
     ${options.business ? html`<p class="hint">Record money that came by e-Transfer, cheque, cash or wire, or a deposit held in trust. Your client sees it on the line, marked as recorded by you, with a sealed receipt.</p>` : ""}
   </section>`;
 }
@@ -262,7 +264,9 @@ function scheduleTable(title: string | undefined, steps: SettledStep[], currency
                   ? html`<span class="step-due">${step.date && step.date !== step.due ? html`<strong>${step.date}</strong> · ${step.due}` : html`<strong>${step.due}</strong>`}</span>`
                   : ""
             }</span>
-          ${step.cents !== undefined ? html`<span class="amount">${money(step.cents, currency)}${step.percent !== undefined ? html` <small>${share(step.percent)}</small>` : ""}</span>` : ""}
+          ${step.cents !== undefined ? html`<span class="amount">${money(step.cents, currency)}${at?.status === "paid" && step.cents > 0
+            ? html` <small class="paid-stamp">${at.heldCents ? "Held in trust" : "Paid"}</small>`
+            : step.percent !== undefined ? html` <small>${share(step.percent)}</small>` : ""}</span>` : ""}
         </li>`;
       })}
     </ol>
@@ -1043,6 +1047,7 @@ export function businessDoc(options: {
   lines: LogLine[];
   check: LogCheck;
   mails: boolean;
+  failed?: string[];
   /** What the signer asked to change. */
   asks?: Html;
   /** Where the signed schedule stands. */
@@ -1171,6 +1176,8 @@ export function businessDoc(options: {
               ? html`<p class="notice info">Signed so far by ${state.version.signatures.map((one) => draft.signers.find((s) => s.id === one.signer)?.name ?? one.signer).join(", ")}. Still to sign: ${stillToSign(draft.signers, state.version).map((one) => one.name).join(", ")}.</p>`
               : ""
           }
+          ${options.failed?.length && state.status !== "signed" && !options.expired
+            ? html`<p class="notice error">Email delivery unconfirmed for ${options.failed.join(", ")}. Check their inbox before retrying.</p>` : ""}
           <div class="actions">
             <a class="button quiet small" href="/d/${id}" target="_blank" rel="noopener">Open as ${draft.signers.length > 1 ? "a signer" : "the signer"}</a>
             ${
@@ -1180,7 +1187,9 @@ export function businessDoc(options: {
             }
             ${
               options.mails && state.status !== "signed" && !options.expired
-                ? html`<form method="post" action="/business/d/${id}/send"><button class="quiet small">Email reminder</button></form>`
+                ? html`<form method="post" action="/business/d/${id}/send">${options.failed?.length
+                    ? html`<button name="retry" value="${state.rev}" class="quiet small">Retry failed emails</button>`
+                    : html`<button class="quiet small">Email reminder</button>`}</form>`
                 : ""
             }
           </div>

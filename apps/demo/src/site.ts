@@ -1,14 +1,9 @@
-// The front page: what yesdoc is, for a person deciding whether to use it.
-// Its centrepiece is a working copy of a document that the visitor can answer
-// and follow through every stage. The page is written from the install's own
-// settings (the same facts as /llms.txt), so it only offers what this install
-// will really do. Styles and script are /static/site.css and /static/site.js;
-// with no script the document shows as it is first sent.
-
-import { html, Html } from "./html.ts";
-
+// Public pages share the host's capabilities. Examples use synthetic data only.
+import { html, Html, staticVersion } from "./html.ts";
+import { homeExamples } from "./home-examples.ts";
 export type SiteFacts = {
   publicUrl: string;
+  pilotPricing?: boolean;
   /** Where assistants connect (MCP and OAuth). Defaults to publicUrl; kept on its own so existing connectors keep their address when people's links move. */
   connectorUrl?: string;
   /** This install takes a first send with no account (POST /api/send). */
@@ -21,267 +16,6 @@ export type SiteFacts = {
 
 const REPO = "https://github.com/Dayshift-Studio/yesdoc";
 
-const STAGES: { name: string; who: string; what: string }[] = [
-  { name: "Sent", who: "Dec 1", what: "Dana asks her assistant for a listing proposal and presses send. Sam gets one link." },
-  { name: "Revised", who: "Dec 1", what: "Sam asks for a lower price, right under the document. Dana makes the change in one tap, and the page shows Sam what moved." },
-  { name: "Signed", who: "Dec 2", what: "Sam signs right on the page. His answers settle into ink, and both sides keep a sealed printout." },
-  { name: "Change order", who: "Dec 20", what: "Dana adds drone footage. The signed version stands until Sam signs the change." },
-  { name: "Invoice", who: "Jan 4", what: "Dana bills against the signed total, on the same link." },
-  { name: "Paid", who: "Jan 9", what: "Dana records the payment. The receipt is sealed like everything before it." },
-];
-
-/** The document the visitor can try. Every number in it is filled in again by site.js as answers change. */
-function livingDocument(host: string): Html {
-  return html`<div class="demo" data-demo data-stage="0">
-    <div class="bar">
-      <span class="lock" aria-hidden="true"></span>
-      <span class="address">${host}/d/7Kq2vN8xTmR4cLw9Zb3HpA</span>
-      <span class="same">The link never changes</span>
-    </div>
-    <div class="stagebox">
-      <ol class="rail" aria-label="The life of this agreement">
-        ${STAGES.map(
-          (stage, i) => html`<li>
-            <button type="button" data-go="${i}"${i === 0 ? html` aria-current="step"` : ""}>
-              <span class="when">${stage.who}</span>
-              <span class="name">${stage.name}</span>
-              <span class="what">${stage.what}</span>
-            </button>
-          </li>`,
-        )}
-      </ol>
-      <p class="now-what" data-what>${STAGES[0]!.what}</p>
-      <article class="doc" aria-live="polite">
-        <p class="from">Dana Okafor Realty</p>
-        <h2 class="doc-title">Listing proposal: 12 Elm Street</h2>
-        <p class="doc-meta">For Sam Rivera, <span data-status>not signed yet</span></p>
-
-        <h3>Marketing</h3>
-        <div class="lines">
-          <div class="line photo">
-            <span>Professional photography <em data-stages="1 2 3 4 5" hidden>was $450.00, changed Dec 1 after you asked</em></span>
-            <span class="amount" data-n="photo">$450.00</span>
-          </div>
-          <p class="group">Package, pick one</p>
-          <label class="line pick">
-            <input type="radio" name="demo-package" value="standard" checked>
-            <span>Standard listing package</span>
-            <span class="amount">$0.00</span>
-          </label>
-          <label class="line pick">
-            <input type="radio" name="demo-package" value="premium">
-            <span>Premium package with video and a floor plan</span>
-            <span class="amount">$1,200.00</span>
-            <span class="note"><b>Sam’s assistant</b> Adds $1,200 before tax. Your house photographs well, so standard may be enough.</span>
-          </label>
-          <div class="line pick staging">
-            <label><input type="checkbox" name="demo-staging"> <span>Staging</span> <em>optional</em></label>
-            <span class="amount" data-n="staging">$600.00</span>
-            <label class="rooms">How many rooms <input type="number" name="demo-rooms" min="1" max="6" value="2" inputmode="numeric"> <small>1 to 6, $300.00 each</small></label>
-            <span class="note"><b>Sam’s assistant</b> Only the living room and main bedroom are empty, so two rooms covers it.</span>
-          </div>
-          <div class="line added" data-stages="3 4 5" hidden>
-            <span>Drone footage of the lot <em>added Dec 20</em></span>
-            <span class="amount">$250.00</span>
-            <span class="agree" data-stages="3" hidden><span>What you signed on Dec 2 stands until you agree to this line.</span> <button type="button" class="doc-button" data-go="4">Agree and sign</button></span>
-            <span class="agreed" data-stages="4 5" hidden><span class="sig">Sam Rivera</span> agreed Dec 20, 2026</span>
-            <span class="note" data-stages="3" hidden><b>Sam’s assistant</b> This is the aerial video you asked Dana about on Dec 18. With GST it adds $262.50. Nothing else in the agreement changes.</span>
-          </div>
-        </div>
-        <dl class="totals">
-          <div><dt>Subtotal</dt><dd data-n="subtotal">$450.00</dd></div>
-          <div><dt>GST (5%)</dt><dd data-n="tax">$22.50</dd></div>
-          <div class="total"><dt>Total (CAD)</dt><dd data-n="total">$472.50</dd></div>
-          <div class="proposed" data-stages="3" hidden><dt>Total with the change</dt><dd data-n="withDrone">$735.00</dd></div>
-        </dl>
-
-        <label class="ask">
-          <input type="checkbox" name="demo-ack">
-          <span>I understand the marketing costs are due <mark class="hl amber">whether or not the house sells</mark><span class="pin amber">1</span>.</span>
-          <span class="note flagged" data-stages="0 1"><b>Sam’s assistant · only Sam sees this</b> <span class="pin amber">1</span> You owe <strong>this total</strong> even if the house never sells. Your last agent only charged on a sale, so this is new for you.</span>
-        </label>
-
-        <div class="doc-foot" data-stages="0 1">
-          <p><strong data-left>1 thing left to answer.</strong> You can change any answer until you sign. Signing happens right here, with a one-time code by email.</p>
-          <button type="button" class="doc-button" data-go="2">Sign</button>
-        </div>
-        <div class="wish" data-stages="0">
-          <p><strong>Want something different? Ask Dana.</strong></p>
-          <p class="wish-words">“Could the photography be $400? That’s what you charged next door.”</p>
-          <button type="button" class="wish-button" data-go="1">Ask</button>
-          <span class="note"><b>Sam’s assistant</b> I wrote this out for Dana as one change: photography $400.00, was $450.00.</span>
-        </div>
-        <div class="signedby" data-stages="2 3 4 5" hidden>
-          <p class="sig">Sam Rivera</p>
-          <p>Signed Dec 2, 2026 <button type="button" class="file" data-file="sealed2" data-stages="2 3" hidden>Sealed PDF, version 2</button><button type="button" class="file" data-file="sealed3" data-stages="4 5" hidden>Sealed PDF, version 3</button></p>
-        </div>
-        <div class="billing" data-stages="4 5" hidden>
-          <h3>Billing</h3>
-          <div class="lines">
-            <div class="line">
-              <span>Invoice 1 <em data-stages="4" hidden>due Jan 15</em><em data-stages="5" hidden>paid Jan 9</em> <button type="button" class="file" data-file="invoice">Invoice PDF</button></span>
-              <span class="amount" data-n="total">$472.50</span>
-              <span class="note" data-stages="4" hidden><b>Sam’s assistant</b> This matches what you signed, drone footage included. It is due Jan 15, five days after your pay lands.</span>
-            </div>
-            <div class="line" data-stages="5" hidden>
-              <span>Payment recorded by Dana <button type="button" class="file" data-file="receipt">Receipt PDF</button></span>
-              <span class="amount">−<span data-n="total">$472.50</span></span>
-            </div>
-          </div>
-          <dl class="totals">
-            <div class="total" data-stages="4" hidden><dt>Balance due</dt><dd data-n="total">$472.50</dd></div>
-            <div class="total balance" data-stages="5" hidden><dt>Paid in full</dt><dd>$0.00</dd></div>
-          </dl>
-        </div>
-      </article>
-    </div>
-    <dialog class="sheet" data-sheet aria-label="Example PDF">
-      <div class="paper" data-paper></div>
-      <form method="dialog" class="sheet-foot"><span>The printout: a sealed PDF of this page, kept as the record.</span><button class="doc-button">Close</button></form>
-    </dialog>
-    <p class="demo-next">
-      <span data-hint>This is a working copy. Answer as Sam, then follow the agreement through.</span>
-      <button type="button" class="next" data-next>Next: Sam asks for a change</button>
-    </p>
-  </div>`;
-}
-
-/** The opening story: one wedding booking told twice. First the PDF way (a
- * pile of PDFs, emails, texts and e-sign notices), then a line slides across
- * and the same moments happen on one YesDoc link. It sits in a declarative
- * shadow root so its styles (/static/story.css) and the site's never meet;
- * /static/story.js plays it from the scroll position. Pictures are
- * /static/story-*.webp. */
-function storySection(facts: SiteFacts): Html {
-  const cta = facts.openSend
-    ? html`<a class="cta" href="/try?example=photography-booking">Send yourself one</a>`
-    : html`<a class="cta" href="/business">Sign in to send one</a>`;
-  return html`<div class="story"><template shadowrootmode="open"><link rel="stylesheet" href="/static/story.css">
-<section class="split hero2" id="split" data-sc-span="1">
-  <div class="sc-stage stage" data-sc-stage>
-    <header class="bar"><a class="mark" href="/" aria-label="YesDoc home">YesDoc</a><a class="in" href="/business">Sign in</a></header>
-
-    
-    <div class="side back" aria-label="The old way">
-      <img class="plate" data-plate="0" src="/static/storyleftplate.webp" alt="" fetchpriority="high" data-sc-parallax="-1.2">
-      <img class="plate dim" data-plate="1" src="/static/storyinbox.webp" alt="" loading="lazy">
-      <img class="plate dim" data-plate="2" src="/static/storyredline.webp" alt="" loading="lazy">
-      <img class="plate dim" data-plate="3" src="/static/storyscan.webp" alt="" loading="lazy">
-      <img class="fore" src="/static/storyleftfore.webp" alt="" data-sc-parallax="1.8">
-      <div class="shade"></div>
-      <div class="copy">
-        <h1>Less back and forth.</h1>
-        <div class="beat-copy">
-          <p data-sc-cue="0 0.04 0 0.015">It starts with a PDF.</p>
-          <p data-sc-cue="0.045 0.1 0.2 0.15">A question comes by email.</p>
-          <p data-sc-cue="0.1 0.13 0.2 0.2">Answer it, send the PDF to sign.</p>
-          <p data-sc-cue="0.13 0.225 0.1 0.1">One price changes. Cancel it, fix the PDF, send it again.</p>
-          <p data-sc-cue="0.225 0.285 0.15 0.15">Then chase the signature.</p>
-          <p data-sc-cue="0.285 0.35 0.15 0.15">Signed. One more thing means another document.</p>
-        </div>
-      </div>
-      <div class="float pdf-float">
-        <span class="tag pdfname" id="file">Booking.pdf</span>
-        <div class="stack"><div class="ghost" data-a="0.19"><div class="pdfbar"><span>Booking.pdf</span><span>Voided</span></div><div class="gpage"><b></b><i></i><i></i><i class="s"></i><i></i><i></i><i class="s"></i><i></i><i></i><i class="s"></i></div><em>VOID</em></div><article class="pdf" id="pdf" aria-label="A traditional PDF agreement">
-          <div class="pdfbar"><span id="pdfbar">Booking.pdf</span><span>Page 1 of 6</span></div>
-          <div class="envbar">Please review and sign <b>Sign here</b></div>
-          <div class="page">
-            <p class="pt">WEDDING PHOTOGRAPHY AGREEMENT</p>
-            <p class="pp">This Agreement is made between Half Light Photo ("Photographer") and Alex Kim and Jordan Kim ("Client") for photography services on the Event Date set out in Schedule A.</p>
-            <p class="ph">1. Coverage</p>
-            <p class="pp">Client selects one package by initialling below:</p>
-            <p class="pk"><span class="box"></span>Half day, 4 hours ............ $2,200 <span class="ini">____</span></p>
-            <p class="pk full"><span class="box"></span>Full day, 8 hours ............ $3,800 <span class="ini">____</span></p>
-            <p class="ph">2. Additional services</p>
-            <p class="pk second">Second photographer ............ <span class="price" id="pprice">$600</span></p>
-            <p class="pp">3. Cancellation. Client may cancel up to 60 days before the Event Date for a full refund of the deposit, see clause 9.4.</p>
-            <p class="pk tot">Total due: <span id="ptotal">$__________</span></p>
-            <div class="sigrow"><span class="sigline"><span class="sigink">Alex Kim</span></span><span class="flag">Sign</span></div>
-            <p class="pp small">Client signature &nbsp;&nbsp;&nbsp;&nbsp; Date</p>
-          </div>
-          <div class="stamp">VOID</div>
-          <div class="co">Change order #1<br><span>Add engagement session, $450</span></div>
-        </article>
-        <article class="pdf cosheet" id="cosheet" aria-hidden="true">
-          <div class="pdfbar"><span>Engagement_Addendum.pdf</span><span>Page 1 of 2</span></div>
-          <div class="envbar on">Please review and sign <b>Sign here</b></div>
-          <div class="page">
-            <p class="pt">ADDENDUM: ENGAGEMENT SESSION</p>
-            <p class="pp">Amends the Wedding Photography Agreement dated February 15 between Half Light Photo and Alex Kim and Jordan Kim.</p>
-            <p class="ph">1. Added services</p>
-            <p class="pk add">Engagement session ............ $450</p>
-            <p class="ph">2. Revised total</p>
-            <p class="pk">$4,350 + $450 = $4,800</p>
-            <p class="pp">All other terms of the Agreement remain unchanged.</p>
-            <div class="sigrow"><span class="sigline"></span><span class="flag on">Sign</span></div>
-            <p class="pp small">Client signature &nbsp;&nbsp;&nbsp;&nbsp; Date</p>
-          </div>
-        </article>
-        </div>
-      </div>
-      <div class="pops" aria-hidden="true">
-        <div class="pop mail" data-a="0.04" data-b="0.075"><div class="pt"><i></i><span>Mail</span><em>now</em></div><b>Alex Kim</b><p>Quick question: does the full day cover getting-ready photos?</p></div>
-        <div class="pop out" data-a="0.075" data-b="0.095"><div class="pt"><i></i><span>Mail</span><em>now</em></div><b>Half Light Photo</b><p>Yes! I’ll be there at 10. Sending it over to sign.</p></div>
-        <div class="pop sign" data-a="0.095" data-b="0.125"><div class="pt"><i></i><span>eSign</span><em>now</em></div><b>Half Light Photo sent you Booking.pdf to sign</b></div>
-        <div class="pop msg" data-a="0.125" data-b="0.16"><div class="pt"><i></i><span>Messages</span><em>now</em></div><b>Jordan Kim</b><p>Any chance we could do $550 for the second photographer?</p></div>
-        <div class="pop void" data-a="0.16" data-b="0.19"><div class="pt"><i></i><span>eSign</span><em>now</em></div><b>Voided: Booking.pdf</b><p>Canceled by the sender.</p></div>
-        <div class="pop sign" data-a="0.19" data-b="0.22"><div class="pt"><i></i><span>eSign</span><em>now</em></div><b>Half Light Photo sent you Booking-revised.pdf to sign</b></div>
-        <div class="pop sign" data-a="0.22" data-b="0.25"><div class="pt"><i></i><span>eSign</span><em>now</em></div><b>Reminder: Booking-revised.pdf is waiting for your signature</b></div>
-        <div class="pop done" data-a="0.25" data-b="0.28"><div class="pt"><i></i><span>eSign</span><em>now</em></div><b>Completed: Booking-revised.pdf</b><p>Everyone has signed.</p></div>
-        <div class="pop mail" data-a="0.28" data-b="0.305"><div class="pt"><i></i><span>Mail</span><em>now</em></div><b>Alex Kim</b><p>One more thing: can we add the engagement session?</p></div>
-        <div class="pop sign" data-a="0.305" data-b="0.35"><div class="pt"><i></i><span>eSign</span><em>now</em></div><b>Half Light Photo sent you Engagement_Addendum.pdf to sign</b></div>
-      </div>
-    </div>
-
-    
-    <div class="side yes">
-      <img class="plate" src="/static/storyrightplate.webp" alt="" fetchpriority="high" data-sc-parallax="-0.6">
-      <img class="plate wideplate" src="/static/storycloseplate.webp" srcset="/static/storycloseplatesmall.webp 1200w, /static/storycloseplate.webp 2400w" sizes="100vw" alt="" fetchpriority="low" decoding="async">
-      <div class="wash"></div>
-      <div class="inner">
-        <div class="copy hero">
-          <h1>Less back and forth. <span>More yes.</span></h1>
-          <p class="sub">Send a quote, proposal or booking as one live link instead of a PDF. Your client picks, asks, agrees changes and signs on the page.</p>
-          <div class="ctas">${cta}</div>
-          <div class="beats" role="group" aria-label="See how it works">
-            <button type="button" data-beat="0">Ask</button><button type="button" data-beat="1">Choose</button><button type="button" data-beat="2">Agree a price</button><button type="button" data-beat="3">Sign</button><button type="button" data-beat="4">After signing</button><button type="button" data-beat="5">Any AI</button>
-          </div>
-          <div class="cap" aria-live="polite"><p class="say" id="say">Press a step to watch one booking happen on one link.</p><p class="pdfway" id="pdfway"></p><button type="button" class="nextbeat" id="nextbeat">Play <span aria-hidden="true">&rarr;</span></button></div>
-        </div>
-        <div class="float yes-float"><div class="cursor" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 2l15 9.5-6.6 1.3L16 20l-3 1.4-3.6-7.3L4 18.5z"/></svg><span class="who"></span></div>
-        <span class="tag link">yesdoc.app/d/<b>kim-wedding</b></span>
-        <div class="doc-wrap">
-          <article class="doc" id="doc" aria-label="Example agreement">
-            <header>Half Light Photo <span>Booking</span></header>
-            <div class="body">
-              <h3>Wedding photography booking</h3>
-              <p class="for">for Alex and Jordan Kim</p>
-              <div class="lbl">Coverage</div>
-              <div class="row" data-on="1"><span><i class="tick"></i>Half day, 4 hours</span><span class="amt">$2,200</span></div>
-              <div class="row full" data-on="2"><span><i class="tick"></i>Full day, 8 hours</span><span class="amt">$3,800</span><span class="mn"><p class="nt ask" data-a="1" data-b="4"><q>Alex</q> Does the full day cover getting-ready photos?</p><p class="nt re" data-a="2" data-b="4"><q>Half Light</q> Yes! I’ll be there at 10.</p><p class="nt ok" data-a="4">Getting-ready from 10am</p></span></div>
-              <div class="lbl">Extras</div>
-              <div class="row box was" data-on="1"><span><i class="tick"></i>Second photographer</span><span class="amt"><span class="new">$550 </span><span class="old">$600</span></span><span class="mn"><p class="nt ask" data-a="4" data-b="5"><q>Jordan</q> Any chance we could do $550? <u>Accept $550</u></p><p class="nt ok" data-a="5">$550 accepted</p></span></div>
-              <div class="added"><div class="row box on"><span><i class="tick"></i><span>Engagement session</span></span><span class="amt">$450</span><span class="mn"><p class="nt ask" data-a="7" data-b="8"><q>Half Light</q> Added the engagement session you asked for. <u>Approve $450</u></p><p class="nt ask" data-a="8" data-b="9">Alex approved <u>Confirm</u></p><p class="nt ok" data-a="9">Agreed by both, Mar 3</p></span></div></div>
-              <div class="terms">Saturday, June 12, 2027. Cancel up to 60 days before for a full refund of the deposit.<span class="mn"><p class="nt aiq"><q>Alex</q> Anything I should know before we sign?</p><p class="nt ai"><q>Alex’s AI</q> The refund window closes April 13, 60 days out. Your venue’s closes in May.</p></span></div>
-              <div class="total"><span>Total</span><span><span class="t-old">$4,400</span><span class="t-new">Pick a coverage</span></span></div>
-              <div class="sign"><div class="line"><span class="ink">Alex Kim</span></div><button type="button" tabindex="-1"><span class="b1">Sign</span><span class="b2">Signed Feb 15</span></button><span class="mn"><p class="nt ok" data-a="6">Signed by Alex, Feb 15</p></span></div>
-              <div class="next"><span>Next: deposit, due Mar 1</span><b>$1,200</b></div>
-            </div>
-          </article>
-        </div>
-        </div>
-      </div>
-    </div>
-
-    
-    <div class="divider" aria-hidden="true">
-    </div>
-  </div>
-</section>
-</template></div>`;
-}
-
-/** The hero: the same card Claude and ChatGPT draw, run here with a sample booking (tour.ts). */
 function tourSection(host: string): Html {
   return html`<div class="tour">
     <div class="chatframe">
@@ -293,61 +27,6 @@ function tourSection(host: string): Html {
   </div>`;
 }
 
-function partsSection(): Html {
-  return html`<section class="section parts" id="parts">
-    <div class="wrap">
-      <div class="lede">
-        <h2>Everything you need from your client, asked right where it matters.</h2>
-        <p>Wherever you need a decision, your client gets a clean place to give it: a box to tick, a package to pick, a number to change, a date to choose. Packages sit side by side, a follow-up question shows up only when it applies, and payment dates work themselves out from the answers. The total follows along, the page counts what is left to answer, and what they sign is exactly what they picked. They sign on the same page, with no separate PDF to open first.</p>
-        <p>That ends the email that says “can you resend it with the premium package instead?”</p>
-      </div>
-      <div class="pairs">
-        <div class="pair">
-          <p class="said"><span>You say</span>“Make the heated floor optional, and let Priya choose how many square feet, up to 120.”</p>
-          <div class="becomes">
-            <span class="gets">Priya gets</span>
-            <label><input type="checkbox" checked> Heated floor <em>optional</em></label>
-            <label class="rooms">How many square feet <input type="number" min="20" max="120" value="60"></label>
-          </div>
-        </div>
-        <div class="pair">
-          <p class="said"><span>You say</span>“Show her the two cabinet options side by side so she can compare.”</p>
-          <div class="becomes">
-            <span class="gets">Priya gets</span>
-            <div class="cards">
-              <label class="card"><span class="card-name"><input type="radio" name="pair-cabinets" checked> Reface the cabinets</span><b>$6,400.00</b><small>New doors and drawer fronts</small><small>Soft-close hinges</small><small>Done in 2 weeks</small></label>
-              <label class="card"><span class="card-name"><input type="radio" name="pair-cabinets"> New cabinets</span><b>$14,900.00</b><small>Built to fit the room</small><small>Full-height pantry</small><small>Done in 5 weeks</small></label>
-            </div>
-          </div>
-        </div>
-        <div class="pair">
-          <p class="said"><span>You say</span>“Ask if she wants the old cabinets hauled away. If she’s keeping them, ask where to leave them.”</p>
-          <div class="becomes">
-            <span class="gets">Priya gets</span>
-            <p>Haul away the old cabinets?</p>
-            <label><input type="radio" name="pair-open" checked> Yes, take them</label>
-            <label><input type="radio" name="pair-open" data-shows> No, I’m keeping them</label>
-            <label class="stack shown">Where should we leave them? <input type="text" placeholder="Garage, basement, side of the house"></label>
-          </div>
-        </div>
-        <div class="pair">
-          <p class="said"><span>You say</span>“30% down when she signs. The balance is due the day we finish, three weeks after we start.”</p>
-          <div class="becomes">
-            <span class="gets">Priya gets</span>
-            <label class="stack">What day can we start? <input type="date" data-start></label>
-            <ol class="schedule">
-              <li><span>Deposit <small>On signing</small></span><b>$5,580.00 <small>30%</small></b></li>
-              <li><span>Balance <small data-finish>21 days after the day you give</small></span><b>$13,020.00</b></li>
-            </ol>
-            <p class="after">Once she signs, the same page follows it: <b>Next:</b> Deposit, $5,580.00, due today.</p>
-          </div>
-        </div>
-      </div>
-      <p class="aside">You describe it in plain words to the assistant you already use. It builds the page, and YesDoc checks it and adds up every total.</p>
-    </div>
-  </section>`;
-}
-
 function chatSection({ connector, publicUrl, connectorUrl = publicUrl }: SiteFacts): Html {
   return html`<section class="section chat" id="assistant">
     <div class="wrap split">
@@ -355,18 +34,14 @@ function chatSection({ connector, publicUrl, connectorUrl = publicUrl }: SiteFac
         <h2>You write it in your chat. They answer it in theirs.</h2>
         <p>Ask the AI you already use for an agreement, the way you would ask a colleague. The draft shows up in the chat as the real document, with every option your client will see, and you can try their choices before it goes.</p>
         <p>Your assistant drafts it, and you send it. The email they get has a button to open it with their own AI, or they can answer it on the page.</p>
-        ${
-          connector
-            ? html`<p class="address-line">Connector address <code>${connectorUrl}/mcp</code></p>`
-            : ""
-        }
+        ${connector ? html`<p class="address-line">Connector address <code>${connectorUrl}/mcp</code></p>` : ""}
       </div>
       <div class="thread" role="img" aria-label="A chat where an assistant drafts a website proposal and shows it as a document to review and send">
-        <p class="bubble you">Write Northside Dental a proposal for their new website. $4,800 for the design and build. Let them choose a care plan or none, and make the photo shoot optional.</p>
-        <p class="bubble them">Here’s the proposal for Northside Dental. They can pick a care plan and add the photo shoot if they want it. Want anything changed before it goes out?</p>
+        <p class="bubble you">Quote Pat’s Lunch Counter $4,800 plus 5% GST for a website. Let them choose a care plan or none, and make the photo shoot optional.</p>
+        <p class="bubble them">Here’s the proposal for Pat’s Lunch Counter. They can pick a care plan and add the photo shoot if they want it. Want anything changed before it goes out?</p>
         <div class="preview">
-          <p class="from">Maya Chen Design</p>
-          <p class="preview-title">Website proposal: Northside Dental</p>
+          <p class="from">Nikki Tran Design</p>
+          <p class="preview-title">Website proposal: Pat’s Lunch Counter</p>
           <ul>
             <li><span>Website design and build</span><span>$4,800.00</span></li>
             <li><span>No care plan <i>one of Care plan</i></span><span>$0.00</span></li>
@@ -449,49 +124,11 @@ function formsSection(): Html {
   </section>`;
 }
 
-function lifeSection(host: string): Html {
-  return html`<section class="section life" id="after">
-    <div class="wrap">
-      <div class="lede">
-        <h2>Signing is the middle, not the end.</h2>
-        <p>Follow one agreement from the day it's sent to the day it's paid. The link never changes, nothing is erased, and each change is signed where it sits.</p>
-      </div>
-      ${livingDocument(host)}
-    </div>
-  </section>`;
-}
-
-function compareSection(): Html {
-  const rows: [string, string, string][] = [
-    ["Changing an option", "Email back and forth, then a new PDF", "The client picks on the page and the total updates"],
-    ["Asking for a change", "A phone call, then you retype the contract", "They ask on the page, and you make the change in one tap"],
-    ["Payment dates", "Typed in by hand, and wrong when the date moves", "Worked out from the total and the date they give"],
-    ["Signing", "Open a PDF and hunt for the boxes", "Sign on the page they just answered, and the answers settle into ink"],
-    ["After signing", "A file in two inboxes", "The same link carries the change order, the invoice and the receipt, and says what is due next"],
-    ["Where it happens", "A website they have never used", "Inside whatever AI they already use, or on one page"],
-    ["Your own forms", "Drag boxes onto every page", "Drop in the PDF and the places are found for each signer"],
-    ["Writing it", "A template you fill in by hand", "A sentence to the assistant you already use"],
-    ["Reading it", "The client is on their own", "Their assistant leaves private notes beside the clauses"],
-    ["Proof", "A signed PDF", "A sealed printout of every version, which anyone can check in a browser"],
-  ];
-  return html`<section class="section compare" id="compare">
-    <div class="wrap">
-      <h2>More than a signature box on a PDF.</h2>
-      <table>
-        <thead><tr><td></td><th scope="col">A PDF to sign</th><th scope="col">A YesDoc link</th></tr></thead>
-        <tbody>
-          ${rows.map(([what, pdf, link]) => html`<tr><th scope="row">${what}</th><td>${pdf}</td><td>${link}</td></tr>`)}
-        </tbody>
-      </table>
-    </div>
-  </section>`;
-}
-
 function agentsSection({ publicUrl, connectorUrl = publicUrl, openSend, connector }: SiteFacts): Html {
   return html`<section class="section agents" id="agents">
     <div class="wrap split">
       <div class="lede">
-        <h2>Agents can use it without being taught.</h2>
+        <h2>Build with the YesDoc document format.</h2>
         <p>When someone asks their assistant to get an agreement signed, <strong class="wordmark">YesDoc</strong> is built to be the tool it picks up. Everything it needs to know is published here as plain text.</p>
         <ul class="links">
           <li><span>What it is and when to use it</span> <a href="/llms.txt">/llms.txt</a></li>
@@ -534,25 +171,6 @@ Content-Type: application/json
   </section>`;
 }
 
-function proofSection(): Html {
-  return html`<section class="section proof" id="proof">
-    <div class="wrap three">
-      <div>
-        <h3>A PDF for your records</h3>
-        <p>Each signed agreement or change order, invoice and receipt has a tamper-evident PDF both sides can download. <a href="/trust">See what the signing record contains</a>.</p>
-      </div>
-      <div>
-        <h3>Check it yourself</h3>
-        <p>Anyone can drop a sealed PDF on <a href="/check">the check page</a>. The check runs in your browser, so the file never leaves your computer.</p>
-      </div>
-      <div>
-        <h3>Open where it counts</h3>
-        <p>The document schema and its checker are MIT, and the rest of the source is public on <a href="${REPO}">GitHub</a>. Your agreements are not locked in a format only we can read.</p>
-      </div>
-    </div>
-  </section>`;
-}
-
 function startSection({ publicUrl, openSend, demo }: SiteFacts): Html {
   const prompt = `Read ${publicUrl}/llms.txt, then make me a short test agreement with yesdoc for the kind of work I do, and send it to my own email so I can sign it myself. Ask me what you need first.`;
   return html`<section class="section start" id="start">
@@ -573,17 +191,114 @@ function startSection({ publicUrl, openSend, demo }: SiteFacts): Html {
   </section>`;
 }
 
-export function sitePage(facts: SiteFacts): string {
+const pages = {
+  "/": [
+    "Quotes, proposals and contracts on one link",
+    "Describe the job in your own words. Review the draft, then send your client one link to choose options and sign.",
+    0,
+  ],
+  "/contractors": [
+    "Get the extras approved before you start.",
+    "Send the quote, collect a signature and get every change in writing. Your customer keeps the same link from deposit to final balance.",
+    0,
+  ],
+  "/agencies": [
+    "Agree on scope before the work starts.",
+    "Offer a choice of packages. Let your client pick the extras and sign. Get approval for new work on the same link.",
+    1,
+  ],
+  "/photographers": ["Turn a quote into a booking.", "Offer coverage and extras, agree on a deposit and let your client sign on one link.", 2],
+  "/ai": ["Draft an agreement in your chat.", "Review the price, send one link and let your client ask their own assistant for a second opinion.", 0],
+  "/pdf": ["Get your own PDF signed.", "Keep the layout and wording of your existing forms. Place the fields and signatures, then send one link.", 0],
+  "/developers": ["Integrate YesDoc.", "Use structured documents, preview the result and verify a signed copy independently.", 0],
+} as const;
+export const publicPages = Object.keys(pages);
+const asset = (name: string) => "/static/" + name + (staticVersion(name) ? "?v=" + staticVersion(name) : "");
+function mainPage(facts: SiteFacts, path: string, heading: Html, lead: string, first: number): Html {
+  const sample = homeExamples();
+  return html`
+<div class="opening" id="try" data-first="${first}" ${path === "/" ? "" : "data-fixed"}><section class="chat center">
+   <svg class="flight" viewBox="0 0 220 94" fill="none" aria-hidden="true"><path d="M-24 60C17 100 94 78 88 51 82 27 46 50 66 71S128 65 153 42" stroke="#7e8079" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="5 6"/><g stroke="#181918" stroke-linejoin="round" stroke-width="2"><path d="M124 26 213 4 175 72l-15-22-13 10 3-20Z" fill="#ffe256"/><path d="M150 40 213 4l-53 46-13 10Z" fill="#fff5be"/><path d="m147 60 10-15 3 5Z" fill="#1e1f1b"/></g></svg>
+   <h1>${heading}</h1>
+   <p class="lead">${lead}</p>
+   <div class="composer" data-demo>
+     <div class="examples" role="group" aria-label="Open a sample contract">
+       ${sample.cases.map((item, i) => html`<button data-example="${i}" aria-pressed="${String(i === first)}">${item.label}</button>`)}
+       <button class="rotation" aria-label="Pause examples"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg></button>
+     </div>
+     <div class="requests">${sample.cases.map((item, i) => html`<p class="${i === first ? "active" : ""}">“${item.request}”</p>`)}</div>
+     <noscript><p><a href="/guides">Read example agreements</a></p></noscript><div class="promptFoot"><span class="light"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5c.5 6 2 7.5 8 8-6 .5-7.5 2-8 8-.5-6-2-7.5-8-8 6-.5 7.5-2 8-8ZM19 2v6M16 5h6"/></svg> Sample request</span>
+       <button class="hintBtn" hidden aria-controls="agentNotes" aria-expanded="false"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5c.5 6 2 7.5 8 8-6 .5-7.5 2-8 8-.5-6-2-7.5-8-8 6-.5 7.5-2 8-8ZM19 2v6M16 5h6"/></svg> Compare quotes</button>
+       <button class="action" data-do="preview" aria-expanded="false" aria-controls="inline"><span>Preview contract</span><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button></div>
+     <aside class="assistant" id="agentNotes" aria-label="Private notes from your assistant" inert>
+       <h3><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5c.5 6 2 7.5 8 8-6 .5-7.5 2-8 8-.5-6-2-7.5-8-8 6-.5 7.5-2 8-8ZM19 2v6M16 5h6"/></svg> Your assistant<button aria-label="Close notes"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button></h3>
+       <div class="privacy"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg> <span></span></div>
+       <div class="observations"></div>
+       <details><summary></summary><dl></dl></details>
+     </aside>
+     <div class="unfold" id="inline" inert>
+       <div class="widgetBody">
+         <div class="cardSlot"><iframe sandbox="allow-scripts" height="1" title="Interactive YesDoc contract example"></iframe></div>
+         <div class="tourNext" hidden><span>Next in demo</span><button type="button">See next update</button></div>
+         <small>Demo only. No email, payment or real signature. &nbsp;<button data-do="restart">Start over</button></small>
+       </div>
+     </div>
+   </div>
+ </section></div>
+ <section class="client" aria-labelledby="benefit">
+   <div class="split">
+     <div class="intro">
+       <h2 class="promise" id="benefit">Less back and forth.<br>More <span class="under">yes.<svg viewBox="0 0 335 22" preserveAspectRatio="none" aria-hidden="true"><path fill="#ffdf42" d="M4 12Q124 -6 309 5L332 10Q338 12 331 14Q176 9 6 21L0 20Z"/></svg></span></h2>
+       <p class="lead">Your client picks a package, sees the total and signs. All on one page.</p>
+       <p class="note">A deposit comes in? Mark it paid. The scope changes? Send the new price for approval on the same link. The signed original stays available.</p>
+     </div>
+     <article class="changeDemo" aria-label="Example of a later change"><h3>What happens when the job changes?</h3><p>Both sides can review the new price and sign a change order.</p></article>
+   </div>
+
+ </section>
+ <section class="finish" id="start">
+   <h2>What’s your first sentence?</h2>
+   <p>Start with the job, the price and when you want to get paid.</p>
+   <a href="/business/build" class="action">Create a contract</a>
+   ${facts.openSend ? html`<a class="cta" href="/try?example=${sample.cases[first]!.slug}" data-self>Send yourself one</a>` : ""}
+   <details id="pricing"><summary>What does it cost?</summary>
+   ${
+     facts.pilotPricing
+       ? html`<p>We’re testing these monthly prices in Canadian dollars. Signing would stay free for clients. Changes to an agreement would be included.</p>
+   <dl class="plans">
+     <div><dt>Free <b>$0</b></dt><dd>Up to three new agreements a month.</dd></div>
+     <div><dt>Solo <b>$19</b></dt><dd>Unlimited agreements, your branding and AI drafting.</dd></div>
+     <div><dt>Business <b>$49</b></dt><dd>Shared templates and records for a team.</dd></div>
+   </dl>
+   <p>These are proposed plans. This example is free and won’t start a subscription. <a href="/support">Tell us what fits your business</a>.</p>`
+       : html`<p>Trying the example is free. Your client can review and sign without buying a plan. <a href="/support">Ask about sender pricing</a> before your first job.</p>`
+   }</details>
+   <details><summary>What do both sides keep?</summary>
+   <p>Signers share one agreement link. Each signed version has a sealed PDF you can download and check. Real changes require a new signature. The example uses initials to show the decision.</p>
+   <a href="/trust">See what the signing record contains</a></details>
+ </section>
+ <script type="application/json" id="widget-data">${new Html(JSON.stringify(sample).replaceAll("<", "\\u003c"))}</script>`;
+}
+export function sitePage(facts: SiteFacts, path = "/"): string {
+  const [title, lead, first] = pages[path as keyof typeof pages];
+  const canonical = facts.publicUrl + path;
+  const home = !["/ai", "/pdf", "/developers"].includes(path);
+  const heading = path === "/" ? html`From a sentence<br>to a signed contract.` : html`${title}`;
+  const description = lead + " Both sides keep a sealed PDF.";
   const host = new URL(facts.publicUrl).host;
-  const description =
-    "Send a proposal, quote or booking your client can customize and sign on one link. Both sides keep a sealed PDF, and the same link tracks changes and invoices.";
+  const content = home
+    ? mainPage(facts, path, heading, lead, first)
+    : html`
+ <section class="section"><div class="wrap"><h1>${heading}</h1><p class="lede">${lead}</p></div></section>
+ ${path === "/ai" ? html`${chatSection(facts)}<section class="section try"><div class="wrap"><h2>Try it as the client.</h2>${tourSection(host)}</div></section>${notesSection()}` : path === "/pdf" ? formsSection() : agentsSection(facts)}
+ ${path === "/pdf" ? html`<section class="section start"><div class="wrap"><a class="cta" href="/business">Sign in to prepare your PDF</a></div></section>` : startSection(facts)}`;
   const data = {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     name: "YesDoc",
     applicationCategory: "BusinessApplication",
     operatingSystem: "Web",
-    url: facts.publicUrl,
+    url: path === "/" ? facts.publicUrl : canonical,
     description,
     publisher: { "@type": "Organization", name: "Dayshift Studio" },
   };
@@ -592,70 +307,38 @@ export function sitePage(facts: SiteFacts): string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>YesDoc · Quotes, proposals and bookings your clients can sign</title>
+<title>${title} · YesDoc</title>
 <meta name="description" content="${description}">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#ffffff">
 <meta property="og:type" content="website">
-<meta property="og:title" content="YesDoc · Quotes, proposals and bookings your clients can sign">
+<meta property="og:title" content="${title} · YesDoc">
 <meta property="og:description" content="${description}">
-<meta property="og:url" content="${facts.publicUrl}/">
+<meta property="og:url" content="${canonical}">
 <meta property="og:image" content="${facts.publicUrl}/static/og.png">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="canonical" href="${facts.publicUrl}/">
+<link rel="canonical" href="${canonical}">
 <link rel="alternate" type="text/markdown" href="/llms.txt" title="For AI agents">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="preload" href="/static/bricolage.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/instrumentsans.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/site.css">
-<link rel="preload" href="/static/story.css" as="style">
-<script type="application/ld+json">${new Html(JSON.stringify(data).replace(/</g, "\\u003c"))}</script>
+
+<link rel="stylesheet" href="${asset(home ? "home.css" : "site.css")}">
+<script type="application/ld+json">${new Html(JSON.stringify(data).replaceAll("<", "\\u003c"))}</script>
 </head>
 <body>
-${
-  facts.demo
-    ? html`<p class="demo-banner" role="note"><strong>Demo mode.</strong> Codes are shown on screen instead of being emailed, so a signature made here carries no proof of who signed.</p>`
-    : ""
-}
+${facts.demo ? html`<p class="demo-banner" role="note"><strong>Demo mode.</strong> Codes are shown on screen. Use fictional details only.</p>` : ""}
+<div id="page">
 <a class="skip" href="#main">Skip to the page</a>
-<main id="main">
-${storySection(facts)}
-  <section class="section try" id="try">
-    <div class="wrap">
-      <h2>Try the same booking.</h2>
-      <p class="lede">Pick your coverage, see the total and sign it, right here.</p>
-      ${tourSection(host)}
-    </div>
-  </section>
-${chatSection(facts)}
-${partsSection()}
-${notesSection()}
-${formsSection()}
-${lifeSection(host)}
-${compareSection()}
-${agentsSection(facts)}
-${proofSection()}
-${startSection(facts)}
-</main>
-<footer class="foot">
-  <div class="wrap">
-    <p class="brand">YesDoc</p>
-    <p>Made by <a href="https://dayshift.studio">Dayshift Studio</a>.</p>
-    <nav aria-label="Footer">
-      <a href="/guides">Guides</a>
-      <a href="/business">Sign in</a>
-      <a href="/trust">Signing records</a>
-      <a href="/check">Check a sealed PDF</a>
-      <a href="/llms.txt">llms.txt</a>
-      <a href="${REPO}">Source</a>
-      <a href="/privacy">Privacy</a>
-      <a href="/terms">Terms</a>
-      <a href="/support">Support</a>
-    </nav>
-  </div>
-</footer>
-<script src="/static/story.js" defer></script>
-<script type="module" src="/static/site.js"></script>
-</body>
-</html>`.text;
+<header class="wrap"><a class="${home ? "logo" : "brand"}" href="/" aria-label="YesDoc home">YesDoc</a>
+<nav class="bnav"><a href="/business">Sign in</a><a class="action cta" href="/business/build">Create a contract</a></nav></header>
+<main id="main">${content}</main>
+<footer class="foot"><div class="wrap"><a href="/trust">Both sides keep a sealed PDF</a>
+<nav aria-label="Footer">
+<a href="/contractors">Contractors</a><a href="/agencies">Agencies</a><a href="/photographers">Photographers</a>
+<a href="/ai">Use with AI</a><a href="/pdf">Sign a PDF</a><a href="/developers">Developers</a>
+<a href="/guides">Guides</a><a href="/check">Verify a PDF</a><a href="${REPO}">Source</a>
+<a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/support">Support</a></nav></div></footer>
+</div>
+<script type="module" src="${asset(home ? "home.js" : "site.js")}"></script></body></html>`.text;
 }

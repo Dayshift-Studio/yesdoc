@@ -38,6 +38,7 @@ export function privacyPage(facts: SiteFacts, contact: Contact): string {
 
     <h2>What we keep</h2>
     <ul>
+      <li><strong>Agreement activity.</strong> We record whether our mail provider accepted a link, which invitations need a retry, and whether a returning browser opened the link at least a day after signing. We use these details for delivery support and aggregate product measurement.</li>
       <li><strong>If you send agreements,</strong> we keep the email address you use to sign in, agreements you or your assistant write, forms you upload, and a record of recipients, revisions and signatures.</li>
       <li><strong>If you sign,</strong> we keep the name and email address the sender provided, the answers fixed in the version you sign, the name you type, your drawn mark and the signing time. We keep a hash of the one-time code. The log can also include the IP address and browser information from a signing request.</li>
       <li><strong>Notes from your own assistant:</strong> if your AI assistant leaves notes on an agreement for you, they are kept with a private link only you hold. The sender never sees them, and they are not part of what is signed.</li>

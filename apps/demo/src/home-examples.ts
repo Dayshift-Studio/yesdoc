@@ -1,0 +1,276 @@
+// Fictional agreements. The visitor's selections never leave their browser.
+// Generate both sides of each change with the same arithmetic as a real revision.
+import { consent, freezeDoc, previewDoc, type Doc, type DocInput, type StepPayment } from "@yesdoc/core";
+import { agreementCardHTML, agreementView, type AgreementView } from "./agreement-view.ts";
+import { TOUR_CODE } from "./tour.ts";
+import { examples } from "./examples.ts";
+
+const date = "2026-12-11";
+const { doc } = examples(date).find((example) => example.slug === "photography-booking")!;
+const { items } = doc.parts.find((part) => part.kind === "lines")!;
+function wording(id: string) {
+  const part = doc.parts.find((p) => p.id === id);
+  if (!part || !("text" in part)) throw Error("Missing photography terms");
+  return part.text;
+}
+const cases = [
+  {
+    label: "Home repair",
+    title: "Backyard fence replacement",
+    client: "Barb McLeod",
+    signer: "Barb McLeod",
+    request: "Quote Barb $3,200 for 80 feet of treated pine fence or $4,600 for cedar, with an optional $350 gate and 25% down.",
+    company: "Dale’s Decks & Fences",
+    sender: "Dale Kostiuk",
+    job: "contractor",
+    stage: "#183d34",
+    accent: "#226454",
+    mark: [
+      "M350 62 Q300 155 232 233",
+      "M204 127 C215 40 503 4 415 102 Q397 127 302 149 C557 96 252 280 229 207",
+      "M450 166 C411 138 364 240 414 204 L455 165 Q405 252 491 177 L509 153 Q482 181 539 165 C475 274 610 125 618 54 Q559 93 536 213 C573 148 612 169 562 212 Q588 211 634 168",
+      "M605 223 Q681 93 727 58 L663 203 Q730 105 815 56 Q700 263 834 177",
+    ],
+    lines: [
+      ["Pressure-treated pine · 80 ft", 3200],
+      ["Western red cedar · 80 ft", 4600],
+      ["Matching gate · 36 inches", 350],
+    ],
+    pct: 25,
+    due: "2027-05-14",
+    terms: "Removal and disposal of the old fence are included. Staining is quoted separately.",
+    ack: "I understand that staining is extra.",
+    change: "Haul away the old shed",
+    extra: "shed removal",
+    price: 500,
+    note: [
+      "Disposal and gate size",
+      "Dale includes disposal. K&L quoted $2,950 for pine plus $450 for hauling. That puts K&L $200 higher.",
+      "Both quotes specify a 36-inch gate. Your mower needs 42 inches. Ask Dale about a wider opening before signing.",
+    ],
+    quotes: [
+      ["Dale’s Decks & Fences", "Pine, including removal", "$3,200"],
+      ["K&L Contracting", "Pine plus $450 for removal", "$2,950"],
+    ],
+  },
+  {
+    label: "Web design",
+    title: "Website proposal",
+    client: "Pat’s Lunch Counter",
+    signer: "Pat Dwyer",
+    request: "Quote Pat’s Lunch Counter $1,800 for a one-page site or $4,200 for five pages, plus $750 if I write the copy, with half up front.",
+    company: "Nikki Tran Design",
+    sender: "Nikki Tran",
+    job: "designer",
+    stage: "#3a2b55",
+    accent: "#624495",
+    mark: [
+      "M415 58 L287 239",
+      "M265 132 C256 54 502 -5 481 86 Q465 143 357 153",
+      "M492 162 C455 123 378 253 447 201 L499 149 Q444 240 527 180 Q578 105 607 75 Q457 284 621 167",
+      "M498 138 L631 121",
+      "M774 63 Q715 112 641 216",
+      "M607 130 C617 26 907 -8 811 144 C759 229 548 249 626 192 Q666 166 720 207 Q755 239 874 183",
+    ],
+    lines: [
+      ["Landing page with menu and hours", 1800],
+      ["Five pages with an editable menu", 4200],
+      ["Copywriting", 750],
+    ],
+    pct: 50,
+    due: "2027-04-30",
+    terms: "Two rounds of revisions are included. Further changes cost $100 per hour with prior approval.",
+    ack: "I understand the revision allowance.",
+    change: "Add a catering enquiry form",
+    extra: "a catering enquiry form",
+    price: 350,
+    note: [
+      "Weekly menu updates",
+      "You change the menu every Friday. With Nikki’s five-page site, your staff can make those edits.",
+      "109 Street Web charges $50 per update on a $3,600 site. After 12 Fridays, the two sites cost the same.",
+    ],
+    quotes: [
+      ["Nikki Tran Design", "Five pages, staff can edit", "$4,200"],
+      ["109 Street Web", "Five pages, $50 per edit", "$3,600"],
+    ],
+  },
+  {
+    label: "Photography",
+    title: "Wedding photography · June 12, 2027",
+    client: "Erin Walsh & Mitch Bell",
+    signer: "Erin Walsh",
+    request:
+      "Offer Erin and Mitch four hours of wedding photography for $2,200 or eight for $3,800, with an optional $600 second photographer and 30% to hold the date.",
+    company: "Photos by Jacquie",
+    sender: "Jacquie Roy",
+    job: "photographer",
+    stage: "#1c2233",
+    accent: "#2a3fd1",
+    mark: [
+      "M339 100 C435 -2 208 56 317 133 C179 124 130 285 325 187 L369 143 Q339 174 408 152 Q345 263 468 149 Q396 261 522 143 L479 208 Q597 91 541 182 Q521 223 605 168",
+      "M489 109 L495 102",
+      "M545 99 C662 -13 644 58 594 220 L737 72 Q647 299 785 147 Q884 25 843 54 Q816 71 853 83",
+    ],
+    lines: items.filter((i) => ["pkg-half", "pkg-full", "second"].includes(i.id)).map((i) => [i.text, i.unitCents / 100] as [string, number]),
+    pct: 30,
+    due: "2027-05-29",
+    terms: wording("cancel"),
+    ack: wording("ack-cancel"),
+    change: "Add an engagement session",
+    extra: "an engagement session",
+    price: 450,
+    note: [
+      "Your first dance at 8:30",
+      "Jacquie’s full day covers it. Steph wraps up at 8 pm. The extra hour brings Steph’s price to $3,950, or $150 more than Jacquie’s.",
+      "For two photographers until 9 pm, the Carters charge $300 less than Jacquie.",
+    ],
+    quotes: [
+      ["Photos by Jacquie", "1 photographer until 9 pm · Second photographer +$600", "$3,800"],
+      ["Steph Nolan", "1 photographer until 8 pm · Extra hour +$550", "$3,400"],
+      ["The Carters", "2 photographers until 9 pm", "$4,100"],
+    ],
+  },
+];
+
+type Example = (typeof cases)[number];
+const slugs = ["fence", "web", "photo"];
+function documentFor({ lines, terms, ack, company, title, client, pct, due, signer }: Example, index: number): Doc {
+  return {
+    yesdoc: 1,
+    date,
+    id: "tour-example-" + index,
+    currency: "CAD",
+    title,
+    from: { name: company, email: "office@example.test" },
+    to: { name: client },
+    signers: [{ id: "s1", name: signer, email: "client@example.test" }],
+    parts: [
+      {
+        kind: "lines",
+        id: "scope",
+        items: lines.map(([text, amount], i) => ({
+          text: String(text),
+          qty: 1,
+          unitCents: Number(amount) * 100,
+          ...(i === 2
+            ? { id: "extra", kind: "optional" as const }
+            : { id: i ? "plus" : "base", kind: "choice" as const, group: "Scope", on: i === 1 }),
+        })),
+      },
+      {
+        kind: "schedule",
+        id: "payments",
+        title: "Payment schedule",
+        steps: [
+          { id: "deposit", text: "Deposit", percent: pct * 100, due: { afterSigning: 0 } },
+          { id: "balance", text: "Balance", rest: true, due: { date: due } },
+        ],
+      },
+      { kind: "notice", id: "terms", text: terms },
+      { kind: "acknowledge", id: "ack-terms", text: ack },
+    ],
+  };
+}
+export function sampleForSelf(slug: string, today: string, picks?: string | null): DocInput | undefined {
+  const i = slugs.indexOf(slug);
+  if (!cases[i]) return;
+  const { id, ...sample } = documentFor(cases[i], i);
+  if (picks && /^(base|plus)[01]$/.test(picks)) {
+    const scope = sample.parts.find((p) => p.kind === "lines")!;
+    for (const line of scope.items) line.on = line.id === "extra" ? picks.endsWith("1") : picks.startsWith(line.id);
+  }
+  return { ...sample, date: today };
+}
+
+function buildExample(example: Example, index: number) {
+  const { lines, terms, ack, ...info } = example;
+  const { company, title, pct, due, change, price, stage, accent } = info;
+  const fixture = documentFor(example, index);
+  const look = {
+    name: company,
+    stage,
+    ink: stage,
+    accent,
+    onAccent: "#ffffff",
+    paper: "#ffffff",
+    title: "system-ui, sans-serif",
+    onStage: "#ffffff",
+    onStageSoft: "#cfdae2",
+  };
+  const choices: Record<string, { view: AgreementView; consent: string; amount: number; deposit: number; revised: number; remaining: number }> = {};
+  for (const Scope of ["base", "plus"])
+    for (const extra of [false, true]) {
+      const picks = { group: { Scope }, on: { extra } };
+      const confirmed = { ...picks, ack: { "ack-terms": true } };
+      const shown = previewDoc(fixture, picks, 1);
+      const { frozen } = freezeDoc(fixture, confirmed, 1);
+      const view = agreementView({
+        doc: fixture,
+        shown: shown.shown,
+        answers: shown.answers,
+        problems: shown.problems,
+        todo: [],
+        toTick: 1,
+        sign: { rev: 1 },
+        demoFill: true,
+        look,
+        link: "/sample",
+        signUrl: "",
+      });
+
+      const changed = structuredClone(fixture);
+      const paid = frozen.parts.find((part) => part.kind === "schedule")!.steps[0]!.cents!;
+      changed.parts.find((part) => part.kind === "lines")!.items.push({ id: "addition", text: change, qty: 1, unitCents: price * 100 });
+      const receipt: StepPayment = {
+        p: 1,
+        kind: "payment",
+        method: "e-transfer",
+        source: "recorded",
+        step: "deposit",
+        amountCents: paid,
+        settles: paid,
+        paidOn: "2026-12-12",
+        at: "2026-12-12T15:00:00Z",
+      };
+      const { frozen: revision } = freezeDoc(
+        changed,
+        confirmed,
+        2,
+        {
+          k: 1,
+          since: 1,
+          note: change + ".",
+          changes: [change + " +$" + price],
+          wasTotalCents: frozen.totalCents,
+          stepPaymentCount: 1,
+        },
+        [receipt],
+      );
+      const balance = revision.parts.find((part) => part.kind === "schedule")!.steps[1]!.cents!;
+      if (
+        paid + balance !== revision.totalCents ||
+        revision.totalCents !== frozen.totalCents + price * 100 ||
+        paid !== (frozen.totalCents * pct) / 100
+      )
+        throw Error("Unexpected payment schedule for " + title);
+      choices[Scope + Number(extra)] = {
+        view,
+        consent: consent(frozen),
+        amount: frozen.totalCents / 100,
+        deposit: paid / 100,
+        revised: revision.totalCents / 100,
+        remaining: balance / 100,
+      };
+    }
+  const deadline = new Date(due + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  return { ...info, slug: slugs[index]!, deadline, choices };
+}
+
+let samples: ReturnType<typeof buildExample>[] | undefined;
+export function homeExamples() {
+  return { cases: (samples ??= cases.map(buildExample)), code: TOUR_CODE };
+}
+
+export function sampleCard(js: string, css: string, font: string) {
+  return agreementCardHTML(js, css + "\n@font-face{font-family:Initials;src:url(data:font/woff2;base64," + font + ")}");
+}

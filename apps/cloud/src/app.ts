@@ -64,6 +64,7 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
   const from = env.YESDOC_MAIL_FROM?.trim();
   const reviewer = reviewerFrom(env.YESDOC_REVIEWER, businessKey);
   const app = createApp({
+    pilotPricing: env.YESDOC_PILOT_PRICING === "1",
     supportEmail: env.YESDOC_SUPPORT_EMAIL?.trim() || undefined,
     reviewer,
     appsChallenge: env.YESDOC_OPENAI_CHALLENGE?.trim() || undefined,

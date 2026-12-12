@@ -525,3 +525,14 @@ mark.hl.blue { background: none; border-bottom: 2px dotted rgb(47 69 200 / .5); 
 .try { padding-top: clamp(3rem, 7vw, 5.5rem); }
 .try h2 { margin: 0 0 .5rem; }
 .try .lede { margin: 0 0 clamp(1.5rem, 3vw, 2.25rem); color: var(--soft); font-size: 1.2rem; }
+
+/* Navigation for the focused product pages. */
+header.wrap,header.wrap nav{display:flex;align-items:center;gap:24px}
+header.wrap{padding-block:22px;justify-content:space-between}
+header.wrap .cta{background:#ffe254;color:#171815;border:0;padding:11px 19px;font-size:15px}
+header.wrap a{text-decoration:none}
+header.wrap .brand{font:800 32px/1 "Bricolage Grotesque",sans-serif;letter-spacing:-.065em}
+header.wrap .brand:after{width:.21em;height:.21em;box-shadow:none}
+#main>.section:first-child h1{max-width:18em;font-size:clamp(42px,6vw,76px);line-height:1.04;letter-spacing:-.045em;margin:0 0 .45em}
+#main>.section:first-child p{max-width:32em}
+@media(max-width:540px){header.wrap nav{gap:12px;font-size:14px}header.wrap .brand{font-size:26px}header.wrap .cta{font-size:13px;padding:10px 12px}}
