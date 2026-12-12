@@ -22,3 +22,4 @@ jobs:
           node -e 'console.log("CHROME=" + require(process.argv[1]).chromium.executablePath())' "$RUNNER_TEMP/yesdoc-browser/node_modules/playwright" >> "$GITHUB_ENV"
       - run: npm test
       - run: npm run build --workspace @yesdoc/cloud
+      - run: npm run check:build

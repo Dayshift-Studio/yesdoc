@@ -53,13 +53,17 @@ Each signature checks itself against the certificate before it is used, so a key
 
 ## Deploy
 
+For an existing installation, use the [release and rollback steps](../../docs/launch-checks.md). The following setup is for a new installation.
+
 ```sh
 cd apps/cloud
 npx convex deploy                         # makes the tables and functions
 npx convex env set YESDOC_STORE_KEY ...   # on the production deployment
-vercel link                               # once; the project's root directory is apps/cloud
+vercel link                               # link the project once from apps/cloud
 vercel env add ...                        # each setting above, for Production
-vercel build --prod && vercel deploy --prebuilt --prod
+npm run build                             # writes .vercel/output
+cd ../.. && npm run check:build
+cd apps/cloud && vercel deploy --prebuilt --prod
 ```
 
 Then add the domain to the Vercel project and point DNS at it.

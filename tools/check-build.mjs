@@ -1,0 +1,46 @@
+// Exercise the actual Vercel output on loopback. Run after the cloud build.
+// This process has no live mail, database or signing provider configuration.
+import { execFileSync, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+
+const cloud = new URL("../apps/cloud/", import.meta.url);
+const output = new URL(".vercel/output/", cloud);
+const temporaryKey = execFileSync(process.execPath, ["--no-warnings", fileURLToPath(new URL("make-seal-key.ts", cloud))], {
+  env: { PATH: process.env.PATH },
+  encoding: "utf8",
+});
+process.env = {
+  CONVEX_URL: "http://127.0.0.1:1",
+  YESDOC_PUBLIC_URL: "https://yesdoc.test",
+  YESDOC_DEMO_SHOW_CODE: "1",
+  YESDOC_TIMESTAMP_URL: "off",
+  YESDOC_BUSINESS_KEY: randomBytes(24).toString("hex"),
+  YESDOC_STORE_KEY: randomBytes(24).toString("hex"),
+  YESDOC_SEAL_PEM: temporaryKey,
+};
+
+const handler = createRequire(import.meta.url)(fileURLToPath(new URL("functions/index.func/index.js", output))).default;
+const assets = new Map(["home.js", "upload.js"].map((name) =>
+  [`/static/${name}`, readFileSync(new URL(`static/static/${name}`, output))]));
+const server = createServer((req, res) => {
+  if (req.method !== "GET") return res.writeHead(405).end();
+  if (assets.has(req.url)) return res.writeHead(200, { "Content-Type": "text/javascript" }).end(assets.get(req.url));
+  return handler(req, res);
+});
+server.listen(0, "127.0.0.1");
+await once(server, "listening");
+try {
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const check = spawn(process.execPath, [fileURLToPath(new URL("check-public.mjs", import.meta.url)), origin, "--demo"], {
+    env: {}, stdio: "inherit",
+  });
+  const [status] = await once(check, "exit");
+  process.exitCode = status ?? 1;
+} finally {
+  server.close();
+}

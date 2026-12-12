@@ -19,6 +19,7 @@ const checks = [
   ["/pricing", (text) => text.includes("Clients sign for free") && text.includes("Ask about Solo") && text.includes("Ask about Business")],
   ["/contractors", (text) => text.includes("Get the extras approved")],
   ["/static/home.js", (text) => text.includes("ui/initialize")],
+  ["/static/upload.js", (text) => text.includes("Review before sending") && text.includes("Apply saved layout")],
   ["/tour/example", (text, headers) => text.includes("Initial change") && headers.get("content-security-policy")?.includes("sandbox allow-scripts")],
   ["/business/signin", (text) => text.includes("<form")],
   ["/check", (text) => text.includes("Check a sealed PDF")],

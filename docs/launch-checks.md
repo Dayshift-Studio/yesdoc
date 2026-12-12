@@ -1,10 +1,26 @@
 # YesDoc pilot release checks
 
-**Decision** — Keep this release local until a staging rehearsal, independent review and explicit launch approval. Never repoint a real signing link at a demo. Use fictional agreements and an isolated mail sink for rehearsals.
+Use fictional agreements and an isolated mail sink for rehearsals. Never repoint a real signing link at a demo. Keep production changes within the approved release scope.
+
+## Releasing an existing installation
+
+1. From `apps/cloud`, inspect the public domain with `vercel inspect <domain>` and match its deployment ID in `vercel list yesdoc --format=json`. Save the live deployment ID for rollback. Check the recorded source revision against GitHub main and the candidate. A manual deployment can differ from the Git branch. Review the full delta since the live version, including provider changes.
+2. Build and check the candidate from the repo root. The commands below use the same output as CI. Use a clean checkout of the candidate with the intended Vercel project linked in `apps/cloud`. Do not include local keys, prototype files or customer documents.
+
+   ```sh
+   npm run build --workspace @yesdoc/cloud
+   npm run check:build
+   ```
+
+3. Verify that the linked Convex project matches the target environment. From `apps/cloud`, `npx convex function-spec --prod` reads the production function list. This release needs `store.js:recordDelivery` and `store.js:getDelivery`. If missing, include the additive schema and functions in the authorized backend rollout first. Check the function list again. Preserve existing store and seal keys.
+4. After the staging rehearsal and release decision, stage the tested build from `apps/cloud` with `vercel deploy --prebuilt --prod --skip-domain`. This uploads production code. It can access production services even before promotion. Use only read-only checks there. Verify the staged deployment ID, project, environment, routing, homepage and sign-in. Promote that same deployment with `vercel promote <deployment-url>` when cleared.
+5. Confirm the domain points to the promoted ID. Run `npm run check:public -- https://yesdoc.app` from the root and inspect runtime errors. For a web regression, restore the recorded prior deployment with `vercel rollback <previous-deployment-url>` and verify again. Check domain assignment before a subsequent release. See the data recovery notes below.
 
 ## Before inviting a customer
 
-- [ ] Record the commit and deployed configuration names. Run `npm ci`, `npm run typecheck`, `npm test` with the CI Chromium setup and `npm run build --workspace @yesdoc/cloud`. Check skip counts. Confirm the homepage example loads from the built assets.
+- [ ] Record the commit and deployed configuration names. Run `npm ci`, `npm run typecheck`, `npm test` with the CI Chromium setup and the two build commands above. Check skip counts.
+- [ ] Rehearse Form Studio with a representative authorized form. Confirm each recipient, signing order, CC and unassigned spot. Check the ends of long conditions in the PDF. Start another client with a fresh file and confirm no prior text, contacts or source PDF carry over. Matching page sizes cannot prove that a form's wording or field locations are identical.
+- [ ] Check existing refunds before enabling payment follow-up. Returning money reduces credit and can reopen a balance. A price reduction needs an agreed change. Verify the remaining amount, any overpayment, signed terms and earlier receipts. Confirm provider settings for SMS and certificate signing separately. Local tests use synthetic services.
 - [ ] Back up the current data and prove a restore in an isolated environment. Follow the drill below. Preserve the existing issuer and key arrangements.
 - [ ] Ship the optional Convex field and delivery functions before enabling the new web bundle. Exercise the full flow with test credentials on staging. A SQLite install creates delivery metadata on normal startup.
 - [ ] Check the demo-mode banner is absent on the production candidate. Confirm delivery, code expiry, two signers, revised terms, failed invitation recovery, deposit, both directions of a price change and downloaded PDFs. Confirm a new signature is required for each real change. Verify the original and revised PDFs independently and check how the certificate appears in Acrobat.
