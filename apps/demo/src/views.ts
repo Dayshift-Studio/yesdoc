@@ -561,18 +561,19 @@ export type WaitingRow = { id: string; kind: string; title: string; at: string }
 
 export type DraftRow = { id: string; title: string; to: string; at: string; href: string; revises?: boolean };
 
+function assistantPermissions(): Html {
+  return html`<p>With account access, this assistant can read agreements you send and receive, prepare changes, leave notes and answer questions.</p>
+    <p>It can also <strong>send agreements</strong>, respond to change requests and <strong>record payments or refunds</strong> on your behalf. These actions can email clients. It cannot sign for you.</p>
+    <p class="hint">Manage connections in Account. <a href="/privacy#ai" target="_blank" rel="noopener">What AI services receive</a></p>`;
+}
+
 /** The page where a business allows an assistant to connect. `fields` go back with the answer. */
 export function connectAssistant(options: { name: string; backTo: string; as?: string; fields: [string, string][] }): Html {
   return html`<section class="card narrow">
     <h1>Connect an assistant</h1>
     <p><strong>${options.name}</strong> is asking to work with ${options.as ? html`the YesDoc account of <strong>${options.as}</strong>` : "this YesDoc install's documents"}.</p>
-    <p>If you allow it, it can:</p>
-    <ul>
-      <li>read your documents and where each one stands</li>
-      <li>write new documents, revisions and change orders for you to review</li>
-      <li>read the agreements sent to you, leave you notes beside them, and answer what you ask it from their pages</li>
-    </ul>
-    <p class="hint">You will be sent back to <strong>${options.backTo}</strong>. Only allow this if you started it from your own assistant. You can disconnect it from your Account page at any time.</p>
+    ${assistantPermissions()}
+    <p class="hint">You will be sent back to <strong>${options.backTo}</strong>. Only allow this if you started it from your own assistant.</p>
     <form method="post" action="/oauth/authorize">
       ${options.fields.map(([name, value]) => html`<input type="hidden" name="${name}" value="${value}">`)}
       <p><button name="answer" value="allow">Allow</button> <button class="quiet" name="answer" value="deny">Don't allow</button></p>
@@ -584,12 +585,13 @@ export function connectAssistant(options: { name: string; backTo: string; as?: s
 export function connectGuest(options: { name: string; backTo: string; fields: [string, string][] }): Html {
   return html`<section class="card narrow auth">
     <h1>Connect ${options.name} to YesDoc</h1>
-    <p class="sub">${options.name} will build agreements with you, live beside the chat.</p>
+    <p class="sub">${options.name} will help draft agreements. When you confirm your email to send, this connection can also access the YesDoc account for that address.</p>
+    ${assistantPermissions()}
     <form method="post" action="/oauth/authorize">
       ${options.fields.map(([name, value]) => html`<input type="hidden" name="${name}" value="${value}">`)}
       <p><button class="wide" name="answer" value="guest">Connect ${options.name}</button></p>
     </form>
-    <p class="hint">No account needed yet. The first time you send something, you confirm your email with a code, and that's your account. If you already use YesDoc, it joins the one you have.</p>
+    <p class="hint">No account needed yet. Your first send requires an email code.</p>
     <p class="hint">You'll go back to <strong>${options.backTo}</strong>. Only continue if you started this from your own assistant. Rather use your account now? <a href="/business/signin">Sign in first</a>.</p>
   </section>`;
 }
@@ -872,6 +874,11 @@ export function proposedPage(options: {
       <div>
         <p class="eyebrow"><span class="pill ${proposal.status === "waiting" ? "waiting" : proposal.status === "sent" ? "signed" : "open"}">${{ waiting: "Waiting for you", sent: "Sent", dismissed: "Dismissed" }[proposal.status]}</span><span>Your AI proposed ${what} ${ago(proposal.at)}${waiting && proposal.kind === "change" ? ". The signed version stands until the client signs the change." : proposal.status === "dismissed" ? ". Dismissed." : ""}</span></p>
         <h1>${proposal.input.title}</h1>
+        ${waiting && doc && options.mails ? html`
+          <p class="hint"><strong>Signers</strong> ${doc.signers.map(one => one.email).join(", ")}</p>
+          ${doc.from.email ? html`<p class="hint"><strong>Sender</strong> ${doc.from.email}</p>` : ""}
+          ${doc.cc?.length ? html`<p class="hint"><strong>CC</strong> ${doc.cc.map(one => one.email).join(", ")}</p>` : ""}
+          <p class="hint">After signing, everyone listed here can receive the PDF and the live link, including future updates.</p>` : ""}
       </div>
       ${
         waiting
@@ -1177,7 +1184,7 @@ export function businessDoc(options: {
           }
           ${
             draft.cc?.length
-              ? html`<p class="hint">Completed copy also goes to ${draft.cc.map((one) => (one.name ? `${one.name} (${one.email})` : one.email)).join(", ")}.</p>`
+              ? html`<p class="hint">The completed PDF and live link also go to ${draft.cc.map((one) => (one.name ? `${one.name} (${one.email})` : one.email)).join(", ")}.</p>`
               : ""
           }
           ${
@@ -1396,16 +1403,16 @@ function compose(agent: PageAgent, at: string): Html {
   if (!agent.me) return html``;
   const me = agent.me;
   return html`<div class="ai-compose">
-    <textarea form="ask-here" name="q.${at}" rows="2" maxlength="400" placeholder="Ask your assistant…" aria-label="Your private question"></textarea>
+    <textarea form="ask-here" name="q.${at}" rows="2" maxlength="400" placeholder="Ask your assistant…" aria-label="Question for your connected assistant"></textarea>
     <div class="ask-to">
-      <button form="ask-here" name="to" value="agent:${at}" class="ask-mine" formnovalidate>${agentMark(me.mark, 15)}<span>Ask your ${me.name}<small>Private to you</small></span></button>
+      <button form="ask-here" name="to" value="agent:${at}" class="ask-mine" formnovalidate>${agentMark(me.mark, 15)}<span>Ask your ${me.name}<small>Hidden from the sender</small></span></button>
     </div>
   </div>`;
 }
 
 function thread(me: NonNullable<PageAgent["me"]>, ask: NonNullable<PageAgent["me"]>["asks"][number]): Html {
   return html`<div class="ai-thread" id="q-${ask.id}">
-    <p class="ai-q"><span class="ai-who">You asked your ${me.name}</span><span class="ai-private">private to you</span></p>
+    <p class="ai-q"><span class="ai-who">You asked your ${me.name}</span><span class="ai-private">hidden from the sender</span></p>
     <p class="ai-q-text">${ask.text}</p>
     ${
       ask.quick
@@ -2386,7 +2393,7 @@ export function uploadPage(o: {
             <input type="file" accept="application/pdf,.pdf" multiple required>
           </label>
           <p class="dropzone-file" data-file hidden></p>
-          <p class="hint">Only upload a form you’re allowed to share. AI may process text from its pages. <a href="/privacy" target="_blank" rel="noopener">Privacy policy</a></p>
+          <p class="hint">Only upload a form you’re allowed to share. AI may process text from its pages. <a href="/privacy#ai" target="_blank" rel="noopener">How YesDoc uses AI</a></p>
           <p class="actions"><button>Upload and find signature spots</button><button type="button" class="quiet" data-upload-sample>Try a sample listing agreement</button></p>
         </form>
         <div data-result aria-live="polite"></div>

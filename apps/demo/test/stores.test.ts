@@ -8,7 +8,7 @@ import { memoryAccounts, OWNER, sqliteAccounts, type Accounts } from "../src/acc
 import { memoryDocIndex, sqliteDocIndex, type DocIndex } from "../src/docs.ts";
 import { memoryOAuth, sqliteOAuth, type OAuthStore } from "../src/oauth.ts";
 import { holdsProposalReservation } from "./proposals-store.ts";
-import { holdsOAuth } from "./oauth-store.ts";
+import { holdsGuestGrants, holdsOAuth } from "./oauth-store.ts";
 import { memoryProposals, sqliteProposals, type Proposal, type Proposals } from "../src/proposals.ts";
 import { memoryDrafts, sqliteDrafts } from "../src/drafts.ts";
 import { holdsDrafts } from "./drafts-store.ts";
@@ -116,6 +116,16 @@ const oauthKinds: [string, () => OAuthStore][] = [
   ["memory", memoryOAuth],
   ["sqlite", () => sqliteOAuth(new DatabaseSync(":memory:"))],
 ];
+
+test("memory: only the adopting account can see and revoke a guest grant", () => holdsGuestGrants(memoryAccounts(), memoryOAuth()));
+test("sqlite: only the adopting account can see and revoke a guest grant", async () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    await holdsGuestGrants(sqliteAccounts(db), sqliteOAuth(db));
+  } finally {
+    db.close();
+  }
+});
 
 for (const [name, make] of oauthKinds) {
   test(`${name}: OAuth codes and refresh tokens work once, and a grant ends for its own business only`, () => holdsOAuth(make()));

@@ -2245,12 +2245,55 @@ test("connecting an assistant while signed out is one code: the page names it an
   assert.match(stopped.headers.get("location")!, /^\/oauth\/authorize\?/);
 });
 
-test("told to send it, the business's agent sends after reading back who and how much, and never otherwise", async (t) => {
-  const { base, mailer } = await start(t);
-  const tool = async (name: string, args: unknown) => {
+function senderTool(base: string) {
+  return async (name: string, args: unknown) => {
     const response = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
     return ((await response.json()) as any).result;
   };
+}
+
+test("assistant sends require every completed-copy recipient, even when a revision inherits the CC list", async (t) => {
+  const { base, mailer, appOptions } = await start(t);
+  const tool = senderTool(base);
+  const cc = ["office@example.com", "records@example.com"];
+  const document = { ...sampleDoc("2026-12-01"), cc: cc.map(email => ({ email })) };
+  const proposed = await tool("propose_document", { document });
+  const { proposalId, totalCents } = proposed.structuredContent;
+  const approval = { proposalId, totalCents, to: ["sam@example.com"] };
+  for (const offered of [undefined, [], cc.slice(1), [...cc, "extra@example.com"], [cc[0], cc[0]], [cc[0], "other@example.com"], cc.join(","), [cc[0], [cc[1]]]]) {
+    const refused = await tool("send_document", { ...approval, cc: offered });
+    assert.equal(refused.isError, true, JSON.stringify(offered));
+    assert.equal(refused.structuredContent.sent, false);
+    assert.deepEqual(refused.structuredContent.cc, cc);
+    assert.equal(refused.structuredContent.senderEmail, document.from.email);
+    assert.match(refused.content[0].text, /office@example\.com.*records@example\.com/);
+  }
+  assert.deepEqual(await appOptions.docs.list(5), []);
+  assert.equal(mailer.sent.length, 0);
+  assert.deepEqual(proposed.structuredContent.cc, cc);
+  assert.equal(proposed.structuredContent.senderEmail, document.from.email);
+  assert.match(proposed.content[0].text, /dana@example\.com/);
+  assert.match(proposed.content[0].text, /office@example\.com.*records@example\.com/);
+  assert.doesNotMatch(JSON.stringify(proposed.structuredContent.preview), /office@example\.com/);
+  const sent = await tool("send_document", { ...approval, cc: [" Records@Example.com ", cc[0]] });
+  assert.equal(sent.structuredContent.sent, true);
+  assert.deepEqual(mailer.sent.map(mail => mail.to), approval.to);
+
+  const draft = await tool("start_draft", { documentId: sent.structuredContent.documentId, fields: { title: "Updated listing proposal" } });
+  const { draftId } = draft.structuredContent;
+  const read = await tool("read_draft", { draftId });
+  assert.deepEqual(read.structuredContent.cc, cc);
+  const change = { draftId, rev: read.structuredContent.rev, totalCents, to: approval.to };
+  assert.equal((await tool("send_document", change)).isError, true);
+  assert.equal((await tool("list_documents", {})).structuredContent.waiting?.length ?? 0, 0);
+  assert.equal(mailer.sent.length, 1);
+  assert.equal((await tool("send_document", { ...change, cc })).structuredContent.sent, true);
+  assert.equal(mailer.sent.length, 2);
+});
+
+test("told to send it, the business's agent sends after reading back who and how much, and never otherwise", async (t) => {
+  const { base, mailer } = await start(t);
+  const tool = senderTool(base);
   const started = await tool("start_draft", { fields: { title: "Wedding photography", from: { name: "Half Light" }, to: { name: "Sarah Chen" }, currency: "USD", signers: [{ id: "sarah", name: "Sarah Chen", email: "sarah@example.com" }] } });
   const draftId = started.structuredContent.draftId;
   await tool("edit_draft", { draftId, moves: [{ op: "add_part", part: { kind: "lines", id: "pkg", items: [{ id: "full", text: "Full day", qty: 1, unitCents: 600000 }] } }] });
@@ -2261,6 +2304,7 @@ test("told to send it, the business's agent sends after reading back who and how
   assert.equal(wrongTotal.structuredContent.totalCents, 600000);
   const wrongWho = await tool("send_document", { draftId, to: ["sara@example.com"], totalCents: 600000 });
   assert.equal(wrongWho.isError, true);
+  assert.equal((await tool("send_document", { draftId, to: ["sarah@example.com"], cc: ["extra@example.com"], totalCents: 600000 })).isError, true);
   assert.equal((await tool("list_documents", {})).structuredContent.waiting?.length ?? 0, 0);
   assert.equal(mailer.sent.length, 0);
   // Proposed earlier, then sent by word: the earlier proposal gives way, one document goes out.
@@ -2378,11 +2422,14 @@ test("an assistant connects with no account; the email confirmed at Send makes t
     assert.equal((await form("/oauth/authorize", { ...ask, answer: "allow" })).status, 403);
     const back = new URL(await leftFor(await form("/oauth/authorize", { ...ask, answer: "guest" })));
     assert.equal(back.searchParams.get("state"), "s");
-    const token = (await (await form("/oauth/token", { grant_type: "authorization_code", client_id: client.client_id, code: back.searchParams.get("code")!, redirect_uri: redirectUri, code_verifier: verifier })).json()) as { access_token: string };
-    return async (name: string, args: unknown = {}) => (((await (await json("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, { authorization: `Bearer ${token.access_token}` })).json()) as any).result);
+    const token = (await (await form("/oauth/token", { grant_type: "authorization_code", client_id: client.client_id, code: back.searchParams.get("code")!, redirect_uri: redirectUri, code_verifier: verifier })).json()) as { access_token: string; refresh_token: string };
+    const request = (name: string, args: unknown = {}) => json("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, { authorization: `Bearer ${token.access_token}` });
+    const call = async (name: string, args: unknown = {}) => ((await (await request(name, args)).json()) as any).result;
+    const refresh = () => form("/oauth/token", { grant_type: "refresh_token", client_id: client.client_id, refresh_token: token.refresh_token });
+    return { request, call, refresh };
   };
   /** The guest's assistant builds and proposes a draft. */
-  const build = async (call: Awaited<ReturnType<typeof connect>>) => {
+  const build = async (call: Awaited<ReturnType<typeof connect>>["call"]) => {
     const started = await call("start_draft", { fields: { title: "Cedar deck" } });
     const { draftId } = started.structuredContent;
     const edited = await call("edit_draft", {
@@ -2414,7 +2461,7 @@ test("an assistant connects with no account; the email confirmed at Send makes t
   };
 
   // A first-timer: the email makes the account, and the assistant now speaks for it.
-  const first = await connect();
+  const { call: first, request, refresh } = await connect();
   assert.deepEqual((await first("list_documents")).structuredContent.documents, []);
   const one = await build(first);
   // Told to send it, the guest's assistant can't yet: the first send confirms the email on the page.
@@ -2422,6 +2469,12 @@ test("an assistant connects with no account; the email confirmed at Send makes t
   assert.equal(early.isError, true);
   assert.match(early.content[0].text, /first send from this account/);
   const kim = await confirm(one.draftId, one.proposalId, "kim@example.com");
+  const disconnects = async (cookie: string) => {
+    const page = await (await fetch(`${base}/business/account`, { headers: { cookie } })).text();
+    return page.match(/\/business\/assistants\/[\w-]+\/disconnect/g) ?? [];
+  };
+  const [firstGrant] = await disconnects(kim.cookie);
+  assert.ok(firstGrant, "the assistant connected before sign-in appears in Account");
   assert.ok((await first("list_documents")).structuredContent.documents.some((doc: { documentId: string }) => doc.documentId === kim.docId));
   // Confirmed now: on the person's word, the assistant sends the next one itself.
   const next = await build(first);
@@ -2434,7 +2487,7 @@ test("an assistant connects with no account; the email confirmed at Send makes t
   assert.match(await (await fetch(`${base}/business`, { headers: { cookie: kim.cookie } })).text(), new RegExp(kim.docId));
 
   // Someone who already has an account connects a new assistant with no sign-in: at Send it joins theirs.
-  const again = await connect();
+  const { call: again } = await connect();
   const two = await build(again);
   const kimAgain = await confirm(two.draftId, two.proposalId, "kim@example.com");
   const listed = (await again("list_documents")).structuredContent.documents.map((doc: { documentId: string }) => doc.documentId);
@@ -2446,6 +2499,19 @@ test("an assistant connects with no account; the email confirmed at Send makes t
   await form("/business/signin", { email: "lee@example.com" }, lateNext);
   const lee = (await form("/business/signin", { email: "lee@example.com", code: codeOf() }, lateNext)).headers.getSetCookie()[0]!.split(";")[0]!;
   assert.equal((await fetch(`${base}/business/proposed/${two.proposalId}`, { headers: { cookie: lee } })).status, 404);
+  assert.ok((await again("list_documents")).structuredContent.documents.length >= 2);
+
+  // Each connection is independent, including two made with the same assistant.
+  assert.equal((await disconnects(kim.cookie)).length, 2);
+  assert.deepEqual(await disconnects(lee), []);
+  await form(firstGrant, {}, lee);
+  assert.ok((await first("list_documents")).structuredContent.documents.length >= 2);
+  await form(firstGrant, {}, kim.cookie);
+  assert.equal((await disconnects(kim.cookie)).length, 1);
+  assert.equal((await request("list_documents")).status, 401);
+  const denied = await refresh();
+  assert.equal(denied.status, 400);
+  assert.equal(((await denied.json()) as { error: string }).error, "invalid_grant");
   assert.ok((await again("list_documents")).structuredContent.documents.length >= 2);
 });
 

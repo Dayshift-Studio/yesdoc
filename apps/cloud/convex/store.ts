@@ -6,7 +6,7 @@
 // Each mutation is one Convex transaction, which is what makes appendEvent,
 // consumeChallenge, settleProposal and the others atomic.
 
-import { mutationGeneric, queryGeneric, type DataModelFromSchemaDefinition, type GenericMutationCtx, type MutationBuilder, type QueryBuilder } from "convex/server";
+import { mutationGeneric, queryGeneric, type DataModelFromSchemaDefinition, type GenericMutationCtx, type GenericQueryCtx, type MutationBuilder, type QueryBuilder } from "convex/server";
 import { v } from "convex/values";
 
 import type { SealRecord, StoredVersion } from "@yesdoc/core";
@@ -846,14 +846,24 @@ export const useOAuthRefresh = mutation({
   },
 });
 
+// A token keeps its guest ID even after confirmation. Resolve the same owners
+// for viewing and revoking, inside the same transaction as the token lookup.
+async function grantOwners(ctx: GenericQueryCtx<DataModel>, account: string) {
+  const self = await ctx.db.query("hostAccounts").withIndex("by_account", (q) => q.eq("id", account)).unique();
+  if (self?.mergedInto) return [];
+  const guests = await ctx.db.query("hostAccounts").withIndex("by_merged_into", (q) => q.eq("mergedInto", account)).collect();
+  return [account, ...guests.filter(row => row.email.startsWith("guest:")).map(row => row.id)];
+}
+
 export const listOAuthGrants = query({
   args: { key: v.string(), account: v.string(), now: v.string() },
   handler: async (ctx, { key, account, now }) => {
     guard(key);
-    const rows = await ctx.db
+    const owners = await grantOwners(ctx, account);
+    const rows = (await Promise.all(owners.map(owner => ctx.db
       .query("hostOAuthTokens")
-      .withIndex("by_account", (q) => q.eq("account", account))
-      .take(2000);
+      .withIndex("by_account", (q) => q.eq("account", owner))
+      .take(2000)))).flat();
     const first = new Map<string, (typeof rows)[number]>();
     for (const row of rows) {
       if (row.kind !== "refresh" || row.expiresAt < now) continue;
@@ -876,11 +886,13 @@ export const endOAuthGrant = mutation({
   args: { key: v.string(), account: v.string(), grant: v.string() },
   handler: async (ctx, { key, account, grant }) => {
     guard(key);
-    const rows = await ctx.db
-      .query("hostOAuthTokens")
-      .withIndex("by_account", (q) => q.eq("account", account).eq("grant", grant))
-      .collect();
-    for (const row of rows) await ctx.db.delete(row._id);
+    for (const owner of await grantOwners(ctx, account)) {
+      const rows = await ctx.db
+        .query("hostOAuthTokens")
+        .withIndex("by_account", (q) => q.eq("account", owner).eq("grant", grant))
+        .collect();
+      for (const row of rows) await ctx.db.delete(row._id);
+    }
     return null;
   },
 });

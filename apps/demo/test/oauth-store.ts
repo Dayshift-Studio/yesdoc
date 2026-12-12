@@ -2,7 +2,34 @@
 
 import assert from "node:assert/strict";
 
-import type { OAuthStore } from "../src/oauth.ts";
+import type { Accounts } from "../src/accounts.ts";
+import { createOAuth, type OAuthStore } from "../src/oauth.ts";
+
+export async function holdsGuestGrants(accounts: Accounts, store: OAuthStore) {
+  const createdAt = "2026-12-01T09:00:00Z";
+  const now = () => new Date("2026-12-02T12:00:00Z");
+  const oauth = createOAuth({ accounts, store, now, publicUrl: "https://yesdoc.example.test" });
+  await accounts.ensure({ id: "kim", email: "kim@example.test", createdAt });
+  await accounts.ensure({ id: "lee", email: "lee@example.test", createdAt });
+  await accounts.ensure({ id: "g", email: "guest:g", createdAt });
+  await store.addClient({ id: "app", name: "Assistant", redirectUris: ["https://app.example.test/cb"], createdAt });
+  const token = { clientId: "app", account: "g", grant: "before", createdAt, expiresAt: "2026-12-03T12:00:00Z" };
+  await store.putToken({ ...token, hash: "access", kind: "access" });
+  await store.putToken({ ...token, hash: "refresh", kind: "refresh" });
+  assert.deepEqual(await oauth.grants("kim"), []);
+  assert.ok(await accounts.mergeGuest("g", "kim"));
+  await store.putToken({ ...token, hash: "direct", kind: "refresh", account: "kim", grant: "later", createdAt: "2026-12-02T10:00:00Z" });
+  assert.deepEqual((await oauth.grants("kim")).map(g => g.grant), ["later", "before"]);
+  for (const who of ["lee", "g"]) {
+    assert.deepEqual(await oauth.grants(who), []);
+    await oauth.endGrant(who, "before");
+    assert.ok(await store.access("access", now().toISOString()));
+  }
+  await oauth.endGrant("kim", "before");
+  assert.equal(await store.access("access", now().toISOString()), undefined);
+  assert.equal(await store.useRefresh("refresh", now().toISOString()), undefined);
+  assert.deepEqual((await oauth.grants("kim")).map(g => g.grant), ["later"]);
+}
 
 export async function holdsOAuth(store: OAuthStore) {
   const at = (minute: number) => new Date(Date.parse("2026-12-01T18:00:00Z") + minute * 60_000).toISOString();

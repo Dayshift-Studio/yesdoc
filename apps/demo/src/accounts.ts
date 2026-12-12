@@ -30,6 +30,9 @@ export interface Accounts {
   ensure(fresh: Account): Promise<Account>;
   /** A guest's work now belongs to `into`: from here on the guest speaks for that account. Only a guest not yet merged. */
   mergeGuest(guest: string, into: string): Promise<boolean>;
+  /** Local stores expand the IDs still carried on guest tokens here. Convex
+   * resolves them inside its own grant queries and mutations instead. */
+  grantOwners?(account: string): Promise<string[]>;
   putLink(link: SignInLink): Promise<void>;
   /** A link's address, without using it up. */
   peekLink(hash: string, now: string): Promise<string | undefined>;
@@ -50,6 +53,12 @@ export function memoryAccounts(): Accounts {
   const links = new Map<string, SignInLink & { used?: boolean; misses?: number }>();
   return {
     get: async (id) => accounts.get(id),
+    async grantOwners(account) {
+      if (accounts.get(account)?.mergedInto) return [];
+      const owners = [account];
+      for (const row of accounts.values()) if (row.mergedInto === account && row.email.startsWith(GUEST)) owners.push(row.id);
+      return owners;
+    },
     async ensure(fresh) {
       const kept = [...accounts.values()].find((account) => account.email === fresh.email);
       if (kept) return kept;
@@ -98,11 +107,17 @@ export function sqliteAccounts(db: DatabaseSync): Accounts {
     }
   }
   if (!db.prepare("PRAGMA table_info(host_accounts)").all().some((column) => column.name === "merged_into")) db.exec("ALTER TABLE host_accounts ADD COLUMN merged_into TEXT");
+  db.exec("CREATE INDEX IF NOT EXISTS host_accounts_merged_into ON host_accounts(merged_into)");
   const read = (row: Record<string, unknown> | undefined): Account | undefined =>
     row ? { id: String(row.id), email: String(row.email), createdAt: String(row.created_at), ...(row.merged_into ? { mergedInto: String(row.merged_into) } : {}) } : undefined;
   return {
     async get(id) {
       return read(db.prepare("SELECT * FROM host_accounts WHERE id = ?").get(id));
+    },
+    async grantOwners(account) {
+      if (db.prepare("SELECT merged_into FROM host_accounts WHERE id = ?").get(account)?.merged_into) return [];
+      const guests = db.prepare("SELECT id FROM host_accounts WHERE merged_into = ? AND email GLOB 'guest:*'").all(account);
+      return [account, ...guests.map(row => String(row.id))];
     },
     async ensure(fresh) {
       db.prepare("INSERT OR IGNORE INTO host_accounts (id, email, created_at) VALUES (?, ?, ?)").run(fresh.id, fresh.email, fresh.createdAt);

@@ -22,10 +22,10 @@ function page(facts: SiteFacts, path: string, title: string, description: string
     path,
     title,
     description,
-    data: [{ "@context": "https://schema.org", "@type": "WebPage", name: `${title} · YesDoc`, url: `${facts.publicUrl}${path}`, dateModified: path !== "/terms" ? "2026-12-11" : "2026-12-05" }],
+    data: [{ "@context": "https://schema.org", "@type": "WebPage", name: `${title} · YesDoc`, url: `${facts.publicUrl}${path}`, dateModified: "2026-12-12" }],
     body: html`<article class="guide-body legal">
       <h1>${title}</h1>
-      <p class="sub">Last updated ${path !== "/terms" ? "December 11, 2026" : "December 5, 2026"}</p>
+      <p class="sub">Last updated December 12, 2026</p>
       ${body}
     </article>`,
   });
@@ -39,38 +39,64 @@ export function privacyPage(facts: SiteFacts, contact: Contact): string {
     "What YesDoc keeps about the people who send and sign agreements, who processes it, and how to have it removed.",
     html`<p>YesDoc is made by Dayshift Studio. This page says what YesDoc keeps when you send, read or sign an agreement, why, and who else handles it. We don't sell data, show ads, or use your agreements to train AI models.</p>
 
+    <nav class="help-index" aria-label="Privacy topics">
+      <a href="#visibility">Who sees what</a><a href="#ai">AI and PDFs</a><a href="#cookies">Cookies</a><a href="#providers">Service providers</a><a href="#retention">Account closure</a><a href="#choices">Your choices</a>
+    </nav>
+
+    <h2 id="visibility">Who sees what</h2>
+    <p><strong>Anyone with the agreement link can read it.</strong> Treat the link like a copy of the agreement. Link holders can see signed versions, the shared record and payment details, including payment references and notes. Keep bank and card details out of those fields.</p>
+    <ul>
+      <li><strong>Completed copies.</strong> When email delivery is enabled, the sender address on the agreement, signers and CC recipients can receive the signed PDF and the live link. That link also shows later updates, including payment details. Check the recipients before sending.</li>
+      <li><strong>Change requests.</strong> The sender can read a request you verify on the agreement. Other link holders can see that an update is pending. They don’t see the private request text. Withdrawing a request changes its status and keeps a record. Revised terms are visible to everyone with the shared link.</li>
+      <li><strong>Assistant notes.</strong> Anyone with your private notes link or access to the browser holding it can see those notes. The ordinary agreement link doesn’t show them. The signed PDF excludes them. Questions you ask an assistant to send to the business and its replies can appear on the shared record.</li>
+    </ul>
+
     <h2>What we keep</h2>
     <ul>
-      <li><strong>Agreement activity.</strong> We record whether our mail provider accepted a link, which invitations need a retry, and whether a returning browser opened the link at least a day after signing. We use these details for delivery support and aggregate product measurement.</li>
-      <li><strong>If you send agreements,</strong> we keep the email address you use to sign in, agreements you or your assistant write, forms you upload, and a record of recipients, revisions and signatures.</li>
-      ${facts.pilot ? html`<li><strong>If you request pilot access,</strong> we keep your account email, the plan you selected if any, the signup date and your pilot or waitlist status. We use these details to manage access and contact you about the pilot.</li>` : ""}
-      <li><strong>If you sign,</strong> we keep the name and email address the sender provided, the answers fixed in the version you sign, the name you type, your drawn mark and the signing time. We keep a hash of the one-time code. The log can also include the IP address and browser information from a signing request.</li>
-      <li><strong>Notes from your own assistant:</strong> if your AI assistant leaves notes on an agreement for you, they are kept with a private link only you hold. The sender never sees them, and they are not part of what is signed.</li>
-      <li><strong>Assistants you connect:</strong> when you connect Claude, ChatGPT or another assistant, we keep the connection and the tokens it uses, until you disconnect it from your Account page.</li>
+      <li><strong>Sending.</strong> We keep your account email, drafts, forms, recipients, revisions, requests, signatures and any invoices, payments, refunds and receipts you record.</li>
+      ${facts.pilot ? html`<li><strong>Pilot access.</strong> We keep your account email, selected plan, signup date and pilot or waitlist status for access and pilot updates.</li>` : ""}
+      <li><strong>Signing.</strong> We keep the name and contact details provided for you, your answers, typed name, drawn mark, signing time and how signing was confirmed. We store a hash of the verification code. The signing log can include your IP address and browser information. A sender who records an agreement signed on paper uploads that signed copy.</li>
+      <li><strong>Delivery and visits.</strong> We record whether our mail provider accepted a link, which invitations need a retry and whether a returning browser opened the link at least a day after signing. These help us resolve delivery issues and measure usage in aggregate. A returning browser doesn’t tell us which person opened the link.</li>
     </ul>
-    <p>We don't read your chats. An assistant only sends us what it passes to YesDoc's tools, such as an agreement it wrote or a form you attached.</p>
+
+    <h2 id="ai">What AI services receive</h2>
+    <p>We store connection details and token hashes for connected assistants. You can disconnect an assistant from your Account page to stop its access. This cannot recall information it already received. YesDoc receives the information the assistant passes to our tools. An assistant can receive the agreement or information you ask it to read. Check its privacy settings before sharing a link or document.</p>
+    <p>Depending on the features in use, YesDoc can send the following to AI service providers.</p>
+    <ul>
+      <li><strong>Drafting.</strong> The messages you type in YesDoc, job details and the draft you are working on.</li>
+      <li><strong>PDF field suggestions.</strong> Text around lines and boxes to locate signature, date and initial fields.</li>
+      <li><strong>Agreement summaries.</strong> Names of the parties, agreement terms and extracted text from uploaded PDF pages. This can include personal information anywhere on a page. YesDoc saves these summaries for the agreement. They are separate from your assistant’s private notes.</li>
+      <li><strong>Questions to your assistant.</strong> Other assistants connected to your account can read unanswered questions. YesDoc may also send your question and agreement text, including text from uploaded pages, to an AI provider for a quick answer. The sender does not see these questions.</li>
+      <li><strong>Brand setup.</strong> A hosted browser can visit the public website you specify. An AI model can receive its address, a screenshot, logos, fonts and colours.</li>
+    </ul>
+
+    <h2 id="cookies">What this browser remembers</h2>
+    <ul>
+      <li>Sender sessions can stay signed in for 90 days and renew with use. This browser can remember your sign-in email, the revisions you viewed and access to private notes for up to one year.</li>
+      <li>If you select <strong>Remember me</strong> when signing, a cookie can confirm the same email on this browser for 30 days. You still review and sign each version. Choose <strong>Forget this device</strong> on the signing screen to clear that confirmation.</li>
+      <li>Verifying a change request can save a separate confirmation for that agreement for one hour. That code cannot sign an agreement.</li>
+    </ul>
+    <p>On a shared device, leave Remember me unchecked, sign out and clear site data when you finish. Clearing site data can remove access to private notes from this browser. It does not delete stored agreements.</p>
 
     <h2>Why</h2>
     <p>To show the agreement to the people it is for, send links and codes, seal the signed PDF and keep a record of the version signed, the time and how signing was confirmed. We use your email for account access, agreement messages and any pilot updates you request. We don’t use it for marketing.</p>
 
-    <h2>Who else handles it</h2>
+    <h2 id="providers">Service providers</h2>
+    <p>Some providers process personal information outside Canada, including in the United States. Write to Dayshift Studio’s privacy lead at ${write(facts, contact)} to request our policies on international processing or ask where and how providers handle your information.</p>
     <ul>
-      <li><strong>Vercel</strong> runs the website.</li>
-      <li><strong>Convex</strong> stores the agreements, records and accounts.</li>
-      <li><strong>Resend</strong> delivers our emails: links, codes and sign-in links.</li>
-      <li><strong>Vercel AI Gateway</strong> and the AI model it routes to write the replies in YesDoc's own chat beside a draft. They receive what you type there and the draft it is about.</li>
-      <li><strong>TypeSafe AI</strong> helps read uploaded PDF forms. We send it the words printed around each line and box on the form, to work out where people sign, initial and date. TypeSafe says it does not train on these requests.</li>
+      <li><strong>Vercel</strong> hosts the website and <strong>Convex</strong> stores accounts, agreements, files and records.</li>
+      <li><strong>Resend</strong> processes email addresses, delivery records and email content, including links, codes and signed PDF attachments. Its <a href="https://resend.com/security/gdpr/">data storage information</a> describes processing in the United States.</li>
+      <li><strong>Vercel AI Gateway</strong> routes requests to model providers for the features described above. <strong>TypeSafe AI</strong> can help interpret job descriptions and find fields on forms.</li>
+      <li>When requesting an independent timestamp, YesDoc sends the timestamp service a digital fingerprint of the seal. On yesdoc.app the service is SSL.com. The request does not include your PDF.</li>
     </ul>
-    <p>Each of them handles data only to provide its service to us.</p>
 
-    <h2>Who can see an agreement</h2>
-    <p>Anyone holding an agreement's link can read it, so share links only with the people they are for. The sender sees the answers and signatures on their own agreements. A signed agreement can be checked against its seal by anyone holding the PDF.</p>
+    <h2 id="retention">Account closure and signed records</h2>
+    <p>On a verified request, we’ll delete your account and unsigned work, including drafts and agreements you sent that nobody signed. If you received an agreement that nobody signed, you can ask us to remove your details from it.</p>
+    <p>We may need to keep signed evidence, for example when another signer relies on it or we have a duty to preserve a record. We’ll tell you what we must keep, why and for how long. We’ll also explain when remaining copies in backups are due to expire.</p>
+    <p>This policy applies to new users from December 12, 2026. We honor our earlier commitments to existing users, including deletion of agreements they sent. Sign-in links and codes expire separately from stored records.</p>
 
-    <h2>How long we keep it</h2>
-    <p>Signed agreements and their records are kept for as long as the sender's account exists, because they are the proof of what was agreed. Sign-in links and codes stop working after a short time. Ask us and we will delete your account and the agreements you sent. Records of agreements you signed for someone else are theirs to keep as proof, but we will remove your details from anything that was never signed.</p>
-
-    <h2>Your choices</h2>
-    <p>You can disconnect an assistant at any time from your Account page. To see, correct or delete what we hold about you, write to ${write(facts, contact)}. We answer within 30 days.</p>
+    <h2 id="choices">Your choices</h2>
+    <p>You can disconnect an assistant at any time from your Account page. To see, correct or delete what we hold about you, write to ${write(facts, contact)}. We answer within 30 days. Start with the email you use for YesDoc and a short description of your request. Keep private links, verification codes and agreement files out of your message. Deleting an account cannot recall copies other people received or downloaded.</p>
 
     <h2>Children</h2>
     <p>YesDoc is for adults making agreements. It is not meant for children under 13.</p>
@@ -101,8 +127,8 @@ export function termsPage(facts: SiteFacts, contact: Contact): string {
     </ul>
 
     <h2>Assistants</h2>
-    <p>You decide when to send an agreement. You can review it and press Send on the page.${facts.connector ? " You can also direct a connected assistant to send it after it reads back the recipients and the total and you approve." : ""}</p>
-    <p>An assistant can read an agreement, ask about it and propose changes. It can't sign. Every signature is made by the person, with a one-time code sent to them.</p>
+    <p>You decide when to send an agreement. You can review it and press Send on the page.${facts.connector ? " You can authorize a connected assistant to send it after reviewing the recipients and total. An assistant with account access can also respond to change requests and record payments or refunds. Check the recipients, including anyone copied, before you approve." : ""}</p>
+    <p>An assistant can read an agreement, ask about it and propose changes. It can't sign. Every signature is made by the person reviewing the agreement. For online signing, YesDoc can send a one-time code or use a previous email confirmation on a browser the signer chose to remember for up to 30 days. Each version requires the signer’s agreement. If the parties signed on paper, the sender can upload that copy and record how it was signed.</p>
 
     <h2>Your content</h2>
     <p>What you put into YesDoc stays yours. You let us store and show it to the people you send it to, as needed to run the service. How we handle it is in the <a href="/privacy">privacy policy</a>.</p>
@@ -114,7 +140,7 @@ export function termsPage(facts: SiteFacts, contact: Contact): string {
     <p>To the extent the law allows, Dayshift Studio is not liable for indirect or consequential losses, or for the content of agreements made with YesDoc. Our total liability for anything to do with YesDoc is limited to what you paid us in the 12 months before the claim, or 100 Canadian dollars if you paid nothing.</p>
 
     <h2>Ending</h2>
-    <p>You can stop using YesDoc at any time. We may suspend accounts that break these terms. Signed records stay as the proof the people who signed them rely on.</p>
+    <p>You can stop using YesDoc at any time. We may suspend accounts that break these terms. On a verified request, we’ll delete your account and unsigned work. If we must keep signed evidence, we’ll explain what stays, why and for how long. We honor our earlier commitments to existing users. See <a href="/privacy#retention">account closure and signed records</a>.</p>
 
     <h2>Changes and law</h2>
     <p>If these terms change, this page changes and its date moves. These terms are governed by the laws of Alberta, Canada. Questions go to ${write(facts, contact)}.</p>`,
@@ -180,7 +206,7 @@ export function supportPage(facts: SiteFacts, contact: Contact): string {
       </details>
       <details>
         <summary>How can I access, correct or delete my information?</summary>
-        <p>Contact ${email ? html`<a href="mailto:${email}?subject=YesDoc%20Privacy%20request">Dayshift Studio support</a>` : write(facts, contact)} from the address you used. Use <strong>Privacy request</strong> as the subject and tell us if you sent or signed the agreement. See <a href="/privacy">what we keep and why</a>.</p>
+        <p>Contact ${email ? html`<a href="mailto:${email}?subject=YesDoc%20Privacy%20request">Dayshift Studio support</a>` : write(facts, contact)} from the address you used. Use <strong>Privacy request</strong> as the subject and tell us if you sent or signed the agreement. We answer within 30 days. See <a href="/privacy#retention">what happens to signed and unsigned records</a>.</p>
       </details>
       <details>
         <summary>How do I connect or disconnect an assistant?</summary>
@@ -231,7 +257,7 @@ export function trustPage(facts: SiteFacts, contact: Contact, seal: { certificat
     <p>${seal.timestamped
       ? "This install requests an independent timestamp when it seals a PDF. If that request fails, the PDF is still sealed and the signing time comes from the install’s clock."
       : "This install records the signing time from its own clock."}</p>
-    <p>You can download the sealed PDF from the agreement link.${seal.mailed ? " Once everyone has signed, YesDoc also attempts to email the PDF to each signer, any CC recipients and the sender if the sender supplied an email address." : ""}</p>
+    <p>You can download the sealed PDF from the agreement link.${seal.mailed ? " Once everyone has signed, YesDoc also attempts to email the PDF and live link to each signer, any CC recipients and the sender address on the agreement, if provided." : ""}</p>
 
     <h2>Questions about a signing record</h2>
     <p>The <a href="/privacy">privacy policy</a> explains how Dayshift Studio handles the information in an agreement. For help with a signing record, contact ${write(facts, contact)}.</p>`,

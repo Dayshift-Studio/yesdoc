@@ -11,6 +11,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import type { Accounts } from "./accounts.ts";
 
 export type OAuthClient = {
   id: string;
@@ -184,11 +185,14 @@ export type ConnectRequest = { client: OAuthClient; redirectUri: string; state?:
 
 export type TokenReply = { status: number; body: Record<string, unknown> };
 
-export function createOAuth(options: { store: OAuthStore; publicUrl: string; now: () => Date }) {
+export function createOAuth(options: { store: OAuthStore; accounts?: Accounts; publicUrl: string; now: () => Date }) {
   const { store, now } = options;
   const issuer = options.publicUrl;
   const resource = `${issuer}/mcp`;
   const iso = (ms = 0) => new Date(now().getTime() + ms).toISOString();
+  // Refresh keeps the original token owner. Resolve current ownership for both
+  // actions, including approvals issued before guest adoption was visible.
+  const grantOwners = (account: string) => options.accounts?.grantOwners?.(account) ?? [account];
   const bad = (error: string, error_description: string, status = 400): TokenReply => ({ status, body: { error, error_description } });
 
   /** Where the client is sent back to, with the answer in the query. */
@@ -319,8 +323,14 @@ export function createOAuth(options: { store: OAuthStore; publicUrl: string; now
       return token ? (await store.client(token.clientId))?.name : undefined;
     },
 
-    grants: (account: string) => store.grants(account, iso()),
-    endGrant: (account: string, grant: string) => store.endGrant(account, grant),
+    async grants(account: string) {
+      const at = iso();
+      const lists = await Promise.all((await grantOwners(account)).map(owner => store.grants(owner, at)));
+      return lists.flat().sort((a, b) => b.since.localeCompare(a.since));
+    },
+    async endGrant(account: string, grant: string) {
+      await Promise.all((await grantOwners(account)).map(owner => store.endGrant(owner, grant)));
+    },
   };
 }
 

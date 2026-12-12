@@ -531,7 +531,7 @@ export function createApp(options: AppOptions) {
     await drafts.add(draft);
     return draft;
   }
-  const oauth = options.oauth ? createOAuth({ store: options.oauth, publicUrl: connectorUrl, now }) : undefined;
+  const oauth = options.oauth ? createOAuth({ store: options.oauth, accounts: options.accounts, publicUrl: connectorUrl, now }) : undefined;
   const connectorOn = Boolean(options.connectorKey || oauth);
   /** Demo codes waiting to be shown once the page reloads. Demo mode only. */
   const demoCodes = new Map<string, { code: string; until: number }>();

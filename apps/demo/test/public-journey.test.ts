@@ -3,14 +3,68 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { sitePage } from "../src/site.ts";
-import { supportPage, trustPage } from "../src/legal.ts";
+import { privacyPage, supportPage, termsPage, trustPage } from "../src/legal.ts";
 import { pilotContent } from "../src/pilot.ts";
+import { connectAssistant, connectGuest, proposedPage } from "../src/views.ts";
 
 const facts = { publicUrl: "https://yesdoc.app", openSend: true, connector: true, pilot: true, demo: false };
 
+test("assistant access and the full email audience are visible before approval", () => {
+  const options = { name: "Helper", backTo: "example.test", fields: [] };
+  for (const screen of [connectAssistant(options), connectGuest(options)]) {
+    const before = screen.text.split("<form")[0]!;
+    for (const phrase of ["send agreements", "record payments or refunds", "/privacy#ai", "cannot sign"]) {
+      assert.ok(before.includes(phrase), phrase);
+    }
+  }
+  const doc = { yesdoc: 1 as const, id: "offer", date: "2026-12-12", currency: "CAD", title: "New fence",
+    from: { name: "Fencing", email: "shop@example.test" }, to: { name: "Client" }, parts: [],
+    signers: [{ id: "a", name: "Client", email: "buyer@example.test" }], cc: [{ email: "copy@example.test" }] };
+  const page = (mails: boolean) => proposedPage({ doc, moved: false, problems: [], mails, proposal: {
+    id: "proposal", at: "2026-12-12T12:00:00Z", note: "", input: doc, status: "waiting", kind: "new",
+  }}).text;
+  const before = page(true).split("<form")[0]!;
+  for (const phrase of ["shop@example.test", "buyer@example.test", "copy@example.test", "live link"]) {
+    assert.ok(before.includes(phrase), phrase);
+  }
+  assert.doesNotMatch(page(false), /live link/);
+});
+
+test("the privacy notice distinguishes the shared agreement, private notes and processing of PDF text", () => {
+  const notice = privacyPage(facts, {});
+  for (const phrase of ["id=\"ai\"", "extracted text", "CC recipients", "payment references", "private notes link",
+    "shared link", "30 days", "one hour", "90 days", "one year", "SSL.com", "zach@dayshift.studio"]) {
+    assert.ok(notice.includes(phrase), phrase);
+  }
+  assert.doesNotMatch(notice, /private link only you hold|does not train on these requests/);
+  assert.match(notice, /unanswered questions/);
+  assert.match(notice, /quick answer/);
+  assert.match(notice, /signed PDF and the live link/);
+  for (const page of [notice, termsPage(facts, {})]) {
+    assert.ok(page.includes("December 12, 2026") && page.includes("2026-12-12"));
+  }
+});
+
+test("privacy and terms preserve earlier promises and distinguish deletion from signed evidence", () => {
+  const notice = privacyPage(facts, {});
+  const terms = termsPage(facts, {});
+  for (const page of [notice, terms]) {
+    assert.ok(page.includes("verified request") && page.includes("unsigned"));
+    assert.ok(page.includes("why") && page.includes("how long"));
+    assert.ok(page.includes("earlier commitments"));
+    assert.doesNotMatch(page, /Signed records stay|we will delete your account and the agreements you sent/);
+  }
+  assert.ok(notice.includes("We answer within 30 days") && notice.includes("backups"));
+  assert.ok(terms.includes('href="/privacy#retention"'));
+});
+
 test("help and signing evidence explain real signer choices and recovery", () => {
   const trust = trustPage(facts, {}, { certificate:"sample", timestamped:true, mailed:true, selfMade:true });
-  assert.ok(trust.includes("30 days") && trust.includes("paper"));
+  const terms = termsPage(facts, {});
+  for (const page of [terms, trust]) {
+    assert.ok(page.includes("30 days") && page.includes("paper"));
+    assert.doesNotMatch(page, /Each person signs with a one-time code|with a one-time code sent to them/);
+  }
   assert.ok(trust.includes("CC recipients") && trust.includes("Forget this device"));
   const help = supportPage(facts, {});
   for (const phrase of ["Request a change", "Withdraw request", "Retry failed emails", "wrong person",
