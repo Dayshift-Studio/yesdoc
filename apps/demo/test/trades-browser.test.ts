@@ -212,9 +212,14 @@ test("a contractor saves tax settings, downloads monthly and job records and edi
   await page.getByRole("searchbox").fill("Lee Martin");
   await button("Search").click();
   await page.waitForURL(/show=attention.*q=Lee/);
-  // innerWidth includes the scrollbar on platforms with non-overlay scrollbars.
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-  assert.equal(overflow, 0, "The filtered agreements list must fit the available phone width");
+  // A stable scrollbar gutter can make the content narrower than the viewport.
+  // Check how far someone can actually scroll sideways.
+  const sideways = await page.evaluate(async () => {
+    await document.fonts.ready;
+    window.scrollTo({ left: document.documentElement.scrollWidth, behavior: "instant" });
+    return window.scrollX;
+  });
+  assert.equal(sideways, 0, "The filtered agreements list must fit the available phone width");
   const request = page.getByRole("link", { name: /Interior painting.*Review request/ });
   assert.match(await request.innerText(), /\$1,575\.00 CAD remaining/);
   await request.click();
