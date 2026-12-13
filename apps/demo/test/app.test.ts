@@ -1478,6 +1478,9 @@ test("the connector: an assistant reads and proposes over MCP, and sends only on
 
   // Where the chat can draw, the document tools point at one preview page, served as a resource.
   const listed0 = (await rpc("tools/list")).body.result.tools;
+  const payment = listed0.find((entry: any) => entry.name === "record_payment");
+  assert.match(payment.title, /Record a payment or refund.*outside YesDoc/i);
+  assert.match(payment.description, /No money moves/);
   for (const entry of listed0)
     assert.match(
       entry._meta?.ui?.resourceUri ?? "none",

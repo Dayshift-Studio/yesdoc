@@ -357,7 +357,7 @@ const TOOLS = [
   },
   {
     name: "record_payment",
-    title: "Record a payment on the agreement, on the person's word",
+    title: "Record a payment or refund made outside YesDoc",
     description:
       "Records a payment received outside YesDoc, a deposit held in trust or a refund already given. No money moves. Call get_document first. Read back the signed schedule step, amount, method and date. Only on the person's explicit confirmation, submit once with that paymentRevision. Omitting the payment amount records the entire remaining step. The client can see the entry and may receive an email. If the outcome is unclear, check get_document for the entry. Never fetch a fresh revision to retry automatically.",
     inputSchema: {

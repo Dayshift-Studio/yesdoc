@@ -213,7 +213,7 @@ main,.enter{animation:appear .28s ease-out}
 .waysGrid a{display:flex;align-items:center;flex-direction:column}
 .waysGrid a>svg{transition:transform .24s}
 .waysGrid a:hover>svg{transform:translateY(-5px) rotate(4deg)}
-.waysGrid h3,.plan h2{font:670 clamp(23px,2vw,29px)/1.2 Display;letter-spacing:-.036em}
+.waysGrid h3,.plan h3{font:670 clamp(23px,2vw,29px)/1.2 Display;letter-spacing:-.036em}
 .waysGrid h3{margin:20px 0 10px}
 .waysGrid p,.finish p,.priceFaq p,.plan p{color:var(--text);line-height:1.55;letter-spacing:-.009em;text-wrap:pretty}
 .waysGrid p{max-width:19em;margin-bottom:18px;text-wrap:balance}
@@ -234,14 +234,17 @@ main,.enter{animation:appear .28s ease-out}
 .questions details[open] summary:after{content:'−'}
 .questions p{margin:0 20px 24px 0;max-width:36em;font-size:16px}
 .questions details:first-child summary{padding-top:5px}
-.pricing{text-align:center;padding:clamp(42px,5vw,72px) 0 68px}
-.pricing h1{font-size:clamp(54px,6vw,84px)}
-.pricing .lead{max-width:27em;margin:18px auto 0;text-wrap:balance}
-.pricing .lead a{color:var(--ink);font-weight:640;text-decoration:underline;text-decoration-color:#efbc09;text-decoration-thickness:3px;text-underline-offset:4px}
-.priceCaption{color:var(--text);font-size:15px;margin:32px auto 16px;max-width:90%;text-wrap:balance}
-.priceGrid{gap:20px;text-align:left}
-.plan{border:1px solid #dbdcd5;border-radius:22px;padding:clamp(22px,2.3vw,35px);display:flex;flex-direction:column}
-.plan.solo{background:#fff9dd;border-color:#edda74}
+.pricing{text-align:center;padding:clamp(48px,5vw,78px) 5% clamp(48px,4.5vw,68px)}
+.pricing h1{font-size:clamp(48px,6vw,84px);text-wrap:balance}
+.pricing .lead{max-width:30em;margin:18px auto 0;text-wrap:balance}
+.pricing .action{margin-top:25px}
+.pilotTerms{font-size:15px;color:var(--text);margin-top:12px;text-wrap:balance}
+.futurePlans{text-align:center;background:#f8f7f1;padding-block:clamp(40px,4vw,62px) clamp(50px,5vw,74px)}
+.futurePlans h2{font:670 clamp(29px,3vw,42px)/1.12 Display;letter-spacing:-.04em;max-width:90%;margin:auto;text-wrap:balance}
+.futurePlans h2 span{white-space:nowrap}
+.priceCaption{color:var(--text);font-size:17px;line-height:1.5;margin:12px auto 0;width:min(90%,35em);text-wrap:balance}
+.priceGrid{gap:20px;text-align:left;margin-top:32px}
+.plan{border:1px solid #dbdcd5;background:white;border-radius:22px;padding:clamp(22px,2.3vw,35px);display:flex;flex-direction:column}
 .plan p{margin-top:6px;font-size:15px}
 .rate{display:flex;align-items:baseline;gap:10px;color:var(--text);font-size:14px;border-bottom:1px solid #25231225;padding:27px 0 22px}
 .rate strong{font:680 clamp(48px,4.3vw,64px)/1 Display;letter-spacing:-.06em;color:var(--ink)}
@@ -250,9 +253,6 @@ main,.enter{animation:appear .28s ease-out}
 .plan li:before{content:'';width:11px;height:6px;flex:none;border-bottom:2px solid var(--green);border-left:2px solid var(--green);transform:translateY(-3px) rotate(-45deg)}
 .planAction{margin-top:auto;display:flex;align-items:center;justify-content:center;border:1px solid #cecec5;border-radius:30px;padding:13px 10px;gap:9px;font-size:15px;font-weight:630;transition:background .16s}
 .planAction:hover{background:#f5f5ef;border-color:#a7a79c}
-.solo .planAction{background:var(--yellow);border-color:var(--yellow)}
-.solo .planAction:hover{background:#ffdb28}
-.previewNote{font-size:15px;color:var(--text);text-wrap:balance;margin:24px 20px 0}
 .pilot{width:min(89%,630px);text-align:center;margin:clamp(30px,7vh,92px) auto clamp(76px,12vh,152px);overflow-wrap:anywhere}
 .pilot h1{font-size:clamp(43px,5.2vw,71px);text-wrap:balance}
 .pilot .lead{margin:18px auto 30px;max-width:26em;text-wrap:balance}
@@ -287,7 +287,6 @@ main,.enter{animation:appear .28s ease-out}
  .finish h2,.finish p,.priceFaq p{margin-inline:auto}
  .startActions{justify-content:center}
  .priceGrid{gap:18px;max-width:460px}
- .pricing .lead{width:90%}
  .plan{padding:26px}
  .rate{padding-block:20px 16px}
  .plan ul{margin:20px 0 26px}
@@ -302,6 +301,5 @@ main,.enter{animation:appear .28s ease-out}
  .desk .changeDemo .row{margin:13px 0;padding:13px 0}
  .ways h2,.finish h2,.priceFaq h2{font-size:36px}
  .questions summary{padding-block:20px}
- .pricing{padding-bottom:48px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

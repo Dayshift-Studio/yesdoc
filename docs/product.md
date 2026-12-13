@@ -1,28 +1,46 @@
-# How YesDoc works
+# YesDoc for service businesses
 
-YesDoc gives a business and its client one link to review the work, agree on the price, sign and keep track of later changes.
+[YesDoc](https://yesdoc.app/) gives a business and its client one link to agree on the work and price, sign and approve later changes. A contractor can quote extras, a photographer can offer packages and a designer can get a change in scope signed.
 
-## From draft to signed copy
+[Try a sample quote](https://yesdoc.app/contractors#try) · [Join the free pilot](https://yesdoc.app/pilot) · [See pricing](https://yesdoc.app/pricing)
 
-1. **The sender drafts and reviews.** Start from a description, build a proposal or upload an existing PDF. With a form, check the people, signing order and each field before sending.
-2. **The client reviews.** They can choose the options offered, see the total and request a change. The sender can revise the terms or decline. A pending verified request pauses signing for its requester, who can also withdraw it.
-3. **Each signer approves a specific version.** YesDoc freezes the choices and prepares the PDF. A new version requires a new review and signature even on a remembered browser. Both sides can download the sealed copy.
-4. **The sender records later activity.** A business can issue an invoice and record a payment it received. The agreement shows the balance and links to the relevant records. A signed change order has its own sealed PDF, and the previous version stays available.
+## What you can do in the free pilot
 
-For an agreement already signed in person, the business can record the signed pages. The certificate says who recorded the paper signing.
+1. **Prepare the agreement.** Describe the job, build a quote or [upload your own PDF](https://yesdoc.app/pdf). On a PDF, place the fields and signatures and check the signing order. Review the terms and recipients before sending.
+2. **Send one link.** Clients sign free in their browser without a YesDoc account. On a quote, they can choose the options you offer and see the total update. A verified change request pauses signing for that client until you respond or they withdraw it. While waiting for a signature, you can choose **Email reminder** for eligible signers.
+3. **Keep the signed copy.** YesDoc locks the terms and total for each version before signing. Both sides can download a sealed PDF of each signed version. For a paper signing, the business can upload the signed pages. The certificate identifies who recorded the paper signing.
+4. **Approve extra work.** Propose a change order on the same link. The signed terms stand until all required signers sign the change. The original PDF stays available.
 
-## What happens when the price changes
+## How do payments work?
 
-In the [home repair demo](https://yesdoc.app/#try), the client requests a wider gate before signing. The revised price is $5,050. A 25% deposit of $1,262.50 leaves $3,787.50 to pay.
+**You collect payment through your usual method.** YesDoc does not process payments or transfer funds. Record the deposit or payment after you receive it. Your client sees the receipt and remaining balance. If you return money, record the refund after paying it back.
 
-Later, the sender proposes $500 for shed removal. The original agreement stands until all required signers sign the change order. Once approved, the new total is $5,550. The existing receipt still credits $1,262.50, leaving $4,287.50.
+- **Payment schedules.** Set milestones such as a 25% deposit on signing and the balance on a specific date. Record each payment against its step. Due dates do not trigger automatic reminders.
+- **Invoices.** For signed work without a priced payment schedule, issue invoices up to the agreed total. Each invoice has its own sealed PDF on the agreement link.
 
-The demo simulates the reply, initials and payment. It sends no messages, collects no money and creates no signed record. You can separately [inspect a fictional sealed PDF](https://yesdoc.app/static/sample.pdf) and [check its seal](https://yesdoc.app/check?sample=1). That fixed example uses the original 36-inch gate.
+You can [download job records and monthly bookkeeping exports](bookkeeping-exports.md).
 
-## What assistants can do
+### Example · A fence quote with one extra
 
-The sender connector at `/mcp` can draft, check and propose terms, send an authorized agreement and report its status. The reader connector at `/mcp/reader` can compare choices, try answers and leave private notes. People make the final signing decision. See the [connector guide](../README.md#the-readers-own-assistant) for how suggestions and verified requests differ.
+In the [interactive example](https://yesdoc.app/contractors#try), choose **Preview contract**. Keep cedar selected, open **Compare quotes** and choose **Request a 48-inch gate**. The revised quote is $5,050.
 
-## Open and hosted
+| What happened | Agreed price | Paid | Balance |
+| --- | ---: | ---: | ---: |
+| Client signs for cedar and the wider gate | $5,050.00 | $0.00 | $5,050.00 |
+| Contractor records the 25% deposit | $5,050.00 | $1,262.50 | $3,787.50 |
+| Contractor proposes $500 for shed removal | $5,050.00 | $1,262.50 | $3,787.50 |
+| All required signers approve shed removal | $5,550.00 | $1,262.50 | $4,287.50 |
 
-Dayshift Studio runs [yesdoc.app](https://yesdoc.app/). The core is licensed under AGPL-3.0-only. The schema and checker use MIT. See [hosting](hosting.md) to run a separate installation.
+The example simulates signing and payment without sending messages or creating a real agreement. The [sample PDF](https://yesdoc.app/static/sample.pdf) shows the original 36-inch gate. You can [check its seal](https://yesdoc.app/check?sample=1) without signing up.
+
+## Before you send
+
+- **Access.** Anyone with the agreement link can read the terms, signed versions and payment details. Check recipients, including anyone copied. Keep bank and card details out of payment references and notes. See [privacy](https://yesdoc.app/privacy) and [support](https://yesdoc.app/support).
+- **Evidence.** An email code confirms inbox access. YesDoc does not independently verify identity. A PDF seal lets you check for changes to the file. See [how signing works](https://yesdoc.app/trust) for the current certificate and what the record proves.
+- **Optional assistants.** A connected assistant can help prepare a draft or compare options. The signer makes the signing decision. See [assistant access and private notes](../README.md#the-readers-own-assistant).
+
+## Pilot and pricing
+
+The first 25 verified accounts to join enter the free pilot. Later signups join a waitlist and can start drafting. No card is required and there are no automatic charges. [Proposed monthly plans](https://yesdoc.app/pricing) show future pricing in Canadian dollars. Selecting a plan registers interest without starting a subscription.
+
+Dayshift Studio runs the hosted service at [yesdoc.app](https://yesdoc.app/). Developers can also [run a separate installation](hosting.md) with their own email, signing and connector settings.

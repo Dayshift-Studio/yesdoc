@@ -105,6 +105,46 @@ test("visitors can inspect a complete agreement and verify the sample without up
   }
 });
 
+test("pricing leads with today's free pilot and keeps proposed subscriptions separate", () => {
+  const page = sitePage(facts, "/pricing");
+  const [today, future] = page.split('<main id="main">')[1]!.split('id="planned-prices"');
+  assert.ok(future, "Give proposed subscriptions their own heading");
+  assert.ok(today!.includes("Free during the pilot") && today!.includes('href="/pilot"'));
+  assert.match(today!, /No credit card.*no automatic charges/i);
+  assert.match(today!, /quotes.*PDFs.*deposits/i);
+  assert.doesNotMatch(today!, /\$19|\$49|Unlimited agreements|Shared templates/);
+  assert.match(future, /Planned monthly prices.*Canadian dollars/);
+  assert.match(future, /interest.*subscription/);
+  const metadata = JSON.parse(page.match(/<script type="application\/ld\+json">([^]*?)<\/script>/)![1]!);
+  assert.match(metadata.description, /free pilot.*proposed/i);
+  assert.ok(!metadata.offers, "Proposed plans cannot be purchased");
+  const paused = sitePage({ ...facts, pilot: false }, "/pricing");
+  assert.doesNotMatch(paused, /free pilot|during the pilot|href="\/pilot/i);
+});
+
+test("service businesses can distinguish payment schedules and invoices from payment processing", () => {
+  for (const path of ["/", "/contractors", "/agencies", "/photographers", "/pricing"]) {
+    const page = sitePage(facts, path);
+    const payments = page.match(/<details[^>]*><summary>How do payments work\?<\/summary>([^]*?)<\/details>/)?.[1];
+    assert.ok(payments, path);
+    assert.match(payments, /does not process payments/i);
+    assert.match(payments, /after you receive.*receipt.*balance/i);
+    assert.match(payments, /payment schedule.*without.*schedule.*invoices/i);
+    assert.ok(payments.includes('href="/trust#payments"'));
+  }
+});
+
+test("a plan link explains what gets recorded before a new pilot signup", () => {
+  for (const plan of ["solo", "business"] as const) {
+    const form = pilotContent({ plan, full: false }).text;
+    assert.ok(form.includes(plan === "solo" ? "Solo" : "Business"));
+    assert.ok(form.includes("interest in") && form.includes("subscription"));
+    assert.ok(form.includes("No card required. No automatic charges."));
+    assert.doesNotMatch(form, /first agreement for free/);
+  }
+  assert.doesNotMatch(pilotContent({ plan: "general", full: false }).text, /interest in/);
+});
+
 test("pilot onboarding makes an active account distinct from a waitlisted pilot spot", () => {
   const joined = { account:"a", plan:"solo" as const, at:"2026-12-11T00:00:00Z", status:"pilot" as const };
   const screen = { plan: joined.plan, email: "j@example.test", full: true };

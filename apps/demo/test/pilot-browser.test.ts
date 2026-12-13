@@ -85,6 +85,32 @@ test("a visitor can verify the sample locally and a modified file never gets the
   await fits();
 });
 
+test("buyers can go from the pilot to payment records and verification before making an account", async (t) => {
+  const site = await openSite(t);
+  if (!site) return;
+  const { page, base, fits, mailer } = site;
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(base + "/pricing");
+    const join = page.locator("main").getByRole("link", { name: /Join the free pilot/ }).first();
+    assert.equal(await join.getAttribute("href"), "/pilot");
+    await fits();
+    await page.getByText("How do payments work?", { exact: true }).click();
+    await page.getByRole("link", { name: "See what a receipt confirms" }).click();
+    await page.waitForURL(base + "/trust#payments");
+    await page.locator("#payments").waitFor();
+    await page.getByRole("link", { name: "PDF checks", exact: true }).click();
+    await page.locator("#verification summary").first().click();
+    assert.match(await page.locator("#verification").innerText(), /self-issued certificate/);
+    await fits();
+    await page.goto(base + "/pricing");
+    await join.click();
+    await page.waitForURL(base + "/pilot");
+    assert.equal(await page.getByRole("textbox", { name: "Work email" }).inputValue(), "");
+  }
+  assert.equal(mailer.sent.length, 0);
+});
+
 test("on mobile, See pricing and Solo lead to a verified pilot signup and the sender workspace", async (t) => {
   const site = await openSite(t);
   if (!site) return;

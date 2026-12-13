@@ -81,7 +81,7 @@ export function pilotContent({ plan, full, error, email, sentTo, joined, start }
       : html`Signed in as <strong>${email}</strong>. You’ll review everything before you send it.`
     : sentTo ? html`Enter the latest six-digit pilot code for <strong>${sentTo}</strong>. Codes expire after 15 minutes.`
     : waiting ? html`The first group is full. We’ll email you when a spot opens up.`
-    : html`Send your first agreement for free. We’ll follow up to hear how it went and what you’d change.`;
+    : html`Send agreements for free during the pilot. We’ll ask how your first one went and what you’d change.`;
   return html`<section class="pilot" aria-labelledby="pilot-title">
     <h1 id="pilot-title">${heading}</h1><p class="lead">${detail}</p>
     ${joined ? html`<a class="action" href="${href}">${action} <span aria-hidden="true">→</span></a>
@@ -98,6 +98,6 @@ export function pilotContent({ plan, full, error, email, sentTo, joined, start }
           <small>No card required. No automatic charges.</small>`}
       </form>
       ${sentTo ? html`<form id="pilot-resend" method="post" action="${path}" hidden></form>` : ""}
-      <p class="pilotFine">We use your email for your YesDoc account and pilot updates. <a href="/privacy">Privacy</a></p>`}
+      <p class="pilotFine">${plan !== "general" ? html`We’ll note your interest in ${plans[plan]}. Joining won’t start a subscription. ` : ""}We use your email for your YesDoc account and pilot updates. <a href="/privacy">Privacy</a></p>`}
   </section>`;
 }

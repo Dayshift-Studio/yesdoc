@@ -26,7 +26,10 @@ const checks = [
   ["/", (text) => text.includes("Preview contract") && text.includes('id="widget-data"') && text.includes("Demo mode.") === demo &&
     text.includes("Describe the job. Send one link.") && text.includes("Request a 48-inch gate") && text.includes(imagePath)],
   ["/pricing", (text) => text.includes("Clients sign for free") && text.includes("Planned monthly prices") &&
-    (demo || (text.includes('href="/pilot?plan=solo"') && text.includes('href="/pilot?plan=business"')))],
+    (demo || (text.includes("Free during the pilot") && text.includes('href="/pilot?plan=solo"') && text.includes('href="/pilot?plan=business"')))],
+  ["/llms.txt", (text, headers) => headers.get("content-type")?.startsWith("text/plain") &&
+    text.includes("payment schedules") && text.includes("does not process payments") && text.includes("/trust") &&
+    (demo ? text.includes("on screen") : text.includes("free pilot"))],
   ["/contractors", (text) => text.includes("Get the extras approved")],
   ["/static/home.js", (text) => text.includes("ui/initialize")],
   ["/static/upload.js", (text) => text.includes("Review before sending") && text.includes("Apply saved layout")],

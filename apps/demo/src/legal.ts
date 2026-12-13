@@ -17,15 +17,15 @@ function write(facts: SiteFacts, contact: Contact): Html {
   return email ? html`<a href="mailto:${email}">${email}</a>` : html`us through <a href="https://dayshift.studio">Dayshift Studio</a>`;
 }
 
-function page(facts: SiteFacts, path: string, title: string, description: string, body: Html): string {
+function page(facts: SiteFacts, path: string, title: string, description: string, body: Html, updated = "2026-12-12"): string {
   return shell(facts, {
     path,
     title,
     description,
-    data: [{ "@context": "https://schema.org", "@type": "WebPage", name: `${title} · YesDoc`, url: `${facts.publicUrl}${path}`, dateModified: "2026-12-12" }],
+    data: [{ "@context": "https://schema.org", "@type": "WebPage", name: `${title} · YesDoc`, url: `${facts.publicUrl}${path}`, dateModified: updated }],
     body: html`<article class="guide-body legal">
       <h1>${title}</h1>
-      <p class="sub">Last updated December 12, 2026</p>
+      <p class="sub">Last updated ${new Date(updated).toLocaleDateString("en-US", { dateStyle: "long", timeZone: "UTC" })}</p>
       ${body}
     </article>`,
   });
@@ -189,9 +189,20 @@ export function supportPage(facts: SiteFacts, contact: Contact): string {
         <p>Open the existing agreement in your account and check the addresses. If the address is correct and you see <strong>Retry failed emails</strong>, use it once and check the result. Mail provider acceptance doesn’t guarantee inbox delivery.</p>
       </details>
       <details>
-        <summary>How do I record a deposit or refund?</summary>
-        <p>Open the signed agreement in your account. Use <strong>Record a payment</strong> after receiving money or <strong>Record a refund</strong> after returning it. These actions record what happened. They do not move funds.</p>
-        <p>Anyone with the link can see payment references. Leave out bank details. To change the price, propose a change order. Keep the original receipts.</p>
+        <summary>How do I record a deposit or refund on a payment schedule?</summary>
+        <p>Collect the deposit as usual. YesDoc does not process payments. As the sender, open the signed agreement and find the deposit in the payment schedule. Choose <strong>Record a payment</strong> after you receive it. Your client can see the receipt and updated balance on the same link.</p>
+        <p>Choose <strong>Record a refund</strong> after you return the money. A refund leaves the signed price unchanged. To reduce the price, propose a change order.</p>
+        <p>Anyone with the link can see payment references. Leave out bank and card details. If you’re unsure whether an entry was saved, reopen the agreement and check the entries before trying again.</p>
+      </details>
+      <details>
+        <summary>When should I send an invoice?</summary>
+        <p>If your agreement includes a payment schedule, record payments on those lines. For priced work without a payment schedule, open the signed job and find <strong>Invoices and payments</strong>. Enter the amount and choose <strong>Send the invoice</strong>.</p>
+        <p>When the money arrives, enter the amount received on that invoice and choose <strong>Record payment</strong>. Check the balance and receipt before retrying to avoid recording the same payment twice.</p>
+      </details>
+      <details>
+        <summary>How can I keep a copy of the job records?</summary>
+        <p>Both sides can download each signed PDF and the receipts from the agreement link. As the sender, open the signed job in your account and choose <strong>Download job records</strong> for a ZIP with the signed versions, issued invoices, receipts and a CSV ledger. Store this file privately.</p>
+        <p>If the job is too large to export, download individual PDFs from the agreement history. If a file fails verification, keep your existing copies and <a href="#contact">contact support</a>.</p>
       </details>
       <details>
         <summary>How do I reuse a PDF for another client?</summary>
@@ -202,8 +213,9 @@ export function supportPage(facts: SiteFacts, contact: Contact): string {
       <h2>Privacy and access</h2>
       <details>
         <summary>A link went to the wrong person or I don’t recognize a signature</summary>
-        <p>If you sent it, stop reminders and contact support right away. Changing the address does not revoke the old link or recall a downloaded copy.</p>
-        <p>Anyone with a link can read the agreement. Stop sharing it. If you received it by mistake, don’t sign, download or forward it. Contact the sender through a known channel and <a href="#contact">notify support</a> right away. Include the approximate time and what happened. Leave the link, codes and documents out of the message.</p>
+        <p>If you sent it, stop reminders, retries and further sharing. Changing the address does not revoke the old link or recall a downloaded copy.</p>
+        <p>Anyone with the link can read the agreement. If you received it by mistake, don’t sign, download or forward it. Contact the sender through a known channel.</p>
+        <p>In either case, <a href="#contact">notify support</a> right away. Tell us whether you sent or received the agreement, what happened and roughly when. Leave the link, codes and documents out of the message.</p>
       </details>
       <details>
         <summary>How can I access, correct or delete my information?</summary>
@@ -215,52 +227,76 @@ export function supportPage(facts: SiteFacts, contact: Contact): string {
         <p>To review an agreement, use <code>${facts.connectorUrl ?? facts.publicUrl}/mcp/reader</code>. Keep the private notes link to yourself. Questions your assistant sends to the business can be visible to others on the agreement.</p>
       </details>
     </section>`,
+    "2026-12-13",
   );
 }
 
 /** Describes the signing evidence available from this install. */
 export function trustPage(facts: SiteFacts, contact: Contact, seal: { certificate: string; timestamped: boolean; mailed: boolean; selfMade: boolean }): string {
+  const hosted = facts.publicUrl === "https://yesdoc.app" && !facts.demo;
   return page(
     facts,
     "/trust",
-    "What a signed YesDoc agreement records",
-    "See what the signer agreed to, how signing was confirmed and how to check the seal on the PDF.",
-    html`<p>The signed PDF keeps the agreement as it stood when it was signed. The signing certificate at the end records the version, the consent statement, the time and how signing was confirmed.</p>
+    "What you sign and who can see it",
+    "See who can read a YesDoc agreement, how signing works and how to check a signed PDF.",
+    html`<p>Both sides can download a sealed PDF of each signed version. The signing certificate at the end records the version, the consent statement, the time and how signing was confirmed.</p>
+
+    <nav class="help-index" aria-label="Agreement topics">
+      <a href="#access">Access</a><a href="#signing">Signing</a><a href="#payments">Payments</a><a href="#verification">PDF checks</a><a href="#records">Your records</a>
+    </nav>
 
     <section class="guideAction">
       <h2>See what both sides keep</h2>
-      <p>Open a fictional fence agreement and its signing certificate. You can check the file’s seal in your browser with one click.</p>
-      <a class="primary" href="/static/sample.pdf" target="_blank" rel="noopener">View signed sample (PDF) ↗</a>
+      <p>Open a sample fence agreement as a PDF or check its seal in your browser.</p>
+      <a class="primary" href="/static/sample.pdf" target="_blank" rel="noopener" aria-label="View signed sample (PDF, opens in a new tab)">View signed sample ↗</a>
       <a href="/check?sample=1">Check its seal →</a>
-      <p class="safety">This example uses a sample certificate. It has no live signing record.</p>
+      <p class="safety">This fictional agreement uses a sample certificate. It has no live signing record.</p>
     </section>
 
-    <h2>What the signer agreed to</h2>
-    <p>YesDoc freezes the answers and calculates the total before signing. A person signing accepts the consent statement, types their name and draws their mark. The statement names the agreement and its version, and includes the total for priced agreements drawn by YesDoc. For an uploaded form, the signature goes in the place marked for that signer.</p>
-    <p>A later change order has its own version. The previously signed terms stand until the change order is signed, and each signed version keeps its own PDF.</p>
+    <h2 id="access">Who can read the agreement?</h2>
+    <p>Everyone uses the same agreement link. <strong>Anyone with the link</strong> can read the terms, download signed copies and see updates, including payment references and notes.</p>
+    ${seal.mailed ? html`<p>Check the recipients before sending. Once everyone signs, YesDoc attempts to email the PDF and live link to the signers, CC recipients and the sender address, if provided.</p>` : ""}
+    <p>Assistant notes stay off the agreement and signed PDF. Keep your private notes link to yourself. Questions your assistant sends to the business can appear on the <a href="/privacy#visibility">shared record</a>.</p>
+    <p><strong>Wrong recipient?</strong> Stop sharing and <a href="/support#privacy-help">report it right away</a>. Correcting the address leaves the old link active.</p>
 
-    <h2>How signing is confirmed</h2>
-    <p>Everyone uses the same agreement link. Anyone who has it can read the agreement. ${facts.demo
+    <h2 id="signing">What does a signature confirm?</h2>
+    <p>YesDoc freezes the answers and total before signing. The signer accepts a consent statement, types their name and draws their mark. The statement identifies the agreement and version, including the total for priced quotes prepared in YesDoc. Uploaded forms show signatures in the designated fields.</p>
+    <p>${facts.demo
       ? "This demo displays the one-time code on screen. The signing certificate records that the code provides no evidence of who signed."
       : "An email code is evidence of access to that inbox. YesDoc does not independently verify the person’s identity."}</p>
-    ${facts.demo ? "" : html`<p>When a signer chooses <strong>Remember me</strong>, the same browser can use the email confirmation for up to 30 days. The signer must still review and sign the current version. The certificate records how the address was confirmed. Choose <strong>Forget this device</strong> to clear a saved confirmation.</p>`}
-    <p>When the parties sign on paper, the sender can upload the signed pages and record the signing. The certificate identifies that method. YesDoc relies on the sender’s account of the in-person signing.</p>
+    ${facts.demo ? "" : html`<p><strong>Remember me</strong> lets the same browser reuse email confirmation for up to 30 days. Each version still needs review and a signature. <strong>Forget this device</strong> clears that confirmation.</p>`}
+    <p>For paper signatures, the sender uploads the signed pages. The certificate identifies the method. YesDoc relies on the sender’s account of the signing.</p>
 
-    <h2>What happens if someone requests a change?</h2>
-    <p>A verified request goes to the sender. It pauses signing for the requester. A request code can’t authorize a signature. A revised price or scope requires review, and a signed agreement stays in force in YesDoc until all required signers approve a change order. <a href="/support#signing">See how to request or withdraw a change</a>.</p>
+    <h3>If the terms change</h3>
+    <p>A verified <a href="/support#signing">change request</a> goes to the sender and pauses signing for the requester. A request code can’t authorize a signature. Signed terms stand until all required signers approve a change order. Both sides keep the earlier signed PDF.</p>
 
-    <h2>What the audit log records</h2>
-    <p>The log records when an agreement was sent, revised, frozen for signing and signed. Each entry includes the fingerprint of the previous entry. The signing certificate gives the log fingerprint immediately before the signature, the fingerprint of the frozen version and the fingerprint of its PDF before signing.</p>
+    <h2 id="payments">Who records a deposit?</h2>
+    <p>The business collects payment as usual and <a href="/support#sending">records what it received</a>. The client sees the receipt and updated balance on the agreement. YesDoc does not process payments. Check your bank statement to confirm a transfer.</p>
 
-    <h2>How to check a signed PDF</h2>
-    <p>Open the <a href="/check">PDF checker</a> and choose your file. Your browser checks the seal for changes and sends only the file’s SHA-256 fingerprint to YesDoc. A matching record from this install gives the version number and the time it recorded the seal.</p>
-    <p>The SHA-256 fingerprint of this install’s current seal certificate is <code class="hash">${seal.certificate}</code>. ${seal.selfMade ? "This install uses a self-issued certificate. " : ""}Your PDF reader applies its own certificate trust settings.</p>
-    <p>${seal.timestamped
-      ? "This install requests an independent timestamp when it seals a PDF. If that request fails, the PDF is still sealed and the signing time comes from the install’s clock."
-      : "This install records the signing time from its own clock."}</p>
-    <p>You can download the sealed PDF from the agreement link.${seal.mailed ? " Once everyone has signed, YesDoc also attempts to email the PDF and live link to each signer, any CC recipients and the sender address on the agreement, if provided." : ""}</p>
+    <section class="help-questions" id="verification">
+      <h2>How can I check my PDF?</h2>
+      <p>Choose your file in the <a href="/check">PDF checker</a>. Your PDF stays in your browser. An intact seal means the file hasn’t changed since sealing. The checker sends only the file’s SHA-256 fingerprint to look up its version and sealing time.</p>
+      <p>${seal.selfMade ? "YesDoc uses a self-issued certificate on this site. Your PDF reader may report an unknown issuer even when the file is intact." : "Your PDF reader applies its own certificate trust settings."}</p>
+      <details>
+        <summary>Certificate fingerprint and sealing time</summary>
+        <p>The SHA-256 fingerprint of this site’s current seal certificate is <code class="hash">${seal.certificate}</code></p>
+        <p>${seal.timestamped
+          ? "YesDoc requests an independent timestamp when sealing a PDF. If that request fails, the PDF is still sealed and YesDoc records the signing time from its own clock."
+          : "YesDoc records the signing time from its own clock."}</p>
+      </details>
+      <details>
+        <summary>What the audit log records</summary>
+        <p>The log records when the business sends or revises an agreement, when YesDoc freezes a version and when each person signs. Each entry includes the previous entry’s fingerprint. The signing certificate includes fingerprints of the log just before signing, the frozen version and the unsigned PDF.</p>
+      </details>
+    </section>
+
+    <h2 id="records">How can I keep my records?</h2>
+    <p>Download your signed PDFs and receipts while you have the link. Only the sender can choose <strong>Download job records</strong> to save the signed versions, invoices, receipts and a CSV ledger together. Keep the files private.</p>
+    ${hosted ? html`<p>Vercel hosts yesdoc.app. Convex stores agreements and files.${seal.mailed ? " Resend handles email, including signed copies." : ""} See <a href="/privacy#providers">which providers handle your data</a> and <a href="/privacy#retention">what happens when you close an account</a>.</p>
+    <p>Our backup procedure calls for a test restore away from the live service. Checks cover agreement history, files and PDF seals. We don’t guarantee a recovery time or the return of an individual file.</p>` : ""}
 
     <h2>Questions about a signing record</h2>
-    <p>The <a href="/privacy">privacy policy</a> explains how Dayshift Studio handles the information in an agreement. For help with a signing record, contact ${write(facts, contact)}.</p>`,
+    <p>Read the <a href="/privacy">privacy policy</a> or contact ${write(facts, contact)}. Leave out agreement links, verification codes and attachments.</p>`,
+    "2026-12-13",
   );
 }

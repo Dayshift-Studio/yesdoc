@@ -1,30 +1,34 @@
-# yesdoc
+# YesDoc
 
-Send your client a quote, proposal or booking as one link. They can choose options, check the total and sign. Both sides can download a sealed PDF and verify it independently.
+Send a quote, proposal or booking as one link. Your client can choose options, check the total and sign. If the job changes, get the extra work approved on that same link. Both sides keep a sealed PDF of each signed version.
 
-[Try YesDoc](https://yesdoc.app/) · [How it works](docs/product.md) · [Hosting](docs/hosting.md) · [Pilot operations and recovery](docs/launch-checks.md)
+[How YesDoc works](docs/product.md) · [Try the free example](https://yesdoc.app/contractors#try) · [Signing and verification](https://yesdoc.app/trust) · [Pricing](https://yesdoc.app/pricing)
+
+## Free pilot on yesdoc.app
+
+Dayshift Studio runs [YesDoc](https://yesdoc.app/) for contractors, photographers and other service businesses. [Join the free pilot](https://yesdoc.app/pilot) to send agreements. Clients sign free. No card is required and there are no automatic charges. Choosing a proposed plan records interest without starting a subscription.
+
+**Collect payment as usual.** Set a payment schedule or issue invoices for signed work without a priced schedule. Record payments and refunds after they happen elsewhere. When you record a deposit, the client sees a receipt and the balance. YesDoc does not process payments.
 
 ## How it works
 
-1. **Live before signing.** A document is a list of parts: text, priced lines, questions, fields and statements to tick. The reader picks options, changes allowed quantities, answers and fills in right where the document asks, and sees the total change. They can only change what the sender allows.
-   When the sender revises, the page tells the reader what changed since they last looked and flags those spots. The same link serves the document as data (`/d/<id>/doc.json`) for the reader's own AI.
-2. **Freeze before signing.** Tapping Sign locks the picks. The server works out the totals itself and freezes version N, with a fingerprint.
-3. **Sign the PDF, not the web page.** Version N is drawn as a PDF, and that PDF is what the signer sees and signs.
-4. **Confirm and sign.** A one-time signing code is tied to the version under review. A signer can choose to remember their confirmed email on a personal browser for 30 days. An eligible returning signer can sign without another code. They still review and sign the current version. An outdated signing page cannot authorize a newer version.
-5. **Keep a sealed copy.** YesDoc seals the completed PDF with a signing certificate. Uploaded forms include signatures and entered values in the marked locations. A business can also record pages already signed in ink. That certificate identifies who recorded the paper signing.
-6. **Approve changes separately.** After signing, the business proposes a change order on the same link. The existing agreement stands until everyone required signs the change. Each signed version keeps its own sealed PDF.
-7. **Record a payment.** The business can issue an invoice and record money received elsewhere. The client sees the receipt and remaining balance on the agreement. The public demo simulates the payment.
-8. **Written from ChatGPT or Claude.** The business's assistant connects at `/mcp` (Model Context Protocol): with accounts on, by signing in and pressing Allow; otherwise with `YESDOC_CONNECTOR_KEY`. It can check and propose documents, revisions and change orders, and read where each one stands. It sends only when its person says so: a person presses Send on a proposal, or tells their assistant to, and `send_document` then sends it once the assistant has read back who it goes to and what it comes to (the first send from an account confirms its email on the page).
-9. **Logged and checkable.** Every step is a line in a hash-chained log. The log head is printed on each signature page. A public check page hashes a PDF in your browser.
+1. **Review the choices.** An agreement can include options, quantities, prices, questions, fields and required acknowledgements. The client sees the total update as they choose. Revisions flag what changed. The shared record is also available as JSON at `/d/<id>/doc.json`.
+2. **Freeze the version.** The server calculates the total, locks the answers and gives the version a fingerprint. The signer reviews the PDF for that version.
+3. **Confirm and sign.** The signing code applies to the version under review. A signer can let a personal browser remember their email confirmation for up to 30 days. Even on that browser, each version needs its own review and signature.
+4. **Seal the copy.** YesDoc seals the completed PDF with a signing certificate. Uploaded forms include signatures and values in the marked locations. Each log entry includes the previous entry’s fingerprint. The certificate records the log fingerprint just before signing.
+5. **Approve changes separately.** The existing agreement stands until everyone required signs the change order. The original PDF stays available and the new signed version gets its own PDF.
 
-## What yesdoc says, and what it does not
+## What the record shows
 
+- Anyone with the agreement link can read the shared record, including payment details. Check recipients before sending. See [privacy](https://yesdoc.app/privacy).
 - The seal makes a file **tamper-evident**. A PDF reader may show an unknown issuer even if the file is intact. See the [cloud signing settings](apps/cloud/README.md) for certificate options.
-- An emailed code shows the signer could open that inbox. It does not prove who they are.
-- yesdoc does not say a document is "legally binding". That depends on where you are and what you are signing. Some documents, such as wills and land transfers, usually need ink.
-- The log holds email and network addresses. If you host yesdoc, that is personal data and you are responsible for it.
+- An emailed code shows access to an inbox. It does not independently establish identity.
+- Requirements for signing vary by document and location. Check any special requirements before sending. See the [terms of use](https://yesdoc.app/terms).
+- If you host YesDoc, you are responsible for personal data in the log, including email and network addresses.
 
 ## Layout
+
+For developers, see [self-hosting](docs/hosting.md) and [release and recovery checks](docs/launch-checks.md).
 
 | Path | What | Licence |
 | --- | --- | --- |
@@ -32,7 +36,7 @@ Send your client a quote, proposal or booking as one link. They can choose optio
 | `packages/schema` | The parts a document is made of, as a JSON schema, and a checker with plain errors | MIT |
 | `packages/verify` | Checks a sealed PDF in the browser | MIT |
 | `packages/yesdoc` | CLI and SDK to check, send and read agreements (`npx yesdoc`) | MIT |
-| `apps/demo` | A small plain-HTML host: the business side, the signer's link and the check page | AGPL-3.0-only |
+| `apps/demo` | Web application for sending, signing and checking agreements | AGPL-3.0-only |
 | `apps/cloud` | Stateless Convex + Vercel deployment with configurable signing providers | AGPL-3.0-only |
 
 ## Develop
@@ -49,17 +53,19 @@ The PDF tests use Poppler tools including `pdfsig` and `pdftotext`. For browser 
 
 The seal key is made on first use at `~/.yesdoc/seal.pem`, outside the repo. Set `YESDOC_HOME` to keep it somewhere else.
 
-## Try it
+## Try it locally
+
+The following settings apply to your own installation. Use fictional data and an isolated host with no live mail settings.
 
 ```sh
 YESDOC_DEMO_SHOW_CODE=1 YESDOC_OPEN_SEND=1 npm run demo
 ```
 
-Open [the local homepage](http://localhost:8787) and select **Preview contract** to explore the simulation. To rehearse a signing, choose **Send yourself one**. Use fictional details and an isolated host with no live mail settings. Download the signed PDF and open it on [the local check page](http://localhost:8787/check).
+Open [the local homepage](http://localhost:8787) and select **Preview contract** to explore the simulation. To rehearse a signing, choose **Send yourself one**. Download the signed PDF and open it on [the local check page](http://localhost:8787/check).
 
 To try the sender's side, open [Start an agreement](http://localhost:8787/business/build) and sign in with the local business key. Use **Write a proposal** to enter sample client details and pricing, **Upload a PDF** to place fields, or **Open the sample** to preview a listing proposal. With the drafting assistant configured, **Describe the job** replaces the proposal form on this screen.
 
-Demo mode shows codes on screen, and says on every page and signature page that it proves nothing. With a mailer set (below), codes and the signer's link go out by email instead, and the server refuses to start with neither.
+Local demo mode shows codes on screen and labels signatures as demonstrations. With a mailer configured, the server sends codes and links by email instead. It requires a mailer or explicit demo mode.
 
 | Setting | Meaning |
 | --- | --- |
@@ -79,13 +85,19 @@ Keep the business key and private agreement links out of support tickets. Anyone
 
 ## What happens next, after signing
 
-A `schedule` part is a promise with dates. Once the document is signed, the link says where each step stands and which one is next: "Next: Balance, $2,660.00, due 2027-05-29 (in 179 days)."
+A `schedule` part lists payment dates or other milestones. Once the agreement is signed, both sides can see what is due next.
 
 - `service.obligations(docId)` derives current balances from the signed terms, dates, payments and refunds. The signed PDF stays as issued.
 - A payment credits the named step. With a deposit plus a remaining balance, a fully paid deposit carries forward and the balance absorbs an approved price change. With explicit percentage installments such as 30/70, the new price is split by those percentages and the earlier payment is credited. A refund can reopen a balance.
 - Any other step (a delivery, a walkthrough) is done when the business says so: `markStep` writes `step.done` to the log, the reader is emailed, and `reopenStep` takes it back.
 - Both pages show the list, and `doc.json` carries it as `schedule`, so either side's assistant can answer "what is due next?".
-- Not yet: reminders sent on their own as a date comes up.
+- The sender can email a reminder to eligible signers. A payment due date does not trigger an automatic reminder.
+
+## Optional assistant connections
+
+The business connector uses the Model Context Protocol at `/mcp`. With accounts enabled, sign in and approve the connection. A separate installation can configure `YESDOC_CONNECTOR_KEY` instead.
+
+A connected assistant can check a draft, propose revisions or change orders and read status. A person can press **Send** on the review page. Where `send_document` is available, the assistant must read back the total and the signer, sender and CC addresses. It needs explicit approval before sending. An unconfirmed account completes its first send on the page. See the [hosted agent guide](https://yesdoc.app/agents.md).
 
 ## The reader's own assistant
 

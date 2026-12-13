@@ -2,7 +2,7 @@
 import { html, Html } from "./html.ts";
 import { pilotHref, shareImage, siteAsset as asset, siteFooter, siteHeader } from "./navigation.ts";
 import { homeExamples } from "./home-examples.ts";
-import { pilotContent, type PilotScreen } from "./pilot.ts";
+import { PILOT_LIMIT, pilotContent, type PilotScreen } from "./pilot.ts";
 export type SiteFacts = {
   publicUrl: string;
   supportEmail?: string;
@@ -272,6 +272,10 @@ function signingQuestions(demo: boolean) {
     <details><summary>Can the price change after signing?</summary>
       <p>You can propose a new price on the same link. The original terms stand until all required signers have signed the change order. The demo uses initials to illustrate that decision.</p>
     </details>
+    <details><summary>How do payments work?</summary>
+      <p>Keep using your usual payment method. YesDoc does not process payments. After you receive a deposit, record it on the agreement. Your client sees a receipt and the remaining balance.</p>
+      <p>Set a payment schedule with the deposit and balance due dates. For signed work without a priced schedule, you can issue invoices against the agreed total. <a href="/trust#payments">See what a receipt confirms</a>.</p>
+    </details>
     <details><summary>What do both sides keep?</summary>
       <p>Each signed version has a downloadable, sealed PDF with a signing certificate. <a href="/trust">See what the signing record contains</a>.</p>
     </details>`;
@@ -295,14 +299,20 @@ const plans = [
 
 function pricingPage({ pilot, demo }: SiteFacts) {
   return html`<section class="pricing" aria-labelledby="price-title">
-    <h1 id="price-title">Pricing</h1>
-    <p class="lead">${pilot ? html`<a href="/pilot">Join the free pilot</a> to send agreements with YesDoc. ` : ""}Clients sign for free.</p>
-    <p class="priceCaption">Planned monthly prices in Canadian dollars</p>
+    ${pilot ? html`<h1 id="price-title">Free during the pilot.</h1>
+    <p class="lead">Send quotes and PDFs for signature, get changes approved and record deposits. Clients sign for free.</p>
+    <a class="action" href="/pilot">Join the free pilot ${arrow}</a>
+    <p class="pilotTerms">No credit card and no automatic charges.</p>`
+      : html`<h1 id="price-title">Pricing</h1><p class="lead">Clients sign for free.</p>`}
+  </section>
+  <section class="futurePlans" aria-labelledby="planned-prices">
+    <h2 id="planned-prices">Planned monthly prices <span>in Canadian dollars</span></h2>
+    ${pilot ? html`<p class="priceCaption">Choosing Solo or Business tells us which plan interests you. It doesn’t start a subscription.</p>` : ""}
     <div class="priceGrid">
     ${plans.map(
       ({ name, price, audience, features }) => html`
       <article class="plan ${name === "Solo" ? "solo" : ""}">
-        <h2>${name}</h2><p>${audience}</p>
+        <h3>${name}</h3><p>${audience}</p>
         <div class="rate"><strong>$${price}</strong> CAD / month</div>
         <ul>${features.map((feature) => html`<li>${feature}</li>`)}</ul>
         ${
@@ -315,13 +325,15 @@ function pricingPage({ pilot, demo }: SiteFacts) {
       </article>`,
     )}
     </div>
-    <p class="previewNote">${pilot ? "The pilot gives you access to YesDoc as it works today. The plans above show what’s coming." : "Trying a sample won’t start a subscription."} No credit card required.</p>
   </section>
   <section class="priceFaq" aria-labelledby="price-faq-title">
     <div><h2 id="price-faq-title">How it works</h2><p>Have a different question? <a href="/support">Contact YesDoc support</a>.</p></div>
     <div class="questions">
-      <details open><summary>What counts as one agreement?</summary><p>Under these plans, a new agreement counts once when you send it. Two signers, a revised price and a change order on the same link still count as one agreement.</p></details>
-      <details><summary>Are deposits processed by YesDoc?</summary><p>You collect payment the way you do today. Record the deposit on the agreement so your client can see what’s paid and what’s left.</p></details>
+      ${pilot ? html`<details open><summary>Who can join the pilot?</summary>
+        <p>We’re starting with ${PILOT_LIMIT} businesses that send quotes, proposals or bookings. Once the group is full, you can join the waitlist and start a draft.</p>
+        <p>We’ll ask how your first agreement went. You decide whether to sign up for a paid plan later.</p>
+      </details>` : ""}
+      <details><summary>What counts as one agreement?</summary><p>Under the proposed plans, a new agreement counts once when you send it. Two signers, a revised price and a change order on the same link still count as one agreement.</p></details>
       ${signingQuestions(demo)}
     </div>
   </section>`;
@@ -360,7 +372,7 @@ function mainPage(facts: SiteFacts, path: string, heading: Html, lead: string, f
          <div class="cardSlot"><iframe sandbox="allow-scripts" height="1" title="Interactive YesDoc contract example"></iframe></div>
          <div class="tourNext" hidden><span>Next in demo</span><button type="button">See next update</button></div>
          <div class="tourNext tourEnd" hidden><span>Demo complete</span>${facts.pilot ? html`<a href="${pilotHref(path)}">Join the free pilot ${arrow}</a>` : html`<a href="/business/build">Create your own ${arrow}</a>`}</div>
-         <small>Demo only. No email, payment or real signature. &nbsp;<button data-do="restart">Start over</button></small>
+         <small>This sample simulates signing and payment. No emails are sent. &nbsp;<button data-do="restart">Start over</button></small>
        </div>
      </div>
    </div>
@@ -370,7 +382,7 @@ function mainPage(facts: SiteFacts, path: string, heading: Html, lead: string, f
      <div class="intro">
        <h2 class="promise" id="benefit">Less back and forth.<br>More <span class="under">yes.<svg viewBox="0 0 335 22" preserveAspectRatio="none" aria-hidden="true"><path fill="#ffdf42" d="M4 12Q124 -6 309 5L332 10Q338 12 331 14Q176 9 6 21L0 20Z"/></svg></span></h2>
        <p class="lead">Your client picks a package, sees the total and signs. All on one page.</p>
-       <p class="note">Record a deposit or get a price change approved on the same link. Both sides keep a sealed PDF of every signed version.</p>
+       <p class="note">Record the deposit you received. If the work changes, get the new price signed on the same link. Both sides keep a sealed PDF of every signed version.</p>
        <div class="proofLinks">
          <a href="/static/sample.pdf" target="_blank" rel="noopener">View signed sample <span>(PDF)</span>
            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m3 13 10-10M4 3h9v9"/></svg></a>
@@ -409,7 +421,9 @@ export function sitePage(facts: SiteFacts, path = "/", signup?: PilotScreen): st
   const pricing = path === "/pricing";
   const script = path === "/ai" ? "site.js" : detail || pricing || signup ? null : "home.js";
   const heading = path === "/" ? html`From a sentence<br>to a signed contract.` : html`${title}`;
-  const description = pricing || signup ? lead : lead + " Both sides keep a sealed PDF.";
+  const description = pricing && facts.pilot
+    ? "Join the free pilot to send agreements and track deposits. Compare proposed monthly plans in Canadian dollars. No card or automatic charges."
+    : pricing || signup ? lead : lead + " Both sides keep a sealed PDF.";
   const host = new URL(facts.publicUrl).host;
   function content(): Html {
     if (signup) return pilotContent(signup);
