@@ -69,6 +69,10 @@ test("a new sender can verify their email, start drafting and send a sample only
     const entry = page.getByRole("button", { name: /Describe the job/ });
     assert.ok(await entry.isVisible());
     assert.ok(await page.getByRole("main").getByRole("link", { name: /Upload a PDF/ }).isVisible());
+    const quote = page.getByRole("main").getByRole("link", { name: /Quote a job/ });
+    assert.equal(await quote.getAttribute("href"), "/business/trades");
+    const bounds = await quote.boundingBox();
+    assert.ok(bounds && bounds.y + bounds.height <= 830, "the quote starter is available without scrolling");
     await page.goto(base + "/business");
     assert.ok(await entry.isVisible());
     await page.getByText("Use your AI assistant", { exact: true }).click();

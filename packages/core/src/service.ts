@@ -419,7 +419,7 @@ export class SigningService {
   /** The business sends a new document. A host resuming a send may supply its own
    * unguessable document id. An existing log at that id causes LogConflict. */
   async create(input: DocInput | DraftInput, note?: string, docId = randomBytes(16).toString("base64url"), onPaper = false): Promise<{ docId: string; rev: number }> {
-    const draft = await this.keepDraft(docId, input, onPaper);
+    const draft = await this.keepDraft(docId, input, { onPaper });
     const line = nextLine(docId, undefined, { kind: "sent", data: withActor({ rev: 1, draft, ...(note ? { note } : {}) }), at: this.now() });
     await this.store.appendEvent(docId, line, line.prev);
     return { docId, rev: 1 };
@@ -434,7 +434,7 @@ export class SigningService {
     checkBaseRevision(state, expectedRev);
     if (state.status === "signed")
       throw new YesdocError("signed", "This document is signed. A change after signing is a change order: propose one instead.");
-    const draft = await this.keepDraft(docId, input);
+    const draft = await this.keepDraft(docId, input, { revising: state });
     if (draft === state.draft) throw new YesdocError("unchanged", "This revision is the same as the one in force.");
     if (state.change && draft === state.signed?.draft)
       throw new YesdocError("unchanged", "This is the same as the signed agreement. Withdraw the change order instead.");
@@ -459,7 +459,7 @@ export class SigningService {
     checkBaseRevision(state, expectedRev);
     if (!state.signed) throw new YesdocError("not_signed", "This document is not signed yet. Revise it instead.");
     if (state.change) throw new YesdocError("change_open", `Change order ${state.change.k} is still waiting. Revise it or withdraw it first.`);
-    const draft = await this.keepDraft(docId, input);
+    const draft = await this.keepDraft(docId, input, { revising: state });
     if (draft === state.signed.draft) throw new YesdocError("unchanged", "This is the same as the signed agreement.");
     const k = state.changes + 1;
     const rev = state.lastRev + 1;
@@ -609,12 +609,22 @@ export class SigningService {
     return this.scheduleFor(await this.state(docId));
   }
 
-  private async scheduleFor(state: DocState): Promise<Obligations | undefined> {
+  /** Use the same signed version for amounts and dates, even during a change.
+   * The list already has the state. Avoid replaying its log for each field. */
+  async signedTerms(state: DocState) {
+    if (!state.signed) return undefined;
+    const frozen = await this.frozen(state.docId, state.signed.n, state.signed.fingerprint);
+    const due = await this.scheduleFor(state, frozen);
+    return { frozen, due };
+  }
+
+  private async scheduleFor(state: DocState, signed?: FrozenDoc): Promise<Obligations | undefined> {
     const { docId } = state;
     if (!state.signed) return undefined;
-    const doc = await this.revision(docId, state.signed.rev);
+    if (signed && !signed.parts.some(part => part.kind === "schedule" || part.kind === "term")) return undefined;
+    const doc = await this.readDoc(state.signed.draft);
     if (!doc.parts.some((part) => part.kind === "schedule" || part.kind === "term")) return undefined;
-    const frozen = await this.version(docId, state.signed.n);
+    const frozen = signed ?? await this.version(docId, state.signed.n);
     const kept = new Set(frozen.parts.map((part) => part.id));
     // Dates counted from signing count from the first signature: a change order does not move them.
     const first = state.nodes.find((node) => node.kind === "signed")?.at ?? state.signed.at;
@@ -630,6 +640,16 @@ export class SigningService {
     });
   }
 
+  /** Web forms carry the head they were reviewed against. Check the same
+   * snapshot that append will compare atomically, including on retries.
+   * A refreshed form can intentionally record another equal amount. */
+  private async billingState(docId: string, expectedHead?: string) {
+    const state = await this.state(docId);
+    if (expectedHead !== undefined && expectedHead !== state.head.hash)
+      throw new LogConflict(docId, expectedHead, state.head.hash);
+    return state;
+  }
+
   /** Money on a step of the signed schedule. The business records money that
    * came outside the payment processor (an e-Transfer, a cheque, cash, or a
    * deposit held in trust); `source: "stripe"` is for the processor's own
@@ -640,8 +660,9 @@ export class SigningService {
     docId: string,
     stepId: string,
     input: { amountCents?: number; method: PaymentMethod; paidOn?: string; reference?: string; note?: string; heldBy?: string; source?: "recorded" | "stripe" },
+    expectedHead?: string,
   ): Promise<{ p: number; sealed: string; leftCents: number; settled: boolean }> {
-    const state = await this.state(docId);
+    const state = await this.billingState(docId, expectedHead);
     if (!state.signed) throw new YesdocError("not_signed", "This agreement is not signed yet. Payments are recorded on a signed schedule.");
     const due = await this.scheduleFor(state);
     const step = due?.steps.find((one) => one.id === stepId);
@@ -710,8 +731,8 @@ export class SigningService {
 
   /** Money given back on a step: by the business, outside the payment
    * processor, or confirmed by it. It can't be more than was paid on it. */
-  async refundStep(docId: string, stepId: string, input: { amountCents: number; method: PaymentMethod; paidOn?: string; reference?: string; note?: string; source?: "recorded" | "stripe" }): Promise<{ p: number }> {
-    const state = await this.state(docId);
+  async refundStep(docId: string, stepId: string, input: { amountCents: number; method: PaymentMethod; paidOn?: string; reference?: string; note?: string; source?: "recorded" | "stripe" }, expectedHead?: string): Promise<{ p: number }> {
+    const state = await this.billingState(docId, expectedHead);
     const step = (await this.scheduleFor(state))?.steps.find((one) => one.id === stepId);
     if (!step || step.cents === undefined) throw new YesdocError("not_found", `The signed agreement has no payment step "${stepId}".`);
     if (!PAYMENT_METHODS.includes(input.method)) throw new YesdocError("bad_method", `Say how it was given back: one of ${PAYMENT_METHODS.join(", ")}.`);
@@ -802,8 +823,8 @@ export class SigningService {
    * own sealed PDF; the signed version is not touched. With priced lines,
    * the invoices together can't pass the signed total. Only the host can
    * supply the authenticated owner. Older integrations may omit it. */
-  async invoice(docId: string, input: { amountCents: number; due?: string; note?: string; owner?: string }): Promise<{ i: number; number?: string; sealed: string }> {
-    const state = await this.state(docId);
+  async invoice(docId: string, input: { amountCents: number; due?: string; note?: string; owner?: string }, expectedHead?: string): Promise<{ i: number; number?: string; sealed: string }> {
+    const state = await this.billingState(docId, expectedHead);
     if (!state.signed) throw new YesdocError("not_signed", "This document is not signed yet. An invoice goes out under a signed agreement.");
     const amountCents = cents(input?.amountCents, "The invoice amount");
     const due = input.due === undefined || input.due === "" ? undefined : input.due;
@@ -845,8 +866,8 @@ export class SigningService {
   }
 
   /** The business takes back an invoice nothing was paid on. Its PDF stays in the log. */
-  async voidInvoice(docId: string, i: number, note: string): Promise<void> {
-    const state = await this.state(docId);
+  async voidInvoice(docId: string, i: number, note: string, expectedHead?: string): Promise<void> {
+    const state = await this.billingState(docId, expectedHead);
     const invoice = this.open(state, i);
     if (invoice.paidCents > 0) throw new YesdocError("paid", `A payment is recorded on invoice ${invoice.number ?? i}, so it can't be voided.`);
     const why = oneLine(note);
@@ -857,8 +878,8 @@ export class SigningService {
   /** The business records a payment on an invoice: by default all that is
    * still owing on it. No money moves here; this is the business saying it
    * was paid, with a sealed receipt for both sides. */
-  async recordPayment(docId: string, i: number, input: { amountCents?: number; note?: string } = {}) {
-    const state = await this.state(docId);
+  async recordPayment(docId: string, i: number, input: { amountCents?: number; note?: string } = {}, expectedHead?: string) {
+    const state = await this.billingState(docId, expectedHead);
     const invoice = this.open(state, i);
     const owing = invoice.amountCents - invoice.paidCents;
     if (owing === 0) throw new YesdocError("paid", `Invoice ${invoice.number ?? i} is already paid in full.`);
@@ -979,7 +1000,7 @@ export class SigningService {
     if (todo.length) throw new YesdocError("unanswered", todo[0]!.problem, { todo });
     // A change order's own pages say what it changes, so the signature covers that too.
     const order = state.change && state.signed ? await this.changeOrder(docId) : undefined;
-    const previous = order && await this.version(docId, order.since);
+    const previous = order && await this.checkChangeCurrency(state, doc.currency);
     const change = order && previous && {
       k: order.k,
       since: order.since,
@@ -994,7 +1015,7 @@ export class SigningService {
     let n = state.lastN + 1;
     while (await this.store.getVersion(docId, n)) n++;
     const { frozen, fingerprint: print } = picked(() => freezeDoc(doc, answers, n, change, state.stepPayments));
-    await this.checkPaymentHistory(state, frozen);
+    this.checkPaidSteps(state, frozen);
     // A form is signed on its own pages: bake any sender-filled text/checkmarks into the frozen version PDF.
     const pdf = frozen.form
       ? frozen.form.fills?.length
@@ -1017,11 +1038,8 @@ export class SigningService {
   async requestCode(docId: string, n: number, signerId?: string): Promise<CodeRequest> {
     const state = await this.state(docId);
     const version = this.waiting(state, n);
-    const frozen = await this.frozen(docId, version.n, version.fingerprint);
-    if (frozen.form?.signedOnPaper) throw new YesdocError("in_person", "This agreement was signed in person. There is nothing to sign here.");
     const now = this.now();
-    if (isExpired(frozen, now))
-      throw new YesdocError("expired", "This agreement has expired and can no longer be signed. Ask the sender for a new version.");
+    const frozen = await this.versionToSign(state, version, now);
     checkStoredFormText(frozen.form, version.signatures);
     const ready = readyToSign(frozen.signers, version);
     const signer = signerId
@@ -1088,10 +1106,7 @@ export class SigningService {
     if (!version || state.status !== "frozen") throw new YesdocError("not_frozen", "Tap Sign first, so there is a version to sign.");
 
     const now = this.now();
-    const frozen = await this.frozen(docId, version.n, version.fingerprint);
-    if (frozen.form?.signedOnPaper) throw new YesdocError("in_person", "This agreement was signed in person. There is nothing to sign here.");
-    if (isExpired(frozen, now))
-      throw new YesdocError("expired", "This agreement has expired and can no longer be signed. Ask the sender for a new version.");
+    const frozen = await this.versionToSign(state, version, now);
     // Validate signer-filled form fields before consuming the one-time code so a missing required field never burns the code.
     checkStoredFormText(frozen.form, version.signatures);
     const expectedSignerId = state.codeFor[input.challengeId] ?? frozen.signers[0]?.id;
@@ -1157,10 +1172,7 @@ export class SigningService {
     if (!email || Number.isNaN(at.getTime()) || typeof confirmed.challenge !== "string" || typeof confirmed.doc !== "string")
       throw new YesdocError("not_confirmed", "Your email needs confirming with a code first.");
     const now = this.now();
-    const frozen = await this.frozen(docId, version.n, version.fingerprint);
-    if (frozen.form?.signedOnPaper) throw new YesdocError("in_person", "This agreement was signed in person. There is nothing to sign here.");
-    if (isExpired(frozen, now))
-      throw new YesdocError("expired", "This agreement has expired and can no longer be signed. Ask the sender for a new version.");
+    const frozen = await this.versionToSign(state, version, now);
     const ready = readyToSign(frozen.signers, version);
     const pending = ready.filter((one) => one.email.trim().toLowerCase() === email);
     const signer = input.signerId ? pending.find((one) => one.id === input.signerId) : pending.length === 1 ? pending[0] : undefined;
@@ -1401,9 +1413,20 @@ export class SigningService {
     return doc;
   }
 
-  private async keepDraft(docId: string, input: DocInput | DraftInput, onPaper = false): Promise<string> {
-    const doc = await this.checkedDraft(docId, input, onPaper);
+  private async keepDraft(docId: string, input: DocInput | DraftInput, options: { onPaper?: boolean; revising?: DocState }): Promise<string> {
+    const doc = await this.checkedDraft(docId, input, options.onPaper);
+    if (options.revising) await this.checkChangeCurrency(options.revising, doc.currency);
     return this.store.putBlob(new TextEncoder().encode(canonical(doc)));
+  }
+
+  // Signed price comparisons and credits use one currency for the whole job.
+  // Older releases could propose or freeze a currency change before invoicing.
+  async checkChangeCurrency(state: DocState, currency: string) {
+    if (!state.signed) return undefined;
+    const prior = await this.frozen(state.docId, state.signed.n, state.signed.fingerprint);
+    if (prior.currency !== currency)
+      throw new YesdocError("paid_currency", `Keep the signed agreement in ${prior.currency}. Use a separate agreement for a different currency.`);
+    return prior;
   }
 
   private async readDoc(sha: string): Promise<Doc> {
@@ -1489,15 +1512,19 @@ export class SigningService {
     return state.version;
   }
 
+  private async versionToSign(state: DocState, version: NonNullable<DocState["version"]>, now: Date) {
+    const frozen = await this.frozen(state.docId, version.n, version.fingerprint);
+    if (frozen.form?.signedOnPaper) throw new YesdocError("in_person", "This agreement was signed in person. There is nothing to sign here.");
+    if (isExpired(frozen, now))
+      throw new YesdocError("expired", "This agreement has expired and can no longer be signed. Ask the sender for a new version.");
+    await this.checkChangeCurrency(state, frozen.currency);
+    return frozen;
+  }
+
   // A payment can arrive between review and the final signature. The original
   // agreement remains payable until the change has actually been signed.
-  private async checkPaymentHistory(state: DocState, frozen: FrozenDoc) {
-    const { docId } = state;
-    const { change } = frozen;
-    if (change && (state.stepPayments.length || state.invoices.length)) {
-      const prior = await this.version(docId, change.since);
-      if (prior.currency !== frozen.currency)
-        throw new YesdocError("paid_currency", "Keep the currency of the original payments and invoices.");
+  private checkPaidSteps(state: DocState, frozen: FrozenDoc) {
+    if (frozen.change && state.stepPayments.length) {
       const ids = new Set(frozen.parts.flatMap(part => part.kind === "schedule" ? part.steps.filter(s => s.cents !== undefined).map(s => s.id) : []));
       if (state.stepPayments.some(p => !ids.has(p.step)))
         throw new YesdocError("paid_step", "Keep each payment step with a receipt on the revised agreement.");
@@ -1515,7 +1542,7 @@ export class SigningService {
     now: Date,
   ): Promise<{ n: number; sealed: string; waiting: { id: string; name: string }[]; nextUp: { id: string; name: string; email: string }[]; signer: { id: string; email: string } }> {
     const docId = state.docId;
-    await this.checkPaymentHistory(state, frozen);
+    this.checkPaidSteps(state, frozen);
     const { typedName, mark, fields, proof } = sig;
     const shown = await this.blob(version.pdf);
     const shownPages = (await PDFDocument.load(shown, { updateMetadata: false })).getPageCount();

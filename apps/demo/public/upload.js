@@ -682,6 +682,20 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     wrap.append(input);
     return wrap;
   };
+  const expiryField = mkField("Offer expires (optional)", state.expiresLocal, (v) => { state.expiresLocal = v; }, { type: "datetime-local" });
+  const expiryInput = expiryField.querySelector("input");
+  const expiryError = el("p", "notice error", "Choose a future expiry date and time or clear the field.");
+  expiryError.hidden = true;
+  expiryError.setAttribute("role", "alert");
+  const showExpiryError = () => {
+    expiryError.hidden = false;
+    expiryInput.setAttribute("aria-invalid", "true");
+    expiryInput.focus();
+  };
+  expiryInput.addEventListener("input", () => {
+    expiryError.hidden = true;
+    expiryInput.removeAttribute("aria-invalid");
+  });
   detailsCard.append(
     mkField("Title", state.title, (v) => { state.title = v; }, { placeholder: "Listing agreement, 12 Elm St" }),
     mkField("From (your name or brokerage)", state.fromName, (v) => { state.fromName = v; }, { placeholder: "Northwind Realty" }),
@@ -689,7 +703,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
       textarea: true,
       placeholder: "Please review and sign where marked.",
     }),
-    mkField("Offer expires (optional)", state.expiresLocal, (v) => { state.expiresLocal = v; }, { type: "datetime-local" }),
+    expiryField, expiryError,
   );
   side.append(detailsCard);
 
@@ -846,13 +860,10 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
       }
     }
     let expiresAt = "";
+    if (!expiryInput.validity.valid) return showExpiryError();
     if (state.expiresLocal) {
       const parsed = new Date(state.expiresLocal);
-      if (Number.isNaN(parsed.getTime())) {
-        sendErr.textContent = "Enter a valid expiry date and time, or leave it blank.";
-        sendErr.hidden = false;
-        return;
-      }
+      if (!Number.isFinite(parsed.getTime()) || parsed.getTime() < Date.now()) return showExpiryError();
       expiresAt = parsed.toISOString();
     }
     if (pdfBusy()) {
@@ -912,11 +923,12 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        sendBtn.disabled = false;
+        sendBtn.textContent = sendLabel;
+        if (data.field === "expiresAt") return showExpiryError();
         const msg = Array.isArray(data.error) ? data.error.join(" ") : data.error;
         sendErr.textContent = msg || "Could not send this form. Check the details and try again.";
         sendErr.hidden = false;
-        sendBtn.disabled = false;
-        sendBtn.textContent = sendLabel;
         return;
       }
       location.assign(data.url || `/business/d/${data.docId}`);

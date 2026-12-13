@@ -1,9 +1,11 @@
 // Operator-only, no public analytics endpoint. Collapse each invitation series
 // into one document. Missing historical delivery evidence stays unknown.
-import { fingerprint, fold, sha256, type Doc, type FrozenDoc, type LogLine, type Store } from "@yesdoc/core";
+import { fingerprint, fold, sha256, SqliteStore, type Doc, type FrozenDoc, type LogLine, type Store } from "@yesdoc/core";
 import { verifyPdf } from "@yesdoc/verify";
 import type { DocIndex } from "@yesdoc/demo/src/docs.ts";
-import { OWNER } from "@yesdoc/demo/src/accounts.ts";
+import { normalEmail, OWNER } from "@yesdoc/demo/src/accounts.ts";
+import { pilotEntries } from "@yesdoc/demo/src/pilot.ts";
+import { ConvexStore } from "./convex-store.ts";
 
 const windowMs = 30 * 86_400_000;
 
@@ -71,13 +73,57 @@ export async function verifyArchive(store: Store, id: string, lines: LogLine[]) 
   return { versions, sealed };
 }
 
+// Only inspect first-group accounts without an indexed job. Prefer the
+// latest waiting review over a draft, which can be empty or dismissed.
+function beforeFirstJob(store: Store) {
+  if (store instanceof ConvexStore) {
+    const proposals = store.proposals();
+    const drafts = store.drafts();
+    return async (owner: string, joined: number) => {
+      const [latest] = await proposals.waiting(1, owner);
+      if (latest && Date.parse(latest.at) >= joined) return "review";
+      // The Convex count uses a strict cutoff. Include the signup millisecond.
+      if (await drafts.countSince(owner, new Date(joined - 1).toISOString())) return "draft";
+    };
+  }
+  if (!(store instanceof SqliteStore)) return;
+  // The regular SQLite adapters initialize their tables. Keep this path
+  // read-only and report unavailable on archives predating either index.
+  for (const table of ["host_drafts", "host_proposals"])
+    if (!store.db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === "owner")) return;
+  const review = store.db.prepare("SELECT 1 FROM host_proposals WHERE owner = ? AND status = 'waiting' AND created_at >= ? LIMIT 1");
+  const draft = store.db.prepare("SELECT 1 FROM host_drafts WHERE owner = ? AND created_at >= ? LIMIT 1");
+  return async (owner: string, joined: number) => {
+    const since = new Date(joined).toISOString();
+    if (review.get(owner, since)) return "review";
+    if (draft.get(owner, since)) return "draft";
+  };
+}
+
+function externalSignature(signed: FrozenDoc) {
+  const sender = normalEmail(signed.from.email ?? "");
+  return !signed.form?.signedOnPaper && Boolean(sender) && signed.signers.some((person) => normalEmail(person.email) !== sender);
+}
+
 export async function launchReport(store: Store, docs: DocIndex, now: number, restore = false) {
   const ids = [...new Set(await docs.list(1001))];
   if (ids.length > 1000) throw Error("Pilot report size limit exceeded");
+  // Count first-group accounts, including those with no observed send.
+  // The register and delivery timestamps never leave this process.
+  const empty = { indexed: false, sends: 0, quick: false, frozen: false, code: false, signed: false, noInvite: false };
+  const pilots = new Map<string, typeof empty & { joined: number }>();
+  let waitlisted = 0;
+  for (const entry of await pilotEntries(store)) {
+    const joined = Date.parse(entry.at);
+    if (!Number.isFinite(joined) || joined > now) throw Error("Check clock and pilot dates");
+    if (entry.status === "waitlist") waitlisted++;
+    else pilots.set(entry.account, { joined, ...empty });
+  }
   const sends = new Map<string, number[]>();
   const audit = { versions: 0, sealed: 0 };
   const activity = {
     indexed: ids.length,
+    withoutDeliveryRecord: 0,
     externalInvites: 0,
     needsRetry: 0,
     signed: 0,
@@ -91,7 +137,12 @@ export async function launchReport(store: Store, docs: DocIndex, now: number, re
   };
   for (const id of ids) {
     const delivery = await docs.delivery(id);
-    if (!delivery && !restore) continue;
+    if (!delivery) activity.withoutDeliveryRecord++;
+    if (!delivery && !restore && !pilots.size) continue;
+    const owner = await docs.ownerOf(id);
+    const pilot = owner && owner !== OWNER ? pilots.get(owner) : undefined;
+    if (pilot) pilot.indexed = true;
+    if (!delivery && !restore && !pilot) continue;
     const lines = await store.readLog(id);
     if (restore) {
       const checked = await verifyArchive(store, id, lines);
@@ -100,11 +151,36 @@ export async function launchReport(store: Store, docs: DocIndex, now: number, re
     }
     const state = fold(id, lines);
     if (delivery?.rev === state.rev && delivery.failed.length && state.status !== "signed") activity.needsRetry++;
-    if (!delivery?.acceptedAt) continue;
+    if (!delivery?.acceptedAt) {
+      // A client can sign a manually shared link. Missing provider metadata
+      // cannot establish how it reached them. Require a new post-join job.
+      if (pilot && !pilot.noInvite && state.signed) {
+        const created = Date.parse(lines[0]!.at);
+        const signedAt = Date.parse(state.signed.at);
+        if (created >= pilot.joined && signedAt >= created && signedAt <= now &&
+            externalSignature(await version(store, id, state.signed.n, state.signed.fingerprint))) pilot.noInvite = true;
+      }
+      continue;
+    }
     const sent = Date.parse(delivery.acceptedAt);
     if (!Number.isFinite(sent) || sent > now) throw Error("Check clock and send dates");
     activity.externalInvites++;
-    const owner = await docs.ownerOf(id);
+    // acceptedAt is the first external provider acceptance per document.
+    // Retrying a send or requesting a change cannot count as a second job.
+    if (pilot && sent >= pilot.joined) {
+      pilot.sends++;
+      pilot.quick ||= sent - pilot.joined <= 5 * 60_000;
+      // Historical document milestones, including superseded versions.
+      // A code request is logged before dispatch, which can still fail.
+      for (const line of lines) {
+        if (line.kind !== "frozen" && line.kind !== "code.sent") continue;
+        const at = Date.parse(line.at);
+        if (at >= sent && at <= now) {
+          if (line.kind === "frozen") pilot.frozen = true;
+          else pilot.code = true;
+        }
+      }
+    }
     if (!owner || owner === OWNER) activity.unassignedInvites++;
     else {
       const values = sends.get(owner) ?? [];
@@ -118,6 +194,10 @@ export async function launchReport(store: Store, docs: DocIndex, now: number, re
     activity.signed++;
     if (delivery.returned) activity.returnedAfterSigning++;
     const signed = await version(store, id, state.signed.n, state.signed.fingerprint);
+    // A revision can replace the original external recipient with the sender.
+    const signedAt = Date.parse(state.signed.at);
+    if (pilot && sent >= pilot.joined && signedAt >= sent && signedAt <= now && externalSignature(signed))
+      pilot.signed = true;
     const doc = JSON.parse(new TextDecoder().decode(await verifiedBlob(store, state.signed.draft))) as Doc;
     const offered = new Set(doc.parts?.flatMap((p) => (p.kind === "lines" ? p.items.filter((i) => i.kind === "optional").map((i) => i.id) : [])));
     const shown = signed.parts.filter((p) => p.kind === "lines");
@@ -125,5 +205,27 @@ export async function launchReport(store: Store, docs: DocIndex, now: number, re
     if (shown.some((p) => p.lines.some((item) => offered.has(item.id)))) activity.selectedExtras++;
   }
   if (restore && (!ids.length || !audit.sealed)) throw Error("Recovery check requires a known sealed sample");
-  return { activity, retention: retention(sends, now), ...(restore ? { audit } : {}) };
+  const stage = beforeFirstJob(store);
+  let reviews = 0, drafts = 0;
+  if (stage) for (const [account, pilot] of pilots) {
+    if (pilot.indexed) continue;
+    const pending = await stage(account, pilot.joined);
+    if (pending === "review") reviews++;
+    else if (pending === "draft") drafts++;
+  }
+  const group = [...pilots.values()];
+  const pilotActivation = {
+    firstGroup: group.length,
+    waitlisted,
+    draftStartedOnly: stage ? drafts : null,
+    awaitingReviewOnly: stage ? reviews : null,
+    sent: group.filter((p) => p.sends > 0).length,
+    sentWithin5Minutes: group.filter((p) => p.quick).length,
+    reachedSigning: group.filter((p) => p.frozen).length,
+    requestedCode: group.filter((p) => p.code).length,
+    signed: group.filter((p) => p.signed).length,
+    signedWithoutRecordedInvite: group.filter((p) => p.noInvite).length,
+    sentAgain: group.filter((p) => p.sends > 1).length,
+  };
+  return { activity, pilotActivation, retention: retention(sends, now), ...(restore ? { audit } : {}) };
 }

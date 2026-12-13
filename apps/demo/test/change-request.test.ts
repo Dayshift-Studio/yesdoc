@@ -25,7 +25,8 @@ test("a signer can withdraw a change request, receive a decline on another, and 
   const mailer = memoryMailer();
   const from = "YesDoc <sign@example.com>";
   const businessKey = "local-only-change-test";
-  const now = () => new Date("2026-12-01T18:00:00Z");
+  let clock = Date.parse("2026-12-01T18:00:00Z");
+  const now = () => new Date(clock);
   const service = new SigningService({ store, sealKey: fileSealKey({ dir }), sender: mailCodeSender(mailer, { from }), now });
   const server = createServer((req, res) => void app(req, res));
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -139,6 +140,12 @@ test("a signer can withdraw a change request, receive a decline on another, and 
   const previous = await sign.locator('[name="challenge"]').inputValue();
   const resend = sign.getByRole("button", { name: "Send again" });
   const before = mailer.sent.length;
+  clock += 11 * 60_000;
+  await sign.getByRole("button", { name: "Sign", exact: true }).click();
+  await signer.getByText(/That code has expired/).waitFor();
+  assert.equal(await sign.locator('[name="agree"]').isChecked(), false);
+  assert.equal(await sign.getByLabel("Code", { exact: true }).isEditable(), false);
+  assert.equal(mailer.sent.length, before);
   await signer.route(link + "/code", (route: any) => route.abort());
   await resend.click();
   await sign.getByText(/Couldn’t confirm/).waitFor();
@@ -148,6 +155,9 @@ test("a signer can withdraw a change request, receive a decline on another, and 
   const requested = signer.waitForRequest(link + "/code");
   await resend.click();
   await sign.getByText("New code sent. Enter the latest code.").waitFor();
+  assert.equal(await signer.getByText(/That code has expired/).count(), 0);
+  assert.equal(await sign.locator('[name="agree"]').isChecked(), false);
+  await sign.locator('[name="agree"]').check();
   assert.deepEqual([...new URLSearchParams((await requested).postData()).keys()].sort(), ["n", "signer"]);
   assert.equal(mailer.sent.length, before + 1);
   assert.equal(await sign.getByLabel("Your full name").inputValue(), client.name);

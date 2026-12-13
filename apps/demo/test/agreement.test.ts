@@ -132,6 +132,16 @@ test("Form Studio confirms unassigned spots before sending and reuses only the l
   assert.doesNotMatch(status, /ready to send/i);
 
   const review = page.getByRole("button", { name: "Review and send", exact: true });
+  const expiry = page.getByLabel("Offer expires (optional)");
+  await expiry.fill("2020-01-01T10:30");
+  await review.click();
+  assert.equal(await page.getByRole("dialog").count(), 0);
+  assert.match(await page.getByRole("alert").filter({ hasText: /future/ }).innerText(), /future/);
+  assert.equal(await expiry.evaluate((el: HTMLInputElement) => document.activeElement === el), true);
+  assert.equal(sends(), 0);
+  assert.equal(mailer.sent.length, 0);
+  await expiry.fill("");
+  assert.deepEqual(await layout(), original);
   await review.click();
   const dialog = page.getByRole("dialog", { name: "Review before sending" });
   const summary = await dialog.innerText();

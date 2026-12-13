@@ -21,7 +21,7 @@
 import { inTurns } from "./in-turns.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { FORM_BYTES, changes, checkDoc, money, previewDoc, sayBuilt, spokenMoney, stepSays, ladderSays, refundSays, termSays, whenSays, YesdocError, PAYMENT_METHODS, type PaymentMethod, type Answers, type Doc, type DocInput, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
+import { FORM_BYTES, changes, checkDoc, money, previewDoc, sayBuilt, spokenMoney, stepSays, ladderSays, refundSays, termSays, whenSays, LogConflict, YesdocError, PAYMENT_METHODS, type PaymentMethod, type Answers, type Doc, type DocInput, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
 
 import { OWNER } from "./accounts.ts";
 import { assertPublicHost, fetchable, PullError } from "./brand-pull.ts";
@@ -63,6 +63,7 @@ export type ConnectorOptions = {
     step: string,
     how: "paid" | "refund",
     input: { amountCents?: number; method: PaymentMethod; paidOn?: string; reference?: string; note?: string; heldBy?: string },
+    expectedHead: string,
   ) => Promise<{ p: number; leftCents?: number; settled?: boolean; mailed: boolean; receipt?: string; standing: string }>;
   /** Reads what a person said into the standard parts it asks for. Without it, there is no add_from_words. */
   sketcher?: Sketcher;
@@ -358,12 +359,13 @@ const TOOLS = [
     name: "record_payment",
     title: "Record a payment on the agreement, on the person's word",
     description:
-      "Records money on one payment step of a signed agreement's schedule (the steps get_document lists under schedule, with their ids): an e-Transfer, cheque, cash or wire that came outside YesDoc, or a deposit held in trust by a brokerage or law firm. Only when the person you're working for tells you it arrived: read back the step, amount, how it came and the day, and call it once they say yes. By default it records all that is left on the step. The line on the agreement then reads paid (or held in trust), marked as recorded by the business, and the client is emailed a sealed receipt. `refund: true` records money given back instead. You never move money with this.",
+      "Records a payment received outside YesDoc, a deposit held in trust or a refund already given. No money moves. Call get_document first. Read back the signed schedule step, amount, method and date. Only on the person's explicit confirmation, submit once with that paymentRevision. Omitting the payment amount records the entire remaining step. The client can see the entry and may receive an email. If the outcome is unclear, check get_document for the entry. Never fetch a fresh revision to retry automatically.",
     inputSchema: {
       type: "object",
       properties: {
         documentId: { type: "string", description: "The agreement's id or link." },
         step: { type: "string", description: "The payment step's id, from get_document's schedule." },
+        paymentRevision: { type: "string", pattern: "^[a-f0-9]{64}$", description: "The paymentRevision from the get_document response the person reviewed." },
         amountCents: { type: "integer", minimum: 1, description: "In cents. Leave it out for all that is left on the step." },
         method: { type: "string", enum: [...PAYMENT_METHODS], description: '"e-transfer", "cheque", "cash", "wire", "card" (taken elsewhere), "trust" (held in trust; give heldBy), or "other".' },
         paidOn: { type: "string", description: "The day the money moved, YYYY-MM-DD. Today if left out." },
@@ -372,7 +374,7 @@ const TOOLS = [
         note: { type: "string", maxLength: 200, description: "A line for the client, if the person gave one." },
         refund: { type: "boolean", description: "Record money given back on the step instead (needs amountCents)." },
       },
-      required: ["documentId", "step", "method"],
+      required: ["documentId", "step", "method", "paymentRevision"],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
@@ -721,6 +723,7 @@ export function createConnector(options: ConnectorOptions) {
     await theirs(docId, owner);
     const { doc: current, state } = await service.doc(docId);
     if (state.rev !== from.revises!.baseRev) return refused("The agreement changed while this draft was being edited. Start a new draft from its current revision.");
+    await service.checkChangeCurrency(state, got.doc.currency);
     const changed = changes(current, got.doc);
     if (!changed.length) return refused("The draft is the same as the agreement in force. Change something first.");
     // After signing, a change is a change order. One already waiting is revised, like an agreement before signing.
@@ -1223,6 +1226,7 @@ export function createConnector(options: ConnectorOptions) {
         const { doc: current, state } = await service.doc(docId);
         const got = read(args.document, docId);
         if ("problems" in got) return fix(got.problems);
+        await service.checkChangeCurrency(state, got.doc.currency);
         const changed = changes(current, got.doc);
         if (!changed.length) return refused("This is the same as the document in force. Nothing to propose.");
         // After signing, a change is a change order. One already waiting is revised, like a document before signing.
@@ -1330,8 +1334,13 @@ export function createConnector(options: ConnectorOptions) {
         const id = idOf(args.documentId);
         await theirs(id, owner);
         if (!options.recordPayment) return refused("This install can't record payments from here. The person records them on the agreement's business page.");
+        if (typeof args.paymentRevision !== "string" || !/^[a-f0-9]{64}$/.test(args.paymentRevision))
+          return refused("Nothing recorded. Call get_document and review the latest payments with the person. Use its paymentRevision only after confirmation. Refresh your connector tools if that field is missing.");
         const method = String(args.method) as PaymentMethod;
         if (!PAYMENT_METHODS.includes(method)) return refused(`Say how it came: one of ${PAYMENT_METHODS.join(", ")}.`);
+        if (args.refund !== undefined && typeof args.refund !== "boolean") return refused("Use true for a refund or false for a payment.");
+        if (args.amountCents !== undefined && (!Number.isSafeInteger(args.amountCents) || Number(args.amountCents) < 1))
+          return refused("Give the amount as a positive whole number of cents.");
         const refund = args.refund === true;
         if (refund && typeof args.amountCents !== "number") return refused("A refund needs amountCents.");
         const text = (key: string) => (typeof args[key] === "string" && (args[key] as string).trim() ? { [key]: (args[key] as string).trim() } : {});
@@ -1343,13 +1352,15 @@ export function createConnector(options: ConnectorOptions) {
             ...text("reference"),
             ...text("note"),
             ...text("heldBy"),
-          });
+          }, args.paymentRevision);
           const page = `${publicUrl}/d/${id}`;
           return said(
             `${refund ? "Refund recorded" : "Recorded"}. ${done.standing}. ${done.mailed ? "The mail service accepted the notice." : "Email unconfirmed. Verify the recipient before sharing. Do not record this again."}${done.receipt ? ` Sealed receipt (${done.receipt}).` : ""} ${page}`,
             { documentId: id, step: args.step, ...done, page },
           );
         } catch (problem) {
+          if (problem instanceof LogConflict)
+            return refused("This attempt added no entry. An earlier attempt may have succeeded. Check get_document for the payment or refund and ask the person to confirm any separate entry. Never retry automatically.");
           if (problem instanceof YesdocError) return refused(problem.message);
           throw problem;
         }

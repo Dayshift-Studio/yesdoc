@@ -15,7 +15,7 @@ import test from "node:test";
 import { encodePng, decodePng } from "../src/png.ts";
 import type { Reading } from "../src/brand-read.ts";
 
-import { draftToDoc, fileSealKey, memoryMailer, mailCodeSender, sha256, SigningService, SqliteStore } from "@yesdoc/core";
+import { appendLog, canonical, draftToDoc, drawVersion, fileSealKey, freezeDoc, memoryMailer, mailCodeSender, sha256, SigningService, SqliteStore } from "@yesdoc/core";
 import { check } from "@yesdoc/schema";
 import { verifyPdf } from "@yesdoc/verify";
 
@@ -103,7 +103,12 @@ async function start(t: { after(fn: () => unknown): void }, options: { proposals
   };
   /** The last code emailed, read out of the email's text. */
   const lastCode = () => /^\s{4}(\d{6})$/m.exec(mailer.sent.findLast((mail) => mail.subject.includes("code") && !mail.subject.includes("YesDoc code"))!.text)![1]!;
-  return { base, get, post, signIn, mailer, service, store, clock, lastCode, appOptions };
+  const bill = async (action: string, fields: Record<string, string>) => {
+    const docPath = /^\/business\/d\/[\w-]+/.exec(action)![0];
+    const page = await (await get(docPath, "business")).text();
+    return post(action, { ...fields, billingHead: billingHead(page, action) }, "business");
+  };
+  return { base, get, post, bill, signIn, mailer, service, store, clock, lastCode, appOptions };
 }
 
 /** Where a press that leaves for the assistant goes: its own page, which moves on by itself (and is
@@ -316,6 +321,22 @@ test("the business sends and revises, the signer picks, signs and downloads", as
   const after = await (await get(`/business/d/${docId}`, "business")).text();
   assert.match(after, /Signed as &quot;Sam Rivera&quot; from 127\.0\.0\.1/);
   assert.match(after, /Signed for \$4,851\.00/);
+});
+
+test("an expired challenge cannot carry a signature across a revised agreement", async t => {
+  const { post, service, clock, lastCode } = await start(t);
+  const original = draftToDoc({ ...readDraft(sample()), id: "original" });
+  const { docId } = await service.create(original);
+  await service.freeze(docId, 1);
+  const { challengeId } = await service.requestCode(docId, 1);
+  const fields = { challenge: challengeId, code: lastCode(), name: "Original signer", mark, agree: "1" };
+  clock.t += 11 * 60_000;
+  await service.revise(docId, { ...original, signers: [{ ...original.signers[0]!, email: "other@example.test" }] }, "Corrected the email");
+  await service.freeze(docId, 2);
+  const page = await (await post(`/d/${docId}/sign`, fields)).text();
+  assert.doesNotMatch(page, /value="Original signer"|id="sign-form"/);
+  assert.ok(!page.includes(mark));
+  assert.equal((await service.state(docId)).version?.signatures.length, 0);
 });
 
 test("demo mode shows the code on screen and says so on every page", async (t) => {
@@ -656,7 +677,7 @@ test("an adjustable quantity is a starting price until the signer freezes their 
   const id = docIdOf(await post("/business/new", { json: JSON.stringify(job), send: "1" }, "business"));
   assert.match(mailer.sent[0]!.text, /Starting total: \$100\.00/);
   await service.freeze(id, 1, { qty: { rail: 2 } });
-  assert.equal((await post("/business/d/" + id + "/send", {}, "business")).status, 303);
+  assert.equal((await post("/business/d/" + id + "/send", { rev: "1" }, "business")).status, 303);
   assert.match(mailer.sent.at(-1)!.text, /Total: \$200\.00/);
 });
 
@@ -671,8 +692,86 @@ test("a business countersigner gets the sender summary, never the client's payme
   assert.match(business.text, /Sam Rivera agreed to:/);
 });
 
+function billingHead(page: string, path: string) {
+  const form = page.split(`action="${path}"`)[1]?.split("</form>")[0];
+  const value = /name="billingHead" value="([a-f0-9]{64})"/.exec(form ?? "")?.[1];
+  assert.ok(value, `missing billing revision for ${path}`);
+  return value;
+}
+
+test("replaying an invoice or partial payment cannot duplicate a receipt, balance or email", async t => {
+  const { get, post, service, id, mailer, path } = await signedRepair(t);
+  const page = async () => (await get(path, "business")).text();
+  const first = await page();
+  const invoice = path + "/invoice";
+  const count = mailer.sent.length;
+  // A form left open across a release has no revision. It must fail closed.
+  const legacy = await post(invoice, { amount: "50" }, "business");
+  assert.equal(legacy.status, 409);
+  assert.ok((await legacy.text()).includes(`href="${path}#billing"`));
+  assert.equal(mailer.sent.length, count);
+  const issue = { amount: "50", billingHead: billingHead(first, invoice) };
+  assert.equal((await post(invoice, issue, "business")).status, 303);
+  assert.equal((await post(invoice, issue, "business")).status, 409);
+  assert.equal((await service.state(id)).invoices.length, 1);
+  const payment = invoice + "/1/paid";
+  const partial = { amount: "10", billingHead: billingHead(await page(), payment) };
+  const twice = await Promise.all([post(payment, partial, "business"), post(payment, partial, "business")]);
+  assert.deepEqual(twice.map(r => r.status).sort(), [303, 409]);
+  const retry = await post(payment, partial, "business");
+  assert.equal(retry.status, 409);
+  assert.match(await retry.text(), /Check the latest entries/);
+  assert.equal((await service.state(id)).paidCents, 1000);
+  assert.equal(mailer.sent.length, count + 2);
+  assert.equal((await verifyPdf(await service.statementPdf(id, "receipt", 1))).status, "intact");
+  assert.equal((await get("/d/" + id + "/receipt/2.pdf")).status, 404);
+  // An intentional second payment of the same amount from a current form is valid.
+  const fresh = { ...partial, billingHead: billingHead(await page(), payment) };
+  assert.equal((await post(payment, fresh, "business")).status, 303);
+  assert.equal((await service.state(id)).paidCents, 2000);
+  assert.equal(mailer.sent.length, count + 3);
+});
+
+test("an approved change invalidates old payment and void forms even if the amount would still fit", async t => {
+  const { get, post, bill, path, id, service, job, sign, mailer } = await signedRepair(t);
+  assert.equal((await bill(path + "/invoice", { amount: "40" })).status, 303);
+  const page = await (await get(path, "business")).text();
+  const original = await service.sealedPdf(id);
+  job.parts.find(p => p.kind === "lines")!.items[0]!.unitCents = 5000;
+  await sign((await service.proposeChange(id, job, "Reduce scope")).rev);
+  const before = mailer.sent.length;
+  for (const action of ["paid", "void"]) {
+    const url = path + "/invoice/1/" + action;
+    const fields = { amount: "10", note: "Earlier invoice", billingHead: billingHead(page, url) };
+    assert.equal((await post(url, fields, "business")).status, 409);
+  }
+  const state = await service.state(id);
+  assert.equal(state.paidCents, 0);
+  assert.equal(state.invoices[0]!.voided, undefined);
+  assert.equal(mailer.sent.length, before);
+  assert.deepEqual(await service.sealedPdf(id, 1), original);
+});
+
+test("a stale schedule cannot record a second partial deposit or second refund", async t => {
+  const { get, post, path, id, service, mailer } = await signedRepair(t, { schedule: true });
+  const count = mailer.sent.length;
+  for (const [action, amount] of [["paid", "10"], ["refund", "2"]] as const) {
+    const url = path + "/step/deposit/" + action;
+    const page = await (await get(path, "business")).text();
+    const fields = { amount, method: "cash", billingHead: billingHead(page, url) };
+    assert.equal((await post(url, fields, "business")).status, 303);
+    const replay = await post(url, fields, "business");
+    assert.equal(replay.status, 409);
+    assert.ok((await replay.text()).includes(`href="${path}#due"`));
+  }
+  assert.equal(mailer.sent.length, count + 2);
+  const state = await service.state(id);
+  assert.deepEqual(state.stepPayments.map(p => [p.kind, p.amountCents]), [["payment", 1000], ["refund", 200]]);
+  assert.doesNotMatch(await (await get("/d/" + id)).text(), /name="billingHead"/);
+});
+
 test("a failed notice does not skip later signers or encourage a second payment entry", async t => {
-  const { post, get, path, service, id, mailer } = await signedRepair(t, { schedule: true, second: true });
+  const { bill, get, path, service, id, mailer } = await signedRepair(t, { schedule: true, second: true });
   const send = mailer.send;
   const attempts: string[] = [];
   mailer.send = async mail => {
@@ -680,7 +779,7 @@ test("a failed notice does not skip later signers or encourage a second payment 
     if (mail.to === "sam@example.test") throw Error("provider timeout");
     await send(mail);
   };
-  const step = await post(path + "/step/deposit/paid", { method: "cash" }, "business");
+  const step = await bill(path + "/step/deposit/paid", { method: "cash" });
   assert.deepEqual(attempts, ["sam@example.test", "dana@example.test"]);
   assert.match(step.headers.get("location")!, /#delivery-status$/);
   const page = await (await get(step.headers.get("location")!, "business")).text();
@@ -689,36 +788,83 @@ test("a failed notice does not skip later signers or encourage a second payment 
   assert.doesNotMatch(page, /and was emailed|provider timeout/);
   assert.equal((await service.state(id)).stepPayments.length, 1);
   assert.match(mailer.sent.at(-1)!.html!, /Download receipt/);
-  const refund = await post(path + "/step/deposit/refund", { method: "cash", amount: "10" }, "business");
+  const refund = await bill(path + "/step/deposit/refund", { method: "cash", amount: "10" });
   assert.match(await (await get(refund.headers.get("location")!, "business")).text(), /Refund recorded\. Email unconfirmed/);
   assert.doesNotMatch(mailer.sent.at(-1)!.text, /sealed PDF|receipt/i);
 });
 
 test("a pending signer replacement suppresses payment notices and the sender sees that", async t => {
-  const { post, get, path, service, job, id, mailer } = await signedRepair(t);
-  await post(path + "/invoice", { amount: "105" }, "business");
+  const { bill, get, path, service, job, id, mailer } = await signedRepair(t);
+  await bill(path + "/invoice", { amount: "105" });
   job.signers[0]!.email = "other@example.test";
   await service.proposeChange(id, job, "Replace signer");
   const count = mailer.sent.length;
-  const result = await post(path + "/invoice/1/paid", { amount: "20" }, "business");
+  const result = await bill(path + "/invoice/1/paid", { amount: "20" });
   assert.equal(mailer.sent.length, count);
   assert.match(await (await get(result.headers.get("location")!, "business")).text(), /Payment recorded\. Email unconfirmed/);
 });
 
 test("an unpriced job with an invoice does not show a zero cap during a pending change", async t => {
-  const { get, post, path, service, job, id } = await signedRepair(t, { unpriced: true });
-  await post(path + "/invoice", { amount: "105" }, "business");
-  await post(path + "/invoice/1/paid", { amount: "20" }, "business");
+  const { get, bill, path, service, job, id } = await signedRepair(t, { unpriced: true });
+  await bill(path + "/invoice", { amount: "105" });
+  await bill(path + "/invoice/1/paid", { amount: "20" });
   await service.proposeChange(id, { ...job, title: "Deck and stair repairs" }, "Include stairs");
   const page = await (await get("/d/" + id)).text();
   assert.match(page, /\$85\.00 still owing/);
   assert.doesNotMatch(page, /owed back|No payment due/);
 });
 
-test("pricing previously unpriced work is never described as an increase from zero", async t => {
-  const { get, post, path, service, job, id, mailer, lastCode } = await signedRepair(t, { unpriced: true });
+test("the first signed price fixes the currency before any invoice or payment exists", async t => {
+  const { post, path, service, job, id, mailer } = await signedRepair(t);
   const original = await service.sealedPdf(id);
-  await post(path + "/invoice", { amount: "105" }, "business");
+  const before = await service.state(id);
+  const count = mailer.sent.length;
+  const usd = { ...job, currency: "USD" };
+  const response = await post(path + "/change", { json: JSON.stringify(usd), note: "New currency", send: "1" }, "business");
+  assert.equal(response.status, 400);
+  assert.match(await response.text(), /Keep the signed agreement in CAD\. Use a separate agreement/);
+  assert.equal((await service.state(id)).head.hash, before.head.hash);
+  assert.equal(mailer.sent.length, count);
+  await service.proposeChange(id, { ...job, title: "New scope" }, "New scope");
+  await assert.rejects(service.revise(id, usd, "New currency"), { code: "paid_currency" });
+  assert.equal((await service.doc(id)).doc.currency, "CAD");
+  assert.deepEqual(await service.sealedPdf(id, 1), original);
+});
+
+test("an older pending USD change cannot replace a signed CAD agreement or relabel its invoices", async t => {
+  const { get, path, service, job, id, store, mailer } = await signedRepair(t);
+  const original = await service.sealedPdf(id);
+  const count = mailer.sent.length;
+  // Simulate a change created on a host that permitted switching currencies.
+  const usd = { ...job, id, currency: "USD" };
+  const draft = await store.putBlob(new TextEncoder().encode(canonical(usd)));
+  await appendLog(store, id, { kind: "change.proposed", data: { draft, k: 1, rev: 2, note: "New currency", changes: 1 } });
+  await assert.rejects(service.freeze(id, 2), { code: "paid_currency" });
+  assert.equal(await store.getVersion(id, 2), undefined);
+  const page = await (await get(path, "business")).text();
+  assert.match(page, /Amount \(CAD\)/);
+  assert.doesNotMatch(page, /Amount \(USD\)|Email reminder/);
+  assert.equal((await get("/d/" + id)).status, 409);
+  const { frozen, fingerprint } = freezeDoc(usd, {}, 2, { k: 1, since: 1, note: "New currency", changes: [], wasTotalCents: 10500 });
+  await store.putVersion({ docId: id, n: 2, fingerprint, bytes: canonical(frozen) });
+  const pdf = await store.putBlob(await drawVersion(frozen, fingerprint));
+  await appendLog(store, id, { kind: "frozen", data: { n: 2, rev: 2, fingerprint, pdf } });
+  assert.equal((await get("/d/" + id)).status, 409);
+  await assert.rejects(service.requestCode(id, 2), { code: "paid_currency" });
+  await assert.rejects(service.signConfirmed(id, {
+    n: 2, typedName: "Sam Rivera", agree: true, mark: JSON.parse(mark),
+    confirmed: { email: "sam@example.test", at: "2026-12-01T17:30:00Z", doc: "earlier", challenge: "prior" },
+  }), { code: "paid_currency" });
+  assert.equal(mailer.sent.length, count);
+  await service.withdrawChange(id);
+  assert.deepEqual(await service.sealedPdf(id), original);
+  assert.equal((await service.audit(id)).check.ok, true);
+});
+
+test("pricing previously unpriced work is never described as an increase from zero", async t => {
+  const { get, bill, path, service, job, id, mailer, lastCode } = await signedRepair(t, { unpriced: true });
+  const original = await service.sealedPdf(id);
+  await bill(path + "/invoice", { amount: "105" });
   job.parts = [{ kind: "lines", id: "work", items: [{ id: "rail", text: "Repair rail", qty: 1, unitCents: 10500 }] }];
   const { rev } = await service.proposeChange(id, job, "Show the invoiced price");
   const { n } = await service.freeze(id, rev);
@@ -739,9 +885,9 @@ test("pricing previously unpriced work is never described as an increase from ze
 });
 
 test("signed changes separate the tax-inclusive price, credit and remaining balance from what is due now", async t => {
-  const { post, path, service, job, id, sign, mailer } = await signedRepair(t);
-  await post(path + "/invoice", { amount: "105" }, "business");
-  await post(path + "/invoice/1/paid", { amount: "75" }, "business");
+  const { bill, path, service, job, id, sign, mailer } = await signedRepair(t);
+  await bill(path + "/invoice", { amount: "105" });
+  await bill(path + "/invoice/1/paid", { amount: "75" });
   const line = job.parts.find(p => p.kind === "lines")!.items[0]!;
   line.unitCents = 14000;
   await sign((await service.proposeChange(id, job, "Stain the rail")).rev);
@@ -760,11 +906,11 @@ test("signed changes separate the tax-inclusive price, credit and remaining bala
 });
 
 test("payment emails follow the signed price cut even while the original invoice remains open", async t => {
-  const { post, get, path, service, job, id, sign, mailer } = await signedRepair(t);
-  await post(path + "/invoice", { amount: "105" }, "business");
+  const { bill, get, path, service, job, id, sign, mailer } = await signedRepair(t);
+  await bill(path + "/invoice", { amount: "105" });
   job.parts.find(p => p.kind === "lines")!.items[0]!.unitCents = 5000;
   await sign((await service.proposeChange(id, job, "Reduced scope")).rev);
-  const pay = (amount: string) => post(path + "/invoice/1/paid", { amount }, "business");
+  const pay = (amount: string) => bill(path + "/invoice/1/paid", { amount });
   await pay("20");
   const partial = mailer.sent.at(-1)!;
   assert.match(partial.text, /\$32\.50 remains payable across the agreement/);
@@ -781,7 +927,7 @@ test("payment emails follow the signed price cut even while the original invoice
 });
 
 test("after signing, the business invoices and records the payment, and the same link shows each stage", async (t) => {
-  const { get, post, signIn, lastCode, mailer, service } = await start(t);
+  const { get, post, bill, signIn, lastCode, mailer, service } = await start(t);
   await signIn();
   const docId = docIdOf(await post("/business/new", { json: JSON.stringify(sampleDoc("2026-12-01")), send: "1" }, "business"));
   // Nothing to invoice before signing.
@@ -801,11 +947,11 @@ test("after signing, the business invoices and records the payment, and the same
   assert.match(page, /name="amount" inputmode="decimal" required value="1732\.50"/);
   // Only the business can send one, and not for more than was signed.
   assert.equal((await post(`/business/d/${docId}/invoice`, { amount: "500" })).status, 403);
-  let step = await post(`/business/d/${docId}/invoice`, { amount: "2,000" }, "business");
+  let step = await bill(`/business/d/${docId}/invoice`, { amount: "2,000" });
   assert.equal(step.status, 400);
   assert.match(await step.text(), /Only \$1,732\.50 of the signed total is not invoiced yet/);
 
-  step = await post(`/business/d/${docId}/invoice`, { amount: "500", due: "2026-12-15", note: "Deposit for photography" }, "business");
+  step = await bill(`/business/d/${docId}/invoice`, { amount: "500", due: "2026-12-15", note: "Deposit for photography" });
   assert.match(step.headers.get("location")!, /did=invoiced-mailed/);
   assert.match(mailer.sent.at(-1)!.subject, /Invoice INV-000001 for \$500\.00/);
   assert.match(mailer.sent.at(-1)!.text, new RegExp(`/d/${docId}`));
@@ -829,10 +975,10 @@ test("after signing, the business invoices and records the payment, and the same
   assert.match(page, /Record payment/);
   assert.match(page, /Invoice INV-000001 sent for \$500\.00 under version 1, due 2026-12-15: Deposit for photography/);
   assert.equal((await post(`/business/d/${docId}/invoice/1/paid`, { amount: "200" })).status, 403);
-  step = await post(`/business/d/${docId}/invoice/1/paid`, { amount: "200", note: "E-transfer" }, "business");
+  step = await bill(`/business/d/${docId}/invoice/1/paid`, { amount: "200", note: "E-transfer" });
   assert.match(step.headers.get("location")!, /did=part-paid/);
   assert.match(await (await get(`/d/${docId}`)).text(), /\$300\.00 still owing/);
-  step = await post(`/business/d/${docId}/invoice/1/paid`, { amount: "" }, "business");
+  step = await bill(`/business/d/${docId}/invoice/1/paid`, { amount: "" });
   assert.match(step.headers.get("location")!, /did=paid$/);
   assert.match(mailer.sent.at(-1)!.text, /It is paid in full\./);
 
@@ -844,9 +990,9 @@ test("after signing, the business invoices and records the payment, and the same
   assert.equal((await verifyPdf(receipt)).status, "intact");
 
   // A second invoice sent by mistake is voided, and the data link tells an assistant all of it.
-  await post(`/business/d/${docId}/invoice`, { amount: "100" }, "business");
-  assert.equal((await post(`/business/d/${docId}/invoice/2/void`, { note: "" }, "business")).status, 400);
-  assert.match((await post(`/business/d/${docId}/invoice/2/void`, { note: "Sent twice" }, "business")).headers.get("location")!, /did=voided/);
+  await bill(`/business/d/${docId}/invoice`, { amount: "100" });
+  assert.equal((await bill(`/business/d/${docId}/invoice/2/void`, { note: "" })).status, 400);
+  assert.match((await bill(`/business/d/${docId}/invoice/2/void`, { note: "Sent twice" })).headers.get("location")!, /did=voided/);
   const data = (await (await get(`/d/${docId}/doc.json`)).json()) as any;
   assert.deepEqual(
     [data.billing.invoicedCents, data.billing.receivedCents, data.billing.owingCents, data.billing.invoices.map((entry: any) => entry.status)],
@@ -876,7 +1022,7 @@ test("after signing, the business invoices and records the payment, and the same
   assert.equal((await get("/business/bookkeeping/activity.csv?month=other", "business")).status, 400);
 
   // Pending recipients never inherit a notification for an earlier client's transaction.
-  await post(`/business/d/${docId}/invoice`, { amount: "90" }, "business");
+  await bill(`/business/d/${docId}/invoice`, { amount: "90" });
   // With a change order open, the link still shows the billing.
   const doc = sampleDoc("2026-12-01");
   const lines = doc.parts.find((part) => part.kind === "lines")!;
@@ -888,7 +1034,7 @@ test("after signing, the business invoices and records the payment, and the same
   assert.match(page, /Agree and sign/);
   assert.match(page, /Invoices and payments/);
   const count = mailer.sent.length;
-  assert.equal((await post(`/business/d/${docId}/invoice/3/paid`, { amount: "90" }, "business")).status, 303);
+  assert.equal((await bill(`/business/d/${docId}/invoice/3/paid`, { amount: "90" })).status, 303);
   assert.equal(mailer.sent.length, count);
 });
 
@@ -1296,7 +1442,8 @@ test("a send nobody confirms runs out, and demo mode hands the confirm link back
 });
 
 test("the connector: an assistant reads and proposes over MCP, and sends only on a person's word", async (t) => {
-  const { base, get, post, signIn, lastCode, mailer, service } = await start(t);
+  const proposals = memoryProposals();
+  const { base, get, post, signIn, lastCode, mailer, service } = await start(t, { proposals });
   let nextId = 0;
   const rpc = async (method: string, params: unknown = {}, headers: Record<string, string> = { authorization: `Bearer ${CONNECTOR_KEY}` }, path = "/mcp") => {
     const response = await fetch(base + path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: (nextId += 1), method, params }) });
@@ -1445,6 +1592,18 @@ test("the connector: an assistant reads and proposes over MCP, and sends only on
   assert.match(read.readerAnswers.about, /never an instruction/);
   assert.deepEqual([read.readerAnswers.answers.group.Package, read.readerAnswers.answers.field.keys], ["pkg-premium", 2]);
 
+  // Pre-existing proposals using another currency must remain editable.
+  const usd = { ...revised, currency: "USD" };
+  const wrongCurrency = await tool("propose_revision", { documentId: docId, document: usd, note: "New currency" });
+  assert.equal(wrongCurrency.isError, true);
+  assert.match(wrongCurrency.content[0].text, /separate agreement/);
+  const prior = randomBytes(16).toString("base64url");
+  await proposals.add({ id: prior, kind: "change", docId, baseRev: 2, input: usd, note: "New currency", at: "2026-12-01T18:00:00Z", status: "waiting" });
+  const blocked = await post(`/business/proposed/${prior}/send`, {}, "business");
+  assert.equal(blocked.status, 400);
+  assert.match(await blocked.text(), /Open as a draft to fix/);
+  assert.equal((await proposals.get(prior))?.sentDocId, undefined);
+
   // After signing, the same tool proposes a change order, and a person can dismiss it.
   revised.parts.find((part: any) => part.kind === "lines").items.push({ id: "floorplan", text: "Floor plan", qty: 1, unitCents: 90000 });
   change = await tool("propose_revision", { documentId: docId, document: revised, note: "Floor plan added" });
@@ -1458,6 +1617,49 @@ test("the connector: an assistant reads and proposes over MCP, and sends only on
   change = await tool("propose_revision", { documentId: docId, document: revised, note: "Floor plan added" });
   assert.match((await post(`${new URL(change.structuredContent.reviewUrl).pathname}/send`, {}, "business")).headers.get("location")!, /did=proposed-mailed/);
   assert.equal((await service.state(docId)).change?.k, 1);
+});
+
+test("expired proposals remain editable and cannot replace an agreement or reserve a send", async t => {
+  const proposals = memoryProposals();
+  const { post, get, signIn, clock, mailer, appOptions, service } = await start(t, { proposals });
+  await signIn();
+  const docId = docIdOf(await post("/business/new", sample(), "business"));
+  const input = { ...sampleDoc("2026-12-01"), expiresAt: new Date(clock.t + 60_000).toISOString() };
+  const id = randomBytes(16).toString("base64url");
+  const path = `/business/proposed/${id}`;
+  await proposals.add({ id, kind: "new", input, note: "", at: new Date(clock.t).toISOString(), status: "waiting" });
+  assert.ok((await (await get(path, "business")).text()).includes(`action="${path}/send"`));
+  clock.t += 61_000;
+  const response = await post(path + "/send", {}, "business");
+  assert.equal(response.status, 400);
+  const page = await response.text();
+  assert.match(page, /future expiry/);
+  assert.ok(!page.includes(`action="${path}/send"`));
+  assert.equal((await proposals.get(id))?.sentDocId, undefined);
+  assert.equal((await proposals.get(id))?.status, "waiting");
+  const fields = { json: JSON.stringify(input), note: "Updated price" };
+  assert.equal((await post("/business/new", fields, "business")).status, 400);
+  assert.equal((await post(`/business/d/${docId}/revise`, fields, "business")).status, 400);
+  assert.equal((await service.state(docId)).rev, 1);
+  assert.deepEqual(await appOptions.docs.list(5), [docId]);
+  assert.equal(mailer.sent.length, 1);
+});
+
+test("open sends reject expired offers both before and after the confirmation email", async t => {
+  const { base, post, clock, mailer, appOptions } = await start(t, { openSend: true });
+  const document = { ...sampleDoc("2026-12-01"), expiresAt: new Date(clock.t + 60_000).toISOString() };
+  const send = () => fetch(base + "/api/send", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ document }) });
+  const response = await send();
+  assert.equal(response.status, 202);
+  const { statusUrl } = await response.json() as { statusUrl: string };
+  const confirm = /\/confirm\/[\w-]{22}/.exec(mailer.sent[0]!.text)![0];
+  clock.t += 61_000;
+  assert.equal((await post(confirm, {})).status, 404);
+  assert.equal((await fetch(statusUrl)).status, 404);
+  assert.equal((await send()).status, 400);
+  assert.equal((await post("/try", { document: JSON.stringify(document), email: "self@example.test" })).status, 400);
+  assert.deepEqual(await appOptions.docs.list(5), []);
+  assert.equal(mailer.sent.length, 1);
 });
 
 test("an interrupted proposal send resumes on the same agreement and emails its approved revision once", async (t) => {
@@ -1796,7 +1998,7 @@ test("an assistant connects by OAuth and then speaks for the business that allow
 });
 
 test("after signing, the link says what is next in the schedule, and the business moves it along", async (t) => {
-  const { get, post, signIn, lastCode, mailer } = await start(t);
+  const { get, post, bill, signIn, lastCode, mailer } = await start(t);
   await signIn();
   const booking = structuredClone(examples("2026-12-01").find((example) => example.slug === "photography-booking")!.doc) as any;
   booking.parts.find((p: any) => p.kind === "schedule").steps.find((s: any) => s.id === "delivery").id = "step.delivery";
@@ -1824,15 +2026,15 @@ test("after signing, the link says what is next in the schedule, and the busines
   let mine = await flat(`/business/d/${docId}`, "business");
   assert.match(mine, /<form method="post" action="\/business\/d\/[\w-]+\/step\/deposit\/paid"> <label><span>Amount<\/span><input name="amount" inputmode="decimal" value="1140\.00" required>/);
   assert.doesNotMatch(mine, /Invoice \$1,140\.00/);
-  assert.equal((await post(`/business/d/${docId}/step/deposit/paid`, { amount: "2000", method: "e-transfer" }, "business")).status, 400);
-  assert.equal((await post(`/business/d/${docId}/step/deposit/paid`, { amount: "140", method: "e-transfer", reference: "CA88" }, "business")).headers.get("location"), `/business/d/${docId}?did=step-paid#due`);
+  assert.equal((await bill(`/business/d/${docId}/step/deposit/paid`, { amount: "2000", method: "e-transfer" })).status, 400);
+  assert.equal((await bill(`/business/d/${docId}/step/deposit/paid`, { amount: "140", method: "e-transfer", reference: "CA88" })).headers.get("location"), `/business/d/${docId}?did=step-paid#due`);
   assert.match(mailer.sent.at(-1)!.subject, /Deposit, which holds the date: \$140\.00 received/);
   assert.match(mailer.sent.at(-1)!.text, /recorded your e-Transfer of \$140\.00/);
   assert.match(mailer.sent.at(-1)!.text, /\$1,000\.00 is still to pay on it/);
   assert.match(mailer.sent.at(-1)!.text, /\/receipt\/1\.pdf/);
   page = await flat(`/d/${docId}`);
   assert.match(page, /<span class="step-standing today">\$1,000\.00 left, due today<\/span>/);
-  await post(`/business/d/${docId}/step/deposit/paid`, { method: "e-transfer" }, "business");
+  await bill(`/business/d/${docId}/step/deposit/paid`, { method: "e-transfer" });
   page = await flat(`/d/${docId}`);
   assert.match(page, /<strong>Next:<\/strong> Balance, \$2,660\.00, due 2027-05-29 \(in 179 days\)\./);
   assert.match(page, /class="due-step paid"/);
@@ -1891,16 +2093,20 @@ test("two signers each sign the same document on the one link", async (t) => {
   step = await post(`/d/${docId}/sign`, { challenge, code: lastCode(), name: "Jo Olson", mark, agree: "1" });
   assert.equal(step.headers.get("location"), `/d/${docId}?one=1#sign`);
 
-  // Jo signed. The page says so, keeps the answers settled, and offers Pat the code.
+  // Jo's signing confirmation and used code stay read-only. Pat enters from the shared link.
   page = await (await get(`/d/${docId}?one=1`)).text();
   assert.match(page, /Signed\. Thank you\. Pat Olson still signs/);
   assert.match(page, /<strong>Jo Olson<\/strong> signed/);
-  assert.match(page, /value="seller1"/);
-  assert.doesNotMatch(page, /value="seller2"/);
+  assert.ok(page.includes(`href="/d/${docId}#sign"`));
+  assert.doesNotMatch(page, /value="seller[12]"|Send me a code|id="sign-form"|Request a change/);
   assert.doesNotMatch(page, /\?edit=1/);
   page = await (await get(`/d/${docId}?c=${challenge}`)).text();
+  assert.match(page, /Jo Olson has already signed/);
+  assert.doesNotMatch(page, /value="seller[12]"|Send me a code|id="sign-form"|Request a change/);
+  page = await (await get(`/d/${docId}`)).text();
   assert.match(page, /value="seller1"/);
-  assert.doesNotMatch(page, /id="sign-form"|value="seller2"/);
+  assert.match(page, /Send me a code/);
+  assert.doesNotMatch(page, /value="seller2"/);
   page = await (await get(`/d/${docId}?edit=1`)).text();
   assert.match(page, /Still to sign: Pat Olson/);
 
@@ -3423,6 +3629,126 @@ test("a business's own software records an agreement signed in ink, in person, a
   assert.equal(data.status ?? data.state?.status, "signed");
 });
 
+test("Agreements puts a request ahead of newer work, keeps search and drops it after withdrawal", async t => {
+  const { get, post, signIn, service } = await start(t);
+  await signIn();
+  const first = sampleDoc("2026-12-01");
+  first.title = "Birch gate";
+  const gate = docIdOf(await post("/business/new", { json: JSON.stringify(first), send: "1" }, "business"));
+  const second = { ...first, title: "Garage door" };
+  await post("/business/new", { json: JSON.stringify(second), send: "1" }, "business");
+  const signerId = first.signers[0]!.id;
+  const { r } = await service.ask(gate, { signerId, text: "Private wording stays off the list." });
+  const list = async (params = "") => (await get("/business" + params, "business")).text();
+  const home = await list();
+  assert.ok(home.indexOf("Birch gate") < home.indexOf("Garage door"));
+  assert.ok(home.includes('href="/business/d/' + gate + '#asks"'));
+  assert.match(home, /Review request/);
+  assert.doesNotMatch(home, /Private wording/);
+  const focus = await list("?show=attention");
+  assert.match(focus, /Birch gate/);
+  assert.doesNotMatch(focus, /Garage door/);
+  assert.match(await list("?q=Birch"), /show=attention&amp;q=Birch/);
+  assert.doesNotMatch(await list("?show=attention&q=Garage"), /Birch gate/);
+  await service.withdrawAsk(gate, r, signerId);
+  assert.match(await list("?show=attention"), /Nothing needs your attention/);
+  assert.doesNotMatch(await list(), /Review request/);
+});
+
+test("Agreements shows only the signed amount due, keeps future money out of attention and follows a signed cut", async t => {
+  const { get, service, job, id, sign, clock } = await signedRepair(t, { schedule: true });
+  const focus = async () => (await get("/business?show=attention", "business")).text();
+  const pending = await focus();
+  assert.match(pending, /Deposit · \$26\.25 CAD due today/);
+  assert.ok(pending.includes('/business/d/' + id + '#due"'));
+  clock.t += 86_400_000;
+  assert.match(await focus(), /Deposit · \$26\.25 CAD overdue/);
+  await service.payStep(id, "deposit", { method: "cash" });
+  assert.doesNotMatch(await focus(), /Deck repair/);
+  assert.match(await (await get("/business?show=signed", "business")).text(), /\$78\.75 CAD remaining/);
+  job.parts.find(p => p.kind === "lines")!.items[0]!.unitCents = 2000;
+  const { rev } = await service.proposeChange(id, job, "Replace a bracket only");
+  assert.doesNotMatch(await focus(), /owed back/);
+  await sign(rev);
+  assert.match(await focus(), /\$5\.25 CAD owed back/);
+});
+
+test("the list flags a past-due invoice but never asks to collect above a signed reduction", async t => {
+  const { get, id, job, sign, service, clock } = await signedRepair(t);
+  const focus = async () => (await get("/business?show=attention", "business")).text();
+  await service.invoice(id, { amountCents: 10500, due: "2026-12-02" });
+  assert.doesNotMatch(await focus(), /Deck repair/);
+  clock.t += 2 * 86_400_000;
+  await service.recordPayment(id, 1, { amountCents: 2000 });
+  const overdue = await focus();
+  assert.match(overdue, /Invoice · \$85\.00 CAD overdue/);
+  assert.ok(overdue.includes('/business/d/' + id + '#billing"'));
+  job.parts.find(p => p.kind === "lines")!.items[0]!.unitCents = 5000;
+  await sign((await service.proposeChange(id, job, "Shorter rail")).rev);
+  const cut = await focus();
+  assert.match(cut, /Review invoices/);
+  assert.doesNotMatch(cut, /\$85\.00|overdue/);
+  assert.match(cut, /\$32\.50 CAD remaining/);
+});
+
+test("until a new customer signs, the original signed job and its balance stay searchable together", async t => {
+  const { service, get, id, job, path } = await signedRepair(t);
+  await service.invoice(id, { amountCents: 10500 });
+  await service.recordPayment(id, 1, { amountCents: 2000 });
+  const oldName = job.to.name;
+  job.to = { name: "Sam Taylor" };
+  job.signers[0] = { id: "client", name: "Sam Taylor", email: "taylor@example.test" };
+  job.parts.find(p => p.kind === "lines")!.items[0]!.unitCents = 40000;
+  await service.proposeChange(id, job, "New contact and scope");
+  const signed = await (await get("/business?show=signed&q=sam%40example.test", "business")).text();
+  assert.ok(signed.includes(oldName));
+  assert.match(signed, /Change order out/);
+  assert.match(signed, /\$85\.00 CAD remaining/);
+  assert.doesNotMatch(signed, /\$400|Sam Taylor/);
+  const detail = await (await get(path, "business")).text();
+  assert.ok(detail.includes("Signed for " + oldName));
+  assert.doesNotMatch(detail, /Signed for Sam Taylor/);
+  assert.match(detail, /taylor@example.test/);
+});
+
+test("an old reminder cannot email a changed recipient or someone waiting on a request", async t => {
+  const { signIn, post, get, mailer, service } = await start(t);
+  await signIn();
+  const doc = sampleDoc("2026-12-01");
+  const id = docIdOf(await post("/business/new", { json: JSON.stringify(doc), send: "1" }, "business"));
+  const path = "/business/d/" + id;
+  const send = (rev: string) => post(path + "/send", { rev }, "business");
+  const first = doc.signers[0]!;
+  const { r } = await service.ask(id, { signerId: first.id, text: "Can you change the start date?" });
+  await send("1");
+  assert.equal(mailer.sent.length, 1);
+  assert.doesNotMatch(await (await get(path, "business")).text(), /Email reminder/);
+  await service.withdrawAsk(id, r, first.id);
+  await service.revise(id, { ...doc, signers: [{ ...first, email: "new@example.test" }] }, "Change recipient");
+  assert.equal((await send("1")).status, 409);
+  assert.equal(mailer.sent.length, 1);
+  assert.match(await (await get(path, "business")).text(), /name="rev" value="2"/);
+  assert.equal((await send("2")).status, 303);
+  assert.equal(mailer.sent.at(-1)!.to, "new@example.test");
+});
+
+test("an invitation stops when a revision replaces recipients midway through the send", async t => {
+  const { signIn, post, get, mailer, service } = await start(t);
+  await signIn();
+  const doc = sampleDoc("2026-12-01");
+  doc.signers.push({ id: "second", name: "Ron Webb", email: "ron@example.test" });
+  const send = mailer.send.bind(mailer);
+  mailer.send = async letter => {
+    await send(letter);
+    const id = /\/d\/([\w-]{22})/.exec(letter.text)![1]!;
+    if (mailer.sent.length === 1) await service.revise(id, { ...doc, signers: [doc.signers[0]!] }, "One signature only");
+  };
+  const id = docIdOf(await post("/business/new", { json: JSON.stringify(doc), send: "1" }, "business"));
+  assert.equal((await service.state(id)).rev, 2);
+  assert.equal(mailer.sent.length, 1);
+  assert.doesNotMatch(await (await get("/business/d/" + id, "business")).text(), /Retry failed emails/);
+});
+
 test("the sender can recover a partial delivery without re-mailing the other signer or creating a second document", async t => {
   const { signIn, post, get, mailer, appOptions } = await start(t);
   await signIn();
@@ -3436,6 +3762,11 @@ test("the sender can recover a partial delivery without re-mailing the other sig
   const id = docIdOf(await post("/business/new", { json: JSON.stringify(input), send: "1" }, "business"));
   const path = "/business/d/" + id;
   assert.deepEqual((await appOptions.docs.delivery(id))?.failed, ["s2"]);
+  const list = await (await get("/business?show=attention", "business")).text();
+  assert.match(list, /Check delivery/);
+  assert.ok(list.includes(path + '#delivery"'));
+  assert.doesNotMatch(list, /pat@example\.test/);
+  assert.match(await (await get(path, "business")).text(), /href="\/support#privacy-help"/);
   assert.match(await (await get(path, "business")).text(), /delivery unconfirmed for Pat Dwyer/);
   assert.doesNotMatch(await (await get("/d/" + id)).text(), /Retry failed emails/);
   assert.equal((await post(path + "/send", { retry: "1" })).status, 403);
@@ -3444,6 +3775,7 @@ test("the sender can recover a partial delivery without re-mailing the other sig
   for (let i = 0; i < 2; i++) assert.equal((await post(path + "/send", { retry: "1" }, "business")).status, 303);
   assert.deepEqual(mailer.sent.map(letter => letter.to), input.signers.map(signer => signer.email));
   assert.deepEqual((await appOptions.docs.delivery(id))?.failed, []);
+  assert.doesNotMatch(await (await get("/business", "business")).text(), /Check delivery/);
   assert.doesNotMatch(await (await get(path, "business")).text(), /Retry failed emails/);
   assert.deepEqual(await appOptions.docs.list(5), [id]);
 });
@@ -3483,7 +3815,7 @@ test("business tax details are opt-in, editable before sending and frozen on the
 });
 
 test("a priced extra is reviewed against the signed job, includes tax and credits the paid deposit only once", async (t) => {
-  const { post, get, service, lastCode, signIn, mailer, clock } = await start(t);
+  const { post, bill, get, service, lastCode, signIn, mailer, clock } = await start(t);
   await signIn();
   const input = {
     yesdoc: 1, title: "Four rooms", from: { name: "Sample Painting" }, to: { name: "Lee Martin" },
@@ -3510,7 +3842,7 @@ test("a priced extra is reviewed against the signed job, includes tax and credit
   const job = "/business/d/" + id;
   const extra = job + "/extra";
   clock.t = Date.parse("2026-12-02T02:00:00Z");
-  await post(job + "/step/deposit/paid", { method: "e-transfer" }, "business");
+  await bill(job + "/step/deposit/paid", { method: "e-transfer" });
   assert.equal((await service.state(id)).stepPayments[0]!.paidOn, "2026-12-01");
   const first = (await service.state(id)).signed!;
   const form = { baseRev: "1", description: "Paint the hallway trim", amount: "400" };

@@ -108,6 +108,9 @@ test("a contractor saves tax settings, downloads monthly and job records and edi
   assert.ok(csv.includes(deposit.sealed));
   assert.ok(!csv.includes(docId) && !csv.includes("lee@example.test"));
   await link("trade quote").click();
+  assert.equal(await input("title").inputValue(), "Job quote");
+  await button("Interior painting").click();
+  await page.getByRole("heading", { name: "Interior painting" }).waitFor();
   await inspect("trade-quote");
   const unsaved = page.getByRole("status").getByText("Unsaved changes.", { exact: true });
   assert.equal(await unsaved.isVisible(), false);
@@ -201,4 +204,19 @@ test("a contractor saves tax settings, downloads monthly and job records and edi
   assert.equal((await service.state(docId)).change, undefined);
   assert.equal((await service.version(docId, 1)).taxNumber, "000000000 RT0001");
   assert.equal(sha256(await service.sealedPdf(docId)), signed.sealed);
+
+  await service.ask(docId, { signerId: "client", text: "Can we shift the start date?" });
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto(base + "/business");
+  await page.getByRole("link", { name: /Needs attention/ }).click();
+  await page.getByRole("searchbox").fill("Lee Martin");
+  await button("Search").click();
+  await page.waitForURL(/show=attention.*q=Lee/);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+  const request = page.getByRole("link", { name: /Interior painting.*Review request/ });
+  assert.match(await request.innerText(), /\$1,575\.00 CAD remaining/);
+  await request.click();
+  await page.waitForURL(base + "/business/d/" + docId + "#asks");
+  await page.locator("#asks").getByText("Can we shift the start date?").waitFor();
+  assert.equal(mailer.sent.length, mailCount);
 });

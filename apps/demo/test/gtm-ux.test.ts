@@ -27,7 +27,7 @@ async function start(t: { after(fn: () => unknown): void }, extra: Partial<Param
   const docs = memoryDocIndex();
   const drafts = memoryDrafts();
   const proposals = memoryProposals();
-  const service = new SigningService({ store, sealKey, demo: true, sealedBy: "test" });
+  const service = new SigningService({ store, sealKey, demo: true, sealedBy: "test", now: extra.now });
   const app = createApp({
     service,
     store,
@@ -169,11 +169,13 @@ test("agreement, billing and signed emails set Reply-To to the sender, link YesD
   assert.match(toSigner.html ?? "", /<a href="https:\/\/yesdoc\.test"[^>]*>YesDoc<\/a>/);
 
   // Sending an invoice also sets Reply-To to the sender's email.
+  const job = await (await fetch(`${base}/business/d/${docId}`, { headers: { cookie } })).text();
+  const billingHead = /name="billingHead" value="([a-f0-9]{64})"/.exec(job)![1]!;
   const invoiced = await fetch(`${base}/business/d/${docId}/invoice`, {
     method: "POST",
     redirect: "manual",
     headers: { "content-type": "application/x-www-form-urlencoded", origin, cookie },
-    body: new URLSearchParams({ amount: "100.00", note: "Deposit" }),
+    body: new URLSearchParams({ amount: "100.00", note: "Deposit", billingHead }),
   });
   assert.equal(invoiced.status, 303);
   const billMail = mailer.sent.find((one) => one.subject.includes("Invoice INV-000001"));
@@ -595,7 +597,8 @@ test("realtor Form Studio v2: multi-PDF merge, sender text/check fills, guided d
 });
 
 test("realtor deal routing: sequential signing order + handoff email, CC copies, offer expiry and Copy SMS", async (t) => {
-  const { base, cookie, origin, mailer } = await start(t);
+  let clock = Date.parse("2026-12-01T12:00:00Z");
+  const { base, cookie, origin, mailer, docs, service } = await start(t, { now: () => new Date(clock) });
   const { sampleListingPdf } = await import("@yesdoc/core");
   const { verifyPdf } = await import("@yesdoc/verify");
   const sampleBytes = await sampleListingPdf();
@@ -608,7 +611,7 @@ test("realtor deal routing: sequential signing order + handoff email, CC copies,
   const sigs = up.spots.filter((s) => s.kind === "signature" && !s.suggested);
   assert.ok(sigs.length >= 2);
 
-  const futureExpiry = new Date(Date.now() + 48 * 3600_000).toISOString();
+  const futureExpiry = new Date(clock + 48 * 3600_000).toISOString();
   const sentRes = await fetch(`${base}/business/upload/send`, {
     method: "POST",
     headers: { "content-type": "application/json", origin, cookie },
@@ -704,6 +707,11 @@ test("realtor deal routing: sequential signing order + handoff email, CC copies,
   );
   const handoffMail = mailer.sent.find((m) => m.to === "jo@example.com" && /Your turn to sign/.test(m.subject));
   assert.ok(handoffMail, `expected handoff email to jo@example.com, got: ${JSON.stringify(mailer.sent.map((m) => [m.to, m.subject]))}`);
+  const patAgain = await (await fetch(`${base}/d/${sent.docId}?as=s1`)).text();
+  assert.match(patAgain, /Pat Olson has already signed this agreement/);
+  assert.match(patAgain, /Still to sign: Jo Olson/);
+  assert.doesNotMatch(patAgain, /data-places=|data-active-signer=|The form you sign|Ready to sign/);
+  assert.doesNotMatch(patAgain, /Send me a code|id="sign-form"|Request a change|Send verification code/);
 
   // Step 2 (Jo) can now sign -> completes deal and emails sealed PDF to signers + CC recipient.
   const joCodeRes = await fetch(`${base}/d/${sent.docId}/code`, {
@@ -735,8 +743,8 @@ test("realtor deal routing: sequential signing order + handoff email, CC copies,
   assert.ok(ccMail.attachments?.length === 1, "expected sealed PDF attachment on CC email");
   assert.equal((await verifyPdf(ccMail.attachments![0]!.content)).status, "intact");
 
-  // Expired offer: /d/<id> shows expired banner + disabled button, and POST /freeze is rejected.
-  const expiredRes = await fetch(`${base}/business/upload/send`, {
+  // An expired deadline must not create a document, alter a signed job or send an invitation.
+  const offer = (path: string, expiresAt: string) => fetch(`${base}/business/upload/${path}`, {
     method: "POST",
     headers: { "content-type": "application/json", origin, cookie },
     body: JSON.stringify({
@@ -744,13 +752,34 @@ test("realtor deal routing: sequential signing order + handoff email, CC copies,
       formName: "Expired Offer",
       title: "Expired Offer — 99 Oak St",
       fromName: "Northwind Realty",
-      expiresAt: "2020-01-01T12:00:00Z",
+      expiresAt,
+      baseRev: 1,
+      revisionNote: "Update closing date",
       signers: [{ id: "s1", name: "Pat Olson", email: "pat@example.com" }],
       places: [{ signer: "s1", kind: "signature", page: sigs[0]!.page, x: sigs[0]!.x, y: sigs[0]!.y, w: sigs[0]!.w, h: sigs[0]!.h }],
     }),
   });
-  assert.equal(expiredRes.status, 200);
-  const expiredDoc = (await expiredRes.json()) as { docId: string };
+  const past = new Date(clock - 60_000).toISOString();
+  const count = mailer.sent.length;
+  for (const path of ["send", `change/${sent.docId}`]) {
+    const rejected = await offer(path, past);
+    assert.equal(rejected.status, 400);
+    assert.match((await rejected.json()).error, /future|later/i);
+  }
+  assert.equal(mailer.sent.length, count);
+  assert.deepEqual(await docs.list(10), [sent.docId]);
+  assert.equal((await service.state(sent.docId)).status, "signed");
+
+  // A valid offer can expire naturally. Its deadline is enforced even if the editor stayed open.
+  const sentOffer = await offer("send", futureExpiry);
+  assert.equal(sentOffer.status, 200);
+  const expiredDoc = (await sentOffer.json()) as { docId: string };
+  clock = Date.parse(futureExpiry) + 60_000;
+  const update = await offer(`revise/${expiredDoc.docId}`, futureExpiry);
+  assert.equal(update.status, 400);
+  assert.match((await update.json()).error, /future|later/i);
+  assert.equal((await service.state(expiredDoc.docId)).rev, 1);
+  assert.equal(mailer.sent.length, count + 1);
   const expiredLiveHtml = await (await fetch(`${base}/d/${expiredDoc.docId}`)).text();
   assert.match(expiredLiveHtml, /class="doc-state">Expired</);
   assert.match(expiredLiveHtml, /Offer expired/);
@@ -762,10 +791,15 @@ test("realtor deal routing: sequential signing order + handoff email, CC copies,
   });
   assert.equal(expiredFreeze.status, 400);
   assert.match(await expiredFreeze.text(), /expired/i);
+  const renewed = await offer(`revise/${expiredDoc.docId}`, new Date(clock + 60_000).toISOString());
+  assert.equal(renewed.status, 200);
+  assert.equal((await service.state(expiredDoc.docId)).rev, 2);
+  assert.equal(mailer.sent.length, count + 2);
 });
 
 test("signer-fillable PDF fields: interactive fields per signer, validation preserves values & code, live partial stamping, and /business list visibility", async (t) => {
-  const { base, cookie, origin } = await start(t);
+  let clock = Date.parse("2026-12-01T12:00:00Z");
+  const { base, cookie, origin } = await start(t, { now: () => new Date(clock) });
   const { readForm, sampleListingPdf } = await import("@yesdoc/core");
   const { verifyPdf } = await import("@yesdoc/verify");
   const sampleBytes = await sampleListingPdf();
@@ -849,15 +883,34 @@ test("signer-fillable PDF fields: interactive fields per signer, validation pres
   assert.match(errHtml, /Fill in &quot;Buyer lawyer&quot; before signing/);
   assert.match(errHtml, /name="field_c_inspection" value="1" data-pdf-field="inspection" checked/);
 
-  // Re-submitting with the same code + completed fields succeeds.
+  // A code that expires while Pat fills the PDF keeps only Pat's inputs for an inline retry.
+  clock += 11 * 60_000;
+  const expired = await fetch(`${base}/d/${sent.docId}/sign`, {
+    method: "POST", headers: { origin },
+    body: new URLSearchParams({
+      challenge: ch1, code: code1, name: "Pat Olson", mark: JSON.stringify([[[20, 170], [180, 90], [340, 180]]]),
+      field_t_lawyer: "Sarah Chen LLP", field_c_inspection: "1", agree: "1",
+    }),
+  });
+  assert.equal(expired.status, 400);
+  const retry = await expired.text();
+  assert.match(retry, /That code has expired/);
+  assert.match(retry, /name="field_t_lawyer" value="Sarah Chen LLP"/);
+  assert.match(retry, /name="field_c_inspection" value="1" data-pdf-field="inspection" checked/);
+  assert.doesNotMatch(retry, /name="field_t_forwarding"/);
+  const renewed = await fetch(`${base}/d/${sent.docId}/code`, {
+    method: "POST", headers: { origin, accept: "application/json" },
+    body: new URLSearchParams({ n: "1", signer: "s1" }),
+  });
+  const fresh = await renewed.json() as { challengeId: string; demoCode: string };
   assert.equal(
     (await fetch(`${base}/d/${sent.docId}/sign`, {
       method: "POST",
       redirect: "manual",
       headers: { "content-type": "application/x-www-form-urlencoded", origin },
       body: new URLSearchParams({
-        challenge: ch1,
-        code: code1,
+        challenge: fresh.challengeId,
+        code: fresh.demoCode,
         name: "Pat Olson",
         mark: JSON.stringify([[[20, 170], [180, 90], [340, 180]]]),
         field_t_lawyer: "Sarah Chen LLP",
@@ -1209,6 +1262,13 @@ test("realtor deal lifecycle: visual Form Studio revise & change orders, recent 
   assert.match(midBiz, new RegExp(`/d/${sent.docId}/v/1\\.pdf\\?download=1`));
   const joAgain = await (await fetch(`${base}/d/${sent.docId}?as=s2`)).text();
   assert.match(joAgain, /Jo Olson has already signed this agreement\./);
+  assert.match(joAgain, /Still to sign: Pat Olson/);
+  assert.ok(joAgain.includes(`href="/d/${sent.docId}#sign"`));
+  assert.doesNotMatch(joAgain, /Send me a code|id="sign-form"|Request a change|Send verification code/);
+  const asPat = await (await fetch(`${base}/d/${sent.docId}?as=s1`)).text();
+  assert.match(asPat, /To sign as <strong>Pat Olson<\/strong>/);
+  assert.match(asPat, /Send me a code/);
+  assert.match(asPat, /data-places=/);
 
   // Pat signs to seal; then "Propose a change" redirects to ?change=<docId> and posts via /business/upload/change/:id.
   const patCodeRes = await fetch(`${base}/d/${sent.docId}/code`, {

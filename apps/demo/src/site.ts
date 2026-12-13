@@ -1,6 +1,6 @@
 // Public pages share the host's capabilities. Examples use synthetic data only.
 import { html, Html } from "./html.ts";
-import { shareImage, siteAsset as asset, siteFooter, siteHeader } from "./navigation.ts";
+import { pilotHref, shareImage, siteAsset as asset, siteFooter, siteHeader } from "./navigation.ts";
 import { homeExamples } from "./home-examples.ts";
 import { pilotContent, type PilotScreen } from "./pilot.ts";
 export type SiteFacts = {
@@ -359,7 +359,7 @@ function mainPage(facts: SiteFacts, path: string, heading: Html, lead: string, f
          </div>
          <div class="cardSlot"><iframe sandbox="allow-scripts" height="1" title="Interactive YesDoc contract example"></iframe></div>
          <div class="tourNext" hidden><span>Next in demo</span><button type="button">See next update</button></div>
-         <div class="tourNext tourEnd" hidden><span>Demo complete</span>${facts.pilot ? html`<a href="/pilot">Join the free pilot ${arrow}</a>` : html`<a href="/business/build">Create your own ${arrow}</a>`}</div>
+         <div class="tourNext tourEnd" hidden><span>Demo complete</span>${facts.pilot ? html`<a href="${pilotHref(path)}">Join the free pilot ${arrow}</a>` : html`<a href="/business/build">Create your own ${arrow}</a>`}</div>
          <small>Demo only. No email, payment or real signature. &nbsp;<button data-do="restart">Start over</button></small>
        </div>
      </div>
@@ -389,7 +389,7 @@ function mainPage(facts: SiteFacts, path: string, heading: Html, lead: string, f
      <h2 id="start-title">${facts.pilot ? "Ready to send your first contract?" : "What’s your first sentence?"}</h2>
      <p>${facts.pilot ? "Try YesDoc with your clients for free." : "Your clients sign for free."} <a href="/pricing">See pricing</a></p>
      <div class="startActions">
-       ${facts.pilot ? html`<a href="/pilot" class="action">Join the free pilot ${arrow}</a>` : html`<a href="/business/build" class="action">Create a contract ${arrow}</a>`}
+       ${facts.pilot ? html`<a href="${pilotHref(path)}" class="action">Join the free pilot ${arrow}</a>` : html`<a href="/business/build" class="action">Create a contract ${arrow}</a>`}
        ${facts.openSend ? html`<a class="cta" href="/try?example=${sample.cases[first]!.slug}" data-self>Send yourself one</a>` : ""}
      </div>
    </div>
@@ -465,9 +465,9 @@ ${shareImage(facts.publicUrl)}
 ${facts.demo ? html`<p class="demo-banner" role="note"><strong>Demo mode.</strong> Codes are shown on screen. Use fictional details only.</p>` : ""}
 <div id="page">
 <a class="skip" href="#main">Skip to the page</a>
-${siteHeader(path, facts.pilot)}
+${siteHeader(path, facts.pilot, Boolean(signup?.email))}
 <main id="main">${content()}</main>
-${siteFooter()}
+${siteFooter(Boolean(signup?.email))}
 </div>
 <script type="module" src="${asset("navigation.js")}"></script>
 ${script ? html`<script type="module" src="${asset(script)}"></script>` : ""}</body></html>`.text;

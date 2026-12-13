@@ -110,7 +110,7 @@ import type { WaitingSends } from "./sends.ts";
 import { guideMd, guidePage, guides, guidesIndex, sitemapXml } from "./guides.ts";
 import { sampleCard, sampleForSelf } from "./home-examples.ts";
 import { publicPages, sitePage } from "./site.ts";
-import { interest, joinPilot, pilotEntries, pilotReport, PILOT_LIMIT } from "./pilot.ts";
+import { interest, joinPilot, pilotEntries, pilotReport, pilotStart, PILOT_LIMIT } from "./pilot.ts";
 import * as views from "./views.ts";
 import { bookkeepingCsv, ExportError, jobIdFor, jobRecordsZip } from "./job-records.ts";
 import { quoteOf, startQuote, tradePage } from "./trade-quote.ts";
@@ -1093,28 +1093,34 @@ export function createApp(options: AppOptions) {
   }
 
   async function mailLink(
-    draft: Pick<Doc, "title" | "from" | "signers"> & Partial<Pick<Doc, "parts" | "currency">> & { brand?: string },
     docId: string,
+    revision: number,
     revisedNote?: string,
-    change = false,
     targets?: Doc["signers"],
-    turnReady = false,
+    turnVersion?: number,
   ): Promise<boolean> {
     if (!options.links) return false;
+    const { doc: draft, state } = await service.doc(docId);
+    const change = Boolean(state.change);
+    if (change && state.signed && (await frozenOf(docId, state.signed.n)).currency !== draft.currency) return false;
+    const turnReady = turnVersion !== undefined;
+    const current = (s: DocState) => s.rev === revision && s.status !== "signed" && !isExpired(draft, now())
+      && (!turnReady || s.version?.n === turnVersion);
+    if (!current(state)) return false;
+    const ready = (s: DocState) => readyToSign(draft.signers, s.version).filter(one => !pendingSignerAsk(s, one.id));
+    const recipients = ready(state).filter(s => !targets || targets.some(one => s.id === one.id && s.email === one.email));
+    if (!recipients.length) return false;
     const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
     const title = oneLine(draft.title);
     const from = oneLine(draft.from.name);
     const link = linkOf(docId);
-    const state = await service.state(docId);
     const frozen = state.status === "frozen" && state.version ? await frozenOf(docId, state.version.n) : undefined;
     const total = frozen ? (frozen.totalCents ? money(frozen.totalCents, frozen.currency) : undefined)
-      : draft.parts ? totalOf(draft as Doc) : undefined;
+      : totalOf(draft);
     const hasOptions = !frozen && draft.parts?.some(p => p.kind === "choice" || p.kind === "lines" && p.items.some(i => i.qtyRange || (i.kind && i.kind !== "fixed")));
     const others = (signer: Doc["signers"][number]) => draft.signers.filter((one) => one.id !== signer.id).map((one) => oneLine(one.name));
-    const hasOrder = draft.signers.some((one) => (one.order ?? 1) > 1);
-    const recipients = targets ?? (hasOrder ? readyToSign(draft.signers, undefined) : draft.signers);
     const failed: string[] = [];
-    const revision = state.rev;
+    const attempted: string[] = [];
     let external = false;
     for (const signer of recipients) {
       try {
@@ -1148,6 +1154,13 @@ export function createApp(options: AppOptions) {
           foot: "Sent with YesDoc. Keep this link private. Anyone with it can open the agreement.",
         };
         const replyTo = replyToOf(draft.from.email);
+        const message = await letter(draft.brand, from, write);
+        // An earlier provider call may have taken long enough for the
+        // business to replace a signer, or for the signer to finish.
+        const latest = await service.state(docId);
+        if (!current(latest)) break;
+        if (!ready(latest).some(one => one.id === signer.id)) continue;
+        attempted.push(signer.id);
         await options.links.mailer.send({
           to: signer.email,
           ...(replyTo ? { replyTo } : {}),
@@ -1158,7 +1171,7 @@ export function createApp(options: AppOptions) {
               : revisedNote
                 ? `${from} revised ${title}`
                 : `${from} sent you ${title}`,
-          ...(await letter(draft.brand, from, write)),
+          ...message,
         });
         if (normalEmail(signer.email) !== normalEmail(draft.from.email ?? "")) external = true;
       } catch {
@@ -1167,10 +1180,10 @@ export function createApp(options: AppOptions) {
       }
     }
     await rememberDelivery(docId, {
-      rev: revision, attempted: recipients.map(s => s.id), failed,
+      rev: revision, attempted, failed,
       ...(external ? { acceptedAt: now().toISOString() } : {}),
     });
-    return failed.length === 0;
+    return failed.length === 0 && attempted.length === recipients.length;
   }
 
   /** The one email for a document someone sent to their own address. They did the sender's part in their chat; this hands them the client's, then points back to the sender's side. */
@@ -1606,6 +1619,18 @@ export function createApp(options: AppOptions) {
     return redirect(ctx, `/business/proposed/${proposalId}`);
   }
 
+  // A change already waiting when currency checks shipped can be withdrawn
+  // or revised by the sender. Keep the signed version available to the reader.
+  function currencyMismatch(ctx: Ctx, docId: string, n: number) {
+    const title = "This change uses a different currency";
+    return show(ctx, 409, {
+      title, side: "signer",
+      body: views.message(title, "Ask the sender to revise this change in the original currency or start a separate agreement.", {
+        href: `/d/${docId}/signed/${n}.pdf`, label: "Open the signed agreement (PDF)",
+      }),
+    });
+  }
+
   async function live(ctx: Ctx, docId: string, said: { error?: string; info?: string; answers?: Answers; pressed?: boolean; askError?: string } = {}, status = 200) {
     const { doc, state } = await service.doc(docId);
     const q = ctx.url.searchParams;
@@ -1627,6 +1652,7 @@ export function createApp(options: AppOptions) {
     const answers = asked ?? (before ? answersOf(doc, await frozenOf(docId, before)) : {});
     const told = state.change && state.signed ? await service.changeOrder(docId) : undefined;
     const original = told && await frozenOf(docId, told.since);
+    if (original && original.currency !== doc.currency) return currencyMismatch(ctx, docId, original.n);
     const order = told && { ...told, wasTotalCents: original?.parts.some(part => part.kind === "lines") ? original.totalCents : undefined };
     // An answer the business didn't allow is set aside and named on the page; the rest are kept.
     const view = await service.preview(docId, answers);
@@ -1682,7 +1708,7 @@ export function createApp(options: AppOptions) {
   async function signStep(
     ctx: Ctx,
     docId: string,
-    said: { error?: string; info?: string; challengeId?: string; typedName?: string; mark?: string; fields?: Record<string, string | boolean>; forget?: boolean } = {},
+    said: { error?: string; info?: string; challengeId?: string; expiredCode?: boolean; typedName?: string; mark?: string; fields?: Record<string, string | boolean>; forget?: boolean } = {},
     status = 200,
   ) {
     const state = await service.state(docId);
@@ -1690,11 +1716,19 @@ export function createApp(options: AppOptions) {
     // Signing has no page of its own: the old address goes to the document.
     if (ctx.url.pathname.endsWith("/sign") && ctx.req.method !== "POST") return redirect(ctx, `/d/${docId}${ctx.url.search}#sign`);
     const frozen = await frozenOf(docId, state.version.n);
-    const challengeId = said.challengeId ?? ctx.url.searchParams.get("c") ?? undefined;
+    if (state.signed && (await frozenOf(docId, state.signed.n)).currency !== frozen.currency)
+      return currencyMismatch(ctx, docId, state.signed.n);
     const asRaw = ctx.url.searchParams.get("as")?.trim();
     const preferredSigner = asRaw && frozen.signers.some((one) => one.id === asRaw) ? asRaw : undefined;
     const waiting = stillToSign(frozen.signers, state.version);
     const ready = readyToSign(frozen.signers, state.version);
+    // Only a challenge logged for this frozen version can restore a submitted
+    // signature. A revision clears codeFor even if it reuses the signer ID.
+    const submittedFor = said.challengeId && state.codeFor[said.challengeId];
+    if (said.challengeId && !ready.some(s => s.id === submittedFor && !pendingSignerAsk(state, s.id))) {
+      said = { challengeId: "", forget: true, error: "Review the current agreement before signing." };
+    }
+    const challengeId = said.challengeId ?? ctx.url.searchParams.get("c") ?? undefined;
     if (ctx.url.searchParams.has("one") && !said.info && !said.error && state.version.signatures.length)
       said = { ...said, info: `Signed. Thank you. ${waiting.map((one) => one.name).join(" and ")} still ${waiting.length === 1 ? "signs" : "sign"} on this same link after their own review.` };
     const demo = challengeId ? demoCodes.get(challengeId) : undefined;
@@ -1712,13 +1746,15 @@ export function createApp(options: AppOptions) {
       body: views.signPage({
         asks: requests.body,
         paused: requests.paused,
+        justSigned: ctx.url.searchParams.has("one") && state.version.signatures.length > 0,
         frozen,
         state,
         consent: consent(frozen),
         challengeId,
         preferredSigner,
         codeGoesTo: (signer) => service.codeGoesTo(signer),
-        demoCode: demo && demo.until > now().getTime() ? demo.code : undefined,
+        expiredCode: said.expiredCode,
+        demoCode: demo && demo.until > now().getTime() ? demo.code : options.demo && said.expiredCode ? "" : undefined,
         remembered: known && knownAs.length === 1 ? { signer: knownAs[0]!.id, on: new Date(known.at).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" }) } : undefined,
         typedName: said.typedName,
         mark: said.mark,
@@ -2048,7 +2084,7 @@ export function createApp(options: AppOptions) {
     }
     const made = await service.acceptAsk(docId, r);
     const last = (await service.state(docId)).nodes.at(-1);
-    const mailed = await mailLink((await service.doc(docId)).doc, docId, last && "note" in last ? last.note : undefined, made.k !== undefined);
+    const mailed = await mailLink(docId, made.rev, last && "note" in last ? last.note : undefined);
     return { did: made.k !== undefined ? "proposed" : "revised", ...(options.links ? { mailed: Boolean(mailed) } : {}) };
   }
 
@@ -2100,6 +2136,17 @@ export function createApp(options: AppOptions) {
     }
   }
 
+  function staleBilling(ctx: Ctx, docId: string, section: "billing" | "due") {
+    const title = "This form is out of date";
+    return show(ctx, 409, {
+      title, side: "business",
+      body: views.message(title, "This submission didn’t change the record. An earlier attempt may have gone through. Check the latest entries before submitting again.", {
+        href: `/business/d/${docId}#${section}`,
+        label: section === "billing" ? "Review invoices and payments" : "Review the payment schedule",
+      }),
+    });
+  }
+
   /** The business records money on a step of the signed schedule, or money
    * given back, and the client is emailed with the sealed receipt. The page
    * form and the business's agent both come here. */
@@ -2108,6 +2155,7 @@ export function createApp(options: AppOptions) {
     stepId: string,
     how: "paid" | "refund",
     input: { amountCents?: number; method: PaymentMethod; paidOn?: string; reference?: string; note?: string; heldBy?: string },
+    expectedHead?: string,
   ): Promise<{ p: number; leftCents?: number; settled?: boolean; mailed: boolean; receipt?: string; standing: string }> {
     const state = await service.state(docId);
     if (!state.signed) throw new YesdocError("not_signed", "This job has not been signed.");
@@ -2116,12 +2164,12 @@ export function createApp(options: AppOptions) {
     const before = (await service.obligations(docId))?.steps.find((one) => one.id === stepId);
     const text = before?.text ?? stepId;
     if (how === "refund") {
-      const done = await service.refundStep(docId, stepId, { amountCents: input.amountCents ?? 0, method: input.method, paidOn, reference: input.reference, note: input.note });
+      const done = await service.refundStep(docId, stepId, { amountCents: input.amountCents ?? 0, method: input.method, paidOn, reference: input.reference, note: input.note }, expectedHead);
       const mailed = await signedNotice(docId, doc.n, `Refund on ${text}`, [`recorded a refund of ${money(input.amountCents ?? 0, doc.currency)} on "${text}" under "${doc.title}"${methodSays(input.method) ? `, by ${methodSays(input.method)}` : ""}.`, input.note ?? ""]);
       const after = (await service.obligations(docId))?.steps.find((one) => one.id === stepId);
       return { p: done.p, mailed, standing: after ? standingSays(after, doc.currency, doc.from.name) : "" };
     }
-    const done = await service.payStep(docId, stepId, { ...input, paidOn });
+    const done = await service.payStep(docId, stepId, { ...input, paidOn }, expectedHead);
     const due = await service.obligations(docId);
     const after = due?.steps.find((one) => one.id === stepId);
     const amount = after?.payments?.find(p => p.p === done.p)?.amountCents ?? input.amountCents ?? 0;
@@ -2156,10 +2204,11 @@ export function createApp(options: AppOptions) {
         ...(said("reference") ? { reference: said("reference") } : {}),
         ...(said("note") ? { note: said("note") } : {}),
         ...(method === "trust" && said("heldBy") ? { heldBy: said("heldBy") } : {}),
-      });
+      }, said("billingHead"));
       const did = how === "paid" ? "step-paid" : "step-refunded";
       redirect(ctx, `/business/d/${docId}?did=${did}${options.links && !mailed ? "-unmailed#delivery-status" : "#due"}`);
     } catch (problem) {
+      if (problem instanceof LogConflict) return staleBilling(ctx, docId, "due");
       if (!(problem instanceof YesdocError) && !(problem instanceof FormError)) throw problem;
       return businessDoc(ctx, docId, { error: problem.message }, 400);
     }
@@ -2347,6 +2396,7 @@ export function createApp(options: AppOptions) {
         : {}),
       ...(due
         ? {
+            ...(business && due.steps.some(step => step.cents !== undefined) ? { paymentRevision: state.head.hash } : {}),
             schedule: {
               about: `Where each step of the signed schedule stands today, as the page shows it on each line. Money belongs to a step. Each payment says how it came and who vouches for it: "business" means ${doc.from.name} recorded it (an e-Transfer, cheque, cash or wire); "payment processor" means the processor confirmed it. Money held in trust (method "trust") satisfies the step but is held by heldBy, not paid to the business. Other steps are done when the business says so.`,
               ...(due.next ? { next: nextSays(due.next, doc.currency) } : { next: "Everything in the schedule is done." }),
@@ -2417,7 +2467,7 @@ export function createApp(options: AppOptions) {
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
       if (inline) {
-        const review = ["superseded", "not_frozen", "signed", "already_signed", "waiting_turn", "expired"].includes(problem.code);
+        const review = ["superseded", "not_frozen", "signed", "already_signed", "waiting_turn", "expired", "paid_currency"].includes(problem.code);
         return json(ctx, review ? 409 : 400, { error: problem.message });
       }
       await signStep(ctx, docId, { error: problem.message }, 400);
@@ -2443,13 +2493,14 @@ export function createApp(options: AppOptions) {
     }
     let waiting: { id: string; name: string }[] = [];
     let nextUp: { id: string; name: string; email: string }[] = [];
+    let signedVersion: number;
     let remember: string | undefined;
     // Their email was confirmed by a code in this browser before: no new code.
     const known = body.get("remembered") === "1" ? rememberedOf(ctx.req) : undefined;
     try {
       if (body.get("remembered") === "1") {
         if (!known) return signStep(ctx, docId, { error: "Confirm your email with a code to sign.", typedName, mark: mark ? drawn : undefined, ...(hasFields ? { fields } : {}), forget: true }, 400);
-        ({ waiting, nextUp } = await service.signConfirmed(docId, {
+        ({ waiting, nextUp, n: signedVersion } = await service.signConfirmed(docId, {
           n: Number(body.get("n")),
           signerId: body.get("signer") || undefined,
           typedName,
@@ -2471,6 +2522,7 @@ export function createApp(options: AppOptions) {
         });
         waiting = done.waiting;
         nextUp = done.nextUp;
+        signedVersion = done.n;
         // An unchecked box is omitted from the form. Do not keep a prior
         // confirmation when the signer opts for a fresh code without memory.
         if (!options.demo && body.get("remember") === "1")
@@ -2482,15 +2534,15 @@ export function createApp(options: AppOptions) {
       if (problem.code === "superseded")
         return signStep(ctx, docId, { error: "The agreement changed. Review the current version before signing." }, 409);
       if (problem.code === "not_confirmed") return signStep(ctx, docId, { error: problem.message, typedName, mark: mark ? drawn : undefined, ...(hasFields ? { fields } : {}), forget: true }, 400);
-      // A code that can no longer be used: back to "Get your code".
-      const spent = ["code_missing", "code_expired", "code_used", "code_locked", "code_superseded", "code_unavailable"].includes(problem.code);
+      if (["code_missing", "code_used", "code_locked", "code_superseded", "code_unavailable"].includes(problem.code))
+        return signStep(ctx, docId, { error: problem.message, challengeId: "", forget: true }, 400);
       const error = problem.code === "bad_mark" ? "Draw your signature in the box before signing." : problem.message;
-      return signStep(ctx, docId, { error, challengeId: spent ? "" : challengeId, typedName, mark: mark ? drawn : undefined, ...(hasFields ? { fields } : {}) }, 400);
+      return signStep(ctx, docId, { error, challengeId, expiredCode: problem.code === "code_expired", typedName, mark: mark ? drawn : undefined, ...(hasFields ? { fields } : {}) }, 400);
     }
     if (nextUp.length && options.links) {
       try {
-        const { doc, state } = await service.doc(docId);
-        await mailLink(doc, docId, state.change?.note, Boolean(state.change), nextUp, true);
+        const state = await service.state(docId);
+        await mailLink(docId, state.rev, state.change?.note, nextUp, signedVersion);
       } catch (error) {
         log("yesdoc.delivery.next_failed");
       }
@@ -2504,6 +2556,40 @@ export function createApp(options: AppOptions) {
 
   const buildOptions = { mcpUrl: oauth?.resource ?? (connectorOn ? `${connectorUrl}/mcp` : undefined), studio: Boolean(options.assistant) };
 
+  async function failedInvites(doc: Doc, state: DocState) {
+    if (!options.links || state.status === "signed" || isExpired(doc, now())) return [];
+    const delivery = await docs.delivery(state.docId).catch(() => { log("yesdoc.delivery.read_failed"); return undefined; });
+    if (delivery?.rev !== state.rev || !delivery.failed.length) return [];
+    return readyToSign(doc.signers, state.version).filter(s => delivery.failed.includes(s.id) && !pendingSignerAsk(state, s.id));
+  }
+
+  function listStanding(state: DocState, terms: Awaited<ReturnType<SigningService["signedTerms"]>>): Pick<views.ListRow, "focus" | "balance"> {
+    if (!terms) return {};
+    const { frozen, due } = terms;
+    const total = frozen.parts.some(part => part.kind === "lines") ? frozen.totalCents : undefined;
+    const { collectibleCents, owedBackCents, overcommittedCents } = billingLimits(state, total);
+    const cash = (cents: number) => money(cents, frozen.currency) + (["USD", "CAD"].includes(frozen.currency) ? " " + frozen.currency : "");
+    if (owedBackCents) return { focus: { label: cash(owedBackCents) + " owed back", anchor: due?.steps.length ? "#due" : "#billing" } };
+    if (overcommittedCents && collectibleCents) return {
+      balance: cash(collectibleCents) + " remaining", focus: { label: "Review invoices", anchor: "#billing" },
+    };
+    const invoice = state.invoices.filter(i => !i.voided && i.amountCents > i.paidCents && i.due && i.due <= today())
+      .sort((a, b) => a.due!.localeCompare(b.due!))[0];
+    if (invoice && collectibleCents !== 0) return { focus: {
+      label: "Invoice · " + cash(invoice.amountCents - invoice.paidCents) + (invoice.due === today() ? " due today" : " overdue"),
+      anchor: "#billing",
+    } };
+    const next = due?.next;
+    if (next && (next.status === "overdue" || next.status === "today")) {
+      const amount = next.leftCents ? " · " + cash(next.leftCents) : "";
+      return { focus: { label: next.text + amount + (next.status === "today" ? " due today" : " overdue"), anchor: "#due" } };
+    }
+    if (collectibleCents !== undefined && total) {
+      return { balance: collectibleCents ? cash(collectibleCents) + " remaining" : "No balance" };
+    }
+    return {};
+  }
+
   async function list(ctx: Ctx) {
     const query = (ctx.url.searchParams.get("q") ?? "").trim().slice(0, 120);
     const needle = query.toLowerCase();
@@ -2514,7 +2600,12 @@ export function createApp(options: AppOptions) {
       docs.list(200, ctx.account!).then((ids) =>
         inTurns(ids, async (docId) => {
           try {
-            return { docId, ...(await service.doc(docId)) };
+            const { doc, state } = await service.doc(docId);
+            const [terms, failed] = await Promise.all([service.signedTerms(state), failedInvites(doc, state)]);
+            const standing = listStanding(state, terms);
+            if (state.asks.some(ask => !ask.answered)) standing.focus = { label: "Review request", anchor: "#asks" };
+            else if (failed.length) standing.focus = { label: "Check delivery", anchor: "#delivery" };
+            return { docId, doc, state, standing, signed: terms?.frozen };
           } catch (problem) {
             log("yesdoc.record.read_failed");
             return undefined;
@@ -2532,7 +2623,8 @@ export function createApp(options: AppOptions) {
       }
       const { docId, doc, state } = one;
       if (needle) {
-        const hay = [doc.title, doc.to.name, doc.form?.name ?? "", ...doc.signers.flatMap((s) => [s.name, s.email])].join(" ").toLowerCase();
+        const versions = one.signed && state.change ? [doc, one.signed] : [doc];
+        const hay = versions.flatMap(v => [v.title, v.to.name, v.form?.name ?? "", ...v.signers.flatMap(s => [s.name, s.email])]).join(" ").toLowerCase();
         if (!hay.includes(needle)) continue;
       }
       const expired = state.status !== "signed" && isExpired(doc, now());
@@ -2541,8 +2633,9 @@ export function createApp(options: AppOptions) {
       const sequential = doc.signers.some((s) => (s.order ?? 1) > 1);
       rows.push({
         docId,
-        title: doc.title,
-        to: doc.to.name,
+        title: one.signed?.title ?? doc.title,
+        to: one.signed?.to.name ?? doc.to.name,
+        ...one.standing,
         status: state.status,
         rev: state.rev,
         at: state.head.at,
@@ -2662,6 +2755,10 @@ export function createApp(options: AppOptions) {
       }
       // The id is the document's address, which the service sets.
       const { id: _id, ...rest } = input as Record<string, unknown>;
+      if (typeof rest.expiresAt === "string" && isExpired({ expiresAt: rest.expiresAt }, now())) {
+        again(400, [expiredOffer.error]);
+        return undefined;
+      }
       return { input: { parts: [], ...rest } as unknown as DocInput, note, again };
     }
     if (body.has("more")) {
@@ -2696,7 +2793,7 @@ export function createApp(options: AppOptions) {
       return sent.again(400, problemsOf(problem));
     }
     await fileDoc(docId, ctx.account);
-    const mailed = await mailLink((await service.doc(docId)).doc, docId);
+    const mailed = await mailLink(docId, 1);
     redirect(ctx, `/business/d/${docId}?did=${options.links ? (mailed ? "sent-mailed" : "sent-unmailed") : "sent"}`);
   }
 
@@ -2713,17 +2810,18 @@ export function createApp(options: AppOptions) {
     });
     if (!fields || fields.has("edit")) return display();
     let result;
+    let revision: number;
     try {
       result = additionalWork(doc, state, signed, fields, sessionKey);
       if (!fields.has("review")) return display(result);
       if (!same(fields.get("review")!, result.review)) throw new HttpError(409, "The job or amount changed. Review the new total before sending.");
       const { id: _id, ...input } = result.next;
-      await service.proposeChange(docId, input, result.description, undefined, state.rev);
+      ({ rev: revision } = await service.proposeChange(docId, input, result.description, undefined, state.rev));
     } catch (error) {
       if (error instanceof FormError || error instanceof PickError || error instanceof YesdocError) return display(undefined, error.message);
       throw error;
     }
-    const mailed = await mailLink(result.next, docId, result.description, true);
+    const mailed = await mailLink(docId, revision, result.description);
     return redirect(ctx, `/business/d/${docId}?did=${options.links ? (mailed ? "proposed-mailed" : "proposed-unmailed") : "proposed"}`);
   }
 
@@ -2731,15 +2829,16 @@ export function createApp(options: AppOptions) {
     const { doc, state } = await service.doc(docId);
     const sent = await submitted(ctx, { docId, title: doc.title, rev: state.rev, change });
     if (!sent) return;
+    let revision: number;
     try {
       const input = await stamp(sent.input, ctx.account);
-      if (change) await service.proposeChange(docId, input, sent.note, undefined, state.rev);
-      else await service.revise(docId, input, sent.note, undefined, state.rev);
+      if (change) ({ rev: revision } = await service.proposeChange(docId, input, sent.note, undefined, state.rev));
+      else ({ rev: revision } = await service.revise(docId, input, sent.note, undefined, state.rev));
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
       return sent.again(400, problemsOf(problem));
     }
-    const mailed = await mailLink((await service.doc(docId)).doc, docId, sent.note, change);
+    const mailed = await mailLink(docId, revision, sent.note);
     const did = change ? "proposed" : "revised";
     redirect(ctx, `/business/d/${docId}?did=${options.links ? (mailed ? `${did}-mailed` : `${did}-unmailed`) : did}`);
   }
@@ -3076,6 +3175,8 @@ export function createApp(options: AppOptions) {
     } as DocInput;
   }
 
+  const expiredOffer = { error: "Choose a future expiry date and time or clear the field.", field: "expiresAt" };
+
   /** Sends an uploaded PDF form directly from the Form Studio with the signers, places and optional sender fills chosen on the page. */
   async function uploadSend(ctx: Ctx) {
     const reply = (status: number, body: unknown) => send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body));
@@ -3087,6 +3188,7 @@ export function createApp(options: AppOptions) {
       return reply(400, { error: "Send the form details as JSON." });
     }
     const input = await buildFormDocInput(data, ctx);
+    if (isExpired(input, now())) return reply(400, expiredOffer);
     let docId: string;
     try {
       await sendRoom(ctx.account);
@@ -3096,7 +3198,7 @@ export function createApp(options: AppOptions) {
       return reply(400, { error: problemsOf(problem) });
     }
     await fileDoc(docId, ctx.account);
-    const mailed = await mailLink((await service.doc(docId)).doc, docId);
+    const mailed = await mailLink(docId, 1);
     const did = options.links ? (mailed ? "sent-mailed" : "sent-unmailed") : "sent";
     return reply(200, { ok: true, docId, url: `/business/d/${docId}?did=${did}`, mailed });
   }
@@ -3116,16 +3218,18 @@ export function createApp(options: AppOptions) {
     if (!revisionNote) return reply(400, { error: "Describe what changed in a short line so the signer knows." });
     const baseRev = typeof data.baseRev === "number" && Number.isInteger(data.baseRev) ? data.baseRev : undefined;
     const input = await buildFormDocInput(data, ctx);
+    if (isExpired(input, now())) return reply(400, expiredOffer);
+    let revision: number;
     try {
       const stamped = await stamp(input, ctx.account);
-      if (change) await service.proposeChange(docId, stamped, revisionNote, undefined, baseRev);
-      else await service.revise(docId, stamped, revisionNote, undefined, baseRev);
+      if (change) ({ rev: revision } = await service.proposeChange(docId, stamped, revisionNote, undefined, baseRev));
+      else ({ rev: revision } = await service.revise(docId, stamped, revisionNote, undefined, baseRev));
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
       const status = problem.code === "revised" ? 409 : 400;
       return reply(status, { error: problemsOf(problem).join(" ") });
     }
-    const mailed = await mailLink((await service.doc(docId)).doc, docId, revisionNote, change);
+    const mailed = await mailLink(docId, revision, revisionNote);
     const kind = change ? "proposed" : "revised";
     const did = options.links ? (mailed ? `${kind}-mailed` : `${kind}-unmailed`) : kind;
     return reply(200, { ok: true, docId, url: `/business/d/${docId}?did=${did}`, mailed });
@@ -3219,15 +3323,23 @@ export function createApp(options: AppOptions) {
   async function proposedPage(ctx: Ctx, id: string, error?: string, status = 200) {
     const proposal = await proposalOf(ctx, id);
     const docId = proposal.docId;
+    const current = docId ? await service.doc(docId) : undefined;
     let doc: Doc | undefined;
     let problems: string[] = [];
     try {
       doc = checkDoc({ ...proposal.input, id: docId ?? "proposed" });
+      if (current && proposal.status === "waiting" && !proposal.sentDocId)
+        await service.checkChangeCurrency(current.state, doc.currency);
+      if (proposal.status === "waiting" && !proposal.sentDocId && isExpired(doc, now())) {
+        problems.push(expiredOffer.error);
+        if (error === expiredOffer.error) error = undefined;
+      }
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
       problems = problemsOf(problem);
+      if (error === problem.message) error = undefined;
+      doc = undefined;
     }
-    const current = docId ? await service.doc(docId) : undefined;
     show(ctx, status, {
       title: `Review: ${proposal.input.title}`,
       side: "business",
@@ -3272,6 +3384,11 @@ export function createApp(options: AppOptions) {
   /** Sends a waiting proposal: a person pressed Send, or told their own agent to send it. Throws a
    * YesdocError when the document can't go as it is. */
   async function sendProposal(proposal: Proposal): Promise<{ docId: string; did: "sent" | "proposed" | "revised"; mailed?: boolean }> {
+    // A reservation locks editing. Check first, but let an interrupted send
+    // finish filing an agreement already written before the deadline.
+    if (!proposal.sentDocId && isExpired(proposal.input, now())) throw new YesdocError("expired", expiredOffer.error);
+    if (!proposal.sentDocId && proposal.docId)
+      await service.checkChangeCurrency(await service.state(proposal.docId), proposal.input.currency);
     const docId = await proposals.reserveSend(proposal.id, proposal.docId ?? randomBytes(16).toString("base64url"));
     if (!docId) throw new YesdocError("dismissed", "This proposal was set aside.");
     const input = await stamp(proposal.input, proposal.owner);
@@ -3282,7 +3399,10 @@ export function createApp(options: AppOptions) {
     let did: "sent" | "proposed" | "revised" = "sent";
     if (proposal.kind === "new") {
       // A retry of a send that already made its document isn't a new one.
-      if (!(await store.logHead(docId))) await sendRoom(proposal.owner);
+      if (!(await store.logHead(docId))) {
+        if (isExpired(input, now())) throw new YesdocError("expired", expiredOffer.error);
+        await sendRoom(proposal.owner);
+      }
       try {
         await service.create(input, proposal.note || undefined, docId);
       } catch (error) {
@@ -3298,6 +3418,7 @@ export function createApp(options: AppOptions) {
       let event = await applied();
       if (!event) {
         try {
+          if (isExpired(input, now())) throw new YesdocError("expired", expiredOffer.error);
           const state = await service.state(docId);
           if (state.status === "signed" && !state.change) {
             ({ rev } = await service.proposeChange(docId, input, proposal.note, undefined, proposal.baseRev, proposal.id));
@@ -3310,7 +3431,7 @@ export function createApp(options: AppOptions) {
           event = await applied();
           if (!event) {
             // An obsolete snapshot cannot be sent. A fresh proposal will be needed.
-            if (error instanceof YesdocError && ["revised", "unchanged"].includes(error.code))
+            if (error instanceof YesdocError && ["revised", "unchanged", "paid_currency"].includes(error.code))
               await proposals.settle(proposal.id, "dismissed", docId);
             throw error;
           }
@@ -3324,8 +3445,8 @@ export function createApp(options: AppOptions) {
     if (!(await proposals.settle(proposal.id, "sent", docId))) return { docId, did };
     const current = await service.doc(docId);
     // A link always opens the current revision. A later revision can address someone else.
-    if (current.rev !== rev) return { docId, did };
-    const mailed = await mailLink(current.doc, docId, proposal.kind === "new" ? undefined : proposal.note, did === "proposed");
+    if (current.rev !== rev || isExpired(current.doc, now())) return { docId, did };
+    const mailed = await mailLink(docId, rev, proposal.kind === "new" ? undefined : proposal.note);
     return { docId, did, mailed };
   }
 
@@ -3333,6 +3454,7 @@ export function createApp(options: AppOptions) {
   async function billStep(ctx: Ctx, docId: string, step: "invoice" | "paid" | "void", i = 0) {
     const body = await form(ctx);
     const said = (name: string) => (body.get(name) ?? "").trim();
+    const head = said("billingHead");
     let did: string;
     try {
       const state = await service.state(docId);
@@ -3340,7 +3462,7 @@ export function createApp(options: AppOptions) {
       const doc = await frozenOf(docId, state.invoices.find(inv => inv.i === i)?.n ?? state.signed.n);
       if (step === "invoice") {
         const amountCents = cents(said("amount") || "0", "Amount");
-        const sent = await service.invoice(docId, { owner: ctx.account!, amountCents, due: said("due") || undefined, note: said("note") || undefined });
+        const sent = await service.invoice(docId, { owner: ctx.account!, amountCents, due: said("due") || undefined, note: said("note") || undefined }, head);
         const mailed = await signedNotice(docId, doc.n, `Invoice ${sent.number ?? sent.i} for ${money(amountCents, doc.currency)}`, [
           `sent you invoice ${sent.number ?? sent.i} for ${money(amountCents, doc.currency)} under "${doc.title}"${said("due") ? `, due ${said("due")}` : ""}.`,
           said("note"),
@@ -3348,7 +3470,7 @@ export function createApp(options: AppOptions) {
         did = options.links ? (mailed ? "invoiced-mailed" : "invoiced-unmailed") : "invoiced";
       } else if (step === "paid") {
         const amount = said("amount");
-        const paid = await service.recordPayment(docId, i, { amountCents: amount ? cents(amount, "Amount") : undefined, note: said("note") || undefined });
+        const paid = await service.recordPayment(docId, i, { amountCents: amount ? cents(amount, "Amount") : undefined, note: said("note") || undefined }, head);
         const number = state.invoices.find(inv => inv.i === i)?.number ?? i;
         const balance = paid.collectibleCents !== undefined
           ? paid.collectibleCents ? `${money(paid.collectibleCents, doc.currency)} remains payable across the agreement at the revised price.` : "No further payment is due under the signed agreement."
@@ -3358,10 +3480,11 @@ export function createApp(options: AppOptions) {
         ], { label: "Download receipt (PDF)", href: `${linkOf(docId)}/receipt/${paid.p}.pdf` });
         did = options.links && !mailed ? "paid-unmailed" : paid.collectibleCents === 0 ? "paid-limit" : paid.owingCents ? "part-paid" : "paid";
       } else {
-        await service.voidInvoice(docId, i, said("note"));
+        await service.voidInvoice(docId, i, said("note"), head);
         did = "voided";
       }
     } catch (problem) {
+      if (problem instanceof LogConflict) return staleBilling(ctx, docId, "billing");
       if (!(problem instanceof YesdocError) && !(problem instanceof FormError)) throw problem;
       return businessDoc(ctx, docId, { error: problem.message }, 400);
     }
@@ -3371,13 +3494,14 @@ export function createApp(options: AppOptions) {
   async function businessDoc(ctx: Ctx, docId: string, said: { ok?: string; error?: string } = DID[ctx.url.searchParams.get("did") ?? ""] ?? {}, status = 200) {
     const { doc: draft, state } = await service.doc(docId);
     const { lines, check } = await service.audit(docId);
-    const frozen = state.signed ? await frozenOf(docId, state.signed.n) : undefined;
+    const { frozen, due } = await service.signedTerms(state) ?? {};
+    const currency = frozen?.currency ?? draft.currency;
     const priced = (frozen ?? draft).parts.some((part) => part.kind === "lines");
     const signedTotal = frozen && priced ? frozen.totalCents : undefined;
     const shown = state.signed ? undefined : (await service.preview(docId)).shown;
     const amount = state.signed
       ? signedTotal !== undefined
-        ? `Signed for ${money(signedTotal, draft.currency)}`
+        ? `Signed for ${money(signedTotal, currency)}`
         : "Signed"
       : priced && shown
         ? `${money(shown.totalCents, draft.currency)} as it starts`
@@ -3386,9 +3510,7 @@ export function createApp(options: AppOptions) {
     const formHref = hasForm ? (state.signed ? `/d/${docId}/signed/${state.signed.n}.pdf` : `/d/${docId}/form.pdf`) : undefined;
     const signedIds = state.status === "frozen" ? state.version?.signatures.map((one) => one.signer) : undefined;
     const scripts = [...(plain.on ? ["/static/plain-read.js"] : []), ...(hasForm ? ["/static/form.js"] : [])];
-    const due = await service.obligations(docId);
-    const delivery = await docs.delivery(docId).catch(() => { log("yesdoc.delivery.read_failed"); return undefined; });
-    const failed = delivery?.rev === state.rev ? readyToSign(draft.signers, state.version).filter(s => delivery.failed.includes(s.id)) : [];
+    const failed = await failedInvites(draft, state);
     show(ctx, status, {
       title: draft.title,
       side: "business",
@@ -3400,10 +3522,12 @@ export function createApp(options: AppOptions) {
         copies: frozen ? await copyPanel(store, service, state, frozen, ctx.url.searchParams.get("copyVersion"), Boolean(options.links && !options.demo))
           .catch(() => html`<p class="notice error">Signed copy history is unavailable. Reload before resending.</p>`) : undefined,
         failed: failed.map(s => s.name),
+        signedFor: frozen?.to.name,
         draft,
         state,
         link: linkOf(docId),
         amount,
+        currency,
         signedTotal,
         expired: isExpired(draft, now()),
         due,
@@ -3585,14 +3709,15 @@ export function createApp(options: AppOptions) {
     const entries = await pilotEntries(store);
     const joined = email && eligible(email) ? entries.find((row) => row.account === ctx.account) : undefined;
     send(ctx, status, "text/html; charset=utf-8", sitePage(facts(), "/pilot", {
-      plan: interest(ctx.url), full: entries.length >= PILOT_LIMIT, email: email && eligible(email) ? email : undefined, joined, ...said,
+      plan: interest(ctx.url), start: pilotStart(ctx.url), full: entries.length >= PILOT_LIMIT, email: email && eligible(email) ? email : undefined, joined, ...said,
     }), { "Referrer-Policy": "same-origin" });
   }
 
   async function registerPilot(ctx: Ctx, account: string, email: string) {
     if (!eligible(email)) throw new HttpError(403, "Use your own business email to join the pilot.");
     await joinPilot(store, account, interest(ctx.url), now());
-    return redirect(ctx, "/pilot", { "Set-Cookie": [sessionCookie(account)["Set-Cookie"], emailCookie(email)] });
+    const start = pilotStart(ctx.url);
+    return redirect(ctx, start ? "/pilot?start=" + start : "/pilot", { "Set-Cookie": [sessionCookie(account)["Set-Cookie"], emailCookie(email)] });
   }
 
   async function pilotRoute(ctx: Ctx, method: string) {
@@ -3814,11 +3939,11 @@ export function createApp(options: AppOptions) {
 
   async function notifyOpenSend(sends: WaitingSends, hash: string, docId: string, senderEmail: string): Promise<boolean> {
     const { doc, state } = await service.doc(docId);
-    if (state.rev !== 1 || state.signed) throw new HttpError(409, "This agreement has moved on. Open its current link to see where it stands.");
+    if (state.rev !== 1 || state.signed || isExpired(doc, now())) throw new HttpError(409, "This agreement has moved on. Open its current link to see where it stands.");
     const at = now();
     const until = new Date(at.getTime() + 5 * 60_000).toISOString();
     if (!(await sends.claimMail(hash, at.toISOString(), until))) return (await sends.byConfirm(hash))?.mailed === true;
-    const mailed = toSelf(doc, senderEmail) ? await mailOwnCopy(doc, docId) : await mailLink(doc, docId);
+    const mailed = toSelf(doc, senderEmail) ? await mailOwnCopy(doc, docId) : await mailLink(docId, 1);
     await sends.recordMail(hash, until, mailed);
     return mailed;
   }
@@ -3912,6 +4037,7 @@ export function createApp(options: AppOptions) {
     const checked = postedDoc((body as { document?: unknown } | null)?.document);
     if ("problems" in checked) return json(ctx, 400, { problems: checked.problems });
     const { input } = checked;
+    if (isExpired(input, now())) return json(ctx, 400, { problems: [{ at: expiredOffer.field, problem: expiredOffer.error }] });
     const senderEmail = input.from.email?.trim().toLowerCase();
     if (!senderEmail)
       return json(ctx, 400, { problems: [{ at: "from.email", problem: 'Set "from.email" to the sender\'s address. The sender confirms the send from there.' }] });
@@ -3936,7 +4062,9 @@ export function createApp(options: AppOptions) {
 
     const statusToken = randomBytes(16).toString("base64url");
     const confirmToken = randomBytes(16).toString("base64url");
-    const expiresAt = new Date(at.getTime() + OPEN_SEND_HOURS * HOUR).toISOString();
+    const confirmationDeadline = new Date(at.getTime() + OPEN_SEND_HOURS * HOUR);
+    const shorter = isExpired(input, confirmationDeadline);
+    const expiresAt = shorter ? new Date(input.expiresAt!).toISOString() : confirmationDeadline.toISOString();
     const confirmUrl = `${publicUrl}/confirm/${confirmToken}`;
     const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
     if (!options.links && !options.demo) return json(ctx, 503, { error: "This install cannot email the sender, so it cannot take this send." });
@@ -3956,7 +4084,7 @@ export function createApp(options: AppOptions) {
             "Read it over and send it here:",
             confirmUrl,
             "",
-            `The link works for ${OPEN_SEND_HOURS} hours.`,
+            shorter ? `Confirm before the agreement expires on ${new Date(expiresAt).toUTCString()}.` : `The link works for ${OPEN_SEND_HOURS} hours.`,
             "",
             "If you did not ask for this, ignore this email and nothing will happen.",
           ].join("\n"),
@@ -4048,6 +4176,7 @@ export function createApp(options: AppOptions) {
     const checked = forSelf(read_.posted, emailValid ? email : "you@example.com");
     if (!emailValid) return render(400, { text, email, ready: "input" in checked ? checked.input : undefined, error: "Enter your email address to try this agreement." });
     if ("problems" in checked) return render(400, { text, email, problems: checked.problems });
+    if (isExpired(checked.input, now())) return render(400, { text, email, error: expiredOffer.error });
     if (!(await openSendRoom(sends, email))) return render(429, { text, email, ready: checked.input, error: "Too many tries from this address in the last hour. Wait a while, then try again." });
     const sent = await sendToSelf(sends, checked.input, email, "Made on the try page and sent to the sender's own address");
     return redirect(ctx, `/try?sent=${sent.statusToken}`);
@@ -4069,6 +4198,8 @@ export function createApp(options: AppOptions) {
     if (!sends || !waiting || (!waiting.docId && waiting.expiresAt < now().toISOString()))
       throw new HttpError(404, "There is nothing to confirm at this address. The link may have run out: ask for the document to be written again.");
     const input = JSON.parse(waiting.input) as DocInput;
+    if (!waiting.docId && isExpired(input, now()))
+      throw new HttpError(404, "This agreement expired. Ask the sender for an updated agreement.");
     if (waiting.docId) {
       const canRetry = Boolean(options.links) && !waiting.mailed && waiting.expiresAt > now().toISOString();
       if (press) {
@@ -4371,7 +4502,7 @@ export function createApp(options: AppOptions) {
       }
       if (path === "/business/trades" && (method === "GET" || method === "POST")) {
         const body = method === "POST" ? await form(ctx) : undefined;
-        const fields = body ? Object.fromEntries(body) : startQuote({ ...await startFields(ctx.account!), date: bookkeepingDay(now()) }, url.searchParams.get("trade"));
+        const fields = body ? Object.fromEntries(body) : startQuote({ from_email: ctx.email ?? "", ...await startFields(ctx.account!), date: bookkeepingDay(now()) }, url.searchParams.get("trade"));
         const display = (problem?: string) => show(ctx, problem ? 400 : 200, {
           title: "Quote a job", side: "business", wide: true, scripts: ["/static/trade-quote.js"], body: tradePage(fields, problem),
         });
@@ -4501,16 +4632,18 @@ export function createApp(options: AppOptions) {
       if ((m = at(`/business/d/(${DOC_ID})/invoice/(\\d{1,6})/(paid|void)`)) && method === "POST") return billStep(ctx, m[1]!, m[3] as "paid" | "void", Number(m[2]));
       if ((m = at(`/business/d/(${DOC_ID})/send`)) && method === "POST") {
         const { doc, state } = await service.doc(m[1]!);
-        const retry = (await form(ctx)).get("retry");
+        const fields = await form(ctx);
+        const retry = fields.get("retry");
+        if ((retry ?? fields.get("rev")) !== String(state.rev)) throw new HttpError(409, "The agreement changed. Reopen it to check the recipients before sending.");
         if (state.status === "signed" || isExpired(doc, now())) throw new HttpError(409, "This agreement is no longer waiting for a signature.");
-        let targets = readyToSign(doc.signers, state.version);
+        let targets = readyToSign(doc.signers, state.version).filter(s => !pendingSignerAsk(state, s.id));
         if (retry !== null) {
           const delivery = await docs.delivery(m[1]!);
           if (delivery?.rev !== state.rev || retry !== String(state.rev)) throw new HttpError(409, "The agreement changed. Review it before sending.");
           targets = targets.filter(s => delivery.failed.includes(s.id));
         }
         if (!targets.length) return redirect(ctx, `/business/d/${m[1]}`);
-        const mailed = await mailLink(doc, m[1]!, state.change?.note, Boolean(state.change), targets);
+        const mailed = await mailLink(m[1]!, state.rev, state.change?.note, targets);
         return redirect(ctx, `/business/d/${m[1]}?did=${mailed ? "mailed" : "unmailed"}`);
       }
     }

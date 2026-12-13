@@ -28,6 +28,7 @@ import { verifyPdf } from "@yesdoc/verify";
 
 import schema from "../convex/schema.ts";
 import { ConvexStore, oneRequest, type ConvexCalls } from "../src/convex-store.ts";
+import { launchReport } from "../src/launch-report.ts";
 
 const KEY = "a-store-key-of-24-characters-or-more";
 process.env.YESDOC_STORE_KEY = KEY;
@@ -56,6 +57,24 @@ test("pilot enrollment is durable and concurrent claims for the last spot cannot
   assert.equal(entries.filter((row) => row.status === "pilot").length, PILOT_LIMIT);
   assert.equal(entries.length, PILOT_LIMIT + 1);
   assert.deepEqual(await client().docIndex().list(10), []);
+});
+
+test("the private pilot report counts Convex drafts and reviews only from signup onward", async () => {
+  const store = fresh();
+  const at = "2026-12-11T17:00:00.000Z";
+  for (const owner of ["one", "two", "older"]) {
+    await joinPilot(store, owner, "solo", new Date(at));
+    const created = owner === "older" ? "2026-12-11T16:59:59.999Z" : at;
+    await store.drafts().add({ id: owner, owner, at: created, input: { title: "Private draft" }, rev: 1, lit: [], answers: {} });
+    if (owner !== "one") await store.proposals().add({
+      owner, id: owner, at: created, input: sampleDoc("2026-12-11"), note: "Private note", kind: "new", status: "waiting",
+    });
+  }
+  const { pilotActivation } = await launchReport(store, store.docIndex(), Date.parse(at) + 1000);
+  assert.equal(pilotActivation.draftStartedOnly, 1);
+  assert.equal(pilotActivation.awaitingReviewOnly, 1);
+  assert.equal(pilotActivation.sent, 0);
+  assert.doesNotMatch(JSON.stringify(pilotActivation), /Private|older/);
 });
 
 test("the store is closed to a caller without the key", async () => {

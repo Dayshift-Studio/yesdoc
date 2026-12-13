@@ -121,6 +121,7 @@ if (resend && signing) {
   const review = signing.querySelector("[data-review-again]");
   const code = signing.querySelector("[data-code]");
   const sign = signing.querySelector("[data-sign]");
+  let expired = code.readOnly;
   let sending = false;
   signing.addEventListener("submit", event => {
     if (sending || !review.hidden) event.preventDefault();
@@ -149,9 +150,14 @@ if (resend && signing) {
       }
       if (!data.challengeId) throw new Error("Missing challenge");
       signing.elements.challenge.value = data.challengeId;
+      if (expired) problem?.remove();
+      expired = false;
       history.replaceState(null, "", review.pathname + "?c=" + encodeURIComponent(data.challengeId) + "#sign");
       const demo = signing.querySelector(".code-demo .code");
-      if (demo) demo.textContent = data.demoCode || "";
+      if (demo && data.demoCode) {
+        demo.textContent = data.demoCode;
+        demo.parentElement.hidden = false;
+      }
       code.value = "";
       status.textContent = "New code sent. Enter the latest code.";
       code.focus();
@@ -159,7 +165,8 @@ if (resend && signing) {
       status.textContent = "Couldn’t confirm delivery. Your entries are still here. Check your connection and try again.";
     } finally {
       sending = false;
-      again.disabled = code.readOnly = !review.hidden;
+      again.disabled = !review.hidden;
+      code.readOnly = expired || !review.hidden;
       code.dispatchEvent(new Event("input"));
     }
   });

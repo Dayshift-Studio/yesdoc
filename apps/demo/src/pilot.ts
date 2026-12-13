@@ -52,25 +52,40 @@ export async function pilotReport(store: Store, accounts: Accounts) {
   </section>`;
 }
 
+// Only a first action travels with the form. Never store it on the account
+// or accept a URL to follow after verification.
+export function pilotStart(url: URL) {
+  const start = url.searchParams.get("start");
+  return start === "quote" || start === "pdf" ? start : undefined;
+}
+
 export type PilotScreen = {
   plan: Interest; full: boolean; error?: string; email?: string; sentTo?: string; joined?: PilotEntry;
+  start?: ReturnType<typeof pilotStart>;
 };
 
-export function pilotContent({ plan, full, error, email, sentTo, joined }: PilotScreen) {
-  const path = plan === "general" ? "/pilot" : "/pilot?plan=" + plan;
+export function pilotContent({ plan, full, error, email, sentTo, joined, start }: PilotScreen) {
+  const query = new URLSearchParams();
+  if (plan !== "general") query.set("plan", plan);
+  if (start) query.set("start", start);
+  const path = query.size ? "/pilot?" + query : "/pilot";
   const waiting = joined ? joined.status === "waitlist" : full;
+  const [href, action] = start === "quote" ? ["/business/trades", "Start a quote"]
+    : start === "pdf" ? ["/business/upload", "Upload a PDF"]
+    : ["/business/build", waiting ? "Start a draft" : "Create your first contract"];
   const heading = joined ? (waiting ? "You’re on the waitlist." : "You’re in the pilot.")
     : sentTo ? "Check your email." : waiting ? "Join the waitlist." : "Join the free pilot.";
   const detail = joined
     ? waiting
       ? html`Your account is ready. You can start drafting now. We’ll email <strong>${email}</strong> when a pilot spot opens up.`
-      : html`You’re signed in as <strong>${email}</strong>. Describe a job or upload a PDF. You’ll review everything before it goes to a client.`
+      : html`Signed in as <strong>${email}</strong>. You’ll review everything before you send it.`
     : sentTo ? html`Enter the latest six-digit pilot code for <strong>${sentTo}</strong>. Codes expire after 15 minutes.`
     : waiting ? html`The first group is full. We’ll email you when a spot opens up.`
     : html`Send your first agreement for free. We’ll follow up to hear how it went and what you’d change.`;
   return html`<section class="pilot" aria-labelledby="pilot-title">
     <h1 id="pilot-title">${heading}</h1><p class="lead">${detail}</p>
-    ${joined ? html`<a class="action" href="/business/build">${waiting ? "Start a draft" : "Create your first contract"} <span aria-hidden="true">→</span></a>` : html`
+    ${joined ? html`<a class="action" href="${href}">${action} <span aria-hidden="true">→</span></a>
+      ${start ? html`<p class="pilotFine"><a href="/business/build">Start another way</a></p>` : ""}` : html`
       <form method="post" action="${path}">
         ${error ? html`<p class="pilotError" role="alert">${error}</p>` : ""}
         ${sentTo ? html`<input type="hidden" name="email" value="${sentTo}">

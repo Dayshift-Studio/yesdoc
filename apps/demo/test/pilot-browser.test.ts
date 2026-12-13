@@ -161,3 +161,77 @@ test("a pilot can still use their latest code when the next email request is thr
   assert.match(await page.getByRole("main").innerText(), /You’re in the pilot/);
   assert.equal(mailer.sent.length, 5);
 });
+
+test("a contractor joining on a phone can review a quote in their own trade before any client mail", async (t) => {
+  const site = await openSite(t);
+  if (!site) return;
+  const { base, page, fits, mailer } = site;
+  const owner = "morgan@service.example.test";
+  await page.goto(base + "/contractors");
+  const pilot = "/pilot?start=quote";
+  for (const entry of ["header .begin", ".tourEnd a", ".startActions .action"])
+    assert.equal(await page.locator(entry).getAttribute("href"), pilot);
+  await page.locator("header .begin").click();
+  await page.getByLabel("Work email").fill(owner);
+  await page.getByRole("button", { name: "Send me a code" }).click();
+  assert.equal(await page.getByRole("link", { name: "Change email" }).getAttribute("href"), pilot);
+  const resent = page.waitForResponse(base + pilot);
+  await page.getByRole("button", { name: "Send a new code" }).click();
+  assert.equal((await resent).status(), 200);
+  await page.getByLabel("Verification code").fill(/\d{3} \d{3}/.exec(mailer.sent.at(-1)!.subject)![0]!);
+  await page.getByRole("button", { name: "Join the free pilot" }).click();
+  await page.getByRole("heading", { name: /in the pilot/ }).waitFor();
+  assert.equal(page.url(), base + pilot);
+  await fits();
+  assert.equal(await page.getByRole("link", { name: "Sign in", exact: true }).count(), 0);
+  assert.ok(await page.locator("header").getByRole("link", { name: "Agreements" }).isVisible());
+  assert.ok(await page.locator('main a[href="/business/build"]').isVisible());
+  await page.getByRole("link", { name: "Start a quote" }).click();
+  await page.waitForURL(base + "/business/trades");
+  await fits();
+  const input = (name: string) => page.locator('input[name="' + name + '"]');
+  assert.equal(await input("title").inputValue(), "Job quote");
+  assert.equal(await input("i0_text").inputValue(), "");
+  assert.equal(await input("from_email").inputValue(), owner);
+  const starter = await page.getByRole("button", { name: "Fencing" }).boundingBox();
+  assert.ok(starter && starter.height >= 40);
+  const fields = {
+    site: "12 Example Lane", start: "2028-05-01", finish: "2028-05-02", from_name: "Example Eaves",
+    to_name: "Alex Taylor", signer_email: "alex@client.example.test", i0_text: "Replace eavestroughs", i0_price: "1800",
+    deposit: "20", balance: "2028-05-02",
+  };
+  for (const [name, value] of Object.entries(fields)) await input(name).fill(value);
+  await page.getByRole("button", { name: "Add more lines" }).click();
+  await input("i1_price").fill("950");
+  await page.getByRole("button", { name: "Review quote" }).click();
+  await page.getByRole("alert").filter({ hasText: /line 2/i }).waitFor();
+  assert.equal(await input("i1_price").inputValue(), "950");
+  await input("i1_price").clear();
+  await page.getByRole("button", { name: "Review quote" }).click();
+  await page.waitForURL(/\/business\/proposed\/web-/);
+  await fits();
+  const review = await page.getByRole("main").innerText();
+  for (const item of [fields.signer_email, owner, fields.i0_text, "$360.00", "$1,440.00"]) assert.ok(review.includes(item), item);
+  assert.ok(await page.getByRole("button", { name: "Send to the client" }).isVisible());
+  assert.deepEqual(mailer.sent.map(m => m.to), [owner, owner]);
+});
+
+test("PDF pilot signup goes straight to Form Studio and unknown destinations are discarded", async (t) => {
+  const site = await openSite(t);
+  if (!site) return;
+  const { base, page, fits, mailer } = site;
+  await page.goto(base + "/pdf");
+  await page.locator("header .begin").click();
+  assert.equal(page.url(), base + "/pilot?start=pdf");
+  await page.getByLabel("Work email").fill("owner@forms.example.test");
+  await page.getByRole("button", { name: "Send me a code" }).click();
+  await page.getByLabel("Verification code").fill(/\d{3} \d{3}/.exec(mailer.sent[0]!.subject)![0]!);
+  await page.getByRole("button", { name: "Join the free pilot" }).click();
+  await page.getByRole("link", { name: "Upload a PDF" }).click();
+  await page.locator("form[data-upload]").waitFor();
+  await fits();
+  await page.goto(base + "/pilot?start=https://elsewhere.test");
+  assert.equal(await page.locator("main .action").getAttribute("href"), "/business/build");
+  assert.doesNotMatch(await page.content(), /elsewhere\.test/);
+  assert.equal(mailer.sent.length, 1);
+});

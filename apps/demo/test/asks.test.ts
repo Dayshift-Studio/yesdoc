@@ -396,8 +396,8 @@ test("the business's agent sees what clients asked and answers on the person's w
   assert.equal((await business("list_documents")).structuredContent.documents.find((one: any) => one.documentId === id).asksWaiting, undefined);
 });
 
-test("the business's agent records an e-Transfer on a payment line, on the person's word, and both agents read the line as paid and who vouches for it", async (t) => {
-  const { service, rpc, tool, mailer, send } = await start(t);
+async function signedBooking(t: Parameters<typeof start>[0]) {
+  const { service, rpc, tool, mailer, send, browser } = await start(t);
   const business = async (name: string, args: unknown = {}) => (await rpc("tools/call", { name, arguments: args }, "/mcp", { authorization: `Bearer ${CONNECTOR_KEY}` })).body.result;
   const booking: DocInput = {
     ...doc(),
@@ -412,9 +412,44 @@ test("the business's agent records an e-Transfer on a payment line, on the perso
   const code = /\b(\d{6})\b/.exec(mailer.sent.at(-1)!.text)![1]!;
   await service.sign(id, { challengeId: request.challengeId, code, typedName: booking.signers[0]!.name, mark: [[[10, 10], [200, 120]]], agree: true });
 
-  assert.equal((await business("record_payment", { documentId: id, step: "deposit", method: "venmo" })).isError, true);
-  assert.equal((await business("record_payment", { documentId: id, step: "deposit", method: "trust" })).isError, true);
-  const done = await business("record_payment", { documentId: id, step: "deposit", method: "e-transfer", reference: "CA77" });
+  return { id, business, tool, mailer, service, browser };
+}
+
+test("a lost connector reply cannot duplicate partial payments or refunds, and new confirmations can record equal amounts", async t => {
+  const { id, business, service, mailer, browser } = await signedBooking(t);
+  const read = async () => (await business("get_document", { documentId: id })).structuredContent.paymentRevision;
+  const record = (args: Record<string, unknown>) => business("record_payment", { documentId: id, step: "deposit", method: "cash", amountCents: 1000, ...args });
+  const count = mailer.sent.length;
+  const oldClient = await record({});
+  assert.equal(oldClient.isError, true);
+  assert.match(oldClient.content[0].text, /get_document.*paymentRevision/);
+  let revision = await read();
+  assert.match(revision, /^[a-f0-9]{64}$/);
+  assert.doesNotMatch(await (await browser().get(`/d/${id}/doc.json`)).text(), /paymentRevision/);
+  for (const invalid of [{ amountCents: "10" }, { refund: "true" }]) {
+    assert.equal((await record({ paymentRevision: revision, ...invalid })).isError, true);
+  }
+  for (const refund of [false, false, true]) {
+    const approved = { paymentRevision: revision, refund };
+    assert.equal((await record(approved)).isError, undefined);
+    const repeated = await record(approved);
+    assert.equal(repeated.isError, true);
+    assert.match(repeated.content[0].text, /get_document.*confirm/i);
+    const next = await read();
+    assert.notEqual(next, revision);
+    revision = next;
+  }
+  assert.equal(mailer.sent.length, count + 3);
+  assert.deepEqual((await service.state(id)).stepPayments.map(p => [p.kind, p.amountCents]),
+    [["payment", 1000], ["payment", 1000], ["refund", 1000]]);
+});
+
+test("the business's agent records an e-Transfer on a payment line, on the person's word, and both agents read the line as paid and who vouches for it", async t => {
+  const { id, business, tool, mailer } = await signedBooking(t);
+  const { paymentRevision } = (await business("get_document", { documentId: id })).structuredContent;
+  assert.equal((await business("record_payment", { documentId: id, paymentRevision, step: "deposit", method: "venmo" })).isError, true);
+  assert.equal((await business("record_payment", { documentId: id, paymentRevision, step: "deposit", method: "trust" })).isError, true);
+  const done = await business("record_payment", { documentId: id, paymentRevision, step: "deposit", method: "e-transfer", reference: "CA77" });
   assert.equal(done.isError, undefined, done.content[0].text);
   assert.match(done.content[0].text, /Paid 2026-12-01 by e-Transfer, recorded by /);
   assert.match(done.content[0].text, /The mail service accepted the notice\. Sealed receipt/);
@@ -425,4 +460,5 @@ test("the business's agent records an e-Transfer on a payment line, on the perso
   assert.deepEqual([deposit.status, deposit.payments[0].vouchedBy, deposit.payments[0].reference], ["paid", "business", "CA77"]);
   const read = await tool("read_agreement", { link: `/d/${id}` });
   assert.match(JSON.stringify(read.structuredContent), /recorded by/);
+  assert.doesNotMatch(JSON.stringify(read), /paymentRevision/);
 });

@@ -76,7 +76,7 @@ Keep the additive delivery field and functions in place. Preserve every version,
 
 ## Pilot reporting
 
-Use the private roster for signup and waitlist counts. This report measures activity on indexed agreements. It includes eligible accounts outside the pilot and misses signups with no invitations.
+Use the private roster for individual follow-up. The operator report separates the first group of verified pilots from site-wide agreement activity and retention.
 
 ```sh
 npm run report:pilot -- --sqlite /path/to/yesdoc.sqlite --alert
@@ -84,6 +84,15 @@ npm run report:pilot -- --cloud --alert
 ```
 
 Use one source per invocation. The cloud command uses the existing operator environment for `CONVEX_URL` and `YESDOC_STORE_KEY`. Do not put these values in command arguments, GitHub logs, support tickets or the web app. The report runs locally with query access and outputs only aggregates. Exit 1 means an unresolved invite is flagged, 2 indicates a failed report. A hard limit of 1,000 indexed agreements prevents a truncated cohort. Replace the pilot scan with paginated aggregation before approaching that size.
+
+Read `pilotActivation` as counts of distinct businesses. `firstGroup` includes people who joined and never sent anything. Waitlisted accounts are counted separately. These observations use existing records. They do not measure page visits or establish why someone stopped.
+
+- Before the first indexed job, `awaitingReviewOnly` indicates a waiting proposal created since joining. Otherwise `draftStartedOnly` counts accounts with a draft created since joining, including empty drafts. Null means the indexes could not be checked.
+- `sent` means a first recorded external mail acceptance on a job since joining. `sentWithin5Minutes` measures this from verification. `sentAgain` requires another distinct job. Reminder and change emails on the same job do not qualify.
+- `reachedSigning` and `requestedCode` count accounts with a frozen version or a code request after that acceptance. They include superseded attempts. A code request can fail and returning signers can skip codes. `signed` requires a standing agreement with an external signer. These milestones can come from different jobs.
+- `signedWithoutRecordedInvite` counts new jobs with an external signature but no recorded invitation acceptance, once per business. This could include a manually shared link. It can overlap `signed` across jobs. Never add these counts to estimate unique customers.
+
+The following measures cover the whole installation.
 
 - `retention` counts identifiable accounts with at least one provider-accepted external agreement invitation. The anonymous shared key is excluded. Mature accounts get a full 30 days. The early-repeat count is separate. A null rate means there is no mature cohort.
 - `externalInvites` counts documents, including partially successful invitations. This tracks provider acceptance. It cannot confirm inbox delivery, customer identity, human intent or who entered the draft. Exclude internal dry runs from the pilot host and reconcile voluntary sends against the private scorecard.
@@ -139,3 +148,12 @@ Use fictional recipients and a local mail sink for these checks. Keep the test r
 7. Sign an agreement with no priced lines, then add a price by change order. Check the review, signed PDF and completion email show the new total without implying a previous price of $0. Compare the original signed file byte for byte. Newly frozen changes record `wasUnpriced` when appropriate. Do not rewrite older frozen versions or issued files.
 
 New manually entered trade quotes use a `web-` prefix on their review URLs. Deploy the web handler and its static scripts together. Rolling back to a build without this route will strand unsent quotes created with it. Preserve their proposal records and restore route support before retrying. Historical signatures and waiting proposals retain their original attribution.
+
+## Returning to a job
+
+- Check the contractor and PDF entry points through verification. The suggested first action should follow the entry page. The general path still offers all supported ways to start.
+- Test Agreements with one unanswered request, an unconfirmed email, a future payment, a past-due payment and a proposed price change. The first two and the past-due payment need attention. The change belongs in both Waiting and Signed. The existing signed balance stays with the original customer until approval. List and search cover up to 200 recent agreements.
+- Try a payment twice from the same page. The second submission should link to the existing entries. Older tabs must reload. Connected assistants must refresh their tools, read `paymentRevision` in the signed schedule returned by `get_document` and include it in `record_payment`. After an uncertain outcome, verify the entries with the business before another attempt. These protections do not move money or detect a deliberate new entry from a fresh page.
+- Keep a signed job in one currency. For an older pending change that mixes currencies, withdraw it and prepare the correct terms. Review the original seal and invoices before any payment.
+- A stale reminder or an expired offer must send no new mail. For a link already sent to the wrong person, stop sharing and use [the incident procedure](privacy-operations.md). Correcting the address cannot take back the old link.
+- This web release requires no new Convex schema or mutations. For a rollback preserve the payment revision checks, supported review URLs and currency guards. Prefer a forward fix after use. Keep the original evidence intact.

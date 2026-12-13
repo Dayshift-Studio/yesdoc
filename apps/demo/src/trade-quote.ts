@@ -1,8 +1,9 @@
 import { checkDoc, draftToDoc, type DocInput } from "@yesdoc/core";
-import { draftFields, FormError, readDraft, type Fields } from "./draft-form.ts";
+import { draftFields, FormError, readDraft, rowCount, type Fields } from "./draft-form.ts";
 import { html } from "./html.ts";
 
 const starters = [
+  ["job", "Job", "", "Describe the work and materials on each line, like “Replace 12 ft of gutter and one downspout”."],
   ["painting", "Interior painting", "Painting labour and materials", "Name the rooms, surfaces, prep work, paint and number of coats."],
   ["flooring", "Flooring", "Flooring supply and installation", "Specify the product, area, floor preparation, trim and removal of existing flooring."],
   ["fence", "Fencing", "Fence materials and installation", "Specify the fence line, length, height, materials, gates and removal of old fencing."],
@@ -21,6 +22,12 @@ export function startQuote(fields: Fields, trade: string | null): Fields {
 const date = (v?: string) => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v) && Number.isFinite(Date.parse(v)) && new Date(v).toISOString().startsWith(v);
 
 export function quoteOf(fields: Fields): DocInput {
+  // The shared draft parser skips blank lines. A price by itself is work
+  // the sender started entering, so do not silently drop it from the quote.
+  for (let i = 0; i < rowCount(fields); i++) {
+    if (fields[`i${i}_price`]?.trim() && !fields[`i${i}_text`]?.trim())
+      throw new FormError(`Describe the work on line ${i + 1} or clear its price.`);
+  }
   const draft = readDraft(fields);
   const { start, finish, balance } = fields;
   const site = fields.site?.trim();
@@ -67,31 +74,33 @@ export function tradePage(fields: Fields, problem?: string) {
       <p class="sub" role="status"><strong data-unsaved${edited ? "" : " hidden"}>Unsaved changes. </strong>Review your quote to save a draft without sending it.</p>
     </div></header>
     <input type="submit" form="trade-quote" hidden value="Review quote">
-    <nav class="actions trade-options" aria-label="Job type">${starters.map(([id, name]) => id === trade
-      ? html`<span aria-current="page">${name}</span>`
-      : html`<button class="link" form="trade-quote" formnovalidate name="switchTrade" value="${id}">${name}</button>`)}</nav>
+    <nav class="actions trade-options" aria-label="Job type">${starters.map(([id, name]) => {
+      const label = id === "job" ? "General" : name;
+      return id === trade
+        ? html`<span aria-current="page">${label}</span>`
+        : html`<button class="link" form="trade-quote" formnovalidate name="switchTrade" value="${id}">${label}</button>`;
+    })}</nav>
     <aside class="card books">
-      <strong>Working on an Alberta home?</strong>
-      <p>Taking payment before completion after an in-person sale away from your premises? Check the <a href="https://www.alberta.ca/prepaid-contracting-licence" target="_blank" rel="noopener noreferrer">prepaid contracting rules</a>. This quote starter does not supply the required cancellation notice.</p>
-      <details><summary>Check your contract before sending</summary>
+      <p><strong>Working on an Alberta home?</strong> This quote doesn’t include a cancellation notice. <a href="/business/upload">Upload your reviewed PDF</a> if you need one.</p>
+      <details><summary>Check contract requirements</summary>
+        <p>Taking payment before completion after an in-person sale away from your premises? Check the <a href="https://www.alberta.ca/prepaid-contracting-licence" target="_blank" rel="noopener noreferrer">prepaid contracting rules</a>.</p>
         <p>Confirm licensing and exemptions. For covered work, use your reviewed contract with the prescribed cancellation wording and layout. Check both parties’ details and signatures, work dates, full scope, prices and payment terms.</p>
         <p>Give the customer a completed copy and keep evidence of receipt. Email status alone cannot establish receipt.</p>
         <p><a href="https://www.alberta.ca/system/files/custom_downloaded_images/sa-prepaid-contracting-contract-requirements.pdf" target="_blank" rel="noopener noreferrer">Alberta contract checklist (PDF)</a> · <a href="https://www.alberta.ca/prompt-payment-rules-for-construction-industry" target="_blank" rel="noopener noreferrer">Construction invoice rules</a></p>
       </details>
-      <p><a href="/business/upload">Upload your reviewed PDF</a></p>
     </aside>
     ${problem ? html`<p class="notice error" role="alert">${problem}</p>` : ""}
     <form id="trade-quote" action="/business/trades" method="post" class="draft">
       <input type="hidden" name="trade" value="${trade}">
       <input type="hidden" name="edited" value="${edited ? "1" : "0"}">
       <section class="card">
-        <h2>${title}</h2>
+        <h2>${trade === "job" ? "Job details" : title}</h2>
         <label class="field"><span>Job address</span><input required name="site" maxlength="200" value="${fields.site}"></label>
         <div class="grid">
           <label class="field"><span>Start date</span><input type="date" required name="start" value="${fields.start}"></label>
           <label class="field"><span>Completion date</span><input type="date" required name="finish" value="${fields.finish}"></label>
         </div>
-        <p class="hint">${tip} List exclusions and how you’ll approve extras in the terms.</p>
+        <p class="hint">${tip}</p>
       </section>
       ${draftFields(fields)}
       <section class="card">
@@ -103,7 +112,7 @@ export function tradePage(fields: Fields, problem?: string) {
         </div>
         <label class="field"><span>Who signs for your business? (optional)</span><input name="business_signer" value="${fields.business_signer}"></label>
         <p class="hint">If you add a name, YesDoc asks them to sign at your business email after the client signs.</p>
-        <p class="hint">Review the contract requirements above. Include your own terms before sending.</p>
+        <p class="hint">Check your terms cover exclusions and how you’ll approve extras. Review the contract requirements above before sending.</p>
         <p><button>Review quote</button></p>
       </section>
     </form>`;

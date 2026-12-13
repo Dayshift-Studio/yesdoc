@@ -202,6 +202,7 @@ export function supportPage(facts: SiteFacts, contact: Contact): string {
       <h2>Privacy and access</h2>
       <details>
         <summary>A link went to the wrong person or I don’t recognize a signature</summary>
+        <p>If you sent it, stop reminders and contact support right away. Changing the address does not revoke the old link or recall a downloaded copy.</p>
         <p>Anyone with a link can read the agreement. Stop sharing it. If you received it by mistake, don’t sign, download or forward it. Contact the sender through a known channel and <a href="#contact">notify support</a> right away. Include the approximate time and what happened. Leave the link, codes and documents out of the message.</p>
       </details>
       <details>

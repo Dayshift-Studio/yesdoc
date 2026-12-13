@@ -1160,14 +1160,13 @@ test("a change cannot lose an existing receipt or silently change its currency",
   await signIt(1);
   await service.payStep(docId, "deposit", { method: "e-transfer" });
   const original = await service.sealedPdf(docId);
-  for (const code of ["paid_currency", "paid_step"]) {
-    const changed = structuredClone(booking);
-    if (code === "paid_currency") changed.currency = "USD";
-    else changed.parts.find(p => p.kind === "schedule")!.steps[0]!.id = "other";
-    const { rev } = await service.proposeChange(docId, changed, "Revised coverage");
-    await assert.rejects(service.freeze(docId, rev, answers), fails(code));
-    await service.withdrawChange(docId);
-  }
+  await assert.rejects(service.proposeChange(docId, { ...booking, currency: "USD" }, "New currency"), fails("paid_currency"));
+  const changed = structuredClone(booking);
+  changed.parts.find(p => p.kind === "schedule")!.steps[0]!.id = "other";
+  const { rev } = await service.proposeChange(docId, changed, "Revised coverage");
+  await assert.rejects(service.revise(docId, { ...changed, currency: "USD" }, "New currency"), fails("paid_currency"));
+  await assert.rejects(service.freeze(docId, rev, answers), fails("paid_step"));
+  await service.withdrawChange(docId);
   assert.deepEqual(await service.sealedPdf(docId), original);
 });
 
