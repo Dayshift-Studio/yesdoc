@@ -3047,7 +3047,12 @@ test("a business's brand: pulled from its website, worn by every agreement it se
   const signer = await (await get(`/d/${docId}`)).text();
   assert.ok(signer.includes(`/brand/${sha}.css`));
   assert.match(signer, /class="[^"]*branded/);
-  const mail = mailer.sent.findLast((one) => one.to === "sam@example.com")!;
+  // The brand page previews that agreement with a made-up client, never the real one (often the owner, on a first try).
+  const preview = await (await get(`/business/brand/preview?b=${sha}`, "business")).text();
+  assert.match(preview, /For Jordan Avery to sign/);
+  assert.match(preview, /Prepared for <b>Riley Chen<\/b> by <b>Harbour &amp; Pine Realty<\/b>/);
+  assert.doesNotMatch(preview, /Sam Rivera|Northwind Plumbing|sam@example\.com/);
+  const mail =mailer.sent.findLast((one) => one.to === "sam@example.com")!;
   assert.match(mail.from, /^"Harbour & Pine Realty via YesDoc" </);
   // The email opens on the brand's spine colour, and its button is in it.
   assert.match(mail.html!, /background:#0f4c3a/);
