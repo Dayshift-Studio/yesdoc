@@ -212,7 +212,9 @@ test("a contractor saves tax settings, downloads monthly and job records and edi
   await page.getByRole("searchbox").fill("Lee Martin");
   await button("Search").click();
   await page.waitForURL(/show=attention.*q=Lee/);
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+  // innerWidth includes the scrollbar on platforms with non-overlay scrollbars.
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  assert.equal(overflow, 0, "The filtered agreements list must fit the available phone width");
   const request = page.getByRole("link", { name: /Interior painting.*Review request/ });
   assert.match(await request.innerText(), /\$1,575\.00 CAD remaining/);
   await request.click();
