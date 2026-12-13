@@ -41,6 +41,8 @@ The example simulates signing and payment without sending messages or creating a
 
 ## Pilot and pricing
 
-The first 25 verified accounts to join enter the free pilot. Later signups join a waitlist and can start drafting. No card is required and there are no automatic charges. [Proposed monthly plans](https://yesdoc.app/pricing) show future pricing in Canadian dollars. Selecting a plan registers interest without starting a subscription.
+The first 25 verified accounts to join enter the free pilot. Later signups join a waitlist and can start drafting. No card is required and there are no automatic charges.
+
+The pilot uses individual accounts. Shared templates and team records are planned for Business. [Proposed monthly plans](https://yesdoc.app/pricing) show future pricing in Canadian dollars. Selecting a plan registers interest without starting a subscription.
 
 Dayshift Studio runs the hosted service at [yesdoc.app](https://yesdoc.app/). Developers can also [run a separate installation](hosting.md) with their own email, signing and connector settings.

@@ -331,7 +331,7 @@ function pricingPage({ pilot, demo }: SiteFacts) {
     <div class="questions">
       ${pilot ? html`<details open><summary>Who can join the pilot?</summary>
         <p>We’re starting with ${PILOT_LIMIT} businesses that send quotes, proposals or bookings. Once the group is full, you can join the waitlist and start a draft.</p>
-        <p>We’ll ask how your first agreement went. You decide whether to sign up for a paid plan later.</p>
+        <p>The pilot uses individual accounts. Shared templates and team records are planned for Business.</p>
       </details>` : ""}
       <details><summary>What counts as one agreement?</summary><p>Under the proposed plans, a new agreement counts once when you send it. Two signers, a revised price and a change order on the same link still count as one agreement.</p></details>
       ${signingQuestions(demo)}

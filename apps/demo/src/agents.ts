@@ -64,7 +64,7 @@ export function llmsTxt({ publicUrl, connectorUrl = publicUrl, openSend, connect
 - ${billing}
 - ${reminders}
 - Anyone with the agreement link can read the agreement and its payment details. Keep the link private. ${signingEvidence(demo)}
-${pilot && !demo ? `- [Pricing](${publicUrl}/pricing) distinguishes the free pilot from proposed monthly plans. No card is required and the pilot does not start a paid subscription. Clients sign for free.\n` : ""}
+${pilot && !demo ? `- [Pricing](${publicUrl}/pricing) covers the free pilot and proposed monthly plans. The pilot uses individual accounts. Shared templates and team records are planned for Business. No card is required and the pilot does not start a paid subscription. Clients sign for free.\n` : ""}
 [Signing and verification](${publicUrl}/trust) · [Fictional signed sample PDF](${publicUrl}/static/sample.pdf) · [Privacy](${publicUrl}/privacy) · [Terms](${publicUrl}/terms) · [Support](${publicUrl}/support)
 
 ## For agents

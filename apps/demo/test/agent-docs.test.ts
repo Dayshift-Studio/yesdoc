@@ -18,6 +18,7 @@ test("a buyer can check the offer, payment handling and signing evidence before 
   const intro = llmsTxt(facts).split("## For agents")[0]!;
   assert.match(intro, /free pilot/i);
   assert.match(intro, /proposed|planned/i);
+  assert.match(intro, /individual accounts.*shared templates and team records.*planned for Business/i);
   assert.match(intro, /record.*deposit/i);
   assert.match(intro, /does not process payments/i);
   assert.match(intro, /anyone with the (agreement )?link/i);

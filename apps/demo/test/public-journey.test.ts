@@ -115,11 +115,12 @@ test("pricing leads with today's free pilot and keeps proposed subscriptions sep
   assert.doesNotMatch(today!, /\$19|\$49|Unlimited agreements|Shared templates/);
   assert.match(future, /Planned monthly prices.*Canadian dollars/);
   assert.match(future, /interest.*subscription/);
+  assert.match(future, /individual accounts.*shared templates and team records.*planned for Business/i);
   const metadata = JSON.parse(page.match(/<script type="application\/ld\+json">([^]*?)<\/script>/)![1]!);
   assert.match(metadata.description, /free pilot.*proposed/i);
   assert.ok(!metadata.offers, "Proposed plans cannot be purchased");
   const paused = sitePage({ ...facts, pilot: false }, "/pricing");
-  assert.doesNotMatch(paused, /free pilot|during the pilot|href="\/pilot/i);
+  assert.doesNotMatch(paused, /free pilot|during the pilot|href="\/pilot|pilot uses individual accounts/i);
 });
 
 test("service businesses can distinguish payment schedules and invoices from payment processing", () => {
