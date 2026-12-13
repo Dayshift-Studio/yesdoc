@@ -101,7 +101,7 @@ import { privacyPage, supportPage, termsPage, trustPage } from "./legal.ts";
 import { requestProof, type RequestFields } from "./request-proof.ts";
 import { requestPanel, confirmRequest } from "./request-view.ts";
 import * as asksView from "./asks-view.ts";
-import { cents, docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, sampleDoc, sampleFields, type Fields } from "./draft-form.ts";
+import { cents, docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, sampleDoc, sampleFields, withSampleClients, type Fields } from "./draft-form.ts";
 import { escape, html, page, setStaticVersions, staticVersion, type PageOptions } from "./html.ts";
 import { letterHtml, letterText, plainLook, type Letter, type Link, type Look } from "./email.ts";
 import { completedLetter, type Signature } from "./completed-email.ts";
@@ -726,21 +726,27 @@ export function createApp(options: AppOptions) {
     nothing: { error: "That site didn't show a logo or a colour YesDoc could use. Try another page of it, or a document you like." },
   };
 
+  /** The business's newest agreement for the brand preview, with its client swapped for a made-up one. The
+   * preview is the business looking at its own look, so a real client's name (often the owner's own, from a
+   * first try sent to themselves) must not read as the person the page is for. */
+  async function previewDocOf(owner: string, brand: Brand | undefined): Promise<Doc> {
+    const [latest] = await docs.list(1, owner);
+    if (latest) {
+      try {
+        return withSampleClients((await service.doc(latest)).doc);
+      } catch {
+        // Unreadable: the sample stands in.
+      }
+    }
+    return checkDoc({ ...sampleDoc(today()), from: { name: brand?.name ?? "Your business" }, id: "sample" });
+  }
+
   /** The brand page: the look in use, on the business's newest agreement (or a sample in its name). */
   async function brandPage(ctx: Ctx, said: { ok?: string; error?: string; site?: string } = BRAND_SAID[ctx.url.searchParams.get("did") ?? ""] ?? {}, status = 200) {
     const owner = ctx.account ?? OWNER;
     const sha = await brandOf(owner);
     const brand = await readBrand(store, sha);
-    let doc: Doc | undefined;
-    const [latest] = await docs.list(1, owner);
-    if (latest) {
-      try {
-        doc = (await service.doc(latest)).doc;
-      } catch {
-        // Unreadable: the sample stands in.
-      }
-    }
-    doc ??= checkDoc({ ...sampleDoc(today()), from: { name: brand?.name ?? "Your business" }, id: "sample" });
+    const doc = await previewDocOf(owner, brand);
     // With a brand, the preview is the client's page itself, in a frame, so the whole cover shows as they will see it.
     const agreement = brand && sha ? html`<div class="brand-frame-box"><iframe class="brand-frame" src="/business/brand/preview?b=${sha}" title="Your agreement as your client sees it"></iframe></div>` : views.businessAgreement(doc, { shown: previewDoc(doc).shown });
     show(ctx, status, {
@@ -758,16 +764,7 @@ export function createApp(options: AppOptions) {
     const owner = ctx.account ?? OWNER;
     const sha = ctx.url.searchParams.get("b") ?? (await brandOf(owner)) ?? "";
     const brand = await readBrand(store, sha);
-    let doc: Doc | undefined;
-    const [latest] = await docs.list(1, owner);
-    if (latest) {
-      try {
-        doc = (await service.doc(latest)).doc;
-      } catch {
-        // Unreadable: the sample stands in.
-      }
-    }
-    doc ??= checkDoc({ ...sampleDoc(today()), from: { name: brand?.name ?? "Your business" }, id: "sample" });
+    const doc = await previewDocOf(owner, brand);
     show(ctx, 200, {
       title: doc.title,
       side: "signer",

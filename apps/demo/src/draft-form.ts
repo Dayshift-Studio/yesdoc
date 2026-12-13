@@ -376,3 +376,37 @@ export function sampleDoc(today: string): DocInput {
     signers: [{ id: "s1", name: "Sam Rivera", email: "sam@example.com" }],
   };
 }
+
+/** Made-up clients for a preview of the business's own look. None is the sample's Sam Rivera, so a swap always shows. */
+const SAMPLE_CLIENTS = ["Jordan Avery", "Riley Chen", "Morgan Patel", "Casey Novak"];
+
+/** A document with its client and signers swapped for made-up ones, wherever their names appear, so a
+ * preview of the business's look never reads as if a real person (or the owner) is the one to sign. */
+export function withSampleClients<T extends { from: { name: string }; to: { name: string }; signers: { name: string; email: string }[] }>(doc: T): T {
+  const swaps = new Map<string, string>();
+  const add = (name: string) => {
+    const said = name.trim();
+    if (said && said !== "…" && !swaps.has(said)) swaps.set(said, SAMPLE_CLIENTS[swaps.size % SAMPLE_CLIENTS.length]!);
+  };
+  doc.signers.forEach((signer) => add(signer.name));
+  add(doc.to.name);
+  if (!swaps.size) return doc;
+  // Longest first, so "Zach Moir" goes before a lone "Zach".
+  const names = [...swaps.keys()].sort((a, b) => b.length - a.length);
+  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])(?:${names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\p{L}\\p{N}])`, "gu");
+  const swap = (value: unknown): unknown =>
+    typeof value === "string"
+      ? value.replace(pattern, (name) => swaps.get(name) ?? name)
+      : Array.isArray(value)
+        ? value.map(swap)
+        : value && typeof value === "object"
+          ? Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, swap(inner)]))
+          : value;
+  // The sender's own name stays: it is their letterhead, even when they sent the agreement to themselves.
+  const swapped = { ...(swap(doc) as T), from: doc.from };
+  return {
+    ...swapped,
+    to: { ...swapped.to, ...("email" in swapped.to ? { email: "client@example.com" } : {}) },
+    signers: swapped.signers.map((signer, i) => ({ ...signer, email: `client${i ? i + 1 : ""}@example.com` })),
+  };
+}
