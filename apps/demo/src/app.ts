@@ -103,7 +103,7 @@ import { requestPanel, confirmRequest } from "./request-view.ts";
 import * as asksView from "./asks-view.ts";
 import { cents, docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, sampleDoc, sampleFields, type Fields } from "./draft-form.ts";
 import { escape, html, page, setStaticVersions, staticVersion, type PageOptions } from "./html.ts";
-import { letterHtml, letterText, plainLook, type Letter, type Look } from "./email.ts";
+import { letterHtml, letterText, plainLook, type Letter, type Link, type Look } from "./email.ts";
 import { completedLetter, type Signature } from "./completed-email.ts";
 import { copyAction, copyPanel, copyRecipients, recordCopy } from "./copy-delivery.ts";
 import type { WaitingSends } from "./sends.ts";
@@ -239,6 +239,11 @@ const BODY_LIMIT = 600_000;
 const OTHER_SITE = "This came from a page that isn't YesDoc's own. Reload this page from the address bar and try again; if it keeps happening, write to support@yesdoc.dev.";
 const COOKIE = "yesdoc_business";
 const DOC_ID = "[A-Za-z0-9_-]{22}";
+// Web quotes keep all 128 random bits. The prefix makes their IDs distinct
+// from every existing 22-character proposal, even one beginning with "web-".
+const WEB_QUOTE_PREFIX = "web-";
+const PROPOSAL_ID = `(?:${WEB_QUOTE_PREFIX})?${DOC_ID}`;
+const CONNECTOR_PROPOSAL = new RegExp(`^${DOC_ID}$`);
 const TOKEN = "[A-Za-z0-9_-]{22}";
 
 class HttpError extends Error {
@@ -278,6 +283,7 @@ export const STATIC: Record<string, string> = {
   "upload.js": "text/javascript; charset=utf-8",
   "form.js": "text/javascript; charset=utf-8",
   "draft.js": "text/javascript; charset=utf-8",
+  "trade-quote.js": "text/javascript; charset=utf-8",
   "build.js": "text/javascript; charset=utf-8",
   "show.js": "text/javascript; charset=utf-8",
   "plain-read.js": "text/javascript; charset=utf-8",
@@ -1032,7 +1038,8 @@ export function createApp(options: AppOptions) {
     // Mail apps draw PNG and JPEG; an SVG logo gives way to the name.
     const picture = [brand.logo, brand.icon].find((one) => one && (one.type === "image/png" || one.type === "image/jpeg"));
     const src = picture ? `${publicUrl}${brandBase(sha)}/${picture === brand.logo ? "logo" : "icon"}` : undefined;
-    const wide = picture ? picture.w / picture.h >= 1.8 : false;
+    // The 560px letter leaves 468px inside its padded band. Smaller screens shrink the image further.
+    const wideLogoWidth = picture && picture.w / picture.h >= 1.8 ? Math.min(468, Math.round(40 * picture.w / picture.h)) : undefined;
     // The email opens on the brand's spine colour, as the client's page does: its mark on it, and the button in it.
     const cover = coverOf(brand);
     const band = cover.stage;
@@ -1042,11 +1049,13 @@ export function createApp(options: AppOptions) {
     // A wordmark is type, so mail draws it as type: each run in its colour.
     const mark = brand.wordmark;
     const head = mark
-      ? `<div style="font-family:${face};font-size:24px;line-height:1.1;letter-spacing:${mark.tracking}em;white-space:nowrap">${wordmarkOn(mark, band)
+      ? `<div style="font-family:${face};font-size:24px;line-height:1.1;letter-spacing:${mark.tracking}em">${wordmarkOn(mark, band)
           .map((one) => `<span style="color:${one.color};font-weight:${one.weight}">${escape(one.text)}</span>`)
           .join("")}</div>`
+      : src && wideLogoWidth
+      ? `<img src="${escape(src)}" alt="${escape(brand.name)}" width="${wideLogoWidth}" style="display:block;max-width:100%;height:auto;border:0;color:${textOn(band)}">`
       : src
-      ? `<table role="presentation" cellpadding="0" cellspacing="0"><tr><td style="vertical-align:middle"><img src="${escape(src)}" alt="${escape(brand.name)}" height="${wide ? 40 : 34}" style="display:block;height:${wide ? 40 : 34}px;width:auto;border:0"></td>${wide ? "" : `<td style="vertical-align:middle;padding-left:10px;font-family:${face};font-weight:600;font-size:16px;color:${textOn(band)}">${escape(brand.name)}</td>`}</tr></table>`
+      ? `<table role="presentation" cellpadding="0" cellspacing="0"><tr><td style="vertical-align:middle"><img src="${escape(src)}" alt="" height="34" style="display:block;height:34px;width:auto;border:0"></td><td style="vertical-align:middle;padding-left:10px;font-family:${face};font-weight:600;font-size:16px;color:${textOn(band)}">${escape(brand.name)}</td></tr></table>`
       : `<div style="font-family:${face};font-weight:700;font-size:20px;color:${textOn(band) === "#ffffff" ? "#ffffff" : brand.ink}">${escape(brand.name)}</div>`;
     return {
       from: `"${name} via YesDoc" <${address}>`,
@@ -1096,13 +1105,16 @@ export function createApp(options: AppOptions) {
     const title = oneLine(draft.title);
     const from = oneLine(draft.from.name);
     const link = linkOf(docId);
-    const open = notesView.openIn(link);
-    const total = draft.parts ? totalOf(draft as Doc) : undefined;
+    const state = await service.state(docId);
+    const frozen = state.status === "frozen" && state.version ? await frozenOf(docId, state.version.n) : undefined;
+    const total = frozen ? (frozen.totalCents ? money(frozen.totalCents, frozen.currency) : undefined)
+      : draft.parts ? totalOf(draft as Doc) : undefined;
+    const hasOptions = !frozen && draft.parts?.some(p => p.kind === "choice" || p.kind === "lines" && p.items.some(i => i.qtyRange || (i.kind && i.kind !== "fixed")));
     const others = (signer: Doc["signers"][number]) => draft.signers.filter((one) => one.id !== signer.id).map((one) => oneLine(one.name));
     const hasOrder = draft.signers.some((one) => (one.order ?? 1) > 1);
     const recipients = targets ?? (hasOrder ? readyToSign(draft.signers, undefined) : draft.signers);
     const failed: string[] = [];
-    const revision = (await service.state(docId)).rev;
+    const revision = state.rev;
     let external = false;
     for (const signer of recipients) {
       try {
@@ -1119,22 +1131,21 @@ export function createApp(options: AppOptions) {
           lead: [
             `Hello ${oneLine(signer.name)},`,
             turnReady
-              ? `Earlier signers have finished. It is now your turn to review and sign "${title}" from ${from}.`
+              ? `The earlier signers have finished. It’s your turn to review and sign ${change ? "the proposed change" : "the agreement"}.`
               : change
-                ? `${from} is asking to change this agreement, which you signed: ${oneLine(revisedNote ?? "")}`
+                ? `${from} proposed a change to this agreement. ${oneLine(revisedNote ?? "")}`.trim()
                 : revisedNote
-                  ? `${from} revised this agreement: ${oneLine(revisedNote)}`
+                  ? `${from} revised this agreement. ${oneLine(revisedNote)}`
                   : `${from} sent you this agreement to read and sign.`,
           ],
-          card: { title, from, ...(total && !change ? { total, totalLabel: "As it starts" } : {}) },
+          card: { title, from, ...(total && !change ? { total, totalLabel: hasOptions ? "Starting total" : "Total" } : {}) },
           button: { label: change ? "See the change" : "Open the agreement", href: signerLink },
           note: change
-            ? "The link shows exactly what would change. Nothing changes unless you sign it."
+            ? "The signed terms stay in effect until everyone signs the change."
             : also.length
-              ? `${also.join(" and ")} ${also.length === 1 ? "signs" : "sign"} it too, on the same link. Each of you gets your own code when you sign.`
-              : "Make the choices it offers and watch the total change. You sign with a code sent to this address.",
-          ...(change || revisedNote ? {} : { chips: { intro: "Want your own AI to read it first?", links: [{ label: "Open in Claude", href: open.claude }, { label: "Open in ChatGPT", href: open.chatgpt }] } }),
-          foot: "Sent with YesDoc. This link is yours: anyone with it can open the agreement.",
+              ? `Also signing this agreement — ${also.join(" and ")}. Each person signs separately.`
+              : "You can review and sign on your phone. No account needed.",
+          foot: "Sent with YesDoc. Keep this link private. Anyone with it can open the agreement.",
         };
         const replyTo = replyToOf(draft.from.email);
         await options.links.mailer.send({
@@ -1178,7 +1189,7 @@ export function createApp(options: AppOptions) {
         subject: `Now be the client: ${title}`,
         ...(await letter(draft.brand, from, {
           preview: `Open ${title} the way your client would.`,
-          lead: [`Here is the agreement you just sent. Open it the way your client would: make the choices, then sign with a code sent to this address.`],
+          lead: ["This is the link your client would see. Open it to review the agreement and try signing it yourself."],
           card: { title, from, ...(total ? { total, totalLabel: "As it starts" } : {}) },
           button: { label: "Open the agreement", href: link },
           chips: { intro: "Or have your own AI read it first, as a client might:", links: [{ label: "Open in Claude", href: open.claude }, { label: "Open in ChatGPT", href: open.chatgpt }] },
@@ -1194,7 +1205,7 @@ export function createApp(options: AppOptions) {
 
   // Payment notices concern a signed version. Never redirect them to someone
   // named only on a pending replacement, or send an old signer a new link.
-  async function signedNotice(docId: string, n: number, subject: string, say: string[], tail?: string) {
+  async function signedNotice(docId: string, n: number, subject: string, say: string[], pdf?: Link) {
     if (!options.links) return false;
     try {
       const { doc, state } = await service.doc(docId);
@@ -1208,39 +1219,41 @@ export function createApp(options: AppOptions) {
         log("yesdoc.delivery.notice_audience_changed");
         return false;
       }
-      return mailBill(frozen, docId, subject, say, tail);
+      return mailBill(frozen, docId, subject, say, pdf);
     } catch {
       log("yesdoc.delivery.notice_failed");
       return false;
     }
   }
 
-  /** Tells the client about an invoice or a payment. Best effort: the page is the record. */
-  async function mailBill(draft: Pick<Doc, "title" | "from" | "signers">, docId: string, subject: string, say: string[], tail = "It is on the same link as the agreement, with a sealed PDF to keep:"): Promise<boolean> {
+  /** One private message per recipient. An error may follow acceptance, so
+   * continue with other recipients without repeating the business action. */
+  async function mailBill(draft: Pick<Doc, "title" | "from" | "signers"> & { brand?: string }, docId: string, subject: string, say: string[], pdf?: Link): Promise<boolean> {
     if (!options.links) return false;
     const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
     const from = oneLine(draft.from.name);
     const replyTo = replyToOf(draft.from.email);
-    try {
-      for (const signer of draft.signers) await options.links.mailer.send({
-        from: options.links.from,
-        ...(replyTo ? { replyTo } : {}),
-        to: signer.email,
-        subject: oneLine(`${from}: ${subject}`),
-        text: [
-          `Hello ${oneLine(signer.name)},`,
-          "",
-          ...say.filter(Boolean).map((text, at) => oneLine(at === 0 ? `${from} ${text}` : text)),
-          "",
-          tail,
-          linkOf(docId),
-        ].join("\n"),
-      });
-      return true;
-    } catch (error) {
-      log("yesdoc.delivery.notice_failed");
-      return false;
+    let accepted = draft.signers.length > 0;
+    for (const signer of draft.signers) {
+      try {
+        await options.links.mailer.send({
+          ...(replyTo ? { replyTo } : {}),
+          to: signer.email,
+          subject: oneLine(`${from}: ${subject}`),
+          ...(await letter(draft.brand, from, {
+            preview: oneLine(draft.title),
+            lead: [`Hello ${oneLine(signer.name)},`, ...say.filter(Boolean).map((text, at) => oneLine(at === 0 ? `${from} ${text}` : text))],
+            button: { label: "Open the agreement", href: linkOf(docId) },
+            ...(pdf ? { after: [{ link: pdf }] } : {}),
+            foot: "Sent with YesDoc. Keep this link private. Anyone with it can view the agreement.",
+          })),
+        });
+      } catch {
+        accepted = false;
+        log("yesdoc.delivery.notice_failed");
+      }
     }
+    return accepted;
   }
 
   /** Every signature on a version, as typed and drawn, from the log lines that record them. */
@@ -1283,14 +1296,26 @@ export function createApp(options: AppOptions) {
       const what = change ? `change order ${change} to ${oneLine(title)}` : oneLine(title);
       const filename = `${oneLine(title).replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "agreement"}${change ? `-change-${change}` : ""}-signed.pdf`;
       const signedBy = await signaturesOn(docId, n).catch(() => []);
-      const due = await service.obligations(docId).catch(() => undefined);
+      let due = await service.obligations(docId).catch(() => undefined);
+      // Count payments once, across invoice and scheduled receipts. Their
+      // credit goes with the signed change, never a pending replacement.
+      let creditedCents: number | undefined;
+      if (change && frozen.parts.some(p => p.kind === "lines")) {
+        const state = await service.state(docId).catch(() => undefined);
+        if (state?.signed?.n === n) {
+          const { owedBackCents, netStepCents } = billingLimits(state, frozen.totalCents);
+          creditedCents = state.paidCents + netStepCents;
+          if (owedBackCents) due = { steps: [], ...due, owedBackCents };
+        } else due = undefined;
+      }
       for (const person of copyRecipients(frozen)) {
         const key = person.email.trim().toLowerCase();
         let accepted = false;
         try {
           const senderReply = replyToOf(frozen.from.email);
           const replyTo = senderReply && senderReply.toLowerCase() !== key ? senderReply : undefined;
-          const side = person.role === "Signer" ? "signer" : "sender";
+          const side = person.role === "Copy" ? "copy"
+            : person.role === "Sender" || (frozen.signers.length > 1 && key === senderReply?.toLowerCase()) ? "sender" : "signer";
           await links.mailer.send({
             to: person.email,
             ...(replyTo ? { replyTo } : {}),
@@ -1298,7 +1323,7 @@ export function createApp(options: AppOptions) {
             ...(await letter(
               frozen.brand,
               oneLine(frozen.from.name),
-              completedLetter({ frozen, person, side, signedBy, due, link: linkOf(docId), check: `${publicUrl}/check`, ...(replyTo ? { repliesReach: oneLine(frozen.from.name) } : {}) }),
+              completedLetter({ frozen, person, side, signedBy, due, creditedCents, link: linkOf(docId), check: `${publicUrl}/check`, ...(replyTo ? { repliesReach: oneLine(frozen.from.name) } : {}) }),
             )),
             attachments: [{ filename, content: sealed }],
           });
@@ -1601,7 +1626,8 @@ export function createApp(options: AppOptions) {
     const before = state.status === "frozen" && state.version ? state.version.n : state.change && state.signed ? state.signed.n : undefined;
     const answers = asked ?? (before ? answersOf(doc, await frozenOf(docId, before)) : {});
     const told = state.change && state.signed ? await service.changeOrder(docId) : undefined;
-    const order = told && { ...told, wasTotalCents: (await frozenOf(docId, told.since)).totalCents };
+    const original = told && await frozenOf(docId, told.since);
+    const order = told && { ...told, wasTotalCents: original?.parts.some(part => part.kind === "lines") ? original.totalCents : undefined };
     // An answer the business didn't allow is set aside and named on the page; the rest are kept.
     const view = await service.preview(docId, answers);
     // Answers carried over from the signed version that no longer fit are dropped quietly: the reader didn't just give them.
@@ -2017,7 +2043,6 @@ export function createApp(options: AppOptions) {
           `${doc.from.name} said: "${(note ?? "").slice(0, 1000)}"`,
           "The agreement itself is unchanged.",
         ],
-        "Read it beside your question, and sign when you're ready:",
       );
       return { did: "replied", ...(options.links ? { mailed } : {}) };
     }
@@ -2041,11 +2066,11 @@ export function createApp(options: AppOptions) {
         if (note.length > 500) throw new HttpError(400, "Give a reason in up to 500 characters.");
         await service.replyToAsk(docId, r, note || "Please contact the sender directly if you need to discuss the terms.", "declined");
         const sent = await mailBill({ ...doc, signers: [signer] }, docId, `Change request on ${doc.title}`,
-          ["declined your change request. The terms are unchanged.", note], "You can review the agreement on the same link.");
-        return redirect(ctx, `/business/d/${docId}?did=${sent ? "declined" : "declined-unmailed"}#asks`);
+          ["declined your change request. The terms are unchanged.", note]);
+        return redirect(ctx, `/business/d/${docId}?did=${sent ? "declined#asks" : "declined-unmailed#delivery-status"}`);
       }
       const { did, mailed } = await answerAsk(docId, r, how, body.get("note") ?? "");
-      if (did === "replied") return redirect(ctx, `/business/d/${docId}?did=replied#asks`);
+      if (did === "replied") return redirect(ctx, `/business/d/${docId}?did=${mailed === false ? "replied-unmailed#delivery-status" : "replied#asks"}`);
       redirect(ctx, `/business/d/${docId}?did=${mailed === undefined ? did : mailed ? `${did}-mailed` : `${did}-unmailed`}`);
     } catch (problem) {
       if (!(problem instanceof YesdocError) || problem.code === "not_found") throw problem;
@@ -2067,8 +2092,8 @@ export function createApp(options: AppOptions) {
       const doc = await frozenOf(docId, state.signed!.n);
       const step = (await service.obligations(docId))?.steps.find((one) => one.id === stepId);
       const next = (await service.obligations(docId))?.next;
-      await signedNotice(docId, doc.n, `Done: ${step?.text ?? stepId}`, [`marked "${step?.text ?? stepId}" as done under "${doc.title}".`, note, next ? `Next: ${nextSays(next, doc.currency)}` : ""]);
-      redirect(ctx, `/business/d/${docId}?did=step-done#due`);
+      const mailed = await signedNotice(docId, doc.n, `Done: ${step?.text ?? stepId}`, [`marked "${step?.text ?? stepId}" as done under "${doc.title}".`, note, next ? `Next: ${nextSays(next, doc.currency)}` : ""]);
+      redirect(ctx, `/business/d/${docId}?did=${options.links && !mailed ? "step-done-unmailed#delivery-status" : "step-done#due"}`);
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
       return businessDoc(ctx, docId, { error: problem.message }, 400);
@@ -2112,9 +2137,8 @@ export function createApp(options: AppOptions) {
           : `recorded your ${methodSays(input.method) ? `${methodSays(input.method)} of ` : "payment of "}${money(amount, doc.currency)} for "${text}" under "${doc.title}".`,
         done.leftCents ? `${money(done.leftCents, doc.currency)} is still to pay on it.` : "",
         due?.next ? `Next: ${nextSays(due.next, doc.currency)}` : "",
-        `Your sealed receipt: ${receipt}`,
       ],
-      "It is on the agreement's own link, beside the line it pays:",
+      { label: "Download receipt (PDF)", href: receipt },
     );
     return { p: done.p, leftCents: done.leftCents, settled: done.settled, mailed, receipt, standing: after ? standingSays(after, doc.currency, doc.from.name) : "" };
   }
@@ -2125,7 +2149,7 @@ export function createApp(options: AppOptions) {
     try {
       const amount = said("amount");
       const method = said("method") as PaymentMethod;
-      await recordStepMoney(docId, stepId, how, {
+      const { mailed } = await recordStepMoney(docId, stepId, how, {
         ...(amount ? { amountCents: cents(amount, "Amount") } : {}),
         method,
         ...(said("paidOn") ? { paidOn: said("paidOn") } : {}),
@@ -2133,7 +2157,8 @@ export function createApp(options: AppOptions) {
         ...(said("note") ? { note: said("note") } : {}),
         ...(method === "trust" && said("heldBy") ? { heldBy: said("heldBy") } : {}),
       });
-      redirect(ctx, `/business/d/${docId}?did=${how === "paid" ? "step-paid" : "step-refunded"}#due`);
+      const did = how === "paid" ? "step-paid" : "step-refunded";
+      redirect(ctx, `/business/d/${docId}?did=${did}${options.links && !mailed ? "-unmailed#delivery-status" : "#due"}`);
     } catch (problem) {
       if (!(problem instanceof YesdocError) && !(problem instanceof FormError)) throw problem;
       return businessDoc(ctx, docId, { error: problem.message }, 400);
@@ -2241,7 +2266,7 @@ export function createApp(options: AppOptions) {
   async function dataOf(docId: string, from?: number, business = false): Promise<Record<string, unknown>> {
     const { doc, state } = await service.doc(docId);
     const billedVersion = state.invoices.length && state.signed ? await frozenOf(docId, state.signed.n) : undefined;
-    const { overcommittedCents } = billingLimits(state, billedVersion?.parts.some(p => p.kind === "lines") ? billedVersion.totalCents : undefined);
+    const { overcommittedCents, owedBackCents } = billingLimits(state, billedVersion?.parts.some(p => p.kind === "lines") ? billedVersion.totalCents : undefined);
     const since = from ?? Math.max(1, state.rev - 1);
     const changed = await service.changes(docId, since);
     const due = await service.obligations(docId);
@@ -2356,6 +2381,7 @@ export function createApp(options: AppOptions) {
               receivedCents: state.paidCents,
               owingCents: state.invoicedCents - state.paidCents - overcommittedCents,
               ...(overcommittedCents ? { overcommittedCents } : {}),
+              ...(owedBackCents ? { owedBackCents } : {}),
               invoices: state.invoices.map((invoice) => ({
                 number: invoice.i,
                 ...(invoice.number ? { invoiceNumber: invoice.number } : {}),
@@ -2378,6 +2404,7 @@ export function createApp(options: AppOptions) {
 
   async function codeStep(ctx: Ctx, docId: string) {
     const body = await form(ctx);
+    const inline = ctx.req.headers.accept === "application/json";
     try {
       await limit(docId, "code.sent", CODES_PER_HOUR);
       const request = await service.requestCode(docId, Number(body.get("n")), body.get("signer") || undefined);
@@ -2385,9 +2412,14 @@ export function createApp(options: AppOptions) {
         for (const [id, kept] of demoCodes) if (kept.until < now().getTime()) demoCodes.delete(id);
         demoCodes.set(request.challengeId, { code: request.demoCode, until: Date.parse(request.expiresAt) });
       }
+      if (inline) return json(ctx, 200, { challengeId: request.challengeId, demoCode: request.demoCode });
       redirect(ctx, `/d/${docId}?c=${request.challengeId}#sign`);
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
+      if (inline) {
+        const review = ["superseded", "not_frozen", "signed", "already_signed", "waiting_turn", "expired"].includes(problem.code);
+        return json(ctx, review ? 409 : 400, { error: problem.message });
+      }
       await signStep(ctx, docId, { error: problem.message }, 400);
     }
   }
@@ -2457,7 +2489,8 @@ export function createApp(options: AppOptions) {
     }
     if (nextUp.length && options.links) {
       try {
-        await mailLink((await service.doc(docId)).doc, docId, undefined, false, nextUp, true);
+        const { doc, state } = await service.doc(docId);
+        await mailLink(doc, docId, state.change?.note, Boolean(state.change), nextUp, true);
       } catch (error) {
         log("yesdoc.delivery.next_failed");
       }
@@ -2711,9 +2744,11 @@ export function createApp(options: AppOptions) {
     redirect(ctx, `/business/d/${docId}?did=${options.links ? (mailed ? `${did}-mailed` : `${did}-unmailed`) : did}`);
   }
 
+  const unconfirmed = (result: string) => ({ error: `${result}. Email unconfirmed. Check with the intended recipient directly. Don’t record this again.` });
   const DID: Record<string, { ok?: string; error?: string }> = {
     sent: { ok: "Sent. Share the link below with the signer." },
     "step-done": { ok: "Marked done. Your client sees it on their link." },
+    "step-done-unmailed": unconfirmed("Marked done"),
     "step-reopened": { ok: "Marked not done." },
     "sent-mailed": { ok: "Sent. The signer was emailed their link." },
     "sent-unmailed": { error: "The document is ready, but the email with the link could not be sent. Share the link below yourself, or try the email again." },
@@ -2726,16 +2761,21 @@ export function createApp(options: AppOptions) {
     withdrawn: { ok: "Change order withdrawn. The signed version stands as it did." },
     invoiced: { ok: "Invoice sent. The same link now shows it, with its sealed PDF." },
     "invoiced-mailed": { ok: "Invoice sent. The client was emailed that there is an invoice." },
-    "invoiced-unmailed": { error: "The invoice is live on the same link, but the email about it could not be sent." },
+    "invoiced-unmailed": unconfirmed("Invoice issued"),
     paid: { ok: "Payment recorded. The invoice is paid in full, and the link shows the sealed receipt." },
-    "step-paid": { ok: "Payment recorded. Your client sees it on the line, with a sealed receipt, and was emailed." },
+    "paid-limit": { ok: "Payment recorded. No further payment is due under the signed agreement." },
+    "step-paid": { ok: "Payment recorded. The sealed receipt is on the agreement." },
+    "step-paid-unmailed": unconfirmed("Payment recorded"),
+    "step-refunded-unmailed": unconfirmed("Refund recorded"),
+    "paid-unmailed": unconfirmed("Payment recorded"),
     "step-refunded": { ok: "Refund recorded. Your client sees it on the line." },
     "part-paid": { ok: "Payment recorded. The link shows the sealed receipt and what is still owing." },
     voided: { ok: "Invoice voided. Its amount can be invoiced again." },
     mailed: { ok: "The signer was emailed their link." },
     declined: { ok: "Request declined. The signer was notified and the terms are unchanged." },
-    "declined-unmailed": { ok: "Request declined. The email didn’t go through. Let the signer know directly." },
+    "declined-unmailed": { error: "Request declined. Email unconfirmed. Let the signer know directly." },
     replied: { ok: "Reply sent. The signer sees it under the document." },
+    "replied-unmailed": unconfirmed("Reply saved"),
     unmailed: { error: "The email with the link could not be sent. Share the link below yourself." },
   };
 
@@ -3235,9 +3275,9 @@ export function createApp(options: AppOptions) {
     const docId = await proposals.reserveSend(proposal.id, proposal.docId ?? randomBytes(16).toString("base64url"));
     if (!docId) throw new YesdocError("dismissed", "This proposal was set aside.");
     const input = await stamp(proposal.input, proposal.owner);
-    // An AI wrote every proposal; a person pressing Send is who sends it.
+    // Sending a quote entered by hand on the web is a page action alone.
     const by = actor();
-    if (by?.via === "page") by.drafted = "agent";
+    if (by?.via === "page" && CONNECTOR_PROPOSAL.test(proposal.id)) by.drafted = "agent";
     let rev = 1;
     let did: "sent" | "proposed" | "revised" = "sent";
     if (proposal.kind === "new") {
@@ -3304,16 +3344,19 @@ export function createApp(options: AppOptions) {
         const mailed = await signedNotice(docId, doc.n, `Invoice ${sent.number ?? sent.i} for ${money(amountCents, doc.currency)}`, [
           `sent you invoice ${sent.number ?? sent.i} for ${money(amountCents, doc.currency)} under "${doc.title}"${said("due") ? `, due ${said("due")}` : ""}.`,
           said("note"),
-        ]);
+        ], { label: "Download invoice (PDF)", href: `${linkOf(docId)}/invoice/${sent.i}.pdf` });
         did = options.links ? (mailed ? "invoiced-mailed" : "invoiced-unmailed") : "invoiced";
       } else if (step === "paid") {
         const amount = said("amount");
         const paid = await service.recordPayment(docId, i, { amountCents: amount ? cents(amount, "Amount") : undefined, note: said("note") || undefined });
         const number = state.invoices.find(inv => inv.i === i)?.number ?? i;
-        await signedNotice(docId, doc.n, `Payment received on invoice ${number}`, [
-          `recorded your payment on invoice ${number} under "${doc.title}". ${paid.owingCents ? `${money(paid.owingCents, doc.currency)} is still owing on it.` : "It is paid in full."}`,
-        ]);
-        did = paid.owingCents ? "part-paid" : "paid";
+        const balance = paid.collectibleCents !== undefined
+          ? paid.collectibleCents ? `${money(paid.collectibleCents, doc.currency)} remains payable across the agreement at the revised price.` : "No further payment is due under the signed agreement."
+          : paid.owingCents ? `${money(paid.owingCents, doc.currency)} remains on this invoice.` : "It is paid in full.";
+        const mailed = await signedNotice(docId, doc.n, `Payment received on invoice ${number}`, [
+          `recorded a payment of ${money(paid.amountCents, doc.currency)} on invoice ${number} for “${doc.title}”. ${balance}`,
+        ], { label: "Download receipt (PDF)", href: `${linkOf(docId)}/receipt/${paid.p}.pdf` });
+        did = options.links && !mailed ? "paid-unmailed" : paid.collectibleCents === 0 ? "paid-limit" : paid.owingCents ? "part-paid" : "paid";
       } else {
         await service.voidInvoice(docId, i, said("note"));
         did = "voided";
@@ -3328,8 +3371,8 @@ export function createApp(options: AppOptions) {
   async function businessDoc(ctx: Ctx, docId: string, said: { ok?: string; error?: string } = DID[ctx.url.searchParams.get("did") ?? ""] ?? {}, status = 200) {
     const { doc: draft, state } = await service.doc(docId);
     const { lines, check } = await service.audit(docId);
-    const priced = draft.parts.some((part) => part.kind === "lines");
     const frozen = state.signed ? await frozenOf(docId, state.signed.n) : undefined;
+    const priced = (frozen ?? draft).parts.some((part) => part.kind === "lines");
     const signedTotal = frozen && priced ? frozen.totalCents : undefined;
     const shown = state.signed ? undefined : (await service.preview(docId)).shown;
     const amount = state.signed
@@ -3421,7 +3464,7 @@ export function createApp(options: AppOptions) {
   async function adoptGuest(next: string, account: string) {
     const accounts = options.accounts;
     if (!accounts || !next) return;
-    const proposalId = new RegExp(`^/business/proposed/(${DOC_ID})`).exec(next)?.[1];
+    const proposalId = new RegExp(`^/business/proposed/(${PROPOSAL_ID})(?:[/?]|$)`).exec(next)?.[1];
     const draftId = new RegExp(`^/live/(${DOC_ID})`).exec(next)?.[1];
     const owner = proposalId ? (await proposals.get(proposalId))?.owner : draftId ? (await drafts.get(draftId))?.owner : undefined;
     if (!owner || owner === account || !isGuest(await accounts.get(owner))) return;
@@ -3646,7 +3689,10 @@ export function createApp(options: AppOptions) {
     const at = now();
     const hourAgo = new Date(at.getTime() - HOUR).toISOString();
     if ((await accounts.countLinksSince(hourAgo, email)) >= SIGN_IN_LINKS_PER_ADDRESS_PER_HOUR || (await accounts.countLinksSince(hourAgo)) >= SIGN_IN_LINKS_PER_HOUR)
-      return signInPage(ctx, 429, { error: "Too many sign-in codes were asked for. Use the newest one already sent, or try again in an hour." });
+      return signInPage(ctx, 429, {
+        sentTo: email,
+        error: "We couldn’t send another code. Use your latest code if it’s still valid, or try again in an hour.",
+      });
     const token = randomBytes(16).toString("base64url");
     const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
     const spaced = `${code.slice(0, 3)} ${code.slice(3)}`;
@@ -3681,7 +3727,7 @@ export function createApp(options: AppOptions) {
       log("yesdoc.delivery.signin_failed");
       return signInPage(ctx, 502, { error: "The sign-in code could not be sent. Try again in a moment." });
     }
-    signInPage(ctx, 200, { sentTo: email });
+    return signInPage(ctx, 200, { sentTo: email });
   }
 
   /** The link from the email. Opening it only asks; pressing the button signs in, so a mail scanner can't use the link up. */
@@ -4326,17 +4372,20 @@ export function createApp(options: AppOptions) {
       if (path === "/business/trades" && (method === "GET" || method === "POST")) {
         const body = method === "POST" ? await form(ctx) : undefined;
         const fields = body ? Object.fromEntries(body) : startQuote({ ...await startFields(ctx.account!), date: bookkeepingDay(now()) }, url.searchParams.get("trade"));
-        const display = (problem?: string) => show(ctx, problem ? 400 : 200, { title: "Quote a job", side: "business", wide: true, body: tradePage(fields, problem) });
-        if (!body) return display();
+        const display = (problem?: string) => show(ctx, problem ? 400 : 200, {
+          title: "Quote a job", side: "business", wide: true, scripts: ["/static/trade-quote.js"], body: tradePage(fields, problem),
+        });
+        if (!body || body.has("switchTrade")) return display();
         if (body.has("more")) {
           fields.rows = String(Math.min(rowCount(fields) + 1, MAX_ROWS));
           return display();
         }
         try {
           const document = quoteOf(fields);
-          const reply = await proposeNew(ctx.account!, document);
-          if (!reply.id) return display(reply.error);
-          return redirect(ctx, `/business/proposed/${reply.id}`);
+          const id = WEB_QUOTE_PREFIX + randomBytes(16).toString("base64url");
+          const reply = await connector.proposeTrade(ctx.account!, document, id);
+          if (reply.isError) return display(reply.content[0]?.text ?? "Review your details and try again.");
+          return redirect(ctx, `/business/proposed/${id}`);
         } catch (e) {
           if (e instanceof YesdocError || e instanceof FormError) return display(e.message);
           throw e;
@@ -4361,8 +4410,8 @@ export function createApp(options: AppOptions) {
         await oauth.endGrant(ctx.account!, m[1]!);
         return redirect(ctx, "/business/account?did=disconnected");
       }
-      if ((m = at(`/business/proposed/(${DOC_ID})`)) && method === "GET") return proposedPage(ctx, m[1]!);
-      if ((m = at(`/business/proposed/(${DOC_ID})/form\\.pdf`)) && method === "GET") {
+      if ((m = at(`/business/proposed/(${PROPOSAL_ID})`)) && method === "GET") return proposedPage(ctx, m[1]!);
+      if ((m = at(`/business/proposed/(${PROPOSAL_ID})/form\\.pdf`)) && method === "GET") {
         const proposal = await proposalOf(ctx, m[1]!);
         const doc = { ...proposal.input, id: "proposed" } as Doc;
         if (!doc.form) throw new HttpError(404, "This proposal is not on an uploaded form.");
@@ -4404,8 +4453,8 @@ export function createApp(options: AppOptions) {
         );
       }
       if (path === "/business/upload/send" && method === "POST") return uploadSend(ctx);
-      if ((m = at(`/business/proposed/(${DOC_ID})/(send|dismiss)`)) && method === "POST") return settleProposed(ctx, m[1]!, m[2] as "send" | "dismiss");
-      if ((m = at(`/business/proposed/(${DOC_ID})/plain-read\\.json`)) && method === "GET") {
+      if ((m = at(`/business/proposed/(${PROPOSAL_ID})/(send|dismiss)`)) && method === "POST") return settleProposed(ctx, m[1]!, m[2] as "send" | "dismiss");
+      if ((m = at(`/business/proposed/(${PROPOSAL_ID})/plain-read\\.json`)) && method === "GET") {
         const proposal = await proposalOf(ctx, m[1]!);
         return plainReadJson(ctx, checkDoc({ ...proposal.input, id: proposal.docId ?? "proposed" }));
       }

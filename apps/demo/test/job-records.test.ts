@@ -124,17 +124,7 @@ test("monthly activity keeps invoices separate from cash, reverses voids and ref
   assert.equal(december.includes(job.docId), false);
 });
 
-test("a legacy impossible payment day uses the entry date with a warning in both sender downloads", async t => {
-  const job = await fixture(t, OWNER);
-  await job.sign();
-  // Replay an older entry accepted by Date.parse, including a missing receipt.
-  await appendLog(job.store, job.docId, {
-    kind: "step.paid", at: new Date("2027-01-01T03:00:00Z"),
-    data: { step: "deposit", p: 1, amountCents: 5000, method: "cash", paidOn: "2026-11-31" },
-  });
-  job.at("2027-01-02T14:00:00Z");
-  await job.service.invoice(job.docId, { amountCents: 1000 });
-
+async function openJob(t: TestContext, job: Awaited<ReturnType<typeof fixture>>) {
   const server = createServer();
   t.after(() => { server.close(); });
   server.listen(0, "127.0.0.1");
@@ -146,11 +136,25 @@ test("a legacy impossible payment day uses the entry date with a warning in both
     method: "POST", redirect: "manual", body: new URLSearchParams({ key: businessKey }),
   });
   const cookie = login.headers.getSetCookie()[0]!.split(";")[0]!;
-  const download = async (path: string) => {
-    const response = await fetch(publicUrl + path, { headers: { cookie }, redirect: "manual" });
+  return async (path: string) => {
+    const headers = path.startsWith("/business/") ? { cookie } : undefined;
+    const response = await fetch(publicUrl + path, { headers, redirect: "manual" });
     assert.equal(response.status, 200);
     return response;
   };
+}
+
+test("a legacy impossible payment day uses the entry date with a warning in both sender downloads", async t => {
+  const job = await fixture(t, OWNER);
+  await job.sign();
+  // Replay an older entry accepted by Date.parse, including a missing receipt.
+  await appendLog(job.store, job.docId, {
+    kind: "step.paid", at: new Date("2027-01-01T03:00:00Z"),
+    data: { step: "deposit", p: 1, amountCents: 5000, method: "cash", paidOn: "2026-11-31" },
+  });
+  job.at("2027-01-02T14:00:00Z");
+  await job.service.invoice(job.docId, { amountCents: 1000 });
+  const download = await openJob(t, job);
   const month = async (value: string) => rows(await (await download("/business/bookkeeping/activity.csv?month=" + value)).text());
   const december = await month("2026-12");
   assert.equal(december.length, 1);
@@ -160,6 +164,53 @@ test("a legacy impossible payment day uses the entry date with a warning in both
   assert.deepEqual((await month("2027-01")).map(r => [r.Event, r.Warning]), [["invoice.sent", ""]]);
   const zip = await download(`/business/d/${job.docId}/records.zip`);
   assert.ok(Buffer.from(await zip.arrayBuffer()).includes(december[0]!.Warning!));
+});
+
+async function reducedFence(t: TestContext, paidCents: number) {
+  const job = await fixture(t, OWNER);
+  const { docId, service, input } = job;
+  input.parts = input.parts.filter(p => p.kind !== "schedule");
+  await service.revise(docId, input, "Invoice separately");
+  await job.sign(2);
+  const invoice = await service.invoice(docId, { owner: OWNER, amountCents: 460000 });
+  await service.recordPayment(docId, invoice.i, { amountCents: paidCents });
+  await service.proposeChange(docId, { ...input, title: "Pine fence" }, "Switch to pine");
+  const get = await openJob(t, job);
+  assert.doesNotMatch(await (await get("/business/d/" + docId)).text(), /owed back/);
+  await job.sign(3, { group: { Scope: "base" }, ack: { "ack-terms": true } });
+  const pages = async () => ({
+    business: await (await get("/business/d/" + docId)).text(),
+    signer: await (await get("/d/" + docId)).text(),
+  });
+  return { pages, service, docId, invoice };
+}
+
+test("a signed price cut on a paid standalone invoice shows both parties what is owed back", async t => {
+  const { pages, service, docId, invoice } = await reducedFence(t, 460000);
+  const { business, signer } = await pages();
+  for (const page of [business, signer]) {
+    assert.match(page, /\$1,400\.00 is owed back to the client/);
+    assert.doesNotMatch(page, /Nothing is owing|Refund recorded|Record payment/);
+  }
+  assert.match(business, /arrange the return with the client/i);
+  assert.match(signer, /contact the business/i);
+  assert.equal(sha256(await service.statementPdf(docId, "invoice", invoice.i)), invoice.sealed);
+});
+
+test("both parties see only the reduced balance due on a partly paid invoice after signing a price cut", async t => {
+  const { pages, service, docId, invoice } = await reducedFence(t, 150000);
+  const { business, signer } = await pages();
+  for (const page of [business, signer]) {
+    assert.match(page, /\$1,700\.00 remains payable across the agreement/);
+    assert.doesNotMatch(page, /\$3,100\.00 still owing|owed back/);
+  }
+  assert.match(business, /name="amount"[^>]*value="1700\.00"/);
+  assert.doesNotMatch(signer, /Record payment/);
+  await service.recordPayment(docId, invoice.i, { amountCents: 170000 });
+  for (const page of Object.values(await pages())) {
+    assert.match(page, /No further payment is due/);
+    assert.doesNotMatch(page, /still owing|owed back|Record payment/);
+  }
 });
 
 test("refunds use the original funds across months and flag uncertain legacy splits without disguising them as cash", async t => {
@@ -183,6 +234,57 @@ test("refunds use the original funds across months and flag uncertain legacy spl
   assert.match(january.at(-1)!.Warning!, /refund source unclear/i);
   assert.equal(january.at(-1)!["Payment tax"], "");
   assert.deepEqual(rows((await job.archive()).get("ledger.csv").toString()).slice(1), january);
+});
+
+async function mixedRefund(t: TestContext, amountCents: number) {
+  const job = await fixture(t, OWNER);
+  await job.sign();
+  const { docId, service } = job;
+  await service.payStep(docId, "deposit", { method: "trust", amountCents: 10000, heldBy: "Test trust account" });
+  await service.payStep(docId, "deposit", { method: "cash", amountCents: 10000 });
+  await appendLog(job.store, docId, {
+    kind: "step.refunded", at: new Date("2026-12-03T10:00:00Z"),
+    data: { p: 3, step: "deposit", method: "wire", amountCents, paidOn: "2026-12-03", source: "recorded" },
+  });
+  return job;
+}
+
+test("a legacy wire refund on mixed funds only permits returns backed by a known source", async t => {
+  const job = await mixedRefund(t, 10000);
+  const { docId, service } = job;
+  const activity = () => bookkeepingCsv({ ...job, month: "2026-12" });
+  const before = await activity();
+  assert.equal(rows(before).at(-1)!["Unallocated refund"], "-100.00");
+  const refund = (method: "cash" | "trust", amountCents: number) => service.refundStep(docId, "deposit", { method, amountCents });
+  for (const method of ["trust", "cash"] as const) {
+    await assert.rejects(refund(method, 1), { code: "over_refund", message: /reconcile/i });
+  }
+  assert.equal(await activity(), before);
+
+  // New receipts can be returned without guessing how the older money moved.
+  await service.payStep(docId, "deposit", { method: "cash", amountCents: 2500 });
+  await assert.rejects(refund("cash", 2501), { code: "over_refund" });
+  await refund("cash", 2500);
+  assert.equal(rows(await activity()).at(-1)!.Received, "-25.00");
+});
+
+test("only the business sees how to reconcile an unclear refund and can return the confirmed portions", async t => {
+  const job = await mixedRefund(t, 4000);
+  const { docId, service } = job;
+  const get = await openJob(t, job);
+  const business = async () => (await get("/business/d/" + docId)).text();
+  const page = await business();
+  assert.match(page, /\$40\.00 of the remaining credit has an unclear source/);
+  assert.match(page, /Reconcile the job ledger with the trust and business statements/);
+  assert.match(page, /\$60\.00 in trust and \$60\.00 with the business/);
+  assert.match(page, /Record a refund/);
+  assert.doesNotMatch(await (await get("/d/" + docId)).text(), /unclear source|Reconcile the job ledger|Record a refund/);
+  await assert.rejects(service.refundStep(docId, "deposit", { method: "trust", amountCents: 6001 }), { code: "over_refund" });
+  await service.refundStep(docId, "deposit", { method: "trust", amountCents: 6000 });
+  await service.refundStep(docId, "deposit", { method: "wire", amountCents: 6000 });
+  const remaining = await business();
+  assert.match(remaining, /\$40\.00 of the remaining credit has an unclear source/);
+  assert.doesNotMatch(remaining, /Record a refund|Returned from trust/);
 });
 
 test("a signed change preserves prior versions and all statements even when a later proposal is open", async (t) => {

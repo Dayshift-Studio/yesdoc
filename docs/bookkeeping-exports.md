@@ -38,6 +38,8 @@ The CSV uses UTF-8 and quotes every cell. Each transaction gets a stable **Event
 
 Group amounts by currency. Values use decimal currency units. Text that could start a spreadsheet formula has a leading apostrophe. Agreement titles and customer names come from the signed version. The monthly report verifies log chains and the versions used for its rows. It does not download or verify every PDF.
 
+If an older refund could have come from either source, the business can record another refund only against the amount confirmed for each source. For example, after $100 in trust, $100 with the business and a $40 refund of unclear origin, each source has at least $60 left. The remaining $40 of credit stays unallocated. Check the ledger against both statements and keep the reconciliation with the job records. The form cannot reassign a historical refund.
+
 ## Limits
 
 The service rejects an export that exceeds 4,400,000 bytes, 250 ZIP entries, 5,000 events per job, 250 indexed jobs per monthly scan or 25,000 events per scan. It never returns a shortened file. For a large month, download individual job archives and filter their ledgers by date. For a large job, download the individual signed versions, invoices and receipts from its history and keep the original uploaded documents separately. If verification fails, preserve existing copies and contact support before relying on the affected records.

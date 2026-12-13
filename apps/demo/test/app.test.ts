@@ -3,6 +3,7 @@
 // a code, signs and downloads; the check page's lookup answers.
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -173,17 +174,14 @@ test("the business sends and revises, the signer picks, signs and downloads", as
   assert.equal(mailer.sent.length, 1);
   assert.equal(mailer.sent[0]!.to, "sam@example.com");
   assert.match(mailer.sent[0]!.text, new RegExp(`/d/${docId}`));
-  // It offers to start a chat in Claude or ChatGPT with the link typed in, for the reader to send.
-  const ask = encodeURIComponent(`Read this agreement for me before I sign it, and leave your notes on it: `);
-  assert.ok(mailer.sent[0]!.text.includes(`Claude: https://claude.ai/new?q=${ask}`));
-  assert.ok(mailer.sent[0]!.text.includes(`ChatGPT: https://chatgpt.com/?q=${ask}`));
-  assert.ok(mailer.sent[0]!.text.includes(encodeURIComponent(`/d/${docId}`)));
-  // With no brand yet it still reads as a letter, in YesDoc's own look: the agreement as a card, one button, the AIs as small links.
+  // Keep external assistant links on the document, outside the email.
+  assert.doesNotMatch(mailer.sent[0]!.text, /claude\.ai|chatgpt\.com/);
+  assert.match(mailer.sent[0]!.text, /Keep this link private/);
   const invite = mailer.sent[0]!.html!;
   assert.match(invite, /YesDoc<span[^>]*>\.<\/span>/);
-  assert.match(invite, />Website refresh proposal<\/div><div[^>]*>From [^<]+<\/div>/);
+  assert.match(invite, /<h1[^>]*>Website refresh proposal<\/h1><div[^>]*>From [^<]+<\/div>/);
   assert.match(invite, new RegExp(`<a href="[^"]*/d/${docId}"[^>]*>Open the agreement</a>`));
-  assert.match(invite, />Open in Claude<\/a>[\s\S]*>Open in ChatGPT<\/a>/);
+  assert.doesNotMatch(invite, /claude\.ai|chatgpt\.com/);
   assert.doesNotMatch(invite, />https?:\/\//);
   assert.match(await (await get("/business", "business")).text(), /Website refresh proposal/);
   const businessPage = await (await get(`/business/d/${docId}`, "business")).text();
@@ -291,24 +289,24 @@ test("the business sends and revises, the signer picks, signs and downloads", as
     assert.equal(mail.attachments![0]!.filename, "Website-refresh-proposal-signed.pdf");
     assert.deepEqual(Buffer.from(mail.attachments![0]!.content), Buffer.from(sealed));
     assert.match(mail.text, new RegExp(`/d/${docId}\n`));
-    assert.match(mail.html!, />Signed 1 Dec 2026<\/div><div[^>]*>Website refresh proposal</);
+    assert.match(mail.html!, />Signed 1 Dec 2026<\/div><h1[^>]*>Website refresh proposal<\/h1>/);
     assert.match(mail.html!, new RegExp(`<a href="[^"]*/d/${docId}"[^>]*>Open the signed agreement</a>`));
     // Not a bare notice: the total, who signed, what each side agreed to.
     assert.match(mail.text, /Total: \$4,851\.00/);
     assert.match(mail.text, /Signed by Sam Rivera, sent by /);
-    assert.match(mail.text, /agreed to:\n- Pay \$4,851\.00/);
+    assert.match(mail.text, /agreed to:\n- Signed price of \$4,851\.00/);
     assert.match(mail.text, /agreed to:\nProvide, as written:\n- Design and build, five pages\n/);
   }
   const toSam = copies.find((mail) => mail.to === "sam@example.com")!;
   assert.match(toSam.text, /^Hello Sam,/);
   assert.match(toSam.text, /is signed by everyone/);
-  assert.match(toSam.text, /You agreed to:\n- Pay \$4,851\.00/);
+  assert.match(toSam.text, /You agreed to:\n- Signed price of \$4,851\.00/);
   assert.match(toSam.text, /Dayshift Studio agreed to:\nProvide/);
   const toBusiness = copies.find((mail) => mail.to !== "sam@example.com");
   if (toBusiness) {
     assert.match(toBusiness.text, /^Sam Rivera signed Website refresh proposal on 1 Dec 2026\./);
     assert.match(toBusiness.text, /You agreed to:\nProvide/);
-    assert.match(toBusiness.text, /Sam Rivera agreed to:\n- Pay/);
+    assert.match(toBusiness.text, /Sam Rivera agreed to:\n- Signed price of/);
   }
 
   // After signing: no more freezing or revising, and the business sees it signed.
@@ -558,7 +556,7 @@ test("after signing, the business proposes a change and the signer signs it on t
   let step = await post(`/business/d/${docId}/change`, { json: JSON.stringify(doc), note: "The lot shows best from above", send: "1" }, "business");
   assert.match(step.headers.get("location")!, /did=proposed-mailed/);
   assert.match(mailer.sent.at(-1)!.subject, /asks to change/);
-  assert.match(mailer.sent.at(-1)!.text, /Nothing changes unless you sign it/);
+  assert.match(mailer.sent.at(-1)!.text, /signed terms stay in effect until everyone signs the change/);
   page = await (await get(`/business/d/${docId}`, "business")).text();
   assert.match(page, /Change order 1 is waiting for the signer\. Version 1 stands until they sign it\./);
   assert.match(page, /Withdraw the change/);
@@ -607,6 +605,179 @@ test("after signing, the business proposes a change and the signer signs it on t
   assert.equal(sha256(new Uint8Array(await (await get(new URL(data.signed.sealedPdf).pathname)).arrayBuffer())), first);
   assert.notEqual(sha256(second), first);
   assert.match(await (await get(`/business/d/${docId}`, "business")).text(), /Change order 2 signed as &quot;Sam Rivera&quot;/);
+});
+
+async function signedRepair(t: Parameters<typeof start>[0], options: { schedule?: boolean; second?: boolean; counter?: boolean; unpriced?: boolean } = {}) {
+  const ctx = await start(t);
+  await ctx.signIn();
+  const job = sampleDoc("2026-12-01");
+  job.title = "Deck repair";
+  job.from = { name: "West End Decks", email: "office@example.test" };
+  job.signers = [{ id: "client", name: "Sam Rivera", email: "sam@example.test" }];
+  if (options.second) job.signers.push({ id: "second", name: "Dana Lane", email: "dana@example.test" });
+  if (options.counter) job.signers.push({ id: "business", name: "Pat Miller", email: "office@example.test", order: 2 });
+  job.tax = { bps: 500, label: "GST" };
+  job.parts = [{ kind: "lines", id: "work", items: [{ id: "rail", text: "Repair rail", qty: 1, unitCents: 10000 }] }];
+  if (options.unpriced) {
+    delete job.tax;
+    job.parts = [{ kind: "text", id: "scope", text: "Repairs invoiced separately." }];
+  }
+  if (options.schedule) job.parts.push({ kind: "schedule", id: "terms", steps: [
+    { id: "deposit", text: "Deposit", percent: 2500, due: { afterSigning: 0 } },
+    { id: "rest", text: "Balance", rest: true, due: { afterSigning: 14 } },
+  ] });
+  const id = docIdOf(await ctx.post("/business/new", { json: JSON.stringify(job), send: "1" }, "business"));
+  const sign = async (rev: number) => {
+    const { n } = await ctx.service.freeze(id, rev);
+    for (const signer of job.signers) {
+      const { challengeId } = await ctx.service.requestCode(id, n, signer.id);
+      await ctx.service.sign(id, { challengeId, code: ctx.lastCode(), typedName: signer.id === "client" ? "Samuel Rivera" : signer.name, mark: JSON.parse(mark), agree: true });
+    }
+  };
+  await sign(1);
+  return { ...ctx, id, sign, job, path: "/business/d/" + id };
+}
+
+test("a fixed-price invite has one review action and the sender sees the name actually signed", async t => {
+  const { get, path, mailer } = await signedRepair(t);
+  const invite = mailer.sent[0]!;
+  assert.match(invite.text, /Total: \$105\.00/);
+  assert.match(invite.text, /Keep this link private/);
+  assert.doesNotMatch(invite.text + invite.html, /As it starts|watch the total|choices|claude\.ai|chatgpt\.com/);
+  assert.match(await (await get(path, "business")).text(), /Signed by Samuel Rivera\./);
+});
+
+test("an adjustable quantity is a starting price until the signer freezes their choice", async t => {
+  const { post, signIn, service, mailer } = await start(t);
+  await signIn();
+  const job = sampleDoc("2026-12-01");
+  job.parts = [{ kind: "lines", id: "work", items: [{ id: "rail", text: "Repair rail", qty: 1, qtyRange: { min: 1, max: 3 }, unitCents: 10000 }] }];
+  delete job.tax;
+  const id = docIdOf(await post("/business/new", { json: JSON.stringify(job), send: "1" }, "business"));
+  assert.match(mailer.sent[0]!.text, /Starting total: \$100\.00/);
+  await service.freeze(id, 1, { qty: { rail: 2 } });
+  assert.equal((await post("/business/d/" + id + "/send", {}, "business")).status, 303);
+  assert.match(mailer.sent.at(-1)!.text, /Total: \$200\.00/);
+});
+
+test("a business countersigner gets the sender summary, never the client's payment instructions", async t => {
+  const { mailer } = await signedRepair(t, { counter: true, schedule: true });
+  const copies = mailer.sent.filter(m => m.attachments);
+  assert.equal(copies.length, 2);
+  const business = copies.find(m => m.to === "office@example.test")!;
+  assert.match(business.text, /You agreed to:\nProvide/);
+  assert.doesNotMatch(business.text, /You agreed to:\n- Pay|Pat Miller agreed to:\n- Pay/);
+  assert.match(business.text, /Signed by Samuel Rivera and Pat Miller/);
+  assert.match(business.text, /Sam Rivera agreed to:/);
+});
+
+test("a failed notice does not skip later signers or encourage a second payment entry", async t => {
+  const { post, get, path, service, id, mailer } = await signedRepair(t, { schedule: true, second: true });
+  const send = mailer.send;
+  const attempts: string[] = [];
+  mailer.send = async mail => {
+    attempts.push(mail.to);
+    if (mail.to === "sam@example.test") throw Error("provider timeout");
+    await send(mail);
+  };
+  const step = await post(path + "/step/deposit/paid", { method: "cash" }, "business");
+  assert.deepEqual(attempts, ["sam@example.test", "dana@example.test"]);
+  assert.match(step.headers.get("location")!, /#delivery-status$/);
+  const page = await (await get(step.headers.get("location")!, "business")).text();
+  assert.match(page, /id="delivery-status"[^>]*>\s*<p class="notice error" role="alert">Payment recorded/);
+  assert.match(page, /Payment recorded\. Email unconfirmed/);
+  assert.doesNotMatch(page, /and was emailed|provider timeout/);
+  assert.equal((await service.state(id)).stepPayments.length, 1);
+  assert.match(mailer.sent.at(-1)!.html!, /Download receipt/);
+  const refund = await post(path + "/step/deposit/refund", { method: "cash", amount: "10" }, "business");
+  assert.match(await (await get(refund.headers.get("location")!, "business")).text(), /Refund recorded\. Email unconfirmed/);
+  assert.doesNotMatch(mailer.sent.at(-1)!.text, /sealed PDF|receipt/i);
+});
+
+test("a pending signer replacement suppresses payment notices and the sender sees that", async t => {
+  const { post, get, path, service, job, id, mailer } = await signedRepair(t);
+  await post(path + "/invoice", { amount: "105" }, "business");
+  job.signers[0]!.email = "other@example.test";
+  await service.proposeChange(id, job, "Replace signer");
+  const count = mailer.sent.length;
+  const result = await post(path + "/invoice/1/paid", { amount: "20" }, "business");
+  assert.equal(mailer.sent.length, count);
+  assert.match(await (await get(result.headers.get("location")!, "business")).text(), /Payment recorded\. Email unconfirmed/);
+});
+
+test("an unpriced job with an invoice does not show a zero cap during a pending change", async t => {
+  const { get, post, path, service, job, id } = await signedRepair(t, { unpriced: true });
+  await post(path + "/invoice", { amount: "105" }, "business");
+  await post(path + "/invoice/1/paid", { amount: "20" }, "business");
+  await service.proposeChange(id, { ...job, title: "Deck and stair repairs" }, "Include stairs");
+  const page = await (await get("/d/" + id)).text();
+  assert.match(page, /\$85\.00 still owing/);
+  assert.doesNotMatch(page, /owed back|No payment due/);
+});
+
+test("pricing previously unpriced work is never described as an increase from zero", async t => {
+  const { get, post, path, service, job, id, mailer, lastCode } = await signedRepair(t, { unpriced: true });
+  const original = await service.sealedPdf(id);
+  await post(path + "/invoice", { amount: "105" }, "business");
+  job.parts = [{ kind: "lines", id: "work", items: [{ id: "rail", text: "Repair rail", qty: 1, unitCents: 10500 }] }];
+  const { rev } = await service.proposeChange(id, job, "Show the invoiced price");
+  const { n } = await service.freeze(id, rev);
+  const page = await (await get("/d/" + id)).text();
+  assert.match(page, /Proposed total <strong>\$105\.00/);
+  assert.doesNotMatch(page, /total you signed was/);
+  const { challengeId } = await service.requestCode(id, n);
+  await service.sign(id, { challengeId, code: lastCode(), typedName: "Sam Rivera", mark: JSON.parse(mark), agree: true });
+  const revised = await service.sealedPdf(id);
+  for (const pdf of [await service.versionPdf(id, n), revised]) {
+    const text = execFileSync("pdftotext", ["-layout", "-", "-"], { input: pdf }).toString();
+    assert.match(text, /New total \$105\.00/);
+    assert.doesNotMatch(text, /was \$0\.00/);
+  }
+  assert.deepEqual(await service.sealedPdf(id, 1), original);
+  assert.equal((await verifyPdf(revised)).status, "intact");
+  assert.doesNotMatch(mailer.sent.at(-1)!.text, /from \$0\.00|increase/);
+});
+
+test("signed changes separate the tax-inclusive price, credit and remaining balance from what is due now", async t => {
+  const { post, path, service, job, id, sign, mailer } = await signedRepair(t);
+  await post(path + "/invoice", { amount: "105" }, "business");
+  await post(path + "/invoice/1/paid", { amount: "75" }, "business");
+  const line = job.parts.find(p => p.kind === "lines")!.items[0]!;
+  line.unitCents = 14000;
+  await sign((await service.proposeChange(id, job, "Stain the rail")).rev);
+  for (const message of mailer.sent.slice(-2)) {
+    for (const version of [message.text, message.html!]) {
+      assert.match(version, /\$105\.00 to \$147\.00/);
+      assert.match(version, /\$42\.00 increase/);
+      assert.match(version, /\$75\.00 already credited/);
+      assert.match(version, /\$72\.00 remaining/);
+      assert.doesNotMatch(version, /due now|pay \$147/i);
+    }
+  }
+  line.unitCents = 5000;
+  await sign((await service.proposeChange(id, job, "Only the top rail")).rev);
+  assert.match(mailer.sent.at(-1)!.text, /\$22\.50 above the signed total/);
+});
+
+test("payment emails follow the signed price cut even while the original invoice remains open", async t => {
+  const { post, get, path, service, job, id, sign, mailer } = await signedRepair(t);
+  await post(path + "/invoice", { amount: "105" }, "business");
+  job.parts.find(p => p.kind === "lines")!.items[0]!.unitCents = 5000;
+  await sign((await service.proposeChange(id, job, "Reduced scope")).rev);
+  const pay = (amount: string) => post(path + "/invoice/1/paid", { amount }, "business");
+  await pay("20");
+  const partial = mailer.sent.at(-1)!;
+  assert.match(partial.text, /\$32\.50 remains payable across the agreement/);
+  assert.doesNotMatch(partial.text, /\$85\.00/);
+  assert.match(partial.text, /\$20\.00/);
+  assert.match(partial.html!, /\$32\.50/);
+  assert.match(partial.html!, /\/receipt\/1\.pdf/);
+  const paid = await pay("32.50");
+  const page = await (await get(paid.headers.get("location")!, "business")).text();
+  assert.match(page, /No further payment is due/);
+  assert.doesNotMatch(page, /The invoice is paid in full/);
+  assert.match(mailer.sent.at(-1)!.text, /No further payment is due/);
+  assert.doesNotMatch(mailer.sent.at(-1)!.text, /still owing|paid in full/);
 });
 
 test("after signing, the business invoices and records the payment, and the same link shows each stage", async (t) => {
@@ -1223,6 +1394,7 @@ test("the connector: an assistant reads and proposes over MCP, and sends only on
   assert.match(page, /Send to the client/);
   const sent = await post(`${reviewPath}/send`, {}, "business");
   const docId = docIdOf(sent);
+  assert.deepEqual((await service.record(docId, "shared")).entries[0]?.by, { side: "business", via: "page", drafted: "agent" });
   assert.match(sent.headers.get("location")!, /did=sent-mailed/);
   assert.match(mailer.sent.at(-1)!.subject, /sent you/);
   // Sending twice does nothing more.
@@ -2675,9 +2847,7 @@ test("a business's brand: pulled from its website, worn by every agreement it se
   // The words are the email's own, escaped for HTML, not for a URL.
   assert.match(mail.html!, /Harbour &amp; Pine Realty/);
   assert.doesNotMatch(mail.html!, />Hello%20/);
-  // The links that start a chat read as where they go, not as long addresses.
-  assert.match(mail.html!, /<a href="https:\/\/claude\.ai\/new\?q=[^"]+"[^>]*>Open in Claude<\/a>/);
-  assert.doesNotMatch(mail.html!, /Claude: https/);
+  assert.doesNotMatch(mail.html!, /claude\.ai|chatgpt\.com/);
 
   const connector = async (name: string, args: unknown) =>
     ((await (await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) })).json()) as any).result;
@@ -3393,6 +3563,7 @@ test("an Alberta contractor can review a dated job with two signers and a deposi
   for (const text of [fields.site, "$525.00", "$1,575.00", fields.from_email, fields.signer_email, fields.tax_number]) assert.ok(html.includes(text), text);
   assert.equal(mailer.sent.length, 0);
   const id = docIdOf(await post(review + "/send", {}, "business"));
+  assert.deepEqual((await service.record(id, "shared")).entries[0]?.by, { side: "business", via: "page" });
   const { doc } = await service.doc(id);
   assert.deepEqual(doc.signers.map(s => s.name), ["Kit Grant", "Terry Hall"]);
   assert.ok(JSON.stringify(doc.parts).includes("2027-04-08"));

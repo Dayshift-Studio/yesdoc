@@ -52,14 +52,24 @@ export function quoteOf(fields: Fields): DocInput {
 }
 
 export function tradePage(fields: Fields, problem?: string) {
-  const [trade, title, , tip] = starter(fields.trade);
+  const [trade, title, work, tip] = starter(fields.switchTrade ?? fields.trade);
+  if (fields.switchTrade) {
+    // Replace the starter text only where the sender left it untouched.
+    const [, previousTitle, previousWork] = starter(fields.trade);
+    fields = { ...fields };
+    if (fields.title === previousTitle + " quote") fields.title = title + " quote";
+    if (fields.i0_text === previousWork) fields.i0_text = work;
+  }
+  const edited = fields.edited === "1" || !!problem;
+  // Pressing Enter in the form should review the quote, never switch trades.
   return html`<header class="page-head"><div>
       <h1>Quote a job</h1>
-      <p class="sub">Start with the work you do. Review the quote and who will sign before sending.</p>
+      <p class="sub" role="status"><strong data-unsaved${edited ? "" : " hidden"}>Unsaved changes. </strong>Review your quote to save a draft without sending it.</p>
     </div></header>
+    <input type="submit" form="trade-quote" hidden value="Review quote">
     <nav class="actions trade-options" aria-label="Job type">${starters.map(([id, name]) => id === trade
       ? html`<span aria-current="page">${name}</span>`
-      : html`<a href="/business/trades?trade=${id}">${name}</a>`)}</nav>
+      : html`<button class="link" form="trade-quote" formnovalidate name="switchTrade" value="${id}">${name}</button>`)}</nav>
     <aside class="card books">
       <strong>Working on an Alberta home?</strong>
       <p>Taking payment before completion after an in-person sale away from your premises? Check the <a href="https://www.alberta.ca/prepaid-contracting-licence" target="_blank" rel="noopener noreferrer">prepaid contracting rules</a>. This quote starter does not supply the required cancellation notice.</p>
@@ -71,8 +81,9 @@ export function tradePage(fields: Fields, problem?: string) {
       <p><a href="/business/upload">Upload your reviewed PDF</a></p>
     </aside>
     ${problem ? html`<p class="notice error" role="alert">${problem}</p>` : ""}
-    <form action="/business/trades" method="post" class="draft">
+    <form id="trade-quote" action="/business/trades" method="post" class="draft">
       <input type="hidden" name="trade" value="${trade}">
+      <input type="hidden" name="edited" value="${edited ? "1" : "0"}">
       <section class="card">
         <h2>${title}</h2>
         <label class="field"><span>Job address</span><input required name="site" maxlength="200" value="${fields.site}"></label>

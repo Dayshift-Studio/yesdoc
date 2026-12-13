@@ -98,16 +98,24 @@ test("on mobile, See pricing and Solo lead to a verified pilot signup and the se
   await page.waitForURL(base + "/pilot?plan=solo");
   await fits();
   const email = "jess@hey.example.test";
-  const form = page.locator("main form");
+  const form = page.locator("main form:not([hidden])");
   const submit = async (status: number) => {
     const response = page.waitForResponse((res: any) => res.url() === base + "/pilot?plan=solo" && res.request().method() === "POST");
-    await form.getByRole("button").click();
+    await form.getByRole("button", { name: /Send me a code|Join the free pilot/ }).click();
     assert.equal((await response).status(), status);
   };
   await form.locator("input[name=email]").fill(email);
   await submit(200);
   const verification = form.locator("input[name=code]");
   await verification.waitFor();
+  const resend = form.getByRole("button", { name: "Send a new code" });
+  assert.ok(await resend.isVisible());
+  const retry = page.waitForResponse(base + "/pilot?plan=solo");
+  await resend.click();
+  assert.equal((await retry).status(), 200);
+  assert.equal(mailer.sent.length, 2);
+  assert.equal(page.url(), base + "/pilot?plan=solo");
+  assert.equal(await form.getByRole("link", { name: "Change email" }).getAttribute("href"), "/pilot?plan=solo");
   await fits();
   const message = mailer.sent.at(-1)!;
   assert.equal(message.to, email);
@@ -121,4 +129,35 @@ test("on mobile, See pricing and Solo lead to a verified pilot signup and the se
   assert.ok((await confirmation.innerText()).includes(email));
   await confirmation.locator('a[href="/business/build"], a[href="/business"]').first().click();
   await page.waitForURL((url: URL) => url.pathname === "/business" || url.pathname.startsWith("/business/build"));
+  await page.getByRole("link", { name: /Write a proposal/ }).click();
+  await page.getByRole("link", { name: "Write it as parts" }).click();
+  await page.getByRole("link", { name: "Use the proposal form" }).click();
+  assert.equal(page.url(), base + "/business/new?form=1");
+  assert.ok(await page.getByRole("heading", { name: "Write it yourself" }).isVisible());
+});
+
+test("a pilot can still use their latest code when the next email request is throttled", async (t) => {
+  const site = await openSite(t);
+  if (!site) return;
+  const { page, base, fits, mailer } = site;
+  const url = base + "/pilot?plan=business";
+  const email = "owner@hey.example.test";
+  for (let n = 0; n < 5; n++) {
+    assert.equal((await page.request.post(url, { form: { email } })).status(), 200);
+  }
+  await page.goto(url);
+  await page.getByLabel("Work email").fill(email);
+  const throttled = page.waitForResponse(url);
+  await page.getByRole("button", { name: "Send me a code" }).click();
+  assert.equal((await throttled).status(), 429);
+  assert.equal(mailer.sent.length, 5);
+  assert.equal(page.url(), url);
+  await fits();
+  const code = page.getByLabel("Verification code");
+  assert.ok(await code.isVisible(), "the existing code can be entered without asking for another");
+  await code.fill(/\d{3} \d{3}/.exec(mailer.sent.at(-1)!.subject)![0]!);
+  await page.getByRole("button", { name: "Join the free pilot" }).click();
+  await page.waitForURL(base + "/pilot");
+  assert.match(await page.getByRole("main").innerText(), /You’re in the pilot/);
+  assert.equal(mailer.sent.length, 5);
 });

@@ -265,6 +265,7 @@ export function billingLimits(state: Pick<DocState, "invoicedCents" | "paidCents
   return {
     netStepCents,
     collectibleCents,
+    owedBackCents: signedTotal === undefined ? 0 : Math.max(0, netStepCents + state.paidCents - signedTotal),
     unbilledCents: collectibleCents === undefined ? undefined : Math.max(0, collectibleCents - outstanding),
     overcommittedCents: collectibleCents === undefined ? 0 : Math.max(0, outstanding - collectibleCents),
   };
@@ -720,8 +721,13 @@ export class SigningService {
     const trust = input.method === "trust";
     const paid = trust ? limits.heldCents : limits.receivedCents;
     const signed = await this.version(docId, state.signed!.n);
-    if (amountCents > paid) throw new YesdocError("over_refund",
-      `Only ${money(paid, signed.currency)} remains ${trust ? "in trust" : "with the business"} on "${step.text}".`, { paidCents: paid });
+    if (amountCents > paid) {
+      const source = trust ? "in trust" : "with the business";
+      const message = limits.unallocatedCents
+        ? `Only ${money(paid, signed.currency)} is confirmed ${source} on "${step.text}". An earlier refund has an unclear source. Reconcile the job ledger with the trust and business statements.`
+        : `Only ${money(paid, signed.currency)} remains ${source} on "${step.text}".`;
+      throw new YesdocError("over_refund", message, { paidCents: paid });
+    }
     const now = this.now();
     const paidOn = input.paidOn ?? now.toISOString().slice(0, 10);
     if (!calendarDay(paidOn)) throw new YesdocError("bad_date", "Give the day it was given back as YYYY-MM-DD.");
@@ -851,7 +857,7 @@ export class SigningService {
   /** The business records a payment on an invoice: by default all that is
    * still owing on it. No money moves here; this is the business saying it
    * was paid, with a sealed receipt for both sides. */
-  async recordPayment(docId: string, i: number, input: { amountCents?: number; note?: string } = {}): Promise<{ p: number; sealed: string; owingCents: number }> {
+  async recordPayment(docId: string, i: number, input: { amountCents?: number; note?: string } = {}) {
     const state = await this.state(docId);
     const invoice = this.open(state, i);
     const owing = invoice.amountCents - invoice.paidCents;
@@ -868,6 +874,9 @@ export class SigningService {
     const { collectibleCents, overcommittedCents } = billingLimits(state, signed.parts.some(part => part.kind === "lines") ? signed.totalCents : undefined);
     if (collectibleCents !== undefined && amountCents > collectibleCents)
       throw new YesdocError("over_total", "This payment would exceed the current signed total. Review payments and change orders first.");
+    // Keep the original invoice intact. A reduced agreement can cap what
+    // remains payable across all invoices, including this one.
+    const limit = overcommittedCents && collectibleCents !== undefined ? { collectibleCents: collectibleCents - amountCents } : {};
     const taxCents = allocatedTax({ totalCents: invoice.amountCents, taxCents: invoice.taxCents }, invoice.payments, amountCents);
     const sealed = await this.seal(state, version, now, {
       kind: "receipt",
@@ -880,14 +889,14 @@ export class SigningService {
       invoice: {
         amountCents: invoice.amountCents,
         paidCents: invoice.paidCents + amountCents,
-        ...(overcommittedCents && collectibleCents !== undefined ? { collectibleCents: collectibleCents - amountCents } : {}),
+        ...limit,
       },
       invoicedCents: state.invoicedCents,
       paidCents: received,
     }, version.parts.some((part) => part.kind === "lines"));
     await this.append(state, "payment.received", { i, p, amountCents, ...(invoice.number ? { number: invoice.number } : {}), ...(taxCents !== undefined ? { taxCents } : {}), sealed, ...(note ? { note } : {}) }, now,
       { seal: { sha256: sealed, docId, n: invoice.n, sealedAt: now.toISOString() } });
-    return { p, sealed, owingCents: owing - amountCents };
+    return { p, sealed, amountCents, owingCents: owing - amountCents, ...limit };
   }
 
   /** The sealed PDF of invoice i, or of payment p's receipt. */
@@ -970,12 +979,14 @@ export class SigningService {
     if (todo.length) throw new YesdocError("unanswered", todo[0]!.problem, { todo });
     // A change order's own pages say what it changes, so the signature covers that too.
     const order = state.change && state.signed ? await this.changeOrder(docId) : undefined;
-    const change = order && {
+    const previous = order && await this.version(docId, order.since);
+    const change = order && previous && {
       k: order.k,
       since: order.since,
       note: [...order.notes.map((entry) => entry.note)].join(" "),
       changes: order.changes.map((entry) => entry.say),
-      wasTotalCents: (await this.version(docId, order.since)).totalCents,
+      wasTotalCents: previous.totalCents,
+      ...(previous.parts.some(part => part.kind === "lines") ? {} : { wasUnpriced: true as const }),
       stepPaymentCount: state.stepPayments.length,
     };
     // Older stores could reserve a number before the freeze event committed.

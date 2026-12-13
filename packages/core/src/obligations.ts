@@ -22,26 +22,39 @@ import { money } from "./model.ts";
 export const PAYMENT_METHODS = ["card", "pad", "ach", "e-transfer", "cheque", "cash", "wire", "trust", "other"] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
-/** A trustee's balance is separate from money received by the business.
- * Old refunds could use one method against both sources. Cap the remaining
- * balance by the combined net on that date so it cannot be returned twice. */
-export function stepRefundLimits(payments: readonly StepPayment[]) {
-  let receivedCents = 0;
-  let heldCents = 0;
-  for (const entry of payments) {
-    const delta = entry.kind === "refund" ? -entry.amountCents : entry.amountCents;
-    if (entry.method === "trust") heldCents += delta;
-    else receivedCents += delta;
-    if (heldCents < 0) {
-      receivedCents += heldCents;
-      heldCents = 0;
-    }
-    if (receivedCents < 0) {
-      heldCents += receivedCents;
-      receivedCents = 0;
-    }
+/** The total is known, but an older refund may have used either source.
+ * Keep upper bounds for each source. The ledger and refund form must make
+ * the same inference from the history available at each entry. */
+export type StepFunds = { business: number; trust: number; remaining: number };
+export function updateStepFunds(pool: StepFunds, entry: {
+  kind: "payment" | "refund"; amountCents: number; method: unknown; source?: unknown; refundFrom?: unknown;
+}): "business" | "trust" | "unknown" {
+  const cents = entry.amountCents;
+  if (entry.kind === "payment") {
+    const source = entry.method === "trust" ? "trust" : "business";
+    pool.remaining += cents;
+    pool[source] += cents;
+    return source;
   }
-  return { receivedCents, heldCents };
+  const source = entry.refundFrom ?? (
+    entry.method === "trust" || !pool.business ? "trust" :
+    entry.source === "stripe" || !pool.trust ? "business" : "unknown"
+  );
+  const known = (source === "business" || source === "trust") && cents <= pool[source];
+  if (known) pool[source] -= cents;
+  pool.remaining -= cents;
+  pool.business = Math.min(pool.business, pool.remaining);
+  pool.trust = Math.min(pool.trust, pool.remaining);
+  return known ? source : "unknown";
+}
+
+export function stepRefundLimits(payments: readonly StepPayment[]) {
+  const pool = { business: 0, trust: 0, remaining: 0 };
+  for (const entry of payments) updateStepFunds(pool, entry);
+  // Only the amount that cannot belong to the other source is safe to return.
+  const receivedCents = pool.remaining - pool.trust;
+  const heldCents = pool.remaining - pool.business;
+  return { receivedCents, heldCents, unallocatedCents: pool.remaining - receivedCents - heldCents };
 }
 
 /** Money on one step of the schedule, as the log records it. */

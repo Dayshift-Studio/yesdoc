@@ -92,7 +92,7 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
     <ol class="due-steps">
       ${due.steps.map((step, index) => {
         const settled = settledStatus(step.status);
-        const { receivedCents, heldCents } = stepRefundLimits(step.payments ?? []);
+        const { receivedCents, heldCents, unallocatedCents } = stepRefundLimits(step.payments ?? []);
         const available = Math.min(step.leftCents ?? 0, options.canInvoiceCents ?? Infinity);
         return html`<li class="due-step ${step.status}${step === next ? " due-now" : ""}">
           <span class="due-mark" aria-hidden="true">${settled ? "✓" : String(index + 1)}</span>
@@ -130,12 +130,15 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
                   </details>`
                 : ""
             }
+            ${options.business && unallocatedCents > 0 ? html`<p class="notice info" role="status">
+              After an earlier refund, ${money(unallocatedCents, currency)} of the remaining credit has an unclear source.
+              Reconcile the job ledger with the trust and business statements. Only confirmed amounts can be recorded as refunds.</p>` : ""}
             ${
               options.business && (receivedCents > 0 || heldCents > 0)
                 ? html`<details class="due-act pay-record">
                     <summary>Record a refund</summary>
                     <p class="hint">Record money you already returned. This leaves the signed price unchanged. To lower the price or waive a balance, send a change order.</p>
-                    ${heldCents ? html`<p class="hint">Available to return from trust: ${money(heldCents, currency)}. From the business: ${money(receivedCents, currency)}. Enter separate returns for each.</p>` : ""}
+                    ${heldCents || unallocatedCents ? html`<p class="hint">Confirmed amounts are ${money(heldCents, currency)} in trust and ${money(receivedCents, currency)} with the business. Enter separate returns for each.</p>` : ""}
                     <form method="post" action="/business/d/${id}/step/${step.id}/refund">
                       <label><span>Returned on</span><input type="date" name="paidOn"></label>
                       <label><span>Amount</span><input name="amount" inputmode="decimal" required></label>
@@ -165,26 +168,42 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
 export function billing(state: DocState, currency: string, options: { business?: boolean; signedTotal?: number } = {}): Html {
   const id = state.docId;
   const cash = (amount: number) => money(amount, currency);
-  const { overcommittedCents, collectibleCents, netStepCents } = billingLimits(state, options.signedTotal);
+  const { overcommittedCents, collectibleCents, netStepCents, owedBackCents } = billingLimits(state, options.signedTotal);
   const owing = state.invoicedCents - state.paidCents - overcommittedCents;
+  let balanceNotice: Html | undefined;
+  if (owedBackCents) {
+    balanceNotice = html`<p class="notice info" role="status"><strong>${cash(owedBackCents)} is owed back to the client.</strong>
+      Recorded payments and credits exceed the signed total.
+      ${options.business ? "Check your records and arrange the return with the client." : "Contact the business to confirm the return."}
+      YesDoc does not move money.</p>`;
+  } else if (overcommittedCents) {
+    balanceNotice = html`<p class="notice info" role="status">
+      <strong>${owing ? `${cash(owing)} remains payable across the agreement.` : "No further payment is due."}</strong>
+      The original invoice balances exceed the current balance by ${cash(overcommittedCents)}.
+      ${options.business ? "Reconcile the invoices against the signed total." : "Use the current balance when checking your payments."}</p>`;
+  }
   const summary = [
-    options.signedTotal !== undefined ? `${cash(state.invoicedCents)} of the ${cash(options.signedTotal)} signed is invoiced.` : `${cash(state.invoicedCents)} is invoiced.`,
+    options.signedTotal === undefined ? `${cash(state.invoicedCents)} is invoiced.`
+      : balanceNotice ? `Signed total ${cash(options.signedTotal)}. Invoiced ${cash(state.invoicedCents)}.`
+      : `${cash(state.invoicedCents)} of the ${cash(options.signedTotal)} signed is invoiced.`,
     `${cash(state.paidCents)} is received${netStepCents ? " on invoices" : ""}.`,
     netStepCents ? `${cash(netStepCents)} is credited separately on the schedule.` : "",
-    owing > 0 ? `${cash(owing)} is owing.` : state.invoicedCents > 0 ? "Nothing is owing." : "",
   ];
-  return html`${overcommittedCents ? html`<p class="notice info">Original invoice balances exceed the current signed balance by ${cash(overcommittedCents)}. Reconcile these invoices before another payment. The most that can still be collected is ${cash(owing)}.</p>` : ""}<p class="bill-sum">${summary.filter(Boolean).join(" ")}</p>
+  if (!balanceNotice && state.invoicedCents > 0) summary.push(owing > 0 ? `${cash(owing)} is owing.` : "Nothing is owing.");
+  return html`${balanceNotice}<p class="bill-sum">${summary.filter(Boolean).join(" ")}</p>
     <ol class="bill">
       ${state.invoices.map((invoice) => {
         const left = invoice.amountCents - invoice.paidCents;
         const canCollect = Math.min(left, collectibleCents ?? left);
         const status = invoice.voided ? "voided" : left === 0 ? "paid" : invoice.paidCents ? "part" : "owing";
-        const badge = { voided: "Voided", paid: "Paid", part: `${cash(left)} still owing`, owing: "Owing" }[status];
+        const badge = overcommittedCents && left && !invoice.voided
+          ? canCollect ? "Review balance" : "No payment due"
+          : { voided: "Voided", paid: "Paid", part: `${cash(left)} still owing`, owing: "Owing" }[status];
         return html`<li class="${status}">
           <p class="bill-head">
             <strong>Invoice ${invoice.number ?? invoice.i}</strong>
             <span class="bill-amount">${cash(invoice.amountCents)}</span>
-            <span class="badge ${status}">${overcommittedCents && left && !invoice.voided ? "Review balance" : badge}</span>
+            <span class="badge ${status}">${badge}</span>
           </p>
           <p class="hint">Sent ${when(invoice.at)}${invoice.due ? html` · due ${invoice.due}` : ""} · <a href="/d/${id}/invoice/${invoice.i}.pdf">Sealed invoice</a></p>
           ${invoice.note ? html`<p>${invoice.note}</p>` : ""}
@@ -449,7 +468,7 @@ export function signIn(
   if (options.byEmail && options.sentTo)
     return html`<section class="entry-intro">
       <h1>${c || options.sending ? heading : "Check your email."}</h1>
-      <p>We emailed a 6-digit code to <strong>${options.sentTo}</strong>. Enter it here or use the link in your email.</p>
+      <p>${options.error ? "Enter the 6-digit code for" : "We emailed a 6-digit code to"} <strong>${options.sentTo}</strong>. You can also use the link in your email.</p>
     </section>
     <section class="entry-panel">
       ${notice("error", options.error)}
@@ -1028,7 +1047,7 @@ export function jsonForm(options: { json: string; note?: string; problems?: stri
         <h1>${revise ? (revise.change ? "Propose a change" : "Revise it") : "Write it as parts"}</h1>
         <p class="sub">The agreement as data: the same parts any AI or agent writes.</p>
       </div>
-      ${revise ? "" : html`<div class="actions"><a class="button quiet" href="/business/new">Use the proposal form</a></div>`}
+      ${revise ? "" : html`<div class="actions"><a class="button quiet" href="/business/new?form=1">Use the proposal form</a></div>`}
     </header>
     ${
       options.problems?.length
@@ -1087,6 +1106,9 @@ export function businessDoc(options: {
   const { unbilledCents } = billingLimits(state, options.signedTotal);
   const id = state.docId;
   const signers = draft.signers.map((one) => one.name).join(" and ");
+  // Single-signer records keep the typed name only on the final log line.
+  const signedNames = lines.filter(line => (line.kind === "signature" || line.kind === "signed") && line.data.n === state.signed?.n)
+    .map(line => line.data.typedName).filter(name => typeof name === "string").join(" and ");
   const hasOrder = draft.signers.some((one) => (one.order ?? 1) > 1);
   const doneIds = new Set(state.status === "signed" ? draft.signers.map((one) => one.id) : (state.version?.signatures ?? []).map((one) => one.signer));
   const pendingDecision = state.asks.some((a) => a.signerId && !a.answered);
@@ -1096,12 +1118,9 @@ export function businessDoc(options: {
   const smsLink = nextSigners.length === 1 && draft.signers.length > 1 ? `${options.link}?as=${encodeURIComponent(nextSigners[0]!.id)}` : options.link;
   const smsText = `Hi ${smsWho}, please review and sign "${draft.title}": ${smsLink}`;
   // The agreement leads: one slim bar above it (where you are, where it stands, what to do), everything else beside or below it.
-  const notes = html`${notice("ok", options.ok)}${notice("error", options.error)}
-    ${
-      state.change && state.signed
-        ? notice("info", `Change order ${state.change.k} is waiting for the signer. Version ${state.signed.n} stands until they sign it.`)
-        : ""
-    }`;
+  const notes = state.change && state.signed
+    ? notice("info", `Change order ${state.change.k} is waiting for the signer. Version ${state.signed.n} stands until they sign it.`)
+    : "";
   return html`<header class="doc-bar">
       <p class="crumb"><a class="back" href="/business">${backArrow} Agreements</a><span class="crumb-title">${draft.title}</span></p>
       <div class="actions">
@@ -1115,7 +1134,7 @@ export function businessDoc(options: {
       </div>
     </header>
     <h1 class="visually-hidden">${draft.title}</h1>
-
+    ${options.error || options.ok ? html`<div id="delivery-status">${notice("ok", options.ok)}${notice("error", options.error)}</div>` : ""}
     <div class="doc-grid">
       <div class="doc-main">
         ${pendingDecision ? options.asks : ""}
@@ -1173,7 +1192,7 @@ export function businessDoc(options: {
         <section class="card link-card">
           <h2>${draft.signers.length > 1 ? "The signers' link" : "The signer's link"}</h2>
           <div class="link-box"><input class="copy" readonly value="${options.link}" aria-label="Link for ${signers}" data-copy-text><button type="button" class="quiet small" data-copy-button>Copy</button></div>
-          ${state.status === "signed" ? html`<p class="hint">Signed by ${draft.signers.map(s => s.name).join(" and ")}. Anyone with this link can see the agreement and payment updates.</p>` : html`<p class="hint">Anyone with it can read and answer. ${draft.signers.map((one) => `${one.name} (${one.email})`).join(" and ")} ${draft.signers.length > 1 ? "must each review and sign" : "must review and sign"}.</p>`}
+          ${state.status === "signed" ? html`<p class="hint">${signedNames ? `Signed by ${signedNames}.` : "Signed."} Anyone with this link can see the agreement and payment updates.</p>` : html`<p class="hint">Anyone with it can read and answer. ${draft.signers.map((one) => `${one.name} (${one.email})`).join(" and ")} ${draft.signers.length > 1 ? "must each review and sign" : "must review and sign"}.</p>`}
           ${
             hasOrder || draft.signers.length > 1
               ? html`<ul class="signer-route">${draft.signers.map((one) => {
@@ -1714,7 +1733,7 @@ export function livePage(options: {
   /** What changed since the revision the reader last read, when there is one. */
   changed?: { from: number; to: number; changes: Change[]; notes: { rev: number; at: string; note: string }[]; returning: boolean };
   /** A change order to the signed version, waiting for the reader. */
-  order?: { k: number; since: number; changes: Change[]; notes: { rev: number; at: string; note: string }[]; wasTotalCents: number };
+  order?: { k: number; since: number; changes: Change[]; notes: { rev: number; at: string; note: string }[]; wasTotalCents?: number };
   /** Where this document is served as data. */
   dataUrl?: string;
   /** Optional signer id from a direct ?as= link, preserved when advancing to #sign. */
@@ -1932,7 +1951,7 @@ export function livePage(options: {
             ? html`<ul class="changes">${order.changes.map((c) => html`<li class="${c.change}">${c.say}</li>`)}</ul>`
             : html`<p>Nothing in the document itself reads differently.</p>`
         }
-        ${hasLines(doc) ? html`<p id="change-total" data-live-output>The total you signed was <strong>${money(order.wasTotalCents, currency)}</strong>. With the change it is <strong>${money(shown.totalCents, currency)}</strong>.</p>` : ""}
+        ${hasLines(doc) ? html`<p id="change-total" data-live-output>${order.wasTotalCents === undefined ? "Proposed total" : html`The total you signed was <strong>${money(order.wasTotalCents, currency)}</strong>. With the change it is`} <strong>${money(shown.totalCents, currency)}</strong>.</p>` : ""}
         <div class="agree-row">
           <p>Nothing changes unless you agree. Until then, <a href="/d/${state.docId}/signed/${order.since}.pdf">version ${order.since}, which you signed</a>, stands.</p>
           ${options.paused ? "" : html`<button formmethod="post" formaction="/d/${state.docId}/freeze">Agree and sign</button>`}
@@ -2204,7 +2223,7 @@ export function signPage(options: {
           ? html`<div class="agree-change">
               <p><strong>${frozen.from.name} is asking to change what you signed.</strong> ${order.note}</p>
               ${order.changes.length ? html`<ul class="changes">${order.changes.map((say) => html`<li>${say}</li>`)}</ul>` : html`<p>Nothing in the document itself reads differently.</p>`}
-              ${hasLines(frozen) ? html`<p>The total you signed was <strong>${money(order.wasTotalCents, frozen.currency)}</strong>. With the change it is <strong>${money(frozen.totalCents, frozen.currency)}</strong>.</p>` : ""}
+              ${hasLines(frozen) ? html`<p>${order.wasUnpriced ? "Proposed total" : html`The total you signed was <strong>${money(order.wasTotalCents, frozen.currency)}</strong>. With the change it is`} <strong>${money(frozen.totalCents, frozen.currency)}</strong>.</p>` : ""}
               <p>Nothing changes unless you sign this. Until then, <a href="/d/${id}/signed/${order.since}.pdf">version ${order.since}, which you signed</a>, stands.</p>
             </div>`
           : ""
@@ -2236,6 +2255,8 @@ export function signPage(options: {
                 ${sigUnder(options.typedName ?? "")}
                 <div class="sig-code">
                   <p class="code-said">A code was sent${several && signer ? html` for <strong>${signer.name}</strong>` : ""} to <strong>${to}</strong>. <button class="link" form="resend-code">Send again</button></p>
+                  <div class="hint" role="status" data-resend-status></div>
+                  <a hidden data-review-again href="/d/${id}">Review the current agreement</a>
                   ${options.demoCode ? html`<p class="code-demo">Demo mode: your code is <strong class="code">${options.demoCode}</strong>.</p>` : ""}
                   <div class="sig-go">
                     <input class="code-box cells" name="code" aria-label="Code" inputmode="numeric" autocomplete="one-time-code" maxlength="64" required ${options.error ? "" : html`autofocus `}data-code>

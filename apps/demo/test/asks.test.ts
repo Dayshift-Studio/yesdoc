@@ -416,8 +416,8 @@ test("the business's agent records an e-Transfer on a payment line, on the perso
   assert.equal((await business("record_payment", { documentId: id, step: "deposit", method: "trust" })).isError, true);
   const done = await business("record_payment", { documentId: id, step: "deposit", method: "e-transfer", reference: "CA77" });
   assert.equal(done.isError, undefined, done.content[0].text);
-  assert.match(done.content[0].text, /The line now reads: Paid 2026-12-01 by e-Transfer, recorded by /);
-  assert.match(done.content[0].text, /sealed receipt/);
+  assert.match(done.content[0].text, /Paid 2026-12-01 by e-Transfer, recorded by /);
+  assert.match(done.content[0].text, /The mail service accepted the notice\. Sealed receipt/);
   assert.match(mailer.sent.at(-1)!.text, /recorded your e-Transfer of /);
 
   const got = await business("get_document", { documentId: id });

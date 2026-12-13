@@ -1346,7 +1346,7 @@ export function createConnector(options: ConnectorOptions) {
           });
           const page = `${publicUrl}/d/${id}`;
           return said(
-            `${refund ? "Refund recorded" : "Recorded"}. The line now reads: ${done.standing}.${done.mailed ? " The client was emailed" : " The email didn't go: give the client the link"}${done.receipt ? `, with a sealed receipt (${done.receipt})` : ""}. ${page}`,
+            `${refund ? "Refund recorded" : "Recorded"}. ${done.standing}. ${done.mailed ? "The mail service accepted the notice." : "Email unconfirmed. Verify the recipient before sharing. Do not record this again."}${done.receipt ? ` Sealed receipt (${done.receipt}).` : ""} ${page}`,
             { documentId: id, step: args.step, ...done, page },
           );
         } catch (problem) {
@@ -1462,6 +1462,9 @@ export function createConnector(options: ConnectorOptions) {
   }
 
   return {
+    // The host chooses the ID for a manually entered quote. Never take it
+    // from tool arguments. Reuse the same checks and pending-proposal limit.
+    proposeTrade: (owner: string, document: DocInput, id: string) => proposeDocument({ document }, owner, undefined, id),
     /** Answers a POST body, one message or a batch, on behalf of one business. Nothing to answer comes back as undefined. */
     async handle(body: unknown, owner: string = OWNER): Promise<Reply | Reply[] | undefined> {
       if (!Array.isArray(body)) return one(body, owner);

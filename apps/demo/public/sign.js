@@ -111,6 +111,60 @@ if (pad) {
   draw();
 }
 
+// Only the frozen version and signer travel with a resend. Keep PDF inputs,
+// ink and name in this tab. A changed agreement needs a fresh review.
+const resend = document.getElementById("resend-code");
+const signing = document.getElementById("sign-form");
+if (resend && signing) {
+  const again = signing.querySelector('[form="resend-code"]');
+  const status = signing.querySelector("[data-resend-status]");
+  const review = signing.querySelector("[data-review-again]");
+  const code = signing.querySelector("[data-code]");
+  const sign = signing.querySelector("[data-sign]");
+  let sending = false;
+  signing.addEventListener("submit", event => {
+    if (sending || !review.hidden) event.preventDefault();
+    else if (!event.defaultPrevented) again.disabled = true;
+  });
+  window.addEventListener("pageshow", () => { again.disabled = sending || !review.hidden; });
+  resend.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (again.disabled || sending) return;
+    sending = again.disabled = sign.disabled = code.readOnly = true;
+    status.textContent = "Sending a new code…";
+    try {
+      const response = await fetch(resend.action, {
+        method: "POST", headers: { Accept: "application/json" },
+        body: new URLSearchParams(new FormData(resend)),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        if (response.status === 409) {
+          review.hidden = false;
+          signing.elements.agree.checked = false;
+          review.focus();
+        }
+        status.textContent = data.error || "Couldn’t confirm delivery. Please try again.";
+        return;
+      }
+      if (!data.challengeId) throw new Error("Missing challenge");
+      signing.elements.challenge.value = data.challengeId;
+      history.replaceState(null, "", review.pathname + "?c=" + encodeURIComponent(data.challengeId) + "#sign");
+      const demo = signing.querySelector(".code-demo .code");
+      if (demo) demo.textContent = data.demoCode || "";
+      code.value = "";
+      status.textContent = "New code sent. Enter the latest code.";
+      code.focus();
+    } catch {
+      status.textContent = "Couldn’t confirm delivery. Your entries are still here. Check your connection and try again.";
+    } finally {
+      sending = false;
+      again.disabled = code.readOnly = !review.hidden;
+      code.dispatchEvent(new Event("input"));
+    }
+  });
+}
+
 // Sending a fresh code or a signature can take a moment. A double tap
 // should make one request. Restore the controls when returning with Back.
 for (const form of document.querySelectorAll("#sign form")) {
@@ -142,7 +196,7 @@ for (const box of document.querySelectorAll("input[data-code]")) {
     if (box.value !== code) box.value = code;
     box.classList.toggle("complete", code.length === 6);
     // Sign waits for the whole code, so a half-typed one is never sent.
-    if (sign) sign.disabled = code.length !== 6;
+    if (sign) sign.disabled = box.readOnly || code.length !== 6;
   };
   const sign = box.form?.querySelector("button[data-sign]");
   box.addEventListener("input", tidy);

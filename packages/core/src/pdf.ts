@@ -249,7 +249,9 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string,
     }
     if (frozen.parts.some((part) => part.kind === "lines")) {
       pen.y -= 4;
-      text(pen, `Total: ${money(frozen.totalCents, frozen.currency)}, was ${money(wasTotalCents, frozen.currency)} in version ${since}.`, { bold: true });
+      const total = money(frozen.totalCents, frozen.currency);
+      text(pen, frozen.change.wasUnpriced ? `New total ${total}. Version ${since} did not specify a total.`
+        : `Total: ${total}, was ${money(wasTotalCents, frozen.currency)} in version ${since}.`, { bold: true });
     }
     rule(pen, 6);
     text(pen, `The whole document as changed (version ${frozen.n})`, { size: 8, bold: true, color: SOFT, gap: 4 });

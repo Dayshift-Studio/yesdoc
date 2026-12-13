@@ -35,7 +35,8 @@ test("a signer can withdraw a change request, receive a decline on another, and 
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const sender = await browser.newPage();
-  const signer = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
+  const signerContext = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
+  const signer = await signerContext.newPage();
   for (const page of [sender, signer]) {
     page.setDefaultTimeout(5000);
     await page.route("**/*", (route: any) => route.request().url().startsWith(base + "/") ? route.continue() : route.abort());
@@ -133,6 +134,37 @@ test("a signer can withdraw a change request, receive a decline on another, and 
   await signer.mouse.down();
   await signer.mouse.move(box.x + 120, box.y + 50, { steps: 6 });
   await signer.mouse.up();
+  const ink = await sign.locator('[name="mark"]').inputValue();
+  assert.ok(ink);
+  const previous = await sign.locator('[name="challenge"]').inputValue();
+  const resend = sign.getByRole("button", { name: "Send again" });
+  const before = mailer.sent.length;
+  await signer.route(link + "/code", (route: any) => route.abort());
+  await resend.click();
+  await sign.getByText(/Couldn’t confirm/).waitFor();
+  assert.equal(await sign.locator('[name="challenge"]').inputValue(), previous);
+  assert.equal(await sign.locator('[name="mark"]').inputValue(), ink);
+  await signer.unroute(link + "/code");
+  const requested = signer.waitForRequest(link + "/code");
+  await resend.click();
+  await sign.getByText("New code sent. Enter the latest code.").waitFor();
+  assert.deepEqual([...new URLSearchParams((await requested).postData()).keys()].sort(), ["n", "signer"]);
+  assert.equal(mailer.sent.length, before + 1);
+  assert.equal(await sign.getByLabel("Your full name").inputValue(), client.name);
+  assert.equal(await sign.locator('[name="mark"]').inputValue(), ink);
+  const challenge = await sign.locator('[name="challenge"]').inputValue();
+  assert.notEqual(challenge, previous);
+  // A second tab cannot reuse these entries once this version is signed.
+  const previousTab = await signerContext.newPage();
+  previousTab.setDefaultTimeout(5000);
+  await previousTab.route("**/*", (route: any) => route.request().url().startsWith(base + "/") ? route.continue() : route.abort());
+  await previousTab.goto(signer.url());
+  await previousTab.locator('#sign-form input[name="agree"]').check();
+  assert.equal(new URL(signer.url()).searchParams.get("c"), challenge);
+  assert.equal(await sign.getByLabel("Code", { exact: true }).inputValue(), "");
+  assert.ok(await sign.getByRole("button", { name: "Sign", exact: true }).isDisabled());
+  assert.equal((await service.state(id)).status, "frozen");
+  await sign.getByLabel("Code", { exact: true }).fill(latestCode());
   await sign.getByRole("button", { name: "Sign", exact: true }).click();
   await signer.getByRole("link", { name: "Download the sealed PDF" }).waitFor();
   const { state, doc: signed } = await service.doc(id);
@@ -140,4 +172,10 @@ test("a signer can withdraw a change request, receive a decline on another, and 
   assert.equal(state.rev, 1);
   assert.deepEqual(state.asks.map((ask) => ask.answered?.how), ["withdrawn", "declined"]);
   assert.deepEqual(signed.parts, doc.parts);
+  const afterSigning = mailer.sent.length;
+  await previousTab.getByRole("button", { name: "Send again" }).click();
+  await previousTab.getByRole("link", { name: "Review the current agreement" }).waitFor();
+  assert.equal(await previousTab.locator('#sign-form input[name="agree"]').isChecked(), false);
+  assert.ok(await previousTab.locator("#sign-form [data-sign]").isDisabled());
+  assert.equal(mailer.sent.length, afterSigning);
 });

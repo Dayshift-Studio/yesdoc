@@ -74,6 +74,8 @@ export type ChangeOrder = {
   changes: string[];
   /** The total of the signed version, to set beside the new one. */
   wasTotalCents: number;
+  /** A prior agreement without a price has no comparison, even if invoiced. */
+  wasUnpriced?: true;
   /** Receipt history up to review. Later payments change the balance, never the signed terms. */
   stepPaymentCount?: number;
 };

@@ -56,7 +56,7 @@ test("each side's part is worked out from the signed version alone", () => {
   const agreed = agreedBySide(weddingFrozen());
   assert.deepEqual(agreed.business, ["Full-day coverage, two photographers", "Printed album"]);
   assert.deepEqual(agreed.client, [
-    "Pay $5,092.50, on the schedule below",
+    "Signed price of $5,092.50",
     "Editing style: Warm film look",
     "Wedding date: 14 Jun 2027",
     "We will share a shot list at least two weeks before the day.",
@@ -67,7 +67,7 @@ test("each side's part is worked out from the signed version alone", () => {
 test("a signer's copy leads with their side, then the business's, then what's next", () => {
   const letter = completedLetter({ frozen: weddingFrozen(), person: { name: "Priya Shah", email: "priya@example.com" }, side: "signer", signedBy, due: weddingDue, link: "https://yesdoc.app/d/doc1", check: "https://yesdoc.app/check", repliesReach: "Harbour Light Photo" });
   const text = letterText(letter);
-  assert.match(text, /^Hello Priya,\n\nWedding photography for Jordan & Priya is signed by everyone\. Here is what you and Harbour Light Photo agreed/);
+  assert.match(text, /^Hello Priya,\n\nWedding photography for Jordan & Priya is signed by everyone\. Your signed PDF is attached\./);
   assert.match(text, /Total: \$5,092\.50\nSigned by Jordan Lee and Priya Shah, sent by Harbour Light Photo/);
   assert.ok(text.indexOf("You agreed to:") < text.indexOf("Harbour Light Photo agreed to:"));
   assert.match(text, /What happens next:\n- Next: Deposit, \$1,455\.00, due 15 Dec 2026\n- Balance, \$3,395\.00, due 31 May 2027\n- Ends: 8 Dec 2027/);
@@ -91,5 +91,14 @@ test("a change order says what it changes", () => {
   const frozen = { ...weddingFrozen(), change: { k: 1, since: 1, note: "Adding the album", changes: ["Adds a printed album, $650.00."], wasTotalCents: 441000 } };
   const text = letterText(completedLetter({ frozen, person: { name: "Jordan Lee", email: "jordan@example.com" }, side: "signer", signedBy, link: "l", check: "c" }));
   assert.match(text, /Change order 1 to Wedding photography/);
-  assert.match(text, /What this change order changes:\n- Adds a printed album, \$650\.00\./);
+  assert.match(text, /What changed:\nThe total changed from \$4,410\.00 to \$5,092\.50, a \$682\.50 increase including tax\.\n- Adds a printed album, \$650\.00\./);
+});
+
+test("an overpayment is visible in the signed copy without a demand for the whole price or a claim the refund happened", () => {
+  const due: Obligations = { steps: [{ ...weddingDue.steps[0]!, status: "paid", leftCents: 0 }], owedBackCents: 31500 };
+  const letter = completedLetter({ frozen: weddingFrozen(), person: { name: "Jordan Lee", email: "jordan@example.com" }, side: "signer", signedBy, due, link: "l", check: "c" });
+  for (const text of [letterText(letter), letterHtml(plainLook(), letter)]) {
+    assert.match(text, /\$315\.00 above the signed total/);
+    assert.doesNotMatch(text, /Everything in the schedule is done|Pay \$5,092|refund recorded/i);
+  }
 });

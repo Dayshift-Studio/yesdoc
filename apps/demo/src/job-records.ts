@@ -1,6 +1,6 @@
 // Sender exports only. The host authenticates the owner. Check the index
 // again here, before reading a job. Never use a document ID as a filename.
-import { checkLog, fingerprint, sha256, type FrozenDoc, type LogLine, type Store } from "@yesdoc/core";
+import { checkLog, fingerprint, sha256, updateStepFunds, type FrozenDoc, type LogLine, type StepFunds, type Store } from "@yesdoc/core";
 import { verifyPdf } from "@yesdoc/verify";
 import type { DocIndex } from "./docs.ts";
 import { checkSize, ExportError, JobArchive } from "./job-archive.ts";
@@ -198,33 +198,16 @@ function validDay(value: unknown): value is string {
     Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
 }
 
-// A legacy refund method describes how money moved, not where it came
-// from. Keep upper bounds for each pool after an ambiguous refund so a
-// later transaction never relies on an invented split.
-type Funds = { business: number; trust: number; remaining: number };
-function stepFunds(funds: Map<string, Funds>, { kind, data }: LogLine) {
+function stepFunds(funds: Map<string, StepFunds>, { kind, data }: LogLine) {
   const { step, amountCents: cents } = data;
   requireRecord(typeof step === "string" && typeof cents === "number" && Number.isSafeInteger(cents) && cents > 0);
   const pool = funds.get(step) ?? { business: 0, trust: 0, remaining: 0 };
   funds.set(step, pool);
-  if (kind === "step.paid") {
-    const source = data.method === "trust" ? "trust" : "business";
-    pool.remaining += cents;
-    pool[source] += cents;
-    return source;
-  }
-
-  const source = data.refundFrom ?? (
-    data.method === "trust" || !pool.business ? "trust" :
-    data.source === "stripe" || !pool.trust ? "business" : "unknown"
-  );
-  requireRecord(cents <= pool.remaining);
-  const known = (source === "business" || source === "trust") && cents <= pool[source];
-  if (known) pool[source] -= cents;
-  pool.remaining -= cents;
-  pool.business = Math.min(pool.business, pool.remaining);
-  pool.trust = Math.min(pool.trust, pool.remaining);
-  return known ? source : "unknown";
+  if (kind === "step.refunded") requireRecord(cents <= pool.remaining);
+  return updateStepFunds(pool, {
+    kind: kind === "step.paid" ? "payment" : "refund", amountCents: cents,
+    method: data.method, source: data.source, refundFrom: data.refundFrom,
+  });
 }
 
 class Ledger {
@@ -242,7 +225,7 @@ class Ledger {
     const jobId = jobIdFor(job.docId);
     const clean = (value: unknown) => text(value, job.docId);
     const invoices = new Map<number, LogLine>();
-    const funds = new Map<string, Funds>();
+    const funds = new Map<string, StepFunds>();
     let signed: LogLine | undefined;
     let frozen: FrozenDoc | undefined;
     for (const line of lines) {
