@@ -73,10 +73,12 @@ export function booksPage(profile: Profile, now: Date, message?: string, error?:
     <section class="card books">
       <h2>Monthly activity</h2>
       <p>Download invoices, voids, payments and refunds across your jobs. ${stripe ? "Manual payments and refunds" : "Scheduled payments and refunds"} use the payment date you entered. Other activity uses Edmonton time.</p>
-      <form class="actions" method="get" action="/business/bookkeeping/activity.csv">
+      <form class="actions" method="get" action="/business/bookkeeping/activity.csv" data-activity>
         <label class="field"><span>Month</span><input required name="month" type="month" pattern="[0-9]{4}-[0-9]{2}" placeholder="YYYY-MM" value="${month}"></label>
         <button>Download CSV</button>
+        <button type="button" class="quiet" hidden>Cancel</button>
       </form>
+      <output class="hint" data-export-status></output>
       <p class="hint">For the signed PDFs, change orders and receipts, open a <a href="/business?show=signed">signed agreement</a> and choose Download job records.</p>
     </section>
     ${stripe ? stripePanel(stripe) : ""}

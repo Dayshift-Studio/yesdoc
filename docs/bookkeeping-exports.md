@@ -42,4 +42,6 @@ If an older refund could have come from either source, the business can record a
 
 ## Limits
 
-The service rejects an export that exceeds 4,400,000 bytes, 250 ZIP entries, 5,000 events per job, 250 indexed jobs per monthly scan or 25,000 events per scan. It never returns a shortened file. For a large month, download individual job archives and filter their ledgers by date. For a large job, download the individual signed versions, invoices and receipts from its history and keep the original uploaded documents separately. If verification fails, preserve existing copies and contact support before relying on the affected records.
+Bookkeeping checks 40 jobs per request and assembles one monthly CSV in your browser after every batch succeeds. A failed or cancelled request stops the download. Each batch allows up to 4,400,000 bytes and 25,000 events. The direct CSV link without JavaScript accepts up to 400 jobs in one scan. For longer histories, open Bookkeeping with JavaScript enabled.
+
+The limit per job is 5,000 events. A ZIP can contain up to 250 entries and 4,400,000 bytes. For a large month, download individual job archives and filter their ledgers by date. For a large job, download the individual signed versions, invoices and receipts from its history and keep the original uploaded documents separately. If verification fails, preserve existing copies and contact support before relying on the affected records.

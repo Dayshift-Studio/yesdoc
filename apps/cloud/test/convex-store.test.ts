@@ -442,7 +442,7 @@ test("usage counts committed seals by purpose and unique stored bytes, never a r
     await assert.rejects(store.commitEvent(line, { seal }), LogConflict);
   }
   const { totals } = await store.usage();
-  assert.deepEqual(totals, { bytes: 600_000, agreements: 1, changes: 1, interim: 1, invoices: 1, receipts: 1, paid: 1 });
+  assert.deepEqual(totals, { bytes: 600_000, fileBytes: 0, agreements: 1, changes: 1, interim: 1, invoices: 1, receipts: 1, paid: 1 });
 });
 
 test("usage roster lists the newest account first and hides guests and merge aliases", async () => {

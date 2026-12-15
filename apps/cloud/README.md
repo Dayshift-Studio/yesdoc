@@ -22,13 +22,16 @@ On Vercel:
 | `YESDOC_SUPPORT_EMAIL` | Public support and privacy contact. Check the address displayed on `/support` and test the inbox before launch. |
 | `YESDOC_FOUNDER_EMAIL` | One private recipient for signup and allowance alerts. The cloud app accepts it only on the hosted production origin with `VERCEL_ENV=production`. The support address is never a fallback. Leave unset for previews. |
 | `YESDOC_PILOT` | On `https://yesdoc.app` the pilot requires accounts and email delivery. Set to `off` and redeploy to pause registration. See [pilot operations](../../docs/launch-checks.md#pilot-operations) for effects on the roster and monitoring. |
-| `YESDOC_BUSINESS_KEY` | What the business types to sign in. 12 characters or more. |
+| `YESDOC_BUSINESS_KEY` | Installation owner login and server signing secret. At least 12 characters. Save the original in a password manager. Replacing it can invalidate sessions and existing links. |
+| `YESDOC_PDF_STORAGE` | Set to `files` for new PDFs in private Convex File Storage. Unset or `database` writes database rows. Both modes can read both formats. Follow the [storage rollout](../../docs/launch-checks.md#private-pdf-storage) first. |
 | `YESDOC_MAIL_FROM`, `YESDOC_RESEND_API_KEY` or `YESDOC_SMTP_URL` | Set the sender and one mail transport. If both transports are present, select `resend` or `smtp` with `YESDOC_MAIL`. |
 | `YESDOC_OPEN_SEND=1`, `YESDOC_ACCOUNTS=1`, `YESDOC_CONNECTOR_KEY`, `YESDOC_SEALED_BY`, `YESDOC_TRUST_PROXY=1` | As in the main README. Set `YESDOC_TRUST_PROXY=1` on Vercel. |
 
 ## Owner tools
 
-Sign in with the installation's business key. Open **Pilot signups** at `/business/pilots` to distinguish pilot places, waitlist entries and other recent accounts. Enable accounts and mail for signup alerts. The roster shows whether the mailer accepted an alert. Verify inbox delivery separately. See [pilot operations](../../docs/launch-checks.md#pilot-operations) for retries and pausing registration.
+Open `/business/signin`, expand **Admin sign-in** and enter the installation’s business key. A verified customer login does not grant owner access. Open **Pilot signups** at `/business/pilots` to distinguish pilot places, waitlist entries and other recent accounts. Enable accounts and mail for signup alerts. The roster shows whether the mailer accepted an alert. Verify inbox delivery separately. See [pilot operations](../../docs/launch-checks.md#pilot-operations) for retries and pausing registration.
+
+**Founder analytics** at `/business/analytics` shows a pilot’s progress from drafting to repeat sends. Named follow-up requires an explicit opt-in at signup. Other accounts appear as aggregate counts only. See the on-page definitions for sampling and exclusions.
 
 **Seal usage** at `/business/usage` shows committed copies and unique new blob bytes over 30 and 365 UTC days. It works with paid sealing off. Measurement starts when the new Convex functions are deployed. For total database usage, including historical records and indexes, check the Convex dashboard.
 

@@ -22,7 +22,7 @@ import {
 } from "@yesdoc/core";
 import { OWNER, type Account, type Accounts } from "@yesdoc/demo/src/accounts.ts";
 import type { Delivery } from "@yesdoc/demo/src/delivery.ts";
-import type { DocIndex } from "@yesdoc/demo/src/docs.ts";
+import { documentPages, type DocPage, type DocIndex } from "@yesdoc/demo/src/docs.ts";
 import type { OAuthClient, OAuthCode, OAuthGrant, OAuthStore, OAuthToken } from "@yesdoc/demo/src/oauth.ts";
 import type { Proposal, Proposals } from "@yesdoc/demo/src/proposals.ts";
 import type { Draft, Drafts } from "@yesdoc/demo/src/drafts.ts";
@@ -102,11 +102,13 @@ export class ConvexStore implements Store {
   private readonly blobs = new Lately<Uint8Array>(32 * 1024 * 1024);
   private readonly versions = new Lately<StoredVersion>(8 * 1024 * 1024);
 
-  /** `key` is YESDOC_STORE_KEY, the same value set on the Convex deployment. */
-  constructor(convex: ConvexCalls, key: string) {
+  private readonly pdfStorage: boolean;
+  /** The storage setting changes only new writes. Reads always support both formats. */
+  constructor(convex: ConvexCalls, key: string, options: { pdfStorage?: boolean } = {}) {
     if (key.length < 24) throw new Error("The store key is too short to keep anyone out. Use 24 characters or more.");
     this.convex = convex;
     this.key = key;
+    this.pdfStorage = !!options.pdfStorage;
   }
 
   private ask<T>(name: string, args: Record<string, unknown> = {}) {
@@ -204,15 +206,18 @@ export class ConvexStore implements Store {
     return row ? toLine(row) : undefined;
   }
 
-  async putBlob(bytes: Uint8Array) {
+  async putBlob(input: Uint8Array) {
+    // Buffer.slice() aliases its source. Retain our own bytes across async writes and warm reads.
+    const bytes = new Uint8Array(input);
     const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const toFile = this.pdfStorage && Buffer.from(bytes.buffer, bytes.byteOffset, Math.min(bytes.length, 1024)).includes("%PDF-");
     const parts = Math.max(1, Math.ceil(bytes.length / PIECE));
     // The last piece goes first, so a blob whose piece 0 is there is whole.
     for (let part = parts - 1; part >= 0; part--) {
-      const piece = bytes.slice(part * PIECE, (part + 1) * PIECE);
-      await this.tell("putBlobPart", { sha256, part, parts, bytes: piece.buffer.slice(piece.byteOffset, piece.byteOffset + piece.byteLength) });
+      const piece = bytes.buffer.slice(part * PIECE, (part + 1) * PIECE);
+      await this.tell("putBlobPart", { sha256, part, parts, bytes: piece, ...(toFile ? { toFile } : {}) });
     }
-    this.blobs.set(sha256, bytes.slice(), bytes.length);
+    this.blobs.set(sha256, bytes, bytes.length);
     return sha256;
   }
 
@@ -227,12 +232,16 @@ export class ConvexStore implements Store {
 
   private async readBlob(sha256: string) {
     type Piece = { parts: number; bytes: ArrayBuffer };
-    const first = await this.ask<Piece | null>("getBlobPart", { sha256, part: 0 });
-    if (!first) return undefined;
+    const entry = await this.ask<Piece | { parts: number; file: true } | null>("getBlobPart", { sha256, part: 0 });
+    if (!entry) return undefined;
+    const read = (part: number) => this.tell<Piece | null>("readBlobPart", { sha256, part });
+    const first = "file" in entry ? await read(0) : entry;
+    if (!first || !Number.isSafeInteger(first.parts) || first.parts < 1 || first.parts !== entry.parts)
+      throw new Error("Blob has an invalid first piece");
     const pieces = [new Uint8Array(first.bytes)];
     for (let part = 1; part < first.parts; part++) {
-      const next = await this.ask<Piece | null>("getBlobPart", { sha256, part });
-      if (!next) throw new Error(`Blob ${sha256} is missing piece ${part} of ${first.parts}`);
+      const next = await read(part);
+      if (!next || next.parts !== first.parts) throw new Error(`Blob ${sha256} is missing piece ${part} of ${first.parts}`);
       pieces.push(new Uint8Array(next.bytes));
     }
     const whole = new Uint8Array(pieces.reduce((size, piece) => size + piece.length, 0));
@@ -269,10 +278,12 @@ export class ConvexStore implements Store {
 
   docIndex(): DocIndex {
     return {
+      founderActivity: (owner, since, until) => this.ask<import("@yesdoc/demo/src/delivery.ts").FounderActivity>("founderActivity", { owner, since, until }),
       delivery: async docId => (await this.ask<Delivery | null>("getDelivery", { docId })) ?? undefined,
       recordDelivery: async (docId, event) => void await this.tell("recordDelivery", { docId, event }),
       add: async (docId, at, owner = OWNER) => void (await this.tell("addDoc", { docId, createdAt: at, owner })),
       list: (limit, owner) => this.ask<string[]>("listDocs", lean({ limit, owner })),
+      page: documentPages(input => this.ask<DocPage>("pageDocs", lean(input))),
       ownerOf: async (docId) => (await this.ask<string | null>("ownerOfDoc", { docId })) ?? undefined,
       countSince: (owner, since, most) => this.ask<number>("countDocsSince", { owner, since, most }),
     };

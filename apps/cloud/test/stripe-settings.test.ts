@@ -115,3 +115,8 @@ test("production cannot silently skip managed signing, mix providers or commissi
   assert.throws(() => app({ ...complete, YESDOC_SEAL_PEM:undefined }), /YESDOC_SEAL_PEM/);
   assert.doesNotThrow(() => app(complete));
 });
+
+test("PDF storage requires explicit selection, and rejects a misspelled mode before new jobs start", () => {
+  assert.throws(() => app({ YESDOC_PDF_STORAGE: "file" }), /YESDOC_PDF_STORAGE/);
+  for (const mode of [undefined, "files", "database"]) assert.doesNotThrow(() => app({ YESDOC_PDF_STORAGE: mode }));
+});

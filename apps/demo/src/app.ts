@@ -86,7 +86,7 @@ import { tourCall, tourPdf, tourStart } from "./tour.ts";
 import { normalEmail, OWNER, type Accounts } from "./accounts.ts";
 import { createOAuth, SCOPE, type ConnectRequest, type OAuthStore } from "./oauth.ts";
 import { createConnector } from "./connector.ts";
-import type { DocIndex } from "./docs.ts";
+import { DocCursorError, type DocIndex, type IndexedDoc } from "./docs.ts";
 import { matchesDraft, memoryProposals, type Proposal, type Proposals } from "./proposals.ts";
 import { GUEST, isGuest } from "./accounts.ts";
 import { draftFrom, MAX_DRAFTS_A_DAY, memoryDrafts, type Draft, type Drafts } from "./drafts.ts";
@@ -116,8 +116,9 @@ import { sampleCard, sampleForSelf } from "./home-examples.ts";
 import { publicPages, sitePage } from "./site.ts";
 import { accountSignup, interest, joinPilot, notifyFounder, pilotEntries, pilotReport, pilotStart, PILOT_LIMIT, retryFounder } from "./pilot.ts";
 import { usagePage, type Activity } from "./usage.ts";
+import { analyticsPage } from "./analytics.ts";
 import * as views from "./views.ts";
-import { bookkeepingCsv, ExportError, jobIdFor, jobRecordsZip } from "./job-records.ts";
+import { bookkeepingBatch, bookkeepingCsv, ExportError, jobIdFor, jobRecordsZip } from "./job-records.ts";
 import { quoteOf, startQuote, tradePage } from "./trade-quote.ts";
 import { additionalWork, canAddWork, extraPage } from "./priced-extra.ts";
 import { bookkeepingDay, booksPage, saveProfile, taxProfile } from "./bookkeeping.ts";
@@ -291,6 +292,7 @@ export const STATIC: Record<string, string> = {
   "copy.js": "text/javascript; charset=utf-8",
   "app.css": "text/css; charset=utf-8",
   "app.js": "text/javascript; charset=utf-8",
+  "bookkeeping.js": "text/javascript; charset=utf-8",
   "brand.js": "text/javascript; charset=utf-8",
   "upload.js": "text/javascript; charset=utf-8",
   "pdf-details.js": "text/javascript; charset=utf-8",
@@ -1182,7 +1184,7 @@ export function createApp(options: AppOptions) {
     const others = (signer: Doc["signers"][number]) => draft.signers.filter((one) => one.id !== signer.id).map((one) => oneLine(one.name));
     const failed: string[] = [];
     const attempted: string[] = [];
-    let external = false;
+    const external = new Set<string>();
     for (const signer of recipients) {
       try {
         const also = others(signer);
@@ -1234,15 +1236,31 @@ export function createApp(options: AppOptions) {
                 : `${from} sent you ${title}`,
           ...message,
         });
-        if (normalEmail(signer.email) !== normalEmail(draft.from.email ?? "")) external = true;
+        if (draft.from.email && normalEmail(signer.email) !== normalEmail(draft.from.email))
+          external.add(normalEmail(signer.email));
       } catch {
         failed.push(signer.id);
         log("yesdoc.delivery.invite_failed");
       }
     }
+    // A business can send from an address different from its login. Keep
+    // both out of activation counts, without changing the mail result.
+    if (external.size && options.accounts) {
+      try {
+        const owner = await docs.ownerOf(docId);
+        if (owner !== OWNER) {
+          const account = owner && await options.accounts.get(owner);
+          if (account) external.delete(normalEmail(account.email));
+          else external.clear();
+        }
+      } catch {
+        external.clear();
+        log("yesdoc.delivery.read_failed");
+      }
+    }
     await rememberDelivery(docId, {
       rev: revision, attempted, failed,
-      ...(external ? { acceptedAt: now().toISOString() } : {}),
+      ...(external.size ? { acceptedAt: now().toISOString() } : {}),
     });
     return failed.length === 0 && attempted.length === recipients.length;
   }
@@ -2683,9 +2701,9 @@ export function createApp(options: AppOptions) {
 
   const buildOptions = { selfServe: Boolean(oauth), mcpUrl: oauth?.resource ?? (connectorOn ? `${connectorUrl}/mcp` : undefined), studio: Boolean(options.assistant) };
 
-  async function failedInvites(doc: Doc, state: DocState) {
+  async function failedInvites(doc: Doc, state: DocState, indexed?: IndexedDoc) {
     if (!options.links || state.status === "signed" || isExpired(doc, now())) return [];
-    const delivery = await docs.delivery(state.docId).catch(() => { log("yesdoc.delivery.read_failed"); return undefined; });
+    const delivery = indexed ? indexed.delivery : await docs.delivery(state.docId).catch(() => { log("yesdoc.delivery.read_failed"); return undefined; });
     if (delivery?.rev !== state.rev || !delivery.failed.length) return [];
     return readyToSign(doc.signers, state.version).filter(s => delivery.failed.includes(s.id) && !pendingSignerAsk(state, s.id));
   }
@@ -2717,18 +2735,56 @@ export function createApp(options: AppOptions) {
     return {};
   }
 
+  // Index cursors can include private identifiers. Authenticate each position
+  // for its account and operation and keep the database cursor out of URLs.
+  const pageKey = createHmac("sha256", options.businessKey).update("yesdoc-job-pages-v1").digest();
+  async function jobPage(ctx: Ctx, purpose: string, limit: number) {
+    const owner = ctx.account!;
+    const context = Buffer.from(JSON.stringify([owner, purpose]));
+    const token = ctx.url.searchParams.get("after");
+    const invalid = () => new HttpError(400, "This page is unavailable. Start again from your agreements.");
+    let cursor: string | undefined;
+    if (token !== null) {
+      if (!token || token.length > 4096) throw invalid();
+      try {
+        const data = Buffer.from(token, "base64url");
+        if (data.toString("base64url") !== token || data.length <= 28) throw invalid();
+        const cipher = createDecipheriv("aes-256-gcm", pageKey, data.subarray(0, 12));
+        cipher.setAAD(context);
+        cipher.setAuthTag(data.subarray(-16));
+        cursor = Buffer.concat([cipher.update(data.subarray(12, -16)), cipher.final()]).toString();
+      } catch { throw invalid(); }
+    }
+    const page = await docs.page({ owner, limit, cursor }).catch(error => {
+      if (error instanceof DocCursorError) throw invalid();
+      throw error;
+    });
+    if (!page.cursor) return { rows: page.rows };
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", pageKey, iv);
+    cipher.setAAD(context);
+    const next = Buffer.concat([iv, cipher.update(page.cursor), cipher.final(), cipher.getAuthTag()]).toString("base64url");
+    return { rows: page.rows, next };
+  }
+
   async function list(ctx: Ctx) {
     const query = (ctx.url.searchParams.get("q") ?? "").trim().slice(0, 120);
     const needle = query.toLowerCase();
     const rows: views.ListRow[] = [];
     let broken = 0;
     // Everything on the page is read at once: the agreements (a few at a time), what waits, the drafts and the usuals.
-    const [read, waitingRaw, recentDrafts, usualsNow] = await Promise.all([
-      docs.list(200, ctx.account!).then((ids) =>
-        inTurns(ids, async (docId) => {
+    const after = ctx.url.searchParams.get("after") ?? undefined;
+    const showTab = ctx.url.searchParams.get("show") ?? "";
+    const includeDrafts = !after && !query && !["attention", "signed", "out"].includes(showTab);
+    const [page, waitingRaw, recentDrafts, usualsNow] = await Promise.all([
+      // Keep the original search window, now with a way to continue. Browsing
+      // reads a smaller page so long histories don't slow down the first view.
+      jobPage(ctx, "list", query ? 200 : 40).then(async ({ rows, next }) => ({
+        next, read: await inTurns(rows, async (entry) => {
           try {
+            const { docId } = entry;
             const { doc, state } = await service.doc(docId);
-            const [terms, failed] = await Promise.all([service.signedTerms(state), failedInvites(doc, state)]);
+            const [terms, failed] = await Promise.all([service.signedTerms(state), failedInvites(doc, state, entry)]);
             const standing = listStanding(state, terms);
             if (state.asks.some(ask => !ask.answered)) standing.focus = { label: "Review request", anchor: "#asks" };
             else if (failed.length) standing.focus = { label: "Check delivery", anchor: "#delivery" };
@@ -2738,12 +2794,12 @@ export function createApp(options: AppOptions) {
             return undefined;
           }
         }),
-      ),
-      proposals.waiting(50, ctx.account!),
-      drafts.recent ? drafts.recent(ctx.account!, 20) : Promise.resolve([]),
-      usualsOf(ctx.account!),
+      })),
+      includeDrafts ? proposals.waiting(50, ctx.account!) : [],
+      includeDrafts && drafts.recent ? drafts.recent(ctx.account!, 20) : [],
+      includeDrafts ? usualsOf(ctx.account!) : [],
     ]);
-    for (const one of read) {
+    for (const one of page.read) {
       if (!one) {
         broken += 1;
         continue;
@@ -2793,10 +2849,10 @@ export function createApp(options: AppOptions) {
         if (inProgress.length >= 10) break;
       }
     }
-    const list = views.businessList(rows, broken, waiting, ctx.url.searchParams.get("show") ?? "", { ...buildOptions, drafts: inProgress, usuals: usualsNow.map(usualRow), query });
+    const list = views.businessList(rows, broken, waiting, showTab, { ...buildOptions, drafts: inProgress, usuals: usualsNow.map(usualRow), query, after, older: page.next });
     const ownerTools = ctx.account === OWNER && ((options.pilot || alerts) && options.accounts || options.usage)
       ? html`<p class="hint">Owner tools
-          ${(options.pilot || alerts) && options.accounts ? html` · <a href="/business/pilots">Pilot signups</a>` : ""}
+          ${(options.pilot || alerts) && options.accounts ? html` · <a href="/business/analytics">Founder analytics</a> · <a href="/business/pilots">Pilot signups</a>` : ""}
           ${options.usage ? html` · <a href="/business/usage">Seal usage</a>` : ""}
         </p>` : "";
     show(ctx, 200, { title: "Agreements", side: "business", wide: true, body: html`${ownerTools}${list}` });
@@ -4095,9 +4151,9 @@ export function createApp(options: AppOptions) {
     }), { "Referrer-Policy": "same-origin" });
   }
 
-  async function registerPilot(ctx: Ctx, account: string, email: string) {
+  async function registerPilot(ctx: Ctx, account: string, email: string, progress: boolean) {
     if (!eligible(email)) throw new HttpError(403, "Use your own business email to join the pilot.");
-    const signup = await joinPilot(store, account, interest(ctx.url), now(), Boolean(alerts));
+    const signup = await joinPilot(store, account, interest(ctx.url), now(), Boolean(alerts), progress);
     if (signup.created && alerts) await notifyFounder(store, alerts, signup, email);
     const start = pilotStart(ctx.url);
     return redirect(ctx, start ? "/pilot?start=" + start : "/pilot", { "Set-Cookie": [sessionCookie(account)["Set-Cookie"], emailCookie(email)] });
@@ -4110,12 +4166,12 @@ export function createApp(options: AppOptions) {
     if (body.has("join")) {
       const account = ctx.account && ctx.account !== OWNER ? await options.accounts?.get(ctx.account) : undefined;
       if (!account) return pilotScreen(ctx, 403, { error: "Confirm your email to join the pilot." });
-      return registerPilot(ctx, account.id, account.email);
+      return registerPilot(ctx, account.id, account.email, body.get("progress") === "1");
     }
     const email = normalEmail(body.get("email") ?? "");
     if (email.length > 254 || !/^[^\s@<>"]{1,64}@[^\s@<>"]+\.[^\s@<>"]{2,}$/.test(email) || !eligible(email))
       return pilotScreen(ctx, 400, { error: "Enter a valid business email address." });
-    if (body.has("code")) return codeSignIn(ctx, email, body.get("code")!, false);
+    if (body.has("code")) return codeSignIn(ctx, email, body.get("code")!, false, body.get("progress") === "1");
     return emailSignIn(ctx, email);
   }
 
@@ -4170,7 +4226,7 @@ export function createApp(options: AppOptions) {
     : hashOf(`signin-code:${email}:${code}`);
 
   /** The code from the email, typed on the page that asked for it. */
-  async function codeSignIn(ctx: Ctx, typed: string, code: string, allowing: boolean) {
+  async function codeSignIn(ctx: Ctx, typed: string, code: string, allowing: boolean, progress = false) {
     const accounts = options.accounts;
     if (!accounts) throw new HttpError(404, "There is no such page.");
     const email = normalEmail(typed);
@@ -4188,7 +4244,7 @@ export function createApp(options: AppOptions) {
     }
     const account = await signupAccount(accounts, email, at, ctx.url.pathname === "/pilot" ? "pilot" : "verified");
     if (account.createdAt === at) await autoBrand(account.id, email);
-    if (ctx.url.pathname === "/pilot") return registerPilot(ctx, account.id, email);
+    if (ctx.url.pathname === "/pilot") return registerPilot(ctx, account.id, email, progress);
     return signedInAs(ctx, account.id, allowing, email);
   }
 
@@ -4912,6 +4968,10 @@ export function createApp(options: AppOptions) {
         if (method === "GET") return redirect(ctx, "/business/signin", path === "/business" ? {} : { "Set-Cookie": nextCookie(nextOk(headed) ? headed : "") });
         throw new HttpError(403, "Sign in as the business first.");
       }
+      if (path === "/business/analytics" && method === "GET" && ctx.account === OWNER && (options.pilot || alerts) && options.accounts)
+        return show(ctx, 200, { title: "Founder analytics", side: "business", wide: true,
+          body: await analyticsPage({ store, docs, accounts: options.accounts, drafts, proposals,
+            reviewer: options.reviewer?.email, usage: !!options.usage, now: now(), recent: url.searchParams.get("group") === "recent" }) });
       if (path === "/business/usage" && method === "GET" && ctx.account === OWNER && options.usage)
         return show(ctx, 200, { title: "Seal usage", side: "business", body: usagePage(await options.usage(), Boolean(options.accounts && (alerts || options.pilot))) });
       if (path === "/business/signout" && method === "POST") {
@@ -4961,12 +5021,22 @@ export function createApp(options: AppOptions) {
           return stripeProblem(ctx, error);
         }
       }
-      if (method === "GET" && (path === "/business/bookkeeping/activity.csv" || (m = at(`/business/d/(${DOC_ID})/records\\.zip`)))) {
+      if (method === "GET" && (path === "/business/bookkeeping/activity.csv" || path === "/business/bookkeeping/activity.json" || (m = at(`/business/d/(${DOC_ID})/records\\.zip`)))) {
         try {
           const access = { store, docs, owner: ctx.account! };
           const download = (name: string) => ({ "Content-Disposition": `attachment; filename="${name}"`, "Cache-Control": "private, no-store" });
+          if (path === "/business/bookkeeping/activity.json") {
+            const month = url.searchParams.get("month") ?? "";
+            const page = await jobPage(ctx, "activity:" + month, 40);
+            const body = await bookkeepingBatch({ ...access, month }, page);
+            return send(ctx, 200, "application/json; charset=utf-8", body, { "Cache-Control": "private, no-store" });
+          }
           if (path === "/business/bookkeeping/activity.csv") {
             const month = url.searchParams.get("month") ?? "";
+            // Direct links remain single responses. The Bookkeeping page
+            // uses smaller verified requests for larger histories.
+            if (await docs.countSince(access.owner, "", 401) > 400)
+              throw new ExportError(413, "For a large history, open Bookkeeping with JavaScript enabled and choose Download CSV.");
             const csv = await bookkeepingCsv({ ...access, month });
             return send(ctx, 200, "text/csv; charset=utf-8", csv, download(`yesdoc-${month}.csv`));
           }
@@ -4984,7 +5054,7 @@ export function createApp(options: AppOptions) {
         if (method === "POST" && !problem) return redirect(ctx, "/business/bookkeeping?updated=1#tax");
         const profile = await taxProfile(store, owner);
         const message = !problem && url.searchParams.has("updated") ? profile.saved ? "Details saved." : "Defaults cleared." : undefined;
-        return show(ctx, problem?.status ?? 200, { title: "Bookkeeping", side: "business",
+        return show(ctx, problem?.status ?? 200, { title: "Bookkeeping", side: "business", scripts: ["/static/bookkeeping.js"],
           body: booksPage(profile, now(), message, problem?.error, problem?.values, ctx.account === OWNER ? await payments?.status(ctx.account) : undefined) });
       }
       if (path === "/business/trades" && (method === "GET" || method === "POST")) {

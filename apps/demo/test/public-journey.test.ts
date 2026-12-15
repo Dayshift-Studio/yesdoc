@@ -178,3 +178,13 @@ test("pilot onboarding makes an active account distinct from a waitlisted pilot 
   assert.match(waiting, /account is ready/);
   assert.doesNotMatch(waiting, /You’re in the pilot/);
 });
+
+test("sharing account milestones for pilot help is optional, with no choice on the waitlist or initial email step", () => {
+  for (const screen of [{ sentTo: "shop@example.test" }, { email: "shop@example.test" }]) {
+    const form = pilotContent({ plan: "general", full: false, ...screen }).text;
+    assert.match(form, /type="checkbox" name="progress" value="1">/);
+    assert.match(form, /founder.*draft.*send.*sign/i);
+    assert.doesNotMatch(pilotContent({ plan: "general", full: true, ...screen }).text, /name="progress"/);
+  }
+  assert.doesNotMatch(pilotContent({ plan: "general", full: false }).text, /name="progress"/);
+});

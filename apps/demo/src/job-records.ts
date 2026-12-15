@@ -2,7 +2,7 @@
 // again here, before reading a job. Never use a document ID as a filename.
 import { checkLog, fingerprint, sha256, updateStepFunds, type FrozenDoc, type LogLine, type StepFunds, type Store } from "@yesdoc/core";
 import { verifyPdf } from "@yesdoc/verify";
-import type { DocIndex } from "./docs.ts";
+import type { DocIndex, IndexedDoc } from "./docs.ts";
 import { checkSize, ExportError, JobArchive } from "./job-archive.ts";
 
 export { ExportError };
@@ -158,6 +158,7 @@ const headers = [
   "Invoiced", "Invoice tax", "Received", "Payment tax", "Held in trust", "PDF SHA-256",
   "Unallocated refund", "Warning",
 ];
+const csvHeader = headers.map(quote).join(",") + "\r\n";
 
 function quote(value: string) {
   return '"' + value.replaceAll('"', '""') + '"';
@@ -219,6 +220,16 @@ class Ledger {
     this.day = calendar(zone);
   }
 
+  async addJobs(input: Month, rows: IndexedDoc[]) {
+    // A job created years ago can have a payment this month. Read complete
+    // histories a few at a time, retaining only the verified ledger rows.
+    for (let i = 0; i < rows.length; i += 6) {
+      const jobs = rows.slice(i, i + 6).map(({ docId }) => ({ ...input, docId }));
+      const histories = await Promise.all(jobs.map(history));
+      for (const [index, job] of jobs.entries()) await this.add(job, histories[index]!, input.month);
+    }
+  }
+
   async add(job: Job, lines: LogLine[], month?: string) {
     this.lines += lines.length;
     if (this.lines > 25000) throw new ExportError(413, "Too much activity for one export. Download each job separately.");
@@ -276,9 +287,13 @@ class Ledger {
 
   csv() {
     this.rows.sort((a, b) => a.date.localeCompare(b.date) || a.at.localeCompare(b.at));
-    const csv = headers.map(quote).join(",") + "\r\n" + this.rows.map(row => row.value).join("");
+    const csv = csvHeader + this.rows.map(row => row.value).join("");
     checkSize(Buffer.byteLength(csv));
     return csv;
+  }
+
+  batch() {
+    return { header: csvHeader, rows: this.rows };
   }
 }
 
@@ -287,18 +302,31 @@ export function bookkeepingCsv(input: Month): Promise<string> {
   return safe(() => csvFor(input));
 }
 
-async function csvFor(input: Month) {
-  const { month, owner, docs } = input;
+/** The browser joins batches after the final response. Only the server
+ * verifies the history, resolves taxes and prepares escaped CSV cells. */
+export function bookkeepingBatch(input: Month, page: { rows: IndexedDoc[]; next?: string }): Promise<string> {
+  return safe(async () => {
+    const ledger = monthlyLedger(input);
+    await ledger.addJobs(input, page.rows);
+    const body = JSON.stringify({ month: input.month, ...ledger.batch(), count: page.rows.length, next: page.next ?? null });
+    checkSize(Buffer.byteLength(body));
+    return body;
+  });
+}
+
+function monthlyLedger({ owner, month, timeZone }: Month) {
   if (!owner) throw new ExportError(403, "Sign in to export job records.");
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new ExportError(400, "Choose a month in YYYY-MM format.");
-  const ledger = new Ledger(input.timeZone ?? localZone);
-  const ids = await docs.list(251, owner);
-  if (ids.length > 250) throw new ExportError(413, "More than 250 jobs. Download each job separately.");
-  // Bound remote round trips without loading the whole account into memory.
-  for (let i = 0; i < ids.length; i += 4) {
-    const jobs = ids.slice(i, i + 4).map(docId => ({ ...input, docId }));
-    const histories = await Promise.all(jobs.map(history));
-    for (const [index, job] of jobs.entries()) await ledger.add(job, histories[index]!, month);
-  }
+  return new Ledger(timeZone ?? localZone);
+}
+
+async function csvFor(input: Month) {
+  const ledger = monthlyLedger(input);
+  let cursor: string | undefined;
+  do {
+    const page = await input.docs.page({ owner: input.owner, cursor, limit: 100 });
+    await ledger.addJobs(input, page.rows);
+    cursor = page.cursor;
+  } while (cursor !== undefined);
   return ledger.csv();
 }

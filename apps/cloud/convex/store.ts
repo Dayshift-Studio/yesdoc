@@ -10,7 +10,7 @@ import { mutationGeneric, queryGeneric, type DataModelFromSchemaDefinition, type
 import { v } from "convex/values";
 
 import type { SealRecord, StoredVersion } from "@yesdoc/core";
-import { updateDelivery } from "../../demo/src/delivery.ts";
+import { deliveryActivity, JOB_SAMPLE, updateDelivery } from "../../demo/src/delivery.ts";
 import type schema from "./schema.ts";
 
 // No generated code: the builders are typed straight from the schema.
@@ -48,13 +48,13 @@ type MutationCtx = GenericMutationCtx<DataModel>;
 
 // Count on the same transaction as the new bytes or accepted event. Don't
 // date a write by a backdated payment, an ink signature or a browser clock.
-const emptyUsage = { bytes: 0, agreements: 0, changes: 0, interim: 0, invoices: 0, receipts: 0, paid: 0 };
+const emptyUsage = { bytes: 0, fileBytes: 0, agreements: 0, changes: 0, interim: 0, invoices: 0, receipts: 0, paid: 0 };
 type Usage = typeof emptyUsage;
 async function addUsage(ctx: MutationCtx, delta: Partial<Usage>) {
   const day = new Date().toISOString().slice(0, 10);
   const row = await ctx.db.query("usageDays").withIndex("by_day", q => q.eq("day", day)).unique();
   if (!row) return ctx.db.insert("usageDays", { day, ...emptyUsage, ...delta });
-  for (const k of Object.keys(delta) as (keyof Usage)[]) delta[k] = row[k] + delta[k]!;
+  for (const k of Object.keys(delta) as (keyof Usage)[]) delta[k] = (row[k] ?? 0) + delta[k]!;
   await ctx.db.patch(row._id, delta);
 }
 
@@ -69,8 +69,8 @@ export const usage = query({
     const since = start(30);
     for (const row of rows) {
       for (const k of Object.keys(emptyUsage) as (keyof Usage)[]) {
-        totals[k] += row[k];
-        if (row.day >= since) month[k] += row[k];
+        totals[k] += row[k] ?? 0;
+        if (row.day >= since) month[k] += row[k] ?? 0;
       }
     }
     return { totals, month, first: rows[0]?.day ?? null };
@@ -242,16 +242,23 @@ export const logHead = query({
 // Blobs, in pieces.
 
 export const putBlobPart = mutation({
-  args: { key: v.string(), sha256: v.string(), part: v.number(), parts: v.number(), bytes: v.bytes() },
-  handler: async (ctx, { key, ...piece }) => {
+  args: { key: v.string(), sha256: v.string(), part: v.number(), parts: v.number(), bytes: v.bytes(), toFile: v.optional(v.boolean()) },
+  handler: async (ctx, { key, toFile, ...piece }) => {
     guard(key);
     const found = await ctx.db
       .query("blobs")
       .withIndex("by_sha", (q) => q.eq("sha256", piece.sha256).eq("part", piece.part))
       .unique();
     if (!found) {
-      await ctx.db.insert("blobs", piece);
-      await addUsage(ctx, { bytes: piece.bytes.byteLength });
+      const { bytes, ...address } = piece;
+      if (toFile) {
+        // Commit bytes, pointer and counters together. Never mint a file URL.
+        const file = await ctx.storage.store(new Blob([bytes], { type: "application/octet-stream" }));
+        await ctx.db.insert("blobs", { ...address, file, size: bytes.byteLength });
+      } else {
+        await ctx.db.insert("blobs", piece);
+      }
+      await addUsage(ctx, { bytes: bytes.byteLength, ...(toFile ? { fileBytes: bytes.byteLength } : {}) });
     }
     return null;
   },
@@ -265,7 +272,24 @@ export const getBlobPart = query({
       .query("blobs")
       .withIndex("by_sha", (q) => q.eq("sha256", sha256).eq("part", part))
       .unique();
-    return found ? { parts: found.parts, bytes: found.bytes } : null;
+    if (!found) return null;
+    return "bytes" in found ? { parts: found.parts, bytes: found.bytes } : { parts: found.parts, file: true as const };
+  },
+});
+
+// Convex exposes authenticated file reads in mutations, not queries. No write
+// here. Look up each part by hash so a retry straddling a rollout still reads.
+export const readBlobPart = mutation({
+  args: { key: v.string(), sha256: v.string(), part: v.number() },
+  handler: async (ctx, { key, sha256, part }) => {
+    guard(key);
+    const found = await ctx.db.query("blobs")
+      .withIndex("by_sha", q => q.eq("sha256", sha256).eq("part", part)).unique();
+    if (!found) return null;
+    if ("bytes" in found) return { parts: found.parts, bytes: found.bytes };
+    const stored = await ctx.storage.get(found.file);
+    if (!stored || stored.size !== found.size) throw new Error("PDF storage part is missing or incomplete");
+    return { parts: found.parts, bytes: await stored.arrayBuffer() };
   },
 });
 
@@ -389,6 +413,29 @@ export const listDocs = query({
           .take(limit)
       : await ctx.db.query("hostDocs").withIndex("by_created").order("desc").take(limit);
     return rows.map((row) => row.docId);
+  },
+});
+
+// Continue through the same index with the native cursor. In particular,
+// createdAt alone cannot distinguish jobs filed at the same millisecond.
+export const pageDocs = query({
+  args: { key: v.string(), limit: v.number(), owner: v.optional(v.string()), cursor: v.optional(v.string()) },
+  handler: async (ctx, { key, limit, owner, cursor }) => {
+    guard(key);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new Error("Invalid page size");
+    const index = () => owner === undefined
+      ? ctx.db.query("hostDocs").withIndex("by_created")
+      : ctx.db.query("hostDocs").withIndex("by_owner", q => q.eq("owner", owner));
+    const batch = await index().order("desc").paginate({ numItems: limit, cursor: cursor ?? null });
+    // Convex can return a cursor on an exactly full last page. One indexed
+    // lookup at the opposite end keeps that empty page out of the web UI.
+    const more = !batch.isDone && batch.page.at(-1)?._id !== (await index().first())?._id;
+    return {
+      rows: batch.page.map(({ docId, owner, createdAt, delivery }) => ({
+        docId, owner, createdAt, ...(delivery ? { delivery: JSON.parse(delivery) } : {}),
+      })),
+      ...(more ? { cursor: batch.continueCursor } : {}),
+    };
   },
 });
 
@@ -1288,5 +1335,35 @@ export const deskGet = query({
   handler: async (ctx, { key, email, kind, ref }) => {
     guard(key);
     return ((await deskRow(ctx, email, kind, ref))?.body as string | undefined) ?? null;
+  },
+});
+
+/** Compute a bounded snapshot here so the host sees dates, never proposal
+ * contents, draft bodies, signing fields or recipient details. */
+export const founderActivity = query({
+  args: { key: v.string(), owner: v.string(), since: v.string(), until: v.string() },
+  handler: async (ctx, { key, owner, since, until }) => {
+    guard(key);
+    const [account, draft, review, rows] = await Promise.all([
+      ctx.db.query("hostAccounts").withIndex("by_account", q => q.eq("id", owner)).unique(),
+      ctx.db.query("hostDrafts").withIndex("by_owner", q => q.eq("owner", owner).gte("createdAt", since).lte("createdAt", until)).first(),
+      ctx.db.query("hostProposals").withIndex("by_owner", q => q.eq("owner", owner).eq("status", "waiting").gte("at", since).lte("at", until)).first(),
+      ctx.db.query("hostDocs").withIndex("by_owner", q => q.eq("owner", owner).gte("createdAt", since).lte("createdAt", until)).order("desc").take(JOB_SAMPLE + 1),
+    ]);
+    if (!account) throw new Error("Missing account");
+    const links = await ctx.db.query("hostSignInLinks")
+      .withIndex("by_email", q => q.eq("email", account.email).lte("createdAt", until)).order("desc").take(20);
+    const jobs = rows.map(row => ({ ...row, delivery: row.delivery ? JSON.parse(row.delivery) : undefined }));
+    const activity = await deliveryActivity(jobs, since, until, account.email, async id => {
+      const event = await ctx.db.query("log").withIndex("by_doc_kind", q => q.eq("docId", id).eq("kind", "signed")).first();
+      if (!event) return;
+      const { n, fingerprint } = JSON.parse(event.data);
+      return { at: event.at, n, fingerprint };
+    }, async (id, n) => (await ctx.db.query("versions").withIndex("by_doc", q => q.eq("docId", id).eq("n", n)).unique()) ?? undefined);
+    if (draft) activity.draftAt = draft.createdAt;
+    if (review) activity.reviewAt = review.at;
+    // A wrong code at the attempt limit is also marked used.
+    activity.signedIn = links.some(l => l.used && l.expiresAt >= account.createdAt && (l.misses ?? 0) < CODE_TRIES);
+    return activity;
   },
 });

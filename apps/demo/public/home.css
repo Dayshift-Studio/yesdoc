@@ -259,6 +259,8 @@ main,.enter{animation:appear .28s ease-out}
 .pilot form{width:min(100%,448px);margin:auto;padding:clamp(21px,3vw,34px);background:#fff;border:1px solid #deded5;border-radius:24px;box-shadow:0 10px 40px #24230309;display:grid;gap:18px}
 .pilot label{font-size:16px;font-weight:640;text-align:left}
 .pilot input{margin-top:8px;display:block;width:100%;min-width:0;height:54px;border-radius:12px;border:1px solid #bcbbb2;padding:0 15px;font-size:17px;font-weight:460;color:var(--ink)}
+.pilot label.pilotProgress{display:flex;align-items:flex-start;gap:10px;font-size:14px;font-weight:450;line-height:1.45;text-align:left;color:var(--text)}
+.pilot .pilotProgress input{width:18px;height:18px;flex:none;accent-color:var(--ink);padding:0;margin:2px 0 0}
 .pilot input::placeholder{color:#72736d}
 .pilot [name=code]{font-size:24px;text-align:center;font-weight:600;letter-spacing:.22em;font-variant-numeric:tabular-nums}
 .pilot .action{padding:15px 19px;font-size:17px}

@@ -18,9 +18,12 @@ export default defineSchema({
     data: v.string(),
     prev: v.string(),
     hash: v.string(),
-  }).index("by_doc", ["docId", "seq"]),
-  /** A blob is kept in pieces, since one Convex document holds at most 1 MiB. */
-  blobs: defineTable({ sha256: v.string(), part: v.number(), parts: v.number(), bytes: v.bytes() }).index("by_sha", ["sha256", "part"]),
+  }).index("by_doc", ["docId", "seq"]).index("by_doc_kind", ["docId", "kind", "seq"]),
+  /** One content address space. Older data keeps its bytes in the original row. */
+  blobs: defineTable(v.union(
+    v.object({ sha256: v.string(), part: v.number(), parts: v.number(), bytes: v.bytes() }),
+    v.object({ sha256: v.string(), part: v.number(), parts: v.number(), file: v.id("_storage"), size: v.number() }),
+  )).index("by_sha", ["sha256", "part"]),
   challenges: defineTable({
     id: v.string(),
     docId: v.string(),
@@ -36,7 +39,7 @@ export default defineSchema({
   seals: defineTable({ sha256: v.string(), docId: v.string(), n: v.number(), sealedAt: v.string(), final: v.optional(v.boolean()) }).index("by_sha", ["sha256"]),
   usageDays: defineTable({
     day: v.string(), bytes: v.number(), agreements: v.number(), changes: v.number(), interim: v.number(),
-    invoices: v.number(), receipts: v.number(), paid: v.number(),
+    invoices: v.number(), receipts: v.number(), paid: v.number(), fileBytes: v.optional(v.number()),
   }).index("by_day", ["day"]),
   sealTerms: defineTable({ start: v.string(), attempted: v.number(), returned: v.number(), errors: v.number() })
     .index("by_start", ["start"]),

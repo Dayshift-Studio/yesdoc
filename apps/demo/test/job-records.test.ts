@@ -391,7 +391,8 @@ test("neither an empty owner nor a different owner can export a job, and large o
   await assert.rejects(bookkeepingCsv({ ...job, month: "2026-13" }), { status: 400 });
   await assert.rejects(bookkeepingCsv({ ...job, month: "2026-12", timeZone: "Missing/Zone" }), { status: 400 });
   for (let i = 0; i < 250; i++) await job.docs.add("other-" + i, "2024-01-01", job.owner);
-  await assert.rejects(bookkeepingCsv({ ...job, month: "2026-12" }), { status: 413 });
+  // The former 250-job cutoff no longer masks a missing history.
+  await assert.rejects(bookkeepingCsv({ ...job, month: "2026-12" }), { status: 409 });
 });
 
 test("corrupted stored records cannot produce a misleading export or reveal raw stored text", async (t) => {

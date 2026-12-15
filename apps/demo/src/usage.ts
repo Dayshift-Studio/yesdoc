@@ -1,17 +1,18 @@
 import { html } from "./html.ts";
 
 type Counts = {
-  agreements: number; changes: number; interim: number; invoices: number; receipts: number; paid: number; bytes: number;
+  agreements: number; changes: number; interim: number; invoices: number; receipts: number; paid: number; bytes: number; fileBytes?: number;
 };
 export type Activity = {
   totals: Counts; month: Counts; first: string | null;
+  pdfStorage?: boolean;
   term?: { start: string; limit: number | null; attempted: number; returned: number; errors: number };
 };
 
 const number = (n: number) => n.toLocaleString("en-CA");
 const size = (n: number) => n >= 1e9 ? (n / 1e9).toFixed(2) + " GB" : n < 1e6 ? number(Math.ceil(n / 1000)) + " KB" : (n / 1e6).toFixed(2) + " MB";
 
-export function usagePage({ totals, month, first, term }: Activity, roster: boolean) {
+export function usagePage({ totals, month, first, term, pdfStorage }: Activity, roster: boolean) {
   const end = term ? new Date(term.start) : undefined;
   if (end) end.setUTCFullYear(end.getUTCFullYear() + 1);
   const counts = (r: Counts) => r.agreements + r.changes + r.interim + r.invoices + r.receipts;
@@ -21,7 +22,7 @@ export function usagePage({ totals, month, first, term }: Activity, roster: bool
   };
   return html`<section class="card">
     <h1>Seal usage</h1>
-    <p class="hint">Owner only · <a href="/business">Agreements</a>${roster ? html` · <a href="/business/pilots">Pilot signups</a>` : ""}</p>
+    <p class="hint">Owner only · <a href="/business">Agreements</a>${roster ? html` · <a href="/business/analytics">Founder analytics</a> · <a href="/business/pilots">Pilot signups</a>` : ""}</p>
     <h2>Annual certificate allowance</h2>
     ${term ? html`
       <p>From ${term.start} until ${end!.toISOString().slice(0, 10)} UTC</p>
@@ -35,7 +36,8 @@ export function usagePage({ totals, month, first, term }: Activity, roster: bool
   </section>
   <section class="card">
     <h2>Saved copies and storage</h2>
-    <p class="hint">${first ? "First activity in this window · " + first + " UTC" : "No new files recorded yet."} · Monitoring starts with this release.</p>
+    ${pdfStorage === undefined ? "" : html`<p>New PDFs go to <strong>${pdfStorage ? "private file storage" : "database rows"}</strong>. Earlier files stay where they were saved.</p>`}
+    <p class="hint">${first ? "First activity in this window · " + first + " UTC" : "No new files recorded yet."} · Totals cover new data since monitoring began.</p>
     <table class="usage"><thead><tr><th scope="col">Activity</th><th scope="col">30 days</th><th scope="col">365 days</th></tr></thead><tbody>
       ${line("Completed agreements", r => r.agreements)}
       ${line("Approved changes", r => r.changes)}
@@ -45,7 +47,9 @@ export function usagePage({ totals, month, first, term }: Activity, roster: bool
       ${line("Total sealed PDFs", counts)}
       ${line("Of those, paid seals", r => r.paid)}
       ${line("New file data", r => size(r.bytes))}
+      ${line("Of that, in file storage", r => size(r.fileBytes ?? 0))}
+      ${line("In database rows", r => size(r.bytes - (r.fileBytes ?? 0)))}
     </tbody></table>
-    <p class="hint">New file data counts unique bytes added, including uploads, drafts and signed copies. Downloads add nothing. Earlier files, metadata, indexes and backups are excluded.</p>
+    <p class="hint">These figures show unique file data added during each period. Downloads add nothing. The figures exclude older data, metadata, indexes and backups.</p>
   </section>`;
 }

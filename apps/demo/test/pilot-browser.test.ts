@@ -30,9 +30,9 @@ async function openSite(t: import("node:test").TestContext) {
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   t.after(() => server.close());
   const base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
-  const counts = { bytes: 2123456789, agreements: 7800, changes: 421, receipts: 255, interim: 270, invoices: 120, paid: 150 };
+  const counts = { bytes: 2123456789, fileBytes: 1800000000, agreements: 7800, changes: 421, receipts: 255, interim: 270, invoices: 120, paid: 150 };
   const app = createApp({
-    usage: async () => ({ totals: counts, month: counts, first: "2026-12-12" }),
+    usage: async () => ({ totals: counts, month: counts, first: "2026-12-12", pdfStorage: true }),
     service, store, publicUrl: base, docs: memoryDocIndex(), businessKey: "pilot-local-only-test",
     pilot: true, accounts: memoryAccounts(), oauth: memoryOAuth(), demo: false, links: { mailer, from },
   });
@@ -70,6 +70,9 @@ test("an owner can open the private signup list on a phone and desktop", async t
     await page.getByRole("link", { name: "Seal usage" }).click();
     await page.getByText("Paid sealing is off.", { exact: true }).waitFor();
     assert.equal(await page.getByRole("cell", { name: "2.12 GB" }).count(), 2);
+    assert.equal(await page.getByRole("cell", { name: "1.80 GB" }).count(), 2);
+    assert.equal(await page.getByRole("cell", { name: "323.46 MB" }).count(), 2);
+    assert.ok(await page.getByText("private file storage", { exact: true }).isVisible());
     await fits();
   }
   assert.equal(mailer.sent.length, 1);
@@ -176,6 +179,9 @@ test("on mobile, See pricing and Solo lead to a verified pilot signup and the se
   assert.equal(message.to, email);
   const digits = /^\d{6}\b/.exec(message.subject);
   assert.ok(digits);
+  const progress = form.getByRole("checkbox", { name: /Let the founder/ });
+  assert.equal(await progress.isChecked(), false);
+  await progress.check();
   await verification.fill(digits[0]);
   await submit(303);
   await page.waitForURL(base + "/pilot");
@@ -196,6 +202,14 @@ test("on mobile, See pricing and Solo lead to a verified pilot signup and the se
   await page.getByRole("link", { name: "Use the proposal form" }).click();
   assert.equal(page.url(), base + "/business/new?form=1");
   assert.ok(await page.getByRole("heading", { name: "Write it yourself" }).isVisible());
+  const login = await page.request.post(base + "/business/signin", {
+    form: { key: "pilot-local-only-test" }, headers: { origin: base }, maxRedirects: 0,
+  });
+  assert.equal(login.status(), 303);
+  await page.goto(base + "/business/analytics");
+  await page.getByText(email, { exact: true }).waitFor();
+  await fits();
+  assert.equal(mailer.sent.length, 2, "checking progress must not email the pilot");
 });
 
 test("a pilot can paste the verification code from the email without losing any digits", async (t) => {

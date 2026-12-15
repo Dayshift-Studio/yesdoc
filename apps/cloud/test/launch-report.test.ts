@@ -187,12 +187,20 @@ test("restore drill reads a SQLite online backup, verifies the signed PDF and re
   const second = await service.create(input);
   await docs.add(second.docId, acceptedAt, "business-1");
   await docs.recordDelivery(second.docId, { rev: 1, failed: ["s1"], attempted: ["s1"] });
+  // The signed version, receipt and failed invitation must still be audited
+  // after a thousand new jobs, even when all timestamps are identical.
+  for (let i = 0; i < 1000; i++) {
+    const job = await service.create(input);
+    await docs.add(job.docId, acceptedAt, "business-2");
+  }
   const file = join(home, "restored.sqlite");
   await backup(source.db, file);
   source.close();
   const restored = new SqliteStore(file, { readOnly: true });
   const index = sqliteDocIndex(restored.db, { readOnly: true });
   const report = await launchReport(restored, index, Date.parse("2027-01-01"), true);
+  assert.equal(report.activity.indexed, 1002);
+  assert.equal(report.activity.withoutDeliveryRecord, 1000);
   assert.deepEqual(report.pilotActivation, {
     firstGroup: 0, waitlisted: 0, sent: 0, sentWithin5Minutes: 0, signed: 0, sentAgain: 0,
     reachedSigning: 0, requestedCode: 0, signedWithoutRecordedInvite: 0,

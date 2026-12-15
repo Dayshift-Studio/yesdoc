@@ -699,31 +699,34 @@ const pill = (status: DocState["status"], change = false, expired = false) =>
       : html`<span class="pill ${status}">${{ open: "Out for signing", frozen: "Signing now", signed: "Signed" }[status]}</span>`;
 
 /** The ways to start an agreement, as the empty page shows them: one live draft, built from your own AI or here, or the sample. */
-type BuildOptions = { mcpUrl?: string; selfServe?: boolean; studio: boolean; drafts?: DraftRow[]; usuals?: UsualRow[]; query?: string };
+type BuildOptions = { mcpUrl?: string; selfServe?: boolean; studio: boolean; drafts?: DraftRow[]; usuals?: UsualRow[]; query?: string; after?: string; older?: string };
 
 export function businessList(rows: ListRow[], broken: number, waiting: WaitingRow[], show: string, options: BuildOptions): Html {
   const query = options.query?.trim() ?? "";
+  const paged = !!(options.after || options.older);
   // A new sender can start the same way from Sign in or from New agreement.
-  if (!rows.length && !query && !broken && !waiting.length && !options.drafts?.length && !options.usuals?.length) return buildStart(options);
-  if (!rows.length || !["attention", "out", "signed"].includes(show)) show = "";
+  if (!paged && !rows.length && !query && !broken && !waiting.length && !options.drafts?.length && !options.usuals?.length) return buildStart(options);
+  if (!["attention", "out", "signed"].includes(show)) show = "";
   rows = rows.slice().sort((a, b) => Number(!!b.focus) - Number(!!a.focus) || b.at.localeCompare(a.at));
   const attention = rows.filter(row => row.focus);
   const out = rows.filter((row) => !row.expired && (row.status !== "signed" || row.change));
   const signed = rows.filter((row) => row.status === "signed" || row.change);
   const shown = show === "attention" ? attention : show === "out" ? out : show === "signed" ? signed : rows;
-  const tabHref = (key: string) => {
+  const tabHref = (key: string, after?: string) => {
     const params = new URLSearchParams();
     if (key) params.set("show", key);
     if (query) params.set("q", query);
+    if (after) params.set("after", after);
     const qs = params.toString();
     return qs ? `/business?${qs}` : "/business";
   };
   const tab = (key: string, label: string, count: number) =>
-    html`<a href="${tabHref(key)}"${show === key ? html` aria-current="true"` : ""}>${label} <span class="count">${count}</span></a>`;
+    html`<a href="${tabHref(key, options.after)}"${show === key ? html` aria-current="true"` : ""}>${label} <span class="count">${count}</span></a>`;
   return html`<header class="page-head list-head">
       <div>
         <h1>Agreements</h1>
-        ${query ? html`<p class="sub">${rows.length} ${rows.length === 1 ? "agreement" : "agreements"} matching “${query}”</p>` : ""}
+        ${query ? html`<p class="sub">${rows.length} ${rows.length === 1 ? "agreement" : "agreements"} matching “${query}”${paged ? " on this page" : ""}</p>` : ""}
+        ${paged ? html`<p class="hint">Counts apply to this page. ${options.after ? html`<a href="${tabHref(show)}">Back to newest</a>` : ""}</p>` : ""}
       </div>
     </header>
     ${!query && !show && options.usuals?.length ? html`<details class="list-resume"><summary>Start from your usual</summary><div class="usual-strip">${usualChips(options.usuals)}<a class="usual-manage" href="/business/usual">Manage</a></div></details>` : ""}
@@ -760,10 +763,10 @@ export function businessList(rows: ListRow[], broken: number, waiting: WaitingRo
         : ""
     }
     ${
-      rows.length === 0 && !query
+      !paged && rows.length === 0 && !query
         ? ""
         : html`<div class="list-controls">
-            <nav class="tabs" aria-label="Show">${tab("", "All", rows.length)}${attention.length || show === "attention" ? tab("attention", "Needs attention", attention.length) : ""}${tab("out", "Waiting", out.length)}${tab("signed", "Signed", signed.length)}</nav>
+            <nav class="tabs" aria-label="Show">${tab("", "All", rows.length)}${paged || attention.length || show === "attention" ? tab("attention", "Needs attention", attention.length) : ""}${tab("out", "Waiting", out.length)}${tab("signed", "Signed", signed.length)}</nav>
             <form class="search-bar" method="get" action="/business" role="search">
               ${show ? html`<input type="hidden" name="show" value="${show}">` : ""}
               <input type="search" name="q" value="${query}" placeholder="Find a job or client" aria-label="Search agreements" maxlength="120">
@@ -783,8 +786,9 @@ export function businessList(rows: ListRow[], broken: number, waiting: WaitingRo
                     </a></li>`,
                   )}
                 </ul>`
-              : html`<p class="rows-none">${!rows.length && query ? html`No agreements match “${query}”. <a href="/business">Show all agreements</a>` : show === "attention" ? "Nothing needs your attention in this view." : show === "signed" ? "No signed agreements in this view." : "Nothing is out for signing in this view."}</p>`
-          }`
+              : html`<p class="rows-none">${!rows.length && query ? html`No agreements match “${query}”${paged ? " on this page" : ""}. <a href="/business">Show all agreements</a>` : show === "attention" ? "Nothing needs your attention in this view." : show === "signed" ? "No signed agreements in this view." : "Nothing is out for signing in this view."}</p>`
+          }
+          ${options.older ? html`<p class="actions"><a class="quiet" rel="next" href="${tabHref(show, options.older)}">${query ? "Search older agreements" : "Older agreements"} →</a></p>` : ""}`
     }
 `;
 }

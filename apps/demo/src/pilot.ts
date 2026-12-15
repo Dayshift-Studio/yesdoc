@@ -14,11 +14,12 @@ export function interest(url: URL): Interest {
   return plan === "solo" || plan === "business" ? plan : "general";
 }
 const plans = { solo: "Solo", business: "Business", general: "General" };
-export type PilotEntry = { account: string; plan: Interest; at: string; status: "pilot" | "waitlist"; alertRequested?: boolean };
+export type PilotEntry = { account: string; plan: Interest; at: string; status: "pilot" | "waitlist"; alertRequested?: boolean; progress?: boolean };
 function entry(line: LogLine): PilotEntry {
   return {
     account: String(line.data.account), plan: line.data.plan as Interest, at: line.at,
     status: line.kind === "pilot.waitlisted" ? "waitlist" : "pilot",
+    ...(line.kind === "pilot.requested" && line.data.progress === true ? { progress: true } : {}),
     ...(line.data.alertRequested === true ? { alertRequested: true } : {}),
   };
 }
@@ -27,7 +28,7 @@ export async function pilotEntries(store: Store) {
   return (await store.readLog(register)).map(entry);
 }
 
-export async function joinPilot(store: Store, account: string, plan: Interest, at: Date, alertRequested = false) {
+export async function joinPilot(store: Store, account: string, plan: Interest, at: Date, alertRequested = false, progress = false) {
   for (let attempt = 0; ; attempt++) {
     const lines = await store.readLog(register);
     const existing = lines.find((line) => line.data.account === account);
@@ -37,7 +38,7 @@ export async function joinPilot(store: Store, account: string, plan: Interest, a
     const kind = lines.length < PILOT_LIMIT ? "pilot.requested" : "pilot.waitlisted";
     // Record the request atomically with admission so an interrupted first
     // delivery is distinguishable from a historical signup with no alert.
-    const data = { account, plan, ...(alertRequested ? { alertRequested: true } : {}) };
+    const data = { account, plan, ...(progress && kind === "pilot.requested" ? { progress: true } : {}), ...(alertRequested ? { alertRequested: true } : {}) };
     const line = nextLine(register, lines.at(-1), { kind, data, at });
     try {
       await store.appendEvent(register, line, line.prev);
@@ -54,6 +55,12 @@ type Alerts = { mailer: Mailer; from: string; to: string; publicUrl: string; now
 // A private delivery history per signup, separate from both the roster and
 // every agreement. Keep emails, sign-in codes and provider responses out.
 const alertKey = (row: Pick<Signup, "status" | "account">) => `host:founder:${row.status}:${row.account}`;
+// Only a verified signup can claim its account alert. A sample awaiting
+// verification has a pending marker and cannot count as an active account.
+export async function accountSignupConfirmed(store: Store, account: string) {
+  const head = await store.logHead(alertKey({ status: "account", account }));
+  return !!head && ["sending", "accepted", "unconfirmed"].includes(head.kind);
+}
 const spot = (row: Signup) => row.status === "account" ? "New account"
   : row.status === "pilot" ? `Pilot spot ${row.position} of ${PILOT_LIMIT}` : `Waitlist spot ${row.position - PILOT_LIMIT}`;
 
@@ -170,8 +177,8 @@ export async function pilotReport(store: Store, accounts: Accounts, {
   return html`<section class="card">
     <h1>Pilot signups</h1>
     <p><strong>${Math.min(PILOT_LIMIT, entries.length)} of ${PILOT_LIMIT} pilot spots claimed</strong> · ${Math.max(0, entries.length - PILOT_LIMIT)} on the waitlist</p>
-    <p class="hint">Only verified signups appear here. Plan interest doesn’t start a subscription.</p>
-    ${usageEnabled ? html`<p><a href="/business/usage">Seal usage</a></p>` : ""}
+    <p class="hint">Pilot and waitlist entries require a verified signup. Plan interest doesn’t start a subscription.</p>
+    <p><a href="/business/analytics">Founder analytics</a>${usageEnabled ? html` · <a href="/business/usage">Seal usage</a>` : ""}</p>
     <p class="hint">${alerts ? "Founder alerts on · Accepted means the mail service took the alert." : "Founder alerts off"}</p>
     ${await Promise.all(visible.map(async (entry, i) =>
       listRow({ ...entry, position: end - i }, (await accounts.get(entry.account))?.email)))}
@@ -231,6 +238,7 @@ export function pilotContent({ plan, full, error, email, sentTo, joined, start, 
           <label>Verification code<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="64" required autofocus></label>`
           : email ? html`<p>Signed in as <strong>${email}</strong></p><input type="hidden" name="join" value="1">`
           : html`<label>Work email<input type="email" name="email" autocomplete="email" placeholder="you@company.com" maxlength="254" required></label>`}
+        ${!waiting && (sentTo || email) ? html`<label class="pilotProgress"><input type="checkbox" name="progress" value="1"><span>Let the founder see when I draft, send and get agreements signed to help me during the pilot. <small>Optional</small></span></label>` : ""}
         <button class="action">${sentTo || email ? (waiting ? "Join waitlist" : "Join the free pilot") : "Send me a code"} <span aria-hidden="true">→</span></button>
         ${sentTo ? html`<button form="pilot-resend" name="email" value="${sentTo}">Send a new code</button>
           <a href="${path}">Change email</a>` : html`

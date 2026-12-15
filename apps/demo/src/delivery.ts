@@ -17,3 +17,68 @@ export function updateDelivery(previous: Delivery | undefined, event: DeliveryUp
   const untried = event.rev === before.rev ? before.failed.filter((id) => !event.attempted.includes(id)) : [];
   return { ...result, rev: event.rev, failed: [...new Set([...untried, ...event.failed])] };
 }
+
+/** A private activation snapshot. Dates are UTC. Omitted milestones are unknown. */
+export type FounderActivity = {
+  signedIn?: boolean;
+  draftAt?: string;
+  reviewAt?: string;
+  sentAt?: string;
+  repeatAt?: string;
+  signedAt?: string;
+  signedWithoutInvite?: boolean;
+  failed: boolean;
+  partial: boolean;
+};
+
+export const JOB_SAMPLE = 32;
+export const SIGNED_SAMPLE = 4;
+type Job = { docId: string; createdAt: string; delivery?: Delivery };
+type Completion = { at: string; n: number; fingerprint: string };
+
+export async function deliveryActivity(
+  jobs: Job[], since: string, until: string, ownerEmail: string,
+  completion: (id: string) => Promise<Completion | undefined>,
+  frozen: (id: string, n: number) => Promise<{ bytes: string; fingerprint: string } | undefined>,
+): Promise<FounderActivity> {
+  // One slot per document, including retries, multiple signers and change orders.
+  const sample = jobs.slice(0, JOB_SAMPLE);
+  const sends = sample.flatMap(({ delivery, createdAt }) => {
+    const at = delivery?.acceptedAt;
+    return at && at >= since && at >= createdAt && at <= until ? [at] : [];
+  }).sort();
+  const result: FounderActivity = {
+    ...(sends[0] ? { sentAt: sends[0] } : {}),
+    ...(sends[1] ? { repeatAt: sends[1] } : {}),
+    failed: false,
+    partial: jobs.length > JOB_SAMPLE,
+  };
+  // Only the first fully signed version counts. Later change approvals cannot
+  // turn a paper record or a self-signature into client activation.
+  let seen = 0;
+  for (const job of sample) {
+    const signed = await completion(job.docId);
+    if (!signed) {
+      if (job.delivery?.failed.length) result.failed = true;
+      continue;
+    }
+    if (++seen > SIGNED_SAMPLE) { result.partial = true; break; }
+    if (signed.at < job.createdAt || signed.at < since || signed.at > until) continue;
+    const version = await frozen(job.docId, signed.n);
+    if (!version || version.fingerprint !== signed.fingerprint) { result.partial = true; continue; }
+    const doc = JSON.parse(version.bytes) as import("@yesdoc/core").FrozenDoc;
+    if (doc.form?.signedOnPaper) continue;
+    const from = doc.from.email?.trim().toLowerCase();
+    if (!from) { result.partial = true; continue; }
+    if (!doc.signers.some(person => {
+      const email = person.email.trim().toLowerCase();
+      return email && email !== from && email !== ownerEmail.trim().toLowerCase();
+    })) continue;
+    if (!result.signedAt || signed.at < result.signedAt) {
+      result.signedAt = signed.at;
+      const invite = job.delivery?.acceptedAt;
+      result.signedWithoutInvite = !invite || invite < job.createdAt || invite > signed.at;
+    }
+  }
+  return result;
+}

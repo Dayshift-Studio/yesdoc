@@ -37,7 +37,7 @@ try {
   }
 } catch {
   console.error(
-    "Report unavailable. Check the source, schema, pilot limit (1,000 documents), log chains, versions and sealed files. No private data was printed.",
+    "Report unavailable. Check the source, schema, index pages, log chains, versions and sealed files. No private data was printed.",
   );
   process.exitCode = 2;
 }

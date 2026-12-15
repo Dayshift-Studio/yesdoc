@@ -89,7 +89,13 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
   if (!sender && !demo)
     throw new SettingError("yesdoc has no way to send one-time codes. Set YESDOC_MAIL_FROM with YESDOC_RESEND_API_KEY or YESDOC_SMTP_URL, or YESDOC_DEMO_SHOW_CODE=1 to try it with codes on screen.");
 
-  const store = new ConvexStore(calls ?? convexCalls(need("CONVEX_URL", "Set it to the Convex deployment's address.")), need("YESDOC_STORE_KEY", "Set it to the same value as on the Convex deployment."));
+  const storage = env.YESDOC_PDF_STORAGE?.trim() || "database";
+  if (storage !== "database" && storage !== "files") throw new SettingError("YESDOC_PDF_STORAGE must be database or files.");
+  const store = new ConvexStore(
+    calls ?? convexCalls(need("CONVEX_URL", "Set it to the Convex deployment's address.")),
+    need("YESDOC_STORE_KEY", "Set it to the same value as on the Convex deployment."),
+    { pdfStorage: storage === "files" },
+  );
   const docs = store.docIndex();
   const founderEmail = env.VERCEL_ENV === "production" && publicUrl === "https://yesdoc.app"
     ? env.YESDOC_FOUNDER_EMAIL?.trim() : undefined;
@@ -125,6 +131,7 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
     founderEmail,
     usage: async () => ({
       ...await store.usage(),
+      pdfStorage: storage === "files",
       term: policy ? { ...policy.period, ...await store.sealTerm(policy.period.start) } : undefined,
     }),
     businessKey,

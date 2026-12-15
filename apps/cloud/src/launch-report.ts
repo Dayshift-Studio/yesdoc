@@ -2,7 +2,7 @@
 // into one document. Missing historical delivery evidence stays unknown.
 import { fingerprint, fold, sha256, SqliteStore, type Doc, type FrozenDoc, type LogLine, type Store } from "@yesdoc/core";
 import { verifyPdf } from "@yesdoc/verify";
-import type { DocIndex } from "@yesdoc/demo/src/docs.ts";
+import { indexedDocs, type DocIndex } from "@yesdoc/demo/src/docs.ts";
 import { normalEmail, OWNER } from "@yesdoc/demo/src/accounts.ts";
 import { pilotEntries } from "@yesdoc/demo/src/pilot.ts";
 import { ConvexStore } from "./convex-store.ts";
@@ -106,8 +106,6 @@ function externalSignature(signed: FrozenDoc) {
 }
 
 export async function launchReport(store: Store, docs: DocIndex, now: number, restore = false) {
-  const ids = [...new Set(await docs.list(1001))];
-  if (ids.length > 1000) throw Error("Pilot report size limit exceeded");
   // Count first-group accounts, including those with no observed send.
   // The register and delivery timestamps never leave this process.
   const empty = { indexed: false, sends: 0, quick: false, frozen: false, code: false, signed: false, noInvite: false };
@@ -122,7 +120,7 @@ export async function launchReport(store: Store, docs: DocIndex, now: number, re
   const sends = new Map<string, number[]>();
   const audit = { versions: 0, sealed: 0 };
   const activity = {
-    indexed: ids.length,
+    indexed: 0,
     withoutDeliveryRecord: 0,
     externalInvites: 0,
     needsRetry: 0,
@@ -135,11 +133,9 @@ export async function launchReport(store: Store, docs: DocIndex, now: number, re
     returnedAfterSigning: 0,
     unassignedInvites: 0,
   };
-  for (const id of ids) {
-    const delivery = await docs.delivery(id);
+  for await (const { docId: id, owner, delivery } of indexedDocs(docs)) {
+    activity.indexed++;
     if (!delivery) activity.withoutDeliveryRecord++;
-    if (!delivery && !restore && !pilots.size) continue;
-    const owner = await docs.ownerOf(id);
     const pilot = owner && owner !== OWNER ? pilots.get(owner) : undefined;
     if (pilot) pilot.indexed = true;
     if (!delivery && !restore && !pilot) continue;
@@ -183,9 +179,10 @@ export async function launchReport(store: Store, docs: DocIndex, now: number, re
     }
     if (!owner || owner === OWNER) activity.unassignedInvites++;
     else {
-      const values = sends.get(owner) ?? [];
-      values.push(sent);
-      sends.set(owner, values);
+      // Retention depends only on the two earliest distinct jobs. Delivery
+      // order can differ from document creation order, even between pages.
+      const firstTwo = [...(sends.get(owner) ?? []), sent].sort((a, b) => a - b).slice(0, 2);
+      sends.set(owner, firstTwo);
     }
     if (state.asks.length) activity.asked++;
     if (state.changes) activity.changeProposed++;
@@ -204,7 +201,7 @@ export async function launchReport(store: Store, docs: DocIndex, now: number, re
     if (shown.some((p) => [...p.lines, ...p.left].some((item) => offered.has(item.id)))) activity.offeredExtras++;
     if (shown.some((p) => p.lines.some((item) => offered.has(item.id)))) activity.selectedExtras++;
   }
-  if (restore && (!ids.length || !audit.sealed)) throw Error("Recovery check requires a known sealed sample");
+  if (restore && (!activity.indexed || !audit.sealed)) throw Error("Recovery check requires a known sealed sample");
   const stage = beforeFirstJob(store);
   let reviews = 0, drafts = 0;
   if (stage) for (const [account, pilot] of pilots) {
