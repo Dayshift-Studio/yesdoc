@@ -43,8 +43,39 @@ const plain = <T extends Record<string, unknown>>(row: T | null) => {
 // Versions.
 
 const versionFields = { docId: v.string(), n: v.number(), bytes: v.string(), fingerprint: v.string() };
-const sealFields = { sha256: v.string(), docId: v.string(), n: v.number(), sealedAt: v.string() };
+const sealFields = { sha256: v.string(), docId: v.string(), n: v.number(), sealedAt: v.string(), final: v.optional(v.boolean()) };
 type MutationCtx = GenericMutationCtx<DataModel>;
+
+// Count on the same transaction as the new bytes or accepted event. Don't
+// date a write by a backdated payment, an ink signature or a browser clock.
+const emptyUsage = { bytes: 0, agreements: 0, changes: 0, interim: 0, invoices: 0, receipts: 0, paid: 0 };
+type Usage = typeof emptyUsage;
+async function addUsage(ctx: MutationCtx, delta: Partial<Usage>) {
+  const day = new Date().toISOString().slice(0, 10);
+  const row = await ctx.db.query("usageDays").withIndex("by_day", q => q.eq("day", day)).unique();
+  if (!row) return ctx.db.insert("usageDays", { day, ...emptyUsage, ...delta });
+  for (const k of Object.keys(delta) as (keyof Usage)[]) delta[k] = row[k] + delta[k]!;
+  await ctx.db.patch(row._id, delta);
+}
+
+export const usage = query({
+  args: { key: v.string() },
+  handler: async (ctx, { key }) => {
+    guard(key);
+    const today = new Date().toISOString().slice(0, 10);
+    const start = (days: number) => new Date(Date.parse(today) - (days - 1) * 86400000).toISOString().slice(0, 10);
+    const rows = await ctx.db.query("usageDays").withIndex("by_day", q => q.gte("day", start(365))).take(365);
+    const totals = { ...emptyUsage }, month = { ...emptyUsage };
+    const since = start(30);
+    for (const row of rows) {
+      for (const k of Object.keys(emptyUsage) as (keyof Usage)[]) {
+        totals[k] += row[k];
+        if (row.day >= since) month[k] += row[k];
+      }
+    }
+    return { totals, month, first: rows[0]?.day ?? null };
+  },
+});
 
 async function insertVersion(ctx: MutationCtx, version: StoredVersion) {
   const found = await ctx.db.query("versions").withIndex("by_doc", (q) => q.eq("docId", version.docId).eq("n", version.n)).unique();
@@ -75,6 +106,63 @@ export const getVersion = query({
 });
 
 // The log.
+
+// One active provider contract per installation. The date comes from the
+// provider, never the calendar year, the key fingerprint or a subscription.
+export const reserveSeal = mutation({
+  args: { key: v.string(), start: v.string(), limit: v.union(v.number(), v.null()), docId: v.string(), head: v.string() },
+  handler: async (ctx, { key, start, limit, docId, head }) => {
+    guard(key);
+    const end = new Date(start);
+    if (!Number.isFinite(+end) || end.toISOString().slice(0, 10) !== start) throw new Error("Invalid seal period");
+    end.setUTCFullYear(end.getUTCFullYear() + 1);
+    if (Date.now() < Date.parse(start) || Date.now() >= +end) throw new Error("Outside the authorized seal period");
+    const latest = await ctx.db.query("sealTerms").withIndex("by_start").order("desc").first();
+    if (latest && latest.start !== start) {
+      const previousEnd = new Date(latest.start);
+      previousEnd.setUTCFullYear(previousEnd.getUTCFullYear() + 1);
+      if (Date.parse(start) < +previousEnd) throw new Error("Seal periods cannot overlap");
+    }
+    const row = latest?.start === start ? latest : null;
+    const attempted = (row?.attempted ?? 0) + 1;
+    if (limit !== null && (!Number.isSafeInteger(limit) || attempted > limit)) return null;
+    // Check and claim the exact log head in this transaction. The lease exceeds
+    // the host's request timeout. A dead worker never restores its allowance.
+    const current = await ctx.db.query("log").withIndex("by_doc", q => q.eq("docId", docId)).order("desc").first();
+    if ((current?.hash ?? GENESIS) !== head) return "changed" as const;
+    const busy = await ctx.db.query("sealReservations")
+      .withIndex("by_revision", q => q.eq("docId", docId).eq("head", head)).order("desc").first();
+    if (busy && Date.now() - busy._creationTime < 90_000) return "changed" as const;
+    if (busy?.returned) await ctx.db.delete(busy._id);
+    if (row) await ctx.db.patch(row._id, { attempted });
+    const term = row?._id ?? await ctx.db.insert("sealTerms", { start, attempted, returned: 0, errors: 0 });
+    const id = await ctx.db.insert("sealReservations", { term, docId, head, returned: false });
+    return { id, attempted };
+  },
+});
+
+export const finishSeal = mutation({
+  args: { key: v.string(), id: v.id("sealReservations"), success: v.boolean() },
+  handler: async (ctx, { key, id, success }) => {
+    guard(key);
+    const lease = await ctx.db.get(id);
+    if (!lease || lease.returned) return;
+    const row = await ctx.db.get(lease.term);
+    if (!row) throw new Error("Missing seal period");
+    await ctx.db.patch(lease.term, success ? { returned: row.returned + 1 } : { errors: row.errors + 1 });
+    if (success) await ctx.db.patch(id, { returned: true });
+    else await ctx.db.delete(id);
+  },
+});
+
+export const sealTerm = query({
+  args: { key: v.string(), start: v.string() },
+  handler: async (ctx, { key, start }) => {
+    guard(key);
+    const row = await ctx.db.query("sealTerms").withIndex("by_start", q => q.eq("start", start)).unique();
+    return { attempted: row?.attempted ?? 0, returned: row?.returned ?? 0, errors: row?.errors ?? 0 };
+  },
+});
 
 const line = { docId: v.string(), seq: v.number(), at: v.string(), kind: v.string(), data: v.string(), prev: v.string(), hash: v.string() };
 
@@ -110,6 +198,15 @@ export const appendEvent = mutation({
         await ctx.db.patch(challenge._id, { usedAt: now });
       }
       if (!(await insertSeal(ctx, record.seal))) throw new Error(`Seal ${record.seal.sha256} is already recorded`);
+      if (record.seal.final) {
+        const lease = await ctx.db.query("sealReservations")
+          .withIndex("by_revision", q => q.eq("docId", args.line.docId).eq("head", actual)).order("desc").first();
+        if (lease?.returned) await ctx.db.delete(lease._id);
+      }
+      const kind = args.line.kind;
+      const field = kind === "signed" ? (JSON.parse(args.line.data).change ? "changes" : "agreements")
+        : kind === "signature" ? "interim" : kind === "invoice.sent" ? "invoices" : "receipts";
+      await addUsage(ctx, { [field]: 1, paid: record.seal.final ? 1 : 0 });
     }
     await ctx.db.insert("log", args.line);
     return { ok: true as const };
@@ -152,7 +249,10 @@ export const putBlobPart = mutation({
       .query("blobs")
       .withIndex("by_sha", (q) => q.eq("sha256", piece.sha256).eq("part", piece.part))
       .unique();
-    if (!found) await ctx.db.insert("blobs", piece);
+    if (!found) {
+      await ctx.db.insert("blobs", piece);
+      await addUsage(ctx, { bytes: piece.bytes.byteLength });
+    }
     return null;
   },
 });
@@ -318,6 +418,15 @@ export const ownerOfDoc = query({
 });
 
 // The businesses on this install, and the links they sign in with.
+
+export const recentAccounts = query({
+  args: { key: v.string(), limit: v.number() },
+  handler: async (ctx, { key, limit }) => {
+    guard(key);
+    const rows = await ctx.db.query("hostAccounts").withIndex("by_created").order("desc").take(500);
+    return rows.filter(r => !r.mergedInto && !r.email.startsWith("guest:")).slice(0, Math.max(0, Math.min(limit, 100))).map(r => plain(r)!);
+  },
+});
 
 export const getAccount = query({
   args: { key: v.string(), id: v.string() },

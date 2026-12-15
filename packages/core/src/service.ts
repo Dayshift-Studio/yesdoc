@@ -319,7 +319,7 @@ export type SealCheck = {
   sha256: string;
   /** SHA-256 of the certificate on the last seal. */
   certificate: string | null;
-  /** The last seal was made with this install's key. */
+  /** The last seal uses one of this install's current certificates. */
   sealedByThisInstall: boolean;
   /** What this host's store says about the file: only that it still agrees,
    * never names or contents (rule 10). */
@@ -363,6 +363,10 @@ export type InPersonInput = {
 export type ServiceOptions = {
   store: Store;
   sealKey: SealKey;
+  /** Optional separate seal for a completed electronic agreement or change order. */
+  finalSealKey?: SealKey;
+  /** Restrict the separate key to eligible documents. Errors stop signing. */
+  useFinalSeal?: (docId: string) => Promise<boolean>;
   /** Delivers codes. Needed unless demo is on. */
   sender?: CodeSender;
   /** Show codes on screen and mark every signature page as carrying no
@@ -385,6 +389,8 @@ export type ServiceOptions = {
 export class SigningService {
   private readonly store: Store;
   private readonly sealKey: SealKey;
+  private readonly finalSealKey?: SealKey;
+  private readonly useFinalSeal?: ServiceOptions["useFinalSeal"];
   private readonly sender?: CodeSender;
   private readonly demo: boolean;
   private readonly sealedBy: string;
@@ -398,6 +404,8 @@ export class SigningService {
   constructor(options: ServiceOptions) {
     this.store = options.store;
     this.sealKey = options.sealKey;
+    this.finalSealKey = options.finalSealKey;
+    this.useFinalSeal = options.useFinalSeal;
     this.sender = options.sender;
     this.demo = options.demo ?? false;
     this.sealedBy = options.sealedBy ?? "this yesdoc install";
@@ -1312,7 +1320,8 @@ export class SigningService {
       problems: result.signatures.flatMap((s) => s.problems),
       sha256: result.sha256,
       certificate,
-      sealedByThisInstall: certificate !== null && certificate === (await this.sealCertificate()),
+      sealedByThisInstall: certificate !== null &&
+        (certificate === await this.sealCertificate() || certificate === await this.finalSealCertificate()),
       host: record ? { n: record.n, sealedAt: record.sealedAt } : null,
     };
   }
@@ -1345,9 +1354,18 @@ export class SigningService {
     return certificate.issuer === certificate.subject;
   }
 
-  /** SHA-256 of this install's seal certificate, for the install to publish. */
+  /** SHA-256 of this install's default seal certificate, for the install to publish. */
   async sealCertificate(): Promise<string> {
-    const pem = (await this.sealKey.identity()).certificateChainPem[0]!;
+    return this.certificateFingerprint(this.sealKey);
+  }
+
+  /** SHA-256 of the separate certificate for completed electronic versions, if configured. */
+  async finalSealCertificate(): Promise<string | undefined> {
+    return this.finalSealKey ? this.certificateFingerprint(this.finalSealKey) : undefined;
+  }
+
+  private async certificateFingerprint(key: SealKey): Promise<string> {
+    const pem = (await key.identity()).certificateChainPem[0]!;
     return sha256(new X509Certificate(pem).raw);
   }
 
@@ -1649,7 +1667,10 @@ export class SigningService {
       demo: this.demo,
     });
     const what = frozen.change ? `${frozen.title}, change order ${frozen.change.k}, version ${version.n}` : `${frozen.title}, version ${version.n}`;
-    const sealed = await saveSealedPdf(doc, await this.sealKey.identity(), {
+    const finalKey = this.finalSealKey && !waiting.length && !frozen.form?.signedOnPaper &&
+      (!this.useFinalSeal || await this.useFinalSeal(docId)) ? this.finalSealKey : undefined;
+    const identity = finalKey ? await finalKey.identity({ docId, head: state.head.hash }) : await this.sealKey.identity();
+    const sealed = await saveSealedPdf(doc, identity, {
       name: this.sealedBy,
       reason: waiting.length ? `${what}, signed by ${signer.name}` : `${what}, signed`,
       signingTime: now,
@@ -1672,7 +1693,10 @@ export class SigningService {
       ...(fields ? { fields } : {}),
       ...(several ? { signer: signer.id, proof } : {}),
       ...(frozen.change ? { change: frozen.change.k } : {}),
-    }, now, { seal: { sha256: sha, docId, n: version.n, sealedAt: signedAt }, ...(sig.challenge ? { consume: sig.challenge } : {}) });
+    }, now, {
+      seal: { sha256: sha, docId, n: version.n, sealedAt: signedAt, ...(finalKey ? { final: true } : {}) },
+      ...(sig.challenge ? { consume: sig.challenge } : {}),
+    });
     if (!waiting.length) {
       // Everyone has signed. Telling people is best effort: the link and the
       // sealed PDF are the record, and a failed email never undoes a signature.

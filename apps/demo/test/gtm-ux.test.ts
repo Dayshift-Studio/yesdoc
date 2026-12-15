@@ -10,11 +10,13 @@ import test from "node:test";
 import { fileSealKey, memoryMailer, SigningService, SqliteStore } from "@yesdoc/core";
 
 import { createApp } from "../src/app.ts";
-import { memoryAccounts } from "../src/accounts.ts";
+import { memoryAccounts, sqliteAccounts } from "../src/accounts.ts";
 import { memoryDocIndex } from "../src/docs.ts";
 import { sampleDoc } from "../src/draft-form.ts";
 import { memoryDrafts, sqliteDrafts } from "../src/drafts.ts";
 import { memoryProposals } from "../src/proposals.ts";
+import { joinPilot, PILOT_LIMIT } from "../src/pilot.ts";
+import { memoryWaitingSends } from "../src/sends.ts";
 
 const KEY = "a-long-business-key";
 const home = mkdtempSync(join(tmpdir(), "yesdoc-gtm-ux-"));
@@ -1367,6 +1369,234 @@ test("a pilot signup needs a valid email code, keeps plan interest private and c
   assert.doesNotMatch(await (await get("/pricing")).text(), /jan@example/);
 });
 
+const founderEmail = "owner@example.test";
+const signupTools = ({ base, origin, cookie }: Awaited<ReturnType<typeof start>>) => ({
+  post: (path: string, fields: Record<string, string>, session = "") => fetch(base + path, {
+    method: "POST", redirect: "manual", headers: { origin, cookie: session }, body: new URLSearchParams(fields),
+  }),
+  owner: (path = "/business/pilots") => fetch(base + path, { headers: { cookie } }).then(r => r.text()),
+});
+
+test("the founder can distinguish earlier account holders from pilot members without backfilling any alerts", async t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const accounts = sqliteAccounts(db);
+  const reviewer = { email: "reviewer@example.test", passcode: "demo-review-only" };
+  const createdAt = "2026-11-01T12:00:00Z";
+  for (const [id, email] of Object.entries({ guest: "guest:visitor", review: reviewer.email, prior: "prior@example.test", pilot: "pilot@example.test" })) {
+    await accounts.ensure({ id, email, createdAt });
+  }
+  const app = await start(t, { accounts, reviewer, pilot: true, founderEmail, demo: false });
+  await joinPilot(app.store, "pilot", "business", new Date(createdAt));
+  const { post, owner } = signupTools(app);
+  const report = await owner();
+  assert.match(report, /1 of 25 pilot spots claimed/);
+  assert.equal(report.match(/pilot@example\.test/g)?.length, 1);
+  assert.match(report, /Other recent accounts[^]*prior@example\.test[^]*Pilot not claimed/);
+  assert.doesNotMatch(report, /guest:visitor|reviewer@example\.test|Retry founder alert/);
+  const email = "prior@example.test";
+  await post("/business/signin", { email });
+  const login = await post("/business/signin", { email, code: app.mailer.sent[0]!.subject.slice(0, 6) });
+  assert.equal(login.status, 303);
+  assert.equal(app.mailer.sent.length, 1);
+});
+
+test("only a verified pilot claim sends the founder one private notice with its original spot and interest", async t => {
+  const app = await start(t, { accounts: memoryAccounts(), pilot: true, founderEmail, demo: false });
+  const { post, owner } = signupTools(app);
+  const url = "/pilot?plan=business";
+  const email = "builder@example.test";
+  await post(url, { email });
+  const code = app.mailer.sent[0]!.subject.slice(0, 6);
+  await post(url, { email, code: "no" });
+  assert.equal(app.mailer.sent.length, 1);
+  const joined = await post(url, { email, code });
+  assert.equal(joined.status, 303);
+  const cookie = joined.headers.getSetCookie()[0]!.split(";")[0]!;
+  const client = await fetch(app.base + "/business", { headers: { cookie } }).then(r => r.text());
+  assert.doesNotMatch(client, /owner@example\.test|business\/pilots/);
+  await Promise.all([post("/pilot", { join: "1" }, cookie), post("/pilot?plan=solo", { join: "1" }, cookie)]);
+  assert.equal(app.mailer.sent.length, 2);
+  const notice = app.mailer.sent[1]!;
+  assert.equal(notice.to, founderEmail);
+  assert.equal(notice.timeoutMs, 3000);
+  assert.equal(app.mailer.sent[0]!.timeoutMs, undefined);
+  assert.match(notice.subject, /pilot.*1 of 25/i);
+  assert.doesNotMatch(notice.subject, /@/);
+  assert.match(notice.text, /builder@example\.test/);
+  assert.match(notice.text, /Plan interest.*Business/);
+  assert.match(notice.text, /https:\/\/yesdoc\.test\/business\/pilots/);
+  assert.doesNotMatch(notice.text, /code|\/signin\/|\/d\/|token/i);
+  assert.match(await owner("/business"), /href="\/business\/pilots"/);
+  const report = await owner();
+  assert.match(report, /Pilot spot 1/);
+  assert.match(report, /Alert accepted/);
+  assert.match(report, /Business interest/);
+});
+
+test("founder sees first ordinary accounts separately from waitlist claims, including a link login and a subsequent pilot request", async t => {
+  const app = await start(t, { accounts: memoryAccounts(), pilot: true, founderEmail, demo: false, now: () => new Date("2026-12-15T17:00:00Z") });
+  const { post, owner } = signupTools(app);
+  const email = "tester@example.test";
+  const code = async (address: string) => {
+    await post("/business/signin", { email: address });
+    return post("/business/signin", { email: address, code: app.mailer.sent.at(-1)!.subject.slice(0, 6) });
+  };
+  const notices = () => app.mailer.sent.filter(m => m.to === founderEmail);
+  const login = await code(email);
+  assert.equal(login.status, 303);
+  assert.equal(notices().length, 1);
+  assert.match(notices()[0]!.subject, /new account/i);
+  assert.match(notices()[0]!.text, /tester@example\.test/);
+  assert.equal((await code(email)).status, 303);
+  assert.equal(notices().length, 1, "same clock instant doesn't mean the same account joined twice");
+  await post("/business/signin", { email: "via-link@example.test" });
+  const link = /\/business\/signin\/[A-Za-z0-9_-]{22}/.exec(app.mailer.sent.at(-1)!.text)![0];
+  await fetch(app.base + link);
+  assert.equal(notices().length, 1);
+  assert.equal((await post(link, {})).status, 303);
+  assert.equal(notices().length, 2);
+  assert.match(notices()[1]!.text, /via-link@example\.test/);
+  for (let n = 0; n < PILOT_LIMIT; n++) await joinPilot(app.store, "legacy-" + n, "solo", new Date());
+  const cookie = login.headers.getSetCookie()[0]!.split(";")[0]!;
+  const claim = () => post("/pilot?plan=solo", { join: "1" }, cookie);
+  await Promise.all([claim(), claim()]);
+  assert.equal(notices().length, 3);
+  assert.match(notices()[2]!.subject, /waitlist spot 1/i);
+  assert.match(notices()[2]!.text, /Plan interest.*Solo/);
+  const report = await owner();
+  assert.match(report, /Waitlist spot 1/);
+  assert.match(report, /via-link@example\.test/);
+  assert.doesNotMatch(report, /Pilot spot 1 of 25/);
+  assert.match(report, /href="\/business\/pilots\?page=2"/);
+  assert.match(await owner("/business/pilots?page=2"), /Pilot spot 1 of 25/);
+});
+
+test("an assistant’s sample or unconfirmed send never alerts the founder, and a confirmed sender reveals no agreement details", async t => {
+  const app = await start(t, { accounts: memoryAccounts(), founderEmail, demo: false, openSend: { sends: memoryWaitingSends() } });
+  const send = (document: ReturnType<typeof sampleDoc>) => fetch(app.base + "/api/send", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ document }),
+  });
+  const notices = () => app.mailer.sent.filter(m => m.to === founderEmail);
+  const doc = sampleDoc("2026-12-01");
+  const self = "sample@example.test";
+  assert.equal((await send({ ...doc, from: { ...doc.from, email: self }, signers: doc.signers.map(s => ({ ...s, email: self })) })).status, 201);
+  assert.equal((await send({ ...doc, from: { ...doc.from, email: "sender@example.test" } })).status, 202);
+  const confirm = /\/confirm\/[\w-]{22}/.exec(app.mailer.sent.at(-1)!.text)![0]!;
+  assert.equal((await fetch(app.base + confirm)).status, 200);
+  assert.equal(notices().length, 0);
+  const { post } = signupTools(app);
+  assert.equal((await post(confirm, {})).status, 303);
+  await post(confirm, {});
+  assert.equal(notices().length, 1);
+  assert.match(notices()[0]!.text, /sender@example\.test/);
+  assert.doesNotMatch(notices()[0]!.text, /sample@|Elm Street|Rivera|photography|\/confirm|\/d\//i);
+});
+
+test("a sample becomes one founder alert at first verified sign-in, or one pilot alert if they join the pilot first", async t => {
+  const app = await start(t, { accounts: memoryAccounts(), pilot: true, founderEmail, demo: false, openSend: { sends: memoryWaitingSends() } });
+  const { post, owner } = signupTools(app);
+  const doc = sampleDoc("2026-12-01");
+  const notices = () => app.mailer.sent.filter(m => m.to === founderEmail);
+  const verify = async (email: string, path = "/business/signin") => {
+    await post(path, { email });
+    assert.equal((await post(path, { email, code: app.mailer.sent.at(-1)!.subject.slice(0, 6) })).status, 303);
+  };
+  const email = "trying@example.test";
+  const sample = () => post("/try", { email, document: JSON.stringify(doc) });
+  assert.equal((await sample()).status, 303);
+  assert.equal(notices().length, 0);
+  assert.doesNotMatch(await owner(), /trying@example\.test/);
+  await verify(email);
+  assert.equal(notices().length, 1);
+  assert.match(notices()[0]!.subject, /New account/);
+  assert.match(await owner(), /trying@example\.test/);
+  await sample();
+  await verify(email);
+  assert.equal(notices().length, 1);
+  const second = "pilot-first@example.test";
+  const self = { ...doc, from: { ...doc.from, email: second }, signers: doc.signers.map(s => ({ ...s, email: second })) };
+  const sent = await fetch(app.base + "/api/send", { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ document: self }) });
+  assert.equal(sent.status, 201);
+  await verify(second, "/pilot");
+  await verify(second);
+  assert.equal(notices().length, 2);
+  assert.match(notices()[1]!.subject, /Pilot spot 1/);
+});
+
+for (const waiting of [false, true]) test(`the owner can recover a ${waiting ? "waitlist" : "pilot"} alert even when its initial claim failed`, async t => {
+  const accounts = memoryAccounts();
+  const logs: string[] = [];
+  const app = await start(t, { accounts, pilot: true, founderEmail, demo: false, log: message => logs.push(message) });
+  const { post, owner } = signupTools(app);
+  await accounts.ensure({ id: "legacy", email: "earlier@example.test", createdAt: new Date().toISOString() });
+  await joinPilot(app.store, "legacy", "business", new Date());
+  if (waiting) for (let n = 1; n < PILOT_LIMIT; n++) await joinPilot(app.store, "legacy-" + n, "solo", new Date());
+  const append = app.store.appendEvent.bind(app.store);
+  let down = true;
+  app.store.appendEvent = async (id, line, prev) => {
+    if (down && id.startsWith("host:founder:")) throw Error("Temporary outage");
+    return append(id, line, prev);
+  };
+  const email = "recovery@example.test";
+  await post("/pilot", { email });
+  const joined = await post("/pilot", { email, code: app.mailer.sent[0]!.subject.slice(0, 6) });
+  assert.equal(joined.status, 303);
+  assert.equal(app.mailer.sent.length, 1);
+  assert.ok(logs.includes("yesdoc.delivery.founder_write_failed"));
+  const report = await owner();
+  assert.match(report, /Alert not sent/);
+  const retry = /name="retry" value="([^"]+)"/.exec(report)![1]!;
+  down = false;
+  const submit = (token: string, cookie = app.cookie) => post("/business/pilots", { retry: token }, cookie);
+  assert.equal((await submit("pilot.legacy.missing")).status, 409);
+  assert.notEqual((await submit(retry, joined.headers.getSetCookie()[0]!.split(";")[0]!)).status, 303);
+  assert.equal(app.mailer.sent.length, 1);
+  await Promise.all([submit(retry), submit(retry)]);
+  assert.equal((await submit(retry)).status, 409);
+  assert.equal(app.mailer.sent.length, 2);
+  assert.equal(app.mailer.sent[1]!.to, founderEmail);
+  assert.match(app.mailer.sent[1]!.subject, waiting ? /Waitlist spot 1/ : /Pilot spot 2/);
+  assert.match(await owner(), /Alert accepted/);
+});
+
+test("an unavailable founder inbox never blocks a pilot, and only the owner can retry an unconfirmed alert", async t => {
+  const mailer = memoryMailer();
+  const logs: string[] = [];
+  let refused = true;
+  const app = await start(t, { accounts: memoryAccounts(), pilot: true, founderEmail, demo: false,
+    log: s => logs.push(s), links: { from: "alerts@example.test", mailer: { async send(mail) {
+      await mailer.send(mail);
+      if (refused && mail.to === founderEmail) throw Error("Confidential customer signup " + mail.text);
+    } } },
+  });
+  const { post, owner } = signupTools(app);
+  const email = "owner-of-a-shop@example.test";
+  await post("/pilot", { email });
+  const joined = await post("/pilot", { email, code: mailer.sent[0]!.subject.slice(0, 6) });
+  assert.equal(joined.status, 303);
+  assert.ok(logs.includes("yesdoc.delivery.founder_failed"));
+  assert.doesNotMatch(logs.join(" "), /Confidential|owner-of-a-shop|owner@example/);
+  const session = joined.headers.getSetCookie()[0]!.split(";")[0]!;
+  const report = await owner();
+  assert.doesNotMatch(report, /href="\/business\/usage"/);
+  assert.match(report, /Alert unconfirmed/);
+  const retry = /name="retry" value="([^"]+)"/.exec(report)![1]!;
+  const again = (cookie: string) => post("/business/pilots", { retry }, cookie);
+  refused = false;
+  assert.notEqual((await again(session)).status, 303);
+  assert.equal(mailer.sent.length, 2);
+  assert.ok((await Promise.all([again(app.cookie), again(app.cookie)])).some(r => r.status === 303));
+  await again(app.cookie);
+  assert.equal(mailer.sent.length, 3);
+  assert.equal(mailer.sent[1]!.to, founderEmail);
+  assert.ok(mailer.sent[1]!.idempotencyKey);
+  assert.deepEqual(mailer.sent[2], mailer.sent[1]);
+  assert.match(await owner(), /Alert accepted/);
+  assert.doesNotMatch(await owner(), /name="retry"/);
+});
+
 test("visitors can compare proposed prices and go straight to pilot signup without starting a subscription", async (t) => {
   const { base } = await start(t, { accounts: memoryAccounts(), pilot: true });
   const home = await (await fetch(base + "/")).text();
@@ -1439,3 +1669,29 @@ for (const tooLong of [null, "sender", "signer", "office"] as const) {
     assert.equal(mailer.sent[0]!.replyTo, email("sender"));
   });
 }
+
+test("only the owner sees seal usage, successful operations and the exposed annual budget", async (t) => {
+  let reads = 0;
+  const row = { bytes: 1_500_000, agreements: 9, changes: 1, interim: 4, invoices: 2, receipts: 4, paid: 6 };
+  const { base, origin, mailer, cookie } = await start(t, { accounts: memoryAccounts(), pilot: true,
+    usage: async () => {
+      reads++;
+      return { totals: row, month: row, first: "2026-12-15", term: { start: "2026-12-01", limit: 1000, attempted: 953, returned: 950, errors: 2 } };
+    },
+  });
+  const path = base + "/business/usage";
+  assert.equal((await fetch(path, {redirect: "manual"})).status, 303);
+  const email = "business@example.test";
+  const login = (code?: string) => fetch(base + "/pilot", {method: "POST", redirect: "manual", headers: {origin}, body: new URLSearchParams(code ? {email,code} : {email})});
+  await login();
+  const signed = await login(mailer.sent[0]!.text.match(/\d{6}/)![0]);
+  assert.equal((await fetch(path, { headers: { cookie: signed.headers.getSetCookie()[0]!.split(";")[0]! } })).status, 404);
+  assert.equal(reads, 0);
+  const res = await fetch(path, {headers:{cookie}});
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("cache-control")!, /no-store/);
+  const html = await res.text();
+  for (const phrase of ["953 of 1,000", "950 successful", "1 unresolved", "1.50 MB", "Approved changes", "47 attempts left", "2026-12-15"])
+    assert.ok(html.includes(phrase), phrase);
+  assert.equal(reads, 1);
+});

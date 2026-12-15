@@ -33,13 +33,23 @@ export default defineSchema({
     tries: v.number(),
     usedAt: v.optional(v.number()),
   }).index("by_challenge", ["id"]),
-  seals: defineTable({ sha256: v.string(), docId: v.string(), n: v.number(), sealedAt: v.string() }).index("by_sha", ["sha256"]),
+  seals: defineTable({ sha256: v.string(), docId: v.string(), n: v.number(), sealedAt: v.string(), final: v.optional(v.boolean()) }).index("by_sha", ["sha256"]),
+  usageDays: defineTable({
+    day: v.string(), bytes: v.number(), agreements: v.number(), changes: v.number(), interim: v.number(),
+    invoices: v.number(), receipts: v.number(), paid: v.number(),
+  }).index("by_day", ["day"]),
+  sealTerms: defineTable({ start: v.string(), attempted: v.number(), returned: v.number(), errors: v.number() })
+    .index("by_start", ["start"]),
+  // A successful provider response still holds the revision until the PDF commits.
+  sealReservations: defineTable({ term: v.id("sealTerms"), docId: v.string(), head: v.string(), returned: v.boolean() })
+    .index("by_revision", ["docId", "head"]),
 
   hostDocs: defineTable({ docId: v.string(), createdAt: v.string(), owner: v.string(), delivery: v.optional(v.string()) })
     .index("by_doc", ["docId"])
     .index("by_created", ["createdAt"])
     .index("by_owner", ["owner", "createdAt"]),
   hostAccounts: defineTable({ id: v.string(), email: v.string(), createdAt: v.string(), mergedInto: v.optional(v.string()) })
+    .index("by_created", ["createdAt"])
     .index("by_account", ["id"])
     .index("by_email", ["email"])
     .index("by_merged_into", ["mergedInto"]),

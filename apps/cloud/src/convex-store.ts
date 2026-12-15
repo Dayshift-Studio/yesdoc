@@ -131,6 +131,20 @@ export class ConvexStore implements Store {
     return this.convex.mutation(fns[name] as FunctionReference<"mutation">, { key: this.key, ...args }) as Promise<T>;
   }
 
+  usage() {
+    return this.ask<import("@yesdoc/demo/src/usage.ts").Activity>("usage");
+  }
+
+  reserveSeal(start: string, limit: number | null, revision: { docId: string; head: string }) {
+    return this.tell<{ id: string; attempted: number } | "changed" | null>("reserveSeal", { start, limit, ...revision });
+  }
+  async finishSeal(id: string, success: boolean) {
+    await this.tell("finishSeal", { id, success });
+  }
+  sealTerm(start: string) {
+    return this.ask<{ attempted: number; returned: number; errors: number }>("sealTerm", { start });
+  }
+
   async putVersion(version: StoredVersion) {
     const { docId, n, bytes, fingerprint } = version;
     if ((await this.tell<string>("putVersion", { docId, n, bytes, fingerprint })) === "conflict") throw new VersionConflict(docId, n);
@@ -266,6 +280,7 @@ export class ConvexStore implements Store {
 
   accounts(): Accounts {
     return {
+      recentVerified: limit => this.ask<Account[]>("recentAccounts", { limit }),
       get: async (id) => (await this.ask<Account | null>("getAccount", { id })) ?? undefined,
       ensure: ({ id, email, createdAt }) => this.tell<Account>("ensureAccount", { fresh: { id, email, createdAt } }),
       mergeGuest: (guest, into) => this.tell<boolean>("mergeGuest", { guest, into }),

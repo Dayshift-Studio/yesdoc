@@ -1,6 +1,6 @@
 # Retention and privacy requests
 
-Operator guide · 12 December 2026 · Hosted pilot
+Operator guide · 15 December 2026 · Hosted pilot
 
 Use [Privacy and signer support](privacy-operations.md) for intake, verification and incidents. **Respond within 30 days of receipt.** Track resolution separately. Record the applicable [Privacy](https://yesdoc.app/privacy) and [Terms](https://yesdoc.app/terms) versions. Use the release time and account history to identify the applicable promise. Never infer a new policy from a return visit.
 
@@ -13,6 +13,16 @@ Use [Privacy and signer support](privacy-operations.md) for intake, verification
 ## Private bookkeeping and delivery records
 
 Include the owner’s private tax defaults and history (`host:bookkeeping:` plus SHA-256 of owner ID) in verified access and deletion reviews. Clearing defaults stops prefilling new quotes. Earlier settings remain in that register until handled through the privacy process. The separate `host:invoice:` register uses the same suffix and reserves sequence numbers without document contents. Preserve historical number uniqueness when restoring or reactivating a business. Check signed tax details and completed-copy history (`host:copies:` plus the agreement ID) separately for authorized retention, including failed attempts, manual handoff records and resends. Use the decision matrix below. The app builds CSV and ZIP downloads on request without keeping an additional server-side export. A sender may have retained their own copies.
+
+## Signup alerts and seal usage
+
+Review these records alongside the account and agreement inventories. [Owner tools](launch-checks.md#pilot-operations) show only recent accounts and selected time windows. Older data can remain in the store.
+
+- **Pilot and founder alerts.** The `host:pilot:founding-v1` register holds account ID, interest, time and group. New entries can also record that an alert was requested. Private `host:founder:` logs associate the account ID and signup type with delivery status and time. They can include a pending self-send awaiting verification. These logs omit the email body and address. The founder inbox and mail provider can hold the address, signup time, plan interest and place. Include both locations in verified requests and check for outstanding retries before closure.
+- **Daily counts.** Convex `usageDays` records installation-wide counts of committed copies by purpose, the subset with managed seals and newly stored blob bytes by UTC day. It contains no names, account IDs or agreement IDs. The 30-day and 365-day views do not delete older rows or agreements. The byte count excludes files already present at rollout and does not measure current disk use.
+- **Managed signing.** Convex `sealTerms` stores annual attempt, success and error totals. A `sealReservations` row links a term to a document ID and log head and tracks whether the provider returned a signature. A failed attempt normally clears the reservation. A successful one clears on commit. An interrupted operation can leave a row after its hold expires. Check the provider records and [allowance](launch-checks.md#seal-usage-and-renewal) before resolving it. Include the associated `seals` entry and its optional `final` flag in the signed evidence review. Preserve verification of older files whose records lack this flag.
+
+During recovery, compare these records against the restricted snapshot and reapply suppressions before enabling mail. Never replay notifications or reset usage counters as part of an account removal.
 
 ## Decision matrix
 

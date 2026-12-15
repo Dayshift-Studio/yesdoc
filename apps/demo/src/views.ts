@@ -6,6 +6,7 @@ import { schedulePanel } from "./schedule-view.ts";
 import { billingLimits, stepRefundLimits, pendingSignerAsk, byWords, maskEmail, methodSays, money, paidSays, settledStatus, placeKey, readyToSign, stillToSign, type RecordActor, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Mark, type Obligation, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
 
 import { SAMPLE_PDF_SHA256 } from "./sample-proof.ts";
+import { sealFingerprints, type SealCertificates } from "./legal.ts";
 import { dollars, draftFields, type Fields } from "./draft-form.ts";
 import type { Proposal } from "./proposals.ts";
 import { html, paragraphs, when, type Html } from "./html.ts";
@@ -2463,12 +2464,12 @@ export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSi
   </article>`;
 }
 
-export function checkPage(options: { certificate: string; sealedBy: string; selfMade?: boolean }): Html {
+export function checkPage(options: SealCertificates & { sealedBy: string }): Html {
   return html`<section class="entry-intro">
     <h1>Check a sealed PDF</h1>
     <p>Your browser checks the file for changes. The PDF stays on your device. Only its fingerprint goes to YesDoc.</p>
   </section>
-  <section class="entry-panel" id="check" data-certificate="${options.certificate}" data-sample-sha256="${SAMPLE_PDF_SHA256}">
+  <section class="entry-panel" id="check" data-certificate="${options.certificate}"${options.finalCertificate === undefined ? "" : html` data-final-certificate="${options.finalCertificate}"`} data-sample-sha256="${SAMPLE_PDF_SHA256}">
     <div id="result" aria-live="polite"></div>
     <label class="drop">
       <span class="drop-icon" aria-hidden="true"></span>
@@ -2485,7 +2486,9 @@ export function checkPage(options: { certificate: string; sealedBy: string; self
       <summary>How verification works</summary>
       <p><strong>The PDF seal</strong> tells you if the file changed after sealing. Your browser checks it directly.</p>
       <p><strong>The signing record</strong> shows whether ${options.sealedBy} recorded this exact file. We use the file’s SHA-256 fingerprint to look up its version and seal time without sharing names or contents.</p>
-      <p>Current certificate fingerprint <code class="hash">${options.certificate}</code>. ${options.selfMade ? "This site uses a self-issued certificate. " : ""}Your PDF reader applies its own certificate trust settings. The signing certificate in the PDF explains how signing was confirmed.</p>
+      ${options.finalCertificate === undefined
+        ? html`<p>Current certificate fingerprint <code class="hash">${options.certificate}</code>. ${options.selfMade ? "This site uses a self-issued certificate. " : ""}Your PDF reader applies its own certificate trust settings. The signing certificate in the PDF explains how signing was confirmed.</p>`
+        : html`<p>Your PDF reader applies its own certificate trust settings. The signing certificate in the PDF explains how signing was confirmed.</p>${sealFingerprints(options)}`}
     </details>
   </section>
   <p class="entry-extra"><a href="/trust">What a signed agreement records</a></p>`;

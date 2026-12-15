@@ -123,6 +123,26 @@ test("pricing leads with today's free pilot and keeps proposed subscriptions sep
   assert.doesNotMatch(paused, /free pilot|during the pilot|href="\/pilot|pilot uses individual accounts/i);
 });
 
+test("pricing separates tamper-evident copies for everyone from the planned paid seal on completed agreements", () => {
+  for (const pilot of [true, false]) {
+    const page = sitePage({ ...facts, pilot }, "/pricing");
+    const [today, plans] = page.split('id="planned-prices"');
+    assert.doesNotMatch(today!, /independent.*certificate|organization seal/i);
+    const [free, solo, business] = [...plans!.matchAll(/<article class="plan[^>]*>([^]*?)<\/article>/g)].map(match => match[1]!);
+    assert.match(free!, /3 new agreements a month.*tamper-evident/i);
+    assert.doesNotMatch(free!, /organization seal/i);
+    assert.match(solo!, /Unlimited agreements.*logo and colours.*organization seal/i);
+    assert.match(business!, /Everything in Solo.*Shared templates.*team/);
+    const answer = plans!.match(/<summary>What do both sides keep\?<\/summary>([^]*?)<\/details>/)?.[1];
+    assert.ok(answer);
+    assert.match(answer, /every plan.*tamper-evident/i);
+    assert.match(answer, /Solo and Business.*plan to.*independently issued certificate.*electronic agreements and change orders.*everyone signs/i);
+    assert.match(answer, /organization.*signing record.*each person/i);
+    assert.match(answer, /before paid plans launch.*invoices and receipts use the standard YesDoc seal/i);
+    assert.ok(answer.includes('href="/trust"'));
+  }
+});
+
 test("service businesses can distinguish payment schedules and invoices from payment processing", () => {
   for (const path of ["/", "/contractors", "/agencies", "/photographers", "/pricing"]) {
     const page = sitePage(facts, path);

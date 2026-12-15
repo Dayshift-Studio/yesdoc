@@ -30,6 +30,18 @@ function localTime(value) {
   return node;
 }
 
+function certificateMessage(fingerprint, recorded) {
+  const { certificate, finalCertificate } = root.dataset;
+  if (fingerprint === certificate) return finalCertificate === undefined
+    ? "The seal uses this site’s current certificate."
+    : "The seal uses this site’s current standard certificate.";
+  // An empty attribute means the host could not read the second fingerprint.
+  if (finalCertificate === "") return "The certificate for completed agreements is temporarily unavailable for comparison.";
+  if (finalCertificate && fingerprint === finalCertificate) return "The seal uses this site’s current certificate for completed agreements.";
+  return recorded ? "The seal uses an earlier certificate from this site."
+    : "The seal uses a different certificate. Check the source of this file with the sender.";
+}
+
 // A slower check must never overwrite the result for a more recent file.
 let latest = 0;
 async function check(file, id = ++latest) {
@@ -66,10 +78,7 @@ async function check(file, id = ++latest) {
     }
     if (id !== latest) return;
     if (seal?.certificate) {
-      const ours = seal.certificate.sha256 === root.dataset.certificate;
-      out.push(el("p", {}, ours ? "The seal uses this site’s current certificate."
-        : host?.found ? "The seal uses an earlier certificate from this site."
-        : "The seal uses a different certificate. Check the source of this file with the sender."));
+      out.push(el("p", {}, certificateMessage(seal.certificate.sha256, host?.found)));
       if (seal.signedAt) out.push(el("p", { class: "hint" }, "Time recorded in the seal: ", localTime(seal.signedAt), "."));
     }
     out.push(el("h2", {}, "Signing record"));

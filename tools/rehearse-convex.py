@@ -55,7 +55,7 @@ console.log(JSON.stringify({pilot, waitlist}));
 """
 
 
-def inventory(path):
+def inventory(path, original_tables=None):
     """Compare every table as a multiset, including metadata and blob pieces."""
     rows, files = {}, {}
     pilot = {"pilot": 0, "waitlist": 0}
@@ -70,6 +70,12 @@ def inventory(path):
                 with archive.open(name) as stream:
                     for line in stream:
                         row = json.loads(line)
+                        # A newer schema adds empty tables to the system catalog.
+                        # Keep every original mapping and compare every data row.
+                        if (table == "_tables" and original_tables is not None
+                                and row["name"] not in original_tables
+                                and row["name"] in ("sealTerms", "sealReservations", "usageDays")):
+                            continue
                         normalized = json.dumps(row, sort_keys=True, separators=(",", ":"))
                         digests.append(hashlib.sha256(normalized.encode()).digest())
                         if table == "log" and row["docId"] == "host:pilot:founding-v1":
@@ -183,18 +189,20 @@ def main():
         with tempfile.TemporaryDirectory(prefix="yesdoc-restore-") as directory:
             tmp = Path(directory)
             with deployment(tmp, args.backend) as (cli, env):
+                # Let the snapshot establish its original table numbers first.
+                # Otherwise new tables in a later schema can take older IDs.
+                stage = "importing into the new empty database"
+                cli("import", "--format", "zip", snapshot)
                 stage = "installing the local schema"
                 cli("dev", "--once", "--typecheck", "disable", "--codegen", "disable",
                     "--tail-logs", "disable")
                 stage = "setting the disposable store key"
                 cli("env", "set", "YESDOC_STORE_KEY", data=env["YESDOC_STORE_KEY"].encode())
-                stage = "importing into the new empty database"
-                cli("import", "--format", "zip", snapshot)
                 stage = "exporting the restored deployment"
                 restored = tmp / "restored.zip"
                 cli("export", "--include-file-storage", "--path", restored)
                 stage = "comparing all rows, blobs and stored files"
-                actual, attachments, _, _ = inventory(restored)
+                actual, attachments, _, _ = inventory(restored, rows)
                 if files != attachments or any(rows.get(t, []) != actual.get(t, [])
                                                 for t in rows.keys() | actual.keys()):
                     raise ValueError()

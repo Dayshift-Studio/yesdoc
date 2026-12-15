@@ -26,6 +26,8 @@ export const CODE_TRIES = 5;
 
 export interface Accounts {
   get(id: string): Promise<Account | undefined>;
+  /** Owner roster only. Non-guest accounts can include imports, so never infer pilot admission from this list. */
+  recentVerified?(limit: number): Promise<Account[]>;
   /** The account for this address. If there is none, `fresh` is kept and returned. */
   ensure(fresh: Account): Promise<Account>;
   /** A guest's work now belongs to `into`: from here on the guest speaks for that account. Only a guest not yet merged. */
@@ -53,6 +55,9 @@ export function memoryAccounts(): Accounts {
   const links = new Map<string, SignInLink & { used?: boolean; misses?: number }>();
   return {
     get: async (id) => accounts.get(id),
+    recentVerified: async (limit) => [...accounts.values()].reverse()
+      .filter(row => !row.email.startsWith(GUEST) && !row.mergedInto)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit),
     async grantOwners(account) {
       if (accounts.get(account)?.mergedInto) return [];
       const owners = [account];
@@ -108,11 +113,16 @@ export function sqliteAccounts(db: DatabaseSync): Accounts {
   }
   if (!db.prepare("PRAGMA table_info(host_accounts)").all().some((column) => column.name === "merged_into")) db.exec("ALTER TABLE host_accounts ADD COLUMN merged_into TEXT");
   db.exec("CREATE INDEX IF NOT EXISTS host_accounts_merged_into ON host_accounts(merged_into)");
+  db.exec("CREATE INDEX IF NOT EXISTS host_accounts_created_at ON host_accounts(created_at)");
   const read = (row: Record<string, unknown> | undefined): Account | undefined =>
     row ? { id: String(row.id), email: String(row.email), createdAt: String(row.created_at), ...(row.merged_into ? { mergedInto: String(row.merged_into) } : {}) } : undefined;
   return {
     async get(id) {
       return read(db.prepare("SELECT * FROM host_accounts WHERE id = ?").get(id));
+    },
+    async recentVerified(limit) {
+      return db.prepare("SELECT * FROM host_accounts WHERE merged_into IS NULL AND email NOT GLOB 'guest:*' ORDER BY created_at DESC, rowid DESC LIMIT ?")
+        .all(limit).map(row => read(row)!);
     },
     async grantOwners(account) {
       if (db.prepare("SELECT merged_into FROM host_accounts WHERE id = ?").get(account)?.merged_into) return [];

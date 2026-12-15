@@ -416,6 +416,10 @@ test("a whole document on Convex: sent, answered, signed and sealed", async (t) 
   assert.equal(state.status, "signed");
   assert.equal((await verifyPdf(await service.sealedPdf(docId))).status, "intact");
   assert.equal((await service.audit(docId)).check.ok, true);
+  const { totals } = await store.usage();
+  assert.equal(totals.agreements, 1);
+  assert.equal(totals.paid, 0);
+  assert.ok(totals.bytes > 0);
 });
 
 test("the person's choices about usuals: one record per usual, per business", async () => {
@@ -423,3 +427,111 @@ test("the person's choices about usuals: one record per usual, per business", as
 });
 
 test("a person's desk for their own agent is kept the same way", () => holdsDesk(fresh().desk()));
+
+test("usage counts committed seals by purpose and unique stored bytes, never a replay, listing or download", async () => {
+  const store = fresh();
+  const bytes = new Uint8Array(600_000);
+  const id = await store.putBlob(bytes);
+  await store.putBlob(bytes);
+  await store.getBlob(id);
+  for (const [n, kind] of ["signature", "signed", "signed", "invoice.sent", "step.paid"].entries()) {
+    const docId = "usage-" + n;
+    const line = nextLine(docId, undefined, { kind, data: n === 2 ? { change: 1 } : {} });
+    const seal = { docId, n: 1, sha256: sha(docId), sealedAt: line.at, ...(n === 2 ? { final: true } : {}) };
+    assert.ok(await store.commitEvent(line, { seal }));
+    await assert.rejects(store.commitEvent(line, { seal }), LogConflict);
+  }
+  const { totals } = await store.usage();
+  assert.deepEqual(totals, { bytes: 600_000, agreements: 1, changes: 1, interim: 1, invoices: 1, receipts: 1, paid: 1 });
+});
+
+test("usage roster lists the newest account first and hides guests and merge aliases", async () => {
+  const accounts = fresh().accounts();
+  for (const [i, email] of ["jan@example.test", "deb@example.test", "guest:anon"].entries())
+    await accounts.ensure({ email, id: "a" + i, createdAt: new Date(i * 1000).toISOString() });
+  assert.deepEqual((await accounts.recentVerified!(1)).map(x => x.id), ["a1"]);
+});
+
+test("paid seal allowance is reserved across hosts and counts retries even if no document was committed", async () => {
+  const db = convex(), a = new ConvexStore(db, KEY), b = new ConvexStore(db, KEY);
+  const start = new Date().toISOString().slice(0, 10);
+  const doc = (docId: string) => ({ docId, head: GENESIS });
+  const [first, other] = await Promise.all([a.reserveSeal(start, 1, doc("a")), b.reserveSeal(start, 1, doc("b"))]);
+  assert.equal([first, other].filter(Boolean).length, 1);
+  const slot = (first ?? other)!;
+  assert.notEqual(typeof slot, "string");
+  assert.ok(typeof slot === "object");
+  assert.deepEqual(await b.sealTerm(start), { attempted: 1, returned: 0, errors: 0 });
+  await b.finishSeal(slot.id, true);
+  await b.finishSeal(slot.id, true);
+  assert.equal(await a.reserveSeal(start, 1, doc("c")), null);
+  const second = (await a.reserveSeal(start, null, doc("c")))!;
+  assert.ok(typeof second === "object");
+  await b.finishSeal(second.id, false);
+  assert.deepEqual(await b.sealTerm(start), { attempted: 2, returned: 1, errors: 1 });
+  await assert.rejects(a.reserveSeal("2000-01-01", 1000, doc("d")), /period/);
+  await assert.rejects(new ConvexStore(db, "different-long-key-does-not-match").sealTerm(start), /not open/);
+});
+
+test("paid seal reservations reject overlapping periods, a stale head and a duplicate before commit", async () => {
+  const store = fresh();
+  const start = new Date().toISOString().slice(0, 10);
+  const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  const doc = { docId:"contract", head:GENESIS };
+  const slot = (await store.reserveSeal(start, 1000, doc))!;
+  assert.ok(typeof slot === "object");
+  await store.finishSeal(slot.id, true);
+  await assert.rejects(store.reserveSeal(yesterday, 1000, { ...doc, docId:"other" }), /overlap/i);
+  assert.equal(await store.reserveSeal(start, 1000, doc), "changed");
+  const line = nextLine(doc.docId, undefined, { kind:"signed", data:{} });
+  await store.commitEvent(line, { seal: { sha256:sha("final"), docId:doc.docId, n:1, sealedAt:line.at, final:true } });
+  assert.equal(await store.reserveSeal(start, 1000, doc), "changed");
+  assert.ok(await store.reserveSeal(start, 1000, { ...doc, head:line.hash }));
+  assert.equal((await store.sealTerm(start)).attempted, 2);
+});
+
+test("paid seal meter counts provider operations, including a signing failure, and stops before an automatic upgrade", async () => {
+  const { meterKey } = await import("../src/sealing.ts");
+  const store = fresh(), start = new Date().toISOString().slice(0, 10);
+  const messages: string[] = [];
+  let operations = 0;
+  const key = meterKey({ identity: async () => ({
+    certificateChainPem: ["fake"],
+    sign: async (data: Uint8Array) => {
+      operations++;
+      if (operations === 3) throw new Error("provider timeout");
+      return data;
+    },
+  }) }, store, { start, limit: 5 }, async text => { messages.push(text); });
+  const signer = await key.identity();
+  await assert.rejects(signer.sign!(new Uint8Array()), /revision/);
+  assert.equal((await store.sealTerm(start)).attempted, 0);
+  for (let n = 1; n <= 5; n++) {
+    const call = (await key.identity({ docId:String(n), head:GENESIS })).sign!(new Uint8Array([n]));
+    if (n === 3) await assert.rejects(call, /provider timeout/);
+    else assert.equal((await call)[0], n);
+  }
+  await assert.rejects((await key.identity({ docId:"6", head:GENESIS })).sign!(new Uint8Array()), /try again/i);
+  assert.equal(operations, 5);
+  assert.deepEqual(await store.sealTerm(start), { attempted: 5, returned: 4, errors: 1 });
+  assert.equal(messages.length, 2);
+  assert.match(messages[0]!, /4 of 5/);
+});
+
+test("paid seal eligibility follows the host's actual owner, never pilot interest or a missing owner", async () => {
+  const { sealPolicy } = await import("../src/sealing.ts");
+  const store = fresh(), docs = store.docIndex();
+  await docs.add("first", new Date().toISOString(), "free");
+  await docs.add("second", new Date().toISOString(), "paid");
+  await joinPilot(store, "free", "business", new Date());
+  const env = {YESDOC_FINAL_SEAL_START:"2026-12-01", YESDOC_FINAL_SEAL_LIMIT:"1000", YESDOC_FINAL_SEAL_ACCOUNTS:"paid"};
+  const policy = sealPolicy(env, docs)!;
+  assert.equal(await policy.useFinalSeal("first"), false);
+  assert.equal(await policy.useFinalSeal("second"), true);
+  assert.equal(await policy.useFinalSeal("missing"), false);
+  assert.equal(sealPolicy({}, docs), undefined);
+  assert.equal(sealPolicy({...env, YESDOC_FINAL_SEAL_LIMIT: "60000"}, docs)!.period.limit, 60000);
+  for (const limit of ["oops", "0", "0.5", "-1", "1000USD"])
+    assert.throws(() => sealPolicy({...env, YESDOC_FINAL_SEAL_LIMIT: limit}, docs));
+  assert.throws(() => sealPolicy({...env, YESDOC_FINAL_SEAL_START:"2026-02-30"}, docs));
+});

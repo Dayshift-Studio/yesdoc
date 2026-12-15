@@ -30,7 +30,9 @@ async function openSite(t: import("node:test").TestContext) {
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   t.after(() => server.close());
   const base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+  const counts = { bytes: 2123456789, agreements: 7800, changes: 421, receipts: 255, interim: 270, invoices: 120, paid: 150 };
   const app = createApp({
+    usage: async () => ({ totals: counts, month: counts, first: "2026-12-12" }),
     service, store, publicUrl: base, docs: memoryDocIndex(), businessKey: "pilot-local-only-test",
     pilot: true, accounts: memoryAccounts(), oauth: memoryOAuth(), demo: false, links: { mailer, from },
   });
@@ -46,6 +48,32 @@ async function openSite(t: import("node:test").TestContext) {
 
   return { page, base, fits, mailer };
 }
+
+test("an owner can open the private signup list on a phone and desktop", async t => {
+  const site = await openSite(t);
+  if (!site) return;
+  const { page, base, fits, mailer } = site;
+  const post = (path: string, form: Record<string, string>) => page.request.post(base + path, {
+    form, headers: { origin: base }, maxRedirects: 0,
+  });
+  const email = "subscriptions-for-our-western-canada-construction-team@example.test";
+  await post("/pilot", { email });
+  const joined = await post("/pilot", { email, code: mailer.sent[0]!.subject.slice(0, 6) });
+  assert.equal(joined.status(), 303);
+  assert.equal((await post("/business/signin", { key: "pilot-local-only-test" })).status(), 303);
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(base + "/business");
+    await page.getByRole("link", { name: "Pilot signups" }).click();
+    await page.getByText(email, { exact: true }).waitFor();
+    await fits();
+    await page.getByRole("link", { name: "Seal usage" }).click();
+    await page.getByText("Paid sealing is off.", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("cell", { name: "2.12 GB" }).count(), 2);
+    await fits();
+  }
+  assert.equal(mailer.sent.length, 1);
+});
 
 test("a visitor can verify the sample locally and a modified file never gets the example result", async (t) => {
   const site = await openSite(t);

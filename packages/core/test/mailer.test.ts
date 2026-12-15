@@ -195,6 +195,35 @@ test("Resend gets the email as JSON with the key", async () => {
   });
 });
 
+test("Resend receives an idempotency header only for explicitly keyed mail", async () => {
+  const keys: (string | null)[] = [];
+  const mailer = resendMailer({
+    apiKey: "re_test",
+    fetch: async (_url, init) => {
+      keys.push(new Headers(init!.headers).get("idempotency-key"));
+      assert.ok(!("idempotencyKey" in JSON.parse(String(init!.body))));
+      return new Response('{"id":"1"}');
+    },
+  });
+  await mailer.send(mail);
+  await mailer.send({ ...mail, idempotencyKey: "signup-a" });
+  assert.deepEqual(keys, [null, "signup-a"]);
+});
+
+test("a short Resend timeout for owner notices leaves customer mail unchanged", async t => {
+  const timeout = t.mock.method(AbortSignal, "timeout");
+  const send = async (_url: unknown, init?: RequestInit) => {
+    assert.ok(init?.signal);
+    assert.ok(!("timeoutMs" in JSON.parse(String(init.body))));
+    return new Response('{"id":"1"}');
+  };
+  const mailer = resendMailer({ apiKey: "re_test", fetch: send });
+  await mailer.send({ ...mail, timeoutMs: 3000 });
+  await mailer.send(mail);
+  await resendMailer({ apiKey: "re_test", fetch: send, timeoutMs: 1000 }).send({ ...mail, timeoutMs: 3000 });
+  assert.deepEqual(timeout.mock.calls.map(c => c.arguments[0]), [3000, 15_000, 1000]);
+});
+
 test("Reply-To is sent over SMTP and Resend, and malformed Reply-To fails cleanly", async () => {
   const server = await smtpServer();
   try {

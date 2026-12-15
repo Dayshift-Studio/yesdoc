@@ -27,6 +27,10 @@ export type Mail = {
   subject: string;
   text: string;
   html?: string;
+  /** Reuse when retrying the exact same Resend request. SMTP has no equivalent guarantee. */
+  idempotencyKey?: string;
+  /** Optional shorter Resend deadline for nonessential mail on a user request. */
+  timeoutMs?: number;
   /** Files to attach, such as a sealed PDF. */
   attachments?: { filename: string; content: Uint8Array }[];
 };
@@ -165,7 +169,10 @@ export function resendMailer(options: ResendOptions): Mailer {
       try {
         response = await call(endpoint, {
           method: "POST",
-          headers: { authorization: `Bearer ${options.apiKey}`, "content-type": "application/json" },
+          headers: {
+            authorization: `Bearer ${options.apiKey}`, "content-type": "application/json",
+            ...(mail.idempotencyKey ? { "Idempotency-Key": mail.idempotencyKey } : {}),
+          },
           body: JSON.stringify({
             from: mail.from,
             ...(replyTo ? { reply_to: replyTo } : {}),
@@ -175,7 +182,7 @@ export function resendMailer(options: ResendOptions): Mailer {
             ...(mail.html ? { html: mail.html } : {}),
             ...(mail.attachments?.length ? { attachments: mail.attachments.map((one) => ({ filename: one.filename, content: Buffer.from(one.content).toString("base64") })) } : {}),
           }),
-          signal: AbortSignal.timeout(options.timeoutMs ?? MAIL_TIMEOUT_MS),
+          signal: AbortSignal.timeout(Math.min(options.timeoutMs ?? MAIL_TIMEOUT_MS, mail.timeoutMs ?? Infinity)),
         });
       } catch (error) {
         throw new MailError(`Resend could not be reached: ${(error as Error).message}`, { cause: error });

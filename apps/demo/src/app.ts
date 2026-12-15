@@ -114,7 +114,8 @@ import type { WaitingSends } from "./sends.ts";
 import { guideMd, guidePage, guides, guidesIndex, sitemapXml } from "./guides.ts";
 import { sampleCard, sampleForSelf } from "./home-examples.ts";
 import { publicPages, sitePage } from "./site.ts";
-import { interest, joinPilot, pilotEntries, pilotReport, pilotStart, PILOT_LIMIT } from "./pilot.ts";
+import { accountSignup, interest, joinPilot, notifyFounder, pilotEntries, pilotReport, pilotStart, PILOT_LIMIT, retryFounder } from "./pilot.ts";
+import { usagePage, type Activity } from "./usage.ts";
 import * as views from "./views.ts";
 import { bookkeepingCsv, ExportError, jobIdFor, jobRecordsZip } from "./job-records.ts";
 import { quoteOf, startQuote, tradePage } from "./trade-quote.ts";
@@ -213,6 +214,9 @@ export type AppOptions = {
   supportEmail?: string;
   /** Offer the hosted sender pilot only on an explicitly participating site. */
   pilot?: boolean;
+  /** Private, single recipient for verified signup alerts. Never derived from public support settings. */
+  founderEmail?: string;
+  usage?: () => Promise<Activity>;
   /** One account a directory reviewer signs in to with a passcode, typed where the business key goes. Holds only sample documents. */
   reviewer?: { email: string; passcode: string };
   /** The token OpenAI asks a ChatGPT app's domain to serve at /.well-known/openai-apps-challenge. */
@@ -363,6 +367,10 @@ export function createApp(options: AppOptions) {
   const now = options.now ?? (() => new Date());
   const log = options.log ?? ((message: string) => console.error(message));
   const publicUrl = options.publicUrl.replace(/\/+$/, "");
+  const founderEmail = options.founderEmail?.trim();
+  if (founderEmail && !/^[a-zA-Z0-9._%+-]{1,64}@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(founderEmail))
+    throw Error("Set YESDOC_FOUNDER_EMAIL to one private address.");
+  const alerts = founderEmail && options.links && !options.demo ? { ...options.links, to: founderEmail, publicUrl, now, log } : undefined;
   const connectorUrl = (options.connectorUrl ?? publicUrl).replace(/\/+$/, "");
   const secure = publicUrl.startsWith("https://");
   const payments = options.stripe && stripePayments({
@@ -2785,7 +2793,13 @@ export function createApp(options: AppOptions) {
         if (inProgress.length >= 10) break;
       }
     }
-    show(ctx, 200, { title: "Agreements", side: "business", wide: true, body: views.businessList(rows, broken, waiting, ctx.url.searchParams.get("show") ?? "", { ...buildOptions, drafts: inProgress, usuals: usualsNow.map(usualRow), query }) });
+    const list = views.businessList(rows, broken, waiting, ctx.url.searchParams.get("show") ?? "", { ...buildOptions, drafts: inProgress, usuals: usualsNow.map(usualRow), query });
+    const ownerTools = ctx.account === OWNER && ((options.pilot || alerts) && options.accounts || options.usage)
+      ? html`<p class="hint">Owner tools
+          ${(options.pilot || alerts) && options.accounts ? html` · <a href="/business/pilots">Pilot signups</a>` : ""}
+          ${options.usage ? html` · <a href="/business/usage">Seal usage</a>` : ""}
+        </p>` : "";
+    show(ctx, 200, { title: "Agreements", side: "business", wide: true, body: html`${ownerTools}${list}` });
   }
 
   async function accountPage(ctx: Ctx) {
@@ -4063,6 +4077,15 @@ export function createApp(options: AppOptions) {
     return email && !email.startsWith(GUEST) && email !== normalEmail(options.reviewer?.email ?? "");
   }
 
+  /** Account IDs are allocated atomically by ensure,
+   * so concurrent sign-ins or equal timestamps can't create two alerts. */
+  async function signupAccount(accounts: Accounts, email: string, createdAt: string, via: "sample" | "verified" | "pilot") {
+    const id = randomBytes(16).toString("base64url");
+    const account = await accounts.ensure({ id, email, createdAt });
+    if (alerts && eligible(email)) await accountSignup(store, alerts, account, account.id === id, via);
+    return account;
+  }
+
   async function pilotScreen(ctx: Ctx, status: number, said: { sentTo?: string; error?: string } = {}) {
     const email = ctx.account && ctx.account !== OWNER ? (await options.accounts?.get(ctx.account))?.email : undefined;
     const entries = await pilotEntries(store);
@@ -4074,7 +4097,8 @@ export function createApp(options: AppOptions) {
 
   async function registerPilot(ctx: Ctx, account: string, email: string) {
     if (!eligible(email)) throw new HttpError(403, "Use your own business email to join the pilot.");
-    await joinPilot(store, account, interest(ctx.url), now());
+    const signup = await joinPilot(store, account, interest(ctx.url), now(), Boolean(alerts));
+    if (signup.created && alerts) await notifyFounder(store, alerts, signup, email);
     const start = pilotStart(ctx.url);
     return redirect(ctx, start ? "/pilot?start=" + start : "/pilot", { "Set-Cookie": [sessionCookie(account)["Set-Cookie"], emailCookie(email)] });
   }
@@ -4162,7 +4186,7 @@ export function createApp(options: AppOptions) {
       failedSignIns.push(now().getTime());
       return signInPage(ctx, 400, { sentTo: email, error: "That code isn't right, or it has run out. Check the newest email, or ask for a new code." });
     }
-    const account = await accounts.ensure({ id: randomBytes(16).toString("base64url"), email, createdAt: at });
+    const account = await signupAccount(accounts, email, at, ctx.url.pathname === "/pilot" ? "pilot" : "verified");
     if (account.createdAt === at) await autoBrand(account.id, email);
     if (ctx.url.pathname === "/pilot") return registerPilot(ctx, account.id, email);
     return signedInAs(ctx, account.id, allowing, email);
@@ -4230,9 +4254,9 @@ export function createApp(options: AppOptions) {
     await form(ctx);
     const email = await accounts.useLink(hashOf(token), at);
     if (!email) return gone();
-    const account = await accounts.ensure({ id: randomBytes(16).toString("base64url"), email, createdAt: at });
+    const account = await signupAccount(accounts, email, at, "verified");
     if (account.createdAt === at) await autoBrand(account.id, email);
-    signedInAs(ctx, account.id, false, email);
+    return signedInAs(ctx, account.id, false, email);
   }
 
   // For agents: what this install is, the schema, and a send with no account.
@@ -4278,7 +4302,11 @@ export function createApp(options: AppOptions) {
   /** Makes the document from a send the sender owns, files it under their account, and emails the link. */
   async function deliverOpenSend(sends: WaitingSends, confirmHash: string, input: DocInput, senderEmail: string, how: string): Promise<{ docId: string; mailed: boolean }> {
     const sender = normalEmail(senderEmail);
-    const owner = options.accounts ? (await options.accounts.ensure({ id: randomBytes(16).toString("base64url"), email: sender, createdAt: now().toISOString() })).id : OWNER;
+    // A self-send can create an account before the recipient opens their inbox.
+    // Only confirmed sends to others prove a new sender here.
+    const owner = options.accounts
+      ? (await signupAccount(options.accounts, sender, now().toISOString(), toSelf(input, sender) ? "sample" : "verified")).id
+      : OWNER;
     // A first send already wears the sender's brand, pulled from their email's website.
     if (options.accounts) await autoBrand(owner, sender, 3500);
     // The confirmation secret identifies one agreement across retries and server instances.
@@ -4699,7 +4727,10 @@ export function createApp(options: AppOptions) {
       if (path === "/privacy") return send(ctx, 200, "text/html; charset=utf-8", privacyPage(facts(), { email: options.supportEmail }));
       if (path === "/terms") return send(ctx, 200, "text/html; charset=utf-8", termsPage(facts(), { email: options.supportEmail }));
       if (path === "/support") return send(ctx, 200, "text/html; charset=utf-8", supportPage(facts(), { email: options.supportEmail }));
-      if (path === "/trust") return send(ctx, 200, "text/html; charset=utf-8", trustPage(facts(), { email: options.supportEmail }, { certificate: await service.sealCertificate(), timestamped: service.timestamped, mailed: Boolean(options.links), selfMade: await service.sealCertificateSelfMade() }));
+      if (path === "/trust") return send(ctx, 200, "text/html; charset=utf-8", trustPage(facts(), { email: options.supportEmail }, {
+        certificate: await service.sealCertificate(), finalCertificate: await service.finalSealCertificate().catch(() => null),
+        timestamped: service.timestamped, mailed: Boolean(options.links), selfMade: await service.sealCertificateSelfMade(),
+      }));
       if (path === "/.well-known/openai-apps-challenge" && options.appsChallenge) return send(ctx, 200, "text/plain; charset=utf-8", options.appsChallenge);
       if (path === "/sitemap.xml") return send(ctx, 200, "application/xml; charset=utf-8", sitemapXml(facts(), guides(facts(), examples(today()))), PUBLIC);
       if (path === "/guides") return send(ctx, 200, "text/html; charset=utf-8", guidesIndex(facts(), guides(facts(), examples(today()))));
@@ -4748,7 +4779,10 @@ export function createApp(options: AppOptions) {
           title: "Check a sealed PDF",
           side: "public",
           scripts: ["/static/check.js"],
-          body: views.checkPage({ certificate: await service.sealCertificate(), sealedBy, selfMade: await service.sealCertificateSelfMade() }),
+          body: views.checkPage({
+            certificate: await service.sealCertificate(), finalCertificate: await service.finalSealCertificate().catch(() => null),
+            sealedBy, selfMade: await service.sealCertificateSelfMade(),
+          }),
         });
       if (path === "/check/lookup") {
         const sha = url.searchParams.get("sha256") ?? "";
@@ -4878,6 +4912,8 @@ export function createApp(options: AppOptions) {
         if (method === "GET") return redirect(ctx, "/business/signin", path === "/business" ? {} : { "Set-Cookie": nextCookie(nextOk(headed) ? headed : "") });
         throw new HttpError(403, "Sign in as the business first.");
       }
+      if (path === "/business/usage" && method === "GET" && ctx.account === OWNER && options.usage)
+        return show(ctx, 200, { title: "Seal usage", side: "business", body: usagePage(await options.usage(), Boolean(options.accounts && (alerts || options.pilot))) });
       if (path === "/business/signout" && method === "POST") {
         const cleared = secure
           ? [`${cookieName}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure`, `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure`]
@@ -4886,8 +4922,18 @@ export function createApp(options: AppOptions) {
       }
       // A document of another business is, to this one, not there at all.
       if ((m = at(`/business/d/(${DOC_ID})(?:/.*)?`)) && (await docs.ownerOf(m[1]!)) !== ctx.account) throw new HttpError(404, "There is no such page.");
-      if (path === "/business/pilots" && method === "GET" && options.pilot && options.accounts && ctx.account === OWNER)
-        return show(ctx, 200, { title: "Free pilot", side: "business", body: await pilotReport(store, options.accounts) });
+      if (path === "/business/pilots" && (options.pilot || alerts) && options.accounts && ctx.account === OWNER) {
+        if (method === "POST") {
+          if (!alerts || !fromThisSite(ctx)) throw new HttpError(403, OTHER_SITE);
+          const formFields = await form(ctx);
+          if (formFields.size !== 1 || !await retryFounder(store, options.accounts, alerts, formFields.get("retry") ?? ""))
+            throw new HttpError(409, "Refresh the signup list to check the current alert status.");
+          return redirect(ctx, "/business/pilots");
+        }
+        return show(ctx, 200, { title: "Pilot signups", side: "business", body: await pilotReport(store, options.accounts, {
+          alerts, usageEnabled: !!options.usage, reviewer: options.reviewer?.email, page: Number(ctx.url.searchParams.get("page")),
+        }) });
+      }
       if (path === "/business" && method === "GET") return list(ctx);
       if (payments && method === "POST" && (m = at(`/business/d/(${DOC_ID})/checkout/close`))) {
         if (ctx.account !== OWNER || !stripeForm(ctx)) throw new HttpError(403, "Open the business copy to close checkout.");

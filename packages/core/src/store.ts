@@ -59,6 +59,8 @@ export type SealRecord = {
   n: number;
   /** ISO 8601 time, UTC. */
   sealedAt: string;
+  /** For hosts tracking use of the separate final seal key. Not part of the public log. */
+  final?: boolean;
 };
 
 /** The durable record that must become visible with its audit event. */

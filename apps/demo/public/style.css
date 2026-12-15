@@ -188,6 +188,11 @@ input[type="checkbox"], input[type="radio"] { width: 1.15rem; height: 1.15rem; a
 
 /* The business side */
 table { width: 100%; border-collapse: collapse; }
+.usage { table-layout: fixed; font-variant-numeric: tabular-nums; }
+.usage :is(td,th) { overflow-wrap: anywhere; padding: .7rem .25rem; }
+.usage th:first-child { width: 46%; }
+.usage th[scope=row] { font-size: .93rem; font-weight: 500; color: var(--ink); letter-spacing: normal; text-transform: none; }
+.usage :is(td,th:not(:first-child)) { text-align: right; }
 th, td { text-align: left; padding: .6rem .75rem; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { font-size: .78rem; text-transform: uppercase; letter-spacing: .05em; color: var(--soft); }
 table.list { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; border-collapse: separate; border-spacing: 0; overflow: hidden; }

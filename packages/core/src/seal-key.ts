@@ -12,7 +12,7 @@ import { createSelfSignedSealIdentity, sealIdentityFromPkcs12, type SealIdentity
 
 export interface SealKey {
   /** The key and certificate chain that seal PDFs for this install. */
-  identity(): Promise<SealIdentity>;
+  identity(revision?: { docId: string; head: string }): Promise<SealIdentity>;
 }
 
 /** YESDOC_HOME if set, otherwise ~/.yesdoc. */

@@ -4,8 +4,8 @@
 //
 //   CONVEX_URL             the Convex deployment, e.g. https://happy-otter-123.convex.cloud
 //   YESDOC_STORE_KEY       the same value set on that deployment (24 characters or more)
-//   YESDOC_SEAL_PEM        the seal key and its certificate (make one with make-seal-key.ts), or, for a
-//                          certificate Adobe trusts: YESDOC_SEAL_KMS_KEY (a Cloud KMS key version),
+//   YESDOC_SEAL_PEM        the default seal key and certificate (make one with make-seal-key.ts).
+//   Optional final seals:  YESDOC_FINAL_SEAL_{START,LIMIT,ACCOUNTS}, YESDOC_SEAL_KMS_KEY (a Cloud KMS key version),
 //                          YESDOC_SEAL_CERT_PEM (the chain the authority issued for it) and
 //                          YESDOC_GCP_CREDENTIALS (a service account key, JSON) — see README.md
 //   YESDOC_TIMESTAMP_URL   an RFC 3161 time-stamping service for each seal; default http://ts.ssl.com, "off" for none
@@ -34,6 +34,7 @@ import { plainReadMark, plainReaderFromEnv } from "@yesdoc/demo/src/plain-read.t
 import { stripeGateway } from "@yesdoc/demo/src/stripe-gateway.ts";
 
 import { ConvexStore, oneRequest, type ConvexCalls } from "./convex-store.ts";
+import { meterKey, sealPolicy } from "./sealing.ts";
 
 export class SettingError extends Error {}
 
@@ -89,14 +90,28 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
     throw new SettingError("yesdoc has no way to send one-time codes. Set YESDOC_MAIL_FROM with YESDOC_RESEND_API_KEY or YESDOC_SMTP_URL, or YESDOC_DEMO_SHOW_CODE=1 to try it with codes on screen.");
 
   const store = new ConvexStore(calls ?? convexCalls(need("CONVEX_URL", "Set it to the Convex deployment's address.")), need("YESDOC_STORE_KEY", "Set it to the same value as on the Convex deployment."));
-  const sealKey = sealKeyFrom(env, need);
+  const docs = store.docIndex();
+  const founderEmail = env.VERCEL_ENV === "production" && publicUrl === "https://yesdoc.app"
+    ? env.YESDOC_FOUNDER_EMAIL?.trim() : undefined;
+  const mailer = mailerFromEnv(env);
+  const from = env.YESDOC_MAIL_FROM?.trim();
+  const policy = sealPolicy(env, docs);
+  const kms = env.YESDOC_SEAL_KMS_KEY?.trim(), esigner = env.YESDOC_ESIGNER_USERNAME?.trim();
+  if (kms && esigner) throw new SettingError("Choose only one managed provider for paid final seals.");
+  if (esigner && env.YESDOC_ESIGNER_SANDBOX === "1") throw new SettingError("Sandbox credentials cannot provide paid final seals.");
+  if ((kms || esigner) && !policy) throw new SettingError("Set the final seal policy before using a managed key.");
+  if (policy && (demo || !founderEmail || !mailer || !from || (!kms && !esigner)))
+    throw new SettingError("Paid final sealing requires an explicit managed key, production email and founder alerts.");
+  const sealKey = pemSealKey(need("YESDOC_SEAL_PEM", "Keep an independent default key for standard copies.").replace(/\\n/g, "\n"));
+  const finalSealKey = policy ? meterKey(sealKeyFrom(env, need), store, policy.period, async text => {
+    await mailer!.send({ from: from!, to: founderEmail!, timeoutMs: 3000, subject: "YesDoc · Review paid seal usage",
+      text: text + "\n\nReview provider usage and the approved limit before more agreements are signed. At the limit, paid signing pauses.\n\n" + publicUrl + "/business/usage" });
+  }) : undefined;
   const timestamp = env.YESDOC_TIMESTAMP_URL?.trim() || DEFAULT_TIMESTAMP_URL;
   const timestampUrl = timestamp === "off" ? undefined : timestamp;
   const sealedBy = env.YESDOC_SEALED_BY?.trim() || `the yesdoc install at ${new URL(publicUrl).host}`;
   const reads = store.plainReads();
-  const service: SigningService = new SigningService({ store, sealKey, sender, demo, sealedBy, verifyUrl: `${publicUrl}/check`, timestampUrl, decide: decideFromEnv(env), plainRead: plainReadMark(reads, store, () => service) });
-  const mailer = mailerFromEnv(env);
-  const from = env.YESDOC_MAIL_FROM?.trim();
+  const service: SigningService = new SigningService({ store, sealKey, finalSealKey, useFinalSeal: policy?.useFinalSeal, sender, demo, sealedBy, verifyUrl: `${publicUrl}/check`, timestampUrl, decide: decideFromEnv(env), plainRead: plainReadMark(reads, store, () => service) });
   const reviewer = reviewerFrom(env.YESDOC_REVIEWER, businessKey);
   const app = createApp({
     ...(stripe ? { stripe } : {}),
@@ -106,7 +121,12 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
     appsChallenge: env.YESDOC_OPENAI_CHALLENGE?.trim() || undefined,
     service,
     store,
-    docs: store.docIndex(),
+    docs,
+    founderEmail,
+    usage: async () => ({
+      ...await store.usage(),
+      term: policy ? { ...policy.period, ...await store.sealTerm(policy.period.start) } : undefined,
+    }),
     businessKey,
     connectorKey,
     apiKeys: apiKeysFrom(env.YESDOC_API_KEYS),

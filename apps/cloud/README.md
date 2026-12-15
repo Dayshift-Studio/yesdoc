@@ -4,7 +4,7 @@ The demo host (`apps/demo`) with nothing kept on the machine it runs on:
 
 - **Convex** keeps everything: versions, the log, sealed PDFs, one-time codes, and the host's lists (documents, proposals, accounts and sign-in links, sends waiting for their sender, notes a reader's assistant left). `convex/schema.ts` is the tables and `convex/store.ts` the functions. `src/convex-store.ts` is the core's `Store` on top of them.
 - **Vercel** runs the same app as `apps/demo`, as one function that takes every request. `build.ts` bundles it, with the pages' files read in, into Vercel's Build Output.
-- **The seal key** is a secret setting instead of a file.
+- **The standard seal key** and its certificate live in a secret setting. Eligible final copies can use a separate managed key.
 
 ## Settings
 
@@ -16,18 +16,42 @@ On Vercel:
 | --- | --- |
 | `CONVEX_URL` | The Convex deployment, e.g. `https://happy-otter-123.convex.cloud`. |
 | `YESDOC_STORE_KEY` | The same value as on the Convex deployment. |
-| `YESDOC_SEAL_PEM` | The seal key and its certificate. Make one with `node --no-warnings apps/cloud/make-seal-key.ts`. Not needed once the KMS settings below are set. |
-| `YESDOC_SEAL_KMS_KEY`, `YESDOC_SEAL_CERT_PEM`, `YESDOC_GCP_CREDENTIALS` | The Cloud KMS key version, the certificate chain issued for it and the service account's JSON key. |
-| `YESDOC_ESIGNER_USERNAME`, `YESDOC_ESIGNER_PASSWORD`, `YESDOC_ESIGNER_CLIENT_ID`, `YESDOC_ESIGNER_CLIENT_SECRET` | SSL.com eSigner takes precedence over KMS. Optional settings include `YESDOC_ESIGNER_CREDENTIAL_ID`, `YESDOC_ESIGNER_TOTP_SECRET` and `YESDOC_ESIGNER_SANDBOX=1`. |
-| `YESDOC_TIMESTAMP_URL` | The time-stamping service for each seal. Default `http://ts.ssl.com`; `off` for none. |
+| `YESDOC_SEAL_PEM` | Required in both modes. Keep the existing standard private key and matching certificate together. For a new installation generate the pair once with `node --no-warnings apps/cloud/make-seal-key.ts` and protect the output. |
+| `YESDOC_TIMESTAMP_URL` | Timestamp service for each seal. Defaults to `http://ts.ssl.com`. Use `off` for none. |
 | `YESDOC_PUBLIC_URL` | Public origin for this installation. Use your own domain for a separate deployment. Dayshift Studio operates `https://yesdoc.app`. |
 | `YESDOC_SUPPORT_EMAIL` | Public support and privacy contact. Check the address displayed on `/support` and test the inbox before launch. |
+| `YESDOC_FOUNDER_EMAIL` | One private recipient for signup and allowance alerts. The cloud app accepts it only on the hosted production origin with `VERCEL_ENV=production`. The support address is never a fallback. Leave unset for previews. |
 | `YESDOC_PILOT` | On `https://yesdoc.app` the pilot requires accounts and email delivery. Set to `off` and redeploy to pause registration. See [pilot operations](../../docs/launch-checks.md#pilot-operations) for effects on the roster and monitoring. |
 | `YESDOC_BUSINESS_KEY` | What the business types to sign in. 12 characters or more. |
-| `YESDOC_MAIL_FROM`, `YESDOC_RESEND_API_KEY` | The mailer, as in the main README. |
+| `YESDOC_MAIL_FROM`, `YESDOC_RESEND_API_KEY` or `YESDOC_SMTP_URL` | Set the sender and one mail transport. If both transports are present, select `resend` or `smtp` with `YESDOC_MAIL`. |
 | `YESDOC_OPEN_SEND=1`, `YESDOC_ACCOUNTS=1`, `YESDOC_CONNECTOR_KEY`, `YESDOC_SEALED_BY`, `YESDOC_TRUST_PROXY=1` | As in the main README. Set `YESDOC_TRUST_PROXY=1` on Vercel. |
 
+## Owner tools
+
+Sign in with the installation's business key. Open **Pilot signups** at `/business/pilots` to distinguish pilot places, waitlist entries and other recent accounts. Enable accounts and mail for signup alerts. The roster shows whether the mailer accepted an alert. Verify inbox delivery separately. See [pilot operations](../../docs/launch-checks.md#pilot-operations) for retries and pausing registration.
+
+**Seal usage** at `/business/usage` shows committed copies and unique new blob bytes over 30 and 365 UTC days. It works with paid sealing off. Measurement starts when the new Convex functions are deployed. For total database usage, including historical records and indexes, check the Convex dashboard.
+
 ## Signing certificates and reader trust
+
+**Standard mode** uses `YESDOC_SEAL_PEM` for every copy. Leave all final seal and managed provider settings unset. The pilot and plan selection grant no paid entitlement.
+
+**Managed final seals** require the standard pair, production mail, founder alerts, all three settings below and exactly one managed provider. Only the last electronic signature on an eligible agreement or change order requests a managed seal. Interim signatures, signed-on-paper records, invoices, receipts and other accounts keep the standard seal. A certificate can identify the sealing organization. The signing record describes each person's actions.
+
+| Setting | Value |
+| --- | --- |
+| `YESDOC_FINAL_SEAL_START` | Provider term start in UTC as `YYYY-MM-DD`. Keep it fixed for the whole year, including deployments and key rotations. |
+| `YESDOC_FINAL_SEAL_LIMIT` | Annual attempt allowance across this installation. Use the positive whole number of attempts authorized by the provider agreement. Only use `unlimited` if contracted. |
+| `YESDOC_FINAL_SEAL_ACCOUNTS` | Comma-separated owner account IDs without spaces. Use `*` only when every identified owner is eligible. Never enter email addresses or signer IDs. |
+
+Choose one provider and keep credentials in the deployment secret manager.
+
+- **Cloud KMS** requires `YESDOC_SEAL_KMS_KEY`, `YESDOC_SEAL_CERT_PEM` and `YESDOC_GCP_CREDENTIALS`. Supply a key version, the issued chain with the signing certificate first and the service account JSON.
+- **SSL.com eSigner** requires `YESDOC_ESIGNER_USERNAME`, `YESDOC_ESIGNER_PASSWORD`, `YESDOC_ESIGNER_CLIENT_ID` and `YESDOC_ESIGNER_CLIENT_SECRET`. Pin the authorized credential with `YESDOC_ESIGNER_CREDENTIAL_ID` and configure `YESDOC_ESIGNER_TOTP_SECRET` if required by its signing policy. Keep `YESDOC_ESIGNER_SANDBOX` unset.
+
+The cloud host rejects both providers configured together, eSigner sandbox mode, a managed key without a final seal policy, or a policy without its required settings. Migrate a legacy installation explicitly before promotion. Preserve the old signing evidence, verify both fingerprints and confirm which accounts qualify. Never remove a managed setting to get past a startup failure.
+
+Each managed attempt reserves capacity before signing, including attempts that time out or fail to produce a saved copy. An exhausted or expired allowance blocks affected signatures. Renew on the provider's schedule without overlapping terms. Reconcile [usage and provider errors](../../docs/launch-checks.md#seal-usage-and-renewal) before retrying.
 
 An intact PDF can show an unknown issuer in Acrobat when the installation uses its own certificate. Verify certificate eligibility, issuer trust and key storage requirements with the provider before switching. Test the complete chain in the readers your clients use.
 
@@ -42,7 +66,7 @@ An intact PDF can show an unknown issuer in Acrobat when the installation uses i
    ```
 3. **A service account** that may only sign with it: create one, grant it `roles/cloudkms.signerVerifier` on that key (and `roles/cloudkms.publicKeyViewer`), and download a JSON key for it.
 4. **The request and the attestation.** `node --no-warnings apps/cloud/make-seal-csr.ts "Registered Name" CA Alberta City > seal.csr` with `YESDOC_SEAL_KMS_KEY` and `YESDOC_GCP_CREDENTIALS` set. Download the key version's attestation from the console (Key version, Actions, Verify attestation, Download attestation bundle). Send both to SSL.com.
-5. **Install** what SSL.com issues: put the chain (your certificate first, then the intermediates) in `YESDOC_SEAL_CERT_PEM`, the key version name (`projects/…/cryptoKeyVersions/1`) in `YESDOC_SEAL_KMS_KEY`, and the JSON key in `YESDOC_GCP_CREDENTIALS`. Deploy, sign one agreement, and open the PDF in Acrobat: the signature panel should say the signature is valid and name the organization.
+5. **Verify the issued chain** against the selected key version. Use the complete managed configuration above. Validate a fictional PDF with the approved credential in an isolated provider rehearsal before enabling any accounts.
 
 ### SSL.com eSigner
 
@@ -51,7 +75,7 @@ SSL.com can hold the signing key in its own HSM. Confirm the signing plan, prici
 1. **Order** the OV Document Signing certificate with "Enable eSigner cloud signing" ticked, and finish SSL.com's validation.
 2. **Confirm the signing policy.** Verify the approved authentication method for unattended signing with the certificate administrator. Keep account protections in place and store any required signing credentials in the deployment secret manager.
 3. **Register an application** for the eSigner CSC API in the account (SSL.com's guide: "register application esigner csc api"). It gives a client id and secret.
-4. **Validate in isolation.** The eSigner username takes precedence over KMS and the local PEM. Configure the complete set of eSigner settings together on a test deployment. Use a fictional agreement and isolated mail delivery. Check the issuer, timestamp and PDF in Acrobat and on that installation's `/check` page. Verify an older sealed sample as well. Record the expected fingerprint before a production switch.
+4. **Validate in isolation.** Exercise the provider adapter separately with a fictional agreement and an approved test credential. Keep production credentials out of previews. Check the issuer, timestamp and PDF in Acrobat and on `/check`. Verify an older sealed sample as well. Record the expected fingerprint before a production switch.
 
 Keep previous sealed PDFs and their signing records intact. The current certificate fingerprint on `/check` may differ from the one on an older file. A matching signing record and the file's seal can still be checked independently of the PDF reader's issuer trust.
 
@@ -64,7 +88,7 @@ cd apps/cloud
 npx convex deploy                         # makes the tables and functions
 npx convex env set YESDOC_STORE_KEY ...   # on the production deployment
 vercel link                               # link the project once from apps/cloud
-vercel env add ...                        # each setting above, for Production
+vercel env add ...                        # required settings for the selected mode
 npm run build                             # writes .vercel/output
 cd ../.. && npm run check:build
 cd apps/cloud && vercel deploy --prebuilt --prod

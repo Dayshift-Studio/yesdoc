@@ -232,7 +232,22 @@ export function supportPage(facts: SiteFacts, contact: Contact): string {
 }
 
 /** Describes the signing evidence available from this install. */
-export function trustPage(facts: SiteFacts, contact: Contact, seal: { certificate: string; timestamped: boolean; mailed: boolean; selfMade: boolean }): string {
+export type SealCertificates = {
+  certificate: string;
+  selfMade?: boolean;
+  /** Absent on a single-key site. Null means the additional certificate could not be read. */
+  finalCertificate?: string | null;
+};
+
+/** Both public pages explain the same distinction between a seal and a person's signature. */
+export function sealFingerprints(seal: SealCertificates): Html {
+  return html`<p><strong>Completed agreements.</strong> Eligible agreements and change orders use a separate certificate once everyone signs electronically.</p>
+    <p>${seal.finalCertificate ? html`SHA-256 <code class="hash">${seal.finalCertificate}</code>` : "This certificate’s fingerprint is temporarily unavailable."}</p>
+    <p><strong>Standard seal.</strong> YesDoc uses this ${seal.selfMade ? "self-issued certificate" : "certificate"} for invoices and receipts, records of paper signatures and all other copies.${seal.selfMade ? " Your PDF reader may report an unknown issuer even when the file is intact." : ""}</p>
+    <p>SHA-256 <code class="hash">${seal.certificate}</code></p>`;
+}
+
+export function trustPage(facts: SiteFacts, contact: Contact, seal: SealCertificates & { timestamped: boolean; mailed: boolean }): string {
   const hosted = facts.publicUrl === "https://yesdoc.app" && !facts.demo;
   return page(
     facts,
@@ -276,10 +291,12 @@ export function trustPage(facts: SiteFacts, contact: Contact, seal: { certificat
     <section class="help-questions" id="verification">
       <h2>How can I check my PDF?</h2>
       <p>Choose your file in the <a href="/check">PDF checker</a>. Your PDF stays in your browser. An intact seal means the file hasn’t changed since sealing. The checker sends only the file’s SHA-256 fingerprint to look up its version and sealing time.</p>
-      <p>${seal.selfMade ? "YesDoc uses a self-issued certificate on this site. Your PDF reader may report an unknown issuer even when the file is intact." : "Your PDF reader applies its own certificate trust settings."}</p>
+      <p>${seal.finalCertificate === undefined && seal.selfMade ? "YesDoc uses a self-issued certificate on this site. Your PDF reader may report an unknown issuer even when the file is intact." : "Your PDF reader applies its own certificate trust settings."}</p>
       <details>
-        <summary>Certificate fingerprint and sealing time</summary>
-        <p>The SHA-256 fingerprint of this site’s current seal certificate is <code class="hash">${seal.certificate}</code></p>
+        <summary>${seal.finalCertificate === undefined ? "Certificate fingerprint" : "Certificate fingerprints"} and sealing time</summary>
+        ${seal.finalCertificate === undefined
+          ? html`<p>The SHA-256 fingerprint of this site’s current seal certificate is <code class="hash">${seal.certificate}</code></p>`
+          : sealFingerprints(seal)}
         <p>${seal.timestamped
           ? "YesDoc requests an independent timestamp when sealing a PDF. If that request fails, the PDF is still sealed and YesDoc records the signing time from its own clock."
           : "YesDoc records the signing time from its own clock."}</p>
@@ -297,6 +314,6 @@ export function trustPage(facts: SiteFacts, contact: Contact, seal: { certificat
 
     <h2>Questions about a signing record</h2>
     <p>Read the <a href="/privacy">privacy policy</a> or contact ${write(facts, contact)}. Leave out agreement links, verification codes and attachments.</p>`,
-    "2026-12-13",
+    seal.finalCertificate === undefined ? "2026-12-13" : "2026-12-15",
   );
 }

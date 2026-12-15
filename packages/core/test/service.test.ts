@@ -16,7 +16,7 @@ import { sha256 } from "../src/canonical.ts";
 import { CODE_TRIES, CODE_TTL_MS, CODES_PER_VERSION, demoFromEnv, maskEmail, type CodeMessage } from "../src/codes.ts";
 import { fileSealKey } from "../src/seal-key.ts";
 import { nextSays, standingSays } from "../src/obligations.ts";
-import { SigningService, YesdocError, type DocInput, type DraftInput } from "../src/service.ts";
+import { SigningService, YesdocError, type DocInput, type DraftInput, type ServiceOptions } from "../src/service.ts";
 import { SqliteStore } from "../src/store-sqlite.ts";
 import { GENESIS, LogConflict, type Store } from "../src/store.ts";
 import { appendLog } from "../src/log.ts";
@@ -44,18 +44,21 @@ const draft: DraftInput = {
 
 const mark = [[[10, 10], [200, 120], [400, 40]]];
 
-// One key for the whole file: making a 3072-bit key takes a moment.
+// Share the keys across tests: making a 3072-bit key takes a moment.
 const home = mkdtempSync(join(tmpdir(), "yesdoc-service-"));
 test.after(() => rmSync(home, { recursive: true, force: true }));
 const sealKey = fileSealKey({ dir: join(home, "key") });
+const finalSealKey = fileSealKey({ dir: join(home, "final-key"), commonName: "Completed agreements" });
 
-function setup(options: { demo?: boolean; store?: Store; clock?: { t: number } } = {}) {
+function setup(options: Pick<ServiceOptions, "demo" | "finalSealKey" | "useFinalSeal"> & { store?: Store; clock?: { t: number } } = {}) {
   const store = options.store ?? new SqliteStore(":memory:");
   const sent: CodeMessage[] = [];
   const clock = options.clock ?? { t: Date.parse("2026-12-01T18:00:00Z") };
   const service = new SigningService({
     store,
     sealKey,
+    finalSealKey: options.finalSealKey,
+    useFinalSeal: options.useFinalSeal,
     sender: options.demo ? undefined : { send: async (m) => void sent.push(m) },
     demo: options.demo,
     sealedBy: "the test install",
@@ -66,6 +69,7 @@ function setup(options: { demo?: boolean; store?: Store; clock?: { t: number } }
 }
 
 const fails = (code: string) => (error: unknown) => error instanceof YesdocError && error.code === code;
+const unexpectedCheck = async () => assert.fail("This PDF should not require a final seal decision");
 
 async function text(pdf: Uint8Array) {
   const dir = mkdtempSync(join(tmpdir(), "yesdoc-text-"));
@@ -91,7 +95,7 @@ async function pdfsig(pdf: Uint8Array) {
 }
 
 test("a remembered signer must review the current frozen version, even if only the choices changed", async () => {
-  const { service } = setup();
+  const { service } = setup({ useFinalSeal: unexpectedCheck });
   const { docId } = await service.create(draft);
   const reviewed = await service.freeze(docId, 1);
   const current = await service.freeze(docId, 1, { on: { pan: true } });
@@ -102,6 +106,45 @@ test("a remembered signer must review the current frozen version, even if only t
   await assert.rejects(service.signConfirmed(docId, { ...signature, n: reviewed.n }), fails("superseded"));
   assert.equal((await service.state(docId)).version?.signatures.length, 0);
   assert.equal((await service.signConfirmed(docId, { ...signature, n: current.n })).n, current.n);
+});
+
+test("a final seal decision belongs to one document and an unavailable decision never downgrades it", async () => {
+  const store = new SqliteStore(":memory:");
+  const finalCopies: string[] = [];
+  const commit = store.commitEvent.bind(store);
+  store.commitEvent = async (line, record) => {
+    const saved = await commit(line, record);
+    if (saved && "seal" in record && record.seal.final) finalCopies.push(record.seal.sha256);
+    return saved;
+  };
+  let eligible: string | undefined;
+  const { service, lastCode } = setup({
+    store,
+    finalSealKey,
+    useFinalSeal: async (id) => {
+      if (!eligible) throw new Error("eligibility unavailable");
+      return id === eligible;
+    },
+  });
+  const { docId } = await service.create(draft);
+  await service.freeze(docId, 1);
+  const { challengeId } = await service.requestCode(docId, 1);
+  const input = { challengeId, code: lastCode(), typedName: "Sam Rivera", mark, agree: true };
+  await assert.rejects(service.sign(docId, input), /eligibility unavailable/);
+  assert.equal((await service.state(docId)).status, "frozen");
+  eligible = docId;
+  await service.sign(docId, input);
+  const approved = await service.check(await service.sealedPdf(docId));
+  assert.equal(approved.certificate, await service.finalSealCertificate());
+  assert.equal("final" in (await service.audit(docId)).lines.at(-1)!.data, false);
+  const other = await service.create(draft);
+  await service.freeze(other.docId, 1);
+  const code = await service.requestCode(other.docId, 1);
+  await service.sign(other.docId, { ...input, challengeId: code.challengeId, code: lastCode() });
+  const regular = await service.check(await service.sealedPdf(other.docId));
+  assert.equal(regular.certificate, await service.sealCertificate());
+  assert.equal(regular.seal, "intact");
+  assert.deepEqual(finalCopies, [approved.sha256]);
 });
 
 test("send, revise, freeze, sign, seal and check, end to end", async (t) => {
@@ -379,7 +422,7 @@ test("a seal index failure rolls back the signature, invoice or payment that nee
 });
 
 test("after signing, a change is a change order: the signed version stands until the change is signed", async () => {
-  const { service, lastCode } = setup();
+  const { service, lastCode, store } = setup({ finalSealKey });
   const signIt = async (docId: string, n: number) => {
     const request = await service.requestCode(docId, n);
     return service.sign(docId, { challengeId: request.challengeId, code: lastCode(), typedName: "Sam Rivera", mark, agree: true });
@@ -447,7 +490,22 @@ test("after signing, a change is a change order: the signed version stands until
   assert.equal(sha256(await service.sealedPdf(docId, 1)), first.sealed);
   await assert.rejects(service.sealedPdf(docId, 3), fails("not_found"));
   const sealed = await service.sealedPdf(docId);
-  assert.equal((await service.check(sealed)).seal, "intact");
+  for (const n of [1, 2]) {
+    const copy = await service.sealedPdf(docId, n);
+    const checked = await service.check(copy);
+    assert.equal(checked.seal, "intact");
+    assert.equal(checked.certificate, await service.finalSealCertificate());
+    assert.equal(checked.sealedByThisInstall, true);
+    assert.equal(checked.host?.n, n);
+  }
+  // Removing the final key never rewrites a signed copy or loses its record.
+  const restarted = setup({ store }).service;
+  assert.equal(await restarted.finalSealCertificate(), undefined);
+  const old = await restarted.check(await restarted.sealedPdf(docId, 1));
+  assert.equal(old.sha256, first.sealed);
+  assert.equal(old.seal, "intact");
+  assert.equal(old.sealedByThisInstall, false);
+  assert.equal(old.host?.n, 1);
   // Nothing is drawn on the pages the signer was shown: only the signature page carries its footer.
   const footed = (await text(sealed)).split("\f").filter((pageText) => pageText.includes("signature page · page"));
   assert.equal(footed.length, 1);
@@ -637,12 +695,14 @@ test("a receipt after a signed price cut distinguishes the old invoice from the 
 });
 
 test("a signed document is invoiced and paid on the same log, each as its own sealed PDF", async () => {
-  const { service, lastCode } = setup();
+  let signing = true;
+  const { service, lastCode } = setup({ finalSealKey, useFinalSeal: async () => signing || unexpectedCheck() });
   const { docId } = await service.create(draft, "First estimate");
   await assert.rejects(service.invoice(docId, { amountCents: 1000 }), fails("not_signed"));
   await service.freeze(docId, 1, { group: { heater: "tankless" } });
   const request = await service.requestCode(docId, 1);
   const signed = await service.sign(docId, { challengeId: request.challengeId, code: lastCode(), typedName: "Sam Rivera", mark, agree: true });
+  signing = false;
   const total = (await service.version(docId, 1)).totalCents;
   assert.equal(total, 365400);
 
@@ -663,6 +723,7 @@ test("a signed document is invoiced and paid on the same log, each as its own se
   assert.match(await pdfsig(invoicePdf), /Signature Validation: Signature is Valid\./);
   const checked = await service.check(invoicePdf);
   assert.equal(checked.seal, "intact");
+  assert.equal(checked.certificate, await service.sealCertificate());
   assert.equal(checked.sealedByThisInstall, true);
   assert.equal(checked.host?.n, 1);
 
@@ -681,7 +742,14 @@ test("a signed document is invoiced and paid on the same log, each as its own se
   const rest = await service.recordPayment(docId, 1);
   assert.deepEqual([rest.p, rest.owingCents], [2, 0]);
   await assert.rejects(service.recordPayment(docId, 1), fails("paid"));
-  const receipt = await text(await service.statementPdf(docId, "receipt", 2));
+  const receiptPdf = await service.statementPdf(docId, "receipt", 2);
+  const payment = await service.check(receiptPdf);
+  assert.equal(payment.seal, "intact");
+  assert.equal(payment.certificate, await service.sealCertificate());
+  assert.notEqual(payment.certificate, await service.finalSealCertificate());
+  assert.equal(payment.sealedByThisInstall, true);
+  assert.equal(payment.host?.n, 1);
+  const receipt = await text(receiptPdf);
   for (const words of ["Receipt for invoice 1", "Payment received", "$600.00", "Still owing on invoice 1", "$0.00"])
     assert.ok(receipt.includes(words), `the receipt is missing "${words}"`);
   assert.match(await pdfsig(await service.statementPdf(docId, "receipt", 1)), /Signature Validation: Signature is Valid\./);
@@ -1458,8 +1526,9 @@ test("money belongs to a step: recorded e-Transfers, partial payments, money hel
   assert.equal((await service.audit(docId)).check.ok, true);
 });
 
-test("two signers sign the same version, each with a code to their own address", async () => {
-  const { service, sent, lastCode } = setup();
+test("two signers use their own codes and only the last signature gets the final seal", async () => {
+  let finishing = false;
+  const { service, sent, lastCode, store } = setup({ finalSealKey, useFinalSeal: async () => finishing || unexpectedCheck() });
   const both = { ...draft, signers: [{ id: "buyer1", name: "Sam Rivera", email: "sam@example.com" }, { id: "buyer2", name: "Alex Rivera", email: "alex@example.com" }] };
   const { docId } = await service.create(both);
   await service.freeze(docId, 1, { on: { pan: true } });
@@ -1479,11 +1548,15 @@ test("two signers sign the same version, each with a code to their own address",
   assert.equal(state.signed, undefined);
   await assert.rejects(service.freeze(docId, 1, {}), fails("signing_started"));
   await assert.rejects(service.requestCode(docId, 1, "buyer2"), fails("already_signed"));
-  const partly = await service.check(await PDFDocument.load(await service.versionPdf(docId, 1)).then(() => (service as unknown as { store: Store }).store.getBlob(one.sealed)).then((bytes) => bytes!));
+  const partialPdf = await store.getBlob(one.sealed);
+  assert.ok(partialPdf);
+  const partly = await service.check(partialPdf);
   assert.equal(partly.seal, "intact");
-  assert.match(await text((await (service as unknown as { store: Store }).store.getBlob(one.sealed))!), /Still to sign\s+Sam Rivera/);
+  assert.equal(partly.certificate, await service.sealCertificate());
+  assert.match(await text(partialPdf), /Still to sign\s+Sam Rivera/);
 
   // The second signer finishes it.
+  finishing = true;
   const second = await service.requestCode(docId, 1, "buyer1");
   assert.equal(sent.at(-1)!.to, "sam@example.com");
   const done = await service.sign(docId, { challengeId: second.challengeId, code: lastCode(), typedName: "Sam Rivera", mark, agree: true });
@@ -1495,7 +1568,10 @@ test("two signers sign the same version, each with a code to their own address",
   assert.match(words, /Alex Rivera[\s\S]*Sam Rivera/);
   assert.match(words, /A code sent to a•••@example\.com[\s\S]*A code sent to s•••@example\.com/);
   assert.doesNotMatch(words, /Still to sign/);
-  assert.equal((await service.check(await service.sealedPdf(docId))).seal, "intact");
+  const completed = await service.check(await service.sealedPdf(docId));
+  assert.equal(completed.seal, "intact");
+  assert.notEqual(completed.certificate, partly.certificate);
+  assert.equal(completed.certificate, await service.finalSealCertificate());
   const { lines } = await service.audit(docId);
   assert.deepEqual(lines.map((l) => l.kind), ["sent", "frozen", "code.sent", "signature", "code.sent", "signed"]);
 });
@@ -1587,8 +1663,8 @@ test("a form is signed on its own pages: each signer's marks at their places, th
   assert.match(words.split("\f")[1]!, /Pat Olson · signed with yesdoc/);
 });
 
-test("a fillable form signs and seals cleanly, with its filled-in fields kept", async () => {
-  const { service, lastCode } = setup();
+test("a signer keeps filled-in fields and the final seal on their own uploaded PDF", async () => {
+  const { service, lastCode } = setup({ finalSealKey });
   const { fillableForm } = await import("./form-fixture.ts");
   const up = await service.upload(await fillableForm());
   const spot = (name: string) => {
@@ -1598,7 +1674,7 @@ test("a fillable form signs and seals cleanly, with its filled-in fields kept", 
   const { docId } = await service.create({
     yesdoc: 1,
     title: "Purchase contract",
-    from: { name: "Northwind Realty" },
+    from: { name: "Sam Rivera", email: "sam@example.com" },
     to: { name: "Sam Rivera" },
     date: "2026-12-02",
     currency: "CAD",
@@ -1610,7 +1686,9 @@ test("a fillable form signs and seals cleanly, with its filled-in fields kept", 
   const request = await service.requestCode(docId, 1);
   await service.sign(docId, { challengeId: request.challengeId, code: lastCode(), typedName: "Sam Rivera", mark, agree: true });
   const sealed = await service.sealedPdf(docId);
-  assert.equal((await service.check(sealed)).seal, "intact");
+  const checked = await service.check(sealed);
+  assert.equal(checked.seal, "intact");
+  assert.equal(checked.certificate, await service.finalSealCertificate());
   const words = await text(sealed);
   assert.match(words, /\$450,000\.00/);
   assert.match(words, /Sam Rivera · signed with yesdoc/);
@@ -1843,7 +1921,7 @@ test("editUploadPages reorders or drops unwanted pages from an uploaded PDF form
 });
 
 test("an agreement signed in ink, in person, is recorded and sealed, and nobody signs it at the link", async () => {
-  const { service, sent, clock } = setup();
+  const { service, sent, clock } = setup({ finalSealKey, useFinalSeal: unexpectedCheck });
   const { sampleForm } = await import("./form-fixture.ts");
   const up = await service.upload(await sampleForm());
   const doc: DocInput = {
@@ -1878,7 +1956,9 @@ test("an agreement signed in ink, in person, is recorded and sealed, and nobody 
   await assert.rejects(service.freeze(docId, 1, {}), fails("signed"));
 
   const sealed = await service.sealedPdf(docId);
-  assert.equal((await service.check(sealed)).seal, "intact");
+  const checked = await service.check(sealed);
+  assert.equal(checked.seal, "intact");
+  assert.equal(checked.certificate, await service.sealCertificate());
   assert.equal((await PDFDocument.load(sealed)).getPageCount(), 3);
   const words = (await text(sealed)).replace(/\s+/g, " ");
   assert.match(words, /commission of 7%/, "the signed pages are kept as they were");

@@ -88,3 +88,30 @@ test("Only the business key holder sees setup in an explicitly enabled demo", as
     server.off("request", handler);
   }
 });
+
+test("production founder notices require a private recipient and never turn on in a Vercel preview", () => {
+  const base = { YESDOC_STRIPE_SANDBOX: "0", YESDOC_DEMO_SHOW_CODE: "0", YESDOC_ACCOUNTS:"1",
+    YESDOC_RESEND_API_KEY:"re_example", YESDOC_MAIL_FROM:"sign@example.test", YESDOC_FOUNDER_EMAIL:"two@example.test,other@example.test" };
+  assert.throws(() => app({ ...base, VERCEL_ENV:"production", YESDOC_PUBLIC_URL:"https://yesdoc.app" }), /FOUNDER_EMAIL/);
+  assert.doesNotThrow(() => app({ ...base, ...preview }));
+});
+
+test("a paid certificate requires an explicit plan, a separate base key and a real signing path", () => {
+  const base = { YESDOC_STRIPE_SANDBOX: "0", YESDOC_FINAL_SEAL_ACCOUNTS:"paid", YESDOC_FINAL_SEAL_START:"2026-12-10", YESDOC_FINAL_SEAL_LIMIT:"1000" };
+  assert.throws(() => app(base), /final seal/i);
+  assert.throws(() => app({ ...base, YESDOC_ESIGNER_USERNAME:"fixture" }), /final seal/i);
+});
+
+test("production cannot silently skip managed signing, mix providers or commission sandbox credentials", () => {
+  const hosted = {
+    YESDOC_STRIPE_SANDBOX:"0", YESDOC_DEMO_SHOW_CODE:"0", VERCEL_ENV:"production", YESDOC_PUBLIC_URL:"https://yesdoc.app",
+    YESDOC_FOUNDER_EMAIL:"owner@example.test", YESDOC_MAIL_FROM:"sender@example.test", YESDOC_RESEND_API_KEY:fake(),
+    YESDOC_ESIGNER_USERNAME:"fixture", YESDOC_ESIGNER_PASSWORD:fake(), YESDOC_ESIGNER_CLIENT_ID:fake(), YESDOC_ESIGNER_CLIENT_SECRET:fake(),
+  };
+  assert.throws(() => app(hosted), /final seal/i);
+  const complete = { ...hosted, YESDOC_FINAL_SEAL_ACCOUNTS:"paid", YESDOC_FINAL_SEAL_START:"2026-12-10", YESDOC_FINAL_SEAL_LIMIT:"1000" };
+  assert.throws(() => app({ ...complete, YESDOC_ESIGNER_SANDBOX:"1" }), /sandbox/i);
+  assert.throws(() => app({ ...complete, YESDOC_SEAL_KMS_KEY:"second" }), /one managed/i);
+  assert.throws(() => app({ ...complete, YESDOC_SEAL_PEM:undefined }), /YESDOC_SEAL_PEM/);
+  assert.doesNotThrow(() => app(complete));
+});

@@ -90,6 +90,7 @@ const app = createApp({
   docs: sqliteDocIndex(store.db),
   businessKey,
   supportEmail: env.YESDOC_SUPPORT_EMAIL?.trim() || undefined,
+  founderEmail: env.YESDOC_FOUNDER_EMAIL?.trim() || undefined,
   accounts: env.YESDOC_ACCOUNTS === "1" ? sqliteAccounts(store.db) : undefined,
   connectorKey,
   apiKeys: apiKeysFrom(env.YESDOC_API_KEYS),

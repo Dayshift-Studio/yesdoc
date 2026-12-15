@@ -267,7 +267,7 @@ function waysToStart() {
   </section>`;
 }
 
-function signingQuestions(demo: boolean) {
+function signingQuestions(demo: boolean, pricing = false) {
   return html`<details><summary>Does my client need an account?</summary>
       <p>No. Anyone with the link can read the agreement. Each signer reviews the terms, agrees and signs in their browser.</p>
       <p>${demo ? "This demo shows the code on screen." : "Signers can confirm their email with a one-time code. If they choose Remember me, the same browser can recognize them for 30 days without another code."}</p>
@@ -280,7 +280,10 @@ function signingQuestions(demo: boolean) {
       <p>Set a payment schedule with the deposit and balance due dates. For signed work without a priced schedule, you can issue invoices against the agreed total. <a href="/trust#payments">See what a receipt confirms</a>.</p>
     </details>
     <details><summary>What do both sides keep?</summary>
-      <p>Each signed version has a downloadable, sealed PDF with a signing certificate. <a href="/trust">See what the signing record contains</a>.</p>
+      ${pricing ? html`<p>On every plan, both sides can download a tamper-evident PDF of each signed version and <a href="/check">check it with YesDoc</a>.</p>
+      <p>For Solo and Business, we plan to use an independently issued certificate to seal electronic agreements and change orders once everyone signs. Compatible PDF readers can then verify the organization behind the seal. The <a href="/trust">signing record</a> shows how each person signed.</p>
+      <p>We’ll publish the number of organization seals included before paid plans launch. Interim copies, invoices and receipts use the standard YesDoc seal.</p>`
+        : html`<p>Each signed version has a downloadable, sealed PDF with a signing certificate. <a href="/trust">See what the signing record contains</a>.</p>`}
     </details>`;
 }
 
@@ -289,9 +292,14 @@ const plans = [
     name: "Free",
     price: 0,
     audience: "For occasional jobs",
-    features: ["3 new agreements a month", "Client choices and signatures", "A sealed PDF of each signed version"],
+    features: ["3 new agreements a month", "Client choices and signatures", "Tamper-evident signed PDFs"],
   },
-  { name: "Solo", price: 19, audience: "For independent businesses", features: ["Unlimited agreements", "Your logo and colours", "AI drafting"] },
+  {
+    name: "Solo",
+    price: 19,
+    audience: "For independent businesses",
+    features: ["Unlimited agreements", "Your logo and colours", "AI drafting", "Organization seal on final agreements"],
+  },
   {
     name: "Business",
     price: 49,
@@ -337,7 +345,7 @@ function pricingPage({ pilot, demo }: SiteFacts) {
         <p>The pilot uses individual accounts. Shared templates and team records are planned for Business.</p>
       </details>` : ""}
       <details><summary>What counts as one agreement?</summary><p>Under the proposed plans, a new agreement counts once when you send it. Two signers, a revised price and a change order on the same link still count as one agreement.</p></details>
-      ${signingQuestions(demo)}
+      ${signingQuestions(demo, true)}
     </div>
   </section>`;
 }
