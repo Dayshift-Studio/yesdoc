@@ -174,3 +174,18 @@ test("withdrawing a time request requires fresh business approval for that exact
   assert.equal(calls, 1);
   assert.match(result.content[0].text, /stop watching/i);
 });
+
+test("a host with a cached tool list can discover signing and time approvals through get_schema", async () => {
+  const { tool } = await setup({ scheduling: { enable: unused, offer: unused, cancel: unused }, localPdfUpload: unused });
+  const reply = await tool("get_schema");
+  const workflows = reply.structuredContent.workflows;
+  assert.equal(workflows.guide, "https://yesdoc.test/agents.md");
+  assert.match(workflows.signMyPdf, /selfSign.*localSha256/);
+  assert.match(workflows.signMyPdf, /https:\/\/yesdoc.test\/business\/upload\?self=1/);
+  assert.match(workflows.timeRequests, /enable_schedule.*offer_schedule.*get_document/);
+  assert.match(workflows.discovery, /refresh/i);
+  assert.ok(reply.content[0].text.indexOf("enable_schedule") < reply.content[0].text.indexOf('"schema"'));
+  const offline = await setup();
+  const generic = (await offline.tool("get_schema")).structuredContent.workflows;
+  assert.ok(!generic.signMyPdf && !generic.timeRequests);
+});

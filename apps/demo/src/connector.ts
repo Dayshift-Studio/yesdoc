@@ -1437,7 +1437,19 @@ export function createConnector(options: ConnectorOptions) {
       }
       case "get_schema": {
         const sample = sampleDoc(now().toISOString().slice(0, 10));
-        const about = { schema, parts: PARTS, sample, notes: ["Leave `id` out: the server sets it.", "Money is in whole cents.", "Ids are short, and used once across parts and lines.", "List everyone who must sign in `signers`, each with their own email: each gets a one-time code there and signs the same version. The first to sign settles the answers."] };
+        // Even clients with a cached tool list can use the original schema
+        // call. Put the short guide before the long document definition.
+        const workflows = {
+          guide: publicUrl + "/agents.md",
+          discovery: "Check your available tools and arguments first. If a capability is missing, refresh the YesDoc connection or use the web fallback. Never claim an action you cannot perform.",
+          ...(options.localPdfUpload || options.selfSignUrl ? {
+            signMyPdf: "For your own unsigned PDF, use upload_form with selfSign: true and an authorized attachment." +
+              (options.localPdfUpload ? " For private local transfer, see localSha256 in the guide." : "") +
+              " The person reviews and signs in YesDoc. Use an existing signing invitation if there is one. Otherwise the direct upload is " + publicUrl + "/business/upload?self=1",
+          } : {}),
+          ...(options.scheduling ? { timeRequests: SCHEDULE_INSTRUCTIONS } : {}),
+        };
+        const about = { workflows, schema, parts: PARTS, sample, notes: ["Leave `id` out: the server sets it.", "Money is in whole cents.", "Ids are short, and used once across parts and lines.", "List everyone who must sign in `signers`, each with their own email: each gets a one-time code there and signs the same version. The first to sign settles the answers."] };
         return said(JSON.stringify(about, null, 2), about);
       }
       case "check_document": {
