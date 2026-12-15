@@ -12,7 +12,7 @@
   "dependencies": {
     "@yesdoc/core": "0.1.0",
     "@yesdoc/demo": "0.1.0",
-    "convex": "1.51.0"
+    "convex": "1.51.2"
   },
   "devDependencies": {
     "@types/node": "22.19.1",
