@@ -10,6 +10,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { PDFDocument, rgb } from "pdf-lib";
 
 import { fileSealKey, freezeDoc, memoryMailer, mailCodeSender, sampleListingPdf, sha256, SigningService, SqliteStore, stampForm, type DocInput } from "@yesdoc/core";
 
@@ -77,6 +78,183 @@ async function formStudio(t: TestContext) {
   return { base, page, mailer, sends: () => sends };
 }
 
+// The sender and the customer share each baseline in a two-column invoice.
+// Reading in plain text order would put the wrong address into the invitation.
+async function invoiceUpload(signature = true, logo = false) {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([612, 792]);
+  page.drawRectangle({ x: 44, y: 761, width: 515, height: 6, color: rgb(0.12, 0.42, 0.26) });
+  if (logo) {
+    const { encodePng } = await import("@yesdoc/core");
+    const pixels = Buffer.alloc(48 * 16 * 4, Buffer.from([23, 91, 83, 255]));
+    page.drawImage(await doc.embedPng(encodePng(48, 16, pixels)), { x: 188, y: 722, width: 96, height: 32 });
+  }
+  const write = (text: string, x: number, y: number, size = 12) => page.drawText(text, { x, y, size });
+  write("INVOICE", 44, 730, 22);
+  write("Invoice #", 390, 730);
+  write("INV-847", 486, 730);
+  write("FROM", 44, 650);
+  write("BILL TO", 322, 650);
+  write("Larch Electric Ltd.", 44, 630);
+  write("Annette Paul", 322, 630);
+  write("billing@example.com", 44, 612);
+  write("annette@example.org", 322, 612);
+  write("Description", 44, 550);
+  write("Amount", 490, 550);
+  write("Service call", 44, 525);
+  write("$180.00", 490, 525);
+  write("GST (5%)", 355, 490);
+  write("$9.00", 490, 490);
+  write("Total CAD", 355, 465);
+  write("$189.00", 490, 465);
+  if (signature) write("Signature: ___________________________", 44, 410);
+  return { name: "export_82953.pdf", mimeType: "application/pdf", buffer: Buffer.from(await doc.save()) };
+}
+
+test("Form Studio requires approval of the exact embedded logo before sharing it with a proposal", async t => {
+  const studio = await formStudio(t);
+  if (!studio) return;
+  const { page, base, mailer } = studio;
+  await page.locator('[data-upload] input[type=file]').setInputFiles(await invoiceUpload(false, true));
+  await page.getByRole("button", { name: /Upload and find signature spots/ }).click();
+  await page.getByRole("button", { name: "Create a YesDoc" }).click();
+  await page.getByRole("button", { name: "Use as signer" }).click();
+  const branding = page.getByLabel(/Use this PDF.s branding/);
+  await branding.check();
+  const review = page.getByRole("button", { name: "Review YesDoc" });
+  const url = base + "/business/upload/approval";
+  const [response] = await Promise.all([page.waitForResponse(url), review.click()]);
+  assert.equal(response.status(), 422);
+  assert.match(response.headers()["cache-control"], /no-store/);
+  const { logo } = await response.json();
+  const image = page.getByRole("img", { name: "Image found in your PDF" });
+  assert.equal(await image.getAttribute("src"), logo.src);
+  assert.match(logo.src, /^data:image\/png;base64,/);
+  assert.equal(sha256(Buffer.from(logo.src.split(",")[1], "base64")), logo.sha);
+  const wrong = await page.request.post(url, {
+    headers: { origin: base }, data: { ...response.request().postDataJSON(), approvedLogo: "0".repeat(64) },
+  });
+  assert.equal(wrong.status(), 422);
+  const confirm = page.getByLabel("Use this image as my logo");
+  assert.equal(await confirm.isChecked(), false);
+  await confirm.check();
+  await branding.uncheck();
+  assert.ok(await confirm.isHidden());
+  await branding.check();
+  assert.equal(await confirm.isChecked(), false);
+  await confirm.check();
+  await review.click();
+  await page.waitForURL(/\/business\/proposed\/web-[\w-]{22}$/);
+  const brand = (await page.locator('link[href^="/brand/"]').getAttribute("href")).replace(/\.css$/, "");
+  const published = await page.request.get(base + brand + "/logo");
+  assert.equal(sha256(await published.body()), logo.sha);
+  assert.equal((await page.request.get(base + brand + "/choice/1")).status(), 404);
+  assert.equal(mailer.sent.length, 0);
+});
+
+test("Form Studio reads a two-column invoice and asks who signs before using a billing contact", async (t) => {
+  const studio = await formStudio(t);
+  if (!studio) return;
+  const { page, mailer, sends } = studio;
+  await page.locator('[data-upload] input[type=file]').setInputFiles(await invoiceUpload());
+  await page.getByRole("button", { name: /Upload and find signature spots/ }).click();
+  await page.locator(".fe-sheet canvas").first().waitFor();
+  const title = page.getByLabel("Title", { exact: true });
+  await page.locator(".fe-contact").waitFor();
+  assert.equal(await title.inputValue(), "Invoice #INV-847");
+  assert.equal(await page.getByLabel("Your business", { exact: true }).inputValue(), "Larch Electric Ltd.");
+  const name = page.getByLabel("Signer 1 full name");
+  const email = page.getByLabel("Signer 1 email");
+  assert.equal(await name.inputValue(), "");
+  assert.equal(await email.inputValue(), "");
+  const suggestion = page.locator(".fe-contact");
+  assert.match(await suggestion.innerText(), /Annette Paul/);
+  assert.doesNotMatch(await suggestion.innerText(), /billing@example/);
+  await suggestion.getByRole("button", { name: "Use as signer" }).click();
+  assert.equal(await name.inputValue(), "Annette Paul");
+  assert.equal(await email.inputValue(), "annette@example.org");
+  assert.equal(await page.getByLabel(/Copy others when signed/).inputValue(), "");
+  await page.getByRole("button", { name: "Review and send" }).click();
+  const dialog = page.getByRole("dialog", { name: "Review before sending" });
+  assert.match(await dialog.innerText(), /annette@example.org/);
+  assert.equal(sends(), 0);
+  assert.equal(mailer.sent.length, 0);
+  await dialog.getByRole("button", { name: "Send for signing" }).click();
+  await page.waitForURL(/\/business\/d\/[\w-]{22}/);
+  assert.deepEqual(mailer.sent.map((mail) => mail.to), ["annette@example.org"]);
+});
+
+test("Form Studio respects manual corrections while the invoice text is loading", async (t) => {
+  const studio = await formStudio(t);
+  if (!studio) return;
+  const { page, mailer } = studio;
+  let resume!: () => void;
+  const pause = new Promise<void>(resolve => { resume = resolve; });
+  await page.route("**/static/pdf-details.js", async (route: any) => { await pause; await route.continue(); });
+  await page.locator('[data-upload] input[type=file]').setInputFiles(await invoiceUpload());
+  await page.getByRole("button", { name: /Upload and find signature spots/ }).click();
+  const title = page.getByLabel("Title", { exact: true });
+  const signer = page.getByLabel("Signer 1 full name");
+  try {
+    await title.fill("Service authorization");
+    await signer.fill("A different signer");
+  } finally { resume(); }
+  await page.getByRole("button", { name: "Create a YesDoc", exact: true }).waitFor();
+  assert.equal(await title.inputValue(), "Service authorization");
+  assert.equal(await signer.inputValue(), "A different signer");
+  assert.equal(await page.locator(".fe-contact").isVisible(), false);
+  assert.equal(await page.getByLabel("Signer 1 email").inputValue(), "");
+  assert.equal(mailer.sent.length, 0);
+});
+
+test("an invoice without a signature line becomes a branded editable YesDoc, never a second bill", async (t) => {
+  const studio = await formStudio(t);
+  if (!studio) return;
+  const { page, base, mailer, sends } = studio;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('[data-upload] input[type=file]').setInputFiles(await invoiceUpload(false));
+  await page.getByRole("button", { name: /Upload and find signature spots/ }).click();
+  const convert = page.getByRole("button", { name: "Create a YesDoc", exact: true });
+  await convert.click();
+  await page.getByRole("button", { name: "Use as signer" }).click();
+  assert.equal(await page.getByLabel("Description 1").inputValue(), "Service call");
+  assert.equal(await page.getByLabel("Unit price 1").inputValue(), "180.00");
+  assert.match(await page.locator(".fe-native-total").innerText(), /189\.00/);
+  await page.getByLabel("Description 1").fill("Service call and inspection");
+  await page.getByRole("button", { name: "Sign this PDF" }).click();
+  assert.equal(await page.locator(".fe-place.placed").count(), 0);
+  await convert.click();
+  assert.equal(await page.getByLabel("Description 1").inputValue(), "Service call and inspection");
+  assert.equal(await page.getByLabel("Signer 1 email").inputValue(), "annette@example.org");
+  await page.getByLabel(/Use this PDF.s branding/).check();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+  await page.getByRole("button", { name: "Review YesDoc" }).click();
+  await page.waitForURL(/\/business\/proposed\/web-[\w-]{22}$/);
+  assert.equal(sends(), 0);
+  assert.equal(mailer.sent.length, 0);
+  const preview = page.locator("article.preview");
+  assert.match(await preview.innerText(), /Service call and inspection/);
+  assert.match(await preview.innerText(), /189\.00/);
+  assert.match(await preview.innerText(), /\(CAD\)/);
+  assert.match(await preview.innerText(), /GST \(5%\)/);
+  const style = await page.locator('link[href^="/brand/"]').getAttribute("href");
+  assert.match(style, /^\/brand\/[a-f0-9]{64}\.css/);
+  await page.getByRole("button", { name: "Send to the client" }).click();
+  await page.waitForURL(/\/business\/d\/[\w-]{22}/);
+  assert.deepEqual(mailer.sent.map(m => m.to), ["annette@example.org"]);
+  const signer = await page.context().browser().newPage();
+  try {
+    await signer.goto(page.url().replace("/business/d/", "/d/").split("?")[0]);
+    assert.equal(await signer.locator('link[href^="/brand/"]').getAttribute("href"), style);
+    assert.match(await signer.locator("body").innerText(), /Service call and inspection/);
+    assert.equal(await signer.locator('a[href*="/form.pdf"]').count(), 0);
+  } finally {
+    await signer.close();
+  }
+  await page.goto(base + "/business/upload");
+  assert.equal(await page.locator("[data-form-studio]").getAttribute("data-sender-name"), "");
+});
+
 test("Form Studio restores the correct filename and PDF after undoing a same-client swap", async (t) => {
   const studio = await formStudio(t);
   if (!studio) return;
@@ -111,7 +289,8 @@ test("Form Studio confirms unassigned spots before sending and reuses only the l
   if (!studio) return;
   const { page, mailer, sends } = studio;
   await page.getByRole("button", { name: "Try a sample listing agreement" }).click();
-  await page.getByLabel("From (your name or brokerage)").fill("Sample Realty");
+  await page.getByLabel("Your business", { exact: true }).fill("Sample Realty");
+  await page.getByText("Note and expiry", { exact: true }).click();
   await page.getByLabel(/Short note for signers/).fill("Pat and Jo, please check the listing price.");
   await page.getByLabel("Signer 1 full name").fill("Pat Olson");
   await page.getByLabel("Signer 1 email").fill("pat@example.com");
@@ -627,6 +806,88 @@ test("in a browser, the page draws the agreement, asks the host for new totals o
   assert.equal(sign.searchParams.get("field.venue"), "A new venue");
   assert.equal(sign.searchParams.get("on.extra-hours"), "1");
   assert.equal(sign.searchParams.get("qty.extra-hours"), "2");
+
+  // A quantity the server has not priced must never carry the old price into signing.
+  await app.getByRole("radio", { name: "Linen" }).check();
+  await app.locator("#root:not(.busy)").waitFor();
+  await app.getByRole("checkbox", { name: /read the cancellation/ }).check();
+  const quantity = app.getByLabel("Quantity for Extra hours");
+  const signHere = app.getByRole("button", { name: "Sign here" });
+  const handoff = app.getByRole("button", { name: "Open the page instead" });
+  assert.ok(await signHere.isEnabled());
+  for (const value of ["", "5", "2.5"]) {
+    await quantity.fill(value);
+    await quantity.blur();
+    assert.ok(await signHere.isDisabled());
+    assert.ok(await handoff.isDisabled());
+    assert.equal(await quantity.getAttribute("aria-invalid"), "true");
+    assert.match(await app.getByRole("alert").innerText(), /whole number from 1 to 4/);
+    assert.match(await app.locator(".foot").innerText(), /last valid amounts/);
+  }
+  // An unrelated answer refresh must not silently reset the invalid field.
+  await app.getByRole("radio", { name: "Leather" }).check();
+  await app.locator("#root:not(.busy)").waitFor();
+  assert.equal(await quantity.inputValue(), "2.5");
+  assert.ok(await signHere.isDisabled());
+  await page.evaluate(() => {
+    const host = window as any;
+    const call = host.callTool;
+    host.callTool = (...args: unknown[]) => new Promise(resolve => { host.resume = () => resolve(call(...args)); });
+  });
+  await quantity.fill("3");
+  await quantity.blur();
+  await page.waitForFunction(() => Boolean((window as any).resume));
+  assert.ok(await signHere.isDisabled());
+  assert.ok(await handoff.isDisabled());
+  await page.evaluate(() => (window as any).resume());
+  await app.locator(".totals .total").filter({ hasText: "$4,000.00" }).waitFor();
+  assert.ok(await signHere.isEnabled());
+  assert.equal(await app.getByRole("alert").count(), 0);
+  await handoff.click();
+  await page.waitForFunction(() => (window as any).opened.length === 2);
+  assert.equal(new URL(await page.evaluate(() => (window as any).opened[1])).searchParams.get("qty.extra-hours"), "3");
+});
+
+test("a sender can preview quantities on comparison cards without changing the client's agreement", async t => {
+  let chromium;
+  try {
+    const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
+    ({ chromium } = found.default ?? found);
+  } catch (error) {
+    if (process.env.PLAYWRIGHT_MODULE) throw error;
+    return t.skip("no browser here");
+  }
+  const { base, send, tool } = await start(t);
+  const doc = booking();
+  const coverage = doc.parts.find(part => part.kind === "lines")!;
+  coverage.items[1]!.qtyRange = { min: 1, max: 3 };
+  const link = base + "/d/" + await send(doc);
+  const sender = async (name: string, args: unknown) => {
+    const response = await fetch(base + "/mcp", {
+      method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + CONNECTOR_KEY },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+    });
+    return (await response.json() as any).result;
+  };
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 360, height: 740 } });
+  page.setDefaultTimeout(4000);
+  await page.exposeFunction("callTool", sender);
+  await page.evaluate((toolOutput: unknown) => {
+    (window as any).openai = { toolOutput, callTool: (window as any).callTool };
+  }, (await sender("try_answers", { link })).structuredContent);
+  await page.setContent(AGREEMENT_HTML);
+  assert.equal(await page.locator(".card").count(), 2);
+  assert.match(await page.locator(".head").innerText(), /Client preview/);
+  const qty = page.getByLabel(/Quantity for Full day/);
+  assert.equal(await qty.count(), 1);
+  await qty.fill("2");
+  await qty.blur();
+  await page.locator(".totals .total").filter({ hasText: "$7,600.00" }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Sign here" }).count(), 0);
+  assert.equal(await page.getByRole("checkbox", { name: /read the cancellation/ }).count(), 0);
+  assert.equal((await tool("try_answers", { link })).structuredContent.view.totals.at(-1).value, "$3,800.00");
 });
 
 test("a second signer can finish a legacy change with the exact schedule the first signer reviewed", async t => {

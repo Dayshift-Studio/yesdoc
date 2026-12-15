@@ -3,31 +3,41 @@
 // (text/html;profile=mcp-app). The host shows it in a sandboxed frame and
 // hands it the tool result over postMessage.
 //
-// The page is dumb on purpose. The server has already worked out every
-// amount and sentence (`Preview` below); the page only lays them out, and
-// writes them with textContent, never as HTML.
+// Only an owner's live draft has inline controls. Calculations, including
+// unsaved changes and trial answers, always come from the server. Every
+// user-supplied string is drawn with textContent, never as HTML.
 
 import { createHash } from "node:crypto";
+import { DRAFT_SCRIPT, DRAFT_STYLE } from "./draft-studio.ts";
+import { DRAFT_TRIAL_SCRIPT, DRAFT_TRIAL_STYLE } from "./draft-trial.ts";
 
 /** What the page draws. Every string is ready to show. */
 export type Preview = {
   title: string;
   from: string;
-  /** "for Sam Rivera · 2026-12-01 · signed by Sam Rivera" */
+  /** Client, date and intended signers. This preview never attests to a signature. */
   sub: string;
+  currency?: string;
+  draft?: { id: string; rev: number; ready: boolean; proposed?: boolean; revises?: boolean };
+  /** Short, sender-facing labels only. No validation internals or delivery addresses. */
+  needs?: string[];
+  omitted?: number;
   /** Where it stands, e.g. "Not sent. A person at the business reviews it and presses Send." */
   status?: string;
   /** What would change from the document in force, in sentences. */
   changes?: string[];
   blocks: ((
-    | { kind: "heading" | "text" | "notice"; text: string }
-    | { kind: "lines"; title?: string; items: { text: string; amount: string; tags: string[] }[] }
+    | { kind: "heading" | "text" | "notice"; text: string; editId?: string }
+    | { kind: "lines"; title?: string; items: { text: string; amount: string; detail?: string; tags: string[];
+        edit?: { id: string; qty: number; unitCents: number; unit?: string; qtyRange?: { min: number; max: number } } }[] }
     | { kind: "ask"; label: string; text: string; options?: string[] }
   ) & { /** "Shown only if …", for a part with a "when". */ when?: string })[];
   totals?: { label: string; value: string; total?: boolean }[];
   footer: string;
   /** Where a person reviews and sends it. */
   reviewUrl?: string;
+  /** Opens the owner's PDF placement screen. Does not apply a signature. */
+  selfSignUrl?: string;
   /** A draft's live page, which redraws as the assistant edits: to open beside the chat. */
   liveUrl?: string;
   /** An uploaded form, drawn page by page with who signs where. */
@@ -54,14 +64,20 @@ export const PREVIEW_MIME = "text/html;profile=mcp-app";
 const STYLE = `
 :root { color-scheme: light dark; }
 * { box-sizing: border-box; }
-body { margin: 0; padding: 16px; font: 14px/1.5 var(--font-sans, system-ui, sans-serif); color: var(--color-text-primary, light-dark(#16203a, #ecebe6)); background: var(--color-background-primary, light-dark(#fffdf8, #1c1c1c)); }
+body { margin: 0; padding: clamp(14px, 4vw, 22px); font: 14px/1.5 var(--font-sans, system-ui, sans-serif); color: var(--color-text-primary, light-dark(#191b20, #f5f5f5)); background: var(--color-background-primary, light-dark(#fff, #1c1c1c)); overflow-wrap: anywhere; }
 .soft { color: var(--color-text-secondary, light-dark(#646a7a, #a5a49e)); }
-.from { font-weight: 600; margin: 0; }
-h1 { font-size: 20px; line-height: 1.25; margin: 2px 0 2px; }
+.byline { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; font-size: 13px; font-weight: 600; }
+.stage { margin-left: auto; font-size: 12px; font-weight: 550; color: var(--color-text-secondary, light-dark(#565e6b, #c5c6ce)); }
+.stage::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #edbb24; margin-right: 6px; vertical-align: 1px; }
+h1 { font-size: clamp(19px, 4.6vw, 24px); line-height: 1.2; letter-spacing: -.035em; margin: 10px 0 4px; }
 h2 { font-size: 15px; margin: 18px 0 6px; }
 h3 { font-size: 13px; margin: 12px 0 4px; }
 p { margin: 0 0 8px; white-space: pre-wrap; }
-.head { border-bottom: 2px solid currentColor; padding-bottom: 10px; margin-bottom: 12px; }
+.head { padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--color-border-secondary, light-dark(#dee0e5, #444)); }
+.head p { margin: 0; font-size: 13px; }
+.needs { padding: 4px 12px; border-inline-start: 3px solid #edbb24; margin: 14px 0; font-size: 13px; }
+.needs p { margin: 2px 0; }
+.changes summary { cursor: pointer; font-weight: 600; }
 .status, .notice, .changes { border-radius: var(--border-radius-md, 8px); padding: 8px 12px; margin: 0 0 12px; }
 .status { background: var(--color-background-info, light-dark(#e8eef8, #1f2a3d)); }
 .notice { background: var(--color-background-secondary, light-dark(#f3f0e8, #2a2a28)); }
@@ -69,16 +85,23 @@ p { margin: 0 0 8px; white-space: pre-wrap; }
 .changes ul { margin: 4px 0 0; padding-left: 18px; }
 .lines { width: 100%; border-collapse: collapse; margin: 0 0 8px; }
 .lines td { padding: 6px 0; border-bottom: 1px solid var(--color-border-secondary, light-dark(#e4e0d5, #333330)); vertical-align: top; }
-.lines td:last-child { text-align: right; white-space: nowrap; padding-left: 12px; font-variant-numeric: tabular-nums; }
+.lines td:last-child { text-align: right; padding-left: 12px; font-variant-numeric: tabular-nums; width: 32%; font-weight: 550; }
+.lines .detail { display: block; font-size: 12px; margin-top: 2px; }
 .tag { display: inline-block; font-size: 11px; font-weight: 600; border-radius: 99px; padding: 0 8px; margin: 0 0 0 6px; background: var(--color-background-tertiary, light-dark(#ebe7dc, #343431)); }
 .ask { border-left: 3px solid var(--color-border-warning, #d9b657); padding-left: 10px; margin: 0 0 8px; }
 .ask .tag { margin: 0 6px 0 0; }
 .ask ul { margin: 2px 0 0; padding-left: 18px; }
 .when { margin: 10px 0 2px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--color-text-secondary, #6b7280); }
-.totals { margin: 12px 0 0 auto; max-width: 260px; font-variant-numeric: tabular-nums; }
+.totals { margin: 12px 0 0; font-variant-numeric: tabular-nums; }
 .totals div { display: flex; justify-content: space-between; gap: 16px; padding: 2px 0; }
-.totals .total { border-top: 2px solid currentColor; margin-top: 4px; padding-top: 6px; font-weight: 700; font-size: 16px; }
-.foot { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+.totals .total { border-top: 1px solid currentColor; margin-top: 5px; padding-top: 8px; font-weight: 650; font-size: 16px; letter-spacing: -.02em; align-items: baseline; }
+.total .soft { margin-left: 6px; font-size: 12px; font-weight: 500; }
+.total > span:last-child { font-size: 19px; text-align: right; }
+.foot { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; font-size: 13px; }
+.foot:empty { display: none; }
+.foot > span { flex: 1 1 156px; }
+.foot button { min-height: 42px; font-size: 14px; max-width: 100%; }
+@media (max-width: 390px) { .foot button { width: 100%; } .lines td:last-child { width: 38%; } }
 button { font: inherit; font-weight: 600; cursor: pointer; border: 0; border-radius: var(--border-radius-md, 8px); padding: 8px 14px; color: var(--color-text-inverse, light-dark(#fff, #16203a)); background: var(--color-background-inverse, light-dark(#16203a, #ecebe6)); }
 button.quiet { color: inherit; background: var(--color-background-tertiary, light-dark(#ebe7dc, #343431)); }
 .form { margin: 16px 0 0; }
@@ -130,8 +153,18 @@ const SCRIPT = `
   function post(message) { window.parent.postMessage(message, "*"); }
   function request(method, params) {
     var id = nextId++;
-    return new Promise(function (resolve) {
-      pending[id] = resolve;
+    return new Promise(function (resolve, reject) {
+      var timer;
+      function finish(reply) { clearTimeout(timer); resolve(reply); }
+      if (method === "tools/call" || method === "ui/message" || method === "ui/update-model-context") {
+        timer = setTimeout(function () { delete pending[id]; reject(new Error("No reply from the host")); }, 30000);
+        if (method === "tools/call" && window.openai && typeof window.openai.callTool === "function") {
+          Promise.resolve().then(function () { return window.openai.callTool(params.name, params.arguments); })
+            .then(function (result) { finish({ result: result }); }, function () { finish({ error: true }); });
+          return;
+        }
+      }
+      pending[id] = finish;
       post({ jsonrpc: "2.0", id: id, method: method, params: params });
     });
   }
@@ -146,36 +179,104 @@ const SCRIPT = `
     items.forEach(function (item) { ul.appendChild(el("li", "", item)); });
     return ul;
   }
+  var studio = null;
+  var capabilities = {};
+  ${DRAFT_TRIAL_SCRIPT}
+  ${DRAFT_SCRIPT}
   function draw(p) {
     if (!p || typeof p !== "object" || !Array.isArray(p.blocks)) return;
+    if (canEdit(p)) {
+      studio = draftStudio(p);
+      studio.paint();
+      return;
+    }
     root.textContent = "";
     root.className = p.writing ? "writing" : "";
-    if (p.status) root.appendChild(el("p", "status", p.status));
     var head = el("div", "head");
-    head.appendChild(el("p", "from", p.from));
+    var byline = el("div", "byline");
+    byline.appendChild(el("span", "from", p.from || "YesDoc"));
+    if (!p.writing) byline.appendChild(el("span", "stage", p.reviewUrl ? "For review · Not sent" : p.liveUrl ? "Draft · Not sent" : "Preview"));
+    head.appendChild(byline);
     head.appendChild(el("h1", "", p.title));
-    head.appendChild(el("p", "soft", p.sub));
+    if (p.sub) head.appendChild(el("p", "soft", p.sub));
     root.appendChild(head);
+    if (p.status) root.appendChild(el("p", "status", p.status));
+    drawNeeds(p, root);
     if (Array.isArray(p.changes) && p.changes.length) {
-      var changes = el("div", "changes");
-      changes.appendChild(el("strong", "", p.writing ? "Changing" : "What would change"));
+      var fold = !p.writing && p.liveUrl && p.changes.length > 2;
+      var changes = el(fold ? "details" : "div", "changes");
+      changes.appendChild(el(fold ? "summary" : "strong", "", p.writing ? "Changing" : p.liveUrl ? "Latest edits" : "What would change"));
       changes.appendChild(list(p.changes));
       root.appendChild(changes);
     }
-    p.blocks.forEach(function (block) {
+    drawBody(p, root);
+    if (p.form && typeof p.form === "object" && Array.isArray(p.form.pages)) drawForm(p.form, root);
+    var foot = el("div", "foot");
+    if (p.footer) foot.appendChild(el("span", "soft", p.footer));
+    if (p.liveUrl) foot.appendChild(openDraft(p));
+    var review = p.selfSignUrl || p.reviewUrl;
+    if (typeof review === "string" && /^https?:\\/\\//.test(review)) {
+      var open = el("button", "", p.selfSignUrl ? "Review PDF" : "Review and send");
+      open.type = "button";
+      open.id = "review";
+      open.addEventListener("click", function () {
+        if (window.openai && typeof window.openai.openExternal === "function") window.openai.openExternal({ href: review });
+        else request("ui/open-link", { url: review });
+      });
+      foot.appendChild(open);
+    }
+    root.appendChild(foot);
+    size();
+  }
+  function openDraft(p) {
+    if (typeof p.liveUrl !== "string" || !/^https?:\\/\\//.test(p.liveUrl)) return document.createDocumentFragment();
+    var beside = el("button", p.reviewUrl || p.draft ? "quiet" : "", "Open draft");
+    beside.type = "button";
+    beside.id = "live";
+    beside.addEventListener("click", function () {
+      if (window.openai && typeof window.openai.openExternal === "function") window.openai.openExternal({ href: p.liveUrl });
+      else request("ui/open-link", { url: p.liveUrl });
+    });
+    return beside;
+  }
+  function drawNeeds(p, into) {
+    if (p.omitted || (Array.isArray(p.needs) && p.needs.length)) {
+      var needs = el("div", "needs");
+      needs.appendChild(el("strong", "", "Before review"));
+      if (Array.isArray(p.needs)) needs.appendChild(el("p", "", p.needs.join(" · ")));
+      if (p.omitted) needs.appendChild(el("p", "", p.omitted + (p.omitted === 1 ? " section omitted" : " sections omitted") + " until corrected."));
+      into.appendChild(needs);
+    }
+  }
+  function drawBody(p, root, edit) {
+    p.blocks.forEach(function (block, index) {
+      var before = edit && edit.before.blocks[index];
       if (block.when) root.appendChild(el("p", "when", block.when));
-      if (block.kind === "heading") root.appendChild(el("h2", "", block.text));
+      if (edit && block.editId) edit.wording(root, block, before);
+      else if (block.kind === "heading") root.appendChild(el("h2", "", block.text));
       else if (block.kind === "text") root.appendChild(el("p", "", block.text));
       else if (block.kind === "notice") root.appendChild(el("p", "notice", block.text));
       else if (block.kind === "lines") {
         if (block.title) root.appendChild(el("h3", "", block.title));
         var table = el("table", "lines");
-        (block.items || []).forEach(function (item) {
+        (block.items || []).forEach(function (item, i) {
+          var original = before && before.items && before.items[i];
           var row = el("tr");
+          if (edit && item.edit) {
+            var cell = el("td", "editable");
+            cell.colSpan = 2;
+            edit.line(cell, item, original);
+            row.appendChild(cell);
+            table.appendChild(row);
+            return;
+          }
           var what = el("td", "", item.text);
           (item.tags || []).forEach(function (tag) { what.appendChild(el("span", "tag", tag)); });
+          if (item.detail) what.appendChild(el("span", "detail soft", item.detail));
           row.appendChild(what);
-          row.appendChild(el("td", "", item.amount));
+          var value = el("td", "", item.amount);
+          if (original) edit.delta(value, original.amount, item.amount);
+          row.appendChild(value);
           table.appendChild(row);
         });
         root.appendChild(table);
@@ -189,39 +290,18 @@ const SCRIPT = `
     });
     if (Array.isArray(p.totals) && p.totals.length) {
       var totals = el("div", "totals");
-      p.totals.forEach(function (row) {
+      p.totals.forEach(function (row, index) {
         var line = el("div", row.total ? "total" : "");
-        line.appendChild(el("span", "", row.label));
-        line.appendChild(el("span", "", row.value));
+        var label = el("span", "", row.label);
+        if (row.total && (p.currency === "CAD" || p.currency === "USD")) label.appendChild(el("span", "soft", p.currency));
+        line.appendChild(label);
+        var value = el("span", "", row.value);
+        if (edit && edit.before.totals && edit.before.totals[index]) edit.delta(value, edit.before.totals[index].value, row.value);
+        line.appendChild(value);
         totals.appendChild(line);
       });
       root.appendChild(totals);
     }
-    if (p.form && typeof p.form === "object" && Array.isArray(p.form.pages)) drawForm(p.form, root);
-    var foot = el("div", "foot");
-    foot.appendChild(el("span", "soft", p.footer));
-    if (typeof p.liveUrl === "string" && /^https?:\\/\\//.test(p.liveUrl)) {
-      var beside = el("button", p.reviewUrl ? "quiet" : "", "Open it live, beside the chat");
-      beside.type = "button";
-      beside.id = "live";
-      beside.addEventListener("click", function () {
-        if (window.openai && typeof window.openai.openExternal === "function") window.openai.openExternal({ href: p.liveUrl });
-        else request("ui/open-link", { url: p.liveUrl });
-      });
-      foot.appendChild(beside);
-    }
-    if (typeof p.reviewUrl === "string" && /^https?:\\/\\//.test(p.reviewUrl)) {
-      var open = el("button", "", "Review and send");
-      open.type = "button";
-      open.id = "review";
-      open.addEventListener("click", function () {
-        if (window.openai && typeof window.openai.openExternal === "function") window.openai.openExternal({ href: p.reviewUrl });
-        else request("ui/open-link", { url: p.reviewUrl });
-      });
-      foot.appendChild(open);
-    }
-    root.appendChild(foot);
-    size();
   }
   // One ink per signer, as if each signed with their own pen.
   var COLORS = ["#2747d4", "#a3277a", "#0b7f6e", "#b06a00", "#6b3fd4", "#c2362b"];
@@ -236,7 +316,8 @@ const SCRIPT = `
     var box = el("div", "form");
     into.appendChild(box);
     var editable = typeof f.proposalId === "string" && f.signers.length > 0;
-    formState = { f: f, places: f.places.slice(), brush: { signer: f.signers[0] && f.signers[0].id, kind: "signature" }, sheets: {}, open: {}, dirty: false };
+    formState = { f: f, places: f.places.slice(), brush: { signer: f.signers[0] && f.signers[0].id, kind: "signature" }, sheets: {}, open: {}, dirty: false,
+      container: box, replaced: formState ? formState.replaced : [] };
     var state = formState;
     function color(id) {
       var i = f.signers.findIndex(function (s) { return s.id === id; });
@@ -312,25 +393,42 @@ const SCRIPT = `
     // One button at the end: save while there are changes, else on to review.
     var foot = el("div", "foot");
     var said = el("span", "soft", "");
+    said.setAttribute("role", "status");
     foot.appendChild(said);
     var save = null;
     if (editable) {
       save = el("button", "", "Save places");
       save.type = "button";
       save.hidden = true;
-      save.addEventListener("click", function () {
-        save.disabled = true;
-        said.textContent = "Saving";
-        var args = { proposalId: f.proposalId, places: state.places };
-        var call = window.openai && typeof window.openai.callTool === "function"
-          ? window.openai.callTool("set_places", args)
-          : request("tools/call", { name: "set_places", arguments: args }).then(function (reply) { return reply.result; });
-        Promise.resolve(call).then(function (res) {
-          var data = res && res.structuredContent;
-          if (res && res.isError) { said.textContent = (res.content && res.content[0] && res.content[0].text) || "The places were not saved."; save.disabled = false; return; }
-          if (data && data.preview) draw(data.preview);
-          else { state.dirty = false; refresh(); said.textContent = "Places saved."; }
-        }, function () { said.textContent = "The places were not saved. Try again."; save.disabled = false; });
+      save.addEventListener("click", async function () {
+        if (save.disabled || !state.dirty) return;
+        // A save replaces the proposal. Don't let a second edit race the first one.
+        save.disabled = people.inert = add.inert = pages.inert = true;
+        said.textContent = "Saving…";
+        var args = { proposalId: f.proposalId, places: state.places.slice() };
+        var reply = await request("tools/call", { name: "set_places", arguments: args }).catch(function () { return null; });
+        if (formState !== state || !box.isConnected) return;
+        var res = reply && !reply.error && reply.result;
+        var data = res && !res.isError && res.structuredContent;
+        var preview = data && data.preview;
+        var form = preview && preview.form;
+        if (form && data.sent === false && data.replaces === f.proposalId &&
+            data.proposalId && data.proposalId !== f.proposalId && data.proposalId === form.proposalId &&
+            typeof data.reviewUrl === "string" && data.reviewUrl === preview.reviewUrl &&
+            data.reviewUrl.endsWith("/business/proposed/" + data.proposalId) && form.pdfUrl === f.pdfUrl &&
+            Array.isArray(preview.blocks) && Array.isArray(form.signers) && Array.isArray(form.pages) &&
+            Array.isArray(form.spots) && Array.isArray(form.places) && form.places.length === args.places.length &&
+            args.places.every(function (p, i) {
+              return form.places[i] && Object.keys(p).every(function (key) { return p[key] === form.places[i][key]; });
+            })) {
+          state.replaced.push(f.proposalId);
+          draw(preview);
+          return;
+        }
+        save.disabled = people.inert = add.inert = pages.inert = false;
+        said.textContent = (res && res.isError && res.content && res.content[0] && res.content[0].text) ||
+          "Couldn’t confirm the save. Your edits are still here. Try again.";
+        size();
       });
       foot.appendChild(save);
       box.appendChild(foot);
@@ -448,9 +546,18 @@ const SCRIPT = `
   var answered = false;
   function result(params) {
     var data = params && params.structuredContent;
-    if (data && data.preview) {
-      answered = true;
+    if (studio && studio.keep(params)) return;
+    if (formState && formState.container.isConnected && (formState.dirty ||
+        (data && data.preview && data.preview.form && formState.replaced.includes(data.preview.form.proposalId)))) return;
+    answered = true;
+    if (params && !params.isError && data && data.preview && Array.isArray(data.preview.blocks)) {
       draw(data.preview);
+    } else {
+      root.className = "";
+      var problem = el("p", "notice", "Preview unavailable. Ask your assistant to check the draft and try again.");
+      problem.setAttribute("role", "alert");
+      root.replaceChildren(problem);
+      size();
     }
   }
 
@@ -574,7 +681,7 @@ const SCRIPT = `
     if (!ready) return;
     var box = document.documentElement.getBoundingClientRect();
     var width = Math.ceil(box.width);
-    var height = Math.ceil(document.documentElement.scrollHeight);
+    var height = Math.ceil(document.body.getBoundingClientRect().height);
     if (width + "x" + height === last) return;
     last = width + "x" + height;
     post({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { width: width, height: height } });
@@ -594,7 +701,7 @@ const SCRIPT = `
       done(message);
     }
   });
-  if (typeof ResizeObserver === "function") new ResizeObserver(size).observe(document.documentElement);
+  if (typeof ResizeObserver === "function") new ResizeObserver(size).observe(document.body);
   // A host that fills window.openai hands the result over without the bridge.
   var given = window.openai && window.openai.toolOutput;
   if (given && given.preview) result({ structuredContent: given });
@@ -605,7 +712,10 @@ const SCRIPT = `
     else if (window.openai && window.openai.toolInput) partial({ arguments: window.openai.toolInput });
   });
   request("ui/initialize", { appInfo: { name: "YesDoc preview", version: "0.1.0" }, appCapabilities: {}, protocolVersion: "2026-01-26" }).then(function (reply) {
-    if (reply.result) context(reply.result.hostContext);
+    if (reply.result) {
+      capabilities = reply.result.hostCapabilities || {};
+      context(reply.result.hostContext);
+    }
     post({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} });
     ready = true;
     size();
@@ -619,7 +729,7 @@ export const PREVIEW_HTML = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>YesDoc preview</title>
-<style>${STYLE}</style>
+<style>${STYLE}${DRAFT_STYLE}${DRAFT_TRIAL_STYLE}</style>
 </head>
 <body>
 <div id="root"><p class="soft">Waiting for the document.</p></div>

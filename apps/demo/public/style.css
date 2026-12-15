@@ -158,6 +158,8 @@ input[type="checkbox"], input[type="radio"] { width: 1.15rem; height: 1.15rem; a
 /* A signed agreement says so in one quiet line, and the agreement follows at once. */
 .signed-line { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .45rem; margin: -1.2rem 0 2rem; padding: 0; font-size: .92rem; color: var(--soft); }
 .signed-line strong { color: #1f6b47; font-weight: 600; }
+.personal-ready .signed-line { margin: -.45rem 0 1.4rem; }
+.personal-ready .form-block h2 { overflow-wrap: anywhere; }
 .signed-line .tick { width: .5rem; height: .5rem; border-radius: 50%; background: #1f7a4d; flex: none; }
 .signed-line a { margin-left: auto; color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--line); font-weight: 500; }
 .notice.ok { background: var(--yes-bg); border-color: #b9dcc9; color: #0f4a33; }
@@ -596,6 +598,18 @@ dl.facts dd { margin: 0; }
 .due { margin: 1.25rem 0; }
 .due-next { border-left: 4px solid var(--ink); padding: .5rem .9rem; background: color-mix(in srgb, var(--ink) 5%, transparent); border-radius: 0 6px 6px 0; }
 .due-next.overdue { border-left-color: #b3261e; }
+.stripe-checkout { display: grid; justify-items: start; gap: .65rem; overflow-wrap: anywhere; margin: 1rem 0; }
+.stripe-checkout p { margin: 0; }
+.stripe-checkout .hint strong { color: var(--ink); }
+#checkout { scroll-margin-top: 1rem; }
+.stripe-confirmation { display: grid; justify-items: start; gap: .25rem; border-left: 3px solid #197645; padding: .75rem 1rem; background: #f1f8f4; border-radius: 0 6px 6px 0; }
+.stripe-confirmation strong { color: #185b3a; }
+.stripe-confirmation a { font-weight: 600; }
+.stripe-checkout button { max-width: 100%; min-height: 2.875rem; line-height: 1.35; white-space: normal; overflow-wrap: anywhere; }
+.stripe-checkout button span { display: inline-block; max-width: 100%; font-variant-numeric: tabular-nums; }
+#stripe { scroll-margin-top: 6rem; }
+@media (max-width: 32rem) { .stripe-checkout button { width: 100%; } }
+@media print { .stripe-checkout, #stripe { display: none; } }
 .due-steps { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
 .due-step { display: flex; gap: .75rem; align-items: flex-start; padding: .6rem 0; border-bottom: 1px solid var(--line); }
 .due-mark { flex: none; width: 1.4rem; height: 1.4rem; margin-top: .1rem; border-radius: 50%; border: 1.5px solid var(--line); background: #fff; color: var(--soft); font: 600 .75rem/1 var(--sans); font-variant-numeric: tabular-nums; display: grid; place-items: center; }
@@ -1455,3 +1469,19 @@ details.assistant.fallback[open] > summary { margin-bottom: .6rem; }
 @media print { .request-panel, .request-history { display: none; } }
 
 .paper:has(> .request-panel) #picks .next { margin-bottom: 0; }
+
+/* Only a live scheduling request or its outcome belongs on a signed job. */
+.schedule-answer { margin: 1rem 0; padding: clamp(.9rem, 3vw, 1.4rem); border: 1px solid #e4d596; background: #fff9e3; border-radius: 14px; color: #1d231e; overflow-wrap: anywhere; }
+.schedule-answer h2, .schedule-answer p { margin: 0 0 .5rem; color: inherit; }
+.schedule-answer .hint { font-size: .93rem; color: #515549; }
+.schedule-answer .actions { display: flex; flex-wrap: wrap; gap: .65rem; margin: 1rem 0 0; }
+.schedule-answer > :last-child { margin-bottom: 0; }
+
+.retainer { margin: 1rem 0; }
+.retainer h3 { font: 650 1rem/1.4 var(--sans); margin: 0 0 .6rem; }
+.retainer ol { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,6.6rem),1fr)); gap: .4rem; list-style: none; padding: 0; margin: 0; }
+.retainer li { background: var(--info-bg, #f3f4f5); padding: .55rem .65rem; border-radius: 8px; font-size: .84rem; line-height: 1.35; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.retainer time, .retainer span { display: block; }
+.retainer time { font-weight: 650; }
+.retainer .paid { background: var(--yes-bg, #e7f5ed); color: var(--yes, #145731); }
+.retainer .overdue, .retainer .today { background: var(--warn-bg, #fff4dc); color: var(--warn, #794300); }

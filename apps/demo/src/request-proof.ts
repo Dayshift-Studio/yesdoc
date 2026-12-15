@@ -1,10 +1,11 @@
 // A link identifies an agreement, not a person. A short-lived proof permits
-// only requesting and withdrawing changes on one document. Never sign with it.
+// one specific change request or scheduling response. Never sign with it.
 import { createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { appendLog, maskEmail, YesdocError, type Doc, type Mailer, type Store } from "@yesdoc/core";
 
 type Signer = Doc["signers"][number];
 export type RequestFields = { signer: string; rev: number; text: string; about: string; wanted: string; withdraw: number };
+type ProofFields = RequestFields | { slot: string; answer: "confirmed" | "reschedule"; time: string };
 const hour = 3600_000;
 
 export function requestProof(options: {
@@ -30,7 +31,7 @@ export function requestProof(options: {
     return `yesdoc_request=${until}.${identity(id, signer, until)}; Path=/d/${id}; HttpOnly; SameSite=Lax; Max-Age=3600${options.secure ? "; Secure" : ""}`;
   }
 
-  async function issue(doc: Doc, signer: Signer, fields: RequestFields) {
+  async function issue(doc: Doc, signer: Signer, fields: ProofFields) {
     if (!links && !options.demo) throw new YesdocError("no_mail", "Verification email is unavailable. Contact the sender directly.");
     const at = now();
     const id = "request_" + randomBytes(16).toString("base64url");
@@ -42,10 +43,13 @@ export function requestProof(options: {
     });
     if (!options.demo && links) {
       try {
+        const action = "slot" in fields
+          ? (fields.answer === "confirmed" ? "confirm the time " : "request another time instead of ") + fields.time
+          : fields.withdraw ? "withdraw a change request" : "request a change";
         await links.mailer.send({
-          from: links.from, to: signer.email, subject: "Your YesDoc change request code",
+          from: links.from, to: signer.email, subject: "slot" in fields ? "Your YesDoc time verification code" : "Your YesDoc change request code",
           text: [
-            `Enter this code to ${fields.withdraw ? "withdraw a change request" : "request a change"} on “${doc.title}”.`,
+            `Enter this code to ${action} on “${doc.title}”.`,
             "", `    ${code}`, "", "It expires in 10 minutes. It cannot sign an agreement.",
             "If you did not request this code, ignore this email.",
           ].join("\n"),
@@ -57,7 +61,7 @@ export function requestProof(options: {
     return { challenge: id, to: maskEmail(signer.email), demoCode: options.demo ? code : undefined };
   }
 
-  async function confirm(doc: Doc, signer: Signer, fields: RequestFields, id: string, code: string) {
+  async function confirm(doc: Doc, signer: Signer, fields: ProofFields, id: string, code: string) {
     if (!/^request_[\w-]{22}$/.test(id)) return false;
     const result = await store.consumeChallenge(id, hash(id, doc.id, signer.email, fields, code.trim()), now().getTime());
     return result.ok && result.challenge.docId === doc.id && result.challenge.to === signer.email &&

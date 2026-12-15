@@ -10,6 +10,7 @@ import { fileSealKey, mailCodeSender, memoryMailer, SigningService, SqliteStore 
 import { memoryAccounts } from "../src/accounts.ts";
 import { createApp } from "../src/app.ts";
 import { memoryDocIndex } from "../src/docs.ts";
+import { memoryOAuth } from "../src/oauth.ts";
 
 async function openSite(t: import("node:test").TestContext) {
   let chromium;
@@ -31,7 +32,7 @@ async function openSite(t: import("node:test").TestContext) {
   const base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
   const app = createApp({
     service, store, publicUrl: base, docs: memoryDocIndex(), businessKey: "pilot-local-only-test",
-    pilot: true, accounts: memoryAccounts(), demo: false, links: { mailer, from },
+    pilot: true, accounts: memoryAccounts(), oauth: memoryOAuth(), demo: false, links: { mailer, from },
   });
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -145,14 +146,21 @@ test("on mobile, See pricing and Solo lead to a verified pilot signup and the se
   await fits();
   const message = mailer.sent.at(-1)!;
   assert.equal(message.to, email);
-  const digits = /\b(\d{3}) (\d{3})\b/.exec(message.subject);
+  const digits = /^\d{6}\b/.exec(message.subject);
   assert.ok(digits);
-  await verification.fill(digits[1]! + digits[2]!);
+  await verification.fill(digits[0]);
   await submit(303);
   await page.waitForURL(base + "/pilot");
   await fits();
   const confirmation = page.getByRole("main");
   assert.ok((await confirmation.innerText()).includes(email));
+  await confirmation.getByRole("link", { name: "Draft in Claude or ChatGPT" }).click();
+  await page.waitForURL(base + "/business/build#your-ai");
+  await page.locator("details[open]#your-ai code").waitFor();
+  assert.equal(await page.locator("#your-ai code").innerText(), base + "/mcp");
+  assert.equal(await page.locator("#first-job").count(), 0, "an install without a model only offers the connector and manual paths");
+  await fits();
+  await page.goto(base + "/pilot");
   await confirmation.locator('a[href="/business/build"], a[href="/business"]').first().click();
   await page.waitForURL((url: URL) => url.pathname === "/business" || url.pathname.startsWith("/business/build"));
   await page.getByRole("link", { name: /Write a proposal/ }).click();
@@ -160,6 +168,27 @@ test("on mobile, See pricing and Solo lead to a verified pilot signup and the se
   await page.getByRole("link", { name: "Use the proposal form" }).click();
   assert.equal(page.url(), base + "/business/new?form=1");
   assert.ok(await page.getByRole("heading", { name: "Write it yourself" }).isVisible());
+});
+
+test("a pilot can paste the verification code from the email without losing any digits", async (t) => {
+  const site = await openSite(t);
+  if (!site) return;
+  const { page, base, mailer } = site;
+  await page.goto(base + "/pilot");
+  await page.getByLabel("Work email").fill("shop@local.example.test");
+  await page.getByRole("button", { name: "Send me a code" }).click();
+  const code = page.getByLabel("Verification code");
+  await code.focus();
+  const message = mailer.sent[0]!;
+  const digits = message.subject.slice(0, 6);
+  const grouped = digits.slice(0, 3) + " " + digits.slice(3);
+  await page.keyboard.insertText("    " + grouped);
+  const response = page.waitForResponse((res: any) => res.url() === base + "/pilot" && res.request().method() === "POST");
+  await page.getByRole("button", { name: "Join the free pilot" }).click();
+  assert.equal((await response).status(), 303);
+  await page.getByRole("heading", { name: /in the pilot/ }).waitFor();
+  assert.match(message.subject, /^\d{6} is your YesDoc code$/);
+  assert.equal(message.text.split("\n")[0], "Your YesDoc pilot code is " + digits);
 });
 
 test("a pilot can still use their latest code when the next email request is throttled", async (t) => {
@@ -181,7 +210,7 @@ test("a pilot can still use their latest code when the next email request is thr
   await fits();
   const code = page.getByLabel("Verification code");
   assert.ok(await code.isVisible(), "the existing code can be entered without asking for another");
-  await code.fill(/\d{3} \d{3}/.exec(mailer.sent.at(-1)!.subject)![0]!);
+  await code.fill(/\b\d{6}\b/.exec(mailer.sent.at(-1)!.subject)![0]!);
   await page.getByRole("button", { name: "Join the free pilot" }).click();
   await page.waitForURL(base + "/pilot");
   assert.match(await page.getByRole("main").innerText(), /You’re in the pilot/);
@@ -204,7 +233,7 @@ test("a contractor joining on a phone can review a quote in their own trade befo
   const resent = page.waitForResponse(base + pilot);
   await page.getByRole("button", { name: "Send a new code" }).click();
   assert.equal((await resent).status(), 200);
-  await page.getByLabel("Verification code").fill(/\d{3} \d{3}/.exec(mailer.sent.at(-1)!.subject)![0]!);
+  await page.getByLabel("Verification code").fill(/\b\d{6}\b/.exec(mailer.sent.at(-1)!.subject)![0]!);
   await page.getByRole("button", { name: "Join the free pilot" }).click();
   await page.getByRole("heading", { name: /in the pilot/ }).waitFor();
   assert.equal(page.url(), base + pilot);
@@ -219,8 +248,15 @@ test("a contractor joining on a phone can review a quote in their own trade befo
   assert.equal(await input("title").inputValue(), "Job quote");
   assert.equal(await input("i0_text").inputValue(), "");
   assert.equal(await input("from_email").inputValue(), owner);
+  const price = await input("i0_price").boundingBox();
+  assert.ok(price && price.y + price.height < 844, "the first price fits on the initial phone screen");
+  assert.equal(await page.getByRole("button", { name: "Fencing" }).isVisible(), false);
+  const examples = page.getByText("Examples", { exact: true });
+  await examples.click();
   const starter = await page.getByRole("button", { name: "Fencing" }).boundingBox();
   assert.ok(starter && starter.height >= 40);
+  await examples.click();
+  await page.getByText("Deposit and balance", { exact: true }).click();
   const fields = {
     site: "12 Example Lane", start: "2028-05-01", finish: "2028-05-02", from_name: "Example Eaves",
     to_name: "Alex Taylor", signer_email: "alex@client.example.test", i0_text: "Replace eavestroughs", i0_price: "1800",
@@ -251,10 +287,12 @@ test("PDF pilot signup goes straight to Form Studio and unknown destinations are
   assert.equal(page.url(), base + "/pilot?start=pdf");
   await page.getByLabel("Work email").fill("owner@forms.example.test");
   await page.getByRole("button", { name: "Send me a code" }).click();
-  await page.getByLabel("Verification code").fill(/\d{3} \d{3}/.exec(mailer.sent[0]!.subject)![0]!);
+  await page.getByLabel("Verification code").fill(/\b\d{6}\b/.exec(mailer.sent[0]!.subject)![0]!);
   await page.getByRole("button", { name: "Join the free pilot" }).click();
   await page.getByRole("link", { name: "Upload a PDF" }).click();
   await page.locator("form[data-upload]").waitFor();
+  assert.equal(await page.locator('main a[href="/business/trades"]').count(), 0);
+  assert.doesNotMatch(await page.getByRole("main").innerText(), /Alberta home project/i);
   await fits();
   await page.goto(base + "/pilot?start=https://elsewhere.test");
   assert.equal(await page.locator("main .action").getAttribute("href"), "/business/build");

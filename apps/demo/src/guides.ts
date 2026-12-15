@@ -199,7 +199,7 @@ export function shell(facts: SiteFacts, options: { path: string; title: string; 
 ${shareImage(publicUrl)}
 <link rel="canonical" href="${publicUrl}${options.path}">
 ${options.markdown ? html`<link rel="alternate" type="text/markdown" href="${options.markdown}" title="This guide as markdown">` : html`<link rel="alternate" type="text/markdown" href="/llms.txt" title="For AI agents">`}
-<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="icon" href="${siteAsset("icon.svg")}" type="image/svg+xml">
 <link rel="preload" href="/static/bricolage.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${siteAsset("site.css")}">
 <link rel="stylesheet" href="${siteAsset("navigation.css")}">

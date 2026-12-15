@@ -17,6 +17,12 @@ function protectDraft() {
 
 form.addEventListener("input", protectDraft);
 form.addEventListener("change", protectDraft);
+// Reveal invalid fields before the browser focuses them, even inside a closed section.
+form.addEventListener("invalid", event => {
+  for (let node = event.target.parentElement; node && node !== form; node = node.parentElement) {
+    if (node instanceof HTMLDetailsElement) node.open = true;
+  }
+}, true);
 form.addEventListener("submit", () => window.removeEventListener("beforeunload", confirmExit));
 window.addEventListener("pageshow", () => {
   if (edited.value === "1") protectDraft();

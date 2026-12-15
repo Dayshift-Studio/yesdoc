@@ -17,6 +17,8 @@
 //   YESDOC_SUPPORT_EMAIL, YESDOC_REVIEWER ("email passcode"), YESDOC_OPENAI_CHALLENGE,
 //   YESDOC_LISTEN=1 (the /show screen listens to the call)
 //                          as in apps/demo/server.ts
+//   YESDOC_STRIPE_SANDBOX=1 explicitly enables sandbox payments in an isolated
+//                          single-business demo only. See stripeSandboxFrom.
 
 import { assistantFromEnv } from "@yesdoc/demo/src/assemble.ts";
 import { sketcherFromEnv } from "@yesdoc/demo/src/sketch.ts";
@@ -29,10 +31,42 @@ import { ConvexClient, ConvexHttpClient } from "convex/browser";
 import { cloudKmsSealKey, eSignerSealKey, codeSenderFromEnv, decideFromEnv, demoFromEnv, mailerFromEnv, pemSealKey, SigningService, type GcpCredentials, type SealKey } from "@yesdoc/core";
 import { apiKeysFrom, createApp, type Assets } from "@yesdoc/demo/src/app.ts";
 import { plainReadMark, plainReaderFromEnv } from "@yesdoc/demo/src/plain-read.ts";
+import { stripeGateway } from "@yesdoc/demo/src/stripe-gateway.ts";
 
 import { ConvexStore, oneRequest, type ConvexCalls } from "./convex-store.ts";
 
 export class SettingError extends Error {}
+
+function stripeSandboxFrom(env: NodeJS.ProcessEnv, publicUrl: string) {
+  if (env.YESDOC_STRIPE_SANDBOX !== "1") return;
+  const loopback = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/;
+  const local = (!env.VERCEL_ENV || env.VERCEL_ENV === "development") && loopback.test(publicUrl);
+  const preview = env.VERCEL_ENV === "preview" && /^[a-z0-9-]+\.vercel\.app$/.test(env.VERCEL_URL ?? "") &&
+    publicUrl === "https://" + env.VERCEL_URL;
+  if ((!local && !preview) || env.VERCEL_TARGET_ENV === "production")
+    throw new SettingError("Stripe sandbox requires loopback or the exact Vercel preview URL.");
+
+  // Visible demo codes cannot authenticate an account owner. Keep the business
+  // key as the only sign-in method, and never send mail from these fixtures.
+  if (!demoFromEnv(env) || env.YESDOC_ACCOUNTS === "1" ||
+      env.YESDOC_MAIL?.trim() || env.YESDOC_SMTP_URL?.trim() || env.YESDOC_RESEND_API_KEY?.trim())
+    throw new SettingError("Stripe sandbox requires YESDOC_DEMO_SHOW_CODE=1 with accounts and mail delivery disabled.");
+
+  // Pin the demo independently, so copying a production CONVEX_URL into either
+  // a preview or a developer shell cannot silently mix test and real payments.
+  const convex = env.CONVEX_URL?.trim() ?? "";
+  const deployment = env.CONVEX_DEPLOYMENT?.trim();
+  const name = /^(?:dev|preview):([a-z0-9-]+)$/.exec(deployment ?? "")?.[1];
+  const remoteStore = name && convex === "https://" + name + ".convex.cloud";
+  const localStore = local && loopback.test(convex) && (!deployment || deployment.startsWith("local:"));
+  if ((!localStore && !remoteStore) || env.YESDOC_STRIPE_SANDBOX_CONVEX_URL?.trim() !== convex)
+    throw new SettingError("Pin YESDOC_STRIPE_SANDBOX_CONVEX_URL to the isolated local or dev/preview Convex deployment.");
+  try {
+    return stripeGateway(env.YESDOC_STRIPE_KEY?.trim() ?? "", env.YESDOC_STRIPE_WEBHOOK_SECRET?.trim() ?? "");
+  } catch {
+    throw new SettingError("Stripe sandbox requires a test YESDOC_STRIPE_KEY and YESDOC_STRIPE_WEBHOOK_SECRET.");
+  }
+}
 
 export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexCalls): (req: IncomingMessage, res: ServerResponse) => Promise<unknown> {
   const need = (name: string, why: string) => {
@@ -47,6 +81,7 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
   if (connectorKey && (connectorKey.length < 24 || connectorKey === businessKey))
     throw new SettingError("YESDOC_CONNECTOR_KEY must be 24 characters or more, and not the business key.");
 
+  const stripe = stripeSandboxFrom(env, publicUrl);
   const sender = codeSenderFromEnv(env);
   // A mailer wins: codes are shown on screen only when there is no way to send them.
   const demo = !sender && demoFromEnv(env);
@@ -64,6 +99,7 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
   const from = env.YESDOC_MAIL_FROM?.trim();
   const reviewer = reviewerFrom(env.YESDOC_REVIEWER, businessKey);
   const app = createApp({
+    ...(stripe ? { stripe } : {}),
     supportEmail: env.YESDOC_SUPPORT_EMAIL?.trim() || undefined,
     pilot: publicUrl === "https://yesdoc.app" && env.YESDOC_PILOT !== "off",
     reviewer,

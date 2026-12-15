@@ -62,9 +62,10 @@ export function pilotStart(url: URL) {
 export type PilotScreen = {
   plan: Interest; full: boolean; error?: string; email?: string; sentTo?: string; joined?: PilotEntry;
   start?: ReturnType<typeof pilotStart>;
+  assistantSetup?: boolean;
 };
 
-export function pilotContent({ plan, full, error, email, sentTo, joined, start }: PilotScreen) {
+export function pilotContent({ plan, full, error, email, sentTo, joined, start, assistantSetup }: PilotScreen) {
   const query = new URLSearchParams();
   if (plan !== "general") query.set("plan", plan);
   if (start) query.set("start", start);
@@ -85,11 +86,13 @@ export function pilotContent({ plan, full, error, email, sentTo, joined, start }
   return html`<section class="pilot" aria-labelledby="pilot-title">
     <h1 id="pilot-title">${heading}</h1><p class="lead">${detail}</p>
     ${joined ? html`<a class="action" href="${href}">${action} <span aria-hidden="true">→</span></a>
-      ${start ? html`<p class="pilotFine"><a href="/business/build">Start another way</a></p>` : ""}` : html`
+      ${start
+        ? html`<p class="pilotFine"><a href="/business/build">${assistantSetup ? "Draft with AI or start another way" : "Start another way"}</a></p>`
+        : assistantSetup ? html`<p class="pilotFine"><a href="/business/build#your-ai">Draft in Claude or ChatGPT</a></p>` : ""}` : html`
       <form method="post" action="${path}">
         ${error ? html`<p class="pilotError" role="alert">${error}</p>` : ""}
         ${sentTo ? html`<input type="hidden" name="email" value="${sentTo}">
-          <label>Verification code<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required autofocus></label>`
+          <label>Verification code<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="64" required autofocus></label>`
           : email ? html`<p>Signed in as <strong>${email}</strong></p><input type="hidden" name="join" value="1">`
           : html`<label>Work email<input type="email" name="email" autocomplete="email" placeholder="you@company.com" maxlength="254" required></label>`}
         <button class="action">${sentTo || email ? (waiting ? "Join waitlist" : "Join the free pilot") : "Send me a code"} <span aria-hidden="true">→</span></button>

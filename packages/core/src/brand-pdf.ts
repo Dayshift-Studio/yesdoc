@@ -91,12 +91,20 @@ export async function readPdfBrand(bytes: Uint8Array): Promise<PdfBrand> {
       .sort((a, b) => b.top - a.top)[0];
     let logo: PdfBrand["logo"];
     if (logoAt) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         const objs = logoAt.id.startsWith("g_") ? page.commonObjs : page.objs;
-        const image = objs.get(logoAt.id) as { width: number; height: number; kind: number; data?: Uint8Array | Uint8ClampedArray } | undefined;
+        // A PDF.js drawing operation can arrive before its decoded image.
+        // Give it a bounded opportunity to resolve, even for a damaged PDF.
+        const image = await new Promise<Parameters<typeof toRgba>[0] | undefined>(resolve => {
+          timer = setTimeout(() => resolve(undefined), 1500);
+          objs.get(logoAt.id, resolve);
+        });
         if (image?.data && image.width * image.height <= 4_000_000) logo = { png: encodePng(image.width, image.height, toRgba(image)), w: image.width, h: image.height };
       } catch {
         // An image pdf.js could not hand over: the document's colours and faces still stand.
+      } finally {
+        clearTimeout(timer);
       }
     }
     const byUse = (map: Map<string, number>) => [...map.entries()].sort((a, b) => b[1] - a[1]).map(([key]) => key);

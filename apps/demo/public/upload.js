@@ -11,6 +11,12 @@ const out = document.querySelector("[data-result]");
 const editor = document.querySelector("[data-editor]");
 const uploadCard = uploadForm?.closest(".upload-card");
 const recentFormsCard = document.querySelector("[data-recent-forms]");
+const selfEmail = studio?.dataset.selfEmail;
+const selfBtn = uploadForm?.querySelector("[data-upload-self]");
+const params = new URLSearchParams(location.search);
+// "1" opens an empty picker. Every other value must pass the account-bound
+// handoff check, including duplicate or damaged tokens.
+const personalUpload = !!selfEmail && params.get("self") === "1" && params.getAll("self").length === 1;
 let reusableLayout = null;
 
 const COLORS = ["#2747d4", "#a3277a", "#0b7f6e", "#b06a00", "#6b3fd4", "#c2362b"];
@@ -104,8 +110,8 @@ function autoAssign(spots, signers) {
   return places;
 }
 
-async function uploadSinglePdf(file) {
-  const response = await fetch("/business/upload", {
+async function uploadSinglePdf(file, self = false) {
+  const response = await fetch(self ? "/business/upload?self=1" : "/business/upload", {
     method: "POST",
     headers: { "Content-Type": "application/pdf", "X-File-Name": encodeURIComponent(file.name) },
     body: file,
@@ -133,10 +139,71 @@ function requireMatchingPages(previous, next) {
   }
 }
 
-if (uploadForm && out) {
+function selfHeading() {
+  const heading = document.querySelector("[data-upload-heading]");
+  heading.querySelector("h1").textContent = "Sign your PDF";
+  heading.querySelector(".sub").textContent = "Review and sign the original pages, then download your copy. YesDoc won’t send it to anyone else.";
+  document.querySelector(".upload-alternative")?.setAttribute("hidden", "");
+  editor.setAttribute("aria-label", "Place your signature");
+}
+
+function openSelf(fileName, packet) {
+  if (!selfEmail || !packet.pdf || !packet.proof || !packet.pages?.length)
+    throw new Error("We couldn’t open this PDF for signing. Check your account and try again.");
+  selfHeading();
+  // A document can include the other party's signature lines. Every spot
+  // starts unselected, even when the PDF has only one detected signature.
+  openStudio(fileName, packet, [fileName], {
+    mode: "self", formName: cleanTitle(fileName).slice(0, 200) || "Document to sign",
+    signers: [{ id: "s1", email: selfEmail }], places: [],
+  });
+}
+
+async function openSelfLink() {
+  uploadCard.hidden = true;
+  if (recentFormsCard) recentFormsCard.hidden = true;
+  selfHeading();
+  editor.hidden = false;
+  editor.replaceChildren(el("p", "hint", "Opening your PDF…"));
+  try {
+    const token = params.get("self");
+    if (!selfEmail || !token || params.getAll("self").length !== 1) throw new Error("Open this link in the YesDoc account you used in chat.");
+    const res = await fetch("/business/upload/self?token=" + encodeURIComponent(token), {
+      credentials: "same-origin", cache: "no-store", referrerPolicy: "no-referrer",
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.email !== selfEmail)
+      throw new Error(data.error || "This signing link is unavailable. Ask for a new link in your chat.");
+    history.replaceState(null, "", "/business/upload");
+    openSelf(data.fileName || "Document to sign.pdf", data);
+  } catch (error) {
+    editor.replaceChildren(Object.assign(el("p", "notice error", error.message || "Couldn’t open this PDF. Try the link again."), { role: "alert" }));
+  }
+}
+
+if (uploadForm && out && (personalUpload || !params.has("self"))) {
   const fileInput = uploadForm.querySelector("input[type=file]");
   const submit = uploadForm.querySelector("button:not([type=button])");
   const sampleBtn = uploadForm.querySelector("[data-upload-sample]");
+  if (personalUpload) {
+    selfHeading();
+    if (recentFormsCard) recentFormsCard.hidden = true;
+    if (sampleBtn) sampleBtn.hidden = true;
+    fileInput.multiple = false;
+    uploadForm.querySelector(".dropzone strong").textContent = "Choose a PDF to sign";
+    uploadForm.querySelector(".dropzone .hint").textContent = "or drop one PDF here · up to 4 MB, 60 pages";
+    uploadForm.querySelector("p.hint").textContent = "You choose exactly where to sign. We won’t send this PDF to an AI to find signature spots.";
+    submit.textContent = "Sign it myself";
+    submit.after(Object.assign(el("a", "", "Prepare for others"), { href: "/business/upload" }));
+  } else if (selfBtn) {
+    const choose = () => {
+      selfBtn.hidden = Boolean(reusableLayout) || fileInput.files.length !== 1;
+      if (sampleBtn) sampleBtn.hidden = Boolean(reusableLayout) || fileInput.files.length > 0;
+    };
+    fileInput.addEventListener("change", choose);
+    selfBtn.addEventListener("click", () => uploadSelectedFiles(fileInput.files, true));
+    choose();
+  }
   const label = submit?.textContent ?? "Upload and find signature spots";
 
   sampleBtn?.addEventListener("click", async () => {
@@ -168,9 +235,11 @@ if (uploadForm && out) {
     openStudio(name, packet, files.map((f) => f.name), reusableLayout);
   }
 
-  async function uploadSelectedFiles(fileList) {
+  async function uploadSelectedFiles(fileList, self = false) {
     const files = [...(fileList || [])].filter(Boolean);
-    if (!files.length || submit?.disabled) return;
+    if (!files.length || submit?.disabled || sampleBtn?.disabled || (self && (files.length !== 1 || reusableLayout))) return;
+    if (selfBtn) selfBtn.disabled = true;
+    if (sampleBtn) sampleBtn.disabled = true;
     if (submit) {
       submit.disabled = true;
       submit.textContent = files.length > 1 ? `Reading ${files.length} PDFs…` : "Reading the form…";
@@ -180,8 +249,9 @@ if (uploadForm && out) {
     );
     try {
       if (files.length === 1) {
-        const body = await uploadSinglePdf(files[0]);
-        useUpload(files[0].name, body, files);
+        const body = await uploadSinglePdf(files[0], self);
+        if (self) openSelf(files[0].name, body);
+        else useUpload(files[0].name, body, files);
       } else {
         const uploaded = [];
         for (const f of files) uploaded.push(await uploadSinglePdf(f));
@@ -196,6 +266,8 @@ if (uploadForm && out) {
       const msg = problem instanceof Error ? problem.message : "The upload failed. Check your connection and try again.";
       out.replaceChildren(Object.assign(el("p", "notice error", msg), { role: "alert" }));
     } finally {
+      if (selfBtn) selfBtn.disabled = false;
+      if (sampleBtn) sampleBtn.disabled = false;
       if (submit) {
         submit.disabled = false;
         submit.textContent = label;
@@ -205,16 +277,27 @@ if (uploadForm && out) {
 
   uploadForm.addEventListener("submit", (event) => {
     event.preventDefault();
-    uploadSelectedFiles(fileInput.files);
+    uploadSelectedFiles(fileInput.files, personalUpload);
   });
 
-  // Dropping one or more PDFs onto the dropzone opens the Form Studio right away.
+  // A single dropped file also offers the owner a choice of who signs.
   const dropzone = uploadForm.querySelector(".dropzone");
   dropzone?.addEventListener("dragover", (event) => event.preventDefault());
   dropzone?.addEventListener("drop", (event) => {
     const dropped = event.dataTransfer?.files;
     if (!dropped?.length) return;
     event.preventDefault();
+    if (personalUpload && dropped.length !== 1) {
+      fileInput.value = "";
+      fileInput.dispatchEvent(new Event("change"));
+      out.replaceChildren(Object.assign(el("p", "notice error", "Choose one PDF to sign at a time."), { role: "alert" }));
+      return;
+    }
+    if (selfBtn && dropped.length === 1 && !reusableLayout) {
+      fileInput.files = dropped;
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+      return;
+    }
     uploadSelectedFiles(dropped);
   });
 }
@@ -234,10 +317,11 @@ function formatCc(cc) {
 
 // Auto-hydrate Form Studio when opened via ?revise=<id>, ?change=<id>, or ?from=<id>.
 {
-  const params = new URLSearchParams(location.search);
   const seedMode = params.has("revise") ? "revise" : params.has("change") ? "change" : params.has("from") ? "from" : "";
   const seedId = seedMode ? (params.get(seedMode) || "").trim() : "";
-  if (seedMode && seedId && editor) {
+  if (params.has("self") && !personalUpload && editor) {
+    void openSelfLink();
+  } else if (!personalUpload && seedMode && seedId && editor) {
     if (uploadCard) uploadCard.hidden = true;
     if (recentFormsCard) recentFormsCard.hidden = true;
     editor.hidden = false;
@@ -287,8 +371,10 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
 
   const defaultSender = studio?.dataset.senderName || "";
   const defaultEmail = studio?.dataset.senderEmail || "";
+  const self = seed?.mode === "self";
   const formName = seed?.formName || cleanTitle(fileName) || "Uploaded form";
   let spots = Array.isArray(uploaded.spots) ? uploaded.spots : [];
+  if (self) spots = spots.filter(spot => !spot.suggested);
   let pages = Array.isArray(uploaded.pages) ? uploaded.pages : [];
   let realSpots = spots.filter((s) => !s.suggested);
 
@@ -330,6 +416,8 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
 
   const seedOrdered = Boolean(seed && Array.isArray(seed.signers) && seed.signers.some((s) => (s.order || 1) > 1));
   const isReviseMode = seed?.mode === "revise" || seed?.mode === "change";
+  let approval;
+  let nativeMode = false;
   const state = {
     pdf: uploaded.pdf,
     pdfUrl: uploaded.pdfUrl || `/form/${uploaded.pdf}.pdf`,
@@ -416,7 +504,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
   }
 
   const onKeyDown = (event) => {
-    if (editor.hidden) return;
+    if (editor.hidden || nativeMode) return;
     const tag = document.activeElement?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
 
@@ -491,7 +579,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     return COLORS[(i < 0 ? 0 : i) % COLORS.length];
   };
   const signerOf = (id) => state.signers.find((s) => s.id === id);
-  const labelOf = (s, fallbackIdx) => s.name.trim() || `Signer ${(fallbackIdx ?? state.signers.indexOf(s)) + 1}`;
+  const labelOf = (s, fallbackIdx) => s.name.trim() || (self ? "You" : `Signer ${(fallbackIdx ?? state.signers.indexOf(s)) + 1}`);
   const covered = (spot) =>
     state.places.some(
       (p) =>
@@ -503,7 +591,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     );
 
   // Layout: left setup rail + right interactive pages canvas.
-  const layout = el("div", "fe-layout");
+  const layout = el("div", self ? "fe-layout fe-self" : "fe-layout");
   const side = el("aside", "fe-side");
   const main = el("div", "fe-main");
   layout.append(side, main);
@@ -539,17 +627,34 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
 
   // ── Left panel: file summary (+ Add PDF packet merger & Swap PDF), details, signers, send, AI fallback ──
   const headCard = el("section", "card fe-card");
+  const modes = el("div", "fe-modes");
+  modes.hidden = true;
+  const readStatus = el("p", "hint fe-read-status");
+  const suggestion = el("div", "fe-contact");
+  const signersList = el("div", "fe-signers");
+  suggestion.hidden = true;
+  function dismissContact() {
+    suggestion.hidden = true;
+    suggestion.replaceChildren();
+    signersList.hidden = false;
+  }
   const fileRow = el("div", "fe-file-head");
   const fileInfo = el("div");
   const fileTitleEl = el("strong", "", state.fileName);
   const fileMetaEl = el("p", "hint fe-file-meta", "");
   const syncFileMeta = () => {
+    if (state.pdf !== uploaded.pdf) {
+      dismissContact();
+      readStatus.textContent = "";
+      modes.hidden = true;
+    }
     fileTitleEl.textContent = state.fileName;
     const filesBit = state.sourceNames.length > 1 ? `${state.sourceNames.length} PDFs · ` : "";
     fileMetaEl.textContent = `${filesBit}${pages.length} ${pages.length === 1 ? "page" : "pages"} · ${realSpots.length} ${realSpots.length === 1 ? "spot detected" : "spots detected"}`;
   };
   syncFileMeta();
-  fileInfo.append(fileTitleEl, fileMetaEl);
+  if (!self || fileName !== "Document to sign.pdf") fileInfo.append(fileTitleEl);
+  fileInfo.append(fileMetaEl);
   fileRow.append(fileInfo);
 
   const fileActions = el("div", "fe-file-actions");
@@ -658,17 +763,21 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     if (recentFormsCard) recentFormsCard.hidden = false;
     out.textContent = "";
     const fi = uploadForm?.querySelector("input[type=file]");
-    if (fi) fi.value = "";
+    if (fi) {
+      fi.value = "";
+      fi.dispatchEvent(new Event("change"));
+    }
     const chosen = uploadForm?.querySelector("[data-file]");
     if (chosen) chosen.hidden = true;
     if (location.search) history.replaceState(null, "", "/business/upload");
   });
   fileActions.append(addPdfBtn, swapKeepBtn, swapBtn, addPdfInput, swapKeepInput);
-  headCard.append(fileRow, fileActions, addPdfErr);
+  if (self) headCard.append(fileRow);
+  else headCard.append(modes, fileRow, fileActions, addPdfErr);
   side.append(headCard);
 
   // Agreement details card.
-  const detailsCard = el("section", "card fe-card");
+  const detailsCard = el("section", "card fe-card fe-details");
   detailsCard.append(el("h2", "", "Agreement details"));
   const mkField = (labelText, value, onInput, opts = {}) => {
     const wrap = el("label", "field");
@@ -682,12 +791,17 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     wrap.append(input);
     return wrap;
   };
+  const titleField = mkField("Title", state.title, (v) => { state.title = v; }, { placeholder: "Agreement title" });
+  const businessField = mkField("Your business", state.fromName, (v) => { state.fromName = v; }, { placeholder: "Your name or business name" });
+  const optional = el("details", "fe-optional");
+  optional.open = Boolean(state.expiresLocal || state.note);
   const expiryField = mkField("Offer expires (optional)", state.expiresLocal, (v) => { state.expiresLocal = v; }, { type: "datetime-local" });
   const expiryInput = expiryField.querySelector("input");
   const expiryError = el("p", "notice error", "Choose a future expiry date and time or clear the field.");
   expiryError.hidden = true;
   expiryError.setAttribute("role", "alert");
   const showExpiryError = () => {
+    optional.open = true;
     expiryError.hidden = false;
     expiryInput.setAttribute("aria-invalid", "true");
     expiryInput.focus();
@@ -696,16 +810,34 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     expiryError.hidden = true;
     expiryInput.removeAttribute("aria-invalid");
   });
-  detailsCard.append(
-    mkField("Title", state.title, (v) => { state.title = v; }, { placeholder: "Listing agreement, 12 Elm St" }),
-    mkField("From (your name or brokerage)", state.fromName, (v) => { state.fromName = v; }, { placeholder: "Northwind Realty" }),
+  optional.append(
+    el("summary", "", "Note and expiry"),
     mkField("Short note for signers (optional)", state.note, (v) => { state.note = v; }, {
       textarea: true,
       placeholder: "Please review and sign where marked.",
     }),
     expiryField, expiryError,
   );
-  side.append(detailsCard);
+  readStatus.setAttribute("role", "status");
+  detailsCard.append(readStatus, titleField, businessField, optional);
+  if (self) {
+    fileRow.append(Object.assign(el("a", "small", "Cancel"), { href: "/business/upload" }));
+    titleField.querySelector("input").maxLength = 200;
+    const nameField = mkField("Your full name", "", (name) => {
+      state.signers[0].name = name;
+      refreshToolbarAndStatus();
+      refreshPlaceLabels();
+    });
+    const name = nameField.querySelector("input");
+    name.autocomplete = "name";
+    name.maxLength = 120;
+    name.dataset.role = "name";
+    name.required = true;
+    const email = mkField("Your email", selfEmail, () => {}, { type: "email" });
+    email.classList.add("fe-self-email");
+    email.querySelector("input").readOnly = true;
+    headCard.append(titleField, nameField, email);
+  } else side.append(detailsCard);
 
   // Signers card.
   const signersCard = el("section", "card fe-card");
@@ -722,6 +854,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
   });
   signersHead.append(autoBtn);
   signersCard.append(signersHead);
+  signersCard.append(suggestion);
 
   const orderToggleWrap = el("label", "fe-order-row");
   const orderCheck = Object.assign(document.createElement("input"), { type: "checkbox", checked: state.ordered });
@@ -737,7 +870,6 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
   orderToggleWrap.append(orderCheck, el("span", "", "Sign in order (Step 1 signs before Step 2)"));
   signersCard.append(orderToggleWrap);
 
-  const signersList = el("div", "fe-signers");
   signersCard.append(signersList);
 
   const addSignerBtn = el("button", "quiet small fe-add-signer", "+ Add another signer");
@@ -759,7 +891,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
   });
   ccField.classList.add("fe-cc-field");
   signersCard.append(ccField);
-  side.append(signersCard);
+  if (!self) side.append(signersCard);
 
   // Send card.
   const sendCard = el("section", "card fe-card fe-send-card");
@@ -772,7 +904,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
         placeholder: seed.mode === "change" ? "Extended closing date to July 20" : "Updated buyer email and closing date",
       })
     : null;
-  const sendLabel = "Review and send";
+  const sendLabel = self ? "Review and sign" : "Review and send";
   const confirmLabel = !isReviseMode ? "Send for signing" : seed.mode === "change" ? "Send change order" : "Send revision";
   const sendingLabel = !isReviseMode ? "Sending…" : seed.mode === "change" ? "Sending change order…" : "Sending revision…";
   function reviewRecipients(cc) {
@@ -843,6 +975,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     if (problem) {
       sendErr.textContent = problem;
       sendErr.hidden = false;
+      if (self && !state.signers[0].name.trim()) headCard.querySelector('[data-role="name"]').focus();
       return;
     }
     if (isReviseMode && !state.revisionNote.trim()) {
@@ -871,9 +1004,18 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
       sendErr.hidden = false;
       return;
     }
-    if (!(await reviewRecipients(cc))) return;
+    let converted;
+    if (nativeMode) {
+      try {
+        converted = approval.read();
+      } catch (error) {
+        sendErr.textContent = error.message;
+        sendErr.hidden = false;
+        return;
+      }
+    } else if (!self && !(await reviewRecipients(cc))) return;
     sendBtn.disabled = true;
-    sendBtn.textContent = sendingLabel;
+    sendBtn.textContent = self || nativeMode ? "Preparing review…" : sendingLabel;
     try {
       const cleanFills = state.fills
         .filter((f) => f.kind === "check" || (f.kind === "text" && f.text.trim().length > 0))
@@ -897,14 +1039,15 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
         if (p.required) out.required = true;
         return out;
       });
-      const endpoint = isReviseMode ? `/business/upload/${seed.mode}/${encodeURIComponent(seed.docId)}` : "/business/upload/send";
+      const endpoint = self ? "/business/upload/self" : nativeMode ? "/business/upload/approval" : isReviseMode ? `/business/upload/${seed.mode}/${encodeURIComponent(seed.docId)}` : "/business/upload/send";
+      const file = { pdf: state.pdf, formName: state.formName, title: state.title.trim() || state.formName };
       const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          pdf: state.pdf,
-          formName: state.formName,
-          title: state.title.trim() || state.formName,
+        body: JSON.stringify(self ? {
+          ...file, proof: uploaded.proof, name: state.signers[0].name.trim(), places: cleanPlaces, fills: cleanFills,
+        } : {
+          ...file,
           fromName: state.fromName.trim(),
           fromEmail: state.fromEmail.trim(),
           note: state.note.trim(),
@@ -916,18 +1059,18 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
           })),
           ...(cc.length ? { cc } : {}),
           ...(expiresAt ? { expiresAt } : {}),
-          places: cleanPlaces,
-          fills: cleanFills,
+          ...(nativeMode ? { ...converted, proof: uploaded.proof } : { places: cleanPlaces, fills: cleanFills }),
           ...(isReviseMode ? { revisionNote: state.revisionNote.trim(), baseRev: seed.baseRev } : {}),
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
+      if (!res.ok || (self && (!data.ok || !data.docId || !data.url))) {
         sendBtn.disabled = false;
-        sendBtn.textContent = sendLabel;
+        sendBtn.textContent = nativeMode ? "Review YesDoc" : sendLabel;
         if (data.field === "expiresAt") return showExpiryError();
+        if (nativeMode && data.field === "logo" && data.logo) return approval.reviewLogo(data.logo);
         const msg = Array.isArray(data.error) ? data.error.join(" ") : data.error;
-        sendErr.textContent = msg || "Could not send this form. Check the details and try again.";
+        sendErr.textContent = msg || (self ? "Couldn’t prepare this PDF for signing. Check the details and try again." : "Could not send this form. Check the details and try again.");
         sendErr.hidden = false;
         return;
       }
@@ -936,7 +1079,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
       sendErr.textContent = "Couldn't reach YesDoc. Check your connection and try again.";
       sendErr.hidden = false;
       sendBtn.disabled = false;
-      sendBtn.textContent = sendLabel;
+      sendBtn.textContent = nativeMode ? "Review YesDoc" : sendLabel;
     }
   });
   if (revNoteField) sendCard.append(revNoteField);
@@ -972,7 +1115,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
   });
   aiDetails.append(el("p", "hint", "Paste this into Claude or ChatGPT with who signs:"), aiArea, el("p", "actions"));
   aiDetails.lastElementChild.append(aiCopy);
-  side.append(aiDetails);
+  if (!self) side.append(aiDetails);
 
   // ── Right panel: brush toolbar + saved-layout bar + quick actions + PDF pages canvas ──
   const toolbar = el("div", "fe-toolbar");
@@ -980,7 +1123,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
   const toolsRow = el("div", "fe-tools-row");
   const brushKinds = el("div", "fe-kinds");
   const kindBtns = [];
-  for (const k of ["signature", "initials", "date", "name", "text", "check"]) {
+  for (const k of self ? ["signature", "initials", "date", "name"] : Object.keys(SIGNER_KINDS)) {
     const b = el("button", "fe-kind", SIGNER_KINDS[k]);
     b.type = "button";
     if (k === "text") b.title = "Place a text field the signer fills in before signing (e.g. lawyer name, forwarding address)";
@@ -997,7 +1140,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
   for (const k of ["fill_text", "fill_check"]) {
     const b = el("button", "fe-kind fill-tool", FILL_KINDS[k]);
     b.type = "button";
-    b.title = k === "fill_text" ? "Type text directly onto the PDF before sending (e.g. price, address, date)" : "Place a checkmark ✓ on any checkbox before sending";
+    b.title = k === "fill_text" ? "Type text directly onto the PDF" : "Place a checkmark on the PDF";
     b.addEventListener("click", () => {
       state.brush.kind = k;
       state.preview = false;
@@ -1035,7 +1178,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
 
   const previewBtn = el("button", "fe-tool-btn", "Preview");
   previewBtn.type = "button";
-  previewBtn.title = "Preview the form as signers will see it";
+  previewBtn.title = self ? "See your selected spots" : "Preview the form as signers will see it";
   previewBtn.addEventListener("click", () => {
     state.preview = !state.preview;
     state.selected = null;
@@ -1059,7 +1202,8 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     state.editingFillIdx = -1;
     refresh();
   });
-  actionsBar.append(repeatInitBtn, previewBtn, undoBtn, clearBtn);
+  if (!self) actionsBar.append(repeatInitBtn);
+  actionsBar.append(previewBtn, undoBtn, clearBtn);
 
   const savedBar = el("div", "fe-saved-bar");
   savedBar.hidden = true;
@@ -1094,16 +1238,18 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
   const tip = el(
     "p",
     "fe-tip",
-    "Click a page to place, drag to move, drag the corner to resize, or select a box to nudge with arrow keys (⌘/Ctrl+D to duplicate).",
+    self ? "Tap a suggested spot or choose a tool and tap the page. Drag to move or resize." :
+      "Click a page to place, drag to move, drag the corner to resize, or select a box to nudge with arrow keys (⌘/Ctrl+D to duplicate).",
   );
-  toolbar.append(brushPeople, toolsRow, spotInspector, savedBar, tip);
+  if (self) toolbar.append(toolsRow, tip);
+  else toolbar.append(brushPeople, toolsRow, spotInspector, savedBar, tip);
   main.append(toolbar);
 
   const pagesWrap = el("div", "fe-pages");
   main.append(pagesWrap);
 
   // Quietly load saved layouts from previously sent forms so freshly filled board PDFs can reuse spots in 1 click.
-  fetch("/business/upload/layouts.json")
+  if (!self) fetch("/business/upload/layouts.json")
     .then((res) => (res.ok ? res.json() : null))
     .then((data) => {
       const all = Array.isArray(data?.layouts) ? data.layouts : [];
@@ -1190,6 +1336,114 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     return pdfPromise;
   }
 
+  function offerApproval(panel) {
+    const choices = el("div", "fe-modes-row");
+    const pdf = el("button", "quiet small", "Sign this PDF");
+    const native = el("button", "quiet small", "Create a YesDoc");
+    const explanation = el("p", "hint");
+    pdf.type = native.type = "button";
+    choices.append(pdf, native);
+    modes.append(choices, explanation);
+    modes.hidden = false;
+    detailsCard.after(panel);
+    function choose(next) {
+      if (pdfBusy() || sendBtn.disabled || state.pdf !== uploaded.pdf) return;
+      nativeMode = next;
+      pdf.setAttribute("aria-pressed", String(!next));
+      native.setAttribute("aria-pressed", String(next));
+      explanation.textContent = next
+        ? "Create a new agreement for approval. Only the details below carry over. Check the terms before sending."
+        : "Keep the original pages and place signatures on them.";
+      layout.classList.toggle("fe-native", next);
+      panel.hidden = !next;
+      fileActions.hidden = toolbar.hidden = aiDetails.hidden = next;
+      pagesWrap.inert = next;
+      sendErr.hidden = true;
+      sendBtn.textContent = next ? "Review YesDoc" : sendLabel;
+      if (next) state.openPages[1] = true;
+      refresh();
+    }
+    pdf.addEventListener("click", () => choose(false));
+    native.addEventListener("click", () => choose(true));
+    choose(false);
+  }
+
+  // Use the same page as the visible preview. A slow preview must never undo
+  // typing or change the recipient during review, swap, or a new upload.
+  async function suggestDetails() {
+    const changed = new Set();
+    const watch = (event) => changed.add(event.target);
+    layout.addEventListener("input", watch);
+    try {
+      const [{ pdfDetails }, doc] = await Promise.all([import("./pdf-details.js"), loadPdf()]);
+      const page = await doc.getPage(1);
+      if (page.rotate) return;
+      const { items } = await page.getTextContent();
+      if (!layout.isConnected || state.pdf !== uploaded.pdf || pdfBusy() || sendBtn.disabled || layout.querySelector("dialog")) return;
+      const { title, from, contact, noText } = pdfDetails(items, page.view);
+      if (!seed && uploaded.proof && doc.numPages === 1) {
+        import("./pdf-approval.js").then(({ approvalEditor }) => {
+          if (!layout.isConnected || state.pdf !== uploaded.pdf || pdfBusy() || sendBtn.disabled || layout.querySelector("dialog")) return;
+          approval = approvalEditor(el, items, page.view, contact);
+          offerApproval(approval.panel);
+        }).catch(() => {}); // The original PDF stays usable if conversion is unavailable.
+      }
+      if (noText) {
+        readStatus.textContent = "No readable text on page 1. Enter the details below or try a PDF with selectable text.";
+        return;
+      }
+      const filled = [];
+      const fill = (field, value, label) => {
+        const input = field.querySelector("input");
+        if (!value || changed.has(input) || input === document.activeElement || input.value === value) return;
+        input.value = value;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        filled.push(label);
+      };
+      fill(titleField, title, "title");
+      if (!state.fromName) fill(businessField, from, "business name");
+      if (filled.length) readStatus.textContent = "Check the " + filled.join(" and ") + " from page 1.";
+
+      const person = state.signers[0];
+      if (!contact || state.signers.length !== 1 || person !== initialSigners[0] || person.name || person.email ||
+          signersList.contains(document.activeElement) || [...changed].some(node => signersList.contains(node))) return;
+      const email = contact.email && contact.email.toLowerCase() !== defaultEmail.toLowerCase() ? contact.email : "";
+      suggestion.hidden = false;
+      if (contact.organization) {
+        suggestion.append(el("strong", "", "Who signs for " + contact.name + "?"));
+        signersList.addEventListener("input", dismissContact, { once: true });
+        return;
+      }
+      const use = el("button", "small", "Use as signer");
+      const other = el("button", "link small", "Someone else");
+      use.type = other.type = "button";
+      const choices = el("div", "fe-contact-actions");
+      choices.append(use, other);
+      suggestion.append(el("small", "", contact.source + " · Page 1"), el("strong", "", contact.name));
+      if (email) suggestion.append(el("span", "", email));
+      suggestion.append(choices);
+      signersList.hidden = true;
+      other.addEventListener("click", () => {
+        dismissContact();
+        signersList.querySelector('input[data-role="name"]')?.focus();
+      });
+      use.addEventListener("click", () => {
+        if (pdfBusy() || state.pdf !== uploaded.pdf || person.name || person.email || state.signers.length !== 1) return;
+        person.name = contact.name;
+        person.email = email;
+        dismissContact();
+        renderSigners();
+        refresh();
+        if (!email) signersList.querySelector('input[type=email]')?.focus();
+        else signersList.querySelector(".fe-signer-pick")?.focus({ preventScroll: true });
+      });
+    } catch {
+      // The original editable fields remain usable without the text layer.
+    } finally {
+      layout.removeEventListener("input", watch);
+    }
+  }
+
   function renderPageCanvas(sheetObj) {
     if (sheetObj.drawn) return;
     sheetObj.drawn = true;
@@ -1209,6 +1463,13 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
       })
       .catch(() => {
         const blank = sheetObj.node.querySelector(".fe-blank");
+        if (self) {
+          if (blank) blank.textContent = "Page preview unavailable. Reopen the PDF to try again.";
+          sendErr.hidden = false;
+          sendErr.textContent = "We couldn’t display the PDF. Reopen it before signing.";
+          sendBtn.disabled = true;
+          return;
+        }
         if (blank) blank.textContent = "Page preview unavailable — spots still apply to the PDF.";
       });
   }
@@ -1270,7 +1531,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
       const bar = el("button", "fe-pagebar");
       bar.type = "button";
       head.append(bar);
-      if (pages.length > 1) {
+      if (!self && pages.length > 1) {
         const ops = el("div", "fe-page-ops");
         const upBtn = el("button", "fe-page-op", "↑");
         upBtn.type = "button";
@@ -1321,7 +1582,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
       });
 
       sheet.addEventListener("click", (event) => {
-        if (state.preview) return;
+        if (state.preview || (self && !sheet.querySelector("canvas"))) return;
         if (event.target !== sheet && event.target.tagName !== "CANVAS" && !event.target.classList.contains("fe-blank")) return;
         const r = sheet.getBoundingClientRect();
         const [bw, bh] = SIZES[state.brush.kind];
@@ -1361,6 +1622,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
   rebuildSheets();
 
   function renderSigners() {
+    if (state.signers.length !== 1) dismissContact();
     orderToggleWrap.hidden = state.signers.length < 2;
     signersList.textContent = "";
     state.signers.forEach((s, idx) => {
@@ -1447,6 +1709,14 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
   }
 
   function readinessProblem() {
+    if (self) {
+      if (!state.signers[0].name.trim()) return "Enter your full name.";
+      if (!state.places.some(p => p.kind === "signature")) return "Choose where your signature goes on the PDF.";
+      if (state.places.some(p => !state.sheets[p.page].node.querySelector("canvas"))) return "Wait for the page preview to load.";
+      return "";
+    }
+    if (nativeMode && !state.fromName.trim()) return "Enter your business name.";
+    if (signersList.hidden) return "Choose who should sign this agreement.";
     if (state.fromEmail.trim().length > 254) return "Use a sender email address of up to 254 characters.";
     if (!state.signers.length) return "Add at least one signer.";
     for (let i = 0; i < state.signers.length; i += 1) {
@@ -1455,16 +1725,16 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
       if (!s.name.trim()) return `Enter a name for ${who}.`;
       if (s.email.trim().length > 254) return `Use an email address of up to 254 characters for ${who}.`;
       if (!s.email.trim() || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s.email.trim())) return `Enter a valid email address for ${who}.`;
-      if (!state.places.some((p) => p.signer === s.id && p.kind === "signature")) return `Place at least one signature spot for ${who}.`;
+      if (!nativeMode && !state.places.some((p) => p.signer === s.id && p.kind === "signature")) return `Place at least one signature spot for ${who}.`;
     }
     return "";
   }
 
   function refreshToolbarAndStatus() {
     savedBar.hidden = state.reordered || !savedBar.childElementCount;
-    autoBtn.hidden = realSpots.length === 0;
+    autoBtn.hidden = nativeMode || !realSpots.length || (state.signers.length === 1 && realSpots.every(covered));
     brushPeople.textContent = "";
-    state.signers.forEach((s, idx) => {
+    if (!self) state.signers.forEach((s, idx) => {
       const mine = state.places.filter((p) => p.signer === s.id);
       const hasSig = mine.some((p) => p.kind === "signature");
       const chip = el("button", `fe-chip${s.id === state.brush.signer && !state.brush.kind.startsWith("fill_") ? " on" : ""}${hasSig ? "" : " lacking"}`);
@@ -1487,7 +1757,11 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
       }
     });
 
-    for (const [b, k] of kindBtns) b.classList.toggle("on", !state.preview && k === state.brush.kind);
+    for (const [b, k] of kindBtns) {
+      const active = !state.preview && k === state.brush.kind;
+      b.classList.toggle("on", active);
+      b.setAttribute("aria-pressed", String(active));
+    }
 
     undoBtn.disabled = state.history.length === 0;
     clearBtn.disabled = state.places.length === 0 && state.fills.length === 0;
@@ -1517,7 +1791,15 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     const fillBit = fillCount ? ` · ${fillCount} filled ${fillCount === 1 ? "field" : "fields"}` : "";
     const missing = state.signers.filter((s) => !state.places.some((p) => p.signer === s.id && p.kind === "signature"));
     const unassigned = realSpots.filter((s) => !covered(s));
-    if (missing.length) {
+    if (self) {
+      statusMsg.textContent = missing.length
+        ? "Tap a signature line or place your own spot."
+        : "You’ll review your selected spots before signing.";
+      statusMsg.className = "fe-status";
+    } else if (nativeMode) {
+      statusMsg.textContent = "Review the agreement and recipients before sending. The original PDF stays out of the new agreement.";
+      statusMsg.className = "fe-status";
+    } else if (missing.length) {
       statusMsg.textContent = `${missing.map((s) => labelOf(s)).join(" and ")} ${missing.length === 1 ? "needs" : "need"} a signature spot.`;
       statusMsg.className = "fe-status warn";
     } else if (unassigned.length) {
@@ -1671,12 +1953,12 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
       const here = state.places.filter((p) => p.page === pg.page).length;
       const fillsHere = state.fills.filter((f) => f.page === pg.page).length;
       const openHere = unassigned.filter((sp) => sp.page === pg.page).length;
-      const shut = state.openPages[pg.page] === undefined ? !here && !fillsHere && !openHere && pages.length > 2 : !state.openPages[pg.page];
+      const shut = state.openPages[pg.page] === undefined ? !here && !fillsHere && !openHere && pages.length > 2 && !(self && pg.page === 1) : !state.openPages[pg.page];
       s.wrap.classList.toggle("shut", shut);
       const bits = [`Page ${pg.page}`];
       if (here) bits.push(`${here} ${here === 1 ? "spot" : "spots"}`);
       if (fillsHere) bits.push(`${fillsHere} ${fillsHere === 1 ? "fill" : "fills"}`);
-      if (openHere && !state.preview) bits.push(`${openHere} unassigned`);
+      if (openHere && !state.preview) bits.push(self ? `${openHere} suggested` : `${openHere} unassigned`);
       if (!here && !fillsHere && !openHere) bits.push("no spots");
       s.bar.textContent = bits.join(" · ");
       s.bar.setAttribute("aria-expanded", String(!shut));
@@ -1692,8 +1974,12 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
       node.setAttribute("role", "button");
       node.append(el("span", "fe-place-text", SIGNER_KINDS[spot.kind].toLowerCase()));
       node.title = `${spot.label || SIGNER_KINDS[spot.kind]} — click to assign`;
+      if (self) {
+        node.title = `Place my ${SIGNER_KINDS[spot.kind].toLowerCase()} here${spot.label ? " · " + spot.label : ""}`;
+        node.setAttribute("aria-label", node.title);
+      }
       const assign = (event) => {
-        if (state.preview) return;
+        if (state.preview || (self && !s.node.querySelector("canvas"))) return;
         event.stopPropagation();
         snapshot();
         state.places.push({
@@ -1843,7 +2129,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     });
   }
 
-  renderSigners();
+  if (!self) renderSigners();
   refresh();
-  signersList.querySelector('input[data-role="name"]')?.focus({ preventScroll: true });
+  if (!self && !isReviseMode && sourceNames.length === 1) void suggestDetails();
 }

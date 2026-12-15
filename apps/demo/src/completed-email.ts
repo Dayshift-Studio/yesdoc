@@ -8,6 +8,7 @@
 import { money, type FrozenDoc, type Obligation, type Obligations } from "@yesdoc/core";
 
 import type { Letter } from "./email.ts";
+import { isPersonalPdf } from "./local-pdf.ts";
 
 export type Signature = { name: string; at: string };
 
@@ -102,6 +103,24 @@ export function completedLetter(input: CompletedInput): Letter {
   const last = signers.map((one) => one.at).filter(Boolean).sort().at(-1);
   const order = frozen.change ? `Change order ${frozen.change.k} to ${title}` : title;
   const first = oneLine(person.name).split(" ")[0] || oneLine(person.name);
+
+  if (frozen.n === 1 && !frozen.change && isPersonalPdf(frozen)) {
+    return {
+      preview: "Your signed PDF is attached. Only you received this copy.",
+      lead: [
+        "You signed this PDF. Your copy is attached.",
+        "YesDoc hasn’t sent it to the original sender. To send it back, attach the PDF to your reply.",
+      ],
+      card: {
+        kicker: `Signed${last ? ` ${dayOf(last)}` : ""}`,
+        title: title === "Document to sign" ? "Your signed PDF" : title,
+        signed: `Signed by ${both(names)}`,
+      },
+      button: { label: "View your signed PDF", href: input.link },
+      note: "Keep this link private. Anyone with it can view the signed PDF.",
+      after: [{ before: "Check the attached PDF at ", link: { label: input.check.replace(/^https?:\/\//, ""), href: input.check }, after: "." }],
+    };
+  }
 
   const lead = side === "copy"
     ? [`${business} sent you a signed copy of ${order} for your records. No signature or payment is requested from you.`]

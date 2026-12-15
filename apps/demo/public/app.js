@@ -26,6 +26,40 @@ for (const button of document.querySelectorAll("[data-copy-button]")) {
   });
 }
 
+const setup = document.querySelector("details#your-ai");
+if (setup) {
+  const revealSetup = () => {
+    if (location.hash !== "#your-ai") return;
+    setup.open = true;
+    setup.querySelector("summary").focus({ preventScroll: true });
+    setup.scrollIntoView({ block: "nearest" });
+  };
+  revealSetup();
+  window.addEventListener("hashchange", revealSetup);
+}
+
+// Keep the first message on the page until its draft is ready. Browser
+// history can restore the page with its submit button still disabled.
+const firstPrompt = document.querySelector("form.start-prompt");
+if (firstPrompt) {
+  const field = firstPrompt.querySelector("textarea");
+  const button = firstPrompt.querySelector("button");
+  const label = button.textContent;
+  firstPrompt.addEventListener("submit", event => {
+    if (!field.value.trim() || button.disabled) {
+      event.preventDefault();
+      field.focus();
+      return;
+    }
+    button.disabled = true;
+    button.textContent = "Drafting…";
+  });
+  window.addEventListener("pageshow", () => {
+    button.disabled = false;
+    button.textContent = label;
+  });
+}
+
 // A readonly link selects itself whole when clicked.
 for (const input of document.querySelectorAll("input.copy[readonly]")) input.addEventListener("focus", () => input.select());
 
@@ -123,13 +157,15 @@ window.addEventListener("pageshow", () => {
 for (const box of document.querySelectorAll("input[data-code]")) {
   let sent = false;
   const tidy = () => {
-    const digits = box.value.replace(/\D/g, "");
-    // A pasted email holds other numbers too: take the first six-digit run.
-    const found = /(?:^|\D)(\d{3})[\s-]?(\d{3})(?!\d)/.exec(box.value);
-    const code = digits.length === 6 ? digits : found ? found[1] + found[2] : digits.slice(0, 6);
+    const code = box.value.trim()
+      .replace(/^Your YesDoc sign-in code is | is your YesDoc code$/g, "")
+      .replace(/[\s\u200b\u2060]/g, "")
+      .replace(/^(\d{3})-(\d{3})$/, "$1$2");
+    const complete = /^\d{6}$/.test(code);
+    box.classList.toggle("complete", complete);
+    if (!complete) return;
     if (box.value !== code) box.value = code;
-    box.classList.toggle("complete", code.length === 6);
-    if (code.length === 6 && box.hasAttribute("data-code-submit") && !sent) {
+    if (box.hasAttribute("data-code-submit") && !sent) {
       sent = true;
       box.form?.requestSubmit();
     }

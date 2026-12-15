@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { check, obligations, previewDoc, type Doc } from "@yesdoc/core";
 
 import { agentsMd, llmsTxt, skillMd } from "../src/agents.ts";
 import { sampleDoc } from "../src/draft-form.ts";
+import { retainerOverview } from "../src/retainer.ts";
 
 const facts = {
   publicUrl: "https://sign.example.com",
@@ -79,5 +81,55 @@ test("agents keep test agreements separate from client work and explain who can 
     assert.match(guide, /fictional.*no CC/i);
     assert.match(guide, /anyone with the (private )?notes link/i);
     assert.doesNotMatch(guide, /sender never sees/i);
+  }
+});
+
+test("a received PDF goes to private self-review while an existing signature request stays with its issuer", () => {
+  for (const guide of [agentsMd(facts), skillMd(facts)]) {
+    assert.match(guide, /upload_form.*selfSign: true/);
+    assert.match(guide, /DocuSign.*original invitation/i);
+    assert.match(guide, /deadline.*review/i);
+    assert.match(guide, /private file transfer/i);
+    assert.match(guide, /never.*public.*URL/i);
+    assert.match(guide, /localSha256.*application\/pdf.*Bearer.*redirect/i);
+    assert.ok(guide.includes(facts.publicUrl + "/business/upload?self=1"));
+    assert.match(guide, /chat.*support.*attachment/i);
+    assert.match(guide, /separate approval/i);
+  }
+});
+
+test("business agents discover one-time scheduling and know who watches for the supplier update", () => {
+  for (const guide of [agentsMd(facts), skillMd(facts)]) {
+    assert.match(guide, /enable_schedule.*confirmed: true/);
+    assert.match(guide, /trusted source.*reference/i);
+    assert.match(guide, /offer_schedule.*eventId.*timeZone/);
+    assert.match(guide, /get_document.*scheduling.*reschedule/);
+    assert.match(guide, /cancel_schedule.*fresh approval/i);
+    assert.match(guide, /YesDoc does not monitor/i);
+    assert.match(guide, /never share the agreement link/i);
+  }
+  assert.match(llmsTxt(facts).split("## For agents")[1]!, /delivery.*agents\.md/i);
+  for (const render of [llmsTxt, agentsMd, skillMd]) {
+    assert.doesNotMatch(render({ ...facts, connector: false }), /enable_schedule|offer_schedule|cancel_schedule/);
+  }
+});
+
+test("the documented retainer shows six real monthly balances on one agreement, including after a partial payment", () => {
+  for (const guide of [agentsMd(facts), skillMd(facts)]) {
+    const section = guide.split("### A fixed monthly retainer")[1];
+    assert.ok(section);
+    const parts = JSON.parse(/```json\n([^]*?)\n```/.exec(section)![1]!);
+    const { tax: _tax, ...sample } = facts.sample;
+    const doc: Doc = { ...sample, id: "care", parts, currency: "CAD" };
+    assert.deepEqual(check(doc), []);
+    assert.equal(previewDoc(doc).shown.totalCents, 300000);
+    const due = obligations(doc, {}, { totalCents: 300000, today: "2027-02-01", signedOn: "2026-12-18", paidCents: 0,
+      payments: [{ p: 1, step: "m1", kind: "payment", amountCents: 30000, paidOn: "2027-01-03",
+        at: "2027-01-03T11:30:00Z", method: "e-transfer", source: "recorded" }] });
+    assert.deepEqual(due.steps.filter(step => step.cents).map(step => step.cents), Array(6).fill(50000));
+    const view = retainerOverview(due, "CAD")!.text;
+    assert.match(view, /Jan 2027.*\$200\.00 left.*Feb 2027.*Due today.*Jun 2027.*Upcoming/s);
+    assert.doesNotMatch(view, /Jul 2027/);
+    assert.match(section, /no automatic charges or renewal/i);
   }
 });

@@ -94,6 +94,64 @@ const NOTES = {
   ],
 };
 
+test("the chat downloads only a completed PDF, pinned to the last signed version during a change", async (t) => {
+  const { sampleForm } = await import("../../../packages/core/test/form-fixture.ts");
+  const { base, send, service, lastCode, tool, rpc } = await start(t);
+  const { pdf } = await service.upload(await sampleForm());
+  const signers = [{ id: "pat", name: "Pat Bell", email: "pat@example.test" }, { id: "jo", name: "Jo Bell", email: "jo@example.test" }];
+  const input: DocInput = {
+    yesdoc: 1, title: "Listing agreement", currency: "CAD", date: "2026-12-01",
+    from: { name: "Listing office" }, to: { name: "Pat and Jo Bell" }, signers,
+    parts: [{ kind: "text", id: "scope", text: "Read the attached listing agreement." }],
+    form: { pdf, name: "listing.pdf", places: signers.map(({ id }, i) => ({
+      signer: id, kind: "signature", page: 2, x: 50, y: 520 + 45 * i, w: 215, h: 22,
+    })) },
+  };
+  const id = await send(input);
+  const link = `${base}/d/${id}`;
+  const reader = async () => (await tool("try_answers", { link })).structuredContent.view;
+  const sender = async () => (await rpc("tools/call", { name: "get_document", arguments: { documentId: id } }, "/mcp", {
+    authorization: `Bearer ${CONNECTOR_KEY}`,
+  })).body.result.structuredContent.view;
+  const sign = async (n: number, person: typeof signers[number]) => {
+    const { challengeId } = await service.requestCode(id, n, person.id);
+    await service.sign(id, { challengeId, code: lastCode(), agree: true, typedName: person.name, mark: JSON.parse(mark) });
+  };
+  const checkDownload = async (url: string, version: number) => {
+    assert.equal(url, `${link}/signed/${version}.pdf?download`);
+    const response = await fetch(url);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "application/pdf");
+    assert.match(response.headers.get("content-disposition") ?? "", /^attachment;/);
+    assert.deepEqual(new Uint8Array(await response.arrayBuffer()), new Uint8Array(await service.sealedPdf(id, version)));
+  };
+  assert.equal((await reader()).pdfUrl, undefined);
+  const first = await service.freeze(id, 1, {});
+  await sign(first.n, signers[0]!);
+  for (const view of [await reader(), await sender()]) {
+    assert.equal(view.pdfUrl, undefined);
+    assert.equal(view.previousPdf, undefined);
+    assert.equal(view.sign, undefined, "forms must still be signed on the actual pages");
+  }
+  await sign(first.n, signers[1]!);
+  const original = (await reader()).pdfUrl;
+  await checkDownload(original, first.n);
+  assert.equal((await sender()).pdfUrl, original);
+  const order = await service.proposeChange(id, { ...input, title: "Updated listing agreement" }, "Amend the listing title");
+  const next = await service.freeze(id, order.rev, {});
+  await sign(next.n, signers[0]!);
+  for (const view of [await reader(), await sender()]) {
+    assert.equal(view.closed, undefined);
+    assert.equal(view.pdfUrl, undefined);
+    assert.deepEqual(view.previousPdf, { version: first.n, url: original });
+  }
+  await sign(next.n, signers[1]!);
+  const latest = await reader();
+  assert.equal(latest.previousPdf, undefined);
+  await checkDownload(latest.pdfUrl, next.n);
+  await checkDownload(original, first.n);
+});
+
 test("an assistant reads what its person was sent and leaves notes only they see, beside the parts", async (t) => {
   const { base, browser, sender, send, rpc, tool, service, lastCode, mailer } = await start(t);
   const docId = await send(sampleDoc("2026-12-01"));

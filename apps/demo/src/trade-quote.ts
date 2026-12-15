@@ -1,9 +1,9 @@
 import { checkDoc, draftToDoc, type DocInput } from "@yesdoc/core";
-import { draftFields, FormError, readDraft, rowCount, type Fields } from "./draft-form.ts";
+import { area, businessFields, FormError, input, lineRow, readDraft, rowCount, taxFields, termsFields, type Fields } from "./draft-form.ts";
 import { html } from "./html.ts";
 
 const starters = [
-  ["job", "Job", "", "Describe the work and materials on each line, like “Replace 12 ft of gutter and one downspout”."],
+  ["job", "Job", "", ""],
   ["painting", "Interior painting", "Painting labour and materials", "Name the rooms, surfaces, prep work, paint and number of coats."],
   ["flooring", "Flooring", "Flooring supply and installation", "Specify the product, area, floor preparation, trim and removal of existing flooring."],
   ["fence", "Fencing", "Fence materials and installation", "Specify the fence line, length, height, materials, gates and removal of old fencing."],
@@ -39,7 +39,7 @@ export function quoteOf(fields: Fields): DocInput {
   if (!/^\d{1,2}(?:\.\d{1,2})?$/.test(deposit)) throw new FormError("Use a deposit percentage below 100, or leave it empty.");
   const percent = Math.round(Number(deposit) * 100);
   if (percent && (!date(balance) || balance! < draft.date)) throw new FormError("Enter a valid balance due date on or after the quote date.");
-  if (!percent && balance) throw new FormError("For a single payment, leave the schedule blank and describe your payment terms below.");
+  if (!percent && balance) throw new FormError("Enter a deposit percentage or clear the balance due date. For a single payment, use Terms and notices.");
   const representative = fields.business_signer?.trim();
   if (representative) {
     if (!draft.from.email) throw new FormError("Enter your business email for the second signature.");
@@ -68,52 +68,89 @@ export function tradePage(fields: Fields, problem?: string) {
     if (fields.i0_text === previousWork) fields.i0_text = work;
   }
   const edited = fields.edited === "1" || !!problem;
-  // Pressing Enter in the form should review the quote, never switch trades.
+  const rows = rowCount(fields);
+  const expand = (...names: string[]) => names.some(name => fields[name]) ? html` open` : "";
+  // Enter submits this unnamed button. The double-submit guard mirrors named buttons.
   return html`<header class="page-head"><div>
       <h1>Quote a job</h1>
-      <p class="sub" role="status"><strong data-unsaved${edited ? "" : " hidden"}>Unsaved changes. </strong>Review your quote to save a draft without sending it.</p>
+      <p class="sub" role="status"><strong data-unsaved${edited ? "" : " hidden"}>Unsaved changes. </strong>Review saves a draft without sending it.</p>
     </div></header>
-    <input type="submit" form="trade-quote" hidden value="Review quote">
-    <nav class="actions trade-options" aria-label="Job type">${starters.map(([id, name]) => {
-      const label = id === "job" ? "General" : name;
-      return id === trade
-        ? html`<span aria-current="page">${label}</span>`
-        : html`<button class="link" form="trade-quote" formnovalidate name="switchTrade" value="${id}">${label}</button>`;
-    })}</nav>
-    <aside class="card books">
-      <p><strong>Working on an Alberta home?</strong> This quote doesn’t include a cancellation notice. <a href="/business/upload">Upload your reviewed PDF</a> if you need one.</p>
-      <details><summary>Check contract requirements</summary>
-        <p>Taking payment before completion after an in-person sale away from your premises? Check the <a href="https://www.alberta.ca/prepaid-contracting-licence" target="_blank" rel="noopener noreferrer">prepaid contracting rules</a>.</p>
-        <p>Confirm licensing and exemptions. For covered work, use your reviewed contract with the prescribed cancellation wording and layout. Check both parties’ details and signatures, work dates, full scope, prices and payment terms.</p>
-        <p>Give the customer a completed copy and keep evidence of receipt. Email status alone cannot establish receipt.</p>
-        <p><a href="https://www.alberta.ca/system/files/custom_downloaded_images/sa-prepaid-contracting-contract-requirements.pdf" target="_blank" rel="noopener noreferrer">Alberta contract checklist (PDF)</a> · <a href="https://www.alberta.ca/prompt-payment-rules-for-construction-industry" target="_blank" rel="noopener noreferrer">Construction invoice rules</a></p>
-      </details>
-    </aside>
     ${problem ? html`<p class="notice error" role="alert">${problem}</p>` : ""}
     <form id="trade-quote" action="/business/trades" method="post" class="draft">
+      <button type="submit" hidden>Review quote</button>
       <input type="hidden" name="trade" value="${trade}">
       <input type="hidden" name="edited" value="${edited ? "1" : "0"}">
+      <section class="card quote-work">
+        <h2>Work and price</h2>
+        <details class="quote-examples">
+          <summary>Examples</summary>
+          <div class="actions">${starters.map(([id, name]) => {
+            const label = id === "job" ? "General" : name;
+            return id === trade
+              ? html`<span aria-current="true">${label}</span>`
+              : html`<button class="quiet" formnovalidate name="switchTrade" value="${id}">${label}</button>`;
+          })}</div>
+        </details>
+        ${tip ? html`<p class="hint">${tip}</p>` : ""}
+        <input type="hidden" name="rows" value="${rows}">
+        ${Array.from({ length: rows }, (_, k) => lineRow(fields, k, "quote"))}
+        <button class="quiet" name="more" value="1" formnovalidate>Add more lines</button>
+      </section>
       <section class="card">
-        <h2>${trade === "job" ? "Job details" : title}</h2>
+        <h2>Client and job site</h2>
+        <div class="grid">
+          ${input(fields, "to_name", "Client name", { required: true })}
+          ${input(fields, "signer_email", "Signer’s email", { type: "email", required: true })}
+        </div>
         <label class="field"><span>Job address</span><input required name="site" maxlength="200" value="${fields.site}"></label>
         <div class="grid">
-          <label class="field"><span>Start date</span><input type="date" required name="start" value="${fields.start}"></label>
-          <label class="field"><span>Completion date</span><input type="date" required name="finish" value="${fields.finish}"></label>
+          ${input(fields, "start", "Start date", { type: "date", required: true })}
+          ${input(fields, "finish", "Completion date", { type: "date", required: true })}
         </div>
-        <p class="hint">${tip}</p>
+        <details${expand("to_address", "signer_name")}>
+          <summary>Client address or different signer</summary>
+          <div class="grid">
+            ${input(fields, "to_address", "Client address")}
+            ${input(fields, "signer_name", "Signer’s name", { hint: "Leave blank if the client signs." })}
+          </div>
+        </details>
       </section>
-      ${draftFields(fields)}
-      <section class="card">
-        <h2>Payments and signatures</h2>
-        <p class="hint">Leave both payment fields empty to invoice separately. With a deposit, record payments on the agreement and download receipts for each one.</p>
-        <div class="grid">
-          <label class="field"><span>Deposit on signing (%)</span><input name="deposit" inputmode="decimal" value="${fields.deposit}" placeholder="Optional"></label>
-          <label class="field"><span>Balance due</span><input name="balance" type="date" value="${fields.balance}"></label>
-        </div>
-        <label class="field"><span>Who signs for your business? (optional)</span><input name="business_signer" value="${fields.business_signer}"></label>
-        <p class="hint">If you add a name, YesDoc asks them to sign at your business email after the client signs.</p>
-        <p class="hint">Check your terms cover exclusions and how you’ll approve extras. Review the contract requirements above before sending.</p>
-        <p><button>Review quote</button></p>
+      <section class="card quote-settings">
+        <details${!fields.from_name || problem ? html` open` : ""}>
+          <summary>Your business and tax</summary>
+          ${businessFields(fields)}
+          ${taxFields(fields)}
+        </details>
+        <details${!fields.date || fields.title !== title + " quote" || fields.intro ? html` open` : ""}>
+          <summary>Quote title, date and opening note</summary>
+          <div class="grid">
+            ${input(fields, "title", "Title", { required: true })}
+            ${input(fields, "date", "Quote date", { type: "date", required: true })}
+          </div>
+          ${area(fields, "intro", "Opening note")}
+        </details>
+        <details${expand("deposit", "balance")}>
+          <summary>Deposit and balance</summary>
+          <div class="grid">
+            <label class="field"><span>Deposit on signing (%)</span><input name="deposit" inputmode="decimal" value="${fields.deposit}" placeholder="25"></label>
+            ${input(fields, "balance", "Balance due", { type: "date" })}
+          </div>
+          <p class="hint">Leave both blank to invoice separately.</p>
+        </details>
+        <details${expand("terms", "notices")}>
+          <summary>Terms and notices</summary>
+          ${termsFields(fields, "Include any exclusions and how you’ll agree on extra work.")}
+          <details class="hint">
+            <summary>Notices for Alberta home projects</summary>
+            <p>Some contracts require a cancellation notice with specific wording and placement. YesDoc doesn’t add one automatically or check whether it applies.</p>
+            <p><a href="https://www.alberta.ca/system/files/custom_downloaded_images/sa-prepaid-contracting-contract-requirements.pdf" target="_blank" rel="noopener noreferrer">Alberta contract checklist (PDF)</a> · <a href="https://www.alberta.ca/prepaid-contracting-licence" target="_blank" rel="noopener noreferrer">Prepaid contracting rules</a></p>
+          </details>
+        </details>
+        <details${expand("business_signer")}>
+          <summary>Business signature</summary>
+          ${input(fields, "business_signer", "Who signs for your business?", { hint: "If you add a name, YesDoc requests a signature at your business email after the client signs." })}
+        </details>
       </section>
+      <button class="quote-review">Review quote</button>
     </form>`;
 }

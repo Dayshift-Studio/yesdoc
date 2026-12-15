@@ -108,6 +108,11 @@ import { editFormPages, fillForm, FORM_BYTES, FORM_PAGES, formTextProblem, isPdf
 import type { SealKey } from "./seal-key.ts";
 import { saveSealedPdf } from "./seal/pdf-seal.ts";
 import { LogConflict, type Challenge, type EventRecord, type LogLine, type Store } from "./store.ts";
+import { YesdocError } from "./errors.ts";
+import { answerSchedule, cancelSchedule, enableSchedule, offerSchedule, type AnswerSchedule, type EnableSchedule, type OfferSchedule, type ScheduleRule } from "./scheduling.ts";
+
+export { YesdocError } from "./errors.ts";
+export type { AnswerSchedule, EnableSchedule, OfferSchedule, ScheduleRule } from "./scheduling.ts";
 
 /** A document as the business or its agent writes it. The service gives it its id. */
 export type DocInput = Omit<Doc, "id">;
@@ -115,19 +120,6 @@ export type DocInput = Omit<Doc, "id">;
 export type DraftInput = Omit<Draft, "id">;
 /** The review link commits to both the proposed wording and the version it edits. */
 type KeptRequest = { baseRev: number; wanted: Doc };
-
-/** A step that can't go ahead, with a code an agent can act on and a
- * sentence a person can read. */
-export class YesdocError extends Error {
-  readonly code: string;
-  readonly details: Record<string, unknown>;
-  constructor(code: string, message: string, details: Record<string, unknown> = {}) {
-    super(message);
-    this.name = "YesdocError";
-    this.code = code;
-    this.details = details;
-  }
-}
 
 // Date.parse alone silently rolls some invalid dates into the next month.
 function calendarDay(day: string) {
@@ -252,6 +244,8 @@ export type DocState = {
   done: Record<string, { at: string; note?: string }>;
   /** Money on steps of the schedule, and money given back, oldest first. */
   stepPayments: StepPayment[];
+  /** Optional time confirmations, kept separate from signed terms and payments. */
+  scheduling?: ScheduleRule[];
   head: LogLine;
 };
 
@@ -603,6 +597,44 @@ export class SigningService {
     await this.append(state, how === "declined" ? "ask.declined" : "ask.replied", { r, note: reason });
   }
 
+  async enableSchedule(docId: string, input: EnableSchedule): Promise<ScheduleRule> {
+    return (await this.updateSchedule(docId, "schedule.enabled", async (state, now) => {
+      const signed = state.signed && await this.frozen(docId, state.signed.n, state.signed.fingerprint);
+      return enableSchedule(state, input, now, signed);
+    })).rule;
+  }
+
+  /** Notify the signer only on created=true. Replays return the current decision. */
+  async offerSchedule(docId: string, input: OfferSchedule) {
+    return this.updateSchedule(docId, "schedule.offered", (state, now) => offerSchedule(state, input, now));
+  }
+
+  async answerSchedule(docId: string, input: AnswerSchedule): Promise<ScheduleRule> {
+    return (await this.updateSchedule(docId, "schedule.answered", (state, now) => answerSchedule(state, input, now))).rule;
+  }
+
+  async cancelSchedule(docId: string, id: string): Promise<ScheduleRule> {
+    return (await this.updateSchedule(docId, "schedule.cancelled", state => cancelSchedule(state, id))).rule;
+  }
+
+  /** Compare-and-append a complete, bounded rule. Retry a race against fresh
+   * state so only the winning offer can result in a notification. */
+  private async updateSchedule(docId: string, kind: string, next: (state: DocState, now: Date) => ScheduleRule | Promise<ScheduleRule>) {
+    for (let attempt = 0; ; attempt++) {
+      const state = await this.state(docId);
+      const now = this.now();
+      const rule = await next(state, now);
+      // Returning an existing rule unchanged acknowledges a replay.
+      if (state.scheduling?.includes(rule)) return { rule, created: false };
+      try {
+        await this.append(state, kind, { rule }, now);
+        return { rule, created: true };
+      } catch (error) {
+        if (attempt || !(error instanceof LogConflict)) throw error;
+      }
+    }
+  }
+
   /** Where every step of the signed schedule stands today, and which is
    * next. Nothing when the document is not signed or has no schedule. */
   async obligations(docId: string): Promise<Obligations | undefined> {
@@ -643,11 +675,11 @@ export class SigningService {
   /** Web forms carry the head they were reviewed against. Check the same
    * snapshot that append will compare atomically, including on retries.
    * A refreshed form can intentionally record another equal amount. */
-  private async billingState(docId: string, expectedHead?: string) {
-    const state = await this.state(docId);
+  private async billingSnapshot(docId: string, expectedHead?: string) {
+    const { state, lines } = await this.snapshot(docId);
     if (expectedHead !== undefined && expectedHead !== state.head.hash)
       throw new LogConflict(docId, expectedHead, state.head.hash);
-    return state;
+    return { state, lines };
   }
 
   /** Money on a step of the signed schedule. The business records money that
@@ -659,10 +691,11 @@ export class SigningService {
   async payStep(
     docId: string,
     stepId: string,
-    input: { amountCents?: number; method: PaymentMethod; paidOn?: string; reference?: string; note?: string; heldBy?: string; source?: "recorded" | "stripe" },
+    input: { amountCents?: number; method: PaymentMethod; paidOn?: string; reference?: string; note?: string; heldBy?: string; source?: "recorded" | "stripe"; processorKey?: string },
     expectedHead?: string,
   ): Promise<{ p: number; sealed: string; leftCents: number; settled: boolean }> {
-    const state = await this.billingState(docId, expectedHead);
+    const { state, lines } = await this.billingSnapshot(docId, expectedHead);
+    const processor = processorFields(lines, input, false);
     if (!state.signed) throw new YesdocError("not_signed", "This agreement is not signed yet. Payments are recorded on a signed schedule.");
     const due = await this.scheduleFor(state);
     const step = due?.steps.find((one) => one.id === stepId);
@@ -716,6 +749,7 @@ export class SigningService {
         ...(taxCents !== undefined ? { taxCents } : {}),
         method: input.method,
         source,
+        ...processor,
         paidOn,
         sealed,
         ...(reference ? { reference } : {}),
@@ -731,8 +765,9 @@ export class SigningService {
 
   /** Money given back on a step: by the business, outside the payment
    * processor, or confirmed by it. It can't be more than was paid on it. */
-  async refundStep(docId: string, stepId: string, input: { amountCents: number; method: PaymentMethod; paidOn?: string; reference?: string; note?: string; source?: "recorded" | "stripe" }, expectedHead?: string): Promise<{ p: number }> {
-    const state = await this.billingState(docId, expectedHead);
+  async refundStep(docId: string, stepId: string, input: { amountCents: number; method: PaymentMethod; paidOn?: string; reference?: string; note?: string; source?: "recorded" | "stripe"; processorKey?: string; processorPaymentKey?: string }, expectedHead?: string): Promise<{ p: number }> {
+    const { state, lines } = await this.billingSnapshot(docId, expectedHead);
+    const processor = processorFields(lines, input, true);
     const step = (await this.scheduleFor(state))?.steps.find((one) => one.id === stepId);
     if (!step || step.cents === undefined) throw new YesdocError("not_found", `The signed agreement has no payment step "${stepId}".`);
     if (!PAYMENT_METHODS.includes(input.method)) throw new YesdocError("bad_method", `Say how it was given back: one of ${PAYMENT_METHODS.join(", ")}.`);
@@ -740,10 +775,16 @@ export class SigningService {
     const entries = step.payments ?? [];
     const limits = stepRefundLimits(entries);
     const trust = input.method === "trust";
-    const paid = trust ? limits.heldCents : limits.receivedCents;
+    const stripe = input.source === "stripe";
+    const receipts = stripe
+      ? processorHistory(lines, entries, stepId, input.method, input.processorPaymentKey)
+      : entries.filter(entry => entry.method !== "trust" && entry.source !== "stripe");
+    const paid = stripe ? Math.min(limits.processorCents, receivedOnSteps(receipts))
+      : trust ? limits.heldCents : limits.receivedCents;
     const signed = await this.version(docId, state.signed!.n);
     if (amountCents > paid) {
-      const source = trust ? "in trust" : "with the business";
+      const source = stripe ? "on the original processor payment" : trust ? "in trust"
+        : limits.processorCents ? "with the business outside Stripe" : "with the business";
       const message = limits.unallocatedCents
         ? `Only ${money(paid, signed.currency)} is confirmed ${source} on "${step.text}". An earlier refund has an unclear source. Reconcile the job ledger with the trust and business statements.`
         : `Only ${money(paid, signed.currency)} remains ${source} on "${step.text}".`;
@@ -756,10 +797,10 @@ export class SigningService {
     const reference = oneLine(input.reference)?.slice(0, 80);
     const note = oneLine(input.note);
     const p = state.payments + 1;
-    const taxCents = trust ? undefined : refundedTax(entries.filter(payment => payment.method !== "trust"), amountCents);
+    const taxCents = trust ? undefined : refundedTax(receipts, amountCents);
     await this.append(state, "step.refunded", {
       step: stepId, p, amountCents, ...(taxCents !== undefined ? { taxCents } : {}),
-      refundFrom: trust ? "trust" : "business", method: input.method, source: input.source ?? "recorded",
+      refundFrom: trust ? "trust" : "business", method: input.method, source: input.source ?? "recorded", ...processor,
       paidOn, ...(reference ? { reference } : {}), ...(note ? { note } : {}),
     }, now);
     return { p };
@@ -824,7 +865,7 @@ export class SigningService {
    * the invoices together can't pass the signed total. Only the host can
    * supply the authenticated owner. Older integrations may omit it. */
   async invoice(docId: string, input: { amountCents: number; due?: string; note?: string; owner?: string }, expectedHead?: string): Promise<{ i: number; number?: string; sealed: string }> {
-    const state = await this.billingState(docId, expectedHead);
+    const { state } = await this.billingSnapshot(docId, expectedHead);
     if (!state.signed) throw new YesdocError("not_signed", "This document is not signed yet. An invoice goes out under a signed agreement.");
     const amountCents = cents(input?.amountCents, "The invoice amount");
     const due = input.due === undefined || input.due === "" ? undefined : input.due;
@@ -867,7 +908,7 @@ export class SigningService {
 
   /** The business takes back an invoice nothing was paid on. Its PDF stays in the log. */
   async voidInvoice(docId: string, i: number, note: string, expectedHead?: string): Promise<void> {
-    const state = await this.billingState(docId, expectedHead);
+    const { state } = await this.billingSnapshot(docId, expectedHead);
     const invoice = this.open(state, i);
     if (invoice.paidCents > 0) throw new YesdocError("paid", `A payment is recorded on invoice ${invoice.number ?? i}, so it can't be voided.`);
     const why = oneLine(note);
@@ -879,7 +920,7 @@ export class SigningService {
    * still owing on it. No money moves here; this is the business saying it
    * was paid, with a sealed receipt for both sides. */
   async recordPayment(docId: string, i: number, input: { amountCents?: number; note?: string } = {}, expectedHead?: string) {
-    const state = await this.billingState(docId, expectedHead);
+    const { state } = await this.billingSnapshot(docId, expectedHead);
     const invoice = this.open(state, i);
     const owing = invoice.amountCents - invoice.paidCents;
     if (owing === 0) throw new YesdocError("paid", `Invoice ${invoice.number ?? i} is already paid in full.`);
@@ -931,11 +972,19 @@ export class SigningService {
     return this.blob(found.sealed!);
   }
 
-  /** Where the document stands, worked out from its log. */
-  async state(docId: string): Promise<DocState> {
+  private async snapshot(docId: string) {
     const lines = await this.store.readLog(docId);
     if (lines.length === 0) throw new YesdocError("not_found", `No document ${docId}`);
-    return fold(docId, lines);
+    const state = fold(docId, lines);
+    // Expiry needs no scheduled write. Once a later event observes the
+    // expiry, replay must also keep that decision closed.
+    if (state.scheduling) expireSchedules(state.scheduling, this.now().getTime());
+    return { lines, state };
+  }
+
+  /** Where the document stands, worked out from its log. */
+  async state(docId: string): Promise<DocState> {
+    return (await this.snapshot(docId)).state;
   }
 
   /** The document in force. */
@@ -1318,12 +1367,12 @@ export class SigningService {
 
   /** Keeps an uploaded PDF, such as a board form, to sign on its own pages.
    * Returns its id (its SHA-256), its pages' text and the places to sign. */
-  async upload(bytes: Uint8Array): Promise<{ pdf: string } & ReadForm> {
+  async upload(bytes: Uint8Array, options: { localPlacementOnly?: boolean } = {}): Promise<{ pdf: string } & ReadForm> {
     if (bytes.length > FORM_BYTES) throw new YesdocError("too_big", `A form is up to ${FORM_BYTES / 1024 / 1024} MB.`);
     if (!isPdf(bytes)) throw new YesdocError("not_pdf", "This is not a PDF. Upload the form as a PDF.");
     let read: ReadForm;
     try {
-      read = await readForm(bytes, { decide: this.decide });
+      read = await readForm(bytes, { decide: options.localPlacementOnly ? undefined : this.decide });
       // pdf-lib must be able to draw on it too, or it can't be signed.
       await PDFDocument.load(bytes, { updateMetadata: false });
     } catch (error) {
@@ -1678,6 +1727,12 @@ function checkBaseRevision(state: DocState, expected?: number) {
   if (expected !== undefined && state.rev !== expected) throw new YesdocError("revised", "The agreement changed after this proposal was prepared. Start a new proposal from the current agreement.");
 }
 
+function expireSchedules(rules: ScheduleRule[], time: number) {
+  for (const rule of rules) {
+    if (rule.status === "pending" && rule.start && Date.parse(rule.start) <= time) rule.status = "expired";
+  }
+}
+
 /** Works out where a document stands from its log, oldest line first. */
 export function fold(docId: string, lines: LogLine[]): DocState {
   const check = checkLog(lines);
@@ -1699,6 +1754,13 @@ export function fold(docId: string, lines: LogLine[]): DocState {
     switch (line.kind) {
       case "revised":
       case "change.proposed":
+        // Withdrawing a change later must not reactivate an outdated offer.
+        if (state.scheduling) {
+          expireSchedules(state.scheduling, Date.parse(line.at));
+          for (const rule of state.scheduling) {
+            if (rule.status === "watching" || rule.status === "pending") rule.status = "superseded";
+          }
+        }
         state.rev = state.lastRev = d.rev as number;
         state.draft = d.draft as string;
         drafts.set(state.rev, state.draft);
@@ -1754,6 +1816,16 @@ export function fold(docId: string, lines: LogLine[]): DocState {
           ...(d.draft ? { draft: d.draft as string } : {}),
         });
         break;
+      case "schedule.enabled":
+      case "schedule.offered":
+      case "schedule.cancelled":
+      case "schedule.answered": {
+        const rules = state.scheduling ??= [];
+        const rule = { ...d.rule as ScheduleRule };
+        const i = rules.findIndex(old => old.id === rule.id);
+        rules[i < 0 ? rules.length : i] = rule;
+        break;
+      }
       case "step.done":
         state.done[d.step as string] = { at: line.at, ...(d.note ? { note: d.note as string } : {}) };
         break;
@@ -1880,7 +1952,9 @@ export function fold(docId: string, lines: LogLine[]): DocState {
       // state. A code that failed to send still counts toward the limit.
     }
   }
-  return { ...state!, head: lines.at(-1)! };
+  const head = lines.at(-1)!;
+  if (state?.scheduling) expireSchedules(state.scheduling, Date.parse(head.at));
+  return { ...state!, head };
 }
 
 /** The sentence the signer agrees to, written by the server, not the page. */
@@ -2004,6 +2078,45 @@ function fieldSummary(
     }
   });
   return entries;
+}
+
+/** Only the verified processor adapter supplies these opaque digests. Scan the
+ * exact log snapshot used by append's compare-and-swap. A second delivery
+ * after a refund or on another step must never produce another receipt. */
+function processorFields(lines: LogLine[], input: {
+  source?: "recorded" | "stripe"; method: PaymentMethod; processorKey?: string; processorPaymentKey?: string;
+}, refund: boolean) {
+  const { processorKey, processorPaymentKey } = input;
+  const keyed = processorKey !== undefined || processorPaymentKey !== undefined;
+  const valid = (key: unknown) => typeof key === "string" && /^[a-f0-9]{64}$/.test(key);
+  if (input.source !== "stripe") {
+    if (keyed || (input.source !== undefined && input.source !== "recorded"))
+      throw new YesdocError("bad_processor", "Only confirmed processor entries can carry processor references.");
+    return {};
+  }
+  if (input.method === "trust") throw new YesdocError("bad_processor", "A processor payment cannot be held in trust.");
+  if (!keyed) return {}; // Older service adapters supplied attribution alone.
+  if (!valid(processorKey) || (refund ? !valid(processorPaymentKey) : processorPaymentKey !== undefined))
+    throw new YesdocError("bad_processor", "Invalid processor reference.");
+  const prior = lines.find(line => (line.kind === "step.paid" || line.kind === "step.refunded") && line.data.processorKey === processorKey);
+  if (prior) throw new YesdocError("duplicate_processor", "This processor entry was already recorded.", { p: prior.data.p });
+  return { processorKey, ...(refund ? { processorPaymentKey } : {}) };
+}
+
+/** Bound refunds and reverse tax against just the original charge. Older
+ * keyless receipts form their own pool and can never consume a keyed one. */
+function processorHistory(lines: LogLine[], entries: StepPayment[], stepId: string, method: PaymentMethod, key?: string) {
+  const numbers = new Set<number>();
+  for (const { kind, data } of lines) {
+    if (data.source !== "stripe" || data.step !== stepId || data.method !== method) continue;
+    if ((kind === "step.paid" && data.processorKey === key) ||
+        (kind === "step.refunded" && data.processorPaymentKey === key))
+      numbers.add(data.p as number);
+  }
+  const history = entries.filter(entry => numbers.has(entry.p));
+  if (!history.some(entry => entry.kind === "payment"))
+    throw new YesdocError("bad_processor", "No matching processor payment on this step.");
+  return history;
 }
 
 /** A whole number of cents above zero. */

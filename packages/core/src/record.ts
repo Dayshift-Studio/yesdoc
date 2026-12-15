@@ -14,6 +14,7 @@ import { changes } from "@yesdoc/schema";
 import { maskEmail } from "./codes.ts";
 import type { LogCheck } from "./log.ts";
 import type { LogLine } from "./store.ts";
+import type { ScheduleRule } from "./scheduling.ts";
 
 export type RecordActor = { side: "business" | "signer"; via: "page" | "card" | "agent" | "api"; agent?: string; drafted?: "agent" };
 
@@ -171,6 +172,21 @@ export async function recordOf(docId: string, lines: LogLine[], check: LogCheck,
       case "payment.received":
         entries.push({ ...base, sealed: text("sealed"), says: `A payment was recorded on invoice ${text("number") || num("i")}` });
         break;
+      case "schedule.enabled":
+      case "schedule.offered":
+      case "schedule.cancelled":
+      case "schedule.answered": {
+        // Keep the supplier reference, private identifiers and appointment
+        // details off the shared history, including its JSON representation.
+        const rule = d.rule as ScheduleRule;
+        const what = rule.kind;
+        const says = line.kind === "schedule.enabled" ? `Enabled ${what} scheduling.` :
+          line.kind === "schedule.offered" ? `Proposed ${what === "installation" ? "an" : "a"} ${what} time.` :
+          line.kind === "schedule.cancelled" ? `Cancelled the ${what} time request.` :
+          rule.status === "confirmed" ? `Confirmed the ${what} time.` : `Requested another ${what} time.`;
+        entries.push({ ...base, n: rule.n, says });
+        break;
+      }
       case "step.done":
         entries.push({ ...base, says: `Step "${text("step")}" marked done${text("note") ? `: ${text("note")}` : ""}` });
         break;

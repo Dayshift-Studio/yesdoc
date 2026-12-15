@@ -18,6 +18,12 @@ Dayshift Studio runs [YesDoc](https://yesdoc.app/) for contractors, photographer
 4. **Seal the copy.** YesDoc seals the completed PDF with a signing certificate. Uploaded forms include signatures and values in the marked locations. Each log entry includes the previous entry’s fingerprint. The certificate records the log fingerprint just before signing.
 5. **Approve changes separately.** The existing agreement stands until everyone required signs the change order. The original PDF stays available and the new signed version gets its own PDF.
 
+## Sign a PDF someone sent you
+
+[Sign it myself](https://yesdoc.app/business/upload?self=1) lets you place fields on the original pages, review them, sign and download your own copy. You choose whether to send it back. Use the original invitation for a signing process that is already underway.
+
+A verified account can also start with `upload_form` and `selfSign: true` from a connected assistant. Check for the tool and supported file inputs first. An authorized attachment can go straight to YesDoc. For local files, see the [private handoff instructions](https://yesdoc.app/agents.md). The user reviews and signs in YesDoc. A browser session alone does not connect an assistant.
+
 ## What the record shows
 
 - Anyone with the agreement link can read the shared record, including payment details. Check recipients before sending. See [privacy](https://yesdoc.app/privacy).
@@ -98,6 +104,10 @@ A `schedule` part lists payment dates or other milestones. Once the agreement is
 The business connector uses the Model Context Protocol at `/mcp`. With accounts enabled, sign in and approve the connection. A separate installation can configure `YESDOC_CONNECTOR_KEY` instead.
 
 A connected assistant can check a draft, propose revisions or change orders and read status. A person can press **Send** on the review page. Where `send_document` is available, the assistant must read back the total and the signer, sender and CC addresses. It needs explicit approval before sending. An unconfirmed account completes its first send on the page. See the [hosted agent guide](https://yesdoc.app/agents.md).
+
+For a six-month retainer, use six explicitly dated monthly installments and the total for all six months. The signed link shows the monthly payment history when the schedule has at least three consecutive equal payments with monthly labels. Record the money received as usual. No additional months or automatic charges are created.
+
+For times left open on a signed job, a connected agent can register an approved delivery, visit or installation request with `enable_schedule`. The agent watches the authorized source and calls `offer_schedule` when the matching update arrives. The designated signer can confirm a time or ask for another one on the same agreement. The agent checks `get_document` for the answer. Use `cancel_schedule` to withdraw an unanswered request. The business handles the actual booking. Changes to signed commitments still require a change order.
 
 ## The reader's own assistant
 

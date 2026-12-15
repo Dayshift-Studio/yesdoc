@@ -188,7 +188,7 @@ export function sampleFields(today: string): Fields {
   });
 }
 
-function input(fields: Fields, name: string, label: string, options: { type?: string; required?: boolean; hint?: string; placeholder?: string } = {}): Html {
+export function input(fields: Fields, name: string, label: string, options: { type?: string; required?: boolean; hint?: string; placeholder?: string } = {}): Html {
   return html`<label class="field">
     <span>${label}</span>
     <input name="${name}" type="${options.type ?? "text"}" value="${fields[name] ?? ""}" placeholder="${options.placeholder ?? ""}" ${options.required ? html`required` : ""}>
@@ -196,7 +196,7 @@ function input(fields: Fields, name: string, label: string, options: { type?: st
   </label>`;
 }
 
-function area(fields: Fields, name: string, label: string, hint?: string): Html {
+export function area(fields: Fields, name: string, label: string, hint?: string): Html {
   return html`<label class="field">
     <span>${label}</span>
     <textarea name="${name}" rows="3">${fields[name] ?? ""}</textarea>
@@ -204,18 +204,11 @@ function area(fields: Fields, name: string, label: string, hint?: string): Html 
   </label>`;
 }
 
-function row(fields: Fields, k: number): Html {
+export function lineRow(fields: Fields, k: number, layout: "proposal" | "quote" = "proposal"): Html {
   const kind = fields[`i${k}_kind`] ?? "fixed";
   const hasRange = Boolean(fields[`i${k}_min`] || fields[`i${k}_max`]);
   const option = (value: string, label: string) => html`<option value="${value}" ${kind === value ? html`selected` : ""}>${label}</option>`;
-  return html`<fieldset class="line" data-line-row>
-    <legend>Line ${k + 1}</legend>
-    <input type="hidden" name="i${k}_id" value="${fields[`i${k}_id`] ?? ""}">
-    <label class="field grow"><span>What</span><input name="i${k}_text" value="${fields[`i${k}_text`] ?? ""}"></label>
-    <label class="field num"><span>Quantity</span><input name="i${k}_qty" inputmode="numeric" value="${fields[`i${k}_qty`] ?? ""}" placeholder="1"></label>
-    <label class="field unit"><span>Unit</span><input name="i${k}_unit" value="${fields[`i${k}_unit`] ?? ""}" placeholder="hours"></label>
-    <label class="field num"><span>Price each</span><input name="i${k}_price" inputmode="decimal" value="${fields[`i${k}_price`] ?? ""}" placeholder="0.00"></label>
-    <label class="field kind"><span>The reader</span>
+  const choices = html`<label class="field kind"><span>The client</span>
       <select name="i${k}_kind" data-line-kind>
         ${option("fixed", "can't change it")}
         ${option("optional", "can tick it on or off")}
@@ -225,13 +218,48 @@ function row(fields: Fields, k: number): Html {
     <label class="field unit" data-line-group><span>Group</span><input name="i${k}_group" value="${fields[`i${k}_group`] ?? ""}" placeholder="for choices"></label>
     <label class="check" data-line-on><input type="checkbox" name="i${k}_on" value="1" ${fields[`i${k}_on`] === "1" ? html`checked` : ""}> Starts on</label>
     <details class="line-range"${hasRange ? html` open` : ""}>
-      <summary>Let the reader change quantity</summary>
+      <summary>Let the client change quantity</summary>
       <div class="line-range-fields">
         <label class="field num"><span>Least</span><input name="i${k}_min" inputmode="numeric" value="${fields[`i${k}_min`] ?? ""}"></label>
         <label class="field num"><span>Most</span><input name="i${k}_max" inputmode="numeric" value="${fields[`i${k}_max`] ?? ""}"></label>
       </div>
-    </details>
+    </details>`;
+  const quote = layout === "quote";
+  return html`<fieldset class="line" data-line-row>
+    <legend>Line ${k + 1}</legend>
+    <input type="hidden" name="i${k}_id" value="${fields[`i${k}_id`] ?? ""}">
+    <label class="field grow"><span>${quote ? "Description" : "What"}</span><input name="i${k}_text" value="${fields[`i${k}_text`] ?? ""}" placeholder="${quote && !k ? "e.g. Replace 80 ft of cedar fence" : ""}"></label>
+    <label class="field num"><span>Quantity</span><input name="i${k}_qty" inputmode="numeric" value="${fields[`i${k}_qty`] ?? ""}" placeholder="1"></label>
+    <label class="field unit"><span>Unit</span><input name="i${k}_unit" value="${fields[`i${k}_unit`] ?? ""}" placeholder="${quote ? "e.g. ft" : "hours"}"></label>
+    <label class="field num"><span>Price each</span><input name="i${k}_price" inputmode="decimal" value="${fields[`i${k}_price`] ?? ""}" placeholder="0.00"></label>
+    ${quote ? html`<details class="quote-choices"${kind !== "fixed" || hasRange ? html` open` : ""}>
+      <summary>Client choices</summary>
+      <div class="grid">${choices}</div>
+    </details>` : choices}
   </fieldset>`;
+}
+
+export function businessFields(fields: Fields): Html {
+  return html`<div class="grid">
+    ${input(fields, "from_name", "Your business", { required: true })}
+    ${input(fields, "from_email", "Your email")}
+    ${input(fields, "from_phone", "Your phone")}
+    ${input(fields, "from_address", "Your address")}
+  </div>`;
+}
+
+export function taxFields(fields: Fields): Html {
+  return html`<div class="grid">
+    ${input(fields, "tax", "Tax, in percent", { placeholder: "5" })}
+    ${input(fields, "tax_label", "Tax name", { placeholder: "GST" })}
+    ${input(fields, "tax_number", "Tax registration number")}
+    ${input(fields, "currency", "Currency", { placeholder: "CAD" })}
+  </div>`;
+}
+
+export function termsFields(fields: Fields, hint?: string): Html {
+  return html`${area(fields, "terms", "Terms", hint)}
+    ${area(fields, "notices", "Notices", "Add any notices your agreement needs, one per line. They’ll appear in the signed PDF.")}`;
 }
 
 /** The form's fields, without the <form> around them. */
@@ -249,12 +277,7 @@ export function draftFields(fields: Fields): Html {
 
     <section class="card">
       <h2>From and to</h2>
-      <div class="grid">
-        ${input(fields, "from_name", "Your business", { required: true })}
-        ${input(fields, "from_email", "Your email")}
-        ${input(fields, "from_phone", "Your phone")}
-        ${input(fields, "from_address", "Your address")}
-      </div>
+      ${businessFields(fields)}
       <div class="grid">
         ${input(fields, "to_name", "Client", { required: true })}
         ${input(fields, "to_address", "Client address")}
@@ -267,20 +290,14 @@ export function draftFields(fields: Fields): Html {
       <h2>Lines</h2>
       <p class="hint">Lines left empty are skipped. Give the lines of one choice the same group name. Set a least and a most to let the reader change a quantity.</p>
       <input type="hidden" name="rows" value="${rows}">
-      ${Array.from({ length: rows }, (_, k) => row(fields, k))}
+      ${Array.from({ length: rows }, (_, k) => lineRow(fields, k))}
       <p><button class="quiet" name="more" value="1" formnovalidate>Add more lines</button></p>
     </section>
 
     <section class="card">
       <h2>Totals and terms</h2>
-      <div class="grid">
-        ${input(fields, "tax", "Tax, in percent", { placeholder: "5" })}
-        ${input(fields, "tax_label", "Tax name", { placeholder: "GST" })}
-        ${input(fields, "tax_number", "Tax registration number")}
-        ${input(fields, "currency", "Currency", { placeholder: "CAD" })}
-      </div>
-      ${area(fields, "terms", "Terms")}
-      ${area(fields, "notices", "Required notices", "One per line, such as a cancellation right. They are printed in full on the PDF.")}
+      ${taxFields(fields)}
+      ${termsFields(fields)}
     </section>`;
 }
 

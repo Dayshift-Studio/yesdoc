@@ -4,6 +4,7 @@ import { pilotHref, shareImage, siteAsset as asset, siteFooter, siteHeader } fro
 import { homeExamples } from "./home-examples.ts";
 import { PILOT_LIMIT, pilotContent, type PilotScreen } from "./pilot.ts";
 export type SiteFacts = {
+  selfSign?: boolean;
   publicUrl: string;
   supportEmail?: string;
   pilot?: boolean;
@@ -94,14 +95,16 @@ function notesSection(): Html {
   </section>`;
 }
 
-function formsSection(): Html {
+function formsSection({ selfSign }: SiteFacts): Html {
   return html`<section class="section forms" id="forms">
     <div class="wrap split">
       <div class="lede">
-        <h1>${pages["/pdf"][0]}</h1>
-        <p>Keep your layout and wording. Upload your form, check the suggested spots for signatures, initials and dates, then send one link.</p>
-        <p>Review who signs where and in what order. The finished PDF includes the original pages and a signing certificate.</p>
-        <div class="ctas"><a class="cta" href="/business/upload">Prepare your PDF</a><a href="/trust">See the signing record</a></div>
+        <h1>${selfSign ? "Sign a PDF or send it for signature." : pages["/pdf"][0]}</h1>
+        ${selfSign ? html`<p><strong>Someone sent you a PDF?</strong> Place your signature on the original pages and download your signed copy. You decide who gets it.</p>
+          <p class="hint">If someone already sent you a signing request, use their original invitation.</p>` : ""}
+        <p><strong>Need someone else to sign?</strong> Check the suggested fields, choose who signs where and send one link.</p>
+        <div class="ctas">${selfSign ? html`<a class="cta" href="/business/upload?self=1">Sign it myself</a><a href="/business/upload">Send for signature</a>`
+          : html`<a class="cta" href="/business/upload">Prepare your PDF</a><a href="/trust">See the signing record</a>`}</div>
       </div>
       <div class="formpage" role="img" aria-label="Page 3 of an uploaded residential purchase contract, with places marked for two buyers to sign, date and initial">
         <p class="chips"><span class="chip one">Pat Olson <small>3 places</small></span><span class="chip two">Jo Olson <small>3 places</small></span></p>
@@ -421,14 +424,14 @@ export function sitePage(facts: SiteFacts, path = "/", signup?: PilotScreen): st
   const pricing = path === "/pricing";
   const script = path === "/ai" ? "site.js" : detail || pricing || signup ? null : "home.js";
   const heading = path === "/" ? html`From a sentence<br>to a signed contract.` : html`${title}`;
-  const description = pricing && facts.pilot
+  const description = path === "/pdf" && facts.selfSign ? "Sign a PDF yourself and download a copy, or mark fields and send it for signature. Keep the original layout." : pricing && facts.pilot
     ? "Join the free pilot to send agreements and track deposits. Compare proposed monthly plans in Canadian dollars. No card or automatic charges."
     : pricing || signup ? lead : lead + " Both sides keep a sealed PDF.";
   const host = new URL(facts.publicUrl).host;
   function content(): Html {
     if (signup) return pilotContent(signup);
     if (pricing) return pricingPage(facts);
-    if (path === "/pdf") return formsSection();
+    if (path === "/pdf") return formsSection(facts);
     if (path === "/developers") return agentsSection(facts);
     if (path === "/ai")
       return html`${chatSection(facts)}
@@ -467,7 +470,7 @@ ${signup ? html`<meta name="robots" content="noindex">` : ""}
 ${shareImage(facts.publicUrl)}
 <link rel="canonical" href="${canonical}">
 <link rel="alternate" type="text/markdown" href="/llms.txt" title="For AI agents">
-<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="icon" href="${asset("icon.svg")}" type="image/svg+xml">
 <link rel="preload" href="/static/bricolage.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/instrumentsans.woff2" as="font" type="font/woff2" crossorigin>
 

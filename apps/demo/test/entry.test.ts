@@ -12,6 +12,7 @@ import { createApp } from "../src/app.ts";
 import { createAssistant } from "../src/assemble.ts";
 import { memoryDocIndex } from "../src/docs.ts";
 import { memoryWaitingSends } from "../src/sends.ts";
+import { memoryOAuth } from "../src/oauth.ts";
 
 test("a new sender can verify their email, start drafting and send a sample only to themselves on phones and laptops", async (t) => {
   let chromium;
@@ -31,11 +32,26 @@ test("a new sender can verify their email, start drafting and send a sample only
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   t.after(() => server.close());
   const base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+  const prompts: string[] = [];
   const app = createApp({
     service, store, docs: memoryDocIndex(), businessKey: "local-entry-key", publicUrl: base,
     connectorKey: "a-local-connector-key-of-24-chars", accounts: memoryAccounts(), demo: false,
     links: { mailer, from }, openSend: { sends: memoryWaitingSends() },
-    assistant: createAssistant({ apiKey: "local", fetch: async () => { throw new Error("No model calls"); } }),
+    oauth: memoryOAuth(),
+    assistant: createAssistant({ apiKey: "local", fetch: async (_url, request) => {
+      const body = String(request?.body);
+      prompts.push(body);
+      if (body.includes("Offline test")) return new Response("", { status: 429 });
+      if (JSON.parse(body).messages.at(-1).role === "user") {
+        const moves = [
+          { op: "set_doc", fields: { title: "Fence replacement", currency: "CAD" } },
+          { op: "add_part", part: { kind: "lines", id: "price", items: [{ id: "fence", text: "80 feet of fence", qty: 1, unitCents: 480000 }] } },
+        ];
+        const action = { id: "one", type: "function", function: { name: "edit_draft", arguments: JSON.stringify({ moves }) } };
+        return Response.json({ choices: [{ message: { tool_calls: [action] } }] });
+      }
+      return Response.json({ choices: [{ message: { content: "Who should sign for the customer?" } }] });
+    } }),
     log: () => {},
   });
   const browser = await chromium.launch();
@@ -62,26 +78,64 @@ test("a new sender can verify their email, start drafting and send a sample only
     await fits();
     assert.ok(await page.getByRole("link", { name: "Change email" }).isVisible());
     assert.equal(mailer.sent.at(-1)?.to, email);
-    const code = /\d{3} \d{3}/.exec(mailer.sent.at(-1)!.subject)![0]!;
-    await box.fill(code);
+    const code = /^\d{6}\b/.exec(mailer.sent.at(-1)!.subject)![0]!;
+    for (const malformed of [code + "7", "x" + code]) {
+      await box.fill(malformed);
+      assert.ok(await box.inputValue() === malformed, "a bad paste must not auto-submit the first six digits");
+    }
+    await box.fill(code.slice(0, 3) + "\u2009\u200b" + code.slice(3));
     await page.waitForURL(base + "/business/build");
     await fits();
-    const entry = page.getByRole("button", { name: /Describe the job/ });
+    const entry = page.getByRole("button", { name: /Draft with AI/ });
     assert.ok(await entry.isVisible());
+    const setup = page.locator(".build-connect summary");
+    assert.match(await setup.innerText(), /Claude.*ChatGPT/);
+    const visible = await setup.boundingBox();
+    assert.ok(visible && visible.y + visible.height <= 830, "connected chat is visible before scrolling");
     assert.ok(await page.getByRole("main").getByRole("link", { name: /Upload a PDF/ }).isVisible());
-    const quote = page.getByRole("main").getByRole("link", { name: /Quote a job/ });
+    const quote = page.getByRole("main").getByRole("link", { name: /Fill in a quote/ });
     assert.equal(await quote.getAttribute("href"), "/business/trades");
     const bounds = await quote.boundingBox();
     assert.ok(bounds && bounds.y + bounds.height <= 830, "the quote starter is available without scrolling");
+    await quote.click();
+    await page.waitForURL(base + "/business/trades");
+    await fits();
+    const price = await page.locator('input[name="i0_price"]').boundingBox();
+    assert.ok(price && price.y + price.height < 830, "the first price is visible");
+    await page.getByText("Client choices", { exact: true }).click();
+    await fits();
     await page.goto(base + "/business");
     assert.ok(await entry.isVisible());
-    await page.getByText("Use your AI assistant", { exact: true }).click();
+    await setup.click();
+    assert.equal(await page.locator(".build-connect code").textContent(), base + "/mcp");
+    assert.match(await page.locator(".build-connect").innerText(), /Use YesDoc to draft/);
     await fits();
+    await setup.click();
+    const ask = "Replace 80 feet of fence for $4,800 CAD with 25% down.";
+    const count = prompts.length;
+    const emails = mailer.sent.length;
+    await page.getByLabel("Describe the job", { exact: true }).fill(ask);
+    assert.equal(prompts.length, count);
     await entry.click();
     await page.locator("#say-text").waitFor();
+    assert.match(page.url(), /\/business\/build\/[\w-]{22}$/);
+    assert.equal(prompts.length, count + 2);
+    assert.ok(prompts[count]!.includes(ask));
+    assert.equal(await page.locator("#title").textContent(), "Fence replacement");
+    assert.match(await page.locator("#said").innerText(), /Who should sign for the customer/);
+    assert.equal(mailer.sent.length, emails);
     await fits();
     const input = await page.locator("#say-text").boundingBox();
     assert.ok(input && input.y >= 0 && input.y + input.height <= 830);
+    if (width === 390) {
+      await page.goto(base + "/business/build");
+      const retry = "Offline test. Keep my description of the work.";
+      await page.getByLabel("Describe the job", { exact: true }).fill(retry);
+      await entry.click();
+      await page.locator(".msg-error").waitFor();
+      assert.equal(await page.locator("#say-text").inputValue(), retry);
+      assert.equal(mailer.sent.length, emails);
+    }
 
     await page.goto(base + "/try?example=fence&picks=plus1");
     await fits();

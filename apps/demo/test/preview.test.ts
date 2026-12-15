@@ -75,6 +75,25 @@ test("in a browser, the card draws the agreement as the model writes it, then th
   await page.waitForTimeout(150);
   assert.equal(await app.getByText("When should we start?").count(), 0);
   assert.match(await app.locator(".totals").innerText(), /\$19,425\.00/);
+
+  // Missing details belong to the sender. The draft can't look like a signed agreement.
+  await page.locator("iframe").evaluate((frame: HTMLIFrameElement) => { frame.style.width = "310px"; });
+  await tell("ui/notifications/tool-result", { structuredContent: { preview: {
+    title: "Cedar fence", from: "West End Fence", sub: "For Alex", needs: ["Signer name and email"], omitted: 1,
+    blocks: [{ kind: "lines", items: [{ text: "Cedar".repeat(28), amount: "$4,600.00", detail: "80 ft × $57.50", tags: [] }] }],
+    currency: "CAD", totals: [{ label: "Partial total", value: "$4,600.00", total: true }],
+    liveUrl: "https://example.test/live/draft", footer: "Add the missing details in chat.",
+  } } });
+  await app.getByText("Cedar fence").waitFor();
+  const draft = await app.locator("body").innerText();
+  assert.match(draft, /Draft · Not sent/i);
+  assert.match(draft, /Signer name and email/);
+  assert.match(draft, /1 section omitted/);
+  assert.match(draft, /80 ft × \$57.50/);
+  assert.match(draft, /CAD/);
+  assert.ok(await app.getByRole("button", { name: "Open draft" }).isVisible());
+  assert.equal(await app.locator("#review").count(), 0);
+  assert.ok(await app.locator("html").evaluate((node: HTMLElement) => node.scrollWidth <= node.clientWidth));
 });
 
 test("in a browser, an edit to a live draft shows its moves as they are written", async (t) => {
@@ -116,4 +135,7 @@ test("in a browser, an edit to a live draft shows its moves as they are written"
   assert.match(changing, /dep: share to 25%/);
   assert.match(changing, /Taking out rush/);
   assert.match(await app.locator(".status").innerText(), /Editing the live agreement/);
+  await page.evaluate(() => (window as any).tell("ui/notifications/tool-result", { isError: true, content: [{ type: "text", text: "internal.error" }] }));
+  await app.getByRole("alert").waitFor({ timeout: 1500 });
+  assert.doesNotMatch(await app.locator("body").innerText(), /internal.error|Editing the live agreement|Under-cabinet/);
 });

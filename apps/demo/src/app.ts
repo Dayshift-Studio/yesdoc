@@ -24,13 +24,14 @@
 // freezes and codes are capped per document per hour.
 
 import { inTurns } from "./in-turns.ts";
-import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { stripTypeScriptTypes } from "node:module";
 
 import {
   billingLimits,
+  canonical,
   answersOf,
   PickError,
   changes,
@@ -98,10 +99,13 @@ import { anchorsOf, createReaderNotes, memoryReaderNotes, type ReaderNotes } fro
 import { createDesk, memoryDesk, markOf, nameOf, type AgentDesk } from "./desk.ts";
 import * as notesView from "./notes-view.ts";
 import { privacyPage, supportPage, termsPage, trustPage } from "./legal.ts";
+import { isPersonalPdf, LOCAL_PDF_BYTES, localPdfTransfer } from "./local-pdf.ts";
+import { slotKey, slotTime, scheduleTitle, verifySchedule } from "./schedule-view.ts";
 import { requestProof, type RequestFields } from "./request-proof.ts";
 import { requestPanel, confirmRequest } from "./request-view.ts";
 import * as asksView from "./asks-view.ts";
 import { cents, docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, sampleDoc, sampleFields, withSampleClients, type Fields } from "./draft-form.ts";
+import { pdfApproval } from "./pdf-approval.ts";
 import { escape, html, page, setStaticVersions, staticVersion, type PageOptions } from "./html.ts";
 import { letterHtml, letterText, plainLook, type Letter, type Link, type Look } from "./email.ts";
 import { completedLetter, type Signature } from "./completed-email.ts";
@@ -116,6 +120,8 @@ import { bookkeepingCsv, ExportError, jobIdFor, jobRecordsZip } from "./job-reco
 import { quoteOf, startQuote, tradePage } from "./trade-quote.ts";
 import { additionalWork, canAddWork, extraPage } from "./priced-extra.ts";
 import { bookkeepingDay, booksPage, saveProfile, taxProfile } from "./bookkeeping.ts";
+import { CheckoutChanged, stripePayments } from "./stripe-payments.ts";
+import type { StripeGateway } from "./stripe-gateway.ts";
 import { recordPage } from "./record-view.ts";
 import type { PageAgent } from "./views.ts";
 import { HEARD_A_SCREEN, memoryScreens, SCREEN_MINUTES, type Screens } from "./screens.ts";
@@ -144,6 +150,7 @@ export function apiKeysFrom(value: string | undefined): Record<string, string> |
 
 export type AppOptions = {
   service: SigningService;
+  stripe?: StripeGateway;
   store: Store;
   docs: DocIndex;
   /** What the business types to sign in. */
@@ -244,6 +251,7 @@ const DOC_ID = "[A-Za-z0-9_-]{22}";
 const WEB_QUOTE_PREFIX = "web-";
 const PROPOSAL_ID = `(?:${WEB_QUOTE_PREFIX})?${DOC_ID}`;
 const CONNECTOR_PROPOSAL = new RegExp(`^${DOC_ID}$`);
+const WEB_PROPOSAL = new RegExp(`^${WEB_QUOTE_PREFIX}${DOC_ID}$`);
 const TOKEN = "[A-Za-z0-9_-]{22}";
 
 class HttpError extends Error {
@@ -281,6 +289,9 @@ export const STATIC: Record<string, string> = {
   "app.js": "text/javascript; charset=utf-8",
   "brand.js": "text/javascript; charset=utf-8",
   "upload.js": "text/javascript; charset=utf-8",
+  "pdf-details.js": "text/javascript; charset=utf-8",
+  "pdf-prices.js": "text/javascript; charset=utf-8",
+  "pdf-approval.js": "text/javascript; charset=utf-8",
   "form.js": "text/javascript; charset=utf-8",
   "draft.js": "text/javascript; charset=utf-8",
   "trade-quote.js": "text/javascript; charset=utf-8",
@@ -354,6 +365,16 @@ export function createApp(options: AppOptions) {
   const publicUrl = options.publicUrl.replace(/\/+$/, "");
   const connectorUrl = (options.connectorUrl ?? publicUrl).replace(/\/+$/, "");
   const secure = publicUrl.startsWith("https://");
+  const payments = options.stripe && stripePayments({
+    service, store, docs, now, publicUrl, gateway: options.stripe,
+    async notify({ docId, version, p, refund, label, amount, currency }) {
+      if (!options.links || options.demo) return;
+      const text = money(amount, currency);
+      await signedNotice(docId, version, `[Test] ${label} · ${text} ${refund ? "refunded" : "received"}`,
+        [`recorded a test ${refund ? "refund" : "payment"} of ${text} for "${label}" through Stripe.`, "No real money moved."],
+        refund ? undefined : { label: "Test receipt (PDF)", href: `${linkOf(docId)}/receipt/${p}.pdf` });
+    },
+  });
   const proof = requestProof({ store, businessKey: options.businessKey, now, secure, links: options.links, demo: options.demo });
   const baseHeaders: Record<string, string> = secure ? { ...HEADERS, "Strict-Transport-Security": "max-age=63072000; includeSubDomains" } : HEADERS;
   const cookieName = secure ? `__Host-${COOKIE}` : COOKIE;
@@ -446,7 +467,8 @@ export function createApp(options: AppOptions) {
       await Promise.all(
         ids.map(async (docId) => {
           try {
-            return { docId, doc: (await service.doc(docId)).doc };
+            const { doc } = await service.doc(docId);
+            return isPersonalPdf(doc) ? undefined : { docId, doc };
           } catch {
             return undefined;
           }
@@ -856,6 +878,40 @@ export function createApp(options: AppOptions) {
       return useBrand(ctx, await editedBrand(base, f));
     }
     throw new HttpError(400, "That isn't a step on this page.");
+  }
+
+  // Only this browser knows which private link to return to. The opaque tag
+  // separates concurrent tabs. Returning is never proof of a payment.
+  const returnSignature = (tag: string, body: string) =>
+    createHmac("sha256", options.businessKey).update(`stripe-return:${tag}:${body}`).digest("hex");
+  const returnCookie = (tag: string, value = "") =>
+    `yd_pay_${tag}=${value}; Path=/payment; HttpOnly; SameSite=Lax; Max-Age=${value ? 3900 : 0}${secure ? "; Secure" : ""}`;
+  // Signer pages hide private links with no-referrer. Chromium then sends
+  // Origin: null for a POST, so require its separate same-origin signal.
+  function stripeForm(ctx: Ctx) {
+    const headers = ctx.req.headers;
+    return headers.origin && headers.origin !== "null"
+      ? headers.origin === new URL(publicUrl).origin
+      : headers["sec-fetch-site"] === "same-origin";
+  }
+  function checkoutReturn(ctx: Ctx) {
+    const tag = ctx.url.searchParams.get("ref") ?? "";
+    if (/^[a-f0-9]{24}$/.test(tag)) {
+      const match = new RegExp(`(?:^|;\\s*)yd_pay_${tag}=([A-Za-z0-9_-]{22})\\.(\\d{1,15})\\.([a-f0-9]{64})(?:;|$)`).exec(ctx.req.headers.cookie ?? "");
+      if (match && Number(match[2]) > now().getTime() && same(match[3]!, returnSignature(tag, match[1] + "." + match[2])))
+        return redirect(ctx, "/d/" + match[1] + (ctx.url.pathname === "/payment/return" ? "?checking=" + tag : "") + "#checkout",
+          { "Set-Cookie": returnCookie(tag) });
+    }
+    return show(ctx, 200, { side: "signer", bare: true, title: "Return to your agreement",
+      body: views.message("Return to your agreement", "Open your original link to check for a receipt before trying another payment.") });
+  }
+  function stripeProblem(ctx: Ctx, error: unknown, docId?: string) {
+    const changed = error instanceof CheckoutChanged || error instanceof LogConflict;
+    const title = changed ? "Check the latest details" : "Stripe is unavailable";
+    if (!changed) log("yesdoc.stripe.unavailable");
+    return show(ctx, changed ? 409 : 503, { side: docId ? "signer" : "business", title,
+      body: views.message(title, docId ? "Review the payment schedule and any receipts before trying again." : "Check your connection in Bookkeeping and try again.",
+        docId ? { href: "/d/" + docId + "#checkout", label: "Review agreement" } : { href: "/business/bookkeeping#stripe", label: "Back to Bookkeeping" }) });
   }
 
   /** Whether a browser POST came from a page of this site: the address it was served at
@@ -1431,7 +1487,7 @@ export function createApp(options: AppOptions) {
     return state.asks.find((a) => a.r === id && a.signerId && !a.answered && a.rev === state.rev);
   }
 
-  async function buildPage(ctx: Ctx, id: string, error?: string, status = 200) {
+  async function buildPage(ctx: Ctx, id: string, error?: string, status = 200, retry?: string) {
     const draft = await myDraft(ctx, id);
     const linked = draft.proposalId ? await proposals.get(draft.proposalId) : undefined;
     const proposalId = linked && linked.status !== "dismissed" && matchesDraft(draft, linked) ? linked.id : undefined;
@@ -1446,7 +1502,7 @@ export function createApp(options: AppOptions) {
       side: "business",
       bare: true,
       scripts: ["/static/build.js"],
-      body: views.buildPage({ id, title: draft.input.title, chat: draft.chat ?? [], on: Boolean(options.assistant), error, proposalId, ready: left === 0, left, sketch: Boolean(options.sketcher) && !(draft.input.parts ?? []).length, revises, ...(draft.usual ? { usual: draft.usual } : {}), usuals: !draft.usual && !draft.revises && !(draft.chat ?? []).length ? (await builtHere(draft.owner)).map(usualRow) : [] }),
+      body: views.buildPage({ id, retry, title: draft.input.title, chat: draft.chat ?? [], on: Boolean(options.assistant), error, proposalId, ready: left === 0, left, sketch: Boolean(options.sketcher) && !(draft.input.parts ?? []).length, revises, ...(draft.usual ? { usual: draft.usual } : {}), usuals: !draft.usual && !draft.revises && !(draft.chat ?? []).length ? (await builtHere(draft.owner)).map(usualRow) : [] }),
     });
   }
   // Every way to build starts here, and every one is a live draft: a blank one, the sample, or an agreement already sent, to change.
@@ -1502,15 +1558,18 @@ export function createApp(options: AppOptions) {
     }
     const draft: Draft = { id: randomBytes(16).toString("base64url"), owner: ctx.account!, rev: 1, input, lit: [], answers: {}, at: now().toISOString(), chat: [], ...(revises ? { revises } : {}) };
     await drafts.add(draft);
+    const first = body.get("firstMessage")?.trim();
+    if (first && options.assistant && !from && !fromProposal && !body.has("sample"))
+      return sayToBuild(ctx, draft.id, new URLSearchParams({ text: first }));
     return redirect(ctx, `/business/build/${draft.id}`);
   }
-  async function sayToBuild(ctx: Ctx, id: string) {
+  async function sayToBuild(ctx: Ctx, id: string, initial?: URLSearchParams) {
     const wantsJson = String(ctx.req.headers.accept ?? "").includes("application/json");
-    const said = await form(ctx);
+    const said = initial ?? await form(ctx);
     const text = (said.get("text") ?? "").trim().slice(0, 4000);
     const draft = await myDraft(ctx, id);
     const fail = (message: string, code: number) =>
-      wantsJson ? send(ctx, code, "application/json; charset=utf-8", JSON.stringify({ error: message })) : buildPage(ctx, id, message, code);
+      wantsJson ? send(ctx, code, "application/json; charset=utf-8", JSON.stringify({ error: message })) : buildPage(ctx, id, message, code, text);
     if (!options.assistant) return fail("The chat needs a model on this install.", 503);
     if (!text) return fail("Say something first.", 400);
     // The first words on an empty draft: put down what was sketched while they typed, so the model writes into it rather than from nothing.
@@ -1637,7 +1696,17 @@ export function createApp(options: AppOptions) {
         await rememberDelivery(docId, { returned: true });
       const frozen = await frozenOf(docId, state.signed.n);
       const signatures = await signaturesOn(docId, state.signed.n);
-      return show(ctx, 200, { title: doc.title, side: "signer", brand: await brandFor(doc), scripts: ["/static/local-time.js", ...(frozen.form ? ["/static/form.js"] : [])], body: views.signedPage({ frozen, state, justSigned: q.has("signed"), signatures, due: await service.obligations(docId), asks: askSection(ctx, doc, state, frozen, said.askError).body }) });
+      const checkout = await payments?.offer(state);
+      // On the success URL, hide Resume until Stripe confirms. Even a forged
+      // return parameter can only hide a button, never create a receipt.
+      if (checkout?.reserved && q.get("checking") === checkout.token.slice(0, 24)) {
+        checkout.state = "pending";
+        checkout.token = "";
+      }
+      return show(ctx, 200, { title: doc.title, side: "signer", brand: await brandFor(doc), scripts: ["/static/local-time.js", ...(frozen.form ? ["/static/form.js"] : [])], body: views.signedPage({
+        frozen, state, justSigned: q.has("signed"), personalPdf: isPersonalPdf(doc), signatures, due: (await service.signedTerms(state))?.due,
+        checkout, testPayments: !!payments, asks: askSection(ctx, doc, state, frozen, said.askError).body,
+      }) });
     }
     const asked = said.answers ?? (q.get("picked") === "1" ? answersFrom(doc, q) : undefined);
     // Answered and ready to sign: the same page, with the answers in ink and the signature under them.
@@ -1979,6 +2048,56 @@ export function createApp(options: AppOptions) {
     for (const signer of doc.signers) if (signer.email) await desk.store.sent(normalEmail(signer.email), docId, at);
   }
 
+  async function scheduleStep(ctx: Ctx, docId: string, cancel = false) {
+    const body = await form(ctx);
+    const { doc, state } = await service.doc(docId);
+    const rule = state.scheduling?.at(-1);
+    if (!rule || slotKey(rule) !== body.get("slot") || !(rule.status === "pending" || (cancel && rule.status === "watching")))
+      throw new HttpError(409, "This time request has changed. Open the latest agreement.");
+    if (cancel) {
+      await service.cancelSchedule(docId, rule.id);
+      return redirect(ctx, `/business/d/${docId}#schedule`);
+    }
+    const signer = doc.signers.find(one => one.id === rule.signerId);
+    const answer = body.get("answer");
+    if (!signer || !rule.eventId || (answer !== "confirmed" && answer !== "reschedule"))
+      throw new HttpError(400, "Choose a response to the current time request.");
+
+    // Even a forwarded agreement can never answer for the signer. Bind the
+    // verification code to the exact slot and the choice on the review page.
+    const fields = { slot: slotKey(rule), answer, time: slotTime(rule) } as const;
+    const challenge = body.get("challenge");
+    const review = (data: { challenge: string; to: string; demoCode?: string; error?: string }) =>
+      show(ctx, data.error ? 400 : 200, { title: "Verify your response", side: "signer",
+        body: verifySchedule(docId, rule, answer, data) });
+    if (challenge !== null) {
+      if (!await proof.confirm(doc, signer, fields, challenge, body.get("code") ?? ""))
+        return review({ challenge, to: maskEmail(signer.email), error: "Check your code or return to the agreement to start again." });
+    } else if (normalEmail(rememberedOf(ctx.req)?.email ?? "") !== normalEmail(signer.email)) {
+      await limit(docId, "request.code", CODES_PER_HOUR);
+      return review(await proof.issue(doc, signer, fields));
+    }
+
+    await service.answerSchedule(docId, { id: rule.id, eventId: rule.eventId, signerId: signer.id, answer });
+    try {
+      const to = await desk.emailOf(await docs.ownerOf(docId));
+      if (to && options.links) {
+        const confirmed = answer === "confirmed";
+        await options.links.mailer.send({
+          to, subject: scheduleTitle(rule) + (confirmed ? " time confirmed" : " needs another time"),
+          ...(await letter(undefined, "YesDoc", {
+            lead: [confirmed ? `${signer.name} confirmed this ${rule.kind} time. You can arrange the booking.`
+              : `${signer.name} requested a different ${rule.kind} time. Check availability before offering another slot.`],
+            card: { kicker: doc.title, title: slotTime(rule) },
+            button: { label: "View response", href: `${publicUrl}/business/d/${docId}#schedule` },
+            note: "YesDoc recorded the answer. No booking was made.",
+          })),
+        });
+      }
+    } catch { log("yesdoc.delivery.schedule_response_failed"); }
+    redirect(ctx, `/d/${docId}#schedule`);
+  }
+
   // Every browser request is tied to a signer, even on a shared agreement.
   // A separate proof keeps this step independent of signing and consent.
   async function requestStep(ctx: Ctx, docId: string) {
@@ -2156,6 +2275,8 @@ export function createApp(options: AppOptions) {
   ): Promise<{ p: number; leftCents?: number; settled?: boolean; mailed: boolean; receipt?: string; standing: string }> {
     const state = await service.state(docId);
     if (!state.signed) throw new YesdocError("not_signed", "This job has not been signed.");
+    if (how === "paid" && await payments?.blocked(docId, stepId))
+      throw new YesdocError("payment_pending", "This payment has an open Stripe checkout. Check Stripe before recording it manually.");
     const doc = await frozenOf(docId, state.signed.n);
     const paidOn = input.paidOn ?? bookkeepingDay(now());
     const before = (await service.obligations(docId))?.steps.find((one) => one.id === stepId);
@@ -2324,6 +2445,7 @@ export function createApp(options: AppOptions) {
       page: linkOf(docId),
       status: state.status,
       revision: state.rev,
+      ...(business ? { scheduling: state.scheduling ?? [] } : {}),
       document: business ? doc : { ...shared, signers: doc.signers.map(maskSigner) },
       asItStarts: await (async () => {
         const { shown, todo } = await service.preview(docId);
@@ -2551,7 +2673,7 @@ export function createApp(options: AppOptions) {
 
   // The business side.
 
-  const buildOptions = { mcpUrl: oauth?.resource ?? (connectorOn ? `${connectorUrl}/mcp` : undefined), studio: Boolean(options.assistant) };
+  const buildOptions = { selfServe: Boolean(oauth), mcpUrl: oauth?.resource ?? (connectorOn ? `${connectorUrl}/mcp` : undefined), studio: Boolean(options.assistant) };
 
   async function failedInvites(doc: Doc, state: DocState) {
     if (!options.links || state.status === "signed" || isExpired(doc, now())) return [];
@@ -2911,6 +3033,129 @@ export function createApp(options: AppOptions) {
     return markForm(bytes, places, names);
   }
 
+  // A one-document look can only be extracted from a file this account uploaded.
+  // Neither another account's file ID nor a client-supplied brand is authority.
+  const uploadProof = (ctx: Ctx, pdf: string) =>
+    createHmac("sha256", sessionKey).update(JSON.stringify(["pdf-approval", ctx.account, pdf])).digest("base64url");
+
+  function uploadDetails(ctx: Ctx, got: Awaited<ReturnType<SigningService["upload"]>>) {
+    return {
+      pdf: got.pdf,
+      proof: uploadProof(ctx, got.pdf),
+      pageCount: got.pages.length,
+      pages: got.pages.map(({ page, width, height }) => ({ page, width, height })),
+      spots: got.spots,
+      pdfUrl: `/form/${got.pdf}.pdf`,
+    };
+  }
+
+  // The PDF hash also locates its bytes. Hide it from handoff URLs and bind the
+  // handoff to the verified account. Opening it never starts a signature.
+  const selfKey = (owner: string, email: string) =>
+    createHmac("sha256", sessionKey).update(JSON.stringify(["self-upload-v1", owner, normalEmail(email)])).digest();
+
+  async function selfSignUrl(owner: string): Promise<((pdf: string) => string) | undefined> {
+    if (owner === OWNER) return;
+    const url = new URL("/business/upload", publicUrl);
+    if (url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))) return;
+    const email = await desk.emailOf(owner);
+    if (!email) return;
+    return (pdf: string) => {
+      if (!/^[a-f0-9]{64}$/.test(pdf)) throw new YesdocError("bad_pdf", "Upload the original PDF first.");
+      const iv = randomBytes(12);
+      const cipher = createCipheriv("aes-256-gcm", selfKey(owner, email), iv);
+      const contents = Buffer.alloc(40);
+      contents.writeBigUInt64BE(BigInt(now().getTime() + HOUR / 2));
+      contents.write(pdf, 8, "hex");
+      const token = Buffer.concat([iv, cipher.update(contents), cipher.final(), cipher.getAuthTag()]);
+      url.searchParams.set("self", token.toString("base64url"));
+      return url.href;
+    };
+  }
+
+  function selfUploadId(owner: string, email: string, token: string) {
+    // 12-byte IV, 40-byte ciphertext (expiry + PDF hash), 16-byte tag.
+    if (token.length !== 91) return;
+    const bytes = Buffer.from(token, "base64url");
+    if (bytes.length !== 68 || bytes.toString("base64url") !== token) return;
+    try {
+      const cipher = createDecipheriv("aes-256-gcm", selfKey(owner, email), bytes.subarray(0, 12));
+      cipher.setAuthTag(bytes.subarray(-16));
+      const contents = Buffer.concat([cipher.update(bytes.subarray(12, -16)), cipher.final()]);
+      if (contents.readBigUInt64BE() > BigInt(now().getTime())) return contents.toString("hex", 8);
+    } catch {
+      // Wrong account and damaged tokens give the same response.
+    }
+  }
+
+  /** A personal PDF is reviewed and signed on its own pages. The only
+   * possible recipient, including the completion email, is this account. */
+  async function uploadSelf(ctx: Ctx) {
+    const reply = (status: number, body: unknown) => send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body));
+    const { account, email } = ctx;
+    if (!account || account === OWNER || !email) return reply(403, { error: "Sign in with your own verified email to sign this PDF." });
+    if (!fromThisSite(ctx)) return reply(403, { error: OTHER_SITE });
+    const opening = ctx.req.method === "GET";
+    let data: Record<string, unknown> = {};
+    let pdf: string | undefined;
+    if (opening) {
+      pdf = selfUploadId(account, email, ctx.url.searchParams.get("token") ?? "");
+      if (!pdf) return reply(403, { error: "This link has expired or belongs to another account. Open a fresh link from your chat." });
+    } else {
+      try {
+        data = JSON.parse(new TextDecoder().decode(await read(ctx, 256 * 1024)));
+      } catch {
+        return reply(400, { error: "Check the PDF details and try again." });
+      }
+      const allowed = ["pdf", "proof", "name", "formName", "title", "places", "fills"];
+      if (!data || typeof data !== "object" || Array.isArray(data) || Object.keys(data).some(key => !allowed.includes(key)))
+        return reply(400, { error: "Only you can sign and receive this copy. Remove any other details or recipients." });
+      if (typeof data.pdf !== "string" || !/^[a-f0-9]{64}$/.test(data.pdf) ||
+          typeof data.proof !== "string" || !same(data.proof, uploadProof(ctx, data.pdf)))
+        return reply(403, { error: "Upload this PDF again from your account." });
+      pdf = data.pdf;
+    }
+    try {
+      const bytes = await service.formPdf(pdf);
+      // Stamping rewrites the file. Refuse any prior digital signature,
+      // including one whose validity we cannot establish.
+      if (Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).includes("/ByteRange"))
+        return reply(422, { error: "This PDF appears to have a digital signature. Ask for the unsigned original so the existing signature stays intact." });
+      if (opening) return reply(200, { ...uploadDetails(ctx, { pdf, ...await readForm(bytes) }), email });
+      const name = typeof data.name === "string" ? data.name.trim() : "";
+      if (!name || name.length > 120) return reply(400, { error: "Enter your full name, up to 120 characters." });
+      if ([data.formName, data.title].some(value => value !== undefined && (typeof value !== "string" || value.trim().length > 200)))
+        return reply(400, { error: "Use up to 200 characters each for the PDF name and title." });
+      const formName = String(data.formName ?? "").trim() || "Document.pdf";
+      const input: DocInput = {
+        yesdoc: 1, title: String(data.title ?? "").trim() || formName, date: today(), currency: "CAD",
+        from: { name, email }, to: { name }, signers: [{ id: "s1", name, email }],
+        parts: [{ kind: "text", id: "personal_signature", text: "Review the PDF and sign where marked. Only you will receive a signed copy." }],
+        form: { pdf, name: formName, places: data.places, ...(data.fills !== undefined ? { fills: data.fills } : {}) } as DocInput["form"],
+      };
+      // Validate the untrusted arrays before canonicalizing. The owner's
+      // exact request on the same day has one unpredictable, retry-safe ID.
+      checkDoc({ ...input, id: "proposed" });
+      const docId = createHmac("sha256", sessionKey).update(canonical(["self-doc-v1", account, input])).digest().subarray(0, 16).toString("base64url");
+      if (!await store.logHead(docId)) {
+        await sendRoom(account);
+        try {
+          await service.create(input, undefined, docId);
+        } catch (problem) {
+          if (!(problem instanceof LogConflict)) throw problem;
+        }
+      }
+      const { doc } = await service.doc(docId);
+      if (canonical(doc) !== canonical({ ...input, id: docId }))
+        return reply(409, { error: "This agreement has changed. Review it from your agreements." });
+      await fileDoc(docId, account);
+      return reply(200, { ok: true, docId, url: `/d/${docId}` });
+    } catch (problem) {
+      if (!(problem instanceof YesdocError)) throw problem;
+      return reply(400, { error: problemsOf(problem) });
+    }
+  }
+
   /** The business uploads a PDF form from the browser, for an assistant that can't hand files over. */
   async function uploadForm(ctx: Ctx) {
     const reply = (status: number, body: unknown) => send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body));
@@ -2918,14 +3163,8 @@ export function createApp(options: AppOptions) {
     // The same site only: this changes what the business holds.
     if (!fromThisSite(ctx)) return reply(403, { error: OTHER_SITE });
     try {
-      const got = await service.upload(new Uint8Array(await read(ctx, FORM_BYTES)));
-      reply(200, {
-        pdf: got.pdf,
-        pageCount: got.pages.length,
-        pages: got.pages.map(({ page, width, height }) => ({ page, width, height })),
-        spots: got.spots,
-        pdfUrl: `/form/${got.pdf}.pdf`,
-      });
+      const got = await service.upload(new Uint8Array(await read(ctx, FORM_BYTES)), { localPlacementOnly: ctx.url.searchParams.has("self") });
+      reply(200, uploadDetails(ctx, got));
     } catch (problem) {
       if (problem instanceof HttpError) return reply(413, { error: `A form is up to ${FORM_BYTES / 1024 / 1024} MB.` });
       if (!(problem instanceof YesdocError)) throw problem;
@@ -3011,7 +3250,7 @@ export function createApp(options: AppOptions) {
       if (layouts.length >= 12) break;
       const doc = read[i];
       if (!doc) continue;
-      if (!doc.form?.places.length) continue;
+      if (!doc.form?.places.length || isPersonalPdf(doc)) continue;
       const name = (doc.form.name || doc.title).trim();
       const key = `${name.toLowerCase()}::${doc.signers.length}::${doc.form.places.length}`;
       if (seen.has(key)) continue;
@@ -3036,7 +3275,7 @@ export function createApp(options: AppOptions) {
       } catch {
         continue;
       }
-      if (!doc.form?.places.length) continue;
+      if (!doc.form?.places.length || isPersonalPdf(doc)) continue;
       const formName = (doc.form.name || doc.title).trim();
       const key = `${doc.form.pdf}::${formName.toLowerCase()}`;
       if (seen.has(key)) continue;
@@ -3059,7 +3298,7 @@ export function createApp(options: AppOptions) {
       if (problem instanceof YesdocError) return reply(404, { error: problem.message });
       throw problem;
     }
-    if (!doc.form) return reply(404, { error: "This agreement is not on an uploaded form." });
+    if (!doc.form || isPersonalPdf(doc)) return reply(404, { error: "This agreement has no reusable form." });
     const rawMode = ctx.url.searchParams.get("mode");
     const mode: "revise" | "change" | "from" = rawMode === "revise" || rawMode === "change" ? rawMode : "from";
     if (mode === "revise" && state.status === "signed")
@@ -3174,6 +3413,64 @@ export function createApp(options: AppOptions) {
 
   const expiredOffer = { error: "Choose a future expiry date and time or clear the field.", field: "expiresAt" };
 
+  /** Conversion can only create an unsent proposal. The existing review page
+   * shows the actual document and all recipients before the business sends. */
+  async function uploadApproval(ctx: Ctx) {
+    const reply = (status: number, body: unknown) => send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body));
+    if (!fromThisSite(ctx)) return reply(403, { error: OTHER_SITE });
+    let data: Record<string, unknown>;
+    try {
+      data = JSON.parse(new TextDecoder().decode(await read(ctx, 256 * 1024)));
+    } catch {
+      return reply(400, { error: "Check the agreement details and try again." });
+    }
+    if (!data || typeof data.pdf !== "string" || !/^[a-f0-9]{64}$/.test(data.pdf) ||
+        typeof data.proof !== "string" || !same(data.proof, uploadProof(ctx, data.pdf)))
+      return reply(403, { error: "Upload this PDF again from your account." });
+    try {
+      const base = await buildFormDocInput(data, ctx);
+      const document = pdfApproval(data, base);
+      if (isExpired(document, now())) return reply(400, expiredOffer);
+      if (data.usePdfBrand === true) {
+        // A picture near the heading can be private. Preview it only in
+        // this response, before creating any shareable brand or image.
+        let png: Uint8Array | undefined;
+        const pulled = await pullDocument(await service.formPdf(data.pdf), {
+          name: document.from.name,
+          put: async bytes => {
+            png = bytes;
+            return createHash("sha256").update(bytes).digest("hex");
+          },
+        });
+        const logo = pulled.brand.logo;
+        if (logo) {
+          if (!png || logo.type !== "image/png" || png.length > 600_000)
+            return reply(422, { error: "This image can’t be previewed safely. Uncheck PDF branding to continue." });
+          if (data.approvedLogo !== logo.blob)
+            return reply(422, {
+              field: "logo", error: "Confirm the image or uncheck PDF branding.",
+              logo: { sha: logo.blob, src: "data:image/png;base64," + Buffer.from(png).toString("base64") },
+            });
+          await put(png);
+        }
+        if (!logo && data.approvedLogo !== undefined)
+          return reply(422, { error: "Couldn’t verify the logo you chose. Try again or uncheck PDF branding." });
+        if (!logo && !pulled.brand.accent)
+          return reply(422, { error: "No logo or accent colour found. Uncheck PDF branding to use your usual look." });
+        const look = await keepBrand(store, { ...pulled.brand, choices: undefined });
+        if (!brandFits(look.brand, document.from)) return reply(422, { error: "Check your business name before using this branding." });
+        document.brand = look.sha;
+      }
+      const id = WEB_QUOTE_PREFIX + randomBytes(16).toString("base64url");
+      const result = await connector.proposeTrade(ctx.account!, document, id);
+      if (result.isError) return reply(400, { error: result.content[0]?.text ?? "Review the details and try again." });
+      return reply(200, { url: `/business/proposed/${id}` });
+    } catch (error) {
+      if (error instanceof FormError || error instanceof YesdocError || error instanceof PullError) return reply(400, { error: error.message });
+      throw error;
+    }
+  }
+
   /** Sends an uploaded PDF form directly from the Form Studio with the signers, places and optional sender fills chosen on the page. */
   async function uploadSend(ctx: Ctx) {
     const reply = (status: number, body: unknown) => send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body));
@@ -3234,9 +3531,64 @@ export function createApp(options: AppOptions) {
 
   // The connector, and what it proposed.
 
+  async function scheduleOwner(owner: string, docId: string) {
+    if (await docs.ownerOf(docId) !== owner || !(await desk.emailOf(owner)))
+      throw new YesdocError("schedule_owner", "Connect the verified account that sent this agreement.");
+    const current = await service.doc(docId);
+    if (isPersonalPdf(current.doc)) throw new YesdocError("bad_schedule", "Use a signed client agreement for scheduling.");
+    return current;
+  }
+
+  const transfer = localPdfTransfer({ service, store, now, publicUrl, businessKey: options.businessKey, selfSignUrl });
+
   const connector = createConnector({
+    localPdfUpload: transfer.issue,
+    scheduling: {
+      async enable(owner, docId, input) {
+        const { doc } = await scheduleOwner(owner, docId);
+        const signer = doc.signers.find(s => s.id === input.signerId);
+        if (!signer?.email || doc.signers.filter(s => normalEmail(s.email) === normalEmail(signer.email)).length !== 1)
+          throw new YesdocError("bad_schedule", "Choose a signer with their own email address.");
+        return service.enableSchedule(docId, input);
+      },
+      async cancel(owner, docId, id) {
+        await scheduleOwner(owner, docId);
+        return service.cancelSchedule(docId, id);
+      },
+      async offer(owner, docId, { reference, ...input }) {
+        const { state, doc } = await scheduleOwner(owner, docId);
+        const saved = state.scheduling?.find(s => s.id === input.id);
+        if (!saved || saved.reference !== reference)
+          throw new YesdocError("bad_schedule", "The order does not match the approved rule.");
+        const result = await service.offerSchedule(docId, input);
+        if (!result.created) return result;
+        // Commit once before attempting email. Never notify a different signer
+        // or send a second invitation when the supplier replays an event.
+        const { rule } = result;
+        const target = doc.signers.find(s => s.id === rule.signerId);
+        if (!target || !options.links) return { ...result, mailed: false };
+        try {
+          const pending = (await service.state(docId)).scheduling?.at(-1);
+          if (pending?.id !== rule.id || pending.status !== "pending") return { ...result, mailed: false };
+          await options.links.mailer.send({
+            to: target.email, subject: `Does this ${rule.kind} time work for you?`,
+            ...(await letter(doc.brand, doc.from.name, {
+              lead: [`${doc.from.name} has a ${rule.kind} time for you to review.`],
+              card: { kicker: doc.title, title: slotTime(rule) },
+              button: { label: "Review time", href: linkOf(docId) + "#schedule" },
+              note: "Confirm this time or ask for another on your original agreement. Your signed terms stay the same.",
+            })),
+          });
+          return { ...result, mailed: true };
+        } catch {
+          log("yesdoc.delivery.schedule_failed");
+          return { ...result, mailed: false };
+        }
+      },
+    },
     service,
     docs,
+    selfSignUrl,
     // With accounts, an agent connected as a person also works on what was sent to them.
     ...(oauth ? { desk } : {}),
     proposals,
@@ -3317,6 +3669,14 @@ export function createApp(options: AppOptions) {
     return proposal;
   }
 
+  // A trusted web import can select its own look. All other proposals use the
+  // account brand only if it fits the sender, both in review and on delivery.
+  async function dressedProposal(proposal: Proposal) {
+    return WEB_PROPOSAL.test(proposal.id) && proposal.input.brand
+      ? { ...proposal.input, brand: await brandFor(proposal.input) }
+      : await stamp(proposal.input, proposal.owner);
+  }
+
   async function proposedPage(ctx: Ctx, id: string, error?: string, status = 200) {
     const proposal = await proposalOf(ctx, id);
     const docId = proposal.docId;
@@ -3340,7 +3700,7 @@ export function createApp(options: AppOptions) {
     show(ctx, status, {
       title: `Review: ${proposal.input.title}`,
       side: "business",
-      brand: await brandOf(proposal.owner ?? OWNER),
+      brand: doc ? (await dressedProposal(proposal)).brand : undefined,
       wide: true,
       scripts: [...(doc?.form ? ["/static/form.js"] : []), ...(plain.on && doc ? ["/static/plain-read.js"] : [])],
       body: views.proposedPage({
@@ -3388,7 +3748,7 @@ export function createApp(options: AppOptions) {
       await service.checkChangeCurrency(await service.state(proposal.docId), proposal.input.currency);
     const docId = await proposals.reserveSend(proposal.id, proposal.docId ?? randomBytes(16).toString("base64url"));
     if (!docId) throw new YesdocError("dismissed", "This proposal was set aside.");
-    const input = await stamp(proposal.input, proposal.owner);
+    const input = await dressedProposal(proposal);
     // Sending a quote entered by hand on the web is a page action alone.
     const by = actor();
     if (by?.via === "page" && CONNECTOR_PROPOSAL.test(proposal.id)) by.drafted = "agent";
@@ -3515,6 +3875,8 @@ export function createApp(options: AppOptions) {
       brand: draft.brand,
       ...(scripts.length ? { scripts } : {}),
       body: views.businessDoc({
+        checkout: await payments?.offer(state, true),
+        personalPdf: isPersonalPdf(draft),
         canAddWork: canAddWork(draft, state),
         copies: frozen ? await copyPanel(store, service, state, frozen, ctx.url.searchParams.get("copyVersion"), Boolean(options.links && !options.demo))
           .catch(() => html`<p class="notice error">Signed copy history is unavailable. Reload before resending.</p>`) : undefined,
@@ -3706,7 +4068,7 @@ export function createApp(options: AppOptions) {
     const entries = await pilotEntries(store);
     const joined = email && eligible(email) ? entries.find((row) => row.account === ctx.account) : undefined;
     send(ctx, status, "text/html; charset=utf-8", sitePage(facts(), "/pilot", {
-      plan: interest(ctx.url), start: pilotStart(ctx.url), full: entries.length >= PILOT_LIMIT, email: email && eligible(email) ? email : undefined, joined, ...said,
+      plan: interest(ctx.url), start: pilotStart(ctx.url), assistantSetup: Boolean(oauth), full: entries.length >= PILOT_LIMIT, email: email && eligible(email) ? email : undefined, joined, ...said,
     }), { "Referrer-Policy": "same-origin" });
   }
 
@@ -3788,9 +4150,13 @@ export function createApp(options: AppOptions) {
     const accounts = options.accounts;
     if (!accounts) throw new HttpError(404, "There is no such page.");
     const email = normalEmail(typed);
-    // A pasted "123 456", "123-456" or "Your code is 123456" all read as the six digits.
-    const digits = code.replace(/\D/g, "");
-    if (!/^\d{6}$/.test(digits)) return signInPage(ctx, 400, { sentTo: email, error: "The code is the 6 digits in the email." });
+    // Allow the subject or first line of our email, including older grouped codes.
+    // Ignore spaces from copying, but never pick six digits out of arbitrary input.
+    const digits = code.trim()
+      .replace(/^Your YesDoc (?:sign-in|pilot) code is | is your YesDoc code$/g, "")
+      .replace(/[\s\u200b\u2060]/g, "")
+      .replace(/^(\d{3})-(\d{3})$/, "$1$2");
+    if (!/^\d{6}$/.test(digits)) return signInPage(ctx, 400, { sentTo: email, error: "Enter the six digits from your latest email." });
     const at = now().toISOString();
     if (!(await accounts.useCode(email, codeHash(ctx, email, digits), at))) {
       failedSignIns.push(now().getTime());
@@ -3817,26 +4183,25 @@ export function createApp(options: AppOptions) {
       });
     const token = randomBytes(16).toString("base64url");
     const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
-    const spaced = `${code.slice(0, 3)} ${code.slice(3)}`;
     await accounts.putLink({ hash: hashOf(token), email, createdAt: at.toISOString(), expiresAt: new Date(at.getTime() + SIGN_IN_LINK_MS).toISOString(), code: codeHash(ctx, email, code) });
     const link = `${publicUrl}/business/signin/${token}`;
     // With no mailer, demo mode shows the code and link on screen, as it does signing codes.
     if (!options.links) {
       if (!options.demo) throw new HttpError(503, "This install can't send email, so it can't send a sign-in code.");
-      return signInPage(ctx, 200, { sentTo: email, demoLink: link, demoCode: spaced });
+      return signInPage(ctx, 200, { sentTo: email, demoLink: link, demoCode: code });
     }
     try {
       await options.links.mailer.send({
         from: options.links.from,
         to: email,
         // The code is in the subject, so it can be read off the notification without opening the email.
-        subject: `${spaced} is your YesDoc code`,
+        subject: `${code} is your YesDoc code`,
         text: ctx.url.pathname === "/pilot" ? [
-          `Your YesDoc pilot code is ${spaced}`, "",
+          `Your YesDoc pilot code is ${code}`, "",
           "Enter this code on the pilot page to confirm your email and sign in to YesDoc.",
           "It expires in 15 minutes. If you didn’t ask for this code, ignore this email.",
         ].join("\n") : [
-          `Your YesDoc sign-in code is ${spaced}`,
+          `Your YesDoc sign-in code is ${code}`,
           "",
           "Type it on the page that asked for it. Or open this link to sign in here instead:",
           "",
@@ -3873,7 +4238,7 @@ export function createApp(options: AppOptions) {
   // For agents: what this install is, the schema, and a send with no account.
 
   const pilotEnabled = Boolean(options.pilot && options.accounts && options.links);
-  const facts = () => ({ publicUrl, connectorUrl, pilot: pilotEnabled, supportEmail: options.supportEmail, openSend: Boolean(options.openSend), connector: connectorOn, demo: options.demo, sample: sampleDoc(today()) });
+  const facts = () => ({ selfSign: !!options.accounts && !!options.links && !options.demo, publicUrl, connectorUrl, pilot: pilotEnabled, supportEmail: options.supportEmail, openSend: Boolean(options.openSend), connector: connectorOn, demo: options.demo, sample: sampleDoc(today()) });
   const PUBLIC = { "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" };
   /** Kept at Vercel's edge only, never by the browser; a response that sets a cookie is never kept. */
   const EDGE = { "Vercel-CDN-Cache-Control": "max-age=300, stale-while-revalidate=86400" };
@@ -4232,6 +4597,23 @@ export function createApp(options: AppOptions) {
     const at = (pattern: string) => new RegExp(`^${pattern}$`).exec(path);
     let m: RegExpExecArray | null;
 
+    if (payments && options.stripe && method === "POST" && path === "/api/stripe/webhook") {
+      const raw = await read(ctx, 1024 * 1024);
+      let event;
+      try {
+        event = options.stripe.verify(raw, String(req.headers["stripe-signature"] ?? ""));
+      } catch {
+        return send(ctx, 400, "text/plain", "Invalid signature");
+      }
+      try {
+        await payments.handle(event);
+        return send(ctx, 200, "text/plain", "ok");
+      } catch {
+        log("yesdoc.stripe.retry");
+        return send(ctx, 503, "text/plain", "Retry later");
+      }
+    }
+
     if (method === "POST") {
       // Browser form routes must come from this site. Stateless API, MCP and OAuth public client
       // endpoints use bearer/PKCE/email-confirmation secrets rather than session cookies.
@@ -4240,6 +4622,41 @@ export function createApp(options: AppOptions) {
         throw new HttpError(403, "This form was sent from another site.");
     }
 
+    if (method === "POST" && path === "/business/upload/local" && connectorOn) {
+      const reply = (status: number, body: unknown) =>
+        send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body), { "Cache-Control": "no-store" });
+      const token = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization ?? "")?.[1];
+      if (!token || !fromThisSite(ctx)) return reply(403, { error: "A private upload token is required." });
+      if (req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !== "application/pdf")
+        return reply(415, { error: "Send the original PDF." });
+      try {
+        return reply(200, await transfer.accept(token, new Uint8Array(await read(ctx, LOCAL_PDF_BYTES))));
+      } catch (error) {
+        if (error instanceof HttpError || (error instanceof YesdocError && error.code === "too_big"))
+          return reply(413, { error: "Choose a PDF up to 4 MB." });
+        if (!(error instanceof YesdocError)) throw error;
+        if (error.code === "bad_transfer") return reply(403, { error: "Request a new upload for this file." });
+        return reply(400, { error: "This PDF could not be prepared. Check the original file or use the sender’s signing invitation." });
+      }
+    }
+
+    if (payments && method === "GET" && (path === "/payment/return" || path === "/payment/cancel"))
+      return checkoutReturn(ctx);
+    if (payments && method === "POST" && (m = at(`/d/(${DOC_ID})/checkout`))) {
+      if (!stripeForm(ctx)) throw new HttpError(403, "Open the agreement to pay.");
+      const docId = m[1]!;
+      const token = (await form(ctx)).get("token") ?? "";
+      try {
+        const to = await payments.open(docId, token);
+        const tag = token.slice(0, 24);
+        const body = docId + "." + (now().getTime() + 3_900_000);
+        return show(ctx, 200, { side: "signer", bare: true, title: "Continue to Stripe", goTo: to,
+          body: views.message("Continue to Stripe", "Test checkout. No real money moves.", { href: to, label: "Continue to Stripe" }) },
+          { "Set-Cookie": returnCookie(tag, body + "." + returnSignature(tag, body)) });
+      } catch (error) {
+        return stripeProblem(ctx, error, docId);
+      }
+    }
     if (pilotEnabled && path === "/pilot") return pilotRoute(ctx, method);
 
     // Open to anyone.
@@ -4353,6 +4770,7 @@ export function createApp(options: AppOptions) {
     if ((m = at(`/d/(${DOC_ID})/doc\\.json`)) && method === "GET") return asData(ctx, m[1]!);
     if ((m = at(`/d/(${DOC_ID})/record(\\.json)?`)) && method === "GET") return recordStep(ctx, m[1]!, Boolean(m[2]));
     if ((m = at(`/d/(${DOC_ID})/plain-read\\.json`)) && method === "GET") return plainReadJson(ctx, (await service.doc(m[1]!)).doc);
+    if ((m = at(`/d/(${DOC_ID})/schedule`)) && method === "POST") return scheduleStep(ctx, m[1]!);
     if ((m = at(`/d/(${DOC_ID})/request`)) && method === "POST") return requestStep(ctx, m[1]!);
     if ((m = at(`/d/(${DOC_ID})/ask`))) {
       if (method === "POST") return askStep(ctx, m[1]!);
@@ -4471,6 +4889,32 @@ export function createApp(options: AppOptions) {
       if (path === "/business/pilots" && method === "GET" && options.pilot && options.accounts && ctx.account === OWNER)
         return show(ctx, 200, { title: "Free pilot", side: "business", body: await pilotReport(store, options.accounts) });
       if (path === "/business" && method === "GET") return list(ctx);
+      if (payments && method === "POST" && (m = at(`/business/d/(${DOC_ID})/checkout/close`))) {
+        if (ctx.account !== OWNER || !stripeForm(ctx)) throw new HttpError(403, "Open the business copy to close checkout.");
+        const id = m[1]!;
+        const fields = await form(ctx);
+        try {
+          await payments.close(id, fields.get("hold") ?? "");
+          return redirect(ctx, "/business/d/" + id + "#due");
+        } catch (error) {
+          const changed = error instanceof CheckoutChanged || error instanceof LogConflict;
+          return show(ctx, changed ? 409 : 503, { side: "business", title: "Check the payment",
+            body: views.message("Check the payment", "We couldn’t confirm that this checkout closed unpaid. Review Stripe before recording another payment.",
+              { href: "/business/d/" + id + "#due", label: "Review payments" }) });
+        }
+      }
+      if (payments && path === "/business/stripe" && method === "POST") {
+        if (ctx.account !== OWNER || !stripeForm(ctx)) throw new HttpError(403, "Only the test business can set up Stripe.");
+        const fields = await form(ctx);
+        try {
+          const to = await payments.configure(ctx.account, "stripe-test@example.test", fields.get("action") ?? "", fields.get("country") ?? "");
+          if (to) return show(ctx, 200, { side: "business", bare: true, title: "Set up Stripe", goTo: to,
+            body: views.message("Set up Stripe", "Use fictional test details only.", { href: to, label: "Continue to Stripe" }) });
+          return redirect(ctx, "/business/bookkeeping#stripe");
+        } catch (error) {
+          return stripeProblem(ctx, error);
+        }
+      }
       if (method === "GET" && (path === "/business/bookkeeping/activity.csv" || (m = at(`/business/d/(${DOC_ID})/records\\.zip`)))) {
         try {
           const access = { store, docs, owner: ctx.account! };
@@ -4495,7 +4939,7 @@ export function createApp(options: AppOptions) {
         const profile = await taxProfile(store, owner);
         const message = !problem && url.searchParams.has("updated") ? profile.saved ? "Details saved." : "Defaults cleared." : undefined;
         return show(ctx, problem?.status ?? 200, { title: "Bookkeeping", side: "business",
-          body: booksPage(profile, now(), message, problem?.error, problem?.values) });
+          body: booksPage(profile, now(), message, problem?.error, problem?.values, ctx.account === OWNER ? await payments?.status(ctx.account) : undefined) });
       }
       if (path === "/business/trades" && (method === "GET" || method === "POST")) {
         const body = method === "POST" ? await form(ctx) : undefined;
@@ -4555,9 +4999,11 @@ export function createApp(options: AppOptions) {
       if (path === "/business/upload" && method === "GET") {
         const senderName = (await readBrand(store, await brandOf(ctx.account ?? OWNER)))?.name ?? "";
         const recentForms = await recentFormDeals(ctx.account ?? OWNER, 4);
-        return show(ctx, 200, { title: "Upload a form", side: "business", wide: true, scripts: ["/static/upload.js"], body: views.uploadPage({ senderName, senderEmail: ctx.email, recentForms }) });
+        return show(ctx, 200, { title: "Upload a PDF", side: "business", wide: true, scripts: ["/static/upload.js"], body: views.uploadPage({ selfServe: buildOptions.selfServe, studio: buildOptions.studio, senderName, senderEmail: ctx.email, ...(ctx.email ? { selfEmail: ctx.email } : {}), recentForms }) });
       }
       if (path === "/business/upload" && method === "POST") return uploadForm(ctx);
+      if (path === "/business/upload/self" && (method === "GET" || method === "POST")) return uploadSelf(ctx);
+      if (path === "/business/upload/approval" && method === "POST") return uploadApproval(ctx);
       if (path === "/business/upload/merge" && method === "POST") return uploadMerge(ctx);
       if (path === "/business/upload/pages" && method === "POST") return uploadPages(ctx);
       if (path === "/business/upload/layouts.json" && method === "GET") return uploadLayouts(ctx);
@@ -4619,6 +5065,7 @@ export function createApp(options: AppOptions) {
         return draft ? draftPage(ctx, 200, fieldsOf(draft), revise) : partsPage(ctx, 200, asJson(doc), revise);
       }
       if ((m = at(`/business/d/(${DOC_ID})/ask/(\\d{1,4})/(accept|reply|decline)`)) && method === "POST") return settleAsk(ctx, m[1]!, Number(m[2]), m[3] as "accept" | "reply" | "decline");
+      if ((m = at(`/business/d/(${DOC_ID})/schedule/cancel`)) && method === "POST") return scheduleStep(ctx, m[1]!, true);
       if ((m = at(`/business/d/(${DOC_ID})/withdraw`)) && method === "POST") {
         await service.withdrawChange(m[1]!);
         return redirect(ctx, `/business/d/${m[1]}?did=withdrawn`);

@@ -1343,11 +1343,13 @@ test("a pilot signup needs a valid email code, keeps plan interest private and c
   const sent = await post(form, { email });
   assert.match(await sent.text(), /name="code"/);
   assert.equal(mailer.sent[0]?.to, "jan@example.test");
-  const code = /(\d{3} \d{3})/.exec(mailer.sent[0]!.subject)![1]!;
-  assert.equal((await post(form, { email, code: code === "000 000" ? "123456" : "000000" })).status, 400);
+  const code = /^\d{6}\b/.exec(mailer.sent[0]!.subject)![0]!;
+  for (const invalid of [code + "1", "anything" + code, code.slice(0, 3) + "x" + code.slice(3), code === "000000" ? "123456" : "000000"]) {
+    assert.equal((await post(form, { email, code: invalid })).status, 400);
+  }
   const list = () => get("/business/pilots", cookie).then((r) => r.text());
   assert.doesNotMatch(await list(), /jan@example/);
-  const joined = await post(form, { email, code });
+  const joined = await post(form, { email, code: "  " + code.slice(0, 3) + "\u00a0\u2009\u200b" + code.slice(3) + "  " });
   assert.equal(joined.status, 303);
   assert.equal(joined.headers.get("location"), "/pilot");
   const session = joined.headers.getSetCookie()[0]!.split(";")[0]!;

@@ -12,7 +12,8 @@
   "dependencies": {
     "@yesdoc/core": "0.1.0",
     "@yesdoc/schema": "0.1.0",
-    "@yesdoc/verify": "0.1.0"
+    "@yesdoc/verify": "0.1.0",
+    "stripe": "23.3.0"
   },
   "devDependencies": {
     "@types/node": "22.19.1"

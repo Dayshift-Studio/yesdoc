@@ -56,6 +56,8 @@ export type AgreementView = {
   signedBy?: { name: string; on: string; mark: number[][][] };
   /** Once signed: where the signed PDF opens. */
   pdfUrl?: string;
+  /** A pending change may reference only the agreement that is still in force. */
+  previousPdf?: { version: number; url: string };
   /** The sender's brand: their logo at the head, their colour on the rule and buttons. Styling only. */
   look?: BrandLook;
 };
@@ -77,7 +79,7 @@ export type ViewPart = Hidden &
   );
 
 /** The view of a document for these answers, from the server's own preview. */
-export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; notes?: AgreementView["notes"]; problems: Problem[]; link: string; signUrl: string; closed?: string; agent?: string; sign?: AgreementView["sign"]; demoFill?: true; signedBy?: AgreementView["signedBy"]; pdfUrl?: string; look?: BrandLook }): AgreementView {
+export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; notes?: AgreementView["notes"]; problems: Problem[]; link: string; signUrl: string; closed?: string; agent?: string; sign?: AgreementView["sign"]; demoFill?: true; signedBy?: AgreementView["signedBy"]; pdfUrl?: string; previousPdf?: AgreementView["previousPdf"]; look?: BrandLook }): AgreementView {
   const { doc, shown, answers } = o;
   const cash = (cents: number) => money(cents, doc.currency);
   const drawn = new Map(shown.parts.map((part) => [part.id, part]));
@@ -210,6 +212,7 @@ export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; 
     ...(o.demoFill ? { demoFill: true as const } : {}),
     ...(o.signedBy ? { signedBy: o.signedBy } : {}),
     ...(o.pdfUrl ? { pdfUrl: o.pdfUrl } : {}),
+    ...(o.previousPdf ? { previousPdf: o.previousPdf } : {}),
   };
 }
 
@@ -254,11 +257,14 @@ input[type=radio], input[type=checkbox] { accent-color: var(--hand); }
 .card .name { font-weight: 600; display: flex; gap: 8px; align-items: baseline; }
 .card .amount { font-size: 16px; font-weight: 700; display: block; margin: 2px 0; }
 .card .features { margin-left: 0; }
+.card > label { display: block; cursor: pointer; }
 .ask { border-left: 3px solid var(--color-border-warning, #d9b657); padding: 4px 0 4px 10px; margin: 10px 0; }
 .ask.done { border-left-color: var(--color-border-success, #2f8f62); }
 .ask .q { font-weight: 600; margin-bottom: 4px; }
 input[type=text], input[type=number], input[type=date], textarea { font: inherit; width: 100%; max-width: 320px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--color-border-secondary, light-dark(#c9c4b6, #4a4a46)); background: transparent; color: inherit; }
 input.qty { width: 70px; }
+.qty[aria-invalid=true] { border-color: var(--color-text-danger, light-dark(#a22b1b, #ffaca0)); }
+.qty-error { color: var(--color-text-danger, light-dark(#a22b1b, #ffaca0)); }
 .totals { margin: 12px 0 0 auto; max-width: 260px; font-variant-numeric: tabular-nums; }
 .totals div { display: flex; justify-content: space-between; gap: 16px; padding: 2px 0; }
 .totals .total { border-top: 2px solid currentColor; margin-top: 4px; padding-top: 6px; font-weight: 700; font-size: 16px; }
@@ -366,6 +372,9 @@ const SCRIPT = `
   var view = null;
   var asking = 0;
   var pendingAnswers = null;
+  // Only valid quantities reach the server. Keep unfinished corrections local
+  // when a different answer redraws the same version.
+  var invalidQty = new Map();
   // Held by the card alone: the pass that lets it ask to sign, the statements ticked, and the signing under way.
   var pass = null;
   var acks = {};
@@ -534,11 +543,19 @@ const SCRIPT = `
     else next[kind][id] = value;
     send(next);
   }
+  function holdActions() {
+    var foot = root.querySelector(".foot");
+    if (!foot) return;
+    foot.querySelectorAll("button").forEach(function (button) { button.disabled = true; });
+    var status = foot.querySelector(".soft");
+    if (status && invalidQty.size) status.textContent = "Check the highlighted quantity. Totals still use the last valid amounts.";
+    else if (status && pendingAnswers) status.textContent = "Updating the agreement…";
+  }
   function send(answers) {
     var mine = ++asking;
     pendingAnswers = answers;
     root.classList.add("busy");
-    root.querySelectorAll(".foot button").forEach(function (button) { button.disabled = true; });
+    holdActions();
     callTool("try_answers", { link: view.link, answers: answers }).then(function (result) {
       if (mine !== asking) return;
       pendingAnswers = null;
@@ -589,17 +606,42 @@ const SCRIPT = `
   }
   function qty(item) {
     var wrap = el("span", "detail soft");
-    var box = input("number", "qty." + item.id, item.qty.value);
+    var box = input("number", "qty." + item.id, invalidQty.has(item.id) ? invalidQty.get(item.id) : item.qty.value);
     box.className = "qty";
     box.setAttribute("aria-label", "Quantity for " + item.text);
+    box.required = true;
     box.min = item.qty.min;
     box.max = item.qty.max;
+    var range = item.qty.min + " to " + item.qty.max;
+    var error = el("span", "qty-error");
+    error.id = "qty-error-" + item.id;
+    box.setAttribute("aria-describedby", error.id);
+    function validate() {
+      if (box.validity.valid) {
+        invalidQty.delete(item.id);
+        box.removeAttribute("aria-invalid");
+        error.removeAttribute("role");
+        error.textContent = "";
+        return true;
+      }
+      invalidQty.set(item.id, box.value);
+      box.setAttribute("aria-invalid", "true");
+      error.setAttribute("role", "alert");
+      error.textContent = " Enter a whole number from " + range + ".";
+      return false;
+    }
+    validate();
+    box.addEventListener("input", function () {
+      validate();
+      // A valid edit still needs a fresh preview before signing or opening.
+      holdActions();
+    });
     editField(box, function () {
-      var n = Number(box.value);
-      if (box.value !== "" && n >= item.qty.min && n <= item.qty.max && Math.floor(n) === n) answer("qty", item.id, n);
+      if (validate()) answer("qty", item.id, box.valueAsNumber);
     });
     wrap.appendChild(box);
-    wrap.appendChild(document.createTextNode(" " + (item.qty.unit || "") + " (" + item.qty.min + " to " + item.qty.max + ")"));
+    wrap.appendChild(document.createTextNode(" " + (item.qty.unit || "") + " (" + range + ")"));
+    wrap.appendChild(error);
     return wrap;
   }
   function row(item) {
@@ -618,13 +660,16 @@ const SCRIPT = `
     return line;
   }
   function card(item) {
-    var box = el("label", "card" + (item.on ? " on" : ""));
+    // Keep the editable quantity outside the radio's label.
+    var box = el(item.qty ? "div" : "label", "card" + (item.on ? " on" : ""));
+    var choice = item.qty ? box.appendChild(el("label")) : box;
     var name = el("span", "name");
     name.appendChild(picker(item));
     name.appendChild(el("span", "", item.text));
-    box.appendChild(name);
-    box.appendChild(el("span", "amount", item.amount));
-    if (item.features) box.appendChild(features(item.features));
+    choice.appendChild(name);
+    choice.appendChild(el("span", "amount", item.amount));
+    if (item.features) choice.appendChild(features(item.features));
+    if (item.qty) box.appendChild(qty(item));
     return box;
   }
   function ask(part) {
@@ -697,7 +742,7 @@ const SCRIPT = `
   }
   /** Sign here: the answers and ticks become the version to sign. */
   function begin() {
-    if (pendingAnswers || root.inert) return;
+    if (pendingAnswers || root.inert || invalidQty.size) return;
     var reading = view;
     var answers = JSON.parse(JSON.stringify(view.answers || {}));
     answers.ack = {};
@@ -1049,6 +1094,7 @@ const SCRIPT = `
     if (!v || typeof v !== "object" || !Array.isArray(v.parts)) return;
     var sameRevision = view && view.link === v.link && (view.sign && view.sign.rev) === (v.sign && v.sign.rev);
     if (!sameRevision) acks = {};
+    if (!sameRevision || v.closed || (v.sign && v.sign.locked)) invalidQty.clear();
     // An older preview may arrive while the reader is still typing. Keep the
     // native control alive until its change is submitted and acknowledged.
     if (sameRevision && !signing && !v.closed && !(v.sign && v.sign.locked) &&
@@ -1084,6 +1130,7 @@ const SCRIPT = `
       if (!look.logoWide) letterhead.appendChild(el("span", "", v.from));
       head.appendChild(letterhead);
     } else head.appendChild(el("p", "from", v.from));
+    if (v.sender && !v.closed) head.appendChild(el("p", "soft", "Client preview · Trying choices here won’t change the agreement."));
     head.appendChild(el("h1", "", v.title));
     head.appendChild(el("p", "soft", v.sub));
     root.appendChild(head);
@@ -1182,29 +1229,27 @@ const SCRIPT = `
       foot.appendChild(go);
     } else {
       var ticks = v.toTick ? " There " + (v.toTick === 1 ? "is 1 statement" : "are " + v.toTick + " statements") + " to tick on the page." : "";
-      var said = v.closed
+      var said = v.closed || v.sender
         ? ""
-        : v.sender
-          ? "This is what your client sees. Try their choices here."
-          : (left ? left + (left === 1 ? " question" : " questions") + " left to answer." : "Every question is answered.") + ticks + " You sign on your own page, with a code sent to you.";
-      foot.appendChild(el("span", "soft", said));
-      if (canOpen) foot.appendChild(opener(v.closed ? "Open the page" : v.sender ? "Open the client's page like this" : left ? "Open the page with these answers" : "Continue to sign"));
-      if (v.closed && typeof v.pdfUrl === "string") {
-        var paper = el("button", "", "See the signed PDF");
-        paper.type = "button";
-        paper.addEventListener("click", function () {
-          if (window.openai && typeof window.openai.openExternal === "function") window.openai.openExternal({ href: v.pdfUrl });
-          else request("ui/open-link", { url: v.pdfUrl });
-        });
-        foot.appendChild(paper);
-      }
+        : (left ? left + (left === 1 ? " question" : " questions") + " left to answer." : "Every question is answered.") + ticks + " You sign on your own page, with a code sent to you.";
+      if (said) foot.appendChild(el("span", "soft", said));
+      if (canOpen) foot.appendChild(opener(v.closed ? "Open the page" : v.sender ? "Open the client’s page with these choices" : left ? "Open the page with these answers" : "Continue to sign"));
+    }
+    var pdf = v.closed ? v.pdfUrl : v.previousPdf && v.previousPdf.url;
+    if (typeof pdf === "string" && (demoMode ? pdf.startsWith("/tour/pdf?") : /^https?:\\/\\//.test(pdf))) {
+      var label = v.closed ? (demoMode ? "See the signed PDF" : "Download signed PDF")
+        : "Download last signed PDF (v" + v.previousPdf.version + ")";
+      var paper = el("button", v.closed ? "" : "plain", label);
+      paper.type = "button";
+      paper.addEventListener("click", function () { openUrl(pdf); });
+      foot.appendChild(paper);
     }
     root.appendChild(foot);
     // The isolated sample frame can illustrate a receipt and a proposed change.
     if (demoMode && typeof decorateAgreement === "function")
       decorateAgreement(root, v.update, el, function(command){callTool("demo_decide",{command:command});});
     floatNotes();
-    if (pendingAnswers) foot.querySelectorAll("button").forEach(function (button) { button.disabled = true; });
+    if (pendingAnswers || invalidQty.size) holdActions();
     if (focused) {
       var again = root.querySelector('[name="' + focused.replace(/"/g, "") + '"]');
       if (again && again.type !== "radio" && again.type !== "checkbox") again.focus();

@@ -1472,8 +1472,8 @@ test("the connector: an assistant reads and proposes over MCP, and sends only on
   assert.equal(((await bad.json()) as any).error.code, -32700);
 
   const tools = (await rpc("tools/list")).body.result.tools.map((entry: any) => entry.name);
-  assert.deepEqual(tools, ["start_draft", "edit_draft", "read_draft", "add_from_words", "send_document", "show_on_screen", "upload_form", "set_places", "get_schema", "check_document", "propose_document", "propose_revision", "list_usuals", "list_documents", "answer_ask", "record_payment", "get_document", "try_answers", "set_brand"]);
-  // One tool sends, and only on the person's word with a read-back (see "told to send it"); none signs.
+  assert.deepEqual(tools, ["start_draft", "edit_draft", "read_draft", "preview_draft", "add_from_words", "send_document", "show_on_screen", "upload_form", "set_places", "get_schema", "check_document", "propose_document", "propose_revision", "list_usuals", "list_documents", "answer_ask", "record_payment", "get_document", "try_answers", "set_brand", "enable_schedule", "offer_schedule", "cancel_schedule"]);
+  // Only one tool sends an agreement. No tool signs or answers a time request.
   assert.deepEqual(tools.filter((name: string) => /send|sign/.test(name)), ["send_document"]);
 
   // Where the chat can draw, the document tools point at one preview page, served as a resource.
@@ -1507,12 +1507,21 @@ test("the connector: an assistant reads and proposes over MCP, and sends only on
   let checked = await tool("check_document", { document: about.sample });
   assert.equal(checked.structuredContent.ok, true);
   assert.match(checked.content[0].text, /The client picks: /);
+  assert.match(checked.content[0].text, /Document structure checked/);
   assert.match(checked.content[0].text, /Total as it starts \$/);
   const drawn = checked.structuredContent.preview;
   assert.equal(drawn.title, about.sample.title);
-  assert.deepEqual(drawn.totals.at(-1), { label: "Total as it starts", value: "$472.50", total: true });
+  assert.deepEqual(drawn.totals.at(-1), { label: "Starting total", value: "$472.50", total: true });
+  assert.doesNotMatch(checked.content[0].text, /signed by/i);
+  assert.doesNotMatch(drawn.sub, /signed by/i);
+  assert.equal(drawn.currency, about.sample.currency);
   assert.ok(drawn.blocks.some((block: any) => block.kind === "ask" && block.label === "The client picks" && block.options.length === 2));
   assert.equal(drawn.reviewUrl, undefined);
+  const work = { kind: "lines", id: "scope", items: [{ id: "cedar", text: "Cedar fence", qty: 80, unit: "ft", unitCents: 5750 }] };
+  const fixed = (await tool("check_document", { document: { ...about.sample, parts: [work] } })).structuredContent.preview;
+  assert.equal(fixed.blocks[0].items[0].detail, "80 ft × $57.50");
+  assert.equal(fixed.blocks[0].items[0].amount, "$4,600.00");
+  assert.equal(fixed.totals.at(-1).label, "Total");
   // Problems come back as things to fix, not as a protocol error.
   checked = await tool("check_document", { document: { ...about.sample, currency: "dollars", parts: [{ kind: "poem", id: "p" }] } });
   assert.equal(checked.isError, true);
@@ -1523,6 +1532,7 @@ test("the connector: an assistant reads and proposes over MCP, and sends only on
   const proposed = await tool("propose_document", { document: about.sample, note: "Drafted from the call notes" });
   assert.equal(proposed.structuredContent.sent, false);
   assert.equal(proposed.structuredContent.preview.reviewUrl, proposed.structuredContent.reviewUrl);
+  assert.doesNotMatch(proposed.structuredContent.preview.sub, /signed by/i);
   // The card opens straight on the agreement: no reassurance line above it.
   assert.equal(proposed.structuredContent.preview.status, undefined);
   const reviewUrl: string = proposed.structuredContent.reviewUrl;
@@ -2192,7 +2202,7 @@ test("a realtor's form: the assistant uploads the PDF from the chat, proposes wh
   assert.match(off.content[0].text, /The form has 2 pages/);
   const proposed = await tool("propose_document", { document });
   assert.equal(proposed.isError, undefined);
-  assert.match(proposed.content[0].text, /Signed on the uploaded form "Exclusive Seller Listing Agreement"/);
+  assert.match(proposed.content[0].text, /Signature fields on the uploaded form "Exclusive Seller Listing Agreement"/);
 
   // The chat draws the pages with the places on them, and the realtor can move them there.
   assert.equal(up.structuredContent.preview.form.places.length, 0);
@@ -2316,6 +2326,8 @@ test("an agreement built live beside the chat: small moves, a page that redraws,
   assert.equal(started.structuredContent.ready, false);
   assert.match(started.content[0].text, /Still to settle/);
   assert.equal(started.structuredContent.preview.liveUrl, liveUrl);
+  assert.ok(started.structuredContent.preview.needs.includes("Signer name and email"));
+  assert.doesNotMatch(JSON.stringify(started.structuredContent.preview), /signed by|can sign|signer@example|…/i);
   const page0 = await get(`/live/${draftId}`);
   assert.equal(page0.status, 200);
   assert.match(page0.text, /Cedar deck/);
@@ -2338,6 +2350,8 @@ test("an agreement built live beside the chat: small moves, a page that redraws,
   });
   assert.equal(edited.isError, undefined);
   assert.equal(edited.structuredContent.rev, 2);
+  assert.equal(edited.structuredContent.preview.needs, undefined);
+  assert.doesNotMatch(JSON.stringify(edited.structuredContent.preview), /sam@example\.com|signed by/i);
   assert.equal(edited.structuredContent.ready, true);
   assert.ok(edited.structuredContent.changes.some((change: any) => change.at === "scope"));
   assert.equal(JSON.parse((await get(`/live/${draftId}/rev`)).text).rev, 2);
@@ -2573,7 +2587,7 @@ test("on a call, the person opens /show, reads the code to their agent, and the 
 
 test("with accounts, the emailed code signs in on the same page and goes back to where the person was headed", async (t) => {
   const { base, post, mailer } = await start(t, { accounts: true });
-  const codeOf = () => /(\d{3}) (\d{3}) is your YesDoc code/.exec(mailer.sent.at(-1)!.subject)!.slice(1).join("");
+  const codeOf = () => /^(\d{6}) is your YesDoc code$/.exec(mailer.sent.at(-1)!.subject)![1]!;
   const form = (path: string, fields: Record<string, string>, cookie = "") =>
     fetch(base + path, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie }, body: new URLSearchParams(fields) });
 
@@ -2586,7 +2600,7 @@ test("with accounts, the emailed code signs in on the same page and goes back to
   assert.match(page, /We emailed a 6-digit code to <strong>dana@example\.com<\/strong>/);
   assert.match(page, /autocomplete="one-time-code"/);
   const mail = mailer.sent.at(-1)!;
-  assert.match(mail.text, /Your YesDoc sign-in code is \d{3} \d{3}/);
+  assert.match(mail.text, /Your YesDoc sign-in code is \b\d{6}\b/);
   assert.match(mail.text, /\/business\/signin\/[\w-]{22}/);
   const code = codeOf();
 
@@ -2636,7 +2650,7 @@ test("connecting an assistant while signed out is one code: the page names it an
   assert.match(page, /sends you back to <strong>chat\.example<\/strong>/);
   // Every press posts to this site only: going on to the assistant is a page of ours, not a redirect.
   assert.match(asked.headers.get("content-security-policy")!, /form-action 'self';/);
-  const code = /(\d{3}) (\d{3}) is your YesDoc code/.exec(mailer.sent.at(-1)!.subject)!.slice(1).join("");
+  const code = /^(\d{6}) is your YesDoc code$/.exec(mailer.sent.at(-1)!.subject)![1]!;
   const done = await form("/business/signin", { email: "dana@example.com", code, allowing: "1" }, next);
   const back = new URL(await leftFor(done));
   assert.equal(`${back.origin}${back.pathname}`, redirectUri);
@@ -2648,7 +2662,7 @@ test("connecting an assistant while signed out is one code: the page names it an
 
   // Without the page's say-so (a plain sign-in), it still stops at the consent page.
   await form("/business/signin", { email: "lee@example.com" }, next);
-  const plain = /(\d{3}) (\d{3}) is your YesDoc code/.exec(mailer.sent.at(-1)!.subject)!.slice(1).join("");
+  const plain = /^(\d{6}) is your YesDoc code$/.exec(mailer.sent.at(-1)!.subject)![1]!;
   const stopped = await form("/business/signin", { email: "lee@example.com", code: plain }, next);
   assert.match(stopped.headers.get("location")!, /^\/oauth\/authorize\?/);
 });
@@ -2815,7 +2829,7 @@ test("an assistant connects with no account; the email confirmed at Send makes t
     fetch(base + path, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie }, body: new URLSearchParams(fields) });
   const redirectUri = "https://chat.example/connector/callback";
   const client = (await (await json("/oauth/register", { client_name: "Claude", redirect_uris: [redirectUri], token_endpoint_auth_method: "none" })).json()) as { client_id: string };
-  const codeOf = () => /(\d{3}) (\d{3}) is your YesDoc code/.exec(mailer.sent.at(-1)!.subject)!.slice(1).join("");
+  const codeOf = () => /^(\d{6}) is your YesDoc code$/.exec(mailer.sent.at(-1)!.subject)![1]!;
 
   /** Connects as a guest: one press on one page, nothing typed. */
   const connect = async () => {
@@ -2936,11 +2950,11 @@ test("one way to build: new, the sample, a revision and a change order all start
   };
   await signIn();
 
-  // The old form and raw parts aren't a way in any more: the address goes to the two doors.
+  // The old addresses lead to the choice of starting points.
   assert.equal((await get("/business/new")).location, "/business/build");
   assert.equal((await get("/business/new?sample=1")).location, "/business/build");
   const doors = await get("/business/build");
-  assert.match(doors.text, /Use your AI/);
+  assert.match(doors.text, /Connect your own assistant/);
   assert.match(doors.text, new RegExp(`${base}/mcp`));
   assert.doesNotMatch(doors.text, /On a call with your agent|Write it yourself|Build by talking/);
   const list = await get("/business");
@@ -3409,7 +3423,7 @@ test("signing in sticks: a pasted code goes straight in, the email's link signs 
   assert.deepEqual(await (await fetch(`${base}/business/signin/check`)).json(), { signedIn: false });
 
   // A code pasted with the email's words around it still reads as the six digits.
-  const code = /(\d{3}) (\d{3}) is your YesDoc code/.exec(mailer.sent.at(-1)!.subject)!.slice(1).join(" ");
+  const code = /^(\d{6}) is your YesDoc code$/.exec(mailer.sent.at(-1)!.subject)![1]!;
   const signed = await form("/business/signin", { email: "dana@example.com", code: `Your YesDoc sign-in code is ${code}` });
   assert.equal(signed.status, 303);
   const session = cookieOf(signed, "yesdoc_business")!;
@@ -3571,6 +3585,18 @@ test("edit_draft refuses moves in the wrong shape and changes nothing, but keeps
   // A part with something still to fill in is a draft, not a mistake.
   const open = await tool("edit_draft", { draftId, moves: [{ op: "add_part", part: { kind: "field", id: "when", type: "date" } }] });
   assert.equal(open.isError, undefined, open.content[0].text);
+});
+
+test("public pages, guides and the app all link the exact version of the tab icon", async (t) => {
+  const { get } = await start(t, { assets: await readAssets() });
+  const icon = readFileSync(new URL("../public/icon.svg", import.meta.url), "utf8");
+  const version = createHash("sha256").update(icon).digest("hex").slice(0, 10);
+  const url = "/static/icon.svg?v=" + version;
+  for (const path of ["/", "/guides/renovation-quote", "/business/signin", "/check"]) {
+    const html = await (await get(path)).text();
+    assert.ok(html.includes('<link rel="icon" href="' + url + '"'), path);
+  }
+  assert.equal(await (await get(url)).text(), icon);
 });
 
 test("pages link styles and scripts by version, and a versioned link is kept for good", async (t) => {

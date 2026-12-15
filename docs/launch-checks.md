@@ -4,6 +4,8 @@ Use fictional agreements and an isolated mail sink for rehearsals. Never repoint
 
 For a misdirected link, contested signature, privacy request or incident, use [Privacy and signer support](privacy-operations.md).
 
+For the [Stripe deposit rehearsal](stripe-sandbox.md), use a separate test account and fictional jobs. Keep `YESDOC_STRIPE_SANDBOX` unset on production.
+
 ## Releasing an existing installation
 
 1. From `apps/cloud`, inspect the public domain with `vercel inspect <domain>` and match its deployment ID in `vercel list yesdoc --format=json`. Save the live deployment ID and source revision. Compare the release with GitHub main and the candidate, including provider changes. Verify the exact source commit is recoverable from an approved remote or protected backup. A manual deployment can run code that exists only in a local checkout.
@@ -157,3 +159,9 @@ New manually entered trade quotes use a `web-` prefix on their review URLs. Depl
 - Keep a signed job in one currency. For an older pending change that mixes currencies, withdraw it and prepare the correct terms. Review the original seal and invoices before any payment.
 - A stale reminder or an expired offer must send no new mail. For a link already sent to the wrong person, stop sharing and use [the incident procedure](privacy-operations.md). Correcting the address cannot take back the old link.
 - This web release requires no new Convex schema or mutations. For a rollback preserve the payment revision checks, supported review URLs and currency guards. Prefer a forward fix after use. Keep the original evidence intact.
+
+## Private PDF handoff and time requests
+
+- Test the public PDF page, email verification, a fresh local PDF and an agent attachment. A transfer token is valid once for ten minutes for the exact file, up to 4 MiB. Keep the token, PDF hash, account and review URL out of logs. The review URL requires the matching verified account within 30 minutes. Only the person can sign. Compare the completed download with the copy delivered to that account.
+- In a synthetic signed job, match one order and signer. Verify incorrect order references, duplicate supplier updates, replayed codes, changed answers, cancellations and expired times. A response updates the current page and the sender's agent. It cannot change a signed PDF or book a truck. An external agent must monitor the supplier. Anyone with the agreement link can see the proposed time. Keep private order IDs out of shared pages.
+- The release uses existing append, blob, delivery and challenge operations. No production Stripe settings, signing keys or database migrations are needed. A rollback to a build without these handlers leaves self-sign drafts and time requests inaccessible. Preserve all logs and files, stop new triggers, and restore compatible handlers before retrying. Never regenerate signed PDFs.

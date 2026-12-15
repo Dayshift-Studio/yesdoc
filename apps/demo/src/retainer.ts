@@ -1,0 +1,46 @@
+import { money, type Obligation, type Obligations } from "@yesdoc/core";
+import { html, type Html } from "./html.ts";
+
+const month = new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
+const fullMonth = new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" });
+
+function monthly(steps: Obligation[]) {
+  const first = steps[0];
+  if (steps.length < 3 || !first?.date || !first.cents || first.cents < 0) return false;
+  const start = new Date(first.date);
+  if (!Number.isFinite(start.getTime())) return false;
+  // February can be the first month of a month-end schedule.
+  const day = Math.max(...steps.map(step => Number(step.date?.slice(8))));
+  if (!Number.isInteger(day) || day < 1 || day > 31) return false;
+  return steps.every((step, i) => {
+    // The core's due label equals the date only for explicit, fixed dates.
+    if (step.part !== first.part || step.cents !== first.cents || !step.date || step.date !== step.due) return false;
+    const expected = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + i + 1, 0));
+    expected.setUTCDate(Math.min(day, expected.getUTCDate()));
+    if (expected.toISOString().slice(0, 10) !== step.date) return false;
+    const name = fullMonth.format(expected);
+    return new RegExp(`\\b(month|monthly|retainer|${name}|${name.slice(0, 3)})\\b`, "i").test(step.text);
+  });
+}
+
+function status(step: Obligation) {
+  if (step.status === "paid" && step.heldCents)
+    return step.heldCents === step.cents && !step.refundedCents ? "Held in trust" : "Settled";
+  return { overdue: "Overdue", today: "Due today", upcoming: "Upcoming", paid: "Paid", refunded: "Refund applied", open: "Open", done: "Done" }[step.status];
+}
+
+/** A read-only index above the ordinary schedule. Only its existing payment
+ * steps can add months. A term or renewal alone never adds a balance. */
+export function retainerOverview(due: Obligations | undefined, currency: string): Html | undefined {
+  const steps = due?.steps.filter(s => s.cents !== undefined) ?? [];
+  const cents = steps[0]?.cents;
+  if (!cents || !monthly(steps)) return;
+  const amount = money(cents, currency) + (currency === "CAD" || currency === "USD" ? " " + currency : "");
+  return html`<section class="retainer" aria-label="Monthly payments">
+    <h3>Monthly payments · ${amount} each</h3>
+    <ol role="list">${steps.map(step => {
+      const left = step.leftCents && step.leftCents < cents ? html`<span>${money(step.leftCents, currency)} left</span>` : "";
+      return html`<li class="${step.status}"><time datetime="${step.date}">${month.format(new Date(step.date!))}</time><span>${status(step)}</span>${left}</li>`;
+    })}</ol>
+  </section>`;
+}

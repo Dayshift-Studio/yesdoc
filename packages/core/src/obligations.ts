@@ -48,13 +48,22 @@ export function updateStepFunds(pool: StepFunds, entry: {
   return known ? source : "unknown";
 }
 
+/** Which funds can be returned manually (receivedCents or heldCents) and
+ * which require confirmation from the original processor. Both kinds of
+ * business receipt still count towards the signed price and ledger. */
 export function stepRefundLimits(payments: readonly StepPayment[]) {
   const pool = { business: 0, trust: 0, remaining: 0 };
-  for (const entry of payments) updateStepFunds(pool, entry);
+  let processor = 0;
+  for (const entry of payments) {
+    updateStepFunds(pool, entry);
+    if (entry.source === "stripe" && entry.method !== "trust")
+      processor += entry.kind === "payment" ? entry.amountCents : -entry.amountCents;
+  }
   // Only the amount that cannot belong to the other source is safe to return.
-  const receivedCents = pool.remaining - pool.trust;
+  const business = pool.remaining - pool.trust;
+  const processorCents = Math.min(business, Math.max(0, processor));
   const heldCents = pool.remaining - pool.business;
-  return { receivedCents, heldCents, unallocatedCents: pool.remaining - receivedCents - heldCents };
+  return { receivedCents: business - processorCents, processorCents, heldCents, unallocatedCents: pool.remaining - business - heldCents };
 }
 
 /** Money on one step of the schedule, as the log records it. */

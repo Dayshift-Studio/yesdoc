@@ -87,7 +87,7 @@ const MENU: { href: string; label: string; icon: string; match: (path: string) =
   { href: "/business/usual", label: "Your usual", icon: "M6 4.5h8.5v10M3.5 7h8.5v8.5H3.5z", match: (path) => path.startsWith("/business/usual") },
   { href: "/business/bookkeeping", label: "Bookkeeping", icon: "M3 4h14v12H3zM3 8h14M8 8v8M8 12h9", match: (path) => path.startsWith("/business/bookkeeping") },
   { href: "/business/brand", label: "Your brand", icon: "M10 3.5a6.5 6.5 0 1 0 0 13c.9 0 1.3-.6 1.3-1.2 0-.8-.7-1-.7-1.8 0-.7.6-1.2 1.3-1.2h1.4a3.2 3.2 0 0 0 3.2-3.2C16.5 6 13.6 3.5 10 3.5zM6.6 9.3h0M8.6 6.6h0M11.8 6.6h0", match: (path) => path.startsWith("/business/brand") },
-  { href: "/business/upload", label: "Upload a form", icon: "M10 13V4M6 7.5 10 4l4 3.5M4 13v2.5h12V13", match: (path) => path.startsWith("/business/upload") },
+  { href: "/business/upload", label: "Upload a PDF", icon: "M10 13V4M6 7.5 10 4l4 3.5M4 13v2.5h12V13", match: (path) => path.startsWith("/business/upload") },
 ];
 
 const icon = (d: string) => html`<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -169,7 +169,7 @@ ${options.index ? html`<link rel="alternate" type="text/markdown" href="/llms.tx
 <meta name="referrer" content="no-referrer">
 ${options.goTo ? html`<meta http-equiv="refresh" content="0;url=${options.goTo}">` : ""}
 <title>${options.title} · YesDoc</title>
-<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="icon" href="${staticUrl("/static/icon.svg")}" type="image/svg+xml">
 ${entry || options.side === "public" ? html`<link rel="preload" href="/static/bricolage.woff2" as="font" type="font/woff2" crossorigin>` : html`<link rel="preload" href="/static/instrumentsans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/newsreader.woff2" as="font" type="font/woff2" crossorigin>`}
 ${entry ? html`<link rel="preload" href="/static/instrumentsans.woff2" as="font" type="font/woff2" crossorigin>` : ""}

@@ -40,18 +40,46 @@ export async function saveProfile(store: Store, owner: string, form: URLSearchPa
 
 export const bookkeepingDay = (at: Date) => new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Edmonton", year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
 
-export function booksPage(profile: Profile, now: Date, message?: string, error?: string, values = profile.saved) {
+type StripeSetup = "off" | "setup" | "ready" | "paused";
+
+function stripePanel(status: StripeSetup) {
+  const description = {
+    off: "Connect a test account to try deposits and balances on signed jobs.",
+    setup: "Finish setup in Stripe, then check your connection here.",
+    ready: "Test checkout is on. Stripe confirmations update the agreement automatically.",
+    paused: "Test checkout is paused. New payments through Stripe are unavailable.",
+  }[status];
+  return html`<section class="card books" id="stripe">
+    <h2>Stripe payments</h2>
+    <p><strong>Test mode</strong> · No real money moves. ${description}</p>
+    <p class="hint">Applies to eligible signed payment schedules for this business. Trust deposits and brokerage payments are excluded. Use fictional jobs and test data only.</p>
+    <form class="actions" method="post" action="/business/stripe">
+      ${status === "off" ? html`
+        <label class="field"><span>Business country</span><select name="country" required>
+          <option value="CA">Canada</option><option value="US">United States</option>
+        </select></label>
+        <button name="action" value="connect">Connect Stripe</button>`
+        : status === "setup" ? html`<button name="action" value="connect">Continue setup</button>
+          <button class="quiet" name="action" value="check">Check status</button>`
+        : status === "ready" ? html`<button class="quiet" name="action" value="pause">Pause test checkout</button>`
+        : html`<button name="action" value="enable">Enable test checkout</button>`}
+    </form>
+  </section>`;
+}
+
+export function booksPage(profile: Profile, now: Date, message?: string, error?: string, values = profile.saved, stripe?: StripeSetup) {
   const month = bookkeepingDay(now).slice(0, 7);
   return html`<header><h1>Bookkeeping</h1></header>
     <section class="card books">
       <h2>Monthly activity</h2>
-      <p>Download invoices, voids, payments and refunds across your jobs. Scheduled payments and refunds use the payment date you entered. Other activity uses Edmonton time.</p>
+      <p>Download invoices, voids, payments and refunds across your jobs. ${stripe ? "Manual payments and refunds" : "Scheduled payments and refunds"} use the payment date you entered. Other activity uses Edmonton time.</p>
       <form class="actions" method="get" action="/business/bookkeeping/activity.csv">
         <label class="field"><span>Month</span><input required name="month" type="month" pattern="[0-9]{4}-[0-9]{2}" placeholder="YYYY-MM" value="${month}"></label>
         <button>Download CSV</button>
       </form>
       <p class="hint">For the signed PDFs, change orders and receipts, open a <a href="/business?show=signed">signed agreement</a> and choose Download job records.</p>
     </section>
+    ${stripe ? stripePanel(stripe) : ""}
     <section class="card books" id="tax">
       <h2>Tax registration</h2>
       <p>Prefill a <a href="/business/trades">trade quote</a> or the <a href="/business/new?form=1">proposal form</a> with your business details. Check them before sending. Your client will see the registration number.</p>

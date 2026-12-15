@@ -147,7 +147,7 @@ test("a disk backup restores signed agreements, receipts, account boundaries and
         const message = mailer.sent.at(-1);
         assert.ok(message);
         assert.equal(message.to, email);
-        const code = message.subject.match(/\d{3} \d{3}/)?.[0];
+        const code = message.subject.match(/\b\d{6}\b/)?.[0];
         assert.ok(code);
         const response = await signIn({ email, code });
         assert.equal(response.status, 303);

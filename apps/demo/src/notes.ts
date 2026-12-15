@@ -553,6 +553,12 @@ export function createReaderNotes(options: ReaderNotesOptions) {
   async function tried(docId: string, answers: Answers = {}, side: "reader" | "sender" = "reader", key?: string, review?: { doc: Doc; state: DocState; frozen?: FrozenDoc }): Promise<AgreementView> {
     const { doc, state } = review ?? await service.doc(docId);
     const signed = state.status === "signed" && state.signed && !state.change ? state.signed : undefined;
+    // A newer draft, or even a partially signed change, has no completed PDF.
+    // Pin the download to the signed event so an old chat keeps the same file.
+    const completed = state.signed && {
+      version: state.signed.n,
+      url: `${publicUrl}/d/${docId}/signed/${state.signed.n}.pdf?download`,
+    };
     // Statements to accept are ticked by the person on the page, never here.
     const { ack: _ack, ...given } = answers;
     // Once someone has signed a version, its answers stay as they are for whoever signs next.
@@ -585,7 +591,8 @@ export function createReaderNotes(options: ReaderNotesOptions) {
         const look = await options.look?.(doc.brand);
         return look ? { look } : {};
       })()),
-      ...(signed ? { closed: `This agreement is signed. ${await (async () => {
+      ...(state.change && completed ? { previousPdf: completed } : {}),
+      ...(signed && completed ? { pdfUrl: completed.url, closed: `This agreement is signed. ${await (async () => {
         const next = (await service.obligations(docId))?.next;
         return next ? `Next: ${nextSays(next, doc.currency)} ` : "";
       })()}Open the page to see what was signed and where it stands.` } : {}),
