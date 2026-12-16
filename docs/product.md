@@ -1,4 +1,4 @@
-# YesDoc · Agent-first agreements for both sides
+# YesDoc · Agreements with AI on both sides
 
 With [YesDoc](https://yesdoc.app/), each person can bring their own AI to the same agreement.
 
@@ -27,9 +27,9 @@ You can [download job records and monthly bookkeeping exports](bookkeeping-expor
 
 ## Example · A fence quote with one extra
 
-Dale asks his agent to quote Erin for a fence in pine or cedar, with an extra charge for a gate. Erin shares the link with her agent and asks, “How does Dale’s quote look?”
+Dale asks his AI to quote Erin for a fence in pine or cedar, with an extra charge for a gate. Erin shares the link with her AI and asks, “How does Dale’s quote look?”
 
-Erin previously told her agent that her mower needs 42 inches of clearance. It flags the 36-inch gate in a private note. Erin can ask Dale for a wider gate without sharing the rest of her conversation.
+Erin previously told her AI that her mower needs 42 inches of clearance. It flags the 36-inch gate in a private note. Erin can ask Dale for a wider gate without sharing the rest of her conversation.
 
 In the [interactive example](https://yesdoc.app/contractors#try), keep cedar selected. Open **Client’s AI notes** if the panel is closed, then choose **Request a 48-inch gate**. Dale’s revised quote comes to $5,050.
 

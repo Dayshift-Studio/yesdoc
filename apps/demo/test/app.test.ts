@@ -1075,12 +1075,13 @@ test("an agent finds what this install is, the schema at its address, and a samp
   for (const kind of ["schedule", "ladder", "term"]) assert.match(agentsText, new RegExp(`\\| \`${kind}\` \\|`));
 
   // The hero is the chat's own card, run against a sample with nothing kept.
-  assert.match(front, /From a sentence<br>to a signed contract/);
+  assert.match(front, /Your AI drafts it\.<br>Their AI checks it\./);
+  assert.match(front, /Got a YesDoc link\?<\/strong> <a href="\/ai#client-example">Paste it into your AI<\/a>/);
   assert.match(front, /sandbox="allow-scripts"/);
   const demo = await get("/tour/example");
   assert.match(demo.headers.get("content-security-policy")!, /sandbox allow-scripts/);
   assert.match(await demo.text(), /Initial change/);
-  for (const path of ["/contractors", "/agencies", "/photographers", "/ai", "/pdf", "/developers"]) {
+  for (const path of ["/contractors", "/agencies", "/photographers", "/realtors", "/ai", "/pdf", "/developers"]) {
     const page = await get(path);
     assert.equal(page.status, 200);
     assert.ok((await page.text()).includes(`<link rel="canonical" href="${base}${path}">`));

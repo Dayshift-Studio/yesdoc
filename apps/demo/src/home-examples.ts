@@ -133,10 +133,49 @@ const cases = [
       ["The Carters", "2 photographers until 9 pm", "$4,100"],
     ],
   },
+  {
+    label: "Real estate",
+    title: "Listing proposal · 27 Birch Crescent",
+    client: "Priya & Sam Okafor",
+    signer: "Priya Okafor",
+    request: "Offer Priya and Sam a flat-fee listing for $3,900, or $5,900 with staging, plus $450 for drone photos, with 20% on signing.",
+    company: "Northgate Realty",
+    sender: "Chris Delaney",
+    job: "realtor",
+    stage: "#3b2a20",
+    accent: "#9a4f24",
+    mark: [
+      "M300 210 L352 62 C452 10 470 128 340 134",
+      "M392 150 Q416 112 452 116 M420 198 Q436 150 460 140 Q492 132 480 160 L470 196",
+      "M520 128 L528 122 M516 200 L540 146",
+      "M572 150 Q620 120 610 170 Q600 214 648 168 Q690 120 700 96 Q676 198 722 172 Q770 140 812 150",
+    ],
+    lines: [
+      ["Flat-fee listing with photos and showings", 3900],
+      ["Flat-fee listing with full staging", 5900],
+      ["Drone photos and video tour", 450],
+    ],
+    pct: 20,
+    due: "2027-04-30",
+    terms: "The fee is owed once the listing goes live, whether or not the home sells. Either side can end the listing with 14 days’ written notice.",
+    ack: "I understand the fee is owed once the listing goes live.",
+    change: "Add a second open house weekend",
+    extra: "a second open house",
+    price: 300,
+    note: [
+      "Flat fee or commission",
+      "On a $450,000 sale, Prairie Homes’ 2.5% commission comes to $11,250. Chris’s staged listing is $5,350 less.",
+      "Chris is paid once the listing goes live, even if the house doesn’t sell. Prairie Homes is paid only on a sale. Ask Chris what happens if you pull the listing.",
+    ],
+    quotes: [
+      ["Northgate Realty", "Flat fee with staging", "$5,900"],
+      ["Prairie Homes Realty", "2.5% commission on $450,000", "$11,250"],
+    ],
+  },
 ];
 
 type Example = (typeof cases)[number];
-const slugs = ["fence", "web", "photo"];
+const slugs = ["fence", "web", "photo", "listing"];
 function documentFor({ lines, terms, ack, company, title, client, pct, due, signer }: Example, index: number, wideGate = false): Doc {
   // Dale's answer is a different quote, with its own price and payment schedule.
   const scope = wideGate && slugs[index] === "fence" ? [...lines.slice(0, 2), ["Matching gate · 48 inches", 450]] : lines;

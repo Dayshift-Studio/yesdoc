@@ -1,6 +1,6 @@
 # YesDoc
 
-YesDoc is agent-first on both sides of an agreement. You draft with your AI. The person who receives your link can review it with theirs.
+With YesDoc, each side of an agreement can work through their own AI. You draft with your AI. The person who receives your link can review it with theirs.
 
 - **Sending an agreement?** Describe the deal to your agent. Check the terms, total and recipients before you send the link.
 - **Received a link?** Paste it into your connected chat and ask “How does this look?” Your agent can compare other offers you’ve shared, leave private notes beside the terms and help you ask for a change. You decide what to share and sign the agreement yourself.

@@ -1,6 +1,6 @@
 # yesdoc
 
-YesDoc is agent-first on both sides of an agreement. The sender’s agent can draft and check a quote, proposal, booking or change order. Once the sender approves and shares the link, the recipient’s own agent can read it, compare options and flag terms in private notes. The recipient chooses and signs personally in a supported chat or in a browser.
+With YesDoc, each side of an agreement can work through their own AI. The sender’s agent can draft and check a quote, proposal, booking or change order. Once the sender approves and shares the link, the recipient’s own agent can read it, compare options and flag terms in private notes. The recipient chooses and signs personally in a supported chat or in a browser.
 
 This CLI and SDK check, send and read agreements from code, a terminal or an agent’s shell. For private notes and inline review, use the [YesDoc connector](#for-agents). The package is MIT licensed, with no dependencies.
 

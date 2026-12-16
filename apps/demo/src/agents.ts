@@ -28,7 +28,7 @@ function signingEvidence(demo: boolean) {
     : "An email code confirms access to an inbox. YesDoc does not independently verify identity. A remembered browser can reuse that email confirmation for up to 30 days. Each version still needs a signature.";
 }
 
-const agentFirst = "YesDoc is agent-first on both sides of an agreement. The sender drafts with their AI and approves the agreement before sharing one link. The recipient can give that same link to their own AI to compare options and get private notes on the terms. They can also review and sign in a browser without a YesDoc account.";
+const agentFirst = "With YesDoc, each side of an agreement can work through their own AI. The sender drafts with their AI and approves the agreement before sharing one link. The recipient can give that same link to their own AI to compare options and get private notes on the terms. They can also review and sign in a browser without a YesDoc account.";
 
 const sendApproval = `Give the business the review link from \`propose_document\`. A proposal does not send an invitation. The business can review and press Send there. If the account still needs email confirmation, the person completes that step on the page.
 
@@ -374,7 +374,7 @@ Anyone can check a sealed PDF at ${publicUrl}/check.
 }
 
 export function robotsTxt(publicUrl: string): string {
-  return ["User-agent: *", "Allow: /$", "Allow: /contractors$", "Allow: /agencies$", "Allow: /photographers$", "Allow: /ai$", "Allow: /pdf$", "Allow: /developers$", "Allow: /pricing$", "Allow: /guides", "Allow: /trust", "Allow: /support", "Allow: /privacy", "Allow: /terms", "Allow: /llms.txt", "Allow: /agents.md", "Allow: /sample.json", "Allow: /examples", "Allow: /skill.md", "Allow: /schema/", "Allow: /sitemap.xml", "Allow: /favicon.ico", "Allow: /static/", "Disallow: /", "", `Sitemap: ${publicUrl}/sitemap.xml`, ""].join("\n");
+  return ["User-agent: *", "Allow: /$", "Allow: /contractors$", "Allow: /agencies$", "Allow: /photographers$", "Allow: /realtors$", "Allow: /ai$", "Allow: /pdf$", "Allow: /developers$", "Allow: /pricing$", "Allow: /guides", "Allow: /trust", "Allow: /support", "Allow: /privacy", "Allow: /terms", "Allow: /llms.txt", "Allow: /agents.md", "Allow: /sample.json", "Allow: /examples", "Allow: /skill.md", "Allow: /schema/", "Allow: /sitemap.xml", "Allow: /favicon.ico", "Allow: /static/", "Disallow: /", "", `Sitemap: ${publicUrl}/sitemap.xml`, ""].join("\n");
 }
 
 /** The repo's skills/yesdoc/SKILL.md uses yesdoc.app with the connector at yesdoc.dev. */

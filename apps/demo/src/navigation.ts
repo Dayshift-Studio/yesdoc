@@ -21,7 +21,7 @@ export function shareImage(origin: string) {
 
 const product = [
   ["/ai", "Use your AI assistant", "Draft or review an agreement in chat"],
-  ["/#try", "Interactive demo", "Try a contract as the client"],
+  ["/#try", "Interactive demo", "Try an agreement as the signer"],
   ["/pdf", "Sign an existing PDF", "Keep the layout of your own forms"],
   ["/trust", "Signing and verification", "See what each side keeps"],
 ] as const;
@@ -29,6 +29,7 @@ const examples = [
   ["/contractors", "Contractors", "Fence quote with a change order"],
   ["/agencies", "Agencies", "Web proposal with optional copywriting"],
   ["/photographers", "Photographers", "Wedding booking with a deposit"],
+  ["/realtors", "Realtors", "Listing proposal with staging"],
 ] as const;
 const menus = [
   ["Product", product],

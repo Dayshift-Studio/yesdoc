@@ -1179,7 +1179,7 @@ test("the homepage contract stays local, with a paid receipt and a separate chan
     page.on("console", (msg: any) => { if (msg.type() === "error") issues.push(msg.text()); });
     await page.goto(base);
     const card = page.frameLocator("#inline iframe");
-    for (const [name, title] of [["Photography", "Wedding photography"], ["Web design", "Website proposal"], ["Home repair", "Backyard fence replacement"]] as const) {
+    for (const [name, title] of [["Real estate", "Listing proposal"], ["Photography", "Wedding photography"], ["Web design", "Website proposal"], ["Home repair", "Backyard fence replacement"]] as const) {
       await page.getByRole("button", { name, exact: true }).click();
       await card.getByText(title, { exact: false }).first().waitFor();
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), name);
@@ -1286,7 +1286,7 @@ test("visitors can reach examples and compare plans from the desktop and phone m
     });
     await page.getByRole("button", { name: "Copy address" }).click();
     assert.equal(await page.locator("body").getAttribute("data-copied"), base + "/mcp");
-    await page.getByRole("link", { name: "Try the client view" }).click();
+    await page.getByRole("link", { name: "Try the recipient view" }).click();
     await page.locator("#client-example iframe").waitFor({ state: "visible" });
     await page.close();
   }

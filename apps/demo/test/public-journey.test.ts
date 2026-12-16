@@ -75,7 +75,7 @@ test("help and signing evidence explain real signer choices and recovery", () =>
 
 test("the homepage and link preview introduce each person's AI before the sample", () => {
   const home = sitePage(facts);
-  const lead = home.match(/<h1>From a sentence<br>to a signed contract\.<\/h1>\s*<p class="lead">([^<]+)<\/p>/)?.[1] ?? "";
+  const lead = home.match(/<h1>Your AI drafts it\.<br>Their AI checks it\.<\/h1>\s*<p class="lead">([^<]+)<\/p>/)?.[1] ?? "";
   assert.ok(lead.includes("Draft with your AI") && lead.includes("one link"));
   assert.ok(lead.includes("their own AI") && lead.includes("before signing"));
   assert.ok(home.includes(`property="og:description" content="${lead}`));

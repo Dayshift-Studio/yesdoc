@@ -20,7 +20,7 @@ test("each public agent guide opens with both people's roles on the same agreeme
   for (const render of [llmsTxt, agentsMd, skillMd]) {
     for (const connector of [true, false]) {
       const intro = render({ ...facts, connector }).split("\n## ")[0]!;
-      assert.match(intro, /agent-first/i);
+      assert.match(intro, /each side of an agreement can work through their own AI/i);
       assert.match(intro, /sender.*draft.*approv/i);
       assert.match(intro, /recipient.*same link.*own AI.*private notes/i);
       assert.match(intro, /sign.*browser.*without a YesDoc account/i);

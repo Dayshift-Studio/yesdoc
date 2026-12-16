@@ -92,6 +92,9 @@ function mountCard() {
       b.setAttribute("aria-pressed", String(k === i));
       requests[k].classList.toggle("active", k === i);
     });
+    // On a phone the tabs scroll sideways: keep the chosen one in view without moving the page.
+    const row = buttons[i].parentElement;
+    if (row.scrollWidth > row.clientWidth) row.scrollTo({ left: row.scrollLeft + buttons[i].getBoundingClientRect().left - row.getBoundingClientRect().left - 8, behavior: still.matches ? "instant" : "smooth" });
     notes.querySelector(".privacy span").textContent = "Only you can see this, " + example.signer.split(" ")[0];
     const [heading, reason, advice] = example.note;
     $(".observations").innerHTML = "<strong>" + heading + "</strong><p>" + reason + "</p><p>" + advice + "</p>";

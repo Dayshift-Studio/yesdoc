@@ -5,7 +5,7 @@ description: Review a pasted YesDoc link for the recipient, compare options and 
 
 # yesdoc
 
-YesDoc is agent-first on both sides of an agreement. The sender drafts with their AI and approves the agreement before sharing one link. The recipient can give that same link to their own AI to compare options and get private notes on the terms. They can also review and sign in a browser without a YesDoc account.
+With YesDoc, each side of an agreement can work through their own AI. The sender drafts with their AI and approves the agreement before sharing one link. The recipient can give that same link to their own AI to compare options and get private notes on the terms. They can also review and sign in a browser without a YesDoc account.
 
 Anyone with the agreement link can read it. An email code confirms access to an inbox. YesDoc does not independently verify identity. A remembered browser can reuse that email confirmation for up to 30 days. Each version still needs a signature.
 
