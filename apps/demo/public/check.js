@@ -8,6 +8,11 @@ const root = document.getElementById("check");
 const input = root.querySelector("[data-file]");
 const drop = root.querySelector(".drop");
 const result = document.getElementById("result");
+// A previously downloaded fictional example should still verify locally.
+const samples = new Set([
+  root.dataset.sampleSha256,
+  "1bad691a0a3cbea1a5fd4f4cfff77ba6dcaf1e634e25b1f99e6b2098ab32b4f7",
+]);
 
 const SEAL = {
   intact: ["ok", "The seal is intact", "The file matches the sealed copy. Nothing has been changed or added since."],
@@ -63,7 +68,7 @@ async function check(file, id = ++latest) {
   ];
   const problems = checked.signatures.flatMap((signature) => signature.problems);
   if (problems.length) out.push(el("ul", {}, ...problems.map((problem) => el("li", {}, problem))));
-  const sample = checked.status === "intact" && checked.sha256 === root.dataset.sampleSha256;
+  const sample = checked.status === "intact" && samples.has(checked.sha256);
   if (sample) {
     out.push(el("p", {}, "This fictional agreement uses a sample certificate. It has no live signing record."));
   } else {
@@ -107,7 +112,7 @@ async function checkSample() {
   input.value = "";
   result.replaceChildren(el("p", { class: "hint" }, "Opening the sample agreement…"));
   try {
-    const response = await fetch("/static/sample.pdf", { signal: AbortSignal.timeout(12000) });
+    const response = await fetch(root.querySelector(".checkSample a").href, { signal: AbortSignal.timeout(12000) });
     if (!response.ok) throw new Error();
     const file = new File([await response.blob()], "Sample fence agreement.pdf", { type: "application/pdf" });
     if (id === latest) await check(file, id);

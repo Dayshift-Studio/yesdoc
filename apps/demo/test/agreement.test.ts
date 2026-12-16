@@ -1235,7 +1235,7 @@ test("the client requests a wider gate and signs Dale’s revised terms on the s
     await page.goto(base);
     await page.getByRole("button", { name: "Preview contract" }).click();
     const card = page.frameLocator("#inline iframe");
-    await card.getByText(/Client view · Barb McLeod/).waitFor();
+    await card.getByText(/Client view · Erin McLeod/).waitFor();
     if (width === 1366) {
       await card.getByRole("button", { name: "Sign here" }).click();
       await card.getByRole("button", { name: "Change my answers" }).click();

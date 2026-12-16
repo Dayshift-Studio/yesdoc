@@ -56,7 +56,7 @@ test("pilot activation counts accounts from signup to external send and signing,
   const sign = async (id: string, rev = 1) => {
     const { n } = await service.freeze(id, rev, { group: { Scope: "plus" }, ack: { "ack-terms": true } });
     const { challengeId } = await service.requestCode(id, n);
-    await service.sign(id, { challengeId, code, typedName: "Barb McLeod", mark: [[[8, 8], [172, 164], [600, 44]]], agree: true });
+    await service.sign(id, { challengeId, code, typedName: "Erin McLeod", mark: [[[8, 8], [172, 164], [600, 44]]], agree: true });
   };
   const earlier = await create(2);
   const earlierManual = await create(6);
@@ -113,7 +113,7 @@ test("pilot activation counts accounts from signup to external send and signing,
   assert.equal(report.activity.externalInvites, 9);
   assert.equal(report.activity.withoutDeliveryRecord, 4);
   assert.equal(report.activity.needsRetry, 1);
-  assert.doesNotMatch(JSON.stringify(report), /shop-|Barb|example\.test|2026-12-01/);
+  assert.doesNotMatch(JSON.stringify(report), /shop-|Erin|example\.test|2026-12-01/);
   assert.ok(!JSON.stringify(report).includes(first));
 });
 
@@ -172,7 +172,7 @@ test("restore drill reads a SQLite online backup, verifies the signed PDF and re
   await service.sign(docId, {
     code,
     challengeId,
-    typedName: "Barb McLeod",
+    typedName: "Erin McLeod",
     mark: [
       [
         [8, 8],
@@ -212,7 +212,7 @@ test("restore drill reads a SQLite online backup, verifies the signed PDF and re
   assert.equal(report.activity.selectedExtras, 1);
   assert.equal(report.activity.returnedAfterSigning, 1);
   assert.equal(report.activity.externalInvites, 1);
-  assert.doesNotMatch(JSON.stringify(report), /Barb|McLeod|business-1|example\.test/);
+  assert.doesNotMatch(JSON.stringify(report), /Erin|McLeod|business-1|example\.test/);
   assert.throws(() => restored.db.exec("UPDATE blobs SET bytes=x'00'"), /readonly/);
   restored.close();
   const broken = new SqliteStore(file);

@@ -13,24 +13,27 @@ function wording(id: string) {
   if (!part || !("text" in part)) throw Error("Missing photography terms");
   return part.text;
 }
+
+// Fictional “Erin M” lettering shared by the preview and the sealed demo.
+export const fenceMark = [
+  [[360,95],[367,75],[364,57],[346,48],[316,47],[277,55],[243,70],[217,89],[207,109],[215,126],[246,136],[277,134],[287,126],[265,126],[225,137],[186,156],[162,180],[154,204],[162,221],[191,230],[228,225],[272,207],[310,185],[338,157]],
+  [[316,205],[341,166],[354,136],[348,130],[338,149],[353,154],[383,144],[386,151],[368,179],[363,195],[375,199],[406,176],[430,151],[416,178],[410,196],[421,199],[452,174],[477,149],[452,199],[481,167],[511,146],[519,148],[505,175],[500,193],[508,198],[527,194],[568,166]],
+  [[445,117],[451,110],[447,115]],
+  [[534,219],[577,146],[629,69],[660,46],[645,107],[612,195],[675,119],[728,64],[761,47],[736,91],[705,145],[690,179],[695,197],[729,197],[775,185],[847,153]],
+];
 const cases = [
   {
     label: "Home repair",
     title: "Backyard fence replacement",
-    client: "Barb McLeod",
-    signer: "Barb McLeod",
-    request: "Quote Barb $3,200 for 80 feet of treated pine fence or $4,600 for cedar, with an optional $350 gate and 25% down.",
+    client: "Erin McLeod",
+    signer: "Erin McLeod",
+    request: "Quote Erin $3,200 for 80 feet of treated pine fence or $4,600 for cedar, with an optional $350 gate and 25% down.",
     company: "Dale’s Decks & Fences",
     sender: "Dale Kostiuk",
     job: "contractor",
     stage: "#183d34",
     accent: "#226454",
-    mark: [
-      "M350 62 Q300 155 232 233",
-      "M204 127 C215 40 503 4 415 102 Q397 127 302 149 C557 96 252 280 229 207",
-      "M450 166 C411 138 364 240 414 204 L455 165 Q405 252 491 177 L509 153 Q482 181 539 165 C475 274 610 125 618 54 Q559 93 536 213 C573 148 612 169 562 212 Q588 211 634 168",
-      "M605 223 Q681 93 727 58 L663 203 Q730 105 815 56 Q700 263 834 177",
-    ],
+    mark: fenceMark.map(stroke => "M" + stroke.map(point => point.join(" ")).join(" ")),
     lines: [
       ["Pressure-treated pine · 80 ft", 3200],
       ["Western red cedar · 80 ft", 4600],

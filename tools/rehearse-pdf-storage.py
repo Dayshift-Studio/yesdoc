@@ -30,7 +30,7 @@ const {docId}=await service.create(sampleForSelf("fence", at.slice(0,10)));
 await host.docIndex().add(docId,at,"office");
 const v=await service.freeze(docId, 1, { group:{Scope:"plus"}, on:{extra:true}, ack:{"ack-terms":true}});
 const {challengeId}=await service.requestCode(docId,v.n);
-const signed=await service.sign(docId,{challengeId,code,typedName:"Barb McLeod",mark:[[[8,8],[172,164],[600,44]]],agree:true});
+const signed=await service.sign(docId,{challengeId,code,typedName:"Erin McLeod",mark:[[[8,8],[172,164],[600,44]]],agree:true});
 const deposit=await service.payStep(docId,"deposit",{method:"e-transfer"});
 const older=await store(false).putBlob(Buffer.from("%PDF-1.7 prior fixture"));
 const upload=Buffer.concat([Buffer.from("%PDF-1.7"),randomBytes(1300000)]);

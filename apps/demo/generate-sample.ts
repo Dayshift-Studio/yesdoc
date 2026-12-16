@@ -9,7 +9,7 @@ import { writeFile } from "node:fs/promises";
 import { keepBrand, SigningService, SqliteStore } from "@yesdoc/core";
 import { verifyPdf } from "@yesdoc/verify";
 import { createSelfSignedSealIdentity } from "../../packages/core/src/seal/pdf-seal.ts";
-import { sampleForSelf } from "./src/home-examples.ts";
+import { fenceMark, sampleForSelf } from "./src/home-examples.ts";
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", {
   modulusLength: 3072,
@@ -36,13 +36,7 @@ await service.freeze(docId, 1, { group: { Scope: "plus" }, on: { extra: true }, 
 const { challengeId, demoCode } = await service.requestCode(docId, 1);
 await service.sign(docId, {
   challengeId, code: demoCode!, agree: true, typedName: fence.signers[0]!.name,
-  // Hand-drawn sample lettering, matching the fictional signature in the tour.
-  mark: [
-    [[350,62],[300,155],[232,233]],
-    [[204,127],[215,40],[433,9],[415,102],[397,127],[302,149],[461,102],[474,161],[353,238],[249,244],[229,207]],
-    [[450,166],[411,138],[364,240],[414,204],[455,165],[405,252],[491,177],[509,153],[482,181],[539,165],[475,274],[610,125],[618,54],[559,93],[536,213],[573,148],[612,169],[562,212],[588,211],[634,168]],
-    [[605,223],[681,93],[727,58],[663,203],[730,105],[815,56],[700,263],[834,177]],
-  ],
+  mark: fenceMark,
 });
 const pdf = await service.sealedPdf(docId);
 const result = await verifyPdf(pdf);
@@ -51,5 +45,6 @@ await writeFile(new URL("public/sample.pdf", import.meta.url), pdf);
 await writeFile(new URL("src/sample-proof.ts", import.meta.url), [
   "// Generated with apps/demo/generate-sample.ts alongside public/sample.pdf.",
   'export const SAMPLE_PDF_SHA256 = "' + result.sha256 + '";',
+  'export const SAMPLE_PDF_URL = "/static/sample.pdf?v=" + SAMPLE_PDF_SHA256.slice(0, 10);',
   "",
 ].join("\n"));

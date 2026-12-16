@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { SAMPLE_PDF_URL } from "../src/sample-proof.ts";
 import { sitePage } from "../src/site.ts";
 import { privacyPage, supportPage, termsPage, trustPage } from "../src/legal.ts";
 import { pilotContent } from "../src/pilot.ts";
@@ -100,7 +101,7 @@ test("support gives visitors a direct contact, protects private links and keeps 
 test("visitors can inspect a complete agreement and verify the sample without uploading a file", () => {
   const pages = [sitePage(facts), trustPage(facts, {}, {certificate:"sample", timestamped:false, mailed:true, selfMade:true})];
   for (const page of pages) {
-    assert.ok(page.includes('href="/static/sample.pdf"') && page.includes("View signed sample"));
+    assert.ok(page.includes(`href="${SAMPLE_PDF_URL}"`) && page.includes("View signed sample"));
     assert.ok(page.includes('href="/check?sample=1"'));
   }
 });

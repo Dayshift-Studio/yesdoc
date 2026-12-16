@@ -30,13 +30,13 @@ const checks = [
   ["/llms.txt", (text, headers) => headers.get("content-type")?.startsWith("text/plain") &&
     text.includes("payment schedules") && text.includes("does not process payments") && text.includes("/trust") &&
     (demo ? text.includes("on screen") : text.includes("free pilot"))],
-  ["/contractors", (text) => text.includes("Get the extras approved")],
+  ["/contractors", (text) => text.includes("Get the extras approved") && text.includes("Quote Erin ") && text.includes("Erin McLeod")],
   ["/static/home.js", (text) => text.includes("ui/initialize")],
   ["/static/upload.js", (text) => text.includes("Review before sending") && text.includes("Apply saved layout")],
   ["/tour/example", (text, headers) => text.includes("Initial change") && headers.get("content-security-policy")?.includes("sandbox allow-scripts")],
   ["/business/signin", (text) => text.includes("<form")],
   ["/check", (text) => text.includes("Check a sealed PDF") && text.includes(`data-sample-sha256="${fingerprint}"`)],
-  ["/trust", (text) => text.includes('href="/check?sample=1"') && text.includes('href="/static/sample.pdf"')],
+  ["/trust", (text) => text.includes('href="/check?sample=1"') && text.includes(`href="/static/sample.pdf?v=${fingerprint.slice(0, 10)}"`)],
   ["/support", (text) => text.includes("Keep your agreement link") && text.includes("Retry failed emails") &&
     text.includes("Withdraw request") && text.includes("Forget this device") && (demo || text.includes("mailto:"))],
   ["/privacy", (text) => text.includes("Privacy policy") && text.includes("Your choices")],

@@ -4,7 +4,18 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { verifyPdf } from "@yesdoc/verify";
+import { homeExamples, sampleForSelf } from "../src/home-examples.ts";
 import { SAMPLE_PDF_SHA256 } from "../src/sample-proof.ts";
+
+test("the fence quote addresses the same customer in the request, preview and send-to-self sample", () => {
+  const sample = homeExamples().cases.find(c => c.slug === "fence")!;
+  assert.match(sample.request, /^Quote Erin /);
+  assert.equal(sample.client, "Erin McLeod");
+  assert.equal(sample.signer, sample.client);
+  const draft = sampleForSelf("fence", "2026-12-11", "plus1wide")!;
+  assert.equal(draft.to.name, sample.client);
+  assert.equal(draft.signers[0]!.name, sample.client);
+});
 
 test("the public example is a sealed demo with the fence quote, its deposit and no real signing identity", async () => {
   const bytes = await readFile(new URL("../public/sample.pdf", import.meta.url));
@@ -19,11 +30,11 @@ test("the public example is a sealed demo with the fence quote, its deposit and 
   const text = execFileSync("pdftotext", ["-layout", "-", "-"], { input: bytes, encoding: "utf8" });
   const pages = text.split("\f").filter((page) => page.trim());
   assert.equal(pages.length, 2);
-  for (const label of ["Fictional example", "Barb McLeod", "Western red cedar", "Matching gate", "4,600.00", "350.00", "4,950.00", "1,237.50", "3,712.50"]) {
+  for (const label of ["Fictional example", "Erin McLeod", "Western red cedar", "Matching gate", "4,600.00", "350.00", "4,950.00", "1,237.50", "3,712.50"]) {
     assert.ok(pages[0]!.includes(label), label);
   }
   assert.match(pages[1]!, /DEMO:.*no proof of who signed/);
-  assert.match(pages[1]!, /Barb McLeod/);
+  assert.match(pages[1]!, /Erin McLeod/);
   assert.match(pages[1]!, /https:\/\/yesdoc\.app\/check/);
   // Alter one covered byte without disrupting the PDF structure.
   const changed = Buffer.from(bytes);

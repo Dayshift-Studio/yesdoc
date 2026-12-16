@@ -1,2 +1,3 @@
 // Generated with apps/demo/generate-sample.ts alongside public/sample.pdf.
-export const SAMPLE_PDF_SHA256 = "1bad691a0a3cbea1a5fd4f4cfff77ba6dcaf1e634e25b1f99e6b2098ab32b4f7";
+export const SAMPLE_PDF_SHA256 = "47a134062fa1b34ee499eead44219b1c0af892276f4ea6a1e29fda1d36b1ef84";
+export const SAMPLE_PDF_URL = "/static/sample.pdf?v=" + SAMPLE_PDF_SHA256.slice(0, 10);

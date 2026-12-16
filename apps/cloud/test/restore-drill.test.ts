@@ -63,7 +63,7 @@ test("a disk backup restores signed agreements, receipts, account boundaries and
   const version = await service.freeze(docId, 1, { group: { Scope: "plus" }, on: { extra: true }, ack: { "ack-terms": true } });
   const { challengeId } = await service.requestCode(docId, version.n);
   const signed = await service.sign(docId, {
-    code, challengeId, typedName: "Barb McLeod", mark: [[[8, 8], [172, 164], [600, 44]]], agree: true,
+    code, challengeId, typedName: "Erin McLeod", mark: [[[8, 8], [172, 164], [600, 44]]], agree: true,
   });
   const deposit = await service.payStep(docId, "deposit", { method: "e-transfer" });
   const second = await service.create(sampleForSelf("web", acceptedAt.slice(0, 10))!);
@@ -185,7 +185,7 @@ test("a disk backup restores signed agreements, receipts, account boundaries and
       assert.equal(failed.status, 2);
       assert.equal(failed.stdout, "");
       assert.match(failed.stderr, /Report unavailable/);
-      assert.doesNotMatch(failed.stderr, /office-|example\.test|Barb|McLeod/);
+      assert.doesNotMatch(failed.stderr, /office-|example\.test|Erin|McLeod/);
       assert.ok(!failed.stderr.includes(docId));
     });
   }

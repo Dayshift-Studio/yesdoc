@@ -37,7 +37,7 @@ async function fixture(t: TestContext, owner = "owner-a") {
     const { n } = await service.freeze(docId, rev, answers);
     const { challengeId } = await service.requestCode(docId, n);
     return service.sign(docId, {
-      challengeId, code, typedName: "Barb McLeod", agree: true,
+      challengeId, code, typedName: "Erin McLeod", agree: true,
       mark: [[[8, 8], [172, 164], [600, 44]]],
     });
   }

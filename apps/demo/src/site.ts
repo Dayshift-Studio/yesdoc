@@ -1,4 +1,5 @@
 // Public pages share the host's capabilities. Examples use synthetic data only.
+import { SAMPLE_PDF_URL } from "./sample-proof.ts";
 import { html, Html } from "./html.ts";
 import { pilotHref, shareImage, siteAsset as asset, siteFooter, siteHeader } from "./navigation.ts";
 import { homeExamples } from "./home-examples.ts";
@@ -378,7 +379,7 @@ function mainPage(facts: SiteFacts, path: string, heading: Html, lead: string, f
          <div class="sampleLoad" role="status" hidden>
            <span>Loading sample agreement…</span>
            <button type="button" hidden>Try again</button>
-           <a href="/static/sample.pdf" hidden>View sample PDF</a>
+           <a href="${SAMPLE_PDF_URL}" hidden>View sample PDF</a>
          </div>
          <div class="cardSlot"><iframe sandbox="allow-scripts" height="1" title="Interactive YesDoc contract example"></iframe></div>
          <div class="tourNext" hidden><span>Next in demo</span><button type="button">See next update</button></div>
@@ -395,7 +396,7 @@ function mainPage(facts: SiteFacts, path: string, heading: Html, lead: string, f
        <p class="lead">Your client picks a package, sees the total and signs. All on one page.</p>
        <p class="note">Record the deposit you received. If the work changes, get the new price signed on the same link. Both sides keep a sealed PDF of every signed version.</p>
        <div class="proofLinks">
-         <a href="/static/sample.pdf" target="_blank" rel="noopener">View signed sample <span>(PDF)</span>
+         <a href="${SAMPLE_PDF_URL}" target="_blank" rel="noopener">View signed sample <span>(PDF)</span>
            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m3 13 10-10M4 3h9v9"/></svg></a>
          <a href="/check?sample=1">Check its seal ${arrow}</a>
        </div>

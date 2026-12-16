@@ -109,7 +109,7 @@ async function paidJob(app: Awaited<ReturnType<typeof business>>, title: string,
   const id = await app.add(title);
   const { n } = await app.service.freeze(id, 1, { group: { Scope: "plus" }, ack: { "ack-terms": true } });
   const { challengeId, demoCode } = await app.service.requestCode(id, n);
-  await app.service.sign(id, { challengeId, code: demoCode!, typedName: "Barb McLeod", agree: true,
+  await app.service.sign(id, { challengeId, code: demoCode!, typedName: "Erin McLeod", agree: true,
     mark: [[[8, 8], [172, 164], [600, 44]]] });
   await app.service.payStep(id, "deposit", { amountCents: 25100, paidOn, method: "cash" });
   return id;

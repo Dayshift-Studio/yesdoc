@@ -54,7 +54,7 @@ async function setup(t: TestContext, withMail = true) {
   const sign = async (rev: number) => {
     const { n } = await service.freeze(docId, rev, { group: { Scope: "plus" }, ack: { "ack-terms": true } });
     const { challengeId } = await service.requestCode(docId, n);
-    await service.sign(docId, { challengeId, code, agree: true, typedName: "Barb McLeod", mark: [[[8, 8], [120, 60], [200, 15]]] });
+    await service.sign(docId, { challengeId, code, agree: true, typedName: "Erin McLeod", mark: [[[8, 8], [120, 60], [200, 15]]] });
     return n;
   };
   const path = "/business/d/" + docId;
@@ -80,7 +80,7 @@ test("only the sender sees per-recipient results for a completed version", async
   assert.ok(cc.text.includes("/d/" + docId) && cc.attachments?.length === 1);
   const page = await sender();
   assert.match(page, /Signed copies/);
-  assert.match(page, /Barb McLeod[\s\S]*Email unconfirmed/);
+  assert.match(page, /Erin McLeod[\s\S]*Email unconfirmed/);
   assert.match(page, /Bookkeeper[\s\S]*Mail service accepted/);
   assert.doesNotMatch(page + logs.join(), /Private mail vendor response/);
   for (const suffix of ["", "/record", "/record.json", "/doc.json"]) {
@@ -88,7 +88,7 @@ test("only the sender sees per-recipient results for a completed version", async
   }
   const lines = await store.readLog("host:copies:" + docId);
   assert.equal(lines.length, 3);
-  assert.doesNotMatch(JSON.stringify(lines), /@|Barb|Bookkeeper|vendor response/);
+  assert.doesNotMatch(JSON.stringify(lines), /@|Erin|Bookkeeper|vendor response/);
 });
 
 test("a retry sends only the requested signer's original signed version, once across simultaneous requests", async t => {
@@ -140,12 +140,12 @@ test("a handoff requires the sender's confirmation and remains a private account
   const fields = { n: "1", slot: "s0", action: "handoff" };
   assert.equal((await action(fields)).status, 400);
   assert.equal((await action({ ...fields, confirm: "1", slot: "c0" })).status, 400);
-  assert.match(await sender(), /I gave Barb McLeod a paper copy of version 1/);
+  assert.match(await sender(), /I gave Erin McLeod a paper copy of version 1/);
   for (let i = 0; i < 2; i++) assert.equal((await action({ ...fields, confirm: "1" })).status, 303);
   const page = await sender();
   assert.match(page, /Paper handoff recorded by your business/);
   assert.match(page, /does not prove receipt/);
-  assert.doesNotMatch(page, /I gave Barb McLeod/);
+  assert.doesNotMatch(page, /I gave Erin McLeod/);
   assert.equal(mailer.sent.length, count);
   assert.equal((await store.readLog("host:copies:" + docId)).filter(e => e.kind === "handoff").length, 1);
   assert.deepEqual(await service.audit(docId), before);

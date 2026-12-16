@@ -3,6 +3,7 @@
 // changes, change these pages in the same pull request.
 
 import { shell } from "./guides.ts";
+import { SAMPLE_PDF_URL } from "./sample-proof.ts";
 import { html, type Html } from "./html.ts";
 import type { SiteFacts } from "./site.ts";
 
@@ -263,7 +264,7 @@ export function trustPage(facts: SiteFacts, contact: Contact, seal: SealCertific
     <section class="guideAction">
       <h2>See what both sides keep</h2>
       <p>Open a sample fence agreement as a PDF or check its seal in your browser.</p>
-      <a class="primary" href="/static/sample.pdf" target="_blank" rel="noopener" aria-label="View signed sample (PDF, opens in a new tab)">View signed sample ↗</a>
+      <a class="primary" href="${SAMPLE_PDF_URL}" target="_blank" rel="noopener" aria-label="View signed sample (PDF, opens in a new tab)">View signed sample ↗</a>
       <a href="/check?sample=1">Check its seal →</a>
       <p class="safety">This fictional agreement uses a sample certificate. It has no live signing record.</p>
     </section>

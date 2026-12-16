@@ -7,7 +7,7 @@ export function siteAsset(name: string): string {
 }
 
 export function shareImage(origin: string) {
-  const url = origin + "/static/og.png?v=b448414e85";
+  const url = origin + "/static/og.png?v=9d06c90e08";
   const alt = "YesDoc. From a sentence to a signed contract. A signed fence quote for $4,950.";
   return html`<meta property="og:image" content="${url}">
 <meta property="og:image:width" content="1200">

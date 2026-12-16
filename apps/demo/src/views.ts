@@ -5,7 +5,7 @@ import { schedulePanel } from "./schedule-view.ts";
 
 import { billingLimits, stepRefundLimits, pendingSignerAsk, byWords, maskEmail, methodSays, money, paidSays, settledStatus, placeKey, readyToSign, stillToSign, type RecordActor, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Mark, type Obligation, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
 
-import { SAMPLE_PDF_SHA256 } from "./sample-proof.ts";
+import { SAMPLE_PDF_SHA256, SAMPLE_PDF_URL } from "./sample-proof.ts";
 import { sealFingerprints, type SealCertificates } from "./legal.ts";
 import { dollars, draftFields, type Fields } from "./draft-form.ts";
 import type { Proposal } from "./proposals.ts";
@@ -2483,7 +2483,7 @@ export function checkPage(options: SealCertificates & { sealedBy: string }): Htm
     </label>
     <noscript><p class="notice error">Checking a file in your browser needs JavaScript.</p></noscript>
     <div class="checkSample">
-      <a href="/static/sample.pdf" target="_blank" rel="noopener">View signed sample (PDF)</a>
+      <a href="${SAMPLE_PDF_URL}" target="_blank" rel="noopener">View signed sample (PDF)</a>
       <button type="button" class="link" data-verify-sample>Check the sample</button>
     </div>
     <details>
