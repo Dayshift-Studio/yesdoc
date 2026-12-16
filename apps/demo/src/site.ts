@@ -36,7 +36,7 @@ function chatSection({ connector, publicUrl, connectorUrl = publicUrl, openSend 
       <div class="lede">
         <h1>${pages["/ai"][0]}</h1>
         <p>Tell your assistant the job, price and options. Review the same choices your client will see before you send the link.</p>
-        <p>Your client can sign in the browser or ask their own assistant for a second opinion.</p>
+        <p>${connector ? "Received a YesDoc link? Use the same connection for a private second opinion." : "Your client can sign in the browser or ask their own assistant for a second opinion."}</p>
         <div class="ctas"><a class="cta" href="#client-example">Try the client view</a>${openSend ? html`<a href="#start">Get the prompt</a>` : ""}</div>
         ${connector ? html`<p class="address-line">Connector address <code>${connectorUrl}/mcp</code></p>` : ""}
       </div>
@@ -140,8 +140,8 @@ function agentsSection({ publicUrl, connectorUrl = publicUrl, openSend, connecto
           <li><span>How to write, send and read a document</span> <a href="/agents.md">/agents.md</a></li>
           <li><span>The document format (JSON Schema, MIT)</span> <a href="/schema/v1.json">/schema/v1.json</a></li>
           <li><span>A full sample to start from</span> <a href="/sample.json">/sample.json</a></li>
-          ${connector ? html`<li><span>Sender connector with an in-chat preview</span> <code>${connectorUrl}/mcp</code></li>` : ""}
-          <li><span>Reader connector for private notes and shared questions</span> <code>${connectorUrl}/mcp/reader</code></li>
+          ${connector ? html`<li><span>Draft, send and review agreements in chat</span> <code>${connectorUrl}/mcp</code></li>` : ""}
+          <li><span>Review without account access · private notes and shared questions</span> <code>${connectorUrl}/mcp/reader</code></li>
         </ul>
       </div>
       <div class="call">
@@ -446,7 +446,8 @@ export function sitePage(facts: SiteFacts, path = "/", signup?: PilotScreen): st
       return html`${chatSection(facts)}
       <section class="section try" id="client-example"><div class="wrap">
         <h2>Try it as the client.</h2>
-        <p class="lede">Explore a sample booking in chat. No messages or payments are sent.</p>
+        ${facts.connector ? html`<p class="lede">Select YesDoc in your chat, paste the link and ask “How does it look?” In supported chats, the agreement appears with private notes beside the terms.</p>` : ""}
+        <p class="lede">Try this sample booking. No messages or payments are sent.</p>
         ${tourSection(host)}
       </div></section>
       ${notesSection()}${startSection(facts)}`;

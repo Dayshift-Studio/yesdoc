@@ -47,9 +47,9 @@ test("only the hosted service describes its storage providers and backup procedu
     const trust = trustPage(alternative, {}, seal);
     assert.doesNotMatch(trust, /Vercel|Convex|Resend|backup procedure/);
   }
-  for (const page of [hosted, supportPage(site, {})]) {
-    assert.ok(page.includes("December 13, 2026") && page.includes("2026-12-13"));
-  }
+  assert.ok(hosted.includes("December 13, 2026") && hosted.includes("2026-12-13"));
+  const support = supportPage(site, {});
+  assert.ok(support.includes("December 15, 2026") && support.includes("2026-12-15"));
 });
 
 test("seal help distinguishes file integrity from issuer trust and reflects the actual mail and time settings", () => {

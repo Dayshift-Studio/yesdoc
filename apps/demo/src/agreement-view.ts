@@ -1,5 +1,5 @@
 // The agreement inside the reader's chat. Where the reader's assistant
-// (Claude, ChatGPT) draws MCP Apps, `read_agreement` and `try_answers` come
+// (Claude, ChatGPT) draws MCP Apps, `leave_notes` and `try_answers` come
 // back with this page: the same parts as the live page, which the reader
 // answers right there. Each answer goes to the server, which works out the
 // totals, what shows and what is left, exactly as the live page does.
@@ -478,7 +478,7 @@ const SCRIPT = `
     });
   }
   function askFor(one, id) {
-    var text = "Please " + one.ask.replace(/^ask/i, "ask " + (view && view.from ? view.from : "them")) + " (about part " + id + "), and send it with ask_sender.";
+    var text = "Draft a request about part " + id + " of this agreement. The suggested request is " + JSON.stringify(one.ask) + ". Show me the exact message and who could see it. Wait for my approval before sending anything.";
     if (window.openai && typeof window.openai.sendFollowUpMessage === "function") return Promise.resolve(window.openai.sendFollowUpMessage({ prompt: text }));
     return request("ui/message", { role: "user", content: [{ type: "text", text: text }] });
   }
@@ -502,7 +502,7 @@ const SCRIPT = `
         ask.type = "button";
         ask.addEventListener("click", function () {
           ask.disabled = true;
-          askFor(one, id).then(function () { ask.textContent = "Asked in your chat"; }, function () { ask.disabled = false; });
+          askFor(one, id).then(function () { ask.textContent = "Draft requested in chat"; }, function () { ask.disabled = false; });
         });
         body.appendChild(ask);
       }
@@ -556,7 +556,7 @@ const SCRIPT = `
     pendingAnswers = answers;
     root.classList.add("busy");
     holdActions();
-    callTool("try_answers", { link: view.link, answers: answers }).then(function (result) {
+    callTool("try_answers", { link: view.link, answers: answers, perspective: view.sender ? undefined : "reader" }).then(function (result) {
       if (mine !== asking) return;
       pendingAnswers = null;
       root.classList.remove("busy");

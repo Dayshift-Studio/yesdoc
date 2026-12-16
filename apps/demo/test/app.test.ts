@@ -1472,19 +1472,20 @@ test("the connector: an assistant reads and proposes over MCP, and sends only on
   assert.equal(((await bad.json()) as any).error.code, -32700);
 
   const tools = (await rpc("tools/list")).body.result.tools.map((entry: any) => entry.name);
-  assert.deepEqual(tools, ["start_draft", "edit_draft", "read_draft", "preview_draft", "add_from_words", "send_document", "show_on_screen", "upload_form", "set_places", "get_schema", "check_document", "propose_document", "propose_revision", "list_usuals", "list_documents", "answer_ask", "record_payment", "get_document", "try_answers", "set_brand", "enable_schedule", "offer_schedule", "cancel_schedule"]);
-  // Only one tool sends an agreement. No tool signs or answers a time request.
-  assert.deepEqual(tools.filter((name: string) => /send|sign/.test(name)), ["send_document"]);
+  assert.deepEqual(tools, ["start_draft", "edit_draft", "read_draft", "preview_draft", "add_from_words", "send_document", "show_on_screen", "upload_form", "set_places", "get_schema", "check_document", "propose_document", "propose_revision", "list_usuals", "list_documents", "answer_ask", "record_payment", "get_document", "try_answers", "set_brand", "enable_schedule", "offer_schedule", "cancel_schedule", "read_agreement", "leave_notes", "write_out_change", "ask_sender", "card_start_signing", "card_send_code", "card_sign"]);
 
   // Where the chat can draw, the document tools point at one preview page, served as a resource.
   const listed0 = (await rpc("tools/list")).body.result.tools;
+  // A question is separate from sending a document. Only the card gets signing controls.
+  assert.deepEqual(listed0.filter((t: any) => t._meta?.ui?.visibility?.includes("app")).map((t: any) => t.name), ["preview_draft", "card_start_signing", "card_send_code", "card_sign"]);
+  assert.deepEqual(listed0.filter((t: any) => !t._meta?.ui?.visibility && /send|sign/.test(t.name)).map((t: any) => t.name), ["send_document", "ask_sender"]);
   const payment = listed0.find((entry: any) => entry.name === "record_payment");
   assert.match(payment.title, /Record a payment or refund.*outside YesDoc/i);
   assert.match(payment.description, /No money moves/);
   for (const entry of listed0)
     assert.match(
       entry._meta?.ui?.resourceUri ?? "none",
-      ["start_draft", "edit_draft", "read_draft", "add_from_words", "upload_form", "set_places", "check_document", "propose_document", "propose_revision"].includes(entry.name) ? /^ui:\/\/yesdoc\/preview-[0-9a-f]{10}\.html$/ : ["get_document", "try_answers"].includes(entry.name) ? /^ui:\/\/yesdoc\/agreement-[0-9a-f]{10}\.html$/ : /^none$/,
+      ["start_draft", "edit_draft", "read_draft", "add_from_words", "upload_form", "set_places", "check_document", "propose_document", "propose_revision"].includes(entry.name) ? /^ui:\/\/yesdoc\/preview-[0-9a-f]{10}\.html$/ : ["get_document", "try_answers", "leave_notes"].includes(entry.name) ? /^ui:\/\/yesdoc\/agreement-[0-9a-f]{10}\.html$/ : /^none$/,
       entry.name,
     );
   // The address carries a mark of the page, so a chat fetches a changed page again; older addresses still answer.
@@ -3328,6 +3329,28 @@ test("the person's own agent works on what was sent to them, and answers beside 
   const call = async (name: string, args: unknown = {}) =>
     ((await (await json("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, { authorization: `Bearer ${token}` })).json()) as { result: { isError?: boolean; content: { text: string }[]; structuredContent: Record<string, any> } }).result;
 
+  // Fresh clients can discover the full review flow without knowing hidden tool names.
+  const rpc = async (method: string, params = {}) =>
+    ((await (await json("/mcp", { jsonrpc: "2.0", id: 1, method, params }, { authorization: `Bearer ${token}` })).json()) as any).result;
+  const listed = (await rpc("tools/list")).tools;
+  const names = listed.map((tool: any) => tool.name);
+  assert.equal(new Set(names).size, names.length);
+  for (const name of ["inbox", "get_document", "read_agreement", "leave_notes", "try_answers", "ask_sender", "write_out_change"]) assert.ok(names.includes(name), name);
+  assert.match((await rpc("initialize")).instructions, /read_agreement.*leave_notes/);
+  const uri = listed.find((tool: any) => tool.name === "leave_notes")._meta.ui.resourceUri;
+  assert.equal(listed.find((tool: any) => tool.name === "read_agreement")._meta, undefined);
+  const widget = (await rpc("resources/read", { uri })).contents[0];
+  assert.deepEqual(widget._meta.ui.csp.connectDomains, [base]);
+  assert.deepEqual(widget._meta["openai/widgetCSP"].resource_domains, [base]);
+  assert.match(widget.text, /floatNotes/);
+  const shared = `${base}/d/${id}`;
+  assert.equal((await call("get_document", { documentId: shared })).isError, true);
+  assert.equal((await call("try_answers", { link: shared })).isError, true);
+  assert.equal((await call("read_agreement", { link: `https://example.org/d/${id}` })).isError, true);
+  const reviewed = await call("read_agreement", { link: shared });
+  assert.ok(reviewed.structuredContent.anchors.some((a: any) => a.id === part));
+  assert.ok(!reviewed.structuredContent.view);
+  assert.equal((await call("card_start_signing", { link: shared, rev: 1 })).structuredContent.code, "card_only");
   // The inbox has the agreement, without notes yet.
   let inbox = await call("inbox");
   assert.equal(inbox.structuredContent.agreements.length, 1);
@@ -3355,7 +3378,23 @@ test("the person's own agent works on what was sent to them, and answers beside 
   // Their agent answers, and leaves a note: both are on their page, beside the part, and nowhere else.
   assert.equal((await call("answer_question", { id: inbox.structuredContent.questions[0].id, answer: "Yes, until you sign." })).isError, undefined);
   assert.equal((await call("answer_question", { id: "nope", answer: "x" })).isError, true);
-  assert.equal((await call("leave_notes", { link: `${base}/d/${id}`, notes: [{ at: part, flag: "info", note: "Worth a look before signing." }] })).isError, undefined);
+  const empty = await call("leave_notes", { link: shared, notes: [] });
+  assert.ok(empty.structuredContent.view);
+  assert.equal(empty.structuredContent.view.notes, undefined);
+  const left = await call("leave_notes", { link: shared, notes: [{ at: part, flag: "info", note: "Worth a look before signing." }] });
+  assert.equal(left.isError, undefined);
+  assert.equal(left.structuredContent.privateLink, link);
+  const reopened = await call("leave_notes", { link: shared, notes: [] });
+  assert.equal(reopened.structuredContent.view.notes.at[part][0].note, "Worth a look before signing.");
+  assert.equal(reopened.structuredContent.privateLink, link);
+  assert.equal((await call("try_answers", { link: id, perspective: "reader" })).isError, true);
+  const tried = await call("try_answers", { link: shared, perspective: "reader", answers: {} });
+  assert.equal(tried.structuredContent.view.link, link);
+  assert.equal(tried.structuredContent.view.sender, undefined);
+  assert.equal(tried.structuredContent.view.notes.at[part][0].note, "Worth a look before signing.");
+  assert.doesNotMatch(JSON.stringify(tried.structuredContent), /yesdoc\/pass/);
+  assert.ok((tried as any)._meta["yesdoc/pass"]);
+  assert.equal((await service.doc(id)).state.status, "open");
   const theirs = await (await fetch(`${base}/d/${id}`, { headers: { cookie: sam } })).text();
   assert.match(theirs, /Can I change this later\?/);
   assert.match(theirs, /Yes, until you sign\./);

@@ -220,7 +220,7 @@ export function createDesk(options: DeskOptions) {
   }
 
   // The agent's side: tools on the person's own connector.
-  const TOOLS = [
+  const inboxTools = [
     {
       name: "inbox",
       title: "Agreements sent to your person",
@@ -242,26 +242,35 @@ export function createDesk(options: DeskOptions) {
     },
   ];
 
+  // Reuse the reader's descriptors, including the widget-only tools and their
+  // visibility. try_answers has one shared descriptor on the main connector.
+  const TOOLS = [...notes.tools.filter(tool => tool.name !== "try_answers"), ...(options.grants ? inboxTools : [])];
+  const names = new Set(TOOLS.map(tool => tool.name));
+
   /** The person's tools, for an assistant connected as them. Undefined: not one of these tools. */
   async function call(name: unknown, args: Record<string, unknown>, account: string, clientName?: string): Promise<ToolResult | undefined> {
-    if (name !== "inbox" && name !== "answer_question" && name !== "read_agreement" && name !== "leave_notes") return undefined;
-    const email = await emailOf(account);
+    if (typeof name !== "string" || !(name === "try_answers" ? args.perspective === "reader" : names.has(name))) return undefined;
     // Reading an agreement by its link works for anyone holding it; the person's own key keeps their notes with them.
-    if (name === "read_agreement" || name === "leave_notes") {
-      const docId = idOf(args.link);
-      if (!docId) return refused(`Give the agreement's link, which looks like ${publicUrl}/d/<id>.`);
-      let link = String(args.link);
+    if (name !== "inbox" && name !== "answer_question") {
+      const received = notes.receivedLink(args.link);
+      if (!received) return refused(`Give the agreement's link, which looks like ${publicUrl}/d/<id>.`);
+      const { docId } = received;
+      let link = received.key ? notes.linkOf(docId, received.key) : `${publicUrl}/d/${docId}`;
+      // A forwarded notes key must never redirect a verified signer's private notes.
+      const personal = name === "read_agreement" || name === "leave_notes" || name === "try_answers";
+      const email = personal && options.grants ? await emailOf(account) : undefined;
       if (email) {
         const { doc } = await service.doc(docId);
         if (signerOf(doc, email)) {
           const key = personKey(email, docId);
-          await notes.ensure(docId, key);
+          if (name === "leave_notes" && (args.summary || (Array.isArray(args.notes) && args.notes.length))) await notes.ensure(docId, key);
           link = notes.linkOf(docId, key);
-          await store.checked(email, clientName ?? (await options.grants?.(account))?.[0]?.clientName ?? "", now().toISOString());
+          if (name !== "try_answers") await store.checked(email, clientName ?? (await options.grants?.(account))?.[0]?.clientName ?? "", now().toISOString());
         }
       }
       return notes.call(name, { ...args, link });
     }
+    const email = await emailOf(account);
     if (!email) return refused("Your person hasn't confirmed an email with YesDoc yet, so there is no inbox. Ask them to sign in with their email at " + `${publicUrl}/connect` + ", then try again.", { code: "no_email" });
     await store.checked(email, clientName ?? (await options.grants?.(account))?.[0]?.clientName ?? "", now().toISOString());
     if (name === "answer_question") {
@@ -315,9 +324,7 @@ export function createDesk(options: DeskOptions) {
     return said(`${lines.join("\n")}\n\n${JSON.stringify({ agreements, questions }, null, 2)}`, { agreements, questions });
   }
 
-  const idOf = (link: unknown) => (typeof link === "string" ? /\/d\/([A-Za-z0-9_-]{16,40})(?:[/?#]|$)/.exec(link)?.[1] : undefined);
-
-  return { TOOLS, call, viewer, ask, personKey, emailOf, store, instructions: DESK_INSTRUCTIONS };
+  return { TOOLS, call, viewer, ask, personKey, emailOf, store, frame: notes.frame, instructions: options.grants ? DESK_INSTRUCTIONS : "" };
 }
 
 export type Desk = ReturnType<typeof createDesk>;

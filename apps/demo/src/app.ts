@@ -1829,7 +1829,8 @@ export function createApp(options: AppOptions) {
     const knownAs = known ? ready.filter((one) => one.email.trim().toLowerCase() === known.email.toLowerCase()) : [];
     const current = await service.doc(docId);
     const requests = askSection(ctx, current.doc, current.state, frozen, undefined, undefined, challengeId ? state.codeFor[challengeId] : undefined);
-    const noted = await readerNotes.shown(docId, notesKey(ctx), current.doc, current.state.rev);
+    const key = notesKey(ctx) ?? (oauth ? (await desk.viewer(ctx.account, docId, current.doc))?.key : undefined);
+    const noted = await readerNotes.shown(docId, key, current.doc, current.state.rev);
     show(ctx, status, {
       title: `Sign ${frozen.title}`,
       side: "signer",
@@ -2050,6 +2051,7 @@ export function createApp(options: AppOptions) {
       scripts: ["/static/connect.js"],
       body: views.connectPage({
         email,
+        publicUrl,
         address: `${connectorUrl}/mcp`,
         ...(agent ? { connected: { name: nameOf(agent.clientName), mark: markOf(agent.clientName) } } : {}),
         ...(docId && title ? { back: { href: `/d/${docId}`, title } } : {}),
@@ -2441,10 +2443,7 @@ export function createApp(options: AppOptions) {
     } catch {
       return reply(400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "The body is not JSON." } });
     }
-    // The card's own buttons are the person pressing, not their model (see notes.ts).
-    const tool = (body as { params?: { name?: unknown } } | null)?.params?.name;
-    const by = actor();
-    if (by && typeof tool === "string" && tool.startsWith("card_")) by.via = "card";
+    // Each call sets its own signer or card provenance, including in batches.
     const answer = await readerNotes.mcp.handle(body);
     if (answer === undefined) {
       ctx.res.writeHead(202, HEADERS);
@@ -3659,8 +3658,8 @@ export function createApp(options: AppOptions) {
     service,
     docs,
     selfSignUrl,
-    // With accounts, an agent connected as a person also works on what was sent to them.
-    ...(oauth ? { desk } : {}),
+    // Review by link works for all connected users. Only OAuth adds a personal inbox.
+    desk,
     proposals,
     drafts,
     screens,

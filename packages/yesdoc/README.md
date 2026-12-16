@@ -62,4 +62,4 @@ Every type and helper from the schema is exported too: `Doc`, `Part`, `check`, `
 
 ## For agents
 
-Read https://yesdoc.dev/llms.txt. Claude, ChatGPT and other hosts that take remote connectors can connect `https://yesdoc.dev/mcp` (for a business sending) and `https://yesdoc.dev/mcp/reader` (for someone who was sent one). The connector also lets you build an agreement live while you talk with the person. Agents with a shell can use this command.
+Read the [YesDoc agent guide](https://yesdoc.app/agents.md). Connect once at `https://yesdoc.dev/mcp` to draft agreements and review links the user received. For a received link, call `read_agreement` then `leave_notes` in the same turn. Use `notes: []` when there is nothing to flag. Chats that support MCP Apps can display the agreement inline. Otherwise give the reader the private notes link or the original agreement if there are no notes. For review without an account, use `https://yesdoc.dev/mcp/reader`.

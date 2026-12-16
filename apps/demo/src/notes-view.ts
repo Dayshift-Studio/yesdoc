@@ -15,35 +15,37 @@ export function askAssistant(link: string): string {
   return `Read this agreement for me before I sign it, and leave your notes on it: ${link}`;
 }
 
-/** Links that open a new chat with the ask already typed, for the person to send. Nothing is sent by itself. */
+export function reviewPrompt(link?: string): string {
+  return `Here’s the agreement I received. How does it look? Use YesDoc to show it here with private notes. Don’t send or sign anything.${link ? " " + link : ""}`;
+}
+
+/** The person chooses whether to open a chat. Only include the ordinary agreement link. */
 export function openIn(link: string): { claude: string; chatgpt: string } {
-  const q = encodeURIComponent(askAssistant(link));
-  return { claude: `https://claude.ai/new?q=${q}`, chatgpt: `https://chatgpt.com/?q=${q}` };
+  const agreement = link.split(/[?#]|\/notes\//, 1)[0]!;
+  return {
+    claude: `https://claude.ai/new?q=${encodeURIComponent(askAssistant(agreement))}`,
+    chatgpt: `https://chatgpt.com/?q=${encodeURIComponent(reviewPrompt(agreement))}`,
+  };
 }
 
 /** Above the document: the offer to bring an assistant, the link to give it, or what it found. */
 export function panel(o: { docId: string; from: string; notes?: ShownNotes; publicUrl: string; connectorUrl: string; error?: string; fallback?: boolean }): Html {
   const { notes } = o;
   const at = `/d/${o.docId}`;
-  if (!notes && o.fallback) {
-    // Connecting their AI to the page is the way in; a chat of its own is the fallback, folded away.
-    const open = openIn(`${o.publicUrl}${at}`);
-    return html`<details class="assistant offer fallback" id="assistant" ${o.error ? html`open` : ""}>
-      <summary>Or open it in a chat with your AI</summary>
-      ${o.error ? html`<p class="notice error" role="alert">${o.error}</p>` : ""}
-      <p class="assistant-open"><a class="button quiet" href="${open.claude}" target="_blank" rel="noopener">Open in Claude</a>
-        <a class="button quiet" href="${open.chatgpt}" target="_blank" rel="noopener">Open in ChatGPT</a></p>
-      <p class="hint">A new chat starts with this agreement's link, ready to send. Its notes are yours alone: ${o.from} never sees them.</p>
-      <form method="post" action="${at}/notes/start"><button class="link">Get a private link for another assistant</button></form>
-    </details>`;
-  }
   if (!notes) {
     const open = openIn(`${o.publicUrl}${at}`);
+    const chats = html`<p class="assistant-open"><a class="button quiet" href="${open.claude}" target="_blank" rel="noopener noreferrer">Open in Claude</a>
+        <a class="button quiet" href="${open.chatgpt}" target="_blank" rel="noopener noreferrer">Open in ChatGPT</a></p>
+      <p class="hint">Opening a chat shares this link with your assistant. Select YesDoc for a private review. ${o.from} won’t see your notes.</p>`;
+    if (o.fallback) return html`<details class="assistant offer fallback" id="assistant" ${o.error ? html`open` : ""}>
+      <summary>Or open it in a chat with your AI</summary>
+      ${o.error ? html`<p class="notice error" role="alert">${o.error}</p>` : ""}
+      ${chats}
+      <form method="post" action="${at}/notes/start"><button class="link">Get a private link for another assistant</button></form>
+    </details>`;
     return html`<section class="assistant offer" id="assistant" aria-label="Your assistant">
       <p class="assistant-ask">Have your own AI read this first</p>
-      <p class="assistant-open"><a class="button quiet" href="${open.claude}" target="_blank" rel="noopener">Open in Claude</a>
-        <a class="button quiet" href="${open.chatgpt}" target="_blank" rel="noopener">Open in ChatGPT</a></p>
-      <p class="hint">A new chat starts with this agreement's link, ready to send. Your AI leaves its notes beside the parts that need you. ${o.from} never sees them.</p>
+      ${chats}
       <details ${o.error ? html`open` : ""}>
         <summary>Using another assistant?</summary>
         ${o.error ? html`<p class="notice error" role="alert">${o.error}</p>` : ""}
@@ -56,7 +58,7 @@ export function panel(o: { docId: string; from: string; notes?: ShownNotes; publ
 
   const share = html`<label class="field"><span>Private link for your assistant</span><input readonly value="${notes.link}"></label>
     <label class="field"><span>Or copy this to it</span><textarea readonly rows="3">Read this agreement for me before I sign it, and leave your notes on it for me: ${notes.link}</textarea></label>
-    <p class="hint">Give this only to your own assistant. Anyone holding it can read and replace these notes. An assistant with the YesDoc reader connector (${o.connectorUrl}/mcp/reader) can use it directly; others find what to do at the link itself.</p>`;
+    <p class="hint">Anyone with this link can read and replace your notes. Share it only with your own assistant. If you already connected YesDoc, use that connection. For review without account access, use <code class="hash">${o.connectorUrl}/mcp/reader</code>.</p>`;
   const forget = html`<form method="post" action="${at}/notes/forget"><button class="link">Remove the notes and this private link</button></form>`;
 
   if (!notes.left)

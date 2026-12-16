@@ -224,11 +224,12 @@ export function supportPage(facts: SiteFacts, contact: Contact): string {
       </details>
       <details>
         <summary>How do I connect or disconnect an assistant?</summary>
-        ${facts.connector ? html`<p>To send agreements, connect your assistant to <code>${facts.connectorUrl ?? facts.publicUrl}/mcp</code> and sign in when asked. To revoke its access, choose <strong>Disconnect</strong> beside it on your Account page.</p>` : ""}
-        <p>To review an agreement, use <code>${facts.connectorUrl ?? facts.publicUrl}/mcp/reader</code>. Keep the private notes link to yourself. Questions your assistant sends to the business can be visible to others on the agreement.</p>
+        ${facts.connector ? html`<p>Connect your assistant to <code>${facts.connectorUrl ?? facts.publicUrl}/mcp</code> and sign in when asked. The same connection lets you send agreements and review ones you receive. To revoke its access, choose <strong>Disconnect</strong> beside it on your Account page.</p>
+          <p>In ChatGPT, type @ and select YesDoc. Paste your agreement link and ask “How does it look?” If the review tools are missing, refresh YesDoc in your app settings. If your chat can’t display the agreement, ask for the link to your private notes.</p>` : ""}
+        <p>For review without account access, use <code>${facts.connectorUrl ?? facts.publicUrl}/mcp/reader</code>. Keep the private notes link to yourself. Anyone with the agreement link can read questions your assistant sends to the business and the replies.</p>
       </details>
     </section>`,
-    "2026-12-13",
+    "2026-12-15",
   );
 }
 

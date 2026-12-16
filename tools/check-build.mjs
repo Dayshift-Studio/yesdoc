@@ -1,6 +1,7 @@
 // Exercise the actual Vercel output on loopback. Run after the cloud build.
 // This process has no live mail, database or signing provider configuration.
 import { execFileSync, spawn } from "node:child_process";
+import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
@@ -20,6 +21,7 @@ process.env = {
   YESDOC_DEMO_SHOW_CODE: "1",
   YESDOC_TIMESTAMP_URL: "off",
   YESDOC_BUSINESS_KEY: randomBytes(24).toString("hex"),
+  YESDOC_CONNECTOR_KEY: randomBytes(24).toString("hex"),
   YESDOC_STORE_KEY: randomBytes(24).toString("hex"),
   YESDOC_SEAL_PEM: temporaryKey,
 };
@@ -31,6 +33,7 @@ const assets = new Map([
 ].map(([name, type]) =>
   [`/static/${name}`, { type, bytes: readFileSync(new URL(`static/static/${name}`, output)) }]));
 const server = createServer((req, res) => {
+  if (req.url === "/mcp" && req.method === "POST") return handler(req, res);
   if (req.method !== "GET") return res.writeHead(405).end();
   const asset = assets.get(req.url.split("?")[0]);
   if (asset) return res.writeHead(200, { "Content-Type": asset.type }).end(asset.bytes);
@@ -40,6 +43,26 @@ server.listen(0, "127.0.0.1");
 await once(server, "listening");
 try {
   const origin = `http://127.0.0.1:${server.address().port}`;
+  // Check the compiled function's discovery response without touching a real
+  // agreement, database, or signing account.
+  async function mcp(method, params = {}) {
+    const response = await fetch(origin + "/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + process.env.YESDOC_CONNECTOR_KEY },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    });
+    assert.equal(response.status, 200);
+    return (await response.json()).result;
+  }
+  const { tools } = await mcp("tools/list");
+  const names = new Set(tools.map(t => t.name));
+  assert.equal(names.size, tools.length);
+  for (const name of ["get_document", "read_agreement", "leave_notes", "try_answers"]) assert.ok(names.has(name), name);
+  const uri = tools.find(t => t.name === "leave_notes")._meta.ui.resourceUri;
+  const { contents } = await mcp("resources/read", { uri });
+  assert.match(contents[0].text, /floatNotes/);
+  assert.deepEqual(contents[0]._meta.ui.csp.connectDomains, ["https://yesdoc.test"]);
+  console.log("Combined sender and reader tools and inline notes verified.");
   const check = spawn(process.execPath, [fileURLToPath(new URL("check-public.mjs", import.meta.url)), origin, "--demo"], {
     env: {}, stdio: "inherit",
   });

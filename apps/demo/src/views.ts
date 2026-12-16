@@ -12,6 +12,7 @@ import type { Proposal } from "./proposals.ts";
 import { html, paragraphs, when, type Html } from "./html.ts";
 import type { AgentMark } from "./desk.ts";
 import { agentMark } from "./marks.ts";
+import { reviewPrompt } from "./notes-view.ts";
 
 const notice = (kind: "error" | "ok" | "info", text: string | undefined | null) =>
   text ? html`<p class="notice ${kind}" role="${kind === "error" ? "alert" : "status"}">${text}</p>` : html``;
@@ -571,40 +572,47 @@ export function message(title: string, text: string, back?: { href: string; labe
 }
 
 /** Connecting your own AI: add YesDoc to it once, and it reads what you're sent and answers you on the page. */
-export function connectPage(o: { email: string; address: string; connected?: { name: string; mark: AgentMark }; back?: { href: string; title: string }; routine: string }): Html {
+export function connectPage(o: { email: string; address: string; publicUrl: string; connected?: { name: string; mark: AgentMark }; back?: { href: string; title: string }; routine: string }): Html {
   const copy = (value: string, label: string) => html`<div class="copy-row"><input readonly value="${value}" aria-label="${label}"><button type="button" class="quiet" data-copy="${value}">Copy</button></div>`;
-  const routine = html`<li><p><strong>Then tell it:</strong></p><div class="copy-row say"><p class="say-this">“${o.routine}”</p><button type="button" class="quiet" data-copy="${o.routine}">Copy</button></div><p class="hint">If it can run things on a schedule, it checks every morning. Otherwise it checks whenever you ask.</p></li>`;
+  const link = o.back ? new URL(o.back.href, o.publicUrl).href : undefined;
+  const prompt = reviewPrompt(link);
   return html`<section class="card narrow connect">
     <h1>${o.connected ? html`<span class="connect-face">${agentMark(o.connected.mark, 22)}<i class="live" aria-hidden="true"></i></span> ${o.connected.name} is connected` : "Connect your AI"}</h1>
-    <p class="lede">${o.connected ? `It reads the agreements sent to ${o.email}, leaves notes beside what matters, and answers what you ask from the page.` : `Your AI reads the agreements sent to ${o.email}, leaves notes beside what matters, and answers what you ask from the page. You never leave the agreement.`}</p>
-    ${o.connected ? (o.back ? html`<p><a class="button" href="${o.back.href}">Back to ${o.back.title}</a></p>` : "") : html`
+    <p class="lede">Use one connection to draft agreements you send and privately review the ones you receive.</p>
+    ${o.connected ? "" : html`
     <div class="connect-pick">
       <details name="ai" open>
-        <summary>${agentMark("claude", 18)} Claude</summary>
-        <ol class="connect-steps">
-          <li><p><strong>Copy YesDoc's address</strong></p>${copy(o.address, "YesDoc's connector address")}</li>
-          <li><p><a class="button" href="https://claude.ai/settings/connectors" target="_blank" rel="noopener">Open Claude's connectors</a></p><p class="hint">Add custom connector, paste the address, and press Connect. Allow it here as ${o.email}.</p></li>
-          ${routine}
-        </ol>
-      </details>
-      <details name="ai">
         <summary>${agentMark("chatgpt", 17)} ChatGPT</summary>
         <ol class="connect-steps">
           <li><p><strong>Copy YesDoc's address</strong></p>${copy(o.address, "YesDoc's connector address")}</li>
-          <li><p><a class="button" href="https://chatgpt.com/#settings/Connectors" target="_blank" rel="noopener">Open ChatGPT's connectors</a></p><p class="hint">Create a connector, paste the address, and sign in. Allow it here as ${o.email}.</p></li>
-          ${routine}
+          <li><p><a class="button" href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">Open ChatGPT plugins</a></p><p class="hint">Choose <strong>Add custom MCP server</strong> if available. Name it YesDoc, paste the address and connect as ${o.email}.</p></li>
+        </ol>
+      </details>
+      <details name="ai">
+        <summary>${agentMark("claude", 18)} Claude</summary>
+        <ol class="connect-steps">
+          <li><p><strong>Copy YesDoc's address</strong></p>${copy(o.address, "YesDoc's connector address")}</li>
+          <li><p><a class="button" href="https://claude.ai/settings/connectors" target="_blank" rel="noopener noreferrer">Open Claude's connectors</a></p><p class="hint">Add custom connector, paste the address, and press Connect. Allow it here as ${o.email}.</p></li>
         </ol>
       </details>
       <details name="ai">
         <summary>${agentMark("other", 17)} Another AI or agent</summary>
         <ol class="connect-steps">
           <li><p><strong>Add this address</strong> wherever your AI takes connectors (MCP): Muse, Grok, Gemini, Cursor and others.</p>${copy(o.address, "YesDoc's connector address")}</li>
-          ${routine}
         </ol>
       </details>
     </div>
     <p class="connect-wait" data-connect-wait aria-live="polite"><i class="live waiting" aria-hidden="true"></i> Waiting for your AI to connect</p>
-    ${o.back ? html`<p class="hint"><a href="${o.back.href}">Back to ${o.back.title}</a></p>` : ""}`}
+    `}
+    <h2>Get a private review</h2>
+    <p>${link ? "Paste this message into your chat. It includes your agreement link." : "Paste your agreement link into your chat with this message."}</p>
+    <div class="copy-row say"><textarea class="say-this" rows="${link ? 4 : 3}" readonly aria-label="Private review prompt">${prompt}</textarea><button type="button" class="quiet" data-copy="${prompt}">Copy</button></div>
+    <p class="hint">In ChatGPT, type @ to select YesDoc. If review tools are missing, refresh YesDoc in your app settings.</p>
+    ${o.back ? html`<p><a class="${o.connected ? "button" : "hint"}" href="${o.back.href}">Back to ${o.back.title}</a></p>` : ""}
+    <details><summary>Optional daily inbox check</summary>
+      <p class="hint">If your assistant supports scheduled tasks, you can also ask it to check your YesDoc inbox.</p>
+      <div class="copy-row say"><textarea class="say-this" rows="3" readonly aria-label="Daily inbox prompt">${o.routine}</textarea><button type="button" class="quiet" data-copy="${o.routine}">Copy</button></div>
+    </details>
   </section>`;
 }
 
@@ -826,7 +834,7 @@ export function account(o: AccountView): Html {
         ? html`<section class="acct-section" id="ai" aria-labelledby="ai-h">
             <div class="acct-section-head">
               <h2 id="ai-h">Your AI</h2>
-              <p>Add this address as a connector in Claude, ChatGPT or any AI or agent you use. It builds agreements, revisions and change orders as live drafts beside the chat, and reads where each one stands.</p>
+              <p>Use this connection to draft agreements and changes, check their status, or review an agreement you received. Paste the link into your chat and select YesDoc for private notes.</p>
             </div>
             ${notice("ok", o.done ? "Disconnected. That AI can no longer read or write your agreements." : null)}
             <div class="connect-address">

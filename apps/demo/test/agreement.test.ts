@@ -25,7 +25,7 @@ const home = mkdtempSync(join(tmpdir(), "yesdoc-agreement-"));
 test.after(() => rmSync(home, { recursive: true, force: true }));
 const sealKey = fileSealKey({ dir: join(home, "key") });
 
-async function start(t: { after(fn: () => unknown): void }) {
+async function start(t: { after(fn: () => unknown): void }, connector: "/mcp/reader" | "/mcp" = "/mcp/reader") {
   const store = new SqliteStore(":memory:");
   const mailer = memoryMailer();
   const now = () => new Date("2026-12-01T18:00:00Z");
@@ -44,7 +44,8 @@ async function start(t: { after(fn: () => unknown): void }) {
   };
   let nextId = 0;
   const rpc = async (method: string, params: unknown = {}) => {
-    const response = await fetch(`${base}/mcp/reader`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: (nextId += 1), method, params }) });
+    const auth: Record<string, string> = connector === "/mcp" ? { authorization: `Bearer ${CONNECTOR_KEY}` } : {};
+    const response = await fetch(base + connector, { method: "POST", headers: { "content-type": "application/json", ...auth }, body: JSON.stringify({ jsonrpc: "2.0", id: (nextId += 1), method, params }) });
     return (await response.json()) as any;
   };
   const tool = async (name: string, args: unknown = {}) => (await rpc("tools/call", { name, arguments: args })).result;
@@ -662,8 +663,10 @@ test("copy recipients stay with the sender and receive the sealed PDF without ap
   assert.deepEqual(sent[0]!.attachments?.[0]?.content, await service.sealedPdf(id));
 });
 
-test("the person signs in the card, with a pass the model is never given and a code sent to them", async (t) => {
-  const { send, tool, base, service, mailer } = await start(t);
+for (const endpoint of ["/mcp/reader", "/mcp"] as const)
+test(`the person signs in the card, with a pass the model is never given and a code sent to them (${endpoint})`, async (t) => {
+  const { send, tool: dispatch, base, service, mailer } = await start(t, endpoint);
+  const tool = (name: string, args: Record<string, unknown>) => dispatch(name, name === "try_answers" ? { ...args, perspective: "reader" } : args);
   const id = await send(booking());
   const link = `${base}/d/${id}`;
   const lastCode = () => /^\s{4}(\d{6})$/m.exec(mailer.sent.findLast((mail: any) => mail.subject.includes("code"))!.text)![1]!;
@@ -716,6 +719,66 @@ test("the person signs in the card, with a pass the model is never given and a c
   // The record says where it was signed.
   const { lines } = await service.audit(id);
   assert.match(JSON.stringify(lines.find((line) => line.kind === "signed")), /agreement card in the signer's chat/);
+  const record = await (await fetch(link + "/record.json")).json() as any;
+  assert.deepEqual(record.entries.find((e: any) => e.kind === "signed").by, { side: "signer", via: "card" });
+});
+
+test("one connection renders private notes, keeps them during host-proxied choices and drafts a request without sending", async t => {
+  let chromium;
+  try {
+    const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
+    ({ chromium } = found.default ?? found);
+  } catch { return t.skip("no browser here"); }
+  const { send, tool, rpc, base, service, mailer } = await start(t, "/mcp");
+  const id = await send(booking());
+  const link = `${base}/d/${id}`;
+  const mailCount = mailer.sent.length;
+  const { tools } = (await rpc("tools/list")).result;
+  const { _meta } = tools.find((item: any) => item.name === "leave_notes");
+  const { text: html } = (await rpc("resources/read", { uri: _meta["openai/outputTemplate"] })).result.contents[0];
+  const read = await tool("read_agreement", { link });
+  const at = read.structuredContent.anchors.find((a: any) => a.id === "cancel").id;
+  const note = "Your venue has not confirmed your date yet.";
+  const left = await tool("leave_notes", { link, notes: [{ at, note, ask: "Ask for the deposit back if the venue cancels" }] });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 735, height: 980 } });
+  page.setDefaultTimeout(5000);
+  const calls: any[] = [], prompts: string[] = [];
+  await page.exposeFunction("bridge", (name: string, args: any) => {
+    calls.push({ name, args });
+    return tool(name, args);
+  });
+  await page.exposeFunction("followUp", (message: { prompt: string }) => prompts.push(message.prompt));
+  // Simulate a chat host that requires all calls to go through its own connection.
+  await page.route("**/mcp/reader", (route: any) => route.abort());
+  await page.evaluate((result: any) => {
+    const host = window as any;
+    host.openai = { toolOutput: result.structuredContent, toolResponseMetadata: result._meta, callTool: host.bridge, sendFollowUpMessage: host.followUp };
+  }, left);
+  await page.setContent(html);
+  await page.getByText(note).waitFor();
+  await page.locator('input[name="on.album"]').check();
+  await page.getByText("Which cover for the album?").waitFor();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, "try_answers");
+  assert.equal(calls[0].args.link, left.structuredContent.privateLink);
+  assert.equal(calls[0].args.perspective, "reader");
+  assert.ok(await page.getByText(note).isVisible());
+  await page.locator(".note-ask").click();
+  await page.getByText("Draft requested in chat").waitFor();
+  assert.match(prompts[0]!, /exact message.*who could see it.*approval/);
+  assert.doesNotMatch(prompts[0]!, /\/notes\/|Your venue/);
+  assert.equal(calls.length, 1);
+  assert.equal((await service.state(id)).asks.length, 0);
+  assert.equal(mailer.sent.length, mailCount);
+  const preview = await tool("try_answers", { link });
+  assert.ok(preview.structuredContent.view.sender);
+  assert.doesNotMatch(JSON.stringify(preview), /Your venue|yesdoc\/pass/);
+  assert.equal((await tool("ask_sender", { link, text: "Can the deposit carry over?" })).structuredContent.sent, true);
+  const record = await (await fetch(link + "/record.json")).json() as any;
+  assert.deepEqual(record.entries.find((e: any) => e.kind === "asked").by, { side: "signer", via: "agent" });
+  assert.doesNotMatch(JSON.stringify(record), /Your venue|\/notes\//);
 });
 
 test("in a browser, the page draws the agreement, asks the host for new totals on each answer, and opens the reader's page to sign", async (t) => {

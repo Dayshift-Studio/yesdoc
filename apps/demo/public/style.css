@@ -1393,6 +1393,7 @@ body.branded .paper .next .ai-connect { justify-content: center; }
 .next .ai-ctl ~ .aside-links, .next .ai-connect ~ .aside-links { grid-row: 3; }
 .copy-row.say { align-items: flex-start; }
 .paper .say-this, .say-this { flex: 1; margin: 0; padding: .6rem .8rem; border-radius: 8px; background: #f4f4f2; font: 400 .92rem/1.45 var(--sans); color: var(--ink); }
+.connect textarea.say-this { min-width: 0; field-sizing: content; overflow-wrap: anywhere; }
 @media (max-width: 40rem) {
   .next { grid-template-columns: minmax(0, 1fr) auto auto; }
   .next > button { grid-column: 3; grid-row: 1 / span 2; }

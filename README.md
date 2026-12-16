@@ -101,7 +101,7 @@ A `schedule` part lists payment dates or other milestones. Once the agreement is
 
 ## Optional assistant connections
 
-The business connector uses the Model Context Protocol at `/mcp`. With accounts enabled, sign in and approve the connection. A separate installation can configure `YESDOC_CONNECTOR_KEY` instead.
+One Model Context Protocol connection at `/mcp` covers agreements you send and receive. With accounts enabled, sign in and approve the connection. A separate installation can configure `YESDOC_CONNECTOR_KEY` instead.
 
 A connected assistant can check a draft, propose revisions or change orders and read status. A person can press **Send** on the review page. Where `send_document` is available, the assistant must read back the total and the signer, sender and CC addresses. It needs explicit approval before sending. An unconfirmed account completes its first send on the page. See the [hosted agent guide](https://yesdoc.app/agents.md).
 
@@ -111,19 +111,20 @@ For times left open on a signed job, a connected agent can register an approved 
 
 ## The reader's own assistant
 
-Whoever is sent a document can have their own AI read it first. The assistant reads the document as data and leaves notes on the parts that need attention, each on the id of a part or line; the reader then sees those notes beside the parts as they read, and what was flagged once more at the signing step.
+Paste a YesDoc link into a connected chat and ask “How does this look?” The assistant can flag a term in light of something the reader already shared. For example, the 36-inch gate in a fence quote is too narrow for a 42-inch mower.
 
-- An assistant needs no account. It uses the reader's connector at `/mcp/reader` (tools `read_agreement` and `leave_notes`) or one `POST /d/<id>/notes`, and gets back a private link for its person. A reader can also make that private link on the page and hand it to their assistant. `/agents.md` has the steps.
-- Treat the private notes link like the agreement itself. Anyone with the notes link can see those notes. The business's ordinary agreement view, `doc.json`, the business connector and the sealed PDF omit them.
+- Use `read_agreement` and then `leave_notes` in the same turn. If either tool is missing, refresh the connection in the chat app. For review without an account, use the optional reader-only connector at `/mcp/reader` or the [HTTP workflow](https://yesdoc.app/agents.md#read-one-for-the-person-signing).
+- Anyone with the private notes link can see the notes. Keep it with the reader. The shared agreement, `doc.json`, sender tools and signed PDF omit private notes.
 - The sender's words reach the assistant as data: fenced off, labelled, and after the rules. Wording that looks written to an AI is pointed out, so it ends up in a note instead of being obeyed.
 - When the sender revises, a note on a part that changed says it was written before the change.
 
 ## The agreement inside the reader's chat
 
-Where the reader's assistant draws MCP Apps (Claude, ChatGPT), `read_agreement` and `try_answers` on `/mcp/reader` come back with the agreement itself, drawn in the chat: packages side by side, questions, the totals and the payment schedule. The reader answers there, or says what they want and the assistant tries it; each answer goes to the server, which works out the same totals, shown parts and schedule as the live page.
+In chats that support MCP Apps, `leave_notes` displays the agreement with notes beside the relevant terms or just below them on narrow screens. Where inline display is unavailable, the reader can open the returned `privateLink` or the original agreement if there are no notes.
 
-- The first read is one step: the assistant reads, then leaves its notes, and that is what draws the agreement, with the notes beside the parts. The notes are meant to be few (none to four) and never a recap. Reading alone draws nothing.
-- Answers made in the chat and the notes both follow to the page: the sign button opens the private notes link with the answers on it.
+- Reading alone displays nothing. Leave up to four notes anchored to part or line IDs. Use `notes: []` to show the agreement when there is nothing to flag.
+- To preview the recipient’s choices on `/mcp`, call `try_answers` with `perspective: "reader"`, the link and the current answers. Use the private link to keep notes visible. Omit `perspective` on `/mcp/reader`.
+- For agreements your business sent, use `get_document` or `try_answers` with its default sender perspective.
 - A try keeps nothing. No version is frozen and nothing is logged; the sender sees nothing.
 - The reader signs in the card, without leaving the chat: they tick the statements, press Sign here, type their name, draw their signature and enter a code emailed to them. The page is one press away for anyone who would rather sign there, and forms (uploaded PDFs) are still signed on the page.
 - The assistant cannot sign, tick or accept. The card's buttons call tools marked for the card alone (`_meta.ui.visibility: ["app"]`). Each requires a pass the server sends to the card beside the drawn result (`_meta`). A tick lives in the card until the person signs. `try_answers` never takes one.
@@ -134,7 +135,7 @@ Where the reader's assistant draws MCP Apps (Claude, ChatGPT), `read_agreement` 
 A signer can **Request a change** on the agreement. If needed, YesDoc sends an email code to verify the request. That code cannot sign the agreement. The sender sees the request. The shared record omits the private wording.
 
 - Each signer can have one pending verified request. Signing pauses for that signer while the request is open. The signer can withdraw it. The sender can revise the terms, propose a change order after signing, or decline. The request itself never changes the price.
-- The reader connector also supports suggestions through `write_out_change` and `ask_sender`. These unverified suggestions can appear in shared history and do not pause signing. Up to five can be pending. Keep private advice in `leave_notes`.
+- Both connectors let the reader’s assistant prepare a suggestion with `write_out_change`. Before using `ask_sender`, show the exact message and proposed change, explain that anyone with the agreement link can read the question and reply, and get the reader’s explicit approval. These suggestions do not pause signing. Up to five can be pending. Keep private advice in `leave_notes`.
 
 ## Sending codes
 
