@@ -294,7 +294,9 @@ button.wish-button:hover { background: var(--ink); color: #fff; }
 .aside { grid-column: 2; margin: .5rem 0 0; color: var(--soft); font-size: 1rem; max-width: 36rem; }
 
 .address-line { font-size: .95rem; color: var(--soft); }
-.address-line code { display: inline-block; color: var(--ink); background: var(--desk); padding: .2rem .55rem; border-radius: 6px; font-size: .85rem; margin-left: .3rem; }
+.address-line span { display: flex; align-items: center; gap: 0 .75rem; flex-wrap: wrap; margin-top: .35rem; }
+.address-line code { color: var(--ink); background: var(--desk); padding: .2rem .55rem; border-radius: 6px; font-size: .85rem; }
+.address-line button { background: none; border: none; padding: .5rem 0; font: inherit; font-weight: 600; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .thread { background: var(--desk); border-radius: 22px; padding: clamp(1rem, 3vw, 2rem); display: flex; flex-direction: column; gap: .8rem; }
 .bubble { margin: 0; padding: .8rem 1.05rem; border-radius: 18px; max-width: 30rem; font-size: 1rem; line-height: 1.45; }
 .bubble.you { align-self: flex-end; background: var(--blue); color: #fff; border-bottom-right-radius: 5px; }
@@ -509,6 +511,9 @@ mark.hl.blue { background: none; border-bottom: 2px dotted rgb(47 69 200 / .5); 
 .section.try { background: #f8f7f1; }
 .section.try h2,.section.try p.lede { text-align: center; }
 .section .call pre { margin-top: .65rem; }
+@media (min-width:60rem) {
+  #main>.section.chat:first-child h1 { font-size: min(4.45vw,64px); }
+}
 @media (max-width:60rem) {
   #main>.section:first-child .split { max-width: 640px; gap: 48px; }
   #main>.section:first-child h1 { font-size: clamp(40px,9vw,64px); }

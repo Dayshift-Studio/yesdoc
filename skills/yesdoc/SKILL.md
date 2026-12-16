@@ -1,18 +1,19 @@
 ---
 name: yesdoc
-description: Review a pasted YesDoc agreement link and leave private notes beside the terms. Write and send an agreement someone needs to accept and sign (a quote, proposal, estimate, scope of work, booking, retainer, order or change order) as one link where the reader picks the options, fills in what is asked and signs. Use it when the user wants something "signed", "accepted", "approved by the client" or "sent for signature". Also use it to prepare a received PDF for the user's own signature or ask a signer to confirm delivery, installation or a visit after a supplier update.
+description: Review a pasted YesDoc link for the recipient, compare options and leave private notes beside the terms. For a sender, draft a quote, proposal, estimate, scope of work, booking, retainer, order or change order and send one link with their approval. Use it when the user wants something "signed", "accepted", "approved by the client" or "sent for signature". Also use it to prepare a received PDF for the user's own signature or ask a signer to confirm delivery, installation or a visit after a supplier update.
 ---
 
 # yesdoc
 
-YesDoc gives a client one link to review options and sign a specific version. Anyone with the agreement link can read it. An email code confirms access to an inbox. YesDoc does not independently verify identity. A remembered browser can reuse that email confirmation for up to 30 days. Each version still needs a signature.
+YesDoc is agent-first on both sides of an agreement. The sender drafts with their AI and approves the agreement before sharing one link. The recipient can give that same link to their own AI to compare options and get private notes on the terms. They can also review and sign in a browser without a YesDoc account.
+
+Anyone with the agreement link can read it. An email code confirms access to an inbox. YesDoc does not independently verify identity. A remembered browser can reuse that email confirmation for up to 30 days. Each version still needs a signature.
 
 ## When to use it
 
-- The user needs another person to accept and sign something: a quote, proposal, estimate, scope of work, booking, retainer, order form, or a change to one already signed.
-- Above all when the other person should settle details first: which package, which extras, how many, which date. Those become choices on the page, so nobody goes back and forth by email.
-- The user pastes a YesDoc agreement link (`https://yesdoc.app/d/<id>`) or asks how a quote they received looks.
-- The user received a PDF and wants to place their own signature on its original pages.
+- **Review a received agreement.** The user pastes a YesDoc link (`https://yesdoc.app/d/<id>`) or asks how a quote they received looks. Check the terms against what they’ve told you. Preview choices they ask about.
+- **Draft for the sender.** The user needs a quote, proposal, estimate, scope of work, booking, retainer, order form or change order signed. Turn any decisions they leave to the recipient into choices on the agreement.
+- **Prepare a PDF for the user’s own signature.** Keep the original pages and let the user place their fields.
 
 Do not use it to sign for anyone. Signing is done by the person themselves, on the page or in the agreement as their chat draws it.
 

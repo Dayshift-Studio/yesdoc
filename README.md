@@ -1,12 +1,17 @@
 # YesDoc
 
-Send a quote, proposal or booking as one link. Your client can choose options, check the total and sign. If the job changes, get the extra work approved on that same link. Both sides keep a sealed PDF of each signed version.
+YesDoc is agent-first on both sides of an agreement. You draft with your AI. The person who receives your link can review it with theirs.
 
-[How YesDoc works](docs/product.md) · [Try the free example](https://yesdoc.app/contractors#try) · [Signing and verification](https://yesdoc.app/trust) · [Pricing](https://yesdoc.app/pricing)
+- **Sending an agreement?** Describe the deal to your agent. Check the terms, total and recipients before you send the link.
+- **Received a link?** Paste it into your connected chat and ask “How does this look?” Your agent can compare other offers you’ve shared, leave private notes beside the terms and help you ask for a change. You decide what to share and sign the agreement yourself.
+
+Signers can also review and sign in a browser without an agent or a YesDoc account. The same link keeps track of approved changes and payments. Both sides can download a sealed PDF of each signed version.
+
+[Connect your agent](https://yesdoc.app/ai) · [Try the recipient view](https://yesdoc.app/ai#client-example) · [How YesDoc works](docs/product.md) · [Signing and verification](https://yesdoc.app/trust) · [Pricing](https://yesdoc.app/pricing)
 
 ## Free pilot on yesdoc.app
 
-Dayshift Studio runs [YesDoc](https://yesdoc.app/) for contractors, photographers and other service businesses. [Join the free pilot](https://yesdoc.app/pilot) to send agreements. Clients sign free. No card is required and there are no automatic charges. Choosing a proposed plan records interest without starting a subscription.
+[Join the free pilot](https://yesdoc.app/pilot) to send agreements on [YesDoc](https://yesdoc.app/), hosted by Dayshift Studio. Try a [fence quote](https://yesdoc.app/contractors#try), [website proposal](https://yesdoc.app/agencies#try) or [photography booking](https://yesdoc.app/photographers#try). Clients sign free. No card is required and there are no automatic charges. Choosing a proposed plan records interest without starting a subscription.
 
 **Collect payment as usual.** Set a payment schedule or issue invoices for signed work without a priced schedule. Record payments and refunds after they happen elsewhere. When you record a deposit, the client sees a receipt and the balance. YesDoc does not process payments.
 
@@ -99,9 +104,9 @@ A `schedule` part lists payment dates or other milestones. Once the agreement is
 - Both pages show the list, and `doc.json` carries it as `schedule`, so either side's assistant can answer "what is due next?".
 - The sender can email a reminder to eligible signers. A payment due date does not trigger an automatic reminder.
 
-## Optional assistant connections
+## One connector for sending and reviewing
 
-One Model Context Protocol connection at `/mcp` covers agreements you send and receive. With accounts enabled, sign in and approve the connection. A separate installation can configure `YESDOC_CONNECTOR_KEY` instead.
+Each person connects their own agent to YesDoc through the Model Context Protocol (MCP). A single connection at `/mcp` works for both the agreements you send and the links you receive. With accounts enabled, sign in and approve the connection. A separate installation can configure `YESDOC_CONNECTOR_KEY` instead.
 
 A connected assistant can check a draft, propose revisions or change orders and read status. A person can press **Send** on the review page. Where `send_document` is available, the assistant must read back the total and the signer, sender and CC addresses. It needs explicit approval before sending. An unconfirmed account completes its first send on the page. See the [hosted agent guide](https://yesdoc.app/agents.md).
 

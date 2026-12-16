@@ -22,8 +22,8 @@ export type SiteFacts = {
 function tourSection(host: string): Html {
   return html`<div class="tour">
     <div class="chatframe">
-      <p class="bubble you">My photographer sent the booking. Anything I should know before we sign? <span class="link-said">${host}/d/…</span></p>
-      <p class="bubble them">Two things are worth a look, and I've put them beside the parts. Pick your coverage and you can sign right here.</p>
+      <p class="bubble you">Here’s the booking from our photographer. How does it look? <span class="link-said">${host}/d/…</span></p>
+      <p class="bubble them">The Old Mill still hasn’t confirmed your date. If the venue falls through within 90 days of the wedding, you could lose the deposit. I’ve marked that clause and one detail about your guest count.</p>
       <p class="tour-fallback" data-tour-fallback><a href="/guides/photography-booking">Explore the sample photography booking</a></p>
       <iframe class="card-frame" data-tour data-src="/tour/card" title="Interactive example of a photography booking" height="700" hidden></iframe>
     </div>
@@ -35,10 +35,11 @@ function chatSection({ connector, publicUrl, connectorUrl = publicUrl, openSend 
     <div class="wrap split">
       <div class="lede">
         <h1>${pages["/ai"][0]}</h1>
-        <p>Tell your assistant the job, price and options. Review the same choices your client will see before you send the link.</p>
-        <p>${connector ? "Received a YesDoc link? Use the same connection for a private second opinion." : "Your client can sign in the browser or ask their own assistant for a second opinion."}</p>
+        <p>Tell your AI what to offer. Check the draft, try the options and confirm who gets the link before you send it.</p>
+        <p>Your client can ask their own AI to compare offers and flag terms that matter to them. They choose what to share and sign for themselves.</p>
         <div class="ctas"><a class="cta" href="#client-example">Try the client view</a>${openSend ? html`<a href="#start">Get the prompt</a>` : ""}</div>
-        ${connector ? html`<p class="address-line">Connector address <code>${connectorUrl}/mcp</code></p>` : ""}
+        ${connector ? html`<p class="address-line">Connect YesDoc in your chat to send and review agreements.
+          <span><code data-copy-source>${connectorUrl}/mcp</code><button type="button" data-copy hidden>Copy address</button></span></p>` : ""}
       </div>
       <div class="thread" role="img" aria-label="A chat where an assistant drafts a website proposal and shows it as a document to review and send">
         <p class="bubble you">Quote Pat’s Lunch Counter $4,200 for a five-page site. Add copywriting for $750 if they want it. Half up front.</p>
@@ -134,7 +135,7 @@ function agentsSection({ publicUrl, connectorUrl = publicUrl, openSend, connecto
     <div class="wrap split">
       <div class="lede">
         <h1>${pages["/developers"][0]}</h1>
-        <p>Build an agreement from structured data, preview the client’s options and read back the signed terms.</p>
+        <p>YesDoc is agent-first on both sides of an agreement. The sender’s agent can draft terms and preview choices. The recipient’s agent can compare offers and leave private notes. People approve sends and sign for themselves.</p>
         <ul class="links">
           <li><span>What it is and when to use it</span> <a href="/llms.txt">/llms.txt</a></li>
           <li><span>How to write, send and read a document</span> <a href="/agents.md">/agents.md</a></li>
@@ -185,8 +186,8 @@ function startSection({ publicUrl, openSend, demo }: SiteFacts): Html {
         openSend
           ? html`<p>Paste this prompt into your assistant. It will ask about the work and prepare an agreement for you to try as the client.${demo ? "" : " You can send the first one to yourself without signing up."}</p>
               <div class="prompt">
-                <p data-prompt>${prompt}</p>
-                <button type="button" data-copy>Copy the prompt</button>
+                <p data-copy-source>${prompt}</p>
+                <button type="button" data-copy hidden>Copy the prompt</button>
               </div>
               <p class="or">If your assistant gives you the agreement as JSON, <a href="/try">paste it into YesDoc</a>. You can also <a href="/business/build">sign in to write your own</a>.</p>`
           : html`<p>Sign in, write a document, and send your client one link.</p>
@@ -198,25 +199,25 @@ function startSection({ publicUrl, openSend, demo }: SiteFacts): Html {
 
 const pages = {
   "/": [
-    "Quotes, proposals and contracts on one link",
-    "Describe the job. Send one link. Your client can choose options, sign and approve changes as the work evolves.",
+    "Agreements with AI on both sides",
+    "Draft with your AI and send one link. Your client can review it with their own AI before signing.",
     0,
   ],
   "/pricing": ["Pricing", "Compare proposed Free, Solo and Business plans for sending agreements. Clients sign for free.", 0],
   "/contractors": [
     "Get the extras approved before you start.",
-    "Send the quote, collect a signature and get every change in writing. Your customer keeps the same link from deposit to final balance.",
+    "Draft a quote with your AI. Your customer can check it with theirs and approve extras on the same link.",
     0,
   ],
   "/agencies": [
     "Agree on scope before the work starts.",
-    "Offer a choice of packages. Let your client pick the extras and sign. Get approval for new work on the same link.",
+    "Draft a proposal with your AI. Your client can check the scope with theirs, choose a package and sign on one link.",
     1,
   ],
-  "/photographers": ["Turn a quote into a booking.", "Offer coverage and extras, agree on a deposit and let your client sign on one link.", 2],
-  "/ai": ["Draft an agreement in your chat.", "Review the price, send one link and let your client ask their own assistant for a second opinion.", 0],
+  "/photographers": ["Turn a quote into a booking.", "Build packages with your AI. Your client can compare coverage with theirs, choose extras and sign on one link.", 2],
+  "/ai": ["Your AI drafts. Their AI reviews.", "Send an agreement from your chat. Your client can check the terms with their own AI and choose what to sign.", 0],
   "/pdf": ["Get your own PDF signed.", "Keep the layout and wording of your existing forms. Place the fields and signatures, then send one link.", 0],
-  "/developers": ["Integrate YesDoc.", "Use structured documents, preview the result and verify a signed copy independently.", 0],
+  "/developers": ["Integrate YesDoc.", "Build agent-first agreements. Help senders draft and recipients review the same terms with their own AI.", 0],
 } as const;
 export const publicPages = Object.keys(pages);
 const arrow = html`<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>`;
@@ -245,14 +246,14 @@ const drawings = {
 
 function waysToStart() {
   const ways = [
-    ["note", "A few words", "Describe the work, price and deposit. Review your draft before anyone sees it.", "/business/build", "Start a draft"],
     [
       "chat",
-      "A chat with your AI",
-      "Ask your assistant to prepare the quote. Try your client’s options right in the conversation.",
+      "In your AI chat",
+      "Draft an agreement or get a second opinion on one you’ve received.",
       "/ai",
-      "See how it works",
+      "Use YesDoc with your AI",
     ],
+    ["note", "In your browser", "Describe the work, price and deposit. Review your draft before you send it.", "/business/build", "Start a draft"],
     ["form", "A PDF you already use", "Keep your wording and layout. Check where each person signs, dates or initials.", "/pdf", "See a sample PDF"],
   ] as const;
   return html`<section class="ways" aria-labelledby="ways-title">
@@ -270,11 +271,11 @@ function waysToStart() {
 
 function signingQuestions(demo: boolean, pricing = false) {
   return html`<details><summary>Does my client need an account?</summary>
-      <p>No. Anyone with the link can read the agreement. Each signer reviews the terms, agrees and signs in their browser.</p>
+      <p>No. Anyone with the link can read the agreement. Your client can review and sign in a browser without connecting an AI or creating a YesDoc account.</p>
       <p>${demo ? "This demo shows the code on screen." : "Signers can confirm their email with a one-time code. If they choose Remember me, the same browser can recognize them for 30 days without another code."}</p>
     </details>
     <details><summary>Can the price change after signing?</summary>
-      <p>You can propose a new price on the same link. The original terms stand until all required signers have signed the change order. The demo uses initials to illustrate that decision.</p>
+      <p>You can propose a new price on the same link. The original terms stand until all required signers have signed the change order.</p>
     </details>
     <details><summary>How do payments work?</summary>
       <p>Keep using your usual payment method. YesDoc does not process payments. After you receive a deposit, record it on the agreement. Your client sees a receipt and the remaining balance.</p>
@@ -312,7 +313,7 @@ const plans = [
 function pricingPage({ pilot, demo }: SiteFacts) {
   return html`<section class="pricing" aria-labelledby="price-title">
     ${pilot ? html`<h1 id="price-title">Free during the pilot.</h1>
-    <p class="lead">Send quotes and PDFs for signature, get changes approved and record deposits. Clients sign for free.</p>
+    <p class="lead">Draft quotes with your AI, send PDFs and record deposits. Clients sign for free and can review terms with their own AI.</p>
     <a class="action" href="/pilot">Join the free pilot ${arrow}</a>
     <p class="pilotTerms">No credit card and no automatic charges.</p>`
       : html`<h1 id="price-title">Pricing</h1><p class="lead">Clients sign for free.</p>`}
@@ -364,8 +365,8 @@ function mainPage(facts: SiteFacts, path: string, heading: Html, lead: string, f
        <button class="rotation" aria-label="Pause examples"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg></button>
      </div>
      <div class="requests">${sample.cases.map((item, i) => html`<p class="${i === first ? "active" : ""}">“${item.request}”</p>`)}</div>
-     <noscript><p><a href="/guides">Read example agreements</a></p></noscript><div class="promptFoot"><span class="light"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5c.5 6 2 7.5 8 8-6 .5-7.5 2-8 8-.5-6-2-7.5-8-8 6-.5 7.5-2 8-8ZM19 2v6M16 5h6"/></svg> Sample request</span>
-       <button class="hintBtn" hidden aria-controls="agentNotes" aria-expanded="false"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5c.5 6 2 7.5 8 8-6 .5-7.5 2-8 8-.5-6-2-7.5-8-8 6-.5 7.5-2 8-8ZM19 2v6M16 5h6"/></svg> Compare quotes</button>
+     <noscript><p><a href="/guides">Read example agreements</a></p></noscript><div class="promptFoot"><a class="light" href="/ai"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5c.5 6 2 7.5 8 8-6 .5-7.5 2-8 8-.5-6-2-7.5-8-8 6-.5 7.5-2 8-8ZM19 2v6M16 5h6"/></svg> Use your AI</a>
+       <button class="hintBtn" hidden aria-controls="agentNotes" aria-expanded="false"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5c.5 6 2 7.5 8 8-6 .5-7.5 2-8 8-.5-6-2-7.5-8-8 6-.5 7.5-2 8-8ZM19 2v6M16 5h6"/></svg> Client’s AI notes</button>
        <button class="action" data-do="preview" aria-expanded="false" aria-controls="inline"><span>Preview contract</span><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button></div>
      <aside class="assistant" id="agentNotes" aria-label="Private notes from your assistant" inert>
        <h3><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5c.5 6 2 7.5 8 8-6 .5-7.5 2-8 8-.5-6-2-7.5-8-8 6-.5 7.5-2 8-8ZM19 2v6M16 5h6"/></svg> Your assistant<button aria-label="Close notes"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button></h3>
@@ -384,7 +385,7 @@ function mainPage(facts: SiteFacts, path: string, heading: Html, lead: string, f
          <div class="cardSlot"><iframe sandbox="allow-scripts" height="1" title="Interactive YesDoc contract example"></iframe></div>
          <div class="tourNext" hidden><span>Next in demo</span><button type="button">See next update</button></div>
          <div class="tourNext tourEnd" hidden><span>Demo complete</span>${facts.pilot ? html`<a href="${pilotHref(path)}">Join the free pilot ${arrow}</a>` : html`<a href="/business/build">Create your own ${arrow}</a>`}</div>
-         <small>This sample simulates signing and payment. No emails are sent. &nbsp;<button data-do="restart">Start over</button></small>
+         <small><button data-do="restart">Start over</button></small>
        </div>
      </div>
    </div>
@@ -393,7 +394,7 @@ function mainPage(facts: SiteFacts, path: string, heading: Html, lead: string, f
    <div class="split">
      <div class="intro">
        <h2 class="promise" id="benefit">Less back and forth.<br>More <span class="under">yes.<svg viewBox="0 0 335 22" preserveAspectRatio="none" aria-hidden="true"><path fill="#ffdf42" d="M4 12Q124 -6 309 5L332 10Q338 12 331 14Q176 9 6 21L0 20Z"/></svg></span></h2>
-       <p class="lead">Your client picks a package, sees the total and signs. All on one page.</p>
+       <p class="lead">Your client can ask their AI “How does this look?” before they choose an option, see the total and sign.</p>
        <p class="note">Record the deposit you received. If the work changes, get the new price signed on the same link. Both sides keep a sealed PDF of every signed version.</p>
        <div class="proofLinks">
          <a href="${SAMPLE_PDF_URL}" target="_blank" rel="noopener">View signed sample <span>(PDF)</span>
@@ -419,7 +420,8 @@ function mainPage(facts: SiteFacts, path: string, heading: Html, lead: string, f
    </div>
    <div class="questions">
      <details><summary>What does my client see?</summary>
-       <p>They open one link, choose options and see the total. With <strong>Request a change</strong>, they can send you all their edits at once. Signing pauses for them until you respond or they withdraw the request. <a href="#try">Try the client view</a>.</p>
+       <p>They open the link and see the agreement. They can <a href="/ai#client-example">review it with their own AI</a> and get private notes beside the terms in supported chats. Those notes stay off the shared agreement.</p>
+       <p>With <strong>Request a change</strong>, they can send you all their edits at once. Signing pauses for them until you respond or they withdraw the request. <a href="#try">Try the client view</a>.</p>
      </details>
      ${signingQuestions(facts.demo)}
    </div>
@@ -446,8 +448,7 @@ export function sitePage(facts: SiteFacts, path = "/", signup?: PilotScreen): st
       return html`${chatSection(facts)}
       <section class="section try" id="client-example"><div class="wrap">
         <h2>Try it as the client.</h2>
-        ${facts.connector ? html`<p class="lede">Select YesDoc in your chat, paste the link and ask “How does it look?” In supported chats, the agreement appears with private notes beside the terms.</p>` : ""}
-        <p class="lede">Try this sample booking. No messages or payments are sent.</p>
+        <p class="lede">${facts.connector ? "Select YesDoc in your chat and paste the agreement link. " : ""}In supported chats, your AI can leave private notes beside the terms.</p>
         ${tourSection(host)}
       </div></section>
       ${notesSection()}${startSection(facts)}`;

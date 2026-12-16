@@ -1,19 +1,21 @@
-// Copy the example prompt and run the in-chat example on /ai.
-const copy = document.querySelector("[data-copy]");
-let copyReset = 0;
-copy?.addEventListener("click", async () => {
-  clearTimeout(copyReset);
-  const text = document.querySelector("[data-prompt]").textContent;
-  try {
-    await navigator.clipboard.writeText(text);
-    copy.textContent = "Copied";
-  } catch {
-    // No clipboard here: select the words so they can be copied by hand.
-    getSelection().selectAllChildren(document.querySelector("[data-prompt]"));
-    copy.textContent = "Selected: now copy";
-  }
-  copyReset = setTimeout(() => (copy.textContent = "Copy the prompt"), 2500);
-});
+// The connector address and the example prompt can each be copied on /ai.
+for (const copy of document.querySelectorAll("[data-copy]")) {
+  const source = copy.parentElement.querySelector("[data-copy-source]");
+  const label = copy.textContent;
+  let reset;
+  copy.hidden = false;
+  copy.addEventListener("click", async () => {
+    clearTimeout(reset);
+    try {
+      await navigator.clipboard.writeText(source.textContent);
+      copy.textContent = "Copied";
+    } catch {
+      getSelection().selectAllChildren(source);
+      copy.textContent = "Copy selection";
+    }
+    reset = setTimeout(() => (copy.textContent = label), 2500);
+  });
+}
 
 // The hero's agreement is the chat's own card in a frame. This page plays the
 // chat: it answers the card's requests and passes its tool calls to the

@@ -1218,7 +1218,7 @@ const SCRIPT = `
     } else if (here()) {
       var unticked = v.parts.filter(function (part) { return part.kind === "ack" && !part.hidden && !acks[part.id]; }).length;
       var todo = (left ? left + (left === 1 ? " question" : " questions") + " left to answer. " : "") + (unticked ? unticked + (unticked === 1 ? " statement" : " statements") + " left to tick. " : "");
-      foot.appendChild(el("span", "soft", todo || (demoMode ? "Try a sample signature. No email or payment." : "Everything is answered. You sign here, with a one-time code.")));
+      foot.appendChild(el("span", "soft", todo || (demoMode ? "Try a sample signature." : "Everything is answered. You sign here, with a one-time code.")));
       var go = el("div", "go");
       if (canOpen) go.appendChild(opener("Open the page instead", true));
       var start = el("button", "", "Sign here");

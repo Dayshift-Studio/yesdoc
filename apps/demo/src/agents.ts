@@ -28,6 +28,8 @@ function signingEvidence(demo: boolean) {
     : "An email code confirms access to an inbox. YesDoc does not independently verify identity. A remembered browser can reuse that email confirmation for up to 30 days. Each version still needs a signature.";
 }
 
+const agentFirst = "YesDoc is agent-first on both sides of an agreement. The sender drafts with their AI and approves the agreement before sharing one link. The recipient can give that same link to their own AI to compare options and get private notes on the terms. They can also review and sign in a browser without a YesDoc account.";
+
 const sendApproval = `Give the business the review link from \`propose_document\`. A proposal does not send an invitation. The business can review and press Send there. If the account still needs email confirmation, the person completes that step on the page.
 
 If \`send_document\` is available, first read back the signers' names and emails, the sender address, every CC address and the starting total with currency. Explain that each recipient can receive the signed PDF and live link, including later updates. Wait for explicit approval in this conversation.
@@ -119,7 +121,7 @@ function pasteDocument(publicUrl: string) {
 export function llmsTxt({ publicUrl, connectorUrl = publicUrl, openSend, connector, demo, pilot }: AgentFacts): string {
   return `# yesdoc
 
-> YesDoc helps contractors, photographers and other service businesses send a quote, proposal or booking agreement as one link. The client can choose options, see the total and sign without creating an account.
+> ${agentFirst}
 
 ## How it works
 
@@ -132,12 +134,13 @@ ${pilot && !demo ? `- [Pricing](${publicUrl}/pricing) covers the free pilot and 
 
 ## For agents
 
-- [How to write and send a document](${publicUrl}/agents.md): the parts, a full sample, ${openSend ? "sender confirmation and delivery status, " : ""}and how to read a document back as data.
+- ${reviewConnection(connectorUrl, connector)}
+- [Review a received link](${publicUrl}/agents.md#read-one-for-the-person-signing) in light of what the recipient has told you. Keep their context private. Only the person can sign.
+- [Draft and send an agreement](${publicUrl}/agents.md) using the parts and full sample. ${openSend ? "Check sender confirmation and delivery status. " : ""}Read the agreement back as data to see what changed.
 - [The document schema](${publicUrl}/schema/v1.json): JSON Schema 2020-12. Its permanent address is ${SCHEMA_ID}.
 - [A sample document](${publicUrl}/sample.json): a realtor's listing proposal with a package choice, an optional extra, fields and an acknowledgement.
 - [Example agreements](${publicUrl}/examples.json): whole documents to copy from, for a designer, a photographer, a contractor, a consultant, a caterer and a realtor. Each is at \`${publicUrl}/examples/<slug>.json\`.
 - [The Agent Skill](${publicUrl}/skill.md): a SKILL.md that tells an assistant when to use YesDoc and how. Save it as \`skills/yesdoc/SKILL.md\`.
-- ${reviewConnection(connectorUrl, connector)}
 ${connector ? `- Sign in where this install has accounts, or use a connector key. Use the available tools to draft and propose an agreement, revision or change order. The business reviews the proposal before sending. See [how to confirm recipients and totals](${publicUrl}/agents.md#with-the-connector).
 - [Ask a signer to confirm delivery, installation or a visit](${publicUrl}/agents.md#ask-a-signer-to-confirm-a-time) after a trusted update. Your authorized integration watches the source. YesDoc records the answer.\n` : ""}
 ${
@@ -154,6 +157,7 @@ They can [preview a sample](${publicUrl}/#try) without email or create a fiction
       : ""
   }## For people
 
+- [Use YesDoc with your AI](${publicUrl}/ai) to draft an agreement or see what a second opinion looks like on a link you received.
 - [Guides](${publicUrl}/guides): short answers on getting a quote, proposal, booking, retainer or order signed from an assistant, one per kind of business. Each guide is also markdown at the same address with \`.md\`.
 
 ## Reading a document
@@ -216,7 +220,9 @@ This site does not accept direct HTTP submissions from assistants. ${pasteDocume
 
   return `# yesdoc for agents
 
-YesDoc turns a quote, proposal or contract into one link. Anyone with the link can read the agreement, including later updates. Share it only with authorized recipients. ${signingEvidence(demo)}
+${agentFirst}
+
+Anyone with the link can read the agreement, including later updates. Share it only with authorized recipients. ${signingEvidence(demo)}
 
 ${reviewConnection(connectorUrl, connector)} If the user pasted a link to an agreement they received, [start with review](#read-one-for-the-person-signing).
 
@@ -375,18 +381,19 @@ export function robotsTxt(publicUrl: string): string {
 export function skillMd({ publicUrl, connectorUrl = publicUrl, openSend, connector, demo = false }: Pick<AgentFacts, "publicUrl" | "connectorUrl" | "openSend" | "connector"> & { demo?: boolean }): string {
   return `---
 name: yesdoc
-description: Review a pasted YesDoc agreement link and leave private notes beside the terms. Write and send an agreement someone needs to accept and sign (a quote, proposal, estimate, scope of work, booking, retainer, order or change order) as one link where the reader picks the options, fills in what is asked and signs. Use it when the user wants something "signed", "accepted", "approved by the client" or "sent for signature".${connector ? " Also use it to prepare a received PDF for the user's own signature or ask a signer to confirm delivery, installation or a visit after a supplier update." : ""}
+description: Review a pasted YesDoc link for the recipient, compare options and leave private notes beside the terms. For a sender, draft a quote, proposal, estimate, scope of work, booking, retainer, order or change order and send one link with their approval. Use it when the user wants something "signed", "accepted", "approved by the client" or "sent for signature".${connector ? " Also use it to prepare a received PDF for the user's own signature or ask a signer to confirm delivery, installation or a visit after a supplier update." : ""}
 ---
 
 # yesdoc
 
-YesDoc gives a client one link to review options and sign a specific version. Anyone with the agreement link can read it. ${signingEvidence(demo)}
+${agentFirst}
+
+Anyone with the agreement link can read it. ${signingEvidence(demo)}
 
 ## When to use it
 
-- The user needs another person to accept and sign something: a quote, proposal, estimate, scope of work, booking, retainer, order form, or a change to one already signed.
-- Above all when the other person should settle details first: which package, which extras, how many, which date. Those become choices on the page, so nobody goes back and forth by email.
-- The user pastes a YesDoc agreement link (\`${publicUrl}/d/<id>\`) or asks how a quote they received looks.${connector ? "\n- The user received a PDF and wants to place their own signature on its original pages." : ""}
+- **Review a received agreement.** The user pastes a YesDoc link (\`${publicUrl}/d/<id>\`) or asks how a quote they received looks. Check the terms against what they’ve told you. Preview choices they ask about.
+- **Draft for the sender.** The user needs a quote, proposal, estimate, scope of work, booking, retainer, order form or change order signed. Turn any decisions they leave to the recipient into choices on the agreement.${connector ? "\n- **Prepare a PDF for the user’s own signature.** Keep the original pages and let the user place their fields." : ""}
 
 Do not use it to sign for anyone. Signing is done by the person themselves, on the page or in the agreement as their chat draws it.
 

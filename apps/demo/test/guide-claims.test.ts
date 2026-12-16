@@ -18,7 +18,7 @@ test("guide pages, search results and Markdown explain consent, remembered brows
       const body = page.split("<main")[1]!;
       for (const content of [body, JSON.stringify(schema), guideMd(facts, guide)]) {
         assert.ok(!freshCodeClaim.test(content), guide.slug);
-        for (const detail of ["30 days", "Remember me", "Request a change", "withdraw", "all required signers", "anyone with the agreement link", "reviews the final terms"]) {
+        for (const detail of ["30 days", "Remember me", "Request a change", "withdraw", "all required signers", "anyone with the agreement link", "their own AI", "reviews the final terms"]) {
           assert.ok(content.includes(detail), `${guide.slug} is missing ${detail}`);
         }
       }

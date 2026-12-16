@@ -16,6 +16,18 @@ const facts = {
   sample: sampleDoc("2026-12-13"),
 };
 
+test("each public agent guide opens with both people's roles on the same agreement", () => {
+  for (const render of [llmsTxt, agentsMd, skillMd]) {
+    for (const connector of [true, false]) {
+      const intro = render({ ...facts, connector }).split("\n## ")[0]!;
+      assert.match(intro, /agent-first/i);
+      assert.match(intro, /sender.*draft.*approv/i);
+      assert.match(intro, /recipient.*same link.*own AI.*private notes/i);
+      assert.match(intro, /sign.*browser.*without a YesDoc account/i);
+    }
+  }
+});
+
 test("a buyer can check the offer, payment handling and signing evidence before the integration instructions", () => {
   const intro = llmsTxt(facts).split("## For agents")[0]!;
   assert.match(intro, /free pilot/i);

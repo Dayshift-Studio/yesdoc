@@ -1,8 +1,13 @@
-# YesDoc for service businesses
+# YesDoc · Agent-first agreements for both sides
 
-[YesDoc](https://yesdoc.app/) gives a business and its client one link to agree on the work and price, sign and approve later changes. A contractor can quote extras, a photographer can offer packages and a designer can get a change in scope signed.
+With [YesDoc](https://yesdoc.app/), each person can bring their own AI to the same agreement.
 
-[Try a sample quote](https://yesdoc.app/contractors#try) · [Join the free pilot](https://yesdoc.app/pilot) · [See pricing](https://yesdoc.app/pricing)
+- **Sending an agreement?** Describe the deal to your agent. It drafts the terms and shows how the price changes with each choice. Check the total and recipients before you give your agent the go-ahead to send the link.
+- **Received a link?** Paste it into your connected chat and ask “How does this look?” Your agent can compare the offer with others you’ve shared, flag terms that matter to you and help draft a question. You decide what to share and sign for yourself.
+
+In supported chats, the agreement opens with your agent’s private notes beside the terms. You can also review and sign in a browser without an AI or a YesDoc account. Uploaded PDFs use the browser signing page.
+
+[Connect your agent](https://yesdoc.app/ai) · [Try the client view](https://yesdoc.app/ai#client-example) · [Join the free pilot](https://yesdoc.app/pilot) · [See pricing](https://yesdoc.app/pricing)
 
 ## What you can do in the free pilot
 
@@ -20,9 +25,13 @@
 
 You can [download job records and monthly bookkeeping exports](bookkeeping-exports.md).
 
-### Example · A fence quote with one extra
+## Example · A fence quote with one extra
 
-In the [interactive example](https://yesdoc.app/contractors#try), choose **Preview contract**. Keep cedar selected, open **Compare quotes** and choose **Request a 48-inch gate**. The revised quote is $5,050.
+Dale asks his agent to quote Erin for a fence in pine or cedar, with an extra charge for a gate. Erin shares the link with her agent and asks, “How does Dale’s quote look?”
+
+Erin previously told her agent that her mower needs 42 inches of clearance. It flags the 36-inch gate in a private note. Erin can ask Dale for a wider gate without sharing the rest of her conversation.
+
+In the [interactive example](https://yesdoc.app/contractors#try), keep cedar selected. Open **Client’s AI notes** if the panel is closed, then choose **Request a 48-inch gate**. Dale’s revised quote comes to $5,050.
 
 | What happened | Agreed price | Paid | Balance |
 | --- | ---: | ---: | ---: |
@@ -31,13 +40,13 @@ In the [interactive example](https://yesdoc.app/contractors#try), choose **Previ
 | Contractor proposes $500 for shed removal | $5,050.00 | $1,262.50 | $3,787.50 |
 | All required signers approve shed removal | $5,550.00 | $1,262.50 | $4,287.50 |
 
-The example simulates signing and payment without sending messages or creating a real agreement. The [sample PDF](https://yesdoc.app/static/sample.pdf) shows the original 36-inch gate. You can [check its seal](https://yesdoc.app/check?sample=1) without signing up.
+The [sample PDF](https://yesdoc.app/static/sample.pdf) shows the original 36-inch gate. You can [check its seal](https://yesdoc.app/check?sample=1) without signing up.
 
-## Before you send
+## Before you share
 
 - **Access.** Anyone with the agreement link can read the terms, signed versions and payment details. Check recipients, including anyone copied. Keep bank and card details out of payment references and notes. See [privacy](https://yesdoc.app/privacy) and [support](https://yesdoc.app/support).
 - **Evidence.** An email code confirms inbox access. YesDoc does not independently verify identity. A PDF seal lets you check for changes to the file. See [how signing works](https://yesdoc.app/trust) for the current certificate and what the record proves.
-- **Optional assistants.** A connected assistant can help prepare a draft or compare options. The signer makes the signing decision. See [assistant access and private notes](../README.md#the-readers-own-assistant).
+- **Private notes and shared questions.** Private notes stay off the shared agreement and signed PDF. Keep your [notes link](../README.md#the-readers-own-assistant) private. Anyone with it can read the notes. If you approve a question for your agent to send, anyone with the agreement link can read the question and reply.
 
 ## Pilot and pricing
 

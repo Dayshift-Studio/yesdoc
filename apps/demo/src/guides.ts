@@ -71,7 +71,7 @@ function shared({ publicUrl, connectorUrl = publicUrl, openSend, connector, demo
         "Start with a sample or create a draft. Review the terms and recipients, then send it.",
       ];
   steps.push(
-    `Your ${reader} opens one link and makes their choices. Each signer reviews the final terms, agrees and signs.`,
+    `Your ${reader} can ask their own AI to compare options and flag terms that matter to them. Each signer makes their choices, reviews the final terms and signs personally.`,
     "Once everyone signs, both sides can download a sealed PDF. Change orders, invoices and receipts stay on the same link.",
   );
   const faq = [
@@ -95,7 +95,7 @@ function shared({ publicUrl, connectorUrl = publicUrl, openSend, connector, demo
     },
     {
       q: "Which assistants does this work with?",
-      a: `Any assistant that can read a web page and make a web request, by following ${publicUrl}/llms.txt.${connector ? ` Assistants that take connectors, such as Claude and ChatGPT, can also connect to ${connectorUrl}/mcp and show the agreement in the chat before you send it.` : ""}`,
+      a: `Assistants that can read a web page and make web requests can follow ${publicUrl}/llms.txt.${connector ? ` In a supported chat, connect YesDoc at ${connectorUrl}/mcp to draft agreements you send or review ones you receive. Your own AI can leave private notes beside the terms.` : ""}`,
     },
     {
       q: "Does the assistant send things on its own?",
@@ -123,8 +123,8 @@ export function guides(facts: SiteFacts, examples: Example[]): Guide[] {
   const general: Guide = {
     slug: "send-for-signature-from-chatgpt-or-claude",
     title: "How to send an agreement for signature from ChatGPT or Claude",
-    answer: `Ask your assistant to draft the agreement with YesDoc. Your client gets one link to choose options, review the terms and sign. ${openSend ? "You need no account to send your first one." : "Sign in to send."}`,
-    summary: "Draft a quote, proposal or booking in chat and send your client one link to sign.",
+    answer: `Ask your AI to draft the agreement with YesDoc. Send one link so your client can review it with their own AI, choose options and sign. ${openSend ? "You need no account to send your first one." : "Sign in to send."}`,
+    summary: "Draft in your chat and see how your client can review the same agreement in theirs.",
     prompt: openSend ? `Read ${publicUrl}/llms.txt, then draft a proposal for my client with YesDoc. ${review}` : undefined,
     asks: [
       "Pick one of several packages, and see the total follow the pick.",
@@ -273,7 +273,7 @@ ${guide.faq.map(({ q, a }) => html`<h3>${q}</h3><p>${a}</p>`)}
 
 export function guidesIndex(facts: SiteFacts, list: Guide[]): string {
   const { publicUrl } = facts;
-  const description = "Short answers on getting quotes, proposals, bookings and other agreements signed from the assistant you already use.";
+  const description = "Use your AI to draft an agreement or review one you’ve received. See what each side can do with the same link.";
   return shell(facts, {
     path: "/guides",
     title: "Guides",

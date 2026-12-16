@@ -73,10 +73,13 @@ test("help and signing evidence explain real signer choices and recovery", () =>
   assert.doesNotMatch(supportPage({ ...facts, connector: false }, {}), /<code>https:\/\/yesdoc.app\/mcp<\/code>/);
 });
 
-test("a shared link and the live demo tell the same sender-to-client story", () => {
+test("the homepage and link preview introduce each person's AI before the sample", () => {
   const home = sitePage(facts);
-  assert.ok(home.includes("Describe the job. Send one link."));
-  assert.ok(home.includes("Your client can choose options, sign") && home.includes("approve changes"));
+  const lead = home.match(/<h1>From a sentence<br>to a signed contract\.<\/h1>\s*<p class="lead">([^<]+)<\/p>/)?.[1] ?? "";
+  assert.ok(lead.includes("Draft with your AI") && lead.includes("one link"));
+  assert.ok(lead.includes("their own AI") && lead.includes("before signing"));
+  assert.ok(home.includes(`property="og:description" content="${lead}`));
+  assert.ok(home.match(/<div class="promptFoot">([\s\S]+?)<\/div>/)?.[1]?.includes('href="/ai"'));
   assert.ok(home.includes("Request a 48-inch gate"));
   assert.ok(home.includes("Loading sample agreement") && home.includes("Try again"));
   const bytes = readFileSync(new URL("../public/og.png", import.meta.url));
@@ -85,6 +88,19 @@ test("a shared link and the live demo tell the same sender-to-client story", () 
   for (const page of [home, sitePage(facts, "/pricing"), supportPage(facts, {})]) {
     assert.ok(page.includes(`property="og:image" content="https://yesdoc.app/static/og.png?v=${version}"`));
     assert.ok(page.includes('property="og:image:alt"') && page.includes('name="twitter:card" content="summary_large_image"'));
+  }
+});
+
+test("examples show the client's own AI review and keep the demo controls concise", () => {
+  for (const path of ["/", "/contractors", "/agencies", "/photographers", "/ai"]) {
+    const page = sitePage(facts, path);
+    assert.ok(!/No emails are sent|No messages or payments|simulates signing/i.test(page), path);
+    if (path === "/ai") {
+      assert.ok(page.includes("How does it look?") && page.includes("private notes") && page.includes("/mcp"));
+    } else {
+      assert.ok(page.includes("AI notes") && page.includes('data-do="restart"'));
+      assert.ok(page.includes('href="/ai#client-example"') && page.includes("in a browser"));
+    }
   }
 });
 

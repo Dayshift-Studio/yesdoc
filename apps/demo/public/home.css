@@ -57,7 +57,8 @@ h1{font:705 min(5.55vw,79px)/1.04 Display;letter-spacing:-.051em}
 }
 @media(prefers-reduced-motion:reduce){.requests p{transition:none}}
 .promptFoot{margin-top:22px;gap:12px}
-.light{color:#71736d;gap:8px;font-size:14px}
+.light{color:#575648;gap:8px;font-size:14px;font-weight:580;padding:10px 0;text-decoration:underline;text-underline-offset:4px;text-decoration-color:#bbbcb4}
+.light:is(:hover,:focus-visible){color:var(--ink);text-decoration-color:currentColor}
 .flight{width:220px;height:94px;display:block;margin:0 auto 14px;overflow:visible}
 body main{display:block}
 .opening{display:grid;min-height:clamp(580px,86svh,920px);align-items:center}
@@ -185,6 +186,9 @@ h1{font-size:10.5vw}
 }
 @media(max-width:370px){
 .promptFoot .light{font-size:12px}
+.promptFoot .hintBtn svg{display:none}
+.promptFoot .hintBtn{font-size:12px}
+.promptFoot{gap:6px}
 .brand,.sample{font-size:12px}
 .ending .action,.promptFoot .action{padding:11px}
 }

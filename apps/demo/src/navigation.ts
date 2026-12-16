@@ -20,8 +20,8 @@ export function shareImage(origin: string) {
 }
 
 const product = [
+  ["/ai", "Use your AI assistant", "Draft or review an agreement in chat"],
   ["/#try", "Interactive demo", "Try a contract as the client"],
-  ["/ai", "Use your AI assistant", "Draft in chat and compare quotes"],
   ["/pdf", "Sign an existing PDF", "Keep the layout of your own forms"],
   ["/trust", "Signing and verification", "See what each side keeps"],
 ] as const;

@@ -24,7 +24,10 @@ const fingerprint = createHash("sha256").update(sample).digest("hex");
 const checks = [
   ["/health", (text) => text.trim() === "ok"],
   ["/", (text) => text.includes("Preview contract") && text.includes('id="widget-data"') && text.includes("Demo mode.") === demo &&
-    text.includes("Describe the job. Send one link.") && text.includes("Request a 48-inch gate") && text.includes(imagePath)],
+    text.includes("Draft with your AI") && text.includes("their own AI before signing") && !text.includes("No emails are sent") &&
+    text.includes("Request a 48-inch gate") && text.includes(imagePath)],
+  ["/ai", (text) => text.includes('id="client-example"') && text.includes("private notes beside the terms") &&
+    text.includes('data-src="/tour/card"') && !text.includes("No messages or payments")],
   ["/pricing", (text) => text.includes("Clients sign for free") && text.includes("Planned monthly prices") &&
     (demo || (text.includes("Free during the pilot") && text.includes('href="/pilot?plan=solo"') && text.includes('href="/pilot?plan=business"')))],
   ["/llms.txt", (text, headers) => headers.get("content-type")?.startsWith("text/plain") &&

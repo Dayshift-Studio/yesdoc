@@ -1275,6 +1275,19 @@ test("visitors can reach examples and compare plans from the desktop and phone m
     await page.goto(base + "/pricing");
     await page.goto(base + "/#agents");
     await page.waitForURL(base + "/developers");
+    await page.goto(base);
+    await page.locator(".promptFoot").getByRole("link", { name: "Use your AI" }).click();
+    await page.waitForURL(base + "/ai");
+    // Keep the system clipboard untouched in browser tests.
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: async (text: string) => { document.body.dataset.copied = text; } },
+      });
+    });
+    await page.getByRole("button", { name: "Copy address" }).click();
+    assert.equal(await page.locator("body").getAttribute("data-copied"), base + "/mcp");
+    await page.getByRole("link", { name: "Try the client view" }).click();
+    await page.locator("#client-example iframe").waitFor({ state: "visible" });
     await page.close();
   }
 });
@@ -1303,7 +1316,8 @@ test("the client requests a wider gate and signs Dale’s revised terms on the s
       await card.getByRole("button", { name: "Sign here" }).click();
       await card.getByRole("button", { name: "Change my answers" }).click();
     }
-    await page.getByRole("button", { name: "Compare quotes" }).click();
+    assert.equal(await card.getByText(/No email or payment/).count(), 0);
+    await page.getByRole("button", { name: "Client’s AI notes" }).click();
     await page.getByText(/mower needs 42 inches/).waitFor();
     await page.getByRole("button", { name: "Request a 48-inch gate" }).click();
     await card.getByText(/Waiting for Dale/).waitFor();
