@@ -73,11 +73,11 @@ test("help and signing evidence explain real signer choices and recovery", () =>
   assert.doesNotMatch(supportPage({ ...facts, connector: false }, {}), /<code>https:\/\/yesdoc.app\/mcp<\/code>/);
 });
 
-test("the homepage and link preview introduce each person's AI before the sample", () => {
+test("the homepage and link preview explain drafting and signing before the sample", () => {
   const home = sitePage(facts);
-  const lead = home.match(/<h1>Your AI drafts it\.<br>Their AI checks it\.<\/h1>\s*<p class="lead">([^<]+)<\/p>/)?.[1] ?? "";
-  assert.ok(lead.includes("Draft with your AI") && lead.includes("one link"));
-  assert.ok(lead.includes("their own AI") && lead.includes("before signing"));
+  const lead = home.match(/<h1>From a sentence<br>to a signed agreement\.<\/h1>\s*<p class="lead">([^<]+)<\/p>/)?.[1] ?? "";
+  assert.equal(lead, "Tell your AI what you have in mind. Send one link. Anyone can review, ask questions and sign.");
+  assert.ok(home.includes('property="og:title" content="From a sentence to a signed agreement · YesDoc"'));
   assert.ok(home.includes(`property="og:description" content="${lead}`));
   assert.ok(home.match(/<div class="promptFoot">([\s\S]+?)<\/div>/)?.[1]?.includes('href="/ai"'));
   assert.ok(home.includes("Request a 48-inch gate"));

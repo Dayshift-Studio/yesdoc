@@ -1075,8 +1075,8 @@ test("an agent finds what this install is, the schema at its address, and a samp
   for (const kind of ["schedule", "ladder", "term"]) assert.match(agentsText, new RegExp(`\\| \`${kind}\` \\|`));
 
   // The hero is the chat's own card, run against a sample with nothing kept.
-  assert.match(front, /Your AI drafts it\.<br>Their AI checks it\./);
-  assert.match(front, /Got a YesDoc link\?<\/strong> <a href="\/ai#client-example">Paste it into your AI<\/a>/);
+  assert.match(front, /From a sentence<br>to a signed agreement\./);
+  assert.match(front, /Got a YesDoc link\?<\/strong> <a href="\/ai#client-example">Paste it into your AI<\/a>\.<\/p>/);
   assert.match(front, /sandbox="allow-scripts"/);
   const demo = await get("/tour/example");
   assert.match(demo.headers.get("content-security-policy")!, /sandbox allow-scripts/);

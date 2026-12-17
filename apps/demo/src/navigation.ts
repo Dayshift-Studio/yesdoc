@@ -96,7 +96,7 @@ const footerGroups = [
 export function siteFooter(signedIn = false) {
   return html`<footer class="siteFooter">
     <div class="footerGrid">
-      <div class="footerBrand">${logo}<p>From a sentence to a signed contract.</p></div>
+      <div class="footerBrand">${logo}<p>From a sentence to a signed agreement.</p></div>
       <nav aria-label="Footer">${footerGroups.map(
         ([label, links]) => html`<div><strong>${label}</strong>${links.map(([path, title]) => html`<a href="${path}">${signedIn && path === "/business" ? "Agreements" : title}</a>`)}</div>`,
       )}

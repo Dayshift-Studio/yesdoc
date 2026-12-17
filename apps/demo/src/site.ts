@@ -199,8 +199,8 @@ function startSection({ publicUrl, openSend, demo }: SiteFacts): Html {
 
 const pages = {
   "/": [
-    "Agreements with AI on both sides",
-    "Draft with your AI and send one link. Whoever receives it can check it with their own AI before signing.",
+    "From a sentence to a signed agreement",
+    "Tell your AI what you have in mind. Send one link. Anyone can review, ask questions and sign.",
     0,
   ],
   "/pricing": ["Pricing", "Compare proposed Free, Solo and Business plans for sending agreements. Clients sign for free.", 0],
@@ -360,7 +360,7 @@ function mainPage(facts: SiteFacts, path: string, heading: Html, lead: string, f
    <svg class="flight" viewBox="0 0 220 94" fill="none" aria-hidden="true"><path d="M-24 60C17 100 94 78 88 51 82 27 46 50 66 71S128 65 153 42" stroke="#7e8079" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="5 6"/><g stroke="#181918" stroke-linejoin="round" stroke-width="2"><path d="M124 26 213 4 175 72l-15-22-13 10 3-20Z" fill="#ffe256"/><path d="M150 40 213 4l-53 46-13 10Z" fill="#fff5be"/><path d="m147 60 10-15 3 5Z" fill="#1e1f1b"/></g></svg>
    <h1>${heading}</h1>
    <p class="lead">${lead}</p>
-   <p class="gotLink"><strong>Got a YesDoc link?</strong> <a href="/ai#client-example">Paste it into your AI</a> and ask “How does this look?”</p>
+   <p class="gotLink"><strong>Got a YesDoc link?</strong> <a href="/ai#client-example">Paste it into your AI</a>.</p>
    <div class="composer" data-demo>
      <div class="examples" role="group" aria-label="Open a sample contract">
        ${sample.cases.map((item, i) => html`<button data-example="${i}" aria-pressed="${String(i === first)}">${item.label}</button>`)}
@@ -396,7 +396,7 @@ function mainPage(facts: SiteFacts, path: string, heading: Html, lead: string, f
    <div class="split">
      <div class="intro">
        <h2 class="promise" id="benefit">Less back and forth.<br>More <span class="under">yes.<svg viewBox="0 0 335 22" preserveAspectRatio="none" aria-hidden="true"><path fill="#ffdf42" d="M4 12Q124 -6 309 5L332 10Q338 12 331 14Q176 9 6 21L0 20Z"/></svg></span></h2>
-       <p class="lead">Whoever you send it to can ask their AI “How does this look?” before they choose an option, see the total and sign.</p>
+       <p class="lead">Whoever receives the link can review the terms with their AI, choose an option, see the total and sign.</p>
        <p class="note">Record the deposit you received. If the work changes, get the new price signed on the same link. Both sides keep a sealed PDF of every signed version.</p>
        <div class="proofLinks">
          <a href="${SAMPLE_PDF_URL}" target="_blank" rel="noopener">View signed sample <span>(PDF)</span>
@@ -436,7 +436,7 @@ export function sitePage(facts: SiteFacts, path = "/", signup?: PilotScreen): st
   const detail = ["/ai", "/pdf", "/developers"].includes(path);
   const pricing = path === "/pricing";
   const script = path === "/ai" ? "site.js" : detail || pricing || signup ? null : "home.js";
-  const heading = path === "/" ? html`Your AI drafts it.<br>Their AI checks it.` : html`${title}`;
+  const heading = path === "/" ? html`From a sentence<br>to a signed agreement.` : html`${title}`;
   const description = path === "/pdf" && facts.selfSign ? "Sign a PDF yourself and download a copy, or mark fields and send it for signature. Keep the original layout." : pricing && facts.pilot
     ? "Join the free pilot to send agreements and track deposits. Compare proposed monthly plans in Canadian dollars. No card or automatic charges."
     : pricing || signup ? lead : lead + " Both sides keep a sealed PDF.";

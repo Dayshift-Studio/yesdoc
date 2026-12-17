@@ -180,6 +180,8 @@ h1{font-size:10.5vw}
 .story .lead,.chat .lead{max-width:22em}
 .approval{flex-direction:column;align-items:stretch;gap:12px}
 .chat h1{font-size:9.65vw}
+.opening:not([data-fixed]) .chat h1{font-size:9vw}
+.gotLink a{white-space:nowrap}
 .client h2.promise{font-size:9vw}
 .opening{min-height:max(570px,83svh)}
 .chat.center{padding:12px 0 54px}

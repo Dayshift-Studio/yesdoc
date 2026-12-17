@@ -24,7 +24,7 @@ const fingerprint = createHash("sha256").update(sample).digest("hex");
 const checks = [
   ["/health", (text) => text.trim() === "ok"],
   ["/", (text) => text.includes("Preview contract") && text.includes('id="widget-data"') && text.includes("Demo mode.") === demo &&
-    text.includes("Draft with your AI") && text.includes("their own AI before signing") && !text.includes("No emails are sent") &&
+    text.includes('<a class="light" href="/ai">') && text.includes('href="/ai#client-example"') && !text.includes("No emails are sent") &&
     text.includes("Got a YesDoc link?") &&
     text.includes("Request a 48-inch gate") && text.includes(imagePath)],
   ["/ai", (text) => text.includes('id="client-example"') && text.includes("private notes beside the terms") &&
