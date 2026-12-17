@@ -353,6 +353,32 @@ function pricingPage({ pilot, demo }: SiteFacts) {
   </section>`;
 }
 
+function storyChat(example: ReturnType<typeof homeExamples>["cases"][number], role: "sender" | "recipient") {
+  const sender = role === "sender";
+  const name = (sender ? example.sender : example.signer).split(" ")[0]!;
+  return html`<article class="chatSide ${role}">
+    <header>
+      <span class="chatAvatar" aria-hidden="true">${name[0]}</span>
+      <h3>${name}’s chat</h3>
+      <span>${sender ? "Sender" : "Recipient"}</span>
+    </header>
+    <div class="chatBody">
+      ${sender ? html`<p class="chatAsk">${example.request}</p>` : html`<button type="button" class="chatAsk" aria-label="Open sample agreement">https://yesdoc.app/d/7Qm9…</button>`}
+      <div class="chatAnswer">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M10 5c.5 6 2 7.5 8 8-6 .5-7.5 2-8 8-.5-6-2-7.5-8-8 6-.5 7.5-2 8-8ZM19 2v6M16 5h6"/></svg>
+        <p>${sender ? example.reply : example.review}</p>
+      </div>
+      <div class="chatDocument" hidden></div>
+      ${sender ? "" : html`<div class="chatActions">
+        <button type="button" class="storyGate" hidden>Try a 48-inch gate</button>
+        <button type="button" class="storyReview action" hidden><span>Review &amp; sign</span> ${arrow}</button>
+        <button type="button" class="action" data-do="show-change" hidden><span>View change order</span> ${arrow}</button>
+      </div>`}
+
+    </div>
+  </article>`;
+}
+
 function mainPage(facts: SiteFacts, path: string, heading: Html, lead: string, first: number): Html {
   const sample = homeExamples();
   return html`
@@ -392,22 +418,25 @@ function mainPage(facts: SiteFacts, path: string, heading: Html, lead: string, f
      </div>
    </div>
  </section></div>
- <section class="client" id="after" aria-labelledby="benefit">
-   <div class="split">
-     <div class="intro">
-       <h2 class="promise" id="benefit">Less back and forth.<br>More <span class="under">yes.<svg viewBox="0 0 335 22" preserveAspectRatio="none" aria-hidden="true"><path fill="#ffdf42" d="M4 12Q124 -6 309 5L332 10Q338 12 331 14Q176 9 6 21L0 20Z"/></svg></span></h2>
-       <p class="lead">Whoever receives the link can review the terms with their AI, choose an option, see the total and sign.</p>
-       <p class="note">Record the deposit you received. If the work changes, get the new price signed on the same link. Both sides keep a sealed PDF of every signed version.</p>
+ <section class="conversation" id="after" aria-labelledby="benefit">
+   <h2 id="benefit">One agreement. <span class="under">Two chats.<svg viewBox="0 0 335 22" preserveAspectRatio="none" aria-hidden="true"><path fill="#ffdf42" d="M4 12Q124 -6 309 5L332 10Q338 12 331 14Q176 9 6 21L0 20Z"/></svg></span></h2>
+   <p class="lead">You share the agreement. Your conversations stay private.</p>
+   <div class="storySteps" role="group" aria-label="Stage of the sample agreement" hidden>
+     <button type="button" aria-pressed="true" data-stage="review">Before signing</button>
+     <button type="button" aria-pressed="false" data-stage="change">After signing</button>
+   </div>
+   <div class="chats">
+     ${storyChat(sample.cases[first]!, "sender")}
+     <span class="chatLink" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"><path d="m9 15 6-6m-5 0 3-3a4 4 0 1 1 5 5l-3 3m-6-4-3 3a4 4 0 1 0 5 5l3-3"/></svg></span>
+     ${storyChat(sample.cases[first]!, "recipient")}
+   </div>
+   <div class="storyProof">
+     <p>Both sides keep a sealed PDF of every signed version.</p>
        <div class="proofLinks">
          <a href="${SAMPLE_PDF_URL}" target="_blank" rel="noopener">View signed sample <span>(PDF)</span>
            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m3 13 10-10M4 3h9v9"/></svg></a>
          <a href="/check?sample=1">Check its seal ${arrow}</a>
        </div>
-     </div>
-     <div class="desk">
-       <img src="${asset("storycloseplatesmall.webp")}" alt="" width="1200" height="675" loading="lazy" decoding="async">
-       <article class="changeDemo" aria-label="Example of a later change"><h3>What happens when the deal changes?</h3><p>You propose a new price. They review and sign the change order.</p></article>
-     </div>
    </div>
  </section>
  ${waysToStart()}

@@ -1055,7 +1055,7 @@ test("an agent finds what this install is, the schema at its address, and a samp
 
   // The front page says what yesdoc is, serves its own files, and offers only what this install does.
   const front = await (await get("/")).text();
-  assert.match(front, /Less back and forth\.<br>More <span class="under">yes\./);
+  assert.match(front, /One agreement\. <span class="under">Two chats\./);
   assert.match(front, /data-demo/);
   assert.doesNotMatch(front, /\/api\/send|Copy the prompt/);
   assert.doesNotMatch(front, /href="\/try\b|id="agent-signing"/);

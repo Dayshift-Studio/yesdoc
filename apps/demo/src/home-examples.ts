@@ -31,6 +31,8 @@ const cases = [
     company: "Dale’s Decks & Fences",
     sender: "Dale Kostiuk",
     job: "contractor",
+    reply: "Here’s the quote for Erin. She can pick the wood and add a gate before she signs.",
+    review: "Dale’s quote includes removal of the old fence. The 36-inch gate is too narrow for your 42-inch mower. I’d ask for 48 inches.",
     stage: "#183d34",
     accent: "#226454",
     mark: fenceMark.map(stroke => "M" + stroke.map(point => point.join(" ")).join(" ")),
@@ -65,6 +67,8 @@ const cases = [
     company: "Nikki Tran Design",
     sender: "Nikki Tran",
     job: "designer",
+    reply: "Pat can choose the size of the site and add copywriting separately.",
+    review: "You change the menu every Friday. Only the five-page option says you can edit it yourself.",
     stage: "#3a2b55",
     accent: "#624495",
     mark: [
@@ -107,6 +111,8 @@ const cases = [
     company: "Photos by Jacquie",
     sender: "Jacquie Roy",
     job: "photographer",
+    reply: "I’ve made the second photographer optional on either package.",
+    review: "Your first dance is at 8:30. Jacquie’s eight-hour package covers it. The four-hour option ends after portraits.",
     stage: "#1c2233",
     accent: "#2a3fd1",
     mark: [
@@ -142,6 +148,8 @@ const cases = [
     company: "Northgate Realty",
     sender: "Chris Delaney",
     job: "realtor",
+    reply: "I’ve separated the two listing packages and made the drone footage optional.",
+    review: "You owe the fee as soon as the listing goes live, even if the house never sells. Either side can end the listing with 14 days’ written notice.",
     stage: "#3b2a20",
     accent: "#9a4f24",
     mark: [

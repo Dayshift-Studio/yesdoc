@@ -1179,6 +1179,24 @@ test("the homepage contract stays local, with a paid receipt and a separate chan
     page.on("console", (msg: any) => { if (msg.type() === "error") issues.push(msg.text()); });
     await page.goto(base);
     const card = page.frameLocator("#inline iframe");
+    const chats = page.locator(".chats");
+    const recipient = chats.locator(".recipient");
+    assert.doesNotMatch(await chats.locator(".sender").innerText(), /mower/);
+    const pastedLink = await recipient.locator(".chatAsk").innerText();
+    assert.match(pastedLink, /^https:\/\/yesdoc\.app\/d\/\S+$/);
+    await recipient.locator(".chatAnswer").getByText(/42-inch mower/).waitFor();
+    await recipient.getByLabel(/Matching gate/).check();
+    await recipient.getByText("$4,950", { exact: true }).waitFor();
+    await recipient.getByRole("button", { name: "Try a 48-inch gate" }).click();
+    await recipient.getByText("$5,050", { exact: true }).waitFor();
+    await recipient.getByText("$1,262.50").waitFor();
+    await page.getByRole("button", { name: "After signing" }).click();
+    await recipient.getByText("$4,287.50").waitFor();
+    assert.equal(await recipient.locator(".chatAsk").innerText(), pastedLink);
+    await page.getByRole("button", { name: "Before signing" }).click();
+    await recipient.getByRole("button", { name: width === 390 ? "Open sample agreement" : "Review & sign" }).click();
+    await card.getByText("$5,050.00").first().waitFor();
+    assert.ok(await card.getByLabel(/48 inches/).isChecked());
     for (const [name, title] of [["Real estate", "Listing proposal"], ["Photography", "Wedding photography"], ["Web design", "Website proposal"], ["Home repair", "Backyard fence replacement"]] as const) {
       await page.getByRole("button", { name, exact: true }).click();
       await card.getByText(title, { exact: false }).first().waitFor();
@@ -1193,6 +1211,7 @@ test("the homepage contract stays local, with a paid receipt and a separate chan
       await card.getByText("✓ Paid").waitFor();
       await page.getByRole("button", {name:"See Dale’s update"}).click();
     } else {
+      await page.getByRole("button", { name: "After signing" }).click();
       await page.getByRole("button", { name: "View change order" }).click();
     }
     await card.getByText("✓ Paid").waitFor();
@@ -1211,6 +1230,7 @@ test("the homepage contract stays local, with a paid receipt and a separate chan
     await page.getByRole("button", { name: "Start over" }).click();
     assert.ok(await own.isHidden());
     await card.getByText("Matching gate", { exact: false }).first().waitFor();
+    await page.getByRole("button", { name: "After signing" }).click();
     await page.getByRole("button", { name: "View change order" }).click();
     await card.getByRole("button", { name: "Keep original" }).click();
     await card.getByText(/Original terms kept/).waitFor();

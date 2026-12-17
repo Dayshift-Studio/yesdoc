@@ -21,7 +21,6 @@ const icon = (name, size = 18) =>
   }[name] +
   '"/></svg>';
 const cash = (n) => "$" + n.toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(n) ? 0 : 2 });
-const action = (key, text, dark = true) => '<button data-do="' + key + '" class="action ' + (dark ? "dark" : "") + '">' + text + "</button>";
 // All interpolated example strings originate in the bundled fictional fixtures.
 // The frame gets no account credentials or real signing or payment tools.
 const sample = JSON.parse($("#widget-data").textContent);
@@ -69,7 +68,7 @@ function mountCard() {
     rotation.innerHTML = icon(rotating ? "pause" : "play", 16);
     if (rotating && !expanded && !document.hidden && !hovering) {
       timer = setTimeout(() => {
-        if (panel.getBoundingClientRect().top >= 0 && !panel.contains(document.activeElement)) selectExample((index + 1) % sample.cases.length);
+        if (panel.getBoundingClientRect().top >= 0 && $("#benefit").getBoundingClientRect().bottom >= innerHeight && !panel.contains(document.activeElement)) selectExample((index + 1) % sample.cases.length);
         schedule();
       }, 8000);
     }
@@ -85,6 +84,7 @@ function mountCard() {
     tourEnd.hidden = true;
     showOriginal = false;
     phase = "review";
+    later = false;
     gate = "standard";
     signing = false;
     notesWanted = wide.matches;
@@ -230,24 +230,26 @@ function mountCard() {
   function requestGate() {
     if (!loaded || signing || phase !== "review" || gate !== "standard" || example.slug !== "fence") return;
     gate = "requested";
-    $("[data-do=show-change]").disabled = true;
+    renderChats();
     if (!wide.matches) closeNotes();
     else syncNotes();
     pushView();
     continueLater();
   }
   listen(gateAsk, "click", requestGate);
+  function applyWiderGate() {
+    gate = "wide";
+    current = example.choices[current.view.answers.group.Scope + "1wide"];
+    $(".observations p:last-child").textContent = "The revised 48-inch gate clears your 42-inch mower.";
+    syncNotes();
+    changeExample();
+    if (loaded) pushView();
+  }
   function continueLater() {
     stopUpdates();
     if (!expanded || document.hidden) return;
     if (phase === "review" && gate === "requested") {
-      delayedUpdate = setTimeout(() => {
-        gate = "wide";
-        current = example.choices[current.view.answers.group.Scope + "1wide"];
-        $(".observations p:last-child").textContent = "The revised 48-inch gate clears your 42-inch mower.";
-        changeExample();
-        pushView();
-      }, 1450);
+      delayedUpdate = setTimeout(applyWiderGate, 1450);
       return;
     }
     const next = { signed: "paid", accepted: "complete" }[phase];
@@ -266,22 +268,121 @@ function mountCard() {
       }),
     };
   }
+  const chats = $(".chats");
+  const steps = $(".storySteps");
+  const stageButtons = steps.querySelectorAll("button");
+  const senderDoc = $(".sender .chatDocument");
+  const recipientDoc = $(".recipient .chatDocument");
+  const reviewAction = $(".storyReview");
+  const changeAction = $("[data-do=show-change]");
+  const gateAction = $(".storyGate");
+  let later = false;
+  steps.hidden = false;
+  listen($(".conversation"), "focusin", () => {
+    rotating = false;
+    schedule();
+  });
+  for (const button of stageButtons) {
+    listen(button, "click", () => {
+      later = button.dataset.stage === "change";
+      renderChats();
+    });
+  }
+  function chatSide(side, person, answer, message) {
+    const chat = chats.querySelector("." + side);
+    chat.querySelector(".chatAvatar").textContent = person[0];
+    chat.querySelector("h3").textContent = person + "’s chat";
+    if (side === "sender") chat.querySelector(".chatAsk").textContent = message;
+    chat.querySelector(".chatAnswer p").textContent = answer;
+  }
+  function renderChats() {
+    const { sender, signer, title, pct, price, change, deadline, slug } = example;
+    const from = sender.split(" ")[0], to = signer.split(" ")[0];
+    const { amount, deposit, revised, remaining } = current;
+    const done = phase === "complete", kept = phase === "declined";
+    const locked = phase !== "review" || signing || gate === "requested";
+    const wider = gate === "wide";
+    const lines = current.view.parts.find(p => p.kind === "lines").items;
+    const terms = current.view.parts.find(p => p.kind === "notice").text;
+    const row = (label, value) => '<div class="chatRow"><span>' + label + '</span><b>' + value + '</b></div>';
+    const heading = (label) => '<div class="chatBrand">YesDoc<span>.</span><small>' + label + '</small></div>';
+    for (const button of stageButtons) button.setAttribute("aria-pressed", String(later === (button.dataset.stage === "change")));
+    senderDoc.hidden = recipientDoc.hidden = false;
+    reviewAction.hidden = later;
+    changeAction.hidden = !later;
+    changeAction.disabled = signing || gate === "requested";
+    changeAction.querySelector("span").textContent = done || kept ? "View agreement" : "View change order";
+    gateAction.hidden = later || slug !== "fence" || wider || locked;
+    reviewAction.querySelector("span").textContent = phase === "review" ? "Review & sign" : "View signed agreement";
+    if (later) {
+      chatSide("sender", from, "I’ve kept the " + money(deposit) + " deposit on the agreement. The new price needs both signatures.",
+        "Add " + example.extra + " for " + money(price) + ". Keep the deposit we already received.");
+      chatSide("recipient", to,
+        kept ? "You kept the original terms. The balance is still " + money(amount - deposit) + "." :
+          (done ? "You both approved " : "The only addition is ") + example.extra + ". Your deposit still counts.");
+      senderDoc.innerHTML = heading("Change order") + '<h4>' + title + '</h4>' +
+        row("Signed total", money(amount)) + row(change, "+ " + money(price)) +
+        row("Proposed total", money(revised)) + '<p>The original stays on file.</p>';
+      recipientDoc.innerHTML = heading(kept ? "Original kept" : done ? "Approved" : "For review") +
+        row(kept ? "Signed total" : done ? "New total" : "If approved", money(kept ? amount : revised)) +
+        row("Deposit received", "− " + money(deposit)) +
+        row("Balance · " + deadline, money(kept ? amount - deposit : remaining));
+      return;
+    }
+    if (wider) {
+      chatSide("sender", from, "I updated the gate on Erin’s link. The fence prices and the deposit rate stay the same.",
+        "Erin asked for a 48-inch gate. I can do that for $450.");
+      chatSide("recipient", to,
+        "Dale widened the gate to 48 inches. That gives your mower 6 inches to spare. The gate is now $450, up $100.");
+    } else {
+      chatSide("sender", from, example.reply, example.request);
+      chatSide("recipient", to, example.review);
+    }
+    senderDoc.innerHTML = heading(wider ? "Revised offer" : "Offer") + '<h4>' + title + '</h4>' +
+      lines.map(line => row(line.text, (line.pick === "tick" ? "+ " : "") + line.amount)).join("") +
+      '<p>' + terms + '</p>';
+    recipientDoc.innerHTML = heading(locked ? "Your selection" : "Try the options") +
+      lines.map(line => '<label class="chatRow"><input type="' + (line.pick === "tick" ? "checkbox" : "radio") +
+        '" name="' + (line.pick === "tick" ? "storyExtra" : "storyScope") + '" value="' + line.id +
+        '"' + (line.on ? " checked" : "") + (locked ? " disabled" : "") + '><span>' + line.text +
+        '</span><b>' + (line.pick === "tick" ? "+ " : "") + line.amount + '</b></label>').join("") +
+      '<div aria-live="polite" aria-atomic="true">' + row("Total", money(amount)) + row(pct + "% on signing", money(deposit)) +
+      row("Balance · " + deadline, money(amount - deposit)) + '</div>';
+  }
+  // The chat and full signing card use the same precomputed agreement versions.
   function changeExample() {
-    const done = phase === "complete",
-      kept = phase === "declined";
-    const { company, change, price } = example;
     const self = $("[data-self]");
     const picks = Object.keys(example.choices).find((key) => example.choices[key] === current);
     if (self) self.href = "/try?example=" + example.slug + "&picks=" + picks;
-    $(".changeDemo").innerHTML = `<div class="brand"><span>${icon("pen", 19)}</span> ${company}</div>
-     <h3>${done ? "Change approved" : kept ? "Original terms kept" : "Proposed change"}</h3>
-     <p class="meta">Original contract · ${money(current.amount)}</p>
-     <div class="row">${change} <strong>${kept ? "Declined" : "+ " + money(price)}</strong></div>
-     <div class="approval"><p>${done || kept ? "Signed" : "Proposed"} total &nbsp;<b>${money(kept ? current.amount : current.revised)}</b></p>
-     ${action("show-change", (done || kept ? "View agreement" : "View change order") + " " + icon("next", 16))}</div>`;
+    if (example.slug === "listing") {
+      $(".observations p").textContent = "On a $450,000 sale, Prairie Homes’ 2.5% commission comes to $11,250. Your selection costs " + money(11250 - current.amount) + " less.";
+    }
+    renderChats();
   }
-  listen($(".changeDemo"), "click", (e) => {
-    if (gate === "requested" || !e.target.closest("button")) return;
+  listen(recipientDoc, "change", (event) => {
+    if (phase !== "review" || signing || gate === "requested" || later) return;
+    const scope = recipientDoc.querySelector("input[type=radio]:checked").value;
+    const extra = recipientDoc.querySelector("input[type=checkbox]").checked;
+    current = example.choices[scope + Number(extra) + (gate === "wide" ? "wide" : "")];
+    changeExample();
+    recipientDoc.querySelector('input[value="' + event.target.value + '"]').focus({ preventScroll: true });
+    if (loaded) pushView();
+  });
+  listen(gateAction, "click", () => {
+    if (signing || phase !== "review" || gate !== "standard") return;
+    applyWiderGate();
+    reviewAction.focus({ preventScroll: true });
+  });
+  listen($(".recipient .chatAsk"), "click", () => {
+    (later ? changeAction : reviewAction).click();
+  });
+  listen(reviewAction, "click", () => {
+    notesWanted = false;
+    syncNotes();
+    showPreview();
+  });
+  listen(changeAction, "click", () => {
+    if (gate === "requested" || signing) return;
     // A sample already signed and paid, even when opened before the main preview.
     if (phase === "review") {
       const { name, strokes } = sampleSignature();
@@ -324,6 +425,7 @@ function mountCard() {
   function advance(next, refresh = true) {
     stopUpdates();
     phase = next;
+    later = phase !== "signed";
     showOriginal = false;
     signing = false;
     syncNotes();
@@ -435,6 +537,7 @@ function mountCard() {
     if (name === "demo_decide" && args.command === "review") {
       signing = false;
       syncNotes();
+      renderChats();
       return {};
     }
     if (name === "demo_decide" && args.command === "gate") {
@@ -443,10 +546,10 @@ function mountCard() {
     }
     if (name === "try_answers" || name === "card_start_signing") {
       const a = args.answers;
+      signing = name === "card_start_signing";
       current = example.choices[a.group.Scope + Number(Boolean(a.on?.extra)) + (gate === "wide" ? "wide" : "")];
       changeExample();
       if (name === "try_answers") return { view: currentView() };
-      signing = true;
       notesWanted = false;
       syncNotes();
       autoFollow = true;
