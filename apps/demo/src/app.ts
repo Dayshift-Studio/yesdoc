@@ -86,7 +86,7 @@ import { tourCall, tourPdf, tourStart } from "./tour.ts";
 import { normalEmail, OWNER, type Accounts } from "./accounts.ts";
 import { createOAuth, SCOPE, type ConnectRequest, type OAuthStore } from "./oauth.ts";
 import { createConnector } from "./connector.ts";
-import { DocCursorError, type DocIndex, type IndexedDoc } from "./docs.ts";
+import { privateDocumentPages, DocCursorError, type DocIndex, type IndexedDoc } from "./docs.ts";
 import { matchesDraft, memoryProposals, type Proposal, type Proposals } from "./proposals.ts";
 import { GUEST, isGuest } from "./accounts.ts";
 import { draftFrom, MAX_DRAFTS_A_DAY, memoryDrafts, type Draft, type Drafts } from "./drafts.ts";
@@ -134,6 +134,7 @@ import { googleFont, logoFrom, pullDocument, pullImage, PullError, type Pulled }
 import { markOnDark, pullSite, type SiteReader } from "./brand-read.ts";
 import type { JudgeOptions } from "./brand-judge.ts";
 import * as brandView from "./brand-view.ts";
+import { accountFormLibrary } from "./form-library.ts";
 import { CLIENT_SHOWN, learnUsuals, matchUsual, memoryUsualPrefs, startFrom, type Usual, type UsualPrefs } from "./usuals.ts";
 import { memoryPlainReads, plainReads, type PlainRead, type PlainReader, type PlainReads } from "./plain-read.ts";
 
@@ -2734,36 +2735,14 @@ export function createApp(options: AppOptions) {
     return {};
   }
 
-  // Index cursors can include private identifiers. Authenticate each position
-  // for its account and operation and keep the database cursor out of URLs.
-  const pageKey = createHmac("sha256", options.businessKey).update("yesdoc-job-pages-v1").digest();
+  const privatePage = privateDocumentPages(docs, options.businessKey);
   async function jobPage(ctx: Ctx, purpose: string, limit: number) {
-    const owner = ctx.account!;
-    const context = Buffer.from(JSON.stringify([owner, purpose]));
-    const token = ctx.url.searchParams.get("after");
-    const invalid = () => new HttpError(400, "This page is unavailable. Start again from your agreements.");
-    let cursor: string | undefined;
-    if (token !== null) {
-      if (!token || token.length > 4096) throw invalid();
-      try {
-        const data = Buffer.from(token, "base64url");
-        if (data.toString("base64url") !== token || data.length <= 28) throw invalid();
-        const cipher = createDecipheriv("aes-256-gcm", pageKey, data.subarray(0, 12));
-        cipher.setAAD(context);
-        cipher.setAuthTag(data.subarray(-16));
-        cursor = Buffer.concat([cipher.update(data.subarray(12, -16)), cipher.final()]).toString();
-      } catch { throw invalid(); }
-    }
-    const page = await docs.page({ owner, limit, cursor }).catch(error => {
-      if (error instanceof DocCursorError) throw invalid();
+    try {
+      return await privatePage(ctx.account!, purpose, limit, ctx.url.searchParams.get("after") ?? undefined);
+    } catch (error) {
+      if (error instanceof DocCursorError) throw new HttpError(400, "This page is unavailable. Start again from your agreements.");
       throw error;
-    });
-    if (!page.cursor) return { rows: page.rows };
-    const iv = randomBytes(12);
-    const cipher = createCipheriv("aes-256-gcm", pageKey, iv);
-    cipher.setAAD(context);
-    const next = Buffer.concat([iv, cipher.update(page.cursor), cipher.final(), cipher.getAuthTag()]).toString("base64url");
-    return { rows: page.rows, next };
+    }
   }
 
   async function list(ctx: Ctx) {
@@ -3664,6 +3643,9 @@ export function createApp(options: AppOptions) {
     drafts,
     screens,
     sketcher: options.sketcher,
+    privatePage,
+    templates: accountFormLibrary(store),
+    canSaveTemplates: async owner => owner === OWNER || !options.accounts || !isGuest(await options.accounts.get(owner)),
     usuals: (owner) => usualsOf(owner),
     // The person told their own agent to send. An account with no confirmed email yet sends once on the page first.
     send: async (proposal) => {

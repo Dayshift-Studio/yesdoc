@@ -6,6 +6,7 @@ import test from "node:test";
 
 import { fileSealKey, SigningService, SqliteStore } from "@yesdoc/core";
 import { createConnector, type ConnectorOptions } from "../src/connector.ts";
+import { accountFormLibrary } from "../src/form-library.ts";
 import { memoryDocIndex } from "../src/docs.ts";
 import { memoryProposals } from "../src/proposals.ts";
 
@@ -16,7 +17,7 @@ const business = "glazier";
 const documentId = "J1pQ8aDPxYfUceWsPLqU7g";
 const unused = async () => assert.fail("unexpected call");
 
-async function setup(options: Pick<ConnectorOptions, "scheduling" | "localPdfUpload"> = {}) {
+async function setup(options: Pick<ConnectorOptions, "scheduling" | "localPdfUpload" | "fetch" | "templates" | "canSaveTemplates"> = {}) {
   const docs = memoryDocIndex();
   await docs.add(documentId, "2026-12-14T17:00:00Z", business);
   const connector = createConnector({
@@ -184,8 +185,39 @@ test("a host with a cached tool list can discover signing and time approvals thr
   assert.match(workflows.signMyPdf, /https:\/\/yesdoc.test\/business\/upload\?self=1/);
   assert.match(workflows.timeRequests, /enable_schedule.*offer_schedule.*get_document/);
   assert.match(workflows.discovery, /refresh/i);
+  assert.match(workflows.savedForms, /upload_form.*save_template.*list_templates.*propose_document/);
+  assert.match(workflows.outstandingSignatures, /list_documents.*awaitingSignature/);
   assert.ok(reply.content[0].text.indexOf("enable_schedule") < reply.content[0].text.indexOf('"schema"'));
   const offline = await setup();
   const generic = (await offline.tool("get_schema")).structuredContent.workflows;
   assert.ok(!generic.signMyPdf && !generic.timeRequests);
+});
+
+test("concurrent chat uploads survive reconnecting and stay in the verified account", async t => {
+  const { sampleForm } = await import("../../../packages/core/test/form-fixture.ts");
+  const original = await sampleForm();
+  const store = new SqliteStore(":memory:");
+  t.after(() => store.db.close());
+  const connect = () => setup({
+    templates: accountFormLibrary(store),
+    canSaveTemplates: async owner => owner !== "guest",
+    fetch: (async () => new Response(Buffer.from(original), { headers: { "content-type": "application/pdf" } })) as typeof fetch,
+  });
+  const { tool } = await connect();
+  const file = { download_url: "https://files.example.com/first", file_id: "file-1" };
+  assert.equal((await tool("upload_form", { file, saveAs: "Seller" }, "guest")).isError, true);
+  assert.equal((await tool("upload_form", { file, saveAs: "Seller", selfSign: true })).isError, true);
+  const names = ["Buyer", "Seller", "Transfer"];
+  const results = await Promise.all(names.map(saveAs => tool("upload_form", { file, saveAs })));
+  assert.ok(results.every(item => !item.isError));
+  assert.doesNotMatch((await accountFormLibrary(store).read(business))!, /file-1|files.example/);
+  const next = await connect();
+  const saved = await next.tool("list_templates");
+  assert.deepEqual(saved.structuredContent.templates.map((t: any) => t.name), names);
+  assert.deepEqual((await next.tool("list_templates", {}, "other")).structuredContent.templates, []);
+  for (const name of ["upload_form", "edit_template", "remove_template"]) {
+    const attempted = await next.tool(name, { template: "Buyer" }, "other");
+    assert.match(attempted.content[0].text, /No saved form/);
+  }
+  assert.deepEqual((await tool("list_templates")).structuredContent, saved.structuredContent);
 });

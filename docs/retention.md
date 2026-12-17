@@ -14,6 +14,10 @@ Use [Privacy and signer support](privacy-operations.md) for intake, verification
 
 A `blobs` row holds a piece of content or points to a private Convex storage object. Both can occur in one installation. Include both in backups, retrieval and deletion reviews. Verify every piece against the assembled file’s SHA-256. Check all references before removing content because identical files can share stored bytes. Preserve required evidence and check for unreferenced pieces after interrupted uploads. Switching the writer does not migrate or expire anything.
 
+## Saved PDF forms
+
+Include the private `host:forms:` register keyed by the SHA-256 of the owner ID in hosted access, backup, restore and deletion reviews. Each entry references an original PDF by hash and includes its name, folder and any reusable signing layout. Verify that a restored template can reopen its PDF. Removing a template from chat removes that entry. Earlier library revisions, original PDF bytes and any prior proposals or sent agreements remain. Check references from all accounts before removing shared bytes.
+
 ## Private bookkeeping and delivery records
 
 Include the owner’s private tax defaults and history (`host:bookkeeping:` plus SHA-256 of owner ID) in verified access and deletion reviews. Clearing defaults stops prefilling new quotes. Earlier settings remain in that register until handled through the privacy process. The separate `host:invoice:` register uses the same suffix and reserves sequence numbers without document contents. Preserve historical number uniqueness when restoring or reactivating a business. Check signed tax details and completed-copy history (`host:copies:` plus the agreement ID) separately for authorized retention, including failed attempts, manual handoff records and resends. Use the decision matrix below. The app builds CSV and ZIP downloads on request without keeping an additional server-side export. A sender may have retained their own copies.

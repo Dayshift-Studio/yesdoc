@@ -54,6 +54,9 @@ export type FormView = {
   worker: string;
   pages: { page: number; width: number; height: number }[];
   signers: { id: string; name: string }[];
+  fills?: ({ page: number; x: number; y: number; w: number; h: number } & (
+    { kind: "check" } | { kind: "text"; text: string; size: number; lines: string[] }
+  ))[];
   places: { signer: string; kind: "signature" | "initials" | "date" | "name" | "text" | "check"; id?: string; label?: string; required?: boolean; page: number; x: number; y: number; w: number; h: number }[];
   spots: { id: string; kind: "signature" | "initials" | "date" | "name" | "text" | "check"; label: string; page: number; x: number; y: number; w: number; h: number; field?: string; suggested?: true }[];
   proposalId?: string;
@@ -124,6 +127,7 @@ button.pagebar::after { content: "Hide"; font-weight: 400; }
 .page.shut button.pagebar::after { content: "Show"; }
 .page.shut .sheet { display: none; }
 .sheet { position: relative; margin: 0 8px 8px; background: #fff; box-shadow: 0 1px 2px rgba(20,24,40,.18), 0 6px 18px rgba(20,24,40,.08); }
+.sheet .entries { position: absolute; inset: 0; width: 100%; height: 100%; font-family: Helvetica, Arial, sans-serif; fill: #14223d; }
 .sheet canvas { display: block; width: 100%; height: auto; }
 .sheet .blank { aspect-ratio: var(--ratio); }
 .place { position: absolute; display: flex; align-items: flex-end; padding: 0 3px; margin: 0; min-height: 13px; overflow: hidden; white-space: nowrap; border: 0; border-radius: 2px; font: 500 11px/1.15 var(--font-sans, system-ui, sans-serif); color: var(--ink); background: color-mix(in srgb, var(--ink) 13%, transparent); border-bottom: 2px solid var(--ink); }
@@ -305,7 +309,7 @@ const SCRIPT = `
   }
   // One ink per signer, as if each signed with their own pen.
   var COLORS = ["#2747d4", "#a3277a", "#0b7f6e", "#b06a00", "#6b3fd4", "#c2362b"];
-  var KINDS = { signature: "Signature", initials: "Initials", date: "Date", name: "Name" };
+  var KINDS = { signature: "Signature", initials: "Initials", date: "Date", name: "Name", text: "Text", check: "Checkbox" };
   var SIZES = { signature: [170, 26], initials: [44, 18], date: [90, 16], name: [150, 16] };
   var formState = null;
   function initialsOf(name) {
@@ -325,7 +329,7 @@ const SCRIPT = `
     }
     function signer(id) { return f.signers.find(function (one) { return one.id === id; }); }
     function covered(spot) {
-      return state.places.some(function (p) { return p.page === spot.page && p.x < spot.x + spot.w && spot.x < p.x + p.w && p.y < spot.y + spot.h && spot.y < p.y + p.h; });
+      return state.places.concat(f.fills || []).some(function (p) { return p.page === spot.page && p.x < spot.x + spot.w && spot.x < p.x + p.w && p.y < spot.y + spot.h && spot.y < p.y + p.h; });
     }
     function open(spotsOnly) { return f.spots.filter(function (spot) { return !spot.suggested && !covered(spot); }); }
 
@@ -374,6 +378,46 @@ const SCRIPT = `
       var blank = el("div", "blank");
       blank.style.setProperty("--ratio", pg.width + " / " + pg.height);
       sheet.appendChild(blank);
+      // Keep entries out of the public PDF URL. The chat draws them at the
+      // same page coordinates and with the same line breaks as the signed PDF.
+      var entries = (f.fills || []).filter(function (entry) { return entry.page === pg.page; });
+      if (entries.length) {
+        var svg = function (tag) { return document.createElementNS("http://www.w3.org/2000/svg", tag); };
+        var overlay = svg("svg");
+        overlay.setAttribute("class", "entries");
+        overlay.setAttribute("viewBox", "0 0 " + pg.width + " " + pg.height);
+        overlay.style.pointerEvents = "none";
+        entries.forEach(function (entry) {
+          var top = pg.height - entry.y - entry.h;
+          var group = svg("g");
+          group.style.pointerEvents = "all";
+          var title = svg("title");
+          title.textContent = entry.kind === "text" ? entry.text : "Checked";
+          group.appendChild(title);
+          var rect = svg("rect");
+          rect.setAttribute("x", entry.x);
+          rect.setAttribute("y", top);
+          rect.setAttribute("width", entry.w);
+          rect.setAttribute("height", entry.h);
+          rect.setAttribute("fill", "#fff8cd");
+          rect.setAttribute("fill-opacity", "0.65");
+          group.appendChild(rect);
+          var checked = entry.kind === "check";
+          var size = checked ? Math.min(entry.w, entry.h) * 0.8 : entry.size;
+          var lines = checked ? ["✓"] : entry.lines;
+          var leading = size * 1.25;
+          lines.forEach(function (line, i) {
+            var text = svg("text");
+            text.setAttribute("font-size", size);
+            text.setAttribute("x", entry.x + (checked ? entry.w * 0.1 : 2));
+            text.setAttribute("y", top + (entry.h - lines.length * leading) / 2 + size + i * leading);
+            text.textContent = line;
+            group.appendChild(text);
+          });
+          overlay.appendChild(group);
+        });
+        sheet.appendChild(overlay);
+      }
       wrap.appendChild(bar);
       wrap.appendChild(sheet);
       pages.appendChild(wrap);
@@ -468,7 +512,7 @@ const SCRIPT = `
         var here = state.places.filter(function (p) { return p.page === s.pg.page; }).length;
         var waiting = left.filter(function (spot) { return spot.page === s.pg.page; }).length;
         // A page with nothing on it folds away, so a long form is not a long scroll.
-        var shut = state.open[n] === undefined ? !here && !waiting && f.pages.length > 1 : !state.open[n];
+        var shut = state.open[n] === undefined ? !here && !waiting && !s.node.querySelector(".entries") && f.pages.length > 1 : !state.open[n];
         s.wrap.className = "page" + (shut ? " shut" : "");
         s.bar.textContent = "Page " + s.pg.page + (here || waiting ? "" : ", nothing to sign") + (waiting ? ", " + waiting + " with nobody yet" : "");
         s.bar.setAttribute("aria-expanded", String(!shut));
@@ -493,13 +537,13 @@ const SCRIPT = `
         var node = put(s, p, p.kind);
         node.style.setProperty("--ink", color(p.signer));
         // Drawn as it will read once signed: the name in a hand for a signature, initials, the word "date".
-        node.appendChild(el("span", "", p.kind === "initials" ? initialsOf(who ? who.name : p.signer) : p.kind === "date" ? "date" : who ? who.name : p.signer));
+        node.appendChild(el("span", "", p.kind === "initials" ? initialsOf(who ? who.name : p.signer) : p.kind === "date" ? "date" : p.kind === "text" || p.kind === "check" ? p.label || KINDS[p.kind] : who ? who.name : p.signer));
         node.title = (who ? who.name : p.signer) + ": " + KINDS[p.kind].toLowerCase();
         // A tap gives it to the person picked; a tap on their own takes it away.
         if (editable) node.addEventListener("click", function (event) {
           event.stopPropagation();
           if (p.signer === state.brush.signer) state.places.splice(i, 1);
-          else state.places[i] = { signer: state.brush.signer, kind: p.kind, page: p.page, x: p.x, y: p.y, w: p.w, h: p.h };
+          else state.places[i] = Object.assign({}, p, { signer: state.brush.signer });
           changed();
         });
       });
