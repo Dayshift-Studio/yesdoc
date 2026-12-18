@@ -46,7 +46,7 @@ For developers, see [self-hosting](docs/hosting.md) and [release and recovery ch
 | `packages/core` | Freeze, PDF drawing, codes, seal, log, store | AGPL-3.0-only |
 | `packages/schema` | The parts a document is made of, as a JSON schema, and a checker with plain errors | MIT |
 | `packages/verify` | Checks a sealed PDF in the browser | MIT |
-| `packages/yesdoc` | CLI and SDK to check, send and read agreements (`npx yesdoc`) | MIT |
+| `packages/yesdoc` | CLI and SDK to check, send and read agreements (`npx @yesdoc/cli`) | MIT |
 | `apps/demo` | Web application for sending, signing and checking agreements | AGPL-3.0-only |
 | `apps/cloud` | Stateless Convex + Vercel deployment with configurable signing providers | AGPL-3.0-only |
 
