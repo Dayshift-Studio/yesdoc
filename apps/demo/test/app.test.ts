@@ -1485,13 +1485,13 @@ test("the connector: an assistant reads and proposes over MCP, and sends only on
   assert.equal(((await bad.json()) as any).error.code, -32700);
 
   const tools = (await rpc("tools/list")).body.result.tools.map((entry: any) => entry.name);
-  assert.deepEqual(tools, ["start_draft", "edit_draft", "read_draft", "preview_draft", "add_from_words", "send_document", "show_on_screen", "upload_form", "set_places", "get_schema", "check_document", "propose_document", "propose_revision", "list_usuals", "list_documents", "answer_ask", "record_payment", "get_document", "try_answers", "set_brand", "enable_schedule", "offer_schedule", "cancel_schedule", "read_agreement", "leave_notes", "write_out_change", "ask_sender", "card_start_signing", "card_send_code", "card_sign"]);
+  assert.deepEqual(tools, ["start_draft", "edit_draft", "read_draft", "preview_draft", "add_from_words", "send_document", "show_on_screen", "upload_form", "set_places", "get_schema", "check_document", "propose_document", "propose_revision", "list_templates", "save_template", "edit_template", "remove_template", "list_usuals", "list_documents", "answer_ask", "record_payment", "get_document", "try_answers", "set_brand", "card_send_form", "card_form_status", "enable_schedule", "offer_schedule", "cancel_schedule", "read_agreement", "leave_notes", "write_out_change", "ask_sender", "card_start_signing", "card_send_code", "card_sign"]);
 
   // Where the chat can draw, the document tools point at one preview page, served as a resource.
   const listed0 = (await rpc("tools/list")).body.result.tools;
   meetsDirectoryRules(listed0);
   // A question is separate from sending a document. Only the card gets signing controls.
-  assert.deepEqual(listed0.filter((t: any) => t._meta?.ui?.visibility?.includes("app")).map((t: any) => t.name), ["preview_draft", "card_start_signing", "card_send_code", "card_sign"]);
+  assert.deepEqual(listed0.filter((t: any) => t._meta?.ui?.visibility?.includes("app")).map((t: any) => t.name), ["preview_draft", "card_send_form", "card_form_status", "card_start_signing", "card_send_code", "card_sign"]);
   assert.deepEqual(listed0.filter((t: any) => !t._meta?.ui?.visibility && /send|sign/.test(t.name)).map((t: any) => t.name), ["send_document", "ask_sender"]);
   const payment = listed0.find((entry: any) => entry.name === "record_payment");
   assert.match(payment.title, /Record a payment or refund.*outside YesDoc/i);
@@ -3989,4 +3989,102 @@ test("an Alberta contractor can review a dated job with two signers and a deposi
   assert.ok(JSON.stringify(doc.parts).includes("2027-04-08"));
   assert.ok(mailer.sent.some(m => m.to === "kit@example.test"));
   assert.equal((await post(review + "/send", {}, "business")).headers.get("location"), review);
+});
+
+test("a realtor saves and organizes a chat attachment, sends by name and checks outstanding signatures", async t => {
+  const { sampleForm } = await import("../../../packages/core/test/form-fixture.ts");
+  const bytes = await sampleForm();
+  let downloads = 0;
+  const files = (async () => {
+    downloads++;
+    return new Response(Buffer.from(bytes), { headers: { "content-type": "application/pdf" } });
+  }) as typeof fetch;
+  const { base, mailer, post, lastCode, service, get, appOptions } = await start(t, { fetch: files });
+  const tool = senderTool(base);
+  const file = { download_url: "https://files.example.com/first", file_id: "file-1" };
+  const up = await tool("upload_form", { file, saveAs: "  My  Listing  ", folder: "Homes" });
+  assert.equal(up.isError, undefined, up.content[0].text);
+  const { pdf, spots } = up.structuredContent;
+  assert.equal(up.structuredContent.template.name, "My Listing");
+  const template = "Seller Listing";
+  const layout = {
+    roles: [{ id: "seller", order: 1 }, { id: "owner", order: 2 }],
+    places: spots.filter((s: any) => s.page === 2 && s.kind === "signature").slice(0, 2)
+      .map(({ page, x, y, w, h }: any, i: number) => ({ page, x, y, w, h, kind: "signature", signer: i ? "owner" : "seller" })),
+  };
+  const edit = { template: "my listing", name: template, folder: "Sellers", layout };
+  assert.equal((await tool("edit_template", { ...edit, layout: { ...layout, fills: [] } })).isError, true);
+  assert.equal((await tool("edit_template", { ...edit, layout: { ...layout, roles: [{ id: "seller", email: "pat@example.com" }] } })).isError, true);
+  assert.equal((await tool("edit_template", { ...edit, layout: { ...layout, places: layout.places.map((p: any) => ({ ...p, page: 99 })) } })).isError, true);
+  const edited = await tool("edit_template", edit);
+  assert.equal(edited.isError, undefined, edited.content[0].text);
+  const duplicate = await tool("save_template", { pdf, name: "  SELLER   listing " });
+  assert.equal(duplicate.isError, true);
+  const named = await tool("save_template", { pdf, name: "Listing for agents", folder: "Agents" });
+  assert.equal(named.isError, undefined);
+  assert.equal((await tool("edit_template", { template, name: "Listing for agents" })).isError, true);
+  assert.equal((await tool("upload_form", { template: "listing" })).isError, true);
+  const found = (await tool("list_templates", { query: "LIST", folder: "sellers" })).structuredContent.templates;
+  assert.deepEqual(found.map((t: any) => t.name), [template]);
+  assert.ok(!JSON.stringify(found).includes(pdf));
+  assert.equal((await tool("list_usuals", {})).structuredContent.usuals.length, 0);
+  assert.equal(mailer.sent.length, 0);
+
+  const opened = (await senderTool(base)("upload_form", { template })).structuredContent;
+  assert.equal(downloads, 1);
+  assert.deepEqual(opened.form, { pdf, name: template, places: layout.places });
+  assert.deepEqual(opened.preview.form.places, layout.places);
+  const document = {
+    yesdoc: 1, title: "Unit 43B", from: { name: "Northwind Realty" }, to: { name: "Pat and Jo" },
+    date: "2026-12-01", currency: "CAD", parts: [{ kind: "text", id: "review", text: "Review the listing agreement." }],
+    signers: opened.signers.map((s: any, i: number) => ({ id: s.id, name: i ? "Jo Olson" : "Pat Olson", email: i ? "jo@example.com" : "pat@example.com" })),
+  };
+  const fills = [{ kind: "text", text: "Unit 43B", page: 1, x: 80, y: 600, w: 200, h: 18 }];
+  assert.equal((await tool("propose_document", { template, document: { ...document, form: opened.form } })).isError, true);
+  assert.equal((await tool("propose_document", { template, document: { ...document, signers: document.signers.slice(1) } })).isError, true);
+  const proposal = await tool("propose_document", { template, document, fills });
+  assert.equal(proposal.isError, undefined, proposal.content[0].text);
+  const { proposalId, totalCents } = proposal.structuredContent;
+  assert.deepEqual(proposal.structuredContent.preview.form.places, layout.places);
+  assert.deepEqual(proposal.structuredContent.preview.form.fills[0].lines, ["Unit 43B"]);
+  assert.match(proposal.content[0].text, /Unit 43B/);
+  const pending = async () => (await tool("list_documents", { awaitingSignature: true })).structuredContent.documents;
+  assert.deepEqual(await pending(), []);
+  assert.equal((await tool("send_document", { proposalId, totalCents, to: ["wrong@example.com"] })).isError, true);
+  assert.equal(mailer.sent.length, 0);
+  const sent = await tool("send_document", { proposalId, totalCents, to: ["pat@example.com", "jo@example.com"] });
+  assert.equal(sent.isError, undefined, sent.content[0].text);
+  const id = sent.structuredContent.documentId;
+  assert.doesNotMatch(sent.structuredContent.say, /zero|comes to/i);
+  const { r } = await service.ask(id, { signerId: "seller", text: "Please check the unit number." });
+  assert.equal((await pending())[0].outstanding[0].status, "paused for change");
+  await service.withdrawAsk(id, r, "seller");
+  assert.deepEqual((await pending())[0].outstanding.map((s: any) => [s.name, s.status]), [["Pat Olson", "up next"], ["Jo Olson", "waiting for earlier signers"]]);
+  assert.equal((await post(`/d/${id}/freeze`, { rev: "1" })).status, 303);
+  for (const [signer, name] of [["seller", "Pat Olson"], ["owner", "Jo Olson"]] as const) {
+    const step = await post(`/d/${id}/code`, { n: "1", signer });
+    const challenge = /\?c=([\w-]+)#sign$/.exec(step.headers.get("location")!)![1]!;
+    await post(`/d/${id}/sign`, { challenge, code: lastCode(), name, mark, agree: "1" });
+    if (signer === "seller") assert.deepEqual((await pending())[0].outstanding.map((s: any) => [s.name, s.status]), [["Jo Olson", "up next"]]);
+  }
+  assert.deepEqual(await pending(), []);
+  const fresh = await tool("upload_form", { template });
+  assert.equal(downloads, 1);
+  assert.doesNotMatch(JSON.stringify(fresh), /Pat Olson|Jo Olson|Unit 43B|pat@example|jo@example/);
+  assert.deepEqual(fresh.structuredContent.signers, layout.roles.map(role => ({ ...role, name: "", email: "" })));
+  assert.equal((await tool("remove_template", { template })).isError, undefined);
+  assert.equal((await tool("upload_form", { template })).isError, true);
+  assert.equal((await service.state(id)).status, "signed");
+  assert.equal((await verifyPdf(new Uint8Array(await (await get(`/d/${id}/sealed.pdf`)).arrayBuffer()))).status, "intact");
+
+  // A signed newest document can produce an empty filtered page with more results.
+  const prior = await service.create(sampleDoc("2026-12-01"));
+  await appOptions.docs.add(prior.docId, "2026-11-30T00:00:00Z");
+  const page = (await tool("list_documents", { limit: 1, awaitingSignature: true })).structuredContent;
+  assert.deepEqual(page.documents, []);
+  assert.ok(page.nextCursor);
+  assert.equal((await tool("list_documents", { cursor: page.nextCursor })).isError, true);
+  const next = (await tool("list_documents", { cursor: page.nextCursor, awaitingSignature: true })).structuredContent;
+  assert.equal(next.documents[0].documentId, prior.docId);
+  assert.equal(next.nextCursor, undefined);
 });

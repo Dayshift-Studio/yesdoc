@@ -605,7 +605,7 @@ export class FormTextError extends Error {
 
 /** Use the same layout before sending, before spending a code, and when stamping.
  * Never drop a line, substitute '?' or let a long word spill onto another term. */
-function layoutFillText(raw: string, box: TextBox): { size: number; lines: string[] } | { problem: string } {
+export function layoutFillText(raw: string, box: TextBox): { size: number; lines: string[] } | { problem: string } {
   // pdf-lib exposes different enum types for its document and font APIs.
   const fillFont = (fillMetrics ??= StandardFontEmbedder.for("Helvetica" as Parameters<typeof StandardFontEmbedder.for>[0]));
   const text = raw.normalize("NFC").replace(/\r\n?/g, "\n").trim();

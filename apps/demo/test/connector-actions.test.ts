@@ -6,6 +6,7 @@ import test from "node:test";
 
 import { fileSealKey, SigningService, SqliteStore } from "@yesdoc/core";
 import { createConnector, type ConnectorOptions } from "../src/connector.ts";
+import { accountFormLibrary } from "../src/form-library.ts";
 import { memoryDocIndex } from "../src/docs.ts";
 import { memoryProposals } from "../src/proposals.ts";
 
@@ -16,7 +17,7 @@ const business = "glazier";
 const documentId = "J1pQ8aDPxYfUceWsPLqU7g";
 const unused = async () => assert.fail("unexpected call");
 
-async function setup(options: Pick<ConnectorOptions, "scheduling" | "localPdfUpload"> = {}) {
+async function setup(options: Pick<ConnectorOptions, "scheduling" | "localPdfUpload" | "fetch" | "templates" | "canSaveTemplates" | "send" | "now"> = {}) {
   const docs = memoryDocIndex();
   await docs.add(documentId, "2026-12-14T17:00:00Z", business);
   const connector = createConnector({
@@ -184,8 +185,79 @@ test("a host with a cached tool list can discover signing and time approvals thr
   assert.match(workflows.signMyPdf, /https:\/\/yesdoc.test\/business\/upload\?self=1/);
   assert.match(workflows.timeRequests, /enable_schedule.*offer_schedule.*get_document/);
   assert.match(workflows.discovery, /refresh/i);
+  assert.match(workflows.savedForms, /upload_form.*save_template.*list_templates.*propose_document/);
+  assert.match(workflows.outstandingSignatures, /list_documents.*awaitingSignature/);
   assert.ok(reply.content[0].text.indexOf("enable_schedule") < reply.content[0].text.indexOf('"schema"'));
   const offline = await setup();
   const generic = (await offline.tool("get_schema")).structuredContent.workflows;
   assert.ok(!generic.signMyPdf && !generic.timeRequests);
+});
+
+test("concurrent chat uploads survive reconnecting and stay in the verified account", async t => {
+  const { sampleForm } = await import("../../../packages/core/test/form-fixture.ts");
+  const original = await sampleForm();
+  const store = new SqliteStore(":memory:");
+  t.after(() => store.db.close());
+  const connect = () => setup({
+    templates: accountFormLibrary(store),
+    canSaveTemplates: async owner => owner !== "guest",
+    fetch: (async () => new Response(Buffer.from(original), { headers: { "content-type": "application/pdf" } })) as typeof fetch,
+  });
+  const { tool } = await connect();
+  const file = { download_url: "https://files.example.com/first", file_id: "file-1" };
+  assert.equal((await tool("upload_form", { file, saveAs: "Seller" }, "guest")).isError, true);
+  assert.equal((await tool("upload_form", { file, saveAs: "Seller", selfSign: true })).isError, true);
+  const names = ["Buyer", "Seller", "Transfer"];
+  const results = await Promise.all(names.map(saveAs => tool("upload_form", { file, saveAs })));
+  assert.ok(results.every(item => !item.isError));
+  assert.doesNotMatch((await accountFormLibrary(store).read(business))!, /file-1|files.example/);
+  const next = await connect();
+  const saved = await next.tool("list_templates");
+  assert.deepEqual(saved.structuredContent.templates.map((t: any) => t.name), names);
+  assert.deepEqual((await next.tool("list_templates", {}, "other")).structuredContent.templates, []);
+  for (const name of ["upload_form", "edit_template", "remove_template"]) {
+    const attempted = await next.tool(name, { template: "Buyer" }, "other");
+    assert.match(attempted.content[0].text, /No saved form/);
+  }
+  assert.deepEqual((await tool("list_templates")).structuredContent, saved.structuredContent);
+});
+
+test("PDF approval belongs to one sender and proposal, expires, and keeps first-send verification", async () => {
+  const { sampleForm } = await import("../../../packages/core/test/form-fixture.ts");
+  const original = await sampleForm();
+  let clock = Date.parse("2026-12-13T18:00:00Z");
+  let attempts = 0;
+  const { tool } = await setup({
+    now: () => new Date(clock),
+    send: async () => { attempts++; return "unconfirmed"; },
+    fetch: (async () => new Response(Buffer.from(original), { headers: { "content-type": "application/pdf" } })) as typeof fetch,
+  });
+  const file = { download_url: "https://files.example.com/listing", file_id: "file-1" };
+  const uploaded = await tool("upload_form", { file });
+  const document = {
+    yesdoc: 1, title: "Listing", date: "2026-12-13", currency: "CAD",
+    from: { name: "Realty", email: "tom@example.com" }, to: { name: "Erin" },
+    signers: [{ id: "owner", name: "Erin", email: "erin@example.com" }],
+    parts: [{ kind: "text", id: "term", text: "List through March 31." }],
+    form: { pdf: uploaded.structuredContent.pdf, places: [{ signer: "owner", kind: "signature", page: 2, x: 50, y: 520, w: 220, h: 26 }] },
+  };
+  const draft = await tool("propose_document", { document });
+  assert.ok(!draft.isError, draft.content[0].text);
+  const proposalId = draft.structuredContent.proposalId;
+  const args = { proposalId, pass: draft._meta["yesdoc/formPass"], confirmed: true, to: ["erin@example.com"], cc: [], senderEmail: "tom@example.com" };
+  for (const name of ["card_send_form", "card_form_status"]) {
+    const wrongAccount = await tool(name, name === "card_send_form" ? args : { proposalId }, "other");
+    assert.ok(wrongAccount.isError);
+    assert.doesNotMatch(JSON.stringify(wrongAccount), /erin@example/);
+  }
+  const other = await tool("propose_document", { document: { ...document, title: "Another listing" } });
+  assert.ok(!other.isError, other.content[0].text);
+  assert.ok((await tool("card_send_form", { ...args, proposalId: other.structuredContent.proposalId })).isError);
+  assert.equal(attempts, 0);
+  const verify = await tool("card_send_form", args);
+  assert.equal(verify.structuredContent.sent, false);
+  assert.equal(verify.structuredContent.reviewUrl, "https://yesdoc.test/business/proposed/" + proposalId);
+  clock += 6 * 3600 * 1000;
+  assert.equal((await tool("card_send_form", args)).structuredContent.code, "review_required");
+  assert.equal(attempts, 1);
 });

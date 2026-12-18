@@ -23,6 +23,7 @@ import type { Proposal } from "@yesdoc/demo/src/proposals.ts";
 import { holdsNotes } from "@yesdoc/demo/test/notes-store.ts";
 import { holdsPlainReads } from "@yesdoc/demo/test/plain-reads-store.ts";
 import { holdsGuestGrants, holdsOAuth } from "@yesdoc/demo/test/oauth-store.ts";
+import { accountFormLibrary } from "@yesdoc/demo/src/form-library.ts";
 import { holdsUsualPrefs } from "@yesdoc/demo/test/usuals-store.ts";
 import { verifyPdf } from "@yesdoc/verify";
 
@@ -534,4 +535,17 @@ test("paid seal eligibility follows the host's actual owner, never pilot interes
   for (const limit of ["oops", "0", "0.5", "-1", "1000USD"])
     assert.throws(() => sealPolicy({...env, YESDOC_FINAL_SEAL_LIMIT: limit}, docs));
   assert.throws(() => sealPolicy({...env, YESDOC_FINAL_SEAL_START:"2026-02-30"}, docs));
+});
+
+test("saved forms persist across hosted requests and reject stale writes and other accounts", async () => {
+  const backend = convex();
+  const library = () => accountFormLibrary(new ConvexStore(backend, KEY));
+  assert.equal(await library().read("tom"), null);
+  assert.equal(await library().replace("tom", null, "first"), true);
+  assert.equal(await library().replace("tom", null, "lost"), false);
+  assert.equal(await library().read("lee"), null);
+  assert.equal(await library().replace("lee", "first", "wrong"), false);
+  assert.equal(await library().replace("tom", "first", "next"), true);
+  assert.equal(await library().replace("tom", "first", "stale"), false);
+  assert.equal(await library().read("tom"), "next");
 });

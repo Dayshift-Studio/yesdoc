@@ -10,6 +10,10 @@ function proposal(id: string, replaces?: string) {
   const preview: Preview = {
     title: "Fence quote", from: "Sample Fencing", sub: "For Pat Reed", blocks: [], footer: "", reviewUrl,
     form: {
+      fills: [
+        { kind: "text", page: 1, x: 40, y: 340, w: 160, h: 18, text: "Unit 43B <West>", lines: ["Unit 43B <West>"], size: 12 },
+        { kind: "check", page: 1, x: 205, y: 340, w: 18, h: 18 },
+      ],
       proposalId: id, signers: [{ id: "buyer", name: "Pat Reed" }],
       pages: [{ page: 1, width: 612, height: 792 }], places: replaces ? [signature] : [signature, date], spots: [],
       pdfUrl: "https://example.test/form/quote.pdf", pdfjs: "data:text/javascript,", worker: "data:text/javascript,",
@@ -40,6 +44,7 @@ async function edit(t: TestContext) {
     window.postMessage({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { structuredContent: initial } }, "*");
   }, proposal("first"));
   await page.getByTitle("Pat Reed: date").click();
+  assert.deepEqual(await page.locator(".entries text").allTextContents(), ["Unit 43B <West>", "✓"]);
   const save = page.getByRole("button", { name: "Save places" });
   const review = page.getByRole("button", { name: "Review and send" });
   assert.equal(await review.isVisible(), false);

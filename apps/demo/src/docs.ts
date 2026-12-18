@@ -2,6 +2,7 @@
 // The signing service keeps each document's log but has no list of
 // documents and no idea of an owner: both are the host's to keep.
 
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
 import { updateDelivery, type Delivery, type DeliveryUpdate } from "./delivery.ts";
@@ -179,5 +180,34 @@ export function sqliteDocIndex(db: DatabaseSync, { readOnly = false } = {}): Doc
       const row = db.prepare("SELECT owner FROM host_docs WHERE doc_id = ?").get(docId);
       return row ? String(row.owner) : undefined;
     },
+  };
+}
+
+export function privateDocumentPages(docs: DocIndex, secret: string | Buffer) {
+  // Index cursors can include private identifiers. Authenticate each position
+  // for its account and operation and keep the database cursor out of URLs.
+  const pageKey = createHmac("sha256", secret).update("yesdoc-job-pages-v1").digest();
+  return async (owner: string, purpose: string, limit: number, token?: string) => {
+    const context = Buffer.from(JSON.stringify([owner, purpose]));
+    const invalid = () => new DocCursorError();
+    let cursor: string | undefined;
+    if (token !== undefined) {
+      if (!token || token.length > 4096) throw invalid();
+      try {
+        const data = Buffer.from(token, "base64url");
+        if (data.toString("base64url") !== token || data.length <= 28) throw invalid();
+        const cipher = createDecipheriv("aes-256-gcm", pageKey, data.subarray(0, 12));
+        cipher.setAAD(context);
+        cipher.setAuthTag(data.subarray(-16));
+        cursor = Buffer.concat([cipher.update(data.subarray(12, -16)), cipher.final()]).toString();
+      } catch { throw invalid(); }
+    }
+    const page = await docs.page({ owner, limit, cursor });
+    if (!page.cursor) return { rows: page.rows };
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", pageKey, iv);
+    cipher.setAAD(context);
+    const next = Buffer.concat([iv, cipher.update(page.cursor), cipher.final(), cipher.getAuthTag()]).toString("base64url");
+    return { rows: page.rows, next };
   };
 }

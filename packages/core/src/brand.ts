@@ -493,7 +493,7 @@ export async function pdfLook(store: Pick<Store, "getBlob">, sha: string | undef
 
 // --- Whose brand ------------------------------------------------------------------
 
-const NOT_A_NAME = new Set(["the", "and", "inc", "ltd", "llc", "llp", "corp", "company", "co", "group", "studio", "studios", "services", "solutions"]);
+const NOT_A_NAME = new Set(["the", "and", "inc", "ltd", "llc", "llp", "corp", "company", "co", "group", "studio", "studios", "services", "solutions", "realty", "real", "estate", "realtor", "realtors", "brokerage"]);
 const wordsOf = (text: string) =>
   text
     .toLowerCase()

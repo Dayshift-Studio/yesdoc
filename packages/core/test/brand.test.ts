@@ -46,6 +46,9 @@ test("a brand goes only on agreements from its own business", async () => {
   assert.equal(brandFits(harbour, { name: "Harbour and Pine" }), true);
   assert.equal(brandFits(harbour, { name: "Harbourpine Homes" }), true);
   assert.equal(brandFits(harbour, { name: "HarbourPine" }), true);
+  assert.equal(brandFits({ name: "Northfield Realty" }, { name: "East Realty" }), false);
+  assert.equal(brandFits({ name: "Northfield Real Estate" }, { name: "East Real Estate" }), false);
+  assert.equal(brandFits({ name: "Northfield Realty" }, { name: "Northfield Real Estate" }), true);
   assert.equal(brandFits({ name: "Dayshift Studio", source: { kind: "website", ref: "dayshift.studio" } }, { name: "Park Loop Walks", email: "zach@dayshift.studio" }), false);
   assert.equal(brandFits({ name: "Dayshift Studio" }, { name: "Park Loop Walks" }), false);
   assert.equal(brandFits({ name: "Dayshift Studio" }, { name: "Dana Okafor", email: "dana@gmail.com" }), false);

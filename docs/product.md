@@ -9,6 +9,14 @@ In supported chats, the agreement opens with your agent’s private notes beside
 
 [Connect your agent](https://yesdoc.app/ai) · [Try the client view](https://yesdoc.app/ai#client-example) · [Join the free pilot](https://yesdoc.app/pilot) · [See pricing](https://yesdoc.app/pricing)
 
+## Working from a connected AI
+
+Design each feature around what someone would ask their own AI to do. A person should be able to start in a new conversation, find their work in YesDoc, review the result and decide what happens next. YesDoc keeps the record across conversations. A sender approves the recipients and terms. Each signer makes their own decision.
+
+For example, a real estate agent can attach blank PDFs in a connected chat that supports file transfer and ask, “Name these forms and put them in my Sellers folder.” Later, “Use my Seller Listing for Pat and Jo” opens the original pages and any saved field positions and signing order. The AI asks for missing details, shows the prepared agreement and waits for approval. “Who still needs to sign?” checks the current agreements, including anyone waiting for a change or an earlier signer.
+
+Use a blank original. Anything printed on the PDF stays on it. The saved layout excludes names, email addresses and answers entered for a particular send. Renaming or removing a saved form leaves existing agreements intact.
+
 ## What you can do in the free pilot
 
 1. **Prepare the agreement.** Describe the job, build a quote or [upload your own PDF](https://yesdoc.app/pdf). On a PDF, place the fields and signatures and check the signing order. Review the terms and recipients before sending.

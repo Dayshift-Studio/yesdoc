@@ -3,11 +3,13 @@
 // (text/html;profile=mcp-app). The host shows it in a sandboxed frame and
 // hands it the tool result over postMessage.
 //
-// Only an owner's live draft has inline controls. Calculations, including
+// Owner controls edit drafts and prepared PDF proposals. Calculations, including
 // unsaved changes and trial answers, always come from the server. Every
 // user-supplied string is drawn with textContent, never as HTML.
 
+import type { BrandLook } from "@yesdoc/core";
 import { createHash } from "node:crypto";
+import { FORM_CARD_SCRIPT, FORM_CARD_STYLE, HOUSE } from "./form-card.ts";
 import { DRAFT_SCRIPT, DRAFT_STYLE } from "./draft-studio.ts";
 import { DRAFT_TRIAL_SCRIPT, DRAFT_TRIAL_STYLE } from "./draft-trial.ts";
 
@@ -48,12 +50,28 @@ export type Preview = {
  * signers, and the spots found that nobody has yet. With `proposalId`, the
  * person can change the places right there and save them. */
 export type FormView = {
+  card?: {
+    name: string;
+    folder?: string;
+    uploaded?: true;
+    look?: BrandLook;
+    date?: string;
+    delivery?: {
+      to: { name: string; email: string }[];
+      cc: string[];
+      senderEmail?: string;
+      canSend: boolean;
+    };
+  };
   pdfUrl: string;
   /** pdf.js and its worker, from the same install. */
   pdfjs: string;
   worker: string;
   pages: { page: number; width: number; height: number }[];
-  signers: { id: string; name: string }[];
+  signers: { id: string; name: string; order?: number }[];
+  fills?: ({ page: number; x: number; y: number; w: number; h: number } & (
+    { kind: "check" } | { kind: "text"; text: string; size: number; lines: string[] }
+  ))[];
   places: { signer: string; kind: "signature" | "initials" | "date" | "name" | "text" | "check"; id?: string; label?: string; required?: boolean; page: number; x: number; y: number; w: number; h: number }[];
   spots: { id: string; kind: "signature" | "initials" | "date" | "name" | "text" | "check"; label: string; page: number; x: number; y: number; w: number; h: number; field?: string; suggested?: true }[];
   proposalId?: string;
@@ -64,7 +82,13 @@ export const PREVIEW_MIME = "text/html;profile=mcp-app";
 const STYLE = `
 :root { color-scheme: light dark; }
 * { box-sizing: border-box; }
-body { margin: 0; padding: clamp(14px, 4vw, 22px); font: 14px/1.5 var(--font-sans, system-ui, sans-serif); color: var(--color-text-primary, light-dark(#191b20, #f5f5f5)); background: var(--color-background-primary, light-dark(#fff, #1c1c1c)); overflow-wrap: anywhere; }
+body { margin: 0; font: 14px/1.5 var(--font-sans, system-ui, sans-serif); color: var(--color-text-primary, light-dark(#191b20, #f5f5f5)); background: var(--color-background-primary, light-dark(#fff, #1c1c1c)); overflow-wrap: anywhere; }
+/* Keep long drafts inside the card. A streaming call gets one footprint
+   instead of pushing the conversation down with each new paragraph. */
+#root { padding: clamp(14px, 4vw, 22px); }
+#root:not(.pdf) { max-height: 520px; overflow: auto; }
+#root.writing { height: 520px; }
+#root.writing.drafting { height: 156px; }
 .soft { color: var(--color-text-secondary, light-dark(#646a7a, #a5a49e)); }
 .byline { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; font-size: 13px; font-weight: 600; }
 .stage { margin-left: auto; font-size: 12px; font-weight: 550; color: var(--color-text-secondary, light-dark(#565e6b, #c5c6ce)); }
@@ -124,10 +148,11 @@ button.pagebar::after { content: "Hide"; font-weight: 400; }
 .page.shut button.pagebar::after { content: "Show"; }
 .page.shut .sheet { display: none; }
 .sheet { position: relative; margin: 0 8px 8px; background: #fff; box-shadow: 0 1px 2px rgba(20,24,40,.18), 0 6px 18px rgba(20,24,40,.08); }
+.sheet .entries { position: absolute; inset: 0; width: 100%; height: 100%; font-family: Helvetica, Arial, sans-serif; fill: #14223d; }
 .sheet canvas { display: block; width: 100%; height: auto; }
 .sheet .blank { aspect-ratio: var(--ratio); }
 .place { position: absolute; display: flex; align-items: flex-end; padding: 0 3px; margin: 0; min-height: 13px; overflow: hidden; white-space: nowrap; border: 0; border-radius: 2px; font: 500 11px/1.15 var(--font-sans, system-ui, sans-serif); color: var(--ink); background: color-mix(in srgb, var(--ink) 13%, transparent); border-bottom: 2px solid var(--ink); }
-.place.signature span, .place.initials span { font: italic 600 15px/1 "Snell Roundhand", "Apple Chancery", "Segoe Script", "URW Chancery L", Georgia, serif; }
+.place span { font: 600 11px/1.2 system-ui, sans-serif; }
 .place.initials { justify-content: center; }
 .place.initials span { font-size: 13px; }
 .place.open { color: #5d6170; background: repeating-linear-gradient(135deg, rgba(93,97,112,.10) 0 4px, transparent 4px 8px); border: 1.5px dashed #8b8f9c; }
@@ -156,7 +181,7 @@ const SCRIPT = `
     return new Promise(function (resolve, reject) {
       var timer;
       function finish(reply) { clearTimeout(timer); resolve(reply); }
-      if (method === "tools/call" || method === "ui/message" || method === "ui/update-model-context") {
+      if (method === "tools/call" || method === "ui/update-model-context") {
         timer = setTimeout(function () { delete pending[id]; reject(new Error("No reply from the host")); }, 30000);
         if (method === "tools/call" && window.openai && typeof window.openai.callTool === "function") {
           Promise.resolve().then(function () { return window.openai.callTool(params.name, params.arguments); })
@@ -183,15 +208,24 @@ const SCRIPT = `
   var capabilities = {};
   ${DRAFT_TRIAL_SCRIPT}
   ${DRAFT_SCRIPT}
-  function draw(p) {
+  ${FORM_CARD_SCRIPT}
+  function draw(p, meta) {
     if (!p || typeof p !== "object" || !Array.isArray(p.blocks)) return;
+    if (root.classList.contains("branded")) root.removeAttribute("style");
     if (canEdit(p)) {
       studio = draftStudio(p);
       studio.paint();
       return;
     }
     root.textContent = "";
-    root.className = p.writing ? "writing" : "";
+    root.className = p.writing ? "writing" : p.form ? "pdf" : "";
+    // Hosts can replay uploads made before the compact card existed.
+    var upload = p.form && !p.form.proposalId && !p.reviewUrl && Array.isArray(p.form.signers) && !p.form.signers.length;
+    if (!p.writing && p.form && (p.form.card || upload) && p.form.pages.length) {
+      drawFormCard(p, meta);
+      return;
+    }
+    if (p.drafting) root.classList.add("drafting");
     var head = el("div", "head");
     var byline = el("div", "byline");
     byline.appendChild(el("span", "from", p.from || "YesDoc"));
@@ -305,27 +339,80 @@ const SCRIPT = `
   }
   // One ink per signer, as if each signed with their own pen.
   var COLORS = ["#2747d4", "#a3277a", "#0b7f6e", "#b06a00", "#6b3fd4", "#c2362b"];
-  var KINDS = { signature: "Signature", initials: "Initials", date: "Date", name: "Name" };
+  var KINDS = { signature: "Signature", initials: "Initials", date: "Date", name: "Name", text: "Text", check: "Checkbox" };
   var SIZES = { signature: [170, 26], initials: [44, 18], date: [90, 16], name: [150, 16] };
   var formState = null;
-  function initialsOf(name) {
-    return name.split(/\\s+/).filter(Boolean).map(function (word) { return word.charAt(0).toUpperCase(); }).join("").slice(0, 3);
-  }
-  /** The form's pages as they will look signed: each place shows whose it is, in that person's ink. With a proposal, taps change the places. */
-  function drawForm(f, into) {
+
+  /** Unfilled signature fields show assignments only. With a proposal, taps change the places. */
+  function drawForm(f, into, readOnly) {
     var box = el("div", "form");
     into.appendChild(box);
     var editable = typeof f.proposalId === "string" && f.signers.length > 0;
     formState = { f: f, places: f.places.slice(), brush: { signer: f.signers[0] && f.signers[0].id, kind: "signature" }, sheets: {}, open: {}, dirty: false,
       container: box, replaced: formState ? formState.replaced : [] };
     var state = formState;
+    // Share a lazy PDF loader across the thumbnail, viewer and editor.
+    var loading = null;
+    function pdf() {
+      loading = loading || (async function () {
+        var lib = await import(f.pdfjs);
+        globalThis.pdfjsWorker = await import(f.worker);
+        return lib.getDocument({ url: f.pdfUrl, isEvalSupported: false }).promise;
+      })();
+      return loading;
+    }
+    async function renderPage(pg, width) {
+      var doc = await pdf();
+      var page = await doc.getPage(pg.page);
+      var ref = page.getViewport({ scale: 1 });
+      var scale = Math.min(width * Math.min(window.devicePixelRatio || 1, 2) / ref.width, 3000 / Math.max(ref.width, ref.height));
+      var view = page.getViewport({ scale: scale });
+      var canvas = document.createElement("canvas");
+      canvas.width = Math.floor(view.width);
+      canvas.height = Math.floor(view.height);
+      await page.render({ canvasContext: canvas.getContext("2d"), viewport: view }).promise;
+      return canvas;
+    }
+    state.raster = function (pg, width) {
+      var timer;
+      var timeout = new Promise(function (_, reject) {
+        timer = setTimeout(function () { reject(new Error("PDF timed out")); }, 12000);
+      });
+      return Promise.race([renderPage(pg, width), timeout]).catch(function (error) {
+        loading = null;
+        throw error;
+      }).finally(function () { clearTimeout(timer); });
+    };
+    // No editor DOM or detected fields for the original. The viewer requests
+    // just the page the person chose.
+    if (readOnly) return state;
+    state.editing = !f.card;
+    state.showEditor = function () {
+      state.editing = true;
+      // Only rasterize the selected sheet of a long contract. Keep its
+      // controls and the save button within reach even on a phone.
+      if (f.pages.length > 2 && !Object.keys(state.open).length) {
+        var first = f.places.find(function (p) { return p.kind === "signature"; });
+        f.pages.forEach(function (pg) { state.open[pg.page] = pg.page === (first ? first.page : 1); });
+      }
+      refresh();
+    };
+    state.discard = function () {
+      if (state.saving) return;
+      state.places = f.places.slice();
+      state.dirty = false;
+      state.emails = null;
+      state.editing = false;
+      said.textContent = "";
+      refresh();
+    };
     function color(id) {
       var i = f.signers.findIndex(function (s) { return s.id === id; });
       return COLORS[(i < 0 ? 0 : i) % COLORS.length];
     }
     function signer(id) { return f.signers.find(function (one) { return one.id === id; }); }
     function covered(spot) {
-      return state.places.some(function (p) { return p.page === spot.page && p.x < spot.x + spot.w && spot.x < p.x + p.w && p.y < spot.y + spot.h && spot.y < p.y + p.h; });
+      return state.places.concat(f.fills || []).some(function (p) { return p.page === spot.page && p.x < spot.x + spot.w && spot.x < p.x + p.w && p.y < spot.y + spot.h && spot.y < p.y + p.h; });
     }
     function open(spotsOnly) { return f.spots.filter(function (spot) { return !spot.suggested && !covered(spot); }); }
 
@@ -374,18 +461,66 @@ const SCRIPT = `
       var blank = el("div", "blank");
       blank.style.setProperty("--ratio", pg.width + " / " + pg.height);
       sheet.appendChild(blank);
+      // Keep entries out of the public PDF URL. The chat draws them at the
+      // same page coordinates and with the same line breaks as the signed PDF.
+      var entries = (f.fills || []).filter(function (entry) { return entry.page === pg.page; });
+      if (entries.length) {
+        var svg = function (tag) { return document.createElementNS("http://www.w3.org/2000/svg", tag); };
+        var overlay = svg("svg");
+        overlay.setAttribute("class", "entries");
+        overlay.setAttribute("viewBox", "0 0 " + pg.width + " " + pg.height);
+        overlay.style.pointerEvents = "none";
+        entries.forEach(function (entry) {
+          var top = pg.height - entry.y - entry.h;
+          var group = svg("g");
+          group.style.pointerEvents = "all";
+          var title = svg("title");
+          title.textContent = entry.kind === "text" ? entry.text : "Checked";
+          group.appendChild(title);
+          var rect = svg("rect");
+          rect.setAttribute("x", entry.x);
+          rect.setAttribute("y", top);
+          rect.setAttribute("width", entry.w);
+          rect.setAttribute("height", entry.h);
+          rect.setAttribute("fill", "#fff8cd");
+          rect.setAttribute("fill-opacity", "0.65");
+          group.appendChild(rect);
+          var checked = entry.kind === "check";
+          var size = checked ? Math.min(entry.w, entry.h) * 0.8 : entry.size;
+          var lines = checked ? ["✓"] : entry.lines;
+          var leading = size * 1.25;
+          lines.forEach(function (line, i) {
+            var text = svg("text");
+            text.setAttribute("font-size", size);
+            text.setAttribute("x", entry.x + (checked ? entry.w * 0.1 : 2));
+            text.setAttribute("y", top + (entry.h - lines.length * leading) / 2 + size + i * leading);
+            text.textContent = line;
+            group.appendChild(text);
+          });
+          overlay.appendChild(group);
+        });
+        sheet.appendChild(overlay);
+      }
       wrap.appendChild(bar);
       wrap.appendChild(sheet);
       pages.appendChild(wrap);
       state.sheets[pg.page] = { node: sheet, wrap: wrap, bar: bar, pg: pg, drawn: false };
-      bar.addEventListener("click", function () { state.open[pg.page] = wrap.classList.contains("shut"); refresh(); });
+      bar.addEventListener("click", function () {
+        var opening = wrap.classList.contains("shut");
+        if (opening && f.card && f.pages.length > 2) {
+          f.pages.forEach(function (p) { state.open[p.page] = false; });
+        }
+        state.open[pg.page] = opening;
+        refresh();
+      });
       if (editable) sheet.addEventListener("click", function (event) {
+        if (!sheet.querySelector("canvas")) return;
         if (event.target !== sheet && event.target.tagName !== "CANVAS" && !event.target.classList.contains("blank")) return;
         var r = sheet.getBoundingClientRect();
         var size = SIZES[state.brush.kind];
         var x = ((event.clientX - r.left) / r.width) * pg.width - size[0] / 2;
         var y = (1 - (event.clientY - r.top) / r.height) * pg.height - size[1] / 2;
-        state.places.push({ signer: state.brush.signer, kind: state.brush.kind, page: pg.page, x: Math.max(0, Math.round(x)), y: Math.max(0, Math.round(y)), w: size[0], h: size[1] });
+        state.places.push({ signer: state.brush.signer, kind: state.brush.kind, page: pg.page, x: Math.max(0, Math.min(Math.round(x), pg.width-size[0])), y: Math.max(0, Math.min(Math.round(y), pg.height-size[1])), w: Math.min(size[0],pg.width), h: Math.min(size[1],pg.height) });
         changed();
       });
     });
@@ -403,37 +538,53 @@ const SCRIPT = `
       save.addEventListener("click", async function () {
         if (save.disabled || !state.dirty) return;
         // A save replaces the proposal. Don't let a second edit race the first one.
-        save.disabled = people.inert = add.inert = pages.inert = true;
+        state.saving = save.disabled = people.inert = add.inert = pages.inert = true;
         said.textContent = "Saving…";
         var args = { proposalId: f.proposalId, places: state.places.slice() };
+        if (state.emails) args.signerEmails = state.emails.slice();
         var reply = await request("tools/call", { name: "set_places", arguments: args }).catch(function () { return null; });
         if (formState !== state || !box.isConnected) return;
         var res = reply && !reply.error && reply.result;
-        var data = res && !res.isError && res.structuredContent;
+        var data = res && !res.isError && (res.structuredContent || res);
         var preview = data && data.preview;
         var form = preview && preview.form;
         if (form && data.sent === false && data.replaces === f.proposalId &&
             data.proposalId && data.proposalId !== f.proposalId && data.proposalId === form.proposalId &&
             typeof data.reviewUrl === "string" && data.reviewUrl === preview.reviewUrl &&
             data.reviewUrl.endsWith("/business/proposed/" + data.proposalId) && form.pdfUrl === f.pdfUrl &&
+            (!args.signerEmails || (form.card && form.card.delivery && form.card.delivery.to.length === args.signerEmails.length &&
+              form.card.delivery.to.every(function (r, i) { return r.email === args.signerEmails[i]; }))) &&
             Array.isArray(preview.blocks) && Array.isArray(form.signers) && Array.isArray(form.pages) &&
             Array.isArray(form.spots) && Array.isArray(form.places) && form.places.length === args.places.length &&
             args.places.every(function (p, i) {
               return form.places[i] && Object.keys(p).every(function (key) { return p[key] === form.places[i][key]; });
             })) {
           state.replaced.push(f.proposalId);
-          draw(preview);
+          draw(preview, res._meta);
+          if (capabilities.updateModelContext) request("ui/update-model-context", { content: [{ type: "text", text:
+            "PDF proposal " + f.proposalId + " was replaced by " + data.proposalId + ". Nothing sent. Use only the new card for review and get fresh approval." }] }).catch(function () {});
           return;
         }
-        save.disabled = people.inert = add.inert = pages.inert = false;
+        state.saving = save.disabled = people.inert = add.inert = pages.inert = false;
         said.textContent = (res && res.isError && res.content && res.content[0] && res.content[0].text) ||
           "Couldn’t confirm the save. Your edits are still here. Try again.";
+        if (state.emails && state.saveError) state.saveError(said.textContent);
         size();
       });
       foot.appendChild(save);
       box.appendChild(foot);
     }
-    function changed() { state.dirty = true; said.textContent = ""; refresh(); }
+    state.saveEmails = function (emails) {
+      state.emails = emails;
+      changed();
+      save.click();
+    };
+    function changed() {
+      state.dirty = true;
+      said.textContent = "";
+      if (state.onChange) state.onChange();
+      refresh();
+    }
 
     function put(s, b, cls) {
       var node = el(editable ? "button" : "div", "place " + cls);
@@ -468,11 +619,11 @@ const SCRIPT = `
         var here = state.places.filter(function (p) { return p.page === s.pg.page; }).length;
         var waiting = left.filter(function (spot) { return spot.page === s.pg.page; }).length;
         // A page with nothing on it folds away, so a long form is not a long scroll.
-        var shut = state.open[n] === undefined ? !here && !waiting && f.pages.length > 1 : !state.open[n];
+        var shut = state.open[n] === undefined ? !here && !waiting && !s.node.querySelector(".entries") && f.pages.length > 1 : !state.open[n];
         s.wrap.className = "page" + (shut ? " shut" : "");
         s.bar.textContent = "Page " + s.pg.page + (here || waiting ? "" : ", nothing to sign") + (waiting ? ", " + waiting + " with nobody yet" : "");
         s.bar.setAttribute("aria-expanded", String(!shut));
-        if (!shut) render(s);
+        if (!shut && state.editing) render(s);
       });
       f.spots.forEach(function (spot) {
         var s = state.sheets[spot.page];
@@ -492,69 +643,58 @@ const SCRIPT = `
         var who = signer(p.signer);
         var node = put(s, p, p.kind);
         node.style.setProperty("--ink", color(p.signer));
-        // Drawn as it will read once signed: the name in a hand for a signature, initials, the word "date".
-        node.appendChild(el("span", "", p.kind === "initials" ? initialsOf(who ? who.name : p.signer) : p.kind === "date" ? "date" : who ? who.name : p.signer));
+        node.appendChild(el("span", "", (who ? who.name + " · " : "") + (p.label || KINDS[p.kind])));
         node.title = (who ? who.name : p.signer) + ": " + KINDS[p.kind].toLowerCase();
         // A tap gives it to the person picked; a tap on their own takes it away.
         if (editable) node.addEventListener("click", function (event) {
           event.stopPropagation();
           if (p.signer === state.brush.signer) state.places.splice(i, 1);
-          else state.places[i] = { signer: state.brush.signer, kind: p.kind, page: p.page, x: p.x, y: p.y, w: p.w, h: p.h };
+          else state.places[i] = Object.assign({}, p, { signer: state.brush.signer });
           changed();
         });
       });
-      if (save) { save.hidden = !state.dirty; save.disabled = false; }
+      if (save) { save.hidden = !state.dirty; save.disabled = !!state.saving || !!(f.card && failed && state.editing); }
       var review = document.getElementById("review");
       if (review) review.hidden = state.dirty;
       size();
     }
 
-    // The pages themselves, drawn by pdf.js from the same install, each when it is first opened. The places show without them.
-    var loading = null;
-    function pdf() {
-      loading = loading || (async function () {
-        var lib = await import(f.pdfjs);
-        globalThis.pdfjsWorker = await import(f.worker);
-        return lib.getDocument({ url: f.pdfUrl, isEvalSupported: false }).promise;
-      })();
-      return loading;
-    }
     var failed = false;
     function render(s) {
       if (s.drawn) return;
       s.drawn = true;
-      pdf().then(async function (doc) {
-        var page = await doc.getPage(s.pg.page);
-        var width = s.node.clientWidth || 600;
-        var view = page.getViewport({ scale: (width / page.getViewport({ scale: 1 }).width) * Math.min(window.devicePixelRatio || 1, 2) });
-        var canvas = document.createElement("canvas");
-        canvas.width = Math.floor(view.width);
-        canvas.height = Math.floor(view.height);
-        await page.render({ canvasContext: canvas.getContext("2d"), viewport: view }).promise;
+      state.raster(s.pg, s.node.clientWidth || 600).then(function (canvas) {
         var blank = s.node.querySelector(".blank");
         if (blank) blank.replaceWith(canvas);
         size();
       }).catch(function () {
+        if (f.card) {
+          s.node.replaceChildren(el("p", "soft", "Page unavailable"));
+          s.node.classList.add("unavailable");
+        }
         if (failed) return;
         failed = true;
-        box.insertBefore(el("p", "soft hint", "The form's pages can't be drawn in this chat, so only the places show. Open the review page to see them on the form."), pages);
+        refresh();
+        box.insertBefore(el("p", "soft hint", f.card ? "This page couldn’t load. Go back to the draft and review in YesDoc." : "The form's pages can't be drawn in this chat, so only the places show. Open the review page to see them on the form."), pages);
         size();
       });
     }
     refresh();
+    return state;
   }
   var answered = false;
   function result(params) {
     var data = params && params.structuredContent;
     if (studio && studio.keep(params)) return;
+    if (formState && formState.container.isConnected && formState.keep && formState.keep(data, params && params._meta)) return;
     if (formState && formState.container.isConnected && (formState.dirty ||
         (data && data.preview && data.preview.form && formState.replaced.includes(data.preview.form.proposalId)))) return;
     answered = true;
     if (params && !params.isError && data && data.preview && Array.isArray(data.preview.blocks)) {
-      draw(data.preview);
+      draw(data.preview, params._meta);
     } else {
       root.className = "";
-      var problem = el("p", "notice", "Preview unavailable. Ask your assistant to check the draft and try again.");
+      var problem = el("p", "notice", "Preview unavailable. Check the draft and try again.");
       problem.setAttribute("role", "alert");
       root.replaceChildren(problem);
       size();
@@ -645,6 +785,7 @@ const SCRIPT = `
     return {
       status: editing ? "Editing the live agreement\u2026" : "Writing\u2026",
       writing: true,
+      drafting: !doc,
       from: fields.from && typeof fields.from === "object" ? str(fields.from.name) : "",
       title: str(fields.title) || (editing ? "Changes on the way" : "A new agreement"),
       sub: to ? "for " + to : "",
@@ -674,14 +815,22 @@ const SCRIPT = `
         if (/^--[a-z0-9-]+$/.test(name) && typeof vars[name] === "string") document.documentElement.style.setProperty(name, vars[name]);
       });
   }
-  var last = "";
+  var last = "", nativeHeight = 0;
   var ready = false;
   function size() {
-    // Nothing goes to the host before the handshake is done.
-    if (!ready) return;
+    // Skip the temporary "Waiting" line, including when the host remounts a card.
+    if (!answered && !root.classList.contains("writing")) return;
     var box = document.documentElement.getBoundingClientRect();
     var width = Math.ceil(box.width);
     var height = Math.ceil(document.body.getBoundingClientRect().height);
+    // A native-only host can deliver a result without replying to ui/initialize.
+    if (!ready) {
+      if (height && height !== nativeHeight && window.openai && typeof window.openai.notifyIntrinsicHeight === "function") {
+        nativeHeight = height;
+        try { window.openai.notifyIntrinsicHeight(height); } catch (_) {}
+      }
+      return;
+    }
     if (width + "x" + height === last) return;
     last = width + "x" + height;
     post({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { width: width, height: height } });
@@ -704,11 +853,11 @@ const SCRIPT = `
   if (typeof ResizeObserver === "function") new ResizeObserver(size).observe(document.body);
   // A host that fills window.openai hands the result over without the bridge.
   var given = window.openai && window.openai.toolOutput;
-  if (given && given.preview) result({ structuredContent: given });
+  if (given && given.preview) result({ structuredContent: given, _meta: window.openai.toolResponseMetadata });
   else if (window.openai && window.openai.toolInput) partial({ arguments: window.openai.toolInput });
   window.addEventListener("openai:set_globals", function () {
     var now = window.openai && window.openai.toolOutput;
-    if (now && now.preview) result({ structuredContent: now });
+    if (now && now.preview) result({ structuredContent: now, _meta: window.openai.toolResponseMetadata });
     else if (window.openai && window.openai.toolInput) partial({ arguments: window.openai.toolInput });
   });
   request("ui/initialize", { appInfo: { name: "YesDoc preview", version: "0.1.0" }, appCapabilities: {}, protocolVersion: "2026-01-26" }).then(function (reply) {
@@ -729,10 +878,11 @@ export const PREVIEW_HTML = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>YesDoc preview</title>
-<style>${STYLE}${DRAFT_STYLE}${DRAFT_TRIAL_STYLE}</style>
+<style>${STYLE}${FORM_CARD_STYLE}${DRAFT_STYLE}${DRAFT_TRIAL_STYLE}</style>
 </head>
 <body>
 <div id="root"><p class="soft">Waiting for the document.</p></div>
+<template id="listing-art">${HOUSE}</template>
 <script>${SCRIPT.replace(/<\/script/gi, "<\\/script")}</script>
 </body>
 </html>
