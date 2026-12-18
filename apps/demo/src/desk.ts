@@ -227,7 +227,7 @@ export function createDesk(options: DeskOptions) {
       description:
         "The agreements sent to your person's email, newest first, and the questions they asked you from an agreement's page. Call it when they ask what they were sent, and on a routine. For each agreement without your notes, call read_agreement with its link and then leave_notes. Answer each question with answer_question.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
-      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
     {
       name: "answer_question",
@@ -239,13 +239,20 @@ export function createDesk(options: DeskOptions) {
         required: ["id", "answer"],
         additionalProperties: false,
       },
-      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     },
   ];
 
   // Reuse the reader's descriptors, including the widget-only tools and their
   // visibility. try_answers has one shared descriptor on the main connector.
-  const TOOLS = [...notes.tools.filter(tool => tool.name !== "try_answers"), ...(options.grants ? inboxTools : [])];
+  // Unlike the anonymous reader, connected reads can update the last-checked
+  // indicator visible to the signer. Keep the shared reader descriptor intact.
+  const readerTools = notes.tools.filter(tool => tool.name !== "try_answers").map(tool =>
+    options.grants && tool.name === "read_agreement"
+      ? { ...tool, annotations: { ...tool.annotations, readOnlyHint: false } }
+      : tool,
+  );
+  const TOOLS = [...readerTools, ...(options.grants ? inboxTools : [])];
   const names = new Set(TOOLS.map(tool => tool.name));
 
   /** The person's tools, for an assistant connected as them. Undefined: not one of these tools. */
