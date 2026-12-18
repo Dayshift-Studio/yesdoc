@@ -207,7 +207,7 @@ New manually entered trade quotes use a `web-` prefix on their review URLs. Depl
 
 ## Assistant approvals and retries
 
-- Deploy the additive Convex change first. Keep the optional `hostProposals.mailed` field and `recordProposalInvitation` mutation during a web rollback. Older proposals may have no receipt. Treat that as unknown and check the existing agreement and provider before following up.
+- Invitation receipts use the existing Convex `appendEvent` and `logHead` functions in a separate private register per proposal. No schema change is required. Keep the registers during rollback. Older proposals may have no receipt. Treat that as unknown and check the existing agreement and provider before following up.
 - Use fictional people and a mail sink. Change just a date after review. Both `propose_document` and `send_document` with a draft must reject an omitted or stale `rev`. Read back the new terms and obtain approval again. Retry the exact send after both acceptance and rejection. Check for one document, one attempt per intended recipient and the original mail result. Mail acceptance does not guarantee inbox delivery.
 - For `ask_sender`, reuse the same `requestId` for one approved action. Verify one open ask and one notification even for simultaneous retries. A separately approved request gets a new ID. Older clients without IDs can only match an identical open ask on the current revision in the same reader context. Check the previous questions before retrying there.
 

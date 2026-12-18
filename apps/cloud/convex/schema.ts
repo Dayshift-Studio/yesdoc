@@ -71,7 +71,6 @@ export default defineSchema({
     at: v.string(),
     status: v.string(),
     sentDocId: v.optional(v.string()),
-    mailed: v.optional(v.boolean()),
     owner: v.string(),
   })
     .index("by_proposal", ["id"])

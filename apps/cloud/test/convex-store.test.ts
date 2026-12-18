@@ -320,6 +320,24 @@ test("accounts are one per address, and a sign-in link works once", async () => 
   assert.equal(await accounts.useCode("ash@example.com", "right", "2026-12-01T12:01:00.000Z"), false);
 });
 
+test("invitation receipts survive a new host and stay separate from later sends on the same document", async () => {
+  const backend = convex();
+  const host = () => new ConvexStore(backend, KEY);
+  const proposals = host().proposals();
+  const input = sampleDoc("2026-12-01");
+  for (const id of ["first", "second"]) {
+    await proposals.add({ id, input, kind: "new", note: "", at: "2026-12-01T00:00:00Z", status: "waiting" });
+    await proposals.recordInvitation(id, "same", true);
+    assert.equal(await proposals.settle(id, "sent", "same"), true);
+    assert.equal((await host().proposals().get(id))?.mailed, undefined);
+    await proposals.recordInvitation(id, "same", id === "second");
+  }
+  await host().proposals().recordInvitation("first", "same", true);
+  assert.equal((await host().proposals().get("first"))?.mailed, false);
+  assert.equal((await host().proposals().get("second"))?.mailed, true);
+  assert.deepEqual(await host().readLog("same"), []);
+});
+
 test("documents and proposals are listed per business, and waiting sends are kept", async () => {
   const store = fresh();
   const docs = store.docIndex();
