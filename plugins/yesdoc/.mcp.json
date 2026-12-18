@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "yesdoc": {
+      "type": "http",
+      "url": "https://yesdoc.dev/mcp"
+    }
+  }
+}

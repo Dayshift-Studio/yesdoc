@@ -1,0 +1,17 @@
+{
+  "name": "yesdoc",
+  "owner": {
+    "name": "Dayshift Studio",
+    "url": "https://yesdoc.app"
+  },
+  "plugins": [
+    {
+      "name": "yesdoc",
+      "source": "./plugins/yesdoc",
+      "description": "Draft, send and review living agreements with your AI. One link the client reads, answers and signs."
+    }
+  ],
+  "metadata": {
+    "description": "YesDoc: living agreements your AI drafts, sends and reads."
+  }
+}

@@ -1138,6 +1138,9 @@ test("the examples all pass the checker, can be sent as they are, and the skill 
   assert.match(skill, /^---\nname: yesdoc\ndescription: .{80,1024}\n---\n/);
   assert.ok(skill.includes(`${base}/examples.json`) && skill.includes(`POST ${base}/api/send`));
   assert.equal(readFileSync(new URL("../../../skills/yesdoc/SKILL.md", import.meta.url), "utf8"), skillMd({ publicUrl: "https://yesdoc.app", connectorUrl: "https://yesdoc.dev", openSend: true, connector: true }));
+  // The plugin listed in Anthropic's directory carries the same skill, and points at the same connector.
+  assert.equal(readFileSync(new URL("../../../plugins/yesdoc/skills/yesdoc/SKILL.md", import.meta.url), "utf8"), readFileSync(new URL("../../../skills/yesdoc/SKILL.md", import.meta.url), "utf8"));
+  assert.deepEqual(JSON.parse(readFileSync(new URL("../../../plugins/yesdoc/.mcp.json", import.meta.url), "utf8")), { mcpServers: { yesdoc: { type: "http", url: "https://yesdoc.dev/mcp" } } });
   const llms = await (await get("/llms.txt")).text();
   assert.ok(llms.includes(`${base}/examples.json`) && llms.includes(`${base}/skill.md`));
 });
@@ -1441,6 +1444,16 @@ test("a send nobody confirms runs out, and demo mode hands the confirm link back
   assert.equal((await get(new URL(waiting.statusUrl).pathname)).status, 404);
 });
 
+/** What Anthropic's connector directory asks of every tool: a short name, a title, and a read-only or destructive hint. */
+function meetsDirectoryRules(tools: any[]) {
+  for (const tool of tools) {
+    assert.ok(tool.name.length <= 64, tool.name);
+    assert.ok(typeof tool.title === "string" && tool.title.length > 0, `${tool.name} has a title`);
+    assert.equal(typeof tool.annotations?.readOnlyHint, "boolean", `${tool.name} says whether it only reads`);
+    if (!tool.annotations.readOnlyHint) assert.equal(typeof tool.annotations.destructiveHint, "boolean", `${tool.name} says whether it is destructive`);
+  }
+}
+
 test("the connector: an assistant reads and proposes over MCP, and sends only on a person's word", async (t) => {
   const proposals = memoryProposals();
   const { base, get, post, signIn, lastCode, mailer, service } = await start(t, { proposals });
@@ -1476,6 +1489,7 @@ test("the connector: an assistant reads and proposes over MCP, and sends only on
 
   // Where the chat can draw, the document tools point at one preview page, served as a resource.
   const listed0 = (await rpc("tools/list")).body.result.tools;
+  meetsDirectoryRules(listed0);
   // A question is separate from sending a document. Only the card gets signing controls.
   assert.deepEqual(listed0.filter((t: any) => t._meta?.ui?.visibility?.includes("app")).map((t: any) => t.name), ["preview_draft", "card_start_signing", "card_send_code", "card_sign"]);
   assert.deepEqual(listed0.filter((t: any) => !t._meta?.ui?.visibility && /send|sign/.test(t.name)).map((t: any) => t.name), ["send_document", "ask_sender"]);
@@ -3336,6 +3350,7 @@ test("the person's own agent works on what was sent to them, and answers beside 
   const names = listed.map((tool: any) => tool.name);
   assert.equal(new Set(names).size, names.length);
   for (const name of ["inbox", "get_document", "read_agreement", "leave_notes", "try_answers", "ask_sender", "write_out_change"]) assert.ok(names.includes(name), name);
+  meetsDirectoryRules(listed);
   assert.match((await rpc("initialize")).instructions, /read_agreement.*leave_notes/);
   const uri = listed.find((tool: any) => tool.name === "leave_notes")._meta.ui.resourceUri;
   assert.equal(listed.find((tool: any) => tool.name === "read_agreement")._meta, undefined);
