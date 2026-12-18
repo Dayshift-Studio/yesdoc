@@ -224,7 +224,7 @@ const SCHEDULE_TOOLS = [
       end: { type: "string", description: "ISO timestamp with Z or an explicit offset, after start and at most 24 hours later." },
       timeZone: { type: "string", description: "Confirmed local IANA zone, e.g. America/Edmonton." },
     }),
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
   },
   {
     name: "cancel_schedule",
@@ -281,7 +281,7 @@ const TOOLS = [
       required: ["draftId", "moves"],
       additionalProperties: false,
     },
-    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     ...DRAFT_CONTROL,
   },
   {
@@ -341,7 +341,7 @@ const TOOLS = [
       required: ["to", "totalCents"],
       additionalProperties: false,
     },
-    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   },
   {
     name: "show_on_screen",
@@ -400,7 +400,7 @@ const TOOLS = [
       required: ["proposalId", "places"],
       additionalProperties: false,
     },
-    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     ...DRAFT_CONTROL,
   },
   {
@@ -526,7 +526,7 @@ const TOOLS = [
       required: ["documentId", "ask"],
       additionalProperties: false,
     },
-    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   },
   {
     name: "record_payment",
@@ -550,7 +550,7 @@ const TOOLS = [
       required: ["documentId", "step", "method", "paymentRevision"],
       additionalProperties: false,
     },
-    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   },
   {
     name: "get_document",
@@ -602,7 +602,7 @@ const TOOLS = [
       },
       additionalProperties: false,
     },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
   },
 ];
 
@@ -2010,13 +2010,13 @@ export function createConnector(options: ConnectorOptions) {
                 mimeType: PREVIEW_MIME,
                 text: PREVIEW_HTML,
                 _meta: {
-                  ui: { prefersBorder: true, csp: { connectDomains: [new URL(publicUrl).origin], resourceDomains: [new URL(publicUrl).origin] } },
+                  ui: { domain: new URL(publicUrl).origin, prefersBorder: true, csp: { connectDomains: [new URL(publicUrl).origin], resourceDomains: [new URL(publicUrl).origin] } },
                   "openai/widgetCSP": { connect_domains: [new URL(publicUrl).origin], resource_domains: [new URL(publicUrl).origin] },
                 },
               },
             ],
           };
-        if (isAgreementUri(params.uri)) return { contents: [{ uri: params.uri, mimeType: PREVIEW_MIME, text: AGREEMENT_HTML, _meta: options.desk?.frame ?? { ui: { prefersBorder: true } } }] };
+        if (isAgreementUri(params.uri)) return { contents: [{ uri: params.uri, mimeType: PREVIEW_MIME, text: AGREEMENT_HTML, _meta: options.desk?.frame ?? { ui: { domain: new URL(publicUrl).origin, prefersBorder: true } } }] };
         if (params.uri !== "yesdoc://schema") throw new RpcError(-32002, `There is no resource ${String(params.uri)}.`);
         return { contents: [{ uri: "yesdoc://schema", mimeType: "application/schema+json", text: JSON.stringify(schema, null, 2) }] };
       case "resources/templates/list":

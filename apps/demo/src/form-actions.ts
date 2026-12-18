@@ -21,7 +21,7 @@ export const FORM_ACTIONS = [
       },
       required: ["proposalId", "pass", "confirmed", "to", "cc", "senderEmail"],
     },
-    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true, idempotentHint: true },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true, idempotentHint: true },
     _meta: privateTool,
   },
   {

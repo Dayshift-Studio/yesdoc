@@ -1444,13 +1444,23 @@ test("a send nobody confirms runs out, and demo mode hands the confirm link back
   assert.equal((await get(new URL(waiting.statusUrl).pathname)).status, 404);
 });
 
-/** What Anthropic's connector directory asks of every tool: a short name, a title, and a read-only or destructive hint. */
+/** Check the tool catalogue that clients receive, including card-only actions. */
 function meetsDirectoryRules(tools: any[]) {
   for (const tool of tools) {
     assert.ok(tool.name.length <= 64, tool.name);
     assert.ok(typeof tool.title === "string" && tool.title.length > 0, `${tool.name} has a title`);
     assert.equal(typeof tool.annotations?.readOnlyHint, "boolean", `${tool.name} says whether it only reads`);
-    if (!tool.annotations.readOnlyHint) assert.equal(typeof tool.annotations.destructiveHint, "boolean", `${tool.name} says whether it is destructive`);
+    assert.equal(typeof tool.annotations.destructiveHint, "boolean", `${tool.name} says whether it is destructive`);
+    assert.equal(typeof tool.annotations.openWorldHint, "boolean", `${tool.name} declares external interactions`);
+    if (["send_document", "card_send_form", "card_send_code", "card_sign", "ask_sender",
+      "answer_ask", "offer_schedule", "record_payment"].includes(tool.name)) {
+      assert.equal(tool.annotations.readOnlyHint, false, tool.name);
+      assert.equal(tool.annotations.destructiveHint, true, tool.name);
+      assert.equal(tool.annotations.openWorldHint, true, tool.name);
+    }
+    if (["edit_draft", "set_places", "set_brand", "leave_notes", "answer_question"].includes(tool.name)) {
+      assert.equal(tool.annotations.destructiveHint, true, tool.name);
+    }
   }
 }
 
@@ -1503,6 +1513,11 @@ test("the connector: an assistant reads and proposes over MCP, and sends only on
       entry.name,
     );
   // The address carries a mark of the page, so a chat fetches a changed page again; older addresses still answer.
+  for (const uri of new Set(listed0.map((t: any) => t._meta?.ui?.resourceUri).filter(Boolean))) {
+    const resource = (await rpc("resources/read", { uri })).body.result.contents[0];
+    assert.equal(resource._meta.ui.domain, base);
+    assert.deepEqual(resource._meta.ui.csp.connectDomains, [base]);
+  }
   const drawnAt = listed0.find((entry: any) => entry.name === "get_document")._meta.ui.resourceUri;
   assert.equal((await rpc("resources/read", { uri: drawnAt })).body.result.contents[0].uri, drawnAt);
   const resources = (await rpc("resources/list")).body.result.resources;
@@ -3382,6 +3397,11 @@ test("the person's own agent works on what was sent to them, and answers beside 
   assert.equal(new Set(names).size, names.length);
   for (const name of ["inbox", "get_document", "read_agreement", "leave_notes", "try_answers", "ask_sender", "write_out_change"]) assert.ok(names.includes(name), name);
   meetsDirectoryRules(listed);
+  for (const name of ["inbox", "read_agreement"]) {
+    const hints = listed.find((t: any) => t.name === name).annotations;
+    assert.equal(hints.readOnlyHint, false, name);
+    assert.equal(hints.openWorldHint, false, name);
+  }
   assert.match((await rpc("initialize")).instructions, /read_agreement.*leave_notes/);
   const uri = listed.find((tool: any) => tool.name === "leave_notes")._meta.ui.resourceUri;
   assert.equal(listed.find((tool: any) => tool.name === "read_agreement")._meta, undefined);

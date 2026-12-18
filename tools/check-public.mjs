@@ -56,6 +56,24 @@ if (!demo) for (const plan of ["solo", "business"]) {
   checks.push([`/pilot?plan=${plan}`, (text, headers) => text.includes(`action="/pilot?plan=${plan}"`) &&
     text.includes('name="email"') && headers.get("cache-control")?.includes("no-store")]);
 }
+// The hosted ChatGPT connection uses a separate origin. Check both discovery
+// documents without registering a client or accessing a user's account.
+if (!demo && origin.origin === "https://yesdoc.app") {
+  const issuer = "https://yesdoc.dev";
+  checks.push(
+    [issuer + "/.well-known/oauth-protected-resource/mcp", (text) => {
+      const resource = JSON.parse(text);
+      return resource.resource === issuer + "/mcp" && resource.authorization_servers.includes(issuer) &&
+        resource.scopes_supported.includes("documents");
+    }],
+    [issuer + "/.well-known/oauth-authorization-server", (text) => {
+      const auth = JSON.parse(text);
+      return auth.issuer === issuer && auth.authorization_endpoint === issuer + "/oauth/authorize" &&
+        auth.registration_endpoint === issuer + "/oauth/register" && auth.token_endpoint === issuer + "/oauth/token" &&
+        auth.scopes_supported.includes("documents") && auth.code_challenge_methods_supported.includes("S256");
+    }],
+  );
+}
 for (const [path, check, binary] of checks) {
   const then = performance.now();
   let ok = false;
