@@ -3,11 +3,12 @@
 // (text/html;profile=mcp-app). The host shows it in a sandboxed frame and
 // hands it the tool result over postMessage.
 //
-// Only an owner's live draft has inline controls. Calculations, including
+// Owner controls edit drafts and prepared PDF proposals. Calculations, including
 // unsaved changes and trial answers, always come from the server. Every
 // user-supplied string is drawn with textContent, never as HTML.
 
 import { createHash } from "node:crypto";
+import { FORM_CARD_SCRIPT, FORM_CARD_STYLE, HOUSE } from "./form-card.ts";
 import { DRAFT_SCRIPT, DRAFT_STYLE } from "./draft-studio.ts";
 import { DRAFT_TRIAL_SCRIPT, DRAFT_TRIAL_STYLE } from "./draft-trial.ts";
 
@@ -48,6 +49,16 @@ export type Preview = {
  * signers, and the spots found that nobody has yet. With `proposalId`, the
  * person can change the places right there and save them. */
 export type FormView = {
+  card?: {
+    name: string;
+    folder?: string;
+    delivery?: {
+      to: { name: string; email: string }[];
+      cc: string[];
+      senderEmail?: string;
+      canSend: boolean;
+    };
+  };
   pdfUrl: string;
   /** pdf.js and its worker, from the same install. */
   pdfjs: string;
@@ -137,7 +148,7 @@ button.pagebar::after { content: "Hide"; font-weight: 400; }
 .sheet canvas { display: block; width: 100%; height: auto; }
 .sheet .blank { aspect-ratio: var(--ratio); }
 .place { position: absolute; display: flex; align-items: flex-end; padding: 0 3px; margin: 0; min-height: 13px; overflow: hidden; white-space: nowrap; border: 0; border-radius: 2px; font: 500 11px/1.15 var(--font-sans, system-ui, sans-serif); color: var(--ink); background: color-mix(in srgb, var(--ink) 13%, transparent); border-bottom: 2px solid var(--ink); }
-.place.signature span, .place.initials span { font: italic 600 15px/1 "Snell Roundhand", "Apple Chancery", "Segoe Script", "URW Chancery L", Georgia, serif; }
+.place span { font: 600 11px/1.2 system-ui, sans-serif; }
 .place.initials { justify-content: center; }
 .place.initials span { font-size: 13px; }
 .place.open { color: #5d6170; background: repeating-linear-gradient(135deg, rgba(93,97,112,.10) 0 4px, transparent 4px 8px); border: 1.5px dashed #8b8f9c; }
@@ -193,7 +204,8 @@ const SCRIPT = `
   var capabilities = {};
   ${DRAFT_TRIAL_SCRIPT}
   ${DRAFT_SCRIPT}
-  function draw(p) {
+  ${FORM_CARD_SCRIPT}
+  function draw(p, meta) {
     if (!p || typeof p !== "object" || !Array.isArray(p.blocks)) return;
     if (canEdit(p)) {
       studio = draftStudio(p);
@@ -202,6 +214,10 @@ const SCRIPT = `
     }
     root.textContent = "";
     root.className = p.writing ? "writing" : p.form ? "pdf" : "";
+    if (!p.writing && p.form && p.form.card && p.form.pages.length) {
+      drawFormCard(p, meta);
+      return;
+    }
     if (p.drafting) root.classList.add("drafting");
     var head = el("div", "head");
     var byline = el("div", "byline");
@@ -319,10 +335,8 @@ const SCRIPT = `
   var KINDS = { signature: "Signature", initials: "Initials", date: "Date", name: "Name", text: "Text", check: "Checkbox" };
   var SIZES = { signature: [170, 26], initials: [44, 18], date: [90, 16], name: [150, 16] };
   var formState = null;
-  function initialsOf(name) {
-    return name.split(/\\s+/).filter(Boolean).map(function (word) { return word.charAt(0).toUpperCase(); }).join("").slice(0, 3);
-  }
-  /** The form's pages as they will look signed: each place shows whose it is, in that person's ink. With a proposal, taps change the places. */
+
+  /** Unfilled signature fields show assignments only. With a proposal, taps change the places. */
   function drawForm(f, into) {
     var box = el("div", "form");
     into.appendChild(box);
@@ -330,6 +344,17 @@ const SCRIPT = `
     formState = { f: f, places: f.places.slice(), brush: { signer: f.signers[0] && f.signers[0].id, kind: "signature" }, sheets: {}, open: {}, dirty: false,
       container: box, replaced: formState ? formState.replaced : [] };
     var state = formState;
+    state.editing = !f.card;
+    state.showEditor = function () { state.editing = true; refresh(); };
+    state.discard = function () {
+      if (state.saving) return;
+      state.places = f.places.slice();
+      state.dirty = false;
+      state.emails = null;
+      state.editing = false;
+      said.textContent = "";
+      refresh();
+    };
     function color(id) {
       var i = f.signers.findIndex(function (s) { return s.id === id; });
       return COLORS[(i < 0 ? 0 : i) % COLORS.length];
@@ -454,37 +479,53 @@ const SCRIPT = `
       save.addEventListener("click", async function () {
         if (save.disabled || !state.dirty) return;
         // A save replaces the proposal. Don't let a second edit race the first one.
-        save.disabled = people.inert = add.inert = pages.inert = true;
+        state.saving = save.disabled = people.inert = add.inert = pages.inert = true;
         said.textContent = "Saving…";
         var args = { proposalId: f.proposalId, places: state.places.slice() };
+        if (state.emails) args.signerEmails = state.emails.slice();
         var reply = await request("tools/call", { name: "set_places", arguments: args }).catch(function () { return null; });
         if (formState !== state || !box.isConnected) return;
         var res = reply && !reply.error && reply.result;
-        var data = res && !res.isError && res.structuredContent;
+        var data = res && !res.isError && (res.structuredContent || res);
         var preview = data && data.preview;
         var form = preview && preview.form;
         if (form && data.sent === false && data.replaces === f.proposalId &&
             data.proposalId && data.proposalId !== f.proposalId && data.proposalId === form.proposalId &&
             typeof data.reviewUrl === "string" && data.reviewUrl === preview.reviewUrl &&
             data.reviewUrl.endsWith("/business/proposed/" + data.proposalId) && form.pdfUrl === f.pdfUrl &&
+            (!args.signerEmails || (form.card && form.card.delivery && form.card.delivery.to.length === args.signerEmails.length &&
+              form.card.delivery.to.every(function (r, i) { return r.email === args.signerEmails[i]; }))) &&
             Array.isArray(preview.blocks) && Array.isArray(form.signers) && Array.isArray(form.pages) &&
             Array.isArray(form.spots) && Array.isArray(form.places) && form.places.length === args.places.length &&
             args.places.every(function (p, i) {
               return form.places[i] && Object.keys(p).every(function (key) { return p[key] === form.places[i][key]; });
             })) {
           state.replaced.push(f.proposalId);
-          draw(preview);
+          draw(preview, res._meta);
+          if (capabilities.updateModelContext) request("ui/update-model-context", { content: [{ type: "text", text:
+            "PDF proposal " + f.proposalId + " was replaced by " + data.proposalId + ". Nothing sent. Use only the new card for review and get fresh approval." }] }).catch(function () {});
           return;
         }
-        save.disabled = people.inert = add.inert = pages.inert = false;
+        state.saving = save.disabled = people.inert = add.inert = pages.inert = false;
         said.textContent = (res && res.isError && res.content && res.content[0] && res.content[0].text) ||
           "Couldn’t confirm the save. Your edits are still here. Try again.";
+        if (state.emails && state.saveError) state.saveError(said.textContent);
         size();
       });
       foot.appendChild(save);
       box.appendChild(foot);
     }
-    function changed() { state.dirty = true; said.textContent = ""; refresh(); }
+    state.saveEmails = function (emails) {
+      state.emails = emails;
+      changed();
+      save.click();
+    };
+    function changed() {
+      state.dirty = true;
+      said.textContent = "";
+      if (state.onChange) state.onChange();
+      refresh();
+    }
 
     function put(s, b, cls) {
       var node = el(editable ? "button" : "div", "place " + cls);
@@ -523,7 +564,7 @@ const SCRIPT = `
         s.wrap.className = "page" + (shut ? " shut" : "");
         s.bar.textContent = "Page " + s.pg.page + (here || waiting ? "" : ", nothing to sign") + (waiting ? ", " + waiting + " with nobody yet" : "");
         s.bar.setAttribute("aria-expanded", String(!shut));
-        if (!shut) render(s);
+        if (!shut && state.editing) render(s);
       });
       f.spots.forEach(function (spot) {
         var s = state.sheets[spot.page];
@@ -543,8 +584,7 @@ const SCRIPT = `
         var who = signer(p.signer);
         var node = put(s, p, p.kind);
         node.style.setProperty("--ink", color(p.signer));
-        // Drawn as it will read once signed: the name in a hand for a signature, initials, the word "date".
-        node.appendChild(el("span", "", p.kind === "initials" ? initialsOf(who ? who.name : p.signer) : p.kind === "date" ? "date" : p.kind === "text" || p.kind === "check" ? p.label || KINDS[p.kind] : who ? who.name : p.signer));
+        node.appendChild(el("span", "", (who ? who.name + " · " : "") + (p.label || KINDS[p.kind])));
         node.title = (who ? who.name : p.signer) + ": " + KINDS[p.kind].toLowerCase();
         // A tap gives it to the person picked; a tap on their own takes it away.
         if (editable) node.addEventListener("click", function (event) {
@@ -554,7 +594,7 @@ const SCRIPT = `
           changed();
         });
       });
-      if (save) { save.hidden = !state.dirty; save.disabled = false; }
+      if (save) { save.hidden = !state.dirty; save.disabled = !!state.saving; }
       var review = document.getElementById("review");
       if (review) review.hidden = state.dirty;
       size();
@@ -570,18 +610,23 @@ const SCRIPT = `
       })();
       return loading;
     }
+    state.raster = async function (pg, width) {
+      var doc = await pdf();
+      var page = await doc.getPage(pg.page);
+      var ref = page.getViewport({ scale: 1 });
+      var scale = Math.min(width * Math.min(window.devicePixelRatio || 1, 2) / ref.width, 3000 / Math.max(ref.width, ref.height));
+      var view = page.getViewport({ scale: scale });
+      var canvas = document.createElement("canvas");
+      canvas.width = Math.floor(view.width);
+      canvas.height = Math.floor(view.height);
+      await page.render({ canvasContext: canvas.getContext("2d"), viewport: view }).promise;
+      return canvas;
+    };
     var failed = false;
     function render(s) {
       if (s.drawn) return;
       s.drawn = true;
-      pdf().then(async function (doc) {
-        var page = await doc.getPage(s.pg.page);
-        var width = s.node.clientWidth || 600;
-        var view = page.getViewport({ scale: (width / page.getViewport({ scale: 1 }).width) * Math.min(window.devicePixelRatio || 1, 2) });
-        var canvas = document.createElement("canvas");
-        canvas.width = Math.floor(view.width);
-        canvas.height = Math.floor(view.height);
-        await page.render({ canvasContext: canvas.getContext("2d"), viewport: view }).promise;
+      state.raster(s.pg, s.node.clientWidth || 600).then(function (canvas) {
         var blank = s.node.querySelector(".blank");
         if (blank) blank.replaceWith(canvas);
         size();
@@ -593,16 +638,18 @@ const SCRIPT = `
       });
     }
     refresh();
+    return state;
   }
   var answered = false;
   function result(params) {
     var data = params && params.structuredContent;
     if (studio && studio.keep(params)) return;
+    if (formState && formState.container.isConnected && formState.keep && formState.keep(data, params && params._meta)) return;
     if (formState && formState.container.isConnected && (formState.dirty ||
         (data && data.preview && data.preview.form && formState.replaced.includes(data.preview.form.proposalId)))) return;
     answered = true;
     if (params && !params.isError && data && data.preview && Array.isArray(data.preview.blocks)) {
-      draw(data.preview);
+      draw(data.preview, params._meta);
     } else {
       root.className = "";
       var problem = el("p", "notice", "Preview unavailable. Check the draft and try again.");
@@ -756,11 +803,11 @@ const SCRIPT = `
   if (typeof ResizeObserver === "function") new ResizeObserver(size).observe(document.body);
   // A host that fills window.openai hands the result over without the bridge.
   var given = window.openai && window.openai.toolOutput;
-  if (given && given.preview) result({ structuredContent: given });
+  if (given && given.preview) result({ structuredContent: given, _meta: window.openai.toolResponseMetadata });
   else if (window.openai && window.openai.toolInput) partial({ arguments: window.openai.toolInput });
   window.addEventListener("openai:set_globals", function () {
     var now = window.openai && window.openai.toolOutput;
-    if (now && now.preview) result({ structuredContent: now });
+    if (now && now.preview) result({ structuredContent: now, _meta: window.openai.toolResponseMetadata });
     else if (window.openai && window.openai.toolInput) partial({ arguments: window.openai.toolInput });
   });
   request("ui/initialize", { appInfo: { name: "YesDoc preview", version: "0.1.0" }, appCapabilities: {}, protocolVersion: "2026-01-26" }).then(function (reply) {
@@ -781,10 +828,11 @@ export const PREVIEW_HTML = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>YesDoc preview</title>
-<style>${STYLE}${DRAFT_STYLE}${DRAFT_TRIAL_STYLE}</style>
+<style>${STYLE}${FORM_CARD_STYLE}${DRAFT_STYLE}${DRAFT_TRIAL_STYLE}</style>
 </head>
 <body>
 <div id="root"><p class="soft">Waiting for the document.</p></div>
+<template id="listing-art">${HOUSE}</template>
 <script>${SCRIPT.replace(/<\/script/gi, "<\\/script")}</script>
 </body>
 </html>

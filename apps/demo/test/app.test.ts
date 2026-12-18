@@ -1472,12 +1472,12 @@ test("the connector: an assistant reads and proposes over MCP, and sends only on
   assert.equal(((await bad.json()) as any).error.code, -32700);
 
   const tools = (await rpc("tools/list")).body.result.tools.map((entry: any) => entry.name);
-  assert.deepEqual(tools, ["start_draft", "edit_draft", "read_draft", "preview_draft", "add_from_words", "send_document", "show_on_screen", "upload_form", "set_places", "get_schema", "check_document", "propose_document", "propose_revision", "list_templates", "save_template", "edit_template", "remove_template", "list_usuals", "list_documents", "answer_ask", "record_payment", "get_document", "try_answers", "set_brand", "enable_schedule", "offer_schedule", "cancel_schedule", "read_agreement", "leave_notes", "write_out_change", "ask_sender", "card_start_signing", "card_send_code", "card_sign"]);
+  assert.deepEqual(tools, ["start_draft", "edit_draft", "read_draft", "preview_draft", "add_from_words", "send_document", "show_on_screen", "upload_form", "set_places", "get_schema", "check_document", "propose_document", "propose_revision", "list_templates", "save_template", "edit_template", "remove_template", "list_usuals", "list_documents", "answer_ask", "record_payment", "get_document", "try_answers", "set_brand", "card_send_form", "card_form_status", "enable_schedule", "offer_schedule", "cancel_schedule", "read_agreement", "leave_notes", "write_out_change", "ask_sender", "card_start_signing", "card_send_code", "card_sign"]);
 
   // Where the chat can draw, the document tools point at one preview page, served as a resource.
   const listed0 = (await rpc("tools/list")).body.result.tools;
   // A question is separate from sending a document. Only the card gets signing controls.
-  assert.deepEqual(listed0.filter((t: any) => t._meta?.ui?.visibility?.includes("app")).map((t: any) => t.name), ["preview_draft", "card_start_signing", "card_send_code", "card_sign"]);
+  assert.deepEqual(listed0.filter((t: any) => t._meta?.ui?.visibility?.includes("app")).map((t: any) => t.name), ["preview_draft", "card_send_form", "card_form_status", "card_start_signing", "card_send_code", "card_sign"]);
   assert.deepEqual(listed0.filter((t: any) => !t._meta?.ui?.visibility && /send|sign/.test(t.name)).map((t: any) => t.name), ["send_document", "ask_sender"]);
   const payment = listed0.find((entry: any) => entry.name === "record_payment");
   assert.match(payment.title, /Record a payment or refund.*outside YesDoc/i);

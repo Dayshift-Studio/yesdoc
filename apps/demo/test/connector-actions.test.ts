@@ -17,7 +17,7 @@ const business = "glazier";
 const documentId = "J1pQ8aDPxYfUceWsPLqU7g";
 const unused = async () => assert.fail("unexpected call");
 
-async function setup(options: Pick<ConnectorOptions, "scheduling" | "localPdfUpload" | "fetch" | "templates" | "canSaveTemplates"> = {}) {
+async function setup(options: Pick<ConnectorOptions, "scheduling" | "localPdfUpload" | "fetch" | "templates" | "canSaveTemplates" | "send" | "now"> = {}) {
   const docs = memoryDocIndex();
   await docs.add(documentId, "2026-12-14T17:00:00Z", business);
   const connector = createConnector({
@@ -220,4 +220,44 @@ test("concurrent chat uploads survive reconnecting and stay in the verified acco
     assert.match(attempted.content[0].text, /No saved form/);
   }
   assert.deepEqual((await tool("list_templates")).structuredContent, saved.structuredContent);
+});
+
+test("PDF approval belongs to one sender and proposal, expires, and keeps first-send verification", async () => {
+  const { sampleForm } = await import("../../../packages/core/test/form-fixture.ts");
+  const original = await sampleForm();
+  let clock = Date.parse("2026-12-13T18:00:00Z");
+  let attempts = 0;
+  const { tool } = await setup({
+    now: () => new Date(clock),
+    send: async () => { attempts++; return "unconfirmed"; },
+    fetch: (async () => new Response(Buffer.from(original), { headers: { "content-type": "application/pdf" } })) as typeof fetch,
+  });
+  const file = { download_url: "https://files.example.com/listing", file_id: "file-1" };
+  const uploaded = await tool("upload_form", { file });
+  const document = {
+    yesdoc: 1, title: "Listing", date: "2026-12-13", currency: "CAD",
+    from: { name: "Realty", email: "tom@example.com" }, to: { name: "Erin" },
+    signers: [{ id: "owner", name: "Erin", email: "erin@example.com" }],
+    parts: [{ kind: "text", id: "term", text: "List through March 31." }],
+    form: { pdf: uploaded.structuredContent.pdf, places: [{ signer: "owner", kind: "signature", page: 2, x: 50, y: 520, w: 220, h: 26 }] },
+  };
+  const draft = await tool("propose_document", { document });
+  assert.ok(!draft.isError, draft.content[0].text);
+  const proposalId = draft.structuredContent.proposalId;
+  const args = { proposalId, pass: draft._meta["yesdoc/formPass"], confirmed: true, to: ["erin@example.com"], cc: [], senderEmail: "tom@example.com" };
+  for (const name of ["card_send_form", "card_form_status"]) {
+    const wrongAccount = await tool(name, name === "card_send_form" ? args : { proposalId }, "other");
+    assert.ok(wrongAccount.isError);
+    assert.doesNotMatch(JSON.stringify(wrongAccount), /erin@example/);
+  }
+  const other = await tool("propose_document", { document: { ...document, title: "Another listing" } });
+  assert.ok(!other.isError, other.content[0].text);
+  assert.ok((await tool("card_send_form", { ...args, proposalId: other.structuredContent.proposalId })).isError);
+  assert.equal(attempts, 0);
+  const verify = await tool("card_send_form", args);
+  assert.equal(verify.structuredContent.sent, false);
+  assert.equal(verify.structuredContent.reviewUrl, "https://yesdoc.test/business/proposed/" + proposalId);
+  clock += 6 * 3600 * 1000;
+  assert.equal((await tool("card_send_form", args)).structuredContent.code, "review_required");
+  assert.equal(attempts, 1);
 });

@@ -3590,6 +3590,7 @@ export function createApp(options: AppOptions) {
   const transfer = localPdfTransfer({ service, store, now, publicUrl, businessKey: options.businessKey, selfSignUrl });
 
   const connector = createConnector({
+    formCardKey: createHmac("sha256", options.businessKey).update("yesdoc-form-card").digest(),
     localPdfUpload: transfer.issue,
     scheduling: {
       async enable(owner, docId, input) {
