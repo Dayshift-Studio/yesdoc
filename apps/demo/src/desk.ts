@@ -269,7 +269,7 @@ export function createDesk(options: DeskOptions) {
           if (name !== "try_answers") await store.checked(email, clientName ?? (await options.grants?.(account))?.[0]?.clientName ?? "", now().toISOString());
         }
       }
-      return notes.call(name, { ...args, link });
+      return notes.call(name, { ...args, link }, account);
     }
     const email = await emailOf(account);
     if (!email) return refused("Your person hasn't confirmed an email with YesDoc yet, so there is no inbox. Ask them to sign in with their email at " + `${publicUrl}/connect` + ", then try again.", { code: "no_email" });

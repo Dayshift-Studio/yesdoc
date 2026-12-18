@@ -205,6 +205,12 @@ New manually entered trade quotes use a `web-` prefix on their review URLs. Depl
 - A stale reminder or an expired offer must send no new mail. For a link already sent to the wrong person, stop sharing and use [the incident procedure](privacy-operations.md). Correcting the address cannot take back the old link.
 - For a rollback preserve the payment revision checks, supported review URLs and currency guards. Prefer a forward fix after use. Keep the original evidence intact.
 
+## Assistant approvals and retries
+
+- Deploy the additive Convex change first. Keep the optional `hostProposals.mailed` field and `recordProposalInvitation` mutation during a web rollback. Older proposals may have no receipt. Treat that as unknown and check the existing agreement and provider before following up.
+- Use fictional people and a mail sink. Change just a date after review. Both `propose_document` and `send_document` with a draft must reject an omitted or stale `rev`. Read back the new terms and obtain approval again. Retry the exact send after both acceptance and rejection. Check for one document, one attempt per intended recipient and the original mail result. Mail acceptance does not guarantee inbox delivery.
+- For `ask_sender`, reuse the same `requestId` for one approved action. Verify one open ask and one notification even for simultaneous retries. A separately approved request gets a new ID. Older clients without IDs can only match an identical open ask on the current revision in the same reader context. Check the previous questions before retrying there.
+
 ## Private PDF handoff and time requests
 
 - Test the public PDF page, email verification, a fresh local PDF and an agent attachment. A transfer token is valid once for ten minutes for the exact file, up to 4 MiB. Keep the token, PDF hash, account and review URL out of logs. The review URL requires the matching verified account within 30 minutes. Only the person can sign. Compare the completed download with the copy delivered to that account.

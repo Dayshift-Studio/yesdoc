@@ -666,6 +666,17 @@ export const reserveProposalSend = mutation({
   },
 });
 
+export const recordProposalInvitation = mutation({
+  args: { key: v.string(), id: v.string(), docId: v.string(), mailed: v.boolean() },
+  handler: async (ctx, { key, id, docId, mailed }) => {
+    guard(key);
+    const found = await ctx.db.query("hostProposals").withIndex("by_proposal", q => q.eq("id", id)).unique();
+    if (found?.status === "sent" && found.sentDocId === docId && found.mailed === undefined)
+      await ctx.db.patch(found._id, { mailed });
+    return null;
+  },
+});
+
 export const settleProposal = mutation({
   args: { key: v.string(), id: v.string(), status: v.string(), sentDocId: v.optional(v.string()) },
   handler: async (ctx, { key, id, status, sentDocId }) => {

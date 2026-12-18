@@ -69,7 +69,7 @@ function tryChoices(connector: boolean) {
     : 'For a recipient’s choices, call `try_answers` on the reader connector.';
 }
 
-const askApproval = `Before calling \`ask_sender\`, show the exact text and any proposed change. Explain that anyone with the agreement link can read the question and reply. Wait for the reader’s explicit approval to share that content. Keep private notes and the notes link out of the message. For a private request, the reader can choose **Request a change** on the agreement.`;
+const askApproval = `Before calling \`ask_sender\`, show the exact text and any proposed change. Explain that anyone with the agreement link can read the question and reply. Wait for the reader’s explicit approval to share that content. Keep private notes and the notes link out of the message. When supported, generate a unique requestId for each approved ask and reuse it on retries. Otherwise check yourPersonAsked before repeating a request. For a private request, the reader can choose **Request a change** on the agreement.`;
 
 const selfSign = (publicUrl: string) => `## Sign a PDF the user received
 

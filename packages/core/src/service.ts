@@ -183,6 +183,8 @@ export type Ask = {
   about?: string;
   /** The document as the reader would have it, kept as a blob. */
   draft?: string;
+  /** Digest of a connector request, scoped to the agreement and reader. */
+  requestHash?: string;
   /** The revision it was asked against. */
   rev: number;
   /** A different revision supersedes the request without claiming it was granted. */
@@ -473,22 +475,52 @@ export class SigningService {
    * the document as they would have it. Answers the reader can give on the
    * page are not asks: the host should apply those instead (see `room`).
    * Supply signerId only after the host verifies this signer's identity. */
-  async ask(docId: string, input: { text: string; about?: string; wanted?: Doc | string; signerId?: string; baseRev?: number }): Promise<{ r: number }> {
+  async ask(docId: string, input: {
+    text: string; about?: string; baseRev?: number;
+  } & (
+    | { wanted?: Doc | string; signerId?: string; retry?: never }
+    | { wanted?: string; signerId?: never; retry: { scope: string; requestId?: string } }
+  )): Promise<{ r: number; replayed?: true }> {
     const text = typeof input?.text === "string" ? unhide(input.text).replace(/\r\n/g, "\n").trim() : "";
     if (!text) throw new YesdocError("ask_empty", "Say in words what you would like changed.");
     if (text.length > 2000) throw new YesdocError("ask_long", "An ask is up to 2,000 characters.");
     const { doc, state } = await this.doc(docId);
+    const about = input.about === undefined || input.about === "" ? undefined : String(input.about);
+    // The log append is the uniqueness boundary across workers. Never put a raw reader
+    // identifier or caller-supplied operation ID in the agreement. Verified requests
+    // follow their own signer-specific approval path.
+    const retry = input.retry;
+    const requestHash = retry && sha256(JSON.stringify([docId, retry.scope, retry.requestId
+      ? ["id", retry.requestId] : ["legacy", state.rev, text, about, input.wanted]]));
+    const replay = (snapshot: DocState) => {
+      if (!requestHash) return;
+      const prior = snapshot.asks.find(a => a.requestHash === requestHash && (retry?.requestId || !a.answered));
+      if (!prior) return;
+      if (prior.text !== text || prior.about !== about || prior.draft !== input.wanted)
+        throw new YesdocError("request_reused", "This request ID was used for another ask. Review the new message and get fresh approval with a new request ID.");
+      return { r: prior.r, replayed: true as const };
+    };
+    const previous = replay(state);
+    if (previous) return previous;
     checkBaseRevision(state, input.baseRev);
     if (input.signerId !== undefined) {
       if (!doc.signers.some((signer) => signer.id === input.signerId)) throw new YesdocError("which_signer", "This signer is not on the agreement.");
       checkPendingAsk(state, input.signerId);
     } else if (state.asks.filter((one) => !one.signerId && !one.answered).length >= OPEN_ASKS)
       throw new YesdocError("asks_waiting", `${OPEN_ASKS} asks are already waiting for ${doc.from.name}. Wait for an answer before asking again.`);
-    const about = input.about === undefined || input.about === "" ? undefined : String(input.about);
     if (about !== undefined && !anchorIds(doc).has(about)) throw new YesdocError("ask_about", `There is no part or line "${about}" in this document.`);
     const draft = input.wanted === undefined || input.wanted === "" ? undefined : (await this.prepareWanted(doc, state, input.wanted)).draft;
     const r = state.asks.length + 1;
-    await this.append(state, "asked", { r, text, rev: state.rev, ...(input.signerId ? { signerId: input.signerId } : {}), ...(about ? { about } : {}), ...(draft ? { draft } : {}) });
+    try {
+      await this.append(state, "asked", { r, text, rev: state.rev, ...(requestHash ? { requestHash } : {}),
+        ...(input.signerId ? { signerId: input.signerId } : {}), ...(about ? { about } : {}), ...(draft ? { draft } : {}) });
+    } catch (error) {
+      if (requestHash && error instanceof LogConflict) {
+        const winner = replay(await this.state(docId));
+        if (winner) return winner;
+      }
+      throw error;
+    }
     return { r };
   }
 
@@ -1831,6 +1863,7 @@ export function fold(docId: string, lines: LogLine[]): DocState {
         break;
       case "asked":
         state.asks.push({
+          ...(d.requestHash ? { requestHash: d.requestHash as string } : {}),
           r: d.r as number,
           at: line.at,
           text: d.text as string,

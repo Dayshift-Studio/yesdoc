@@ -350,6 +350,22 @@ test("a question to the sender from a part's + stays beside that part, with thei
   assert.match(answered.slice(answered.indexOf('id="ask-marketing"')).slice(0, 6000), /Saturday works\./);
 });
 
+test("ask retries keep the original approval separate from new requests and other readers", async t => {
+  const { send, tool, rpc, service, store } = await start(t);
+  const id = await send(doc());
+  const args = { link: `/d/${id}`, text: "What is included?", requestId: "approved-question-1" };
+  const replies = await Promise.all([tool("ask_sender", args), tool("ask_sender", args)]);
+  assert.deepEqual(replies.map(reply => reply.structuredContent.ask), [1, 1]);
+  assert.equal(replies.filter(reply => reply.structuredContent.replayed).length, 1);
+  assert.equal((await tool("ask_sender", { ...args, text: "Change the price" })).isError, true);
+  assert.equal((await tool("ask_sender", { ...args, requestId: "" })).isError, true);
+  assert.equal((await tool("ask_sender", { ...args, requestId: "approved-question-2" })).structuredContent.ask, 2);
+  const other = await rpc("tools/call", { name: "ask_sender", arguments: args }, "/mcp", { authorization: `Bearer ${CONNECTOR_KEY}` });
+  assert.equal(other.body.result.structuredContent.ask, 3);
+  assert.equal((await service.state(id)).asks.length, 3);
+  assert.ok(!JSON.stringify(await store.readLog(id)).includes(args.requestId));
+});
+
 test("the business's agent sees what clients asked and answers on the person's word: in words, or by making the written-out change", async (t) => {
   const { send, tool, rpc, service, browser } = await start(t);
   const id = await send(doc());
@@ -361,7 +377,8 @@ test("the business's agent sees what clients asked and answers on the person's w
   const cheaper = structuredClone(read.structuredContent.agreement.document);
   cheaper.parts.find((part: any) => part.id === "marketing").items.find((item: any) => item.id === "photos").unitCents = 40000;
   const written = await tool("write_out_change", { link: `/d/${id}`, text: "Could photography be $400?", about: "photos", wanted: cheaper });
-  await tool("ask_sender", { link: `/d/${id}`, text: "Could photography be $400?", change: written.structuredContent.change });
+  const request = { link: `/d/${id}`, text: "Could photography be $400?", change: written.structuredContent.change, requestId: "change-1" };
+  await tool("ask_sender", request);
 
   // The business's agent finds them without being told where to look.
   const listed = await business("list_documents");
@@ -390,6 +407,10 @@ test("the business's agent sees what clients asked and answers on the person's w
   assert.equal(made.structuredContent.did, "revised");
   const state = await service.state(id);
   assert.deepEqual([state.rev, state.asks[1]?.answered?.how], [2, "revised"]);
+  const retry = await tool("ask_sender", request);
+  assert.equal(retry.structuredContent.replayed, true);
+  assert.equal(retry.structuredContent.ask, 2);
+  assert.equal(retry.structuredContent.waiting, 0);
   assert.equal((await business("answer_ask", { documentId: id, ask: 2, reply: "Again" })).isError, true);
   const record = await (await browser().get(`/d/${id}/record.json`)).json() as any;
   assert.ok(JSON.stringify(record).includes('"agent"'), "the record names the agent's step");

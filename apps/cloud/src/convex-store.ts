@@ -316,6 +316,7 @@ export class ConvexStore implements Store {
       get: async (id) => read(await this.ask<Kept | null>("getProposal", { id })),
       waiting: async (limit, owner) => (await this.ask<Kept[]>("waitingProposals", { limit, owner })).map((row) => read(row)!),
       reserveSend: async (id, docId) => (await this.tell<string | null>("reserveProposalSend", { id, docId })) ?? undefined,
+      recordInvitation: async (id, docId, mailed) => void (await this.tell("recordProposalInvitation", { id, docId, mailed })),
       settle: (id, status, sentDocId) => this.tell<boolean>("settleProposal", lean({ id, status, sentDocId })),
       reown: async (from, to) => void (await this.tell("reownProposals", { from, to })),
     };

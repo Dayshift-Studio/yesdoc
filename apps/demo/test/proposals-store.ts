@@ -15,6 +15,11 @@ export async function holdsProposalReservation(store: Proposals) {
   assert.equal(await store.settle(proposal.id, "sent", first), true);
   assert.equal(await store.settle(proposal.id, "sent", first), false);
   assert.equal(await store.reserveSend(proposal.id, "third"), first);
+  await store.recordInvitation(proposal.id, "wrong", true);
+  assert.equal((await store.get(proposal.id))?.mailed, undefined);
+  await store.recordInvitation(proposal.id, first, false);
+  await store.recordInvitation(proposal.id, first, true);
+  assert.equal((await store.get(proposal.id))?.mailed, false);
   const dismissed = { ...proposal, id: "dismissed-first" };
   await store.add(dismissed);
   assert.equal(await store.settle(dismissed.id, "dismissed"), true);

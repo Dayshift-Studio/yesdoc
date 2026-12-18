@@ -1696,7 +1696,7 @@ export function createApp(options: AppOptions) {
   async function proposeBuilt(ctx: Ctx, id: string) {
     await form(ctx);
     const draft = await myDraft(ctx, id);
-    const reply = (await connector.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "propose_document", arguments: { draftId: draft.id } } }, ctx.account!)) as { result?: { isError?: boolean; content?: { text: string }[]; structuredContent?: { proposalId?: string } } };
+    const reply = (await connector.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "propose_document", arguments: { draftId: draft.id, rev: draft.rev } } }, ctx.account!)) as { result?: { isError?: boolean; content?: { text: string }[]; structuredContent?: { proposalId?: string } } };
     const proposalId = reply?.result?.structuredContent?.proposalId;
     if (reply?.result?.isError || !proposalId) return buildPage(ctx, id, reply?.result?.content?.[0]?.text ?? "It couldn't be proposed.", 400);
     return redirect(ctx, `/business/proposed/${proposalId}`);
@@ -3865,8 +3865,11 @@ export function createApp(options: AppOptions) {
     if (!(await proposals.settle(proposal.id, "sent", docId))) return { docId, did };
     const current = await service.doc(docId);
     // A link always opens the current revision. A later revision can address someone else.
-    if (current.rev !== rev || isExpired(current.doc, now())) return { docId, did };
-    const mailed = await mailLink(docId, rev, proposal.kind === "new" ? undefined : proposal.note);
+    const mailed = current.rev === rev && !isExpired(current.doc, now())
+      && await mailLink(docId, rev, proposal.kind === "new" ? undefined : proposal.note);
+    // A lost receipt must never trigger another invitation.
+    try { await proposals.recordInvitation(proposal.id, docId, mailed); }
+    catch { log("yesdoc.delivery.receipt_write_failed"); }
     return { docId, did, mailed };
   }
 
@@ -4924,7 +4927,7 @@ export function createApp(options: AppOptions) {
     if ((m = at(`/live/(${DOC_ID})/propose`)) && method === "POST") {
       await form(ctx);
       const draft = await draftOf(m[1]!);
-      const reply = (await connector.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "propose_document", arguments: { draftId: draft.id } } }, draft.owner)) as { result?: { isError?: boolean; content?: { text: string }[]; structuredContent?: { proposalId?: string } } };
+      const reply = (await connector.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "propose_document", arguments: { draftId: draft.id, rev: draft.rev } } }, draft.owner)) as { result?: { isError?: boolean; content?: { text: string }[]; structuredContent?: { proposalId?: string } } };
       const proposalId = reply?.result?.structuredContent?.proposalId;
       if (reply?.result?.isError || !proposalId) throw new HttpError(400, reply?.result?.content?.[0]?.text ?? "It couldn't be got ready to send.");
       return redirect(ctx, `/business/proposed/${proposalId}`);
