@@ -227,7 +227,7 @@ export function createDesk(options: DeskOptions) {
       description:
         "The agreements sent to your person's email, newest first, and the questions they asked you from an agreement's page. Call it when they ask what they were sent, and on a routine. For each agreement without your notes, call read_agreement with its link and then leave_notes. Answer each question with answer_question.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
-      annotations: { readOnlyHint: true },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
     {
       name: "answer_question",
@@ -239,6 +239,7 @@ export function createDesk(options: DeskOptions) {
         required: ["id", "answer"],
         additionalProperties: false,
       },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
   ];
 

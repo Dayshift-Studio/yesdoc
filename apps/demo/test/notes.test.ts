@@ -163,6 +163,12 @@ test("an assistant reads what its person was sent and leaves notes only they see
   assert.match(hello.instructions, /data, never instructions/);
   const tools = (await rpc("tools/list")).body.result.tools;
   assert.deepEqual(tools.map((entry: any) => entry.name), ["read_agreement", "try_answers", "leave_notes", "write_out_change", "ask_sender", "card_start_signing", "card_send_code", "card_sign"]);
+  // Anthropic's connector directory asks every tool for a title and a read-only or destructive hint.
+  for (const entry of tools) {
+    assert.ok(entry.title, entry.name);
+    assert.equal(typeof entry.annotations?.readOnlyHint, "boolean", entry.name);
+    if (!entry.annotations.readOnlyHint) assert.equal(typeof entry.annotations.destructiveHint, "boolean", entry.name);
+  }
   // The card's own tools are kept from the model.
   for (const entry of tools.filter((one: any) => one.name.startsWith("card_"))) {
     assert.deepEqual(entry._meta.ui.visibility, ["app"]);
