@@ -526,3 +526,62 @@ test("long PDF in chat keeps the original clean, brands the right sender and det
   assert.deepEqual(Buffer.from(await service.formPdf(pdf)), Buffer.from(source));
   assert.equal(mailer.sent.length, 0);
 });
+
+test("a direct upload stays compact through blocked PDF requests, retry and replay of an older chat", async t => {
+  const w = await widget(t, true, false, true);
+  if (!w) return;
+  const { app, button, call, deliver, fits, page, service } = w;
+  const { PDFDocument } = await import("pdf-lib");
+  const file = await PDFDocument.create();
+  for (let n = 0; n < 11; n++) {
+    const sheet = file.addPage([612, 792]);
+    sheet.drawText("Buyer initials __________", { x: 100, y: 24 });
+  }
+  const { pdf } = await service.upload(await file.save());
+  const raw = await call("upload_form", { pdf });
+  assert.ok(!raw.isError, raw.content[0].text);
+  const { form } = raw.structuredContent.preview;
+  assert.equal(form.card.uploaded, true);
+  assert.ok(form.spots.length >= 11);
+  let requests = 0;
+  await page.route(form.pdfUrl, (route: any) => ++requests === 1 ? route.abort() : route.continue());
+  const height = () => app.locator("body").evaluate((body: HTMLElement) => body.offsetHeight);
+  await deliver(raw);
+  await app.getByText("11 pages", { exact: true }).waitFor();
+  assert.ok(await height() <= 100);
+  assert.equal(await app.locator(".page,.blank,.place,canvas").count(), 0);
+  assert.equal(requests, 0);
+  await fits();
+
+  await button("View original").click();
+  await app.getByText("PDF unavailable").waitFor();
+  assert.ok(await height() < 300);
+  assert.equal(await app.locator(".place,.blank").count(), 0);
+  await button("Retry page").click();
+  await app.locator(".viewer canvas").waitFor();
+  await app.getByLabel("PDF page").selectOption({ label: "11 / 11" });
+  await app.locator(".viewer canvas").waitFor();
+  assert.equal(await app.locator("canvas").count(), 1);
+  await button("Done").click();
+  assert.ok(await height() <= 100);
+  const old = structuredClone(raw);
+  delete old.structuredContent.preview.form.card;
+  old.structuredContent.preview.footer = "Old upload footer";
+  await deliver(old);
+  await app.getByText("Uploaded PDF").waitFor();
+  assert.ok(await height() <= 100);
+  assert.doesNotMatch(await app.locator("body").innerText(), /Old upload footer/);
+  assert.equal(requests, 2);
+
+  // A native host may replay a stored result without an MCP size handshake.
+  const native = await page.context().browser().newPage();
+  await native.setViewportSize({ width: 535, height: 900 });
+  await native.evaluate((data: any) => {
+    (window as any).openai = { toolOutput: data, notifyIntrinsicHeight: (height: number) => { (window as any).reported = height; } };
+  }, old.structuredContent);
+  await native.setContent(PREVIEW_HTML);
+  await native.getByText("Uploaded PDF").waitFor();
+  const reported = await native.evaluate(() => (window as any).reported);
+  assert.ok(reported > 0 && reported <= 100);
+  await native.close();
+});

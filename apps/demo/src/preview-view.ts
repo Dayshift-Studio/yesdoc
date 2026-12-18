@@ -53,6 +53,7 @@ export type FormView = {
   card?: {
     name: string;
     folder?: string;
+    uploaded?: true;
     look?: BrandLook;
     date?: string;
     delivery?: {
@@ -218,7 +219,9 @@ const SCRIPT = `
     }
     root.textContent = "";
     root.className = p.writing ? "writing" : p.form ? "pdf" : "";
-    if (!p.writing && p.form && p.form.card && p.form.pages.length) {
+    // Hosts can replay uploads made before the compact card existed.
+    var upload = p.form && !p.form.proposalId && !p.reviewUrl && Array.isArray(p.form.signers) && !p.form.signers.length;
+    if (!p.writing && p.form && (p.form.card || upload) && p.form.pages.length) {
       drawFormCard(p, meta);
       return;
     }
@@ -341,13 +344,48 @@ const SCRIPT = `
   var formState = null;
 
   /** Unfilled signature fields show assignments only. With a proposal, taps change the places. */
-  function drawForm(f, into) {
+  function drawForm(f, into, readOnly) {
     var box = el("div", "form");
     into.appendChild(box);
     var editable = typeof f.proposalId === "string" && f.signers.length > 0;
     formState = { f: f, places: f.places.slice(), brush: { signer: f.signers[0] && f.signers[0].id, kind: "signature" }, sheets: {}, open: {}, dirty: false,
       container: box, replaced: formState ? formState.replaced : [] };
     var state = formState;
+    // Share a lazy PDF loader across the thumbnail, viewer and editor.
+    var loading = null;
+    function pdf() {
+      loading = loading || (async function () {
+        var lib = await import(f.pdfjs);
+        globalThis.pdfjsWorker = await import(f.worker);
+        return lib.getDocument({ url: f.pdfUrl, isEvalSupported: false }).promise;
+      })();
+      return loading;
+    }
+    async function renderPage(pg, width) {
+      var doc = await pdf();
+      var page = await doc.getPage(pg.page);
+      var ref = page.getViewport({ scale: 1 });
+      var scale = Math.min(width * Math.min(window.devicePixelRatio || 1, 2) / ref.width, 3000 / Math.max(ref.width, ref.height));
+      var view = page.getViewport({ scale: scale });
+      var canvas = document.createElement("canvas");
+      canvas.width = Math.floor(view.width);
+      canvas.height = Math.floor(view.height);
+      await page.render({ canvasContext: canvas.getContext("2d"), viewport: view }).promise;
+      return canvas;
+    }
+    state.raster = function (pg, width) {
+      var timer;
+      var timeout = new Promise(function (_, reject) {
+        timer = setTimeout(function () { reject(new Error("PDF timed out")); }, 12000);
+      });
+      return Promise.race([renderPage(pg, width), timeout]).catch(function (error) {
+        loading = null;
+        throw error;
+      }).finally(function () { clearTimeout(timer); });
+    };
+    // No editor DOM or detected fields for the original. The viewer requests
+    // just the page the person chose.
+    if (readOnly) return state;
     state.editing = !f.card;
     state.showEditor = function () {
       state.editing = true;
@@ -621,28 +659,6 @@ const SCRIPT = `
       size();
     }
 
-    // The pages themselves, drawn by pdf.js from the same install, each when it is first opened. The places show without them.
-    var loading = null;
-    function pdf() {
-      loading = loading || (async function () {
-        var lib = await import(f.pdfjs);
-        globalThis.pdfjsWorker = await import(f.worker);
-        return lib.getDocument({ url: f.pdfUrl, isEvalSupported: false }).promise;
-      })();
-      return loading;
-    }
-    state.raster = async function (pg, width) {
-      var doc = await pdf();
-      var page = await doc.getPage(pg.page);
-      var ref = page.getViewport({ scale: 1 });
-      var scale = Math.min(width * Math.min(window.devicePixelRatio || 1, 2) / ref.width, 3000 / Math.max(ref.width, ref.height));
-      var view = page.getViewport({ scale: scale });
-      var canvas = document.createElement("canvas");
-      canvas.width = Math.floor(view.width);
-      canvas.height = Math.floor(view.height);
-      await page.render({ canvasContext: canvas.getContext("2d"), viewport: view }).promise;
-      return canvas;
-    };
     var failed = false;
     function render(s) {
       if (s.drawn) return;
@@ -652,10 +668,14 @@ const SCRIPT = `
         if (blank) blank.replaceWith(canvas);
         size();
       }).catch(function () {
+        if (f.card) {
+          s.node.replaceChildren(el("p", "soft", "Page unavailable"));
+          s.node.classList.add("unavailable");
+        }
         if (failed) return;
         failed = true;
         refresh();
-        box.insertBefore(el("p", "soft hint", "The form's pages can't be drawn in this chat, so only the places show. Open the review page to see them on the form."), pages);
+        box.insertBefore(el("p", "soft hint", f.card ? "This page couldn’t load. Go back to the draft and review in YesDoc." : "The form's pages can't be drawn in this chat, so only the places show. Open the review page to see them on the form."), pages);
         size();
       });
     }
@@ -795,14 +815,22 @@ const SCRIPT = `
         if (/^--[a-z0-9-]+$/.test(name) && typeof vars[name] === "string") document.documentElement.style.setProperty(name, vars[name]);
       });
   }
-  var last = "";
+  var last = "", nativeHeight = 0;
   var ready = false;
   function size() {
     // Skip the temporary "Waiting" line, including when the host remounts a card.
-    if (!ready || (!answered && !root.classList.contains("writing"))) return;
+    if (!answered && !root.classList.contains("writing")) return;
     var box = document.documentElement.getBoundingClientRect();
     var width = Math.ceil(box.width);
     var height = Math.ceil(document.body.getBoundingClientRect().height);
+    // A native-only host can deliver a result without replying to ui/initialize.
+    if (!ready) {
+      if (height && height !== nativeHeight && window.openai && typeof window.openai.notifyIntrinsicHeight === "function") {
+        nativeHeight = height;
+        try { window.openai.notifyIntrinsicHeight(height); } catch (_) {}
+      }
+      return;
+    }
     if (width + "x" + height === last) return;
     last = width + "x" + height;
     post({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { width: width, height: height } });

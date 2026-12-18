@@ -1335,10 +1335,12 @@ export function createConnector(options: ConnectorOptions) {
           from: "",
           sub: `${read.pages.length} ${read.pages.length === 1 ? "page" : "pages"} · ${found.length} ${found.length === 1 ? "place" : "places"} found to sign, initial or date`,
           blocks: [],
-          footer: template ? "Saved form · No invitations sent" : "Tell your assistant who signs, then review their fields.",
+          footer: template ? "Saved form · No invitations sent" : "",
           form: {
             ...await formView(form, signers.map(s => ({ ...s, name: s.id })), undefined, read),
-            ...(template ? { card: { name: template.name, folder: template.folder, look: await options.formLook?.(owner) } } : {}),
+            card: template
+              ? { name: template.name, folder: template.folder, look: await options.formLook?.(owner) }
+              : { name: "Uploaded PDF", uploaded: true },
           },
         };
         return said(

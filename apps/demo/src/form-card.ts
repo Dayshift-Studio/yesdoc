@@ -2,6 +2,10 @@
 // static. All names, PDF text and tool results enter the DOM as text nodes.
 export const FORM_CARD_STYLE = `
 #root.pdf.fc { padding:0; --rule:var(--color-border-secondary,light-dark(#deded9,#454544)); --panel:light-dark(#f3f3ef,#373736); background:light-dark(white,#282827); color:light-dark(#1e211e,#f7f7f5); border-radius:18px; overflow:hidden; }
+.fc .upload > div { display:flex; align-items:center; gap:12px; }
+.fc .upload .file { padding:7px 6px; background:var(--panel); border:1px solid var(--rule); border-radius:6px; font:bold 11px/1.6 system-ui; }
+.fc .upload button { flex:none; }
+.fc .upload .soft { display:block; }
 .fc .banner { position:relative; isolation:isolate; color:#14382f; background:linear-gradient(100deg,#eff4eb 6%,#dfece2 65%); padding:20px 24px; }
 .fc .brand { display:flex; gap:8px; align-items:center; font:700 20px/1.15 Georgia,serif; letter-spacing:-.04em; }
 .fc .brand b { background:#183d34; color:white; font:400 21px/28px Georgia,serif; width:28px; flex:none; text-align:center; }
@@ -28,6 +32,13 @@ export const FORM_CARD_STYLE = `
 .fc .original .paper { width:62%; transform:rotate(-4deg); box-shadow:3px 4px 0 #fafaf5,5px 6px 0 #b9c1b6,0 6px 12px #0003; }
 .fc .paper .place { align-items:center; justify-content:center; min-height:0; color:var(--ink); background:color-mix(in srgb,var(--ink) 10%,white); border:1px dashed color-mix(in srgb,var(--ink) 60%,white); border-radius:3px; padding:0; font:600 2cqw/1.1 system-ui,sans-serif; }
 .fc .paper .entries { pointer-events:none; }
+.fc .sheet:is(.pending,.unavailable),.fc .editor .sheet:not(:has(canvas)) { background:var(--panel); color:inherit; box-shadow:none; }
+.fc .sheet:not(:has(canvas)) :is(.entries,.place) { display:none; }
+.fc .editor .page:not(.shut) .sheet:not(:has(canvas)) .blank { aspect-ratio:auto; }
+.fc .editor .blank::after { content:"Loading page…"; }
+.fc .paper:is(.pending,.unavailable),.fc .editor .page:not(.shut) .sheet:not(:has(canvas)) { display:grid; place-items:center; min-height:54px; padding:8px; font-size:13px; }
+.fc .viewer .paper:is(.pending,.unavailable) { width:100% !important; aspect-ratio:auto !important; }
+
 .fc .crop { position:relative; overflow:hidden; width:100%; min-height:0; display:block; margin:12px 0; border-radius:9px; padding:0; }
 .fc .crop .paper { position:absolute; left:0; }
 .fc .data > * + * { border-top:1px solid var(--rule); margin-top:10px; padding-top:10px; }
@@ -49,7 +60,7 @@ export const FORM_CARD_STYLE = `
 .fc .inside h2 { margin:4px 0; font-size:20px; letter-spacing:-.03em; }
 .fc .success { color:light-dark(#23634a,#98dfb0); }
 .fc .viewer { padding:10px; background:var(--panel); }
-.fc .viewport { margin:9px 0; overflow:auto; max-height:min(920px,130vw); }
+.fc .viewport { margin:9px 0; overflow:auto; max-height:min(520px,130vw); }
 .fc .editor { padding:0 16px 16px; }
 .fc .alert { font-size:14px; padding:12px 16px; margin:0; background:light-dark(#fff4dd,#463b23); }
 .fc label { display:block; margin:12px 0; }
@@ -161,7 +172,7 @@ export const HOUSE = `
 
 export const FORM_CARD_SCRIPT = String.raw`
   function drawFormCard(p, meta) {
-    var f = p.form, info = f.card, delivery = info.delivery;
+    var f = p.form, info = f.card || { uploaded:true }, delivery = info.delivery;
     var look = info.look;
     var pass = meta && meta["yesdoc/formPass"];
     var folded = false, mode = "draft", previous = "draft", pageIndex = 0, zoom = 1;
@@ -239,7 +250,7 @@ export const FORM_CARD_SCRIPT = String.raw`
     root.append(area, editor, notice);
     notice.setAttribute("role","status");
     notice.hidden = editor.hidden = true;
-    var state = drawForm(f,editor);
+    var state = drawForm(f,editor,!delivery);
     var signature = f.places.find(function (spot) { return spot.kind === "signature"; });
     state.saveError = function (message) {
       area.inert = busy = false;
@@ -294,9 +305,11 @@ export const FORM_CARD_SCRIPT = String.raw`
     // One original PDF, rendered lazily. Reuse the same server-laid sender
     // entries as the placement editor, with inert, visibly unsigned fields.
     function paper(pg, width) {
-      var wrap = el("span","paper sheet");
+      var wrap = el("span","paper sheet pending");
+      var loading = el("span","","Loading…");
+      wrap.appendChild(loading);
       wrap.style.aspectRatio = pg.width + "/" + pg.height;
-      var entries = state.sheets[pg.page].node.querySelector(".entries");
+      var entries = delivery && state.sheets[pg.page].node.querySelector(".entries");
       if (entries) wrap.appendChild(entries.cloneNode(true));
       // The saved original must show only the uploaded page. Assignments
       // belong to the working copy, never to a previous or future client.
@@ -317,16 +330,24 @@ export const FORM_CARD_SCRIPT = String.raw`
       });
       state.raster(pg,width).then(function (canvas) {
         if (!wrap.isConnected) return;
+        loading.remove();
+        wrap.classList.remove("pending");
         wrap.prepend(canvas);
+        size();
         var confirm = area.querySelector(".confirm");
         if (confirm && wrap.closest(".crop")) confirm.disabled = false;
       }).catch(function () {
         if (!active() || !wrap.isConnected) return;
         failed = true;
         wrap.replaceChildren(el("span","", "PDF unavailable"));
-        wrap.style.color = "#333";
+        wrap.classList.remove("pending");
+        wrap.classList.add("unavailable");
         if (mode === "review") paint();
-        warn(delivery ? "The PDF couldn’t load here. Review the original in YesDoc." : "The PDF couldn’t load here. Reopen the form to try again.");
+        if (mode === "pdf") {
+          notice.replaceChildren(button("Retry page",paint,"","next"));
+          notice.hidden = false;
+          size();
+        } else warn(delivery ? "The PDF couldn’t load here. Review the original in YesDoc." : "Open the original to retry.");
       });
       return wrap;
     }
@@ -338,7 +359,7 @@ export const FORM_CARD_SCRIPT = String.raw`
       var larger = button("Zoom in",function () { zoom += .5; paint(); },"","plus",true);
       smaller.disabled = zoom <= 1; larger.disabled = zoom >= 3;
       var controls = row(smaller,larger); controls.appendChild(closer);
-      wrap.appendChild(row(el("b","",sent ? "Original invitation" : delivery ? "Unsigned PDF" : "Saved PDF"),controls));
+      wrap.appendChild(row(el("b","",sent ? "Original invitation" : delivery ? "Unsigned PDF" : info.uploaded ? "Original PDF" : "Saved PDF"),controls));
       var viewport = el("div","viewport");
       var sheet = paper(pg,Math.max(600,root.clientWidth)*zoom);
       sheet.style.width = zoom*100+"%";
@@ -544,6 +565,14 @@ export const FORM_CARD_SCRIPT = String.raw`
       area.replaceChildren();
       editor.hidden = mode !== "places";
       if (mode === "pdf") { viewer(); size(); return; }
+      if (info.uploaded) {
+        var count = f.pages.length;
+        var badge = el("span","file","PDF");
+        badge.setAttribute("aria-hidden","true");
+        var file = row(badge,pair("Uploaded PDF",count + (count === 1 ? " page" : " pages")));
+        area.appendChild(row(file,button("View original",function () { inspect(0); },"primary","expand"),"inside upload"));
+        size(); return;
+      }
       if (mode === "places") {
         var leave = button("Back to draft",goBack);
         state.onChange = function () { leave.textContent = "Discard edits"; };
