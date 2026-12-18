@@ -1,7 +1,7 @@
 {
   "name": "yesdoc",
   "displayName": "YesDoc",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Agreements that stay alive: draft a quote, proposal or contract with your AI and send one link the client reads, answers and signs. Or paste a YesDoc link you received and get private notes beside the terms.",
   "author": {
     "name": "Dayshift Studio",
@@ -19,5 +19,8 @@
     "signing"
   ],
   "icon": ".claude-plugin/icon.png",
-  "privacyPolicyUrl": "https://yesdoc.app/privacy"
+  "privacyPolicyUrl": "https://yesdoc.app/privacy",
+  "documentationUrl": "https://yesdoc.app/ai",
+  "supportUrl": "https://yesdoc.app/support",
+  "termsOfServiceUrl": "https://yesdoc.app/terms"
 }
