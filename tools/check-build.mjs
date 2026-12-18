@@ -12,7 +12,8 @@ import { fileURLToPath } from "node:url";
 const cloud = new URL("../apps/cloud/", import.meta.url);
 const output = new URL(".vercel/output/", cloud);
 const temporaryKey = execFileSync(process.execPath, ["--no-warnings", fileURLToPath(new URL("make-seal-key.ts", cloud))], {
-  env: { PATH: process.env.PATH },
+  // Keep the scratch location chosen for signing tests. Some hosts mount /tmp inside a Git tree.
+  env: { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR },
   encoding: "utf8",
 });
 process.env = {
@@ -58,6 +59,9 @@ try {
   const names = new Set(tools.map(t => t.name));
   assert.equal(names.size, tools.length);
   for (const name of ["get_document", "read_agreement", "leave_notes", "try_answers"]) assert.ok(names.has(name), name);
+  assert.ok(tools.find(t => t.name === "ask_sender").inputSchema.properties.requestId);
+  for (const name of ["propose_document", "send_document"])
+    assert.ok(tools.find(t => t.name === name).inputSchema.properties.rev);
   const uri = tools.find(t => t.name === "leave_notes")._meta.ui.resourceUri;
   const { contents } = await mcp("resources/read", { uri });
   assert.match(contents[0].text, /floatNotes/);

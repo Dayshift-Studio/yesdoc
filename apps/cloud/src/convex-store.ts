@@ -9,6 +9,7 @@ import { anyApi, type FunctionReference } from "convex/server";
 
 import {
   canonical,
+  nextLine,
   LogConflict,
   VersionConflict,
   type Challenge,
@@ -305,17 +306,39 @@ export class ConvexStore implements Store {
 
   proposals(): Proposals {
     // The owner is kept beside the proposal to list by, and is not part of what is read back unless it was given.
-    type Kept = Omit<Proposal, "input" | "owner"> & { input: string; owner: string; };
+    // Store the mail result once, separately from the public agreement log. A
+    // revision or reminder may later change the document's current delivery record.
+    const receiptKey = (id: string) => "host:invitation:" + createHash("sha256").update(id).digest("hex");
+    type Kept = Omit<Proposal, "input" | "owner" | "mailed"> & { input: string; owner: string; };
     const read = (row: Kept | null): Proposal | undefined => {
       if (!row) return undefined;
       const { owner, ...rest } = row;
       return { ...rest, input: JSON.parse(row.input) as DocInput, ...(owner === OWNER ? {} : { owner }) };
     };
     return {
-      add: async (proposal) => void (await this.tell("addProposal", { proposal: lean({ ...proposal, owner: proposal.owner ?? OWNER, input: JSON.stringify(proposal.input) }) })),
-      get: async (id) => read(await this.ask<Kept | null>("getProposal", { id })),
+      add: async ({ mailed: _receipt, ...proposal }) => void (await this.tell("addProposal", { proposal: lean({ ...proposal, owner: proposal.owner ?? OWNER, input: JSON.stringify(proposal.input) }) })),
+      get: async (id) => {
+        const proposal = read(await this.ask<Kept | null>("getProposal", { id }));
+        if (proposal?.status === "sent" && proposal.sentDocId) {
+          const receipt = await this.logHead(receiptKey(id));
+          if (typeof receipt?.data.mailed === "boolean") proposal.mailed = receipt.data.mailed;
+        }
+        return proposal;
+      },
       waiting: async (limit, owner) => (await this.ask<Kept[]>("waitingProposals", { limit, owner })).map((row) => read(row)!),
       reserveSend: async (id, docId) => (await this.tell<string | null>("reserveProposalSend", { id, docId })) ?? undefined,
+      recordInvitation: async (id, docId, mailed) => {
+        const proposal = await this.ask<Kept | null>("getProposal", { id });
+        if (proposal?.status !== "sent" || proposal.sentDocId !== docId) return;
+        const key = receiptKey(id);
+        const line = nextLine(key, undefined, { kind: "invitation.recorded", data: { mailed } });
+        try {
+          await this.appendEvent(key, line, line.prev);
+        } catch (error) {
+          // Appending only at genesis makes concurrent or repeated writes first-wins.
+          if (!(error instanceof LogConflict)) throw error;
+        }
+      },
       settle: (id, status, sentDocId) => this.tell<boolean>("settleProposal", lean({ id, status, sentDocId })),
       reown: async (from, to) => void (await this.tell("reownProposals", { from, to })),
     };

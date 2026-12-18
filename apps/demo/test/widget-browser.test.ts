@@ -392,7 +392,10 @@ test("saved PDF in chat: open, inspect, correct the signer, review, send once an
   const args = calls.find(c => c.name === "card_send_form").args;
   assert.equal(mailer.sent.filter(m => m.to === "owner@example.com").length, 1);
   assert.equal(mailer.sent.some(m => m.to === "erin@example.com"), false);
-  assert.equal((await call("card_send_form", args)).structuredContent.alreadySent, true);
+  const replay = (await call("card_send_form", args)).structuredContent;
+  assert.equal(replay.alreadySent, true);
+  assert.equal(replay.mailed, true);
+  assert.equal((await call("card_form_status", { proposalId: args.proposalId })).structuredContent.mailed, true);
   assert.equal(mailer.sent.filter(m => m.to === "owner@example.com").length, 1);
   await button("Check status").click();
   await app.getByText(/Awaiting signature/).waitFor();
@@ -433,6 +436,7 @@ test("PDF native host: no private metadata falls back, a lost send reply never r
   await button("View original").waitFor();
   await deliver(draft);
   await app.getByText(/Awaiting signature/).waitFor();
+  assert.match(await app.locator(".inside").innerText(), /Sent to Erin McLeod/);
   assert.equal(calls.filter(c => c.name === "card_send_form").length, 1);
   assert.equal(mailer.sent.filter(m => m.to === "erin@example.com").length, 1);
 });

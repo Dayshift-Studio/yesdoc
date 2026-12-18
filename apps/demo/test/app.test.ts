@@ -1840,7 +1840,11 @@ test("with accounts, the business is emailed when its reader asks for a change, 
     const response = await fetch(`${base}/mcp/reader`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
     return ((await response.json()) as any).result;
   };
-  const asked = await tool("ask_sender", { link: `${base}/d/${id}`, text: "Does GST apply on top?" });
+  const question = { link: `${base}/d/${id}`, text: "Does GST apply on top?" };
+  const [asked, retry] = await Promise.all([tool("ask_sender", question), tool("ask_sender", question)]);
+  assert.equal(asked.structuredContent.ask, retry.structuredContent.ask);
+  assert.equal([asked, retry].filter(r => r.structuredContent.replayed).length, 1);
+  assert.equal((await tool("ask_sender", question)).structuredContent.replayed, true);
   assert.equal(asked.isError, undefined, asked.content[0].text);
   assert.equal(toDana().length, 2);
   assert.match(toDana()[1]!.text, /> Does GST apply on top\?/);
@@ -2400,7 +2404,7 @@ test("an agreement built live beside the chat: small moves, a page that redraws,
   assert.equal((await get(`/live/${"x".repeat(22)}`)).status, 404);
 
   // Ready: proposed from the draft, and a person still sends it.
-  const proposed = await tool("propose_document", { draftId });
+  const proposed = await tool("propose_document", { draftId, rev: read.structuredContent.rev });
   assert.equal(proposed.isError, undefined, proposed.content[0].text);
   assert.equal(proposed.structuredContent.sent, false);
   assert.equal(proposed.structuredContent.totalCents, 900000);
@@ -2437,7 +2441,7 @@ test("an agreement built live beside the chat: small moves, a page that redraws,
 
   // A draft still missing what a document needs can't be proposed.
   const bare = await tool("start_draft", { fields: { title: "Half done" } });
-  const early = await tool("propose_document", { draftId: bare.structuredContent.draftId });
+  const early = await tool("propose_document", { draftId: bare.structuredContent.draftId, rev: bare.structuredContent.rev });
   assert.equal(early.isError, true);
   assert.match(early.content[0].text, /signers/);
 });
@@ -2728,25 +2732,47 @@ test("assistant sends require every completed-copy recipient, even when a revisi
   assert.equal(mailer.sent.length, 2);
 });
 
+test("a retry preserves failed invitations and never guesses at missing receipts", async t => {
+  for (const lost of [false, true]) {
+    const proposals = memoryProposals();
+    if (lost) proposals.recordInvitation = async () => { throw new Error("receipt storage unavailable"); };
+    const { base, mailer } = await start(t, { proposals });
+    let attempts = 0;
+    mailer.send = async () => { attempts++; throw new Error("simulated rejection"); };
+    const tool = senderTool(base);
+    const { proposalId, totalCents } = (await tool("propose_document", { document: sampleDoc("2026-12-01") })).structuredContent;
+    const args = { proposalId, totalCents, to: sampleDoc("2026-12-01").signers.map(s => s.email) };
+    const original = await tool("send_document", args);
+    assert.equal(original.structuredContent.mailed, false);
+    const retry = await tool("send_document", args);
+    assert.equal(retry.structuredContent.link, original.structuredContent.link);
+    assert.equal(retry.structuredContent.alreadySent, true);
+    assert.equal(retry.structuredContent.mailed, lost ? undefined : false);
+    assert.match(retry.content[0].text, lost ? /unknown/ : /unsuccessful/);
+    assert.equal(attempts, 1);
+  }
+});
+
 test("told to send it, the business's agent sends after reading back who and how much, and never otherwise", async (t) => {
   const { base, mailer } = await start(t);
   const tool = senderTool(base);
   const started = await tool("start_draft", { fields: { title: "Wedding photography", from: { name: "Half Light" }, to: { name: "Sarah Chen" }, currency: "USD", signers: [{ id: "sarah", name: "Sarah Chen", email: "sarah@example.com" }] } });
   const draftId = started.structuredContent.draftId;
   await tool("edit_draft", { draftId, moves: [{ op: "add_part", part: { kind: "lines", id: "pkg", items: [{ id: "full", text: "Full day", qty: 1, unitCents: 600000 }] } }] });
+  const rev = (await tool("read_draft", { draftId })).structuredContent.rev;
   // A read-back that doesn't match sends nothing and leaves nothing behind; it says what the agreement really says.
-  const wrongTotal = await tool("send_document", { draftId, to: ["sarah@example.com"], totalCents: 500000 });
+  const wrongTotal = await tool("send_document", { draftId, rev, to: ["sarah@example.com"], totalCents: 500000 });
   assert.equal(wrongTotal.isError, true);
   assert.match(wrongTotal.content[0].text, /Not sent.*Sarah Chen <sarah@example\.com> and comes to \$6,000\.00/);
   assert.equal(wrongTotal.structuredContent.totalCents, 600000);
-  const wrongWho = await tool("send_document", { draftId, to: ["sara@example.com"], totalCents: 600000 });
+  const wrongWho = await tool("send_document", { draftId, rev, to: ["sara@example.com"], totalCents: 600000 });
   assert.equal(wrongWho.isError, true);
-  assert.equal((await tool("send_document", { draftId, to: ["sarah@example.com"], cc: ["extra@example.com"], totalCents: 600000 })).isError, true);
+  assert.equal((await tool("send_document", { draftId, rev, to: ["sarah@example.com"], cc: ["extra@example.com"], totalCents: 600000 })).isError, true);
   assert.equal((await tool("list_documents", {})).structuredContent.waiting?.length ?? 0, 0);
   assert.equal(mailer.sent.length, 0);
   // Proposed earlier, then sent by word: the earlier proposal gives way, one document goes out.
-  await tool("propose_document", { draftId });
-  const sent = await tool("send_document", { draftId, to: ["sarah@example.com"], totalCents: 600000 });
+  await tool("propose_document", { draftId, rev });
+  const sent = await tool("send_document", { draftId, rev, to: ["sarah@example.com"], totalCents: 600000 });
   assert.equal(sent.isError, undefined, sent.content[0].text);
   assert.equal(sent.structuredContent.say, "Sent to Sarah Chen. It comes to 6,000 dollars, and they've been emailed the link.");
   assert.match(sent.structuredContent.link, new RegExp(`/d/${sent.structuredContent.documentId}$`));
@@ -2754,13 +2780,14 @@ test("told to send it, the business's agent sends after reading back who and how
   const listed = (await tool("list_documents", {})).structuredContent;
   assert.equal(listed.documents.length, 1);
   assert.equal(listed.waiting?.length ?? 0, 0);
-  const approval = { draftId, to: ["sarah@example.com"], totalCents: 600000 };
+  const approval = { draftId, rev, to: ["sarah@example.com"], totalCents: 600000 };
   const replay = await tool("send_document", approval);
   assert.equal(replay.structuredContent.documentId, sent.structuredContent.documentId);
   assert.equal(replay.structuredContent.alreadySent, true);
+  assert.equal(replay.structuredContent.mailed, true);
   assert.equal(mailer.sent.length, 1);
   // A fresh proposal deliberately creates a separate agreement, even with identical wording.
-  const fresh = await tool("propose_document", { draftId });
+  const fresh = await tool("propose_document", { draftId, rev: (await tool("read_draft", { draftId })).structuredContent.rev });
   const again = await tool("send_document", { proposalId: fresh.structuredContent.proposalId, to: approval.to, totalCents: 600000 });
   assert.notEqual(again.structuredContent.documentId, sent.structuredContent.documentId);
   assert.equal(mailer.sent.length, 2);
@@ -2769,6 +2796,10 @@ test("told to send it, the business's agent sends after reading back who and how
   const priorRev = (await tool("read_draft", { draftId })).structuredContent.rev;
   await tool("edit_draft", { draftId, moves: [{ op: "add_part", part: { kind: "text", id: "terms", text: "Proofs are due on Monday." } }] });
   assert.equal((await tool("send_document", { ...approval, rev: priorRev })).isError, true);
+  assert.equal((await tool("send_document", { draftId, to: approval.to, totalCents: approval.totalCents })).structuredContent.code, "missing_revision");
+  assert.equal((await tool("propose_document", { draftId })).structuredContent.code, "missing_revision");
+  assert.equal((await tool("list_documents", {})).structuredContent.waitingForAPersonToSend.length, 0);
+  assert.equal(mailer.sent.length, 2);
   const currentRev = (await tool("read_draft", { draftId })).structuredContent.rev;
   const twins = await Promise.all([tool("send_document", { ...approval, rev: currentRev }), tool("send_document", { ...approval, rev: currentRev })]);
   assert.ok(twins.every(result => result.structuredContent?.sent), JSON.stringify(twins));
@@ -2877,9 +2908,9 @@ test("an assistant connects with no account; the email confirmed at Send makes t
       ],
     });
     assert.equal(edited.isError, undefined, edited.content?.[0]?.text);
-    const proposed = await call("propose_document", { draftId });
+    const proposed = await call("propose_document", { draftId, rev: edited.structuredContent.rev });
     assert.equal(proposed.isError, undefined, proposed.content?.[0]?.text);
-    return { draftId, proposalId: proposed.structuredContent.proposalId as string };
+    return { draftId, rev: proposed.structuredContent.rev, proposalId: proposed.structuredContent.proposalId as string };
   };
   /** The person presses Send on the live page, confirms their email with a code, and is back at the proposal. */
   const confirm = async (draftId: string, proposalId: string, email: string) => {
@@ -2916,7 +2947,7 @@ test("an assistant connects with no account; the email confirmed at Send makes t
   // Confirmed now: on the person's word, the assistant sends the next one itself.
   const next = await build(first);
   const mailedBefore = mailer.sent.length;
-  const bySay = await first("send_document", { draftId: next.draftId, to: ["Sam@Example.com"], totalCents: 900000 });
+  const bySay = await first("send_document", { draftId: next.draftId, rev: next.rev, to: ["Sam@Example.com"], totalCents: 900000 });
   assert.equal(bySay.isError, undefined, bySay.content[0].text);
   assert.equal(bySay.structuredContent.sent, true);
   assert.ok(mailer.sent.slice(mailedBefore).some((mail) => mail.to === "sam@example.com" && /sent you Cedar deck/.test(mail.subject)));
@@ -3002,9 +3033,9 @@ test("one way to build: new, the sample, a revision and a change order all start
   assert.match(started.content[0].text, /proposing it makes a revision/);
   const draftId = started.structuredContent.draftId;
   // Unchanged, there is nothing to propose.
-  assert.match((await tool("propose_document", { draftId })).content[0].text, /same as the agreement in force/);
-  await tool("edit_draft", { draftId, moves: [{ op: "set", id: "photos", fields: { unitCents: 40000 } }] });
-  const revised = await tool("propose_document", { draftId });
+  assert.match((await tool("propose_document", { draftId, rev: started.structuredContent.rev })).content[0].text, /same as the agreement in force/);
+  const edited = await tool("edit_draft", { draftId, moves: [{ op: "set", id: "photos", fields: { unitCents: 40000 } }] });
+  const revised = await tool("propose_document", { draftId, rev: edited.structuredContent.rev });
   assert.equal(revised.isError, undefined, revised.content[0].text);
   assert.equal(revised.structuredContent.kind, "revision");
   assert.match(revised.content[0].text, /Professional photography/);
@@ -3129,7 +3160,7 @@ test("what a business sends twice becomes its usual: the next one starts from it
       ],
     });
     const draftId = started.structuredContent.draftId;
-    const sent = await tool("send_document", { draftId, to: [email], totalCents: 300000 });
+    const sent = await tool("send_document", { draftId, rev: started.structuredContent.rev, to: [email], totalCents: 300000 });
     assert.equal(sent.isError, undefined, sent.content[0].text);
   };
   assert.match((await tool("list_usuals", {})).content[0].text, /No usuals yet/);
@@ -3431,8 +3462,8 @@ test("the record says which side moved and whether their agent did it, for both 
   const business = (name: string, args: unknown) => tool("/mcp", name, args, { authorization: `Bearer ${CONNECTOR_KEY}` });
   const started = await business("start_draft", { fields: { title: "Deck repair", from: { name: "Northwind Builds" }, to: { name: "Sam Rivera" }, currency: "CAD", signers: [{ id: "sam", name: "Sam Rivera", email: "sam@example.com" }] } });
   const draftId = started.structuredContent.draftId;
-  await business("edit_draft", { draftId, moves: [{ op: "add_part", part: { kind: "lines", id: "work", items: [{ id: "boards", text: "Replace boards", qty: 1, unitCents: 120000 }] } }] });
-  const sent = await business("send_document", { draftId, to: ["sam@example.com"], totalCents: 120000 });
+  const edited = await business("edit_draft", { draftId, moves: [{ op: "add_part", part: { kind: "lines", id: "work", items: [{ id: "boards", text: "Replace boards", qty: 1, unitCents: 120000 }] } }] });
+  const sent = await business("send_document", { draftId, rev: edited.structuredContent.rev, to: ["sam@example.com"], totalCents: 120000 });
   const id = sent.structuredContent.documentId;
   const asked = await tool("/mcp/reader", "ask_sender", { link: `/d/${id}`, text: "Can the railing be added?" });
   assert.equal(asked.isError, undefined, JSON.stringify(asked));

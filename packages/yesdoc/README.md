@@ -1,15 +1,19 @@
-# yesdoc
+# @yesdoc/cli
 
 YesDoc is agent-first on both sides of an agreement. The sender’s agent can draft and check a quote, proposal, booking or change order. Once the sender approves and shares the link, the recipient’s own agent can read it, compare options and flag terms in private notes. The recipient chooses and signs personally in a supported chat or in a browser.
 
 This CLI and SDK check, send and read agreements from code, a terminal or an agent’s shell. For private notes and inline review, use the [YesDoc connector](#for-agents). The package is MIT licensed, with no dependencies.
 
+## Quick start
+
+With Node.js 18 or later, run `npx @yesdoc/cli --help`. To keep the `yesdoc` command available in your terminal, install it once with `npm install -g @yesdoc/cli`.
+
 ## Try it on yourself
 
 ```sh
-npx yesdoc example renovation-quote agreement.json   # start from an example
-npx yesdoc check agreement.json              # what to fix, or "Ready to send."
-npx yesdoc send agreement.json --to-me you@example.com
+npx @yesdoc/cli example renovation-quote agreement.json   # start from an example
+npx @yesdoc/cli check agreement.json              # what to fix, or "Ready to send."
+npx @yesdoc/cli send agreement.json --to-me you@example.com
 ```
 
 The last command prints the agreement link and reports whether the mailer accepted the email. Open the link, answer the questions and sign as the client would.
@@ -31,8 +35,10 @@ The last command prints the agreement link and reports whether the mailer accept
 
 ## In code
 
+Install the JavaScript SDK in your project with `npm install @yesdoc/cli`.
+
 ```ts
-import { createClient, checkDraft, toSelf } from "yesdoc";
+import { createClient, checkDraft, toSelf } from "@yesdoc/cli";
 
 const draft = {
   title: "Kitchen repaint",
@@ -58,7 +64,7 @@ const result = await yesdoc.send(draft);
 // { status: "problems", problems }: nothing was sent
 ```
 
-Every type and helper from the schema is exported too: `Doc`, `Part`, `check`, `changes`, `checkAnswers` and the rest. The JSON Schema itself is `yesdoc/schema.json`, and its permanent address is `https://yesdoc.dev/schema/v1.json`.
+Every type and helper from the schema is exported too: `Doc`, `Part`, `check`, `changes`, `checkAnswers` and the rest. The JSON Schema itself is `@yesdoc/cli/schema.json`, and its permanent address is `https://yesdoc.dev/schema/v1.json`.
 
 ## For agents
 

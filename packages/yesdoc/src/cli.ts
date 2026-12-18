@@ -1,5 +1,5 @@
 // The yesdoc command: check, send and read agreements from a terminal or an
-// agent's shell. `npx yesdoc help` lists what it does.
+// agent's shell. `npx @yesdoc/cli help` lists what it does.
 
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";

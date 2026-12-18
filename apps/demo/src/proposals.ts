@@ -27,6 +27,8 @@ export type Proposal = {
   status: "waiting" | "sent" | "dismissed";
   /** Reserved when a new send starts, then kept as the document it became. */
   sentDocId?: string;
+  /** Initial invitation outcome, independent of later reminders or revisions. Missing means unknown. */
+  mailed?: boolean;
 };
 
 export interface Proposals {
@@ -39,6 +41,8 @@ export interface Proposals {
   reserveSend(id: string, docId: string): Promise<string | undefined>;
   /** Marks a waiting proposal sent or dismissed. False when it was already settled. */
   settle(id: string, status: "sent" | "dismissed", sentDocId?: string): Promise<boolean>;
+  /** Only the worker that won settle may record the first mail outcome. */
+  recordInvitation(id: string, docId: string, mailed: boolean): Promise<void>;
   /** Hands every proposal still waiting for one business to another (a guest confirming its email). */
   reown(from: string, to: string): Promise<void>;
 }
@@ -71,6 +75,11 @@ export function memoryProposals(): Proposals {
       if (!proposal || proposal.status !== "waiting" || (proposal.sentDocId && proposal.sentDocId !== sentDocId)) return false;
       all.set(id, { ...proposal, status, ...(sentDocId ? { sentDocId } : {}) });
       return true;
+    },
+    async recordInvitation(id, docId, mailed) {
+      const proposal = all.get(id);
+      if (proposal?.status === "sent" && proposal.sentDocId === docId && proposal.mailed === undefined)
+        all.set(id, { ...proposal, mailed });
     },
     async reown(from, to) {
       for (const [id, proposal] of all) if ((proposal.owner ?? OWNER) === from && proposal.status === "waiting") all.set(id, { ...proposal, owner: to });
@@ -105,6 +114,10 @@ export function sqliteProposals(db: DatabaseSync): Proposals {
       const patch = JSON.stringify({ status, ...(sentDocId ? { sentDocId } : {}) });
       return db.prepare(`UPDATE host_proposals SET status = ?, body = json_patch(body, ?) WHERE id = ? AND status = 'waiting'
         AND (json_extract(body, '$.sentDocId') IS NULL OR json_extract(body, '$.sentDocId') = ?)`).run(status, patch, id, sentDocId ?? null).changes > 0;
+    },
+    async recordInvitation(id, docId, mailed) {
+      db.prepare(`UPDATE host_proposals SET body = json_insert(body, '$.mailed', json(?))
+        WHERE id = ? AND status = 'sent' AND json_extract(body, '$.sentDocId') = ?`).run(JSON.stringify(mailed), id, docId);
     },
     async reown(from, to) {
       db.prepare("UPDATE host_proposals SET owner = ?, body = json_set(body, '$.owner', ?) WHERE owner = ? AND status = 'waiting'").run(to, to, from);
