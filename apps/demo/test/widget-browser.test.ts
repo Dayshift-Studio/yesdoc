@@ -585,3 +585,57 @@ test("a direct upload stays compact through blocked PDF requests, retry and repl
   assert.ok(reported > 0 && reported <= 100);
   await native.close();
 });
+
+test("standalone checks and proposals share a compact card and only the matching sender's brand", async t => {
+  const w = await widget(t, true, true);
+  if (!w) return;
+  const { page, read, call, mailer } = w;
+  const document = { yesdoc: 1, date: "2026-12-13", ...(await read()).document };
+  const check = await call("check_document", { document });
+  assert.equal(check.structuredContent.ok, true, check.content[0].text);
+  await page.setViewportSize({ width: 306, height: 750 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.setContent(PREVIEW_HTML);
+  const show = (result: any) => page.evaluate((data: any) => {
+    (window as any).openai = { toolOutput: data.structuredContent, openExternal: (url: any) => (window as any).opened = url.href };
+    window.dispatchEvent(new Event("openai:set_globals"));
+  }, result);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const root = page.locator("#root");
+  await show(check);
+  assert.equal(await root.evaluate((n: HTMLElement) => n.clientHeight), 156);
+  assert.equal(await root.locator(".card-amount strong").innerText(), "$4,950.00");
+  assert.equal(await root.locator(".letter-art").count(), 1);
+  assert.equal(await button("Review and send").count(), 0);
+  assert.equal(await root.locator("table").first().isVisible(), false);
+  await button("View details").click();
+  assert.equal(await root.locator("tr.extra").first().isVisible(), true);
+  await root.locator(".reader").evaluate((n: HTMLElement) => n.scrollTop = n.scrollHeight);
+  const position = await root.locator(".reader").evaluate((n: HTMLElement) => n.scrollTop);
+  assert.ok(position > 0);
+  await show(check);
+  assert.equal(await root.locator(".reader").evaluate((n: HTMLElement) => n.scrollTop), position);
+  await button("Collapse").click();
+  assert.equal(await button("View details").getAttribute("aria-expanded"), "false");
+  const brand = await call("set_brand", { name: document.from.name, ink: "#2e3d36", accent: "#5b7a8c", paper: "#f5f1ea", typeface: "serif" });
+  assert.ok(!brand.isError, brand.content[0].text);
+  const branded = await call("check_document", { document });
+  assert.equal(branded.structuredContent.preview.look.name, document.from.name);
+  const other = await call("check_document", { document: { ...document, from: { name: "Example Painting" } } });
+  assert.equal(other.structuredContent.preview.look, undefined);
+  const proposal = await call("propose_document", { document });
+  assert.equal(proposal.structuredContent.sent, false, proposal.content[0].text);
+  await show(proposal);
+  assert.equal(await root.locator(".custom").count(), 1);
+  assert.match(await root.innerText(), /For review · Not sent/);
+  for (const width of [306, 720]) {
+    await page.setViewportSize({ width, height: 750 });
+    await page.emulateMedia({ colorScheme: width === 306 ? "light" : "dark" });
+    await button("View details").click();
+    assert.ok(await root.evaluate((n: HTMLElement) => n.scrollWidth <= n.clientWidth && n.scrollHeight <= 520));
+    await button("Collapse").click();
+  }
+  await button("Review and send").click();
+  assert.equal(await page.evaluate(() => (window as any).opened), proposal.structuredContent.reviewUrl);
+  assert.equal(mailer.sent.length, 0);
+});

@@ -15,11 +15,6 @@ export const DRAFT_STYLE = String.raw`
 .studio button:disabled:not(.touch) { cursor: default; opacity: .6; }
 .studio[aria-busy=true] { cursor: progress; }
 .studio .head { border: 0; margin: 0; padding: 0; }
-#root.studio.compact { padding: 14px 18px; min-height: 156px; }
-.studio.compact .actions { justify-content: flex-start; margin-top: 10px; }
-.studio .compact-title, .studio .excerpt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.studio .compact-title { font-size: 18px; margin: 6px 0; }
-.studio .excerpt { min-height: 20px; font-size: 13px; margin: 0; }
 .studio { scroll-padding-top: 48px; }
 .studio .fold { position: sticky; top: calc(-1 * clamp(14px, 4vw, 22px)); z-index: 1; background: var(--color-background-primary, light-dark(#fff, #1c1c1c)); display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--quiet); font-size: 12px; }
 .studio .fold .plain { color: var(--accent); padding: 0 4px; }
@@ -387,11 +382,11 @@ export const DRAFT_SCRIPT = String.raw`
       if (collapsed) {
         var draft = current.draft;
         var caption = moves.length ? "Unsaved changes" : trial ? "Client preview" : draft.revises ? "Draft change" : "Draft";
-        content.appendChild(el("div", "soft", "YesDoc · " + caption + " · Version " + draft.rev));
-        content.appendChild(el("h1", "compact-title", current.title));
         var edits = current.changes || [];
-        var detail = edits.length ? edits[0] + (edits.length > 1 ? " (+" + (edits.length - 1) + " more)" : "") : current.sub;
-        content.appendChild(el("p", "excerpt soft", detail || (draft.ready ? "Ready for review" : "In progress")));
+        var detail = edits.length ? edits[0] + (edits.length > 1 ? " (+" + (edits.length - 1) + " more)" : "") : current.recipient ? "For " + current.recipient : current.sub;
+        content.appendChild(letter(current, caption + " · Version " + draft.rev, true, null, detail || (draft.ready ? "Ready for review" : "In progress")));
+        actions.classList.add("card-actions");
+        if (!trial) cardAmount(current, actions);
         var view = button(moves.length || trial ? "Resume" : "View latest draft", "primary", expand);
         view.setAttribute("aria-expanded", "false");
         actions.appendChild(view);
@@ -409,9 +404,6 @@ export const DRAFT_SCRIPT = String.raw`
     }
     function drawEditor() {
       var d = current.draft;
-      var head = el("div", "head"), byline = el("div", "byline");
-      byline.appendChild(el("span", "from", current.from || "YesDoc"));
-      byline.appendChild(el("span", moves.length ? "stage unsaved" : "stage", moves.length ? "Unsaved changes" : d.revises ? "Draft change · Not sent" : "Draft · Not sent"));
       var title = el("h1");
       var holder = !trial && editing && editing.id === undefined ? el("div") : title;
       if (trial) title.textContent = current.title;
@@ -423,9 +415,7 @@ export const DRAFT_SCRIPT = String.raw`
         fold.append(el("span", "", "Version " + d.rev), close);
         content.appendChild(fold);
       }
-      head.append(byline, holder);
-      if (current.sub) head.appendChild(el("p", "soft", current.sub));
-      content.appendChild(head);
+      content.appendChild(letter(current, moves.length ? "Unsaved changes" : d.revises ? "Draft change · Not sent" : "Draft · Not sent", false, holder));
       var tabs = el("div", "tabs");
       var editTab = button("Edit draft", "", function () { if (trial) { trial = null; paint(); } });
       var previewTab = button("Client preview", "", function () { if (!trial) tryAnswers({}); });

@@ -10,6 +10,7 @@
 import type { BrandLook } from "@yesdoc/core";
 import { createHash } from "node:crypto";
 import { FORM_CARD_SCRIPT, FORM_CARD_STYLE, HOUSE } from "./form-card.ts";
+import { CARD_ART, CARD_SCRIPT, CARD_STYLE } from "./document-card.ts";
 import { DRAFT_SCRIPT, DRAFT_STYLE } from "./draft-studio.ts";
 import { DRAFT_TRIAL_SCRIPT, DRAFT_TRIAL_STYLE } from "./draft-trial.ts";
 
@@ -17,6 +18,8 @@ import { DRAFT_TRIAL_SCRIPT, DRAFT_TRIAL_STYLE } from "./draft-trial.ts";
 export type Preview = {
   title: string;
   from: string;
+  look?: BrandLook;
+  recipient?: string;
   /** Client, date and intended signers. This preview never attests to a signature. */
   sub: string;
   currency?: string;
@@ -87,8 +90,9 @@ body { margin: 0; font: 14px/1.5 var(--font-sans, system-ui, sans-serif); color:
    instead of pushing the conversation down with each new paragraph. */
 #root { padding: clamp(14px, 4vw, 22px); }
 #root:not(.pdf) { max-height: 520px; overflow: auto; }
-#root.writing { height: 520px; }
-#root.writing.drafting { height: 156px; }
+#root.writing { height: 156px; padding:0; }
+.writing > :not(.letter) { margin-inline:16px; }
+.writing .status { margin-block:8px; }
 .soft { color: var(--color-text-secondary, light-dark(#646a7a, #a5a49e)); }
 .byline { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; font-size: 13px; font-weight: 600; }
 .stage { margin-left: auto; font-size: 12px; font-weight: 550; color: var(--color-text-secondary, light-dark(#565e6b, #c5c6ce)); }
@@ -207,6 +211,7 @@ const SCRIPT = `
   var studio = null;
   var capabilities = {};
   ${DRAFT_TRIAL_SCRIPT}
+  ${CARD_SCRIPT}
   ${DRAFT_SCRIPT}
   ${FORM_CARD_SCRIPT}
   function draw(p, meta) {
@@ -215,6 +220,10 @@ const SCRIPT = `
     if (canEdit(p)) {
       studio = draftStudio(p);
       studio.paint();
+      return;
+    }
+    if (!p.writing && !p.form) {
+      documentCard(p);
       return;
     }
     root.textContent = "";
@@ -226,14 +235,8 @@ const SCRIPT = `
       return;
     }
     if (p.drafting) root.classList.add("drafting");
-    var head = el("div", "head");
-    var byline = el("div", "byline");
-    byline.appendChild(el("span", "from", p.from || "YesDoc"));
-    if (!p.writing) byline.appendChild(el("span", "stage", p.reviewUrl ? "For review · Not sent" : p.liveUrl ? "Draft · Not sent" : "Preview"));
-    head.appendChild(byline);
-    head.appendChild(el("h1", "", p.title));
-    if (p.sub) head.appendChild(el("p", "soft", p.sub));
-    root.appendChild(head);
+    var caption = p.writing ? (p.drafting ? "Draft" : "Preview") : p.reviewUrl ? "For review · Not sent" : p.liveUrl ? "Draft · Not sent" : "Preview";
+    root.appendChild(letter(p, caption, p.writing));
     if (p.status) root.appendChild(el("p", "status", p.status));
     drawNeeds(p, root);
     if (Array.isArray(p.changes) && p.changes.length) {
@@ -248,6 +251,11 @@ const SCRIPT = `
     var foot = el("div", "foot");
     if (p.footer) foot.appendChild(el("span", "soft", p.footer));
     if (p.liveUrl) foot.appendChild(openDraft(p));
+    addReview(p, foot);
+    root.appendChild(foot);
+    size();
+  }
+  function addReview(p, foot) {
     var review = p.selfSignUrl || p.reviewUrl;
     if (typeof review === "string" && /^https?:\\/\\//.test(review)) {
       var open = el("button", "", p.selfSignUrl ? "Review PDF" : "Review and send");
@@ -259,8 +267,6 @@ const SCRIPT = `
       });
       foot.appendChild(open);
     }
-    root.appendChild(foot);
-    size();
   }
   function openDraft(p) {
     if (typeof p.liveUrl !== "string" || !/^https?:\\/\\//.test(p.liveUrl)) return document.createDocumentFragment();
@@ -295,7 +301,7 @@ const SCRIPT = `
         var table = el("table", "lines");
         (block.items || []).forEach(function (item, i) {
           var original = before && before.items && before.items[i];
-          var row = el("tr");
+          var row = el("tr", (item.tags || []).includes("Optional · excluded") ? "extra" : "");
           if (edit && item.edit) {
             var cell = el("td", "editable");
             cell.colSpan = 2;
@@ -693,10 +699,10 @@ const SCRIPT = `
     if (params && !params.isError && data && data.preview && Array.isArray(data.preview.blocks)) {
       draw(data.preview, params._meta);
     } else {
-      root.className = "";
-      var problem = el("p", "notice", "Preview unavailable. Check the draft and try again.");
+      root.className = "document failed";
+      var problem = el("p", "error", "Preview unavailable. Check the draft and try again.");
       problem.setAttribute("role", "alert");
-      root.replaceChildren(problem);
+      root.replaceChildren(letter({title:"Check the document"}, "Preview", true), problem);
       size();
     }
   }
@@ -878,10 +884,11 @@ export const PREVIEW_HTML = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>YesDoc preview</title>
-<style>${STYLE}${FORM_CARD_STYLE}${DRAFT_STYLE}${DRAFT_TRIAL_STYLE}</style>
+<style>${STYLE}${FORM_CARD_STYLE}${DRAFT_STYLE}${DRAFT_TRIAL_STYLE}${CARD_STYLE}</style>
 </head>
 <body>
 <div id="root"><p class="soft">Waiting for the document.</p></div>
+${CARD_ART}
 <template id="listing-art">${HOUSE}</template>
 <script>${SCRIPT.replace(/<\/script/gi, "<\\/script")}</script>
 </body>

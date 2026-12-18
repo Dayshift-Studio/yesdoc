@@ -150,6 +150,10 @@ test("stale, invalid and foreign draft controls never replace another edit or pr
   assert.equal((await tool("propose_document", { document: quote, rev: 2 })).isError, true);
   const check = (await tool("check_document", { document: quote })).structuredContent;
   assert.equal(check.ok, true);
+  const quiet = (await tool("validate_document", { document: quote })).structuredContent;
+  const { preview: _card, ...report } = check;
+  assert.deepEqual(quiet, report);
+  assert.equal((await tool("validate_document", { document: {} })).isError, true);
   assert.doesNotMatch(JSON.stringify(check.preview), /"draft"|"edit"|"editId"/);
   const review = (await tool("propose_document", { draftId, rev: 2 })).structuredContent;
   assert.equal(review.draftId, draftId);

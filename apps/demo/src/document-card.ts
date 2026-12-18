@@ -1,0 +1,203 @@
+// Shared letterhead for standalone checks, saved drafts and review snapshots.
+// Inline artwork keeps the default identity available in an offline iframe.
+export const CARD_ART = `
+<template id="letter-art"><svg class="letter-art" aria-hidden="true" viewBox="0 0 62 72" fill="none"><g transform="rotate(8 31 36)"><rect x="11" y="6" width="44" height="59" rx="5" fill="#FADE64" stroke="#E5C652"/></g><g transform="rotate(-6 30 36)"><rect x="6" y="7" width="44" height="59" rx="5" fill="#f8f8f5" stroke="#bbbcb5" stroke-width=".8"/><svg x="12" y="11" width="13" height="13" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="14" fill="#17181C"/>
+  <path fill="#FFFFFF" d="M9.35 18.5 C7.66 16.02 8.31 12.65 10.79 10.96 C13.27 9.27 16.64 9.91 18.33 12.4 L29.14 28.38 Q30.15 29.91 31.31 28.45 L44.05 11.94 C45.88 9.56 49.3 9.12 51.68 10.95 C54.06 12.78 54.5 16.2 52.67 18.58 L36.91 38.55 C36.04 39.65 35.6 40.8 35.6 42.24 V48.72 C35.6 51.72 33.17 54.15 30.17 54.15 C27.17 54.15 24.74 51.72 24.74 48.72 V42.04 C24.74 40.77 24.41 39.81 23.7 38.78 Z"/>
+</svg><path d="M29 17h13M13 34h13m9 0h8M13 40h10m14 0h6M13 47h30" stroke="#bcbdb9" stroke-width="1.6" stroke-linecap="round"/><path d="M29 54h15" stroke="#ffde46" stroke-width="5" stroke-linecap="round"/><path d="M31 54h11" stroke="#32312d" stroke-width="1.6" stroke-linecap="round"/></g></svg></template>`;
+
+export const CARD_STYLE = `
+#root:is(.document,.studio) {
+  --surface:light-dark(#fff,#242529); --text:light-dark(#191a1e,#faf9f5);
+  --muted:light-dark(#646568,#bdbec4); --rule:light-dark(#e5e3dc,#404146);
+  --color-text-primary:var(--text); --color-text-secondary:var(--muted);
+  --color-background-primary:var(--surface); --color-border-secondary:var(--rule);
+  --color-background-tertiary:light-dark(#f3f2ed,#36373c);
+  color:var(--text); background:var(--surface); border-radius:16px;
+}
+#root.document, #root.studio.compact { padding:0; box-shadow:inset 0 0 0 1px var(--rule); }
+#root.document { display:flex; flex-direction:column; overflow:hidden; }
+.letter {
+  position:relative; isolation:isolate; overflow:hidden; flex:none;
+  background:var(--cover,transparent);
+  padding:15px 20px; color:var(--print,var(--text,inherit));
+}
+.letter:not(.custom) { padding-left:90px; }
+.letter-art { position:absolute; top:50%; left:18px; transform:translateY(-50%); width:55px; }
+.letter:not(.custom) :is(.letter-id,p) { color:var(--muted); opacity:1; }
+.letter:not(.custom) .letter-state { color:var(--text); }
+.letter-row,.letter-id,.card-actions,.card-amount { display:flex; align-items:center; gap:8px; }
+.letter-row,.card-actions { justify-content:space-between; }
+.letter-id { min-width:0; font-size:13px; font-weight:650; letter-spacing:-.015em; }
+.letter-id img { display:block; height:23px; width:23px; flex:none; border-radius:6px; }
+.letter-id img { object-fit:contain; border-radius:0; }
+.letter-id img.wide { width:auto; max-width:100%; object-position:left; }
+.letter-id img[hidden] { display:none; }
+.letter-state { background:color-mix(in srgb,currentColor 7%,transparent); font-size:12px; font-weight:600; padding:3px 10px; border-radius:99px; }
+.letter:not(.custom) .letter-state { background:var(--color-background-tertiary); }
+.letter h1 { margin:11px 0 2px; font-family:var(--face,var(--font-sans,system-ui,sans-serif)); font-size:clamp(21px,4vw,27px); line-height:1.15; letter-spacing:-.04em; }
+.letter p { margin:0; font-size:13px; opacity:.82; }
+.letter.short { padding-block:11px; height:96px; }
+.letter.short h1 { margin:5px 0 1px; font-size:clamp(18px,3.6vw,23px); }
+.letter.short :is(h1,p,.letter-id span,.letter-state) { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.letter.short .letter-state { flex:none; max-width:64%; }
+.card-actions { min-height:60px; flex-wrap:wrap; padding:9px 20px; flex:none; }
+#root.studio.compact .actions { margin:0; justify-content:space-between; }
+.card-actions .card-amount { align-items:baseline; flex-wrap:wrap; gap:1px 7px; line-height:1.2; }
+.card-amount small { color:var(--muted); font-size:12px; font-weight:500; }
+.card-amount strong { font-size:19px; font-weight:680; letter-spacing:-.03em; font-variant-numeric:tabular-nums; }
+.card-amount small:last-child { font-size:11px; }
+.card-actions button, .studio .actions :is(.primary,.save) { border-radius:28px; min-height:40px; font-size:13px; padding:8px 16px; }
+.card-actions button { margin-left:auto; background:#ffe360; color:#1b1a12; }
+.card-actions button:hover { filter:brightness(.89); }
+.document :focus-visible { outline:2px solid light-dark(#2459ae,#8abaff); outline-offset:2px; }
+.document #review,.studio.compact .card-actions .primary { background:#ffe360; color:#1b1a12; }
+.document #review:hover,.studio.compact .card-actions .primary:hover { background:#ffda35; filter:none; }
+.document .reader { overflow:auto; scrollbar-width:thin; }
+.document .sheet-body { padding:0 20px; }
+.document .sheet-body > :first-child { margin-top:14px; }
+.document .sheet-body > :last-child { margin-bottom:15px; }
+.document .card-actions { border-top:1px solid var(--rule); }
+.document .sheet-body:not([hidden]) { border-top:1px solid var(--rule); }
+.document .sheet-body .lines:first-child { margin-top:5px; }
+.document .lines td:first-child { font-weight:600; }
+.document .lines .detail { font-weight:400; }
+.document .lines .extra td:last-child { color:var(--muted); font-weight:450; }
+.document .lines .extra .tag { color:var(--muted); }
+#root.studio.compact .card-actions { border-top:1px solid var(--rule); }
+.document .reader:focus-visible { outline-offset:-3px; }
+.studio .letter h1 .revised { color:inherit; }
+.studio .letter:has(.editor) { padding-left:16px; }
+.studio .letter:has(.editor) .letter-art { display:none; }
+.document .card-actions .disclose { display:flex; gap:10px; align-items:center; }
+.document .disclose::after { content:""; width:6px; height:6px; border:solid currentColor; border-width:0 1.7px 1.7px 0; transform:translateY(-2px) rotate(45deg); }
+.document .disclose[aria-expanded=true]::after { transform:translateY(2px) rotate(225deg); }
+.document .card-actions .disclose:not(:last-child) { background:transparent; color:inherit; margin-left:0; padding-inline:4px; }
+.document .disclose:not(:last-child):hover { text-decoration:underline; }
+.document .summary-note { padding:10px 20px 0; font-size:13px; }
+.document .summary-note:empty { display:none; }
+.document .lines td { padding-block:10px; }
+.document .lines .tag { font-size:11px; padding:2px 8px; }
+.document .totals { font-size:13px; color:var(--muted); }
+.document .total { border-color:var(--rule); color:var(--text); }
+.document .total > span:last-child { font-size:21px; }
+.document .notice,.document .changes,.studio .notice { background:var(--color-background-tertiary); border:0; }
+.document .error { padding:16px 20px; margin:0; }
+.studio.compact :is(.issue,.feedback):not(:empty) { padding:8px 18px; }
+#root.studio:not(.compact) .letter { margin-inline:calc(-1 * clamp(14px,4vw,22px)); }
+.studio .letter h1 .touch:enabled:hover { color:inherit; background:none; box-shadow:none; text-decoration:underline; }
+.studio .letter h1 .touch svg { color:inherit; }
+@media(max-width:480px) {
+  .letter,.card-actions,.document .sheet-body,.document .summary-note { padding-inline:13px; }
+  .letter:not(.custom) { padding-left:60px; }
+  .letter-art { width:38px; left:12px; }
+  .letter-id { gap:6px; font-size:12px; }
+  .letter-state { font-size:11px; padding-inline:8px; }
+  .card-actions .card-amount { display:grid; grid-template-columns:auto auto; column-gap:4px; }
+  .card-amount small:first-child { grid-column:1/-1; }
+  .card-amount strong { font-size:16px; }
+  .card-actions button,.studio .card-actions button { padding-inline:12px; }
+  .card-actions:has(#review) .card-amount { width:100%; display:flex; }
+  .card-actions:has(#review) strong { margin-left:auto; }
+  .document .lines .tag { display:table; margin:4px 0 0; }
+}
+`;
+
+export const CARD_SCRIPT = String.raw`
+  function letter(p, caption, short, title, detail) {
+    var look = p.look;
+    var head = el("header", "letter" + (short ? " short" : "") + (look ? " custom" : ""));
+    var row = el("div", "letter-row");
+    var id = el("div", "letter-id");
+    var name = el("span", "", p.from || "YesDoc");
+    if (look) {
+      head.style.setProperty("--cover", look.band || look.paper);
+      head.style.setProperty("--print", look.onBand || look.ink);
+      head.style.setProperty("--face", look.title);
+      if (look.logo) {
+        var logo = el("img", look.logoWide ? "wide" : "");
+        logo.alt = look.logoWide ? name.textContent : "";
+        logo.referrerPolicy = "no-referrer";
+        logo.hidden = true;
+        logo.onload = function () { logo.hidden = false; name.hidden = !!look.logoWide; };
+        logo.src = look.logo;
+        id.appendChild(logo);
+      }
+    } else {
+      head.appendChild(document.getElementById("letter-art").content.cloneNode(true));
+    }
+    id.appendChild(name);
+    row.append(id, el("span", "letter-state", caption));
+    head.append(row, title || el("h1", "", p.title));
+    var subtitle = detail || (short && p.recipient ? "For " + p.recipient : p.sub);
+    if (subtitle) head.appendChild(el("p", "", subtitle));
+    return head;
+  }
+
+  // Display the server's exact label and amount, including partial and variable totals.
+  function cardAmount(p, actions) {
+    var total = Array.isArray(p.totals) && p.totals.find(function (r) { return r.total; });
+    if (!total) return;
+    var amount = el("div", "card-amount");
+    amount.append(el("small", "", total.label), el("strong", "", total.value));
+    if (p.currency) amount.appendChild(el("small", "", p.currency));
+    actions.prepend(amount);
+  }
+
+  var snapshot;
+  function documentCard(p) {
+    var key = JSON.stringify(p);
+    if (snapshot === key && root.querySelector(".reader")) return;
+    snapshot = key;
+    var caption = p.reviewUrl ? "For review · Not sent" : p.liveUrl ? "Draft · Not sent" : "Preview";
+    var body = el("section", "sheet-body");
+    body.id = "document-details";
+    body.setAttribute("aria-label", "Document details");
+
+    var note = el("div", "summary-note");
+    if (p.status) note.appendChild(el("p", "", p.status));
+    drawNeeds(p, note);
+    if (p.changes && p.changes.length) {
+      var changes = el("div", "changes");
+      changes.append(el("strong", "", "What would change"), list(p.changes));
+      body.appendChild(changes);
+    }
+    drawBody(p, body);
+    if (p.footer) body.appendChild(el("p", "soft", p.footer));
+    var actions = el("div", "card-actions");
+    var toggle = el("button", "disclose");
+    toggle.type = "button";
+    toggle.setAttribute("aria-controls", body.id);
+    actions.appendChild(toggle);
+    if (p.liveUrl) actions.appendChild(openDraft(p));
+    addReview(p, actions);
+    // Keep any warnings and proposed changes visible on the first read.
+    var expanded = Boolean(p.status || p.omitted || (p.needs && p.needs.length) || (p.changes && p.changes.length));
+    var head;
+    function paint() {
+      var next = letter(p, caption, !expanded);
+      if (head) head.replaceWith(next);
+      head = next;
+      body.hidden = !expanded;
+      var amount = actions.querySelector(".card-amount");
+      if (amount) amount.remove();
+      if (!expanded) cardAmount(p, actions);
+      toggle.setAttribute("aria-expanded", String(expanded));
+      toggle.textContent = expanded ? "Collapse" : "View details";
+    }
+    toggle.onclick = function () {
+      expanded = !expanded;
+      paint();
+      reader.scrollTop = 0;
+      size();
+    };
+    paint();
+    root.className = "document";
+    var reader = el("div", "reader");
+    reader.append(head, note, body);
+    reader.tabIndex = 0;
+    root.replaceChildren(reader, actions);
+    root.scrollTop = 0;
+    size();
+  }
+`;
