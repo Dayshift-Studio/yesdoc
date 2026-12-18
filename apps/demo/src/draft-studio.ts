@@ -15,6 +15,14 @@ export const DRAFT_STYLE = String.raw`
 .studio button:disabled:not(.touch) { cursor: default; opacity: .6; }
 .studio[aria-busy=true] { cursor: progress; }
 .studio .head { border: 0; margin: 0; padding: 0; }
+#root.studio.compact { padding: 14px 18px; min-height: 156px; }
+.studio.compact .actions { justify-content: flex-start; margin-top: 10px; }
+.studio .compact-title, .studio .excerpt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.studio .compact-title { font-size: 18px; margin: 6px 0; }
+.studio .excerpt { min-height: 20px; font-size: 13px; margin: 0; }
+.studio { scroll-padding-top: 48px; }
+.studio .fold { position: sticky; top: calc(-1 * clamp(14px, 4vw, 22px)); z-index: 1; background: var(--color-background-primary, light-dark(#fff, #1c1c1c)); display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--quiet); font-size: 12px; }
+.studio .fold .plain { color: var(--accent); padding: 0 4px; }
 .studio .tabs { display: flex; border-bottom: 1px solid var(--line); gap: 20px; margin: 10px 0 12px; }
 .studio .tabs button, .studio .plain { background: transparent; color: var(--quiet); padding: 5px 0; border-radius: 0; }
 .studio .tabs [aria-pressed=true] { color: var(--ink); box-shadow: 0 2px 0 var(--ink); }
@@ -37,13 +45,13 @@ export const DRAFT_STYLE = String.raw`
 .studio .revised, .studio .total > span:last-child { text-align: right; }
 .studio .revised > :last-child { display: inline-block; }
 .studio .lines .price-detail { display: block; font-size: 12px; color: var(--quiet); margin-top: 2px; }
-.studio .editor, .studio .consent { background: var(--wash); color: var(--ink); font-size: 14px; line-height: 1.5; font-weight: 400; letter-spacing: normal; margin: 8px 0; border-radius: 12px; padding: 12px; }
+.studio .editor { background: var(--wash); color: var(--ink); font-size: 14px; line-height: 1.5; font-weight: 400; letter-spacing: normal; margin: 8px 0; border-radius: 12px; padding: 12px; }
 .studio .editor label { display: block; min-width: 0; color: var(--quiet); font-size: 12px; font-weight: 550; }
 .studio .editor .pair { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 10px; margin-top: 8px; }
 .studio .editor :is(input,textarea) { display: block; width: 100%; padding: 8px 9px; font: inherit; font-size: 16px; font-weight: 400; min-height: 40px; background: var(--color-background-primary, light-dark(#fff,#1c1c1c)); color: var(--ink); border: 1px solid var(--line); border-radius: 7px; margin: 3px 0 0; }
 .studio .editor textarea { resize: vertical; }
 .studio .editor .hint { margin-top: 6px; }
-.studio .hint, .studio .consent { font-size: 13px; }
+.studio .hint { font-size: 13px; }
 .studio .actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px 14px; margin-top: 12px; flex-wrap: wrap; }
 .studio .actions button { min-height: 40px; }
 .studio .secondary { background: transparent; color: var(--quiet); font-weight: 550; padding-inline: 4px; }
@@ -55,10 +63,6 @@ export const DRAFT_STYLE = String.raw`
 .studio .feedback { margin: 8px 0; font-size: 13px; color: var(--positive); }
 .studio :is(.feedback,.issue):empty { display: none; }
 .studio .explain { color: var(--quiet); font-size: 13px; margin-bottom: 10px; }
-.studio .bar { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.studio .bar .plain { color: var(--accent); }
-.studio .bar .changes { margin-right: auto; }
-.studio .bar:empty { display: none; }
 .studio .primary { background: light-dark(#191b20,#f3f3ef); color: light-dark(white,#161618); }
 .studio .primary:hover { background: light-dark(#303545,#dedee3); }
 .studio .actions .save { color: #181814; background: #ffe460; }
@@ -82,8 +86,9 @@ export const DRAFT_SCRIPT = String.raw`
   // A staged preview is never a receipt. Keep the last acknowledged snapshot
   // separate until the connector confirms a write to that exact revision.
   function draftStudio(initial) {
+    var collapsed = true;
     var saved = initial, current = initial, moves = [], trial = null;
-    var editing = null, busy = false, stale = false, frozen = false, asking = false;
+    var editing = null, busy = false, stale = false, frozen = false;
     var issue, status, actions, content, notice = "";
     function button(text, cls, onClick) {
       var b = el("button", cls, text);
@@ -117,10 +122,9 @@ export const DRAFT_SCRIPT = String.raw`
       }
       var touch = button("", "touch" + (staged(id) ? " edited" : ""), function () {
         editing = { id: id };
-        asking = false;
         paint();
         var focus = root.querySelector("[name=price]") || root.querySelector(".editor :is(input,textarea)");
-        focus.focus();
+        focus.focus({ preventScroll: true });
         if (line) focus.select();
       });
       touch.setAttribute("aria-label", id === undefined ? "Edit title" : "Edit " + entry.text);
@@ -200,7 +204,7 @@ export const DRAFT_SCRIPT = String.raw`
       });
       function invalid(input, text) {
         warn.textContent = text;
-        input.focus();
+        input.focus({ preventScroll: true });
         input.setAttribute("aria-invalid", "true");
         size();
       }
@@ -258,7 +262,9 @@ export const DRAFT_SCRIPT = String.raw`
       root.setAttribute("aria-busy", String(value));
       content.inert = value;
       actions.inert = value;
-      status.textContent = text || "";
+      if (collapsed && !stale) {
+        actions.firstChild.textContent = value ? "Loading…" : "View latest draft";
+      } else status.textContent = text || "";
     }
     function conflict() {
       stale = true;
@@ -286,6 +292,10 @@ export const DRAFT_SCRIPT = String.raw`
         : saving ? "Couldn’t confirm the save. Your edits are here. Reload to check the latest draft."
         : preparing ? "Couldn’t confirm the review. Check the draft before trying again."
         : "Couldn’t update the preview. Try again or open the draft in YesDoc.";
+      if (collapsed && method === "read_draft") {
+        feedback.textContent = "Couldn’t load the latest draft. Try again or open it in YesDoc.";
+        if (!actions.querySelector("#live")) actions.appendChild(openDraft(saved));
+      }
       if ((saving || preparing) && !actions.querySelector(".reload"))
         actions.appendChild(button("Reload latest", "secondary reload", reload));
       size();
@@ -297,7 +307,7 @@ export const DRAFT_SCRIPT = String.raw`
       saved = current = result.preview;
       trial = editing = null;
       moves = [];
-      asking = false;
+      collapsed = false;
       notice = "Latest draft loaded.";
       paint();
     }
@@ -336,7 +346,6 @@ export const DRAFT_SCRIPT = String.raw`
         return;
       }
       trial = result.trial;
-      asking = false;
       paint();
       if (focusKey) {
         var focus = Array.from(root.querySelectorAll("[data-trial-focus]")).find(function (node) { return node.dataset.trialFocus === focusKey; });
@@ -351,44 +360,55 @@ export const DRAFT_SCRIPT = String.raw`
       drawDraftTrial(sheet, trial, tryAnswers, current.currency);
       if (trial.problems && trial.problems.length) sheet.appendChild(list(trial.problems));
     }
-    function reviewPrompt() {
-      var prompt = "Flag up to three gaps in scope, price or timing that my client might ask about. Skip anything already clear. Don’t edit or send anything. Read the latest YesDoc draft " + saved.draft.id + ".";
-      var panel = el("div", "consent");
-      panel.appendChild(el("p", "", "Your assistant will read the saved draft. Here’s what you’ll ask in chat."));
-      panel.appendChild(el("p", "soft", prompt));
-      var choice = el("div", "actions");
-      choice.appendChild(button("Cancel", "secondary", function () { asking = false; paint(); }));
-      choice.appendChild(button("Ask in chat", "primary", async function () {
-        if (busy || stale) return;
-        lock(true, "Asking…");
-        try {
-          if (capabilities.message) {
-            var reply = await request("ui/message", { role: "user", content: [{ type: "text", text: prompt }] });
-            if (!reply || !reply.result || reply.error || reply.result.isError) throw new Error();
-          } else {
-            var timer;
-            try {
-              await Promise.race([window.openai.sendFollowUpMessage({ prompt: prompt }), new Promise(function (_, reject) {
-                timer = setTimeout(reject, 30000);
-              })]);
-            } finally { clearTimeout(timer); }
-          }
-          lock(false);
-          asking = false;
-          notice = "Requested a second look in chat.";
-          paint();
-        } catch (_) {
-          lock(false);
-          issue.textContent = "Couldn’t confirm the request. Check the chat before trying again.";
-        }
-      }));
-      panel.appendChild(choice);
-      return panel;
+    // Every tool result can live in its own iframe. A card in an older turn
+    // only knows its snapshot until the person opens it.
+    async function expand() {
+      if (busy) return;
+      if (!moves.length && !trial) {
+        var latest = await run("read_draft", {});
+        if (!latest || frozen) return;
+        saved = current = latest.preview;
+      }
+      collapsed = false;
+      paint();
+      root.scrollTop = 0;
+      root.querySelector(".fold button").focus({ preventScroll: true });
+    }
+    function collapse() {
+      collapsed = true;
+      paint();
+      root.scrollTop = 0;
+      actions.querySelector("button").focus({ preventScroll: true });
     }
     function paint() {
-      var d = current.draft;
-      root.className = "studio";
       content = el("div");
+      actions = el("div", "actions");
+      root.className = collapsed ? "studio compact" : "studio";
+      if (collapsed) {
+        var draft = current.draft;
+        var caption = moves.length ? "Unsaved changes" : trial ? "Client preview" : draft.revises ? "Draft change" : "Draft";
+        content.appendChild(el("div", "soft", "YesDoc · " + caption + " · Version " + draft.rev));
+        content.appendChild(el("h1", "compact-title", current.title));
+        var edits = current.changes || [];
+        var detail = edits.length ? edits[0] + (edits.length > 1 ? " (+" + (edits.length - 1) + " more)" : "") : current.sub;
+        content.appendChild(el("p", "excerpt soft", detail || (draft.ready ? "Ready for review" : "In progress")));
+        var view = button(moves.length || trial ? "Resume" : "View latest draft", "primary", expand);
+        view.setAttribute("aria-expanded", "false");
+        actions.appendChild(view);
+      } else {
+        drawEditor();
+      }
+      issue = el("p", "issue");
+      issue.setAttribute("role", "alert");
+      status = el("p", "feedback", notice);
+      status.setAttribute("role", "status");
+      notice = "";
+      root.replaceChildren(content, status, issue, actions);
+      if (stale) conflict();
+      size();
+    }
+    function drawEditor() {
+      var d = current.draft;
       var head = el("div", "head"), byline = el("div", "byline");
       byline.appendChild(el("span", "from", current.from || "YesDoc"));
       byline.appendChild(el("span", moves.length ? "stage unsaved" : "stage", moves.length ? "Unsaved changes" : d.revises ? "Draft change · Not sent" : "Draft · Not sent"));
@@ -396,6 +416,13 @@ export const DRAFT_SCRIPT = String.raw`
       var holder = !trial && editing && editing.id === undefined ? el("div") : title;
       if (trial) title.textContent = current.title;
       else place(holder, {text: current.title}, {text: saved.title}, undefined);
+      if (!editing) {
+        var fold = el("div", "fold");
+        var close = button("Collapse", "plain", collapse);
+        close.setAttribute("aria-expanded", "true");
+        fold.append(el("span", "", "Version " + d.rev), close);
+        content.appendChild(fold);
+      }
       head.append(byline, holder);
       if (current.sub) head.appendChild(el("p", "soft", current.sub));
       content.appendChild(head);
@@ -410,7 +437,6 @@ export const DRAFT_SCRIPT = String.raw`
       content.appendChild(tabs);
       if (d.proposed) content.appendChild(el("p", "explain", "A separate copy was prepared for review. Editing this draft won’t update that copy."));
       drawNeeds(current, content);
-      actions = el("div", "actions");
       if (trial) {
         content.appendChild(el("div", "client"));
         renderTrial();
@@ -418,22 +444,16 @@ export const DRAFT_SCRIPT = String.raw`
       } else {
         drawBody(current, content, { before: saved, wording: wording, line: line, delta: delta });
         if (!editing) {
-          var bar = el("div", "bar");
           if (current.changes && current.changes.length) {
             var details = el("details", "changes");
             details.appendChild(el("summary", "", moves.length ? "What will change" : "Latest edits"));
             details.appendChild(list(current.changes));
-            bar.appendChild(details);
+            content.appendChild(details);
           }
-          if (!moves.length && current.blocks.length && (capabilities.message || (window.openai && typeof window.openai.sendFollowUpMessage === "function"))) {
-            if (!asking) bar.appendChild(button("Ask my assistant", "plain", function () { asking = true; paint(); }));
-            else bar.appendChild(reviewPrompt());
-          }
-          content.appendChild(bar);
           if (moves.length) {
             actions.appendChild(button("Discard", "secondary", function () { current = saved; moves = []; paint(); }));
             actions.appendChild(button("Save changes", "save", save));
-          } else if (!asking) {
+          } else {
             var link = openDraft(current);
             link.className = "secondary";
             actions.appendChild(link);
@@ -442,14 +462,6 @@ export const DRAFT_SCRIPT = String.raw`
           }
         }
       }
-      issue = el("p", "issue");
-      issue.setAttribute("role", "alert");
-      status = el("p", "feedback", notice);
-      status.setAttribute("role", "status");
-      notice = "";
-      root.replaceChildren(content, status, issue, actions);
-      if (stale) conflict();
-      size();
     }
     // Hosts may replay an old tool output on theme/size changes, or echo
     // an in-flight tool result. Only its originating request may commit it.
@@ -458,7 +470,7 @@ export const DRAFT_SCRIPT = String.raw`
       if (busy || frozen || !data || data.trial || params.isError) return true;
       var p = data.preview;
       if (!canEdit(p) || p.draft.id !== saved.draft.id || p.draft.rev <= saved.draft.rev) return true;
-      if (moves.length || editing || trial || asking) { conflict(); return true; }
+      if (moves.length || editing || trial) { conflict(); return true; }
       return false;
     }
     return { paint: paint, keep: keep };

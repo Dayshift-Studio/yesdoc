@@ -15,7 +15,7 @@ import { PREVIEW_HTML } from "../src/preview-view.ts";
 
 // The iframe runs the shipped resource. Only the host transport is simulated.
 // Every draft, revision, price and review comes from the local YesDoc MCP endpoint.
-async function widget(t: TestContext, native = false) {
+async function widget(t: TestContext, native = false, compact = false) {
   let chromium;
   try {
     const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
@@ -89,10 +89,12 @@ async function widget(t: TestContext, native = false) {
     const post = (data: object) => frame.contentWindow!.postMessage({ jsonrpc: "2.0", ...data }, "*");
     (window as any).deliver = (params: any) => post({ method: "ui/notifications/tool-result", params });
     (window as any).messages = [];
+    (window as any).heights = [];
     window.addEventListener("message", async ({ data: m }) => {
       if (m.method === "ui/initialize") post({ id: m.id, result: { hostContext: { theme: native ? "dark" : "light" }, hostCapabilities: { message: { text: {} }, updateModelContext: { text: {} } } } });
       else if (m.method === "ui/notifications/initialized") (window as any).deliver(initial);
       else if (m.method === "tools/call") post({ id: m.id, result: await (window as any).tool(m.params.name, m.params.arguments) });
+      else if (m.method === "ui/notifications/size-changed") (window as any).heights.push(m.params.height);
       else if (m.id) {
         (window as any).messages.push(m);
         post({ id: m.id, result: {} });
@@ -106,7 +108,12 @@ async function widget(t: TestContext, native = false) {
   const read = async () => (await call("read_draft", { draftId })).structuredContent;
   const fits = async () => assert.ok(await app.locator("body").evaluate((body: HTMLElement) => body.scrollWidth <= body.clientWidth));
   const deliver = (data: object) => page.evaluate((data: object) => (window as any).deliver(data), data);
-  await total("$4,950.00");
+  await button("View latest draft").waitFor();
+  if (!compact) {
+    await button("View latest draft").click();
+    await total("$4,950.00");
+    assert.deepEqual(calls.splice(0), [{ name: "read_draft", args: { draftId } }]);
+  }
   return { page, app, button, total, fits, calls, read, call, host, draftId, initial, deliver, mailer, proposals };
 }
 
@@ -222,23 +229,58 @@ test("native host replays, a lost save receipt and concurrent edits cannot overw
   assert.equal((await read()).rev, 3);
 });
 
-test("a second look is opt-in and the prompt contains no client data or permission to send", async t => {
+test("a compact card stays small across revisions and opens the latest saved agreement from an older turn", async t => {
+  const card = await widget(t, true, true);
+  if (!card) return;
+  const { app, page, button, call, draftId, deliver, initial, calls, fits, host } = card;
+  const heights = () => page.evaluate(() => (window as any).heights as number[]);
+  assert.equal(await button("Edit title").count(), 0);
+  assert.equal(calls.length, 0);
+  const latest = await call("edit_draft", { draftId, rev: 1, moves: [
+    { op: "set_doc", fields: { title: "Revised agreement" } },
+    { op: "set", id: "scope", fields: { text: "New terms. ".repeat(500) } },
+  ] });
+  // The compact card can receive a new result, then a replay of the original.
+  await deliver(latest);
+  await app.getByText(/Version 2/).waitFor();
+  await deliver(initial);
+  await fits();
+  assert.deepEqual(await heights(), [156]);
+  await call("edit_draft", { draftId, rev: 2, moves: [{ op: "set_doc", fields: { title: "Another revision" } }] });
+  host.override = () => ({ isError: true });
+  await button("View latest draft").click();
+  await app.getByText(/Couldn’t load the latest draft/).waitFor();
+  assert.ok(await button("Open draft").isVisible());
+  assert.equal(await button("Prepare for review").count(), 0);
+  delete host.override;
+  await button("View latest draft").click();
+  await app.getByText("Another revision", { exact: true }).waitFor();
+  const root = app.locator("#root");
+  assert.ok(await root.evaluate((n: HTMLElement) => n.clientHeight === 520 && n.scrollHeight > n.clientHeight));
+  await root.evaluate((n: HTMLElement) => { n.scrollTop = n.scrollHeight; });
+  assert.ok(await button("Collapse").evaluate((b: HTMLElement) => b.getBoundingClientRect().top >= 0));
+  await root.evaluate((n: HTMLElement) => { n.scrollTop = 0; });
+  await button("Edit title").click();
+  await app.getByLabel("Title").fill("My unsaved title");
+  await button("Apply").click();
+  await button("Collapse").click();
+  await button("Resume").click();
+  await app.getByText("My unsaved title", { exact: true }).first().waitFor();
+  await button("Discard").click();
+  await button("Collapse").click();
+  await app.getByText(/Version 3/).waitFor();
+  assert.equal(await root.evaluate((n: HTMLElement) => n.clientHeight), 156);
+  assert.deepEqual(calls.map(c => c.name), ["read_draft", "read_draft", "preview_draft"]);
+});
+
+test("the in-chat draft leaves questions to the conversation, even when the host supports messages", async t => {
   const card = await widget(t);
   if (!card) return;
-  const { page, app, button, calls, draftId, fits } = card;
-  const messages = () => page.evaluate(() => (window as any).messages.filter((m: any) => m.method === "ui/message"));
-  await button("Ask my assistant").click();
+  const { page, button, calls, fits } = card;
   await fits();
-  await button("Cancel").click();
-  assert.deepEqual(await messages(), []);
-  await button("Ask my assistant").click();
-  const prompt = await app.getByText(/Flag up to three/).innerText();
-  assert.ok(prompt.includes(draftId));
-  assert.match(prompt, /Don’t edit or send/);
-  assert.doesNotMatch(prompt, /@|Barb|West End Fence/);
-  await button("Ask in chat").click();
-  await app.getByText(/Requested a second look/).waitFor();
-  assert.deepEqual((await messages()).map((m: any) => m.params.content), [[{ type: "text", text: prompt }]]);
+  assert.equal(await button(/Ask my assistant|Ask in chat/i).count(), 0);
+  assert.ok(await button("Prepare for review").isVisible());
+  assert.equal(await page.evaluate(() => (window as any).messages.some((m: any) => m.method === "ui/message")), false);
   assert.equal(calls.length, 0);
 });
 

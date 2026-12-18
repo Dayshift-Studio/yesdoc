@@ -67,7 +67,13 @@ export const PREVIEW_MIME = "text/html;profile=mcp-app";
 const STYLE = `
 :root { color-scheme: light dark; }
 * { box-sizing: border-box; }
-body { margin: 0; padding: clamp(14px, 4vw, 22px); font: 14px/1.5 var(--font-sans, system-ui, sans-serif); color: var(--color-text-primary, light-dark(#191b20, #f5f5f5)); background: var(--color-background-primary, light-dark(#fff, #1c1c1c)); overflow-wrap: anywhere; }
+body { margin: 0; font: 14px/1.5 var(--font-sans, system-ui, sans-serif); color: var(--color-text-primary, light-dark(#191b20, #f5f5f5)); background: var(--color-background-primary, light-dark(#fff, #1c1c1c)); overflow-wrap: anywhere; }
+/* Keep long drafts inside the card. A streaming call gets one footprint
+   instead of pushing the conversation down with each new paragraph. */
+#root { padding: clamp(14px, 4vw, 22px); }
+#root:not(.pdf) { max-height: 520px; overflow: auto; }
+#root.writing { height: 520px; }
+#root.writing.drafting { height: 156px; }
 .soft { color: var(--color-text-secondary, light-dark(#646a7a, #a5a49e)); }
 .byline { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; font-size: 13px; font-weight: 600; }
 .stage { margin-left: auto; font-size: 12px; font-weight: 550; color: var(--color-text-secondary, light-dark(#565e6b, #c5c6ce)); }
@@ -160,7 +166,7 @@ const SCRIPT = `
     return new Promise(function (resolve, reject) {
       var timer;
       function finish(reply) { clearTimeout(timer); resolve(reply); }
-      if (method === "tools/call" || method === "ui/message" || method === "ui/update-model-context") {
+      if (method === "tools/call" || method === "ui/update-model-context") {
         timer = setTimeout(function () { delete pending[id]; reject(new Error("No reply from the host")); }, 30000);
         if (method === "tools/call" && window.openai && typeof window.openai.callTool === "function") {
           Promise.resolve().then(function () { return window.openai.callTool(params.name, params.arguments); })
@@ -195,7 +201,8 @@ const SCRIPT = `
       return;
     }
     root.textContent = "";
-    root.className = p.writing ? "writing" : "";
+    root.className = p.writing ? "writing" : p.form ? "pdf" : "";
+    if (p.drafting) root.classList.add("drafting");
     var head = el("div", "head");
     var byline = el("div", "byline");
     byline.appendChild(el("span", "from", p.from || "YesDoc"));
@@ -598,7 +605,7 @@ const SCRIPT = `
       draw(data.preview);
     } else {
       root.className = "";
-      var problem = el("p", "notice", "Preview unavailable. Ask your assistant to check the draft and try again.");
+      var problem = el("p", "notice", "Preview unavailable. Check the draft and try again.");
       problem.setAttribute("role", "alert");
       root.replaceChildren(problem);
       size();
@@ -689,6 +696,7 @@ const SCRIPT = `
     return {
       status: editing ? "Editing the live agreement\u2026" : "Writing\u2026",
       writing: true,
+      drafting: !doc,
       from: fields.from && typeof fields.from === "object" ? str(fields.from.name) : "",
       title: str(fields.title) || (editing ? "Changes on the way" : "A new agreement"),
       sub: to ? "for " + to : "",
@@ -721,8 +729,8 @@ const SCRIPT = `
   var last = "";
   var ready = false;
   function size() {
-    // Nothing goes to the host before the handshake is done.
-    if (!ready) return;
+    // Skip the temporary "Waiting" line, including when the host remounts a card.
+    if (!ready || (!answered && !root.classList.contains("writing"))) return;
     var box = document.documentElement.getBoundingClientRect();
     var width = Math.ceil(box.width);
     var height = Math.ceil(document.body.getBoundingClientRect().height);
