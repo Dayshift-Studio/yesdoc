@@ -7,6 +7,7 @@
 // unsaved changes and trial answers, always come from the server. Every
 // user-supplied string is drawn with textContent, never as HTML.
 
+import type { BrandLook } from "@yesdoc/core";
 import { createHash } from "node:crypto";
 import { FORM_CARD_SCRIPT, FORM_CARD_STYLE, HOUSE } from "./form-card.ts";
 import { DRAFT_SCRIPT, DRAFT_STYLE } from "./draft-studio.ts";
@@ -52,6 +53,8 @@ export type FormView = {
   card?: {
     name: string;
     folder?: string;
+    look?: BrandLook;
+    date?: string;
     delivery?: {
       to: { name: string; email: string }[];
       cc: string[];
@@ -64,7 +67,7 @@ export type FormView = {
   pdfjs: string;
   worker: string;
   pages: { page: number; width: number; height: number }[];
-  signers: { id: string; name: string }[];
+  signers: { id: string; name: string; order?: number }[];
   fills?: ({ page: number; x: number; y: number; w: number; h: number } & (
     { kind: "check" } | { kind: "text"; text: string; size: number; lines: string[] }
   ))[];
@@ -207,6 +210,7 @@ const SCRIPT = `
   ${FORM_CARD_SCRIPT}
   function draw(p, meta) {
     if (!p || typeof p !== "object" || !Array.isArray(p.blocks)) return;
+    if (root.classList.contains("branded")) root.removeAttribute("style");
     if (canEdit(p)) {
       studio = draftStudio(p);
       studio.paint();
@@ -345,7 +349,16 @@ const SCRIPT = `
       container: box, replaced: formState ? formState.replaced : [] };
     var state = formState;
     state.editing = !f.card;
-    state.showEditor = function () { state.editing = true; refresh(); };
+    state.showEditor = function () {
+      state.editing = true;
+      // Only rasterize the selected sheet of a long contract. Keep its
+      // controls and the save button within reach even on a phone.
+      if (f.pages.length > 2 && !Object.keys(state.open).length) {
+        var first = f.places.find(function (p) { return p.kind === "signature"; });
+        f.pages.forEach(function (pg) { state.open[pg.page] = pg.page === (first ? first.page : 1); });
+      }
+      refresh();
+    };
     state.discard = function () {
       if (state.saving) return;
       state.places = f.places.slice();
@@ -454,14 +467,22 @@ const SCRIPT = `
       wrap.appendChild(sheet);
       pages.appendChild(wrap);
       state.sheets[pg.page] = { node: sheet, wrap: wrap, bar: bar, pg: pg, drawn: false };
-      bar.addEventListener("click", function () { state.open[pg.page] = wrap.classList.contains("shut"); refresh(); });
+      bar.addEventListener("click", function () {
+        var opening = wrap.classList.contains("shut");
+        if (opening && f.card && f.pages.length > 2) {
+          f.pages.forEach(function (p) { state.open[p.page] = false; });
+        }
+        state.open[pg.page] = opening;
+        refresh();
+      });
       if (editable) sheet.addEventListener("click", function (event) {
+        if (!sheet.querySelector("canvas")) return;
         if (event.target !== sheet && event.target.tagName !== "CANVAS" && !event.target.classList.contains("blank")) return;
         var r = sheet.getBoundingClientRect();
         var size = SIZES[state.brush.kind];
         var x = ((event.clientX - r.left) / r.width) * pg.width - size[0] / 2;
         var y = (1 - (event.clientY - r.top) / r.height) * pg.height - size[1] / 2;
-        state.places.push({ signer: state.brush.signer, kind: state.brush.kind, page: pg.page, x: Math.max(0, Math.round(x)), y: Math.max(0, Math.round(y)), w: size[0], h: size[1] });
+        state.places.push({ signer: state.brush.signer, kind: state.brush.kind, page: pg.page, x: Math.max(0, Math.min(Math.round(x), pg.width-size[0])), y: Math.max(0, Math.min(Math.round(y), pg.height-size[1])), w: Math.min(size[0],pg.width), h: Math.min(size[1],pg.height) });
         changed();
       });
     });
@@ -594,7 +615,7 @@ const SCRIPT = `
           changed();
         });
       });
-      if (save) { save.hidden = !state.dirty; save.disabled = !!state.saving; }
+      if (save) { save.hidden = !state.dirty; save.disabled = !!state.saving || !!(f.card && failed && state.editing); }
       var review = document.getElementById("review");
       if (review) review.hidden = state.dirty;
       size();
@@ -633,6 +654,7 @@ const SCRIPT = `
       }).catch(function () {
         if (failed) return;
         failed = true;
+        refresh();
         box.insertBefore(el("p", "soft hint", "The form's pages can't be drawn in this chat, so only the places show. Open the review page to see them on the form."), pages);
         size();
       });

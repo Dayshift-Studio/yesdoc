@@ -3590,6 +3590,17 @@ export function createApp(options: AppOptions) {
   const transfer = localPdfTransfer({ service, store, now, publicUrl, businessKey: options.businessKey, selfSignUrl });
 
   const connector = createConnector({
+    // Match the sender check in stamp(). The original PDF always keeps its own letterhead.
+    formLook: async (owner, from) => {
+      const sha = await brandOf(owner);
+      const brand = await readBrand(store, sha);
+      if (!sha || !brand || (from && !brandFits(brand, from))) return;
+      const base = publicUrl + brandBase(sha);
+      const look = brandLook(brand, base);
+      // The PDF header uses light paper unless the business selected a band.
+      if (!look.band && look.logo) look.logo = base + (brand.wordmark ? "/wordmark" : brand.logo ? "/logo" : "/icon");
+      return look;
+    },
     formCardKey: createHmac("sha256", options.businessKey).update("yesdoc-form-card").digest(),
     localPdfUpload: transfer.issue,
     scheduling: {

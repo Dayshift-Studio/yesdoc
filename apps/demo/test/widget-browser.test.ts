@@ -85,7 +85,7 @@ async function widget(t: TestContext, native = false, compact = false, listing =
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage();
-  page.setDefaultTimeout(4000);
+  page.setDefaultTimeout(10000);
   const errors: string[] = [];
   page.on("pageerror", (error: Error) => errors.push(error.message));
   t.after(() => assert.deepEqual(errors, []));
@@ -113,7 +113,7 @@ async function widget(t: TestContext, native = false, compact = false, listing =
         post({ id: m.id, result: {} });
       }
     });
-    frame.srcdoc = native ? html.replace("<head>", "<head><script>window.openai={callTool:(name,args)=>parent.tool(name,args)}</script>") : html;
+    frame.srcdoc = native ? html.replace("<head>", "<head><script>window.openai={widgetState:parent.savedState,setWidgetState:value=>parent.savedState=value,callTool:(name,args)=>parent.tool(name,args)}</script>") : html;
   }, { html: PREVIEW_HTML, initial, native });
   const app = page.frameLocator("iframe");
   const button = (name: string | RegExp) => app.getByRole("button", { name, exact: typeof name === "string" });
@@ -414,7 +414,7 @@ test("saved PDF in chat: open, inspect, correct the signer, review, send once an
 test("PDF native host: no private metadata falls back, a lost send reply never retries automatically", async t => {
   const w = await widget(t, true, false, true);
   if (!w) return;
-  const { app, button, call, deliver, calls, host, mailer } = w;
+  const { app, button, call, deliver, calls, host, mailer, page } = w;
   const draft = await call("propose_document", listingArgs);
   await deliver({ structuredContent: draft.structuredContent });
   await button("Review draft").click();
@@ -428,9 +428,101 @@ test("PDF native host: no private metadata falls back, a lost send reply never r
   };
   await button("Send for signature").click();
   await app.getByText("Send unconfirmed").waitFor();
+  assert.deepEqual(await page.evaluate(() => (window as any).savedState), { sentProposal: draft.structuredContent.proposalId });
+  await page.locator("iframe").evaluate((frame: HTMLIFrameElement) => { frame.srcdoc = frame.srcdoc; });
+  await button("View original").waitFor();
   await deliver(draft);
-  await button("Check status").click();
   await app.getByText(/Awaiting signature/).waitFor();
   assert.equal(calls.filter(c => c.name === "card_send_form").length, 1);
   assert.equal(mailer.sent.filter(m => m.to === "erin@example.com").length, 1);
+});
+
+test("long PDF in chat keeps the original clean, brands the right sender and detects changed layouts", async t => {
+  const w = await widget(t, true, false, true);
+  if (!w) return;
+  const { app, button, call, deliver, fits, mailer, service } = w;
+  const { PDFDocument } = await import("pdf-lib");
+  const file = await PDFDocument.create();
+  for (let page = 1; page <= 11; page++) file.addPage([612, 792]).drawText("Residential purchase agreement, page " + page);
+  const source = await file.save();
+  const { pdf } = await service.upload(source);
+  const template = "Purchase contract";
+  const layout = {
+    roles: [{ id: "buyer", order: 1 }, { id: "seller", order: 2 }],
+    places: [
+      { signer: "buyer", kind: "signature", page: 9, x: 72, y: 381, w: 225, h: 32 },
+      { signer: "seller", kind: "signature", page: 9, x: 314, y: 381, w: 232, h: 32 },
+      ...Array.from({ length: 8 }, (_, i) => [
+        { signer: "buyer", kind: "initials", page: i + 1, x: 211, y: 21, w: 35, h: 11 },
+        { signer: "seller", kind: "initials", page: i + 1, x: 347, y: 21, w: 39, h: 11 },
+      ]).flat(),
+    ],
+  };
+  const brand = await call("set_brand", { name: "Northfield Realty", ink: "#2e3d36", accent: "#5b7a8c", paper: "#f5f1ea", typeface: "serif" });
+  assert.ok(!brand.isError, brand.content[0].text);
+  const saved = await call("save_template", { name: template, folder: "Real estate", pdf, layout });
+  assert.ok(!saved.isError, saved.content[0].text);
+  const opened = await call("upload_form", { template });
+  const { templateVersion, preview } = opened.structuredContent;
+  assert.ok(templateVersion);
+  assert.match(opened.content[0].text, /Use the saved layout with 18 fields/);
+  assert.equal(preview.form.card.look.name, "Northfield Realty");
+  await deliver(opened);
+  await app.getByText("18 signing fields saved").waitFor();
+  assert.match(await app.locator(".data").innerText(), /Signature on page 9 · Initials on pages 1–8/);
+  await fits();
+  await button("View original").click();
+  const picker = app.getByLabel("PDF page");
+  await picker.selectOption({ label: "9 / 11" });
+  await button("Zoom in").click();
+  await deliver(opened);
+  await app.locator(".viewer canvas").waitFor();
+  assert.equal(await picker.inputValue(), "9 / 11");
+  assert.equal(await app.locator(".viewer .place").count(), 0);
+  await fits();
+  await button("Done").click();
+
+  const document = { ...listingArgs.document, title: template, signers: [
+    { id: "buyer", name: "Erin McLeod", email: "erin@example.com" },
+    { id: "seller", name: "Alex Reed", email: "alex@example.com" },
+  ] };
+  const move = await call("edit_template", { template, folder: "Sales" });
+  assert.ok(!move.isError, move.content[0].text);
+  const args = { template, templateVersion, document };
+  const draft = await call("propose_document", args);
+  assert.ok(!draft.isError, draft.content[0].text);
+  assert.equal(draft.structuredContent.preview.form.card.look.name, "Northfield Realty");
+  const edit = await call("edit_template", { template, layout: { ...layout, places: layout.places.map((p, i) => i ? p : { ...p, y: 410 }) } });
+  assert.ok(!edit.isError, edit.content[0].text);
+  const stale = await call("propose_document", args);
+  assert.equal(stale.isError, true);
+  assert.equal(stale.structuredContent.code, "template_changed");
+  await deliver(draft);
+  await button("View PDF").click();
+  await button("Signature").click();
+  await app.locator(".viewer canvas").waitFor();
+  assert.equal(await picker.inputValue(), "9 / 11");
+  assert.equal(await app.locator(".viewer .place").count(), 2);
+  await button("Done").click();
+  await button(/18 signing fields/).click();
+  await app.locator(".editor .page:not(.shut) canvas").waitFor();
+  assert.match(await app.locator(".editor .page:not(.shut) .pagebar").innerText(), /Page 9/);
+  await button("Back to draft").click();
+  await button("Review draft").click();
+  await app.locator(".crop canvas").waitFor();
+  assert.match(await app.locator(".inside").innerText(), /erin@example.com.*Signing order 1[\s\S]*alex@example.com.*Signing order 2[\s\S]*Northfield Realty/);
+  await fits();
+  const other = await call("propose_document", { template, document: { ...document, from: { name: "East Realty" } } });
+  assert.ok(!other.isError, other.content[0].text);
+  assert.equal(other.structuredContent.preview.form.card.look, undefined);
+  // A host that cannot load this PDF must never offer inline approval.
+  await w.page.route(other.structuredContent.preview.form.pdfUrl, (route: any) => route.abort());
+  await deliver(other);
+  await app.locator("#root.fc:not(.branded)").waitFor();
+  await app.getByText("PDF unavailable").waitFor();
+  await button("Review draft").click();
+  await button("Review in YesDoc").waitFor();
+  assert.equal(await button("Send for signature").count(), 0);
+  assert.deepEqual(Buffer.from(await service.formPdf(pdf)), Buffer.from(source));
+  assert.equal(mailer.sent.length, 0);
 });

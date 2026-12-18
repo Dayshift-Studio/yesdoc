@@ -9,7 +9,7 @@ export const FORM_CARD_STYLE = `
 .fc .banner p { color:#405e54; margin:3px 0 0; }
 .fc .banner > :is(h1,p,div) { max-width:calc(100% - 38px); }
 .fc .listing > :is(h1,p,div) { max-width:60%; }
-.fc .land { position:absolute; right:0; bottom:0; width:47%; z-index:-1; }
+.fc .land { position:absolute; right:0; bottom:0; width:51%; z-index:-1; }
 .fc .inside { padding:19px 24px; }
 .fc .split { display:flex; gap:10px; align-items:center; justify-content:space-between; }
 .fc .actions { border-top:1px solid var(--rule); padding-top:15px; margin-top:17px; flex-wrap:wrap; }
@@ -76,42 +76,93 @@ export const FORM_CARD_STYLE = `
   .fc .split { gap:5px; }
   .fc .data > * + * { margin-top:8px; padding-top:8px; }
 }
+.fc .banner .brand img { max-width:100%; height:32px; object-fit:contain; object-position:left; }
+.fc .banner .brand img.mark { width:32px; flex:none; }
+.fc .banner .brand img.wide { max-width:min(100%,210px); height:36px; }
+.fc .banner .brand img[hidden] { display:none; }
+.fc .viewer select { font:inherit; color:inherit; background:var(--panel); border:1px solid var(--rule); padding:6px; border-radius:6px; }
+.fc .viewer .split { flex-wrap:wrap; }
+.fc .viewer .control { min-width:34px; }
+.fc .viewer .pager { flex-wrap:nowrap; gap:4px; }
+.fc .land { mask-image:linear-gradient(90deg,transparent,#000 29%); }
+.fc .summary details,.fc .inside details { min-width:0; }
+.fc details p { white-space:pre-line; }
+#root.pdf.fc.branded {
+  background:light-dark(var(--stock),var(--print)); color:light-dark(var(--print),var(--stock));
+  --rule:color-mix(in srgb,currentColor 20%,transparent);
+  --panel:light-dark(color-mix(in srgb,var(--stock),var(--print) 6%),color-mix(in srgb,var(--print),var(--stock) 10%));
+  --color-text-secondary:color-mix(in srgb,currentColor 76%,transparent);
+  box-shadow:inset 0 0 0 1px var(--rule);
+}
+.fc.branded .banner { color:var(--head-ink); background:var(--head-paper); border-bottom:1px solid var(--rule); }
+.fc.branded .banner h1 { font-family:var(--heading); font-weight:500; line-height:1.12; font-size:clamp(23px,5vw,36px); }
+.fc.branded .banner p { color:inherit; opacity:.86; margin-top:6px; }
+.fc.branded .brand b { background:var(--accent); color:var(--on-accent); }
+.fc.branded .brand { font-family:var(--heading); }
+.fc.branded .control.fold { background:var(--stock); color:var(--print); }
+.fc.branded .control.thumb { border-radius:6px; }
+.fc.branded .control.primary {
+  border-radius:5px; letter-spacing:.075em; text-transform:uppercase; font-size:clamp(10px,2.8vw,12px);
+  color:light-dark(var(--on-accent),var(--print)); background:light-dark(var(--accent),var(--stock));
+}
+.fc.branded .control.primary:hover { filter:brightness(.92); }
+.fc.branded .steps .done { border-color:light-dark(var(--accent),var(--stock)); }
+.fc.branded .personLine > b { background:var(--panel); color:inherit; }
+@media(max-width:370px) {
+  .fc .viewer .control { padding-inline:3px; }
+  .fc .viewer .control.primary { padding-inline:8px; }
+  .fc .viewer select { padding-inline:2px; }
+  .fc .viewer .control.primary svg { display:none; }
+}
 `;
 
 export const HOUSE = `
-<svg viewBox="0 0 330 156" aria-hidden="true" class="land" xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg" class="land" viewBox="0 0 400 181" aria-hidden="true">
+<defs><linearGradient id="haze"><stop stop-color="var(--head-paper,#dfece2)"/><stop offset=".43" stop-color="var(--head-paper,#dfece2)" stop-opacity="0"/></linearGradient>
+<g id="fir"><path fill="currentColor" d="M0 0l-3 15 2-1-6 14 4-2-7 17 4-2-7 15 6-1-8 15 7-3-10 18 16-3 1 9h2l1-9 16 3-9-15 6 1-8-17 6 3-8-16 5 3-7-17 4 2-6-16 2 2Z"/></g>
+<linearGradient id="water" x2="0" y2="1"><stop stop-color="#bdcdd0"/><stop offset="1" stop-color="#89a4b2"/></linearGradient></defs>
+<circle cx="208" cy="77" r="34" fill="#d4b078"/>
+<g stroke="#5b7a8c" stroke-linecap="round" stroke-width="1.5" fill="none"><path d="M128 52q7-1 10 4 3-8 12-8m-1-13q5 0 7 3 4-6 9-5m-57 32q4-1 7 2 2-4 6-4"/></g>
+<path fill="#dee1d9" d="M10 116 Q70 95 126 90T204 87Q248 94 284 69T400 47V146H0Z"/>
+<path fill="#bbcbd0" d="M0 114Q47 109 108 100T197 104Q247 100 282 86T400 65V142H0Z"/>
 <defs>
- <linearGradient id="m"><stop stop-color="#dfece2"/><stop stop-color="#accbbd" offset="1"/></linearGradient>
- <pattern id="siding" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="4" height="4" fill="#fff9e9"/><path d="M0 0H4" stroke="#c2c9b6" stroke-width=".85"/></pattern>
- <pattern id="roof" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="skewX(-23)"><rect width="5" height="5" fill="#25493f"/><path d="M0 0V5" stroke="#46695b" stroke-width="1"/></pattern>
- <g id="fir"><path d="M0 0l-6 20 3-1-7 17 5-2-9 20 7-3-10 21 14-5 1 12h4l1-12 13 5-9-21 6 3-8-20 5 2-7-17 3 1z"/><path d="M0 16v53M0 32l-4 3m4 15 6-4m-6 13-8 5" fill="none" stroke="#163d32" opacity=".45" stroke-width="1.2"/></g>
- <g id="window"><rect width="24" height="28" fill="#163d32" stroke="#fef9e7" stroke-width="2"/><path fill="#82a8a0" d="M2 2h20v5L2 22Z"/><path d="M12 0v28M0 11h24M-3 28h30" fill="none" stroke="#fdf9e8" stroke-width="2"/></g>
+  <pattern color="#708e92" id="ridge" width="32" height="30" patternUnits="userSpaceOnUse">
+    <path fill="currentColor" d="M0 15 3 7l2 8 3-14 4 18 2-10 4 11 4-16 3 12 3-9 4 12v11H0Z"/>
+  </pattern>
 </defs>
-<circle cx="196" cy="57" r="35" fill="#ffda60"/>
-<path fill="url(#m)" d="M0 129 91 56l35 17 22-13 15 6 23-12 27 12 53-42 19 12 25-9 20 12v117H0Z"/>
-<path d="m229 54 37-30 19 12 25-9-29 17-13-6-4-7-7 12-7-2Z" fill="#fffbea" opacity=".8"/>
-<path d="m8 144 77-48 38-3 43-19 31 14 36-12 12-8 41-12 44-16v116H8Z" fill="#8bb1a1"/>
-<g fill="#578a77"><use href="#fir" transform="translate(65 80) scale(.8)"/><use href="#fir" transform="translate(243 47) scale(1.1)"/><use href="#fir" transform="translate(309 34) scale(1.4)"/><use href="#fir" transform="translate(105 37) scale(1.2)"/></g>
-<g fill="#306454"><use href="#fir" transform="translate(83 55) scale(1.2)"/><use href="#fir" transform="translate(280 28) scale(1.5)"/><use href="#fir" transform="translate(327 64) scale(1.3)"/></g>
-<path d="M0 155Q70 125 144 133T330 112V156H0Z" fill="#759c74"/>
-<path d="M182 82V51h13v30" fill="#bd7145"/><path d="M180 51h17" stroke="#623d2b" stroke-width="4"/>
-<path d="M117 138V95l35-35h73l31 40v38Z" fill="#c4cbb8" stroke="#214838"/>
-<path d="M156 60h74l31 43H114Z" fill="url(#roof)"/><path d="M111 104H261" stroke="#fff9e8" stroke-width="3"/>
-<path d="M113 138V98l41-40 41 40v40Z" fill="url(#siding)" stroke="#214838"/>
-<path d="m102 104 52-51 51 51" fill="none" stroke="#13372f" stroke-width="7"/><path d="m105 105 49-48 48 48" fill="none" stroke="#fffae8" stroke-width="3"/>
-<circle cx="154" cy="83" r="7" stroke="#fff" stroke-width="3" fill="#224e41"/>
-<use href="#window" x="125" y="103"/><use href="#window" x="215" y="107" transform="scale(1 .95)"/>
-<path fill="#c47b41" stroke="#fff9e8" stroke-width="3" d="M161 103h21v35h-21Z"/><path fill="#27493e" d="M165 107h13v12h-13Z"/><circle cx="178" cy="126" r="1.2" fill="#fff"/>
-<path d="M155 139h35l21 17h-70Z" fill="#f5e9ce"/><path d="M156 141h34m-38 4h44" stroke="#bfbd9d" stroke-width="2"/>
-<g fill="#235340"><path d="M78 142a11 11 0 0 1 8-12 12 12 0 0 1 19-8 11 11 0 0 1 20 6q12-8 16 5 12-4 12 9Z"/><path d="M190 143q0-12 15-11 7-15 26-4 5-10 19-4 14-10 25 4 33-17 55 0v28h-77Z"/></g>
-<path d="M198 142Q258 130 330 155v1H212ZM9 156q60-25 139-10l-8 10Z" fill="#4c7851"/>
-<path stroke="#295343" stroke-width="1.6" d="M119 28q6-3 11 2 2-7 9-7m4 15q4-2 7 1 3-4 7-4M68 42q4-2 8 1 2-4 5-4" fill="none" stroke-linecap="round"/>
-</svg>
+<path fill="#92abab" d="M5 123l17-18 5 4 3-12 4 7 5-6 8 7 5-10 5 9 4-6 10 7 14-12 10 11 9-14 6 8 8-6 4 6 6-7 7 9 34 6 39-3 29-7v30H5Z"/>
+<path fill="url(#ridge)" color="#5f8086" d="M0 90h400v36H0Z"/>
+<rect x="0" y="119" width="400" height="62" fill="url(#water)"/>
+<path d="M0 119h250L0 124Z" fill="#91aaaf"/>
+<path fill="#5b7a8c" opacity=".47" d="M160 130h240v51h-23l-86-17 43-1-102-13h39l-70-10 40-1Z"/>
+<path fill="none" stroke="#dae2df" stroke-width=".8" d="M26 129h70m9-5h42m-18 6h35m-95 6h18m13 7h31m14-4h27m64 14h45m-36 7h24m-4 8h20m-95-1h26m-152-3h53m12-6h45m-62 16h35m100 2h42m82-10h18"/>
+<path fill="none" stroke="#f5deaf" stroke-width="1.6" d="M189 123h37m-32 5h23m-31 4h40m-30 6h20m-30 5h34m-20 6h25m-35 6h28m-12 6h12"/>
+<g color="#416057">
+<use href="#fir" transform="translate(229 81) scale(.5)"/><use href="#fir" transform="translate(245 63) scale(.72)"/>
+<use href="#fir" transform="translate(265 72) scale(.58)"/><use href="#fir" transform="translate(303 83) scale(.5)"/>
+<use href="#fir" transform="translate(326 56) scale(.8)"/><use href="#fir" transform="translate(346 76) scale(.58)"/>
+</g>
+<path d="M400 102q-70 6-126 17l-73 11 50 5 149 4Z" fill="#526953"/>
+<path d="M285 106h53v22h-53Z" fill="#ae8659"/><path d="M277 102h67l-21-27h-66Z" fill="#283b36"/>
+<path d="M311 84V66h8v18" fill="#2e3d36"/><path d="M229 128v-24l28-29 29 29v24Z" fill="#f2ead8"/>
+<path d="m222 107 35-36 36 36h-7l-29-29-28 29Z" fill="#263a34"/>
+<path fill="#354943" d="M236 126v-19l21-22 22 22v19Z"/>
+<path fill="#e1bf87" d="M239 106l16-16v16Zm20-16 16 16h-16ZM239 110h8v13h-8Zm11 0h6v13h-6Zm9 0h6v13h-6Zm9 0h8v13h-8ZM294 108h10v12h-10Z"/>
+<path fill="none" stroke="#273d31" stroke-width="3" d="M226 128h104"/><path d="M400 122l-88 5-79 5 69 5-16 3 114 26Z" fill="#30483d"/>
+<path d="M235 130l-47 7 3 2 55-8" fill="#6d5840"/><path d="M194 138v5m22-9v5" stroke="#2e3d36" stroke-width="2"/>
+<use href="#fir" style="color:#344c41" transform="translate(339.0 25.0) scale(1.067 1.256)"/>
+<use href="#fir" style="color:#3e5c4c" transform="translate(315.0 63.0) scale(0.671 0.789)"/>
+<use href="#fir" style="color:#324b3d" transform="translate(381.0 45.0) scale(1.029 1.211)"/>
+<use href="#fir" style="color:#476451" transform="translate(356.0 55.0) scale(0.859 1.011)"/>
+<use href="#fir" style="color:#263d34" transform="translate(398.0 13.0) scale(1.407 1.656)"/>
+<use href="#fir" style="color:#263e32" transform="translate(334.0 68.0) scale(0.756 0.889)"/>
+<use href="#fir" style="color:#263a32" transform="translate(373.0 79.0) scale(0.774 0.911)"/><path fill="#24382f" d="M400 137q-34 8-87 8l38 9-34 2 83 19Z"/><rect width="400" height="181" fill="url(#haze)"/></svg>
 `;
 
 export const FORM_CARD_SCRIPT = String.raw`
   function drawFormCard(p, meta) {
     var f = p.form, info = f.card, delivery = info.delivery;
+    var look = info.look;
     var pass = meta && meta["yesdoc/formPass"];
     var folded = false, mode = "draft", previous = "draft", pageIndex = 0, zoom = 1;
     var busy = false, sent = null, failed = false, uncertain = false, unavailable = false;
@@ -175,6 +226,16 @@ export const FORM_CARD_SCRIPT = String.raw`
     function viewPDF() { return button("View PDF",function () { inspect(0); },"","expand"); }
     var editor = el("div","editor"), area = el("section"), notice = el("p","alert");
     root.classList.add("fc");
+    if (look) {
+      root.classList.add("branded");
+      root.style.setProperty("--stock",look.paper);
+      root.style.setProperty("--print",look.ink);
+      root.style.setProperty("--heading",look.title);
+      root.style.setProperty("--accent",look.accent);
+      root.style.setProperty("--on-accent",look.onAccent);
+      root.style.setProperty("--head-paper",look.band || look.paper);
+      root.style.setProperty("--head-ink",look.onBand || look.ink);
+    }
     root.append(area, editor, notice);
     notice.setAttribute("role","status");
     notice.hidden = editor.hidden = true;
@@ -189,6 +250,9 @@ export const FORM_CARD_SCRIPT = String.raw`
     state.keep = function (data,metadata) {
       var next = data && data.preview && data.preview.form;
       if (busy || sent || uncertain || state.saving) return true;
+      // Hosts replay tool results during layout and theme updates. Keep the
+      // selected page, zoom and collapsed state of an unchanged saved PDF.
+      if (!delivery && next && !next.proposalId && JSON.stringify(next) === JSON.stringify(f)) return true;
       if (next && f.proposalId && next.proposalId === f.proposalId) {
         if (!pass && metadata && metadata["yesdoc/formPass"]) {
           pass = metadata["yesdoc/formPass"];
@@ -205,14 +269,25 @@ export const FORM_CARD_SCRIPT = String.raw`
     }
     function header() {
       var top = el("div","banner");
-      if (/\b(listing|real estate|realty|realtor|brokerage|residential sale)\b/i.test([info.name,p.title,p.from,info.folder].join(" "))) {
+      if (/\b(listing|real estate|realty|realtor|brokerage|residential (?:sale|purchase|contract|lease)|purchase (?:contract|agreement))\b/i.test([info.name,p.title,p.from,info.folder,look && look.name].join(" "))) {
         top.classList.add("listing");
         top.appendChild(document.getElementById("listing-art").content.cloneNode(true));
       }
       var brand = el("div","brand");
-      var source = p.from || "YesDoc";
-      brand.append(el("b","",source.charAt(0).toUpperCase()),el("span","",source));
-      top.append(brand,el("h1","",p.title),el("p","",sent ? receiptLabel() : delivery ? "Draft · " + (p.sub || "Not sent") : "Saved form" + (info.folder ? " · " + info.folder : "")));
+      var source = p.from || (look && look.name) || "YesDoc";
+      var name = el("span","",source);
+      if (look && look.logo) {
+        var logo = el("img",look.logoWide ? "wide" : "mark");
+        logo.alt = look.logoWide ? source : "";
+        logo.referrerPolicy = "no-referrer";
+        logo.onload = function () { name.hidden = !!look.logoWide; size(); };
+        logo.onerror = function () { logo.hidden = true; name.hidden = false; size(); };
+        logo.src = look.logo;
+        brand.append(logo,name);
+      } else {
+        brand.append(el("b","",source.charAt(0).toUpperCase()),name);
+      }
+      top.append(brand,el("h1","",p.title),el("p","",sent ? receiptLabel() : delivery ? "Draft · " + (info.date || p.sub || "Not sent") : "Saved form" + (info.folder ? " · " + info.folder : "")));
       top.appendChild(button("Collapse form",function () { folded = true; paint(); },"fold","up",true));
       return top;
     }
@@ -223,12 +298,15 @@ export const FORM_CARD_SCRIPT = String.raw`
       wrap.style.aspectRatio = pg.width + "/" + pg.height;
       var entries = state.sheets[pg.page].node.querySelector(".entries");
       if (entries) wrap.appendChild(entries.cloneNode(true));
-      f.places.forEach(function (spot) {
+      // The saved original must show only the uploaded page. Assignments
+      // belong to the working copy, never to a previous or future client.
+      if (delivery) f.places.forEach(function (spot) {
         if (spot.page !== pg.page) return;
         var i = f.signers.findIndex(function (s) { return s.id === spot.signer; });
         var person = i >= 0 ? f.signers[i].name : spot.signer;
         var label = spot.label || KINDS[spot.kind];
         var marker = el("span","place", (spot.w / pg.width > 0.23 ? person.split(" ")[0] + " · " : "") + label);
+        marker.style.fontSize = Math.min(2,spot.h*75/pg.width,spot.w*170/(pg.width*label.length)) + "cqw";
         marker.title = person + " · " + label;
         marker.style.setProperty("--ink", COLORS[Math.max(0,i) % COLORS.length]);
         marker.style.left = spot.x / pg.width * 100 + "%";
@@ -269,11 +347,36 @@ export const FORM_CARD_SCRIPT = String.raw`
       var prev = button("Previous page",function () { pageIndex--; paint(); },"","prev",true);
       var next = button("Next page",function () { pageIndex++; paint(); },"","next",true);
       prev.disabled = !pageIndex; next.disabled = pageIndex === f.pages.length - 1;
-      var nav = row(prev,el("span","",pg.page+" / "+f.pages.length)); nav.appendChild(next);
+      var picker = el("select");
+      picker.setAttribute("aria-label","PDF page");
+      f.pages.forEach(function (item) {
+        var option = el("option","",item.page + " / " + f.pages.length);
+        option.selected = item.page === pg.page;
+        picker.appendChild(option);
+      });
+      picker.onchange = function () { pageIndex = picker.selectedIndex; paint(); };
+      var nav = row(prev,picker,"pager"); nav.appendChild(next);
       var advance = button("Done",function () { change(previous); },"primary","check");
-      if (signature && signature.page !== pg.page) advance = button("Signature",function () { pageIndex = signature.page-1; zoom = 1; paint(); },"primary","next");
+      if (delivery && signature && signature.page !== pg.page) advance = button("Signature",function () { pageIndex = signature.page-1; zoom = 1; paint(); },"primary","next");
       wrap.append(viewport,row(nav,advance));
       area.appendChild(wrap);
+    }
+    function pageList(places) {
+      var pages = Array.from(new Set(places.map(function (p) { return p.page; }))).sort(function (a,b) { return a-b; });
+      var runs = [];
+      for (var i=0; i<pages.length; i++) {
+        var first = pages[i];
+        while (pages[i+1] === pages[i]+1) i++;
+        runs.push(first === pages[i] ? first : first + "–" + pages[i]);
+      }
+      return (pages.length === 1 ? "page " : "pages ") + runs.join(", ");
+    }
+    function fieldGuide() {
+      var kinds = Array.from(new Set(f.places.map(function (p) { return p.kind; })));
+      return kinds.map(function (kind) {
+        var group = f.places.filter(function (p) { return p.kind === kind; });
+        return KINDS[kind] + " on " + pageList(group);
+      }).join(" · ");
     }
     function draft(body) {
       var tile = el("div","layout"), data = el("div","data");
@@ -283,12 +386,12 @@ export const FORM_CARD_SCRIPT = String.raw`
       if (!delivery) {
         data.append(pair("Original PDF", pages + (f.signers.length ? " · " + f.signers.length + (f.signers.length === 1 ? " role" : " roles") : "")),
           pair(count ? count + " signing field" + (count === 1 ? "" : "s") + " saved" : "No saved layout",
-            count ? "Use a fresh copy for each recipient." : "Tell me who signs and where."));
+            count ? fieldGuide() : "Tell me who signs and where."));
         data.appendChild(button("View original",function () { inspect(0); },"primary","expand"));
       } else {
         var signer = delivery.to[0];
         var recipient = button("",function () { change("email"); },"valueRow","pen");
-        recipient.prepend(pair(signer.name + (delivery.to.length > 1 ? " + " + (delivery.to.length - 1) : ""),signer.email));
+        recipient.prepend(pair(delivery.to.length === 2 ? signer.name + " & " + delivery.to[1].name : signer.name + (delivery.to.length > 1 ? " + " + (delivery.to.length - 1) : ""),delivery.to.length === 1 ? signer.email : delivery.to.length + " signers · Edit addresses"));
         data.appendChild(recipient);
         var fields = (f.fills || []).filter(function (item) {
           return item.kind === "text" && !delivery.to.some(function (one) { return one.name === item.text; });
@@ -330,15 +433,15 @@ export const FORM_CARD_SCRIPT = String.raw`
     function review(body) {
       delivery.to.forEach(function (one,i) {
         var id = f.signers[i].id;
-        var pages = Array.from(new Set(f.places.filter(function (spot) { return spot.signer === id; }).map(function (spot) { return spot.page; }))).sort(function (a,b) { return a-b; });
+        var own = f.places.filter(function (spot) { return spot.signer === id; });
         var person = el("div","personLine");
         var initials = one.name.trim().split(/\s+/).slice(0,2).map(function (w) { return w.charAt(0); }).join("").toUpperCase();
-        person.append(el("b","",initials),pair(one.name,one.email + " · " + (pages.length > 1 ? "Pages " : "Page ") + pages.join(", ")));
+        person.append(el("b","",initials),pair(one.name,one.email + " · " + pageList(own) + (f.signers[i].order ? " · Signing order " + f.signers[i].order : "")));
         body.appendChild(person);
       });
       var summary = el("div","summary");
       var copy = el("div","copy");
-      if (delivery.senderEmail) copy.append(el("span","soft","Sender"),el("b","",delivery.senderEmail));
+      copy.append(el("span","soft","Sender"),el("b","",p.from + (delivery.senderEmail ? " · " + delivery.senderEmail : "")));
       copy.append(el("span","soft","CC"),el("b","",delivery.cc.join(", ") || "None"));
       summary.appendChild(copy);
       // First block is the generated placement inventory. Keep the actual
@@ -365,14 +468,15 @@ export const FORM_CARD_SCRIPT = String.raw`
     }
     function receipt(body) {
       var names = delivery.to.map(function (one) { return one.name; }).join(", ");
-      var headline = sent.mailed === true ? "Sent to " + names : "Invitation for " + names;
+      var emailed = sent.mailed === true && !sent.deliveryFailed;
+      var headline = emailed ? "Sent to " + names : "Invitation for " + names;
       var outcome = el("div","personLine");
-      if (sent.mailed === true) outcome.appendChild(el("b","delivered","✓"));
+      if (emailed) outcome.appendChild(el("b","delivered","✓"));
       outcome.appendChild(pair(headline,delivery.to.map(function (one) { return one.email; }).join(", ")));
       body.appendChild(outcome);
       var steps = el("div","steps");
       var signed = sent.stage === "Signed";
-      steps.append(el("span","done","Created"),el("span",sent.mailed || signed ? "done" : "soft","Sent"),el("span",signed ? "done" : "soft","Signed"));
+      steps.append(el("span","done","Created"),el("span",emailed || signed ? "done" : "soft","Sent"),el("span",signed ? "done" : "soft","Signed"));
       body.appendChild(steps);
       if (sent.deliveryFailed) body.appendChild(el("p","","At least one email failed. Check delivery in YesDoc."));
       else if (sent.mailed === false) body.appendChild(el("p","","Email delivery wasn’t confirmed for everyone. Check delivery before sharing the link."));
@@ -387,6 +491,14 @@ export const FORM_CARD_SCRIPT = String.raw`
       }
       body.appendChild(actions(viewPDF(),button("Check status",function () { submit(false); },"","next")));
     }
+    // Persist only a hint, never approval or a capability. A remounted card
+    // must ask the server what happened even if the send reply was lost.
+    function rememberAttempt() {
+      if (!window.openai || typeof window.openai.setWidgetState !== "function") return;
+      try {
+        Promise.resolve(window.openai.setWidgetState({ sentProposal:f.proposalId })).catch(function () {});
+      } catch (_) {}
+    }
     async function submit(send) {
       if (!active() || busy || state.dirty || !delivery || !delivery.canSend) return;
       if (send && (sent || uncertain || failed || mode !== "review" || !pass || unavailable)) return;
@@ -394,6 +506,7 @@ export const FORM_CARD_SCRIPT = String.raw`
       if (send) Object.assign(args,{ pass:pass, confirmed:true, cc:delivery.cc, senderEmail:delivery.senderEmail || "",
         to:delivery.to.map(function (one) { return one.email; }) });
       busy = area.inert = true;
+      if (send) rememberAttempt();
       warn(send ? "Sending for signature…" : "Checking status…");
       var reply = await request("tools/call",{ name:send ? "card_send_form" : "card_form_status", arguments:args }).catch(function () { return null; });
       if (!active()) return;
@@ -403,9 +516,6 @@ export const FORM_CARD_SCRIPT = String.raw`
       if (data && !result.isError && data.proposalId === f.proposalId && data.sent === true && typeof data.documentId === "string") {
         sent = Object.assign({},sent,data);
         uncertain = false;
-        if (window.openai && typeof window.openai.setWidgetState === "function") {
-          try { window.openai.setWidgetState({ sentProposal: f.proposalId }); } catch (_) {}
-        }
         if (send && capabilities.updateModelContext) request("ui/update-model-context", { content:[{ type:"text",text:
           "YesDoc proposal " + f.proposalId + " is now document " + sent.documentId + ". Do not send again. Use get_document for the current status." }] }).catch(function () {});
         change("receipt");
