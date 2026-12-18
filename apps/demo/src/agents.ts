@@ -8,6 +8,7 @@ import type { DocInput } from "@yesdoc/core";
 export const SCHEMA_ID = "https://yesdoc.dev/schema/v1.json";
 
 export type AgentFacts = {
+  mcpSigning?: "page" | "card";
   publicUrl: string;
   /** Where assistants connect (MCP and OAuth). Defaults to publicUrl; kept on its own so existing connectors keep their address when people's links move. */
   connectorUrl?: string;
@@ -182,7 +183,9 @@ They can [preview a sample](${publicUrl}/#try) without email or create a fiction
 `;
 }
 
-export function agentsMd({ publicUrl, connectorUrl = publicUrl, openSend, connector, demo, sample }: AgentFacts): string {
+const pageSigning = "The signer reviews the terms, gives consent and signs on the YesDoc page. Never ask for or handle a signing code in chat.";
+
+export function agentsMd({ mcpSigning, publicUrl, connectorUrl = publicUrl, openSend, connector, demo, sample }: AgentFacts): string {
   const send = openSend
     ? `## Send it
 
@@ -306,7 +309,7 @@ ${selfSign(publicUrl)}
 - \`history\`: sent, revised, signed, change orders, invoices and payments, in order.
 - \`signed\`, \`changeOrder\` and \`billing\` when there is one, with links to the sealed PDFs.
 
-You cannot sign for the reader. The signer reviews and signs the current version on the page or in a supported chat. Uploaded PDFs require the signing page.
+You cannot sign for the reader. ${mcpSigning === "page" ? pageSigning : "The signer reviews and signs the current version on the page or in a supported chat. Uploaded PDFs require the signing page."}
 
 ## Read one for the person signing
 
@@ -351,7 +354,7 @@ If the sender revises the document after you read it, your notes stay, and the o
 
 ${tryChoices(connector)} Pass \`link\` (use the returned \`privateLink\` to keep the notes) and all current \`answers\`. Use \`on\` for optional lines, \`group\` for one line per group, and \`qty\`, \`choice\` and \`field\` for the other choices, each keyed by id. The result shows the total, payment schedule, visible parts and what is still to answer. Where the host supports MCP Apps, the reader can continue in chat.
 
-A try keeps nothing and tells the sender nothing. Statements to accept are never ticked this way. Give your person \`signUrl\`: it opens their page with those answers made, and they read it, tick what it asks and sign there. Where their chat draws the agreement, they can tick and sign right in it instead; that is theirs to do, and nothing you can call does it.
+A try keeps nothing and tells the sender nothing. Statements to accept are never ticked this way. Give your person \`signUrl\`: it opens their page with those answers made, and they read it, tick what it asks and sign there.${mcpSigning === "page" ? "" : " In a supported chat, the person can also sign in the agreement card themselves."}
 
 ### On a voice call
 
@@ -387,7 +390,7 @@ export function robotsTxt(publicUrl: string): string {
 }
 
 /** The repo's skills/yesdoc/SKILL.md uses yesdoc.app with the connector at yesdoc.dev. */
-export function skillMd({ publicUrl, connectorUrl = publicUrl, openSend, connector, demo = false }: Pick<AgentFacts, "publicUrl" | "connectorUrl" | "openSend" | "connector"> & { demo?: boolean }): string {
+export function skillMd({ mcpSigning, publicUrl, connectorUrl = publicUrl, openSend, connector, demo = false }: Pick<AgentFacts, "mcpSigning" | "publicUrl" | "connectorUrl" | "openSend" | "connector"> & { demo?: boolean }): string {
   return `---
 name: yesdoc
 description: Review a pasted YesDoc link for the recipient, compare options and leave private notes beside the terms. For a sender, draft a quote, proposal, estimate, scope of work, booking, retainer, order or change order and send one link with their approval. Use it when the user wants something "signed", "accepted", "approved by the client" or "sent for signature".${connector ? " Also use it to organize and reuse blank PDF forms, check outstanding signatures, prepare a received PDF for the user's own signature or ask a signer to confirm delivery, installation or a visit after a supplier update." : ""}
@@ -404,7 +407,7 @@ Anyone with the agreement link can read it. ${signingEvidence(demo)}
 - **Review a received agreement.** The user pastes a YesDoc link (\`${publicUrl}/d/<id>\`) or asks how a quote they received looks. Check the terms against what they’ve told you. Preview choices they ask about.
 - **Draft for the sender.** The user needs a quote, proposal, estimate, scope of work, booking, retainer, order form or change order signed. Turn any decisions they leave to the recipient into choices on the agreement.${connector ? "\n- **Prepare a PDF for the user’s own signature.** Keep the original pages and let the user place their fields." : ""}
 
-Do not use it to sign for anyone. Signing is done by the person themselves, on the page or in the agreement as their chat draws it.
+Do not use it to sign for anyone. ${mcpSigning === "page" ? pageSigning : "Signing is done by the person themselves, on the page or in the agreement as their chat draws it."}
 
 ## Review a YesDoc link the user received
 

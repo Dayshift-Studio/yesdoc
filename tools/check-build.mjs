@@ -55,9 +55,19 @@ try {
     assert.equal(response.status, 200);
     return (await response.json()).result;
   }
+  for (const path of ["/agents.md", "/skill.md"]) {
+    const guide = await fetch(origin + path);
+    assert.equal(guide.status, 200);
+    const text = await guide.text();
+    assert.match(text, /signs on the YesDoc page/);
+    assert.doesNotMatch(text, /sign right in it|sign in the agreement card|on the page or in a supported chat|in the agreement as their chat draws it/);
+  }
   const { tools } = await mcp("tools/list");
   const names = new Set(tools.map(t => t.name));
   assert.equal(names.size, tools.length);
+  for (const name of ["card_start_signing", "card_send_code", "card_sign"]) {
+    assert.ok(!names.has(name), name + " must stay outside hosted MCP");
+  }
   for (const name of ["get_document", "read_agreement", "leave_notes", "try_answers"]) assert.ok(names.has(name), name);
   assert.ok(tools.find(t => t.name === "ask_sender").inputSchema.properties.requestId);
   for (const name of ["propose_document", "send_document"])

@@ -25,7 +25,7 @@ const home = mkdtempSync(join(tmpdir(), "yesdoc-agreement-"));
 test.after(() => rmSync(home, { recursive: true, force: true }));
 const sealKey = fileSealKey({ dir: join(home, "key") });
 
-async function start(t: { after(fn: () => unknown): void }, connector: "/mcp/reader" | "/mcp" = "/mcp/reader") {
+async function start(t: { after(fn: () => unknown): void }, connector: "/mcp/reader" | "/mcp" = "/mcp/reader", mcpSigning?: "page" | "card") {
   const store = new SqliteStore(":memory:");
   const mailer = memoryMailer();
   const now = () => new Date("2026-12-01T18:00:00Z");
@@ -34,7 +34,7 @@ async function start(t: { after(fn: () => unknown): void }, connector: "/mcp/rea
   const server: Server = createServer((req, res) => void app(req, res));
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const app = createApp({ service, store, docs: memoryDocIndex(), businessKey: KEY, connectorKey: CONNECTOR_KEY, publicUrl: base, demo: false, links: { mailer, from }, now, log: () => {} });
+  const app = createApp({ mcpSigning, service, store, docs: memoryDocIndex(), businessKey: KEY, connectorKey: CONNECTOR_KEY, publicUrl: base, demo: false, links: { mailer, from }, now, log: () => {} });
   t.after(() => server.close());
   const signedIn = await fetch(`${base}/business/signin`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ key: KEY }) });
   const cookie = signedIn.headers.get("set-cookie")!.split(";")[0]!;
@@ -664,6 +664,38 @@ test("copy recipients stay with the sender and receive the sealed PDF without ap
 });
 
 for (const endpoint of ["/mcp/reader", "/mcp"] as const)
+test(`hosted MCP hands signing to YesDoc and refuses stale card calls (${endpoint})`, async (t) => {
+  const { send, rpc, tool, base, service, mailer } = await start(t, endpoint, "page");
+  const id = await send(booking());
+  const link = `${base}/d/${id}`;
+  const before = mailer.sent.length;
+  const { tools } = (await rpc("tools/list")).result;
+  const names = new Set(tools.map((entry: { name: string }) => entry.name));
+  for (const name of ["read_agreement", "leave_notes", "try_answers"]) assert.ok(names.has(name));
+  for (const name of ["card_start_signing", "card_send_code", "card_sign"]) {
+    assert.equal(names.has(name), false);
+    const reply = await rpc("tools/call", { name, arguments: { link } });
+    assert.equal(reply.error?.code, -32602, name);
+    assert.match(reply.error.message, /no tool named/i);
+  }
+  const preview = await tool("try_answers", { link, perspective: "reader", answers: { ...ANSWERED, ack: { "ack-cancel": true } } });
+  const notes = await tool("leave_notes", { link, notes: [] });
+  for (const result of [preview, notes]) {
+    assert.equal(result.structuredContent.view.sign, undefined);
+    assert.equal(result._meta?.["yesdoc/pass"], undefined);
+    assert.equal(result.structuredContent.view.answers.ack, undefined);
+  }
+  const url = new URL(preview.structuredContent.view.signUrl);
+  assert.equal(url.origin + url.pathname, link);
+  assert.equal(url.searchParams.get("field.venue"), "The Old Mill");
+  assert.ok(![...url.searchParams.keys()].some(key => key.startsWith("ack.")));
+  assert.match(preview.content[0].text, /review and sign on YesDoc/);
+  assert.match(await (await fetch(url, { headers: { accept: "text/html" } })).text(), />The Old Mill</);
+  assert.equal((await service.state(id)).status, "open");
+  assert.equal(mailer.sent.length, before);
+});
+
+for (const endpoint of ["/mcp/reader", "/mcp"] as const)
 test(`the person signs in the card, with a pass the model is never given and a code sent to them (${endpoint})`, async (t) => {
   const { send, tool: dispatch, base, service, mailer } = await start(t, endpoint);
   const tool = (name: string, args: Record<string, unknown>) => dispatch(name, name === "try_answers" ? { ...args, perspective: "reader" } : args);
@@ -721,6 +753,42 @@ test(`the person signs in the card, with a pass the model is never given and a c
   assert.match(JSON.stringify(lines.find((line) => line.kind === "signed")), /agreement card in the signer's chat/);
   const record = await (await fetch(link + "/record.json")).json() as any;
   assert.deepEqual(record.entries.find((e: any) => e.kind === "signed").by, { side: "signer", via: "card" });
+});
+
+test("hosted review opens the signing page with choices and no prior consent", async t => {
+  let chromium;
+  try {
+    const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
+    ({ chromium } = found.default ?? found);
+  } catch { return t.skip("no browser here"); }
+  const { send, tool, rpc, base, mailer, service } = await start(t, "/mcp", "page");
+  const id = await send(booking());
+  const link = `${base}/d/${id}`;
+  const before = mailer.sent.length;
+  const preview = await tool("try_answers", { link, answers: ANSWERED, perspective: "reader" });
+  const { text: html } = (await rpc("resources/read", { uri: AGREEMENT_URI })).result.contents[0];
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  const opened: string[] = [];
+  await page.exposeFunction("openPage", ({ href }: { href: string }) => opened.push(href));
+  await page.evaluate((result: any) => {
+    const host = window as any;
+    host.openai = { toolOutput: result.structuredContent, toolResponseMetadata: result._meta, openExternal: host.openPage };
+  }, preview);
+  await page.setContent(html);
+  const handoff = page.getByRole("button", { name: "Continue to sign", exact: true });
+  await handoff.waitFor();
+  assert.equal(await page.getByRole("button", { name: "Sign here" }).count(), 0);
+  assert.equal(await page.locator('input[autocomplete="one-time-code"], input[name=code], canvas').count(), 0);
+  await handoff.click();
+  assert.deepEqual(opened, [preview.structuredContent.view.signUrl]);
+  await page.goto(opened[0]!);
+  assert.equal(await page.locator('[name="field.venue"]').inputValue(), "The Old Mill");
+  assert.equal(await page.locator('[name="ack.ack-cancel"]').isChecked(), false);
+  assert.equal((await service.state(id)).status, "open");
+  assert.equal(mailer.sent.length, before);
 });
 
 test("one connection renders private notes, keeps them during host-proxied choices and drafts a request without sending", async t => {

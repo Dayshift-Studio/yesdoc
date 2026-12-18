@@ -196,6 +196,8 @@ export type AppOptions = {
   /** Where assistants connect: the MCP connectors and OAuth. Defaults to publicUrl. Give it its own value to move people's links
    * to a new address while connectors people already added keep working at the old one. */
   connectorUrl?: string;
+  /** Keep signing, consent and verification codes on the YesDoc page for hosted MCP clients. */
+  mcpSigning?: "page" | "card";
   /** Demo mode is on in the service: every page carries the banner. */
   demo: boolean;
   /** How pages name this install, as on the signature page. */
@@ -1947,8 +1949,9 @@ export function createApp(options: AppOptions) {
     now,
     read: (docId) => dataOf(docId),
     look: (sha) => lookOf(sha),
-    // The reader signs in the card their chat draws, under the same limits as the page.
-    card: {
+    // With no card capability, the reader publishes no signing tools, issues
+    // no card passes and rejects calls from stale cards as unknown tools.
+    card: options.mcpSigning === "page" ? undefined : {
       secret: createHmac("sha256", options.businessKey).update("yesdoc-card-pass").digest(),
       limit: (docId, kind) => limit(docId, kind, kind === "frozen" ? FREEZES_PER_HOUR : CODES_PER_HOUR),
     },
@@ -4314,7 +4317,7 @@ export function createApp(options: AppOptions) {
   // For agents: what this install is, the schema, and a send with no account.
 
   const pilotEnabled = Boolean(options.pilot && options.accounts && options.links);
-  const facts = () => ({ selfSign: !!options.accounts && !!options.links && !options.demo, publicUrl, connectorUrl, pilot: pilotEnabled, supportEmail: options.supportEmail, openSend: Boolean(options.openSend), connector: connectorOn, demo: options.demo, sample: sampleDoc(today()) });
+  const facts = () => ({ mcpSigning: options.mcpSigning, selfSign: !!options.accounts && !!options.links && !options.demo, publicUrl, connectorUrl, pilot: pilotEnabled, supportEmail: options.supportEmail, openSend: Boolean(options.openSend), connector: connectorOn, demo: options.demo, sample: sampleDoc(today()) });
   const PUBLIC = { "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" };
   /** Kept at Vercel's edge only, never by the browser; a response that sets a cookie is never kept. */
   const EDGE = { "Vercel-CDN-Cache-Control": "max-age=300, stale-while-revalidate=86400" };

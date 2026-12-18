@@ -125,6 +125,8 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
     pilot: publicUrl === "https://yesdoc.app" && env.YESDOC_PILOT !== "off",
     reviewer,
     appsChallenge: env.YESDOC_OPENAI_CHALLENGE?.trim() || undefined,
+    // Hosted MCP keeps emailed authentication codes outside the plugin.
+    mcpSigning: "page",
     service,
     store,
     docs,
