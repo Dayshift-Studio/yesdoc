@@ -10,21 +10,12 @@ import type { ShownNote, ShownNotes } from "./notes.ts";
 
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** What a reader asks their own assistant, and links that start that chat in Claude or ChatGPT. */
-export function askAssistant(link: string): string {
-  return `Read this agreement for me before I sign it, and leave your notes on it: ${link}`;
-}
-
-export function reviewPrompt(link?: string): string {
-  return `Here’s the agreement I received. How does it look? Use YesDoc to show it here with private notes. Don’t send or sign anything.${link ? " " + link : ""}`;
-}
-
 /** The person chooses whether to open a chat. Only include the ordinary agreement link. */
 export function openIn(link: string): { claude: string; chatgpt: string } {
   const agreement = link.split(/[?#]|\/notes\//, 1)[0]!;
   return {
-    claude: `https://claude.ai/new?q=${encodeURIComponent(askAssistant(agreement))}`,
-    chatgpt: `https://chatgpt.com/?q=${encodeURIComponent(reviewPrompt(agreement))}`,
+    claude: `https://claude.ai/new?q=${encodeURIComponent(agreement)}`,
+    chatgpt: `https://chatgpt.com/?q=${encodeURIComponent(agreement)}`,
   };
 }
 

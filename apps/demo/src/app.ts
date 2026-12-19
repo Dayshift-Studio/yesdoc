@@ -1927,12 +1927,13 @@ export function createApp(options: AppOptions) {
   }
 
   /** The plain read for a connector: only a kept one, so a tool call never waits on a model. */
-  async function plainReadData(doc: Doc): Promise<Record<string, unknown>> {
+  async function plainReadData(doc: Doc, savedOnly: boolean): Promise<Record<string, unknown>> {
     if (!plain.on) return {};
     const about =
       "YesDoc's plain read: neutral notes written by YesDoc, working for neither side, shown the same to the sender and the signer beside the agreement. They point to parts that matter; they are not part of the agreement, and the whole agreement is what is signed. Each quote is the agreement's own words.";
     const read = await plain.kept(doc).catch(() => undefined);
     if (!read) {
+      if (savedOnly) return {};
       plain.of(doc).catch(() => {});
       return { plainRead: { about, status: "Being written now; it shows on the page within a few seconds." } };
     }
@@ -1947,7 +1948,7 @@ export function createApp(options: AppOptions) {
     publicUrl,
     connectorUrl,
     now,
-    read: (docId) => dataOf(docId),
+    read: (docId, snapshot) => dataOf(docId, undefined, false, snapshot),
     look: (sha) => lookOf(sha),
     // With no card capability, the reader publishes no signing tools, issues
     // no card passes and rejects calls from stale cards as unknown tools.
@@ -2459,12 +2460,12 @@ export function createApp(options: AppOptions) {
   /** A document as data. A link holder sees what the page shows them; the
    * business's own assistant also sees the signer's address and what the
    * reader answered. */
-  async function dataOf(docId: string, from?: number, business = false): Promise<Record<string, unknown>> {
-    const { doc, state } = await service.doc(docId);
+  async function dataOf(docId: string, from?: number, business = false, snapshot?: { doc: Doc; state: DocState }): Promise<Record<string, unknown>> {
+    const { doc, state } = snapshot ?? await service.doc(docId);
     const billedVersion = state.invoices.length && state.signed ? await frozenOf(docId, state.signed.n) : undefined;
     const { overcommittedCents, owedBackCents } = billingLimits(state, billedVersion?.parts.some(p => p.kind === "lines") ? billedVersion.totalCents : undefined);
     const since = from ?? Math.max(1, state.rev - 1);
-    const changed = await service.changes(docId, since);
+    const changed = await service.changes(docId, since, state.rev);
     const due = await service.obligations(docId);
     // Copy recipients are delivery instructions for the sender. A shared
     // link or reader assistant only needs the masked signing contacts.
@@ -2477,10 +2478,10 @@ export function createApp(options: AppOptions) {
       ...(business ? { scheduling: state.scheduling ?? [] } : {}),
       document: business ? doc : { ...shared, signers: doc.signers.map(maskSigner) },
       asItStarts: await (async () => {
-        const { shown, todo } = await service.preview(docId);
+        const { shown, todo } = previewDoc(doc, {}, state.lastN + 1, state.stepPayments);
         return { subtotalCents: shown.subtotalCents, taxCents: shown.taxCents, totalCents: shown.totalCents, stillToAnswer: todo };
       })(),
-      ...(await plainReadData(doc)),
+      ...(await plainReadData(doc, !!snapshot)),
       changed,
       history: state.nodes.map((node) => {
         switch (node.kind) {
