@@ -96,7 +96,7 @@ test("examples show the client's own AI review and keep the demo controls concis
     const page = sitePage(facts, path);
     assert.ok(!/No emails are sent|No messages or payments|simulates signing/i.test(page), path);
     if (path === "/ai") {
-      assert.ok(page.includes("How does it look?") && page.includes("private notes") && page.includes("/mcp"));
+      assert.ok(page.includes('<p class="bubble you"><span class="link-said">') && !page.includes("How does it look?") && page.includes("private notes") && page.includes("/mcp"));
     } else {
       assert.ok(page.includes("AI notes") && page.includes('data-do="restart"'));
       assert.ok(page.includes('href="/ai#client-example"') && page.includes("in a browser"));

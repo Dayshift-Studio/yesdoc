@@ -271,7 +271,7 @@ test("an assistant reads what its person was sent and leaves notes only they see
     page = await (await other.get(`/d/${docId}`)).text();
     assert.doesNotMatch(page, /owe the marketing costs|agent-note|tick box|has-notes/);
     assert.match(page, /Have your own AI read this first/);
-    assert.ok(page.includes(`href="https://claude.ai/new?q=${encodeURIComponent(`Read this agreement for me before I sign it, and leave your notes on it: ${link}`)}"`));
+    assert.ok(page.includes(`href="https://claude.ai/new?q=${encodeURIComponent(link)}"`));
     assert.match(page, /href="https:\/\/chatgpt\.com\/\?q=/);
   }
   // not the business's pages, the document as data, or the business's own connector:

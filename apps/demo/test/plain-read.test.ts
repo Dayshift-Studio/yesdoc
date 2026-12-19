@@ -230,6 +230,11 @@ test("both sides see the same read: the sender's page, the signer's page, and th
   const sent = await fetch(`${base}/business/new`, { method: "POST", redirect: "manual", headers: { cookie, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ json: JSON.stringify(order()), send: "1" }) });
   const docId = /\/business\/d\/([\w-]{22})/.exec(sent.headers.get("location") ?? "")![1]!;
 
+  // A bare link must not trigger the shared plain-read writer.
+  const first = await fetch(`${base}/mcp/reader`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_agreement", arguments: { link: `${base}/d/${docId}` } } }) });
+  assert.ok((await first.json() as any).result.structuredContent.view);
+  assert.equal(calls.length, 0);
+
   // The signer's page has a slot the script fills, and does not wait on the model.
   const page = await (await fetch(`${base}/d/${docId}`, { headers: { accept: "text/html" } })).text();
   assert.match(page, /id="plain-read" data-src="\/d\/[\w-]{22}\/plain-read\.json" data-who="reader"/);

@@ -14,6 +14,9 @@ import { PDFDocument, rgb } from "pdf-lib";
 
 import { fileSealKey, freezeDoc, memoryMailer, mailCodeSender, sampleListingPdf, sha256, SigningService, SqliteStore, stampForm, type DocInput } from "@yesdoc/core";
 
+import { verifyPdf } from "@yesdoc/verify";
+import { memoryAccounts } from "../src/accounts.ts";
+import { memoryOAuth } from "../src/oauth.ts";
 import { AGREEMENT_HTML, AGREEMENT_URI } from "../src/agreement-view.ts";
 import { createApp } from "../src/app.ts";
 import { memoryDocIndex } from "../src/docs.ts";
@@ -25,7 +28,7 @@ const home = mkdtempSync(join(tmpdir(), "yesdoc-agreement-"));
 test.after(() => rmSync(home, { recursive: true, force: true }));
 const sealKey = fileSealKey({ dir: join(home, "key") });
 
-async function start(t: { after(fn: () => unknown): void }, connector: "/mcp/reader" | "/mcp" = "/mcp/reader", mcpSigning?: "page" | "card") {
+async function start(t: { after(fn: () => unknown): void }, connector: "/mcp/reader" | "/mcp" = "/mcp/reader", mcpSigning?: "page" | "card", recipient?: string) {
   const store = new SqliteStore(":memory:");
   const mailer = memoryMailer();
   const now = () => new Date("2026-12-01T18:00:00Z");
@@ -34,7 +37,15 @@ async function start(t: { after(fn: () => unknown): void }, connector: "/mcp/rea
   const server: Server = createServer((req, res) => void app(req, res));
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const app = createApp({ mcpSigning, service, store, docs: memoryDocIndex(), businessKey: KEY, connectorKey: CONNECTOR_KEY, publicUrl: base, demo: false, links: { mailer, from }, now, log: () => {} });
+  const accounts = memoryAccounts(), oauth = memoryOAuth();
+  const token = "r".repeat(43);
+  if (recipient) {
+    const createdAt = now().toISOString();
+    const account = await accounts.ensure({ id: "r".repeat(22), email: recipient, createdAt });
+    await oauth.putToken({ account: account.id, kind: "access", hash: sha256(token), clientId: "chat", grant: "private",
+      createdAt, expiresAt: new Date(now().getTime() + 3600000).toISOString() });
+  }
+  const app = createApp({ ...(recipient ? { accounts, oauth } : {}), mcpSigning, service, store, docs: memoryDocIndex(), businessKey: KEY, connectorKey: CONNECTOR_KEY, publicUrl: base, demo: false, links: { mailer, from }, now, log: () => {} });
   t.after(() => server.close());
   const signedIn = await fetch(`${base}/business/signin`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ key: KEY }) });
   const cookie = signedIn.headers.get("set-cookie")!.split(";")[0]!;
@@ -43,8 +54,8 @@ async function start(t: { after(fn: () => unknown): void }, connector: "/mcp/rea
     return /\/business\/d\/([\w-]{22})/.exec(sent.headers.get("location") ?? "")![1]!;
   };
   let nextId = 0;
-  const rpc = async (method: string, params: unknown = {}) => {
-    const auth: Record<string, string> = connector === "/mcp" ? { authorization: `Bearer ${CONNECTOR_KEY}` } : {};
+  const rpc = async (method: string, params: unknown = {}, asRecipient = false) => {
+    const auth: Record<string, string> = connector === "/mcp" ? { authorization: `Bearer ${asRecipient ? token : CONNECTOR_KEY}` } : {};
     const response = await fetch(base + connector, { method: "POST", headers: { "content-type": "application/json", ...auth }, body: JSON.stringify({ jsonrpc: "2.0", id: (nextId += 1), method, params }) });
     return (await response.json()) as any;
   };
@@ -483,13 +494,12 @@ test("the reader's connector offers the agreement as a page the host can draw", 
   const shared = tools.find((one: any) => one.name === "ask_sender");
   assert.match(shared.description, /anyone with the agreement link/i);
   assert.match(shared.description, /Request a change/);
-  for (const name of ["leave_notes", "try_answers"]) {
+  for (const name of ["read_agreement", "leave_notes", "try_answers"]) {
     const entry = tools.find((one: any) => one.name === name);
     assert.equal(entry._meta.ui.resourceUri, AGREEMENT_URI);
     assert.equal(entry._meta["openai/outputTemplate"], AGREEMENT_URI);
   }
-  // Reading draws nothing by itself: the first thing the person sees already has the notes.
-  assert.equal(tools.find((one: any) => one.name === "read_agreement")._meta, undefined);
+  assert.equal(tools.find((one: any) => one.name === "read_agreement").annotations.readOnlyHint, true);
   assert.deepEqual((await rpc("resources/list")).result.resources.map((one: any) => one.uri), [AGREEMENT_URI]);
   const read = (await rpc("resources/read", { uri: AGREEMENT_URI })).result.contents[0];
   assert.equal(read.mimeType, "text/html;profile=mcp-app");
@@ -583,12 +593,13 @@ test("trying answers works out the total, the schedule, what appears and what is
   assert.equal((await service.audit(id)).lines.length, 1);
 });
 
-test("the first read ends with the agreement drawn once, the notes beside the parts, and the notes follow to the page with the answers", async (t) => {
+test("the first read draws the agreement and optional saved notes follow to the page with the answers", async (t) => {
   const { send, tool, base } = await start(t);
   const id = await send(booking());
   const link = `${base}/d/${id}`;
   const read = await tool("read_agreement", { link });
-  assert.equal(read.structuredContent.view, undefined);
+  assert.equal(read.structuredContent.view.title, "Wedding photography booking");
+  assert.equal(read.structuredContent.view.notes, undefined);
   const left = await tool("leave_notes", { link, summary: "A standard booking. One date to watch.", notes: [{ at: "cancel", flag: "attention", note: "Inside 90 days of the wedding the deposit is gone the moment you sign." }, { at: "album", note: "The album adds $750 and a cover question." }] });
   assert.equal(left.isError, undefined, left.content[0].text);
   const view = left.structuredContent.view;
@@ -680,7 +691,7 @@ test(`hosted MCP hands signing to YesDoc and refuses stale card calls (${endpoin
   }
   const preview = await tool("try_answers", { link, perspective: "reader", answers: { ...ANSWERED, ack: { "ack-cancel": true } } });
   const notes = await tool("leave_notes", { link, notes: [] });
-  for (const result of [preview, notes]) {
+  for (const result of [await tool("read_agreement", { link }), preview, notes]) {
     assert.equal(result.structuredContent.view.sign, undefined);
     assert.equal(result._meta?.["yesdoc/pass"], undefined);
     assert.equal(result.structuredContent.view.answers.ack, undefined);
@@ -709,7 +720,7 @@ test(`the person signs in the card, with a pass the model is never given and a c
   assert.match(pass, /^\d+\.[\w-]{20,}$/);
   assert.equal(drawn.structuredContent.view.sign.rev, 1);
   assert.doesNotMatch(JSON.stringify([drawn.content, drawn.structuredContent]), new RegExp(pass.split(".")[1]));
-  assert.doesNotMatch(JSON.stringify((await tool("read_agreement", { link }))), /yesdoc\/pass/);
+  assert.doesNotMatch(JSON.stringify((await tool("read_agreement", { link })).structuredContent), /yesdoc\/pass/);
 
   // Without the card's pass, nothing here signs: not with none, a made-up one, or another document's.
   const other = (await tool("try_answers", { link: `${base}/d/${await send(booking())}` }))._meta["yesdoc/pass"];
@@ -753,6 +764,146 @@ test(`the person signs in the card, with a pass the model is never given and a c
   assert.match(JSON.stringify(lines.find((line) => line.kind === "signed")), /agreement card in the signer's chat/);
   const record = await (await fetch(link + "/record.json")).json() as any;
   assert.deepEqual(record.entries.find((e: any) => e.kind === "signed").by, { side: "signer", via: "card" });
+});
+
+test("Erin pastes just a link, drafts a wider gate, reopens the approved revision and signs on YesDoc", async t => {
+  let chromium;
+  try {
+    const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
+    ({ chromium } = found.default ?? found);
+  } catch { return t.skip("no browser here"); }
+  const { send, tool: sender, rpc, base, mailer, service } = await start(t, "/mcp", "page", "erin@example.org");
+  const id = await send({
+    yesdoc: 1, title: "Backyard cedar fence", currency: "CAD", date: "2026-12-01",
+    from: { name: "Meridian Fence Systems", email: "meridian@example.org" }, to: { name: "Erin Lee" },
+    signers: [{ id: "erin", name: "Erin Lee", email: "erin@example.org" }],
+    parts: [
+      { kind: "lines", id: "work", items: [
+        { id: "fence", text: "80 feet of cedar fencing", qty: 1, unitCents: 420000 },
+        { id: "gate", text: "36-inch gate with latch", qty: 1, unitCents: 40000 },
+      ] },
+      { kind: "text", id: "terms", text: "A 25% deposit reserves your installation date. The balance is due on completion." },
+      { kind: "acknowledge", id: "deposit", text: "I agree to the deposit terms." },
+    ],
+  });
+  const reader = async (name: string, args: unknown) => {
+    const result = (await rpc("tools/call", { name, arguments: args }, true)).result;
+    assert.ok(result && !result.isError, JSON.stringify(result?.content));
+    return result.structuredContent;
+  };
+  // New host session, connected as the recipient. The model's routing is
+  // simulated. The instructions, tools, iframe HTML and page are real.
+  const hello = (await rpc("initialize", {}, true)).result;
+  assert.match(hello.instructions, /pasted alone.*read_agreement once/);
+  const tools = (await rpc("tools/list", {}, true)).result.tools;
+  const read = tools.find((e: any) => e.name === "read_agreement");
+  assert.equal(read.annotations.readOnlyHint, true);
+  assert.equal(tools.find((e: any) => e.name === "leave_notes").annotations.destructiveHint, true);
+  const { text: html } = (await rpc("resources/read", { uri: read._meta["openai/outputTemplate"] }, true)).result.contents[0];
+  const link = `${base}/d/${id}`;
+  const before = mailer.sent.length;
+  const first = await reader("read_agreement", { link });
+  assert.equal(first.view.link, link);
+  assert.equal(first.view.notes, undefined);
+  assert.equal(first.view.sign, undefined);
+  assert.equal((await reader("inbox", {})).agreements[0].yourNotes, "none yet");
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  page.setDefaultTimeout(6000);
+  const prompts: string[] = [], opened: string[] = [];
+  await page.exposeFunction("followUp", ({ prompt }: { prompt: string }) => prompts.push(prompt));
+  await page.exposeFunction("openPage", ({ href }: { href: string }) => opened.push(href));
+  const show = async (data: unknown) => {
+    await page.goto("about:blank");
+    await page.evaluate((toolOutput: unknown) => {
+      const host = window as any;
+      host.openai = { toolOutput, sendFollowUpMessage: host.followUp, openExternal: host.openPage };
+    }, data);
+    await page.setContent(html);
+    await page.getByRole("heading", { name: "Backyard cedar fence" }).waitFor();
+    assert.equal(await page.locator("h1").count(), 1);
+    assert.equal(await page.locator("canvas, input[name=code]").count(), 0);
+    assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+  };
+  await page.evaluate(() => { (window as any).openai = { toolOutput: { code: "not_found" } }; });
+  await page.setContent(html);
+  await page.getByRole("alert").filter({ hasText: "Check the link" }).waitFor();
+  await show(first);
+  await page.getByText("36-inch gate with latch").waitFor();
+  await page.getByRole("button", { name: "Suggest a change" }).click();
+  const draft = page.getByRole("button", { name: "Draft in chat" });
+  assert.ok(await draft.isDisabled());
+  const text = "Could you make the gate 48 inches wide for the same price?";
+  await page.getByRole("textbox").fill(text);
+  await page.evaluate(() => { (window as any).openai.sendFollowUpMessage = () => { throw new Error("Unavailable"); }; });
+  await draft.click();
+  await page.getByRole("status").filter({ hasText: "Couldn’t confirm the draft" }).waitFor();
+  assert.equal(await page.getByRole("textbox").inputValue(), text);
+  assert.equal(prompts.length, 0);
+  await page.evaluate(() => { (window as any).openai.sendFollowUpMessage = (window as any).followUp; });
+  await draft.click();
+  await page.getByText(/Draft requested in chat/).waitFor();
+  assert.ok(prompts[0]?.includes(link) && prompts[0].includes(text));
+  assert.match(prompts[0]!, /exact message.*who could see it.*approval/);
+  assert.doesNotMatch(prompts[0]!, /\/notes\//);
+  const wanted = structuredClone(first.agreement.document);
+  wanted.parts[0].items[1].text = "48-inch gate with latch";
+  const proposal = await reader("write_out_change", { link, text, wanted });
+  assert.ok(proposal.change);
+  assert.equal((await service.state(id)).asks.length, 0);
+  assert.equal(mailer.sent.length, before);
+  // Simulate explicit approval of the displayed draft and a lost response.
+  const approved = { link, text, change: proposal.change, requestId: "erin-gate-1" };
+  assert.equal((await reader("ask_sender", approved)).sent, true);
+  assert.equal((await reader("ask_sender", approved)).replayed, true);
+  assert.equal((await service.state(id)).asks.length, 1);
+  const pending = await reader("read_agreement", { link });
+  await show(pending);
+  await page.getByText(/Waiting for a reply/).waitFor();
+  await page.getByText("36-inch gate with latch").waitFor();
+  assert.equal((await sender("answer_ask", { documentId: id, ask: 1, makeTheChange: true })).structuredContent.did, "revised");
+  const revised = await reader("read_agreement", { link });
+  assert.equal(revised.agreement.revision, 2);
+  assert.equal(revised.agreement.asItStarts.totalCents, 460000);
+  assert.equal(revised.yourPersonAsked[0].answer.madeInRevision, 2);
+  await page.setViewportSize({ width: 720, height: 860 });
+  await show(revised);
+  await page.getByText(/Revision 2/).waitFor();
+  await page.getByText("48-inch gate with latch", { exact: true }).waitFor();
+  assert.match(await page.locator(".revision").innerText(), /36-inch.*48-inch/);
+  assert.equal(await page.getByText(/Waiting for a reply/).count(), 0);
+  assert.doesNotMatch((await page.locator(".row").allTextContents()).join(" "), /36-inch/);
+  await page.getByRole("button", { name: "Continue to sign" }).click();
+  await page.goto(opened[0]!);
+  const consent = page.getByRole("checkbox", { name: "I agree to the deposit terms.", exact: true });
+  assert.ok(!await consent.isChecked());
+  await consent.check();
+  await page.getByRole("button", { name: "Continue to sign" }).click();
+  await page.getByRole("button", { name: "Send me a code" }).click();
+  assert.equal(mailer.sent.at(-1)!.to, "erin@example.org");
+  await page.getByLabel("Code", { exact: true }).fill(/\b(\d{6})\b/.exec(mailer.sent.at(-1)!.text)![1]!);
+  await page.getByLabel("Your full name").fill("Erin Lee");
+  await page.locator('input[name="agree"]').check();
+  const pad = page.locator("canvas[data-pad]");
+  await pad.scrollIntoViewIfNeeded();
+  const box = await pad.boundingBox();
+  await page.mouse.move(box.x + 15, box.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 60, box.y + 40, { steps: 5 });
+  await page.mouse.up();
+  await page.getByRole("button", { name: "Sign", exact: true }).click();
+  await page.getByRole("link", { name: "Download the sealed PDF" }).waitFor();
+  const signed = await reader("read_agreement", { link });
+  await show(signed);
+  assert.equal(await page.getByRole("button", { name: "Suggest a change" }).count(), 0);
+  await page.getByRole("button", { name: "Download signed PDF" }).click();
+  const bytes = new Uint8Array(await (await fetch(opened[1]!)).arrayBuffer());
+  assert.equal((await verifyPdf(bytes)).status, "intact");
+  const frozen = await service.version(id, signed.agreement.signed.version);
+  assert.match(JSON.stringify(frozen.parts), /48-inch gate/);
+  assert.doesNotMatch(JSON.stringify(frozen.parts), /36-inch gate/);
+  assert.equal(frozen.totalCents, 460000);
 });
 
 test("hosted review opens the signing page with choices and no prior consent", async t => {
@@ -1259,14 +1410,14 @@ test("the homepage contract stays local, with a paid receipt and a separate chan
       const sign = card.getByRole("button", { name:"Sign", exact:true });
       await sign.click({timeout:9000});
       await card.getByText("✓ Paid").waitFor();
-      await page.getByRole("button", {name:"See Dale’s update"}).click();
+      await page.getByRole("button", {name:"See Meridian’s update"}).click();
     } else {
       await page.getByRole("button", { name: "View change order" }).click();
     }
     await card.getByText("✓ Paid").waitFor();
     await card.getByText("$1,237.50").waitFor();
     await card.getByRole("button", { name: "Initial change" }).click();
-    await card.getByText(/Waiting for Dale/).waitFor();
+    await card.getByText(/Waiting for Meridian/).waitFor();
     await card.getByText(/Change approved/).waitFor();
     const own = page.getByRole("link", { name: "Create your own" });
     await own.waitFor();
@@ -1360,7 +1511,7 @@ test("visitors can reach examples and compare plans from the desktop and phone m
   }
 });
 
-test("the client requests a wider gate and signs Dale’s revised terms on the same link", async (t) => {
+test("the client requests a wider gate and signs Meridian’s revised terms on the same link", async (t) => {
   let chromium;
   try {
     const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
@@ -1388,11 +1539,11 @@ test("the client requests a wider gate and signs Dale’s revised terms on the s
     await page.getByRole("button", { name: "Client’s AI notes" }).click();
     await page.getByText(/mower needs 42 inches/).waitFor();
     await page.getByRole("button", { name: "Request a 48-inch gate" }).click();
-    await card.getByText(/Waiting for Dale/).waitFor();
+    await card.getByText(/Waiting for Meridian/).waitFor();
     assert.ok(await page.locator('[data-do="show-change"]').isDisabled());
     await card.getByText("Matching gate · 48 inches").waitFor();
     assert.ok(await page.locator('[data-do="show-change"]').isEnabled());
-    await card.getByText(/Dale.*\+\$100/).waitFor();
+    await card.getByText(/Meridian.*\+\$100/).waitFor();
     await card.getByText("$5,050.00").first().waitFor();
     await card.getByText("$1,262.50").waitFor();
     await card.getByText("Pressure-treated pine", { exact: false }).click();
@@ -1406,7 +1557,7 @@ test("the client requests a wider gate and signs Dale’s revised terms on the s
       await card.getByRole("button", { name: "Sign", exact: true }).click({ timeout: 9000 });
       await card.getByText("✓ Paid").waitFor();
       await card.getByText("$1,262.50").waitFor();
-      await page.getByRole("button", { name: "See Dale’s update" }).click();
+      await page.getByRole("button", { name: "See Meridian’s update" }).click();
       await card.getByRole("button", { name: "Initial change" }).click();
       await card.getByText(/Change approved/).waitFor();
       await card.getByText("$5,550.00").first().waitFor();

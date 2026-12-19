@@ -1,6 +1,6 @@
 # @yesdoc/cli
 
-YesDoc is agent-first on both sides of an agreement. The sender’s agent can draft and check a quote, proposal, booking or change order. Once the sender approves and shares the link, the recipient’s own agent can read it, compare options and flag terms in private notes. The recipient chooses and signs personally in a supported chat or in a browser.
+YesDoc is agent-first on both sides of an agreement. The sender’s agent can draft and check a quote, proposal, booking or change order. Once the sender approves and shares the link, the recipient’s own agent can read it, compare options and flag terms in private notes. The recipient can try choices in chat and signs personally on the YesDoc page.
 
 This CLI and SDK check, send and read agreements from code, a terminal or an agent’s shell. For private notes and inline review, use the [YesDoc connector](#for-agents). The package is MIT licensed, with no dependencies.
 
@@ -68,4 +68,4 @@ Every type and helper from the schema is exported too: `Doc`, `Part`, `check`, `
 
 ## For agents
 
-Read the [YesDoc agent guide](https://yesdoc.app/agents.md). Connect once at `https://yesdoc.dev/mcp` to draft agreements and review links the user received. For a received link, call `read_agreement` then `leave_notes` in the same turn. Use `notes: []` when there is nothing to flag. Chats that support MCP Apps can display the agreement inline. Otherwise give the reader the private notes link or the original agreement if there are no notes. For review without an account, use `https://yesdoc.dev/mcp/reader`.
+Read the [YesDoc agent guide](https://yesdoc.app/agents.md). Connect once at `https://yesdoc.dev/mcp` to draft agreements and review links the user received. For a received link pasted alone, call `read_agreement` once. It shows the agreement inline in chats that support MCP Apps. Otherwise give the reader the original link. Save notes with `leave_notes` only when requested. For review without an account, use `https://yesdoc.dev/mcp/reader`.

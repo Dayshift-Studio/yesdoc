@@ -13,8 +13,8 @@ const options = { email: "erin@example.test", publicUrl, address: connectorUrl +
 test("connecting an assistant offers a private review of this agreement before any optional routine", () => {
   for (const connected of [undefined, { name: "ChatGPT", mark: "chatgpt" as const }]) {
     const page = connectPage({ ...options, connected, back: { href, title: "Sender-provided title" } }).text;
-    const copy = /data-copy="([^"]*How does it look\?[^"]*)"/.exec(page)?.[1];
-    assert.ok(copy && copy.includes(publicUrl + href));
+    const copy = /aria-label="Agreement link"><button[^>]+data-copy="([^"]+)"/.exec(page)?.[1];
+    assert.equal(copy, publicUrl + href);
     assert.doesNotMatch(copy, /Sender-provided title|erin@|\/notes\/|Every morning/);
     assert.ok(page.indexOf(copy) < page.indexOf(options.routine));
     assert.doesNotMatch(page, /href="https:[^"]*(?:\/d\/|%2Fd%2F)/i);
@@ -25,14 +25,12 @@ test("connecting an assistant offers a private review of this agreement before a
   assert.ok(!generic.includes(publicUrl + "/d/"));
 });
 
-test("Open in ChatGPT asks for an inline review without forwarding private note keys or signing parameters", () => {
+test("Open in ChatGPT passes only the agreement link without forwarding private note keys or signing parameters", () => {
   const link = publicUrl + href;
   const target = new URL(openIn(link + "/notes/private-key?as=sam#sign").chatgpt);
   assert.equal(target.origin, "https://chatgpt.com");
   const prompt = target.searchParams.get("q")!;
-  assert.ok(prompt.includes(link));
-  assert.match(prompt, /Use YesDoc.*private notes/i);
-  assert.match(prompt, /don’t send or sign/i);
+  assert.equal(prompt, link);
   assert.doesNotMatch(prompt, /private-key|sam|#sign/);
 });
 

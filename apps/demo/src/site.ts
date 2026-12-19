@@ -22,7 +22,7 @@ export type SiteFacts = {
 function tourSection(host: string): Html {
   return html`<div class="tour">
     <div class="chatframe">
-      <p class="bubble you">Here’s the booking from our photographer. How does it look? <span class="link-said">${host}/d/…</span></p>
+      <p class="bubble you"><span class="link-said">${host}/d/…</span></p>
       <p class="bubble them">The Old Mill still hasn’t confirmed your date. If the venue falls through within 90 days of the wedding, you could lose the deposit. I’ve marked that clause and one detail about your guest count.</p>
       <p class="tour-fallback" data-tour-fallback><a href="/guides/photography-booking">Explore the sample photography booking</a></p>
       <iframe class="card-frame" data-tour data-src="/tour/card" title="Interactive example of a photography booking" height="700" hidden></iframe>
@@ -394,7 +394,7 @@ function mainPage(facts: SiteFacts, path: string, heading: Html, lead: string, f
    <div class="split">
      <div class="intro">
        <h2 class="promise" id="benefit">Less back and forth.<br>More <span class="under">yes.<svg viewBox="0 0 335 22" preserveAspectRatio="none" aria-hidden="true"><path fill="#ffdf42" d="M4 12Q124 -6 309 5L332 10Q338 12 331 14Q176 9 6 21L0 20Z"/></svg></span></h2>
-       <p class="lead">Your client can ask their AI “How does this look?” before they choose an option, see the total and sign.</p>
+       <p class="lead">Paste the link into your AI to review the terms, try different options and see the total before signing.</p>
        <p class="note">Record the deposit you received. If the work changes, get the new price signed on the same link. Both sides keep a sealed PDF of every signed version.</p>
        <div class="proofLinks">
          <a href="${SAMPLE_PDF_URL}" target="_blank" rel="noopener">View signed sample <span>(PDF)</span>

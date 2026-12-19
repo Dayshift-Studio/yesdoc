@@ -1137,7 +1137,7 @@ test("the examples all pass the checker, can be sent as they are, and the skill 
   const skill = await (await get("/skill.md")).text();
   assert.match(skill, /^---\nname: yesdoc\ndescription: .{80,1024}\n---\n/);
   assert.ok(skill.includes(`${base}/examples.json`) && skill.includes(`POST ${base}/api/send`));
-  assert.equal(readFileSync(new URL("../../../skills/yesdoc/SKILL.md", import.meta.url), "utf8"), skillMd({ publicUrl: "https://yesdoc.app", connectorUrl: "https://yesdoc.dev", openSend: true, connector: true }));
+  assert.equal(readFileSync(new URL("../../../skills/yesdoc/SKILL.md", import.meta.url), "utf8"), skillMd({ publicUrl: "https://yesdoc.app", connectorUrl: "https://yesdoc.dev", openSend: true, connector: true, mcpSigning: "page" }));
   // The plugin listed in Anthropic's directory carries the same skill, and points at the same connector.
   assert.equal(readFileSync(new URL("../../../plugins/yesdoc/skills/yesdoc/SKILL.md", import.meta.url), "utf8"), readFileSync(new URL("../../../skills/yesdoc/SKILL.md", import.meta.url), "utf8"));
   assert.deepEqual(JSON.parse(readFileSync(new URL("../../../plugins/yesdoc/.mcp.json", import.meta.url), "utf8")), { mcpServers: { yesdoc: { type: "http", url: "https://yesdoc.dev/mcp" } } });
@@ -1509,7 +1509,7 @@ test("the connector: an assistant reads and proposes over MCP, and sends only on
   for (const entry of listed0)
     assert.match(
       entry._meta?.ui?.resourceUri ?? "none",
-      ["start_draft", "edit_draft", "read_draft", "add_from_words", "upload_form", "set_places", "check_document", "propose_document", "propose_revision"].includes(entry.name) ? /^ui:\/\/yesdoc\/preview-[0-9a-f]{10}\.html$/ : ["get_document", "try_answers", "leave_notes"].includes(entry.name) ? /^ui:\/\/yesdoc\/agreement-[0-9a-f]{10}\.html$/ : /^none$/,
+      ["start_draft", "edit_draft", "read_draft", "add_from_words", "upload_form", "set_places", "check_document", "propose_document", "propose_revision"].includes(entry.name) ? /^ui:\/\/yesdoc\/preview-[0-9a-f]{10}\.html$/ : ["get_document", "read_agreement", "try_answers", "leave_notes"].includes(entry.name) ? /^ui:\/\/yesdoc\/agreement-[0-9a-f]{10}\.html$/ : /^none$/,
       entry.name,
     );
   // The address carries a mark of the page, so a chat fetches a changed page again; older addresses still answer.
@@ -3407,12 +3407,13 @@ test("the person's own agent works on what was sent to them, and answers beside 
   meetsDirectoryRules(listed);
   for (const name of ["inbox", "read_agreement"]) {
     const hints = listed.find((t: any) => t.name === name).annotations;
-    assert.equal(hints.readOnlyHint, false, name);
+    assert.equal(hints.readOnlyHint, true, name);
+    assert.equal(hints.destructiveHint, false, name);
     assert.equal(hints.openWorldHint, false, name);
   }
   assert.match((await rpc("initialize")).instructions, /read_agreement.*leave_notes/);
   const uri = listed.find((tool: any) => tool.name === "leave_notes")._meta.ui.resourceUri;
-  assert.equal(listed.find((tool: any) => tool.name === "read_agreement")._meta, undefined);
+  assert.equal(listed.find((tool: any) => tool.name === "read_agreement")._meta["openai/outputTemplate"], uri);
   const widget = (await rpc("resources/read", { uri })).contents[0];
   assert.deepEqual(widget._meta.ui.csp.connectDomains, [base]);
   assert.deepEqual(widget._meta["openai/widgetCSP"].resource_domains, [base]);
@@ -3423,7 +3424,8 @@ test("the person's own agent works on what was sent to them, and answers beside 
   assert.equal((await call("read_agreement", { link: `https://example.org/d/${id}` })).isError, true);
   const reviewed = await call("read_agreement", { link: shared });
   assert.ok(reviewed.structuredContent.anchors.some((a: any) => a.id === part));
-  assert.ok(!reviewed.structuredContent.view);
+  assert.equal(reviewed.structuredContent.view.link, shared);
+  assert.equal(reviewed.structuredContent.view.notes, undefined);
   assert.equal((await call("card_start_signing", { link: shared, rev: 1 })).structuredContent.code, "card_only");
   // The inbox has the agreement, without notes yet.
   let inbox = await call("inbox");
@@ -3434,7 +3436,7 @@ test("the person's own agent works on what was sent to them, and answers beside 
 
   // The page now shows their Claude, and they ask it about a part.
   const page = await (await fetch(`${base}/d/${id}`, { headers: { cookie: sam } })).text();
-  assert.match(page, /class="ai-name">Your Claude<small>Checked/);
+  assert.match(page, /class="ai-name">Your Claude<small>Connected/);
   assert.doesNotMatch(page, /Connect your AI/);
   const asked = await form(`/d/${id}/ask-here`, { to: `agent:${part}`, [`q.${part}`]: "Can I change this later?" }, sam);
   assert.equal(asked.status, 303);
@@ -3458,6 +3460,8 @@ test("the person's own agent works on what was sent to them, and answers beside 
   const left = await call("leave_notes", { link: shared, notes: [{ at: part, flag: "info", note: "Worth a look before signing." }] });
   assert.equal(left.isError, undefined);
   assert.equal(left.structuredContent.privateLink, link);
+  const reread = await call("read_agreement", { link: shared });
+  assert.deepEqual(reread.structuredContent.view.notes, left.structuredContent.view.notes);
   const reopened = await call("leave_notes", { link: shared, notes: [] });
   assert.equal(reopened.structuredContent.view.notes.at[part][0].note, "Worth a look before signing.");
   assert.equal(reopened.structuredContent.privateLink, link);
@@ -3470,6 +3474,7 @@ test("the person's own agent works on what was sent to them, and answers beside 
   assert.ok((tried as any)._meta["yesdoc/pass"]);
   assert.equal((await service.doc(id)).state.status, "open");
   const theirs = await (await fetch(`${base}/d/${id}`, { headers: { cookie: sam } })).text();
+  assert.match(theirs, /class="ai-name">Your Claude<small>Checked/);
   assert.match(theirs, /Can I change this later\?/);
   assert.match(theirs, /Yes, until you sign\./);
   assert.match(theirs, /Your Claude<span class="ai-private">not part of the agreement/);

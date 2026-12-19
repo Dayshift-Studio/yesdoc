@@ -1,10 +1,10 @@
 // The agreement inside the reader's chat. Where the reader's assistant
-// (Claude, ChatGPT) draws MCP Apps, `leave_notes` and `try_answers` come
+// (Claude, ChatGPT) draws MCP Apps, `read_agreement`, `leave_notes` and `try_answers` come
 // back with this page: the same parts as the live page, which the reader
 // answers right there. Each answer goes to the server, which works out the
 // totals, what shows and what is left, exactly as the live page does.
 //
-// The reader signs here too. They tick the statements, press Sign here, and
+// Hosted signing opens YesDoc. On installs with in-card signing, They tick the statements, press Sign here, and
 // the card asks for their name, their drawn signature and a code emailed to
 // them, as the page does. The card's buttons call tools marked for the card
 // alone, with a pass the server handed the card beside the drawn result, so
@@ -17,6 +17,7 @@
 // Everything the sender wrote is set as text, never as markup.
 
 import { createHash } from "node:crypto";
+import { CARD_ART, CARD_STYLE, LETTER_SCRIPT } from "./document-card.ts";
 
 import { money, refundSays, type Answers, type BrandLook, type Doc, type Problem, type ShownDoc } from "@yesdoc/core";
 
@@ -28,6 +29,8 @@ export type AgreementView = {
   title: string;
   from: string;
   sub: string;
+  /** Public suggestions only. Verified private requests stay on the signing page. */
+  review?: { revision: number; waiting: number; currency: string; changes?: string[] };
   /** Set when there is nothing to answer here, e.g. "Signed." */
   closed?: string;
   /** Set when the sender lets the reader's own assistant sign, within a permission they signed. */
@@ -79,7 +82,7 @@ export type ViewPart = Hidden &
   );
 
 /** The view of a document for these answers, from the server's own preview. */
-export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; notes?: AgreementView["notes"]; problems: Problem[]; link: string; signUrl: string; closed?: string; agent?: string; sign?: AgreementView["sign"]; demoFill?: true; signedBy?: AgreementView["signedBy"]; pdfUrl?: string; previousPdf?: AgreementView["previousPdf"]; look?: BrandLook }): AgreementView {
+export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; review?: AgreementView["review"]; notes?: AgreementView["notes"]; problems: Problem[]; link: string; signUrl: string; closed?: string; agent?: string; sign?: AgreementView["sign"]; demoFill?: true; signedBy?: AgreementView["signedBy"]; pdfUrl?: string; previousPdf?: AgreementView["previousPdf"]; look?: BrandLook }): AgreementView {
   const { doc, shown, answers } = o;
   const cash = (cents: number) => money(cents, doc.currency);
   const drawn = new Map(shown.parts.map((part) => [part.id, part]));
@@ -185,6 +188,7 @@ export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; 
   const priced = doc.parts.some((part) => part.kind === "lines");
   return {
     link: o.link,
+    ...(o.review ? { review: o.review } : {}),
     title: doc.title,
     from: doc.from.name,
     sub: `for ${doc.to.name} · ${doc.date}`,
@@ -323,6 +327,38 @@ button:not(.plain):not(.link) { color: var(--on-hand); background: var(--hand); 
 .letterhead img.mark { height: 30px; width: 30px; border-radius: 6px; }
 button.plain { font-weight: 500; color: inherit; background: transparent; border: 1px solid var(--color-border-secondary, light-dark(#c9c4b6, #55554f)); }
 .go { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; margin-left: auto; }
+body:has(.recipient) { padding: 0; background: transparent; }
+#root.recipient {
+  --surface: light-dark(#fff,#242529); --muted: light-dark(#646568,#bdbec4);
+  --color-border-secondary: light-dark(#e5e3dc,#404146);
+  --color-background-tertiary: light-dark(#f3f2ed,#36373c);
+  --color-text-secondary: var(--muted); --color-text-primary: light-dark(#191a1e,#faf9f5);
+  --hand: light-dark(#1d1e23,#ffea88); --on-hand: light-dark(#fff,#202023);
+  background: var(--surface); color: var(--color-text-primary); padding: 0 18px 16px;
+  border: 1px solid var(--color-border-secondary); border-radius: 16px; overflow-wrap: anywhere;
+}
+.recipient .letter { margin: 0 -18px 8px; border-bottom: 1px solid var(--color-border-secondary); }
+.recipient .letter h1 { font-weight: 690; }
+.recipient .letter-state { white-space: nowrap; }
+.recipient .row { padding-block: 10px; }
+.recipient .totals { margin-block: 12px 16px; }
+.recipient .totals .total { border-top-width: 1px; align-items: baseline; }
+.recipient .totals .total span:last-child { font-size: 20px; letter-spacing: -.025em; }
+.recipient .ask { border-color: #ffdc42; padding-left: 12px; }
+.recipient .closed { background: light-dark(#eaf6ec,#1e382a); margin-top: 12px; }
+.recipient .foot button { border-radius: 22px; min-height: 42px; }
+.recipient .foot button:not(.plain) { background: #ffe360; color: #1b1a12; }
+.recipient .foot button:not(.plain):hover { background: #ffda35; }
+.revision { background: var(--color-background-tertiary, light-dark(#f6f5f1,#36373c)); margin: 12px 0; padding: 10px 14px; border-radius: 10px; font-size: 13px; overflow-wrap: anywhere; }
+.revision summary { font-weight: 650; cursor: pointer; }
+.revision p { margin: 5px 0 0; }
+.foot.review-actions { display: block; width: 100%; padding-top: 14px; border-top: 1px solid var(--color-border-secondary, light-dark(#e4e0d5, #444)); }
+.review-actions .soft { font-size: 13px; margin-bottom: 12px; }
+.review-actions .go { justify-content: space-between; }
+.review-actions button { min-height: 42px; border-radius: 22px; padding-inline: 17px; }
+.review-actions label { display: block; font-weight: 600; }
+.review-actions textarea { display: block; max-width: none; width: 100%; padding: 10px 12px; margin: 8px 0; border-radius: 10px; border: 1px solid var(--color-border-secondary, light-dark(#c9c4b6, #55554f)); background: transparent; color: inherit; font: inherit; font-weight: 400; resize: vertical; }
+@media (max-width: 410px) { .review-actions .go button { flex: 1 0 100%; } }
 .thanks { margin: 14px 0 0; font-weight: 600; }
 /* Signing: the signature block at the foot of the agreement, as on paper. */
 .signing { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--color-border-secondary, light-dark(#d9d4c7, #45453f)); max-width: 480px; }
@@ -366,6 +402,7 @@ button:not([disabled]):hover { opacity: .9; }
 // Plain script, no build step: it runs as written inside the host's frame.
 const SCRIPT = `
 (function () {
+  ${LETTER_SCRIPT}
   var root = document.getElementById("root");
   var pending = {};
   var nextId = 1;
@@ -477,10 +514,85 @@ const SCRIPT = `
       else if (bit) node.appendChild(document.createTextNode(bit));
     });
   }
+  function followUp(text) {
+    if (window.openai && typeof window.openai.sendFollowUpMessage === "function")
+      return Promise.resolve().then(function () { return window.openai.sendFollowUpMessage({ prompt: text }); });
+    return request("ui/message", { role: "user", content: [{ type: "text", text: text }] }).then(function (reply) {
+      if (reply.error || !reply.result || reply.result.isError) throw new Error("Chat unavailable");
+    });
+  }
   function askFor(one, id) {
     var text = "Draft a request about part " + id + " of this agreement. The suggested request is " + JSON.stringify(one.ask) + ". Show me the exact message and who could see it. Wait for my approval before sending anything.";
-    if (window.openai && typeof window.openai.sendFollowUpMessage === "function") return Promise.resolve(window.openai.sendFollowUpMessage({ prompt: text }));
-    return request("ui/message", { role: "user", content: [{ type: "text", text: text }] });
+    return followUp(text);
+  }
+  // This button can only draft a follow-up in the host. It never calls ask_sender.
+  var draft = null;
+  function reviewActions(foot, v, open, hint) {
+    foot.classList.add("review-actions");
+    var status = el("p", "soft", hint);
+    status.setAttribute("role", "status");
+    var go = el("div", "go");
+    function button(label, plain, fn) {
+      var b = el("button", plain ? "plain" : "", label);
+      b.type = "button";
+      b.addEventListener("click", fn);
+      go.appendChild(b);
+      return b;
+    }
+    function show(edit) {
+      foot.textContent = "";
+      go.textContent = "";
+      if (!edit) {
+        status.textContent = draft && draft.done ? "Draft requested in chat. Nothing sent to the sender." : hint;
+        button("Suggest a change", true, function () {
+          draft = { text: "" };
+          show(true);
+        });
+        go.appendChild(open);
+      } else {
+        var current = draft;
+        var label = el("label", "", "What would you like to change?");
+        var input = el("textarea");
+        input.rows = 3;
+        input.maxLength = 1000;
+        input.value = current.text;
+        label.appendChild(input);
+        foot.appendChild(label);
+        status.textContent = "Review the draft in chat before sending. Anyone with the agreement link can see a sent request and reply.";
+        var cancel = button("Cancel", true, function () { draft = null; show(false); go.firstChild.focus(); });
+        var submit = button("Draft in chat", false, function () {
+          current.busy = true;
+          disable();
+          var prompt = "Draft a change to " + v.link.split("/notes/")[0] + " (revision " + v.review.revision + "). My request is " + JSON.stringify(current.text.trim()) + ". Show me the exact message, the proposed edit and who could see it. Wait for my approval before sending anything.";
+          var timer = setTimeout(failed, 10000);
+          function failed() {
+            clearTimeout(timer);
+            if (current !== draft || current.done) return;
+            current.busy = false;
+            status.textContent = "Couldn’t confirm the draft. Check the chat or paste your suggestion there. Nothing was sent to the sender.";
+            disable();
+            size();
+          }
+          followUp(prompt).then(function () {
+            clearTimeout(timer);
+            if (current !== draft) return;
+            current.done = true;
+            show(false);
+          }, failed);
+        });
+        function disable() {
+          input.disabled = cancel.disabled = !!current.busy;
+          submit.disabled = !!current.busy || !current.text.trim();
+        }
+        input.addEventListener("input", function () { current.text = input.value; disable(); });
+        disable();
+      }
+      foot.appendChild(status);
+      foot.appendChild(go);
+      if (input && foot.isConnected) input.focus({ preventScroll: true });
+      size();
+    }
+    show(draft && !draft.done);
   }
   var unnumbered = 0;
   function notesOn(id, about) {
@@ -689,9 +801,9 @@ const SCRIPT = `
         box.appendChild(agree);
         return box;
       }
-      box.className = "ask";
+      box.className = closed ? "ask done" : "ask";
       box.appendChild(el("div", "", part.text));
-      box.appendChild(el("div", "detail soft", closed ? "" : view.sender ? "Your client ticks this themselves, before they sign." : "You tick this yourself on the page, before you sign."));
+      box.appendChild(el("div", "detail soft", closed ? "" : view.sender ? "Your client ticks this themselves, before they sign." : "Confirm this on YesDoc before signing."));
       return box;
     }
     box.appendChild(el("div", "q", part.ask + (part.kind === "field" && !part.required ? " (optional)" : "")));
@@ -1092,7 +1204,10 @@ const SCRIPT = `
   }
   function draw(v) {
     if (!v || typeof v !== "object" || !Array.isArray(v.parts)) return;
-    var sameRevision = view && view.link === v.link && (view.sign && view.sign.rev) === (v.sign && v.sign.rev);
+    var sameRevision = view && view.link === v.link && (view.review && view.review.revision) === (v.review && v.review.revision) && (view.sign && view.sign.rev) === (v.sign && v.sign.rev);
+    if (!sameRevision || v.closed) draft = null;
+    if (sameRevision && v.review && !v.review.changes && view.review.changes)
+      v = Object.assign({}, v, { review: Object.assign({}, v.review, { changes: view.review.changes }) });
     if (!sameRevision) acks = {};
     if (!sameRevision || v.closed || (v.sign && v.sign.locked)) invalidQty.clear();
     // An older preview may arrive while the reader is still typing. Keep the
@@ -1108,6 +1223,7 @@ const SCRIPT = `
     var focused = document.activeElement && document.activeElement.name;
     root.textContent = "";
     var look = v.look && typeof v.look === "object" ? v.look : null;
+    root.classList.remove("branded", "spined", "dark-spine");
     var head = el("div", "head");
     if (look && /^#[0-9a-f]{6}$/i.test(String(look.accent))) {
       root.classList.add("branded");
@@ -1132,9 +1248,24 @@ const SCRIPT = `
     } else head.appendChild(el("p", "from", v.from));
     if (v.sender && !v.closed) head.appendChild(el("p", "soft", "Client preview · Trying choices here won’t change the agreement."));
     head.appendChild(el("h1", "", v.title));
-    head.appendChild(el("p", "soft", v.sub));
+    var revision = v.review && v.review.revision > 1 ? "Revision " + v.review.revision : "";
+    var standard = !!(v.review && !look && !v.sign);
+    root.classList.toggle("recipient", standard);
+    if (standard) {
+      head = letter(v, v.closed ? "Signed" : revision || "For review", false, null, v.sub.replace(/^for /, "For "));
+    } else head.appendChild(el("p", "soft", v.sub + (revision ? " · " + revision : "")));
     root.appendChild(head);
     if (v.closed) root.appendChild(el("p", "closed", v.closed));
+    if (v.review && v.review.changes && v.review.changes.length && !v.closed) {
+      var delta = el("details", "revision");
+      delta.open = v.review.changes.length <= 2 && v.review.changes.join("").length < 240;
+      delta.appendChild(el("summary", "", "What changed since revision " + (v.review.revision - 1)));
+      v.review.changes.forEach(function (line) { delta.appendChild(el("p", "", line)); });
+      root.appendChild(delta);
+    }
+    if (v.review && v.review.waiting && !v.closed) {
+      root.appendChild(el("p", "notice", "Waiting for a reply. Pending requests aren’t part of these terms."));
+    }
     if (v.agent) root.appendChild(el("p", "agent soft", v.agent));
     if (Array.isArray(v.problems) && v.problems.length) {
       var wrong = el("div", "problems");
@@ -1169,7 +1300,7 @@ const SCRIPT = `
           var totals = el("div", "totals");
           v.totals.forEach(function (rowOf) {
             var line = el("div", rowOf.total ? "total" : "");
-            line.appendChild(el("span", "", rowOf.label));
+            line.appendChild(el("span", "", rowOf.label + (rowOf.total && v.review ? " · " + v.review.currency : "")));
             line.appendChild(el("span", "", rowOf.value));
             totals.appendChild(line);
           });
@@ -1227,13 +1358,16 @@ const SCRIPT = `
       start.addEventListener("click", begin);
       go.appendChild(start);
       foot.appendChild(go);
+    } else if (v.review && !v.closed && canOpen) {
+      var hint = left ? left + (left === 1 ? " question left." : " questions left.") + " Your answers carry over to YesDoc." : "Review and sign on YesDoc. You’ll verify your email there.";
+      reviewActions(foot, v, opener(left ? "Finish on YesDoc" : "Continue to sign"), hint);
     } else {
       var ticks = v.toTick ? " There " + (v.toTick === 1 ? "is 1 statement" : "are " + v.toTick + " statements") + " to tick on the page." : "";
       var said = v.closed || v.sender
         ? ""
         : (left ? left + (left === 1 ? " question" : " questions") + " left to answer." : "Every question is answered.") + ticks + " You sign on your own page, with a code sent to you.";
       if (said) foot.appendChild(el("span", "soft", said));
-      if (canOpen) foot.appendChild(opener(v.closed ? "Open the page" : v.sender ? "Open the client’s page with these choices" : left ? "Open the page with these answers" : "Continue to sign"));
+      if (canOpen) foot.appendChild(opener(v.closed ? "Open the page" : v.sender ? "Open the client’s page with these choices" : left ? "Open the page with these answers" : "Continue to sign", !!v.closed));
     }
     var pdf = v.closed ? v.pdfUrl : v.previousPdf && v.previousPdf.url;
     if (typeof pdf === "string" && (demoMode ? pdf.startsWith("/tour/pdf?") : /^https?:\\/\\//.test(pdf))) {
@@ -1298,8 +1432,17 @@ const SCRIPT = `
     if (window.openai && typeof window.openai.openExternal === "function") window.openai.openExternal({ href: url });
     else request("ui/open-link", { url: url });
   }
+  function unavailable() {
+    if (view) return;
+    root.textContent = "";
+    var message = el("p", "notice", "Couldn’t open this agreement. Check the link or ask the sender for a fresh copy.");
+    message.setAttribute("role", "alert");
+    root.appendChild(message);
+    size();
+  }
   function result(params) {
     var data = params && params.structuredContent;
+    if (params && params.isError) return unavailable();
     // A host may deliver a new preview while a signature is being drawn.
     // Keep the frozen version pinned, or discard its credentials on a switch.
     if (signing && data && data.view) {
@@ -1349,11 +1492,13 @@ const SCRIPT = `
   var given = window.openai && window.openai.toolOutput;
   keep(window.openai && window.openai.toolResponseMetadata);
   if (given && given.view) draw(given.view);
+  else if (given && (given.code || given.ok === false)) unavailable();
   window.addEventListener("openai:set_globals", function () {
     var now = window.openai && window.openai.toolOutput;
     var had = pass;
     keep(window.openai && window.openai.toolResponseMetadata);
     if (now && now.view && (!view || (!had && pass))) draw(now.view);
+    else if (now && (now.code || now.ok === false)) unavailable();
   });
   request("ui/initialize", { appInfo: { name: "YesDoc agreement", version: "0.1.0" }, appCapabilities: {}, protocolVersion: "2026-01-26" }).then(function (reply) {
     if (reply.result) context(reply.result.hostContext);
@@ -1372,9 +1517,10 @@ export function agreementCardHTML(extraScript = "", extraStyle = "") {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>YesDoc agreement</title>
-<style>${STYLE}${extraStyle}</style>
+<style>${CARD_STYLE}${STYLE}${extraStyle}</style>
 </head>
 <body>
+${CARD_ART}
 <div id="root"><p class="soft">Waiting for the agreement.</p></div>
 <script>${(extraScript + "\n" + SCRIPT).replace(/<\/script/gi, "<\\/script")}</script>
 </body>

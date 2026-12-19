@@ -116,23 +116,23 @@ For times left open on a signed job, a connected agent can register an approved 
 
 ## The reader's own assistant
 
-Paste a YesDoc link into a connected chat and ask “How does this look?” The assistant can flag a term in light of something the reader already shared. For example, the 36-inch gate in a fence quote is too narrow for a 42-inch mower.
+Paste a YesDoc link into a connected chat. The assistant can flag a term in light of something the reader already shared. For example, the 36-inch gate in a fence quote is too narrow for a 42-inch mower.
 
-- Use `read_agreement` and then `leave_notes` in the same turn. If either tool is missing, refresh the connection in the chat app. For review without an account, use the optional reader-only connector at `/mcp/reader` or the [HTTP workflow](https://yesdoc.app/agents.md#read-one-for-the-person-signing).
+- Use `read_agreement` once. If the tool is missing, refresh the connection in the chat app. For review without an account, use the optional reader-only connector at `/mcp/reader` or the [HTTP workflow](https://yesdoc.app/agents.md#read-one-for-the-person-signing).
 - Anyone with the private notes link can see the notes. Keep it with the reader. The shared agreement, `doc.json`, sender tools and signed PDF omit private notes.
-- The sender's words reach the assistant as data: fenced off, labelled, and after the rules. Wording that looks written to an AI is pointed out, so it ends up in a note instead of being obeyed.
+- The sender's words reach the assistant as data: fenced off, labelled, and after the rules. Wording that looks written to an AI is pointed out, so the reader can assess it.
 - When the sender revises, a note on a part that changed says it was written before the change.
 
 ## The agreement inside the reader's chat
 
-In chats that support MCP Apps, `leave_notes` displays the agreement with notes beside the relevant terms or just below them on narrow screens. Where inline display is unavailable, the reader can open the returned `privateLink` or the original agreement if there are no notes.
+In a connected chat with YesDoc selected, paste the link on its own. In hosts that support MCP Apps, `read_agreement` returns the agreement card and existing private notes in one read. The assistant can flag concerns in chat. If the host cannot show the card, open the original link.
 
-- Reading alone displays nothing. Leave up to four notes anchored to part or line IDs. Use `notes: []` to show the agreement when there is nothing to flag.
+- Only use `leave_notes` when the reader asks to save notes. Saving replaces prior notes on that private link. An empty list without a summary remains a display-only fallback for older clients.
 - To preview the recipient’s choices on `/mcp`, call `try_answers` with `perspective: "reader"`, the link and the current answers. Use the private link to keep notes visible. Omit `perspective` on `/mcp/reader`.
 - For agreements your business sent, use `get_document` or `try_answers` with its default sender perspective.
 - A try keeps nothing. No version is frozen and nothing is logged; the sender sees nothing.
-- The reader signs in the card, without leaving the chat: they tick the statements, press Sign here, type their name, draw their signature and enter a code emailed to them. The page is one press away for anyone who would rather sign there, and forms (uploaded PDFs) are still signed on the page.
-- The assistant cannot sign, tick or accept. The card's buttons call tools marked for the card alone (`_meta.ui.visibility: ["app"]`). Each requires a pass the server sends to the card beside the drawn result (`_meta`). A tick lives in the card until the person signs. `try_answers` never takes one.
+- Choose **Suggest a change** to draft in chat. Review the exact wording and who can see it before approving a send. Paste the same link again to check the reply, revised terms or signed PDF.
+- On hosted YesDoc the reader continues to their YesDoc page with their choices, reviews the terms, verifies their email and signs there. Never ask for a signing code in chat. Self-hosted installations may separately enable card signing.
 - The page in the chat is one self-contained file (`apps/demo/src/agreement-view.ts`): it loads nothing, and sets everything the sender wrote as text.
 
 ## Asking for a change

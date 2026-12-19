@@ -83,7 +83,11 @@ try {
         assert.equal(file.properties[key]?.type, "string", tool.name + "." + param + "." + key);
     }
   }
-  const uri = tools.find(t => t.name === "leave_notes")._meta.ui.resourceUri;
+  const read = tools.find(t => t.name === "read_agreement");
+  assert.equal(read.annotations.readOnlyHint, true);
+  const uri = read._meta.ui.resourceUri;
+  assert.equal(read._meta["openai/outputTemplate"], uri);
+  assert.equal(tools.find(t => t.name === "leave_notes")._meta.ui.resourceUri, uri);
   const { contents } = await mcp("resources/read", { uri });
   assert.match(contents[0].text, /floatNotes/);
   assert.deepEqual(contents[0]._meta.ui.csp.connectDomains, ["https://yesdoc.test"]);

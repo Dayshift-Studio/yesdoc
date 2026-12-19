@@ -12,7 +12,6 @@ import type { Proposal } from "./proposals.ts";
 import { html, paragraphs, when, type Html } from "./html.ts";
 import type { AgentMark } from "./desk.ts";
 import { agentMark } from "./marks.ts";
-import { reviewPrompt } from "./notes-view.ts";
 
 const notice = (kind: "error" | "ok" | "info", text: string | undefined | null) =>
   text ? html`<p class="notice ${kind}" role="${kind === "error" ? "alert" : "status"}">${text}</p>` : html``;
@@ -574,8 +573,7 @@ export function message(title: string, text: string, back?: { href: string; labe
 /** Connecting your own AI: add YesDoc to it once, and it reads what you're sent and answers you on the page. */
 export function connectPage(o: { email: string; address: string; publicUrl: string; connected?: { name: string; mark: AgentMark }; back?: { href: string; title: string }; routine: string }): Html {
   const copy = (value: string, label: string) => html`<div class="copy-row"><input readonly value="${value}" aria-label="${label}"><button type="button" class="quiet" data-copy="${value}">Copy</button></div>`;
-  const link = o.back ? new URL(o.back.href, o.publicUrl).href : undefined;
-  const prompt = reviewPrompt(link);
+  const link = o.back ? new URL(o.back.href.split(/[?#]|\/notes\//, 1)[0]!, o.publicUrl).href : undefined;
   return html`<section class="card narrow connect">
     <h1>${o.connected ? html`<span class="connect-face">${agentMark(o.connected.mark, 22)}<i class="live" aria-hidden="true"></i></span> ${o.connected.name} is connected` : "Connect your AI"}</h1>
     <p class="lede">Use one connection to draft agreements you send and privately review the ones you receive.</p>
@@ -605,8 +603,8 @@ export function connectPage(o: { email: string; address: string; publicUrl: stri
     <p class="connect-wait" data-connect-wait aria-live="polite"><i class="live waiting" aria-hidden="true"></i> Waiting for your AI to connect</p>
     `}
     <h2>Get a private review</h2>
-    <p>${link ? "Paste this message into your chat. It includes your agreement link." : "Paste your agreement link into your chat with this message."}</p>
-    <div class="copy-row say"><textarea class="say-this" rows="${link ? 4 : 3}" readonly aria-label="Private review prompt">${prompt}</textarea><button type="button" class="quiet" data-copy="${prompt}">Copy</button></div>
+    <p>Paste your agreement link into your chat.</p>
+    ${link ? copy(link, "Agreement link") : ""}
     <p class="hint">In ChatGPT, type @ to select YesDoc. If review tools are missing, refresh YesDoc in your app settings.</p>
     ${o.back ? html`<p><a class="${o.connected ? "button" : "hint"}" href="${o.back.href}">Back to ${o.back.title}</a></p>` : ""}
     <details><summary>Optional daily inbox check</summary>

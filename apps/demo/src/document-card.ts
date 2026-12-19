@@ -103,7 +103,7 @@ export const CARD_STYLE = `
 }
 `;
 
-export const CARD_SCRIPT = String.raw`
+export const LETTER_SCRIPT = String.raw`
   function letter(p, caption, short, title, detail) {
     var look = p.look;
     var head = el("header", "letter" + (short ? " short" : "") + (look ? " custom" : ""));
@@ -133,7 +133,9 @@ export const CARD_SCRIPT = String.raw`
     if (subtitle) head.appendChild(el("p", "", subtitle));
     return head;
   }
+`;
 
+export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
   // Display the server's exact label and amount, including partial and variable totals.
   function cardAmount(p, actions) {
     var total = Array.isArray(p.totals) && p.totals.find(function (r) { return r.total; });
