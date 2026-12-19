@@ -29,6 +29,7 @@ process.env = {
 
 const handler = createRequire(import.meta.url)(fileURLToPath(new URL("functions/index.func/index.js", output))).default;
 const assets = new Map([
+  ["review-demo.js", "text/javascript"], ["review-demo.css", "text/css"],
   ["home.js", "text/javascript"], ["upload.js", "text/javascript"],
   ["og.png", "image/png"], ["sample.pdf", "application/pdf"],
 ].map(([name, type]) =>
