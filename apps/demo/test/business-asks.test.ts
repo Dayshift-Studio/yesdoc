@@ -7,7 +7,7 @@ import { html } from "../src/html.ts";
 
 const doc: Doc = {
   yesdoc: 1, id: "fence", title: "Fence installation", date: "2026-12-11", currency: "CAD",
-  from: { name: "Dale’s Decks & Fences" }, to: { name: "McLeod family" },
+  from: { name: "Meridian Fence Systems" }, to: { name: "McLeod family" },
   signers: [{ id: "a", name: "Ted McLeod", email: "ted@example.com" }, { id: "b", name: "Barb McLeod", email: "barb@example.com" }],
   parts: [{ kind: "text", id: "start", text: "Install on May 14." }],
 };

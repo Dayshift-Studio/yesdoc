@@ -21,6 +21,7 @@ export const fenceMark = [
   [[445,117],[451,110],[447,115]],
   [[534,219],[577,146],[629,69],[660,46],[645,107],[612,195],[675,119],[728,64],[761,47],[736,91],[705,145],[690,179],[695,197],[729,197],[775,185],[847,153]],
 ];
+const fenceCompany = "Meridian Fence Systems";
 const cases = [
   {
     label: "Home repair",
@@ -28,8 +29,9 @@ const cases = [
     client: "Erin McLeod",
     signer: "Erin McLeod",
     request: "Quote Erin $3,200 for 80 feet of treated pine fence or $4,600 for cedar, with an optional $350 gate and 25% down.",
-    company: "Dale’s Decks & Fences",
-    sender: "Dale Kostiuk",
+    company: fenceCompany,
+    sender: "Alex Chen",
+    senderLabel: "Meridian",
     job: "contractor",
     stage: "#183d34",
     accent: "#226454",
@@ -48,11 +50,11 @@ const cases = [
     price: 500,
     note: [
       "Disposal and gate size",
-      "Dale includes disposal. K&L quoted $2,950 for pine plus $450 for hauling. That puts K&L $200 higher.",
-      "Your mower needs 42 inches of clearance. Both quotes offer a 36-inch gate. Ask Dale for a wider opening before signing.",
+      "Meridian includes disposal. K&L quoted $2,950 for pine plus $450 for hauling. That puts K&L $200 higher.",
+      "Your mower needs 42 inches of clearance. Both quotes offer a 36-inch gate. Ask Meridian for a wider opening before signing.",
     ],
     quotes: [
-      ["Dale’s Decks & Fences", "Pine, including removal", "$3,200"],
+      [fenceCompany, "Pine, including removal", "$3,200"],
       ["K&L Contracting", "Pine plus $450 for removal", "$2,950"],
     ],
   },
@@ -138,7 +140,7 @@ const cases = [
 type Example = (typeof cases)[number];
 const slugs = ["fence", "web", "photo"];
 function documentFor({ lines, terms, ack, company, title, client, pct, due, signer }: Example, index: number, wideGate = false): Doc {
-  // Dale's answer is a different quote, with its own price and payment schedule.
+  // Meridian's answer is a different quote, with its own price and payment schedule.
   const scope = wideGate && slugs[index] === "fence" ? [...lines.slice(0, 2), ["Matching gate · 48 inches", 450]] : lines;
   return {
     yesdoc: 1,
@@ -270,7 +272,8 @@ function buildExample(example: Example, index: number) {
       };
     }
   const deadline = new Date(due + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
-  return { ...info, slug: slugs[index]!, deadline, choices };
+  const senderLabel = info.senderLabel ?? info.sender.split(" ")[0]!;
+  return { ...info, senderLabel, slug: slugs[index]!, deadline, choices };
 }
 
 let samples: ReturnType<typeof buildExample>[] | undefined;

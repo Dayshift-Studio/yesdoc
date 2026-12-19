@@ -296,7 +296,7 @@ function mountCard() {
   function currentView() {
     if (!signedView) return {
       ...current.view,
-      update: { phase, gate: example.slug === "fence" ? gate : undefined, deadline: example.deadline },
+      update: { phase, senderLabel: example.senderLabel, gate: example.slug === "fence" ? gate : undefined, deadline: example.deadline },
     };
     const { change, sender, deadline, price } = example;
     const dollars = (n) => "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -307,6 +307,7 @@ function mountCard() {
         original: showOriginal,
         change,
         sender,
+        senderLabel: example.senderLabel,
         signer: signedView.signedBy.name,
         deadline,
         price: dollars(price),
@@ -326,7 +327,7 @@ function mountCard() {
     syncNotes();
     tourNext.hidden = phase !== "paid";
     tourEnd.hidden = phase !== "complete" && phase !== "declined";
-    if (phase === "paid") tourNext.querySelector("button").innerHTML = "See " + example.sender.split(" ")[0] + "’s update " + icon("next", 16);
+    if (phase === "paid") tourNext.querySelector("button").innerHTML = "See " + example.senderLabel + "’s update " + icon("next", 16);
     changeExample();
     continueLater();
     if (refresh && loaded) pushView();

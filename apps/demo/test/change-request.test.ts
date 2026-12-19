@@ -48,7 +48,7 @@ test("a signer can withdraw a change request, receive a decline on another, and 
     yesdoc: 1,
     title: "Fence installation",
     date: "2026-12-01",
-    from: { name: "Dale’s Decks & Fences", email: "dale@example.com" },
+    from: { name: "Meridian Fence Systems", email: "meridian@example.com" },
     to: { name: client.name },
     signers: [client],
     currency: "CAD",

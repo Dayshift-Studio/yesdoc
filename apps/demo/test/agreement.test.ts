@@ -775,7 +775,7 @@ test("Erin pastes just a link, drafts a wider gate, reopens the approved revisio
   const { send, tool: sender, rpc, base, mailer, service } = await start(t, "/mcp", "page", "erin@example.org");
   const id = await send({
     yesdoc: 1, title: "Backyard cedar fence", currency: "CAD", date: "2026-12-01",
-    from: { name: "Dale’s Decks & Fences", email: "dale@example.org" }, to: { name: "Erin Lee" },
+    from: { name: "Meridian Fence Systems", email: "meridian@example.org" }, to: { name: "Erin Lee" },
     signers: [{ id: "erin", name: "Erin Lee", email: "erin@example.org" }],
     parts: [
       { kind: "lines", id: "work", items: [
@@ -1410,14 +1410,14 @@ test("the homepage contract stays local, with a paid receipt and a separate chan
       const sign = card.getByRole("button", { name:"Sign", exact:true });
       await sign.click({timeout:9000});
       await card.getByText("✓ Paid").waitFor();
-      await page.getByRole("button", {name:"See Dale’s update"}).click();
+      await page.getByRole("button", {name:"See Meridian’s update"}).click();
     } else {
       await page.getByRole("button", { name: "View change order" }).click();
     }
     await card.getByText("✓ Paid").waitFor();
     await card.getByText("$1,237.50").waitFor();
     await card.getByRole("button", { name: "Initial change" }).click();
-    await card.getByText(/Waiting for Dale/).waitFor();
+    await card.getByText(/Waiting for Meridian/).waitFor();
     await card.getByText(/Change approved/).waitFor();
     const own = page.getByRole("link", { name: "Create your own" });
     await own.waitFor();
@@ -1511,7 +1511,7 @@ test("visitors can reach examples and compare plans from the desktop and phone m
   }
 });
 
-test("the client requests a wider gate and signs Dale’s revised terms on the same link", async (t) => {
+test("the client requests a wider gate and signs Meridian’s revised terms on the same link", async (t) => {
   let chromium;
   try {
     const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
@@ -1539,11 +1539,11 @@ test("the client requests a wider gate and signs Dale’s revised terms on the s
     await page.getByRole("button", { name: "Client’s AI notes" }).click();
     await page.getByText(/mower needs 42 inches/).waitFor();
     await page.getByRole("button", { name: "Request a 48-inch gate" }).click();
-    await card.getByText(/Waiting for Dale/).waitFor();
+    await card.getByText(/Waiting for Meridian/).waitFor();
     assert.ok(await page.locator('[data-do="show-change"]').isDisabled());
     await card.getByText("Matching gate · 48 inches").waitFor();
     assert.ok(await page.locator('[data-do="show-change"]').isEnabled());
-    await card.getByText(/Dale.*\+\$100/).waitFor();
+    await card.getByText(/Meridian.*\+\$100/).waitFor();
     await card.getByText("$5,050.00").first().waitFor();
     await card.getByText("$1,262.50").waitFor();
     await card.getByText("Pressure-treated pine", { exact: false }).click();
@@ -1557,7 +1557,7 @@ test("the client requests a wider gate and signs Dale’s revised terms on the s
       await card.getByRole("button", { name: "Sign", exact: true }).click({ timeout: 9000 });
       await card.getByText("✓ Paid").waitFor();
       await card.getByText("$1,262.50").waitFor();
-      await page.getByRole("button", { name: "See Dale’s update" }).click();
+      await page.getByRole("button", { name: "See Meridian’s update" }).click();
       await card.getByRole("button", { name: "Initial change" }).click();
       await card.getByText(/Change approved/).waitFor();
       await card.getByText("$5,550.00").first().waitFor();

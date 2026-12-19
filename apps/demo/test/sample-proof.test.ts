@@ -9,10 +9,13 @@ import { SAMPLE_PDF_SHA256 } from "../src/sample-proof.ts";
 
 test("the fence quote addresses the same customer in the request, preview and send-to-self sample", () => {
   const sample = homeExamples().cases.find(c => c.slug === "fence")!;
+  assert.equal(sample.company, "Meridian Fence Systems");
+  assert.equal(sample.quotes[0]![0], sample.company);
   assert.match(sample.request, /^Quote Erin /);
   assert.equal(sample.client, "Erin McLeod");
   assert.equal(sample.signer, sample.client);
   const draft = sampleForSelf("fence", "2026-12-11", "plus1wide")!;
+  assert.equal(draft.from.name, sample.company);
   assert.equal(draft.to.name, sample.client);
   assert.equal(draft.signers[0]!.name, sample.client);
 });
@@ -30,7 +33,7 @@ test("the public example is a sealed demo with the fence quote, its deposit and 
   const text = execFileSync("pdftotext", ["-layout", "-", "-"], { input: bytes, encoding: "utf8" });
   const pages = text.split("\f").filter((page) => page.trim());
   assert.equal(pages.length, 2);
-  for (const label of ["Fictional example", "Erin McLeod", "Western red cedar", "Matching gate", "4,600.00", "350.00", "4,950.00", "1,237.50", "3,712.50"]) {
+  for (const label of ["Fictional example", "Meridian Fence Systems", "Erin McLeod", "Western red cedar", "Matching gate", "4,600.00", "350.00", "4,950.00", "1,237.50", "3,712.50"]) {
     assert.ok(pages[0]!.includes(label), label);
   }
   assert.match(pages[1]!, /DEMO:.*no proof of who signed/);

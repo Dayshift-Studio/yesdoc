@@ -2,7 +2,7 @@
 // Add the receipt and the change to the existing price and payment rows.
 function decorateAgreement(root, u, el, send) {
   if (!u) return;
-  const { phase, sender, change, price, revised, remaining, signer, original } = u;
+  const { phase, sender, senderLabel, change, price, revised, remaining, signer, original } = u;
   const pending = phase === "proposed" || phase === "accepted";
   const done = phase === "complete";
   const declined = phase === "declined";
@@ -39,7 +39,7 @@ function decorateAgreement(root, u, el, send) {
     } else {
       const waiting = u.gate === "requested";
       const status = el("div", "gateStatus",
-        waiting ? "48-inch gate requested · Waiting for Dale" : "Dale’s update · +$100 vs. the 36-inch gate");
+        waiting ? "48-inch gate requested · Waiting for " + senderLabel : senderLabel + "’s update · +$100 vs. the 36-inch gate");
       status.setAttribute("role", "status");
       row.classList.add(waiting ? "gatePending" : "gateRevised");
       row.append(status);
@@ -49,7 +49,6 @@ function decorateAgreement(root, u, el, send) {
     }
     return;
   }
-  const first = sender.split(" ")[0];
   const bar = root.querySelector(".closed");
   bar.classList.add("state");
   bar.setAttribute("role", "status");
@@ -66,7 +65,7 @@ function decorateAgreement(root, u, el, send) {
   root.querySelector(".signed-by p").textContent = "Original signed by " + signer + " · Dec 11, 2026";
   if (original || phase === "signed") return;
   deposit.classList.add("settled");
-  deposit.querySelector(".due").textContent = "e-Transfer · Confirmed by " + first + " on Dec 12";
+  deposit.querySelector(".due").textContent = "e-Transfer · Confirmed by " + senderLabel + " on Dec 12";
   deposit.querySelector(".amount").before(el("span", "paidMark", "✓ Paid"));
   balance.classList.add("balance");
   if (phase === "paid") return;
@@ -85,7 +84,7 @@ function decorateAgreement(root, u, el, send) {
   } else if (declined) {
     detail.append(el("span", "", "You declined the " + price + " change on Dec 15."));
   } else {
-    detail.append(el("span", "", done ? "Approved by you and " + sender + " · Dec 15" : "You initialled · Waiting for " + first));
+    detail.append(el("span", "", done ? "Approved by you and " + sender + " · Dec 15" : "You initialled · Waiting for " + senderLabel));
     const ink = el("div", "ink");
     for (const name of done ? [signer, sender] : [signer]) {
       const mark = el("span", "", initials(name));
