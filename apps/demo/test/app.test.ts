@@ -2204,10 +2204,18 @@ test("a realtor's form: the assistant uploads the PDF from the chat, proposes wh
   const upload = listed.result.tools.find((one: any) => one.name === "upload_form");
   // ChatGPT hands an attached file over through the parameter named here.
   assert.deepEqual(upload._meta["openai/fileParams"], ["file"]);
+  const attachment = upload.inputSchema.properties.file;
+  assert.deepEqual(attachment.required, ["download_url", "file_id"]);
+  assert.deepEqual(attachment.properties, {
+    download_url: { type: "string" }, file_id: { type: "string" },
+    mime_type: { type: "string" }, file_name: { type: "string" },
+  });
 
   // ChatGPT passes the attached PDF as a download link; only https is fetched.
   assert.equal((await tool("upload_form", { url: "http://example.com/form.pdf" })).isError, true);
-  const up = await tool("upload_form", { file: { download_url: "https://files.example.com/abc", file_id: "file-1" } });
+  const up = await tool("upload_form", {
+    file: { download_url: "https://files.example.com/abc", file_id: "file-1", mime_type: "application/pdf", file_name: "listing.pdf" },
+  });
   assert.equal(up.isError, undefined);
   assert.deepEqual(fetched, ["https://files.example.com/abc"]);
   const { pdf, spots } = up.structuredContent;

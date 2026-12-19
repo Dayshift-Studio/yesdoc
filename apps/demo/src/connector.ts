@@ -367,9 +367,14 @@ const TOOLS = [
         file: {
           type: "object",
           description: "The PDF the person attached in the chat.",
-          properties: { download_url: { type: "string" }, file_id: { type: "string" } },
-          required: ["download_url"],
-          additionalProperties: true,
+          properties: {
+            download_url: { type: "string" },
+            file_id: { type: "string" },
+            mime_type: { type: "string" },
+            file_name: { type: "string" },
+          },
+          required: ["download_url", "file_id"],
+          additionalProperties: false,
         },
         url: { type: "string", description: "An https link to the PDF, when it was not attached." },
         template: templateName,
