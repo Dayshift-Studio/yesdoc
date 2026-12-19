@@ -1,10 +1,11 @@
 // Shared letterhead for standalone checks, saved drafts and review snapshots.
 // Inline artwork keeps the default identity available in an offline iframe.
-export const CARD_ART = `
-<template id="letter-art"><svg class="letter-art" aria-hidden="true" viewBox="0 0 62 72" fill="none"><g transform="rotate(8 31 36)"><rect x="11" y="6" width="44" height="59" rx="5" fill="#FADE64" stroke="#E5C652"/></g><g transform="rotate(-6 30 36)"><rect x="6" y="7" width="44" height="59" rx="5" fill="#f8f8f5" stroke="#bbbcb5" stroke-width=".8"/><svg x="12" y="11" width="13" height="13" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+export const LETTER_ART = `<svg class="letter-art" aria-hidden="true" viewBox="0 0 62 72" fill="none"><g transform="rotate(8 31 36)"><rect x="11" y="6" width="44" height="59" rx="5" fill="#FADE64" stroke="#E5C652"/></g><g transform="rotate(-6 30 36)"><rect x="6" y="7" width="44" height="59" rx="5" fill="#f8f8f5" stroke="#bbbcb5" stroke-width=".8"/><svg x="12" y="11" width="13" height="13" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <rect width="64" height="64" rx="14" fill="#17181C"/>
   <path fill="#FFFFFF" d="M9.35 18.5 C7.66 16.02 8.31 12.65 10.79 10.96 C13.27 9.27 16.64 9.91 18.33 12.4 L29.14 28.38 Q30.15 29.91 31.31 28.45 L44.05 11.94 C45.88 9.56 49.3 9.12 51.68 10.95 C54.06 12.78 54.5 16.2 52.67 18.58 L36.91 38.55 C36.04 39.65 35.6 40.8 35.6 42.24 V48.72 C35.6 51.72 33.17 54.15 30.17 54.15 C27.17 54.15 24.74 51.72 24.74 48.72 V42.04 C24.74 40.77 24.41 39.81 23.7 38.78 Z"/>
-</svg><path d="M29 17h13M13 34h13m9 0h8M13 40h10m14 0h6M13 47h30" stroke="#bcbdb9" stroke-width="1.6" stroke-linecap="round"/><path d="M29 54h15" stroke="#ffde46" stroke-width="5" stroke-linecap="round"/><path d="M31 54h11" stroke="#32312d" stroke-width="1.6" stroke-linecap="round"/></g></svg></template>`;
+</svg><path d="M29 17h13M13 34h13m9 0h8M13 40h10m14 0h6M13 47h30" stroke="#bcbdb9" stroke-width="1.6" stroke-linecap="round"/><path d="M29 54h15" stroke="#ffde46" stroke-width="5" stroke-linecap="round"/><path d="M31 54h11" stroke="#32312d" stroke-width="1.6" stroke-linecap="round"/></g></svg>`;
+export const CARD_ART = `
+<template id="letter-art">${LETTER_ART}</template>`;
 
 export const CARD_STYLE = `
 #root:is(.document,.studio) {

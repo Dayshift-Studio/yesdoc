@@ -1397,6 +1397,24 @@ test("the homepage contract stays local, with a paid receipt and a separate chan
     });
     page.on("console", (msg: any) => { if (msg.type() === "error") issues.push(msg.text()); });
     await page.goto(base);
+    // With reduced motion each step has a stable, readable frame. The
+    // simulated approval must never mutate the separate interactive contract.
+    const demo = page.locator("[data-review-demo]");
+    await demo.getByRole("button", { name: "Play demo", exact: true }).waitFor();
+    const steps = demo.locator(".reviewSteps button");
+    const height = await demo.evaluate((el: HTMLElement) => el.offsetHeight);
+    assert.equal(await steps.first().getAttribute("aria-current"), "step");
+    await demo.getByText("$4,950.00", { exact: true }).waitFor();
+    assert.ok(await demo.getByText("Revision 2").isHidden());
+    await steps.nth(1).click();
+    await demo.getByRole("button", { name: "Approve and send the sample request" }).click();
+    await demo.getByText(/Sent to Meridian/).waitFor();
+    await steps.nth(2).click();
+    await demo.getByText("$5,050.00", { exact: true }).waitFor();
+    assert.match(await demo.locator(".reviewThread").innerText(), /Later that day.*Meridian updated the quote.*Revision 2.*6 inches to spare/s);
+    assert.equal(await demo.evaluate((el: HTMLElement) => el.offsetHeight), height);
+    await steps.first().click();
+    assert.ok(await demo.getByText(/Sent to Meridian/).isHidden());
     const card = page.frameLocator("#inline iframe");
     for (const [name, title] of [["Photography", "Wedding photography"], ["Web design", "Website proposal"], ["Home repair", "Backyard fence replacement"]] as const) {
       await page.getByRole("button", { name, exact: true }).click();

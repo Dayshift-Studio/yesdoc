@@ -270,7 +270,14 @@ function mountCard() {
     const self = $("[data-self]");
     const picks = Object.keys(example.choices).find((key) => example.choices[key] === current);
     if (self) self.href = "/try?example=" + example.slug + "&picks=" + picks;
-    $(".changeDemo").innerHTML = `<div class="brand"><span>${icon("pen", 19)}</span> ${company}</div>
+    const changeDemo = $(".changeDemo");
+    // On the homepage the shortcut lives with the contract it changes.
+    if (body.contains(changeDemo)) {
+      changeDemo.disabled = gate === "requested";
+      changeDemo.hidden = phase !== "review";
+      return;
+    }
+    changeDemo.innerHTML = `<div class="brand"><span>${icon("pen", 19)}</span> ${company}</div>
      <h3>${done ? "Change approved" : kept ? "Original terms kept" : "Proposed change"}</h3>
      <p class="meta">Original contract · ${money(current.amount)}</p>
      <div class="row">${change} <strong>${kept ? "Declined" : "+ " + money(price)}</strong></div>

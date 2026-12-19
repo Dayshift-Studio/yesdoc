@@ -2,6 +2,7 @@
 import { SAMPLE_PDF_URL } from "./sample-proof.ts";
 import { html, Html } from "./html.ts";
 import { pilotHref, shareImage, siteAsset as asset, siteFooter, siteHeader } from "./navigation.ts";
+import { reviewChat, reviewSteps } from "./review-demo.ts";
 import { homeExamples } from "./home-examples.ts";
 import { PILOT_LIMIT, pilotContent, type PilotScreen } from "./pilot.ts";
 export type SiteFacts = {
@@ -385,27 +386,27 @@ function mainPage(facts: SiteFacts, path: string, heading: Html, lead: string, f
          <div class="cardSlot"><iframe sandbox="allow-scripts" height="1" title="Interactive YesDoc contract example"></iframe></div>
          <div class="tourNext" hidden><span>Next in demo</span><button type="button">See next update</button></div>
          <div class="tourNext tourEnd" hidden><span>Demo complete</span>${facts.pilot ? html`<a href="${pilotHref(path)}">Join the free pilot ${arrow}</a>` : html`<a href="/business/build">Create your own ${arrow}</a>`}</div>
-         <small><button data-do="restart">Start over</button></small>
+         <small><button data-do="restart">Start over</button>${path === "/" ? html`<button type="button" class="changeDemo" data-do="show-change" hidden>View change order</button>` : ""}</small>
        </div>
      </div>
    </div>
  </section></div>
- <section class="client" id="after" aria-labelledby="benefit">
+ <section class="client" ${path === "/" ? "data-review-demo" : ""} id="after" aria-labelledby="benefit">
    <div class="split">
      <div class="intro">
        <h2 class="promise" id="benefit">Less back and forth.<br>More <span class="under">yes.<svg viewBox="0 0 335 22" preserveAspectRatio="none" aria-hidden="true"><path fill="#ffdf42" d="M4 12Q124 -6 309 5L332 10Q338 12 331 14Q176 9 6 21L0 20Z"/></svg></span></h2>
-       <p class="lead">Paste the link into your AI to review the terms, try different options and see the total before signing.</p>
-       <p class="note">Record the deposit you received. If the work changes, get the new price signed on the same link. Both sides keep a sealed PDF of every signed version.</p>
+       ${path === "/" ? reviewSteps() : html`<p class="lead">Paste the link into your AI to review the terms, try different options and see the total before signing.</p>
+       <p class="note">Record the deposit you received. If the work changes, get the new price signed on the same link. Both sides keep a sealed PDF of every signed version.</p>`}
        <div class="proofLinks">
          <a href="${SAMPLE_PDF_URL}" target="_blank" rel="noopener">View signed sample <span>(PDF)</span>
            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m3 13 10-10M4 3h9v9"/></svg></a>
          <a href="/check?sample=1">Check its seal ${arrow}</a>
        </div>
      </div>
-     <div class="desk">
+     ${path === "/" ? reviewChat() : html`<div class="desk">
        <img src="${asset("storycloseplatesmall.webp")}" alt="" width="1200" height="675" loading="lazy" decoding="async">
        <article class="changeDemo" aria-label="Example of a later change"><h3>What happens when the job changes?</h3><p>You propose a new price. Your client reviews and signs the change order.</p></article>
-     </div>
+     </div>`}
    </div>
  </section>
  ${waysToStart()}
@@ -486,6 +487,8 @@ ${shareImage(facts.publicUrl)}
 <link rel="preload" href="/static/instrumentsans.woff2" as="font" type="font/woff2" crossorigin>
 
 <link rel="stylesheet" href="${asset(detail ? "site.css" : "home.css")}">
+${path === "/" ? html`<link rel="stylesheet" href="${asset("review-demo.css")}">
+<script type="module" src="${asset("review-demo.js")}"></script>` : ""}
 <link rel="stylesheet" href="${asset("navigation.css")}">
 <script type="application/ld+json">${new Html(JSON.stringify(data).replaceAll("<", "\\u003c"))}</script>
 </head>

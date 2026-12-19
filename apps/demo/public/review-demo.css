@@ -1,0 +1,108 @@
+/* Recipient walkthrough on the homepage. Keep the hero preview independent. */
+.widgetBody .changeDemo { margin-left: 20px }
+[data-review-demo] .split { width: min(89%,1250px); max-width: none; grid-template-columns: 46% 48%; gap: 6% }
+[data-review-demo] h2.promise { font-size: min(4.42vw,62px); letter-spacing: -.056em }
+[data-review-demo] .lead { max-width: 20em; margin-block: 30px 22px }
+.reviewSteps { display: grid; justify-items: start; gap: 6px }
+.reviewSteps button { display: flex; align-items: center; gap: 14px; min-height: 48px; font-size: clamp(16px,1.3vw,18px); font-weight: 510; letter-spacing: -.018em; color: #64655f }
+.reviewSteps b { position: relative; display: grid; place-items: center; border: 1px solid #cfcec5; border-radius: 50%; width: 29px; aspect-ratio: 1; font-size: 14px; font-weight: 620 }
+.reviewSteps button + button b::before { content: ""; position: absolute; width: 1px; height: 16px; top: -21px; background: #d8d8cf }
+.reviewSteps button:hover, .reviewSteps [aria-current] { color: var(--ink) }
+.reviewSteps [aria-current] { font-weight: 670 }
+.reviewSteps [aria-current] b { background: var(--yellow); border-color: currentColor }
+.reviewSteps .past b { color: var(--green); background: #eeefe8; border-color: #e2e1d8 }
+.reviewSteps button span:last-child { display: none }
+.reviewStage { min-width: 0; display: grid; grid-template-rows: minmax(0,1fr); align-items: center }
+#reviewChat { background: white; padding: 0 22px 18px; border: 1px solid var(--line); border-radius: 25px; box-shadow: 0 22px 46px -29px #463c2138,0 2px 5px #362f1c05; min-width: 0 }
+.reviewBar, .reviewBar div, .reviewBar button, .reviewApp, .reviewLater { display: flex; align-items: center; gap: 8px }
+.reviewBar { min-height: 53px; letter-spacing: -.015em }
+.reviewBar span, .reviewBar button, .reviewApp, .reviewLater { color: #62635c; font-size: 14px; font-weight: 520 }
+.reviewBar div { margin: 0 -10px 0 auto; gap: 0 }
+.reviewBar button { height: 44px; justify-content: center; padding-inline: 10px; min-width: 42px }
+.reviewBar button:hover { color: var(--ink) }
+.reviewBar [data-play]::before { content: ""; border: solid transparent; border-width: 6px 0 6px 9px; border-left-color: currentColor }
+.reviewBar [data-play].playing::before { border-width: 0 3px; border-color: currentColor; width: 4px; height: 12px; box-sizing: content-box }
+.reviewProgress { display: flex; margin-bottom: 14px; gap: 6px }
+.reviewProgress i { flex: 1; height: 3px; background: #efefe9; overflow: hidden; border-radius: 2px }
+.reviewProgress i::before { content: ""; display: block; height: 100%; background: #f0cc24; transform-origin: left; transform: scaleX(var(--progress,0)) }
+.reviewWindow, .reviewHistory { overflow: clip }
+.reviewWindow.paused { overflow-y: auto; scrollbar-width: none }
+.reviewThread { position: relative; display: flex; flex-direction: column; gap: 16px; font-size: clamp(16px,1.12vw,17px); line-height: 1.42; letter-spacing: -.01em }
+.reviewThread .erin, .reviewThread .agent { width: fit-content; border-radius: 21px; padding: 11px 17px; font-weight: 480; text-wrap: pretty }
+.reviewThread .erin { align-self: flex-end; background: #0869e8; color: white; border-bottom-right-radius: 6px; max-width: 94%; transform-origin: bottom right }
+.reviewThread u { display: inline-block; margin-top: 3px; text-decoration-color: #ffffffbf; text-underline-offset: 3px }
+.reviewThread .agent { background: #e9edf2; color: #191d25; border-bottom-left-radius: 6px; max-width: 87% }
+.reviewThread .agent p { margin-top: 7px }
+.reviewThread .fetching { position: absolute }
+.reviewThread .fetching::before { content: ""; display: inline-block; height: 8px; width: 8px; margin: 0 9px 2px 0; border-radius: 50%; background: currentColor }
+.reviewLater { align-self: center; font-size: 13px }
+.reviewLater::before, .reviewLater::after { content: ""; width: 34px; height: 1px; background: var(--line) }
+.reviewApp { margin-bottom: 9px }
+.reviewApp img { border-radius: 5px }
+.reviewPaper { font: 14px/1.5 system-ui,sans-serif; color: #191a1e; letter-spacing: normal; border: 1px solid #e5e3dc; border-radius: 16px; padding: 0 18px 15px }
+.reviewHead, .reviewLine, .gateDiff, .reviewTotal, .reviewFoot div { display: flex; align-items: center; gap: 10px; justify-content: space-between }
+.reviewHead, .reviewLine, .gateDiff { border-bottom: 1px solid #e5e3dc }
+.reviewHead { margin: 0 -18px 6px; padding: 15px 18px; justify-content: flex-start; gap: 14px }
+.reviewHead, .reviewFoot, .gateDiff { font-size: 13px; color: #646568 }
+.reviewHead .letter-art { width: 50px }
+.reviewHead h3 { font: 690 21px/1.16 system-ui,sans-serif; letter-spacing: -.035em; color: #191a1e; margin: 6px 0 1px }
+.reviewHead small { margin-left: auto; align-self: start; white-space: nowrap; padding: 3px 10px; color: #191a1e; font-weight: 650; font-size: 12px; background: #f3f2ed; border-radius: 20px }
+.reviewLine { padding-block: 10px; font-variant-numeric: tabular-nums }
+.reviewTotal { padding: 12px 0; max-width: 260px; margin-left: auto }
+.reviewTotal b { font-size: 20px; letter-spacing: -.025em }
+.reviewFoot { padding-top: 13px; border-top: 1px solid #e5e3dc }
+.reviewFoot div { margin-top: 11px }
+.reviewFoot span, .reviewSend :is(button,span) { border-radius: 22px; padding: 10px 17px; font: 620 14px/22px system-ui,sans-serif; color: var(--ink); background: #ffe360; text-align: center }
+.reviewFoot span:first-child { font-weight: 500; background: transparent; box-shadow: inset 0 0 0 1px #dfdfd6 }
+.reviewDiff { font-size: 13px; background: #f3f2ed; border-radius: 10px; padding: 10px 14px; margin-block: 12px }
+.reviewDiff p { margin-top: 4px }
+.gateDiff { justify-content: flex-start; gap: 36px; padding: 10px 0 14px; margin-bottom: 13px }
+.gateDiff b { display: block; color: var(--ink); font-size: 19px; letter-spacing: -.03em }
+.gateDiff span:last-child b { color: #166044 }
+.gateDiff span[aria-hidden] { font-size: 26px }
+.reviewSend { position: relative; margin-top: 15px; display: flex; justify-content: flex-end }
+.reviewSend button:hover { background: #ffdb3f }
+.reviewSend button:active { transform: scale(.95) }
+.reviewSend span { color: #185d3d; background: #e9f5ed }
+.reviewSend svg { position: absolute; right: 19px; top: 20px; opacity: 0; pointer-events: none; filter: drop-shadow(0 1px 2px #0003) }
+@media (max-width: 1100px) {
+  [data-review-demo] .split { width: 92%; grid-template-columns: 44% 51%; gap: 5% }
+  [data-review-demo] h2.promise { font-size: 4.38vw }
+}
+@media (max-width: 900px) {
+  [data-review-demo] .split { width: min(92%,560px); display: flex; flex-direction: column; gap: 18px; padding-block: 52px }
+  [data-review-demo] .intro { text-align: left; max-width: none; width: 100%; display: contents }
+  [data-review-demo] h2.promise { width: 100%; font-size: min(9.7vw,56px) }
+  [data-review-demo] .lead { margin: 4px 0 0; max-width: none; width: 100%; text-wrap: pretty }
+  [data-review-demo] .proofLinks { order: 1; margin: 0 }
+  .reviewStage { width: 100%; align-items: start }
+  .reviewSteps { display: flex; justify-content: space-between; width: 100% }
+  .reviewSteps button { font-size: 14px; gap: 6px; min-height: 44px }
+  .reviewSteps b { width: 25px; font-size: 13px }
+  .reviewSteps button + button b::before, .reviewSteps button span:first-of-type { display: none }
+  .reviewSteps button span:last-child { display: inline }
+}
+@media (max-width: 510px) {
+  #reviewChat { padding: 0 12px 14px; border-radius: 18px }
+  .reviewBar { font-size: 15px; gap: 5px }
+  .reviewBar button, .reviewBar span { font-size: 13px }
+  .reviewThread { font-size: 15.5px; gap: 12px }
+  .reviewThread .erin, .reviewThread .agent { padding: 10px 14px; max-width: 93% }
+  .reviewPaper { padding: 0 12px 13px }
+  .reviewHead { margin-inline: -12px; padding: 12px; gap: 8px; font-size: 12px }
+  .reviewHead .letter-art { width: 35px }
+  .reviewHead h3 { font-size: 18px }
+  .reviewHead small { padding-inline: 6px; font-size: 11px }
+  .reviewDiff { padding: 9px; margin-block: 9px }
+  .reviewLine { padding-block: 8px }
+  .reviewTotal { padding-block: 9px }
+  .reviewFoot { padding-top: 9px; font-size: 12px }
+  .reviewFoot div { margin-top: 8px; flex-wrap: wrap; gap: 6px }
+  .reviewFoot span { flex: auto; font-size: 13px; padding-inline: 9px }
+  .reviewSend :is(button,span) { width: 100% }
+  .reviewSend svg { right: 31% }
+  .gateDiff { justify-content: space-between; gap: 5px; font-size: 12px }
+  .gateDiff b { font-size: 17px }
+}
+/* Only enhanced pages clip the transcript. Without JS it stays readable. */
+[data-review-demo]:has(.reviewSteps:not([hidden])) .reviewStage { height: clamp(510px,86svh,790px) }
