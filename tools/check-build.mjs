@@ -72,6 +72,17 @@ try {
   assert.ok(tools.find(t => t.name === "ask_sender").inputSchema.properties.requestId);
   for (const name of ["propose_document", "send_document"])
     assert.ok(tools.find(t => t.name === name).inputSchema.properties.rev);
+  // The submission portal checks every ChatGPT attachment descriptor in tools/list.
+  assert.deepEqual(tools.find(t => t.name === "upload_form")._meta["openai/fileParams"], ["file"]);
+  for (const tool of tools) {
+    for (const param of tool._meta?.["openai/fileParams"] ?? []) {
+      const file = tool.inputSchema.properties[param];
+      assert.equal(file.type, "object");
+      assert.deepEqual([...file.required].sort(), ["download_url", "file_id"]);
+      for (const key of ["download_url", "file_id", "file_name", "mime_type"])
+        assert.equal(file.properties[key]?.type, "string", tool.name + "." + param + "." + key);
+    }
+  }
   const uri = tools.find(t => t.name === "leave_notes")._meta.ui.resourceUri;
   const { contents } = await mcp("resources/read", { uri });
   assert.match(contents[0].text, /floatNotes/);
