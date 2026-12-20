@@ -70,7 +70,7 @@ function tryChoices(connector: boolean) {
     : 'For a recipient’s choices, call `try_answers` on the reader connector.';
 }
 
-const askApproval = `Before calling \`ask_sender\`, show the exact text and any proposed change. Explain that anyone with the agreement link can read the question and reply. Wait for the reader’s explicit approval to share that content. Keep private notes and the notes link out of the message. When supported, generate a unique requestId for each approved ask and reuse it on retries. Otherwise check yourPersonAsked before repeating a request. For a private request, the reader can choose **Request a change** on the agreement.`;
+const askApproval = `Let the reader edit and approve on the card. Never duplicate a card send. Without a card, wait for explicit approval. Before calling \`ask_sender\`, show the exact text and any proposed change. Explain that anyone with the agreement link can read the question and reply. Wait for the reader’s explicit approval to share that content. Keep private notes and the notes link out of the message. Reuse request.send from the reviewed draft, including its baseRevision and requestId. For a standalone question use a unique requestId per approved ask when supported and reuse it on retries. Otherwise check yourPersonAsked before repeating a request. For a private request, the reader can choose **Request a change** on the agreement.`;
 
 const selfSign = (publicUrl: string) => `## Sign a PDF the user received
 
@@ -368,14 +368,14 @@ A voice agent that takes remote MCP servers can use this connector as it is. For
 
 ### When your person wants something different
 
-On the same connection, call \`write_out_change\` with the link, the reader’s request in their words (\`text\`), and \`wanted\` containing \`agreement.document\` with the change made. You can omit \`from\`, \`to\`, \`signers\` and \`currency\`. These stay as they are.
+For a question or price inquiry use the link and exact message only. For an exact edit call \`write_out_change\` with the link, the reader’s request in their words (\`text\`), and \`wanted\` containing \`agreement.document\` with the change made. You can omit \`from\`, \`to\`, \`signers\` and \`currency\`. These stay as they are.
 
 - If the change only makes choices the sender already allows (an optional line on or off, one line of a group, a quantity in range, an answer to a question), you get a link that opens the agreement with those choices made. There is nothing to ask.
 - Otherwise you get what would change and a \`change\`. Tell your person in a few words what the ask says.
 
 ${askApproval}
 
-After approval, pass the agreement link, \`text\` and the returned \`change\` to \`ask_sender\`. For a question alone, omit \`change\`. Asking leaves the agreement unchanged. The sender can reply or issue a new revision. Check \`yourPersonAsked\` for replies on the next read.
+Only in a text-only host after approval, pass the agreement link, \`text\` and the returned \`change\` to \`ask_sender\`. For a question alone, omit \`change\`. Asking leaves the agreement unchanged. The sender can reply or issue a new revision. Check \`yourPersonAsked\` for replies on the next read.
 
 ## After signing
 
@@ -419,7 +419,7 @@ Flag only what the reader might miss, especially where a term conflicts with inf
 
 ${tryChoices(connector)} Pass the link and all current answers. Use \`privateLink\` when available to keep the notes with the preview.
 
-Use \`write_out_change\` to prepare a requested edit. ${askApproval}
+Use \`write_out_change\` to prepare an edit or question. For a price inquiry omit \`wanted\`. Never assume a price. ${askApproval}
 
 ${connector ? selfSign(publicUrl) + "\n\n" : ""}## Write the document
 
