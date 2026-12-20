@@ -1501,15 +1501,15 @@ test("the connector: an assistant reads and proposes over MCP, and sends only on
   const listed0 = (await rpc("tools/list")).body.result.tools;
   meetsDirectoryRules(listed0);
   // A question is separate from sending a document. Only the card gets signing controls.
-  assert.deepEqual(listed0.filter((t: any) => t._meta?.ui?.visibility?.includes("app")).map((t: any) => t.name), ["preview_draft", "card_send_form", "card_form_status", "card_start_signing", "card_send_code", "card_sign"]);
-  assert.deepEqual(listed0.filter((t: any) => !t._meta?.ui?.visibility && /send|sign/.test(t.name)).map((t: any) => t.name), ["send_document", "ask_sender"]);
+  assert.deepEqual(listed0.filter((t: any) => t._meta?.ui?.visibility?.includes("app")).map((t: any) => t.name), ["preview_draft", "card_send_form", "card_form_status", "ask_sender", "card_start_signing", "card_send_code", "card_sign"]);
+  assert.deepEqual(listed0.filter((t: any) => (!t._meta?.ui?.visibility || t._meta.ui.visibility.includes("model")) && /send|sign/.test(t.name)).map((t: any) => t.name), ["send_document", "ask_sender"]);
   const payment = listed0.find((entry: any) => entry.name === "record_payment");
   assert.match(payment.title, /Record a payment or refund.*outside YesDoc/i);
   assert.match(payment.description, /No money moves/);
   for (const entry of listed0)
     assert.match(
       entry._meta?.ui?.resourceUri ?? "none",
-      ["start_draft", "edit_draft", "read_draft", "add_from_words", "upload_form", "set_places", "check_document", "propose_document", "propose_revision"].includes(entry.name) ? /^ui:\/\/yesdoc\/preview-[0-9a-f]{10}\.html$/ : ["get_document", "read_agreement", "try_answers", "leave_notes"].includes(entry.name) ? /^ui:\/\/yesdoc\/agreement-[0-9a-f]{10}\.html$/ : /^none$/,
+      ["start_draft", "edit_draft", "read_draft", "add_from_words", "upload_form", "set_places", "check_document", "propose_document", "propose_revision"].includes(entry.name) ? /^ui:\/\/yesdoc\/preview-[0-9a-f]{10}\.html$/ : ["get_document", "read_agreement", "try_answers", "leave_notes", "write_out_change"].includes(entry.name) ? /^ui:\/\/yesdoc\/agreement-[0-9a-f]{10}\.html$/ : /^none$/,
       entry.name,
     );
   // The address carries a mark of the page, so a chat fetches a changed page again; older addresses still answer.

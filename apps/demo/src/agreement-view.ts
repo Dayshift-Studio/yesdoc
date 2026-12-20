@@ -17,6 +17,7 @@
 // Everything the sender wrote is set as text, never as markup.
 
 import { createHash } from "node:crypto";
+import { REQUEST_SCRIPT, REQUEST_STYLE } from "./request-card.ts";
 import { CARD_ART, CARD_STYLE, LETTER_SCRIPT } from "./document-card.ts";
 
 import { money, refundSays, type Answers, type BrandLook, type Doc, type Problem, type ShownDoc } from "@yesdoc/core";
@@ -1432,6 +1433,7 @@ const SCRIPT = `
     if (window.openai && typeof window.openai.openExternal === "function") window.openai.openExternal({ href: url });
     else request("ui/open-link", { url: url });
   }
+  ${REQUEST_SCRIPT}
   function unavailable() {
     if (view) return;
     root.textContent = "";
@@ -1443,6 +1445,8 @@ const SCRIPT = `
   function result(params) {
     var data = params && params.structuredContent;
     if (params && params.isError) return unavailable();
+    if (data && data.request) return showRequest(data.request);
+    if (activeRequest) return;
     // A host may deliver a new preview while a signature is being drawn.
     // Keep the frozen version pinned, or discard its credentials on a switch.
     if (signing && data && data.view) {
@@ -1480,7 +1484,7 @@ const SCRIPT = `
     if (!message || message.jsonrpc !== "2.0") return;
     if (message.method === "ui/notifications/tool-result") result(message.params);
     else if (message.method === "ui/notifications/host-context-changed") context(message.params);
-    else if (message.method === "ui/resource-teardown" && message.id !== undefined) post({ jsonrpc: "2.0", id: message.id, result: {} });
+    else if (message.method === "ui/resource-teardown") { stopRequest(); if (message.id !== undefined) post({ jsonrpc: "2.0", id: message.id, result: {} }); }
     else if (message.method === "ping" && message.id !== undefined) post({ jsonrpc: "2.0", id: message.id, result: {} });
     else if (message.id !== undefined && message.method === undefined && pending[message.id]) {
       var done = pending[message.id];
@@ -1491,12 +1495,15 @@ const SCRIPT = `
   if (typeof ResizeObserver === "function") new ResizeObserver(size).observe(document.documentElement);
   var given = window.openai && window.openai.toolOutput;
   keep(window.openai && window.openai.toolResponseMetadata);
-  if (given && given.view) draw(given.view);
+  if (given && given.request) showRequest(given.request);
+  else if (given && given.view) draw(given.view);
   else if (given && (given.code || given.ok === false)) unavailable();
   window.addEventListener("openai:set_globals", function () {
     var now = window.openai && window.openai.toolOutput;
     var had = pass;
     keep(window.openai && window.openai.toolResponseMetadata);
+    if (now && now.request) return showRequest(now.request);
+    if (activeRequest) return;
     if (now && now.view && (!view || (!had && pass))) draw(now.view);
     else if (now && (now.code || now.ok === false)) unavailable();
   });
@@ -1517,7 +1524,7 @@ export function agreementCardHTML(extraScript = "", extraStyle = "") {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>YesDoc agreement</title>
-<style>${CARD_STYLE}${STYLE}${extraStyle}</style>
+<style>${CARD_STYLE}${STYLE}${REQUEST_STYLE}${extraStyle}</style>
 </head>
 <body>
 ${CARD_ART}

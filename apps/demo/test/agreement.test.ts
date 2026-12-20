@@ -766,6 +766,72 @@ test(`the person signs in the card, with a pass the model is never given and a c
   assert.deepEqual(record.entries.find((e: any) => e.kind === "signed").by, { side: "signer", via: "card" });
 });
 
+test("Erin requests a price, sees Meridian’s reply automatically and can review a later revision", async t => {
+  let chromium;
+  try {
+    const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
+    ({ chromium } = found.default ?? found);
+  } catch { return t.skip("no browser here"); }
+  const { send, tool: sender, rpc, base, service } = await start(t, "/mcp", "page", "erin@example.org");
+  const input: DocInput = {
+    yesdoc:1, title:"Cedar fence installation", currency:"CAD", date:"2026-12-01",
+    from:{name:"Meridian Fence Systems",email:"meridian@example.org"},to:{name:"Erin Lee"},
+    signers:[{id:"erin",name:"Erin Lee",email:"erin@example.org"}],
+    parts:[{kind:"lines",id:"work",items:[
+      {id:"fence",text:"80 feet of cedar fencing",qty:1,unitCents:460000},
+      {id:"gate",text:"36-inch gate",qty:1,unitCents:35000},
+    ]}],
+  };
+  const id = await send(input);
+  const link = base + "/d/" + id;
+  const call = async (name:string,args:unknown) => (await rpc("tools/call",{name,arguments:args},true)).result;
+  const draft = await call("write_out_change",{link,about:"gate",text:"Could you quote a 48-inch gate instead of the 36-inch gate?"});
+  assert.equal(draft.structuredContent.request.send.change,undefined);
+  assert.equal(draft.structuredContent.request.current,"36-inch gate");
+  assert.equal((await service.state(id)).asks.length,0);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({viewport:{width:620,height:790}});
+  page.setDefaultTimeout(5000);
+  const calls:string[] = [];
+  await page.exposeFunction("bridge",async (name:string,args:any) => {
+    calls.push(name);
+    return call(name,args);
+  });
+  await page.clock.install();
+  await page.evaluate((toolOutput:unknown) => {
+    const host = window as any;
+    host.openai = {toolOutput,callTool:host.bridge};
+  },draft.structuredContent);
+  await page.setContent(AGREEMENT_HTML);
+  await page.getByRole("button",{name:"Approve & send"}).click();
+  await page.getByText(/Sent to Meridian/).waitFor();
+  assert.deepEqual(calls,["ask_sender"]);
+  const reply = "A 48-inch gate adds $100. I’ll update the quote.";
+  assert.ok(!(await sender("answer_ask",{documentId:id,ask:1,reply})).isError);
+  await page.waitForTimeout(120);
+  await page.clock.fastForward(16000);
+  await page.getByText(reply).waitFor();
+  assert.deepEqual(calls,["ask_sender","read_agreement"]);
+  await page.getByText("The agreement is unchanged.").waitFor();
+  const revised = structuredClone(input);
+  const work = revised.parts[0]!;
+  assert.equal(work.kind,"lines");
+  work.items[1] = {id:"gate",text:"48-inch gate",qty:1,unitCents:45000};
+  await service.revise(id,revised,"Wider gate as requested.");
+  const stale = await call("ask_sender",{...draft.structuredContent.request.send,requestId:"another-request"});
+  assert.ok(stale.isError);
+  assert.equal((await service.state(id)).asks.length,1);
+  await page.clock.fastForward(31000);
+  await page.getByText("Original",{exact:true}).waitFor();
+  assert.deepEqual(calls,["ask_sender","read_agreement","read_agreement"]);
+  await page.getByRole("button",{name:"Review revision 2"}).click();
+  await page.getByText("48-inch gate",{exact:true}).waitFor();
+  assert.match(await page.locator("body").innerText(), /5,050/);
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("openai:set_globals")));
+  assert.equal(await page.getByRole("button",{name:"Approve & send"}).count(),0);
+});
+
 test("Erin pastes just a link, drafts a wider gate, reopens the approved revision and signs on YesDoc", async t => {
   let chromium;
   try {
@@ -853,14 +919,46 @@ test("Erin pastes just a link, drafts a wider gate, reopens the approved revisio
   assert.ok(proposal.change);
   assert.equal((await service.state(id)).asks.length, 0);
   assert.equal(mailer.sent.length, before);
-  // Simulate explicit approval of the displayed draft and a lost response.
-  const approved = { link, text, change: proposal.change, requestId: "erin-gate-1" };
-  assert.equal((await reader("ask_sender", approved)).sent, true);
-  assert.equal((await reader("ask_sender", approved)).replayed, true);
+  // Use the actual widget and connector for both sides. Only the ChatGPT
+  // bridge is simulated. Lose the first receipt after the server commits.
+  assert.equal(tools.find((e: any) => e.name === "write_out_change")._meta["openai/outputTemplate"], read._meta["openai/outputTemplate"]);
+  const writes: any[] = [];
+  await page.exposeFunction("bridge", async (name: string, args: any) => {
+    const result = (await rpc("tools/call", { name, arguments: args }, true)).result;
+    if (name === "ask_sender") {
+      writes.push(args);
+      if (writes.length === 1) throw Error("Lost receipt");
+    }
+    return result;
+  });
+  await page.goto("about:blank");
+  await page.evaluate((toolOutput: unknown) => {
+    const host = window as any;
+    host.openai = {toolOutput, callTool:host.bridge, openExternal:host.openPage};
+  }, proposal);
+  await page.setContent(html);
+  await page.getByRole("heading", { name: "Change request" }).waitFor();
+  await page.getByText("36-inch gate with latch",{exact:true}).waitFor();
+  await page.getByText("48-inch gate with latch",{exact:true}).waitFor();
+  await page.getByText(/Anyone with the agreement link/).waitFor();
+  assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+  await page.getByRole("button", { name:"Edit message" }).click();
+  const edited = "Could we get the 48-inch gate for the same price?";
+  await page.getByRole("textbox").fill(edited);
+  await page.getByRole("button", { name:"Review request" }).click();
+  assert.equal(writes.length,0);
+  await page.getByRole("button", { name:"Approve & send" }).click();
+  await page.getByRole("button", { name:"Retry send" }).click();
+  await page.getByText(/Sent to Meridian/).waitFor();
+  assert.equal(writes.length,2);
+  assert.deepEqual(writes[0],writes[1]);
+  assert.equal(writes[0].text,edited);
+  assert.equal(writes[0].link,link);
   assert.equal((await service.state(id)).asks.length, 1);
+  await page.getByRole("button",{name:"Check for updates"}).click();
+  await page.getByText("Still waiting for a reply.").waitFor();
   const pending = await reader("read_agreement", { link });
-  await show(pending);
-  await page.getByText(/Waiting for a reply/).waitFor();
+  assert.equal(pending.view.review.waiting, 1);
   await page.getByText("36-inch gate with latch").waitFor();
   assert.equal((await sender("answer_ask", { documentId: id, ask: 1, makeTheChange: true })).structuredContent.did, "revised");
   const revised = await reader("read_agreement", { link });
@@ -868,7 +966,8 @@ test("Erin pastes just a link, drafts a wider gate, reopens the approved revisio
   assert.equal(revised.agreement.asItStarts.totalCents, 460000);
   assert.equal(revised.yourPersonAsked[0].answer.madeInRevision, 2);
   await page.setViewportSize({ width: 720, height: 860 });
-  await show(revised);
+  await page.getByRole("button",{name:"Check for updates"}).click();
+  await page.getByRole("button",{name:"Review revision 2"}).click();
   await page.getByText(/Revision 2/).waitFor();
   await page.getByText("48-inch gate with latch", { exact: true }).waitFor();
   assert.match(await page.locator(".revision").innerText(), /36-inch.*48-inch/);
