@@ -5,7 +5,7 @@ import { appendLog, maskEmail, YesdocError, type Doc, type Mailer, type Store } 
 
 type Signer = Doc["signers"][number];
 export type RequestFields = { signer: string; rev: number; text: string; about: string; wanted: string; withdraw: number };
-type ProofFields = RequestFields | { slot: string; answer: "confirmed" | "reschedule"; time: string };
+type ProofFields = RequestFields | { term: string; summary: string; head: string } | { slot: string; answer: "confirmed" | "reschedule"; time: string };
 const hour = 3600_000;
 
 export function requestProof(options: {
@@ -43,11 +43,11 @@ export function requestProof(options: {
     });
     if (!options.demo && links) {
       try {
-        const action = "slot" in fields
+        const action = "term" in fields ? `confirm “${fields.summary}”` : "slot" in fields
           ? (fields.answer === "confirmed" ? "confirm the time " : "request another time instead of ") + fields.time
           : fields.withdraw ? "withdraw a change request" : "request a change";
         await links.mailer.send({
-          from: links.from, to: signer.email, subject: "slot" in fields ? "Your YesDoc time verification code" : "Your YesDoc change request code",
+          from: links.from, to: signer.email, subject: "term" in fields ? "Your YesDoc term verification code" : "slot" in fields ? "Your YesDoc time verification code" : "Your YesDoc change request code",
           text: [
             `Enter this code to ${action} on “${doc.title}”.`,
             "", `    ${code}`, "", "It expires in 10 minutes. It cannot sign an agreement.",

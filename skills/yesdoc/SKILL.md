@@ -119,6 +119,8 @@ For six months of website care at $500 CAD per month with no tax, YesDoc calcula
 
 The same link shows all six months. Record only money actually received or refunded against each step. Dates alone never mark a month paid. This example has no automatic charges or renewal.
 
+After signing, use `read_agreement` for the signer or `get_document` for the sender. Check the current `term` for dates and pending requests. To give notice, renew or end early, show the matching action summary and `reviewUrl`. The person confirms in YesDoc. Never collect verification codes in chat. Read again for the result. An ordinary question does not give notice. An extension or early end by agreement needs both parties. These actions leave the signed PDF and payment schedule intact.
+
 When the business asks to record a payment or refund against a signed schedule, call `get_document`. Confirm the signed schedule step, amount, currency, method and date with the business. The client can see the entry and may receive an email. After explicit approval, call `record_payment` once with that `paymentRevision` and the approved `amountCents`. For a refund already paid back, include `refund: true`. If the result is unclear, check the entries with the business. Never retry automatically.
 
 ### Ask a signer to confirm a time

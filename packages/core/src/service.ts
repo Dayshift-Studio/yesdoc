@@ -98,6 +98,7 @@ import { recordOf, type AgreementRecord } from "./record.ts";
 import { changes, check, hasUnseen, unhide, checkAnswers, type Answers, type Change, type Doc, type Problem } from "@yesdoc/schema";
 
 import { money, PickError, type Draft } from "./model.ts";
+import { termReviews, type TermEvent, type TermSide } from "./term-actions.ts";
 import { methodSays, obligations, PAYMENT_METHODS, stepRefundLimits, type Obligations, type PaymentMethod, type StepPayment } from "./obligations.ts";
 import { answersOf, draftToDoc, freezeDoc, previewDoc, type FrozenDoc, type ShownDoc } from "./parts.ts";
 import { pdfLook } from "./brand.ts";
@@ -243,6 +244,7 @@ export type DocState = {
   /** Every change the reader asked for, answered or not. */
   asks: Ask[];
   /** Steps of the schedule the business marked done, by step id. */
+  termEvents?: TermEvent[];
   done: Record<string, { at: string; note?: string }>;
   /** Money on steps of the schedule, and money given back, oldest first. */
   stepPayments: StepPayment[];
@@ -694,7 +696,20 @@ export class SigningService {
     return { frozen, due };
   }
 
-  private async scheduleFor(state: DocState, signed?: FrozenDoc): Promise<Obligations | undefined> {
+  async confirmTerm(docId: string, side: TermSide, token: string, head: string) {
+    const state = await this.state(docId);
+    const now = this.now();
+    const term = (await this.scheduleFor(state, undefined, now))?.term;
+    const offer = term && state.signed && termReviews(docId, state.signed.n, term, side).find(o => o.token === token);
+    if (!offer || !term || !state.signed || state.head.hash !== head)
+      throw new YesdocError("term_changed", "The agreement or date changed. Review the term again.");
+    const { action, intent, ends, summary } = offer;
+    const event: TermEvent = { key: term.key, version: state.signed.n, at: now.toISOString(), side, action, intent, ends, summary };
+    await this.append(state, "term.action", { event }, now);
+    return event;
+  }
+
+  private async scheduleFor(state: DocState, signed?: FrozenDoc, now = this.now()): Promise<Obligations | undefined> {
     const { docId } = state;
     if (!state.signed) return undefined;
     if (signed && !signed.parts.some(part => part.kind === "schedule" || part.kind === "term")) return undefined;
@@ -707,7 +722,10 @@ export class SigningService {
     return obligations(doc, answersOf(doc, frozen), {
       totalCents: frozen.totalCents,
       signedOn: first.slice(0, 10),
-      today: this.now().toISOString().slice(0, 10),
+      today: now.toISOString().slice(0, 10),
+      termEvents: state.termEvents,
+      version: state.signed.n,
+      canAct: state.status === "signed" && !state.change && !!doc.signers[0]?.email,
       paidCents: state.paidCents,
       payments: state.stepPayments,
       stepPaymentCount: frozen.change?.stepPaymentCount,
@@ -854,7 +872,9 @@ export class SigningService {
    * are not marked: recording the payment settles them. */
   async markStep(docId: string, stepId: string, note?: string): Promise<void> {
     const state = await this.state(docId);
-    const step = (await this.obligations(docId))?.steps.find((one) => one.id === stepId);
+    const due = await this.scheduleFor(state);
+    const step = due?.steps.find((one) => one.id === stepId);
+    if (step && step.part === due?.term?.id) throw new YesdocError("term_step", "Review the term to give notice or request a change.");
     if (!step) throw new YesdocError("not_found", `The signed document has no step "${stepId}".`);
     if (step.cents !== undefined) throw new YesdocError("is_payment", "This step is a payment. Record the payment on it and it is settled.");
     if (step.status === "done") throw new YesdocError("step_done", "That step is already marked done.");
@@ -1894,6 +1914,9 @@ export function fold(docId: string, lines: LogLine[]): DocState {
         rules[i < 0 ? rules.length : i] = rule;
         break;
       }
+      case "term.action":
+        (state.termEvents ??= []).push(d.event as TermEvent);
+        break;
       case "step.done":
         state.done[d.step as string] = { at: line.at, ...(d.note ? { note: d.note as string } : {}) };
         break;

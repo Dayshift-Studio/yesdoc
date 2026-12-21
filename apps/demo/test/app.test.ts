@@ -842,7 +842,7 @@ test("after signing, the business proposes a change and the signer signs it on t
   assert.match(await (await get(`/business/d/${docId}`, "business")).text(), /Change order 2 signed as &quot;Sam Rivera&quot;/);
 });
 
-async function signedRepair(t: Parameters<typeof start>[0], options: { schedule?: boolean; second?: boolean; counter?: boolean; unpriced?: boolean } = {}) {
+async function signedRepair(t: Parameters<typeof start>[0], options: { renewing?: boolean; schedule?: boolean; second?: boolean; counter?: boolean; unpriced?: boolean } = {}) {
   const ctx = await start(t);
   await ctx.signIn();
   const job = sampleDoc("2026-12-01");
@@ -857,6 +857,7 @@ async function signedRepair(t: Parameters<typeof start>[0], options: { schedule?
     delete job.tax;
     job.parts = [{ kind: "text", id: "scope", text: "Repairs invoiced separately." }];
   }
+  if (options.renewing !== undefined) job.parts.push({ kind: "term", id: "duration", months: 6, renews: options.renewing, ...(options.renewing ? { noticeDays: 30 } : {}) });
   if (options.schedule) job.parts.push({ kind: "schedule", id: "terms", steps: [
     { id: "deposit", text: "Deposit", percent: 2500, due: { afterSigning: 0 } },
     { id: "rest", text: "Balance", rest: true, due: { afterSigning: 14 } },
@@ -1748,6 +1749,7 @@ test("the connector: an assistant reads and proposes over MCP, and sends only on
 
   // The schema comes with a sample that passes the check.
   const about = (await tool("get_schema")).structuredContent;
+  for (const kind of ["schedule", "ladder", "term"]) assert.ok(about.parts[kind]);
   assert.equal(about.schema.title, "yesdoc document");
   let checked = await tool("check_document", { document: about.sample });
   assert.equal(checked.structuredContent.ok, true);
@@ -4486,4 +4488,113 @@ test("a realtor saves and organizes a chat attachment, sends by name and checks 
   const next = (await tool("list_documents", { cursor: page.nextCursor, awaitingSignature: true })).structuredContent;
   assert.equal(next.documents[0].documentId, prior.docId);
   assert.equal(next.nextCursor, undefined);
+});
+
+async function termFixture(t: Parameters<typeof start>[0], renewing: boolean) {
+  const ctx = await signedRepair(t, { renewing, schedule: true });
+  const { get, post, id, path, base } = ctx;
+  const review = async (label: string, as: "business" | "anyone" = "anyone") => {
+    const root = as === "business" ? path : "/d/" + id;
+    const page = await (await get(root, as)).text();
+    const url = new RegExp(`href="(${root}/term/[a-f0-9]+)">${label}<`).exec(page)?.[1];
+    assert.ok(url, label + " missing " + page.slice(-450));
+    const form = await (await get(url, as)).text();
+    const head = /name="head" value="([^"]+)"/.exec(form)?.[1];
+    assert.ok(head);
+    const submit = (fields = {}) => post(url, { head, ...fields }, as);
+    return { url, submit, form, head };
+  };
+  const read = async () => {
+    const res = await fetch(base + "/mcp/reader", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_agreement", arguments: { link: base + "/d/" + id } } }) });
+    return ((await res.json()) as any).result.structuredContent;
+  };
+  return { ...ctx, review, read };
+}
+
+test("signed term notice requires the signer's code, updates the reader card and preserves payments and sealed version", async t => {
+  const { read, review, service, id, lastCode, mailer, get, path } = await termFixture(t, true);
+  const before = await service.signedTerms(await service.state(id));
+  const notice = await review("Give notice");
+  const first = await read();
+  assert.equal(first.agreement.term.status, "Renews");
+  assert.ok(first.agreement.term.actions.some((a: any) => a.reviewUrl.endsWith(notice.url)));
+  const form = await (await notice.submit()).text();
+  const challenge = /name="challenge" value="([^"]+)"/.exec(form)![1]!;
+  const code = lastCode();
+  assert.equal(mailer.sent.at(-1)?.to, "sam@example.test");
+  assert.equal((await notice.submit({ challenge, code: "wrong" })).status, 400);
+  assert.equal((await service.obligations(id))?.term?.history.length, 0);
+  // This self-hosted fixture has no verified sender mailbox.
+  const receipt = await notice.submit({ challenge, code });
+  assert.match(await receipt.text(), /Let them know directly/);
+  assert.equal((await notice.submit({ challenge, code })).status, 409);
+  const after = await service.signedTerms(await service.state(id));
+  assert.deepEqual(after?.frozen, before?.frozen);
+  assert.deepEqual(after?.due?.steps.filter(s => s.cents), before?.due?.steps.filter(s => s.cents));
+  assert.equal(after?.due?.term?.ends, "2027-05-31");
+  assert.equal(after?.due?.term?.history.length, 1);
+  assert.ok(!after?.due?.steps.some(s => s.text === "Renews" || s.id === "duration.notice"));
+  const fresh = await read();
+  assert.equal(fresh.agreement.term.status, "Ends");
+  assert.doesNotMatch(JSON.stringify(fresh.agreement.term), /sam@example|business\/d/);
+  assert.match(JSON.stringify(fresh.view), /"text":"Ends"/);
+  assert.match(await (await get(path, "business")).text(), /Ends 2027-05-31/);
+  await assert.rejects(service.markStep(id, "duration.ends"), /Review the term/);
+});
+
+test("signed term renewal and early end require the other side, an old action never approves a new request", async t => {
+  const { service, id, review, read, post, lastCode, clock, mailer, base } = await termFixture(t, false);
+  const propose = await review("Request renewal", "business");
+  const fromChat = await fetch(base + "/mcp", { method: "POST", headers: { "Content-Type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_document", arguments: { documentId: id } } }) });
+  const senderActions = ((await fromChat.json()) as any).result.structuredContent.term.actions;
+  assert.ok(senderActions.some((a: any) => a.reviewUrl === base + propose.url));
+  await post(propose.url, { head: propose.head });
+  assert.equal((await service.obligations(id))?.term?.pending, undefined);
+  assert.equal((await propose.submit()).status, 303);
+  assert.equal(mailer.sent.at(-1)?.to, "sam@example.test");
+  assert.match(mailer.sent.at(-1)!.text, /2027-11-30/);
+  const pending = (await service.obligations(id))!.term!;
+  assert.equal(pending.ends, "2027-05-31");
+  assert.deepEqual(pending.offers.sender.map(o => o.action), ["withdraw"]);
+  const stale = await review("Approve renewal");
+  assert.equal((await (await review("Withdraw request", "business")).submit()).status, 303);
+  assert.equal((await stale.submit()).status, 409);
+  assert.equal((await (await review("Request renewal", "business")).submit()).status, 303);
+  const verify = async (label: string) => {
+    const action = await review(label);
+    const form = await (await action.submit()).text();
+    const challenge = /name="challenge" value="([^"]+)"/.exec(form)![1]!;
+    const receipt = await action.submit({ challenge, code: lastCode() });
+    assert.match(await receipt.text(), /Recorded in YesDoc/);
+  };
+  await verify("Approve renewal");
+  assert.equal((await read()).agreement.term.ends, "2027-11-30");
+  await verify("Request early end");
+  assert.equal((await read()).agreement.term.ends, "2027-11-30");
+  assert.equal((await (await review("Approve early end", "business")).submit()).status, 303);
+  clock.t += 86400000;
+  assert.equal((await read()).agreement.term.status, "Ended");
+});
+
+test("the connector keeps a six-month retainer and both extras on a fresh draft and a retry", async t => {
+  const { createSketcher } = await import("../src/sketch.ts");
+  const { base } = await start(t, { sketcher: createSketcher() });
+  const tool = async (name: string, args: unknown) => {
+    const reply = await fetch(base + "/mcp", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
+    const result = ((await reply.json()) as any).result;
+    assert.ok(!result.isError, result.content[0].text);
+    return result.structuredContent;
+  };
+  const { draftId } = await tool("start_draft", { fields: { title: "Retainer", currency: "CAD" } });
+  const said = "Six-month social media retainer, $850/month, optional $300 shoot, extra posts at $60 each. Automatically renews with 30 days’ notice.";
+  for (let i = 0; i < 2; i++) {
+    await tool("add_from_words", { draftId, said });
+    const parts = (await tool("read_draft", { draftId })).document.parts;
+    const items = parts.flatMap((part: any) => part.items ?? []);
+    assert.deepEqual(items.map((item: any) => item.qty * item.unitCents), [510000, 30000, 6000]);
+    assert.equal(parts.find((p: any) => p.kind === "term").months, 6);
+  }
 });

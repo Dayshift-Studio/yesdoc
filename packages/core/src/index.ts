@@ -13,6 +13,7 @@ export * from "./log.ts";
 export * from "./mailer.ts";
 export * from "./model.ts";
 export * from "./obligations.ts";
+export * from "./term-actions.ts";
 export * from "./parts.ts";
 export * from "./pdf.ts";
 export * from "./record.ts";

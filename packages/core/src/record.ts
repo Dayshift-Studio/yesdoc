@@ -187,6 +187,11 @@ export async function recordOf(docId: string, lines: LogLine[], check: LogCheck,
         entries.push({ ...base, n: rule.n, says });
         break;
       }
+      case "term.action": {
+        const event = d.event as import("./term-actions.ts").TermEvent;
+        entries.push({ ...base, n: event.version, says: `${event.side === "sender" ? "Sender" : "Signer"} confirmed “${event.summary}”` });
+        break;
+      }
       case "step.done":
         entries.push({ ...base, says: `Step "${text("step")}" marked done${text("note") ? `: ${text("note")}` : ""}` });
         break;

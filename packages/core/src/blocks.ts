@@ -166,7 +166,7 @@ export const FAMILIES: Family[] = [
         ],
         details: { unit: { type: "choice", instructions: "How often is the price paid?", options: { month: "each month, or a monthly retainer", week: "each week", visit: "each visit, walk, session or lesson", unspecified: "the words don't say" } } },
         look: (values) => ({ look: "offers", offers: [{ id: "price-1", text: `Each ${text(values, "unit") ?? "month"}`, cents: num(values, "rate"), per: text(values, "unit") ?? "month" }] }),
-        parts: (values) => [{ kind: "lines", id: "price", title: "Regular price", items: [line("price-1", `Each ${text(values, "unit") ?? "month"}`, num(values, "rate"), { unit: text(values, "unit") ?? "month" })] }],
+        parts: (values) => [{ kind: "lines", id: "price", title: "Regular price", items: [line("price-1", `Each ${text(values, "unit") ?? "month"}`, num(values, "rate"), { unit: text(values, "unit") ?? "month", qty: text(values, "unit") === "month" ? num(values, "termMonths") ?? 1 : 1 })] }],
       },
       {
         id: "commission",

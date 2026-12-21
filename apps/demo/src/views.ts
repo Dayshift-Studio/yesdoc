@@ -3,7 +3,7 @@ import { schedulePanel } from "./schedule-view.ts";
 // The page bodies. Nothing here decides anything: each function draws what
 // the handlers in app.ts hand it.
 
-import { billingLimits, stepRefundLimits, pendingSignerAsk, byWords, maskEmail, methodSays, money, paidSays, settledStatus, placeKey, readyToSign, stillToSign, type RecordActor, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Mark, type Obligation, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
+import { termReviews, billingLimits, stepRefundLimits, pendingSignerAsk, byWords, maskEmail, methodSays, money, paidSays, settledStatus, placeKey, readyToSign, stillToSign, type RecordActor, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Mark, type Obligation, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
 
 import { SAMPLE_PDF_SHA256, SAMPLE_PDF_URL } from "./sample-proof.ts";
 import { sealFingerprints, type SealCertificates } from "./legal.ts";
@@ -122,6 +122,14 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
       <p class="hint">Switching to e-Transfer? Close the unpaid card checkout first, then record the transfer when it arrives.</p>
       <button class="quiet">Close unpaid checkout</button>
     </form>` : ""}
+    ${due.term && state.signed ? html`<div class="term-current">
+      <h3>Current term</h3>
+      <p><strong>${due.term.status} ${due.term.ends}</strong>${due.term.noticeBy ? ` · Notice by ${due.term.noticeBy}` : ""}</p>
+      ${due.term.pending ? html`<p>${due.term.pending.side === "sender" ? "Sender" : "Signer"} requested ${due.term.pending.intent === "renew" ? `renewal through ${due.term.pending.ends}` : "an early end"}. Waiting for approval.</p>` : ""}
+      <div class="actions">${termReviews(id, state.signed.n, due.term, options.business ? "sender" : "signer").map(option =>
+        html`<a class="button quiet" href="${option.path}">${option.label}</a>`)}</div>
+      ${due.term.history.length ? html`<details><summary>Term history</summary>${due.term.history.map(event => html`<p>${event.at.slice(0, 10)} · ${event.side === "sender" ? "Sender" : "Signer"} confirmed “${event.summary}”</p>`)}</details>` : ""}
+    </div>` : ""}
     ${retainerOverview(due, currency)}
     ${options.business ? "" : html`<details class="due-details"><summary>View schedule details</summary>`}
     <ol class="due-steps">
@@ -136,7 +144,7 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
             <span class="due-text">${step.text}</span>
             <span class="due-when">${step.date && !settled ? html`${step.date} · ` : ""}${standingSays(step, currency, options.from)}</span>
             ${
-              options.business && !settled && step.cents === undefined
+              options.business && step.part !== due.term?.id && !settled && step.cents === undefined
                 ? html`<form class="due-act" method="post" action="/business/d/${id}/step/${step.id}/done">
                     <input name="note" maxlength="200" placeholder="A line for the client (optional)" aria-label="A line for the client (optional)">
                     <button class="quiet">Mark done</button>
@@ -144,7 +152,7 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
                 : ""
             }
             ${
-              options.business && step.status === "done"
+              options.business && step.part !== due.term?.id && step.status === "done"
                 ? html`<form class="due-act" method="post" action="/business/d/${id}/step/${step.id}/reopen"><button class="link">Not done after all</button></form>`
                 : ""
             }
@@ -1139,6 +1147,10 @@ function describe(line: LogLine, currency: string, invoices: DocState["invoices"
       return `The signer asked for a change (ask ${d.r})${d.draft ? ", written out" : ""}: ${d.text}`;
     case "ask.replied":
       return `Replied to ask ${d.r}: ${d.note}`;
+    case "term.action": {
+      const event = d.event as import("@yesdoc/core").TermEvent;
+      return `${event.side === "sender" ? "Sender" : "Signer"} confirmed “${event.summary}”`;
+    }
     case "step.done":
       return `Step "${d.step}" marked done${d.note ? `: ${d.note}` : ""}`;
     case "step.reopened":
@@ -2224,7 +2236,7 @@ function settled(frozen: FrozenDoc, changeHref?: string, changes: Change[] = [],
       case "ladder":
         return html`<div class="refunds">${ladderView(part.title, part.rungs, mark)}</div>`;
       case "term":
-        return html`<div class="term-part">${termView(part.title, part.term, mark, part.id)}</div>`;
+        return html`<div class="term-part">${termView((part.title ?? "Term") + " as signed", part.term, mark, part.id)}</div>`;
     }
   })}`;
 }

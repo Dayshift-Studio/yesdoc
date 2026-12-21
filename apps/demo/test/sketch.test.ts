@@ -314,3 +314,23 @@ test("what they said with a number or a date that the draft doesn't hold is said
   const held = { parts: [...draft.parts, { kind: "text", id: "t", text: "Wedding: 14 June 2027 at the Glenbow. Galleries are delivered within 6 weeks." }] };
   assert.deepEqual(notYetIn(said, held as never), []);
 });
+
+test("a monthly retainer keeps the term and each extra's own price", async () => {
+  for (const words of [
+    "Six-month social media retainer at $850/month, optional $300 photo shoot add-on, extra posts at $60 each.",
+    "Social media retainer for six months at $850 a month, $300 optional add-on, $60 per extra post.",
+    "Social media retainer for 6 months at $850 monthly, optional photos for $300, $60 extra posts.",
+  ]) {
+    const sketch = await createSketcher().read(words + " Renews automatically unless either side gives 30 days’ notice.");
+    assert.equal(sketch.to, undefined);
+    const parts = seedMoves(sketch).flatMap(move => move.op === "add_part" ? [move.part as any] : []);
+    assert.deepEqual(parts.find(p => p.kind === "term"), { kind: "term", id: "when", title: "Term", months: 6, renews: true, noticeDays: 30 });
+    const lines = parts.flatMap(p => p.items ?? []);
+    assert.deepEqual(lines.map(l => [l.qty, l.unitCents, l.kind]), [[6, 85000, undefined], [1, 30000, "optional"], [1, 6000, "optional"]], words);
+    assert.equal(parts.filter(p => p.kind === "text" && p.id === "cancel").length, 0);
+  }
+  const unknown = await createSketcher().read("A six-month retainer at $850 per month with optional extra posts.");
+  assert.doesNotMatch(JSON.stringify(seedMoves(unknown)), /"unitCents":0/);
+  const fixed = await createSketcher().read("A six-month retainer at $850 per month. Does not renew.");
+  assert.doesNotMatch(JSON.stringify(seedMoves(fixed)), /"renews":true/);
+});
