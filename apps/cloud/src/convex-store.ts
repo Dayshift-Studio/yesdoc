@@ -279,6 +279,7 @@ export class ConvexStore implements Store {
 
   docIndex(): DocIndex {
     return {
+      resolveHook: (owner, eventId) => this.ask<{ docId: string; ask?: number } | null>("resolveHook", { owner, eventId }),
       founderActivity: (owner, since, until) => this.ask<import("@yesdoc/demo/src/delivery.ts").FounderActivity>("founderActivity", { owner, since, until }),
       delivery: async docId => (await this.ask<Delivery | null>("getDelivery", { docId })) ?? undefined,
       recordDelivery: async (docId, event) => void await this.tell("recordDelivery", { docId, event }),

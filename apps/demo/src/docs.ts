@@ -15,6 +15,7 @@ export class DocCursorError extends Error {
 }
 
 export interface DocIndex {
+  resolveHook?(owner: string, eventId: string): Promise<{ docId: string; ask?: number } | null>;
   /** A bounded owner-only snapshot computed beside the data on hosted installations. */
   founderActivity?(owner: string, since: string, until: string): Promise<import("./delivery.ts").FounderActivity>;
   delivery(docId: string): Promise<Delivery | undefined>;

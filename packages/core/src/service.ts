@@ -431,10 +431,11 @@ export class SigningService {
 
   /** The business sends a new revision before signing. A version frozen
    * from the old revision is thrown away: the signer starts again. */
-  async revise(docId: string, input: DocInput | DraftInput, note: string, answering?: number, expectedRev?: number, proposalId?: string): Promise<{ rev: number }> {
+  async revise(docId: string, input: DocInput | DraftInput, note: string, answering?: number, expectedRev?: number, proposalId?: string, reviewedHead?: string): Promise<{ rev: number }> {
     if (typeof note !== "string" || !unhide(note).trim())
       throw new YesdocError("note_needed", "Say in a line what changed, so the signer knows why there is a new revision.");
     const state = await this.state(docId);
+    checkReview(state, reviewedHead);
     checkBaseRevision(state, expectedRev);
     if (state.status === "signed")
       throw new YesdocError("signed", "This document is signed. A change after signing is a change order: propose one instead.");
@@ -456,10 +457,11 @@ export class SigningService {
 
   /** The business proposes a change to a signed document. The signed
    * version stands until the signer signs the change. */
-  async proposeChange(docId: string, input: DocInput | DraftInput, note: string, answering?: number, expectedRev?: number, proposalId?: string): Promise<{ k: number; rev: number }> {
+  async proposeChange(docId: string, input: DocInput | DraftInput, note: string, answering?: number, expectedRev?: number, proposalId?: string, reviewedHead?: string): Promise<{ k: number; rev: number }> {
     if (typeof note !== "string" || !unhide(note).trim())
       throw new YesdocError("note_needed", "Say in a line what the change is for, so the signer knows why they are asked to sign again.");
     const state = await this.state(docId);
+    checkReview(state, reviewedHead);
     checkBaseRevision(state, expectedRev);
     if (!state.signed) throw new YesdocError("not_signed", "This document is not signed yet. Revise it instead.");
     if (state.change) throw new YesdocError("change_open", `Change order ${state.change.k} is still waiting. Revise it or withdraw it first.`);
@@ -593,16 +595,17 @@ export class SigningService {
 
   /** The business makes the change the reader asked for, as they asked
    * for it: a revision before signing, a change order after. */
-  async acceptAsk(docId: string, r: number, note?: string): Promise<{ rev: number; k?: number }> {
+  async acceptAsk(docId: string, r: number, note?: string, reviewedHead?: string): Promise<{ rev: number; k?: number }> {
     const { ask, wanted } = await this.asked(docId, r);
     if (ask.answered) throw new YesdocError("ask_answered", `Ask ${r} was already answered.`);
     if (!wanted) throw new YesdocError("ask_words", "This ask is in words only. Revise the document to answer it.");
     const said = oneLine(note) ?? (ask.signerId ? "Updated in response to a signer’s request. Review the changed terms." : `Changed as you asked: ${ask.text.replace(/\s+/g, " ").slice(0, 200)}`);
     const state = await this.state(docId);
+    checkReview(state, reviewedHead);
     checkBaseRevision(state, ask.rev);
-    if (state.status === "signed") return this.proposeChange(docId, wanted, said, r, ask.rev);
+    if (state.status === "signed") return this.proposeChange(docId, wanted, said, r, ask.rev, undefined, reviewedHead);
     if (state.change && !ask.signerId) throw new YesdocError("change_open", `Change order ${state.change.k} is waiting. Revise it instead.`);
-    return this.revise(docId, wanted, said, r, ask.rev);
+    return this.revise(docId, wanted, said, r, ask.rev, undefined, reviewedHead);
   }
 
   /** Record the revision and the requests it closes in one event, even for a manual alternative. */
@@ -627,10 +630,11 @@ export class SigningService {
 
   /** The business answers ask r in words instead of making the change as
    * asked: no, or what it did instead. The reader sees the reply. */
-  async replyToAsk(docId: string, r: number, note: string, how?: "declined"): Promise<void> {
+  async replyToAsk(docId: string, r: number, note: string, how?: "declined", reviewedHead?: string): Promise<void> {
     const reason = oneLine(note);
     if (!reason) throw new YesdocError("note_needed", "Say in a line what you did about it, or why not, so the reader knows where they stand.");
     const state = await this.state(docId);
+    checkReview(state, reviewedHead);
     const ask = state.asks.find((one) => one.r === r);
     if (!ask) throw new YesdocError("not_found", `No ask ${r} on ${docId}`);
     if (ask.answered) throw new YesdocError("ask_answered", `Ask ${r} was already answered.`);
@@ -1777,6 +1781,13 @@ export class SigningService {
 function withActor(data: Record<string, unknown>): Record<string, unknown> {
   const by = actorData(actor());
   return by && data.actor === undefined ? { ...data, actor: by } : data;
+}
+
+// A sender card approves the exact snapshot on screen. Check the same
+// state used by append's atomic compare-and-set, including after async reads.
+function checkReview(state: DocState, expected?: string) {
+  if (expected !== undefined && state.head.hash !== expected)
+    throw new YesdocError("revised", "The agreement changed. Review it again before answering.");
 }
 
 function checkBaseRevision(state: DocState, expected?: number) {

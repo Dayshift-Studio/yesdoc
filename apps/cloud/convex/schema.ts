@@ -47,6 +47,10 @@ export default defineSchema({
   sealReservations: defineTable({ term: v.id("sealTerms"), docId: v.string(), head: v.string(), returned: v.boolean() })
     .index("by_revision", ["docId", "head"]),
 
+  hookDeliveries: defineTable({
+    owner: v.string(), docId: v.string(), route: v.string(), event: v.string(), at: v.string(),
+    ask: v.optional(v.number()), attempt: v.number(), state: v.string(), status: v.optional(v.number()),
+  }),
   hostDocs: defineTable({ docId: v.string(), createdAt: v.string(), owner: v.string(), delivery: v.optional(v.string()) })
     .index("by_doc", ["docId"])
     .index("by_created", ["createdAt"])
