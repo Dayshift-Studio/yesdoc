@@ -51,3 +51,23 @@ test("after signing, the term's notice day and renewal are kept track of like an
   const marked = obligations(doc, { field: { when: "2027-01-15" } }, { totalCents: 90000, signedOn: "2026-12-05", today: "2027-12-01", paidCents: 0, done: { "term.notice": { at: "2027-11-30T10:00:00Z", note: "Renewing" } } });
   assert.equal(marked.next?.id, "term.ends");
 });
+
+test("notice on the deadline stops the current cycle, late notice stops the next one", () => {
+  const at = (today: string) => obligations(doc, { field: { when: "2027-01-15" } }, { totalCents: 90000, signedOn: "2026-12-05", today, paidCents: 0, canAct: true }).term!;
+  const stop = (today: string) => at(today).offers.signer.find(o => o.action === "notice")?.ends;
+  assert.equal(stop("2027-12-15"), "2028-01-14");
+  assert.equal(stop("2027-12-16"), "2029-01-14");
+  assert.equal(at("2030-01-15").ends, "2031-01-14");
+  assert.equal(at("2030-01-15").noticeBy, "2030-12-15");
+});
+
+test("only explicit early notice rights allow either side to end a fixed term on notice", () => {
+  const fixed: Doc = { ...doc, parts: [{ kind: "term", id: "period", months: 6, noticeDays: 30 }] };
+  const at = (today: string, agreement = fixed) => obligations(agreement, {}, { totalCents: 0, paidCents: 0, canAct: true, signedOn: "2028-01-31", today }).term;
+  assert.equal(at("2028-01-31")!.offers.sender.find(o => o.action === "notice")?.ends, "2028-03-01");
+  assert.ok(!at("2028-07-15")!.offers.signer.some(o => o.action === "notice"));
+  assert.equal(at("2028-07-31")!.status, "Ended");
+  assert.equal(at("2028-01-31", { ...fixed, signers: [...fixed.signers, { id: "b", name: "B", email: "b@example.org" }] }), undefined);
+  const monthly: Doc = { ...fixed, parts: [{ kind: "term", id: "period", months: 1, renews: true }] };
+  assert.equal(at("2028-02-29", monthly)!.ends, "2028-03-30");
+});

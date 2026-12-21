@@ -84,7 +84,7 @@ export type ViewPart = Hidden &
   );
 
 /** The view of a document for these answers, from the server's own preview. */
-export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; review?: AgreementView["review"]; notes?: AgreementView["notes"]; problems: Problem[]; link: string; signUrl: string; closed?: string; agent?: string; sign?: AgreementView["sign"]; demoFill?: true; signedBy?: AgreementView["signedBy"]; pdfUrl?: string; previousPdf?: AgreementView["previousPdf"]; look?: BrandLook }): AgreementView {
+export function agreementView(o: { currentTerm?: import("@yesdoc/core").CurrentTerm; doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; review?: AgreementView["review"]; notes?: AgreementView["notes"]; problems: Problem[]; link: string; signUrl: string; closed?: string; agent?: string; sign?: AgreementView["sign"]; demoFill?: true; signedBy?: AgreementView["signedBy"]; pdfUrl?: string; previousPdf?: AgreementView["previousPdf"]; look?: BrandLook }): AgreementView {
   const { doc, shown, answers } = o;
   const cash = (cents: number) => money(cents, doc.currency);
   const drawn = new Map(shown.parts.map((part) => [part.id, part]));
@@ -170,12 +170,17 @@ export function agreementView(o: { doc: Doc; shown: ShownDoc; answers: Answers; 
       }
       case "term": {
         const settled = drawn.get(part.id);
+        const current = o.currentTerm?.id === part.id ? o.currentTerm : undefined;
         const term = settled?.kind === "term" ? settled.term : undefined;
         return {
           kind: "schedule",
           id: part.id,
           title: part.title ?? "Term",
-          steps: term
+          steps: current ? [
+            { text: current.status, due: current.ends },
+            ...(current.noticeBy ? [{ text: "Last day to give notice", due: current.noticeBy }] : []),
+            ...(current.pending ? [{ text: current.pending.intent === "renew" ? `Renewal through ${current.pending.ends} requested` : "Early end requested" }] : []),
+          ] : term
             ? [
                 { text: term.says },
                 ...(term.ends ? [{ text: term.renews ? "Renews" : "Ends", due: term.ends }] : []),

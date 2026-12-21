@@ -75,7 +75,7 @@ const KIND: Question = {
 export const QUESTIONS: Record<string, Question> = { kind: KIND, ...familyQuestions() };
 
 const LABELS: Record<string, string> = { photography: "Photography", renovation: "Renovation", services: "Services", rental: "Rental", lessons: "Lessons", care: "Care", realestate: "Real estate", events: "Events", other: "Agreement" };
-const NUMBER_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, a: 1 };
+const NUMBER_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, a: 1 };
 const n = (word: string) => NUMBER_WORDS[word.toLowerCase()] ?? Number(word);
 const NEVER = /$^/;
 
@@ -86,7 +86,8 @@ export function readByRule(text: string): Record<string, Answer> {
   const first = (family: string, cues: [string, RegExp][]) => sure(cues.find(([, cue]) => cue.test(t))?.[0] ?? FAMILIES.find((one) => one.key === family)!.none.id);
   const negated = (word: string) => new RegExp(`\\bno ${word}|without (a |an )?${word}|not? (a |an )?${word}`).test(t);
   const kind =
-    /photo|video|wedding|shoot|portrait/.test(t) ? "photography"
+    /social media retainer/.test(t) ? "services"
+    : /photo|video|wedding|shoot|portrait/.test(t) ? "photography"
     : /renovat|kitchen|bathroom|roof|deck|landscap|plumb|electric|contractor|repair/.test(t) ? "renovation"
     : /design|website|software|app\b|consult|copywrit|bookkeep|statement of work|sow\b/.test(t) ? "services"
     : /rent|lease|tenant|venue hire|equipment/.test(t) ? "rental"
@@ -169,7 +170,7 @@ export function factsOf(text: string): Facts {
   if (count) values.count = n(count[1]!);
   const range = /from\s+(\$?\d[\d,]*(?:\.\d\d)?k?)\s+(?:to|-|up to)\s+(\$?\d[\d,]*(?:\.\d\d)?k?)/i.exec(t);
   // A rate: "$25 a walk", "$120/hour", "$900 a month".
-  const rateSaid = /(\$\s?\d[\d,]*(?:\.\d\d)?)\s*(?:a|an|per|\/)\s*(hour|hr|day|week|month|walk|visit|session|lesson|class|guest|person|head|room|item)\b/i.exec(t);
+  const rateSaid = /(\$\s?\d[\d,]*(?:\.\d\d)?)\s*(?:a|an|per|\/)\s*(hour|hr|day|week|month|walk|visit|session|lesson|class|guest|person|head|room|item)\b/i.exec(t) ?? /(\$\s?\d[\d,]*(?:\.\d\d)?)\s+(month)ly\b/i.exec(t);
   // A rate for changes ("changes at $95/hr") is not the price of the work.
   const rate = rateSaid && !/chang\w*[^.;]{0,40}$/i.test(t.slice(0, rateSaid.index)) ? rateSaid : null;
   // An extra with its own price ("copywriting is an extra 600", "album for $450 extra"): that amount is not a package's.
@@ -202,6 +203,34 @@ export function factsOf(text: string): Facts {
     if (values.extraPrice === undefined) {
       values.extra = name.toLowerCase();
       values.extraPrice = cents;
+    }
+  }
+  // Capture the amount's position as well as the label. The package reader
+  // must never count an upgrade as a second base price.
+  const cost = String.raw`(?<cost>\$\s?\d[\d,]*(?:\.\d\d)?k?)`;
+  const label = String.raw`(?<label>[a-z][a-z-]*(?:\s+(?!and\b|or\b|plus\b|for\b|at\b|are\b|is\b|costs?\b|add-?on\b)[a-z][a-z-]*){0,3})`;
+  const addOns = [
+    String.raw`\boptional\s+${label}\s+(?:(?:at|for|is|costs?)\s+)?${cost}`,
+    String.raw`\boptional\s+${cost}\s+${label}`,
+    String.raw`${cost}\s+(?:optional\s+)?(?!optional\b)${label}\s+add-?on\b`,
+    String.raw`${cost}\s+(?:optional\s+)?(?<label>add-?on)\b`,
+  ];
+  const extras = [
+    String.raw`\b(?:extra|additional)\s+${label}\s+(?:at|for|are|costs?|is)?\s*${cost}(?:\s+each)?`,
+    String.raw`${cost}\s+(?:(?:per|for each|for|an?)\s+)?(?:extra|additional)\s+${label}`,
+  ];
+  for (const source of [...addOns, ...extras]) {
+    for (const m of t.matchAll(new RegExp(source, "gi"))) {
+      const { cost, label } = m.groups!;
+      const at = m.index! + m[0].indexOf(cost!);
+      const cents = money(cost!);
+      if (!cents || extraAts.has(at) || at === rate?.index) continue;
+      const each = /\b(each|per)\b/i.test(m[0]);
+      const name = extras.includes(source) ? `extra ${label!.toLowerCase()}${each ? " (each)" : ""}` : label!.toLowerCase();
+      extraAts.add(at);
+      extraList.push({ text: name, cents });
+      take("extras", m);
+      if (values.extraPrice === undefined) Object.assign(values, { extra: name, extraPrice: cents });
     }
   }
   if (extraList.length > 1) values.extras = extraList;
@@ -280,12 +309,17 @@ export function factsOf(text: string): Facts {
   // Timing.
   const delivery = take("when", /deliver\w*\s+(?:in|within)\s+(\d{1,3}|two|three|four|five|six)\s*(days?|weeks?)/i.exec(t) ?? /\bin\s+(\d{1,2}|two|three|four|five|six)\s+(weeks?)\b/i.exec(t));
   if (delivery) values.deliveryDays = n(delivery[1]!) * (/week/i.test(delivery[2]!) ? 7 : 1);
-  const term = take("when", /\b(\d{1,2})[- ]months?\s+(?:[a-z-]+\s+){0,2}?(?:term|contract|lease|agreement|listing|retainer|subscription|membership|commitment)|(?:term|lease|contract)\s+(?:of\s+)?(\d{1,2})\s+months/i.exec(t) ?? /\b(one|a|two|three|\d)[- ]years?\s+(?:term|contract|lease|agreement)/i.exec(t));
-  if (term) values.termMonths = term[2] ? Number(term[2]) : /year/i.test(term[0]) ? n(term[1]!) * 12 : Number(term[1]);
-  if (/\b(renews?|renewal|rolls? over|auto-?renew)/i.test(t)) values.renews = "yes";
+  const duration = String.raw`(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)`;
+  const term = take("when",
+    new RegExp(String.raw`\b${duration}[- ]months?\s+(?:[a-z-]+\s+){0,3}?(?:term|contract|lease|agreement|listing|retainer|subscription|membership|commitment)\b`, "i").exec(t)
+    ?? new RegExp(String.raw`\b(?:(?:term|lease|contract|retainer)\s+(?:of\s+)?|for (?:the first )?)${duration}\s+months?\b(?!['’]?\s+notice)`, "i").exec(t)
+    ?? /\b(one|a|two|three|\d)[- ]years?\s+(?:term|contract|lease|agreement)/i.exec(t));
+  if (term && (!/^for /i.test(term[0]) || (rate?.[2]?.toLowerCase() === "month" || /\b(retainer|contract|lease|term|membership|subscription)\b/i.test(t)) &&
+    !/\b(?:warranty|guaranteed?|support)\s*$/i.test(t.slice(0, term.index)))) values.termMonths = n(term[1]!) * (/year/i.test(term[0]) ? 12 : 1);
+  if (/\b(renews?|renewal|rolls? over|auto-?renew)/i.test(t)) values.renews = /\b(?:no|not|never|without|doesn['’]t|won['’]t|non)[ -]+(?:an? |any )?(?:automatic(?:ally)? |auto-?)?renew/i.test(t) ? "no" : "yes";
 
   // Cancelling.
-  const notice = take("cancel", /(?:cancel\w*|notice|resched\w*|end (?:it|the agreement))[^.;]{0,40}?(?<![\d.])(\d{1,3})\s*days?/i.exec(t) ?? /(?<![\d.])(\d{1,3})\s*days?'?\s*(?:notice|before)/i.exec(t));
+  const notice = take("cancel", /(?:cancel\w*|notice|resched\w*|end (?:it|the agreement))[^.;]{0,40}?(?<![\d.])(\d{1,3})\s*days?/i.exec(t) ?? /(?<![\d.])(\d{1,3})\s*days?['’]?\s*(?:written\s+)?(?:notice|before)/i.exec(t));
   const weeksNotice = take("cancel", /\b(\d{1,2}|two|three|four|a)\s*weeks?'?s?\s*notice/i.exec(t));
   const monthNotice = take("cancel", /\b(?:a|one)\s*month'?s?\s*notice/i.exec(t));
   const noticeDays = notice ? Number(notice[1]) : weeksNotice ? n(weeksNotice[1]!) * 7 : monthNotice ? 30 : undefined;
@@ -366,7 +400,7 @@ export function factsOf(text: string): Facts {
   const tax = /(?:\bplus|\+)\s*(GST|HST|PST|QST|VAT|sales tax|tax(?:es)?)\b/i.exec(t);
   if (tax) values.taxSaid = /^(?:sales tax|tax(?:es)?)$/i.test(tax[1]!) ? "tax" : tax[1]!.toUpperCase();
 
-  const STOP = new Set(["the", "a", "an", "my", "our", "their", "his", "her", "this", "that", "them", "him", "it", "each", "every", "per", "up", "half", "full", "two", "three", "four", "one", "all", "free", "financing", "inspection", "delivery", "another", "extra", "additional", "more", "only", "just", "about", "around"]);
+  const STOP = new Set([...Object.keys(NUMBER_WORDS), "the", "a", "an", "my", "our", "their", "his", "her", "this", "that", "them", "him", "it", "each", "every", "per", "up", "half", "full", "two", "three", "four", "one", "all", "free", "financing", "inspection", "delivery", "another", "extra", "additional", "more", "only", "just", "about", "around"]);
   const forWho = /\bfor\s+(?:the\s+(?=[A-Z]))?([A-Za-z][a-z'-]+(?:\s+(?:and|&)\s+[A-Za-z][a-z'-]+)?(?:\s+[A-Z][a-z'-]+)?)/.exec(t);
   const named = forWho && !STOP.has(forWho[1]!.split(/\s+/)[0]!.toLowerCase()) ? forWho[1]!.replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace(/\bAnd\b/g, "and") : undefined;
   const who = named && /^for\s+the\s/i.test(forWho![0]) ? `the ${named}` : named;
@@ -411,6 +445,12 @@ export function sketchFrom(text: string, answers: Record<string, Answer>, read: 
     let answer = answers[family.key];
     if (family.key === "price" && onePrice && (!answer || answer.choice === "tiers" || answer.choice === family.none.id || answer.probability < SETTLE))
       answer = { choice: "quote", probability: Math.max(SETTLE, answer?.choice === "quote" ? answer.probability : 0) };
+    if (family.key === "when" && values.termMonths) answer = { choice: "term", probability: 1 };
+    if (family.key === "price" && values.unit === "month" && values.rate && !values.count) answer = { choice: "recurring", probability: 1 };
+    if (family.key === "extras" && values.extraPrice) answer = { choice: "add-ons", probability: 1 };
+    // The structured term already states the notice right. A second free-text
+    // cancellation clause could turn nonrenewal into an immediate right to exit.
+    if (family.key === "cancel" && values.termMonths && answer?.choice === "notice") continue;
     const block = answer && blockById(answer.choice);
     if (!block || block.family !== family.key) continue;
     const look = block.look(values, context);
@@ -472,7 +512,12 @@ export function seedMoves(sketch: Sketch, dismissed: string[] = []): Move[] {
   const moves: Move[] = [{ op: "set_doc", fields: { title: sketch.title, ...(sketch.to ? { to: { name: sketch.to } } : {}) } }];
   // A ladder counts back from the client's date when the sketch asks for one.
   const context = { kind: sketch.kind, ...(kept.some((section) => section.block === "event-date") ? { dateField: "when" } : {}) };
-  for (const section of kept) for (const part of blockById(section.block)?.parts(sketch.values, context) ?? []) moves.push({ op: "add_part", part });
+  for (const section of kept) {
+    // A retainer add-on without a known price stays in the questions. It
+    // shouldn't look like free work on a priced agreement.
+    if (section.block === "add-ons" && sketch.values.termMonths && sketch.values.extraPrice === undefined) continue;
+    for (const part of blockById(section.block)?.parts(sketch.values, context) ?? []) moves.push({ op: "add_part", part });
+  }
   return moves;
 }
 

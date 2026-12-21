@@ -7,12 +7,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { fileSealKey, memoryMailer, mailCodeSender, SigningService, SqliteStore } from "@yesdoc/core";
+import { verifyPdf } from "@yesdoc/verify";
+import type { Doc } from "@yesdoc/schema";
 import { createApp } from "../src/app.ts";
 import { memoryDocIndex } from "../src/docs.ts";
 import { memoryAccounts } from "../src/accounts.ts";
 import { memoryOAuth } from "../src/oauth.ts";
 
-async function setup(t: TestContext) {
+async function setup(t: TestContext, parts?: Doc["parts"]) {
   const dir = mkdtempSync(join(tmpdir(), "yesdoc-delivery-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const now = () => new Date("2027-05-14T16:02:00Z");
@@ -32,8 +34,8 @@ async function setup(t: TestContext) {
     clientId: "chat", grant: "private", createdAt: now().toISOString(), expiresAt: new Date(now().getTime()+3600000).toISOString() });
   const client = { name: "Jamie Ellis", email: "jamie@example.org", id: "client" };
   const { docId: documentId, rev } = await service.create({
-    yesdoc: 1, title: "Six windows", date: "2027-05-03", from: { name: "Parkview Glass" }, currency: "CAD",
-    signers: [client], to: { name: client.name }, parts: [{ kind: "text", id: "scope", text: "Delivery time to be arranged." }],
+    yesdoc: 1, title: parts ? "Window care" : "Six windows", date: "2027-05-03", from: { name: "Parkview Glass" }, currency: "CAD",
+    signers: [client], to: { name: client.name }, parts: parts ?? [{ kind: "text", id: "scope", text: "Delivery time to be arranged." }],
   });
   await docs.add(documentId, now().toISOString(), business.id);
   const { n } = await service.freeze(documentId, rev);
@@ -54,7 +56,7 @@ async function setup(t: TestContext) {
   const offer = (args = {}) => call("offer_schedule", { ...slot, ...args });
   const post = async (fields: Record<string, string>) => fetch(link + "/schedule", { method: "POST", redirect: "manual",
     headers: { origin: base }, body: new URLSearchParams(fields) });
-  return { base, business, client, service, documentId, link, mailer, enable, offer, call, read, post, code };
+  return { base, business, client, service, documentId, link, mailer, enable, offer, call, read, post, code, n };
 }
 
 test("a matched update asks only the named signer once, on the original agreement", async t => {
@@ -145,4 +147,38 @@ test("a mobile signer can request another time and a withdrawn offer cannot be a
   assert.equal((await post(old)).status, 409);
   assert.equal(mailer.sent.length, count);
   assert.equal((await read())[1].status, "cancelled");
+});
+
+test("a mobile signer gives notice, the owner is notified and the original PDF remains sealed", async t => {
+  const mod = process.env.PLAYWRIGHT_MODULE ?? "playwright";
+  const engine = await import(mod).catch(() => null);
+  if (!engine) return t.skip("Chromium unavailable");
+  const browser = await engine.chromium.launch({ executablePath: process.env.CHROME });
+  t.after(() => browser.close());
+  const { base, call, link, mailer, code, n, business } = await setup(t, [
+    { kind: "lines", id: "pricing", items: [{ id: "base", text: "Monthly work", qty: 6, unit: "month", unitCents: 85000 }] },
+    { kind: "term", id: "duration", months: 6, renews: true, noticeDays: 30 },
+  ]);
+  const pdf = async () => Buffer.from(await (await fetch(`${link}/signed/${n}.pdf`)).arrayBuffer());
+  const original = await pdf();
+  assert.equal((await verifyPdf(original)).status, "intact");
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await page.route("**/*", (r: any) => r.request().url().startsWith(base + "/") ? r.continue() : r.abort());
+  await page.goto(link);
+  await page.getByRole("link", { name: "Give notice" }).click();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const action = page.locator("form:has(button)").first();
+  const address = await action.getAttribute("action");
+  const head = await page.locator("[name=head]").inputValue();
+  const foreign = await fetch(base + address, { method: "POST", headers: { origin: "null", "sec-fetch-site": "same-site" }, body: new URLSearchParams({ head }) });
+  assert.equal(foreign.status, 403);
+  await page.getByRole("button", { name: "Email me a code" }).click();
+  await page.locator("[name=code]").waitFor();
+  await page.locator("[name=code]").fill(code());
+  await page.getByRole("button", { name: /Confirm.*Give notice/ }).click();
+  await page.locator(".term-current").waitFor();
+  assert.match(await page.locator(".term-current").innerText(), /Ends 2027-11-13/);
+  assert.equal(mailer.sent.at(-1)?.to, business.email);
+  assert.equal((await call("get_document")).structuredContent.term.status, "Ends");
+  assert.ok(original.equals(await pdf()));
 });

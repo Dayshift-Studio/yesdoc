@@ -11,6 +11,7 @@
 // order they are written. Any other step is done when the business says so
 // (a line in the log). The rest follows from today's date.
 
+import { currentTerm, termKey, type CurrentTerm, type TermEvent } from "./term-actions.ts";
 import { paymentSchedule, receivedOnSteps } from "./payment-schedule.ts";
 import { settleTerm, type Answers, type Doc } from "@yesdoc/schema";
 
@@ -127,6 +128,7 @@ export type Obligation = {
 };
 
 export type Obligations = {
+  term?: CurrentTerm;
   steps: Obligation[];
   /** The step to look at now: the earliest one not settled. */
   next?: Obligation;
@@ -146,7 +148,7 @@ const dayOf = (date: string) => Date.parse(`${date}T00:00:00Z`);
 export function obligations(
   doc: Doc,
   answers: Answers,
-  o: { totalCents: number; signedOn: string; today: string; paidCents: number; payments?: StepPayment[]; stepPaymentCount?: number; done?: Record<string, { at: string; note?: string }>; shown?: (partId: string) => boolean },
+  o: { termEvents?: TermEvent[]; version?: number; canAct?: boolean; totalCents: number; signedOn: string; today: string; paidCents: number; payments?: StepPayment[]; stepPaymentCount?: number; done?: Record<string, { at: string; note?: string }>; shown?: (partId: string) => boolean },
 ): Obligations {
   let received = o.paidCents;
   const on = (id: string) => (o.payments ?? []).filter((one) => one.step === id);
@@ -155,20 +157,32 @@ export function obligations(
   const priced = doc.parts.some(part => part.kind === "lines" && (!o.shown || o.shown(part.id)));
   // Allocate any credit even when the customer paid the last step first.
   let collectible = priced ? Math.max(0, o.totalCents - coveredCents) : Infinity;
+  let current: CurrentTerm | undefined;
+  const single = doc.parts.filter(p => p.kind === "term" && (!o.shown || o.shown(p.id))).length === 1;
   const steps: Obligation[] = [];
   for (const part of doc.parts) {
     if (o.shown && !o.shown(part.id)) continue;
     if (part.kind === "term") {
       // A term keeps two days: the last day to give notice, and the day it ends or renews.
       const term = settleTerm(part, doc, answers, o.signedOn);
+      if (single && term.starts && term.ends && term.months > 0 && doc.signers.length === 1) {
+        const key = termKey(part.id, term, doc.signers[0]!.email);
+        current = currentTerm(part.id, term, o.today, key, o.termEvents ?? [], o.version ?? 0, !!o.canAct);
+      }
       const dated = (id: string, text: string, date: string | undefined) => {
         if (!date) return;
-        const done = o.done?.[id];
+        if (current && date < o.today) {
+          steps.push({ id, part: part.id, text, date, status: "done", doneAt: date });
+          return;
+        }
+        // Older senders could dismiss the original reminder. Preserve that
+        // choice without carrying it to another cycle or treating it as notice.
+        const done = current && (current.ends !== term.ends || current.history.length) ? undefined : o.done?.[id];
         const days = Math.round((dayOf(date) - dayOf(o.today)) / DAY);
         steps.push(done ? { id, part: part.id, text, date, status: "done", doneAt: done.at, ...(done.note ? { note: done.note } : {}) } : { id, part: part.id, text, date, status: days < 0 ? "overdue" : days === 0 ? "today" : "upcoming", days });
       };
-      dated(`${part.id}.notice`, term.renews ? "Last day to give notice so it doesn't renew" : "Last day to give notice to end it", term.noticeBy);
-      dated(`${part.id}.ends`, term.renews ? "Renews" : "Ends", term.ends);
+      dated(`${part.id}.notice`, term.renews ? "Last day to give notice so it doesn't renew" : "Last day to give notice to end it", current ? current.noticeBy : term.noticeBy);
+      dated(`${part.id}.ends`, current?.status ?? (term.renews ? "Renews" : "Ends"), current?.ends ?? term.ends);
       continue;
     }
     if (part.kind !== "schedule") continue;
@@ -211,7 +225,7 @@ export function obligations(
   const next = dated[0] ?? open[0];
   // Only an agreement with priced lines has a total to fall below.
   const owedBackCents = priced ? Math.max(0, coveredCents - o.totalCents) : 0;
-  return { steps, ...(next ? { next } : {}), ...(owedBackCents ? { owedBackCents } : {}) };
+  return { steps, ...(current ? { term: current } : {}), ...(next ? { next } : {}), ...(owedBackCents ? { owedBackCents } : {}) };
 }
 
 const inDays = (n: number) => (n === 1 ? "tomorrow" : `in ${n} days`);

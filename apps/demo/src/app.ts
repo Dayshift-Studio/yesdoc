@@ -101,6 +101,7 @@ import { createDesk, memoryDesk, markOf, nameOf, type AgentDesk } from "./desk.t
 import * as notesView from "./notes-view.ts";
 import { privacyPage, supportPage, termsPage, trustPage } from "./legal.ts";
 import { isPersonalPdf, LOCAL_PDF_BYTES, localPdfTransfer } from "./local-pdf.ts";
+import { termReviews } from "@yesdoc/core";
 import { slotKey, slotTime, scheduleTitle, verifySchedule } from "./schedule-view.ts";
 import { requestProof, type RequestFields } from "./request-proof.ts";
 import { requestPanel, confirmRequest } from "./request-view.ts";
@@ -2130,6 +2131,74 @@ export function createApp(options: AppOptions) {
     for (const signer of doc.signers) if (signer.email) await desk.store.sent(normalEmail(signer.email), docId, at);
   }
 
+  async function reviewTerm(ctx: Ctx, docId: string, token: string, business: boolean) {
+    const { doc, state } = await service.doc(docId);
+    const term = (await service.signedTerms(state))?.due?.term;
+    const side = business ? "sender" : "signer";
+    const option = term && state.signed && termReviews(docId, state.signed.n, term, side).find(o => o.token === token);
+    const back = `${business ? "/business" : ""}/d/${docId}#due`;
+    if (!term || !option) throw new HttpError(409, "This review expired. Open the agreement to check the current term.");
+    // Issuing a code appends request.code. Bind the proof to the signed
+    // version and exact dated offer, and compare the live log head on commit.
+    const fields = { term: token, summary: option.summary, head: state.signed!.fingerprint };
+    const signer = doc.signers[0]!;
+    const render = (verify?: { challenge: string; to: string; demoCode?: string; error?: string }) =>
+      show(ctx, verify?.error ? 400 : 200, { title: option.label, side: business ? "business" : "signer",
+        body: html`<section class="card"><p>${doc.from.name} · ${doc.title}</p><h1>${option.label}</h1>
+          <p>${term.status} ${term.ends} · Acting as ${business ? doc.from.name : signer.name}</p>
+          <p><strong>${option.summary}</strong></p>
+          <p>YesDoc records this for both sides and will try to email the other party. The signed PDF and payment schedule stay unchanged. Check any separate delivery requirements in your agreement.</p>
+          <form method="post" action="${option.path}">
+            <input type="hidden" name="head" value="${fields.head}">
+            ${verify ? html`<input type="hidden" name="challenge" value="${verify.challenge}">
+              <label>Code sent to ${verify.to}<input name="code" autocomplete="one-time-code" inputmode="numeric" required></label>
+              ${verify.demoCode ? html`<p>Demo code: ${verify.demoCode}</p>` : ""}
+              ${verify.error ? html`<p role="alert">${verify.error}</p>` : ""}` : ""}
+            <div class="actions"><button>${business || verify ? `Confirm · ${option.label}` : "Email me a code"}</button>
+              <a href="${back}">Back to agreement</a></div>
+          </form></section>` });
+    if (ctx.req.method === "GET") return render();
+    // The site's no-referrer policy can give native forms a null Origin.
+    // The global form guard checks named origins. Require same-origin
+    // browser metadata as well when the origin was stripped.
+    if (ctx.req.headers.origin === "null" && ctx.req.headers["sec-fetch-site"] !== "same-origin") throw new HttpError(403, OTHER_SITE);
+    const body = await form(ctx);
+    if (fields.head !== body.get("head")) throw new HttpError(409, "The agreement changed. Review the term again.");
+    if (!business) {
+      const challenge = body.get("challenge");
+      if (!challenge) {
+        await limit(docId, "request.code", CODES_PER_HOUR);
+        return render(await proof.issue(doc, signer, fields));
+      }
+      if (!await proof.confirm(doc, signer, fields, challenge, body.get("code") ?? ""))
+        return render({ challenge, to: maskEmail(signer.email), error: "Check your code or start again." });
+    }
+    const event = await service.confirmTerm(docId, side, token, state.head.hash);
+    let notified = false;
+    try {
+      const to = business ? signer.email : await accountCopyEmail(await docs.ownerOf(docId));
+      if (to && options.links && !options.demo) {
+        await options.links.mailer.send({
+          to, subject: `${option.label} · ${doc.title}`.replace(/\s+/g, " ").trim(),
+          ...(await letter(undefined, "YesDoc", {
+            lead: [`${business ? doc.from.name : signer.name} confirmed “${event.summary}”`],
+            card: { kicker: doc.title, title: option.label },
+            button: { label: "Review agreement", href: `${publicUrl}${business ? "" : "/business"}/d/${docId}#due` },
+            note: "The signed PDF and payment schedule stay unchanged.",
+          })),
+        });
+        notified = true;
+      }
+    } catch { log("yesdoc.delivery.term_failed"); }
+    if (!notified && !options.demo) return show(ctx, 200, {
+      title: "Recorded in YesDoc", side: business ? "business" : "signer",
+      body: html`<section class="card"><h1>Recorded in YesDoc</h1><p>${option.summary}</p>
+        <p>We couldn’t confirm an email to the other party. Let them know directly. Your action is already on the agreement.</p>
+        <a href="${back}">View the updated term</a></section>`,
+    });
+    redirect(ctx, back);
+  }
+
   async function scheduleStep(ctx: Ctx, docId: string, cancel = false) {
     const body = await form(ctx);
     const { doc, state } = await service.doc(docId);
@@ -2515,7 +2584,7 @@ export function createApp(options: AppOptions) {
     const { overcommittedCents, owedBackCents } = billingLimits(state, billedVersion?.parts.some(p => p.kind === "lines") ? billedVersion.totalCents : undefined);
     const since = from ?? Math.max(1, state.rev - 1);
     const changed = await service.changes(docId, since, state.rev);
-    const due = await service.obligations(docId);
+    const due = (await service.signedTerms(state))?.due;
     // Copy recipients are delivery instructions for the sender. A shared
     // link or reader assistant only needs the masked signing contacts.
     const { cc: _cc, ...shared } = doc;
@@ -2598,6 +2667,14 @@ export function createApp(options: AppOptions) {
       ...(due
         ? {
             ...(business && due.steps.some(step => step.cents !== undefined) ? { paymentRevision: state.head.hash } : {}),
+            ...(due.term && state.signed ? { term: {
+              status: due.term.status, ends: due.term.ends, noticeBy: due.term.noticeBy,
+              pending: due.term.pending?.summary,
+              history: due.term.history.map(({ key, ...event }) => event),
+              instructions: "Offer the relevant review URL. Only the person confirms in YesDoc. An ordinary question does not give notice. Read again after confirmation. Payments and signed PDFs stay unchanged.",
+              actions: termReviews(docId, state.signed.n, due.term, business ? "sender" : "signer").map(({ label, summary, path }) =>
+                ({ label, summary, reviewUrl: publicUrl + path })),
+            } } : {}),
             schedule: {
               about: `Where each step of the signed schedule stands today, as the page shows it on each line. Money belongs to a step. Each payment says how it came and who vouches for it: "business" means ${doc.from.name} recorded it (an e-Transfer, cheque, cash or wire); "payment processor" means the processor confirmed it. Money held in trust (method "trust") satisfies the step but is held by heldBy, not paid to the business. Other steps are done when the business says so.`,
               ...(due.next ? { next: nextSays(due.next, doc.currency) } : { next: "Everything in the schedule is done." }),
@@ -5019,6 +5096,7 @@ export function createApp(options: AppOptions) {
     if ((m = at(`/d/(${DOC_ID})/doc\\.json`)) && method === "GET") return asData(ctx, m[1]!);
     if ((m = at(`/d/(${DOC_ID})/record(\\.json)?`)) && method === "GET") return recordStep(ctx, m[1]!, Boolean(m[2]));
     if ((m = at(`/d/(${DOC_ID})/plain-read\\.json`)) && method === "GET") return plainReadJson(ctx, (await service.doc(m[1]!)).doc);
+    if ((m = at(`/d/(${DOC_ID})/term/([a-f0-9]{64})`)) && (method === "GET" || method === "POST")) return reviewTerm(ctx, m[1]!, m[2]!, false);
     if ((m = at(`/d/(${DOC_ID})/schedule`)) && method === "POST") return scheduleStep(ctx, m[1]!);
     if ((m = at(`/d/(${DOC_ID})/request`)) && method === "POST") return requestStep(ctx, m[1]!);
     if ((m = at(`/d/(${DOC_ID})/ask`))) {
@@ -5346,6 +5424,7 @@ export function createApp(options: AppOptions) {
         return draft ? draftPage(ctx, 200, fieldsOf(draft), revise) : partsPage(ctx, 200, asJson(doc), revise);
       }
       if ((m = at(`/business/d/(${DOC_ID})/ask/(\\d{1,4})/(accept|reply|decline)`)) && method === "POST") return settleAsk(ctx, m[1]!, Number(m[2]), m[3] as "accept" | "reply" | "decline");
+      if ((m = at(`/business/d/(${DOC_ID})/term/([a-f0-9]{64})`)) && (method === "GET" || method === "POST")) return reviewTerm(ctx, m[1]!, m[2]!, true);
       if ((m = at(`/business/d/(${DOC_ID})/schedule/cancel`)) && method === "POST") return scheduleStep(ctx, m[1]!, true);
       if ((m = at(`/business/d/(${DOC_ID})/withdraw`)) && method === "POST") {
         await service.withdrawChange(m[1]!);
