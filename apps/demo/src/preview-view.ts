@@ -63,6 +63,7 @@ export type FormView = {
       to: { name: string; email: string }[];
       cc: string[];
       senderEmail?: string;
+      accountCopy?: boolean;
       canSend: boolean;
     };
   };

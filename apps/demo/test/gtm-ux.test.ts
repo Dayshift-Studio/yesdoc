@@ -163,7 +163,7 @@ test("agreement, billing and signed emails set Reply-To to the sender, link YesD
   // Wait a tick for async onSigned mail delivery.
   await new Promise((resolve) => setTimeout(resolve, 40));
   const toSigner = mailer.sent.find((one) => one.to === "sam@client.example" && one.subject.startsWith("Signed:"));
-  const toSender = mailer.sent.find((one) => one.to === "dana@okafor.example" && one.subject.startsWith("Signed:"));
+  const toSender = mailer.sent.find((one) => one.to === "dana@okafor.example" && one.subject.endsWith("signed your agreement"));
   assert.ok(toSigner);
   assert.ok(toSender);
   assert.equal(toSigner.replyTo, "dana@okafor.example");

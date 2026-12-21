@@ -59,12 +59,15 @@ export function asks(doc: DocInput): string[] {
   return out;
 }
 
-function shared({ publicUrl, connectorUrl = publicUrl, openSend, connector, demo }: SiteFacts, reader: string): Pick<Guide, "steps" | "faq"> {
-  const steps = openSend
+function shared({ setup, publicUrl, connectorUrl = publicUrl, openSend, connector, demo }: SiteFacts, reader: string, slug: string): Pick<Guide, "steps" | "faq"> {
+  const steps = setup ? [
+    `Connect your AI at ${publicUrl}/connect?example=${slug} using your YesDoc email. If you already have YesDoc, select it in your chat.`,
+    "Describe the work and price. Review the saved draft, recipients and total before approving the send.",
+  ] : openSend
     ? [
         "Paste the prompt below into your assistant. Give it your business name, your email, the recipient and the prices.",
         "Review the draft, including who will sign and what each option costs.",
-        demo ? "Open the confirmation link shown in the demo." : "For a first send without an account, open the confirmation email from YesDoc and choose Send it.",
+        demo ? "Open the confirmation link shown in the demo." : "For a direct send to someone else, open your confirmation email from YesDoc and choose Send it.",
       ]
     : [
         `Sign in at ${publicUrl}/business and choose New agreement.`,
@@ -120,12 +123,14 @@ function shared({ publicUrl, connectorUrl = publicUrl, openSend, connector, demo
 export function guides(facts: SiteFacts, examples: Example[]): Guide[] {
   const { publicUrl, openSend } = facts;
   const review = "Ask me for any missing details. Show me the draft and recipients, then wait for my approval before sending.";
+  const sending = facts.setup ? "Connect your AI with your YesDoc email to save the draft." : openSend ? "Confirm the send by email." : "Sign in to send.";
+  const slug = "send-for-signature-from-chatgpt-or-claude";
   const general: Guide = {
-    slug: "send-for-signature-from-chatgpt-or-claude",
+    slug,
     title: "How to send an agreement for signature from ChatGPT or Claude",
-    answer: `Ask your AI to draft the agreement with YesDoc. Send one link so your client can review it with their own AI, choose options and sign. ${openSend ? "You need no account to send your first one." : "Sign in to send."}`,
+    answer: `Ask your AI to draft the agreement with YesDoc. Send one link so your client can review it with their own AI, choose options and sign. ${sending}`,
     summary: "Draft in your chat and see how your client can review the same agreement in theirs.",
-    prompt: openSend ? `Read ${publicUrl}/llms.txt, then draft a proposal for my client with YesDoc. ${review}` : undefined,
+    prompt: facts.setup ? `Use YesDoc to draft a proposal. ${review}` : openSend ? `Read ${publicUrl}/llms.txt, then draft a proposal for my client with YesDoc. ${review}` : undefined,
     asks: [
       "Pick one of several packages, and see the total follow the pick.",
       "Add optional extras, and set how many where you allow a range.",
@@ -133,7 +138,7 @@ export function guides(facts: SiteFacts, examples: Example[]): Guide[] {
       "Fill in what only they know: a date, an address, a number, a few words.",
       "Tick that they have read a notice you need them to have read.",
     ],
-    ...shared(facts, "client"),
+    ...shared(facts, "client", slug),
   };
   const fromExamples = examples.flatMap((example): Guide[] => {
     const about = ABOUT[example.slug];
@@ -143,12 +148,12 @@ export function guides(facts: SiteFacts, examples: Example[]): Guide[] {
       {
         slug: example.slug,
         title: `How to send ${about.thing} your ${about.reader} can sign, from ChatGPT or Claude`,
-        answer: `Ask your assistant to draft ${about.thing} with YesDoc. Your ${about.reader} gets one link to choose options, review the terms and sign. ${openSend ? "You need no account to send your first one." : "Sign in to send."}`,
+        answer: `Ask your assistant to draft ${about.thing} with YesDoc. Your ${about.reader} gets one link to choose options, review the terms and sign. ${sending}`,
         summary: `For ${about.sender}. ${example.about}`,
-        prompt: openSend ? `Read ${publicUrl}/llms.txt, then draft ${about.thing} for my ${about.reader} with YesDoc, starting from ${url}. ${review}` : undefined,
+        prompt: facts.setup ? `Use YesDoc to draft ${about.thing} for my ${about.reader}. Use ${url} as a guide and replace all sample details. ${review}` : openSend ? `Read ${publicUrl}/llms.txt, then draft ${about.thing} for my ${about.reader} with YesDoc, starting from ${url}. ${review}` : undefined,
         asks: asks(example.doc),
         example: { title: example.doc.title, url, from: example.doc.from.name },
-        ...shared(facts, about.reader),
+        ...shared(facts, about.reader, example.slug),
       },
     ];
   });
@@ -208,7 +213,7 @@ ${options.data.map((one) => html`<script type="application/ld+json">${new Html(J
 <body>
 ${demo ? html`<p class="demo-banner" role="note"><strong>Demo mode.</strong> Codes are shown on screen instead of being emailed, so a signature made here carries no proof of who signed.</p>` : ""}
 <a class="skip" href="#main">Skip to the page</a>
-${siteHeader(options.path, facts.pilot)}
+${siteHeader(options.path, facts.pilot, false, facts.setup)}
 <main id="main" class="guide wrap">
 ${options.body}
 </main>
@@ -247,6 +252,7 @@ export function guidePage(facts: SiteFacts, guide: Guide): string {
     body: html`<p class="crumb"><a href="/guides">Guides</a></p>
 <h1>${guide.title}</h1>
 <p class="answer">${guide.answer}</p>
+${facts.setup ? html`<p><a class="cta" href="/connect?example=${guide.slug}">Connect your AI</a> · <a href="/business/build">Draft in your browser</a></p>` : ""}
 <h2>What they do on the page</h2>
 ${
   guide.example

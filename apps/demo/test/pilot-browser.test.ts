@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -12,7 +13,7 @@ import { createApp } from "../src/app.ts";
 import { memoryDocIndex } from "../src/docs.ts";
 import { memoryOAuth } from "../src/oauth.ts";
 
-async function openSite(t: import("node:test").TestContext) {
+async function openSite(t: import("node:test").TestContext, splitOrigins = false) {
   let chromium;
   try {
     const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
@@ -31,7 +32,9 @@ async function openSite(t: import("node:test").TestContext) {
   t.after(() => server.close());
   const base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
   const counts = { bytes: 2123456789, fileBytes: 1800000000, agreements: 7800, changes: 421, receipts: 255, interim: 270, invoices: 120, paid: 150 };
+  const connectorUrl = splitOrigins ? base.replace("127.0.0.1", "localhost") : base;
   const app = createApp({
+    connectorUrl,
     usage: async () => ({ totals: counts, month: counts, first: "2026-12-12", pdfStorage: true }),
     service, store, publicUrl: base, docs: memoryDocIndex(), businessKey: "pilot-local-only-test",
     pilot: true, accounts: memoryAccounts(), oauth: memoryOAuth(), demo: false, links: { mailer, from },
@@ -40,14 +43,142 @@ async function openSite(t: import("node:test").TestContext) {
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
   page.setDefaultTimeout(5000);
-  await page.route("**/*", (route: any) => route.request().url().startsWith(base + "/") ? route.continue() : route.abort());
+  await page.route("**/*", (route: any) => [base, connectorUrl].some(origin => route.request().url().startsWith(origin + "/")) ? route.continue() : route.abort());
   const fits = async () => {
     await page.evaluate(() => document.fonts.ready);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), page.url());
   };
 
-  return { page, base, fits, mailer };
+  return { page, base, connectorUrl, fits, mailer, service };
 }
+
+test("two origins, one account: a second assistant opens the original draft and sends one invite", async t => {
+  const site = await openSite(t, true);
+  if (!site) return;
+  const { page, base, connectorUrl, mailer, fits } = site;
+  const redirect = "https://assistant.example/callback";
+  await page.route(redirect + "**", (route: any) => route.fulfill({ body: "Connected" }));
+  const email = "erin@example.test";
+  const connect = async (client_name: string, first: boolean) => {
+    const registered = await page.request.post(connectorUrl + "/oauth/register", {
+      data: { client_name, redirect_uris: [redirect], token_endpoint_auth_method: "none" },
+    });
+    assert.equal(registered.status(), 201);
+    const { client_id } = await registered.json();
+    const verifier = randomBytes(32).toString("base64url");
+    const request = new URLSearchParams({ client_id, redirect_uri: redirect, response_type: "code",
+      state: "return+" + client_name, resource: connectorUrl + "/mcp", code_challenge_method: "S256",
+      code_challenge: createHash("sha256").update(verifier).digest("base64url") });
+    await page.goto(connectorUrl + "/oauth/authorize?" + request);
+    assert.equal(new URL(page.url()).origin, base);
+    if (first) {
+      await page.locator('input[name=email]').first().fill(email);
+      await page.getByRole("button", { name: "Email me a code" }).click();
+      await page.locator("[data-code]").fill(mailer.sent.at(-1)!.subject.slice(0, 6));
+      await fits();
+      await page.getByRole("button", { name: "Connect " + client_name }).click();
+    } else {
+      assert.ok(await page.getByText(email, { exact: true }).isVisible());
+      await fits();
+      await page.locator('button[value=allow]').click();
+    }
+    await page.waitForURL(redirect + "**");
+    const back = new URL(page.url()).searchParams;
+    assert.equal(back.get("state"), "return+" + client_name);
+    const token = await page.request.post(connectorUrl + "/oauth/token", { form: {
+      client_id, grant_type: "authorization_code", code: back.get("code")!, code_verifier: verifier, redirect_uri: redirect,
+    } });
+    assert.equal(token.status(), 200);
+    const { access_token } = await token.json();
+    return async (name: string, args = {}) => {
+      const reply = await page.request.post(connectorUrl + "/mcp", {
+        headers: { authorization: "Bearer " + access_token },
+        data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
+      });
+      assert.equal(reply.status(), 200);
+      const { result } = await reply.json();
+      assert.ok(!result.isError, result.content[0]?.text);
+      return result.structuredContent;
+    };
+  };
+  const one = await connect("Claude", true);
+  const { draftId } = await one("start_draft", { fields: {
+    title: "Cedar fence", currency: "CAD", from: { name: "Meridian Fence Systems" }, to: { name: "Sam" },
+    signers: [{ id: "sam", name: "Sam", email: "sam@example.test" }],
+  } });
+  await one("edit_draft", { draftId, moves: [{ op: "add_part", part: { kind: "lines", id: "work",
+    items: [{ id: "cedar", text: "Cedar fence", qty: 1, unitCents: 495000 }] } }] });
+  const two = await connect("ChatGPT", false);
+  const reference = (await one("get_schema")).connection.reference;
+  assert.ok(reference);
+  assert.equal((await two("get_schema")).connection.reference, reference);
+  const draft = await two("read_draft", { draftId });
+  assert.equal(draft.accountCopy, true);
+  assert.ok(!JSON.stringify(draft).includes(email), "the AI sees the account destination without the private address");
+  const { rev } = draft;
+  const send = { draftId, rev, to: ["sam@example.test"], totalCents: 495000 };
+  const sent = await two("send_document", send);
+  assert.ok(sent.sent);
+  assert.equal((await two("send_document", send)).alreadySent, true);
+  assert.deepEqual(mailer.sent.filter(m => m.to === "sam@example.test").map(m => m.subject), ["Meridian Fence Systems sent you Cedar fence"]);
+  const recipient = await page.context().browser().newPage();
+  await recipient.goto(sent.link);
+  assert.ok(await recipient.getByRole("heading", { name: "Cedar fence", exact: true }).isVisible());
+  const { service } = site;
+  const { n } = await service.freeze(sent.documentId, 1);
+  const { challengeId } = await service.requestCode(sent.documentId, n);
+  const code = /^\s{4}(\d{6})$/m.exec(mailer.sent.at(-1)!.text)![1]!;
+  const before = mailer.sent.length;
+  await service.sign(sent.documentId, { challengeId, code, agree: true, typedName: "Sam",
+    mark: [[[8, 8], [120, 60], [200, 15]]] });
+  const copies = mailer.sent.slice(before).filter(m => m.attachments?.length);
+  assert.deepEqual(copies.map(m => m.to), ["sam@example.test", email]);
+  assert.equal(copies[1]!.subject, "Sam signed your agreement");
+  assert.ok(copies[1]!.html!.includes("View signed agreement"));
+  const sealed = await service.sealedPdf(sent.documentId, n);
+  for (const copy of copies) assert.deepEqual(Buffer.from(copy.attachments![0]!.content), Buffer.from(sealed));
+  assert.equal(copies[0]!.replyTo, undefined);
+  assert.ok(!JSON.stringify(await service.version(sent.documentId, n)).includes(email));
+  assert.ok(![copies[0]!.text, copies[0]!.html].join("").includes(email));
+  for (const suffix of ["", "/doc.json", "/record.json"]) {
+    const res = await recipient.request.get(sent.link + suffix);
+    assert.equal(res.status(), 200);
+    assert.ok(!(await res.text()).includes(email));
+  }
+  await page.goto(base + "/business/d/" + sent.documentId);
+  const history = await page.locator("#copies").textContent();
+  assert.ok(history.includes(email) && history.includes("Mail service accepted"));
+  await recipient.close();
+});
+
+test("guided setup checks the selected provider, handles a failed check and keeps the task", async t => {
+  const site = await openSite(t);
+  if (!site) return;
+  const { page, base, fits, mailer } = site;
+  await page.goto(base + "/connect?task=pdf");
+  await page.locator('input[name=email]').first().fill("erin@example.test");
+  await page.getByRole("button", { name: "Email me a code" }).click();
+  await page.locator("[data-code]").fill(mailer.sent.at(-1)!.subject.slice(0, 6));
+  await page.waitForURL(base + "/connect?task=pdf");
+  assert.equal(await page.locator(".connect-next a").getAttribute("href"), "/business/upload");
+  const reference = await page.locator("[data-setup]").getAttribute("data-reference");
+  let checks = 0;
+  await page.route("**/connect/status.json", (route: any) => {
+    checks++;
+    if (checks === 1) return route.fulfill({ status: 503 });
+    return route.fulfill({ json: { reference, connections: [{ mark: "claude", name: "Claude", id: "unrelated" },
+      { mark: "chatgpt", name: "ChatGPT", id: "requested" }] } });
+  });
+  const host = page.locator('[data-provider="chatgpt"]');
+  await host.locator("summary").click();
+  await host.locator("[data-retry]").click({timeout: 10000});
+  await host.getByText(/ChatGPT authorized/).waitFor({timeout: 10000});
+  assert.equal(checks, 2);
+  await fits();
+  await page.getByRole("button", { name: "Use another account" }).click();
+  await page.waitForURL(base + "/business/signin");
+  assert.ok((await page.context().cookies()).some((c: { value: string }) => decodeURIComponent(c.value) === "/connect?task=pdf"));
+});
 
 test("an owner can open the private signup list on a phone and desktop", async t => {
   const site = await openSite(t);
@@ -188,10 +319,16 @@ test("on mobile, See pricing and Solo lead to a verified pilot signup and the se
   await fits();
   const confirmation = page.getByRole("main");
   assert.ok((await confirmation.innerText()).includes(email));
-  await confirmation.getByRole("link", { name: "Draft in Claude or ChatGPT" }).click();
-  await page.waitForURL(base + "/business/build#your-ai");
-  await page.locator("details[open]#your-ai code").waitFor();
-  assert.equal(await page.locator("#your-ai code").innerText(), base + "/mcp");
+  await confirmation.getByRole("link", { name: "Connect your AI" }).click();
+  await page.waitForURL(base + "/connect");
+  for (const provider of ["ChatGPT", "Claude", "Claude Code", "Grok", "Another AI"]) {
+    await page.locator(".connect-pick summary").filter({ hasText: new RegExp(provider + "$") }).click();
+    const field = page.locator(".connect-pick [open] input");
+    assert.ok((await field.inputValue()).includes(base + "/mcp"));
+    await fits();
+  }
+  await page.getByRole("link", { name: "Continue in your browser" }).click();
+  await page.waitForURL(base + "/business/build");
   assert.equal(await page.locator("#first-job").count(), 0, "an install without a model only offers the connector and manual paths");
   await fits();
   await page.goto(base + "/pilot");
@@ -282,14 +419,14 @@ test("a contractor joining on a phone can review a quote in their own trade befo
   await fits();
   assert.equal(await page.getByRole("link", { name: "Sign in", exact: true }).count(), 0);
   assert.ok(await page.locator("header").getByRole("link", { name: "Agreements" }).isVisible());
-  assert.ok(await page.locator('main a[href="/business/build"]').isVisible());
+  assert.ok(await page.locator('main a[href="/connect"]').isVisible());
   await page.getByRole("link", { name: "Start a quote" }).click();
   await page.waitForURL(base + "/business/trades");
   await fits();
   const input = (name: string) => page.locator('input[name="' + name + '"]');
   assert.equal(await input("title").inputValue(), "Job quote");
   assert.equal(await input("i0_text").inputValue(), "");
-  assert.equal(await input("from_email").inputValue(), owner);
+  assert.equal(await input("from_email").inputValue(), "");
   const price = await input("i0_price").boundingBox();
   assert.ok(price && price.y + price.height < 844, "the first price fits on the initial phone screen");
   assert.equal(await page.getByRole("button", { name: "Fencing" }).isVisible(), false);
@@ -315,6 +452,7 @@ test("a contractor joining on a phone can review a quote in their own trade befo
   await page.waitForURL(/\/business\/proposed\/web-/);
   await fits();
   const review = await page.getByRole("main").innerText();
+  assert.ok(review.includes("Your signed copy") && review.includes("Account email"));
   for (const item of [fields.signer_email, owner, fields.i0_text, "$360.00", "$1,440.00"]) assert.ok(review.includes(item), item);
   assert.ok(await page.getByRole("button", { name: "Send to the client" }).isVisible());
   assert.deepEqual(mailer.sent.map(m => m.to), [owner, owner]);

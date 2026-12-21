@@ -13,21 +13,20 @@ People always sign themselves. Your AI drafts, reads, previews and asks; it neve
 
 ## Install
 
-Find YesDoc in the Claude directory, or in Claude Code run:
+Start with [Connect your AI](https://yesdoc.app/connect). In Claude Code, check `/mcp` first. If you already added YesDoc, authenticate that connection. Install the plugin only if you need a new connection and have repository access.
 
 ```
-/plugin install yesdoc --marketplace Dayshift-Studio/yesdoc
+/plugin marketplace add Dayshift-Studio/yesdoc
+/plugin install yesdoc@yesdoc
 ```
 
-Then sign in to YesDoc when Claude asks to connect.
+Connect with the email you use for YesDoc. If prompted, enter the code on the YesDoc page and approve the named assistant. This also creates an account for a new email. Check Account → Your AI before drafting. Recipients can still review and sign in a browser without an account.
 
 ## Try it
 
 - "Write up a quote for a backyard fence, 40 feet of cedar with an optional gate, and send it to me so I can see what my client gets."
-- "Here's the agreement my realtor sent: https://yesdoc.app/d/... How does it look?"
+- Paste a received YesDoc link on its own.
 - "Turn this PDF into something my client can sign."
-
-You don't need an account to start. The first time you send, YesDoc asks for your email and a code it emails you, right on the page.
 
 ## What it runs and sends
 

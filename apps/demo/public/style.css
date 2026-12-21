@@ -1491,3 +1491,27 @@ details.assistant.fallback[open] > summary { margin-bottom: .6rem; }
 .retainer time { font-weight: 650; }
 .retainer .paid { background: var(--yes-bg, #e7f5ed); color: var(--yes, #145731); }
 .retainer .overdue, .retainer .today { background: var(--warn-bg, #fff4dc); color: var(--warn, #794300); }
+
+/* Assistant setup */
+.connect.card { max-width: 36rem; overflow-wrap: anywhere; }
+.connect h1 { letter-spacing: -.04em; line-height: 1.1; }
+.connect h2 { font-size: 1.1rem; margin: 1.45rem 0 .6rem; }
+.connect-account, .connect-grants { display: flex; align-items: baseline; flex-wrap: wrap; gap: .3rem 1rem; font-size: .92rem; }
+.connect-account .link, .connect-grants a { margin-left: auto; font-size: .86rem; }
+.connect-pick details { margin: 0; }
+.connect-pick { margin: .7rem 0; grid-template-columns: minmax(0, 1fr); }
+.connect-pick summary::after { content: "+"; margin-left: auto; color: var(--soft); font-size: 1.25rem; }
+.connect-pick details[open] summary::after { content: "−"; }
+.connect-steps { grid-template-columns: minmax(0, 1fr); padding: .3rem 1rem 1rem; font-size: .95rem; }
+.connect-steps p { margin: 0; }
+.connect .copy-row { min-width: 0; align-items: center; }
+.connect .copy-row input, .connect textarea.say-this { min-width: 0; width: 0; }
+.connect .copy-row button { flex-shrink: 0; }
+.connect-status { font-size: .9rem; font-weight: 600; }
+.connect-status:has([data-connect-wait]:empty) { display: none; }
+.connect-status [hidden] { display: none; }
+.connect-next { padding: 1.05rem; margin: 1rem 0; background: #f7f7f2; color: #20211f; border-radius: 16px; }
+.connect-next h2 { margin: 0; }
+.connect-next p { margin: .5rem 0; }
+.connect-next textarea.say-this { background: #fff; }
+.connect > details { margin-top: .65rem; font-size: .92rem; }

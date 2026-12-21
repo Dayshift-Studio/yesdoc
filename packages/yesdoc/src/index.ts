@@ -53,16 +53,18 @@ export function checkDraft(draft: unknown): Problem[] {
  * The same draft addressed to one person, to try it on themselves: it comes
  * from them and every signer is them. A send like this goes out at once.
  */
-export function toSelf<T extends object>(draft: T, email: string): T {
+export function toSelf<T extends object>(draft: T, email: string): Omit<T, "cc"> {
   const d = draft as Record<string, unknown>;
   const from = d.from && typeof d.from === "object" ? (d.from as Record<string, unknown>) : {};
   const toName = (d.to as { name?: unknown } | undefined)?.name;
   const signers = Array.isArray(d.signers) && d.signers.length ? (d.signers as Record<string, unknown>[]) : [{ id: "s1", name: typeof toName === "string" ? toName : "You" }];
-  return { ...d, from: { ...from, email }, signers: signers.map((one) => ({ ...one, email })) } as T;
+  const { cc: _copies, ...trial } = d;
+  return { ...trial, from: { ...from, email }, signers: signers.map((one) => ({ ...one, email })) } as T;
 }
 
-/** A link that opens the draft on the install's try page, where a person adds their email and gets it to sign. For chats that can only write text. */
-export function tryLink(draft: unknown, base: string = DEFAULT_BASE): string {
+/** Prefill the trial with fictional data only. URLs can appear in browser history and logs. */
+export function tryLink(draft: unknown, base: string = DEFAULT_BASE, options?: { fictional: true }): string {
+  if (options?.fictional !== true) throw new Error("A prefilled URL includes all draft data. Pass { fictional: true } only for fictional examples.");
   const document = draft && typeof draft === "object" && !Array.isArray(draft) ? { yesdoc: 1, ...draft } : draft;
   return `${trim(base)}/try?d=${encodeURIComponent(JSON.stringify(document))}`;
 }
@@ -82,7 +84,7 @@ export function createClient(options: ClientOptions = {}) {
     base,
 
     /**
-     * Sends a draft with no account. To the sender's own address it goes out
+     * Uses the direct send API without prior signup. To the sender's own address it goes out
      * at once; to anyone else, the sender first confirms from their inbox.
      * Checks the draft first and sends nothing when it has problems.
      */
@@ -130,7 +132,7 @@ export function createClient(options: ClientOptions = {}) {
       return body as unknown as Draft;
     },
 
-    tryLink: (draft: unknown) => tryLink(draft, base),
+    tryLink: (draft: unknown, options?: { fictional: true }) => tryLink(draft, base, options),
   };
 }
 

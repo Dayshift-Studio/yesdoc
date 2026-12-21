@@ -444,7 +444,7 @@ export function tryIt(o: { text: string; email: string; problems?: Problem[]; er
   return html`<section class="entry-intro">
     <h1>Try the client view.</h1>
     ${o.ready
-      ? html`<p>See how it feels to review and sign an agreement. We’ll send the link only to you.</p>`
+      ? html`<p>See how it feels to review and sign an agreement. Only your email below receives the link and signed copy.</p>`
       : html`<p>Paste the agreement your assistant wrote or <a href="/try?example=fence">start with a sample quote</a>.</p>`}
   </section>
   <section class="entry-panel">
@@ -490,7 +490,8 @@ export function signIn(
     demoLink?: string;
     demoCode?: string;
     /** On the way to connecting an assistant: signing in here allows it. */
-    connecting?: { name: string; backTo: string };
+    reviewer?: boolean;
+    connecting?: { name: string; backTo?: string; consent: string };
     /** On the way to sending an agreement. */
     sending?: boolean;
     /** The address this browser last signed in with, offered again. */
@@ -500,26 +501,30 @@ export function signIn(
   } = {},
 ): Html {
   const c = options.connecting;
+  const setup = options.then?.startsWith("/connect");
   const building = options.then === "/business/build";
-  const heading = c ? html`Connect ${c.name} to YesDoc` : options.sending ? "Confirm your email to send" : "Sign in to YesDoc.";
-  const lead = c ? html`${c.name} will be able to read your agreements and draft new ones for you to send.`
+  const heading = c ? html`Connect ${c.name} to YesDoc` : setup ? "Connect your AI" : options.sending ? "Confirm your email to send" : "Sign in to YesDoc.";
+  const lead = c ? html`Enter your YesDoc email. New here? Confirming your email creates your account.`
+    : setup ? "Use the same YesDoc email for each assistant. Once you sign in, choose your AI and approve access."
     : options.sending ? "Confirm your address to return to the agreement and send it."
     : building ? "Create your first draft. You’ll review it before anyone else sees it."
     : "Open your agreements or start a new one.";
-  const allowing = c ? html`<input type="hidden" name="allowing" value="1">` : "";
+  const allowing = c ? html`<input type="hidden" name="allowing" value="${c.consent}">` : "";
   if (options.byEmail && options.sentTo)
     return html`<section class="entry-intro">
       <h1>${c || options.sending ? heading : "Check your email."}</h1>
-      <p>${options.error ? "Enter the 6-digit code for" : "We emailed a 6-digit code to"} <strong>${options.sentTo}</strong>. You can also use the link in your email.</p>
+      <p>${options.error ? "Enter the 6-digit code for" : "We emailed a 6-digit code to"} <strong>${options.sentTo}</strong>.${c ? "" : " You can also use the link in your email."}</p>
     </section>
     <section class="entry-panel">
       ${notice("error", options.error)}
       ${options.demoCode ? html`<p class="notice info">Use this demo code <strong>${options.demoCode}</strong> or <a href="${options.demoLink}">open the demo link</a>.</p>` : ""}
+      ${c ? assistantPermissions() : ""}
       <form method="post" action="/business/signin" data-code-form data-wait-for-link="${options.then ?? "/business"}">
         <input type="hidden" name="email" value="${options.sentTo}">
         ${allowing}
         <label class="field"><span>Verification code</span><input class="code-box" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="64" required autofocus placeholder="123456" data-code ${c ? "" : "data-code-submit"}></label>
-        ${c ? html`<p class="hint">Continuing allows ${c.name} to read and draft agreements and sends you back to <strong>${c.backTo}</strong>. Only continue if you started this from your own assistant. You can disconnect it from your Account page at any time.</p>` : ""}
+        ${c?.backTo ? html`<p class="hint">Connecting gives ${c.name} access and sends you back to <strong>${c.backTo}</strong>.</p>`
+          : c ? html`<p class="hint">Only connect your own assistant. Its drafts will move to this account. Nothing will be sent.</p>` : ""}
         <button class="entry-action">${c ? html`Connect ${c.name}` : "Continue"}</button>
       </form>
       <form method="post" action="/business/signin" class="code-options">
@@ -536,16 +541,24 @@ export function signIn(
   return html`<section class="entry-intro">
     <h1>${heading}</h1>
     <p>${lead}</p>
+    ${c ? html`<p class="hint">Only continue if you started this in ${c.name}. ${c.backTo ? html`You’ll return to <strong>${c.backTo}</strong>.` : "You’ll review your saved draft before sending."}</p>` : ""}
   </section>
   <section class="entry-panel">
     ${notice("error", options.error)}
     ${options.byEmail ? html`<form method="post" action="/business/signin">
       <label class="field"><span>Your email</span><input name="email" type="email" autocomplete="email" value="${options.lastEmail ?? ""}" placeholder="you@company.com" required autofocus></label>
       <button class="entry-action">Email me a code</button>
-      <p class="hint">We’ll create an account if you’re new here.</p>
+      ${c ? "" : html`<p class="hint">We’ll create an account if you’re new here.</p>`}
     </form>` : key}
   </section>
-  ${options.byEmail ? html`<details class="entry-extra admin-access">
+  ${options.reviewer && c?.backTo ? html`<details class="entry-extra admin-access">
+    <summary>Reviewer sign-in</summary>
+    <form method="post" action="/business/signin">
+      <label class="field">Reviewer passcode<input type="password" name="key" required autocomplete="current-password"></label>
+      <button class="entry-action">Continue to approval</button>
+    </form>
+  </details>` : ""}
+  ${options.byEmail && !c ? html`<details class="entry-extra admin-access">
     <summary>Admin sign-in</summary>
     ${key}
   </details>` : ""}`;
@@ -570,45 +583,76 @@ export function message(title: string, text: string, back?: { href: string; labe
   </section>`;
 }
 
-/** Connecting your own AI: add YesDoc to it once, and it reads what you're sent and answers you on the page. */
-export function connectPage(o: { email: string; address: string; publicUrl: string; connected?: { name: string; mark: AgentMark }; back?: { href: string; title: string }; routine: string }): Html {
+/** The setup page never needs a private notes URL or access to an agreement to check a connection. */
+export function connectPage(o: {
+  email: string; address: string; publicUrl: string; reference?: string; here?: string;
+  connections?: { name: string; mark: AgentMark; id: string }[];
+  back?: { href: string; title: string }; routine: string; prompt?: string; pdf?: boolean;
+}): Html {
   const copy = (value: string, label: string) => html`<div class="copy-row"><input readonly value="${value}" aria-label="${label}"><button type="button" class="quiet" data-copy="${value}">Copy</button></div>`;
   const link = o.back ? new URL(o.back.href.split(/[?#]|\/notes\//, 1)[0]!, o.publicUrl).href : undefined;
-  return html`<section class="card narrow connect">
-    <h1>${o.connected ? html`<span class="connect-face">${agentMark(o.connected.mark, 22)}<i class="live" aria-hidden="true"></i></span> ${o.connected.name} is connected` : "Connect your AI"}</h1>
-    <p class="lede">Use one connection to draft agreements you send and privately review the ones you receive.</p>
-    ${o.connected ? "" : html`
+  const connections = o.connections ?? [];
+  const names = [...new Set(connections.map(g => g.name))];
+  const prompt = o.prompt ?? "Use YesDoc to draft a quote. Ask me about the work and the price first. Show me the draft before sending.";
+  const manual = copy(o.address, "YesDoc’s connector address");
+  return html`<section class="card narrow connect" data-setup data-reference="${o.reference}" data-known="${connections.map(g => g.id).join(",")}">
+    <h1>${connections.length ? "Your AI connections" : "Connect your AI"}</h1>
+    <form class="connect-account" method="post" action="/business/signout">
+      <strong>${o.email}</strong><button class="link" name="setup" value="${o.here ?? "/connect"}">Use another account</button>
+    </form>
+    ${names.length ? html`<p class="connect-grants">${names.join(" · ")} <a href="/business/account#ai">Manage access</a></p>` : ""}
+    <h2>${connections.length ? "Connect another AI" : "Choose your AI"}</h2>
     <div class="connect-pick">
-      <details name="ai" open>
-        <summary>${agentMark("chatgpt", 17)} ChatGPT</summary>
-        <ol class="connect-steps">
-          <li><p><strong>Copy YesDoc's address</strong></p>${copy(o.address, "YesDoc's connector address")}</li>
-          <li><p><a class="button" href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">Open ChatGPT plugins</a></p><p class="hint">Choose <strong>Add custom MCP server</strong> if available. Name it YesDoc, paste the address and connect as ${o.email}.</p></li>
-        </ol>
+      <details name="ai" data-provider="chatgpt">
+        <summary>${agentMark("chatgpt", 20)} ChatGPT</summary>
+        <div class="connect-steps">
+          <p>Already connected? Type <strong>@</strong> in your chat and select YesDoc.</p>
+          <p><a class="button" href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">Open ChatGPT plugins</a></p>
+          <p>Choose YesDoc if available. If your workspace offers <strong>Add custom MCP server</strong>, you can use this address instead.</p>
+          ${manual}
+        </div>
       </details>
-      <details name="ai">
-        <summary>${agentMark("claude", 18)} Claude</summary>
-        <ol class="connect-steps">
-          <li><p><strong>Copy YesDoc's address</strong></p>${copy(o.address, "YesDoc's connector address")}</li>
-          <li><p><a class="button" href="https://claude.ai/settings/connectors" target="_blank" rel="noopener noreferrer">Open Claude's connectors</a></p><p class="hint">Add custom connector, paste the address, and press Connect. Allow it here as ${o.email}.</p></li>
-        </ol>
+      <details name="ai" data-provider="claude">
+        <summary>${agentMark("claude", 20)} Claude</summary>
+        <div class="connect-steps">
+          <p>Find YesDoc in Connectors. If it’s already there, select it and connect. Otherwise choose <strong>Add custom connector</strong> and paste this address.</p>
+          ${manual}
+          <p><a class="button" href="https://claude.ai/settings/connectors" target="_blank" rel="noopener noreferrer">Open Claude connectors</a></p>
+        </div>
       </details>
-      <details name="ai">
-        <summary>${agentMark("other", 17)} Another AI or agent</summary>
-        <ol class="connect-steps">
-          <li><p><strong>Add this address</strong> wherever your AI takes connectors (MCP): Muse, Grok, Gemini, Cursor and others.</p>${copy(o.address, "YesDoc's connector address")}</li>
-        </ol>
+      <details name="ai" data-provider="claude">
+        <summary>${agentMark("claude", 20)} Claude Code</summary>
+        <div class="connect-steps">
+          <p>Run <code>/mcp</code> first. If YesDoc is listed, select it and authenticate.</p>
+          <p>For a new connection, run this in your terminal, then open Claude Code and use <code>/mcp</code>.</p>
+          ${copy("claude mcp add --transport http yesdoc " + o.address, "Claude Code command")}
+        </div>
+      </details>
+      <details name="ai" data-provider="grok">
+        <summary>${agentMark("grok", 20)} Grok</summary>
+        <div class="connect-steps"><p>In your private bot, use an existing YesDoc connection or add this remote MCP server if supported. Choose OAuth and approve access. Scheduled checks are separate.</p>${manual}</div>
+      </details>
+      <details name="ai" data-provider="other">
+        <summary>${agentMark("other", 20)} Another AI</summary>
+        <div class="connect-steps"><p>Add YesDoc as a remote MCP server with OAuth. If your AI already has YesDoc, sign in through that connection.</p>${manual}</div>
       </details>
     </div>
-    <p class="connect-wait" data-connect-wait aria-live="polite"><i class="live waiting" aria-hidden="true"></i> Waiting for your AI to connect</p>
-    `}
-    <h2>Get a private review</h2>
-    <p>Paste your agreement link into your chat.</p>
-    ${link ? copy(link, "Agreement link") : ""}
-    <p class="hint">In ChatGPT, type @ to select YesDoc. If review tools are missing, refresh YesDoc in your app settings.</p>
-    ${o.back ? html`<p><a class="${o.connected ? "button" : "hint"}" href="${o.back.href}">Back to ${o.back.title}</a></p>` : ""}
+    <p class="hint">Approve access on YesDoc as <strong>${o.email}</strong>. Enter your code only on YesDoc.</p>
+    <div class="connect-status" aria-live="polite"><span data-connect-wait></span> <button type="button" class="link" data-retry hidden>Try again</button></div>
+    <div class="connect-next">
+      <h2>${link ? "Review this agreement" : o.pdf ? "Prepare a PDF" : "Start in your chat"}</h2>
+      ${link ? html`<p>Paste just this link into your chat with YesDoc selected.</p>${copy(link, "Agreement link")}`
+        : o.pdf ? html`<p>Ask your AI to find a saved YesDoc form, or attach a blank PDF if your AI supports file uploads. Check the signer and fields before sending.</p>`
+        : html`<p>Tell your AI what to draft, or paste your agreement link to review it.</p>
+          <div class="copy-row say"><textarea class="say-this" rows="3" readonly aria-label="Draft prompt">${prompt}</textarea><button type="button" class="quiet" data-copy="${prompt}">Copy</button></div>`}
+      <p><a href="${o.back?.href ?? (o.pdf ? "/business/upload" : "/business/build")}">${o.back ? "Back to " + o.back.title : "Continue in your browser"} →</a></p>
+    </div>
+    <details><summary>Check your connection</summary>
+      <p>Ask your AI to check your YesDoc account reference with <code>get_schema</code>. It should match <strong>${o.reference}</strong>.</p>
+      <p>If tools are missing, refresh YesDoc in your AI’s settings and try a fresh chat. <a href="/support">Get help</a></p>
+    </details>
     <details><summary>Optional daily inbox check</summary>
-      <p class="hint">If your assistant supports scheduled tasks, you can also ask it to check your YesDoc inbox.</p>
+      <p class="hint">If your assistant supports scheduled tasks, ask it to check your YesDoc inbox.</p>
       <div class="copy-row say"><textarea class="say-this" rows="3" readonly aria-label="Daily inbox prompt">${o.routine}</textarea><button type="button" class="quiet" data-copy="${o.routine}">Copy</button></div>
     </details>
   </section>`;
@@ -638,37 +682,43 @@ export type WaitingRow = { id: string; kind: string; title: string; at: string }
 export type DraftRow = { id: string; title: string; to: string; at: string; href: string; revises?: boolean };
 
 function assistantPermissions(): Html {
-  return html`<p>With account access, this assistant can read agreements you send and receive, prepare changes for you to review, leave notes and answer questions.</p>
-    <p>It can also <strong>send agreements</strong>, respond to change requests and <strong>record payments or refunds</strong> on your behalf. These actions can email clients. It cannot sign for you.</p>
-    <p class="hint">Manage connections in Account. <a href="/privacy#ai" target="_blank" rel="noopener">What AI services receive</a></p>`;
+  return html`<p>This assistant can read your sent and received agreements, draft changes for you to review, leave notes and answer questions.</p>
+    <p>It can <strong>send agreements</strong>, reply to requests and <strong>record payments or refunds</strong>. This may email clients. It cannot sign for you.</p>
+    <p class="hint">Disconnect in Account. <a href="/privacy#ai" target="_blank" rel="noopener">What AI services receive</a></p>`;
 }
 
 /** The page where a business allows an assistant to connect. `fields` go back with the answer. */
-export function connectAssistant(options: { name: string; backTo: string; as?: string; fields: [string, string][] }): Html {
+export function connectAssistant(options: { name: string; backTo: string; as?: string; stale?: boolean; fields: [string, string][] }): Html {
   return html`<section class="card narrow">
-    <h1>Connect an assistant</h1>
+    <h1>Connect ${options.name} to YesDoc</h1>
+    ${notice("error", options.stale ? "The account or request changed, or this approval expired. Check the details and approve again." : null)}
     <p><strong>${options.name}</strong> is asking to work with ${options.as ? html`the YesDoc account of <strong>${options.as}</strong>` : "this YesDoc install's documents"}.</p>
     ${assistantPermissions()}
     <p class="hint">You will be sent back to <strong>${options.backTo}</strong>. Only allow this if you started it from your own assistant.</p>
     <form method="post" action="/oauth/authorize">
       ${options.fields.map(([name, value]) => html`<input type="hidden" name="${name}" value="${value}">`)}
       <p><button name="answer" value="allow">Allow</button> <button class="quiet" name="answer" value="deny">Don't allow</button></p>
+      <button class="link" name="answer" value="switch">Use another account</button>
     </form>
   </section>`;
 }
 
-/** Connecting an assistant with no account yet: one press. The account comes at the first Send. */
-export function connectGuest(options: { name: string; backTo: string; fields: [string, string][] }): Html {
-  return html`<section class="card narrow auth">
-    <h1>Connect ${options.name} to YesDoc</h1>
-    <p class="sub">${options.name} will help draft agreements. When you confirm your email to send, this connection can also access the YesDoc account for that address.</p>
+/** Recovery for a draft started by an older, unverified assistant connection. */
+export function recoverProposal(o: { id: string; email: string; name: string; sent: boolean; error?: string }): Html {
+  return html`<section class="card narrow">
+    <h1>Connect ${o.name} to review this draft</h1>
+    <p>This draft started before you signed in. Only continue if you created it in your own assistant.</p>
+    <p>Connecting moves this assistant’s drafts to <strong>${o.email}</strong>. You’ll review the proposal before sending anything.</p>
     ${assistantPermissions()}
-    <form method="post" action="/oauth/authorize">
-      ${options.fields.map(([name, value]) => html`<input type="hidden" name="${name}" value="${value}">`)}
-      <p><button class="wide" name="answer" value="guest">Connect ${options.name}</button></p>
+    ${notice("error", o.error)}
+    ${o.sent ? html`<form method="post" action="/business/proposed/${o.id}/connect">
+      <label class="field"><span>Code emailed to ${o.email}</span><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required autofocus></label>
+      <button name="answer" value="connect">Connect and review</button>
+    </form>` : ""}
+    <form method="post" action="/business/proposed/${o.id}/connect">
+      <button class="${o.sent ? "quiet" : "wide"}" name="answer" value="email">${o.sent ? "Send a new code" : "Email me a code"}</button>
     </form>
-    <p class="hint">No account needed yet. Your first send requires an email code.</p>
-    <p class="hint">You'll go back to <strong>${options.backTo}</strong>. Only continue if you started this from your own assistant. Rather use your account now? <a href="/business/signin">Sign in first</a>.</p>
+    <p><a href="/business">Back to agreements</a></p>
   </section>`;
 }
 
@@ -800,6 +850,7 @@ export function businessList(rows: ListRow[], broken: number, waiting: WaitingRo
 }
 
 export type AccountView = {
+  reference?: string;
   /** The address signed in with. None for the holder of the install's business key. */
   email?: string;
   /** The connector address an AI adds, when this install has one by sign-in. */
@@ -834,23 +885,25 @@ export function account(o: AccountView): Html {
               <h2 id="ai-h">Your AI</h2>
               <p>Use this connection to draft agreements and changes, check their status, or review an agreement you received. Paste the link into your chat and select YesDoc for private notes.</p>
             </div>
-            ${notice("ok", o.done ? "Disconnected. That AI can no longer read or write your agreements." : null)}
-            <div class="connect-address">
+            ${notice("ok", o.done ? "This connection was removed. Other connections keep their access." : null)}
+            ${o.reference ? html`<p class="hint">Account reference <code>${o.reference}</code></p>
+              <p><a class="button" href="/connect">${o.grants.length ? "Connect another AI" : "Connect your AI"}</a></p>` : ""}
+            <details><summary>Manual setup</summary><div class="connect-address">
               <code data-copy-text>${o.mcpUrl}</code>
               <button type="button" class="quiet small" data-copy-button>Copy</button>
-            </div>
+            </div></details>
             ${
               o.grants.length
                 ? html`<ul class="rows grants">
                     ${o.grants.map(
                       (row) => html`<li class="grant">
                         <span class="grant-icon" aria-hidden="true">${row.clientName.trim().charAt(0).toUpperCase()}</span>
-                        <span class="row-main"><strong>${row.clientName}</strong><span class="row-sub">Connected ${ago(row.since)}</span></span>
+                        <span class="row-main"><strong>${row.clientName}</strong><span class="row-sub">Connected ${ago(row.since)} · ${row.since.slice(0, 16).replace("T", " ")} UTC · ${row.grant.slice(-5)}</span></span>
                         <form method="post" action="/business/assistants/${row.grant}/disconnect"><button class="quiet small">Disconnect</button></form>
                       </li>`,
                     )}
                   </ul>`
-                : html`<p class="rows-none grants-none">No AI is connected yet. Add the address above, and it brings you here to allow it.</p>`
+                : html`<p class="rows-none grants-none">No AI is connected yet. Approve access as ${o.email} to get started.</p>`
             }
           </section>`
         : o.connectorKey
@@ -930,6 +983,7 @@ function preview(doc: Doc, shown: ShownDoc, lead: Html = html``): Html {
 /** What the assistant proposed, for a person to send or dismiss. */
 export function proposedPage(options: {
   proposal: Proposal;
+  accountCopy?: string;
   doc?: Doc;
   view?: { shown: ShownDoc; todo: Problem[] };
   problems: string[];
@@ -952,7 +1006,8 @@ export function proposedPage(options: {
         <h1>${proposal.input.title}</h1>
         ${waiting && doc && options.mails ? html`
           <p class="hint"><strong>Signers</strong> ${doc.signers.map(one => `${one.order ? one.order + ". " : ""}${one.name} <${one.email}>`).join(", ")}</p>
-          ${doc.from.email ? html`<p class="hint"><strong>Sender</strong> ${doc.from.email}</p>` : ""}
+          ${doc.from.email ? html`<p class="hint"><strong>Sender</strong> ${doc.from.email}</p>`
+            : options.accountCopy ? html`<p class="hint"><strong>Your signed copy</strong> ${options.accountCopy} · Account email</p>` : ""}
           ${doc.cc?.length ? html`<p class="hint"><strong>CC</strong> ${doc.cc.map(one => one.email).join(", ")}</p>` : ""}
           <p class="hint">After signing, everyone listed here can receive the PDF and the live link, including future updates.</p>` : ""}
       </div>
@@ -997,7 +1052,13 @@ const requestContext = (text?: string) => text
   ? html`<aside class="notice info"><strong>Signer’s request</strong>${paragraphs(text)}</aside>`
   : "";
 
-export function draftForm(options: { fields: Fields; error?: string; revise?: Revise; mails: boolean }): Html {
+function signedCopyHint(options: { mails: boolean; accountCopy?: string }) {
+  return options.mails && options.accountCopy
+    ? html`<p class="hint">Leave the sender email blank to receive your signed copy privately at ${options.accountCopy}.</p>`
+    : "";
+}
+
+export function draftForm(options: { fields: Fields; error?: string; revise?: Revise; mails: boolean; accountCopy?: string }): Html {
   const { fields, revise } = options;
   return html`${revise ? html`<a class="back" href="/business/d/${revise.docId}">${backArrow} ${revise.title}</a>` : ""}
     <header class="page-head">
@@ -1026,6 +1087,7 @@ export function draftForm(options: { fields: Fields; error?: string; revise?: Re
             ? "The signer gets an email with their link. You also get the link to share yourself."
             : "No mail service is set, so nothing is emailed. You get the link to share yourself."
         }</p>
+        ${signedCopyHint(options)}
         <p><button name="send" value="1">${revise ? (revise.change ? "Send change order" : "Send revision") : "Send"}</button></p>
       </section>
     </form>`;
@@ -1089,7 +1151,7 @@ function describe(line: LogLine, currency: string, invoices: DocState["invoices"
 }
 
 /** The page for writing a document as parts, the way an agent would. */
-export function jsonForm(options: { json: string; note?: string; problems?: string[]; revise?: Revise; mails: boolean }): Html {
+export function jsonForm(options: { json: string; note?: string; problems?: string[]; revise?: Revise; mails: boolean; accountCopy?: string }): Html {
   const { revise } = options;
   return html`${revise ? html`<a class="back" href="/business/d/${revise.docId}">${backArrow} ${revise.title}</a>` : ""}
     <header class="page-head">
@@ -1121,6 +1183,7 @@ export function jsonForm(options: { json: string; note?: string; problems?: stri
             : html`<label class="field"><span>Note for your own record</span><input name="note" value="${options.note ?? ""}"></label>`
         }
         <p class="hint">${options.mails ? "The signer gets an email with their link." : "No mail service is set, so nothing is emailed. You get the link to share yourself."}</p>
+        ${signedCopyHint(options)}
         <p><button name="send" value="1">${revise ? (revise.change ? "Send change order" : "Send revision") : "Send"}</button></p>
       </section>
     </form>`;
@@ -1502,6 +1565,7 @@ function compose(agent: PageAgent, at: string): Html {
   const me = agent.me;
   return html`<div class="ai-compose">
     <textarea form="ask-here" name="q.${at}" rows="2" maxlength="400" placeholder="Ask your assistant…" aria-label="Question for your connected assistant"></textarea>
+    <p class="hint">Your connected assistants can see this the next time they check your YesDoc inbox.</p>
     <div class="ask-to">
       <button form="ask-here" name="to" value="agent:${at}" class="ask-mine" formnovalidate>${agentMark(me.mark, 15)}<span>Ask your ${me.name}<small>Hidden from the sender</small></span></button>
     </div>
@@ -1510,7 +1574,7 @@ function compose(agent: PageAgent, at: string): Html {
 
 function thread(me: NonNullable<PageAgent["me"]>, ask: NonNullable<PageAgent["me"]>["asks"][number]): Html {
   return html`<div class="ai-thread" id="q-${ask.id}">
-    <p class="ai-q"><span class="ai-who">You asked your ${me.name}</span><span class="ai-private">hidden from the sender</span></p>
+    <p class="ai-q"><span class="ai-who">You asked your AI</span><span class="ai-private">hidden from the sender</span></p>
     <p class="ai-q-text">${ask.text}</p>
     ${
       ask.quick
@@ -1519,7 +1583,7 @@ function thread(me: NonNullable<PageAgent["me"]>, ask: NonNullable<PageAgent["me
     }
     ${
       ask.answer
-        ? html`<div class="ai-a"><p class="ai-who">${agentMark(me.mark, 13)} Your ${me.name}<span class="ai-private">not part of the agreement</span></p><p>${ask.answer.text}</p></div>`
+        ? html`<div class="ai-a"><p class="ai-who">${agentMark(me.mark, 13)} Your ${ask.answer.by || "AI"}<span class="ai-private">not part of the agreement</span></p><p>${ask.answer.text}</p></div>`
         : html`<div class="ai-a waiting" data-agent-wait="${ask.id}"><p class="ai-who">${agentMark(me.mark, 13)} Your ${me.name}<span class="ai-private" data-when-answered="not part of the agreement">answers when it next checks in</span></p><p>Nothing here changes the agreement.</p></div>`
     }
   </div>`;
@@ -1575,8 +1639,8 @@ export function buildStart(o: BuildOptions): Html {
       <div>
         <p>In a chat with YesDoc connected, type or dictate something like this.</p>
         <div class="start-example"><span data-copy-text>Use YesDoc to draft a quote for Chris. ${example} Show me the draft before sending.</span><button type="button" class="quiet small" data-copy-button>Copy prompt</button></div>
-        <p><strong>First time?</strong> ${o.selfServe ? html`Add YesDoc as a custom connector in <a href="https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp" target="_blank" rel="noopener">Claude</a> or a custom app in <a href="https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt" target="_blank" rel="noopener">ChatGPT</a>. Use this address and sign in to YesDoc. Access depends on your plan and workspace.` : "Connect your own assistant using this address and the access key provided by your administrator."}</p>
-        <div class="connect-address"><code data-copy-text>${o.mcpUrl}</code><button type="button" class="quiet small" data-copy-button>Copy address</button></div>
+        ${o.selfServe ? html`<p><a class="button" href="/connect">Connect your AI</a></p>` :
+          html`<div class="connect-address"><code data-copy-text>${o.mcpUrl}</code><button type="button" class="quiet small" data-copy-button>Copy address</button></div>`}
         <p class="hint">Connect only an assistant you trust. It can read and send agreements and record payments. ${o.selfServe ? html`<a href="/business/account#ai">Manage access</a>` : ""}</p>
       </div>
     </details>` : ""}
@@ -2403,7 +2467,7 @@ function signatureSvg(mark: Mark, name: string): Html {
   return html`<div class="sig sig-drawn"><svg viewBox="0 0 1000 300" preserveAspectRatio="xMinYMid meet" role="img" aria-label="Signature of ${name}"><path d="${d}" fill="none" stroke="currentColor" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div>`;
 }
 
-export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSigned: boolean; personalPdf?: boolean; signedBy?: string[]; signatures?: { name: string; at: string; mark?: Mark }[]; asks?: Html; due?: Obligations; checkout?: CheckoutView; testPayments?: boolean }): Html {
+export function signedPage(options: { setup?: boolean; frozen: FrozenDoc; state: DocState; justSigned: boolean; personalPdf?: boolean; signedBy?: string[]; signatures?: { name: string; at: string; mark?: Mark }[]; asks?: Html; due?: Obligations; checkout?: CheckoutView; testPayments?: boolean }): Html {
   const { frozen, state } = options;
   const signed = state.signed!;
   const pdf = `/d/${state.docId}/signed/${signed.n}.pdf`;
@@ -2468,7 +2532,7 @@ export function signedPage(options: { frozen: FrozenDoc; state: DocState; justSi
     <p class="actions">
       <a class="button" href="${pdf}?download=1">Download the sealed PDF</a>
     </p>
-    ${options.justSigned ? html`<p class="hint">Send quotes, bookings or agreements of your own? <a href="/">Try YesDoc</a>.</p>` : ""}
+    ${options.justSigned ? html`<p class="hint">Send quotes, bookings or agreements of your own? <a href="${options.setup ? "/connect" : "/"}">${options.setup ? "Create your own agreement" : "Try YesDoc"}</a>.</p>` : ""}
     <h2>Where it has been</h2>
     ${strip(state.nodes, state.docId, state.invoices)}
   </article>`;
@@ -2520,7 +2584,7 @@ export function uploadPage(o: {
       </div>
     </header>
     ${o.selfServe || o.studio ? html`<p class="upload-alternative">Prefer to talk it through? ${o.selfServe
-      ? html`<a href="/business/build#your-ai">Draft in Claude or ChatGPT</a>`
+      ? html`<a href="/connect?task=pdf">Prepare a PDF in your AI</a>`
       : html`<a href="/business/build">Describe the job with AI</a>`}</p>` : ""}
     <div class="form-studio" data-form-studio data-sender-name="${o.senderName ?? ""}" data-sender-email="${o.senderEmail ?? ""}" data-self-email="${o.selfEmail ?? ""}">
       <section class="card upload-card">

@@ -183,6 +183,10 @@ export function redirectOk(uri: unknown): uri is string {
 /** A request to connect that holds up: the client is known and the redirect is one it registered. */
 export type ConnectRequest = { client: OAuthClient; redirectUri: string; state?: string; challenge: string; resource?: string };
 
+function consentBinding(request: ConnectRequest, scope: string) {
+  return hashOf(JSON.stringify([request.challenge, request.state, request.resource, scope]));
+}
+
 export type TokenReply = { status: number; body: Record<string, unknown> };
 
 export function createOAuth(options: { store: OAuthStore; accounts?: Accounts; publicUrl: string; now: () => Date }) {
@@ -204,12 +208,12 @@ export function createOAuth(options: { store: OAuthStore; accounts?: Accounts; p
     return url.toString();
   }
 
-  async function issue(clientId: string, account: string, grant: string): Promise<TokenReply> {
+  async function issue(clientId: string, account: string, grant: string, grantedAt?: string): Promise<TokenReply> {
     const access = secret();
     const refresh = secret();
     const createdAt = iso();
     await store.putToken({ hash: hashOf(access), kind: "access", clientId, account, grant, createdAt, expiresAt: iso(ACCESS_MS) });
-    await store.putToken({ hash: hashOf(refresh), kind: "refresh", clientId, account, grant, createdAt, expiresAt: iso(REFRESH_MS) });
+    await store.putToken({ hash: hashOf(refresh), kind: "refresh", clientId, account, grant, createdAt: grantedAt ?? createdAt, expiresAt: iso(REFRESH_MS) });
     return { status: 200, body: { access_token: access, token_type: "Bearer", expires_in: ACCESS_MS / 1000, refresh_token: refresh, scope: SCOPE } };
   }
 
@@ -276,6 +280,23 @@ export function createOAuth(options: { store: OAuthStore; accounts?: Accounts; p
       return { request: { client, redirectUri, state, challenge, resource: asked } };
     },
 
+    // Use the existing atomic, expiring code store. Consent handles have
+    // a distinct namespace and can never be exchanged for tokens.
+    async consent(request: ConnectRequest, account: string, scope: string) {
+      const handle = secret();
+      await store.putCode({
+        hash: "consent:" + hashOf(handle), clientId: request.client.id, account,
+        redirectUri: request.redirectUri, challenge: consentBinding(request, scope), expiresAt: iso(15 * 60_000),
+      });
+      return handle;
+    },
+    async consumeConsent(handle: string, request: ConnectRequest, account: string, scope: string) {
+      if (!handle) return false;
+      const shown = await store.useCode("consent:" + hashOf(handle), iso());
+      return !!shown && shown.account === account && shown.clientId === request.client.id &&
+        shown.redirectUri === request.redirectUri && shown.challenge === consentBinding(request, scope);
+    },
+
     /** The business said yes. Returns where to send them, carrying a one-time code. */
     async approve(request: ConnectRequest, account: string): Promise<string> {
       const code = secret();
@@ -307,7 +328,7 @@ export function createOAuth(options: { store: OAuthStore; accounts?: Accounts; p
         const used = await store.useRefresh(hashOf(form.get("refresh_token") ?? ""), iso());
         if (!used) return bad("invalid_grant", "That refresh token is wrong, was already used, or has run out.");
         if (used.clientId !== clientId) return bad("invalid_grant", "That refresh token was given to another client.");
-        return issue(used.clientId, used.account, used.grant);
+        return issue(used.clientId, used.account, used.grant, used.createdAt);
       }
       return bad("unsupported_grant_type", "Use authorization_code or refresh_token.");
     },

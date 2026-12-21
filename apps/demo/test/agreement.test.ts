@@ -302,7 +302,7 @@ test("Form Studio confirms unassigned spots before sending and reuses only the l
   const { page, mailer, sends } = studio;
   await page.getByRole("button", { name: "Try a sample listing agreement" }).click();
   await page.getByLabel("Your business", { exact: true }).fill("Sample Realty");
-  await page.getByText("Note and expiry", { exact: true }).click();
+  await page.getByText("Contact, note and expiry", { exact: true }).click();
   await page.getByLabel(/Short note for signers/).fill("Pat and Jo, please check the listing price.");
   await page.getByLabel("Signer 1 full name").fill("Pat Olson");
   await page.getByLabel("Signer 1 email").fill("pat@example.com");

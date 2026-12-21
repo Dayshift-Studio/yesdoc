@@ -3,11 +3,11 @@
 With [YesDoc](https://yesdoc.app/), each person can bring their own AI to the same agreement.
 
 - **Sending an agreement?** Describe the deal to your agent. It drafts the terms and shows how the price changes with each choice. Check the total and recipients before you give your agent the go-ahead to send the link.
-- **Received a link?** Paste it into your connected chat and ask “How does this look?” Your agent can compare the offer with others you’ve shared, flag terms that matter to you and help draft a question. You decide what to share and sign for yourself.
+- **Received a link?** Paste the link into your chat with YesDoc selected. Your agent can compare the offer with others you’ve shared, flag terms that matter to you and help draft a question. You decide what to share and sign for yourself.
 
 In supported chats, the agreement opens with your agent’s private notes beside the terms. You can also review and sign in a browser without an AI or a YesDoc account. Uploaded PDFs use the browser signing page.
 
-[Connect your agent](https://yesdoc.app/ai) · [Try the client view](https://yesdoc.app/ai#client-example) · [Join the free pilot](https://yesdoc.app/pilot) · [See pricing](https://yesdoc.app/pricing)
+[Connect your AI](https://yesdoc.app/connect) · [Try the client view](https://yesdoc.app/ai#client-example) · [Join the free pilot](https://yesdoc.app/pilot) · [See pricing](https://yesdoc.app/pricing)
 
 ## Working from a connected AI
 

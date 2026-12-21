@@ -65,7 +65,7 @@ function stepLine(step: Obligation, currency: string): string {
 }
 
 /** What each side agreed to, from the signed version: the business's lines, the client's total, answers and ticks. */
-export function agreedBySide(frozen: FrozenDoc): { business: string[]; client: string[]; both: string[] } {
+export function agreedBySide(frozen: FrozenDoc, includePrice = true): { business: string[]; client: string[]; both: string[] } {
   const business: string[] = [];
   const client: string[] = [];
   const shared: string[] = [];
@@ -89,8 +89,18 @@ export function agreedBySide(frozen: FrozenDoc): { business: string[]; client: s
         break;
     }
   }
-  if (frozen.totalCents > 0) client.unshift(`Signed price of ${money(frozen.totalCents, currency)}`);
+  if (includePrice && frozen.totalCents > 0) client.unshift(`Signed price of ${money(frozen.totalCents, currency)}`);
   return { business, client, both: shared };
+}
+
+/** Use the actual signer for a single signature. Keep group subjects short and unambiguous. */
+export function senderSubject(frozen: FrozenDoc, signedBy: Signature[]) {
+  const what = frozen.change ? `change order ${frozen.change.k}` : "your agreement";
+  if (frozen.signers.length === 1) {
+    const name = clip(signedBy[0]?.name || frozen.signers[0]!.name, 52);
+    if (name) return `${name} signed ${what}`;
+  }
+  return `Everyone signed ${what}`;
 }
 
 /** The completed-copy email for one person. */
@@ -125,10 +135,11 @@ export function completedLetter(input: CompletedInput): Letter {
   const lead = side === "copy"
     ? [`${business} sent you a signed copy of ${order} for your records. No signature or payment is requested from you.`]
     : side === "sender"
-      ? [`${both(names)} signed ${order}${last ? ` on ${dayOf(last)}` : ""}. Your signed PDF is attached.`]
+      ? ["Your sealed PDF is attached for your records."]
       : [`Hello ${first},`, `${order} is signed by everyone. Your signed PDF is attached.`];
 
-  const agreed = agreedBySide(frozen);
+  // The sender already sees the signed total in the summary.
+  const agreed = agreedBySide(frozen, side !== "sender");
   const clients = frozen.signers.filter(s => s.email.trim().toLowerCase() !== frozen.from.email?.trim().toLowerCase());
   const clientName = clients.length === frozen.signers.length ? both(names) : both(clients.map(s => oneLine(s.name))) || "Client";
   const sections: NonNullable<Letter["sections"]> = [];
@@ -147,7 +158,7 @@ export function completedLetter(input: CompletedInput): Letter {
   // The reader's own side first.
   const sides: ("business" | "client")[] = side === "signer" ? ["client", "business"] : ["business", "client"];
   for (const who of frozen.change ? [] : sides) {
-    if (who === "business" && agreed.business.length) sections.push({ title: side === "sender" ? "You agreed to" : `${business} agreed to`, intro: "Provide, as written:", items: agreed.business });
+    if (who === "business" && agreed.business.length) sections.push({ title: side === "sender" ? "Your scope" : `${business} agreed to`, ...(side === "sender" ? {} : { intro: "Provide, as written:" }), items: agreed.business });
     if (who === "client" && agreed.client.length) sections.push({ title: side === "signer" ? "You agreed to" : `${clientName} agreed to`, items: agreed.client });
   }
   if (!frozen.change && agreed.both.length) sections.push({ title: "Both sides", items: agreed.both });
@@ -166,18 +177,19 @@ export function completedLetter(input: CompletedInput): Letter {
 
   const check = input.check;
   return {
-    preview: side === "copy" ? "Signed PDF attached for your records. No action needed." : `${both(names)} signed. Your signed PDF is attached.`,
+    preview: side === "sender" ? `${clip(order, 85)} · Sealed PDF attached` : side === "copy" ? "Signed PDF attached for your records. No action needed." : `${both(names)} signed. Your signed PDF is attached.`,
     lead,
     card: {
-      kicker: `Signed${last ? ` ${dayOf(last)}` : ""}`,
+      kicker: `${side === "sender" ? "Fully signed" : "Signed"}${last ? ` ${dayOf(last)}` : ""}`,
       title: frozen.change ? `${title}, change order ${frozen.change.k}` : title,
-      from: business,
+      ...(side === "sender" ? {} : { from: business }),
       ...(frozen.totalCents || frozen.parts.some(p => p.kind === "lines") ? { total: money(frozen.totalCents, frozen.currency) } : {}),
-      signed: `Signed by ${both(names)}, sent by ${business}`,
+      signed: side === "sender" ? `Signed by ${both(names)}` : `Signed by ${both(names)}, sent by ${business}`,
     },
     sections: side === "copy" ? [] : sections,
-    button: { label: "Open the signed agreement", href: input.link },
-    note: "The link shows the latest changes and payments. Keep it private.",
+    senderCopy: side === "sender",
+    button: { label: side === "sender" ? "View signed agreement" : "Open the signed agreement", href: input.link },
+    note: side === "sender" ? "Keep this link private. It shows the latest changes and payments." : "The link shows the latest changes and payments. Keep it private.",
     after: [
       { before: "Check the attached PDF at ", link: { label: check.replace(/^https?:\/\//, ""), href: check }, after: "." },
       ...(input.repliesReach ? [{ before: `Reply to this email to reach ${input.repliesReach}.` }] : []),

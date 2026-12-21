@@ -6,11 +6,14 @@ import { html, when } from "./html.ts";
 const register = (docId: string) => "host:copies:" + docId;
 type Copy = { n: number; slot: string; sealed: string };
 
-export function copyRecipients(frozen: FrozenDoc) {
+// A missing public sender address can still have a private delivery destination.
+// Keep that destination out of the frozen document, reply headers and audit log.
+export function copyRecipients(frozen: FrozenDoc, ownerEmail?: string) {
+  const sender = frozen.from.email || ownerEmail;
   const seen = new Set<string>();
   return [
     ...frozen.signers.map(({ name, email }, i) => ({ name, email, slot: "s" + i, role: "Signer" })),
-    ...(frozen.from.email ? [{ name: frozen.from.name, email: frozen.from.email, slot: "from", role: "Sender" }] : []),
+    ...(sender ? [{ name: frozen.from.name, email: sender, slot: frozen.from.email ? "from" : "account", role: "Sender" }] : []),
     ...(frozen.cc ?? []).map(({ name, email }, i) => ({ name: name || email, email, slot: "c" + i, role: "Copy" })),
   ].filter(person => {
     const key = person.email.trim().toLowerCase();
@@ -116,13 +119,15 @@ function eventLabel(line: LogLine) {
   return "Email unconfirmed";
 }
 
-export async function copyPanel(store: Store, service: SigningService, state: DocState, current: FrozenDoc, selected: string | null, mails: boolean) {
+export async function copyPanel(store: Store, service: SigningService, state: DocState, current: FrozenDoc, selected: string | null, mails: boolean, ownerEmail?: string) {
   const signed = versions(state);
   const node = signed.find(v => String(v.n) === selected) ?? signed[0]!;
   const frozen = node.n === current.n ? current : await service.version(state.docId, node.n);
   const lines = await history(store, state.docId);
   const path = "/business/d/" + state.docId;
-  const rows = copyRecipients(frozen).map(person => ({
+  // Do not invent a sender delivery on a version signed before account copies existed.
+  const accountCopy = lines.some(line => line.data.n === node.n && line.data.slot === "account" && line.data.sealed === node.sealed);
+  const rows = copyRecipients(frozen, accountCopy ? ownerEmail : undefined).map(person => ({
     person, events: forCopy(lines, { n: node.n, slot: person.slot, sealed: node.sealed }),
   }));
   const unconfirmed = rows.some(row => ["retry", "unconfirmed"].includes(row.events.at(-1)?.kind ?? ""));

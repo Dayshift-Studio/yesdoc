@@ -1,7 +1,7 @@
 {
   "name": "@yesdoc/cli",
   "publishConfig": { "access": "public" },
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Agreements people answer and sign, as one link. Write one as data, check it, send it, and read it back: from code, a terminal or an agent.",
   "license": "MIT",
   "type": "module",

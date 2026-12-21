@@ -6,6 +6,8 @@ import { reviewChat, reviewSteps } from "./review-demo.ts";
 import { homeExamples } from "./home-examples.ts";
 import { PILOT_LIMIT, pilotContent, type PilotScreen } from "./pilot.ts";
 export type SiteFacts = {
+  /** OAuth setup is distinct from an operator-only connector key. */
+  setup?: boolean;
   selfSign?: boolean;
   publicUrl: string;
   supportEmail?: string;
@@ -31,15 +33,15 @@ function tourSection(host: string): Html {
   </div>`;
 }
 
-function chatSection({ connector, publicUrl, connectorUrl = publicUrl, openSend }: SiteFacts): Html {
+function chatSection({ setup, connector, publicUrl, connectorUrl = publicUrl, openSend }: SiteFacts): Html {
   return html`<section class="section chat" id="assistant">
     <div class="wrap split">
       <div class="lede">
         <h1>${pages["/ai"][0]}</h1>
         <p>Tell your AI what to offer. Check the draft, try the options and confirm who gets the link before you send it.</p>
         <p>Your client can ask their own AI to compare offers and flag terms that matter to them. They choose what to share and sign for themselves.</p>
-        <div class="ctas"><a class="cta" href="#client-example">Try the client view</a>${openSend ? html`<a href="#start">Get the prompt</a>` : ""}</div>
-        ${connector ? html`<p class="address-line">Connect YesDoc in your chat to send and review agreements.
+        <div class="ctas">${setup ? html`<a class="cta" href="/connect">Connect your AI</a> <a href="#client-example">Try the client view</a>` : html`<a class="cta" href="#client-example">Try the client view</a>`}${openSend && !setup ? html`<a href="#start">Get the prompt</a>` : ""}</div>
+        ${connector && !setup ? html`<p class="address-line">Connect YesDoc in your chat to send and review agreements.
           <span><code data-copy-source>${connectorUrl}/mcp</code><button type="button" data-copy hidden>Copy address</button></span></p>` : ""}
       </div>
       <div class="thread" role="img" aria-label="A chat where an assistant drafts a website proposal and shows it as a document to review and send">
@@ -163,7 +165,7 @@ Content-Type: application/json
 202 Accepted
 { "status": "awaiting_sender",
   "statusUrl": "${publicUrl}/api/send/…" }</code></pre>
-              <p>The first send needs no account and no key. The sender confirms by email before anything reaches the signer.</p>`
+              <p>The direct API needs no prior signup or key. For other recipients, the sender confirms by email. Self-tests go out immediately. Delivery can create or reuse an account.</p>`
             : html`<pre><code>GET ${publicUrl}/d/&lt;id&gt;/doc.json
 
 { "status": "signed",
@@ -178,7 +180,13 @@ Content-Type: application/json
   </section>`;
 }
 
-function startSection({ publicUrl, openSend, demo }: SiteFacts): Html {
+function startSection({ publicUrl, openSend, demo, setup }: SiteFacts): Html {
+  if (setup) return html`<section class="section start" id="start"><div class="wrap">
+    <h2>Draft your first agreement.</h2>
+    <p>Connect once with your YesDoc email. Use that same account to send agreements and review the ones you receive.</p>
+    <div class="ctas"><a class="cta" href="/connect">Connect your AI</a> <a href="/business/build">Draft in your browser</a></div>
+    ${openSend ? html`<p class="or"><a href="/try?example=fence">Try a sample in your own inbox</a></p>` : ""}
+  </div></section>`;
   const prompt = `Read ${publicUrl}/llms.txt, then make me a short test agreement with yesdoc for the kind of work I do, and send it to my own email so I can sign it myself. Ask me what you need first.`;
   return html`<section class="section start" id="start">
     <div class="wrap">
@@ -366,7 +374,7 @@ function mainPage(facts: SiteFacts, path: string, heading: Html, lead: string, f
        <button class="rotation" aria-label="Pause examples"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg></button>
      </div>
      <div class="requests">${sample.cases.map((item, i) => html`<p class="${i === first ? "active" : ""}">“${item.request}”</p>`)}</div>
-     <noscript><p><a href="/guides">Read example agreements</a></p></noscript><div class="promptFoot"><a class="light" href="/ai"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5c.5 6 2 7.5 8 8-6 .5-7.5 2-8 8-.5-6-2-7.5-8-8 6-.5 7.5-2 8-8ZM19 2v6M16 5h6"/></svg> Use your AI</a>
+     <noscript><p><a href="/guides">Read example agreements</a></p></noscript><div class="promptFoot"><a class="light" href="${facts.setup ? "/connect" : "/ai"}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5c.5 6 2 7.5 8 8-6 .5-7.5 2-8 8-.5-6-2-7.5-8-8 6-.5 7.5-2 8-8ZM19 2v6M16 5h6"/></svg> ${facts.setup ? "Connect your AI" : "Use your AI"}</a>
        <button class="hintBtn" hidden aria-controls="agentNotes" aria-expanded="false"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5c.5 6 2 7.5 8 8-6 .5-7.5 2-8 8-.5-6-2-7.5-8-8 6-.5 7.5-2 8-8ZM19 2v6M16 5h6"/></svg> Client’s AI notes</button>
        <button class="action" data-do="preview" aria-expanded="false" aria-controls="inline"><span>Preview contract</span><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button></div>
      <aside class="assistant" id="agentNotes" aria-label="Private notes from your assistant" inert>
@@ -496,7 +504,7 @@ ${path === "/" ? html`<link rel="stylesheet" href="${asset("review-demo.css")}">
 ${facts.demo ? html`<p class="demo-banner" role="note"><strong>Demo mode.</strong> Codes are shown on screen. Use fictional details only.</p>` : ""}
 <div id="page">
 <a class="skip" href="#main">Skip to the page</a>
-${siteHeader(path, facts.pilot, Boolean(signup?.email))}
+${siteHeader(path, facts.pilot, Boolean(signup?.email), facts.setup)}
 <main id="main">${content()}</main>
 ${siteFooter(Boolean(signup?.email))}
 </div>

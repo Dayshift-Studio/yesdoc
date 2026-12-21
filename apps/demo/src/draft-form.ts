@@ -242,7 +242,7 @@ export function lineRow(fields: Fields, k: number, layout: "proposal" | "quote" 
 export function businessFields(fields: Fields): Html {
   return html`<div class="grid">
     ${input(fields, "from_name", "Your business", { required: true })}
-    ${input(fields, "from_email", "Your email")}
+    ${input(fields, "from_email", "Email shown to signers (optional)", { type: "email" })}
     ${input(fields, "from_phone", "Your phone")}
     ${input(fields, "from_address", "Your address")}
   </div>`;

@@ -3,11 +3,11 @@
 YesDoc is agent-first on both sides of an agreement. You draft with your AI. The person who receives your link can review it with theirs.
 
 - **Sending an agreement?** Describe the deal to your agent. Check the terms, total and recipients before you send the link.
-- **Received a link?** Paste it into your connected chat and ask “How does this look?” Your agent can compare other offers you’ve shared, leave private notes beside the terms and help you ask for a change. You decide what to share and sign the agreement yourself.
+- **Received a link?** Paste the link into your chat with YesDoc selected. Your agent can compare other offers you’ve shared, leave private notes beside the terms and help you ask for a change. You decide what to share and sign the agreement yourself.
 
 Signers can also review and sign in a browser without an agent or a YesDoc account. The same link keeps track of approved changes and payments. Both sides can download a sealed PDF of each signed version.
 
-[Connect your agent](https://yesdoc.app/ai) · [Try the recipient view](https://yesdoc.app/ai#client-example) · [How YesDoc works](docs/product.md) · [Signing and verification](https://yesdoc.app/trust) · [Pricing](https://yesdoc.app/pricing)
+[Connect your AI](https://yesdoc.app/connect) · [Try the recipient view](https://yesdoc.app/ai#client-example) · [How YesDoc works](docs/product.md) · [Signing and verification](https://yesdoc.app/trust) · [Pricing](https://yesdoc.app/pricing)
 
 ## Free pilot on yesdoc.app
 
@@ -89,7 +89,7 @@ Local demo mode shows codes on screen and labels signatures as demonstrations. W
 | `YESDOC_HOME` | Where the seal key and `yesdoc.sqlite` live. Default `~/.yesdoc`. |
 | `YESDOC_SEALED_BY` | How signature pages name the install. |
 | `YESDOC_TIMESTAMP_URL` | An RFC 3161 time-stamping service (for example `http://ts.ssl.com`), so each seal carries a trusted time. If it can't be reached, the seal goes on without one. |
-| `YESDOC_OPEN_SEND=1` | Take a first send with no account at `POST /api/send`. The sender confirms it from their email before the signer hears anything. See `/agents.md` on a running install. |
+| `YESDOC_OPEN_SEND=1` | Enable direct developer sends at `POST /api/send` without prior signup. Self-tests deliver immediately. Other sends require sender email confirmation. Delivery can create or reuse an account. See `/agents.md` on a running install. |
 | `YESDOC_TRUST_PROXY=1` | Behind one reverse proxy: take the signer's address from `X-Forwarded-For`. |
 
 Keep the business key and private agreement links out of support tickets. Anyone holding an agreement link can read the terms and access its PDFs. Signing requires the applicable confirmation and a signature. The [public checker](https://yesdoc.app/check) verifies a PDF in the browser and uses a file fingerprint for the record lookup. The [fictional sample](https://yesdoc.app/check?sample=1) uses a demo certificate and has no live signing record.
@@ -108,7 +108,7 @@ A `schedule` part lists payment dates or other milestones. Once the agreement is
 
 Each person connects their own agent to YesDoc through the Model Context Protocol (MCP). A single connection at `/mcp` works for both the agreements you send and the links you receive. With accounts enabled, sign in and approve the connection. A separate installation can configure `YESDOC_CONNECTOR_KEY` instead.
 
-A connected assistant can check a draft, propose revisions or change orders and read status. A person can press **Send** on the review page. Where `send_document` is available, the assistant must read back the total and the signer, sender and CC addresses. It needs explicit approval before sending. An unconfirmed account completes its first send on the page. See the [hosted agent guide](https://yesdoc.app/agents.md).
+A connected assistant can check a draft, propose revisions or change orders and read status. A person can press **Send** on the review page. Where `send_document` is available, the assistant must read back the total and the signer, sender and CC addresses. It needs explicit approval before sending. If an older guest connection returns `needsAccountConfirmation`, open the saved `reviewUrl` to connect your own assistant and review the original proposal. See the [hosted agent guide](https://yesdoc.app/agents.md).
 
 For a six-month retainer, use six explicitly dated monthly installments and the total for all six months. The signed link shows the monthly payment history when the schedule has at least three consecutive equal payments with monthly labels. Record the money received as usual. No additional months or automatic charges are created.
 
