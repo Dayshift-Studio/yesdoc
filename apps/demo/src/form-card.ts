@@ -462,7 +462,7 @@ export const FORM_CARD_SCRIPT = String.raw`
       });
       var summary = el("div","summary");
       var copy = el("div","copy");
-      copy.append(el("span","soft","Sender"),el("b","",p.from + (delivery.senderEmail ? " · " + delivery.senderEmail : "")));
+      copy.append(el("span","soft","Sender"),el("b","",p.from + (delivery.senderEmail ? " · " + delivery.senderEmail : delivery.accountCopy ? " · Signed copy to your YesDoc account email" : "")));
       copy.append(el("span","soft","CC"),el("b","",delivery.cc.join(", ") || "None"));
       summary.appendChild(copy);
       // First block is the generated placement inventory. Keep the actual

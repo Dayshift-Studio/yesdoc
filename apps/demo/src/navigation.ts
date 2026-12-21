@@ -41,14 +41,17 @@ export function pilotHref(path: string) {
   return path === "/contractors" ? "/pilot?start=quote" : path === "/pdf" ? "/pilot?start=pdf" : "/pilot";
 }
 
-export function siteHeader(path: string, pilot = false, signedIn = false) {
+export function siteHeader(path: string, pilot = false, signedIn = false, setup = false) {
+  const groups = menus.map(([name, items]) => ({
+    name, items: setup && items === product ? [["/connect", "Connect your AI", "Choose your assistant and approve access"] as const, ...items] : items,
+  }));
   const link = ([href, label, hint]: readonly [string, string, string?]) =>
     html`<a href="${href}" ${path === href ? html`aria-current="page"` : ""}>${label}${hint ? html`<small>${hint}</small>` : ""}</a>`;
   return html`<header class="masthead">
     ${logo}
     <nav class="siteNav" aria-label="Main">
-      ${menus.map(
-        ([name, items]) => html`<details name="navigation" class="desktopMenu">
+      ${groups.map(
+        ({ name, items }) => html`<details name="navigation" class="desktopMenu">
         <summary>${name}<svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="m3 5 4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
         <div class="navPanel">${items.map(link)}</div>
       </details>`,
@@ -61,7 +64,7 @@ export function siteHeader(path: string, pilot = false, signedIn = false) {
         <summary aria-label="Menu"><svg width="22" height="22" viewBox="0 0 22 22" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M2 5h18M2 11h18M2 17h18"/><path d="m4 4 14 14M4 18 18 4"/></svg></summary>
         <div class="navPanel">
           ${path === "/pilot" ? "" : html`<a href="/business">Sign in</a>`}
-          ${menus.map(([name, items]) => html`<strong>${name}</strong>${items.map(([url, text]) => link([url, text]))}`)}
+          ${groups.map(({ name, items }) => html`<strong>${name}</strong>${items.map(([url, text]) => link([url, text]))}`)}
           <strong>Help</strong><a href="/guides">Guides</a><a href="/support">Support</a>
         </div>
       </details>

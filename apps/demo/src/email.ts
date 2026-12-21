@@ -39,6 +39,8 @@ export type Letter = {
   sections?: { title: string; intro?: string; items: string[]; more?: string }[];
   /** The one button. */
   button?: Link;
+  /** Sender completion receipt, with the primary action above the details. */
+  senderCopy?: boolean;
   /** A quiet line under the button. */
   note?: string;
   /** Small buttons, with a line that says what they are for. */
@@ -66,7 +68,7 @@ export function plainLook(): Look {
     rule: PRINT,
     ink: PRINT,
     face: SANS,
-    head: `<div style="font-family:${WORDMARK};font-size:20px;font-weight:800;letter-spacing:-0.03em;color:${PRINT}">YesDoc<span style="color:#25318f">.</span></div>`,
+    head: `<div style="font-family:${WORDMARK};font-size:20px;font-weight:800;letter-spacing:-0.03em;color:${PRINT}">YesDoc<span style="color:#e6ad00">.</span></div>`,
   };
 }
 
@@ -77,9 +79,11 @@ export function letterHtml(look: Look, letter: Letter): string {
   const lead =
     letter.lead.map((one) => `<p style="margin:0 0 12px">${escape(one)}</p>`).join("") +
     (letter.quote ? `<blockquote style="margin:4px 0 18px;padding:2px 0 2px 16px;border-left:3px solid ${HAND};font-size:16px;color:${look.ink}">${escape(letter.quote).replace(/\n/g, "<br>")}</blockquote>` : "");
+  const accent = letter.senderCopy ? "#146446" : HAND;
+  const buttonColor = look.button?.bg ?? (letter.senderCopy ? PRINT : HAND);
   const card = letter.card
-    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:8px 0 22px;border:1px solid ${line};border-radius:4px;background:#ffffff"><tr><td style="padding:20px 22px">${
-        letter.card.kicker ? `<div style="font-size:13px;font-weight:600;color:${HAND};margin:0 0 6px">${escape(letter.card.kicker)}</div>` : ""
+    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:8px 0 22px;border:1px solid ${line};border-radius:${letter.senderCopy ? 12 : 4}px;background:#ffffff"><tr><td style="padding:20px 22px">${
+        letter.card.kicker ? `<div style="font-size:13px;font-weight:600;color:${accent};margin:0 0 6px">${escape(letter.card.kicker)}</div>` : ""
       }<h1 style="margin:0;font-family:${SERIF};font-size:23px;line-height:1.2;font-weight:500;color:${look.ink}">${escape(letter.card.title)}</h1>${
         letter.card.from ? `<div style="margin-top:4px;font-size:14px;color:${muted}">From ${escape(letter.card.from)}</div>` : ""
       }${
@@ -87,7 +91,7 @@ export function letterHtml(look: Look, letter: Letter): string {
           ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:14px;border-top:1px solid ${line}"><tr><td style="padding-top:12px;font-size:14px;color:${muted}">${escape(letter.card.totalLabel ?? "Total")}</td><td align="right" style="padding-top:12px;font-size:18px;font-weight:700;color:${look.ink};white-space:nowrap">${escape(letter.card.total)}</td></tr></table>`
           : ""
       }${
-        letter.card.signed ? `<div style="margin-top:12px;font-size:13px;color:${muted}"><span style="color:${HAND}">&#10003;</span> ${escape(letter.card.signed)}</div>` : ""
+        letter.card.signed ? `<div style="margin-top:12px;font-size:13px;color:${muted}"><span style="color:${accent}">&#10003;</span> ${escape(letter.card.signed)}</div>` : ""
       }</td></tr></table>`
     : "";
   const sections = (letter.sections ?? [])
@@ -107,7 +111,7 @@ export function letterHtml(look: Look, letter: Letter): string {
     .join("");
   const sectionsBlock = sections ? `<div style="margin:0 0 8px">${sections}</div>` : "";
   const button = letter.button
-    ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 ${letter.note ? 10 : 22}px"><tr><td style="border-radius:8px;background:${look.button?.bg ?? HAND}"><a href="${escape(letter.button.href)}" style="display:block;text-align:center;padding:13px 14px;border-radius:8px;background:${look.button?.bg ?? HAND};color:${look.button?.fg ?? "#ffffff"};font-size:16px;font-weight:600;text-decoration:none">${escape(letter.button.label)}</a></td></tr></table>`
+    ? `<table role="presentation"${letter.senderCopy ? ` width="100%"` : ""} cellpadding="0" cellspacing="0" style="margin:0 0 ${letter.note ? 10 : 22}px"><tr><td style="border-radius:8px;background:${buttonColor}"><a href="${escape(letter.button.href)}" style="display:block;text-align:center;padding:13px 14px;border-radius:8px;background:${buttonColor};color:${look.button?.fg ?? "#ffffff"};font-size:16px;font-weight:600;text-decoration:none">${escape(letter.button.label)}</a></td></tr></table>`
     : "";
   const note = letter.note ? `<p style="margin:0 0 22px;font-size:13px;color:${muted}">${escape(letter.note)}</p>` : "";
   const chips = letter.chips?.links.length
@@ -134,7 +138,7 @@ export function letterHtml(look: Look, letter: Letter): string {
     letter.footHref && footText.includes("YesDoc")
       ? escape(footText).replace("YesDoc", `<a href="${escape(letter.footHref)}" style="color:${muted};text-decoration:underline">YesDoc</a>`)
       : escape(footText);
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head><body style="margin:0;padding:24px 12px;background:#eceef1">${preview}<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center"><table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;table-layout:fixed;word-wrap:break-word;overflow-wrap:anywhere;background:#ffffff;border-radius:4px;font-family:${SANS};font-size:15px;line-height:1.5;color:${look.ink}"><tr><td style="padding:28px 28px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed"><tr><td style="padding:${look.band.toLowerCase() === "#ffffff" ? "0 0 12px" : "16px 18px"};background:${look.band};${look.band.toLowerCase() === "#ffffff" ? `border-bottom:2px solid ${look.rule}` : "border-radius:3px"}">${look.head}</td></tr></table></td></tr><tr><td style="padding:26px 28px 8px">${lead}${card}${sectionsBlock}${button}${note}${chips}${after}</td></tr><tr><td style="padding:8px 28px 22px;font-size:12px;color:${muted}">${foot}</td></tr></table></td></tr></table></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head><body style="margin:0;padding:24px 12px;background:#eceef1">${preview}<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center"><table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;table-layout:fixed;word-wrap:break-word;overflow-wrap:anywhere;background:#ffffff;border-radius:4px;font-family:${SANS};font-size:15px;line-height:1.5;color:${look.ink}"><tr><td style="padding:28px 28px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed"><tr><td style="padding:${look.band.toLowerCase() === "#ffffff" ? "0 0 12px" : "16px 18px"};background:${look.band};${look.band.toLowerCase() === "#ffffff" ? `border-bottom:2px solid ${look.rule}` : "border-radius:3px"}">${look.head}</td></tr></table></td></tr><tr><td style="padding:26px 28px 8px">${lead}${card}${letter.senderCopy ? button + note + sectionsBlock : sectionsBlock + button + note}${chips}${after}</td></tr><tr><td style="padding:8px 28px 22px;font-size:12px;color:${muted}">${foot}</td></tr></table></td></tr></table></body></html>`;
 }
 
 /** The same email as plain text, for mail apps that show no HTML: every link written out. */
@@ -152,12 +156,16 @@ export function letterText(letter: Letter): string {
       ].join("\n"),
     );
   }
+  function action() {
+    if (letter.button) out.push(`${letter.button.label}:\n${letter.button.href}`);
+    if (letter.note) out.push(letter.note);
+  }
+  if (letter.senderCopy) action();
   for (const one of letter.sections ?? []) {
     if (!one.items.length && !one.intro) continue;
     out.push([`${one.title}:`, ...(one.intro ? [one.intro] : []), ...one.items.map((item) => `- ${item}`), ...(one.more ? [one.more] : [])].join("\n"));
   }
-  if (letter.button) out.push(`${letter.button.label}:\n${letter.button.href}`);
-  if (letter.note) out.push(letter.note);
+  if (!letter.senderCopy) action();
   if (letter.chips?.links.length) out.push([letter.chips.intro, ...letter.chips.links.map((one) => `${one.label.replace(/^Open in /, "")}: ${one.href}`)].join("\n"));
   for (const one of letter.after ?? []) out.push(`${one.before ?? ""}${one.link ? (one.link.label === one.link.href ? one.link.href : `${one.link.label} (${one.link.href})`) : ""}${one.after ?? ""}`);
   if (letter.foot) out.push(letter.foot);

@@ -11,6 +11,7 @@ import { v } from "convex/values";
 
 import type { SealRecord, StoredVersion } from "@yesdoc/core";
 import { deliveryActivity, JOB_SAMPLE, updateDelivery } from "../../demo/src/delivery.ts";
+import { enqueue } from "./hooks.ts";
 import type schema from "./schema.ts";
 
 // No generated code: the builders are typed straight from the schema.
@@ -209,7 +210,20 @@ export const appendEvent = mutation({
       await addUsage(ctx, { [field]: 1, paid: record.seal.final ? 1 : 0 });
     }
     await ctx.db.insert("log", args.line);
+    await enqueue(ctx, args.line);
     return { ok: true as const };
+  },
+});
+
+export const resolveHook = query({
+  args: { key: v.string(), owner: v.string(), eventId: v.string() },
+  handler: async (ctx, { key, owner, eventId }) => {
+    guard(key);
+    const id = ctx.db.normalizeId("hookDeliveries", eventId.slice("yd_evt_".length));
+    const job = id && await ctx.db.get(id);
+    if (!job || job.owner !== owner || Date.now() - job._creationTime >= 7 * 86400_000) return null;
+    const doc = await ctx.db.query("hostDocs").withIndex("by_doc", q => q.eq("docId", job.docId)).unique();
+    return doc?.owner === owner ? { docId: job.docId, ...(job.ask ? { ask: job.ask } : {}) } : null;
   },
 });
 

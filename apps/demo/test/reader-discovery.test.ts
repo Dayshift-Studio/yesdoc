@@ -12,7 +12,7 @@ const options = { email: "erin@example.test", publicUrl, address: connectorUrl +
 
 test("connecting an assistant offers a private review of this agreement before any optional routine", () => {
   for (const connected of [undefined, { name: "ChatGPT", mark: "chatgpt" as const }]) {
-    const page = connectPage({ ...options, connected, back: { href, title: "Sender-provided title" } }).text;
+    const page = connectPage({ ...options, connections: connected ? [{ ...connected, id: "one" }] : [], back: { href, title: "Sender-provided title" } }).text;
     const copy = /aria-label="Agreement link"><button[^>]+data-copy="([^"]+)"/.exec(page)?.[1];
     assert.equal(copy, publicUrl + href);
     assert.doesNotMatch(copy, /Sender-provided title|erin@|\/notes\/|Every morning/);

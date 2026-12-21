@@ -224,6 +224,7 @@ export function supportPage(facts: SiteFacts, contact: Contact): string {
       </details>
       <details>
         <summary>How do I connect or disconnect an assistant?</summary>
+        ${facts.setup ? html`<p><a href="/connect">Connect your AI</a> using the same email for every assistant. <a href="/business/account#ai">Manage individual connections</a> in Account.</p>` : ""}
         ${facts.connector ? html`<p>Connect your assistant to <code>${facts.connectorUrl ?? facts.publicUrl}/mcp</code> and sign in when asked. The same connection lets you send agreements and review ones you receive. To revoke its access, choose <strong>Disconnect</strong> beside it on your Account page.</p>
           <p>In ChatGPT, type @ and select YesDoc. Paste your agreement link. If the review tools are missing, refresh YesDoc in your app settings. If your chat can’t display the agreement, open the original link to review it.</p>` : ""}
         <p>For review without account access, use <code>${facts.connectorUrl ?? facts.publicUrl}/mcp/reader</code>. Keep the private notes link to yourself. Anyone with the agreement link can read questions your assistant sends to the business and the replies.</p>
@@ -272,7 +273,7 @@ export function trustPage(facts: SiteFacts, contact: Contact, seal: SealCertific
 
     <h2 id="access">Who can read the agreement?</h2>
     <p>Everyone uses the same agreement link. <strong>Anyone with the link</strong> can read the terms, download signed copies and see updates, including payment references and notes.</p>
-    ${seal.mailed ? html`<p>Check the recipients before sending. Once everyone signs, YesDoc attempts to email the PDF and live link to the signers, CC recipients and the sender address, if provided.</p>` : ""}
+    ${seal.mailed ? html`<p>Check the recipients before sending. Once everyone signs, YesDoc attempts to email the PDF and live link to the signers, CC recipients and the sender. If the sender leaves their email blank, their copy goes to their verified YesDoc account. That address stays off the agreement. Each address receives one copy.</p>` : ""}
     <p>Assistant notes stay off the agreement and signed PDF. Keep your private notes link to yourself. Questions your assistant sends to the business can appear on the <a href="/privacy#visibility">shared record</a>.</p>
     <p><strong>Wrong recipient?</strong> Stop sharing and <a href="/support#privacy-help">report it right away</a>. Correcting the address leaves the old link active.</p>
 

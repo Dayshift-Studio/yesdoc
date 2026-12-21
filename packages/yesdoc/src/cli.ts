@@ -16,7 +16,7 @@ const HELP = `yesdoc: agreements people answer and sign, as one link.
   yesdoc read <link or id>         A sent document as data: parts, status, history.
   yesdoc examples                  The example agreements.
   yesdoc example <slug> [file]     Save one to start from (prints it with no file).
-  yesdoc try <file>                A link to open in a browser that sends it to whoever opens it.
+  yesdoc try <file> --fictional   Embed a fictional example in a URL. Never use real details.
   yesdoc skill [dir]               Save the Agent Skill (default .claude/skills/yesdoc/SKILL.md).
   yesdoc schema                    Print the schema's address.
 
@@ -30,7 +30,7 @@ export async function main(argv: string[], io = { out: (s: string) => console.lo
   const args: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
-    if (a === "--json" || a === "-h" || a === "--help") flags.set(a, true);
+    if (a === "--fictional" || a === "--json" || a === "-h" || a === "--help") flags.set(a, true);
     else if (a === "--base" || a === "--to-me") flags.set(a, argv[++i] ?? "");
     else args.push(a);
   }
@@ -128,7 +128,8 @@ export async function main(argv: string[], io = { out: (s: string) => console.lo
       }
 
       case "try": {
-        io.out(client.tryLink(readDraft(first)));
+        if (!flags.has("--fictional")) throw new Usage(`A prefilled URL includes the entire draft. Use --fictional for made-up examples only, or open ${base}/try and paste the draft there.`);
+        io.out(client.tryLink(readDraft(first), { fictional: true }));
         return 0;
       }
 

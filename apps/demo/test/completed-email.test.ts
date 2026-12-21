@@ -3,7 +3,7 @@ import test from "node:test";
 
 import type { FrozenDoc, Obligations } from "@yesdoc/core";
 
-import { agreedBySide, completedLetter } from "../src/completed-email.ts";
+import { agreedBySide, completedLetter, senderSubject } from "../src/completed-email.ts";
 import { letterHtml, letterText, plainLook } from "../src/email.ts";
 
 /** A wedding booking with a pick, a field, a tick, a deposit schedule and a term. */
@@ -82,9 +82,27 @@ test("a signer's copy leads with their side, then the business's, then what's ne
 test("the business's copy names who signed and leads with its own side", () => {
   const letter = completedLetter({ frozen: weddingFrozen(), person: { name: "Harbour Light Photo", email: "hello@harbourlight.example" }, side: "sender", signedBy, due: weddingDue, link: "https://yesdoc.app/d/doc1", check: "https://yesdoc.app/check" });
   const text = letterText(letter);
-  assert.match(text, /^Jordan Lee and Priya Shah signed Wedding photography for Jordan & Priya on 8 Dec 2026\./);
-  assert.ok(text.indexOf("You agreed to:\nProvide, as written:") < text.indexOf("Jordan Lee and Priya Shah agreed to:"));
+  assert.match(text, /^Your sealed PDF is attached for your records/);
+  assert.match(text, /Fully signed 8 Dec 2026/);
+  assert.match(text, /Signed by Jordan Lee and Priya Shah/);
+  assert.ok(text.indexOf("View signed agreement") < text.indexOf("Your scope"));
+  const html = letterHtml(plainLook(), letter);
+  assert.ok(html.includes("View signed agreement") && html.indexOf("View signed agreement") < html.indexOf("Your scope"));
+  assert.equal(html.match(/View signed agreement/g)?.length, 1);
+  assert.match(text, /Your scope:\n- /);
+  assert.ok(text.indexOf("Your scope:") < text.indexOf("Jordan Lee and Priya Shah agreed to:"));
+  assert.doesNotMatch(text, /Signed price of/);
   assert.doesNotMatch(text, /Reply to this email/);
+});
+
+test("sender subjects are single-line and distinguish a completed change", () => {
+  const frozen = weddingFrozen();
+  assert.equal(senderSubject(frozen, signedBy), "Everyone signed your agreement");
+  const single = { ...frozen, signers: [frozen.signers[0]!] };
+  const signer = [{ name: "Sam\r\nRivera", at: signedBy[0]!.at }];
+  assert.equal(senderSubject(single, signer), "Sam Rivera signed your agreement");
+  const change = { k: 2, since: 1, note: "Album", changes: ["New album"], wasTotalCents: 441000 };
+  assert.equal(senderSubject({ ...single, change }, signer), "Sam Rivera signed change order 2");
 });
 
 test("a change order says what it changes", () => {

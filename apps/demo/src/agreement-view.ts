@@ -17,6 +17,7 @@
 // Everything the sender wrote is set as text, never as markup.
 
 import { createHash } from "node:crypto";
+import { SENDER_SCRIPT, SENDER_STYLE } from "./sender-card.ts";
 import { REQUEST_SCRIPT, REQUEST_STYLE } from "./request-card.ts";
 import { CARD_ART, CARD_STYLE, LETTER_SCRIPT } from "./document-card.ts";
 
@@ -1205,6 +1206,8 @@ const SCRIPT = `
   }
   function draw(v) {
     if (!v || typeof v !== "object" || !Array.isArray(v.parts)) return;
+    senderSession = null;
+    root.classList.remove("sender-card","review-actions","request-card");
     var sameRevision = view && view.link === v.link && (view.review && view.review.revision) === (v.review && v.review.revision) && (view.sign && view.sign.rev) === (v.sign && v.sign.rev);
     if (!sameRevision || v.closed) draft = null;
     if (sameRevision && v.review && !v.review.changes && view.review.changes)
@@ -1434,8 +1437,9 @@ const SCRIPT = `
     else request("ui/open-link", { url: url });
   }
   ${REQUEST_SCRIPT}
+  ${SENDER_SCRIPT}
   function unavailable() {
-    if (view) return;
+    if (view || senderSession) return;
     root.textContent = "";
     var message = el("p", "notice", "Couldn’t open this agreement. Check the link or ask the sender for a fresh copy.");
     message.setAttribute("role", "alert");
@@ -1445,6 +1449,7 @@ const SCRIPT = `
   function result(params) {
     var data = params && params.structuredContent;
     if (params && params.isError) return unavailable();
+    if (senderCard(data)) return;
     if (data && data.request) return showRequest(data.request);
     if (activeRequest) return;
     // A host may deliver a new preview while a signature is being drawn.
@@ -1495,13 +1500,16 @@ const SCRIPT = `
   if (typeof ResizeObserver === "function") new ResizeObserver(size).observe(document.documentElement);
   var given = window.openai && window.openai.toolOutput;
   keep(window.openai && window.openai.toolResponseMetadata);
-  if (given && given.request) showRequest(given.request);
-  else if (given && given.view) draw(given.view);
-  else if (given && (given.code || given.ok === false)) unavailable();
+  if (given && !senderCard(given)) {
+    if (given.request) showRequest(given.request);
+    else if (given.view) draw(given.view);
+    else if (given.code || given.ok === false) unavailable();
+  }
   window.addEventListener("openai:set_globals", function () {
     var now = window.openai && window.openai.toolOutput;
     var had = pass;
     keep(window.openai && window.openai.toolResponseMetadata);
+    if (senderCard(now)) return;
     if (now && now.request) return showRequest(now.request);
     if (activeRequest) return;
     if (now && now.view && (!view || (!had && pass))) draw(now.view);
@@ -1524,7 +1532,7 @@ export function agreementCardHTML(extraScript = "", extraStyle = "") {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>YesDoc agreement</title>
-<style>${CARD_STYLE}${STYLE}${REQUEST_STYLE}${extraStyle}</style>
+<style>${CARD_STYLE}${STYLE}${REQUEST_STYLE}${SENDER_STYLE}${extraStyle}</style>
 </head>
 <body>
 ${CARD_ART}

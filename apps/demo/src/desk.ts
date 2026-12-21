@@ -186,11 +186,13 @@ export function createDesk(options: DeskOptions) {
 
   /** The agent this account connected, if any, and when it last checked. */
   async function agentOf(account: string, email: string): Promise<DeskAgent | undefined> {
-    const grant = (await options.grants?.(account))?.[0];
+    const grants = await options.grants?.(account);
+    if (grants && grants.length > 1) return { name: "AI", mark: "other" };
+    const grant = grants?.[0];
     const seen = await store.lastChecked(email);
-    if (!grant && !seen) return undefined;
-    const by = seen?.by ?? grant?.clientName;
-    return { name: nameOf(by), mark: markOf(by), ...(seen ? { checkedAt: seen.at } : {}) };
+    if (!grant) return undefined;
+    const current = seen && seen.at >= grant.since && nameOf(seen.by) === nameOf(grant.clientName);
+    return { name: nameOf(grant.clientName), mark: markOf(grant.clientName), ...(current ? { checkedAt: seen.at } : {}) };
   }
 
   /** Who is looking at an agreement's page: its signer, signed in, with or without an agent. */
@@ -206,6 +208,7 @@ export function createDesk(options: DeskOptions) {
     const email = await emailOf(account);
     const { doc } = await service.doc(docId);
     if (!email || !signerOf(doc, email)) return { problem: "Only the person this was sent to can ask their AI about it here." };
+    if (!(await options.grants?.(account!))?.length) return { problem: "Reconnect your AI before leaving a question." };
     const q = unhide(text).replace(/\s+/g, " ").trim();
     if (!q) return { problem: "Write what you'd like to ask." };
     if (q.length > MAX_QUESTION) return { problem: `Keep it under ${MAX_QUESTION} characters.` };

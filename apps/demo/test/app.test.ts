@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createServer, type Server } from "node:http";
+import { createServer, get as httpGet, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,8 +20,9 @@ import { check } from "@yesdoc/schema";
 import { verifyPdf } from "@yesdoc/verify";
 
 import { BINARY, CODES_PER_HOUR, createApp, readAssets, OPEN_SENDS_PER_SENDER_PER_HOUR, STATIC, type AppOptions } from "../src/app.ts";
+import { copyAction } from "../src/copy-delivery.ts";
 import { SCHEMA_ID, skillMd } from "../src/agents.ts";
-import { memoryOAuth } from "../src/oauth.ts";
+import { createOAuth, memoryOAuth } from "../src/oauth.ts";
 import { memoryAccounts } from "../src/accounts.ts";
 import { examples } from "../src/examples.ts";
 import { termsPage, trustPage } from "../src/legal.ts";
@@ -122,8 +123,216 @@ async function leftFor(response: Response): Promise<string> {
   return to;
 }
 
+async function consentFields(base: string, params: URLSearchParams | Record<string, string>, cookie: string) {
+  const response = await fetch(base + "/oauth/authorize?" + new URLSearchParams(params), { headers: { cookie } });
+  assert.equal(response.status, 200);
+  const page = await response.text();
+  const consent = /name="consent" value="([^"]+)"/.exec(page)![1]!;
+  return { ...Object.fromEntries(new URLSearchParams(params)), consent };
+}
+
 const sample = () => ({ ...sampleFields("2026-12-01"), note: "First proposal", send: "1" });
 const docIdOf = (response: Response) => /\/business\/d\/([\w-]{22})/.exec(response.headers.get("location") ?? "")![1]!;
+
+test("discovery audit: changing the signed-in account requires fresh consent", async (t) => {
+  const { base, post, mailer, clock } = await start(t, { accounts: true, oauth: true, connector: false, fetch: async () => { throw Error("offline"); } });
+  const form = (path: string, fields: Record<string, string>, cookie = "") =>
+    fetch(base + path, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie }, body: new URLSearchParams(fields) });
+  const redirectUri = "https://assistant.example/callback";
+  const client = await (await fetch(base + "/oauth/register", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ client_name: "Sample Assistant", redirect_uris: [redirectUri], token_endpoint_auth_method: "none" }),
+  })).json() as { client_id: string };
+  const ask = new URLSearchParams({
+    response_type: "code", client_id: client.client_id, redirect_uri: redirectUri, state: "demo",
+    code_challenge: createHash("sha256").update("v".repeat(50)).digest("base64url"),
+    code_challenge_method: "S256", resource: base + "/mcp",
+  });
+  const signInAs = async (email: string) => {
+    await post("/business/signin", { email });
+    const path = new URL(/https?:\/\/\S+\/business\/signin\/[\w-]{22}/.exec(mailer.sent.at(-1)!.text)![0]).pathname;
+    return (await form(path, {})).headers.getSetCookie()[0]!.split(";")[0]!;
+  };
+  const first = await signInAs("first@example.com");
+  const shown = await (await fetch(base + "/oauth/authorize?" + ask, { headers: { cookie: first } })).text();
+  assert.ok(shown.includes("first@example.com"));
+  const fields = Object.fromEntries([...shown.matchAll(/<input[^>]*name="([^"]+)"[^>]*value="([^"]*)"[^>]*>/g)].map(m => [m[1]!, m[2]!.replaceAll("&amp;", "&")]));
+  assert.equal(fields.client_id, client.client_id);
+  const second = await signInAs("second@example.com");
+  const response = await form("/oauth/authorize", { ...fields, answer: "allow" }, second);
+  const body = await response.text();
+  assert.equal(response.status, 409);
+  assert.match(body, /second@example.com/);
+  const original = async () => consentFields(base, ask, first);
+  const changed = { ...await original(), state: "different", answer: "allow" };
+  assert.equal((await form("/oauth/authorize", changed, first)).status, 409);
+  const allow = { ...await original(), answer: "allow" };
+  assert.match(await leftFor(await form("/oauth/authorize", allow, first)), /code=/);
+  assert.equal((await form("/oauth/authorize", allow, first)).status, 409);
+  const switched = await form("/oauth/authorize", { ...await original(), answer: "switch" }, first);
+  assert.equal(switched.headers.get("location"), "/business/signin");
+  assert.ok(switched.headers.getSetCookie().some(c => decodeURIComponent(c).includes("/oauth/authorize?")));
+  const stale = { ...await original(), answer: "allow" };
+  assert.equal((await form("/oauth/authorize", stale)).status, 403);
+  clock.t += 16 * 60_000;
+  assert.equal((await form("/oauth/authorize", stale, first)).status, 409);
+  const callback = body.includes("code=") || !!response.headers.get("location")?.includes("code=");
+  assert.equal(callback, false, "consent shown for the first account must not authorize the second");
+});
+
+for (const path of ["/try", "/api/send"]) test("discovery audit: a self trial never emails a third-party copy via " + path, async (t) => {
+  const { base, mailer, post, service, lastCode } = await start(t, { accounts: true, oauth: true, connector: false, openSend: true, fetch: async () => { throw Error("offline"); } });
+  const email = "sam@example.com";
+  const document = {
+    yesdoc: 1, title: "Fictional test", from: { name: "Sample", email }, to: { name: "Sam Rivera" }, date: "2026-12-01",
+    currency: "CAD", signers: [{ id: "sam", name: "Sam Rivera", email }], parts: [{ kind: "text", id: "terms", text: "Test only." }],
+    cc: [{ email: "observer@example.com" }],
+  };
+  const trial = path === "/try"
+    ? await post(path, { email, document: JSON.stringify(document) })
+    : await fetch(base + path, { method: "POST", redirect: "manual", headers: { "content-type": "application/json" }, body: JSON.stringify({ document }) });
+  if (path === "/api/send") {
+    assert.equal(trial.status, 400);
+    assert.equal(mailer.sent.length, 0);
+    assert.match(await trial.text(), /\bcc\b|copy recipient/i);
+    return;
+  }
+  assert.equal(trial.status, 303);
+  assert.deepEqual(mailer.sent.map(m => m.to), [email]);
+  const id = /\/d\/([\w-]{22})/.exec(mailer.sent[0]!.text)![1]!;
+  assert.equal((await service.doc(id)).doc.cc, undefined);
+  const { n } = await service.freeze(id, 1);
+  const { challengeId } = await service.requestCode(id, n);
+  await service.sign(id, { challengeId, code: lastCode(), typedName: "Sam Rivera", mark: JSON.parse(mark), agree: true });
+  assert.deepEqual(mailer.sent.filter(m => m.subject.startsWith("Signed:")).map(m => m.to), [email]);
+});
+
+test("pending self-trials do not distribute legacy copies after signing", async t => {
+  const { service, mailer, lastCode, store, appOptions } = await start(t);
+  const doc = sampleDoc("2026-12-01");
+  const email = doc.signers[0]!.email;
+  const { docId } = await service.create({ ...doc, parts: [{ kind: "text", id: "terms", text: "Test only." }], signers: [doc.signers[0]!], from: { ...doc.from, email }, cc: [{ email: "copy@example.com" }] },
+    "Made on the try page and sent to the sender's own address");
+  const { n } = await service.freeze(docId, 1);
+  const { challengeId } = await service.requestCode(docId, n);
+  await service.sign(docId, { challengeId, code: lastCode(), typedName: "Sam Rivera", mark: JSON.parse(mark), agree: true });
+  assert.deepEqual(mailer.sent.filter(m => m.subject.startsWith("Signed:")).map(m => m.to), [email]);
+  const retry = (slot: string) => copyAction(store, service, docId, new URLSearchParams({ action: "resend", n: String(n), slot }), appOptions.now!, appOptions.links);
+  const blocked = await retry("c0");
+  assert.ok("status" in blocked && blocked.status === 400);
+  assert.ok("n" in await retry("s0"));
+  assert.ok(mailer.sent.every(message => message.to === email));
+});
+
+test("sender copy follows the selected address, deduplicates recipients and isolates failures", async t => {
+  const { appOptions, mailer, service, lastCode } = await start(t, { accounts: true, oauth: true });
+  const owner = "owner@example.test", signer = "sam@example.test", office = "office@example.test";
+  await appOptions.accounts!.ensure({ id: "business", email: owner, createdAt: appOptions.now!().toISOString() });
+  await appOptions.accounts!.ensure({ id: "guest", email: "guest:guest", createdAt: appOptions.now!().toISOString() });
+  const origin = appOptions.docs.ownerOf;
+  const send = mailer.send;
+  for (const [from, account, cc, expected] of [
+    [owner, "business", [], [signer, owner]],
+    [office, "business", [], [signer, office]],
+    [signer, "business", [], [signer]],
+    [undefined, "business", [owner.toUpperCase(), office], [signer, owner, office]],
+    [undefined, "guest", [], [signer]],
+    [undefined, "offline", [office], [signer, office]],
+    [undefined, "rejected", [office], [signer, office]],
+  ] as const) {
+    const { docId } = await service.create({ ...sampleDoc("2026-12-01"), from: { name: "Studio", email: from },
+      signers: [{ id: "sam", name: "Sam", email: signer }], parts: [{ kind: "text", id: "work", text: "Retainer" }],
+      ...(cc.length ? { cc: cc.map(email => ({ email })) } : {}) });
+    await appOptions.docs.add(docId, appOptions.now!().toISOString(), account === "rejected" ? "business" : account);
+    appOptions.docs.ownerOf = account === "offline" ? async () => { throw Error("offline"); } : origin;
+    mailer.send = async message => {
+      if (account === "rejected" && message.to === owner) throw Error("mail failed");
+      await send(message);
+    };
+    const { n } = await service.freeze(docId, 1);
+    const { challengeId } = await service.requestCode(docId, n);
+    const before = mailer.sent.length;
+    await service.sign(docId, { challengeId, code: lastCode(), typedName: "Sam", mark: JSON.parse(mark), agree: true });
+    assert.deepEqual(mailer.sent.slice(before).map(m => m.to), expected);
+  }
+});
+
+test("setup is available on the hosted paths and returns to the selected example", async t => {
+  const { base, get, post, mailer } = await start(t, { accounts: true, oauth: true, connector: false, openSend: true, fetch: async () => { throw Error("offline"); } });
+  for (const path of ["/", "/contractors", "/pricing", "/ai", "/support", "/pdf", "/guides", "/developers", "/guides/renovation-quote"]) {
+    const page = await (await get(path)).text();
+    assert.ok(page.includes('href="/connect'), path);
+    assert.doesNotMatch(page, /You need no account to send your first one|Read .*llms.txt, then make me/);
+  }
+  for (const path of ["/llms.txt", "/agents.md", "/skill.md"]) assert.ok((await (await get(path)).text()).includes(base + "/connect"), path);
+  const sitemap = await (await get("/sitemap.xml")).text();
+  const slugs = [...sitemap.matchAll(/\/guides\/([a-z0-9-]+)<\/loc>/g)].map(match => match[1]!);
+  assert.ok(slugs.length >= 7);
+  const hosted = await start(t, { accounts: true, oauth: true, connector: false });
+  for (const slug of slugs) {
+    for (const page of [get, hosted.get]) {
+      for (const suffix of ["", ".md"]) {
+        const path = "/guides/" + slug + suffix;
+        const body = await (await page(path)).text();
+        assert.ok(body.includes("/connect?example=" + slug), path);
+        assert.doesNotMatch(body, /first send without an account|Read .*llms.txt, then draft/);
+      }
+    }
+  }
+  const next = "/connect?example=renovation-quote";
+  const setup = await get(next);
+  const cookie = setup.headers.get("set-cookie")!.split(";")[0]!;
+  await post("/business/signin", { email: "test@example.com" });
+  const path = new URL(/https?:\/\/\S+\/business\/signin\/[\w-]{22}/.exec(mailer.sent.at(-1)!.text)![0]).pathname;
+  const signed = await fetch(base + path, { method: "POST", headers: { cookie, "content-type": "application/x-www-form-urlencoded" }, redirect: "manual" });
+  assert.equal(signed.headers.get("location"), next);
+  const html = await (await fetch(base + next, { headers: { cookie: signed.headers.getSetCookie()[0]!.split(";")[0]! } })).text();
+  assert.ok(html.includes("/examples/renovation-quote.json"));
+  assert.ok(html.includes("Use another account"));
+  const closed = await start(t, { connector: true });
+  assert.ok(!(await (await closed.get("/")).text()).includes('href="/connect'));
+});
+
+test("discovery audit: a prior review cannot keep the last disconnected assistant active", async (t) => {
+  const { base, post, signIn, mailer, service } = await start(t, { accounts: true, oauth: true });
+  await signIn();
+  const id = docIdOf(await post("/business/new", sample(), "business"));
+  const { doc } = await service.doc(id);
+  const signer = doc.signers[0]!.email;
+  const part = doc.parts.find((one) => one.kind !== "heading")!.id;
+  const form = (path: string, fields: Record<string, string>, cookie = "") =>
+    fetch(base + path, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie }, body: new URLSearchParams(fields) });
+  const json = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+    fetch(base + path, { method: "POST", redirect: "manual", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  const signInAs = async (email: string) => {
+    await post("/business/signin", { email });
+    const path = new URL(/https?:\/\/\S+\/business\/signin\/[\w-]{22}/.exec(mailer.sent.at(-1)!.text)![0]).pathname;
+    return (await form(path, {})).headers.getSetCookie()[0]!.split(";")[0]!;
+  };
+
+  const sam = await signInAs(signer);
+  // Their Claude connects as them.
+  const redirectUri = "https://claude.ai/api/mcp/auth_callback";
+  const client = (await (await json("/oauth/register", { client_name: "Claude", redirect_uris: [redirectUri], token_endpoint_auth_method: "none" })).json()) as { client_id: string };
+  const verifier = "v".repeat(50);
+  const ask = { response_type: "code", client_id: client.client_id, redirect_uri: redirectUri, state: "s", code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256", resource: `${base}/mcp` };
+  const code = new URL(await leftFor(await form("/oauth/authorize", { ...await consentFields(base, ask, sam), answer: "allow" }, sam))).searchParams.get("code")!;
+  const token = ((await (await form("/oauth/token", { client_id: client.client_id, grant_type: "authorization_code", code, redirect_uri: redirectUri, code_verifier: verifier })).json()) as { access_token: string }).access_token;
+  const call = async (name: string, args: unknown = {}) =>
+    ((await (await json("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, { authorization: `Bearer ${token}` })).json()) as { result: { isError?: boolean; content: { text: string }[]; structuredContent: Record<string, any> } }).result;
+  const view = async (path: string) => (await fetch(base + path, { headers: { cookie: sam }, redirect: "manual" })).text();
+  const left = await call("leave_notes", { link: base + "/d/" + id, notes: [{ at: part, flag: "info", note: "Check this." }] });
+  assert.equal(left.isError, undefined);
+  const path = (await view("/business/account")).match(/\/business\/assistants\/[\w-]+\/disconnect/)![0];
+  assert.equal((await form(path, {}, sam)).status, 303);
+  assert.equal(JSON.parse(await view("/connect/status.json")).connected, false);
+  const after = await view("/d/" + id);
+  const staleAsk = await form(`/d/${id}/ask-here`, { to: "agent:", "q.": "Still listening?" }, sam);
+  assert.match(staleAsk.headers.get("location")!, /Reconnect/);
+  assert.ok(after.includes("Check this."));
+  assert.ok(after.includes("Connect your AI"), "offer reconnection after the last grant is removed");
+  assert.ok(!after.includes("Ask your Claude privately"), "old notes are history, not evidence of a live connection");
+});
 
 test("the draft form reads back what it wrote", () => {
   const draft = readDraft(sampleFields("2026-12-01"));
@@ -287,13 +496,18 @@ test("the business sends and revises, the signer picks, signs and downloads", as
   assert.deepEqual(await (await get(`/check/lookup?sha256=${"0".repeat(64)}`)).json(), { found: false });
 
   // Everyone who is party to it gets the sealed PDF by email, the same bytes as the download.
-  const copies = mailer.sent.filter((mail) => mail.subject === "Signed: Website refresh proposal");
+  const copies = mailer.sent.filter((mail) => mail.subject === "Signed: Website refresh proposal" || mail.subject === "Sam Rivera signed your agreement");
   assert.ok(copies.some((mail) => mail.to === "sam@example.com"));
   for (const mail of copies) {
     assert.equal(mail.attachments?.length, 1);
     assert.equal(mail.attachments![0]!.filename, "Website-refresh-proposal-signed.pdf");
     assert.deepEqual(Buffer.from(mail.attachments![0]!.content), Buffer.from(sealed));
     assert.match(mail.text, new RegExp(`/d/${docId}\n`));
+    if (mail.to !== "sam@example.com") {
+      assert.match(mail.html!, /View signed agreement/);
+      assert.match(mail.text, /Signed by Sam Rivera/);
+      continue;
+    }
     assert.match(mail.html!, />Signed 1 Dec 2026<\/div><h1[^>]*>Website refresh proposal<\/h1>/);
     assert.match(mail.html!, new RegExp(`<a href="[^"]*/d/${docId}"[^>]*>Open the signed agreement</a>`));
     // Not a bare notice: the total, who signed, what each side agreed to.
@@ -309,9 +523,9 @@ test("the business sends and revises, the signer picks, signs and downloads", as
   assert.match(toSam.text, /Dayshift Studio agreed to:\nProvide/);
   const toBusiness = copies.find((mail) => mail.to !== "sam@example.com");
   if (toBusiness) {
-    assert.match(toBusiness.text, /^Sam Rivera signed Website refresh proposal on 1 Dec 2026\./);
-    assert.match(toBusiness.text, /You agreed to:\nProvide/);
-    assert.match(toBusiness.text, /Sam Rivera agreed to:\n- Signed price of/);
+    assert.match(toBusiness.text, /Fully signed 1 Dec 2026/);
+    assert.match(toBusiness.text, /Your scope:\n- Design and build, five pages/);
+    assert.match(toBusiness.text, /Total: \$4,851\.00/);
   }
 
   // After signing: no more freezing or revising, and the business sees it signed.
@@ -686,10 +900,11 @@ test("a business countersigner gets the sender summary, never the client's payme
   const copies = mailer.sent.filter(m => m.attachments);
   assert.equal(copies.length, 2);
   const business = copies.find(m => m.to === "office@example.test")!;
-  assert.match(business.text, /You agreed to:\nProvide/);
+  assert.match(business.text, /Your scope:\n- Repair rail/);
   assert.doesNotMatch(business.text, /You agreed to:\n- Pay|Pat Miller agreed to:\n- Pay/);
   assert.match(business.text, /Signed by Samuel Rivera and Pat Miller/);
-  assert.match(business.text, /Sam Rivera agreed to:/);
+  assert.match(business.text, /Total: \$105\.00/);
+  assert.doesNotMatch(business.text, /Signed price of|Pat Miller agreed to/);
 });
 
 function billingHead(page: string, path: string) {
@@ -1892,6 +2107,18 @@ test("people's links move to the public address while connectors keep theirs", a
   const meta = (await (await get("/.well-known/oauth-authorization-server")).json()) as Record<string, string>;
   assert.equal(meta.issuer, connectorUrl);
   assert.equal(meta.token_endpoint, `${connectorUrl}/oauth/token`);
+  assert.equal(meta.authorization_endpoint, `${connectorUrl}/oauth/authorize`);
+  // A session on the public domain cannot be seen by the connector host.
+  const path = "/oauth/authorize?state=preserve%2Bme&resource=https%3A%2F%2Fconnect.example%2Fmcp";
+  const headed = await new Promise<string | undefined>((resolve, reject) => {
+    httpGet(base + path, { headers: { host: new URL(connectorUrl).host } }, res => {
+      res.resume();
+      resolve(res.headers.location);
+    }).on("error", reject);
+  });
+  assert.equal(headed, base + path);
+  assert.equal((await get(path)).status, 400, "the account host validates the OAuth request instead of looping");
+
 
   // What agents read names both: the connector where it is, everything else at the public address.
   const llms = await (await get("/llms.txt")).text();
@@ -1954,10 +2181,11 @@ test("an assistant connects by OAuth and then speaks for the business that allow
     resource: `${base}/mcp`,
   });
 
-  // Signed out, the page offers to connect at once (as a guest), or to sign in first and come back.
+  // The account comes first, including on a fresh connection from a manual MCP client.
   const sentToSignIn = await fetch(`${base}/oauth/authorize?${ask}`, { redirect: "manual" });
-  assert.equal(sentToSignIn.status, 200);
-  assert.match(await sentToSignIn.text(), /href="\/business\/signin">Sign in first/);
+  assert.equal(sentToSignIn.status, 303);
+  assert.equal(sentToSignIn.headers.get("location"), "/business/signin");
+  assert.equal((await form("/oauth/authorize", { ...Object.fromEntries(ask), answer: "guest" })).status, 403);
   const next = sentToSignIn.headers.get("set-cookie")!.split(";")[0]!;
   const signInAs = async (email: string, extraCookie = "") => {
     await post("/business/signin", { email });
@@ -1992,7 +2220,7 @@ test("an assistant connects by OAuth and then speaks for the business that allow
   assert.match(await leftFor(await form("/oauth/authorize", { ...Object.fromEntries(ask), answer: "deny" }, dana.cookie)), /error=access_denied/);
 
   const allow = async (cookie: string) => {
-    const allowed = new URL(await leftFor(await form("/oauth/authorize", { ...Object.fromEntries(ask), answer: "allow" }, cookie)));
+    const allowed = new URL(await leftFor(await form("/oauth/authorize", { ...await consentFields(base, ask, cookie), answer: "allow" }, cookie)));
     assert.equal(allowed.origin + allowed.pathname, redirectUri);
     assert.equal(allowed.searchParams.get("state"), "st4te");
     assert.equal(allowed.searchParams.get("iss"), base);
@@ -2008,12 +2236,20 @@ test("an assistant connects by OAuth and then speaks for the business that allow
   const code = await allow(dana.cookie);
   const first = await trade({ grant_type: "authorization_code", code, redirect_uri: redirectUri, code_verifier: verifier, resource: `${base}/mcp` });
   assert.equal(first.status, 200, JSON.stringify(first.body));
+  const connected = await (await fetch(base + "/connect", { headers: { cookie: dana.cookie } })).text();
+  assert.match(connected, /Connect another AI/);
+  assert.match(connected, /Claude Code/);
+  const schema = await (await call(first.body.access_token, "get_schema")).json() as any;
+  const ref = schema.result.structuredContent.connection.reference;
+  assert.match(ref, /^[0-9A-F]{10}$/);
+  assert.ok(connected.includes(ref));
+  assert.ok(!JSON.stringify(schema.result.structuredContent.connection).includes("dana@example.com"));
   assert.equal((await trade({ grant_type: "authorization_code", code, redirect_uri: redirectUri, code_verifier: verifier })).body.error, "invalid_grant");
 
   // The token speaks for Dana: what it proposes waits for Dana, and nobody else.
   const proposed = await call(first.body.access_token, "propose_document", { document: sampleDoc("2026-12-01") });
   assert.equal(proposed.status, 200);
-  const result = ((await proposed.json()) as { result: { isError?: boolean } }).result;
+  const result = ((await proposed.json()) as { result: { isError?: boolean; structuredContent: { proposalId: string; totalCents: number } } }).result;
   assert.notEqual(result.isError, true, JSON.stringify(result));
   const lee = await signInAs("lee@example.com");
   assert.match(await (await fetch(`${base}/business`, { headers: { cookie: dana.cookie } })).text(), /Waiting for you/);
@@ -2034,6 +2270,7 @@ test("an assistant connects by OAuth and then speaks for the business that allow
   const list = await (await fetch(`${base}/business/account`, { headers: { cookie: dana.cookie } })).text();
   const disconnect = /\/business\/assistants\/[\w-]+\/disconnect/.exec(list)![0];
   assert.match(list, /<strong>Claude<\/strong><span class="row-sub">Connected/);
+  assert.ok(list.includes("2026-12-01 18:00 UTC"), "refresh preserves the original connection time");
   assert.match(list, /class="acct-id">\s*<strong>dana@/);
   assert.match(await (await fetch(`${base}/business`, { headers: { cookie: dana.cookie } })).text(), /class="acct-name"><strong>dana@example\.com<\/strong>/);
   assert.doesNotMatch(await (await fetch(`${base}/business/account`, { headers: { cookie: lee.cookie } })).text(), /<strong>Claude<\/strong>/);
@@ -2042,6 +2279,22 @@ test("an assistant connects by OAuth and then speaks for the business that allow
   assert.equal((await form(disconnect, {}, dana.cookie)).headers.get("location"), "/business/account?did=disconnected");
   assert.equal((await call(second.body.access_token, "list_documents")).status, 401);
   assert.equal((await trade({ grant_type: "refresh_token", refresh_token: second.body.refresh_token })).body.error, "invalid_grant");
+
+  // Reconnecting through a local callback still reaches the original proposal.
+  const loopback = "http://127.0.0.1:49382/callback";
+  const manual = await json("/oauth/register", { client_name: "Claude Code", redirect_uris: [loopback], token_endpoint_auth_method: "none" });
+  const { client_id } = await manual.json() as { client_id: string };
+  const request = { ...Object.fromEntries(ask), client_id, redirect_uri: loopback, state: "reconnect", answer: "allow" };
+  const back = new URL(await leftFor(await form("/oauth/authorize", { ...await consentFields(base, request, dana.cookie), answer: "allow" }, dana.cookie)));
+  assert.equal(back.origin + back.pathname, loopback);
+  assert.equal(back.searchParams.get("state"), "reconnect");
+  const reconnected = await trade({ client_id, grant_type: "authorization_code", code: back.searchParams.get("code")!, redirect_uri: loopback, code_verifier: verifier });
+  assert.equal(reconnected.status, 200);
+  const { proposalId, totalCents } = result.structuredContent;
+  assert.equal((await fetch(`${base}/business/proposed/${proposalId}`, { headers: { cookie: dana.cookie } })).status, 200);
+  const sent = await call(reconnected.body.access_token, "send_document", { proposalId, totalCents, to: sampleDoc("2026-12-01").signers.map(s => s.email) });
+  const reply = await sent.json() as { result: { structuredContent: { sent?: boolean } } };
+  assert.equal(reply.result.structuredContent.sent, true, JSON.stringify(reply));
 });
 
 test("after signing, the link says what is next in the schedule, and the business moves it along", async (t) => {
@@ -2685,15 +2938,19 @@ test("connecting an assistant while signed out is one code: the page names it an
   const sent = await fetch(`${base}/oauth/authorize?${ask}`, { redirect: "manual" });
   const next = sent.headers.get("set-cookie")!.split(";")[0]!;
   const signin = await fetch(`${base}/business/signin`, { headers: { cookie: next } });
-  assert.match(await signin.text(), /Connect ChatGPT to YesDoc/);
+  const intro = await signin.text();
+  assert.match(intro, /Connect ChatGPT to YesDoc/);
+  assert.doesNotMatch(intro, /value="guest"|No account needed|Sign in first/);
   const asked = await form("/business/signin", { email: "dana@example.com" }, next);
   const page = await asked.text();
-  assert.match(page, /name="allowing" value="1"/);
+  const allowing = /name="allowing" value="([^"]+)"/.exec(page)![1]!;
+  assert.match(page, /record payments or refunds/);
+  assert.doesNotMatch(page, /data-code-submit/);
   assert.match(page, /sends you back to <strong>chat\.example<\/strong>/);
   // Every press posts to this site only: going on to the assistant is a page of ours, not a redirect.
   assert.match(asked.headers.get("content-security-policy")!, /form-action 'self';/);
   const code = /^(\d{6}) is your YesDoc code$/.exec(mailer.sent.at(-1)!.subject)![1]!;
-  const done = await form("/business/signin", { email: "dana@example.com", code, allowing: "1" }, next);
+  const done = await form("/business/signin", { email: "dana@example.com", code, allowing }, next);
   const back = new URL(await leftFor(done));
   assert.equal(`${back.origin}${back.pathname}`, redirectUri);
   assert.equal(back.searchParams.get("state"), "s1");
@@ -2707,6 +2964,15 @@ test("connecting an assistant while signed out is one code: the page names it an
   const plain = /^(\d{6}) is your YesDoc code$/.exec(mailer.sent.at(-1)!.subject)![1]!;
   const stopped = await form("/business/signin", { email: "lee@example.com", code: plain }, next);
   assert.match(stopped.headers.get("location")!, /^\/oauth\/authorize\?/);
+
+  // Starting a second connection must never repurpose the first one's consent.
+  ask.set("state", "different-tab");
+  const other = await fetch(`${base}/oauth/authorize?${ask}`, { redirect: "manual" });
+  const changed = other.headers.get("set-cookie")!.split(";")[0]!;
+  await form("/business/signin", { email: "dana@example.com" }, next);
+  const fresh = mailer.sent.at(-1)!.subject.slice(0, 6);
+  const stale = await form("/business/signin", { email: "dana@example.com", code: fresh, allowing }, changed);
+  assert.match(stale.headers.get("location")!, /^\/oauth\/authorize\?.*different-tab/);
 });
 
 function senderTool(base: string) {
@@ -2890,8 +3156,10 @@ test("the screen listens to the call and sketches what's still to come; the agen
   assert.deepEqual([await screens.tally("s".repeat(22), 2), await screens.tally("s".repeat(22), 2), await screens.tally("s".repeat(22), 2)], [true, true, false]);
 });
 
-test("an assistant connects with no account; the email confirmed at Send makes the account, or joins the one there is", async (t) => {
-  const { base, mailer } = await start(t, { accounts: true, oauth: true, connector: false });
+test("legacy guest proposals can be verified from both signed-out and signed-in browsers, with no automatic claim", async (t) => {
+  const proposals = memoryProposals();
+  const { base, mailer, appOptions } = await start(t, { accounts: true, oauth: true, connector: false, proposals });
+  const auth = createOAuth({ store: appOptions.oauth!, accounts: appOptions.accounts!, publicUrl: base, now: appOptions.now! });
   const json = (path: string, body: unknown, headers: Record<string, string> = {}) =>
     fetch(base + path, { method: "POST", redirect: "manual", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
   const form = (path: string, fields: Record<string, string>, cookie = "") =>
@@ -2900,24 +3168,20 @@ test("an assistant connects with no account; the email confirmed at Send makes t
   const client = (await (await json("/oauth/register", { client_name: "Claude", redirect_uris: [redirectUri], token_endpoint_auth_method: "none" })).json()) as { client_id: string };
   const codeOf = () => /^(\d{6}) is your YesDoc code$/.exec(mailer.sent.at(-1)!.subject)![1]!;
 
-  /** Connects as a guest: one press on one page, nothing typed. */
-  const connect = async () => {
+  /** Seed an existing guest grant without reopening guest access in the production route. */
+  const connect = async (id = randomBytes(16).toString("base64url")) => {
     const verifier = randomBytes(32).toString("base64url");
     const ask = { client_id: client.client_id, redirect_uri: redirectUri, response_type: "code", state: "s", code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256" };
-    const page = await fetch(`${base}/oauth/authorize?${new URLSearchParams(ask)}`);
-    const text = await page.text();
-    assert.match(text, /Connect Claude to YesDoc/);
-    assert.match(text, /No account needed yet/);
-    assert.match(page.headers.get("content-security-policy")!, /form-action 'self';/);
-    // Only the guest answer works signed out: "allow" still needs an account.
-    assert.equal((await form("/oauth/authorize", { ...ask, answer: "allow" })).status, 403);
-    const back = new URL(await leftFor(await form("/oauth/authorize", { ...ask, answer: "guest" })));
+    const read = await auth.connect(new URLSearchParams(ask));
+    assert.ok("request" in read);
+    await appOptions.accounts!.ensure({ id, email: `guest:${id}`, createdAt: appOptions.now!().toISOString() });
+    const back = new URL(await auth.approve(read.request, id));
     assert.equal(back.searchParams.get("state"), "s");
     const token = (await (await form("/oauth/token", { grant_type: "authorization_code", client_id: client.client_id, code: back.searchParams.get("code")!, redirect_uri: redirectUri, code_verifier: verifier })).json()) as { access_token: string; refresh_token: string };
     const request = (name: string, args: unknown = {}) => json("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, { authorization: `Bearer ${token.access_token}` });
     const call = async (name: string, args: unknown = {}) => ((await (await request(name, args)).json()) as any).result;
     const refresh = () => form("/oauth/token", { grant_type: "refresh_token", client_id: client.client_id, refresh_token: token.refresh_token });
-    return { request, call, refresh };
+    return { id, request, call, refresh };
   };
   /** The guest's assistant builds and proposes a draft. */
   const build = async (call: Awaited<ReturnType<typeof connect>>["call"]) => {
@@ -2941,9 +3205,12 @@ test("an assistant connects with no account; the email confirmed at Send makes t
     assert.match(live, new RegExp(`href="/business/proposed/${proposalId}">Send it`));
     const headed = await fetch(`${base}/business/proposed/${proposalId}`, { redirect: "manual" });
     const next = headed.headers.get("set-cookie")!.split(";")[0]!;
-    assert.match(await (await fetch(`${base}/business/signin`, { headers: { cookie: next } })).text(), /Confirm your email to send/);
-    await form("/business/signin", { email }, next);
-    const signed = await form("/business/signin", { email, code: codeOf() }, next);
+    assert.match(await (await fetch(`${base}/business/signin`, { headers: { cookie: next } })).text(), /Connect Claude to YesDoc/);
+    const confirmPage = await (await form("/business/signin", { email }, next)).text();
+    assert.match(confirmPage, /Only connect your own assistant/);
+    assert.doesNotMatch(confirmPage, /data-code-submit/);
+    const allowing = /name="allowing" value="([^"]+)"/.exec(confirmPage)![1]!;
+    const signed = await form("/business/signin", { email, code: codeOf(), allowing }, next);
     assert.equal(signed.headers.get("location"), `/business/proposed/${proposalId}`);
     const cookie = signed.headers.getSetCookie()[0]!.split(";")[0]!;
     assert.equal((await fetch(`${base}/business/proposed/${proposalId}`, { headers: { cookie } })).status, 200);
@@ -2958,7 +3225,8 @@ test("an assistant connects with no account; the email confirmed at Send makes t
   // Told to send it, the guest's assistant can't yet: the first send confirms the email on the page.
   const early = await first("send_document", { proposalId: one.proposalId, to: ["sam@example.com"], totalCents: 900000 });
   assert.equal(early.isError, true);
-  assert.match(early.content[0].text, /first send from this account/);
+  assert.ok(early.structuredContent.needsAccountConfirmation);
+  assert.ok(early.content[0].text.includes(`/business/proposed/${one.proposalId}`));
   const kim = await confirm(one.draftId, one.proposalId, "kim@example.com");
   const disconnects = async (cookie: string) => {
     const page = await (await fetch(`${base}/business/account`, { headers: { cookie } })).text();
@@ -2980,9 +3248,35 @@ test("an assistant connects with no account; the email confirmed at Send makes t
   // Someone who already has an account connects a new assistant with no sign-in: at Send it joins theirs.
   const { call: again } = await connect();
   const two = await build(again);
-  const kimAgain = await confirm(two.draftId, two.proposalId, "kim@example.com");
+  // Same user already signed in on the web when the guest proposal is opened.
+  const proposedPath = `/business/proposed/${two.proposalId}`;
+  const withSession = await fetch(base + proposedPath, { headers: { cookie: kim.cookie }, redirect: "manual" });
+  const result = await withSession.text();
+  assert.equal(withSession.status, 200);
+  assert.match(result, /Connect Claude to review this draft/);
+  assert.match(result, /kim@example.com/);
+  assert.doesNotMatch(result, /Cedar deck|sam@example.com/);
+  assert.equal((await disconnects(kim.cookie)).length, 1);
+  assert.equal((await again("send_document", { proposalId: two.proposalId, to: ["sam@example.com"], totalCents: 900000 })).isError, true);
+  assert.equal((await form(proposedPath + "/send", {}, kim.cookie)).status, 404);
+  const recover = proposedPath + "/connect";
+  const before = mailer.sent.length;
+  assert.equal((await form(recover, { answer: "email" }, kim.cookie)).status, 200);
+  assert.equal(mailer.sent.at(-1)!.to, "kim@example.com");
+  const code = /Use (\d{6}) on YesDoc/.exec(mailer.sent.at(-1)!.text)![1]!;
+  const wrong = code === "000000" ? "999999" : "000000";
+  assert.equal((await form(recover, { answer: "connect", code: wrong }, kim.cookie)).status, 400);
+  assert.equal((await disconnects(kim.cookie)).length, 1);
+  const recovered = await form(recover, { answer: "connect", code }, kim.cookie);
+  assert.equal(recovered.headers.get("location"), proposedPath);
+  assert.equal((await form(recover, { answer: "connect", code }, kim.cookie)).status, 404);
+  assert.equal(mailer.sent.length, before + 1, "only the verification email was sent");
+  assert.equal((await disconnects(kim.cookie)).length, 2);
+  assert.match(await (await fetch(base + proposedPath, { headers: { cookie: kim.cookie } })).text(), /Cedar deck/);
+  const sentAgain = await form(proposedPath + "/send", {}, kim.cookie);
+  const secondId = /\/business\/d\/([\w-]{22})/.exec(sentAgain.headers.get("location")!)![1]!;
   const listed = (await again("list_documents")).structuredContent.documents.map((doc: { documentId: string }) => doc.documentId);
-  assert.ok(listed.includes(kim.docId) && listed.includes(kimAgain.docId));
+  assert.ok(listed.includes(kim.docId) && listed.includes(secondId));
 
   // A merged guest is not taken over by whoever opens its links later.
   const lateHeaded = await fetch(`${base}/business/proposed/${two.proposalId}`, { redirect: "manual" });
@@ -2991,6 +3285,25 @@ test("an assistant connects with no account; the email confirmed at Send makes t
   const lee = (await form("/business/signin", { email: "lee@example.com", code: codeOf() }, lateNext)).headers.getSetCookie()[0]!.split(";")[0]!;
   assert.equal((await fetch(`${base}/business/proposed/${two.proposalId}`, { headers: { cookie: lee } })).status, 404);
   assert.ok((await again("list_documents")).structuredContent.documents.length >= 2);
+
+  // An interrupted legacy transfer resumes only for the account that proved ownership.
+  const third = await connect();
+  const pending = await build(third.call);
+  const path = "/business/proposed/" + pending.proposalId;
+  assert.equal((await form(path + "/connect", { answer: "email" }, lee)).status, 200);
+  const resumeCode = /Use (\d{6}) on YesDoc/.exec(mailer.sent.at(-1)!.text)![1]!;
+  const reown = proposals.reown;
+  proposals.reown = async () => { throw Error("interrupted transfer"); };
+  const interrupted = await form(path + "/connect", { answer: "connect", code: resumeCode }, lee);
+  proposals.reown = reown;
+  assert.equal(interrupted.status, 503);
+  assert.match(await interrupted.text(), /Reopen your saved review link/);
+  assert.equal((await fetch(base + path, { headers: { cookie: kim.cookie } })).status, 404);
+  const beforeResume = mailer.sent.length;
+  assert.match(await (await fetch(base + path, { headers: { cookie: lee } })).text(), /Cedar deck/);
+  assert.equal(mailer.sent.length, beforeResume);
+  const [leeGrant] = await disconnects(lee);
+  await form(leeGrant!, {}, lee);
 
   // Each connection is independent, including two made with the same assistant.
   assert.equal((await disconnects(kim.cookie)).length, 2);
@@ -3004,6 +3317,28 @@ test("an assistant connects with no account; the email confirmed at Send makes t
   assert.equal(denied.status, 400);
   assert.equal(((await denied.json()) as { error: string }).error, "invalid_grant");
   assert.ok((await again("list_documents")).structuredContent.documents.length >= 2);
+
+  // Never attach an unnamed second assistant or adopt an expired authorization.
+  const old = await connect();
+  const hidden = await build(old.call);
+  await connect(old.id);
+  const oldPath = "/business/proposed/" + hidden.proposalId;
+  const unchanged = mailer.sent.length;
+  const unavailable = async () => {
+    const response = await fetch(base + oldPath, { headers: { cookie: lee } });
+    assert.equal(response.status, 404);
+    assert.doesNotMatch(await response.text(), /Cedar deck|sam@example.com/);
+    assert.equal((await form(oldPath + "/connect", { answer: "email" }, lee)).status, 404);
+    assert.equal(mailer.sent.length, unchanged);
+    assert.ok(!(await appOptions.accounts!.get(old.id))?.mergedInto);
+  };
+  const grants = await auth.grants(old.id);
+  assert.equal(grants.length, 2);
+  await unavailable();
+  for (const grant of grants) await appOptions.oauth!.endGrant(old.id, grant.grant);
+  await appOptions.oauth!.putToken({ hash: "expired-test", account: old.id, grant: "past", kind: "refresh",
+    clientId: client.client_id, createdAt: "2026-01-01T00:00:00Z", expiresAt: "2026-02-01T00:00:00Z" });
+  await unavailable();
 });
 
 test("one way to build: new, the sample, a revision and a change order all start as a live draft", async (t) => {
@@ -3023,7 +3358,7 @@ test("one way to build: new, the sample, a revision and a change order all start
   assert.equal((await get("/business/new")).location, "/business/build");
   assert.equal((await get("/business/new?sample=1")).location, "/business/build");
   const doors = await get("/business/build");
-  assert.match(doors.text, /Connect your own assistant/);
+  assert.match(doors.text, /Use your AI assistant/);
   assert.match(doors.text, new RegExp(`${base}/mcp`));
   assert.doesNotMatch(doors.text, /On a call with your agent|Write it yourself|Build by talking/);
   const list = await get("/business");
@@ -3392,7 +3727,7 @@ test("the person's own agent works on what was sent to them, and answers beside 
   const client = (await (await json("/oauth/register", { client_name: "Claude", redirect_uris: [redirectUri], token_endpoint_auth_method: "none" })).json()) as { client_id: string };
   const verifier = "v".repeat(50);
   const ask = { response_type: "code", client_id: client.client_id, redirect_uri: redirectUri, state: "s", code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256", resource: `${base}/mcp` };
-  const code = new URL(await leftFor(await form("/oauth/authorize", { ...ask, answer: "allow" }, sam))).searchParams.get("code")!;
+  const code = new URL(await leftFor(await form("/oauth/authorize", { ...await consentFields(base, ask, sam), answer: "allow" }, sam))).searchParams.get("code")!;
   const token = ((await (await form("/oauth/token", { client_id: client.client_id, grant_type: "authorization_code", code, redirect_uri: redirectUri, code_verifier: verifier })).json()) as { access_token: string }).access_token;
   const call = async (name: string, args: unknown = {}) =>
     ((await (await json("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, { authorization: `Bearer ${token}` })).json()) as { result: { isError?: boolean; content: { text: string }[]; structuredContent: Record<string, any> } }).result;

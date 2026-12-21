@@ -6,13 +6,13 @@ import { SAMPLE_PDF_URL } from "../src/sample-proof.ts";
 import { sitePage } from "../src/site.ts";
 import { privacyPage, supportPage, termsPage, trustPage } from "../src/legal.ts";
 import { pilotContent } from "../src/pilot.ts";
-import { connectAssistant, connectGuest, proposedPage } from "../src/views.ts";
+import { connectAssistant, signIn, proposedPage } from "../src/views.ts";
 
 const facts = { publicUrl: "https://yesdoc.app", openSend: true, connector: true, pilot: true, demo: false };
 
 test("assistant access and the full email audience are visible before approval", () => {
   const options = { name: "Helper", backTo: "example.test", fields: [] };
-  for (const screen of [connectAssistant(options), connectGuest(options)]) {
+  for (const screen of [connectAssistant(options), signIn({ byEmail: true, connecting: { ...options, consent: "request" }, sentTo: "owner@example.test" })]) {
     const before = screen.text.split("<form")[0]!;
     for (const phrase of ["send agreements", "record payments or refunds", "/privacy#ai", "cannot sign"]) {
       assert.ok(before.includes(phrase), phrase);

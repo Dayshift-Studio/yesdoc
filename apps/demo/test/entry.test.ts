@@ -107,7 +107,7 @@ test("a new sender can verify their email, start drafting and send a sample only
     await page.goto(base + "/business");
     assert.ok(await entry.isVisible());
     await setup.click();
-    assert.equal(await page.locator(".build-connect code").textContent(), base + "/mcp");
+    assert.equal(await page.locator(".build-connect a.button").getAttribute("href"), "/connect");
     assert.match(await page.locator(".build-connect").innerText(), /Use YesDoc to draft/);
     await fits();
     await setup.click();

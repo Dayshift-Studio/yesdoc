@@ -23,12 +23,12 @@ The last command prints the agreement link and reports whether the mailer accept
 | Command | What it does |
 | --- | --- |
 | `yesdoc check <file>` | Checks a document. Each problem says where it is and how to fix it. |
-| `yesdoc send <file>` | Sends it, with no account. If it goes to anyone but you, you first confirm it from your inbox. |
-| `yesdoc send <file> --to-me <email>` | Sends it to yourself, at once. |
+| `yesdoc send <file>` | Uses the direct API without prior signup. Confirm other recipients from your inbox. Delivery can create or reuse an account. |
+| `yesdoc send <file> --to-me <email>` | Sends only to you, immediately. Removes all CCs from the trial. |
 | `yesdoc status <statusUrl>` | Shows where a send stands. |
 | `yesdoc read <link or id>` | Prints a sent document as data: its parts, status and history. |
 | `yesdoc examples` / `yesdoc example <slug> [file]` | Lists the example agreements, or saves one to start from. |
-| `yesdoc try <file>` | Prints a link that opens the document in a browser for whoever opens it to send to themselves. |
+| `yesdoc try <file> --fictional` | Embeds the entire example in a browser URL. Use fictional data only. For real drafts use guided setup. |
 | `yesdoc skill [dir]` | Saves the Agent Skill, by default to `.claude/skills/yesdoc/SKILL.md`. |
 
 `<file>` can be `-` to read standard input. `--json` prints answers as JSON. `--base <url>` or `YESDOC_URL` points at another install.
@@ -66,6 +66,10 @@ const result = await yesdoc.send(draft);
 
 Every type and helper from the schema is exported too: `Doc`, `Part`, `check`, `changes`, `checkAnswers` and the rest. The JSON Schema itself is `@yesdoc/cli/schema.json`, and its permanent address is `https://yesdoc.dev/schema/v1.json`.
 
+## Refresh a copied skill
+
+Use `yesdoc skill ./yesdoc-update` to write the bundled skill to a new directory. Compare it with your installed `SKILL.md` and keep any local customizations when you update it. A copied skill only provides instructions. Connect in each assistant to grant access.
+
 ## For agents
 
-Read the [YesDoc agent guide](https://yesdoc.app/agents.md). Connect once at `https://yesdoc.dev/mcp` to draft agreements and review links the user received. For a received link pasted alone, call `read_agreement` once. It shows the agreement inline in chats that support MCP Apps. Otherwise give the reader the original link. Save notes with `leave_notes` only when requested. For review without an account, use `https://yesdoc.dev/mcp/reader`.
+Read the [YesDoc agent guide](https://yesdoc.app/agents.md). Use [guided setup](https://yesdoc.app/connect) or authenticate the existing connection at `https://yesdoc.dev/mcp` to draft agreements and review links the user received. For a received link pasted alone, call `read_agreement` once. It shows the agreement inline in chats that support MCP Apps. Otherwise give the reader the original link. Save notes with `leave_notes` only when requested. For review without an account, use `https://yesdoc.dev/mcp/reader`.

@@ -427,7 +427,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     formName,
     title: seed?.title || formName,
     fromName: seed?.fromName || defaultSender,
-    fromEmail: seed?.fromEmail || defaultEmail,
+    fromEmail: seed?.fromEmail || "",
     note: seed?.note || "",
     revisionNote: "",
     expiresLocal: seed?.expiresAt ? isoToLocalInput(seed.expiresAt) : "",
@@ -794,7 +794,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
   const titleField = mkField("Title", state.title, (v) => { state.title = v; }, { placeholder: "Agreement title" });
   const businessField = mkField("Your business", state.fromName, (v) => { state.fromName = v; }, { placeholder: "Your name or business name" });
   const optional = el("details", "fe-optional");
-  optional.open = Boolean(state.expiresLocal || state.note);
+  optional.open = Boolean(state.expiresLocal || state.note || state.fromEmail);
   const expiryField = mkField("Offer expires (optional)", state.expiresLocal, (v) => { state.expiresLocal = v; }, { type: "datetime-local" });
   const expiryInput = expiryField.querySelector("input");
   const expiryError = el("p", "notice error", "Choose a future expiry date and time or clear the field.");
@@ -811,7 +811,8 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     expiryInput.removeAttribute("aria-invalid");
   });
   optional.append(
-    el("summary", "", "Note and expiry"),
+    el("summary", "", "Contact, note and expiry"),
+    mkField("Email shown to signers (optional)", state.fromEmail, (v) => { state.fromEmail = v; }, { type: "email" }),
     mkField("Short note for signers (optional)", state.note, (v) => { state.note = v; }, {
       textarea: true,
       placeholder: "Please review and sign where marked.",
@@ -931,6 +932,8 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
       recipients.append(item);
     });
     dialog.append(recipients);
+    const senderCopy = state.fromEmail.trim() || defaultEmail;
+    if (senderCopy) dialog.append(el("strong", "", "Your signed copy"), el("p", "", state.fromEmail.trim() ? senderCopy : senderCopy + " · Private account email"));
     if (cc.length) dialog.append(el("strong", "", "Also receives the signed PDF"), el("p", "", formatCc(cc)));
     const confirm = el("button", "", confirmLabel);
     const open = realSpots.filter((spot) => !covered(spot));
@@ -1718,6 +1721,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     if (nativeMode && !state.fromName.trim()) return "Enter your business name.";
     if (signersList.hidden) return "Choose who should sign this agreement.";
     if (state.fromEmail.trim().length > 254) return "Use a sender email address of up to 254 characters.";
+    if (state.fromEmail.trim() && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(state.fromEmail.trim())) return "Enter a valid sender email or leave it blank.";
     if (!state.signers.length) return "Add at least one signer.";
     for (let i = 0; i < state.signers.length; i += 1) {
       const s = state.signers[i];

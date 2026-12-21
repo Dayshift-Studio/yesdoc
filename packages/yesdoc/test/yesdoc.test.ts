@@ -38,15 +38,28 @@ test("checkDraft passes a good draft with no id and says what to fix in a bad on
 });
 
 test("toSelf makes the sender and every signer one address, and tryLink carries the draft", () => {
-  const mine = toSelf(draft(), "me@example.com");
+  const mine = toSelf({ ...draft(), cc: [{ email: "observer@example.com" }] }, "me@example.com");
+  assert.ok(!("cc" in mine));
   assert.equal(mine.from.email, "me@example.com");
   assert.deepEqual(mine.signers!.map((s) => s.email), ["me@example.com"]);
   const noSigners = toSelf({ ...draft(), signers: undefined }, "me@example.com");
   assert.deepEqual(noSigners.signers, [{ id: "s1", name: "Sam Rivera", email: "me@example.com" }]);
-  const link = tryLink(draft(), "https://x.test/");
+  assert.throws(() => tryLink(draft()), /fictional/);
+  const link = tryLink(draft(), "https://x.test/", { fictional: true });
   assert.ok(link.startsWith("https://x.test/try?d="));
   assert.equal(JSON.parse(decodeURIComponent(link.split("?d=")[1]!)).yesdoc, 1);
   assert.equal(JSON.parse(decodeURIComponent(link.split("?d=")[1]!)).title, "Kitchen repaint");
+});
+
+test("try requires opt-in before putting a draft in a URL", async () => {
+  const out: string[] = [], err: string[] = [];
+  const io = { out: (s: string) => out.push(s), err: (s: string) => err.push(s), stdin: () => JSON.stringify(draft()) };
+  assert.notEqual(await main(["try", "-"], io), 0);
+  assert.equal(out.length, 0);
+  assert.match(err.join(""), /--fictional/);
+  assert.doesNotMatch(err.join(""), /Kitchen|sam@/);
+  assert.equal(await main(["try", "-", "--fictional"], io), 0);
+  assert.match(out[0]!, /try[?]d=/);
 });
 
 test("send posts the draft and reads every answer the install gives", async () => {

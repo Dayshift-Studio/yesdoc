@@ -230,8 +230,8 @@ export function pilotContent({ plan, full, error, email, sentTo, joined, start, 
     <h1 id="pilot-title">${heading}</h1><p class="lead">${detail}</p>
     ${joined ? html`<a class="action" href="${href}">${action} <span aria-hidden="true">→</span></a>
       ${start
-        ? html`<p class="pilotFine"><a href="/business/build">${assistantSetup ? "Draft with AI or start another way" : "Start another way"}</a></p>`
-        : assistantSetup ? html`<p class="pilotFine"><a href="/business/build#your-ai">Draft in Claude or ChatGPT</a></p>` : ""}` : html`
+        ? html`<p class="pilotFine"><a href="${assistantSetup ? "/connect" : "/business/build"}">${assistantSetup ? "Connect your AI" : "Start another way"}</a></p>`
+        : assistantSetup ? html`<p class="pilotFine"><a href="/connect">Connect your AI</a></p>` : ""}` : html`
       <form method="post" action="${path}">
         ${error ? html`<p class="pilotError" role="alert">${error}</p>` : ""}
         ${sentTo ? html`<input type="hidden" name="email" value="${sentTo}">

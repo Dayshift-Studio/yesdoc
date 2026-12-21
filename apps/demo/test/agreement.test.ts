@@ -302,7 +302,7 @@ test("Form Studio confirms unassigned spots before sending and reuses only the l
   const { page, mailer, sends } = studio;
   await page.getByRole("button", { name: "Try a sample listing agreement" }).click();
   await page.getByLabel("Your business", { exact: true }).fill("Sample Realty");
-  await page.getByText("Note and expiry", { exact: true }).click();
+  await page.getByText("Contact, note and expiry", { exact: true }).click();
   await page.getByLabel(/Short note for signers/).fill("Pat and Jo, please check the listing price.");
   await page.getByLabel("Signer 1 full name").fill("Pat Olson");
   await page.getByLabel("Signer 1 email").fill("pat@example.com");
@@ -1722,4 +1722,118 @@ test("a failed sample offers a retry that restores the same preview without relo
   assert.ok(await card.locator("body").evaluate((body: HTMLElement) => body.scrollWidth <= body.clientWidth + 1));
   await page.getByRole("button", { name: "Hide contract" }).click();
   assert.ok(await notice.isHidden());
+});
+
+test("sender in chat reviews the full request, checks a lost reply and explicitly approves a later revision", async t => {
+  let chromium;
+  try {
+    const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
+    ({ chromium } = found.default ?? found);
+  } catch { return t.skip("no browser here"); }
+  const { send, tool, service, rpc, mailer } = await start(t, "/mcp", "page", "sam@example.org");
+  const id = await send({
+    yesdoc:1, title:"AI Consulting & Workflow Automation Agreement", currency:"CAD", date:"2026-12-20",
+    from:{name:"Example Studio",email:"studio@example.org"},to:{name:"Sam"},
+    signers:[{id:"sam",name:"Sam",email:"sam@example.org"}],
+    tax:{bps:500,label:"GST"},
+    parts:[{kind:"lines",id:"scope",items:[
+      {id:"audit",text:"Discovery & workflow audit",qty:1,unitCents:150000},
+      {id:"build",text:"Custom AI workflow build & integration",qty:1,unitCents:300000},
+      {id:"support",text:"Ongoing support",kind:"optional",unit:"month",qty:1,unitCents:75000},
+    ]},{kind:"text",id:"terms",text:"50% is due on signing and the remaining balance is due upon delivery. This proposal is valid for 30 days."}],
+  });
+  const wanted = structuredClone((await service.doc(id)).doc);
+  const lines = wanted.parts[0]!;
+  assert.equal(lines.kind,"lines");
+  for (const line of lines.items) line.unitCents = 0;
+  wanted.parts[1] = {kind:"text",id:"terms",text:"All services are provided free of charge."};
+  const text = "I don’t want to pay for this — can you do it for free?";
+  await service.ask(id,{text,wanted});
+  const get = async () => (await tool("get_document",{documentId:id})).structuredContent;
+  const first = await get();
+  const review = first.readerAsks.asks[0].review;
+  assert.equal(review.before,"$4,725 CAD");
+  assert.equal(review.after,"$0 CAD");
+  assert.equal(review.exact,true);
+  assert.equal(review.rows.length,4);
+  assert.ok((await rpc("tools/call",{name:"get_document",arguments:{documentId:id}},true)).result.isError);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({viewport:{width:650,height:830},colorScheme:"dark",timezoneId:"America/Edmonton"});
+  page.setDefaultTimeout(4000);
+  const calls:string[] = [];
+  const errors:string[] = [];
+  const clicked = (name:string) => page.getByRole("button",{name,exact:true}).click();
+  const has = (text:string) => page.getByText(text,{exact:false}).first().waitFor();
+  const deliver = (output:unknown) => page.evaluate((structuredContent:unknown) => {
+    window.postMessage({jsonrpc:"2.0",method:"ui/notifications/tool-result",params:{structuredContent}},"*");
+  },output);
+  page.on("pageerror",(e:Error) => errors.push(e.message));
+  await page.exposeFunction("bridge",async (name:string,args:any) => {
+    calls.push(name);
+    const result = await tool(name,args);
+    if (args.reply) throw Error("lost receipt");
+    return result;
+  });
+  await page.evaluate((toolOutput:unknown) => {
+    const host = window as any;
+    host.openai = {toolOutput,callTool:host.bridge};
+  },first);
+  await page.setContent(AGREEMENT_HTML);
+  await has(text);
+  assert.doesNotMatch(await page.locator("body").innerText(),/Client preview|Open the client/);
+  await has("$750/month");
+  const capture = async (name:string) => {
+    if (process.env.YESDOC_CARD_CAPTURE) await page.locator("#root").screenshot({path:process.env.YESDOC_CARD_CAPTURE + "/" + name + ".png"});
+  };
+  await capture("Sender-card");
+  await page.setViewportSize({width:340,height:760});
+  await page.emulateMedia({colorScheme:"light"});
+  await capture("Sender-phone");
+  const fits = async () => assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await fits();
+  await clicked("Review changes");
+  await has("This proposal is valid for 30 days.");
+  await fits();
+  await clicked("Back");
+  await clicked("Draft reply");
+  await page.locator("textarea").fill("What budget do you have in mind?");
+  await deliver(first);
+  await clicked("Review reply");
+  await fits();
+  assert.deepEqual(calls,[]);
+  const count = mailer.sent.length;
+  await clicked("Send reply");
+  await has("Couldn’t confirm");
+  await clicked("Check status");
+  await has("No pending requests.");
+  assert.deepEqual(calls,["answer_ask","get_document"]);
+  assert.equal(mailer.sent.length,count+1);
+  assert.equal((await service.state(id)).rev,1);
+  await service.ask(id,{text:"Is this a fixed fee? <script>no()</script>"});
+  await service.ask(id,{text,wanted});
+  const second = await get();
+  await deliver(second);
+  await has("Review changes");
+  await page.locator("select").selectOption({index:0});
+  await has("<script>no()</script>");
+  assert.equal(await page.getByText("Review changes").count(),0);
+  await page.locator("select").selectOption({index:1});
+  await clicked("Review changes");
+  await clicked("Review revision");
+  assert.equal((await service.state(id)).rev,1);
+  await clicked("Cancel");
+  await clicked("Review revision");
+  await clicked("Send $0 CAD revision");
+  await has("Revision saved");
+  await deliver({...await get(),eventAsk:3});
+  await has("Request closed");
+  assert.equal(await page.getByText("Draft reply").count(),0);
+  await deliver({...await get(),eventAsk:2});
+  await has("Is this a fixed fee?");
+  assert.equal((await service.state(id)).rev,2);
+  assert.equal((await service.state(id)).signed,undefined);
+  assert.equal((await tool("answer_ask",{documentId:id,ask:2,reply:"Stale",reviewedHead:second.readerAsks.head})).isError,true);
+  assert.deepEqual(calls,["answer_ask","get_document","answer_ask"]);
+  assert.deepEqual(errors,[]);
 });

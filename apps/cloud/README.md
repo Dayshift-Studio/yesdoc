@@ -10,6 +10,8 @@ The demo host (`apps/demo`) with nothing kept on the machine it runs on:
 
 On the Convex deployment: `YESDOC_STORE_KEY` (24 characters or more). Convex functions can be called by anyone who knows the deployment's address, so every function refuses a call without this key.
 
+Optional on Convex, [sender webhooks](../../docs/sender-webhooks.md) can wake a private Grok Bot routine when a request arrives. Delivery stays off until an operator configures `YESDOC_WEBHOOKS`.
+
 On Vercel:
 
 | Setting | What it is |
