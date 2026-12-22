@@ -215,7 +215,8 @@ export function createDesk(options: DeskOptions) {
   async function agentOf(account: string, email: string): Promise<DeskAgent | undefined> {
     const grants = await options.grants?.(account);
     const marks = [...new Set((grants ?? []).map((one) => markOf(one.clientName)))];
-    if (grants && grants.length > 1) return { name: "AI", mark: "other", marks };
+    // The same AI connected twice (its chat and its desktop app, say) is still that AI.
+    if (new Set((grants ?? []).map((one) => nameOf(one.clientName))).size > 1) return { name: "AI", mark: "other", marks };
     const grant = grants?.[0];
     const seen = await store.lastChecked(email);
     if (!grant) return undefined;

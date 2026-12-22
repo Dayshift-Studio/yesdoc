@@ -131,6 +131,8 @@ test("asking about a clause, with and without a connected AI", async (t) => {
   const account = await accounts.ensure({ id: "unused", email: "sam@example.com", createdAt: now().toISOString() });
   await oauth.addClient({ id: "claude", name: "Claude", redirectUris: ["https://claude.ai/cb"], createdAt: now().toISOString() });
   await oauth.putToken({ hash: "refresh", kind: "refresh", clientId: "claude", account: account.id, grant: "g1", createdAt: now().toISOString(), expiresAt: "2027-12-01T00:00:00Z" });
+  // Twice, from two of its apps: still one Claude.
+  await oauth.putToken({ hash: "refresh2", kind: "refresh", clientId: "claude", account: account.id, grant: "g2", createdAt: now().toISOString(), expiresAt: "2027-12-01T00:00:00Z" });
   await page.goto(link);
   await page.getByRole("checkbox", { name: /Outside windows/ }).check();
   await page.waitForFunction(() => document.querySelector("#next-total strong")?.textContent === "$230.00");
