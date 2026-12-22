@@ -1038,6 +1038,8 @@ fieldset.ask legend { font: 500 1rem var(--sans); padding: 0; margin-bottom: .4r
 .pad.drawn + .pad-hint { opacity: 0; }
 .pad-clear { position: absolute; right: 0; top: calc(78% - 1.6rem); font-size: .8rem; }
 .sig-under { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin-top: calc(-6.6% + .3rem); position: relative; }
+.sig-block .name-confirm { margin: .6rem 0 0; }
+.sig-block [data-name-warning] { margin: .6rem 0 0; }
 .sig-under input { flex: 1; min-width: 0; padding: .1rem 0; border: 0; border-bottom: 1px dashed transparent; border-radius: 0; background: transparent; color: var(--hand); font: 400 1.05rem/1.4 var(--serif, Georgia, serif); box-shadow: none; }
 .sig-under input:hover, .sig-under input:focus { border-bottom-color: var(--line); outline: none; }
 .sig-under input::placeholder { color: var(--faint); }
