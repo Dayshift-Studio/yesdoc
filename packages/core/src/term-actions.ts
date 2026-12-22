@@ -107,6 +107,31 @@ export function currentTerm(id: string, term: SettledTerm, today: string, key: s
   return result;
 }
 
+/** What someone did about the term, to follow their name: "gave notice", "asked to renew through 2027-05-31". */
+export function termAct({ action, intent, ends }: Pick<TermEvent, "action" | "intent" | "ends">): string {
+  const renewal = intent === "renew";
+  switch (action) {
+    case "notice": return "gave notice";
+    case "renew": return `asked to renew through ${ends}`;
+    case "end": return "asked to end the agreement early";
+    case "accept": return renewal ? `agreed to renew through ${ends}` : `agreed to end the agreement on ${ends}`;
+    case "decline": return `declined to ${renewal ? "renew" : "end the agreement early"}`;
+    case "withdraw": return `withdrew the request to ${renewal ? "renew" : "end the agreement early"}`;
+  }
+}
+
+/** The same, as a sentence for the other side: "Sam Rivera gave notice. The agreement ends 2027-05-31." */
+export function termSaid(event: Pick<TermEvent, "action" | "intent" | "ends">, who: string): string {
+  return `${who} ${termAct(event)}.${event.action === "notice" ? ` The agreement ends ${event.ends}.` : ""}`;
+}
+
+export type TermNews = { at: string; what: string; waiting: boolean };
+
+/** What the other side did about this term, newest first. `waiting` is a request still to be answered. */
+export function termNews(term: Pick<CurrentTerm, "history" | "pending">, from: TermSide, who: string): TermNews[] {
+  return term.history.filter((event) => event.side === from).map((event) => ({ at: event.at, what: termSaid(event, who), waiting: event === term.pending })).reverse();
+}
+
 /** These URLs select a proposal only. The browser verifies the party and
  * binds confirmation to the reviewed snapshot, independently of the URL.
  * An offer names the dates it depends on, so a link lasts as long as its

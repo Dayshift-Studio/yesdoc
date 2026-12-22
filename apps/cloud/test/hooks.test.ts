@@ -19,6 +19,14 @@ test("outbound notifications follow recorded events, never signature attempts or
   assert.equal(eventFor("revised", "{}"), "agreement.revised");
   assert.equal(eventFor("step.paid", "{}"), "payment.recorded");
   assert.equal(eventFor("payment.received", "{}"), "payment.recorded");
+  const term = (side: string, action: string, intent = action) => eventFor("term.action", JSON.stringify({ event: { side, action, intent } }));
+  assert.equal(term("signer", "notice"), "notice.given");
+  assert.equal(term("signer", "renew"), "renewal.requested");
+  assert.equal(term("signer", "end"), "early_end.requested");
+  assert.equal(term("signer", "accept", "renew"), "renewal.approved");
+  assert.equal(term("signer", "decline", "end"), "early_end.declined");
+  assert.equal(term("signer", "withdraw", "end"), "early_end.withdrawn");
+  assert.equal(term("sender", "notice"), undefined, "their own step is not news to them");
   assert.deepEqual(routes(""), []);
   assert.deepEqual(routes(JSON.stringify([route, route])), []);
   assert.deepEqual(routes(JSON.stringify([{ ...route, url: "http://example.invalid" }])), []);

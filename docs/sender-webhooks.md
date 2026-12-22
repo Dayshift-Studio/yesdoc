@@ -44,11 +44,14 @@ The body contains an opaque event ID, event type, timestamp and, for request eve
 | `request.withdrawn` | A signer withdraws their request |
 | `agreement.revised` | The sender issues a revision |
 | `change.proposed` | The sender proposes a change to a signed agreement |
+| `notice.given` | A verified signer gives notice on a signed term |
+| `renewal.requested`, `early_end.requested` | A verified signer asks to renew or end early. The sender decides |
+| `renewal.approved`, `early_end.approved` | A verified signer agrees to the sender’s request. `declined` and `withdrawn` follow the same pattern |
 | `agreement.signed` | All required signatures complete, including a signed change order |
 | `payment.recorded` | A payment is recorded on an invoice or schedule step |
 | `payment.refunded` | A refund is recorded on a schedule step |
 
-The two request events cover Erin's flow. Configure a different routine for other events. A page visit and a declined request provide no evidence of a recipient viewing or declining the agreement.
+The two request events cover Erin's flow. For the term events, `get_document` shows what the client did under `term.fromTheClient`, and the review link while a request waits. The sender's own notice or request sends no event. Configure a different routine for other events. A page visit and a declined request provide no evidence of a recipient viewing or declining the agreement.
 
 ## Recovery and rollback
 
