@@ -100,26 +100,23 @@ Businesses can include payment schedules with deposits and balances. For signed 
 
 ### A fixed monthly retainer
 
-For six months of website care at $500 CAD per month with no tax, YesDoc calculates $3,000 CAD. Use one agreement with these `parts`. Confirm the dates and amounts with the business before sending.
+For six months of website care at $500 CAD per month with no tax, YesDoc calculates $3,000 CAD. Use one agreement with these `parts`. One schedule step with `"every": "month"` is the whole payment plan. Confirm the dates and amounts with the business before sending.
 
 ```json
 [
   {"kind":"lines","id":"work","items":[{"id":"care","text":"Website care","qty":6,"unit":"month","unitCents":50000}]},
   {"kind":"term","id":"term","starts":{"date":"2027-01-01"},"months":6,"renews":false},
-  {"kind":"schedule","id":"monthly","steps":[
-    {"id":"m1","text":"Month 1","cents":50000,"due":{"date":"2027-01-01"}},
-    {"id":"m2","text":"Month 2","cents":50000,"due":{"date":"2027-02-01"}},
-    {"id":"m3","text":"Month 3","cents":50000,"due":{"date":"2027-03-01"}},
-    {"id":"m4","text":"Month 4","cents":50000,"due":{"date":"2027-04-01"}},
-    {"id":"m5","text":"Month 5","cents":50000,"due":{"date":"2027-05-01"}},
-    {"id":"m6","text":"Month 6","cents":50000,"due":{"date":"2027-06-01"}}
-  ]}
+  {"kind":"schedule","id":"payments","steps":[{"id":"monthly","text":"Website care","every":"month"}]}
 ]
 ```
 
-The same link shows all six months. Record only money actually received or refunded against each step. Dates alone never mark a month paid. This example has no automatic charges or renewal.
+After signing, the same link lists each month as its own step (`monthly.1` to `monthly.6`) with its due date. Each payment is due when a month of the term begins. Add `due` to the step to put the first one on another day.
 
-After signing, use `read_agreement` for the signer or `get_document` for the sender. Check the current `term` for dates and pending requests. To give notice, renew or end early, show the matching action summary and `reviewUrl`. The person confirms in YesDoc. Never collect verification codes in chat. Read again for the result. An ordinary question does not give notice. An extension or early end by agreement needs both parties. These actions leave the signed PDF and payment schedule intact.
+For six months, then month to month until someone gives 30 days' notice, make the term `{"kind":"term","id":"term","starts":{"date":"2027-01-01"},"months":6,"renews":true,"renewMonths":1,"noticeDays":30}`. The rest stays the same. Another month is added each time the agreement carries on, and ending it stops the months that have not begun. One-time lines, such as a setup fee, are paid with the first month.
+
+Record only money actually received or refunded against each step. Dates alone never mark a month paid. YesDoc does not charge anyone automatically.
+
+After signing, use `read_agreement` for the signer or `get_document` for the sender. Check the current `term` for dates and pending requests. To give notice, renew or end early, show the matching action summary and `reviewUrl`. The person confirms in YesDoc. Never collect verification codes in chat. Read again for the result. An ordinary question does not give notice. An extension or early end by agreement needs both parties. The signed PDF stays as signed. The current `schedule` follows the term: a monthly payment gains the months a renewal adds, and an early end both sides agree to stops payments due after it. `agreedCents` is what it comes to today.
 
 When the business asks to record a payment or refund against a signed schedule, call `get_document`. Confirm the signed schedule step, amount, currency, method and date with the business. The client can see the entry and may receive an email. After explicit approval, call `record_payment` once with that `paymentRevision` and the approved `amountCents`. For a refund already paid back, include `refund: true`. If the result is unclear, check the entries with the business. Never retry automatically.
 

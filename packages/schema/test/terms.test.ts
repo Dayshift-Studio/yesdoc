@@ -68,6 +68,56 @@ for (const [name, change, says, schemaToo] of refused)
     if (schemaToo) assert.equal(bySchema(d), false);
   });
 
+const retainer = (): Doc => ({
+  ...doc(),
+  parts: [
+    { kind: "lines", id: "price", items: [{ id: "care", text: "Website care", qty: 6, unit: "month", unitCents: 50000 }, { id: "setup", text: "Setup", qty: 1, unitCents: 20000 }] },
+    { kind: "term", id: "term", months: 6, renews: true, renewMonths: 1, noticeDays: 30 },
+    { kind: "schedule", id: "pay", steps: [{ id: "monthly", text: "Website care", every: "month" }] },
+  ],
+});
+
+test("six months then month to month, paid monthly, passes the checker and the schema", () => {
+  assert.deepEqual(check(retainer()), []);
+  assert.equal(bySchema(retainer()), true, JSON.stringify(ajv.errors));
+  const says = (term: object) => settleTerm({ kind: "term", id: "term", months: 6, renews: true, ...term }, retainer()).says;
+  assert.equal(says({ renewMonths: 1, noticeDays: 30 }), "6 months from signing, then month to month, until either side gives 30 days' notice before a month ends.");
+  assert.equal(says({ months: 1, noticeDays: 30 }), "Month to month from signing, until either side gives 30 days' notice before a month ends.");
+  assert.match(says({ months: 12, renewMonths: 6 }), /^1 year from signing, then it renews for 6 months at a time/);
+  // Without priced lines the step says the amount itself.
+  const rent = retainer();
+  rent.parts = [rent.parts[1]!, { kind: "schedule", id: "pay", steps: [{ id: "rent", text: "Rent", every: "month", cents: 120000 }] }];
+  assert.deepEqual(check(rent), []);
+  assert.equal(bySchema(rent), true, JSON.stringify(ajv.errors));
+});
+
+const refusedMonthly: [string, (d: any) => void, RegExp, boolean][] = [
+  ["renewMonths on a term that ends", (d) => (d.parts[1].renews = false), /needs "renews": true/, true],
+  ["a payment every week", (d) => (d.parts[2].steps[0].every = "week"), /"every" is "month"/, true],
+  ["a monthly payment that is also the rest", (d) => (d.parts[2].steps[0].rest = true), /Leave out "percent" and "rest"/, true],
+  ["a monthly payment with no term", (d) => d.parts.splice(1, 1), /runs as long as the agreement does/, false],
+  ["a monthly line for fewer months than the term", (d) => (d.parts[0].items[0].qty = 1), /its "qty" is 6/, false],
+  ["a monthly payment with nothing priced by the month", (d) => d.parts[0].items.shift(), /needs a line priced by the month/, false],
+  ["an amount beside the lines", (d) => (d.parts[2].steps[0].cents = 50000), /Leave "cents" out/, false],
+  ["a percent beside a monthly payment", (d) => d.parts[2].steps.push({ id: "deposit", text: "Deposit", percent: 2000 }), /count the monthly lines twice/, false],
+  ["two monthly payments", (d) => d.parts[2].steps.push({ id: "again", text: "Again", every: "month" }), /already repeats/, false],
+  ["an id kept for one of its months", (d) => d.parts[2].steps.push({ id: "monthly.2", text: "Setup", cents: 21000 }), /kept for the months/, false],
+];
+for (const [name, change, says, schemaToo] of refusedMonthly)
+  test(`refused: ${name}`, () => {
+    const d = retainer();
+    change(d);
+    const problems = check(d);
+    assert.ok(problems.some((p) => says.test(p.problem)), JSON.stringify(problems));
+    assert.equal(bySchema(d), !schemaToo);
+  });
+
+test("a change to how it renews is said in words", () => {
+  const after = retainer();
+  delete (after.parts[1] as any).renewMonths;
+  assert.match(changes(retainer(), after).map((one) => one.say).join(" "), /renews for 6 months at a time/);
+});
+
 test("a ladder says the last day each refund holds, once the date is given", () => {
   const d = doc();
   const part = d.parts[2] as Extract<Doc["parts"][number], { kind: "ladder" }>;

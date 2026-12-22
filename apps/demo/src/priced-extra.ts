@@ -11,7 +11,7 @@ export function canAddWork(doc: Doc, state: DocState) {
     doc.parts.some(p => p.kind === "lines") && !state.asks.some(a => a.signerId && !a.answered);
 }
 
-export function additionalWork(doc: Doc, state: DocState, signed: FrozenDoc, fields: URLSearchParams, key: Uint8Array) {
+export function additionalWork(doc: Doc, state: DocState, signed: FrozenDoc, fields: URLSearchParams, key: Uint8Array, agreedCents = signed.totalCents) {
   const description = (fields.get("description") ?? "").trim();
   const amount = (fields.get("amount") ?? "").trim();
   if (!description || description.length > 200 || /[\r\n]/.test(description)) throw new FormError("Describe the extra work in one line of up to 200 characters.");
@@ -29,12 +29,13 @@ export function additionalWork(doc: Doc, state: DocState, signed: FrozenDoc, fie
   if (frozen.subtotalCents !== signed.subtotalCents + price) throw new FormError("The original choices need review. Use the full editor.");
   const credited = state.paidCents + state.stepPayments.reduce((sum, payment) =>
     sum + (payment.kind === "refund" ? -payment.amountCents : payment.amountCents), 0);
-  const remaining = frozen.totalCents - credited;
+  // A renewal has added months to the signed total, or an early end has taken payments off it.
+  const remaining = frozen.totalCents + agreedCents - signed.totalCents - credited;
   if (remaining < 0) throw new FormError("The payments exceed this total. Review the job before adding work.");
   // Bind the confirmation to what was reviewed, including intervening refunds,
   // withdrawn changes and recipient edits. Never trust a posted price summary.
   const review = createHmac("sha256", key).update(JSON.stringify([
-    "priced-extra", doc.id, state.signed!.sealed, state.lastRev, state.payments, description, price, frozen.totalCents, credited,
+    "priced-extra", doc.id, state.signed!.sealed, state.lastRev, state.payments, description, price, frozen.totalCents, credited, agreedCents,
   ])).digest("hex");
   return { next, description, amount, price, tax: frozen.taxCents - signed.taxCents, total: frozen.totalCents, remaining, credited, review };
 }

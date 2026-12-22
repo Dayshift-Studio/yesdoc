@@ -16,7 +16,7 @@ import { encodePng, decodePng } from "../src/png.ts";
 import type { Reading } from "../src/brand-read.ts";
 
 import { appendLog, canonical, draftToDoc, drawVersion, fileSealKey, freezeDoc, memoryMailer, mailCodeSender, sha256, SigningService, SqliteStore } from "@yesdoc/core";
-import { check } from "@yesdoc/schema";
+import { check, type Doc } from "@yesdoc/schema";
 import { verifyPdf } from "@yesdoc/verify";
 
 import { BINARY, CODES_PER_HOUR, createApp, readAssets, OPEN_SENDS_PER_SENDER_PER_HOUR, STATIC, type AppOptions } from "../src/app.ts";
@@ -850,7 +850,7 @@ function keepNoZone(service: SigningService) {
   kept.append = (state, kind, { timeZone: _zone, ...data }, ...rest) => append(state, kind, data, ...rest);
 }
 
-async function signedRepair(t: Parameters<typeof start>[0], options: { renewing?: boolean; schedule?: boolean; second?: boolean; counter?: boolean; unpriced?: boolean; timeZone?: string; at?: string; earlier?: boolean } = {}) {
+async function signedRepair(t: Parameters<typeof start>[0], options: { renewing?: boolean; schedule?: boolean; second?: boolean; counter?: boolean; unpriced?: boolean; timeZone?: string; at?: string; earlier?: boolean; parts?: Doc["parts"] } = {}) {
   const ctx = await start(t, { timeZone: options.timeZone });
   if (options.at) ctx.clock.t = Date.parse(options.at);
   if (options.earlier) keepNoZone(ctx.service);
@@ -872,6 +872,7 @@ async function signedRepair(t: Parameters<typeof start>[0], options: { renewing?
     { id: "deposit", text: "Deposit", percent: 2500, due: { afterSigning: 0 } },
     { id: "rest", text: "Balance", rest: true, due: { afterSigning: 14 } },
   ] });
+  if (options.parts) job.parts = options.parts;
   const id = docIdOf(await ctx.post("/business/new", { json: JSON.stringify(job), send: "1" }, "business"));
   const sign = async (rev: number) => {
     const { n } = await ctx.service.freeze(id, rev);
@@ -4500,7 +4501,7 @@ test("a realtor saves and organizes a chat attachment, sends by name and checks 
   assert.equal(next.nextCursor, undefined);
 });
 
-async function termFixture(t: Parameters<typeof start>[0], renewing: boolean, options: { timeZone?: string; at?: string; earlier?: boolean } = {}) {
+async function termFixture(t: Parameters<typeof start>[0], renewing: boolean, options: { timeZone?: string; at?: string; earlier?: boolean; parts?: Doc["parts"] } = {}) {
   const ctx = await signedRepair(t, { renewing, schedule: true, ...options });
   const { get, post, id, path, base } = ctx;
   const review = async (label: string, as: "business" | "anyone" = "anyone") => {
@@ -4629,6 +4630,74 @@ test("an agreement signed before the time zone was kept holds its dates and noti
   const form = await (await notice.submit()).text();
   await notice.submit({ challenge: /name="challenge" value="([^"]+)"/.exec(form)![1]!, code: lastCode() });
   assert.deepEqual([(await term()).status, (await term()).ends, (await term()).history.length], ["Ends", "2027-06-01", 1]);
+});
+
+/** $850 a month for six months, then month to month if `renews`, paid monthly from signing on December 1. */
+const retainerParts = (renews: boolean): Doc["parts"] => [
+  { kind: "lines", id: "work", items: [{ id: "social", text: "Social media", qty: 6, unit: "month", unitCents: 85000 }] },
+  { kind: "term", id: "duration", months: 6, ...(renews ? { renews, renewMonths: 1, noticeDays: 30 } : {}) },
+  { kind: "schedule", id: "terms", steps: [{ id: "monthly", text: "Social media", every: "month" }] },
+];
+
+test("a retainer rolls to month to month: the next payment appears, can be invoiced, and notice stops the rest", async t => {
+  const { service, id, review, read, clock, lastCode, get, path, signIn } = await termFixture(t, true, { parts: retainerParts(true) });
+  const text = async (url: string, as: "business" | "anyone") => (await (await get(url, as)).text()).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  assert.match(await text("/d/" + id, "anyone"), /Runs for 6 months .* Then month to month .* then every month: 6 payments, and monthly after that until it ends/);
+  assert.equal((await read()).agreement.schedule.agreedCents, 535500);
+  for (const month of [1, 2, 3, 4, 5, 6]) await service.payStep(id, `monthly.${month}`, { amountCents: 89250, method: "e-transfer", paidOn: "2026-12-01" });
+  await assert.rejects(service.invoice(id, { amountCents: 89250 }), /covered|available|left|total/i, "all that was signed is paid");
+
+  clock.t = Date.parse("2027-05-02T18:00:00Z");
+  await signIn();
+  const now = await read();
+  assert.deepEqual([now.agreement.schedule.agreedCents, now.agreement.schedule.steps.find((s: any) => s.id === "monthly.7").status], [624750, "upcoming"]);
+  assert.deepEqual([now.agreement.term.noticeBy, now.agreement.term.noticeEnds], ["2027-05-31", "2027-06-30"]);
+  assert.match(await text(path, "business"), /\$6,247\.50 agreed to date\. \$5,355\.00 was signed\..*Social media, June 2027/);
+  // June is already agreed, so ending early today is what takes it off.
+  assert.match((await review("Request early end")).form, /<dt>No longer due<\/dt><dd>Social media, June 2027, \$892\.50<\/dd>/);
+  await service.invoice(id, { amountCents: 89250 });
+
+  const notice = await review("Give notice");
+  assert.match(notice.form, /<dt>Left to pay<\/dt>/);
+  const form = await (await notice.submit()).text();
+  await notice.submit({ challenge: /name="challenge" value="([^"]+)"/.exec(form)![1]!, code: lastCode() });
+  clock.t = Date.parse("2027-09-01T18:00:00Z");
+  const over = (await service.obligations(id))!;
+  assert.deepEqual([over.term!.status, over.agreedCents, over.steps.some(s => s.id === "monthly.8")], ["Ended", 624750, false]);
+});
+
+test("the page to end early says what stops, and what was owed before that day stays owed", async t => {
+  const { service, id, review, read, clock, get, lastCode } = await termFixture(t, false, { parts: retainerParts(false) });
+  await service.payStep(id, "monthly.1", { amountCents: 89250, method: "e-transfer", paidOn: "2026-12-01" });
+  clock.t = Date.parse("2027-02-10T18:00:00Z");
+  const ask = await review("Request early end", "business");
+  assert.match(ask.form, /<dt>No longer due<\/dt><dd>Social media, March 2027, \$892\.50; Social media, April 2027, \$892\.50; Social media, May 2027, \$892\.50<\/dd>/);
+  assert.match(ask.form, /<dt>Left to pay if agreed today<\/dt><dd>\$1,785\.00<\/dd>/);
+  assert.equal((await ask.submit()).status, 303);
+  assert.equal((await service.obligations(id))!.agreedCents, 535500, "a request changes nothing");
+  const approve = await review("Approve early end");
+  const form = await (await approve.submit()).text();
+  await approve.submit({ challenge: /name="challenge" value="([^"]+)"/.exec(form)![1]!, code: lastCode() });
+
+  clock.t = Date.parse("2027-04-10T18:00:00Z");
+  const after = (await read()).agreement;
+  assert.deepEqual(after.schedule.steps.filter((s: any) => s.cents).map((s: any) => s.status), ["paid", "overdue", "overdue", "stopped", "stopped", "stopped"]);
+  assert.equal(after.schedule.agreedCents, 267750);
+  const page = await (await get("/d/" + id)).text();
+  assert.match(page, /No longer due: the agreement ended first/);
+  await assert.rejects(service.payStep(id, "monthly.5", { amountCents: 100, method: "cash", paidOn: "2027-04-10" }), /no longer due/);
+  await assert.rejects(service.invoice(id, { amountCents: 178501 }), /1,785\.00/);
+  await service.invoice(id, { amountCents: 178500 });
+});
+
+test("renewing a fixed term shows the months it adds before either side confirms", async t => {
+  const { service, id, review, clock, signIn } = await termFixture(t, false, { parts: retainerParts(false) });
+  clock.t = Date.parse("2027-05-10T18:00:00Z");
+  await signIn();
+  const ask = await review("Request renewal", "business");
+  assert.match(ask.form, /<dt>Adds<\/dt><dd>6 payments, \$5,355\.00 in all, from Social media, June 2027 to Social media, November 2027<\/dd>/);
+  await ask.submit();
+  assert.equal((await service.obligations(id))!.agreedCents, 535500);
 });
 
 test("the connector keeps a six-month retainer and both extras on a fresh draft and a retry", async t => {

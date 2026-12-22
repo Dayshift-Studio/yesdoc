@@ -108,7 +108,7 @@ function checkoutPanel(id: string, offer: CheckoutView, currency: string, busine
   </div>`;
 }
 
-export function obligationsList(state: DocState, due: Obligations | undefined, currency: string, options: { business?: boolean; canInvoiceCents?: number; from?: string; checkout?: CheckoutView } = {}): Html {
+export function obligationsList(state: DocState, due: Obligations | undefined, currency: string, options: { business?: boolean; canInvoiceCents?: number; signedTotal?: number; from?: string; checkout?: CheckoutView } = {}): Html {
   if (!due?.steps.length) return html``;
   const id = state.docId;
   const next = due.next;
@@ -124,7 +124,8 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
     </form>` : ""}
     ${due.term && state.signed ? html`<div class="term-current">
       <h3>Current term</h3>
-      <p><strong>${due.term.status} ${due.term.ends}</strong>${due.term.noticeBy ? ` · Notice by ${due.term.noticeBy}` : ""}${due.term.timeZone ? ` (${zoneSays(due.term.timeZone)})` : ""}</p>
+      <p><strong>${due.term.status} ${due.term.ends}</strong>${due.term.noticeBy ? ` · Notice by ${due.term.noticeBy}${due.term.noticeEnds !== due.term.ends ? ` to end it ${due.term.noticeEnds}` : ""}` : ""}${due.term.timeZone ? ` (${zoneSays(due.term.timeZone)})` : ""}</p>
+      ${due.agreedCents !== undefined && options.signedTotal !== undefined && due.agreedCents !== options.signedTotal ? html`<p>${money(due.agreedCents, currency)} agreed to date. ${money(options.signedTotal, currency)} was signed.</p>` : ""}
       ${due.term.pending ? html`<p>${due.term.pending.side === "sender" ? "Sender" : "Signer"} requested ${due.term.pending.intent === "renew" ? `renewal through ${due.term.pending.ends}` : "an early end"}. Waiting for approval.</p>` : ""}
       <div class="actions">${termReviews(id, state.signed.n, due.term, options.business ? "sender" : "signer").map(option =>
         html`<a class="button quiet" href="${option.path}">${option.label}</a>`)}</div>
@@ -213,10 +214,13 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
 
 /** Invoices and payments under a signed document, as either side reads
  * them. The business also gets the steps: record a payment, or void. */
-export function billing(state: DocState, currency: string, options: { business?: boolean; signedTotal?: number } = {}): Html {
+export function billing(state: DocState, currency: string, options: { business?: boolean; signedTotal?: number; agreedTotal?: number } = {}): Html {
   const id = state.docId;
   const cash = (amount: number) => money(amount, currency);
-  const { overcommittedCents, collectibleCents, netStepCents, owedBackCents } = billingLimits(state, options.signedTotal);
+  // What it comes to today, which a renewal or an early end can move from what was signed.
+  const total = options.agreedTotal ?? options.signedTotal;
+  const moved = total !== options.signedTotal;
+  const { overcommittedCents, collectibleCents, netStepCents, owedBackCents } = billingLimits(state, total);
   const owing = state.invoicedCents - state.paidCents - overcommittedCents;
   let balanceNotice: Html | undefined;
   if (owedBackCents) {
@@ -231,9 +235,9 @@ export function billing(state: DocState, currency: string, options: { business?:
       ${options.business ? "Reconcile the invoices against the signed total." : "Use the current balance when checking your payments."}</p>`;
   }
   const summary = [
-    options.signedTotal === undefined ? `${cash(state.invoicedCents)} is invoiced.`
-      : balanceNotice ? `Signed total ${cash(options.signedTotal)}. Invoiced ${cash(state.invoicedCents)}.`
-      : `${cash(state.invoicedCents)} of the ${cash(options.signedTotal)} signed is invoiced.`,
+    total === undefined ? `${cash(state.invoicedCents)} is invoiced.`
+      : balanceNotice ? `${moved ? "Agreed" : "Signed"} total ${cash(total)}. Invoiced ${cash(state.invoicedCents)}.`
+      : `${cash(state.invoicedCents)} of the ${cash(total)} ${moved ? "agreed" : "signed"} is invoiced.`,
     `${cash(state.paidCents)} is received${netStepCents ? " on invoices" : ""}.`,
     netStepCents ? `${cash(netStepCents)} is credited separately on the schedule.` : "",
   ];
@@ -330,6 +334,13 @@ function scheduleTable(title: string | undefined, steps: SettledStep[], currency
   const share = (bps: number) => `${(bps / 100).toFixed(2).replace(/\.?0+$/, "")}%`;
   // Once signed, each step says where it stands, on the line itself: paid, and who vouches for it, or when it is due.
   const now = (id: string) => standing?.due.steps.find((one) => one.id === id);
+  // A monthly payment is one line here, and says how far along it is.
+  const along = (id: string) => {
+    const months = standing?.due.steps.filter((one) => one.repeats === id && one.status !== "stopped") ?? [];
+    if (!months.length) return "";
+    const next = months.find((one) => !settledStatus(one.status));
+    return [`${months.filter((one) => one.status === "paid").length} of ${months.length} paid`, next ? `${next.text}: ${lineSays(next, currency, standing!.from).toLowerCase()}` : ""].filter(Boolean).join(" · ");
+  };
   return html`<h3 class="lines-title">${title ?? "Schedule"}</h3>
     <ol class="sched">
       ${steps.map((settledStep) => {
@@ -341,7 +352,7 @@ function scheduleTable(title: string | undefined, steps: SettledStep[], currency
               at
                 ? html`<span class="step-standing ${at.status}">${lineSays(at, currency, standing!.from)}</span>`
                 : step.due
-                  ? html`<span class="step-due">${step.date && step.date !== step.due ? html`<strong>${step.date}</strong> · ${step.due}` : html`<strong>${step.due}</strong>`}</span>`
+                  ? html`<span class="step-due">${step.date && step.date !== step.due ? html`<strong>${step.date}</strong> · ${step.due}` : html`<strong>${step.due}</strong>`}</span>${step.every && standing ? html`<span class="step-standing">${along(step.id)}</span>` : ""}`
                   : ""
             }</span>
           ${step.cents !== undefined ? html`<span class="amount">${money(step.cents, currency)}${at?.status === "paid" && step.cents > 0
@@ -363,11 +374,37 @@ function lineSays(step: Obligation, currency: string, from: string): string {
   return `${refund}${left}${when}`.replace(/^./, (first) => first.toUpperCase());
 }
 
+/** What confirming a term action does to the money, before the person confirms it. */
+export function termEffect(before: Obligations | undefined, after: Obligations | undefined, action: { action: string; intent: string }, currency: string): Html {
+  const pays = (due: Obligations | undefined) => due?.steps.filter((step) => step.cents !== undefined) ?? [];
+  if (!before || !after || !pays(after).length || action.action === "withdraw" || action.action === "decline") return html``;
+  const was = new Map(pays(before).map((step) => [step.id, step.status]));
+  const list = (steps: Obligation[]) => {
+    const total = money(steps.reduce((sum, step) => sum + (step.cents ?? 0), 0), currency);
+    return steps.length > 3 ? `${steps.length} payments, ${total} in all, from ${steps[0]!.text} to ${steps.at(-1)!.text}` : steps.map((step) => `${step.text}, ${money(step.cents!, currency)}`).join("; ");
+  };
+  // A month nobody has paid that no longer begins isn't listed after an end, so it is found from before.
+  const now = new Map(pays(after).map((step) => [step.id, step.status]));
+  const stops = pays(before).filter((step) => step.status !== "stopped" && (now.get(step.id) ?? "stopped") === "stopped");
+  const adds = pays(after).filter((step) => !was.has(step.id));
+  const left = pays(after).reduce((sum, step) => sum + (step.leftCents ?? 0), 0);
+  // Asking takes effect only when the other side agrees, so it says what would follow from agreeing now.
+  const asked = action.action === "renew" || action.action === "end";
+  return html`<dl class="facts">
+    ${stops.length ? html`<dt>No longer due</dt><dd>${list(stops)}</dd>` : ""}
+    ${adds.length ? html`<dt>Adds</dt><dd>${list(adds)}</dd>` : ""}
+    <dt>${asked ? "Left to pay if agreed today" : "Left to pay"}</dt><dd>${left ? money(left, currency) : "Nothing"}</dd>
+    ${after.owedBackCents ? html`<dt>Owed back to the client</dt><dd>${money(after.owedBackCents, currency)}</dd>` : ""}
+  </dl>${stops.length ? html`<p class="hint">To settle on a different amount, propose a change to the agreement first.</p>` : ""}
+  ${action.intent === "renew" && !adds.length ? html`<p class="hint">The agreement lists its payments one by one, so renewing adds none. To add them, propose a change.</p>` : ""}`;
+}
+
 /** Where the money stands, in two or three words for the slim line beside "Signed": "Deposit paid", "Balance due", "Paid in full". */
 export function payStanding(due: Obligations | undefined): { says: string; settled: boolean; late: boolean } | undefined {
   if (due?.owedBackCents) return { says: "Refund due", settled: false, late: false };
-  const pays = due?.steps.filter((step) => step.cents !== undefined && step.cents > 0) ?? [];
-  if (!pays.length) return undefined;
+  const priced = due?.steps.filter((step) => step.cents !== undefined && step.cents > 0) ?? [];
+  const pays = priced.filter((step) => step.status !== "stopped");
+  if (!pays.length) return priced.length ? { says: "Nothing due", settled: true, late: false } : undefined;
   const open = pays.filter((step) => !settledStatus(step.status));
   if (!open.length && pays.some((step) => step.status === "refunded")) return { says: "Nothing due", settled: true, late: false };
   if (!open.length) return { says: pays.length > 1 ? "Paid in full" : `${pays[0]!.text} paid`, settled: true, late: false };
@@ -400,12 +437,14 @@ function ladderView(title: string | undefined, rungs: SettledRung[], mark: (id: 
 
 /** A term as the reader sees it: how long, and its days as far as they are known. */
 function termView(title: string | undefined, term: SettledTerm, mark: (id: string) => Html = () => html``, id = ""): Html {
-  const length = term.months % 12 === 0 ? `${term.months / 12} ${term.months === 12 ? "year" : "years"}` : `${term.months} ${term.months === 1 ? "month" : "months"}`;
+  const runs = (months: number) => months % 12 === 0 ? `${months / 12} ${months === 12 ? "year" : "years"}` : `${months} ${months === 1 ? "month" : "months"}`;
+  const length = runs(term.months);
+  const again = term.renewMonths ?? term.months;
   return html`<h3 class="lines-title">${title ?? "Term"}${mark(id)}</h3>
     <dl class="term">
       <div><dt>Runs for</dt><dd>${length}</dd></div>
       <div><dt>Starts</dt><dd>${term.starts ?? term.startsSays}</dd></div>
-      <div><dt>${term.renews ? "Then" : "Ends"}</dt><dd>${term.renews ? html`renews for ${length} at a time${term.ends ? html`, first on <strong>${term.ends}</strong>` : ""}` : (term.ends ?? `${length} after it starts`)}</dd></div>
+      <div><dt>${term.renews ? "Then" : "Ends"}</dt><dd>${term.renews ? again === 1 ? html`month to month${term.ends ? html` after <strong>${term.ends}</strong>` : ""}` : html`renews for ${runs(again)} at a time${term.ends ? html`, first on <strong>${term.ends}</strong>` : ""}` : (term.ends ?? `${length} after it starts`)}</dd></div>
       ${term.noticeDays !== undefined ? html`<div><dt>Notice</dt><dd>${term.noticeDays} days${term.noticeBy ? html`, by <strong>${term.noticeBy}</strong>` : term.renews ? " before it renews" : ""}</dd></div>` : ""}
     </dl>`;
 }
@@ -1215,6 +1254,8 @@ export function businessDoc(options: {
   currency: string;
   /** The signed total, when the document is signed and has priced lines. */
   signedTotal?: number;
+  /** The signed total as a renewal or an early end has moved it. */
+  agreedTotal?: number;
   expired?: boolean;
   lines: LogLine[];
   check: LogCheck;
@@ -1234,7 +1275,7 @@ export function businessDoc(options: {
 }): Html {
   const { draft, state, lines, check, currency } = options;
   const currencyMismatch = currency !== draft.currency;
-  const { unbilledCents } = billingLimits(state, options.signedTotal);
+  const { unbilledCents } = billingLimits(state, options.agreedTotal ?? options.signedTotal);
   const id = state.docId;
   const signers = draft.signers.map((one) => one.name).join(" and ");
   // Single-signer records keep the typed name only on the final log line.
@@ -1273,7 +1314,7 @@ export function businessDoc(options: {
         ${pendingDecision ? options.asks : ""}
         ${options.agreement ? html`<section class="the-agreement" aria-label="${state.signed ? `The agreement as signed, version ${state.signed.n}` : "The agreement as it starts"}">${options.agreement}</section>` : ""}
         ${pendingDecision ? "" : options.asks}
-        ${obligationsList(state, options.due, currency, { business: true, from: draft.from.name, canInvoiceCents: unbilledCents, checkout: options.checkout })}
+        ${obligationsList(state, options.due, currency, { business: true, from: draft.from.name, canInvoiceCents: unbilledCents, signedTotal: options.signedTotal, checkout: options.checkout })}
         ${
           // With payment lines in the schedule, the agreement is the invoice: money is recorded on its lines.
           state.signed && (state.invoices.length || !options.due?.steps.some((step) => step.cents !== undefined))
@@ -1281,7 +1322,7 @@ export function businessDoc(options: {
                 <h2>Invoices and payments</h2>
                 ${
                   state.invoices.length
-                    ? billing(state, currency, { business: true, signedTotal: options.signedTotal })
+                    ? billing(state, currency, { business: true, signedTotal: options.signedTotal, agreedTotal: options.agreedTotal })
                     : html`<p class="hint">Nothing is invoiced yet. An invoice goes out on the same link, as its own sealed PDF. The signed agreement is not touched.</p>`
                 }
                 ${
@@ -2530,13 +2571,13 @@ export function signedPage(options: { setup?: boolean; frozen: FrozenDoc; state:
           : ""
       }
     </section>
-    ${obligationsList(state, options.due, frozen.currency, { from: frozen.from.name })}
+    ${obligationsList(state, options.due, frozen.currency, { from: frozen.from.name, ...(hasLines(frozen) ? { signedTotal: frozen.totalCents } : {}) })}
     ${options.asks ?? ""}
     ${
       state.invoices.length
         ? html`<section class="billing">
             <h2>Invoices and payments</h2>
-            ${billing(state, frozen.currency, { signedTotal: hasLines(frozen) ? frozen.totalCents : undefined })}
+            ${billing(state, frozen.currency, hasLines(frozen) ? { signedTotal: frozen.totalCents, agreedTotal: options.due?.agreedCents } : {})}
           </section>`
         : ""
     }

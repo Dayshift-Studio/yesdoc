@@ -731,7 +731,7 @@ const SCRIPT = `
         }),
       };
     }
-    if (kind === "term" && typeof part.months === "number") return { kind: "notice", text: (str(part.title) || "Term") + ": " + part.months + " months" + (part.renews ? ", renewing" : "") + (typeof part.noticeDays === "number" ? ", " + part.noticeDays + " days' notice" : "") };
+    if (kind === "term" && typeof part.months === "number") return { kind: "notice", text: (str(part.title) || "Term") + ": " + part.months + (part.months === 1 ? " month" : " months") + (part.renews ? (part.renewMonths || part.months) === 1 ? ", then month to month" : ", renewing" : "") + (typeof part.noticeDays === "number" ? ", " + part.noticeDays + " days' notice" : "") };
     if (kind === "lines" || kind === "schedule") {
       var rows = (Array.isArray(part.items) ? part.items : Array.isArray(part.steps) ? part.steps : []).filter(function (row) { return row && typeof row === "object" && str(row.text); });
       return {
@@ -741,6 +741,7 @@ const SCRIPT = `
           var amount = kind === "lines"
             ? (typeof row.unitCents === "number" ? (typeof row.qty === "number" && (row.qty !== 1 || row.unit) ? row.qty + (row.unit ? " " + row.unit : "") + " at " : "") + cash(row.unitCents, currency) : "")
             : typeof row.cents === "number" ? cash(row.cents, currency) : typeof row.percent === "number" ? (row.percent / 100) + "%" : row.rest ? "the rest" : "";
+          if (row.every === "month") amount += amount ? " each month" : "each month";
           var tags = [];
           if (row.kind === "optional") tags.push("Optional");
           if (row.kind === "choice") tags.push("One of " + str(row.group));

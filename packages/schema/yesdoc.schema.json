@@ -907,6 +907,10 @@
                 "const": true,
                 "description": "What is left of the total once the other steps are paid. One step at most."
               },
+              "every": {
+                "const": "month",
+                "description": "One payment for each month of the document's term, first on due or the day the term starts. It comes to the lines with unit \"month\", with tax: give those lines a qty of the months in the term and leave cents out. In a document with no lines, cents is the amount each month. A renewal adds payments and an early end stops the later ones. One step at most."
+              },
               "due": {
                 "description": "When the step falls due.",
                 "oneOf": [
@@ -978,6 +982,18 @@
                 {
                   "required": [
                     "cents",
+                    "rest"
+                  ]
+                },
+                {
+                  "required": [
+                    "every",
+                    "percent"
+                  ]
+                },
+                {
+                  "required": [
+                    "every",
                     "rest"
                   ]
                 }
@@ -1118,7 +1134,7 @@
       }
     },
     "term": {
-      "description": "How long the agreement runs: months from when it starts (on signing unless \"starts\" says otherwise), then it ends, or with \"renews\" renews for the same length until either side gives \"noticeDays\" of notice.",
+      "description": "How long the agreement runs: months from when it starts (on signing unless \"starts\" says otherwise), then it ends, or with \"renews\" renews for the same length (or \"renewMonths\" at a time) until either side gives \"noticeDays\" of notice.",
       "type": "object",
       "required": [
         "kind",
@@ -1126,6 +1142,18 @@
         "months"
       ],
       "additionalProperties": false,
+      "dependentSchemas": {
+        "renewMonths": {
+          "required": [
+            "renews"
+          ],
+          "properties": {
+            "renews": {
+              "const": true
+            }
+          }
+        }
+      },
       "properties": {
         "kind": {
           "const": "term"
@@ -1198,6 +1226,12 @@
         },
         "renews": {
           "type": "boolean"
+        },
+        "renewMonths": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120,
+          "description": "How long each renewal runs, when that isn't the same length again. 6 months, then month to month: months 6, renews true, renewMonths 1."
         },
         "noticeDays": {
           "type": "integer",

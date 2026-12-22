@@ -1,5 +1,6 @@
 import { hidden } from "./when.ts";
 import { hasUnseen } from "./unseen.ts";
+import { byMonth } from "./schedule.ts";
 import { isTimeZone } from "./zones.ts";
 import type { Answers, Doc, Item, Part, Problem } from "./types.ts";
 
@@ -202,14 +203,16 @@ function part(w: Walk, v: unknown, at: string) {
       let rest = -1;
       o.steps.forEach((s, i) => {
         const sat = `${at}.steps[${i}]`;
-        const p = w.rec(s, sat, "A step", ["id", "text"], ["due", "percent", "cents", "rest"]);
+        const p = w.rec(s, sat, "A step", ["id", "text"], ["due", "percent", "cents", "rest", "every"]);
         if (!p) return;
         w.id(p, sat);
         w.str(p, "text", sat);
         w.int(p, "percent", sat, 1, 10000);
         w.int(p, "cents", sat, 0);
         if (w.has(p, "rest") && p.rest !== true) w.say(`${sat}.rest`, `"rest" is true, or left out.`);
+        if (w.has(p, "every") && p.every !== "month") w.say(`${sat}.every`, `"every" is "month", or left out for a step that happens once.`);
         const money = ["percent", "cents", "rest"].filter((k) => w.has(p, k));
+        if (w.has(p, "every") && (w.has(p, "percent") || w.has(p, "rest"))) w.say(sat, `A monthly payment comes to the lines priced by the month. Leave out "percent" and "rest".`);
         if (money.length > 1) w.say(sat, `A step is paid by "percent", "cents" or "rest", not ${money.map((k) => `"${k}"`).join(" and ")}.`);
         if (p.rest === true) {
           if (rest >= 0) w.say(`${sat}.rest`, `Only one step can be "rest": it is what is left of the total.`);
@@ -247,11 +250,13 @@ function part(w: Walk, v: unknown, at: string) {
       break;
     }
     case "term": {
-      const o = w.rec(v, at, what, ["kind", "id", "months"], ["title", "starts", "renews", "noticeDays", "when"])!;
+      const o = w.rec(v, at, what, ["kind", "id", "months"], ["title", "starts", "renews", "renewMonths", "noticeDays", "when"])!;
       w.id(o, at);
       w.str(o, "title", at);
       w.int(o, "months", at, 1, 120);
       w.bool(o, "renews", at);
+      w.int(o, "renewMonths", at, 1, 120);
+      if (w.has(o, "renewMonths") && o.renews !== true) w.say(`${at}.renewMonths`, `"renewMonths" is how long each renewal runs, so it needs "renews": true.`);
       w.int(o, "noticeDays", at, 0, 365);
       whenShape(w, o, at);
       if (w.has(o, "starts")) due(w, o.starts, `${at}.starts`);
@@ -533,8 +538,44 @@ function across(w: Walk, parts: unknown[]) {
       }
     });
   });
+  monthly(w, parts);
   for (const [field, at] of dueFields)
     if (!dateFields.has(field)) w.say(at, `"${field}" is not a date field in this document. Dates can only count from a field of "type": "date".`);
+}
+
+/** A monthly payment takes its months from the term and its amount from the
+ * lines priced by the month. The three have to agree, or the total the client
+ * signs and the payments they are asked for would not. */
+function monthly(w: Walk, parts: unknown[]) {
+  const all = parts.map((part, i) => ({ part, at: `parts[${i}]` })).filter((one): one is { part: Rec; at: string } => isRec(one.part));
+  const steps = all.flatMap(({ part, at }) => (part.kind === "schedule" && Array.isArray(part.steps) ? part.steps.map((step, j) => ({ step, at: `${at}.steps[${j}]` })) : []))
+    .filter((one): one is { step: Rec; at: string } => isRec(one.step));
+  const [repeat, ...more] = steps.filter(({ step }) => step.every === "month");
+  if (!repeat) return;
+  for (const { at } of more) w.say(`${at}.every`, `One step already repeats at ${repeat.at}. It covers every line priced by the month.`);
+  for (const { step, at } of steps) if (w.has(step, "percent")) w.say(`${at}.percent`, `Beside a monthly payment, give this step "cents" or "rest": true. A percent would count the monthly lines twice.`);
+  const id = String(repeat.step.id);
+  if (id.length > 58) w.say(`${repeat.at}.id`, `Keep the id of a monthly payment to 58 characters. Each month adds its number to it.`);
+  for (const { step, at } of steps)
+    if (step !== repeat.step && typeof step.id === "string" && step.id.startsWith(`${id}.`)) w.say(`${at}.id`, `Ids that start with "${id}." are kept for the months of that payment. Use another.`);
+  const terms = all.filter(({ part }) => part.kind === "term");
+  const term = terms[0]?.part;
+  if (terms.length !== 1 || !term || w.has(term, "when")) {
+    w.say(`${repeat.at}.every`, `A monthly payment runs as long as the agreement does. Give the document one "term" part, with no "when".`);
+    return;
+  }
+  const items = all.flatMap(({ part, at }) => (part.kind === "lines" && Array.isArray(part.items) ? part.items.map((item, j) => ({ item, at: `${at}.items[${j}]` })) : []))
+    .filter((one): one is { item: Rec; at: string } => isRec(one.item));
+  if (!items.length) {
+    if (!w.has(repeat.step, "cents")) w.say(repeat.at, `This document has no lines, so give the monthly payment its amount in "cents".`);
+    return;
+  }
+  if (w.has(repeat.step, "cents")) w.say(`${repeat.at}.cents`, `Leave "cents" out: the payment comes to the lines priced by the month, with tax.`);
+  const priced = items.filter(({ item }) => byMonth(item));
+  if (!priced.length) w.say(repeat.at, `A monthly payment needs a line priced by the month: "unit": "month", "qty": ${isInt(term.months) ? term.months : "the months in the term"}, and the price of one month in "unitCents".`);
+  for (const { item, at } of priced)
+    if (isInt(term.months) && (item.qty !== term.months || w.has(item, "qtyRange")))
+      w.say(`${at}.qty`, `A line priced by the month covers the whole term, so its "qty" is ${term.months}, with no "qtyRange". For more than one a month, raise "unitCents".`);
 }
 
 export function isDoc(value: unknown): value is Doc {
