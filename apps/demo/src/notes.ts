@@ -327,8 +327,10 @@ export type ReaderNotesOptions = {
     /** Throws when a version was fixed, or a code sent, too often lately. */
     limit: (docId: string, kind: "frozen" | "code.sent") => Promise<void>;
   };
-  /** Tells the sender an ask came in. It never fails the ask. */
-  asked?: (docId: string, r: number) => Promise<void>;
+  /** Tells the sender an ask came in. It never fails the ask: false when their email was not confirmed. */
+  asked?: (docId: string, r: number) => Promise<boolean>;
+  /** The asks still waiting whose email to the sender was not confirmed. */
+  untold?: (state: DocState) => Promise<number[]>;
   now?: () => Date;
 };
 
@@ -641,7 +643,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
 
   /** Sends the reader's ask to the sender, once the reader said to. An ask
    * binds no one: the sender reads it and makes the change, or replies. */
-  async function sendAsk(docId: string, body: Record<string, unknown>, scope: string): Promise<{ problems: Problem[] } | { r: number; to: string; withChange: boolean; open: number; replayed?: true }> {
+  async function sendAsk(docId: string, body: Record<string, unknown>, scope: string): Promise<{ problems: Problem[] } | { r: number; to: string; withChange: boolean; open: number; told: boolean; replayed?: true }> {
     const { doc, state } = await service.doc(docId);
     const base = body.baseRevision;
     if (base !== undefined && (typeof base !== "number" || !Number.isSafeInteger(base) || base < 1))
@@ -667,9 +669,11 @@ export function createReaderNotes(options: ReaderNotesOptions) {
         text, baseRev: typeof base === "number" ? base : state.rev, retry: { scope, ...(requestId ? { requestId } : {}) },
         ...(about ? { about } : {}), ...(change ? { wanted: change } : {}),
       });
-      if (!replayed) await options.asked?.(docId, r);
-      const open = (await service.state(docId)).asks.filter((ask) => !ask.signerId && !ask.answered).length;
-      return { r, to: doc.from.name, withChange: Boolean(change), open, ...(replayed ? { replayed } : {}) };
+      const sent = replayed ? undefined : await options.asked?.(docId, r);
+      const after = await service.state(docId);
+      const told = sent ?? !(await options.untold?.(after))?.includes(r);
+      const open = after.asks.filter((ask) => !ask.signerId && !ask.answered).length;
+      return { r, to: doc.from.name, withChange: Boolean(change), open, told, ...(replayed ? { replayed } : {}) };
     } catch (problem) {
       if (!(problem instanceof YesdocError) || problem.code === "not_found") throw problem;
       const listed = Array.isArray(problem.details.problems) ? (problem.details.problems as Problem[]) : [{ at: change ? "change" : "text", problem: problem.message }];
@@ -1064,10 +1068,11 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       const sent = await sendAsk(at.docId, args, account ? `account:${account}` : "reader");
       if ("problems" in sent)
         return refused(`Nothing was sent. ${sent.problems.length === 1 ? "One problem" : `${sent.problems.length} problems`} to fix:\n${sent.problems.map((p) => `- ${p.at}: ${p.problem}`).join("\n")}`, { ok: false, problems: sent.problems });
+      const untold = sent.told ? "" : ` We couldn't confirm an email to ${sent.to}. Tell your person to let them know directly. The request is already on the agreement, so do not send it again.`;
       return said(
-        sent.replayed ? `Already shared with ${sent.to}. No new request was created. Use read_agreement to check for a reply.` :
-        `Sent to ${sent.to}${sent.withChange ? ", with the change written out so they can make it with one press" : ""}. Tell your person in a line. The agreement stays as it is until ${sent.to} answers; read_agreement shows the answer under \`yourPersonAsked\`, and the page shows it too.`,
-        { ok: true, sent: true, ...(sent.replayed ? { replayed: true } : {}), ask: sent.r, to: sent.to, withChange: sent.withChange, waiting: sent.open },
+        (sent.replayed ? `Already shared with ${sent.to}. No new request was created. Use read_agreement to check for a reply.` :
+        `Sent to ${sent.to}${sent.withChange ? ", with the change written out so they can make it with one press" : ""}. Tell your person in a line. The agreement stays as it is until ${sent.to} answers; read_agreement shows the answer under \`yourPersonAsked\`, and the page shows it too.`) + untold,
+        { ok: true, sent: true, ...(sent.told ? {} : { senderEmailed: false }), ...(sent.replayed ? { replayed: true } : {}), ask: sent.r, to: sent.to, withChange: sent.withChange, waiting: sent.open },
       );
     }
     const { link: _link, ...body } = args;

@@ -13,6 +13,7 @@ import test from "node:test";
 import { fileSealKey, memoryMailer, mailCodeSender, SigningService, SqliteStore, type DocInput } from "@yesdoc/core";
 
 import { createApp } from "../src/app.ts";
+import { memoryAccounts, OWNER } from "../src/accounts.ts";
 import { memoryDocIndex } from "../src/docs.ts";
 import { sampleDoc } from "../src/draft-form.ts";
 
@@ -23,9 +24,11 @@ test.after(() => rmSync(home, { recursive: true, force: true }));
 const sealKey = fileSealKey({ dir: join(home, "key") });
 const mark = JSON.stringify([[[10, 10], [200, 120], [400, 40]]]);
 
-async function start(t: { after(fn: () => unknown): void }) {
+async function start(t: { after(fn: () => unknown): void }, options: { businessEmail?: string } = {}) {
   const store = new SqliteStore(":memory:");
   const mailer = memoryMailer();
+  const accounts = options.businessEmail ? memoryAccounts() : undefined;
+  await accounts?.ensure({ id: OWNER, email: options.businessEmail!, createdAt: "2026-12-01T18:00:00.000Z" });
   const clock = { t: Date.parse("2026-12-01T18:00:00Z") };
   const now = () => new Date(clock.t);
   const from = "Dayshift Studio <sign@example.com>";
@@ -33,7 +36,7 @@ async function start(t: { after(fn: () => unknown): void }) {
   const server: Server = createServer((req, res) => void app(req, res));
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const app = createApp({ service, store, docs: memoryDocIndex(), businessKey: KEY, connectorKey: CONNECTOR_KEY, publicUrl: base, demo: false, links: { mailer, from }, now, log: () => {} });
+  const app = createApp({ service, store, docs: memoryDocIndex(), businessKey: KEY, connectorKey: CONNECTOR_KEY, publicUrl: base, demo: false, links: { mailer, from }, accounts, now, log: () => {} });
   t.after(() => server.close());
 
   let business = "";
@@ -122,6 +125,58 @@ test("a change request needs its own code and only its verified signer can withd
   assert.doesNotMatch(await htmlOf(await sender.get(editor)), /Use Saturday and include the garage/);
   assert.match(await htmlOf(await sam.get(`/d/${id}`)), />Continue to sign</);
   assert.equal((await sender.post(`/business/d/${id}/ask/1/decline`, { rev: "1" })).status, 400);
+});
+
+test("a client is told to reach the business when the email about their request fails", async (t) => {
+  const businessEmail = "owner@example.com";
+  const { send, browser, sender, service, lastCode, mailer, tool } = await start(t, { businessEmail });
+  const id = await send(doc());
+  const deliver = mailer.send.bind(mailer);
+  let down = true;
+  mailer.send = async (message) => {
+    if (down && message.to === businessEmail) throw new Error("mail is down");
+    return deliver(message);
+  };
+  const sam = browser();
+  const ask = async (text: string, rev = "1") => {
+    const fields = { rev, signer: "s1", text, about: "" };
+    const first = await sam.post(`/d/${id}/request`, fields);
+    if (first.status === 303) return first;
+    const challenge = /name="challenge" value="([^"]+)"/.exec(await first.text())![1]!;
+    return sam.post(`/d/${id}/request`, { ...fields, challenge, code: lastCode() });
+  };
+  const untold = /We couldn’t confirm an email to [^.]+\. Let them know directly\. Your request is already on the agreement\./;
+  const asked = await ask("Can we start on Friday?");
+  assert.equal(asked.status, 303);
+  assert.match(await htmlOf(await sam.get(asked.headers.get("location")!.split("#")[0]!)), untold);
+  // It is kept with the agreement, not only in the address the client landed on.
+  const again = await htmlOf(await sam.get(`/d/${id}`));
+  assert.match(again, untold);
+  assert.doesNotMatch(again, /can review your request now/);
+  assert.match(await htmlOf(await sender.get(`/business/d/${id}`)), /We couldn’t confirm the email to you about this request/);
+  assert.doesNotMatch(await htmlOf(await browser().get(`/d/${id}?untold=1`)), untold, "only the signer who asked is told");
+
+  // The next one gets through, and says so.
+  assert.equal((await sam.post(`/d/${id}/request`, { rev: "1", signer: "s1", withdraw: "1" })).status, 303);
+  down = false;
+  await ask("Can we start on Monday?");
+  assert.equal(mailer.sent.at(-1)!.to, businessEmail);
+  const told = await htmlOf(await sam.get(`/d/${id}`));
+  assert.match(told, /can review your request now/);
+  assert.doesNotMatch(told, untold);
+
+  // The client's assistant hears it too, on the send and on a retry of it.
+  const request = { link: `/d/${id}`, text: "Is GST on top?", requestId: "retry-me" };
+  down = true;
+  for (const result of [await tool("ask_sender", request), await tool("ask_sender", request)]) {
+    assert.equal(result.structuredContent.sent, true);
+    assert.equal(result.structuredContent.senderEmailed, false);
+    assert.match(result.content[0].text, /Tell your person to let them know directly/);
+  }
+  assert.equal((await service.state(id)).asks.filter((one) => !one.signerId).length, 1);
+  down = false;
+  const fine = await tool("ask_sender", { ...request, text: "And the deposit?", requestId: "another" });
+  assert.equal(fine.structuredContent.senderEmailed, undefined);
 });
 
 test("the signer sees a reviewed revision on the original link without publishing the private request", async (t) => {

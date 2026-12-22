@@ -15,7 +15,7 @@ import { PDFDocument, rgb } from "pdf-lib";
 import { fileSealKey, freezeDoc, memoryMailer, mailCodeSender, sampleListingPdf, sha256, SigningService, SqliteStore, stampForm, type DocInput } from "@yesdoc/core";
 
 import { verifyPdf } from "@yesdoc/verify";
-import { memoryAccounts } from "../src/accounts.ts";
+import { memoryAccounts, OWNER } from "../src/accounts.ts";
 import { memoryOAuth } from "../src/oauth.ts";
 import { AGREEMENT_HTML, AGREEMENT_URI } from "../src/agreement-view.ts";
 import { createApp } from "../src/app.ts";
@@ -38,6 +38,7 @@ async function start(t: { after(fn: () => unknown): void }, connector: "/mcp/rea
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const accounts = memoryAccounts(), oauth = memoryOAuth();
+  await accounts.ensure({ id: OWNER, email: "sender@example.org", createdAt: "2026-12-01T18:00:00.000Z" });
   const token = "r".repeat(43);
   if (recipient) {
     const createdAt = now().toISOString();

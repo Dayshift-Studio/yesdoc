@@ -341,6 +341,12 @@ test("the draft form reads back what it wrote", () => {
   assert.equal(draft.items.length, 5);
   assert.equal(draft.taxBps, 500);
   assert.throws(() => readDraft({ ...sampleFields("2026-12-01"), i0_price: "lots" }), /amount/);
+  // A comma that isn't a thousands separator is refused: "3,20" is not 320.
+  const price = (text: string) => readDraft({ ...sampleFields("2026-12-01"), i0_price: text }).items[0]!.unitCents;
+  for (const unclear of ["3,20", "8,40", "1,2,3", "1,2345", "12,50.00", "1.250,00", "1,250 00", "3 20", "1250.505", "--5"])
+    assert.throws(() => price(unclear), /period before the cents/, unclear);
+  for (const [text, cents] of [["3.20", 320], ["1250", 125000], ["1,250.50", 125050], ["$1,250", 125000], ["1 250.5", 125050], ["1,234,567.89", 123456789], ["-40", -4000], ["-$40", -4000], ["$-40.00", -4000], [" 1250 $ ", 125000]] as const)
+    assert.equal(price(text), cents, text);
   assert.throws(() => readDraft({ ...sampleFields("2026-12-01"), i1_group: "" }), /group/);
   // A proposal sent as parts comes back into the form for revising; other documents don't.
   const withNotice = { ...draft, notices: ["You may cancel within 10 days."] };

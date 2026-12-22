@@ -3,9 +3,14 @@ import { html, paragraphs } from "./html.ts";
 import { anchorsOf } from "./notes.ts";
 import type { RequestFields } from "./request-proof.ts";
 
+/** Said to the asker when the business was not reached: the request is kept, but someone has to tell them. */
+export const notTold = (from: string) => `We couldn’t confirm an email to ${from}. Let them know directly. Your request is already on the agreement.`;
+
 export function requestPanel(o: {
   doc: Doc; state: DocState; shown: ShownDoc; verified?: string; preferred?: string; error?: string;
   prefill?: { about: string; text: string }; expired: boolean;
+  /** Requests whose email to the business was not confirmed. */
+  untold?: number[];
 }) {
   const { doc, state } = o;
   const signed = state.status === "signed";
@@ -36,7 +41,8 @@ export function requestPanel(o: {
     ${o.error ? html`<p role="alert" class="notice error">${o.error}</p>` : ""}
     ${pending ? html`<div class="request-wait">
       <strong role="status">Waiting for an update</strong>
-      <p>${mine ? `${doc.from.name} can review your request now.` : `${current!.name} has a request with ${doc.from.name}.`}
+      ${mine && o.untold?.includes(pending.r) ? html`<p class="notice error" role="alert">${notTold(doc.from.name)}</p>` : ""}
+      <p>${mine ? (o.untold?.includes(pending.r) ? "" : `${doc.from.name} can review your request now.`) : `${current!.name} has a request with ${doc.from.name}.`}
         ${signed ? "Your signed agreement still stands." : "The terms are unchanged."}</p>
       ${mine ? html`<blockquote>${paragraphs(pending.text)}</blockquote>` : ""}
       <form method="post" action="${path}/request">

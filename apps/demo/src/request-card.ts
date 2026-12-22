@@ -119,7 +119,7 @@ export const REQUEST_SCRIPT = String.raw`
         }
         busy = false;
         number = receipt.ask;
-        waiting();
+        waiting(receipt.senderEmailed === false);
         if (host && host.setWidgetState) {
           Promise.resolve().then(function () {
             return host.setWidgetState({requestKey:state.key,ask:number,message:message});
@@ -144,10 +144,10 @@ export const REQUEST_SCRIPT = String.raw`
       if (done || busy || !visible || document.hidden || checks >= 5 || activeRequest !== state) return;
       timer = setTimeout(function () { check(true); }, [15000,30000,60000,90000,120000][checks]);
     }
-    function waiting() {
+    function waiting(untold) {
       badge.textContent = "Sent";
-      feedback.replaceChildren(el("p","confirmed","✓ Sent to " + data.from));
-      status.textContent = "Waiting for a reply.";
+      feedback.replaceChildren(el("p","confirmed",untold ? "✓ On the agreement" : "✓ Sent to " + data.from));
+      status.textContent = untold ? "Couldn’t confirm an email to " + data.from + ". Let them know directly." : "Waiting for a reply.";
       controls.replaceChildren();
       button("Check for updates",function () { check(false); });
       if (typeof IntersectionObserver === "function") {

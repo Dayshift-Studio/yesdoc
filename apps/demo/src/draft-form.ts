@@ -21,12 +21,13 @@ export class FormError extends Error {
 const SPARE_ROWS = 3;
 export const MAX_ROWS = 200;
 
-/** "1,250.50" or "-40" as cents. */
+/** "1,250.50", "1 250.50" or "-40" as cents. A comma or space only ever groups
+ * thousands: "3,20" could be 3.20 or 320, so it is refused, never guessed. */
 export function cents(text: string, what: string): number {
-  const clean = text.replace(/[$,\s]/g, "");
-  const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(clean);
-  if (!match) throw new FormError(`${what} must be an amount like 1250 or 1250.50`);
-  const value = Number(match[2]) * 100 + Number((match[3] ?? "").padEnd(2, "0"));
+  const clean = text.trim().replace(/^(-?)\s*\$\s*(-?)/, "$1$2").replace(/\s*\$$/, "");
+  const match = /^(-?)(\d+|\d{1,3}(?:,\d{3})+|\d{1,3}(?:\s\d{3})+)(?:\.(\d{1,2}))?$/.exec(clean);
+  if (!match) throw new FormError(`${what} must be an amount like 1250 or 1,250.50, with a period before the cents`);
+  const value = Number(match[2]!.replace(/[,\s]/g, "")) * 100 + Number((match[3] ?? "").padEnd(2, "0"));
   if (!Number.isSafeInteger(value)) throw new FormError(`${what} is too large`);
   return match[1] ? -value : value;
 }
