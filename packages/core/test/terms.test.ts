@@ -10,6 +10,7 @@ import type { Doc } from "@yesdoc/schema";
 import { obligations } from "../src/obligations.ts";
 import { freezeDoc } from "../src/parts.ts";
 import { drawVersion } from "../src/pdf.ts";
+import { termSaid } from "../src/term-actions.ts";
 
 const doc: Doc = {
   yesdoc: 1,
@@ -59,6 +60,17 @@ test("notice on the deadline stops the current cycle, late notice stops the next
   assert.equal(stop("2027-12-16"), "2029-01-14");
   assert.equal(at("2030-01-15").ends, "2031-01-14");
   assert.equal(at("2030-01-15").noticeBy, "2030-12-15");
+});
+
+test("what one side did about the term reads as a sentence for the other", () => {
+  const said = (action: string, intent: string) => termSaid({ action, intent, ends: "2027-05-31" } as Parameters<typeof termSaid>[0], "Sam Rivera");
+  assert.equal(said("notice", "notice"), "Sam Rivera gave notice. The agreement ends 2027-05-31.");
+  assert.equal(said("renew", "renew"), "Sam Rivera asked to renew through 2027-05-31.");
+  assert.equal(said("end", "end"), "Sam Rivera asked to end the agreement early.");
+  assert.equal(said("accept", "renew"), "Sam Rivera agreed to renew through 2027-05-31.");
+  assert.equal(said("accept", "end"), "Sam Rivera agreed to end the agreement on 2027-05-31.");
+  assert.equal(said("decline", "renew"), "Sam Rivera declined to renew.");
+  assert.equal(said("withdraw", "end"), "Sam Rivera withdrew the request to end the agreement early.");
 });
 
 test("only explicit early notice rights allow either side to end a fixed term on notice", () => {

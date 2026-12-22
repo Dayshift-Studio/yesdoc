@@ -30,6 +30,14 @@ export function eventFor(kind: string, data: string) {
     case "step.paid":
     case "payment.received": return "payment.recorded";
     case "step.refunded": return "payment.refunded";
+    // Only what the client did. The sender already knows their own.
+    case "term.action": {
+      const { side, action, intent } = JSON.parse(data).event;
+      if (side !== "signer") return;
+      if (action === "notice") return "notice.given";
+      const done = { renew: "requested", end: "requested", accept: "approved", decline: "declined", withdraw: "withdrawn" }[action as string];
+      return done && `${intent === "renew" ? "renewal" : "early_end"}.${done}`;
+    }
     default: return;
   }
 }

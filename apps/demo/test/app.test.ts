@@ -3834,6 +3834,114 @@ test("the person's own agent works on what was sent to them, and answers beside 
   assert.equal((await call("inbox")).structuredContent.agreements[0].yourNotes, "left");
 });
 
+/** A term sent from a confirmed account and signed, with each side's own AI connected as them. */
+async function bothAgents(t: Parameters<typeof start>[0], renews: boolean) {
+  const ctx = await start(t, { accounts: true, oauth: true });
+  const { base, post, mailer, service, clock, appOptions, lastCode } = ctx;
+  const signInAs = async (email: string) => {
+    await post("/business/signin", { email });
+    const path = new URL(/https?:\/\/\S+\/business\/signin\/[\w-]{22}/.exec(mailer.sent.at(-1)!.text)![0]).pathname;
+    return (await post(path, {})).headers.getSetCookie()[0]!.split(";")[0]!;
+  };
+  const agentOf = async (email: string) => {
+    const token = createHash("sha256").update(email).digest("base64url");
+    const account = await appOptions.accounts!.ensure({ id: "unused", email, createdAt: new Date(clock.t).toISOString() });
+    await appOptions.oauth!.putToken({ account: account.id, kind: "access", hash: sha256(token), clientId: "chat", grant: email, createdAt: new Date(clock.t).toISOString(), expiresAt: "2030-01-01T00:00:00Z" });
+    return async (name: string, args: unknown = {}) =>
+      ((await (await fetch(base + "/mcp", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) })).json()) as any).result;
+  };
+  const cookies: Record<string, string> = {};
+  for (const who of ["office", "sam", "other"]) cookies[who] = await signInAs(`${who}@example.test`);
+  const as = (who: string, path: string, fields?: Record<string, string>) =>
+    fetch(base + path, { redirect: "manual", headers: { cookie: cookies[who] ?? "", "content-type": "application/x-www-form-urlencoded" }, ...(fields ? { method: "POST", body: new URLSearchParams(fields) } : {}) });
+  const job = sampleDoc("2026-12-01");
+  job.title = "Social media retainer";
+  job.from = { name: "West End Studio", email: "office@example.test" };
+  job.signers = [{ id: "client", name: "Sam Rivera", email: "sam@example.test" }];
+  job.parts = [
+    { kind: "lines", id: "work", items: [{ id: "social", text: "Social media", qty: 6, unit: "month", unitCents: 85000 }] },
+    { kind: "term", id: "duration", months: 6, ...(renews ? { renews, noticeDays: 30 } : {}) },
+  ];
+  const id = docIdOf(await as("office", "/business/new", { json: JSON.stringify(job), send: "1" }));
+  const { n } = await service.freeze(id, 1);
+  const { challengeId } = await service.requestCode(id, n, "client");
+  await service.sign(id, { challengeId, code: lastCode(), typedName: "Sam Rivera", mark: JSON.parse(mark), agree: true });
+  /** Presses one of the term's actions on the page and confirms it, with a code when it is the client. */
+  const press = async (who: "office" | "nobody", label: string) => {
+    const root = (who === "office" ? "/business/d/" : "/d/") + id;
+    const url = new RegExp(`href="(${root}/term/[a-f0-9]+)">${label}<`).exec(await (await as(who, root)).text())![1]!;
+    const head = /name="head" value="([^"]+)"/.exec(await (await as(who, url)).text())![1]!;
+    const first = await as(who, url, { head });
+    if (who === "office") return assert.equal(first.status, 303);
+    const challenge = /name="challenge" value="([^"]+)"/.exec(await first.text())![1]!;
+    assert.equal((await as(who, url, { head, challenge, code: lastCode() })).status, 303);
+  };
+  return { ...ctx, id, press, sender: await agentOf("office@example.test"), client: await agentOf("sam@example.test"), stranger: await agentOf("other@example.test") };
+}
+
+test("a client's notice reaches the sender's own AI in the inbox, the list and the agreement, and nobody else's", async (t) => {
+  const { id, press, sender, client, stranger, mailer, base, clock } = await bothAgents(t, true);
+  assert.deepEqual((await sender("inbox")).structuredContent.sentByYourPerson, []);
+  assert.equal((await sender("list_documents")).structuredContent.documents[0].termNews, undefined);
+  await press("nobody", "Give notice");
+  const what = "Sam Rivera gave notice. The agreement ends 2027-05-31.";
+  const news = { at: "2026-12-01T18:00:00.000Z", what, waiting: false };
+
+  const told = mailer.sent.at(-1)!;
+  assert.equal(told.to, "office@example.test");
+  assert.equal(told.subject, "Sam Rivera gave notice · Social media retainer");
+  assert.ok(told.text.includes(what));
+
+  const inbox = await sender("inbox");
+  assert.deepEqual(inbox.structuredContent.sentByYourPerson, [{ documentId: id, title: "Social media retainer", term: "Ends 2027-05-31", page: `${base}/business/d/${id}`, news: [news] }]);
+  assert.match(inbox.content[0].text, /1 agreement your person sent has news from the client:\n- Social media retainer: Sam Rivera gave notice\./);
+  const listed = (await sender("list_documents")).structuredContent;
+  assert.deepEqual(listed.documents[0].termNews, news);
+  assert.equal(listed.note, undefined);
+  assert.deepEqual((await sender("get_document", { documentId: id })).structuredContent.term.fromTheClient, [news]);
+
+  // The client's AI has it as something they were sent. Another account has nothing.
+  assert.deepEqual((await client("inbox")).structuredContent.sentByYourPerson, []);
+  assert.equal((await client("inbox")).structuredContent.agreements.length, 1);
+  const none = (await stranger("inbox")).structuredContent;
+  assert.deepEqual([none.sentByYourPerson, none.agreements], [[], []]);
+  assert.equal((await stranger("get_document", { documentId: id })).isError, true);
+
+  // It stops being news after a month. The agreement still says it.
+  clock.t += 31 * 86_400_000;
+  assert.deepEqual((await sender("inbox")).structuredContent.sentByYourPerson, []);
+  assert.equal((await sender("list_documents")).structuredContent.documents[0].termNews.what, what);
+});
+
+test("the sender's AI sees what the client asked for and agreed to, never the sender's own steps, until it is answered", async (t) => {
+  const { id, press, sender, service, clock, post } = await bothAgents(t, false);
+  const news = async () => ((await sender("inbox")).structuredContent.sentByYourPerson[0]?.news ?? []).map((one: any) => [one.what, one.waiting]);
+  await press("office", "Request renewal");
+  assert.deepEqual(await news(), []);
+  clock.t += 60_000;
+  await press("nobody", "Approve renewal");
+  assert.deepEqual(await news(), [["Sam Rivera agreed to renew through 2027-11-30.", false]]);
+  clock.t += 60_000;
+  await press("nobody", "Request early end");
+  assert.deepEqual((await news())[0], ["Sam Rivera asked to end the agreement early.", true]);
+  assert.match((await sender("list_documents")).structuredContent.note, /1 agreement has a client request to renew or end early waiting/);
+  assert.match((await sender("inbox")).content[0].text, /1 waits on your person/);
+
+  // Questions and changes are on the same list, so one check covers what needs them.
+  clock.t += 60_000;
+  await post(`/d/${id}/ask`, { text: "Could we film one reel a month?" });
+  const { r } = (await service.state(id)).asks[0]!;
+  const asked = (await sender("inbox")).structuredContent.sentByYourPerson[0].news[0];
+  assert.deepEqual([asked.what, asked.waiting, asked.ask], ["Sam Rivera asked a question.", true, r]);
+
+  // What still waits stays however old it is. Answered, it goes.
+  clock.t += 40 * 86_400_000;
+  assert.deepEqual(await news(), [["Sam Rivera asked a question.", true], ["Sam Rivera asked to end the agreement early.", true]]);
+  await service.replyToAsk(id, r, "Yes, from March.");
+  await press("office", "Approve early end");
+  assert.deepEqual(await news(), []);
+});
+
 test("the record says which side moved and whether their agent did it, for both sides and their agents", async (t) => {
   const { base } = await start(t);
   const tool = async (path: string, name: string, args: unknown, headers: Record<string, string> = {}) => {

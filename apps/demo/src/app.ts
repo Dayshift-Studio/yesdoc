@@ -101,7 +101,7 @@ import { createDesk, memoryDesk, markOf, nameOf, type AgentDesk } from "./desk.t
 import * as notesView from "./notes-view.ts";
 import { privacyPage, supportPage, termsPage, trustPage } from "./legal.ts";
 import { isPersonalPdf, LOCAL_PDF_BYTES, localPdfTransfer } from "./local-pdf.ts";
-import { dayIn, termReviews, zoneSays } from "@yesdoc/core";
+import { dayIn, termAct, termNews, termReviews, termSaid, zoneSays } from "@yesdoc/core";
 import { slotKey, slotTime, scheduleTitle, verifySchedule } from "./schedule-view.ts";
 import { requestProof, type RequestFields } from "./request-proof.ts";
 import { requestPanel, confirmRequest } from "./request-view.ts";
@@ -1063,6 +1063,7 @@ export function createApp(options: AppOptions) {
   /** Emails the business that owns a document when its reader asks for a
    * change, from the page or through their own assistant. Never fails the ask. */
   async function tellOfAsk(docId: string, r: number): Promise<void> {
+    await tellSender(docId);
     if (!options.links || !options.accounts) return;
     try {
       let account = await options.accounts.get((await docs.ownerOf(docId)) ?? "");
@@ -2003,10 +2004,24 @@ export function createApp(options: AppOptions) {
     notes: readerNotes,
     accounts: options.accounts,
     grants: oauth ? (account) => oauth.grants(account) : undefined,
+    sentBy: async (account, docId) => {
+      const owner = await docs.ownerOf(docId);
+      return owner !== undefined && (await speaksFor(owner)) === (await speaksFor(account));
+    },
     secret: createHmac("sha256", options.businessKey).update("yesdoc-person-notes").digest(),
     publicUrl,
     now,
   });
+  /** Puts an agreement on its sender's desk, where their own AI looks for news. The action itself is already recorded. */
+  async function tellSender(docId: string): Promise<void> {
+    try {
+      const owner = await docs.ownerOf(docId);
+      const email = owner && (await desk.emailOf(await speaksFor(owner)));
+      if (email) await desk.store.told(email, docId, now().toISOString());
+    } catch {
+      log("yesdoc.delivery.desk_failed");
+    }
+  }
   /** Asking from the page: the sender always; the reader's own agent once they connect one. */
   function agentOnPage(docId: string, doc: Doc, me: Awaited<ReturnType<typeof desk.viewer>>, signedIn: boolean): PageAgent {
     const base = { sender: doc.from.name, action: `/d/${docId}/ask-here` };
@@ -2110,7 +2125,7 @@ export function createApp(options: AppOptions) {
         pdf: pdf && !docId && !guide,
         here,
         ...(docId && title ? { back: { href: `/d/${docId}`, title } } : {}),
-        routine: "Every morning, check my YesDoc inbox and leave notes on anything new I was sent. Answer any questions I asked you there.",
+        routine: "Every morning, check my YesDoc inbox. Tell me what clients did on agreements I sent, such as giving notice or asking for a change, and what is waiting on me. Leave notes on anything new I was sent and answer any questions I asked you there.",
       }),
     });
   }
@@ -2176,15 +2191,17 @@ export function createApp(options: AppOptions) {
         return render({ challenge, to: maskEmail(signer.email), error: "Check your code or start again." });
     }
     const event = await service.confirmTerm(docId, side, token, state.head.hash);
+    if (!business) await tellSender(docId);
+    const who = business ? doc.from.name : signer.name;
     let notified = false;
     try {
       const to = business ? signer.email : await accountCopyEmail(await docs.ownerOf(docId));
       if (to && options.links && !options.demo) {
         await options.links.mailer.send({
-          to, subject: `${option.label} · ${doc.title}`.replace(/\s+/g, " ").trim(),
+          to, subject: `${who} ${termAct(event)} · ${doc.title}`.replace(/\s+/g, " ").trim(),
           ...(await letter(undefined, "YesDoc", {
-            lead: [`${business ? doc.from.name : signer.name} confirmed “${event.summary}”`],
-            card: { kicker: doc.title, title: option.label },
+            lead: [termSaid(event, who)],
+            card: { title: doc.title },
             button: { label: "Review agreement", href: `${publicUrl}${business ? "" : "/business"}/d/${docId}#due` },
             note: "The signed PDF stays as it is. The agreement shows what is still to pay.",
           })),
@@ -2672,6 +2689,7 @@ export function createApp(options: AppOptions) {
             ...(due.term && state.signed ? { term: {
               status: due.term.status, ends: due.term.ends, noticeBy: due.term.noticeBy, noticeEnds: due.term.noticeEnds, timeZone: due.term.timeZone,
               pending: due.term.pending?.summary,
+              ...(business ? { fromTheClient: termNews(due.term, "signer", doc.signers[0]!.name) } : {}),
               history: due.term.history.map(({ key, ...event }) => event),
               instructions: "Offer the relevant review URL. Only the person confirms in YesDoc. An ordinary question does not give notice. Read again after confirmation. The signed PDF stays as signed and the schedule below follows the term.",
               actions: termReviews(docId, state.signed.n, due.term, business ? "sender" : "signer").map(({ label, summary, path }) =>

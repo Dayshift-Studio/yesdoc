@@ -456,6 +456,8 @@ export class ConvexStore implements Store {
     return {
       sent: async (email, docId, at) => void (await this.tell("deskPut", { email, kind: "sent", ref: docId, at, body: JSON.stringify({ docId, at }), replace: false })),
       inbox: async (email, limit) => (await this.ask<string[]>("deskList", { email, kind: "sent", newest: limit })).map((body) => JSON.parse(body) as { docId: string; at: string }).reverse(),
+      told: async (email, docId, at) => void (await this.tell("deskPut", { email, kind: "told", ref: docId, at, body: JSON.stringify({ docId, at }), replace: true })),
+      news: async (email, limit) => (await this.ask<string[]>("deskList", { email, kind: "told", newest: limit })).map((body) => JSON.parse(body) as { docId: string; at: string }).reverse(),
       ask: (one, cap) => this.tell<boolean>("deskAsk", { email: one.email, ref: one.id, at: one.askedAt, body: JSON.stringify(one), since: cap.since, most: cap.most }),
       asks: async (email, docId) => (await this.ask<string[]>("deskList", { email, kind: "ask", newest: 500 })).map((body) => JSON.parse(body) as DeskAsk).filter((one) => !docId || one.docId === docId),
       answer: async (email, id, answer) => {
