@@ -231,18 +231,18 @@ test("an assistant reads what its person was sent and leaves notes only they see
 
   // Their page has the notes beside the parts, labelled as their assistant's, as plain text.
   page = await (await reader.get(`/d/${docId}`)).text();
-  assert.match(page, /Your assistant flagged 1 thing to look at before you sign/);
+  assert.match(page, /1 item to review/);
   // The document leads: under the title one quiet line points down to the notes' summary, which sits after the document.
-  assert.match(page, /<p class="aside-links"><a href="#assistant">Your assistant&#39;s notes<\/a>/);
+  assert.match(page, /<p class="aside-links"><a href="#assistant">Private notes<\/a>/);
   assert.ok(page.indexOf('id="assistant"') > page.indexOf('id="picks"'));
   assert.match(page, /The one thing to stop at is the last tick box\./);
   assert.match(page, /<a href="#note-ack-costs">I understand the marketing costs/);
-  assert.match(page, /Dana Okafor Realty can't see these notes and they are not part of what you sign/);
+  assert.match(page, /These notes stay private and won’t appear in the signed copy/);
   const besideAck = /<div class="noted" id="note-ack-costs">[\s\S]*?<\/aside>/.exec(page)![0];
   assert.match(besideAck, /name="ack\.ack-costs"/);
   // Design A: the column says once whose notes they are; each note has a numbered pin, also set on its words in the part, and its ask is a button.
-  assert.match(page, /<p class="notes-head">[\s\S]*?<span><strong>Your assistant<\/strong><span class="sep" aria-hidden="true">·<\/span>only you see these<\/span><\/p>/);
-  assert.equal(page.match(/only you see these/g)!.length, 1);
+  assert.match(page, /<p class="notes-head">[\s\S]*?<strong>Private notes<\/strong><\/p>/);
+  assert.equal(page.match(/class="notes-head"/g)!.length, 1);
   assert.doesNotMatch(page, /Look at this/);
   assert.match(besideAck, /<mark class="hl amber">whether or not the house sells<\/mark><span class="pin amber text" data-n="3" aria-hidden="true">3<\/span>/);
   assert.match(besideAck, /<div class="agent-note attention amber" id="n-3">\s*<span class="pin amber margin" aria-hidden="true">3<\/span>/);
@@ -270,7 +270,7 @@ test("an assistant reads what its person was sent and leaves notes only they see
   for (const other of [browser(), sender]) {
     page = await (await other.get(`/d/${docId}`)).text();
     assert.doesNotMatch(page, /owe the marketing costs|agent-note|tick box|has-notes/);
-    assert.match(page, /Have your own AI read this first/);
+    assert.match(page, /Review with AI/);
     assert.ok(page.includes(`href="https://claude.ai/new?q=${encodeURIComponent(link)}"`));
     assert.match(page, /href="https:\/\/chatgpt\.com\/\?q=/);
   }
@@ -293,9 +293,9 @@ test("an assistant reads what its person was sent and leaves notes only they see
   // At the signing step the reader sees what was flagged once more.
   assert.equal((await reader.post(`/d/${docId}/freeze`, answers)).headers.get("location"), `/d/${docId}#sign`);
   page = await (await reader.get(`/d/${docId}`)).text();
-  assert.match(page, /Your assistant flagged 1 thing/);
+  assert.match(page, /1 item to review/);
   assert.ok(page.includes(SECRET));
-  assert.match(page, /not in the document or in anything that gets sealed/);
+  assert.match(page, /Excluded from the signed copy/);
   assert.doesNotMatch(await (await browser().get(`/d/${docId}`)).text(), /Your assistant|owe the marketing/);
 
   // Signed: neither the version nor the sealed PDF carries a word of the notes.
@@ -325,7 +325,7 @@ test("the reader makes a private link for their assistant, which leaves notes wi
   assert.equal(started.headers.get("location"), `/d/${docId}?edit=1#assistant`);
   const key = reader.jar.get("yesdoc_notes")!;
   page = await (await reader.get(`/d/${docId}`)).text();
-  assert.match(page, /Give this to your assistant/);
+  assert.match(page, /Paste this link into your chat/);
   assert.ok(page.includes(`value="${base}/d/${docId}/notes/${key}"`));
   assert.match(page, /No notes yet\./);
   assert.doesNotMatch(page, /has-notes/);
@@ -359,7 +359,7 @@ test("the reader makes a private link for their assistant, which leaves notes wi
   const again = await tool("leave_notes", { link: `${base}/d/${docId}/notes/${key}`, summary: "Read again: nothing to flag." });
   assert.equal(again.structuredContent.privateLink, `${base}/d/${docId}/notes/${key}`);
   page = await (await reader.get(`/d/${docId}`)).text();
-  assert.match(page, /Your assistant read this/);
+  assert.match(page, /<h2>Private notes<\/h2>/);
   assert.match(page, /Read again: nothing to flag\./);
   assert.ok(!page.includes(SECRET));
   // With the key, an assistant gets its own earlier notes back.
@@ -380,7 +380,7 @@ test("the reader makes a private link for their assistant, which leaves notes wi
   assert.equal(reader.jar.has("yesdoc_notes"), false);
   assert.equal((await fetch(`${base}/d/${docId}/notes/${key}`)).status, 404);
   assert.equal((await postJson(`/d/${docId}/notes`, { key, ...NOTES })).status, 400);
-  assert.match(await (await reader.get(`/d/${docId}`)).text(), /Have your own AI read this first/);
+  assert.match(await (await reader.get(`/d/${docId}`)).text(), /Review with AI/);
 });
 
 test("a sender's words aimed at the reader's assistant arrive as data, and are pointed out", async (t) => {
@@ -431,7 +431,7 @@ test("when the sender revises, notes on parts that changed say so, and notes on 
   const key = reader.jar.get("yesdoc_notes")!;
   assert.equal((await postJson(`/d/${docId}/notes`, { key, ...NOTES, notes: [...NOTES.notes, { at: "keys", note: "They ask how many keys you can leave." }] })).status, 200);
   let page = await (await reader.get(`/d/${docId}`)).text();
-  assert.doesNotMatch(page, /Written before this part was changed|revised this after your assistant read it/);
+  assert.doesNotMatch(page, /Written before this part was changed|updated the agreement/);
 
   // The sender rewrites the terms, raises the staging price and drops the keys question.
   const revised = {
@@ -449,7 +449,7 @@ test("when the sender revises, notes on parts that changed say so, and notes on 
   assert.equal((await sender.post(`/business/d/${docId}/revise`, { json: JSON.stringify(revised), note: "New terms", send: "1" })).status, 303);
 
   page = await (await reader.get(`/d/${docId}`)).text();
-  assert.match(page, /Dana Okafor Realty revised this after your assistant read it\./);
+  assert.match(page, /Dana Okafor Realty updated the agreement\./);
   const beside = (id: string) => /<aside[\s\S]*?<\/aside>/.exec(page.slice(page.indexOf(`id="note-${id}"`)))![0];
   assert.match(beside("terms"), /Written before this part was changed/);
   assert.match(beside("marketing"), /On “Staging”[\s\S]*Written before this part was changed/);
@@ -465,7 +465,7 @@ test("when the sender revises, notes on parts that changed say so, and notes on 
   assert.equal((await postJson(`/d/${docId}/notes`, { key, notes: [{ at: "keys", note: "x" }] })).body.problems[0].at, "notes[0].at");
   assert.equal((await postJson(`/d/${docId}/notes`, { key, notes: [{ at: "terms", flag: "attention", note: "Now billed on signing, and only good for 7 days." }] })).status, 200);
   page = await (await reader.get(`/d/${docId}`)).text();
-  assert.doesNotMatch(page, /Written before this part was changed|revised this after your assistant read it|no longer in the document/);
+  assert.doesNotMatch(page, /Written before this part was changed|updated the agreement|no longer in the document/);
   assert.match(page, /Now billed on signing/);
 });
 

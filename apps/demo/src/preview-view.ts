@@ -825,7 +825,20 @@ const SCRIPT = `
   }
   var last = "", nativeHeight = 0;
   var ready = false;
+  // Layout may change several times in a single tool result. Send only the settled size.
+  var sizing = false;
   function size() {
+    // The host may keep an iframe hidden until it receives the initial height.
+    // Animation frames can be suspended while it waits.
+    if (!last && !nativeHeight) return reportSize();
+    if (sizing) return;
+    sizing = true;
+    (window.requestAnimationFrame || setTimeout)(function () {
+      sizing = false;
+      reportSize();
+    });
+  }
+  function reportSize() {
     // Skip the temporary "Waiting" line, including when the host remounts a card.
     if (!answered && !root.classList.contains("writing")) return;
     var box = document.documentElement.getBoundingClientRect();

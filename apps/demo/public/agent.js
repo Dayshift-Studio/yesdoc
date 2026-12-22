@@ -1,4 +1,4 @@
-// A question waits for the person's own agent. Its answer drops in beside the part when it comes.
+// A question waits for the person's own agent. Its answer replaces the initial excerpt in the private review.
 const waiting = new Map([...document.querySelectorAll("[data-agent-wait]")].map((el) => [el.dataset.agentWait, el]));
 const json = location.pathname.replace(/\/$/, "") + "/agent.json";
 let delay = 8000;
@@ -8,6 +8,7 @@ async function look() {
     for (const ask of got.asks ?? []) {
       const el = waiting.get(ask.id);
       if (!el || !ask.answer) continue;
+      el.parentElement.querySelector(".quick")?.remove();
       const said = el.querySelector("[data-when-answered]");
       if (said) said.textContent = said.dataset.whenAnswered;
       el.lastElementChild.textContent = ask.answer;

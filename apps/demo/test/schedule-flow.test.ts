@@ -9,6 +9,7 @@ import test, { type TestContext } from "node:test";
 import { fileSealKey, memoryMailer, mailCodeSender, SigningService, SqliteStore } from "@yesdoc/core";
 import { verifyPdf } from "@yesdoc/verify";
 import type { Doc } from "@yesdoc/schema";
+import { AGREEMENT_HTML } from "../src/agreement-view.ts";
 import { createApp } from "../src/app.ts";
 import { memoryDocIndex } from "../src/docs.ts";
 import { memoryAccounts } from "../src/accounts.ts";
@@ -175,10 +176,71 @@ test("a mobile signer gives notice, the owner is notified and the original PDF r
   await page.getByRole("button", { name: "Email me a code" }).click();
   await page.locator("[name=code]").waitFor();
   await page.locator("[name=code]").fill(code());
-  await page.getByRole("button", { name: /Confirm.*Give notice/ }).click();
+  await page.getByRole("button", { name: "Confirm notice", exact: true }).click();
   await page.locator(".term-current").waitFor();
   assert.match(await page.locator(".term-current").innerText(), /Ends 2027-11-13/);
   assert.equal(mailer.sent.at(-1)?.to, business.email);
   assert.equal((await call("get_document")).structuredContent.term.status, "Ends");
   assert.ok(original.equals(await pdf()));
+});
+
+test("a signed retainer keeps its card, payment progress and scroll position on host replays", async t => {
+  const engine = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright").catch(() => null);
+  if (!engine) return t.skip("Chromium unavailable");
+  const { call, link, service, documentId, base } = await setup(t, [
+    { kind: "notice", id: "intro", text: "Sample only. No payment is owed." },
+    { kind: "lines", id: "pricing", items: [
+      { id: "base", text: "Social media management", qty: 6, unit: "month", unitCents: 85000 },
+      { id: "extra", text: "Photo shoot", qty: 1, kind: "optional", unitCents: 30000 },
+    ] },
+    { kind: "term", id: "duration", months: 6, renews: true, noticeDays: 30 },
+    { kind: "schedule", id: "months", steps: [5,6,7,8,9,10].map((month, i) => ({
+      text: "Month " + (i+1), id: "m" + (i+1), cents: 85000, due: { date: `2027-${String(month).padStart(2, "0")}-14` },
+    })) },
+  ]);
+  await service.payStep(documentId, "m1", { method: "e-transfer", paidOn: "2027-05-14" });
+  const sender = (await call("get_document")).structuredContent;
+  const response = await fetch(base + "/mcp/reader", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_agreement", arguments: { link } } }) });
+  const reader = (await response.json() as any).result.structuredContent;
+  assert.ok(sender.view.sender && reader.view.review);
+  assert.equal(sender.view.receipt.term.actions[0].url, sender.term.actions[0].reviewUrl);
+  assert.equal(reader.view.receipt.term.actions[0].url, reader.agreement.term.actions[0].reviewUrl);
+  assert.notEqual(reader.view.receipt.term.actions[0].url, sender.view.receipt.term.actions[0].url);
+  const browser = await engine.chromium.launch({ executablePath: process.env.CHROME });
+  t.after(() => browser.close());
+  for (const [data, width, colorScheme] of [[sender, 680, "dark"], [reader, 320, "light"]] as const) {
+    const page = await browser.newPage({ viewport: { width, height: 850 }, colorScheme });
+    page.setDefaultTimeout(6000);
+    await page.route("**/*", (r: any) => r.abort());
+    await page.setContent(AGREEMENT_HTML);
+    const deliver = (result = data) => page.evaluate((structuredContent: any) => window.postMessage({
+      jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { structuredContent },
+    }, "*"), result);
+    await deliver();
+    await page.getByText("Signed", { exact: true }).waitFor();
+    assert.equal(await page.locator(".letter-art").count(), 1);
+    assert.equal(await page.locator(".receipt input").count(), 0);
+    assert.ok(await page.getByText("Sample only. No payment is owed.").isVisible());
+    assert.match(await page.locator(".standing").innerText(), /\$850\.00.*\$5,100\.00/s);
+    assert.equal(await page.locator("progress").evaluate((p: HTMLProgressElement) => p.value), 1/6);
+    assert.equal(await page.locator("body").evaluate((n: HTMLElement) => n.scrollWidth <= innerWidth), true);
+    await page.getByText("Agreement details").click();
+    const terms = page.locator(".terms");
+    assert.ok(await terms.getByText("Excluded").isVisible());
+    const y = await terms.evaluate((n: HTMLElement) => { n.scrollTop = n.scrollHeight; return n.scrollTop; });
+    assert.ok(y > 0);
+    await deliver();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.ok(await terms.isVisible());
+    assert.equal(await terms.evaluate((n: HTMLElement) => n.scrollTop), y);
+    const refreshed = structuredClone(data);
+    refreshed.view.receipt.paid = "$1,700.00";
+    refreshed.view.receipt.progress = 2/6;
+    await deliver(refreshed);
+    await page.getByText("$1,700.00", { exact: true }).waitFor();
+    assert.ok(await terms.isVisible());
+    assert.equal(await terms.evaluate((n: HTMLElement) => n.scrollTop), y);
+    await page.close();
+  }
 });

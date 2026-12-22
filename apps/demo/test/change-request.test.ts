@@ -103,7 +103,7 @@ test("a signer can withdraw a change request, receive a decline on another, and 
   await withdraw.click();
   await panel.getByText(/Request withdrawn/).waitFor();
   await signer.getByRole("button", { name: "Continue to sign" }).click();
-  await signer.getByRole("link", { name: "Its PDF" }).waitFor();
+  await signer.getByRole("link", { name: "View PDF" }).waitFor();
   const frozen = await service.state(id);
   assert.equal(frozen.status, "frozen");
   assert.equal(frozen.asks[0]?.answered?.how, "withdrawn");

@@ -34,7 +34,7 @@ export type Letter = {
   /** Someone's own words, set off as a quote after the lead. */
   quote?: string;
   /** The agreement as a card. */
-  card?: { kicker?: string; title: string; from?: string; total?: string; totalLabel?: string; signed?: string };
+  card?: { kicker?: string; title: string; from?: string; total?: string; totalLabel?: string; signed?: string; rows?: { label: string; value: string }[] };
   /** Short headed lists after the card: what each side agreed to, what happens next. */
   sections?: { title: string; intro?: string; items: string[]; more?: string }[];
   /** The one button. */
@@ -90,6 +90,10 @@ export function letterHtml(look: Look, letter: Letter): string {
         letter.card.total
           ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:14px;border-top:1px solid ${line}"><tr><td style="padding-top:12px;font-size:14px;color:${muted}">${escape(letter.card.totalLabel ?? "Total")}</td><td align="right" style="padding-top:12px;font-size:18px;font-weight:700;color:${look.ink};white-space:nowrap">${escape(letter.card.total)}</td></tr></table>`
           : ""
+      }${
+        (letter.card.rows ?? []).map(row =>
+          `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:10px"><tr><td style="font-size:14px;color:${muted};padding-right:8px">${escape(row.label)}</td><td align="right" style="font-size:14px;font-weight:600">${escape(row.value)}</td></tr></table>`
+        ).join("")
       }${
         letter.card.signed ? `<div style="margin-top:12px;font-size:13px;color:${muted}"><span style="color:${accent}">&#10003;</span> ${escape(letter.card.signed)}</div>` : ""
       }</td></tr></table>`
@@ -152,6 +156,7 @@ export function letterText(letter: Letter): string {
         ...(letter.card.kicker ? [letter.card.kicker] : []),
         `"${letter.card.title}"${letter.card.from ? ` from ${letter.card.from}` : ""}`,
         ...(letter.card.total ? [`${letter.card.totalLabel ?? "Total"}: ${letter.card.total}`] : []),
+        ...(letter.card.rows ?? []).map(row => `${row.label}: ${row.value}`),
         ...(letter.card.signed ? [letter.card.signed] : []),
       ].join("\n"),
     );

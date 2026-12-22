@@ -35,6 +35,12 @@ export type AgreementView = {
   review?: { revision: number; waiting: number; currency: string; changes?: string[] };
   /** Set when there is nothing to answer here, e.g. "Signed." */
   closed?: string;
+  receipt?: {
+    date: string; currency: string; paid?: string; total?: string; progress?: number; next?: string;
+    payment?: { amount: string; date: string; status: string };
+    term?: { ends: string; status: string; noticeBy?: string; noticeEnds?: string; zone?: string; passed: boolean; notice?: string; pending?: string;
+      actions: { label: string; url: string }[] };
+  };
   /** Set when the sender lets the reader's own assistant sign, within a permission they signed. */
   agent?: string;
   parts: ViewPart[];
@@ -84,7 +90,7 @@ export type ViewPart = Hidden &
   );
 
 /** The view of a document for these answers, from the server's own preview. */
-export function agreementView(o: { currentTerm?: import("@yesdoc/core").CurrentTerm; doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; review?: AgreementView["review"]; notes?: AgreementView["notes"]; problems: Problem[]; link: string; signUrl: string; closed?: string; agent?: string; sign?: AgreementView["sign"]; demoFill?: true; signedBy?: AgreementView["signedBy"]; pdfUrl?: string; previousPdf?: AgreementView["previousPdf"]; look?: BrandLook }): AgreementView {
+export function agreementView(o: { receipt?: AgreementView["receipt"]; currentTerm?: import("@yesdoc/core").CurrentTerm; doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; review?: AgreementView["review"]; notes?: AgreementView["notes"]; problems: Problem[]; link: string; signUrl: string; closed?: string; agent?: string; sign?: AgreementView["sign"]; demoFill?: true; signedBy?: AgreementView["signedBy"]; pdfUrl?: string; previousPdf?: AgreementView["previousPdf"]; look?: BrandLook }): AgreementView {
   const { doc, shown, answers } = o;
   const cash = (cents: number) => money(cents, doc.currency);
   const drawn = new Map(shown.parts.map((part) => [part.id, part]));
@@ -108,7 +114,7 @@ export function agreementView(o: { currentTerm?: import("@yesdoc/core").CurrentT
             return {
               id: item.id,
               text: item.text,
-              ...(qty === 1 && !item.unit && !item.qtyRange ? {} : { detail: `${qty}${item.unit ? ` ${item.unit}` : ""} at ${cash(item.unitCents)} each` }),
+              ...(qty === 1 && !item.unit && !item.qtyRange ? {} : { detail: `${qty}${item.unit ? ` ${item.unit === "month" && qty !== 1 ? "months" : item.unit}` : ""} × ${cash(item.unitCents)}` }),
               amount: cash(line ? line.cents : qty * item.unitCents),
               on: Boolean(line),
               pick: kind === "optional" ? ("tick" as const) : kind === "choice" ? ("one" as const) : ("none" as const),
@@ -200,6 +206,7 @@ export function agreementView(o: { currentTerm?: import("@yesdoc/core").CurrentT
     from: doc.from.name,
     sub: `for ${doc.to.name} · ${doc.date}`,
     ...(o.closed ? { closed: o.closed } : {}),
+    ...(o.receipt ? { receipt: o.receipt } : {}),
     ...(o.agent ? { agent: o.agent } : {}),
     ...(o.look ? { look: o.look } : {}),
     parts,
@@ -352,6 +359,32 @@ body:has(.recipient) { padding: 0; background: transparent; }
 .recipient .totals .total { border-top-width: 1px; align-items: baseline; }
 .recipient .totals .total span:last-child { font-size: 20px; letter-spacing: -.025em; }
 .recipient .ask { border-color: #ffdc42; padding-left: 12px; }
+#root.receipt { --rule: var(--color-border-secondary); }
+.receipt .letter { margin-bottom: 0; }
+.receipt .letter:not(.custom) .letter-state { color: light-dark(#176343,#aae7c8); background: light-dark(#e8f7ee,#233f34); }
+.receipt .block:has(.notice) { margin-top: 12px; }
+.receipt .notice { margin: 0; background: var(--color-background-tertiary); font-size: 13px; }
+.balance { margin-block: 16px 8px; color: var(--muted); font-size: 13px; }
+.balance strong { display: inline-block; margin-right: 5px; font-size: 25px; line-height: 1.4; letter-spacing: -.035em; color: var(--color-text-primary); }
+.balance progress { width: 100%; height: 6px; display: block; margin: 9px 0 0; border: none; border-radius: 8px; overflow: hidden; appearance: none; background: var(--rule); }
+.balance progress::-webkit-progress-bar { background: var(--rule); }
+.balance progress::-webkit-progress-value { background: light-dark(#218255,#81dab0); }
+.balance progress::-moz-progress-bar { background: light-dark(#218255,#81dab0); }
+.receipt .facts { font-variant-numeric: tabular-nums; margin: 0; }
+.receipt .facts .row { align-items: baseline; flex-wrap: wrap; gap: 2px 8px; }
+.receipt .facts dd { margin: 0 0 0 auto; text-align: right; font-weight: 620; }
+.receipt .facts .late { color: light-dark(#a23b1d,#ffb094); }
+.receipt .full summary { font-weight: 600; cursor: pointer; padding: 12px 0; }
+.receipt .full .terms { max-height: 310px; overflow: auto; padding-right: 6px; }
+.receipt .foot { margin: 0; border-top: 1px solid var(--rule); padding: 14px 0 0; gap: 10px; }
+.receipt .foot button { font-size: 13px; padding: 9px 16px; }
+.receipt .foot button:not(.plain) { margin-left: auto; }
+.receipt button.review-term { padding: 0; min-height: 40px; font-size: 13px; font-weight: 600; background: none; color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.receipt .term-links { display: flex; border-bottom: 1px solid var(--rule); flex-wrap: wrap; gap: 0 20px; }
+@media(max-width:430px) {
+  .receipt .facts { font-size: 13px; }
+  .receipt .foot button { padding-inline: 12px; flex: 1 1 auto; }
+}
 .recipient .closed { background: light-dark(#eaf6ec,#1e382a); margin-top: 12px; }
 .recipient .foot button { border-radius: 22px; min-height: 42px; }
 .recipient .foot button:not(.plain) { background: #ffe360; color: #1b1a12; }
@@ -694,6 +727,15 @@ const SCRIPT = `
     if (part.title) box.appendChild(el("h3", "soft", part.title));
     var groups = {};
     part.items.forEach(function (item) {
+      if (view.receipt && view.closed) {
+        var line = el("div", "row");
+        var what = el("div", "", item.text);
+        if (item.on && item.detail) what.appendChild(el("span", "detail soft", item.detail));
+        if (item.features) what.appendChild(features(item.features));
+        line.append(what, el("span", item.on ? "amount" : "soft", item.on ? item.amount : "Excluded"));
+        box.appendChild(line);
+        return;
+      }
       if (item.pick === "one" && item.group) {
         var compare = part.items.some(function (other) { return other.group === item.group && other.features; });
         if (compare) {
@@ -793,6 +835,12 @@ const SCRIPT = `
   }
   function ask(part) {
     var closed = Boolean(view.closed);
+    if (closed && view.receipt && part.kind !== "ack") {
+      var selected = part.kind === "choice" ? part.options.find(function (o) { return o.id === part.picked; }) : null;
+      var fixed = el("div", "row");
+      fixed.append(el("span", "", part.ask), el("strong", "", selected ? selected.text : part.value == null ? "—" : part.value));
+      return fixed;
+    }
     var done = part.kind === "choice" ? Boolean(part.picked) : part.value !== undefined || !part.required;
     var box = el("div", "ask" + (done ? " done" : ""));
     if (part.kind === "ack") {
@@ -1209,11 +1257,62 @@ const SCRIPT = `
     ready();
     return box;
   }
+  function calendarDay(iso) {
+    if (!/^\\d{4}-\\d\\d-\\d\\d$/.test(iso)) return iso;
+    return new Date(iso + "T00:00:00Z").toLocaleDateString("en-US", { month:"short", day:"numeric", year:"numeric", timeZone:"UTC" });
+  }
+  function receiptPanel(info) {
+    var panel = el("section", "standing");
+    var payment = info.payment, term = info.term;
+    if (info.total) {
+      var balance = el("div", "balance");
+      var label = info.progress === 1 ? "Paid in full" : "Paid to date";
+      var bar = el("progress");
+      bar.value = info.progress;
+      bar.setAttribute("aria-label", label);
+      balance.append(el("div", "", label), el("strong", "", info.paid),
+        document.createTextNode("of " + info.total + " " + info.currency), bar);
+      panel.appendChild(balance);
+    }
+    var facts = el("dl", "facts");
+    function row(label, value, late) {
+      var line = el("div", "row");
+      line.append(el("dt", late ? "late" : "soft", label), el("dd", "", value));
+      facts.appendChild(line);
+    }
+    if (payment) row(payment.status === "overdue" ? "Overdue" : payment.status === "today" ? "Due today" : "Next payment",
+      payment.amount + " · " + calendarDay(payment.date), payment.status === "overdue");
+    else if (info.next) row("Next", info.next);
+    if (term) {
+      if (term.noticeBy) row(term.passed ? "Notice deadline passed" : "Give notice by", calendarDay(term.noticeBy) + (term.zone ? " (" + term.zone + ")" : "") +
+        (term.noticeEnds && !term.passed ? " to end " + calendarDay(term.noticeEnds) : ""));
+      if (term.notice) row("Notice given", calendarDay(term.notice));
+      row(term.status === "Renews" ? "Auto-renews after" : term.status, calendarDay(term.ends));
+      if (term.pending) row("Awaiting approval", term.pending);
+    }
+    panel.appendChild(facts);
+    if (term && term.actions.length) {
+      var links = el("div", "term-links");
+      term.actions.forEach(function (action) {
+        if (!/^https?:\\/\\//.test(action.url)) return;
+        var link = el("button", "link review-term", action.label);
+        link.type = "button";
+        link.addEventListener("click", function () { openUrl(action.url); });
+        links.appendChild(link);
+      });
+      panel.appendChild(links);
+    }
+    return panel;
+  }
   function draw(v) {
     if (!v || typeof v !== "object" || !Array.isArray(v.parts)) return;
     senderSession = null;
     root.classList.remove("sender-card","review-actions","request-card");
     var sameRevision = view && view.link === v.link && (view.review && view.review.revision) === (v.review && v.review.revision) && (view.sign && view.sign.rev) === (v.sign && v.sign.rev);
+    // A recorded payment changes the summary, not the signed version underneath.
+    var previousDetails = sameRevision && v.receipt && v.pdfUrl && view.pdfUrl === v.pdfUrl && view.sender === v.sender
+      ? root.querySelector(".full[open] .terms") : null;
+    var previousOffset = previousDetails ? previousDetails.scrollTop : 0;
     if (!sameRevision || v.closed) draft = null;
     if (sameRevision && v.review && !v.review.changes && view.review.changes)
       v = Object.assign({}, v, { review: Object.assign({}, v.review, { changes: view.review.changes }) });
@@ -1258,13 +1357,18 @@ const SCRIPT = `
     if (v.sender && !v.closed) head.appendChild(el("p", "soft", "Client preview · Trying choices here won’t change the agreement."));
     head.appendChild(el("h1", "", v.title));
     var revision = v.review && v.review.revision > 1 ? "Revision " + v.review.revision : "";
-    var standard = !!(v.review && !look && !v.sign);
+    var receipt = v.closed && !demoMode && v.receipt;
+    var standard = !!receipt || !!(v.closed && !demoMode) || !!(v.review && !look && !v.sign);
+    root.classList.toggle("receipt", !!receipt);
     root.classList.toggle("recipient", standard);
     if (standard) {
-      head = letter(v, v.closed ? "Signed" : revision || "For review", false, null, v.sub.replace(/^for /, "For "));
+      var detail = v.sub.replace(/^for /, "For ");
+      if (receipt) detail = detail.replace(/ · \\d{4}-\\d\\d-\\d\\d$/, "") + " · " + calendarDay(receipt.date);
+      head = letter(v, v.closed ? "Signed" : revision || "For review", false, null, detail);
     } else head.appendChild(el("p", "soft", v.sub + (revision ? " · " + revision : "")));
     root.appendChild(head);
-    if (v.closed) root.appendChild(el("p", "closed", v.closed));
+    if (v.closed && !receipt) root.appendChild(el("p", "closed", v.closed));
+    var contents = receipt ? el("div", "terms") : root;
     if (v.review && v.review.changes && v.review.changes.length && !v.closed) {
       var delta = el("details", "revision");
       delta.open = v.review.changes.length <= 2 && v.review.changes.join("").length < 240;
@@ -1329,10 +1433,19 @@ const SCRIPT = `
       if (notesHead && side.childNodes.length) { side.insertBefore(notesHead, side.firstChild); notesHead = null; }
       block.appendChild(main);
       block.appendChild(side);
-      root.appendChild(block);
+      (part.kind === "notice" ? root : contents).appendChild(block);
     });
+    if (receipt) {
+      root.appendChild(receiptPanel(receipt));
+      var full = el("details", "full");
+      full.open = !!previousDetails || !!v.notes;
+      full.append(el("summary", "", "Agreement details"), contents);
+      full.addEventListener("toggle", size);
+      root.appendChild(full);
+      if (previousDetails) contents.scrollTop = previousOffset;
+    }
     // Notes with only a summary: the label and the summary above the parts' end, where the column would start.
-    if (notesHead) { var lone = el("div", "notes-lone"); lone.appendChild(notesHead); root.insertBefore(lone, root.querySelector(".block")); notesHead = null; }
+    if (notesHead) { var lone = el("div", "notes-lone"); lone.appendChild(notesHead); contents.prepend(lone); notesHead = null; }
     if (v.closed || (v.sign && v.sign.locked)) {
       Array.prototype.forEach.call(root.querySelectorAll("input"), function (node) {
         if (v.closed || !node.name.startsWith("ack.")) node.disabled = true;
@@ -1376,7 +1489,7 @@ const SCRIPT = `
         ? ""
         : (left ? left + (left === 1 ? " question" : " questions") + " left to answer." : "Every question is answered.") + ticks + " You sign on your own page, with a code sent to you.";
       if (said) foot.appendChild(el("span", "soft", said));
-      if (canOpen) foot.appendChild(opener(v.closed ? "Open the page" : v.sender ? "Open the client’s page with these choices" : left ? "Open the page with these answers" : "Continue to sign", !!v.closed));
+      if (canOpen) foot.appendChild(opener(v.closed ? "Open agreement" : v.sender ? "Open the client’s page with these choices" : left ? "Open the page with these answers" : "Continue to sign", !!v.closed));
     }
     var pdf = v.closed ? v.pdfUrl : v.previousPdf && v.previousPdf.url;
     if (typeof pdf === "string" && (demoMode ? pdf.startsWith("/tour/pdf?") : /^https?:\\/\\//.test(pdf))) {
@@ -1465,6 +1578,8 @@ const SCRIPT = `
       acks = {};
     }
     keep(params && params._meta);
+    // Preserve the reader’s scroll and disclosure state on duplicate host deliveries.
+    if (view && view.receipt && data && data.view && JSON.stringify(view) === JSON.stringify(data.view)) return;
     if (data && data.view) draw(data.view);
   }
   function context(ctx) {
@@ -1478,12 +1593,32 @@ const SCRIPT = `
   }
   var last = "";
   var ready = false;
+  // Layout may change several times in a single tool result. Send only the settled size.
+  var sizing = false, nativeHeight = 0;
   function size() {
-    if (!ready) return;
+    // The host may keep an iframe hidden until it receives the initial height.
+    // Animation frames can be suspended while it waits.
+    if (!last && !nativeHeight) return reportSize();
+    if (sizing) return;
+    sizing = true;
+    (window.requestAnimationFrame || setTimeout)(function () {
+      sizing = false;
+      reportSize();
+    });
+  }
+  function reportSize() {
+    if (root.querySelector("#waiting")) return;
     var box = document.documentElement.getBoundingClientRect();
     var width = Math.ceil(box.width);
     // The body's own height, not the document's, which is never less than the frame and so could never shrink.
     var height = Math.ceil(document.body.getBoundingClientRect().height);
+    if (!ready) {
+      if (height && height !== nativeHeight && window.openai && typeof window.openai.notifyIntrinsicHeight === "function") {
+        nativeHeight = height;
+        try { window.openai.notifyIntrinsicHeight(height); } catch (_) {}
+      }
+      return;
+    }
     if (width + "x" + height === last) return;
     last = width + "x" + height;
     post({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { width: width, height: height } });
@@ -1502,7 +1637,7 @@ const SCRIPT = `
       done(message);
     }
   });
-  if (typeof ResizeObserver === "function") new ResizeObserver(size).observe(document.documentElement);
+  if (typeof ResizeObserver === "function") new ResizeObserver(size).observe(document.body);
   var given = window.openai && window.openai.toolOutput;
   keep(window.openai && window.openai.toolResponseMetadata);
   if (given && !senderCard(given)) {
@@ -1518,6 +1653,8 @@ const SCRIPT = `
     if (now && now.request) return showRequest(now.request);
     if (activeRequest) return;
     if (now && now.view && (!view || (!had && pass))) draw(now.view);
+    else if (now && now.view && view && view.receipt && now.view.receipt && view.link === now.view.link &&
+      view.pdfUrl === now.view.pdfUrl && JSON.stringify(view) !== JSON.stringify(now.view)) draw(now.view);
     else if (now && (now.code || now.ok === false)) unavailable();
   });
   request("ui/initialize", { appInfo: { name: "YesDoc agreement", version: "0.1.0" }, appCapabilities: {}, protocolVersion: "2026-01-26" }).then(function (reply) {
@@ -1541,7 +1678,7 @@ export function agreementCardHTML(extraScript = "", extraStyle = "") {
 </head>
 <body>
 ${CARD_ART}
-<div id="root"><p class="soft">Waiting for the agreement.</p></div>
+<div id="root"><p id="waiting" class="soft">Waiting for the agreement.</p></div>
 <script>${(extraScript + "\n" + SCRIPT).replace(/<\/script/gi, "<\\/script")}</script>
 </body>
 </html>`;
