@@ -334,3 +334,21 @@ test("a monthly retainer keeps the term and each extra's own price", async () =>
   const fixed = await createSketcher().read("A six-month retainer at $850 per month. Does not renew.");
   assert.doesNotMatch(JSON.stringify(seedMoves(fixed)), /"renews":true/);
 });
+
+test("a minimum and then month to month becomes one term, paid monthly", async () => {
+  const parts = async (words: string) => seedMoves(await createSketcher().read(words)).flatMap(move => move.op === "add_part" ? [move.part as any] : []);
+  for (const words of [
+    "Social media retainer for Nia, $850 a month, six month minimum then month to month, 30 days notice",
+    "Social media for $850/month on a 6 month contract, then monthly. Cancel with 30 days notice.",
+    "Social media at $850 a month, minimum of six months, month-to-month after that with 30 days' notice",
+  ]) {
+    const made = await parts(words);
+    assert.deepEqual(made.find(p => p.kind === "term"), { kind: "term", id: "when", title: "Term", months: 6, renews: true, renewMonths: 1, noticeDays: 30 }, words);
+    assert.deepEqual(made.find(p => p.kind === "schedule").steps, [{ id: "pay-monthly", text: "Monthly payment", every: "month" }], words);
+    assert.deepEqual(check({ yesdoc: 1, id: "r", title: "Retainer", from: { name: "A" }, to: { name: "B" }, date: "2026-12-04", currency: "CAD", signers: [{ id: "s", name: "S", email: "s@example.com" }], parts: made }), [], words);
+  }
+  const rolling = await parts("Website care $500 per month, month-to-month, 30 days notice");
+  assert.deepEqual(rolling.find(p => p.kind === "term"), { kind: "term", id: "when", title: "Term", months: 1, renews: true, noticeDays: 30 });
+  // The words already say how it is paid.
+  assert.ok(!(await parts("Bookkeeping, $900 a month, 12 month term that renews, invoices net 15")).some(p => p.kind === "schedule"));
+});

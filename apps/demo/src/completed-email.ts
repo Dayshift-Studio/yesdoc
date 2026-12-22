@@ -51,6 +51,8 @@ function stepLine(step: Obligation, currency: string): string {
       return `${step.text}, ${money(step.cents ?? 0, currency)}: paid`;
     case "refunded":
       return `${step.text}: ${money(step.refundedCents ?? 0, currency)} refunded`;
+    case "stopped":
+      return `${step.text}: no longer due`;
     case "done":
       return `${step.text}: done`;
     case "overdue":
@@ -151,7 +153,7 @@ export function completedLetter(input: CompletedInput): Letter {
       summary.push(`The total changed from ${cash(frozen.change.wasTotalCents)} to ${cash(frozen.totalCents)}, a ${cash(Math.abs(delta))} ${delta > 0 ? "increase" : "decrease"}${frozen.taxCents ? " including tax" : ""}.`);
     }
     if (input.creditedCents && !due?.owedBackCents) {
-      summary.push(`${cash(input.creditedCents)} already credited. ${cash(frozen.totalCents - input.creditedCents)} remaining on the agreement.`);
+      summary.push(`${cash(input.creditedCents)} already credited. ${cash((due?.agreedCents ?? frozen.totalCents) - input.creditedCents)} remaining on the agreement.`);
     }
     sections.push({ title: "What changed", intro: summary.join(" "), items: frozen.change.changes.map(one => clip(one, 200)) });
   }

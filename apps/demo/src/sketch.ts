@@ -311,12 +311,23 @@ export function factsOf(text: string): Facts {
   if (delivery) values.deliveryDays = n(delivery[1]!) * (/week/i.test(delivery[2]!) ? 7 : 1);
   const duration = String.raw`(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)`;
   const term = take("when",
-    new RegExp(String.raw`\b${duration}[- ]months?\s+(?:[a-z-]+\s+){0,3}?(?:term|contract|lease|agreement|listing|retainer|subscription|membership|commitment)\b`, "i").exec(t)
+    new RegExp(String.raw`\b${duration}[- ]months?\s+(?:[a-z-]+\s+){0,3}?(?:term|contract|lease|agreement|listing|retainer|subscription|membership|commitment|minimum)\b`, "i").exec(t)
+    ?? new RegExp(String.raw`\bminimum (?:of )?${duration}\s+months?\b`, "i").exec(t)
     ?? new RegExp(String.raw`\b(?:(?:term|lease|contract|retainer)\s+(?:of\s+)?|for (?:the first )?)${duration}\s+months?\b(?!['’]?\s+notice)`, "i").exec(t)
     ?? /\b(one|a|two|three|\d)[- ]years?\s+(?:term|contract|lease|agreement)/i.exec(t));
   if (term && (!/^for /i.test(term[0]) || (rate?.[2]?.toLowerCase() === "month" || /\b(retainer|contract|lease|term|membership|subscription)\b/i.test(t)) &&
     !/\b(?:warranty|guaranteed?|support)\s*$/i.test(t.slice(0, term.index)))) values.termMonths = n(term[1]!) * (/year/i.test(term[0]) ? 12 : 1);
   if (/\b(renews?|renewal|rolls? over|auto-?renew)/i.test(t)) values.renews = /\b(?:no|not|never|without|doesn['’]t|won['’]t|non)[ -]+(?:an? |any )?(?:automatic(?:ally)? |auto-?)?renew/i.test(t) ? "no" : "yes";
+
+  // "Six months, then month to month": the first period, then one month at a time. On its own, each period is a month.
+  if (values.renews !== "no") {
+    const monthly = /\bmonth[- ]to[- ]month\b/i.test(t);
+    if (monthly || (values.termMonths && /\bthen\s+(?:it (?:goes|runs|continues)\s+)?monthly\b/i.test(t))) {
+      values.renews = "yes";
+      if (values.termMonths) values.renewMonths = 1;
+      else values.termMonths = 1;
+    }
+  }
 
   // Cancelling.
   const notice = take("cancel", /(?:cancel\w*|notice|resched\w*|end (?:it|the agreement))[^.;]{0,40}?(?<![\d.])(\d{1,3})\s*days?/i.exec(t) ?? /(?<![\d.])(\d{1,3})\s*days?['’]?\s*(?:written\s+)?(?:notice|before)/i.exec(t));
@@ -518,6 +529,10 @@ export function seedMoves(sketch: Sketch, dismissed: string[] = []): Move[] {
     if (section.block === "add-ons" && sketch.values.termMonths && sketch.values.extraPrice === undefined) continue;
     for (const part of blockById(section.block)?.parts(sketch.values, context) ?? []) moves.push({ op: "add_part", part });
   }
+  // A monthly price over a term is paid each month, unless the words said how it is paid.
+  const has = (block: string) => kept.some((section) => section.block === block);
+  if (has("recurring") && has("term") && sketch.values.unit === "month" && sketch.values.rate && sketch.values.termMonths && !kept.some((section) => section.key === "pay"))
+    moves.push({ op: "add_part", part: { kind: "schedule", id: "pay", title: "Payments", steps: [{ id: "pay-monthly", text: "Monthly payment", every: "month" }] } });
   return moves;
 }
 

@@ -12,7 +12,7 @@
 // (a line in the log). The rest follows from today's date.
 
 import { currentTerm, termKey, type CurrentTerm, type TermEvent } from "./term-actions.ts";
-import { paymentSchedule, receivedOnSteps } from "./payment-schedule.ts";
+import { dueSteps, receivedOnSteps, type DueStep } from "./payment-schedule.ts";
 import { settleTerm, type Answers, type Doc } from "@yesdoc/schema";
 
 import { money } from "./model.ts";
@@ -119,7 +119,10 @@ export type Obligation = {
   date?: string;
   /** When it falls due, in the sender's terms: "14 days before the date you give…". */
   due?: string;
-  status: "paid" | "refunded" | "done" | "overdue" | "today" | "upcoming" | "open";
+  /** "stopped" is a payment that is no longer owed, because the agreement ended first. */
+  status: "paid" | "refunded" | "done" | "stopped" | "overdue" | "today" | "upcoming" | "open";
+  /** The monthly payment this is one month of. */
+  repeats?: string;
   /** Days from today to the date: negative when it has passed. */
   days?: number;
   /** When the business marked it done, and what it said. */
@@ -133,12 +136,17 @@ export type Obligations = {
   /** The step to look at now: the earliest one not settled. */
   next?: Obligation;
   /** More was paid than the agreement now comes to (a change order took the
-   * total below what was paid): this much is owed back to the client. */
+   * total below what was paid, or it ended early): this much is owed back
+   * to the client. */
   owedBackCents?: number;
+  /** What the agreement comes to today, and the tax in it: the signed total,
+   * with the months a renewal added and without the payments an end stopped. */
+  agreedCents?: number;
+  agreedTaxCents?: number;
 };
 
 /** A step that needs nothing more. */
-export const settledStatus = (status: Obligation["status"]) => status === "paid" || status === "done" || status === "refunded";
+export const settledStatus = (status: Obligation["status"]) => status === "paid" || status === "done" || status === "refunded" || status === "stopped";
 
 const DAY = 86_400_000;
 const dayOf = (date: string) => Date.parse(`${date}T00:00:00Z`);
@@ -148,28 +156,64 @@ const dayOf = (date: string) => Date.parse(`${date}T00:00:00Z`);
 export function obligations(
   doc: Doc,
   answers: Answers,
-  o: { termEvents?: TermEvent[]; version?: number; canAct?: boolean; totalCents: number; signedOn: string; today: string; timeZone?: string; paidCents: number; payments?: StepPayment[]; stepPaymentCount?: number; done?: Record<string, { at: string; note?: string }>; shown?: (partId: string) => boolean },
+  o: { termEvents?: TermEvent[]; version?: number; canAct?: boolean; totalCents: number; taxCents?: number; signedOn: string; today: string; timeZone?: string; paidCents: number; payments?: StepPayment[]; stepPaymentCount?: number; done?: Record<string, { at: string; note?: string }>; shown?: (partId: string) => boolean },
 ): Obligations {
   let received = o.paidCents;
   const on = (id: string) => (o.payments ?? []).filter((one) => one.step === id);
   const history = (o.payments ?? []).slice(0, o.stepPaymentCount);
   const coveredCents = o.paidCents + receivedOnSteps(o.payments ?? []);
-  const priced = doc.parts.some(part => part.kind === "lines" && (!o.shown || o.shown(part.id)));
+  const parts = doc.parts.filter((part) => !o.shown || o.shown(part.id));
+  const priced = parts.some(part => part.kind === "lines");
+  const terms = parts.filter((part) => part.kind === "term");
+  const pays = parts.some((part) => part.kind === "schedule" && part.steps.some((step) => step.cents !== undefined || step.percent !== undefined || step.rest || step.every));
+  // How long it runs, which the payments follow. Only one signer can answer for ending it.
+  let running: CurrentTerm | undefined;
+  const settledTerm = terms.length === 1 ? settleTerm(terms[0]!, doc, answers, o.signedOn) : undefined;
+  if (settledTerm?.starts && settledTerm.ends && settledTerm.months > 0) {
+    const key = termKey(terms[0]!.id, settledTerm, doc.signers[0]?.email ?? "");
+    running = currentTerm(terms[0]!.id, settledTerm, o.today, key, o.termEvents ?? [], o.version ?? 0, !!o.canAct && doc.signers.length === 1, pays);
+    if (o.timeZone) running.timeZone = o.timeZone;
+  }
+  const current = doc.signers.length === 1 ? running : undefined;
+  // Each payment step with the money on it. Months that never began are off
+  // whole. Another payment due after an agreed early end is off for what is left.
+  type Row = { step: DueStep; payments: StepPayment[]; paidCents: number; heldCents: number; refundedCents: number; left: number; over: boolean };
+  const rows = new Map<string, Row>();
+  const schedules = new Map(parts.flatMap((part) => part.kind === "schedule" ? [[part.id, dueSteps(part, doc, o.totalCents, answers, history, o.signedOn, running?.through, o.payments ?? [])] as const] : []));
+  let agreedCents = o.totalCents;
+  let agreedTaxCents = o.taxCents;
+  for (const step of [...schedules.values()].flat()) {
+    if (step.cents === undefined) continue;
+    const payments = on(step.id);
+    const sum = (keep: (one: StepPayment) => boolean) => payments.filter(keep).reduce((total, one) => total + one.amountCents, 0);
+    const paidCents = sum((one) => one.kind === "payment" && one.method !== "trust");
+    const heldCents = sum((one) => one.kind === "payment" && one.method === "trust");
+    const refundedCents = sum((one) => one.kind === "refund");
+    // Returning money changes the credit on this line. Only a signed
+    // change can reduce the price. The agreement-wide cap still applies
+    // when returning an overpayment after a price cut.
+    const covered = Math.min(step.cents, paidCents + heldCents - refundedCents);
+    // Money recorded on invoices settles what is left, in the order the steps are written.
+    const applied = step.stopped ? 0 : Math.min(received, step.cents - covered);
+    received -= applied;
+    const left = step.cents - covered - applied;
+    const over = step.stopped === true || (!step.repeats && !!running?.stopsAfter && !!step.date && step.date > running.stopsAfter && left > 0);
+    rows.set(step.id, { step, payments, paidCents, heldCents, refundedCents, left: over ? 0 : left, over });
+    const moved = step.repeats ? (step.stopped ? 0 : step.cents) - step.signedCents! : over ? -left : 0;
+    agreedCents += moved;
+    // A month carries its own tax. Any other amount carries the signed total's share.
+    if (moved && agreedTaxCents !== undefined)
+      agreedTaxCents += step.repeats && Math.abs(moved) === step.cents ? Math.sign(moved) * step.taxCents! : o.totalCents ? Math.round((moved * o.taxCents!) / o.totalCents) : 0;
+  }
+  agreedCents = Math.max(0, agreedCents);
+  if (agreedTaxCents !== undefined) agreedTaxCents = Math.min(agreedCents, Math.max(0, agreedTaxCents));
   // Allocate any credit even when the customer paid the last step first.
-  let collectible = priced ? Math.max(0, o.totalCents - coveredCents) : Infinity;
-  let current: CurrentTerm | undefined;
-  const single = doc.parts.filter(p => p.kind === "term" && (!o.shown || o.shown(p.id))).length === 1;
+  let collectible = priced ? Math.max(0, agreedCents - coveredCents) : Infinity;
   const steps: Obligation[] = [];
-  for (const part of doc.parts) {
-    if (o.shown && !o.shown(part.id)) continue;
+  for (const part of parts) {
     if (part.kind === "term") {
       // A term keeps two days: the last day to give notice, and the day it ends or renews.
       const term = settleTerm(part, doc, answers, o.signedOn);
-      if (single && term.starts && term.ends && term.months > 0 && doc.signers.length === 1) {
-        const key = termKey(part.id, term, doc.signers[0]!.email);
-        current = currentTerm(part.id, term, o.today, key, o.termEvents ?? [], o.version ?? 0, !!o.canAct);
-        if (o.timeZone) current.timeZone = o.timeZone;
-      }
       const dated = (id: string, text: string, date: string | undefined) => {
         if (!date) return;
         if (current && date < o.today) {
@@ -182,31 +226,21 @@ export function obligations(
         const days = Math.round((dayOf(date) - dayOf(o.today)) / DAY);
         steps.push(done ? { id, part: part.id, text, date, status: "done", doneAt: done.at, ...(done.note ? { note: done.note } : {}) } : { id, part: part.id, text, date, status: days < 0 ? "overdue" : days === 0 ? "today" : "upcoming", days });
       };
-      dated(`${part.id}.notice`, term.renews ? "Last day to give notice so it doesn't renew" : "Last day to give notice to end it", current ? current.noticeBy : term.noticeBy);
+      dated(`${part.id}.notice`, current?.noticeEnds && current.noticeEnds !== current.ends ? `Last day to give notice to end it on ${current.noticeEnds}` : term.renews ? "Last day to give notice so it doesn't renew" : "Last day to give notice to end it", current ? current.noticeBy : term.noticeBy);
       dated(`${part.id}.ends`, current?.status ?? (term.renews ? "Renews" : "Ends"), current?.ends ?? term.ends);
       continue;
     }
     if (part.kind !== "schedule") continue;
-    for (const step of paymentSchedule(part, doc, o.totalCents, answers, history, o.signedOn)) {
-      const base = { id: step.id, part: part.id, text: step.text, ...(step.date ? { date: step.date } : {}), ...(step.due ? { due: step.due } : {}) };
+    for (const step of schedules.get(part.id)!) {
+      const base = { id: step.id, part: part.id, text: step.text, ...(step.date ? { date: step.date } : {}), ...(step.due ? { due: step.due } : {}), ...(step.repeats ? { repeats: step.repeats } : {}) };
       const days = step.date ? Math.round((dayOf(step.date) - dayOf(o.today)) / DAY) : undefined;
       const byDate = days === undefined ? ("open" as const) : days < 0 ? ("overdue" as const) : days === 0 ? ("today" as const) : ("upcoming" as const);
-      if (step.cents !== undefined) {
-        const payments = on(step.id);
-        const sum = (keep: (one: StepPayment) => boolean) => payments.filter(keep).reduce((total, one) => total + one.amountCents, 0);
-        const paidCents = sum((one) => one.kind === "payment" && one.method !== "trust");
-        const heldCents = sum((one) => one.kind === "payment" && one.method === "trust");
-        const refundedCents = sum((one) => one.kind === "refund");
-        // Returning money changes the credit on this line. Only a signed
-        // change can reduce the price. The agreement-wide cap still applies
-        // when returning an overpayment after a price cut.
-        const covered = Math.min(step.cents, paidCents + heldCents - refundedCents);
-        // Money recorded on invoices settles what is left, in the order the steps are written.
-        const applied = Math.min(received, step.cents - covered);
-        received -= applied;
-        const leftCents = Math.min(collectible, step.cents - covered - applied);
+      const row = rows.get(step.id);
+      if (row && step.cents !== undefined) {
+        const { payments, paidCents, heldCents, refundedCents } = row;
+        const leftCents = Math.min(collectible, row.left);
         collectible -= leftCents;
-        const status = leftCents > 0 ? byDate : payments.at(-1)?.kind === "refund" ? "refunded" : "paid";
+        const status = row.over ? "stopped" : leftCents > 0 ? byDate : payments.at(-1)?.kind === "refund" ? "refunded" : "paid";
         steps.push({
           ...base,
           cents: step.cents,
@@ -225,8 +259,9 @@ export function obligations(
   const dated = open.filter((step) => step.date).sort((a, b) => a.date!.localeCompare(b.date!));
   const next = dated[0] ?? open[0];
   // Only an agreement with priced lines has a total to fall below.
-  const owedBackCents = priced ? Math.max(0, coveredCents - o.totalCents) : 0;
-  return { steps, ...(current ? { term: current } : {}), ...(next ? { next } : {}), ...(owedBackCents ? { owedBackCents } : {}) };
+  const owedBackCents = priced ? Math.max(0, coveredCents - agreedCents) : 0;
+  return { steps, ...(current ? { term: current } : {}), ...(next ? { next } : {}), ...(owedBackCents ? { owedBackCents } : {}),
+    ...(priced ? { agreedCents, ...(agreedTaxCents !== undefined ? { agreedTaxCents } : {}) } : {}) };
 }
 
 const inDays = (n: number) => (n === 1 ? "tomorrow" : `in ${n} days`);
@@ -253,6 +288,8 @@ export function standingSays(step: Obligation, currency: string, from?: string):
   switch (step.status) {
     case "paid":
       return refund + paidSays(step, from);
+    case "stopped":
+      return `${refund}${step.payments?.length ? `${paidSays(step, from)} · ` : ""}No longer due: the agreement ended first`;
     case "refunded":
       return `${money(step.refundedCents ?? 0, currency)} refunded`;
     case "done":

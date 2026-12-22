@@ -78,6 +78,8 @@ export function ladderSays(part: LadderPart): string {
 export type SettledTerm = {
   months: number;
   renews: boolean;
+  /** How long each renewal runs, when that isn't the first length again. */
+  renewMonths?: number;
   noticeDays?: number;
   /** Known once the start can be worked out: on signing it is the signing day. */
   starts?: string;
@@ -109,6 +111,7 @@ export function settleTerm(part: TermPart, doc: Doc, answers: Answers = {}, sign
   return {
     months: part.months,
     renews,
+    ...(renews && part.renewMonths !== undefined && part.renewMonths !== part.months ? { renewMonths: part.renewMonths } : {}),
     ...(part.noticeDays !== undefined ? { noticeDays: part.noticeDays } : {}),
     ...(start.date ? { starts: start.date } : {}),
     ...(ends ? { ends } : {}),
@@ -122,7 +125,10 @@ export function settleTerm(part: TermPart, doc: Doc, answers: Answers = {}, sign
 export function termSays(part: TermPart): string {
   const start = !part.starts ? "from signing" : "date" in part.starts ? `from ${part.starts.date}` : "afterSigning" in part.starts ? (part.starts.afterSigning ? `from ${days(part.starts.afterSigning)} after signing` : "from signing") : "from the date you give";
   const notice = part.noticeDays !== undefined ? `${days(part.noticeDays)}' notice` : "notice";
+  const again = part.renewMonths ?? part.months;
+  if (part.renews && again === 1)
+    return `${part.months === 1 ? `Month to month ${start}` : `${months(part.months)} ${start}, then month to month`}, until either side gives ${notice} before a month ends.`;
   return part.renews
-    ? `${months(part.months)} ${start}, then it renews for ${months(part.months)} at a time until either side gives ${notice} before it ends.`
+    ? `${months(part.months)} ${start}, then it renews for ${months(again)} at a time until either side gives ${notice} before it ends.`
     : `${months(part.months)} ${start}, then it ends${part.noticeDays !== undefined ? `. Either side can end it early with ${notice}` : ""}.`;
 }

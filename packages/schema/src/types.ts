@@ -80,8 +80,14 @@ export type Due = { date: string } | { afterSigning: number } | { field: string;
 /** One step of a schedule: a payment, a milestone, or both. Money is a share
  * of the total in basis points (`percent`, 3000 = 30%), a set amount in cents
  * (`cents`), or what is left of the total once the other steps are paid
- * (`rest`). A step with none is a date to keep, with nothing to pay. */
-export type Step = { id: string; text: string; due?: Due; percent?: number; cents?: number; rest?: true };
+ * (`rest`). A step with none is a date to keep, with nothing to pay.
+ *
+ * `every: "month"` is one payment for each month of the document's term. It
+ * comes to the lines priced by the month (`unit: "month"`), with tax, or to
+ * `cents` in a document with no lines. The first falls on `due`, or the day
+ * the term starts. The payments follow the term: a renewal adds them and an
+ * early end stops the later ones. */
+export type Step = { id: string; text: string; due?: Due; percent?: number; cents?: number; rest?: true; every?: "month" };
 
 /** Dates and payments, worked out from the total and the reader's answers. */
 export type SchedulePart = { kind: "schedule"; id: string; title?: string; steps: Step[]; when?: When };
@@ -96,9 +102,11 @@ export type Rung = { id: string; before: number; percent: number };
 export type LadderPart = { kind: "ladder"; id: string; title?: string; from?: string; rungs: Rung[]; when?: When };
 
 /** How long the agreement runs: `months` from when it starts (on signing
- * unless `starts` says otherwise), then it ends or, with `renews`, renews for
- * the same length until either side gives `noticeDays` of notice. */
-export type TermPart = { kind: "term"; id: string; title?: string; months: number; starts?: Due; renews?: boolean; noticeDays?: number; when?: When };
+ * unless `starts` says otherwise), then it ends or, with `renews`, renews
+ * until either side gives `noticeDays` of notice. It renews for the same
+ * length, or for `renewMonths` at a time: 6 months, then month to month, is
+ * `months` 6 and `renewMonths` 1. */
+export type TermPart = { kind: "term"; id: string; title?: string; months: number; starts?: Due; renews?: boolean; renewMonths?: number; noticeDays?: number; when?: When };
 
 export type Part = HeadingPart | TextPart | NoticePart | LinesPart | ChoicePart | FieldPart | AcknowledgePart | SchedulePart | LadderPart | TermPart;
 

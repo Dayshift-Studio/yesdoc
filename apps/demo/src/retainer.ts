@@ -26,20 +26,22 @@ function monthly(steps: Obligation[]) {
 function status(step: Obligation) {
   if (step.status === "paid" && step.heldCents)
     return step.heldCents === step.cents && !step.refundedCents ? "Held in trust" : "Settled";
-  return { overdue: "Overdue", today: "Due today", upcoming: "Upcoming", paid: "Paid", refunded: "Refund applied", open: "Open", done: "Done" }[step.status];
+  return { overdue: "Overdue", today: "Due today", upcoming: "Upcoming", paid: "Paid", refunded: "Refund applied", open: "Open", done: "Done", stopped: "Stopped" }[step.status];
 }
 
-/** A read-only index above the ordinary schedule. Only its existing payment
- * steps can add months. A term or renewal alone never adds a balance. */
+/** A read-only index above the ordinary schedule. Only payment steps make a
+ * month: a monthly payment, or dated steps that fall one month apart. */
 export function retainerOverview(due: Obligations | undefined, currency: string): Html | undefined {
-  const steps = due?.steps.filter(s => s.cents !== undefined) ?? [];
+  const payments = due?.steps.filter(s => s.cents !== undefined) ?? [];
+  const repeating = payments.filter(s => s.repeats && s.date);
+  const steps = repeating.length ? repeating : payments;
   const cents = steps[0]?.cents;
-  if (!cents || !monthly(steps)) return;
+  if (!cents || !(repeating.length || monthly(steps))) return;
   const amount = money(cents, currency) + (currency === "CAD" || currency === "USD" ? " " + currency : "");
   return html`<section class="retainer" aria-label="Monthly payments">
-    <h3>Monthly payments · ${amount} each</h3>
+    <h3>Monthly payments${steps.every(s => s.cents === cents) ? ` · ${amount} each` : ""}</h3>
     <ol role="list">${steps.map(step => {
-      const left = step.leftCents && step.leftCents < cents ? html`<span>${money(step.leftCents, currency)} left</span>` : "";
+      const left = step.leftCents && step.leftCents < step.cents! ? html`<span>${money(step.leftCents, currency)} left</span>` : "";
       return html`<li class="${step.status}"><time datetime="${step.date}">${month.format(new Date(step.date!))}</time><span>${status(step)}</span>${left}</li>`;
     })}</ol>
   </section>`;

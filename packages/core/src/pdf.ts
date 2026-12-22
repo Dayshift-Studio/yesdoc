@@ -708,6 +708,8 @@ export type StatementFacts = {
   note?: string;
   /** The signed version it is under. `totalCents` is left out when the document has no priced lines. */
   version: { n: number; signedAt: string; fingerprint: string; totalCents?: number; earlier?: boolean };
+  /** What it comes to today, once a renewal has added months or an early end has stopped payments. */
+  agreedCents?: number;
   /** For a receipt: the invoice's amount and what has been received on it, this payment included. */
   invoice?: { amountCents: number; paidCents: number; collectibleCents?: number };
   /** For a receipt for a step of the schedule: the step, its amount, what is
@@ -798,11 +800,13 @@ export async function drawStatement(facts: StatementFacts): Promise<PDFDocument>
 
   text(pen, facts.version.earlier ? "This invoice was issued under an earlier signed version." : "Where the agreement stands", { size: 8, bold: true, color: SOFT, gap: 2 });
   if (facts.version.totalCents !== undefined) row(`Signed total (version ${facts.version.n})`, cash(facts.version.totalCents));
+  const agreed = facts.agreedCents ?? facts.version.totalCents;
+  if (agreed !== undefined && agreed !== facts.version.totalCents) row("Total as the term stands today", cash(agreed));
   if (!facts.version.earlier) {
     if (!facts.step || facts.invoicedCents) row("Invoiced so far", cash(facts.invoicedCents));
     row(facts.includesTrust ? "Received or held in trust" : "Received so far", cash(facts.paidCents));
-    if (facts.version.totalCents !== undefined && !facts.step) {
-      const left = facts.version.totalCents - facts.invoicedCents - (facts.netStepCents ?? 0);
+    if (agreed !== undefined && !facts.step) {
+      const left = agreed - facts.invoicedCents - (facts.netStepCents ?? 0);
       row(left < 0 ? "Invoices and direct payments above total" : "Available to invoice", cash(Math.abs(left)));
     }
   }

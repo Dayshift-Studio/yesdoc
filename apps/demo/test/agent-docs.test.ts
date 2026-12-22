@@ -136,12 +136,16 @@ test("the documented retainer shows six real monthly balances on one agreement, 
     assert.deepEqual(check(doc), []);
     assert.equal(previewDoc(doc).shown.totalCents, 300000);
     const due = obligations(doc, {}, { totalCents: 300000, today: "2027-02-01", signedOn: "2026-12-18", paidCents: 0,
-      payments: [{ p: 1, step: "m1", kind: "payment", amountCents: 30000, paidOn: "2027-01-03",
+      payments: [{ p: 1, step: "monthly.1", kind: "payment", amountCents: 30000, paidOn: "2027-01-03",
         at: "2027-01-03T11:30:00Z", method: "e-transfer", source: "recorded" }] });
     assert.deepEqual(due.steps.filter(step => step.cents).map(step => step.cents), Array(6).fill(50000));
     const view = retainerOverview(due, "CAD")!.text;
     assert.match(view, /Jan 2027.*\$200\.00 left.*Feb 2027.*Due today.*Jun 2027.*Upcoming/s);
     assert.doesNotMatch(view, /Jul 2027/);
-    assert.match(section, /no automatic charges or renewal/i);
+    assert.match(section, /does not charge anyone automatically/i);
+    const term = JSON.parse(/make the term `({[^`]*})`/.exec(section)![1]!);
+    const monthly: Doc = { ...doc, parts: parts.map((part: { kind: string }) => part.kind === "term" ? term : part) };
+    assert.deepEqual(check(monthly), []);
+    assert.equal(obligations(monthly, {}, { totalCents: 300000, today: "2027-06-15", signedOn: "2026-12-18", paidCents: 0 }).agreedCents, 350000, "a seventh month once notice for June is too late");
   }
 });

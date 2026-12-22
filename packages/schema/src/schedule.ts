@@ -18,7 +18,20 @@ export type SettledStep = {
   date?: string;
   /** When it falls due, in words: always there when the step has a "due". */
   due?: string;
+  /** One payment for each month: `cents` is one of them, and `due` says how many. */
+  every?: "month";
 };
+
+/** What a monthly payment comes to for a set of answers. */
+export type Monthly = {
+  /** One month, with tax. */
+  cents: number;
+  /** Every month of the first term together. */
+  termCents: number;
+};
+
+/** Whether a line is priced by the month. */
+export const byMonth = (item: { unit?: unknown }) => typeof item.unit === "string" && /^months?$/i.test(item.unit.trim());
 
 const DAY = 86_400_000;
 const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY).toISOString().slice(0, 10);
@@ -42,9 +55,9 @@ function dueOf(due: Due, doc: Doc, answers: Answers, signedOn?: string): { date?
 /** `fixed` holds amounts that no longer move, by step id: a step that was
  * paid in full keeps what was paid, even when a change order moves the
  * total. What the total gains or loses then falls to the "rest" step. */
-export function settleSchedule(part: SchedulePart, doc: Doc, totalCents: number, answers: Answers = {}, signedOn?: string, fixed: Record<string, number> = {}): SettledStep[] {
-  const amount = (step: Step) => (fixed[step.id] !== undefined && !step.rest ? fixed[step.id] : step.percent !== undefined ? Math.floor((totalCents * step.percent + 5000) / 10000) : step.cents);
-  const set = part.steps.reduce((sum, step) => sum + (amount(step) ?? 0), 0);
+export function settleSchedule(part: SchedulePart, doc: Doc, totalCents: number, answers: Answers = {}, signedOn?: string, fixed: Record<string, number> = {}, monthly?: Monthly): SettledStep[] {
+  const amount = (step: Step) => (step.every ? monthly?.cents : fixed[step.id] !== undefined && !step.rest ? fixed[step.id] : step.percent !== undefined ? Math.floor((totalCents * step.percent + 5000) / 10000) : step.cents);
+  const set = part.steps.reduce((sum, step) => sum + ((step.every ? monthly?.termCents : amount(step)) ?? 0), 0);
   return part.steps.map((step) => {
     const cents = step.rest ? Math.max(0, totalCents - set) : amount(step);
     return {
@@ -52,6 +65,7 @@ export function settleSchedule(part: SchedulePart, doc: Doc, totalCents: number,
       text: step.text,
       ...(cents !== undefined ? { cents } : {}),
       ...(step.percent !== undefined ? { percent: step.percent } : {}),
+      ...(step.every ? { every: step.every } : {}),
       ...(step.due ? dueOf(step.due, doc, answers, signedOn) : {}),
     };
   });
@@ -59,7 +73,7 @@ export function settleSchedule(part: SchedulePart, doc: Doc, totalCents: number,
 
 /** A step in a sentence, for "what changed" and for an assistant. */
 export function stepSays(step: Step, currency: string): string {
-  const pay = step.rest ? "the rest of the total" : step.percent !== undefined ? `${(step.percent / 100).toFixed(2).replace(/\.?0+$/, "")}% of the total` : step.cents !== undefined ? money(step.cents, currency) : "";
+  const pay = step.every ? `${step.cents !== undefined ? money(step.cents, currency) : "the lines priced by the month"}, every month` : step.rest ? "the rest of the total" : step.percent !== undefined ? `${(step.percent / 100).toFixed(2).replace(/\.?0+$/, "")}% of the total` : step.cents !== undefined ? money(step.cents, currency) : "";
   const due = !step.due ? "" : "date" in step.due ? `on ${step.due.date}` : "afterSigning" in step.due ? (step.due.afterSigning === 0 ? "on signing" : `${days(step.due.afterSigning)} after signing`) : `${step.due.days === 0 ? "on" : `${days(step.due.days)} ${step.due.days < 0 ? "before" : "after"}`} a date you give`;
-  return [`"${step.text}"`, pay, due].filter(Boolean).join(", ");
+  return [`"${step.text}"`, pay, due && step.every ? `first ${due}` : due].filter(Boolean).join(", ");
 }

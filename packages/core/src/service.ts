@@ -709,10 +709,29 @@ export class SigningService {
     const offer = term && state.signed && termReviews(docId, state.signed.n, term, side).find(o => o.token === token);
     if (!offer || !term || !state.signed || state.head.hash !== head)
       throw new YesdocError("term_changed", "The agreement or date changed. Review the term again.");
-    const { action, intent, ends, summary } = offer;
-    const event: TermEvent = { key: term.key, version: state.signed.n, at: now.toISOString(), side, action, intent, ends, summary };
+    const event = termEvent(offer, term.key, state.signed.n, side, now);
     await this.append(state, "term.action", { event }, now);
     return event;
+  }
+
+  /** Where the payments would stand once a person confirms this action, so they
+   * can see what it does to the money first. */
+  async termOutcome(state: DocState, side: TermSide, token: string): Promise<Obligations | undefined> {
+    const now = this.now();
+    const term = (await this.scheduleFor(state, undefined, now))?.term;
+    const offer = term && state.signed && termReviews(state.docId, state.signed.n, term, side).find(o => o.token === token);
+    if (!offer || !term || !state.signed) return undefined;
+    const event = termEvent(offer, term.key, state.signed.n, side, now);
+    // A request does nothing until the other side agrees. Show it as if they did today.
+    if (event.action === "end") event.ends = term.today;
+    if (event.action === "renew" || event.action === "end") event.action = "accept";
+    return this.scheduleFor({ ...state, termEvents: [...state.termEvents ?? [], event] }, undefined, now);
+  }
+
+  /** The signed total as it stands today: renewals add months to it and an early end takes payments off. */
+  async agreed(state: DocState, signed: FrozenDoc): Promise<{ totalCents: number; taxCents: number }> {
+    const due = await this.scheduleFor(state, signed);
+    return { totalCents: due?.agreedCents ?? signed.totalCents, taxCents: due?.agreedTaxCents ?? signed.taxCents };
   }
 
   private async scheduleFor(state: DocState, signed?: FrozenDoc, now = this.now()): Promise<Obligations | undefined> {
@@ -733,6 +752,7 @@ export class SigningService {
     const today = dayIn(now, zone);
     return obligations(doc, answersOf(doc, frozen), {
       totalCents: frozen.totalCents,
+      taxCents: frozen.taxCents,
       signedOn,
       today: today < signedOn ? signedOn : today,
       timeZone: zone,
@@ -776,6 +796,7 @@ export class SigningService {
     const step = due?.steps.find((one) => one.id === stepId);
     if (!step) throw new YesdocError("not_found", `The signed agreement has no step "${stepId}".`);
     if (step.cents === undefined || step.leftCents === undefined) throw new YesdocError("not_payment", `"${step.text}" is not a payment. Mark it done instead.`);
+    if (step.status === "stopped") throw new YesdocError("stopped", `"${step.text}" is no longer due. The agreement ended first.`);
     if (step.status === "refunded") throw new YesdocError("refunded", `"${step.text}" was refunded.`);
     if (step.leftCents === 0) throw new YesdocError("paid", `"${step.text}" is already paid in full.`);
     if (!PAYMENT_METHODS.includes(input.method)) throw new YesdocError("bad_method", `Say how it was paid: one of ${PAYMENT_METHODS.join(", ")}.`);
@@ -784,7 +805,8 @@ export class SigningService {
     if (amountCents > step.leftCents)
       throw new YesdocError("over_step", `Only ${money(step.leftCents, signed.currency)} is left to pay on "${step.text}".`, { leftCents: step.leftCents });
     const priced = signed.parts.some(part => part.kind === "lines");
-    const { unbilledCents } = billingLimits(state, priced ? signed.totalCents : undefined);
+    const agreed = { totalCents: due?.agreedCents ?? signed.totalCents, taxCents: due?.agreedTaxCents ?? signed.taxCents };
+    const { unbilledCents } = billingLimits(state, priced ? agreed.totalCents : undefined);
     if (unbilledCents !== undefined && amountCents > unbilledCents)
       throw new YesdocError("over_invoice_credit", `Only ${money(unbilledCents, signed.currency)} is available outside invoices. Record payment on the invoice or void an unpaid invoice first.`, { unbilledCents });
     const now = this.now();
@@ -802,7 +824,7 @@ export class SigningService {
     const paidCents = step.cents - leftCents;
     const p = state.payments + 1;
     const received = receivedOnSteps(state.stepPayments) + state.paidCents + amountCents;
-    const taxCents = heldBy ? undefined : signedTax(signed, state, amountCents);
+    const taxCents = heldBy ? undefined : signedTax({ ...signed, ...agreed }, state, amountCents);
     const sealed = await this.seal(state, signed, now, {
       kind: "receipt",
       i: 0,
@@ -950,7 +972,8 @@ export class SigningService {
     const note = oneLine(input.note);
     const version = await this.version(docId, state.signed.n);
     const priced = version.parts.some((part) => part.kind === "lines");
-    const { netStepCents, unbilledCents: left } = billingLimits(state, priced ? version.totalCents : undefined);
+    const agreed = await this.agreed(state, version);
+    const { netStepCents, unbilledCents: left } = billingLimits(state, priced ? agreed.totalCents : undefined);
     if (left !== undefined && amountCents > left) {
       throw new YesdocError(
         "over_total",
@@ -965,7 +988,7 @@ export class SigningService {
     const i = state.invoices.length + 1;
     const now = this.now();
     const number = input.owner === undefined ? undefined : await this.reserveInvoiceNumber(input.owner, now);
-    const taxCents = signedTax(version, state, amountCents);
+    const taxCents = signedTax({ ...version, ...agreed }, state, amountCents);
     const sealed = await this.seal(state, version, now, {
       kind: "invoice",
       i,
@@ -1010,7 +1033,7 @@ export class SigningService {
     const now = this.now();
     const signed = await this.version(docId, state.signed!.n);
     const received = receivedOnSteps(state.stepPayments) + state.paidCents + amountCents;
-    const { collectibleCents, overcommittedCents } = billingLimits(state, signed.parts.some(part => part.kind === "lines") ? signed.totalCents : undefined);
+    const { collectibleCents, overcommittedCents } = billingLimits(state, signed.parts.some(part => part.kind === "lines") ? (await this.agreed(state, signed)).totalCents : undefined);
     if (collectibleCents !== undefined && amountCents > collectibleCents)
       throw new YesdocError("over_total", "This payment would exceed the current signed total. Review payments and change orders first.");
     // Keep the original invoice intact. A reduced agreement can cap what
@@ -1624,6 +1647,7 @@ export class SigningService {
       to: version.to,
       currency: version.currency,
       version: { n: version.n, signedAt, fingerprint: hash, earlier, ...(priced ? { totalCents: version.totalCents } : {}) },
+      ...(priced && !earlier ? { agreedCents: (await this.agreed(state, version)).totalCents } : {}),
       ...(priced && !facts.step?.heldBy && (version.taxBps || version.taxLabel || version.taxNumber)
         ? { tax: { label: version.taxLabel ?? "Tax", bps: version.taxBps, cents: taxCents, number: version.taxNumber } }
         : {}),
@@ -1661,8 +1685,10 @@ export class SigningService {
   // agreement remains payable until the change has actually been signed.
   private checkPaidSteps(state: DocState, frozen: FrozenDoc) {
     if (frozen.change && state.stepPayments.length) {
-      const ids = new Set(frozen.parts.flatMap(part => part.kind === "schedule" ? part.steps.filter(s => s.cents !== undefined).map(s => s.id) : []));
-      if (state.stepPayments.some(p => !ids.has(p.step)))
+      const steps = frozen.parts.flatMap(part => part.kind === "schedule" ? part.steps.filter(s => s.cents !== undefined) : []);
+      // Each month of a monthly payment has its own id under the step's.
+      const kept = (id: string) => steps.some(s => s.id === id || (s.every && id.startsWith(`${s.id}.`)));
+      if (state.stepPayments.some(p => !kept(p.step)))
         throw new YesdocError("paid_step", "Keep each payment step with a receipt on the revised agreement.");
     }
   }
@@ -2230,6 +2256,10 @@ function cents(value: unknown, what: string): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0)
     throw new YesdocError("bad_amount", `${what} must be a whole number of cents above zero.`);
   return value;
+}
+
+function termEvent({ action, intent, ends, summary, stopsLater }: ReturnType<typeof termReviews>[number], key: string, version: number, side: TermSide, now: Date): TermEvent {
+  return { key, version, at: now.toISOString(), side, action, intent, ends, summary, ...(stopsLater ? { stopsLater } : {}) };
 }
 
 /** An assistant may propose terms. Delivery, identity and the signed form stay with the sender. */

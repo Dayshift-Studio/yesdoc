@@ -1418,7 +1418,7 @@ export function createApp(options: AppOptions) {
       if (change && frozen.parts.some(p => p.kind === "lines")) {
         const state = await service.state(docId).catch(() => undefined);
         if (state?.signed?.n === n) {
-          const { owedBackCents, netStepCents } = billingLimits(state, frozen.totalCents);
+          const { owedBackCents, netStepCents } = billingLimits(state, due?.agreedCents ?? frozen.totalCents);
           creditedCents = state.paidCents + netStepCents;
           if (owedBackCents) due = { steps: [], ...due, owedBackCents };
         } else due = undefined;
@@ -2142,12 +2142,14 @@ export function createApp(options: AppOptions) {
     // version and exact dated offer, and compare the live log head on commit.
     const fields = { term: token, summary: option.summary, head: state.signed!.fingerprint };
     const signer = doc.signers[0]!;
+    const effect = views.termEffect((await service.signedTerms(state))?.due, await service.termOutcome(state, side, token), option, doc.currency);
     const render = (verify?: { challenge: string; to: string; demoCode?: string; error?: string }) =>
       show(ctx, verify?.error ? 400 : 200, { title: option.label, side: business ? "business" : "signer",
         body: html`<section class="card"><p>${doc.from.name} · ${doc.title}</p><h1>${option.label}</h1>
           <p>${term.status} ${term.ends}${term.timeZone ? ` (${zoneSays(term.timeZone)})` : ""} · Acting as ${business ? doc.from.name : signer.name}</p>
           <p><strong>${option.summary}</strong></p>
-          <p>YesDoc records this for both sides and will try to email the other party. The signed PDF and payment schedule stay unchanged. Check any separate delivery requirements in your agreement.</p>
+          ${effect}
+          <p>YesDoc records this for both sides and will try to email the other party. The signed PDF stays as it is. Check any separate delivery requirements in your agreement.</p>
           <form method="post" action="${option.path}">
             <input type="hidden" name="head" value="${fields.head}">
             ${verify ? html`<input type="hidden" name="challenge" value="${verify.challenge}">
@@ -2184,7 +2186,7 @@ export function createApp(options: AppOptions) {
             lead: [`${business ? doc.from.name : signer.name} confirmed “${event.summary}”`],
             card: { kicker: doc.title, title: option.label },
             button: { label: "Review agreement", href: `${publicUrl}${business ? "" : "/business"}/d/${docId}#due` },
-            note: "The signed PDF and payment schedule stay unchanged.",
+            note: "The signed PDF stays as it is. The agreement shows what is still to pay.",
           })),
         });
         notified = true;
@@ -2581,10 +2583,10 @@ export function createApp(options: AppOptions) {
   async function dataOf(docId: string, from?: number, business = false, snapshot?: { doc: Doc; state: DocState }): Promise<Record<string, unknown>> {
     const { doc, state } = snapshot ?? await service.doc(docId);
     const billedVersion = state.invoices.length && state.signed ? await frozenOf(docId, state.signed.n) : undefined;
-    const { overcommittedCents, owedBackCents } = billingLimits(state, billedVersion?.parts.some(p => p.kind === "lines") ? billedVersion.totalCents : undefined);
+    const due = (await service.signedTerms(state))?.due;
+    const { overcommittedCents, owedBackCents } = billingLimits(state, billedVersion?.parts.some(p => p.kind === "lines") ? due?.agreedCents ?? billedVersion.totalCents : undefined);
     const since = from ?? Math.max(1, state.rev - 1);
     const changed = await service.changes(docId, since, state.rev);
-    const due = (await service.signedTerms(state))?.due;
     // Copy recipients are delivery instructions for the sender. A shared
     // link or reader assistant only needs the masked signing contacts.
     const { cc: _cc, ...shared } = doc;
@@ -2668,10 +2670,10 @@ export function createApp(options: AppOptions) {
         ? {
             ...(business && due.steps.some(step => step.cents !== undefined) ? { paymentRevision: state.head.hash } : {}),
             ...(due.term && state.signed ? { term: {
-              status: due.term.status, ends: due.term.ends, noticeBy: due.term.noticeBy, timeZone: due.term.timeZone,
+              status: due.term.status, ends: due.term.ends, noticeBy: due.term.noticeBy, noticeEnds: due.term.noticeEnds, timeZone: due.term.timeZone,
               pending: due.term.pending?.summary,
               history: due.term.history.map(({ key, ...event }) => event),
-              instructions: "Offer the relevant review URL. Only the person confirms in YesDoc. An ordinary question does not give notice. Read again after confirmation. Payments and signed PDFs stay unchanged.",
+              instructions: "Offer the relevant review URL. Only the person confirms in YesDoc. An ordinary question does not give notice. Read again after confirmation. The signed PDF stays as signed and the schedule below follows the term.",
               actions: termReviews(docId, state.signed.n, due.term, business ? "sender" : "signer").map(({ label, summary, path }) =>
                 ({ label, summary, reviewUrl: publicUrl + path })),
             } } : {}),
@@ -2679,6 +2681,8 @@ export function createApp(options: AppOptions) {
               about: `Where each step of the signed schedule stands today, as the page shows it on each line. Money belongs to a step. Each payment says how it came and who vouches for it: "business" means ${doc.from.name} recorded it (an e-Transfer, cheque, cash or wire); "payment processor" means the processor confirmed it. Money held in trust (method "trust") satisfies the step but is held by heldBy, not paid to the business. Other steps are done when the business says so.`,
               ...(due.next ? { next: nextSays(due.next, doc.currency) } : { next: "Everything in the schedule is done." }),
               ...(due.owedBackCents ? { owedBackCents: due.owedBackCents } : {}),
+              // What it comes to today: the signed total, with months a renewal added and without payments an end stopped.
+              ...(due.agreedCents !== undefined ? { agreedCents: due.agreedCents } : {}),
               steps: due.steps.map(({ payments, ...step }) => ({
                 ...step,
                 standing: standingSays({ ...step, ...(payments ? { payments } : {}) }, doc.currency, doc.from.name),
@@ -2844,7 +2848,7 @@ export function createApp(options: AppOptions) {
   function listStanding(state: DocState, terms: Awaited<ReturnType<SigningService["signedTerms"]>>): Pick<views.ListRow, "focus" | "balance"> {
     if (!terms) return {};
     const { frozen, due } = terms;
-    const total = frozen.parts.some(part => part.kind === "lines") ? frozen.totalCents : undefined;
+    const total = frozen.parts.some(part => part.kind === "lines") ? due?.agreedCents ?? frozen.totalCents : undefined;
     const { collectibleCents, owedBackCents, overcommittedCents } = billingLimits(state, total);
     const cash = (cents: number) => money(cents, frozen.currency) + (["USD", "CAD"].includes(frozen.currency) ? " " + frozen.currency : "");
     if (owedBackCents) return { focus: { label: cash(owedBackCents) + " owed back", anchor: due?.steps.length ? "#due" : "#billing" } };
@@ -3113,7 +3117,7 @@ export function createApp(options: AppOptions) {
     let result;
     let revision: number;
     try {
-      result = additionalWork(doc, state, signed, fields, sessionKey);
+      result = additionalWork(doc, state, signed, fields, sessionKey, (await service.agreed(state, signed)).totalCents);
       if (!fields.has("review")) return display(result);
       if (!same(fields.get("review")!, result.review)) throw new HttpError(409, "The job or amount changed. Review the new total before sending.");
       const { id: _id, ...input } = result.next;
@@ -4155,6 +4159,7 @@ export function createApp(options: AppOptions) {
         amount,
         currency,
         signedTotal,
+        agreedTotal: signedTotal === undefined ? undefined : due?.agreedCents,
         expired: isExpired(draft, now()),
         due,
         lines,

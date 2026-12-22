@@ -110,7 +110,7 @@ export function stripePayments(settings: Settings) {
       !Number.isSafeInteger(amount) ||
       amount < 50 ||
       amount > 99_999_999 ||
-      amount > (billingLimits(state, frozen.totalCents).unbilledCents ?? 0)
+      amount > (billingLimits(state, due.agreedCents ?? frozen.totalCents).unbilledCents ?? 0)
     )
       return;
     return {

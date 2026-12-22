@@ -323,13 +323,13 @@ export const FAMILIES: Family[] = [
           look: "rows",
           rows: [
             { label: "Runs for", value: num(values, "termMonths") === undefined ? undefined : plural(num(values, "termMonths"), "month") },
-            { label: "Then", value: text(values, "renews") === "yes" ? "renews until either side ends it" : text(values, "renews") === "no" ? "ends" : undefined },
+            { label: "Then", value: text(values, "renews") === "yes" ? (num(values, "renewMonths") ?? num(values, "termMonths")) === 1 ? "month to month until either side ends it" : "renews until either side ends it" : text(values, "renews") === "no" ? "ends" : undefined },
           ],
         }),
         parts: (values) => {
           const months = num(values, "termMonths");
           if (months !== undefined && months >= 1 && months <= 120)
-            return [{ kind: "term", id: "when", title: "Term", months, ...(text(values, "renews") === "yes" ? { renews: true } : {}), ...(num(values, "noticeDays") !== undefined ? { noticeDays: num(values, "noticeDays") } : {}) }];
+            return [{ kind: "term", id: "when", title: "Term", months, ...(text(values, "renews") === "yes" ? { renews: true, ...(num(values, "renewMonths") !== undefined && num(values, "renewMonths") !== months ? { renewMonths: num(values, "renewMonths") } : {}) } : {}), ...(num(values, "noticeDays") !== undefined ? { noticeDays: num(values, "noticeDays") } : {}) }];
           return [say("when", "text", `Term: ${plural(months, "month")} from signing${text(values, "renews") === "yes" ? ", then it renews month to month until either side ends it" : text(values, "renews") === "no" ? ", then it ends" : `, then ${OPEN}`}.`)];
         },
       },

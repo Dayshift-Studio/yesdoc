@@ -597,7 +597,7 @@ dl.facts dd { margin: 0; }
 .term div { display: flex; justify-content: space-between; gap: 1rem; padding: .55rem 0; border-bottom: 1px solid var(--line); }
 .term dt { color: var(--soft); }
 .term dd { margin: 0; text-align: right; font-weight: 550; }
-.schedule .lines-title { margin-bottom: .5rem; }
+.schedule .lines-title, .term-part .lines-title { margin-bottom: .5rem; }
 
 /* What the signed schedule still asks: what is next, then every step. */
 .due { margin: 1.25rem 0; }

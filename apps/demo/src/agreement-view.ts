@@ -178,7 +178,7 @@ export function agreementView(o: { currentTerm?: import("@yesdoc/core").CurrentT
           title: part.title ?? "Term",
           steps: current ? [
             { text: current.status, due: current.ends },
-            ...(current.noticeBy ? [{ text: "Last day to give notice", due: current.timeZone ? `${current.noticeBy} (${zoneSays(current.timeZone)})` : current.noticeBy }] : []),
+            ...(current.noticeBy ? [{ text: current.noticeEnds !== current.ends ? `Last day to give notice to end it ${current.noticeEnds}` : "Last day to give notice", due: current.timeZone ? `${current.noticeBy} (${zoneSays(current.timeZone)})` : current.noticeBy }] : []),
             ...(current.pending ? [{ text: current.pending.intent === "renew" ? `Renewal through ${current.pending.ends} requested` : "Early end requested" }] : []),
           ] : term
             ? [

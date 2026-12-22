@@ -10,7 +10,7 @@ export { room, type Room } from "./room.ts";
 export { hidden, whenSays } from "./when.ts";
 export { aimedAtAssistant, aimedText } from "./aimed.ts";
 export { hasUnseen, unhide } from "./unseen.ts";
-export { settleSchedule, stepSays, type SettledStep } from "./schedule.ts";
+export { byMonth, settleSchedule, stepSays, type Monthly, type SettledStep } from "./schedule.ts";
 export { addDays, addMonths, ladderSays, refundSays, settleLadder, settleTerm, termSays, type SettledRung, type SettledTerm } from "./terms.ts";
 export { dayIn, isTimeZone, zoneSays } from "./zones.ts";
 export { applyMoves, draftShape, MOVE_OPS, type DraftInput, type Move, type Place } from "./moves.ts";
