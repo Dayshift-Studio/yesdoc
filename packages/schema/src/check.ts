@@ -1,5 +1,6 @@
 import { hidden } from "./when.ts";
 import { hasUnseen } from "./unseen.ts";
+import { isTimeZone } from "./zones.ts";
 import type { Answers, Doc, Item, Part, Problem } from "./types.ts";
 
 /** A mobile number in international (E.164) form. */
@@ -320,7 +321,7 @@ function whenShape(w: Walk, o: Rec, at: string) {
  * valid. Each problem says where it is and what to change. */
 export function check(value: unknown): Problem[] {
   const w = new Walk();
-  const doc = w.rec(value, "", "A document", ["yesdoc", "id", "title", "from", "to", "date", "currency", "parts", "signers"], ["tax", "form", "cc", "expiresAt", "whoMaySign", "brand"]);
+  const doc = w.rec(value, "", "A document", ["yesdoc", "id", "title", "from", "to", "date", "currency", "parts", "signers"], ["tax", "form", "cc", "expiresAt", "timeZone", "whoMaySign", "brand"]);
   if (!doc) return w.problems;
   if (w.has(doc, "brand") && (typeof doc.brand !== "string" || !/^[0-9a-f]{64}$/.test(doc.brand)))
     w.say("brand", `"brand" is set by YesDoc from the sender's brand. Leave it out, or keep it as it was.`);
@@ -336,6 +337,8 @@ export function check(value: unknown): Problem[] {
     if (!iso || Number.isNaN(Date.parse(v as string)))
       w.say("expiresAt", `"expiresAt" must be an ISO timestamp with a timezone, such as 2026-12-10T17:00:00Z.`);
   }
+  if (w.has(doc, "timeZone") && !isTimeZone(doc.timeZone))
+    w.say("timeZone", `"timeZone" must name the time zone the business works in, such as "America/Edmonton" or "Europe/London".`);
   if (w.has(doc, "currency") && (typeof doc.currency !== "string" || !CURRENCY.test(doc.currency)))
     w.say("currency", `"currency" must be three capital letters, such as CAD or USD.`);
   if (w.has(doc, "tax")) {

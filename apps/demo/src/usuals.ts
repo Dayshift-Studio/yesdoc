@@ -336,7 +336,7 @@ export function learnUsuals(sent: Sent[], prefs: UsualPref[] = [], tweaks: Map<s
     entries.sort((a, b) => b.order.localeCompare(a.order) || b.n - a.n);
     const newestSent = kind[kind.length - 1]!.doc;
     const { parts, learned, datesLeft } = settle(entries, entries[entries.length - 1]!, newestSent.currency);
-    const input: DraftInput = { title: entries[0]!.title, from: structuredClone(newestSent.from), currency: newestSent.currency, ...(newestSent.tax ? { tax: structuredClone(newestSent.tax) } : {}), ...(newestSent.whoMaySign ? { whoMaySign: newestSent.whoMaySign } : {}), parts };
+    const input: DraftInput = { title: entries[0]!.title, from: structuredClone(newestSent.from), currency: newestSent.currency, ...(newestSent.tax ? { tax: structuredClone(newestSent.tax) } : {}), ...(newestSent.timeZone ? { timeZone: newestSent.timeZone } : {}), ...(newestSent.whoMaySign ? { whoMaySign: newestSent.whoMaySign } : {}), parts };
     if (newestSent.brand) (input as Rec).brand = newestSent.brand;
     // On a form: its pages stay as they are; where people sign is what most recent sends had.
     const recent = kind.slice(-WINDOW).reverse();

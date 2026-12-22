@@ -22,7 +22,7 @@ import { FORM_ACTIONS, FORM_PASS, formPasses } from "./form-actions.ts";
 import { inTurns } from "./in-turns.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { layoutFillText, isExpired, pendingSignerAsk, readyToSign, stillToSign, FORM_BYTES, changes, checkDoc, money, previewDoc, sayBuilt, spokenMoney, stepSays, ladderSays, refundSays, termSays, whenSays, LogConflict, YesdocError, PAYMENT_METHODS, type PaymentMethod, type BrandLook, type Answers, type Doc, type DocInput, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
+import { dayIn, layoutFillText, isExpired, pendingSignerAsk, readyToSign, stillToSign, FORM_BYTES, changes, checkDoc, money, previewDoc, sayBuilt, spokenMoney, stepSays, ladderSays, refundSays, termSays, whenSays, LogConflict, YesdocError, PAYMENT_METHODS, type PaymentMethod, type BrandLook, type Answers, type Doc, type DocInput, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
 
 import type { EnableSchedule, OfferSchedule, ScheduleRule } from "@yesdoc/core";
 import { OWNER } from "./accounts.ts";
@@ -652,7 +652,7 @@ function matchesEmails(expected: string[], supplied: unknown) {
 const PARTS = {
   schedule: "Payments or milestones. steps[] each have id, text, optional due ({date: YYYY-MM-DD}, {afterSigning: days} or {field: dateFieldId, days: offset}), and at most one of cents, percent (basis points, 3000 = 30%) or rest: true.",
   ladder: "Refund tiers. Optional from references a date field. rungs[] have id, before (days ahead, include 0), percent (100 = full refund).",
-  term: "Duration in months. Optional starts uses the same shape as due and defaults to signing. renews: true repeats the same period until notice. noticeDays specifies advance notice for nonrenewal or, on a fixed term, permission to end early. Only include agreed rights.",
+  term: "Duration in months. Optional starts uses the same shape as due and defaults to signing. renews: true repeats the same period until notice. noticeDays specifies advance notice for nonrenewal or, on a fixed term, permission to end early. Only include agreed rights. The last day runs to midnight in the document's timeZone, so set timeZone to where the business works, such as \"America/Edmonton\".",
   heading: "A title above the parts that follow.",
   text: "Words to read. Blank lines split paragraphs.",
   notice: "Words the sender is required to show, such as a cancellation right.",
@@ -867,7 +867,7 @@ export function createConnector(options: ConnectorOptions) {
   }
   const drafts = options.drafts ?? memoryDrafts();
   const liveUrl = (id: string) => `${publicUrl}/live/${id}`;
-  const today = () => now().toISOString().slice(0, 10);
+  const today = () => dayIn(now(), service.timeZone);
 
   const said = (text: string, structured?: Record<string, unknown>): ToolResult => ({ content: [{ type: "text", text }], ...(structured ? { structuredContent: structured } : {}) });
   const refused = (text: string, structured?: Record<string, unknown>): ToolResult => ({ ...said(text, structured), isError: true });

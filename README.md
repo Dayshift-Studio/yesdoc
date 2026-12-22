@@ -88,6 +88,7 @@ Local demo mode shows codes on screen and labels signatures as demonstrations. W
 | `YESDOC_SUPPORT_EMAIL` | Public contact address for support and policy questions. Use a monitored inbox. |
 | `YESDOC_HOME` | Where the seal key and `yesdoc.sqlite` live. Default `~/.yesdoc`. |
 | `YESDOC_SEALED_BY` | How signature pages name the install. |
+| `YESDOC_TIME_ZONE` | Where days are counted when an agreement names no `timeZone` of its own, so a due date or the last day to give notice runs to midnight there. Default `America/Edmonton`. |
 | `YESDOC_TIMESTAMP_URL` | An RFC 3161 time-stamping service (for example `http://ts.ssl.com`), so each seal carries a trusted time. If it can't be reached, the seal goes on without one. |
 | `YESDOC_OPEN_SEND=1` | Enable direct developer sends at `POST /api/send` without prior signup. Self-tests deliver immediately. Other sends require sender email confirmation. Delivery can create or reuse an account. See `/agents.md` on a running install. |
 | `YESDOC_TRUST_PROXY=1` | Behind one reverse proxy: take the signer's address from `X-Forwarded-For`. |

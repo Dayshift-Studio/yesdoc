@@ -10,6 +10,7 @@
 //   YESDOC_API_KEYS        <sha256 of key>=<account email>, comma separated: keys for POST /api/in-person
 //   YESDOC_HOME            where the seal key and the database live (default ~/.yesdoc)
 //   YESDOC_SEALED_BY       how signature pages name this install
+//   YESDOC_TIME_ZONE       where days are counted when an agreement names no time zone (default America/Edmonton)
 //   YESDOC_TRUST_PROXY=1   behind one reverse proxy: read the client address from X-Forwarded-For
 //   YESDOC_MAIL_FROM, YESDOC_SMTP_URL / YESDOC_RESEND_API_KEY   the mailer (see the README)
 //   YESDOC_OPEN_SEND=1     take a first send with no account at POST /api/send; the sender confirms it by email
@@ -24,6 +25,7 @@ import { join } from "node:path";
 import { codeSenderFromEnv, decideFromEnv, defaultHome, demoFromEnv, fileSealKey, mailerFromEnv, SigningService, SqliteStore } from "@yesdoc/core";
 
 import { apiKeysFrom, createApp } from "./src/app.ts";
+import { localZone } from "./src/bookkeeping.ts";
 import { cdpReader } from "./src/brand-read.ts";
 import { judgeFromEnv } from "./src/brand-judge.ts";
 import { sqliteAccounts } from "./src/accounts.ts";
@@ -64,7 +66,7 @@ const store = new SqliteStore(join(home, "yesdoc.sqlite"));
 const sealedBy = env.YESDOC_SEALED_BY?.trim() || `the yesdoc install at ${new URL(publicUrl).host}`;
 // YesDoc's plain read: kept in the same database, and named on the signature page of the revision both sides saw.
 const reads = sqlitePlainReads(store.db);
-const service: SigningService = new SigningService({ store, sealKey: fileSealKey({ dir: home }), sender, demo, sealedBy, verifyUrl: `${publicUrl}/check`, timestampUrl: env.YESDOC_TIMESTAMP_URL?.trim() || undefined, decide: decideFromEnv(env), plainRead: plainReadMark(reads, store, () => service) });
+const service: SigningService = new SigningService({ store, sealKey: fileSealKey({ dir: home }), sender, demo, sealedBy, verifyUrl: `${publicUrl}/check`, timestampUrl: env.YESDOC_TIMESTAMP_URL?.trim() || undefined, timeZone: env.YESDOC_TIME_ZONE?.trim() || localZone, decide: decideFromEnv(env), plainRead: plainReadMark(reads, store, () => service) });
 
 let businessKey = env.YESDOC_BUSINESS_KEY?.trim();
 if (businessKey && businessKey.length < 12) {

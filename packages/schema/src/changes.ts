@@ -5,6 +5,7 @@ import type { Doc, Item, Part } from "./types.ts";
 import { stepSays } from "./schedule.ts";
 import { ladderSays, termSays } from "./terms.ts";
 import { whenSays } from "./when.ts";
+import { zoneSays } from "./zones.ts";
 
 const capital = (text: string) => text.replace(/^"?(.)/, (m) => m.toUpperCase());
 
@@ -169,6 +170,7 @@ export function changes(before: Doc, after: Doc): Change[] {
   if (!same(before.signers, after.signers)) top("signers", "Who signs changed.");
   if (!same(before.cc ?? [], after.cc ?? [])) top("cc", "Who receives a copy changed.");
   if (before.expiresAt !== after.expiresAt) top("expiresAt", after.expiresAt ? `The signing deadline is now ${after.expiresAt}.` : "The signing deadline was removed.");
+  if (before.timeZone !== after.timeZone) top("timeZone", after.timeZone ? `Dates are now counted in ${zoneSays(after.timeZone)}.` : "The time zone for dates was removed.");
   if (before.form?.pdf !== after.form?.pdf) top("form", after.form ? (before.form ? "The form is a different file." : "It is now signed on an uploaded form.") : "It is no longer signed on an uploaded form.");
   else {
     if (!same(before.form?.places, after.form?.places)) top("form", "Where people sign on the form changed.");

@@ -101,7 +101,7 @@ import { createDesk, memoryDesk, markOf, nameOf, type AgentDesk } from "./desk.t
 import * as notesView from "./notes-view.ts";
 import { privacyPage, supportPage, termsPage, trustPage } from "./legal.ts";
 import { isPersonalPdf, LOCAL_PDF_BYTES, localPdfTransfer } from "./local-pdf.ts";
-import { termReviews } from "@yesdoc/core";
+import { dayIn, termReviews, zoneSays } from "@yesdoc/core";
 import { slotKey, slotTime, scheduleTitle, verifySchedule } from "./schedule-view.ts";
 import { requestProof, type RequestFields } from "./request-proof.ts";
 import { requestPanel, confirmRequest } from "./request-view.ts";
@@ -1013,7 +1013,7 @@ export function createApp(options: AppOptions) {
     return { ip: forwarded || req.socket.remoteAddress || undefined, userAgent: req.headers["user-agent"] };
   }
 
-  const today = () => now().toISOString().slice(0, 10);
+  const today = () => dayIn(now(), service.timeZone);
   const linkOf = (docId: string) => `${publicUrl}/d/${docId}`;
 
   const frozenOf = (docId: string, n: number) => service.version(docId, n);
@@ -2145,7 +2145,7 @@ export function createApp(options: AppOptions) {
     const render = (verify?: { challenge: string; to: string; demoCode?: string; error?: string }) =>
       show(ctx, verify?.error ? 400 : 200, { title: option.label, side: business ? "business" : "signer",
         body: html`<section class="card"><p>${doc.from.name} · ${doc.title}</p><h1>${option.label}</h1>
-          <p>${term.status} ${term.ends} · Acting as ${business ? doc.from.name : signer.name}</p>
+          <p>${term.status} ${term.ends}${term.timeZone ? ` (${zoneSays(term.timeZone)})` : ""} · Acting as ${business ? doc.from.name : signer.name}</p>
           <p><strong>${option.summary}</strong></p>
           <p>YesDoc records this for both sides and will try to email the other party. The signed PDF and payment schedule stay unchanged. Check any separate delivery requirements in your agreement.</p>
           <form method="post" action="${option.path}">
@@ -2668,7 +2668,7 @@ export function createApp(options: AppOptions) {
         ? {
             ...(business && due.steps.some(step => step.cents !== undefined) ? { paymentRevision: state.head.hash } : {}),
             ...(due.term && state.signed ? { term: {
-              status: due.term.status, ends: due.term.ends, noticeBy: due.term.noticeBy,
+              status: due.term.status, ends: due.term.ends, noticeBy: due.term.noticeBy, timeZone: due.term.timeZone,
               pending: due.term.pending?.summary,
               history: due.term.history.map(({ key, ...event }) => event),
               instructions: "Offer the relevant review URL. Only the person confirms in YesDoc. An ordinary question does not give notice. Read again after confirmation. Payments and signed PDFs stay unchanged.",

@@ -1,6 +1,8 @@
 // One question about a time. Decisions never sign a document, collect a
 // payment or mark a contractual obligation complete. The host authenticates
 // each caller before using these operations.
+import { isTimeZone } from "@yesdoc/schema";
+
 import { YesdocError } from "./errors.ts";
 import type { FrozenDoc } from "./parts.ts";
 import type { DocState } from "./service.ts";
@@ -53,16 +55,6 @@ function instant(text: string) {
   return new Date(text).toISOString();
 }
 
-function namedZone(zone: string) {
-  if (typeof zone !== "string" || zone.length > 80 || !/^(?:UTC|[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+)+)$/.test(zone)) return false;
-  try {
-    new Intl.DateTimeFormat("en", { timeZone: zone });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export function enableSchedule(state: DocState, input: EnableSchedule, now: Date, signed?: FrozenDoc): ScheduleRule {
   const { id, n, signerId, kind, reference } = input;
   if (!identifier(id) || typeof reference !== "string" || !/^[A-Za-z0-9#][A-Za-z0-9._#/-]{0,79}$/.test(reference) ||
@@ -93,7 +85,7 @@ function findRule(state: DocState, id: string) {
 
 export function offerSchedule(state: DocState, input: OfferSchedule, now: Date): ScheduleRule {
   const { id, eventId, timeZone } = input;
-  if (!identifier(eventId) || !namedZone(timeZone))
+  if (!identifier(eventId) || !isTimeZone(timeZone))
     throw new YesdocError("bad_schedule", "Give a short update ID and an IANA time zone such as America/Edmonton.");
   const start = instant(input.start);
   const end = instant(input.end);

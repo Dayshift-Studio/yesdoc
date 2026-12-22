@@ -10,7 +10,7 @@ import { fingerprint } from "./canonical.ts";
 import { linesFor, PickError, type Draft, type FrozenLine, type Party, type Picks, type Signer } from "./model.ts";
 
 export type { Answers, Change, CopyRecipient, Doc, Form, Part, Problem } from "@yesdoc/schema";
-export { changes, check, hidden, settleSchedule, stepSays, whenSays } from "@yesdoc/schema";
+export { changes, check, dayIn, hidden, settleSchedule, stepSays, whenSays, zoneSays } from "@yesdoc/schema";
 export type { SettledRung, SettledStep, SettledTerm } from "@yesdoc/schema";
 export { ladderSays, refundSays, settleLadder, settleTerm, termSays } from "@yesdoc/schema";
 export type { When } from "@yesdoc/schema";
@@ -53,6 +53,7 @@ export type FrozenDoc = {
   cc?: CopyRecipient[];
   /** Optional ISO-8601 timestamp after which the agreement expires. */
   expiresAt?: string;
+  timeZone?: string;
   /** The uploaded form this version is signed on, with who signs where. */
   form?: Form;
   /** Set when this version is a change order to a signed version: what it
@@ -212,6 +213,7 @@ function settle(doc: Doc, answers: Answers, n: number, payments: readonly StepPa
     signers: doc.signers,
     ...(doc.cc?.length ? { cc: doc.cc } : {}),
     ...(doc.expiresAt ? { expiresAt: doc.expiresAt } : {}),
+    ...(doc.timeZone ? { timeZone: doc.timeZone } : {}),
     ...(doc.form ? { form: doc.form } : {}),
     ...(doc.brand ? { brand: doc.brand } : {}),
   };

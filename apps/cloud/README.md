@@ -27,7 +27,7 @@ On Vercel:
 | `YESDOC_BUSINESS_KEY` | Installation owner login and server signing secret. At least 12 characters. Save the original in a password manager. Replacing it can invalidate sessions and existing links. |
 | `YESDOC_PDF_STORAGE` | Set to `files` for new PDFs in private Convex File Storage. Unset or `database` writes database rows. Both modes can read both formats. Follow the [storage rollout](../../docs/launch-checks.md#private-pdf-storage) first. |
 | `YESDOC_MAIL_FROM`, `YESDOC_RESEND_API_KEY` or `YESDOC_SMTP_URL` | Set the sender and one mail transport. If both transports are present, select `resend` or `smtp` with `YESDOC_MAIL`. |
-| `YESDOC_OPEN_SEND=1`, `YESDOC_ACCOUNTS=1`, `YESDOC_CONNECTOR_KEY`, `YESDOC_SEALED_BY`, `YESDOC_TRUST_PROXY=1` | As in the main README. Set `YESDOC_TRUST_PROXY=1` on Vercel. |
+| `YESDOC_OPEN_SEND=1`, `YESDOC_ACCOUNTS=1`, `YESDOC_CONNECTOR_KEY`, `YESDOC_SEALED_BY`, `YESDOC_TIME_ZONE`, `YESDOC_TRUST_PROXY=1` | As in the main README. Set `YESDOC_TRUST_PROXY=1` on Vercel. |
 
 ## Owner tools
 

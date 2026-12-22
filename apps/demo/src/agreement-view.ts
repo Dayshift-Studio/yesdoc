@@ -21,7 +21,7 @@ import { SENDER_SCRIPT, SENDER_STYLE } from "./sender-card.ts";
 import { REQUEST_SCRIPT, REQUEST_STYLE } from "./request-card.ts";
 import { CARD_ART, CARD_STYLE, LETTER_SCRIPT } from "./document-card.ts";
 
-import { money, refundSays, type Answers, type BrandLook, type Doc, type Problem, type ShownDoc } from "@yesdoc/core";
+import { money, refundSays, zoneSays, type Answers, type BrandLook, type Doc, type Problem, type ShownDoc } from "@yesdoc/core";
 
 
 /** What the page draws. Built by the server for one set of answers. */
@@ -178,7 +178,7 @@ export function agreementView(o: { currentTerm?: import("@yesdoc/core").CurrentT
           title: part.title ?? "Term",
           steps: current ? [
             { text: current.status, due: current.ends },
-            ...(current.noticeBy ? [{ text: "Last day to give notice", due: current.noticeBy }] : []),
+            ...(current.noticeBy ? [{ text: "Last day to give notice", due: current.timeZone ? `${current.noticeBy} (${zoneSays(current.timeZone)})` : current.noticeBy }] : []),
             ...(current.pending ? [{ text: current.pending.intent === "renew" ? `Renewal through ${current.pending.ends} requested` : "Early end requested" }] : []),
           ] : term
             ? [

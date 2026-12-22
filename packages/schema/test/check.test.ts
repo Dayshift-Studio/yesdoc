@@ -99,6 +99,7 @@ const refusedByBoth: [string, (doc: any) => void, RegExp][] = [
   ["a when on a price list", (d) => (d.parts[2].when = { line: "photos" }), /no key "when"/],
   ["who may sign, as anyone", (d) => (d.whoMaySign = "anyone"), /an agent can't sign for anyone/],
   ["an agent allowed to sign", (d) => (d.whoMaySign = "person_or_agent"), /an agent can't sign for anyone/],
+  ["a time zone that isn't a place", (d) => (d.timeZone = "Mountain time"), /"timeZone" must name the time zone/],
   ["an undo window for an agent's signature", (d) => (d.agentUndoHours = 24), /agentUndoHours/],
 ];
 
@@ -119,6 +120,7 @@ const refusedByChecker: [string, (doc: any) => void, RegExp][] = [
   ["a range upside down", (d) => (d.parts[2].items[3].qtyRange = { min: 6, max: 1 }), /Swap them/],
   ["two lines of a group on", (d) => (d.parts[2].items[2].on = true), /Only one line of a group/],
   ["a date that does not exist", (d) => (d.date = "2026-02-30"), /real date/],
+  ["a time zone nobody keeps", (d) => (d.timeZone = "America/Red_Deer"), /"timeZone" must name the time zone/],
   ["two signers with one id", (d) => d.signers.push({ id: "s1", name: "Lee Rivera", email: "lee@example.com" }), /Two signers/],
   ["a when on a line that isn't there", (d) => (d.parts[4].when = { line: "drone" }), /not a line above this part/],
   ["a when on a line below", (d) => (d.parts[0].when = { line: "photos" }), /not a line above this part/],

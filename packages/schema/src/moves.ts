@@ -27,12 +27,12 @@ export type Move =
   | { op: "remove"; id: string }
   /** Moves a part, or a line, step or option within its part. */
   | ({ op: "move"; id: string } & Place)
-  /** Sets fields of the document itself: title, from, to, date, currency, tax, signers. Null takes a field out. */
+  /** Sets fields of the document itself: title, from, to, date, currency, tax, signers, timeZone. Null takes a field out. */
   | { op: "set_doc"; fields: Record<string, unknown> };
 
 export const MOVE_OPS = ["add_part", "add_line", "set", "remove", "move", "set_doc"] as const;
 
-const DOC_FIELDS = new Set(["title", "from", "to", "date", "currency", "tax", "signers", "form"]);
+const DOC_FIELDS = new Set(["title", "from", "to", "date", "currency", "tax", "signers", "form", "timeZone"]);
 type Rec = Record<string, unknown>;
 const isRec = (value: unknown): value is Rec => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const idOf = (value: unknown) => (isRec(value) && typeof value.id === "string" ? value.id : undefined);

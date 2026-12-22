@@ -945,7 +945,7 @@ test("a written request can only alter visible terms, even when accepting a requ
   const cc = [{ email: "elsewhere@example.com" }];
   for (const change of [
     { cc }, { brand: "a".repeat(64) }, { whoMaySign: "person" as const },
-    { expiresAt: "2026-12-30T00:00:00Z" }, { form: { pdf: "b".repeat(64), places: [] } },
+    { expiresAt: "2026-12-30T00:00:00Z" }, { timeZone: "America/Toronto" }, { form: { pdf: "b".repeat(64), places: [] } },
   ]) {
     await assert.rejects(service.ask(docId, { ...ask, wanted: { ...wanted, ...change } }), fails("ask_parties"));
   }
