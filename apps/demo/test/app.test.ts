@@ -2741,6 +2741,85 @@ test("an agreement built live beside the chat: small moves, a page that redraws,
   assert.match(early.content[0].text, /signers/);
 });
 
+test("after signing, an old draft link opens the signed agreement instead of stale terms and Send it", async (t) => {
+  const { base, get: fetched, post, signIn, lastCode } = await start(t);
+  const get = async (path: string, as: "business" | "anyone" = "anyone") => {
+    const response = await fetched(path, as);
+    return { status: response.status, location: response.headers.get("location"), text: await response.text() };
+  };
+  let nextId = 0;
+  const tool = async (name: string, args: unknown = {}) => {
+    const response = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: (nextId += 1), method: "tools/call", params: { name, arguments: args } }) });
+    return ((await response.json()) as any).result;
+  };
+
+  const started = await tool("start_draft", {
+    fields: { title: "Cedar deck", from: { name: "Oak & Iron Builders" }, to: { name: "Sam Lee" }, currency: "CAD", signers: [{ id: "sam", name: "Sam Lee", email: "sam@example.com" }] },
+    moves: [{ op: "add_part", part: { kind: "lines", id: "price", items: [{ id: "deck", text: "Cedar deck, 12 by 16 feet", qty: 1, unitCents: 900000 }] } }],
+  });
+  assert.equal(started.isError, undefined, started.content?.[0]?.text);
+  const { draftId } = started.structuredContent;
+  const proposed = await tool("propose_document", { draftId, rev: started.structuredContent.rev });
+  assert.equal(proposed.isError, undefined, proposed.content[0].text);
+  await signIn();
+  const sent = await post(`/business/proposed/${proposed.structuredContent.proposalId}/send`, {}, "business");
+  const docId = /\/business\/d\/([\w-]{22})/.exec(sent.headers.get("location")!)![1]!;
+
+  // Sent, not yet signed: the draft link still stands, and the owner sees where it went.
+  const waiting = await get(`/live/${draftId}`, "business");
+  assert.equal(waiting.status, 200);
+  assert.match(waiting.text, /Cedar deck, 12 by 16 feet/);
+  assert.match(waiting.text, /Sent to .*See where it stands/s);
+  assert.equal((await get(`/live/${draftId}`)).status, 200);
+
+  const frozen = await post(`/d/${docId}/freeze`, { picked: "1", rev: "1" });
+  assert.equal(frozen.headers.get("location"), `/d/${docId}#sign`);
+  const coded = await post(`/d/${docId}/code`, { n: "1" });
+  const challenge = /\?c=([\w-]+)#sign$/.exec(coded.headers.get("location")!)![1]!;
+  const signed = await post(`/d/${docId}/sign`, { challenge, name: "Sam Lee", mark, agree: "1", code: lastCode() });
+  assert.equal(signed.headers.get("location"), `/d/${docId}?signed=1`);
+
+  // Signed: the old draft link is the signed agreement, for anyone who has it.
+  for (const path of [`/live/${draftId}`, `/live/${draftId}?framed=1`]) {
+    const gone = await fetched(path);
+    assert.equal(gone.status, 303, path);
+    assert.equal(gone.headers.get("location"), `/d/${docId}`, path);
+  }
+  const staleSend = await post(`/live/${draftId}/propose`, {});
+  assert.equal(staleSend.status, 303);
+  assert.equal(staleSend.headers.get("location"), `/d/${docId}`);
+  assert.equal(JSON.parse((await get(`/live/${draftId}/rev`)).text).signed, `/d/${docId}`);
+  const studio = await fetched(`/business/build/${draftId}`, "business");
+  assert.equal(studio.status, 303);
+  assert.equal(studio.headers.get("location"), `/business/d/${docId}`);
+
+  const agreement = await get(`/d/${docId}`);
+  assert.equal(agreement.status, 200);
+  assert.match(agreement.text, /Signed/);
+  assert.match(agreement.text, /Cedar deck, 12 by 16 feet/);
+  assert.doesNotMatch(agreement.text, /Send it/);
+  assert.doesNotMatch(agreement.text, /Live draft/);
+
+  // A change to that signed agreement is still a live draft of its own.
+  const change = await tool("start_draft", { documentId: docId });
+  assert.equal(change.isError, undefined, change.content?.[0]?.text);
+  const changeId = change.structuredContent.draftId as string;
+  const edited = await tool("edit_draft", { draftId: changeId, moves: [{ op: "set", id: "deck", fields: { unitCents: 950000 } }] });
+  assert.equal(edited.isError, undefined, edited.content?.[0]?.text);
+  const changeLive = await get(`/live/${changeId}`, "business");
+  assert.equal(changeLive.status, 200);
+  assert.match(changeLive.text, /Send it|Send the change/);
+  const changeProposed = await tool("propose_document", { draftId: changeId, rev: edited.structuredContent.rev });
+  assert.equal(changeProposed.isError, undefined, changeProposed.content?.[0]?.text);
+  assert.equal(changeProposed.structuredContent.kind, "change order");
+  await post(`/business/proposed/${changeProposed.structuredContent.proposalId}/send`, {}, "business");
+  // The signed version stands until the client signs the change: the change draft stays live.
+  const pending = await get(`/live/${changeId}`, "business");
+  assert.equal(pending.status, 200);
+  assert.match(pending.text, /Sent to .*See where it stands/s);
+  assert.equal((await get(`/live/${draftId}`)).location, `/d/${docId}`);
+});
+
 test("YesDoc's own chat builds the draft beside it, a tool call at a time, and the person proposes it", async (t) => {
   // A stand-in for the gateway: first it edits, then it answers in words.
   const asked: any[] = [];

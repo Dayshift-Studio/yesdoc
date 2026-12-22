@@ -42,6 +42,8 @@ if (start) {
       // Inside YesDoc's own chat the page is drawn without its chrome; keep it that way.
       if (new URLSearchParams(location.search).get("framed") === "1") query.set("framed", "1");
       const response = await fetch(`/live/${id}?${query}`, { headers: { Accept: "text/html" }, cache: "no-store" });
+      // After signing, the old draft link is the signed agreement: follow it instead of redrawing stale terms.
+      if (response.redirected) return location.reload();
       if (!response.ok) return;
       const next = new DOMParser().parseFromString(await response.text(), "text/html");
       const paper = next.querySelector("article.paper");
@@ -86,6 +88,7 @@ if (start) {
       const response = await fetch(`/live/${id}/rev?since=${rev}`, { cache: "no-store" });
       if (response.ok) {
         const got = await response.json();
+        if (typeof got.signed === "string") return location.assign(got.signed);
         const before = rev;
         if (got.rev !== rev) await redraw(true);
         // Straight back only when this page is up to date; a redraw that failed waits a second first.
