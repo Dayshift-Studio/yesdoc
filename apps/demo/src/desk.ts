@@ -164,7 +164,7 @@ const said = (text: string, structured?: Record<string, unknown>): ToolResult =>
 const refused = (text: string, structured?: Record<string, unknown>): ToolResult => ({ ...said(text, structured), isError: true });
 
 export const DESK_INSTRUCTIONS =
-  "Agreements sent TO your person come here too. Call inbox to see them, with the questions your person asked you from an agreement's page. Listing the inbox does not require opening agreements or saving anything. Use read_agreement to review a selected link. Only save notes or reply when requested, including in a routine the reader has set up. Use answer_question for a requested answer: one to three plain sentences, about the part it names, for your person (what it means for them, what to check). YesDoc may already have said what the agreement's words say (yesdocAlreadySaid); add what that leaves out rather than repeat it. Never say anything is agreed: only the agreement's own words bind. Your answers and notes appear beside the agreement on your person's page. When your person first connects, offer a routine if your app can schedule one: each morning, check the YesDoc inbox and leave notes on anything new.";
+  "Agreements sent TO your person come here too. Call inbox to see them, with the questions your person asked you from an agreement's page. Listing the inbox does not require opening agreements or saving anything. Use read_agreement to review a selected link. Only save notes or reply when requested, including in a routine the reader has set up. Use answer_question for a requested answer: one to three plain sentences, about the part it names, for your person (what it means for them, what to check). YesDoc may already have said what the agreement's words say (yesdocAlreadySaid); add what that leaves out rather than repeat it. Never say anything is agreed: only the agreement's own words bind. Your answers appear under Private questions on the agreement page. Notes appear beside the relevant parts. When your person first connects, offer a routine if your app can schedule one: each morning, check the YesDoc inbox and leave notes on anything new.";
 
 export function createDesk(options: DeskOptions) {
   const { store, service, notes } = options;
@@ -210,7 +210,7 @@ export function createDesk(options: DeskOptions) {
     if (!email || !signerOf(doc, email)) return { problem: "Only the person this was sent to can ask their AI about it here." };
     if (!(await options.grants?.(account!))?.length) return { problem: "Reconnect your AI before leaving a question." };
     const q = unhide(text).replace(/\s+/g, " ").trim();
-    if (!q) return { problem: "Write what you'd like to ask." };
+    if (!/[\p{L}\p{N}]/u.test(q)) return { problem: "Write your question in words." };
     if (q.length > MAX_QUESTION) return { problem: `Keep it under ${MAX_QUESTION} characters.` };
     const about = at && anchorsOf(doc).some((anchor) => anchor.id === at) ? at : undefined;
     const id = randomBytes(8).toString("base64url");
@@ -235,7 +235,7 @@ export function createDesk(options: DeskOptions) {
     {
       name: "answer_question",
       title: "Answer your person's question",
-      description: `Answers a question your person asked you from an agreement's page (from inbox). One to three plain sentences, up to ${MAX_ANSWER} characters, about the part it names. It appears beside that part on their page. Read the agreement first if you haven't. You are not their lawyer: where real money or rights are at stake, say a professional should look.`,
+      description: `Answers a question your person asked you from an agreement's page (from inbox). One to three plain sentences, up to ${MAX_ANSWER} characters, about the part it names. It appears under Private questions on the agreement page. Read the agreement first if you haven't. You are not their lawyer: where real money or rights are at stake, say a professional should look.`,
       inputSchema: {
         type: "object",
         properties: { id: { type: "string", description: "The question's id, from inbox." }, answer: { type: "string", description: "Plain text." } },

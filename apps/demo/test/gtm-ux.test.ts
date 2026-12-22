@@ -304,7 +304,7 @@ test("UX polish: ETag 304 on static assets, local-time on /record, singular unit
   assert.match(recordHtml, /← UX check quote/);
 
   const liveHtml = await (await fetch(`${base}/d/${docId}`)).text();
-  assert.match(liveHtml, /1 hour at \$150\.00 each/);
+  assert.match(liveHtml, /1 hour × \$150\.00/);
 
   // Freeze, request a code, check the sign pad hint, sign with strokes, and verify SVG signature + numbered steps.
   const froze = await fetch(`${base}/d/${docId}/freeze`, {
@@ -1230,7 +1230,8 @@ test("realtor deal lifecycle: visual Form Studio revise & change orders, recent 
   assert.equal(freezeRes.headers.get("location"), `/d/${sent.docId}?as=s2#sign`);
 
   const signAsJo = await (await fetch(`${base}/d/${sent.docId}?as=s2`)).text();
-  assert.match(signAsJo, /To sign as <strong>Jo Olson<\/strong>/);
+  assert.match(signAsJo, /Jo Olson · <strong>j•••@example\.com<\/strong>/);
+  assert.match(signAsJo, /name="signer" value="s2"/);
   assert.match(signAsJo, /Not Jo Olson\? Choose another signer/);
 
   // Jo signs; dashboard shows "In-progress PDF" download, and revisiting ?as=s2 notes Jo already signed.
@@ -1268,7 +1269,8 @@ test("realtor deal lifecycle: visual Form Studio revise & change orders, recent 
   assert.ok(joAgain.includes(`href="/d/${sent.docId}#sign"`));
   assert.doesNotMatch(joAgain, /Send me a code|id="sign-form"|Request a change|Send verification code/);
   const asPat = await (await fetch(`${base}/d/${sent.docId}?as=s1`)).text();
-  assert.match(asPat, /To sign as <strong>Pat Olson<\/strong>/);
+  assert.match(asPat, /Pat Olson · <strong>p•••@example\.com<\/strong>/);
+  assert.match(asPat, /name="signer" value="s1"/);
   assert.match(asPat, /Send me a code/);
   assert.match(asPat, /data-places=/);
 

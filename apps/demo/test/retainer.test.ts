@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { obligations, type Doc, type StepPayment } from "@yesdoc/core";
-import { retainerOverview } from "../src/retainer.ts";
+import { retainerOverview, retainerSnapshot } from "../src/retainer.ts";
 
 function payments(today = "2027-01-01", receipts: StepPayment[] = []) {
   const doc: Doc = {
@@ -28,6 +28,10 @@ const received = { at: "2026-11-01T10:30:00Z", p: 1, step: "nov", kind: "payment
 test("the monthly overview uses only signed dates and existing balances across a year boundary", () => {
   const due = payments("2027-01-01", [received, { ...received, p: 2, step: "dec", amountCents: 12500 }]);
   const before = structuredClone(due);
+  const plan = retainerSnapshot(due, 200000)!;
+  assert.equal(plan.paid, 62500);
+  assert.equal(plan.next?.date, "2026-12-01");
+  assert.equal(plan.next?.leftCents, 37500);
   const result = retainerOverview(due, "CAD")!.text;
   assert.match(result, /Monthly payments.*\$500\.00 CAD/);
   const rows = [...result.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/g)].map(m => m[1]!.replace(/<[^>]+>/g, " "));
@@ -75,4 +79,18 @@ test("holding money in trust and refunding part never imply the remaining balanc
   const refunded = overview([trust, { ...trust, p: 2, kind: "refund", amountCents: 10000 }]);
   assert.match(refunded, /Nov 2026<\/time><span>Overdue<\/span><span>\$100\.00 left/);
   assert.doesNotMatch(refunded, /Paid|Held in trust|Fictional Trust/);
+});
+
+test("a final extra counts toward the signed total, but ambiguous balances keep the full ledger", () => {
+  const due = payments();
+  const steps = due.steps.filter(s => s.cents !== undefined);
+  steps.at(-1)!.cents = steps.at(-1)!.leftCents = 80000;
+  assert.equal(retainerSnapshot(due, 230000)?.paid, 0);
+  assert.equal(retainerSnapshot(due, 200000), undefined);
+  assert.equal(retainerSnapshot({ steps }, 230000), undefined);
+  assert.equal(retainerSnapshot({ ...due, owedBackCents: 1 }, 230000), undefined);
+  for (const change of [{ heldCents: 1 }, { refundedCents: 1 }, { leftCents: 50001 }, { leftCents: -1 }]) {
+    const altered = [{ ...steps[0]!, ...change }, ...steps.slice(1)];
+    assert.equal(retainerSnapshot({ ...due, steps: altered }, 230000), undefined);
+  }
 });

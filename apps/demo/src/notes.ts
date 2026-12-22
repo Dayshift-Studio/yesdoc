@@ -28,7 +28,8 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
-import { actAs, actor, answersOf, sayWhere, changes, consent, freezeDoc, maskEmail, maskSigner, nextSays, PickError, previewDoc, stillToSign, YesdocError, type Answers, type BrandLook, type Doc, type DocState, type FrozenDoc, type Problem, type SigningService } from "@yesdoc/core";
+import { retainerSnapshot } from "./retainer.ts";
+import { termReviews, money, actAs, actor, answersOf, sayWhere, changes, consent, freezeDoc, maskEmail, maskSigner, nextSays, PickError, previewDoc, stillToSign, YesdocError, type Answers, type BrandLook, type Doc, type DocState, type FrozenDoc, type Problem, type SigningService } from "@yesdoc/core";
 import { aimedAtAssistant, room, unhide } from "@yesdoc/schema";
 
 export { aimedAtAssistant };
@@ -575,8 +576,30 @@ export function createReaderNotes(options: ReaderNotesOptions) {
     for (const note of noted?.notes ?? [])
       if (!note.stale) (at[note.at] ??= []).push({ flag: note.flag, note: note.note, n: note.n, ...(note.phrase ? { phrase: note.phrase } : {}), ...(note.ask ? { ask: note.ask } : {}) });
     const page = noted?.left && key ? linkOf(docId, key) : undefined;
+    // Use one signed version for the PDF, balances, dates and review links.
+    const due = signed ? (await service.signedTerms(state))?.due : undefined;
+    const plan = frozen && !frozen.form && !frozen.change ? retainerSnapshot(due, frozen.totalCents) : undefined;
+    const next = due?.next ? nextSays(due.next, doc.currency) : undefined;
+    const receipt: AgreementView["receipt"] = signed && frozen ? {
+      date: signed.at.slice(0, 10),
+      currency: frozen.currency,
+      ...(plan ? {
+        paid: money(plan.paid, frozen.currency), total: money(plan.total, frozen.currency),
+        progress: plan.paid / plan.total,
+        ...(plan.next ? { payment: { amount: money(plan.next.leftCents!, frozen.currency), date: plan.next.date!, status: plan.next.status } } : {}),
+      } : next ? { next } : {}),
+      ...(due?.term ? { term: {
+        ends: due.term.ends, status: due.term.status, noticeBy: due.term.noticeBy,
+        passed: !!due.term.noticeBy && due.term.noticeBy < due.term.today,
+        notice: due.term.history.findLast(event => event.action === "notice")?.at.slice(0, 10),
+        pending: due.term.pending?.summary,
+        actions: termReviews(docId, signed.n, due.term, side === "sender" ? "sender" : "signer")
+          .map(({ label, path }) => ({ label, url: publicUrl + path })),
+      } } : {}),
+    } : undefined;
     return agreementView({
-      currentTerm: signed ? (await service.signedTerms(state))?.due?.term : undefined,
+      currentTerm: due?.term,
+      receipt,
       doc,
       shown: view.shown,
       ...(side === "reader" ? { review: {
@@ -600,10 +623,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
         return look ? { look } : {};
       })()),
       ...(state.change && completed ? { previousPdf: completed } : {}),
-      ...(signed && completed ? { pdfUrl: completed.url, closed: `This agreement is signed. ${await (async () => {
-        const next = (await service.obligations(docId))?.next;
-        return next ? `Next: ${nextSays(next, doc.currency)} ` : "";
-      })()}Open the page to see what was signed and where it stands.` } : {}),
+      ...(signed && completed ? { pdfUrl: completed.url, closed: `This agreement is signed.${next ? ` Next: ${next}` : ""}` } : {}),
     });
   }
 

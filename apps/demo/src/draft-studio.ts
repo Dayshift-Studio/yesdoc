@@ -15,8 +15,21 @@ export const DRAFT_STYLE = String.raw`
 .studio button:disabled:not(.touch) { cursor: default; opacity: .6; }
 .studio[aria-busy=true] { cursor: progress; }
 .studio .head { border: 0; margin: 0; padding: 0; }
-.studio { scroll-padding-top: 48px; }
-.studio .fold { position: sticky; top: calc(-1 * clamp(14px, 4vw, 22px)); z-index: 1; background: var(--color-background-primary, light-dark(#fff, #1c1c1c)); display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--quiet); font-size: 12px; }
+/* Keep the controls clear of the edge, including halfway through a long draft. */
+#root.studio:not(.compact) {
+  --inset: clamp(14px, 4vw, 22px);
+  padding-block: 0;
+  scroll-padding-block: 48px 96px;
+  overflow-anchor: none;
+}
+#root.studio:not(.compact) > .actions:not(:empty) {
+  position: sticky; bottom: 0; z-index: 2;
+  margin-inline: calc(-1 * var(--inset));
+  border-top: 1px solid var(--line); padding: 14px var(--inset);
+  background: var(--surface);
+}
+#root.studio:not(.compact) > .actions:empty { margin-top: 16px; }
+.studio .fold { position: sticky; top: 0; z-index: 1; background: var(--color-background-primary, light-dark(#fff, #1c1c1c)); display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--quiet); font-size: 12px; }
 .studio .fold .plain { color: var(--accent); padding: 0 4px; }
 .studio .tabs { display: flex; border-bottom: 1px solid var(--line); gap: 20px; margin: 10px 0 12px; }
 .studio .tabs button, .studio .plain { background: transparent; color: var(--quiet); padding: 5px 0; border-radius: 0; }
@@ -461,6 +474,15 @@ export const DRAFT_SCRIPT = String.raw`
       var p = data.preview;
       if (!canEdit(p) || p.draft.id !== saved.draft.id || p.draft.rev <= saved.draft.rev) return true;
       if (moves.length || editing || trial) { conflict(); return true; }
+      // Accept a newer revision without remounting an open editor as a compact card.
+      if (!collapsed) {
+        var offset = root.scrollTop;
+        saved = current = p;
+        stale = false;
+        paint();
+        root.scrollTop = offset;
+        return true;
+      }
       return false;
     }
     return { paint: paint, keep: keep };

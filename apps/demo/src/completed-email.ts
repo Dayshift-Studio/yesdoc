@@ -7,6 +7,7 @@
  */
 import { money, type FrozenDoc, type Obligation, type Obligations } from "@yesdoc/core";
 
+import { retainerSnapshot } from "./retainer.ts";
 import type { Letter } from "./email.ts";
 import { isPersonalPdf } from "./local-pdf.ts";
 
@@ -129,6 +130,35 @@ export function completedLetter(input: CompletedInput): Letter {
       button: { label: "View your signed PDF", href: input.link },
       note: "Keep this link private. Anyone with it can view the signed PDF.",
       after: [{ before: "Check the attached PDF at ", link: { label: input.check.replace(/^https?:\/\//, ""), href: input.check }, after: "." }],
+    };
+  }
+
+  const plan = !frozen.change && !frozen.form && side !== "copy" ? retainerSnapshot(due, frozen.totalCents) : undefined;
+  if (plan) {
+    const { term, next } = plan;
+    const date = (iso: string) => dayOf(`${iso}T00:00:00Z`);
+    const rows = [];
+    if (next) rows.push({ label: next.status === "overdue" ? "Overdue" : next.status === "today" ? "Due today" : "Next payment", value: `${money(next.leftCents!, frozen.currency)} · ${date(next.date!)}` });
+    if (term.noticeBy) rows.push({ label: "Notice deadline", value: date(term.noticeBy) });
+    rows.push({ label: term.status === "Renews" ? "Auto-renews after" : term.status, value: date(term.ends) });
+    return {
+      preview: `${both(names)} signed · PDF attached`,
+      lead: ["Your signed PDF is attached."],
+      card: {
+        kicker: last ? `Signed ${dayOf(last)}` : "Signed",
+        title,
+        ...(side === "sender" ? {} : { from: business }),
+        signed: `Signed by ${both(names)}`,
+        total: `${money(frozen.totalCents, frozen.currency)} ${frozen.currency}`,
+        rows,
+      },
+      senderCopy: side === "sender",
+      button: { label: "View signed agreement", href: input.link },
+      note: "Keep this link private. It shows the latest payments and changes.",
+      after: [
+        { link: { label: "Verify PDF", href: input.check } },
+        ...(input.repliesReach ? [{ before: `Reply to reach ${input.repliesReach}.` }] : []),
+      ],
     };
   }
 
