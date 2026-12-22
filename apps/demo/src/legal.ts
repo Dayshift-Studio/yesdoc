@@ -214,7 +214,7 @@ export function supportPage(facts: SiteFacts, contact: Contact): string {
       <h2>Privacy and access</h2>
       <details>
         <summary>A link went to the wrong person or I don’t recognize a signature</summary>
-        <p>If you sent it and not everyone has signed, open it in your account and choose <strong>Withdraw agreement</strong>. The link stops showing it and nobody can sign it. Changing the address alone leaves the old link active. Nothing can recall a copy someone already downloaded.</p>
+        <p>If you sent it, stop reminders, retries and further sharing. If not everyone has signed, open it in your account and choose <strong>Withdraw agreement</strong>. The link stops showing it and nobody can sign it. Changing the address alone leaves the old link active. Nothing can recall a copy someone already downloaded.</p>
         <p>Anyone with the link can read the agreement. If you received it by mistake, don’t sign, download or forward it. Contact the sender through a known channel.</p>
         <p>In either case, <a href="#contact">notify support</a> right away. Tell us whether you sent or received the agreement, what happened and roughly when. Leave the link, codes and documents out of the message.</p>
       </details>

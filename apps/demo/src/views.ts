@@ -1449,7 +1449,7 @@ export function businessDoc(options: {
             <summary>Withdraw agreement</summary>
             <form method="post" action="/business/d/${id}/withdraw">
               <input type="hidden" name="head" value="${state.head.hash}">
-              <p class="hint">The link stops showing the agreement and nobody can sign it.${signedSoFar.length ? ` ${signedSoFar.join(" and ")} already signed, and that signature won’t complete anything.` : ""} This can’t be undone.${options.mails ? ` ${draft.signers.length > 1 ? "Signers who were invited are" : `${signers} is`} emailed.` : ""}</p>
+              <p class="hint">The link stops showing the agreement and nobody can sign it.${signedSoFar.length ? ` ${signedSoFar.join(" and ")} already signed, but the agreement won’t be completed.` : ""} This can’t be undone.${options.mails ? ` ${draft.signers.length > 1 ? "Signers who were invited are" : `${signers} is`} emailed.` : ""}</p>
               <label class="field"><span>Reason, shown to ${draft.signers.length > 1 ? "the signers" : signers} (optional)</span><input name="note" maxlength="500" value="${options.withdrawing?.note ?? ""}"></label>
               <button class="quiet">Withdraw agreement</button>
             </form>

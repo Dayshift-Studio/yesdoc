@@ -2427,7 +2427,7 @@ export function createApp(options: AppOptions) {
           subject: oneLine(`${from} withdrew ${title}`),
           ...(await letter(doc.brand, from, {
             preview: "It can no longer be signed.",
-            lead: [`Hello ${oneLine(signer.name)},`, `${from} withdrew this agreement before everyone signed. ${signed.has(signer.id) ? "Your signature doesn’t complete it, and there is" : "It can no longer be signed, and there is"} nothing for you to do.`],
+            lead: [`Hello ${oneLine(signer.name)},`, `${from} withdrew this agreement before everyone signed. ${signed.has(signer.id) ? "You had signed, but it was never completed, so there is" : "It can no longer be signed, and there is"} nothing for you to do.`],
             ...(reason ? { quote: reason } : {}),
             card: { title },
             foot: "Sent with YesDoc.",
@@ -5219,7 +5219,7 @@ export function createApp(options: AppOptions) {
       const { doc, state } = await service.doc(m[1]!);
       if (state.withdrawn && !(m[2] && method === "GET" && ctx.account && await sentBy(ctx.account, m[1]!))) {
         if (m[2]?.endsWith(".json")) return send(ctx, 410, "application/json; charset=utf-8", JSON.stringify({ status: "withdrawn", at: state.withdrawn.at }), { "Cache-Control": "no-store" });
-        return show(ctx, 410, { title: "Agreement withdrawn", side: "signer", brand: await brandFor(doc), body: views.withdrawnPage(doc, state.withdrawn) });
+        return show(ctx, 410, { title: "Agreement withdrawn", side: "signer", scripts: ["/static/local-time.js"], brand: await brandFor(doc), body: views.withdrawnPage(doc, state.withdrawn) });
       }
     }
 
