@@ -338,6 +338,11 @@ export function createOAuth(options: { store: OAuthStore; accounts?: Accounts; p
       return bearer ? (await store.access(hashOf(bearer), iso()))?.account : undefined;
     },
 
+    /** The approval an access token came from, if the token holds. */
+    async grantFor(bearer: string): Promise<string | undefined> {
+      return bearer ? (await store.access(hashOf(bearer), iso()))?.grant : undefined;
+    },
+
     /** The name the assistant holding this token registered with, if the token holds. */
     async clientNameFor(bearer: string): Promise<string | undefined> {
       const token = bearer ? await store.access(hashOf(bearer), iso()) : undefined;

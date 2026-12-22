@@ -30,6 +30,7 @@ import type { Draft, Drafts } from "@yesdoc/demo/src/drafts.ts";
 import type { UsualPref, UsualPrefs } from "@yesdoc/demo/src/usuals.ts";
 import type { Screen, Screens } from "@yesdoc/demo/src/screens.ts";
 import type { AgentDesk, DeskAsk } from "@yesdoc/demo/src/desk.ts";
+import type { EventSub, EventSubs } from "@yesdoc/demo/src/events.ts";
 import type { BrandChoice, Brands } from "@yesdoc/demo/src/brands.ts";
 import type { NoteSet, ReaderNotes } from "@yesdoc/demo/src/notes.ts";
 import type { PlainRead, PlainReads } from "@yesdoc/demo/src/plain-read.ts";
@@ -428,6 +429,16 @@ export class ConvexStore implements Store {
       useRefresh: async (hash, now) => (await this.tell<OAuthToken | null>("useOAuthRefresh", { hash, now })) ?? undefined,
       grants: (account, now) => this.ask<OAuthGrant[]>("listOAuthGrants", { account, now }),
       endGrant: async (account, grant) => void (await this.tell("endOAuthGrant", { account, grant })),
+    };
+  }
+
+  /** Assistants that asked to be woken. Convex posts to them itself (convex/events.ts). */
+  eventSubs(): EventSubs {
+    return {
+      get: async (id) => (await this.ask<EventSub | null>("getEventSub", { id })) ?? undefined,
+      keep: (sub, now, most) => this.tell<boolean>("keepEventSub", { sub, now, most }),
+      drop: async (owner, id) => void (await this.tell("dropEventSub", { owner, id })),
+      check: (owner, at, since, most) => this.tell<boolean>("checkEventSub", { owner, at, since, most }),
     };
   }
 

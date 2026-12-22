@@ -21,6 +21,8 @@ test("connecting an assistant offers a private review of this agreement before a
     assert.match(page, /refresh YesDoc/i);
   }
   const generic = connectPage(options).text;
+  assert.doesNotMatch(generic, /as it happens/);
+  assert.match(connectPage({ ...options, events: true }).text, /Ask it to alert you when a client gives notice/);
   assert.match(generic, /paste your agreement link/i);
   assert.ok(!generic.includes(publicUrl + "/d/"));
 });

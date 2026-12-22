@@ -12,6 +12,8 @@ On the Convex deployment: `YESDOC_STORE_KEY` (24 characters or more). Convex fun
 
 Optional on Convex, [sender webhooks](../../docs/sender-webhooks.md) can wake a private Grok Bot routine when a request arrives. Delivery stays off until an operator configures `YESDOC_WEBHOOKS`.
 
+With accounts on, an assistant that supports MCP Events, such as ChatGPT, can subscribe itself. See [assistants that subscribe](../../docs/sender-webhooks.md#assistants-that-subscribe). Deploy the Convex functions before the web build. Set `YESDOC_EVENTS=off` on Vercel to refuse new subscriptions and on Convex to stop sending to existing ones.
+
 On Vercel:
 
 | Setting | What it is |

@@ -1,16 +1,22 @@
-// Only deployment operators can configure outbound destinations. The model,
-// readers and account data never supply an address, token or routing rule.
+// Wakes a sender's AI when something happens to an agreement they sent. Two
+// kinds of destination: routes a deployment operator set, and callbacks an
+// assistant asked for over MCP Events. A callback answered a signed challenge
+// first (demo/src/events.ts), belongs to one account and one approval, and is
+// posted to by events.ts, which connects to public addresses only. Neither is
+// ever told a link, a name, a price or anything a client wrote.
 import {
   internalActionGeneric, internalMutationGeneric, makeFunctionReference,
-  type DataModelFromSchemaDefinition, type GenericMutationCtx, type MutationBuilder,
+  type DataModelFromSchemaDefinition, type GenericMutationCtx, type GenericQueryCtx, type MutationBuilder,
 } from "convex/server";
 import { v } from "convex/values";
+import { kindCarrying } from "../../demo/src/event-kinds.ts";
 import type schema from "./schema.ts";
 
 type Model = DataModelFromSchemaDefinition<typeof schema>;
 const mutation = internalMutationGeneric as MutationBuilder<Model, "internal">;
 const delivery = v.id("hookDeliveries");
 const send = makeFunctionReference<"action">("hooks:deliver");
+const wake = makeFunctionReference<"action">("events:deliver");
 const claim = makeFunctionReference<"mutation">("hooks:begin");
 const complete = makeFunctionReference<"mutation">("hooks:finish");
 const expire = makeFunctionReference<"mutation">("hooks:forget");
@@ -60,23 +66,53 @@ export function routes(raw = process.env.YESDOC_WEBHOOKS): Route[] {
   }
 }
 
+/** A delivery to an assistant's callback names its subscription where an operator's names its route. */
+const SUB = "sub:";
+const sending = (route: string) => (route.startsWith(SUB) ? wake : send);
+const waking = () => process.env.YESDOC_EVENTS !== "off";
+
+// A token keeps its guest ID even after confirmation. Resolve the same owners
+// for viewing and revoking, inside the same transaction as the token lookup.
+export async function grantOwners(ctx: GenericQueryCtx<Model>, account: string) {
+  const self = await ctx.db.query("hostAccounts").withIndex("by_account", (q) => q.eq("id", account)).unique();
+  if (self?.mergedInto) return [];
+  const guests = await ctx.db.query("hostAccounts").withIndex("by_merged_into", (q) => q.eq("mergedInto", account)).collect();
+  return [account, ...guests.filter(row => row.email.startsWith("guest:")).map(row => row.id)];
+}
+
+type Job = { route: string; owner: string; event: string };
+/** The subscription a delivery is for, while it runs and its assistant is still connected. */
+async function subOf(ctx: GenericMutationCtx<Model>, job: Job) {
+  if (!waking() || !job.route.startsWith(SUB)) return;
+  const sub = await ctx.db.query("hostEventSubs").withIndex("by_sub", q => q.eq("id", job.route.slice(SUB.length))).unique();
+  if (!sub || sub.owner !== job.owner || Date.parse(sub.expiresAt) <= Date.now()) return;
+  for (const account of await grantOwners(ctx, sub.owner)) {
+    const tokens = await ctx.db.query("hostOAuthTokens").withIndex("by_account", q => q.eq("account", account).eq("grant", sub.grant)).collect();
+    if (tokens.some(token => Date.parse(token.expiresAt) > Date.now())) return sub;
+  }
+}
+
 // The outbox and first scheduled attempt commit with the log entry. Log
 // conflicts, failed signatures and idempotent replays never schedule a send.
 export async function enqueue(ctx: GenericMutationCtx<Model>, line: { docId: string; kind: string; data: string; at: string }) {
-  if (!process.env.YESDOC_WEBHOOKS) return;
   const event = eventFor(line.kind, line.data);
   if (!event) return;
-  const targets = routes().filter(r => r.events.includes(event));
-  if (!targets.length) return;
+  const kind = waking() ? kindCarrying(event) : undefined;
+  const set = routes().filter(r => r.events.includes(event));
+  if (!kind && !set.length) return;
   const doc = await ctx.db.query("hostDocs").withIndex("by_doc", q => q.eq("docId", line.docId)).unique();
   if (!doc) return;
-  for (const target of targets) {
-    if (target.owner !== doc.owner) continue;
+  const asked = kind ? await ctx.db.query("hostEventSubs").withIndex("by_owner", q => q.eq("owner", doc.owner)).collect() : [];
+  const targets = [
+    ...set.filter(r => r.owner === doc.owner).map(r => r.id),
+    ...asked.filter(s => s.name === kind && (!s.docId || s.docId === line.docId) && Date.parse(s.expiresAt) > Date.now()).map(s => SUB + s.id),
+  ];
+  for (const route of targets) {
     const id = await ctx.db.insert("hookDeliveries", {
-      owner: doc.owner, docId: line.docId, route: target.id, event, at: line.at, attempt: 0, state: "queued",
+      owner: doc.owner, docId: line.docId, route, event, at: line.at, attempt: 0, state: "queued",
       ...(line.kind === "asked" || line.kind === "ask.withdrawn" ? { ask: JSON.parse(line.data).r } : {}),
     });
-    await ctx.scheduler.runAfter(0, send, { id, attempt: 1 });
+    await ctx.scheduler.runAfter(0, sending(route), { id, attempt: 1 });
     await ctx.scheduler.runAfter(lifetime, expire, { id });
   }
 }
@@ -86,6 +122,15 @@ export const forget = mutation({
   handler: async (ctx, { id }) => { await ctx.db.delete(id); },
 });
 
+/** An assistant that never renewed. */
+export const lapse = mutation({
+  args: { id: v.id("hostEventSubs") },
+  handler: async (ctx, { id }) => {
+    const sub = await ctx.db.get(id);
+    if (sub && Date.parse(sub.expiresAt) <= Date.now()) await ctx.db.delete(id);
+  },
+});
+
 export const begin = mutation({
   args: { id: delivery, attempt: v.number() },
   handler: async (ctx, { id, attempt }) => {
@@ -93,17 +138,19 @@ export const begin = mutation({
     if (!job || job.attempt + 1 !== attempt || !["queued", "sending", "retry"].includes(job.state)) return null;
     const doc = await ctx.db.query("hostDocs").withIndex("by_doc", q => q.eq("docId", job.docId)).unique();
     const account = await ctx.db.query("hostAccounts").withIndex("by_account", q => q.eq("id", job.owner)).unique();
+    const sub = await subOf(ctx, job);
     if (attempt > delays.length + 1 || !doc || doc.owner !== job.owner || !account || account.mergedInto ||
         account.email.startsWith("guest:") || Date.now() - job._creationTime >= lifetime ||
-        !routes().some(r => r.id === job.route && r.owner === job.owner && r.events.includes(job.event))) {
+        !(sub || routes().some(r => r.id === job.route && r.owner === job.owner && r.events.includes(job.event)))) {
       await ctx.db.patch(id, { state: "stopped" });
       return null;
     }
     // Reserve recovery before issuing HTTP, so a worker that dies after
     // claiming the job cannot strand it. Acknowledged jobs ignore this wake.
     await ctx.db.patch(id, { state: "sending", attempt });
-    await ctx.scheduler.runAfter(delays[attempt - 1] ?? 60_000, send, { id, attempt: attempt + 1 });
-    return { route: job.route, owner: job.owner, event: job.event, at: job.at, ...(job.ask ? { ask: job.ask } : {}) };
+    await ctx.scheduler.runAfter(delays[attempt - 1] ?? 60_000, sending(job.route), { id, attempt: attempt + 1 });
+    return { route: job.route, owner: job.owner, event: job.event, at: job.at, ...(job.ask ? { ask: job.ask } : {}),
+      ...(sub ? { to: { url: sub.url, secret: sub.secret, sub: sub.id }, name: sub.name } : {}) };
   },
 });
 
@@ -115,6 +162,9 @@ export const finish = mutation({
     const transient = !status || status === 408 || status === 429 || status >= 500;
     const state = status >= 200 && status < 300 ? "accepted" : transient && attempt <= delays.length ? "retry" : "failed";
     await ctx.db.patch(id, { state, status });
+    // The assistant's side is gone for good.
+    const sub = status === 410 && await subOf(ctx, job);
+    if (sub) await ctx.db.delete(sub._id);
   },
 });
 

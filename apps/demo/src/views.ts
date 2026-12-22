@@ -634,7 +634,7 @@ export function message(title: string, text: string, back?: { href: string; labe
 export function connectPage(o: {
   email: string; address: string; publicUrl: string; reference?: string; here?: string;
   connections?: { name: string; mark: AgentMark; id: string }[];
-  back?: { href: string; title: string }; routine: string; prompt?: string; pdf?: boolean;
+  back?: { href: string; title: string }; routine: string; events?: boolean; prompt?: string; pdf?: boolean;
 }): Html {
   const copy = (value: string, label: string) => html`<div class="copy-row"><input readonly value="${value}" aria-label="${label}"><button type="button" class="quiet" data-copy="${value}">Copy</button></div>`;
   const link = o.back ? new URL(o.back.href.split(/[?#]|\/notes\//, 1)[0]!, o.publicUrl).href : undefined;
@@ -698,7 +698,8 @@ export function connectPage(o: {
       <p>Ask your AI to check your YesDoc account reference with <code>get_schema</code>. It should match <strong>${o.reference}</strong>.</p>
       <p>If tools are missing, refresh YesDoc in your AI’s settings and try a fresh chat. <a href="/support">Get help</a></p>
     </details>
-    <details><summary>Optional daily inbox check</summary>
+    <details><summary>${o.events ? "Hear when a client does something" : "Optional daily inbox check"}</summary>
+      ${o.events ? html`<p class="hint">ChatGPT can tell you as it happens. Ask it to alert you when a client gives notice or asks for something in YesDoc. With any other AI, use the daily check.</p>` : ""}
       <p class="hint">If your assistant supports scheduled tasks, ask it to check your YesDoc inbox.</p>
       <div class="copy-row say"><textarea class="say-this" rows="3" readonly aria-label="Daily inbox prompt">${o.routine}</textarea><button type="button" class="quiet" data-copy="${o.routine}">Copy</button></div>
     </details>

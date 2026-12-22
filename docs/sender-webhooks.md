@@ -53,6 +53,24 @@ The body contains an opaque event ID, event type, timestamp and, for request eve
 
 The two request events cover Erin's flow. For the term events, `get_document` shows what the client did under `term.fromTheClient`, and the review link while a request waits. The sender's own notice or request sends no event. Configure a different routine for other events. A page visit and a declined request provide no evidence of a recipient viewing or declining the agreement.
 
+## Assistants that subscribe
+
+No operator is needed here. An assistant connected with a confirmed account can use [MCP Events](https://developers.openai.com/plugins/build/mcp-events) on the same `/mcp` address. ChatGPT supports them in cloud conversations on the web and desktop. Claude's connectors do not yet, so a daily `inbox` check covers the same things there.
+
+| Event | Carries |
+| --- | --- |
+| `client.term` | `notice.given`, `renewal.*`, `early_end.*` |
+| `client.request` | `question.received`, `change.requested`, `request.withdrawn` |
+
+An optional `document_id` limits a subscription to one agreement. To try it, connect ChatGPT, ask it to alert you when a client gives notice in YesDoc, then give notice on a fictional agreement you sent.
+
+- **What is sent.** What happened, when, an event ID and the request number if there is one. No link, name, price or client text. The assistant passes the ID to `get_document` with its own sign-in. The ID expires after seven days.
+- **Where it can go.** A public HTTPS address on the usual port. It must first echo a signed one-time challenge. Private addresses are refused as the connection is made, and redirects are not followed. An account gets 50 subscriptions and 30 address checks an hour.
+- **How long.** Up to 30 days, renewed by the assistant while it is still connected. It ends at once when the person disconnects the assistant, when the agreement changes hands or when the address answers 410.
+- **Retries.** The same schedule as above, with the same event ID and a fresh signature. Nothing is replayed after a gap. Read `inbox` for what was missed.
+
+Subscriptions are in `hostEventSubs`, with their signing secrets. Treat that table like credentials in exports and access reviews. Expired ones are deleted.
+
 ## Recovery and rollback
 
 - Receivers must deduplicate by `eventId`, also sent as `Idempotency-Key`. A lost response can cause repeat delivery. Events can arrive out of order. Always read the latest state.

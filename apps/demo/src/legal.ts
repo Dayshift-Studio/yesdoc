@@ -61,7 +61,7 @@ export function privacyPage(facts: SiteFacts, contact: Contact): string {
     </ul>
 
     <h2 id="ai">What AI services receive</h2>
-    <p>We store connection details and token hashes for connected assistants. You can disconnect an assistant from your Account page to stop its access. This cannot recall information it already received. YesDoc receives the information the assistant passes to our tools. An assistant can receive the agreement or information you ask it to read. Check its privacy settings before sharing a link or document.</p>
+    <p>We store connection details and token hashes for connected assistants. If you ask an assistant to alert you, YesDoc tells it when a client does something, with a reference it uses to read that agreement as you. You can disconnect an assistant from your Account page to stop its access and its alerts. This cannot recall information it already received. YesDoc receives the information the assistant passes to our tools. An assistant can receive the agreement or information you ask it to read. Check its privacy settings before sharing a link or document.</p>
     <p>Depending on the features in use, YesDoc can send the following to AI service providers.</p>
     <ul>
       <li><strong>Drafting.</strong> The messages you type in YesDoc, job details and the draft you are working on.</li>
