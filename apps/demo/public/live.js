@@ -59,6 +59,40 @@ if (form) {
       ask.classList.toggle("open", Boolean(next.getElementById(ask.id)?.classList.contains("open")));
   }
 
+  // What the reader picked and typed stays with this tab, so a reload never
+  // puts the price and the answers back to how they started. It is kept out of
+  // the address, which people share. It comes back only over the same starting
+  // page: a new revision, or answers settled elsewhere, start clean.
+  const spot = `yesdoc:picks:${location.pathname}`;
+  const mine = (input) => input.name && input.type !== "hidden" && !input.name.startsWith("q.") && !/^(submit|button)$/.test(input.type);
+  const inputs = () => [...form.elements].filter((el) => (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && mine(el));
+  const ticks = (input) => input.type === "checkbox" || input.type === "radio";
+  const startedAs = JSON.stringify([
+    form.elements.rev.value, form.elements.as?.value ?? "",
+    ...inputs().map((input) => [input.name, input.value && ticks(input) ? `${input.value}:${input.defaultChecked}` : input.defaultValue]),
+  ]);
+  function keep() {
+    const now = inputs().map((input) => [input.name, ticks(input) ? input.value : null, ticks(input) ? input.checked : input.value]);
+    try { sessionStorage.setItem(spot, JSON.stringify({ startedAs, now })); } catch { /* Storage is off: the page still works. */ }
+  }
+  function restore() {
+    let kept;
+    try { kept = JSON.parse(sessionStorage.getItem(spot)); } catch { return; }
+    if (kept?.startedAs !== startedAs || !Array.isArray(kept.now)) return;
+    let moved = false;
+    for (const input of inputs()) {
+      const was = kept.now.find(([name, value]) => name === input.name && (value === null || value === input.value));
+      if (!was) continue;
+      const key = ticks(input) ? "checked" : "value";
+      input[key] = was[2];
+      // Some browsers put the inputs back themselves, but never the total.
+      if (input[key] !== input[ticks(input) ? "defaultChecked" : "defaultValue"]) moved = true;
+    }
+    if (moved) refresh();
+  }
+  form.addEventListener("input", keep);
+  form.addEventListener("change", keep);
+
   let timer = 0;
 
   form.addEventListener("input", (event) => {
@@ -107,4 +141,5 @@ if (form) {
       button.textContent = button.dataset.label;
     }
   });
+  restore();
 }

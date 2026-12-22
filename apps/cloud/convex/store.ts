@@ -395,7 +395,7 @@ export const addDoc = mutation({
 });
 
 export const recordDelivery = mutation({
-  args: { key: v.string(), docId: v.string(), event: v.union(v.object({ returned: v.literal(true) }),
+  args: { key: v.string(), docId: v.string(), event: v.union(v.object({ returned: v.literal(true) }), v.object({ ask: v.number(), told: v.literal(false) }),
     v.object({ rev: v.number(), attempted: v.array(v.string()), failed: v.array(v.string()), acceptedAt: v.optional(v.string()) })) },
   handler: async (ctx, { key, docId, event }) => {
     guard(key);

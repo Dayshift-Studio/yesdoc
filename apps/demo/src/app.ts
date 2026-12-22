@@ -1064,14 +1064,27 @@ export function createApp(options: AppOptions) {
   }
 
   /** Emails the business that owns a document when its reader asks for a
-   * change, from the page or through their own assistant. Never fails the ask. */
-  async function tellOfAsk(docId: string, r: number): Promise<void> {
+   * change, from the page or through their own assistant. Never fails the ask.
+   * False when this install emails the business but could not confirm this one:
+   * the asker has to hear that, or they wait on someone who was never told. */
+  async function tellOfAsk(docId: string, r: number): Promise<boolean> {
     await tellSender(docId);
-    if (!options.links || !options.accounts) return;
+    if (!options.links || !options.accounts) return true;
+    if (await emailAsk(docId, r, options.links, options.accounts)) return true;
+    await rememberDelivery(docId, { ask: r, told: false });
+    return false;
+  }
+  /** The asks still waiting whose email to the business was not confirmed. */
+  async function untoldAsks(state: DocState): Promise<number[]> {
+    if (!options.links || !state.asks.some((ask) => !ask.answered)) return [];
+    const delivery = await docs.delivery(state.docId).catch(() => { log("yesdoc.delivery.read_failed"); return undefined; });
+    return delivery?.asksUntold ?? [];
+  }
+  async function emailAsk(docId: string, r: number, links: NonNullable<typeof options.links>, accounts: NonNullable<typeof options.accounts>): Promise<boolean> {
     try {
-      let account = await options.accounts.get((await docs.ownerOf(docId)) ?? "");
-      if (account?.mergedInto) account = await options.accounts.get(account.mergedInto);
-      if (!account || isGuest(account) || account.email.startsWith(GUEST)) return;
+      let account = await accounts.get((await docs.ownerOf(docId)) ?? "");
+      if (account?.mergedInto) account = await accounts.get(account.mergedInto);
+      if (!account || isGuest(account) || account.email.startsWith(GUEST)) return false;
       const { doc } = await service.doc(docId);
       const { ask, changes: changed } = await service.asked(docId, r);
       const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -1083,7 +1096,7 @@ export function createApp(options: AppOptions) {
       const where = `${publicUrl}/business/d/${docId}#asks`;
       // A reply goes straight to the client, when there is one to reply to.
       const replyTo = requester ? replyToOf(requester.email) : doc.signers.length === 1 ? replyToOf(doc.signers[0]!.email) : undefined;
-      await options.links.mailer.send({
+      await links.mailer.send({
         to: account.email,
         ...(replyTo ? { replyTo } : {}),
         subject: oneLine(change ? `${who} asks for a change to ${title}` : `${who} has a question about ${title}`),
@@ -1097,8 +1110,10 @@ export function createApp(options: AppOptions) {
           note: requester ? "Review the request and send updated terms or decline. For a longer discussion, reply directly by email." : change ? "You can make the change with one press, or reply in words. The agreement stays as it is until you do." : replyTo ? "Reply to this email to answer them directly, or answer on the agreement." : "The agreement stays as it is until you answer.",
         })),
       });
+      return true;
     } catch (error) {
       log("yesdoc.delivery.ask_failed");
+      return false;
     }
   }
 
@@ -1480,13 +1495,15 @@ export function createApp(options: AppOptions) {
     return proof.verified(doc.id, doc.signers, String(ctx.req.headers.cookie ?? ""), rememberedOf(ctx.req)?.email);
   }
 
-  function askSection(ctx: Ctx, doc: Doc, state: DocState, shown: ShownDoc, error?: string, prefill?: { about: string; text: string }, codedSigner?: string) {
+  async function askSection(ctx: Ctx, doc: Doc, state: DocState, shown: ShownDoc, error?: string, prefill?: { about: string; text: string }, codedSigner?: string) {
+    // The address says it too, for the reader who just asked, in case the note of it could not be kept.
+    const untold = [...await untoldAsks(state), Number(ctx.url.searchParams.get("untold"))];
     const request = requestPanel({
       doc, state, shown, verified: requester(ctx, doc), preferred: codedSigner ?? ctx.url.searchParams.get("as") ?? undefined,
-      expired: isExpired(doc, now()), error, prefill,
+      expired: isExpired(doc, now()), error, prefill, untold,
     });
     const previous = state.asks.filter((ask) => !ask.signerId);
-    const history = previous.length ? asksView.readerHistory({ from: doc.from.name, asks: previous, anchors: anchorsOf(doc) }) : "";
+    const history = previous.length ? asksView.readerHistory({ from: doc.from.name, asks: previous, anchors: anchorsOf(doc), untold }) : "";
     return { paused: request.paused, body: html`${request.body}${history}` };
   }
 
@@ -1776,7 +1793,7 @@ export function createApp(options: AppOptions) {
       }
       return show(ctx, 200, { title: doc.title, side: "signer", brand: await brandFor(doc), scripts: ["/static/local-time.js", ...(frozen.form ? ["/static/form.js"] : [])], body: views.signedPage({
         frozen, state, setup: !!oauth, justSigned: q.has("signed"), personalPdf: isPersonalPdf(doc), signatures, due: (await service.signedTerms(state))?.due,
-        checkout, testPayments: !!payments, asks: askSection(ctx, doc, state, frozen, said.askError).body,
+        checkout, testPayments: !!payments, asks: (await askSection(ctx, doc, state, frozen, said.askError)).body,
       }) });
     }
     const asked = said.answers ?? (q.get("picked") === "1" ? answersFrom(doc, q) : undefined);
@@ -1807,7 +1824,7 @@ export function createApp(options: AppOptions) {
         !ask.signerId && ask.about && !ask.draft ? [{ at: partOf(doc, ask.about), text: ask.text, ...(ask.answered?.how === "replied" ? { answer: ask.answered.note } : ask.answered ? { answer: "Made this change." } : {}) }] : [],
       ),
     };
-    const requests = askSection(ctx, doc, state, view.shown, said.askError, notesView.askFromNote(noted, q.get("ask")));
+    const requests = await askSection(ctx, doc, state, view.shown, said.askError, notesView.askFromNote(noted, q.get("ask")));
     const asRaw = q.get("as")?.trim();
     const asSigner = asRaw && doc.signers.some((one) => one.id === asRaw) ? asRaw : undefined;
     show(
@@ -1873,7 +1890,7 @@ export function createApp(options: AppOptions) {
     const known = said.forget || challengeId ? undefined : rememberedOf(ctx.req);
     const knownAs = known ? ready.filter((one) => one.email.trim().toLowerCase() === known.email.toLowerCase()) : [];
     const current = await service.doc(docId);
-    const requests = askSection(ctx, current.doc, current.state, frozen, undefined, undefined, challengeId ? state.codeFor[challengeId] : undefined);
+    const requests = await askSection(ctx, current.doc, current.state, frozen, undefined, undefined, challengeId ? state.codeFor[challengeId] : undefined);
     const key = notesKey(ctx) ?? (oauth ? (await desk.viewer(ctx.account, docId, current.doc))?.key : undefined);
     const noted = await readerNotes.shown(docId, key, current.doc, current.state.rev);
     show(ctx, status, {
@@ -1985,6 +2002,7 @@ export function createApp(options: AppOptions) {
 
   const readerNotes = createReaderNotes({
     asked: tellOfAsk,
+    untold: untoldAsks,
     service,
     notes: options.readerNotes ?? memoryReaderNotes(),
     publicUrl,
@@ -2069,7 +2087,8 @@ export function createApp(options: AppOptions) {
     if (to === "sender") {
       try {
         const { r } = await service.ask(docId, { text, about: at || undefined });
-        await tellOfAsk(docId, r);
+        if (!await tellOfAsk(docId, r))
+          return redirect(ctx, `/d/${docId}?asked=1&untold=${r}${(await service.state(docId)).status === "frozen" ? "&edit=1" : ""}#asks`);
       } catch (problem) {
         if (!(problem instanceof YesdocError) || problem.code === "not_found") throw problem;
         return live(ctx, docId, { askError: problem.message }, 400);
@@ -2309,29 +2328,31 @@ export function createApp(options: AppOptions) {
       await limit(docId, "request.code", CODES_PER_HOUR);
       return review(await proof.issue(doc, signer, fields));
     }
+    let untold = "";
     if (fields.withdraw) {
       await service.withdrawAsk(docId, fields.withdraw, signer.id);
     } else {
       const { r } = await service.ask(docId, { text: fields.text, about: fields.about || undefined,
         wanted: fields.wanted || undefined, signerId: signer.id, baseRev: fields.rev });
-      await tellOfAsk(docId, r);
+      if (!await tellOfAsk(docId, r)) untold = `&untold=${r}`;
     }
-    return redirect(ctx, `/d/${docId}?as=${encodeURIComponent(signer.id)}#asks`, challenge ? { "Set-Cookie": proof.cookie(docId, signer) } : {});
+    return redirect(ctx, `/d/${docId}?as=${encodeURIComponent(signer.id)}${untold}#asks`, challenge ? { "Set-Cookie": proof.cookie(docId, signer) } : {});
   }
 
   /** Older clients can submit a non-blocking note, never a signer-specific hold. */
   async function askStep(ctx: Ctx, docId: string) {
     const body = await form(ctx);
+    let untold = "";
     try {
       const { r } = await service.ask(docId, { text: body.get("text") ?? "", about: body.get("about") ?? undefined, wanted: body.get("wanted") ?? undefined });
-      await tellOfAsk(docId, r);
+      if (!await tellOfAsk(docId, r)) untold = `&untold=${r}`;
     } catch (problem) {
       if (!(problem instanceof YesdocError) || problem.code === "not_found") throw problem;
       const sha = body.get("wanted");
       if (sha && problem.code !== "ask_gone") return askReview(ctx, docId, { sha, text: body.get("text") ?? "", about: body.get("about") ?? undefined, error: problem.message }, 400);
       return live(ctx, docId, { askError: problem.message }, 400);
     }
-    redirect(ctx, `/d/${docId}?asked=1${(await service.state(docId)).status === "frozen" ? "&edit=1" : ""}#asks`);
+    redirect(ctx, `/d/${docId}?asked=1${untold}${(await service.state(docId)).status === "frozen" ? "&edit=1" : ""}#asks`);
   }
 
   /** A change the reader's assistant wrote out, for the reader to read and ask for. */
@@ -4196,6 +4217,7 @@ export function createApp(options: AppOptions) {
           canBuild: Boolean(options.assistant || connectorOn),
           docId, doc: draft, rev: state.rev,
           to: draft.to.name,
+          untold: await untoldAsks(state),
           asks: await Promise.all(state.asks.map(async (ask) => {
             if (ask.answered || !ask.draft) return { ask };
             const asked = await service.asked(docId, ask.r);

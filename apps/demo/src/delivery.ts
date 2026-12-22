@@ -5,12 +5,14 @@ export type Delivery = {
   failed: string[]; // signer ids for this revision only
   acceptedAt?: string; // first provider acceptance of an external invitation
   returned?: boolean; // one bit per document, never a reader timeline
+  asksUntold?: number[]; // requests whose email to the business was not confirmed
 };
-export type DeliveryUpdate = { returned: true } | { rev: number; failed: string[]; attempted: string[]; acceptedAt?: string };
+export type DeliveryUpdate = { returned: true } | { ask: number; told: false } | { rev: number; failed: string[]; attempted: string[]; acceptedAt?: string };
 
 export function updateDelivery(previous: Delivery | undefined, event: DeliveryUpdate): Delivery {
   const before = previous ?? { rev: 0, failed: [] };
   if ("returned" in event) return { ...before, returned: true };
+  if ("ask" in event) return { ...before, asksUntold: [...new Set([...(before.asksUntold ?? []), event.ask])].slice(-50) };
   const result = { ...before };
   if (event.acceptedAt && (!before.acceptedAt || event.acceptedAt < before.acceptedAt)) result.acceptedAt = event.acceptedAt;
   if (event.rev < before.rev) return result;

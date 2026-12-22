@@ -6,6 +6,7 @@ import type { Ask, Change, Doc } from "@yesdoc/core";
 
 import { html, paragraphs, when, type Html } from "./html.ts";
 import type { Anchor } from "./notes.ts";
+import { notTold } from "./request-view.ts";
 
 const labelOf = (anchors: Anchor[], id?: string) => (id ? anchors.find((anchor) => anchor.id === id)?.label : undefined);
 
@@ -17,11 +18,13 @@ function standing(ask: Ask, from: string): Html {
 }
 
 /** Previously shared notes remain readable, without opening a second conversation. */
-export function readerHistory(o: { from: string; asks: Ask[]; anchors: Anchor[] }): Html {
-  return html`<details class="request-history"><summary>Earlier requests (${o.asks.length})</summary>
+export function readerHistory(o: { from: string; asks: Ask[]; anchors: Anchor[]; untold?: number[] }): Html {
+  const untold = (ask: Ask) => !ask.answered && Boolean(o.untold?.includes(ask.r));
+  return html`<details class="request-history" ${o.asks.some(untold) ? html`open` : ""}><summary>Earlier requests (${o.asks.length})</summary>
     <ul class="ask-list">${o.asks.slice().reverse().map((ask) => html`<li>
       <p class="ask-text">${labelOf(o.anchors, ask.about) ? html`<span class="about">On “${labelOf(o.anchors, ask.about)}”:</span> ` : ""}${ask.text}</p>
       <p class="ask-meta">${standing(ask, o.from)}</p>
+      ${untold(ask) ? html`<p class="notice error" role="alert">${notTold(o.from)}</p>` : ""}
     </li>`)}</ul>
   </details>`;
 }
@@ -38,7 +41,10 @@ export function businessAsks(o: {
   signed: boolean;
   changeOpen: boolean;
   canBuild?: boolean;
+  /** Requests this business was not reached about by email. */
+  untold?: number[];
 }): Html {
+  const missed = (ask: Ask) => (o.untold?.includes(ask.r) ? html`<p class="hint">We couldn’t confirm the email to you about this request.</p>` : "");
   if (!o.asks.length) return html``;
   const waiting = o.asks.filter(({ ask }) => !ask.answered);
   const done = o.asks.filter(({ ask }) => ask.answered);
@@ -75,6 +81,7 @@ export function businessAsks(o: {
         const canApprove = Boolean(ask.draft && changes?.length && preview);
         return html`<article class="ask-waiting signer-request">
           <p class="ask-meta"><strong>${signer.name}</strong> · ${when(ask.at)} · Revision ${ask.rev}</p>
+          ${missed(ask)}
           ${about ? html`<p class="ask-meta">About “${about}”</p>` : ""}
           <p class="ask-text">${ask.text}</p>
           ${changes?.length ? html`<ul class="changes">${changes.map((c) => html`<li class="${c.change}">${c.say}</li>`)}</ul>` : ""}
@@ -110,6 +117,7 @@ export function businessAsks(o: {
       const canMake = current && Boolean(changes?.length) && !o.changeOpen;
       return html`<article class="ask-waiting">
         <p class="ask-meta">Asked ${when(ask.at)}, on revision ${ask.rev}${about ? html` · about “${about}”` : ""}</p>
+        ${missed(ask)}
         <div class="ask-text">${paragraphs(ask.text)}</div>
         ${
           !current
