@@ -77,8 +77,7 @@ import {
   type Mailer,
   type Problem,
   type SigningService,
-  type Store,
-} from "@yesdoc/core";
+  type Store } from "@yesdoc/core";
 
 import { agentsMd, llmsTxt, robotsTxt, SCHEMA_ID, skillMd } from "./agents.ts";
 import { examples } from "./examples.ts";
@@ -95,7 +94,7 @@ import type { createAssistant } from "./assemble.ts";
 import { seedMoves, sketchNote, stillToCome, type Sketcher } from "./sketch.ts";
 
 type Assistant = ReturnType<typeof createAssistant>;
-import { aimedText, applyMoves, draftShape } from "@yesdoc/schema";
+import { aimedText, applyMoves, draftShape, unhide } from "@yesdoc/schema";
 import { anchorsOf, createReaderNotes, memoryReaderNotes, type ReaderNotes } from "./notes.ts";
 import { createDesk, memoryDesk, markOf, nameOf, type AgentDesk } from "./desk.ts";
 import { createEvents, type EventSubs } from "./events.ts";
@@ -1197,7 +1196,7 @@ export function createApp(options: AppOptions) {
     const change = Boolean(state.change);
     if (change && state.signed && (await frozenOf(docId, state.signed.n)).currency !== draft.currency) return false;
     const turnReady = turnVersion !== undefined;
-    const current = (s: DocState) => s.rev === revision && s.status !== "signed" && !isExpired(draft, now())
+    const current = (s: DocState) => s.rev === revision && s.status !== "signed" && s.status !== "withdrawn" && !isExpired(draft, now())
       && (!turnReady || s.version?.n === turnVersion);
     if (!current(state)) return false;
     const ready = (s: DocState) => readyToSign(draft.signers, s.version).filter(one => !pendingSignerAsk(s, one.id));
@@ -1619,6 +1618,10 @@ export function createApp(options: AppOptions) {
     } else if (from) {
       if (!new RegExp(`^${DOC_ID}$`).test(from) || (await docs.ownerOf(from)) !== ctx.account) throw new HttpError(404, "There is no such page.");
       const { doc, state } = await service.doc(from);
+      if (state.status === "withdrawn") {
+        if (doc.form) return redirect(ctx, `/business/upload?from=${from}`);
+        if (!options.assistant && !connectorOn) return redirect(ctx, "/business/new?form=1");
+      }
       const request = openRequest(state, Number(body.get("ask")));
       if (body.has("ask") && !request) throw new HttpError(409, "This request is no longer open. Review the latest agreement.");
       const query = request ? `&ask=${request.r}` : "";
@@ -1632,7 +1635,9 @@ export function createApp(options: AppOptions) {
         return redirect(ctx, `/business/d/${from}/${state.status === "signed" && !state.change ? "change" : "revise"}?${editor}=1${query}`);
       }
       input = draftFrom(doc);
-      revises = { docId: from, baseRev: state.rev, title: doc.title, ...(request ? { requestId: request.r } : {}) };
+      // A withdrawn agreement is over: its terms start a new one, and the addresses are typed again so it can't go back to a wrong one unseen.
+      if (state.status === "withdrawn") input = { ...input, signers: input.signers?.map((one) => ({ ...one, email: "" })) };
+      else revises = { docId: from, baseRev: state.rev, title: doc.title, ...(request ? { requestId: request.r } : {}) };
     } else if (body.get("usual")) {
       const usual = matchUsual(await usualsOf(ctx.account!), body.get("usual")!);
       if (!usual) throw new HttpError(404, "That usual isn't there any more.");
@@ -2401,6 +2406,53 @@ export function createApp(options: AppOptions) {
     return { did: made.k !== undefined ? "proposed" : "revised", ...(options.links ? { mailed: Boolean(mailed) } : {}) };
   }
 
+  /** Takes an agreement back before everyone has signed, and tells the signers who were invited to it. */
+  async function withdrawAgreement(docId: string, note: string | undefined, reviewedHead: string): Promise<{ mailed?: boolean }> {
+    const { doc, state } = await service.doc(docId);
+    // Later signers in an ordered agreement were never told about it, so there is nothing to take back from them.
+    const signed = new Set(state.version?.signatures.map((one) => one.signer));
+    const next = new Set(readyToSign(doc.signers, state.version).map((one) => one.id));
+    await service.withdraw(docId, { note, reviewedHead });
+    if (!options.links || options.demo) return {};
+    const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+    const from = oneLine(doc.from.name), title = oneLine(doc.title);
+    const reason = note && unhide(note).trim();
+    const replyTo = replyToOf(doc.from.email);
+    let mailed = true;
+    for (const signer of doc.signers.filter((one) => signed.has(one.id) || next.has(one.id))) {
+      try {
+        await options.links.mailer.send({
+          to: signer.email,
+          ...(replyTo ? { replyTo } : {}),
+          subject: oneLine(`${from} withdrew ${title}`),
+          ...(await letter(doc.brand, from, {
+            preview: "It can no longer be signed.",
+            lead: [`Hello ${oneLine(signer.name)},`, `${from} withdrew this agreement before everyone signed. ${signed.has(signer.id) ? "You had signed, but it was never completed, so there is" : "It can no longer be signed, and there is"} nothing for you to do.`],
+            ...(reason ? { quote: reason } : {}),
+            card: { title },
+            foot: "Sent with YesDoc.",
+          })),
+        });
+      } catch {
+        mailed = false;
+        log("yesdoc.delivery.withdraw_failed");
+      }
+    }
+    return { mailed };
+  }
+
+  async function withdrawStep(ctx: Ctx, docId: string, body: URLSearchParams) {
+    const note = (body.get("note") ?? "").trim();
+    try {
+      const { mailed } = await withdrawAgreement(docId, note || undefined, body.get("head") ?? "");
+      return redirect(ctx, `/business/d/${docId}?did=recalled${mailed === undefined ? "" : mailed ? "-mailed" : "-unmailed"}`);
+    } catch (problem) {
+      const moved = problem instanceof LogConflict || (problem instanceof YesdocError && problem.code === "revised");
+      if (!moved && (!(problem instanceof YesdocError) || problem.code === "not_found")) throw problem;
+      return businessDoc(ctx, docId, { error: moved ? "The agreement changed while you were deciding. Check where it stands, then withdraw it if you still want to." : (problem as YesdocError).message, withdrawing: { note } }, 409);
+    }
+  }
+
   async function settleAsk(ctx: Ctx, docId: string, r: number, how: "accept" | "reply" | "decline") {
     const body = await form(ctx);
     try {
@@ -2655,6 +2707,8 @@ export function createApp(options: AppOptions) {
             return { kind: "change order signed", at: node.at, changeOrder: node.k, version: node.n };
           case "withdrawn":
             return { kind: "change order withdrawn", at: node.at, changeOrder: node.k };
+          case "recalled":
+            return { kind: "agreement withdrawn", at: node.at, ...(node.note ? { note: node.note } : {}) };
           case "undone":
             return { kind: "agent's signature undone", at: node.at, version: node.n };
           case "proposed":
@@ -2677,6 +2731,16 @@ export function createApp(options: AppOptions) {
         : {}),
       ...(state.signed ? { signed: { version: state.signed.n, at: state.signed.at, fingerprint: state.signed.fingerprint, sealedPdf: `${linkOf(docId)}/signed/${state.signed.n}.pdf`, sha256: state.signed.sealed } } : {}),
       record: `${linkOf(docId)}/record.json`,
+      ...(state.withdrawn ? { withdrawn: state.withdrawn } : {}),
+      ...(business && !state.signed && !state.withdrawn
+        ? {
+            withdrawal: {
+              about: "What withdraw_document needs if your person wants this agreement taken back before everyone has signed. Only on their explicit yes. It can't be undone.",
+              reviewedHead: state.head.hash,
+              signedBy: (state.version?.signatures ?? []).map((one) => doc.signers.find((signer) => signer.id === one.signer)?.name ?? one.signer),
+            },
+          }
+        : {}),
       ...(business && state.asks.length
         ? {
             readerAsks: {
@@ -2884,7 +2948,7 @@ export function createApp(options: AppOptions) {
   const buildOptions = { selfServe: Boolean(oauth), mcpUrl: oauth?.resource ?? (connectorOn ? `${connectorUrl}/mcp` : undefined), studio: Boolean(options.assistant) };
 
   async function failedInvites(doc: Doc, state: DocState, indexed?: IndexedDoc) {
-    if (!options.links || state.status === "signed" || isExpired(doc, now())) return [];
+    if (!options.links || state.status === "signed" || state.status === "withdrawn" || isExpired(doc, now())) return [];
     const delivery = indexed ? indexed.delivery : await docs.delivery(state.docId).catch(() => { log("yesdoc.delivery.read_failed"); return undefined; });
     if (delivery?.rev !== state.rev || !delivery.failed.length) return [];
     return readyToSign(doc.signers, state.version).filter(s => delivery.failed.includes(s.id) && !pendingSignerAsk(state, s.id));
@@ -2970,9 +3034,10 @@ export function createApp(options: AppOptions) {
         const hay = versions.flatMap(v => [v.title, v.to.name, v.form?.name ?? "", ...v.signers.flatMap(s => [s.name, s.email])]).join(" ").toLowerCase();
         if (!hay.includes(needle)) continue;
       }
-      const expired = state.status !== "signed" && isExpired(doc, now());
+      const over = state.status === "signed" || state.status === "withdrawn";
+      const expired = !over && isExpired(doc, now());
       const signedCount = state.status === "signed" ? doc.signers.length : (state.version?.signatures.length ?? 0);
-      const ready = state.status === "signed" ? [] : readyToSign(doc.signers, state.version);
+      const ready = over ? [] : readyToSign(doc.signers, state.version);
       const sequential = doc.signers.some((s) => (s.order ?? 1) > 1);
       rows.push({
         docId,
@@ -2983,9 +3048,9 @@ export function createApp(options: AppOptions) {
         rev: state.rev,
         at: state.head.at,
         change: Boolean(state.change),
-        ...(doc.expiresAt && state.status !== "signed" ? { expiresAt: doc.expiresAt, expired } : {}),
+        ...(doc.expiresAt && !over ? { expiresAt: doc.expiresAt, expired } : {}),
         ...(doc.signers.length > 1 ? { signedCount, signerCount: doc.signers.length } : {}),
-        ...(sequential && ready.length && state.status !== "signed" && !expired ? { upNext: ready.map((s) => s.name).join(" & ") } : {}),
+        ...(sequential && ready.length && !expired ? { upNext: ready.map((s) => s.name).join(" & ") } : {}),
       });
     }
     const waiting = waitingRaw.map((proposal) => ({ id: proposal.id, kind: KIND[proposal.kind], title: proposal.input.title, at: proposal.at }));
@@ -3208,6 +3273,9 @@ export function createApp(options: AppOptions) {
     "proposed-mailed": { ok: "Change order sent. The signer was emailed that there is a change to sign." },
     "proposed-unmailed": { error: "The change order is live on the same link, but the email about it could not be sent." },
     withdrawn: { ok: "Change order withdrawn. The signed version stands as it did." },
+    recalled: { ok: "Agreement withdrawn. Nobody can sign it." },
+    "recalled-mailed": { ok: "Agreement withdrawn. Nobody can sign it, and the signers you invited were emailed." },
+    "recalled-unmailed": { error: "Agreement withdrawn. Nobody can sign it. We couldn’t confirm the email to every signer, so let them know directly." },
     invoiced: { ok: "Invoice sent. The same link now shows it, with its sealed PDF." },
     "invoiced-mailed": { ok: "Invoice sent. The client was emailed that there is an invoice." },
     "invoiced-unmailed": unconfirmed("Invoice issued"),
@@ -3865,6 +3933,7 @@ export function createApp(options: AppOptions) {
     },
     brand: brandFromAgent,
     answerAsk,
+    withdraw: withdrawAgreement,
     recordPayment: recordStepMoney,
     publicUrl, now, fetch: options.fetch, read: (docId, since) => dataOf(docId, since, true), tried: (docId, answers) => readerNotes.tried(docId, answers, "sender") });
 
@@ -4167,7 +4236,7 @@ export function createApp(options: AppOptions) {
     redirect(ctx, `/business/d/${docId}?did=${did}`);
   }
 
-  async function businessDoc(ctx: Ctx, docId: string, said: { ok?: string; error?: string } = DID[ctx.url.searchParams.get("did") ?? ""] ?? {}, status = 200) {
+  async function businessDoc(ctx: Ctx, docId: string, said: { ok?: string; error?: string; withdrawing?: { note: string } } = DID[ctx.url.searchParams.get("did") ?? ""] ?? {}, status = 200) {
     const { doc: draft, state } = await service.doc(docId);
     const { lines, check } = await service.audit(docId);
     const { frozen, due } = await service.signedTerms(state) ?? {};
@@ -5145,6 +5214,15 @@ export function createApp(options: AppOptions) {
     if (path === "/try" && (method === "GET" || method === "POST")) return tryPage(ctx);
     if ((m = at(`/confirm/(${TOKEN})`))) return confirmSend(ctx, m[1]!, method === "POST");
 
+    // Once the sender takes an agreement back, its link says so and gives out nothing else. The sender keeps their own copy.
+    if ((m = at(`/d/(${DOC_ID})(/.*)?`))) {
+      const { doc, state } = await service.doc(m[1]!);
+      if (state.withdrawn && !(m[2] && method === "GET" && ctx.account && await sentBy(ctx.account, m[1]!))) {
+        if (m[2]?.endsWith(".json")) return send(ctx, 410, "application/json; charset=utf-8", JSON.stringify({ status: "withdrawn", at: state.withdrawn.at }), { "Cache-Control": "no-store" });
+        return show(ctx, 410, { title: "Agreement withdrawn", side: "signer", scripts: ["/static/local-time.js"], brand: await brandFor(doc), body: views.withdrawnPage(doc, state.withdrawn) });
+      }
+    }
+
     // Open to anyone holding the document's link.
     if ((m = at(`/d/(${DOC_ID})`)) && method === "GET") return live(ctx, m[1]!);
     if ((m = at(`/d/(${DOC_ID})/doc\\.json`)) && method === "GET") return asData(ctx, m[1]!);
@@ -5460,7 +5538,7 @@ export function createApp(options: AppOptions) {
       if ((m = at(`/business/d/(${DOC_ID})/revise`))) {
         if (method === "POST") return reviseDoc(ctx, m[1]!);
         const { doc, state } = await service.doc(m[1]!);
-        if (state.status === "signed") return redirect(ctx, `/business/d/${m[1]}`);
+        if (state.status === "signed" || state.status === "withdrawn") return redirect(ctx, `/business/d/${m[1]}`);
         // Revising happens on a live draft (POST /business/build with `from`); the old form and parts stay here, unlinked.
         if (!url.searchParams.has("parts") && !url.searchParams.has("form")) return redirect(ctx, `/business/d/${m[1]}`);
         const revise = { docId: m[1]!, title: doc.title, rev: state.rev, requestText: openRequest(state, Number(url.searchParams.get("ask")))?.text };
@@ -5481,6 +5559,9 @@ export function createApp(options: AppOptions) {
       if ((m = at(`/business/d/(${DOC_ID})/term/([a-f0-9]{64})`)) && (method === "GET" || method === "POST")) return reviewTerm(ctx, m[1]!, m[2]!, true);
       if ((m = at(`/business/d/(${DOC_ID})/schedule/cancel`)) && method === "POST") return scheduleStep(ctx, m[1]!, true);
       if ((m = at(`/business/d/(${DOC_ID})/withdraw`)) && method === "POST") {
+        // The two forms look alike from here. Only the one that names what was reviewed takes back the agreement itself.
+        const body = await form(ctx);
+        if (body.has("head")) return withdrawStep(ctx, m[1]!, body);
         await service.withdrawChange(m[1]!);
         return redirect(ctx, `/business/d/${m[1]}?did=withdrawn`);
       }
@@ -5493,7 +5574,7 @@ export function createApp(options: AppOptions) {
         const fields = await form(ctx);
         const retry = fields.get("retry");
         if ((retry ?? fields.get("rev")) !== String(state.rev)) throw new HttpError(409, "The agreement changed. Reopen it to check the recipients before sending.");
-        if (state.status === "signed" || isExpired(doc, now())) throw new HttpError(409, "This agreement is no longer waiting for a signature.");
+        if (state.status === "signed" || state.status === "withdrawn" || isExpired(doc, now())) throw new HttpError(409, "This agreement is no longer waiting for a signature.");
         let targets = readyToSign(doc.signers, state.version).filter(s => !pendingSignerAsk(state, s.id));
         if (retry !== null) {
           const delivery = await docs.delivery(m[1]!);

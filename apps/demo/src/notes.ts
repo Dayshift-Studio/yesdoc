@@ -557,6 +557,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
   async function tried(docId: string, answers: Answers = {}, side: "reader" | "sender" = "reader", key?: string, review?: { doc: Doc; state: DocState; frozen?: FrozenDoc }): Promise<AgreementView> {
     const { doc, state } = review ?? await service.doc(docId);
     const signed = state.status === "signed" && state.signed && !state.change ? state.signed : undefined;
+    const over = signed ?? state.withdrawn;
     // A newer draft, or even a partially signed change, has no completed PDF.
     // Pin the download to the signed event so an old chat keeps the same file.
     const completed = state.signed && {
@@ -587,14 +588,14 @@ export function createReaderNotes(options: ReaderNotesOptions) {
         waiting: state.asks.filter(ask => !ask.signerId && !ask.answered).length,
       } } : {}),
       answers: view.answers,
-      todo: signed ? [] : view.todo.filter((p) => !p.at.startsWith("ack.")),
-      toTick: signed ? 0 : ticks.length,
+      todo: over ? [] : view.todo.filter((p) => !p.at.startsWith("ack.")),
+      toTick: over ? 0 : ticks.length,
       ...(side === "sender" ? { sender: true as const } : {}),
-      problems: signed ? [] : view.problems,
+      problems: over ? [] : view.problems,
       ...(noted?.left && ((!noted.behind && noted.summary) || Object.keys(at).length) ? { notes: { ...(!noted.behind && noted.summary ? { summary: noted.summary } : {}), at } } : {}),
       link: page ?? `${publicUrl}/d/${docId}`,
       // A form is signed on its own pages, which only the page shows.
-      ...(card && side === "reader" && !signed && !doc.form ? { sign: { rev: state.rev, ...(begun ? { locked: true as const } : {}) } } : {}),
+      ...(card && side === "reader" && !over && !doc.form ? { sign: { rev: state.rev, ...(begun ? { locked: true as const } : {}) } } : {}),
       // With notes, the page is opened through the private link, so the notes are beside the parts there too.
       signUrl: signed ? (page ?? `${publicUrl}/d/${docId}`) : page ? answersLink(docId, doc, view.answers).replace(`${publicUrl}/d/${docId}?`, `${page}?`) : answersLink(docId, doc, view.answers),
       ...(await (async () => {
@@ -602,6 +603,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
         return look ? { look } : {};
       })()),
       ...(state.change && completed ? { previousPdf: completed } : {}),
+      ...(state.withdrawn ? { closed: "This agreement was withdrawn. Nobody can sign it." } : {}),
       ...(signed && completed ? { pdfUrl: completed.url, closed: `This agreement is signed. ${await (async () => {
         const next = (await service.obligations(docId))?.next;
         return next ? `Next: ${nextSays(next, doc.currency)} ` : "";
@@ -909,6 +911,10 @@ export function createReaderNotes(options: ReaderNotesOptions) {
     // A single /mcp batch can include both a sender action and a signer action.
     // Scope provenance to this call, including when the host proxies the card.
     return actAs({ side: "signer", via: forCard ? "card" : "agent", agent: actor()?.agent }, async () => {
+      const { doc, state } = await service.doc(at.docId);
+      if (state.withdrawn)
+        return refused(`${doc.from.name} withdrew this agreement on ${state.withdrawn.at.slice(0, 10)}, before everyone signed. It can no longer be signed, answered or changed, and its terms are no longer shown. Tell your person. If they expected it, they can ask the sender.`,
+          { ok: false, code: "withdrawn", withdrawn: { at: state.withdrawn.at, from: doc.from.name, title: doc.title, ...(state.withdrawn.note ? { reason: state.withdrawn.note } : {}) } });
       if (forCard) return fromCard(name as string, at, args);
       return passed(await answer(name as string, at, args, account), at.docId);
     });

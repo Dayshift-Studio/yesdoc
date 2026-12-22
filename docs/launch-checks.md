@@ -116,6 +116,7 @@ Keep the additive Convex schema, indexes and functions in place during web rollb
 
 - Before routing public traffic to a release, keep the last verified deployment available. Use `vercel rollback <previous-deployment-url>` only when the previous build can read all the stored events and preserve signer privacy. Then check the domain and public pages again.
 - Once verified change requests are enabled, treat `714335b` and earlier releases as incompatible. Those readers can disclose a private request on a shared record and reopen a withdrawn request. Use a forward fix that retains the current event reader, redaction, signing holds, payment handling and version checks. For a request intake failure, pause new requests in the page and submission handler, including confirmations already in progress. Preserve withdrawals, sender decisions and access to signed copies.
+- Once an agreement has been withdrawn (a `withdrawn` event), treat every release before that feature as incompatible. Those readers ignore the event, show the terms again and let the client sign. Use a forward fix that keeps the event reader and the check on `/d/<id>` links.
 - If billing or revision pricing fails, pause affected changes and collections until a verified fix is available. Software updates cannot repair a previously issued PDF. Preserve the original and handle corrections as explicitly reviewed changes.
 
 ## Pilot reporting

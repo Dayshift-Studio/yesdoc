@@ -214,7 +214,7 @@ export function supportPage(facts: SiteFacts, contact: Contact): string {
       <h2>Privacy and access</h2>
       <details>
         <summary>A link went to the wrong person or I don’t recognize a signature</summary>
-        <p>If you sent it, stop reminders, retries and further sharing. Changing the address does not revoke the old link or recall a downloaded copy.</p>
+        <p>If you sent it, stop reminders, retries and further sharing. If not everyone has signed, open it in your account and choose <strong>Withdraw agreement</strong>. The link stops showing it and nobody can sign it. Changing the address alone leaves the old link active. Nothing can recall a copy someone already downloaded.</p>
         <p>Anyone with the link can read the agreement. If you received it by mistake, don’t sign, download or forward it. Contact the sender through a known channel.</p>
         <p>In either case, <a href="#contact">notify support</a> right away. Tell us whether you sent or received the agreement, what happened and roughly when. Leave the link, codes and documents out of the message.</p>
       </details>
@@ -275,7 +275,7 @@ export function trustPage(facts: SiteFacts, contact: Contact, seal: SealCertific
     <p>Everyone uses the same agreement link. <strong>Anyone with the link</strong> can read the terms, download signed copies and see updates, including payment references and notes.</p>
     ${seal.mailed ? html`<p>Check the recipients before sending. Once everyone signs, YesDoc attempts to email the PDF and live link to the signers, CC recipients and the sender. If the sender leaves their email blank, their copy goes to their verified YesDoc account. That address stays off the agreement. Each address receives one copy.</p>` : ""}
     <p>Assistant notes stay off the agreement and signed PDF. Keep your private notes link to yourself. Questions your assistant sends to the business can appear on the <a href="/privacy#visibility">shared record</a>.</p>
-    <p><strong>Wrong recipient?</strong> Stop sharing and <a href="/support#privacy-help">report it right away</a>. Correcting the address leaves the old link active.</p>
+    <p><strong>Wrong recipient?</strong> Before everyone has signed, choose <strong>Withdraw agreement</strong> and the link stops showing it. Correcting the address leaves the old link active. After signing, <a href="/support#privacy-help">report it right away</a>.</p>
 
     <h2 id="signing">What does a signature confirm?</h2>
     <p>YesDoc freezes the answers and total before signing. The signer accepts a consent statement, types their name and draws their mark. The statement identifies the agreement and version, including the total for priced quotes prepared in YesDoc. Uploaded forms show signatures in the designated fields.</p>

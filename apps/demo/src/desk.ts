@@ -353,7 +353,7 @@ export function createDesk(options: DeskOptions) {
           title: doc.title,
           from: doc.from.name,
           sentAt: one.at,
-          status: state.status === "signed" ? "signed" : "waiting for your person",
+          status: state.status === "signed" ? "signed" : state.status === "withdrawn" ? "withdrawn by the sender: nothing to do" : "waiting for your person",
           link: notes.linkOf(one.docId, key),
           yourNotes: set?.leftAt ? (set.rev !== undefined && set.rev < state.rev ? "left, but the agreement was revised since: read it again" : "left") : "none yet",
           openQuestions: asks.filter((ask) => ask.docId === one.docId).length,
@@ -365,13 +365,14 @@ export function createDesk(options: DeskOptions) {
     const questions = [];
     for (const ask of asks) {
       try {
-        const { doc } = await service.doc(ask.docId);
+        const { doc, state } = await service.doc(ask.docId);
+        if (state.withdrawn) continue;
         questions.push({ id: ask.id, agreement: doc.title, link: notes.linkOf(ask.docId, personKey(email, ask.docId)), about: ask.at ? { id: ask.at, says: wordsAt(doc, ask.at).slice(0, 400) } : "the agreement as a whole", question: ask.text, askedAt: ask.askedAt, ...(ask.quick ? { yesdocAlreadySaid: ask.quick.text } : {}) });
       } catch (problem) {
         if (!(problem instanceof YesdocError)) throw problem;
       }
     }
-    const todo = agreements.filter((one) => one.yourNotes !== "left").length;
+    const todo = agreements.filter((one) => one.yourNotes !== "left" && !one.status.startsWith("withdrawn")).length;
     const waiting = sentByYourPerson.filter((one) => one.news.some((news) => news.waiting)).length;
     const lines = [
       ...(sentByYourPerson.length

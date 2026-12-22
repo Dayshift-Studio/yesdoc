@@ -14,7 +14,7 @@ test("a visitor can see the scope of link access and reach the wrong-recipient i
   assert.ok(trust.includes("private notes link") && trust.includes("CC recipients"));
   assert.ok(trust.includes('href="/support#privacy-help"'));
   const help = supportPage(site, {});
-  assert.ok(help.includes('id="privacy-help"') && help.includes("does not revoke the old link"));
+  assert.ok(help.includes('id="privacy-help"') && help.includes("leaves the old link active") && help.includes("Withdraw agreement"));
   assert.ok(help.includes("stop reminders") && help.includes("Leave the link, codes and documents out"));
 });
 
