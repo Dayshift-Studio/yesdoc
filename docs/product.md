@@ -20,7 +20,7 @@ Use a blank original. Anything printed on the PDF stays on it. The saved layout 
 ## What you can do in the free pilot
 
 1. **Prepare the agreement.** Describe the job, build a quote or [upload your own PDF](https://yesdoc.app/pdf). On a PDF, place the fields and signatures and check the signing order. Review the terms and recipients before sending.
-2. **Send one link.** Clients sign free in their browser without a YesDoc account. On a quote, they can choose the options you offer and see the total update. A verified change request pauses signing for that client until you respond or they withdraw it. While waiting for a signature, you can choose **Email reminder** for eligible signers.
+2. **Send one link.** Clients sign free in their browser without a YesDoc account. On a quote, they can choose the options you offer and see the total update. A verified change request pauses signing for that client until you respond or they withdraw it. While waiting for a signature, you can choose **Email reminder** for eligible signers. Until everyone has signed, **Withdraw agreement** takes it back: the link stops showing the terms, nobody can sign it, and the invited signers are emailed.
 3. **Keep the signed copy.** YesDoc locks the terms and total for each version before signing. Both sides can download a sealed PDF of each signed version. For a paper signing, the business can upload the signed pages. The certificate identifies who recorded the paper signing.
 4. **Approve extra work.** Propose a change order on the same link. The signed terms stand until all required signers sign the change. The original PDF stays available.
 

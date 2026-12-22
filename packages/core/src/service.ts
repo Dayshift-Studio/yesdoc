@@ -20,6 +20,10 @@
 //   sign     "signed"     the code checks out: the shown pages plus a
 //                         signature page are sealed
 //
+//   withdraw "withdrawn"  the business takes the agreement back before
+//                         everyone has signed. This is final: nothing more
+//                         can be signed, asked or changed under it.
+//
 // With several signers, each one asks for a code to their own address and
 // signs the same version. Every signature but the last writes "signature"
 // and seals the pages with the signatures so far; the last writes "signed".
@@ -133,7 +137,9 @@ export type DocStatus =
   | "open"
   /** The signer tapped Sign and version N waits for a signature. */
   | "frozen"
-  | "signed";
+  | "signed"
+  /** The business took it back before everyone signed. Nothing follows. */
+  | "withdrawn";
 
 /** A point on the strip of nodes (docs/product.md). */
 export type DocNode =
@@ -142,6 +148,8 @@ export type DocNode =
   /** A change order the business proposed, or took back. */
   | { kind: "proposed"; seq: number; at: string; k: number; rev: number; note: string }
   | { kind: "withdrawn"; seq: number; at: string; k: number }
+  /** The business took the whole agreement back before everyone signed. */
+  | { kind: "recalled"; seq: number; at: string; note?: string }
   /** The signer undid a signature their agent made, within the sender's undo window. */
   | { kind: "undone"; seq: number; at: string; n: number }
   /** A change order the signer signed: version n replaces the one before. */
@@ -192,7 +200,8 @@ export type Ask = {
   answered?:
     | { at: string; how: "revised" | "proposed" | "superseded"; rev: number }
     | { at: string; how: "replied" | "declined"; note: string }
-    | { at: string; how: "withdrawn" };
+    /** Taken back by the signer, or closed because the agreement itself was withdrawn. */
+    | { at: string; how: "withdrawn" | "closed" };
 };
 
 /** One signer's signature on a version that has several. */
@@ -235,6 +244,8 @@ export type DocState = {
   /** The change order waiting for the signer, and how many there have been. */
   change?: { k: number; note: string; rev: number; proposedRev: number };
   changes: number;
+  /** When the business took the agreement back, and what it told the signers. */
+  withdrawn?: { at: string; note?: string };
   /** Every invoice, voided or not. The totals leave voided ones out. */
   invoices: Invoice[];
   invoicedCents: number;
@@ -443,6 +454,7 @@ export class SigningService {
     if (typeof note !== "string" || !unhide(note).trim())
       throw new YesdocError("note_needed", "Say in a line what changed, so the signer knows why there is a new revision.");
     const state = await this.state(docId);
+    checkStands(state);
     checkReview(state, reviewedHead);
     checkBaseRevision(state, expectedRev);
     if (state.status === "signed")
@@ -495,6 +507,7 @@ export class SigningService {
     if (!text) throw new YesdocError("ask_empty", "Say in words what you would like changed.");
     if (text.length > 2000) throw new YesdocError("ask_long", "An ask is up to 2,000 characters.");
     const { doc, state } = await this.doc(docId);
+    checkStands(state);
     const about = input.about === undefined || input.about === "" ? undefined : String(input.about);
     // The log append is the uniqueness boundary across workers. Never put a raw reader
     // identifier or caller-supplied operation ID in the agreement. Verified requests
@@ -924,6 +937,23 @@ export class SigningService {
     await this.append(state, "step.reopened", { step: stepId });
   }
 
+  /** The business takes an agreement back before everyone has signed it. Final:
+   * the link stays, but nothing can be signed, asked or changed under it again.
+   * `reviewedHead` is the head the person saw, so a signature that lands while
+   * they decide is never swept away unseen. */
+  async withdraw(docId: string, input: { note?: string; reviewedHead?: string } = {}): Promise<{ signedBy: string[] }> {
+    const note = oneLine(input.note);
+    const state = await this.state(docId);
+    checkStands(state);
+    if (state.signed)
+      throw new YesdocError("signed", state.change
+        ? "This agreement is signed. You can withdraw the change that is waiting, and the signed agreement stands."
+        : "Everyone has signed this agreement, so it can't be withdrawn. Propose a change or end it under its terms.");
+    checkReview(state, input.reviewedHead);
+    await this.append(state, "withdrawn", { rev: state.rev, ...(note ? { note } : {}), ...(state.version ? { discards: state.version.n } : {}) });
+    return { signedBy: state.version?.signatures.map((one) => one.signer) ?? [] };
+  }
+
   /** The business takes an unsigned change order back. The signed version stands as it did. */
   async withdrawChange(docId: string): Promise<void> {
     const state = await this.state(docId);
@@ -1134,6 +1164,7 @@ export class SigningService {
    * at: if the business revised since, nothing is frozen. */
   async freeze(docId: string, rev: number, answers: Answers = {}, onPaper = false): Promise<{ n: number; fingerprint: string; pdf: string }> {
     const { doc, state } = await this.doc(docId);
+    checkStands(state);
     if (state.status === "signed") throw new YesdocError("signed", "This document is already signed.");
     if (doc.form?.signedOnPaper && !onPaper) throw new YesdocError("in_person", "This agreement was signed in person. There is nothing to sign here.");
     if (isExpired(doc, this.now()))
@@ -1241,6 +1272,7 @@ export class SigningService {
    * signature page, and returns the sealed file's hash. */
   async sign(docId: string, input: SignInput): Promise<{ n: number; sealed: string; waiting: { id: string; name: string }[]; nextUp: { id: string; name: string; email: string }[]; signer: { id: string; email: string } }> {
     const state = await this.state(docId);
+    checkStands(state);
     if (state.status === "signed") throw new YesdocError("signed", "This document is already signed.");
     if (input.agree !== true) throw new YesdocError("not_agreed", "Tick that you agree before signing.");
     const typedName = typeof input.typedName === "string" ? input.typedName.trim() : "";
@@ -1665,6 +1697,7 @@ export class SigningService {
 
   /** The version waiting for a signature, which must be version n. */
   private waiting(state: DocState, n: number) {
+    checkStands(state);
     if (state.status === "signed") throw new YesdocError("signed", "This document is already signed.");
     if (state.status !== "frozen" || !state.version) throw new YesdocError("not_frozen", "Tap Sign first, so there is a version to sign.");
     if (state.version.n !== n)
@@ -1815,6 +1848,7 @@ export class SigningService {
 
   /** Appends on top of the head this step read. */
   private async append(state: DocState, kind: string, data: Record<string, unknown>, at = this.now(), record?: EventRecord) {
+    checkStands(state);
     const line = nextLine(state.docId, state.head, { kind, data: withActor(data), at });
     if (record && this.store.commitEvent) {
       if (!(await this.store.commitEvent(line, record))) throw new YesdocError("code_unavailable", "That code is no longer available. Ask for a new one.");
@@ -1842,6 +1876,11 @@ export class SigningService {
 function withActor(data: Record<string, unknown>): Record<string, unknown> {
   const by = actorData(actor());
   return by && data.actor === undefined ? { ...data, actor: by } : data;
+}
+
+/** Nothing follows a withdrawal, whichever step tries. */
+function checkStands(state: DocState) {
+  if (state.status === "withdrawn") throw new YesdocError("withdrawn", "The sender withdrew this agreement. It can no longer be signed or changed.");
 }
 
 // A sender card approves the exact snapshot on screen. Check the same
@@ -1922,6 +1961,15 @@ export function fold(docId: string, lines: LogLine[]): DocState {
         state.codes = 0;
         state.codeFor = {};
         state.nodes.push({ kind: "withdrawn", seq: line.seq, at: line.at, k: d.k as number });
+        break;
+      case "withdrawn":
+        // The signatures so far stay on the version, for the record. Requests no longer wait on anyone.
+        state.status = "withdrawn";
+        state.withdrawn = { at: line.at, ...(d.note ? { note: d.note as string } : {}) };
+        state.codes = 0;
+        state.codeFor = {};
+        for (const ask of state.asks) ask.answered ??= { at: line.at, how: "closed" };
+        state.nodes.push({ kind: "recalled", seq: line.seq, at: line.at, ...(d.note ? { note: d.note as string } : {}) });
         break;
       case "agent.undone":
         // Open again, as before signing. Only a first signature is undone, so nothing signed stands.

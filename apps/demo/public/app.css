@@ -241,6 +241,7 @@ body.biz .section-label { font-size: .84rem; font-weight: 500; letter-spacing: 0
 .pill.frozen::before { background: var(--blue); }
 .pill.signed::before { background: var(--yes); }
 .pill.waiting::before { background: var(--ink); }
+.pill.withdrawn { color: var(--soft); }
 .pill.expired { color: #b42318; }
 .pill.expired::before { background: #d92d20; }
 .pill.focus { color: #83420a; font-weight: 650; min-width: 0; overflow-wrap: anywhere; white-space: normal; }

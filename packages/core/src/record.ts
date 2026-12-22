@@ -119,6 +119,9 @@ export async function recordOf(docId: string, lines: LogLine[], check: LogCheck,
         inForce = signedDraft;
         entries.push({ ...base, says: `Change order ${num("k")} withdrawn. The signed version stands${closed}` });
         break;
+      case "withdrawn":
+        entries.push({ ...base, says: `Agreement withdrawn before everyone signed${text("note") ? `: ${text("note")}` : ""}` });
+        break;
       case "request.code":
         entries.push({ ...base, says: "A verification code was requested for a change request." });
         break;

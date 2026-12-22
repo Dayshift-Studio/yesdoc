@@ -20,6 +20,7 @@ const STATUS: Record<DocState["status"], string> = {
   open: "Sent, not signed yet",
   frozen: "At the sign step",
   signed: "Signed",
+  withdrawn: "Withdrawn",
 };
 
 const badge = (status: DocState["status"]) => html`<span class="badge ${status}">${STATUS[status]}</span>`;
@@ -40,6 +41,8 @@ export function strip(nodes: DocNode[], docId: string, invoices: DocState["invoi
         return `Change order ${node.k} proposed`;
       case "withdrawn":
         return `Change order ${node.k} withdrawn`;
+      case "recalled":
+        return "Withdrawn";
       case "undone":
         return `Agent's signature on version ${node.n} undone`;
       case "change":
@@ -622,6 +625,16 @@ export function signInConfirm(email: string, token: string): Html {
   <p class="entry-extra"><a href="/business/signin">Use another email</a></p>`;
 }
 
+/** What the link shows once the sender took the agreement back: no terms, only that it is over. */
+export function withdrawnPage(doc: Pick<Doc, "title" | "from">, withdrawn: NonNullable<DocState["withdrawn"]>): Html {
+  return html`<section class="card narrow">
+    <h1>${doc.from.name} withdrew this agreement</h1>
+    <p>“${doc.title}” was withdrawn ${when(withdrawn.at)}, before everyone signed. It can no longer be signed.</p>
+    ${withdrawn.note ? html`<blockquote>${paragraphs(withdrawn.note)}</blockquote>` : ""}
+    ${doc.from.email ? html`<p>Questions? <a href="mailto:${encodeURIComponent(doc.from.email).replace("%40", "@")}">Email ${doc.from.name}</a></p>` : ""}
+  </section>`;
+}
+
 export function message(title: string, text: string, back?: { href: string; label: string }): Html {
   return html`<section class="card narrow">
     <h1>${title}</h1>
@@ -796,11 +809,11 @@ function ago(iso: string, now = new Date()): Html {
 
 /** Where an agreement stands, as a dot and a word. */
 const pill = (status: DocState["status"], change = false, expired = false) =>
-  expired && status !== "signed"
+  expired && status !== "signed" && status !== "withdrawn"
     ? html`<span class="pill expired">Expired</span>`
     : change
       ? html`<span class="pill change">Change order out</span>`
-      : html`<span class="pill ${status}">${{ open: "Out for signing", frozen: "Signing now", signed: "Signed" }[status]}</span>`;
+      : html`<span class="pill ${status}">${{ open: "Out for signing", frozen: "Signing now", signed: "Signed", withdrawn: "Withdrawn" }[status]}</span>`;
 
 /** The ways to start an agreement, as the empty page shows them: one live draft, built from your own AI or here, or the sample. */
 type BuildOptions = { mcpUrl?: string; selfServe?: boolean; studio: boolean; drafts?: DraftRow[]; usuals?: UsualRow[]; query?: string; after?: string; older?: string };
@@ -813,7 +826,7 @@ export function businessList(rows: ListRow[], broken: number, waiting: WaitingRo
   if (!["attention", "out", "signed"].includes(show)) show = "";
   rows = rows.slice().sort((a, b) => Number(!!b.focus) - Number(!!a.focus) || b.at.localeCompare(a.at));
   const attention = rows.filter(row => row.focus);
-  const out = rows.filter((row) => !row.expired && (row.status !== "signed" || row.change));
+  const out = rows.filter((row) => !row.expired && row.status !== "withdrawn" && (row.status !== "signed" || row.change));
   const signed = rows.filter((row) => row.status === "signed" || row.change);
   const shown = show === "attention" ? attention : show === "out" ? out : show === "signed" ? signed : rows;
   const tabHref = (key: string, after?: string) => {
@@ -1195,6 +1208,8 @@ function describe(line: LogLine, currency: string, invoices: DocState["invoices"
       return `Step "${d.step}" marked done${d.note ? `: ${d.note}` : ""}`;
     case "step.reopened":
       return `Step "${d.step}" marked not done`;
+    case "withdrawn":
+      return `Agreement withdrawn before everyone signed${d.note ? `: ${d.note}` : ""}`;
     case "change.withdrawn":
       return `Change order ${d.k} withdrawn${d.discards ? ` (version ${d.discards} thrown away)` : ""}`;
     default:
@@ -1262,6 +1277,8 @@ export function businessDoc(options: {
   check: LogCheck;
   mails: boolean;
   failed?: string[];
+  /** The withdraw form was sent back: what they had typed. */
+  withdrawing?: { note: string };
   /** What the signer asked to change. */
   asks?: Html;
   /** Where the signed schedule stands. */
@@ -1283,9 +1300,11 @@ export function businessDoc(options: {
   const signedNames = lines.filter(line => (line.kind === "signature" || line.kind === "signed") && line.data.n === state.signed?.n)
     .map(line => line.data.typedName).filter(name => typeof name === "string").join(" and ");
   const hasOrder = draft.signers.some((one) => (one.order ?? 1) > 1);
+  const { withdrawn } = state;
+  const signedSoFar = (state.version?.signatures ?? []).map((one) => draft.signers.find((s) => s.id === one.signer)?.name ?? one.signer);
   const doneIds = new Set(state.status === "signed" ? draft.signers.map((one) => one.id) : (state.version?.signatures ?? []).map((one) => one.signer));
   const pendingDecision = state.asks.some((a) => a.signerId && !a.answered);
-  const readyIds = new Set(state.status === "signed" ? [] : readyToSign(draft.signers, state.version).map((one) => one.id));
+  const readyIds = new Set(state.status === "signed" || withdrawn ? [] : readyToSign(draft.signers, state.version).map((one) => one.id));
   const nextSigners = draft.signers.filter((one) => readyIds.has(one.id));
   const smsWho = nextSigners.length ? nextSigners.map((one) => one.name.split(" ")[0]).join(" & ") : draft.to.name;
   const smsLink = nextSigners.length === 1 && draft.signers.length > 1 ? `${options.link}?as=${encodeURIComponent(nextSigners[0]!.id)}` : options.link;
@@ -1299,10 +1318,11 @@ export function businessDoc(options: {
       <div class="actions">
         ${pill(state.status, Boolean(state.change), options.expired)}
         ${state.signed ? html`<a class="button quiet small" href="/d/${id}/signed/${state.signed.n}.pdf">Sealed PDF</a><a class="button quiet small" href="/business/d/${id}/records.zip" download>Download job records</a>` : ""}
-        ${state.status === "frozen" && state.version?.signatures.length ? html`<a class="button quiet small" href="/d/${id}/v/${state.version.n}.pdf?download=1">In-progress PDF</a>` : ""}
-        ${draft.form && !options.personalPdf ? html`<a class="button quiet small" href="/business/upload?from=${id}">Use for a new client</a>` : ""}
+        ${(state.status === "frozen" || withdrawn) && state.version?.signatures.length ? html`<a class="button quiet small" href="/d/${id}/v/${state.version.n}.pdf?download=1">In-progress PDF</a>` : ""}
+        ${draft.form && !options.personalPdf && !withdrawn ? html`<a class="button quiet small" href="/business/upload?from=${id}">Use for a new client</a>` : ""}
         ${state.change ? html`<form method="post" action="/business/d/${id}/withdraw"><button class="quiet small">Withdraw the change</button></form>` : ""}
-        ${options.canAddWork && !options.expired ? html`<a class="button small" href="/business/d/${id}/extra">Propose a change</a>` :
+        ${withdrawn ? html`<form method="post" action="/business/build"><input type="hidden" name="from" value="${id}"><button class="small">Start a new one from this</button></form>` :
+          options.canAddWork && !options.expired ? html`<a class="button small" href="/business/d/${id}/extra">Propose a change</a>` :
           html`<form method="post" action="/business/build"><input type="hidden" name="from" value="${id}"><button class="small">${state.status !== "signed" ? (state.change ? "Revise the change" : "Revise") : "Propose a change"}</button></form>`}
       </div>
     </header>
@@ -1356,7 +1376,7 @@ export function businessDoc(options: {
           <p class="sum-amount">${options.amount}</p>
           <div class="deal-meta">
             ${
-              draft.expiresAt && state.status !== "signed"
+              draft.expiresAt && state.status !== "signed" && !withdrawn
                 ? options.expired
                   ? html`<span class="deal-meta-pill expired">Expired ${when(draft.expiresAt)}</span>`
                   : html`<span class="deal-meta-pill">Expires ${when(draft.expiresAt)}</span>`
@@ -1365,7 +1385,12 @@ export function businessDoc(options: {
           </div>
         </section>
         ${notes}
-        <section class="card link-card" id="delivery">
+        ${withdrawn ? html`<section class="card" id="delivery">
+          <h2>Withdrawn</h2>
+          <p>You withdrew this agreement ${when(withdrawn.at)}. The link no longer shows it and nobody can sign it.</p>
+          ${withdrawn.note ? html`<blockquote>${paragraphs(withdrawn.note)}</blockquote>` : ""}
+          ${signedSoFar.length ? html`<p class="hint">${signedSoFar.join(" and ")} had signed. Not everyone did, so it was never completed.</p>` : ""}
+        </section>` : html`<section class="card link-card" id="delivery">
           <h2>${draft.signers.length > 1 ? "The signers' link" : "The signer's link"}</h2>
           <div class="link-box"><input class="copy" readonly value="${options.link}" aria-label="Link for ${signers}" data-copy-text><button type="button" class="quiet small" data-copy-button>Copy</button></div>
           ${state.status === "signed" ? html`<p class="hint">${signedNames ? `Signed by ${signedNames}.` : "Signed."} Anyone with this link can see the agreement and payment updates.</p>` : html`<p class="hint">Anyone with it can read and answer. ${draft.signers.map((one) => `${one.name} (${one.email})`).join(" and ")} ${draft.signers.length > 1 ? "must each review and sign" : "must review and sign"}.</p>`}
@@ -1404,7 +1429,6 @@ export function businessDoc(options: {
           }
           ${options.failed?.length && state.status !== "signed" && !options.expired
             ? html`<p class="notice error">Email delivery unconfirmed for ${options.failed.join(", ")}. Check the address and ask if it arrived before retrying.</p>` : ""}
-          ${options.mails ? html`<p class="hint"><a href="/support#privacy-help">Sent to the wrong person?</a></p>` : ""}
           <div class="actions">
             <a class="button quiet small" href="/d/${id}" target="_blank" rel="noopener">Open as ${draft.signers.length > 1 ? "a signer" : "the signer"}</a>
             ${
@@ -1420,7 +1444,17 @@ export function businessDoc(options: {
                 : ""
             }
           </div>
-        </section>
+          ${options.mails ? html`<p class="hint"><a href="/support#privacy-help">Sent to the wrong person?</a></p>` : ""}
+          ${state.signed ? "" : html`<details class="withdraw" ${options.withdrawing ? html`open` : ""}>
+            <summary>Withdraw agreement</summary>
+            <form method="post" action="/business/d/${id}/withdraw">
+              <input type="hidden" name="head" value="${state.head.hash}">
+              <p class="hint">The link stops showing the agreement and nobody can sign it.${signedSoFar.length ? ` ${signedSoFar.join(" and ")} already signed, and that signature won’t complete anything.` : ""} This can’t be undone.${options.mails ? ` ${draft.signers.length > 1 ? "Signers who were invited are" : `${signers} is`} emailed.` : ""}</p>
+              <label class="field"><span>Reason, shown to ${draft.signers.length > 1 ? "the signers" : signers} (optional)</span><input name="note" maxlength="500" value="${options.withdrawing?.note ?? ""}"></label>
+              <button class="quiet">Withdraw agreement</button>
+            </form>
+          </details>`}
+        </section>`}
 
         ${options.copies}
         <section class="card">

@@ -60,6 +60,7 @@ export function businessAsks(o: {
   const outcome = (answer: NonNullable<Ask["answered"]>) => {
     switch (answer.how) {
       case "withdrawn": return "Withdrawn by the signer";
+      case "closed": return "Closed when you withdrew the agreement";
       case "superseded": return `Superseded by revision ${answer.rev}`;
       case "proposed": return `You proposed a change order in revision ${answer.rev}`;
       case "revised": return `You made the change in revision ${answer.rev}`;

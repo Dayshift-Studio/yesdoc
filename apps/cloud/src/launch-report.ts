@@ -146,7 +146,7 @@ export async function launchReport(store: Store, docs: DocIndex, now: number, re
       audit.sealed += checked.sealed;
     }
     const state = fold(id, lines);
-    if (delivery?.rev === state.rev && delivery.failed.length && state.status !== "signed") activity.needsRetry++;
+    if (delivery?.rev === state.rev && delivery.failed.length && state.status !== "signed" && state.status !== "withdrawn") activity.needsRetry++;
     if (!delivery?.acceptedAt) {
       // A client can sign a manually shared link. Missing provider metadata
       // cannot establish how it reached them. Require a new post-join job.
