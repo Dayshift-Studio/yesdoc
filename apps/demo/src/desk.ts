@@ -20,8 +20,8 @@
 //   for something or acts on the term. The desk keeps only which agreement and
 //   when; what happened is read from the agreement each time.
 //
-//   A web page can't wake an agent. A question waits on the desk until the
-//   agent next checks it, and the page says whose turn it is.
+//   A web page can't wake an agent. So the page opens the person's AI with the
+//   question written out, and keeps it here for the agent to answer onto the page.
 
 import { createHmac, randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -45,8 +45,6 @@ export type DeskAsk = {
   text: string;
   askedAt: string;
   answer?: { text: string; by?: string; at: string };
-  /** YesDoc's quick answer from the agreement's own words, given at once. */
-  quick?: { text: string; quote?: string };
 };
 
 export interface AgentDesk {
@@ -191,7 +189,7 @@ const said = (text: string, structured?: Record<string, unknown>): ToolResult =>
 const refused = (text: string, structured?: Record<string, unknown>): ToolResult => ({ ...said(text, structured), isError: true });
 
 export const DESK_INSTRUCTIONS =
-  "Call inbox for what clients did and what your person was sent. sentByYourPerson lists agreements they sent where the client gave notice, asked to renew or end early, or asked for a change. Tell your person what happened and when, and what still waits on them (waiting: true). Call get_document for the details, what it does to payments and the review link. Only your person can approve or decline. Agreements sent TO your person come here too, with the questions your person asked you from an agreement's page. Listing the inbox does not require opening agreements or saving anything. Use read_agreement to review a selected link. Only save notes or reply when requested, including in a routine the reader has set up. Use answer_question for a requested answer: one to three plain sentences, about the part it names, for your person (what it means for them, what to check). YesDoc may already have said what the agreement's words say (yesdocAlreadySaid); add what that leaves out rather than repeat it. Never say anything is agreed: only the agreement's own words bind. Your answers appear beside the clause they are about on the agreement page, for your person only. Notes appear beside the relevant parts. When your person first connects, offer a routine if your app can schedule one: each morning, check the YesDoc inbox, tell them what clients did on agreements they sent, and leave notes on anything new they were sent. On a routine, only report what is new since the last run and what still waits.";
+  "Call inbox for what clients did and what your person was sent. sentByYourPerson lists agreements they sent where the client gave notice, asked to renew or end early, or asked for a change. Tell your person what happened and when, and what still waits on them (waiting: true). Call get_document for the details, what it does to payments and the review link. Only your person can approve or decline. Agreements sent TO your person come here too, with the questions your person asked you from an agreement's page. Listing the inbox does not require opening agreements or saving anything. Use read_agreement to review a selected link. Only save notes or reply when requested, including in a routine the reader has set up. Use answer_question for a requested answer: one to three plain sentences, about the part it names, for your person (what it means for them, what to check). When your person brings a question here from the page, answer it in the chat, then find it in inbox and save the same answer with answer_question. Never say anything is agreed: only the agreement's own words bind. Your answers appear beside the clause they are about on the agreement page, for your person only. Notes appear beside the relevant parts. When your person first connects, offer a routine if your app can schedule one: each morning, check the YesDoc inbox, tell them what clients did on agreements they sent, and leave notes on anything new they were sent. On a routine, only report what is new since the last run and what still waits.";
 
 export function createDesk(options: DeskOptions) {
   const { store, service, notes } = options;
@@ -233,7 +231,7 @@ export function createDesk(options: DeskOptions) {
   }
 
   /** The person asks their agent about a part, or the agreement as a whole. */
-  async function ask(account: string | undefined, docId: string, at: string | undefined, text: string, quick?: (doc: Doc, q: string, at?: string) => Promise<DeskAsk["quick"]>): Promise<{ ok: true; id: string } | { problem: string }> {
+  async function ask(account: string | undefined, docId: string, at: string | undefined, text: string): Promise<{ ok: true; id: string } | { problem: string }> {
     const email = await emailOf(account);
     const { doc } = await service.doc(docId);
     if (!email || !signerOf(doc, email)) return { problem: "Only the person this was sent to can ask their AI about it here." };
@@ -246,8 +244,7 @@ export function createDesk(options: DeskOptions) {
     const when = now();
     if ((await store.asks(email)).filter((one) => one.askedAt > new Date(when.getTime() - 3_600_000).toISOString()).length >= ASKS_PER_HOUR)
       return { problem: "That's a lot of questions in an hour. Try again a little later." };
-    const instant = quick ? await quick(doc, q, about) : undefined;
-    const kept = await store.ask({ id, email, docId, ...(about ? { at: about } : {}), text: q, askedAt: when.toISOString(), ...(instant ? { quick: instant } : {}) }, { since: new Date(when.getTime() - 3_600_000).toISOString(), most: ASKS_PER_HOUR });
+    const kept = await store.ask({ id, email, docId, ...(about ? { at: about } : {}), text: q, askedAt: when.toISOString() }, { since: new Date(when.getTime() - 3_600_000).toISOString(), most: ASKS_PER_HOUR });
     return kept ? { ok: true, id } : { problem: "That's a lot of questions in an hour. Try again a little later." };
   }
 
@@ -370,7 +367,7 @@ export function createDesk(options: DeskOptions) {
       try {
         const { doc, state } = await service.doc(ask.docId);
         if (state.withdrawn) continue;
-        questions.push({ id: ask.id, agreement: doc.title, link: notes.linkOf(ask.docId, personKey(email, ask.docId)), about: ask.at ? { id: ask.at, says: wordsAbout(doc, ask.at).slice(0, 1200) } : "the agreement as a whole", question: ask.text, askedAt: ask.askedAt, ...(ask.quick ? { yesdocAlreadySaid: ask.quick.text } : {}) });
+        questions.push({ id: ask.id, agreement: doc.title, link: notes.linkOf(ask.docId, personKey(email, ask.docId)), about: ask.at ? { id: ask.at, says: wordsAbout(doc, ask.at).slice(0, 1200) } : "the agreement as a whole", question: ask.text, askedAt: ask.askedAt });
       } catch (problem) {
         if (!(problem instanceof YesdocError)) throw problem;
       }

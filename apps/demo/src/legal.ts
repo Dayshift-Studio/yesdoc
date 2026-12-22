@@ -67,7 +67,7 @@ export function privacyPage(facts: SiteFacts, contact: Contact): string {
       <li><strong>Drafting.</strong> The messages you type in YesDoc, job details and the draft you are working on.</li>
       <li><strong>PDF field suggestions.</strong> Text around lines and boxes to locate signature, date and initial fields.</li>
       <li><strong>Agreement summaries.</strong> Names of the parties, agreement terms and extracted text from uploaded PDF pages. This can include personal information anywhere on a page. YesDoc saves these summaries for the agreement. They are separate from your assistant’s private notes.</li>
-      <li><strong>Questions to your assistant.</strong> Other assistants connected to your account can read unanswered questions. YesDoc may also send your question and agreement text, including text from uploaded pages, to an AI provider for a quick answer. The sender does not see these questions.</li>
+      <li><strong>Questions to your assistant.</strong> Other assistants connected to your account can read unanswered questions. Asking opens the assistant you choose with the agreement link, a few words from the clause and your question. The sender does not see these questions.</li>
       <li><strong>Brand setup.</strong> A hosted browser can visit the public website you specify. An AI model can receive its address, a screenshot, logos, fonts and colours.</li>
     </ul>
 

@@ -1601,7 +1601,7 @@ export type PageAgent = {
 };
 
 /** A question the reader asked their own AI. `at` is the clause it is about; without one, the whole agreement. */
-export type PrivateAsk = { id: string; at?: string; label?: string; text: string; askedAt: string; answer?: { text: string; by?: string; at: string }; quick?: { text: string; quote?: string } };
+export type PrivateAsk = { id: string; at?: string; label?: string; text: string; askedAt: string; answer?: { text: string; by?: string; at: string } };
 
 /** Keep chat links and private questions outside the signing form and its sticky controls. */
 function aiControl(agent: PageAgent, open: { chatgpt: string; claude: string }, docId: string, hasNotes: boolean): Html {
@@ -1624,43 +1624,33 @@ function aiControl(agent: PageAgent, open: { chatgpt: string; claude: string }, 
 /** The place to ask about one clause: a small icon in the sheet's margin, filled in once it holds an answer. */
 function askIcon(agent: PageAgent, clause: Clause): Html {
   const here = agent.me?.asks.filter((ask) => ask.at === clause.at) ?? [];
-  const state = !here.length ? "" : here.some((ask) => !ask.answer) ? "waiting" : "answered";
+  const state = here.some((ask) => ask.answer) ? "answered" : "";
   return html`<button type="button" class="ask-dot" data-ask="${clause.at}" data-clause="${clause.label}" data-state="${state}" aria-haspopup="dialog" aria-label="Ask privately about ${clause.label}"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M20 11.4c0 3.9-3.6 7-8 7-1 0-2-.2-2.9-.5l-4.5 1.6 1.3-3.5C4.7 14.8 4 13.2 4 11.4c0-3.9 3.6-7 8-7s8 3.1 8 7Z"/></svg></button>`;
 }
 
-/** The one private question field on the page. ask.js opens it at a clause; it stays outside the signing form. */
+/** The one private question field on the page. ask.js opens it at a clause; it stays outside the signing form.
+ * Asking opens the reader's AI with the question written out. A connected one can put its answer back at the clause. */
 function askPanel(agent: PageAgent): Html {
   const { me } = agent;
-  const live = me?.marks.filter((mark) => mark === "claude" || mark === "chatgpt") ?? [];
-  const now = (mark: "claude" | "chatgpt") => {
-    const say = encodeURIComponent("Check my YesDoc inbox and answer the questions I left there.");
-    return html`<a href="${mark === "claude" ? "https://claude.ai/new" : "https://chatgpt.com/"}?q=${say}" target="_blank" rel="noopener noreferrer">${agentMark(mark, 15)}Answer now in ${mark === "claude" ? "Claude" : "ChatGPT"}</a>`;
-  };
-  const field = html`<textarea name="q." rows="3" required maxlength="400" placeholder="Ask privately…" aria-label="Private question"></textarea>`;
-  return html`<section class="ask-panel" id="ask-panel" popover role="dialog" aria-label="Private question">
+  const chats = [
+    { mark: "chatgpt", name: "ChatGPT", at: "https://chatgpt.com/?q=" },
+    { mark: "claude", name: "Claude", at: "https://claude.ai/new?q=" },
+  ] as const;
+  const connected = chats.filter((chat) => me?.marks.includes(chat.mark));
+  // One that opens no chat from a link is handed the question to paste.
+  const other = Boolean(me) && me!.marks.some((mark) => !chats.some((chat) => chat.mark === mark));
+  const shown = connected.length || other ? connected : chats;
+  return html`<section class="ask-panel" id="ask-panel" popover role="dialog" aria-label="Private question" data-link="${agent.link}">
     <header><p data-ask-about></p><button type="button" class="ask-close" data-ask-close aria-label="Close">×</button></header>
-    ${
-      me
-        ? html`<div class="ai-threads" data-ask-threads aria-live="polite">${privateThreads(me.asks)}</div>
-      <div class="ask-when">
-        <p>${me.name === "AI" ? "Your AI" : me.name} will see this when it next checks YesDoc.</p>
-        ${live.length ? live.map((mark) => now(mark as "claude" | "chatgpt")) : html`<p>To hear sooner, ask it to check your YesDoc inbox.</p>`}
+    ${me ? html`<div class="ai-threads" data-ask-threads data-save="${agent.action}" aria-live="polite">${privateThreads(me.asks)}</div>` : ""}
+    <div class="ai-compose">
+      <textarea rows="3" maxlength="400" placeholder="Ask privately…" aria-label="Private question"></textarea>
+      <div class="ask-go">
+        ${shown.map((chat) => html`<a data-ask-open="${chat.at}" href="${chat.at}" target="_blank" rel="noopener noreferrer">${agentMark(chat.mark, 15)}Ask ${chat.name}</a>`)}
+        ${other ? html`<button type="button" class="quiet" data-ask-copy>Copy for ${me!.marks.length === 1 ? me!.name : "your other AI"}</button>` : ""}
       </div>
-      <form id="ask-here" class="ai-compose" method="post" action="${agent.action}">
-        <input type="hidden" name="about" value="">
-        ${field}
-        <p class="problem" role="alert" data-ask-problem hidden></p>
-        <button name="to" value="agent:">Save for ${me.name === "AI" ? "your AI" : me.name}</button>
-      </form>`
-        : html`<form id="ask-here" class="ai-compose" data-ask-link="${agent.link}">
-        ${field}
-        <div class="ask-go">
-          <a data-ask-open="https://chatgpt.com/?q=" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">${agentMark("chatgpt", 15)}Ask ChatGPT</a>
-          <a data-ask-open="https://claude.ai/new?q=" href="https://claude.ai/new" target="_blank" rel="noopener noreferrer">${agentMark("claude", 15)}Ask Claude</a>
-        </div>
-        ${agent.connect ? html`<a class="ask-connect" href="${agent.connect}">Connect your AI to ask from here</a>` : ""}
-      </form>`
-    }
+      ${agent.connect ? html`<a class="ask-connect" href="${agent.connect}">Connect your AI to keep its answers here</a>` : ""}
+    </div>
   </section>`;
 }
 
@@ -1685,10 +1675,9 @@ export function privateThreads(asks: PrivateAsk[]): Html {
   return html`${[...asks].reverse().map((ask) => html`<div class="ai-thread" id="q-${ask.id}" data-about="${ask.at ?? ""}">
     ${ask.label ? html`<p class="ai-who" data-thread-about>${ask.label}</p>` : ""}
     <p class="ai-q-text">${ask.text}</p>
-    ${ask.quick?.quote && !ask.answer ? html`<div class="ai-a quick"><p class="ai-who">From the agreement</p><p>${ask.quick.text}</p><p class="ai-quote">“${ask.quick.quote}”</p></div>` : ""}
     ${ask.answer
       ? html`<div class="ai-a"><p class="ai-who">${ask.answer.by || "Reply"}</p><p>${ask.answer.text}</p></div>`
-      : html`<p class="ai-wait" data-waiting>Waiting</p>`}
+      : html`<i data-waiting hidden></i>`}
   </div>`)}`;
 }
 

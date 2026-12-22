@@ -8,12 +8,9 @@
   const paper = panel.closest(".paper");
   paper.classList.add("can-ask");
 
-  const form = panel.querySelector("form");
-  const field = form.querySelector("textarea");
+  const field = panel.querySelector("textarea");
   const about = panel.querySelector("[data-ask-about]");
   const threads = panel.querySelector("[data-ask-threads]");
-  const problem = panel.querySelector("[data-ask-problem]");
-  const send = form.querySelector("button");
   const buttons = [...paper.querySelectorAll("[data-ask]")];
   const drafts = new Map();
   let opener;
@@ -75,9 +72,7 @@
   function open(button) {
     opener = button;
     about.textContent = button.dataset.clause;
-    if (form.elements.about) form.elements.about.value = button.dataset.ask;
     field.value = drafts.get(button.dataset.ask) ?? "";
-    if (problem) problem.hidden = true;
     sift();
     link();
     panel.showPopover();
@@ -104,25 +99,52 @@
     drafts.set(opener.dataset.ask, field.value);
     link();
   });
-  field.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && send) form.requestSubmit(send);
-  });
   addEventListener("resize", () => panel.matches(":popover-open") && place());
   window.visualViewport?.addEventListener("resize", () => panel.matches(":popover-open") && lift());
 
-  // No AI connected: the question goes with the reader into their own chat, and nowhere else.
-  function link() {
-    const links = form.querySelectorAll("[data-ask-open]");
-    if (!links.length || !opener) return;
+  const question = () => (/[\p{L}\p{N}]/u.test(field.value) ? field.value.trim() : "What does this mean for me?");
+  /** What the reader's AI is asked. A connected one is also told where its answer goes. */
+  function words() {
     const clause = opener.dataset.clause.replace(/["“”]/g, "'");
-    const question = field.value.trim() || "What does this mean for me?";
-    const say = `${form.dataset.askLink}\n\nAbout the part “${clause}”: ${question}`;
-    for (const one of links) one.href = one.dataset.askOpen + encodeURIComponent(say);
+    const about = opener.dataset.ask ? `About the part “${clause}”: ` : "";
+    return `${panel.dataset.link}\n\n${about}${question()}${threads ? "\n\nThis question is in my YesDoc inbox too. Save your answer there so I see it on the agreement." : ""}`;
   }
-  if (!threads) {
-    form.addEventListener("submit", (event) => event.preventDefault());
-    return;
+  function link() {
+    for (const one of panel.querySelectorAll("[data-ask-open]")) one.href = one.dataset.askOpen + encodeURIComponent(words());
   }
+  panel.addEventListener("click", async (event) => {
+    if (event.target.closest("[data-ask-open]")) return keep();
+    const copy = event.target.closest("[data-ask-copy]");
+    if (!copy) return;
+    const label = copy.dataset.was ?? (copy.dataset.was = copy.textContent);
+    const text = words();
+    keep();
+    try {
+      await navigator.clipboard.writeText(text);
+      copy.textContent = "Copied";
+    } catch {
+      copy.textContent = "Couldn’t copy";
+    }
+    setTimeout(() => (copy.textContent = label), 2000);
+  });
+
+  /** With an AI connected, the question is kept so the answer has a place to land. The chat opens either way. */
+  async function keep() {
+    if (!threads) return;
+    const at = opener.dataset.ask;
+    const body = new URLSearchParams({ to: "agent:", about: at, "q.": question() });
+    drafts.delete(at);
+    try {
+      // The page may go to the background at once: a phone hands the link to the AI's own app.
+      const response = await fetch(threads.dataset.save, { method: "POST", headers: { Accept: "application/json" }, body, keepalive: true });
+      if (!response.ok) return;
+      field.value = drafts.get(opener.dataset.ask) ?? "";
+      link();
+      show(await response.json());
+      wait();
+    } catch { /* The chat has the question. Only the answer's place here is missing. */ }
+  }
+  if (!threads) return;
 
   /** Redraws the questions and each icon from what the server holds. */
   function show(got) {
@@ -131,7 +153,7 @@
     for (const button of buttons) {
       const at = button.dataset.ask;
       const here = got.asks.filter((ask) => ask.at === at);
-      if (at) button.dataset.state = !here.length ? "" : here.some((ask) => !ask.answered) ? "waiting" : "answered";
+      if (at) button.dataset.state = here.some((ask) => ask.answered) ? "answered" : "";
       const count = button.querySelector("[data-ask-count]");
       if (count) {
         count.textContent = got.asks.length;
@@ -141,36 +163,7 @@
     if (panel.matches(":popover-open")) place();
   }
 
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    if (send.disabled) return;
-    const at = opener.dataset.ask;
-    const body = new URLSearchParams(new FormData(form));
-    body.set("to", "agent:");
-    const label = send.textContent;
-    send.disabled = true;
-    send.textContent = "Saving…";
-    problem.hidden = true;
-    try {
-      const response = await fetch(form.action, { method: "POST", headers: { Accept: "application/json" }, body });
-      const got = await response.json();
-      if (!response.ok) throw new Error(got.problem);
-      drafts.delete(at);
-      if (opener.dataset.ask === at) field.value = "";
-      show(got);
-      wait();
-    } catch (error) {
-      // A failed fetch has the browser's own words, which mean nothing to a reader.
-      const known = error instanceof Error && !(error instanceof TypeError) && !(error instanceof SyntaxError) && error.message;
-      problem.textContent = known || "Your question wasn’t saved. Try again.";
-      problem.hidden = false;
-      place();
-    }
-    send.disabled = false;
-    send.textContent = label;
-  });
-
-  // An answer comes when the reader's AI next checks YesDoc. Look now and then, and at once when they come back from asking it to.
+  // Look for an answer now and then, and at once when the reader comes back from their chat.
   let delay = 8000;
   let timer = 0;
   let last = "";
@@ -179,7 +172,7 @@
       const response = await fetch(location.pathname.replace(/\/$/, "") + "/agent.json", { cache: "no-store" });
       const got = response.ok ? await response.json() : undefined;
       const now = got && JSON.stringify(got.asks);
-      if (got && now !== last && !send.disabled) {
+      if (got && now !== last) {
         last = now;
         show(got);
       }

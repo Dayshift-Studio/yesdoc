@@ -1329,8 +1329,6 @@ body.branded .paper .next .next-total { align-items: center; }
 .paper .ai-thread .ai-q .ai-who { display: inline; }
 .paper .ai-thread .ai-q-text { color: var(--soft); }
 .ai-a { padding-left: .7rem; border-left: 2px solid var(--line); display: grid; gap: .2rem; }
-.ai-a.quick { border-left-color: #c9cdd4; }
-.paper .ai-thread .ai-quote { font: italic 400 .84rem/1.4 var(--serif); color: var(--soft); }
 .ai-threads.at-part { margin: .6rem 0 0; }
 /* Asking privately about a clause: an icon in the sheet's margin, there when a mouse is on the clause.
    A phone has no hover and no margin, so there each section heading carries one. */
@@ -1341,18 +1339,17 @@ body.branded .paper .next .next-total { align-items: center; }
 .ask-all span[hidden] { display: none; }
 .clause, .clause > .noted-part { position: relative; }
 .clause.noted { position: static; }
-.can-ask .ask-dot { position: absolute; z-index: 2; top: -.2rem; right: -3.1rem; display: grid; place-items: center; width: 2.25rem; height: 2.25rem; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--soft); cursor: pointer; opacity: 0; transition: opacity .15s, background-color .15s, color .15s; }
+.can-ask .ask-dot { position: absolute; -webkit-tap-highlight-color: transparent; z-index: 2; top: -.2rem; right: -3.1rem; display: grid; place-items: center; width: 2.25rem; height: 2.25rem; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--soft); cursor: pointer; opacity: 0; transition: opacity .15s, background-color .15s, color .15s; }
 .ask-dot svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; }
 /* The margin beside a clause belongs to it, so the icon stays while the mouse travels to it. */
 .can-ask .clause:not(.noted)::after, .can-ask .clause > .noted-part::after { content: ""; position: absolute; inset: 0 -3.4rem 0 100%; }
-.can-ask .clause:hover > .ask-dot, .can-ask .clause:hover > .noted-part > .ask-dot, .can-ask .clause:has(+ .follows:hover) .ask-dot, .can-ask .ask-dot:focus-visible, .can-ask .ask-dot[data-state="waiting"], .can-ask .ask-dot[data-state="answered"] { opacity: 1; }
+.can-ask .clause:hover > .ask-dot, .can-ask .clause:hover > .noted-part > .ask-dot, .can-ask .clause:has(+ .follows:hover) .ask-dot, .can-ask .ask-dot:focus-visible, .can-ask .ask-dot[data-state="answered"] { opacity: 1; }
 .can-ask.has-notes .ask-dot { right: -2.35rem; }
 .can-ask .ask-dot:hover { background: #edf0f4; color: var(--ink); }
 .can-ask .ask-dot:focus-visible { outline: 2px solid var(--hand); outline-offset: 1px; }
 .can-ask .clause:has(> .when[hidden]) > .ask-dot { display: none; }
 .ask-dot[data-state="answered"] { color: var(--hand); }
 .ask-dot[data-state="answered"] svg { fill: currentColor; }
-.ask-dot[data-state="waiting"]::after { content: ""; position: absolute; top: calc(50% - .75rem); right: calc(50% - .75rem); width: .5rem; height: .5rem; border-radius: 50%; background: #c9a227; box-shadow: 0 0 0 2px var(--brand-paper, #fff); }
 @media (hover: none), (max-width: 40rem) {
   .can-ask .ask-dot { top: -.5rem; width: 2.75rem; height: 2.75rem; opacity: .75; }
   .can-ask .clause:not(.section) .ask-dot[data-state=""] { display: none; }
@@ -1373,10 +1370,8 @@ body.branded .paper .next .next-total { align-items: center; }
 .ask-panel .ai-thread { padding: 0 0 .8rem; border-radius: 0; box-shadow: none; }
 .ask-panel .ai-thread[hidden], .paper .ask-panel .ai-who[hidden] { display: none; }
 .paper .ask-panel .ai-q-text { color: var(--ink); }
-.ask-when { display: none; gap: .3rem; justify-items: start; margin: 0 0 .9rem; color: var(--soft); font-size: .86rem; }
-.ask-panel:has(.ai-thread:not([hidden]) [data-waiting]) .ask-when { display: grid; }
-.ask-when a, .ask-go a { display: inline-flex; align-items: center; gap: .4rem; min-height: 2.4rem; padding: .35rem .75rem; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--ink); font-weight: 500; text-decoration: none; }
-.ask-when a:hover, .ask-go a:hover { background: #f6f7f9; border-color: var(--soft); }
+.ask-go a, .ask-go button { display: inline-flex; align-items: center; gap: .4rem; min-height: 2.4rem; padding: .35rem .75rem; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--ink); font: 500 .92rem/1.45 var(--sans); text-decoration: none; }
+.ask-go :is(a, button):hover { background: #f6f7f9; border-color: var(--soft); }
 .ask-go { display: flex; flex-wrap: wrap; gap: .45rem; }
 .ask-connect { color: var(--soft); font-size: .86rem; text-underline-offset: .2em; }
 @media (max-width: 40rem) {

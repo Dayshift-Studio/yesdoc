@@ -86,6 +86,7 @@ test("asking about a clause, with and without a connected AI", async (t) => {
   const link = `${base}/d/${docId}`;
   const problems: string[] = [];
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  await context.route(/claude\.ai|chatgpt\.com/, (route: any) => route.fulfill({ body: "chat" }));
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
   page.on("pageerror", (error: Error) => problems.push(error.message));
@@ -139,27 +140,25 @@ test("asking about a clause, with and without a connected AI", async (t) => {
   await page.locator("#ask-stop").hover();
   await icon("stop").click();
   await panel.locator("textarea").fill("Can I stop by text message?");
-  await panel.getByRole("button", { name: "Save for Claude" }).click();
-  await panel.getByText("Claude will see this when it next checks YesDoc.").waitFor();
+  // Their Claude opens with the question at once, and the question is kept for its answer to land on.
+  assert.equal(await panel.getByRole("link", { name: "Ask ChatGPT" }).count(), 0, "only the AI they connected");
+  const [chat] = await Promise.all([context.waitForEvent("page"), panel.getByRole("link", { name: "Ask Claude" }).click()]);
+  const say = new URL(chat.url()).searchParams.get("q")!;
+  assert.ok(say.startsWith(`${link}\n\nAbout the part “Cancelling”: Can I stop by text message?`), say);
+  assert.match(say, /YesDoc inbox/);
+  await chat.close();
+  await panel.locator(".ai-thread:visible").waitFor();
   assert.equal(await panel.locator("textarea").inputValue(), "");
-  assert.equal(await icon("stop").getAttribute("data-state"), "waiting");
-  assert.equal(await panel.getByRole("link", { name: "Answer now in Claude" }).isVisible(), true);
+  assert.equal(await icon("stop").getAttribute("data-state"), "", "nothing marks the clause until there is an answer");
   assert.equal(await page.locator("#next-total strong").innerText(), "$230.00", "asking leaves the choices alone");
   const [kept] = await desk.asks("sam@example.com");
   assert.equal(kept!.at, "stop");
   assert.equal(kept!.text, "Can I stop by text message?");
 
-  // A question that can't be kept says so, and stays in the field.
-  await panel.locator("textarea").fill("??");
-  await panel.getByRole("button", { name: "Save for Claude" }).click();
-  await panel.getByText("Write your question in words.").waitFor();
-  assert.equal(await panel.locator("textarea").inputValue(), "??");
-
   // The answer arrives when they come back to the page. Another clause doesn't show it; the whole agreement does.
   await desk.answer("sam@example.com", kept!.id, { text: "Yes, text counts as writing. <b>Keep a copy.</b>", by: "Claude", at: now().toISOString() });
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await panel.getByText("Yes, text counts as writing. <b>Keep a copy.</b>").waitFor();
-  assert.equal(await panel.locator(".ask-when").isVisible(), false);
   assert.equal(await icon("stop").getAttribute("data-state"), "answered");
   await page.keyboard.press("Escape");
   await page.locator("#ask-price").hover();

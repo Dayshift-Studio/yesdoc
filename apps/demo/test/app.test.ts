@@ -3793,7 +3793,7 @@ test("the person's own agent works on what was sent to them, and answers in thei
   assert.match(page, /aria-label="Review with AI"/);
   assert.match(page, /Private questions<span/);
   assert.doesNotMatch(page.match(/<div class="next">[\s\S]*?<\/form>/)![0], /review-chats|ai-thread|ask-here/);
-  assert.equal(page.split('id="ask-here"').length - 1, 1);
+  assert.equal(page.split('id="ask-panel"').length - 1, 1);
   const emptyQuestion = await form(`/d/${id}/ask-here`, { to: "agent:", "q.": "??" }, sam);
   assert.match(emptyQuestion.headers.get("location")!, /Write%20your%20question/);
   assert.doesNotMatch(page, /Connect an assistant/);

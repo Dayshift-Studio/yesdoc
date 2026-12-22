@@ -2060,9 +2060,9 @@ export function createApp(options: AppOptions) {
         me: {
           name: me.agent.name,
           marks: me.agent.marks,
-          asks: me.asks.map(({ id, at, text, askedAt, answer, quick }) => {
+          asks: me.asks.map(({ id, at, text, askedAt, answer }) => {
             const about = clauseAt(doc, at);
-            return { id, ...(about ? { at: about.at, label: about.label } : {}), text, askedAt, ...(answer ? { answer } : {}), ...(quick ? { quick } : {}) };
+            return { id, ...(about ? { at: about.at, label: about.label } : {}), text, askedAt, ...(answer ? { answer } : {}) };
           }),
         },
       };
@@ -2093,10 +2093,7 @@ export function createApp(options: AppOptions) {
       return redirect(ctx, `/d/${docId}?asked=1${(await service.state(docId)).status === "frozen" ? "&edit=1" : ""}${at ? `#ask-${at}` : "#asks"}`);
     }
     if (to !== "agent" || !oauth) throw new HttpError(400, "Choose who to ask.");
-    // YesDoc answers from the agreement's own words at once; the reader's agent adds what that leaves out.
-    const quick = (doc: Doc, q: string, part?: string) =>
-      Promise.race([plain.quick(doc, q, part), new Promise<undefined>((done) => setTimeout(() => done(undefined), 12_000))]);
-    const done = await desk.ask(ctx.account, docId, at || body.get("about") || undefined, text, quick);
+    const done = await desk.ask(ctx.account, docId, at || body.get("about") || undefined, text);
     // The page asks without leaving itself, so nothing the reader has filled in moves.
     if (ctx.req.headers.accept === "application/json")
       return "problem" in done ? send(ctx, 400, "application/json; charset=utf-8", JSON.stringify(done), { "Cache-Control": "no-store" }) : agentJson(ctx, docId);
