@@ -1,6 +1,6 @@
 // YesDoc's plain read: fetched once the page is up (writing it the first time
 // takes a few seconds), then drawn with textContent only. The same notes for
-// both sides; only the words around them depend on who is reading.
+// both sides, including source quotes and any warnings.
 const slot = document.querySelector("#plain-read[data-src]");
 
 const el = (tag, className, text) => {
@@ -16,10 +16,6 @@ const partOf = (id) => ["t-", "p-", "s-", "note-", "w-"].map((prefix) => documen
 function side(title, notes) {
   const box = el("div", "plain-side");
   box.append(el("h3", "", title));
-  if (!notes.length) {
-    box.append(el("p", "plain-none", "Nothing a quick reader would miss."));
-    return box;
-  }
   const list = el("ul");
   for (const one of notes) {
     const item = el("li");
@@ -28,7 +24,7 @@ function side(title, notes) {
     quote.append(el("q", "", one.quote));
     const target = one.at ? partOf(one.at) : undefined;
     if (target) {
-      const go = el("a", "", "See it");
+      const go = el("a", "", "View clause");
       go.href = "#" + target.id;
       go.addEventListener("click", (event) => {
         event.preventDefault();
@@ -46,7 +42,6 @@ function side(title, notes) {
 }
 
 async function draw() {
-  const who = slot.dataset.who;
   let read;
   try {
     const response = await fetch(slot.dataset.src, { headers: { accept: "application/json" } });
@@ -56,22 +51,19 @@ async function draw() {
     slot.replaceChildren(el("p", "plain-read-wait", problem.message || "YesDoc couldn't read this agreement just now. Reload the page to try again."));
     return;
   }
-  const head = el("div", "plain-head");
-  head.append(el("h2", "", "YesDoc's plain read"));
-  head.append(
-    el(
-      "p",
-      "plain-about",
-      who === "sender"
-        ? `What your client will see beside the agreement, written by YesDoc for neither side. You can't edit or hide it: to change a note, change the agreement.`
-        : `Written by YesDoc for neither side. ${read.sender.name} sees exactly these notes too, and can't change them.`,
-    ),
-  );
-  const body = [head];
+  const sides = [read.signer, read.sender].filter((party) => party.notes.length);
+  if (!read.summary && !sides.length && !read.aimedAtAi) {
+    slot.hidden = true;
+    document.querySelector('a[href="#plain-read"]')?.remove();
+    return;
+  }
+  const body = [el("h2", "", "Summary by YesDoc")];
   if (read.summary) body.push(el("p", "plain-summary", read.summary));
-  const sides = el("div", "plain-sides");
-  sides.append(side(`What ${read.signer.name} takes on`, read.signer.notes), side(`What ${read.sender.name} takes on`, read.sender.notes));
-  body.push(sides);
+  if (sides.length) {
+    const columns = el("div", "plain-sides");
+    for (const party of sides) columns.append(side(party.name, party.notes));
+    body.push(columns);
+  }
   if (read.aimedAtAi) {
     const ai = el("div", "plain-ai");
     ai.append(el("strong", "", "Written to AI readers, not to people: "));
@@ -79,7 +71,7 @@ async function draw() {
     ai.append(el("span", "", " YesDoc did not follow it."));
     body.push(ai);
   }
-  body.push(el("p", "plain-foot", "These notes point to parts that matter; they are not the agreement. The whole agreement is what you sign."));
+  body.push(el("p", "plain-foot", "Shared with both sides. You sign the full agreement."));
   slot.replaceChildren(...body);
   slot.classList.add("ready");
 }

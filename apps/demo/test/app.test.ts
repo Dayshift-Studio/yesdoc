@@ -331,7 +331,7 @@ test("discovery audit: a prior review cannot keep the last disconnected assistan
   const staleAsk = await form(`/d/${id}/ask-here`, { to: "agent:", "q.": "Still listening?" }, sam);
   assert.match(staleAsk.headers.get("location")!, /Reconnect/);
   assert.ok(after.includes("Check this."));
-  assert.ok(after.includes("Connect your AI"), "offer reconnection after the last grant is removed");
+  assert.ok(after.includes("Connect an assistant"), "offer reconnection after the last grant is removed");
   assert.ok(!after.includes("Ask your Claude privately"), "old notes are history, not evidence of a live connection");
 });
 
@@ -3710,7 +3710,7 @@ test("a brand read as drawn: the site's own logo, a light version for the spine,
   assert.doesNotMatch(css2, /Fraunces/);
 });
 
-test("the person's own agent works on what was sent to them, and answers beside the part on their page", async (t) => {
+test("the person's own agent works on what was sent to them, and answers in their private questions", async (t) => {
   const { base, get, post, signIn, mailer, service } = await start(t, { accounts: true, oauth: true });
   await signIn();
   const id = docIdOf(await post("/business/new", sample(), "business"));
@@ -3729,12 +3729,12 @@ test("the person's own agent works on what was sent to them, and answers beside 
 
   // Nobody signed in, or the signer with no agent yet: one button to connect theirs.
   const open = await (await get(`/d/${id}`)).text();
-  assert.match(open, /href="\/connect\?doc=[\w-]{22}"[^>]*>.*Connect your AI/s);
+  assert.match(open, /href="\/connect\?doc=[\w-]{22}"[^>]*>.*Connect an assistant/s);
   // One request covers multiple changes. Only the private agent can take inline questions.
   assert.equal(open.split("<summary>Request a change</summary>").length - 1, 1);
   assert.doesNotMatch(open, /value="sender:|class="ask-theirs"/);
   const sam = await signInAs(signer);
-  assert.match(await (await fetch(`${base}/d/${id}`, { headers: { cookie: sam } })).text(), /Connect your AI/);
+  assert.match(await (await fetch(`${base}/d/${id}`, { headers: { cookie: sam } })).text(), /Connect an assistant/);
   // The connect page gives the connector's address and the routine to ask for.
   const connect = await (await fetch(`${base}/connect?doc=${id}`, { headers: { cookie: sam } })).text();
   assert.match(connect, new RegExp(`value="${base}/mcp"`));
@@ -3788,11 +3788,16 @@ test("the person's own agent works on what was sent to them, and answers beside 
   const link = inbox.structuredContent.agreements[0].link as string;
   assert.match(link, new RegExp(`/d/${id}/notes/[\\w-]{22}$`));
 
-  // The page now shows their Claude, and they ask it about a part.
+  // One private form lets a connected signer ask about a part.
   const page = await (await fetch(`${base}/d/${id}`, { headers: { cookie: sam } })).text();
-  assert.match(page, /class="ai-name">Your Claude<small>Connected/);
-  assert.doesNotMatch(page, /Connect your AI/);
-  const asked = await form(`/d/${id}/ask-here`, { to: `agent:${part}`, [`q.${part}`]: "Can I change this later?" }, sam);
+  assert.match(page, /aria-label="Review with AI"/);
+  assert.match(page, /<summary>Private questions/);
+  assert.doesNotMatch(page.match(/<div class="next">[\s\S]*?<\/form>/)![0], /review-chats|ai-thread|ask-here/);
+  assert.equal(page.split('id="ask-here"').length - 1, 1);
+  const emptyQuestion = await form(`/d/${id}/ask-here`, { to: "agent:", "q.": "??" }, sam);
+  assert.match(emptyQuestion.headers.get("location")!, /Write%20your%20question/);
+  assert.doesNotMatch(page, /Connect an assistant/);
+  const asked = await form(`/d/${id}/ask-here`, { to: "agent:", about: part, "q.": "Can I change this later?" }, sam);
   assert.equal(asked.status, 303);
   // Only the person it was sent to asks their agent here.
   assert.match((await form(`/d/${id}/ask-here`, { to: `agent:${part}`, [`q.${part}`]: "Sneaky" })).headers.get("location")!, /\?agent=/);
@@ -3805,7 +3810,7 @@ test("the person's own agent works on what was sent to them, and answers beside 
   assert.equal(inbox.structuredContent.questions[0].about.id, part);
   assert.equal(inbox.structuredContent.questions[0].question, "Can I change this later?");
 
-  // Their agent answers, and leaves a note: both are on their page, beside the part, and nowhere else.
+  // The answer goes into private questions and the note stays beside its part.
   assert.equal((await call("answer_question", { id: inbox.structuredContent.questions[0].id, answer: "Yes, until you sign." })).isError, undefined);
   assert.equal((await call("answer_question", { id: "nope", answer: "x" })).isError, true);
   const empty = await call("leave_notes", { link: shared, notes: [] });
@@ -3828,10 +3833,11 @@ test("the person's own agent works on what was sent to them, and answers beside 
   assert.ok((tried as any)._meta["yesdoc/pass"]);
   assert.equal((await service.doc(id)).state.status, "open");
   const theirs = await (await fetch(`${base}/d/${id}`, { headers: { cookie: sam } })).text();
-  assert.match(theirs, /class="ai-name">Your Claude<small>Checked/);
+  assert.match(theirs, /Private questions<span>1<\/span>/);
+  assert.doesNotMatch(theirs.match(/<form [^>]*id="picks"[\s\S]*?<\/form>/)![0], /Can I change this later|Yes, until you sign/);
   assert.match(theirs, /Can I change this later\?/);
   assert.match(theirs, /Yes, until you sign\./);
-  assert.match(theirs, /Your Claude<span class="ai-private">not part of the agreement/);
+  assert.match(theirs, /<p class="ai-who">Claude<\/p>/);
   assert.match(theirs, /Worth a look before signing\./);
   assert.deepEqual(((await (await fetch(`${base}/d/${id}/agent.json`, { headers: { cookie: sam } })).json()) as { asks: unknown[] }).asks.length, 1);
   for (const other of [await (await get(`/d/${id}`)).text(), await (await get(`/d/${id}`, "business")).text(), await (await get(`/business/d/${id}`, "business")).text()]) {
@@ -4055,7 +4061,7 @@ test("a signer whose email this device confirmed signs the next agreement withou
   const page = await (await browse(`/d/${first}?c=${challenge}`)).text();
   assert.match(page, /name="remember" value="1"/);
   assert.doesNotMatch(page, /name="remember"[^>]*checked/);
-  assert.match(page, /shared device/);
+  assert.match(page, /Skip the code on this device for 30 days\. Only on a private device\./);
   for (const href of ["/privacy", "/support", "/terms"]) assert.ok(page.includes(`href="${href}"`));
   step = await browse(`/d/${first}/sign`, "", { ...signing, challenge, code: `code: ${lastCode()}`, remember: "1" });
   assert.equal(step.headers.get("location"), `/d/${first}?signed=1`);
@@ -4615,6 +4621,47 @@ test("a realtor saves and organizes a chat attachment, sends by name and checks 
   assert.equal(next.nextCursor, undefined);
 });
 
+test("monthly signing gives both parties the same dates and the signed page tracks receipts", async t => {
+  const { get, service, clock, mailer, lastCode, appOptions } = await start(t, { accounts: true, oauth: true });
+  const date = "2026-12-21";
+  clock.t = Date.parse(date + "T18:00:00Z");
+  const owner = "studio@example.test", recipient = "erin@example.test";
+  await appOptions.accounts!.ensure({ id: "business", email: owner, createdAt: new Date(clock.t).toISOString() });
+  const { docId: id } = await service.create({
+    date, yesdoc: 1, title: "Social media retainer", currency: "CAD",
+    from: { name: "Dayshift Studio", email: owner }, to: { name: "Erin Ellis" },
+    signers: [{ name: "Erin Ellis", id: "erin", email: recipient }],
+    parts: [
+      { id: "price", kind: "lines", items: [{ id: "work", qty: 6, text: "Management", unit: "month", unitCents: 85000 }] },
+      { id: "when", kind: "term", months: 6, noticeDays: 30, renews: true, starts: { date } },
+      { id: "schedule", kind: "schedule", steps: [date, "2027-01-21", "2027-02-21", "2027-03-21", "2027-04-21", "2027-05-21"]
+        .map((date, i) => ({ id: "m" + (i + 1), text: "Month " + (i + 1), due: { date }, cents: 85000 })) },
+    ],
+  });
+  await appOptions.docs.add(id, new Date(clock.t).toISOString(), "business");
+  const { n } = await service.freeze(id, 1);
+  const { challengeId } = await service.requestCode(id, n);
+  const first = mailer.sent.length;
+  await service.sign(id, { challengeId, code: lastCode(), typedName: "Erin Ellis", mark: JSON.parse(mark), agree: true });
+  const copies = mailer.sent.slice(first);
+  assert.deepEqual(copies.map(mail => mail.to), [recipient, owner]);
+  for (const mail of copies) {
+    assert.equal(mail.attachments?.length, 1);
+    for (const body of [mail.text, mail.html!]) {
+      assert.match(body, /Due today.*?\$850\.00 · 21 Dec 2026/s);
+      assert.match(body, /Notice deadline.*?21 May 2027/s);
+      assert.match(body, /Auto-renews after.*?20 Jun 2027/s);
+    }
+  }
+  await service.payStep(id, "m1", { method: "e-transfer", paidOn: date });
+  const page = await (await get("/d/" + id)).text();
+  assert.match(page, /progress value="85000" max="510000"/);
+  assert.match(page, /Next payment.*?\$850\.00 · Jan 21, 2027/s);
+  assert.match(page, /Give notice by.*?May 21, 2027/s);
+  assert.match(page, /<details class="signed-original" open><summary>Signed agreement and schedule/);
+  assert.match(page, /History and receipts/);
+});
+
 async function termFixture(t: Parameters<typeof start>[0], renewing: boolean, options: { timeZone?: string; at?: string; earlier?: boolean; parts?: Doc["parts"] } = {}) {
   const ctx = await signedRepair(t, { renewing, schedule: true, ...options });
   const { get, post, id, path, base } = ctx;
@@ -4720,7 +4767,7 @@ test("the last day to give notice runs to midnight where the business is", async
   const form = await (await notice.submit()).text();
   await notice.submit({ challenge: /name="challenge" value="([^"]+)"/.exec(form)![1]!, code: lastCode() });
   assert.deepEqual([(await term()).status, (await term()).ends], ["Ends", "2027-05-31"]);
-  assert.match(await (await get("/d/" + id, "anyone")).text(), /2027-05-01 · Signer/);
+  assert.match(await (await get("/d/" + id, "anyone")).text(), /May 1, 2027 · Signer/);
 });
 
 test("notice after midnight where the business is stops the next cycle", async t => {

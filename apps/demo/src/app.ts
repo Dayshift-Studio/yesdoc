@@ -1853,7 +1853,7 @@ export function createApp(options: AppOptions) {
           error: said.error ?? q.get("agent") ?? undefined,
           info: said.info,
           pressed: said.pressed,
-          assistant: { open: notesView.openIn(`${publicUrl}/d/${docId}`), panel: agent.me && !noted?.left ? html`` : notesView.panel({ docId, from: doc.from.name, notes: noted, publicUrl, connectorUrl, fallback: Boolean(agent.connect) }), beside: (partId) => notesView.beside(noted, partId, docId), mark: (partId, drawn) => notesView.markIn(drawn, noted, partId) },
+          assistant: { open: notesView.openIn(`${publicUrl}/d/${docId}`), panel: noted ? notesView.panel({ docId, from: doc.from.name, notes: noted, connectorUrl }) : undefined, beside: (partId) => notesView.beside(noted, partId, docId), mark: (partId, drawn) => notesView.markIn(drawn, noted, partId) },
           agent,
           asks: requests.body,
           paused: requests.paused,
@@ -2057,9 +2057,7 @@ export function createApp(options: AppOptions) {
       return {
         ...base,
         me: {
-          name: me.agent.name,
-          mark: me.agent.mark,
-          seen: me.agent.checkedAt ? `Checked ${sinceSays(me.agent.checkedAt)}` : "Connected",
+          topics: anchorsOf(doc).filter(({ id, partId }) => id === partId && doc.parts.some((p) => p.id === id && p.kind !== "heading" && !("when" in p && p.when))),
           asks: me.asks.map(({ id, at, text, askedAt, answer, quick }) => ({ id, ...(at ? { at } : {}), text, askedAt, ...(answer ? { answer } : {}), ...(quick ? { quick } : {}) })),
         },
       };
@@ -2067,17 +2065,6 @@ export function createApp(options: AppOptions) {
     if (!oauth || (signedIn && !me)) return base;
     return { ...base, connect: `/connect?doc=${docId}` };
   }
-  /** "4 min ago", "2 hours ago", "yesterday". */
-  function sinceSays(iso: string): string {
-    const mins = Math.max(0, Math.round((now().getTime() - Date.parse(iso)) / 60_000));
-    if (mins < 1) return "just now";
-    if (mins < 60) return `${mins} min ago`;
-    const hours = Math.round(mins / 60);
-    if (hours < 24) return `${hours} ${hours === 1 ? "hour" : "hours"} ago`;
-    const days = Math.round(hours / 24);
-    return days === 1 ? "yesterday" : `${days} days ago`;
-  }
-
   /** The part an id names, or the part holding the line, step or option it names. */
   function partOf(doc: Doc, id: string): string {
     const holder = doc.parts.find((part) => part.id === id || JSON.stringify(part).includes(`"id":${JSON.stringify(id)}`));
@@ -2104,7 +2091,7 @@ export function createApp(options: AppOptions) {
     // YesDoc answers from the agreement's own words at once; the reader's agent adds what that leaves out.
     const quick = (doc: Doc, q: string, part?: string) =>
       Promise.race([plain.quick(doc, q, part), new Promise<undefined>((done) => setTimeout(() => done(undefined), 12_000))]);
-    const done = await desk.ask(ctx.account, docId, at || undefined, text, quick);
+    const done = await desk.ask(ctx.account, docId, at || body.get("about") || undefined, text, quick);
     if ("problem" in done) return redirect(ctx, `/d/${docId}?agent=${encodeURIComponent(done.problem)}${at ? `#ask-${at}` : ""}`);
     redirect(ctx, `/d/${docId}#q-${done.id}`);
   }
@@ -2190,18 +2177,21 @@ export function createApp(options: AppOptions) {
     const effect = views.termEffect((await service.signedTerms(state))?.due, await service.termOutcome(state, side, token), option, doc.currency);
     const render = (verify?: { challenge: string; to: string; demoCode?: string; error?: string }) =>
       show(ctx, verify?.error ? 400 : 200, { title: option.label, side: business ? "business" : "signer",
-        body: html`<section class="card"><p>${doc.from.name} · ${doc.title}</p><h1>${option.label}</h1>
-          <p>${term.status} ${term.ends}${term.timeZone ? ` (${zoneSays(term.timeZone)})` : ""} · Acting as ${business ? doc.from.name : signer.name}</p>
-          <p><strong>${option.summary}</strong></p>
+        body: html`<section class="card term-review"><p>${doc.from.name} · ${doc.title}</p><h1>${option.label}</h1>
+          <p>${business ? doc.from.name : signer.name}${term.timeZone ? ` · Days are counted in ${zoneSays(term.timeZone)}` : ""}</p>
+          <p><strong>${option.action === "notice" && term.status === "Renews"
+            ? `If you confirm, this agreement will end on ${views.longDate(option.ends)} and won’t renew.`
+            : option.summary.replace(/\b\d{4}-\d\d-\d\d\b/g, views.longDate)}</strong></p>
           ${effect}
-          <p>YesDoc records this for both sides and will try to email the other party. The signed PDF stays as it is. Check any separate delivery requirements in your agreement.</p>
+          <p>Both sides will see this once you confirm. The signed PDF stays the same.</p>
+          <p class="hint">We’ll try to email the other party. Check your agreement for any other notice requirements.</p>
           <form method="post" action="${option.path}">
             <input type="hidden" name="head" value="${fields.head}">
             ${verify ? html`<input type="hidden" name="challenge" value="${verify.challenge}">
               <label>Code sent to ${verify.to}<input name="code" autocomplete="one-time-code" inputmode="numeric" required></label>
               ${verify.demoCode ? html`<p>Demo code: ${verify.demoCode}</p>` : ""}
               ${verify.error ? html`<p role="alert">${verify.error}</p>` : ""}` : ""}
-            <div class="actions"><button>${business || verify ? `Confirm · ${option.label}` : "Email me a code"}</button>
+            <div class="actions"><button>${business || verify ? (option.action === "notice" ? "Confirm notice" : `Confirm · ${option.label}`) : "Email me a code"}</button>
               <a href="${back}">Back to agreement</a></div>
           </form></section>` });
     if (ctx.req.method === "GET") return render();

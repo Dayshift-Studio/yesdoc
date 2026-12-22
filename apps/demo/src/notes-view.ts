@@ -1,7 +1,6 @@
 // How the reader's assistant's notes look on the reader's pages. They sit in
-// the margin under one line that says whose they are ("Your assistant · only
-// you see these"), each with a numbered pin that is also set in the agreement,
-// on the words it is about, under a highlighter mark. Amber pins are the parts
+// the margin under “Private notes”, each with a numbered pin also set in
+// the agreement under a highlighter mark. Amber pins are the parts
 // to stop at; blue ones the rest. The money at stake is bold, and a change
 // worth asking for is a button. The notes are plain text.
 
@@ -19,45 +18,23 @@ export function openIn(link: string): { claude: string; chatgpt: string } {
   };
 }
 
-/** Above the document: the offer to bring an assistant, the link to give it, or what it found. */
-export function panel(o: { docId: string; from: string; notes?: ShownNotes; publicUrl: string; connectorUrl: string; error?: string; fallback?: boolean }): Html {
+/** A private notes link the reader requested, or the notes their assistant left. */
+export function panel(o: { docId: string; from: string; notes: ShownNotes; connectorUrl: string }): Html {
   const { notes } = o;
   const at = `/d/${o.docId}`;
-  if (!notes) {
-    const open = openIn(`${o.publicUrl}${at}`);
-    const chats = html`<p class="assistant-open"><a class="button quiet" href="${open.claude}" target="_blank" rel="noopener noreferrer">Open in Claude</a>
-        <a class="button quiet" href="${open.chatgpt}" target="_blank" rel="noopener noreferrer">Open in ChatGPT</a></p>
-      <p class="hint">Opening a chat shares this link with your assistant. Select YesDoc for a private review. ${o.from} won’t see your notes.</p>`;
-    if (o.fallback) return html`<details class="assistant offer fallback" id="assistant" ${o.error ? html`open` : ""}>
-      <summary>Or open it in a chat with your AI</summary>
-      ${o.error ? html`<p class="notice error" role="alert">${o.error}</p>` : ""}
-      ${chats}
-      <form method="post" action="${at}/notes/start"><button class="link">Get a private link for another assistant</button></form>
+  const share = html`<label class="field"><span>Private review link</span><input readonly value="${notes.link}"></label>
+    <p class="hint">Anyone with this link can read and replace your notes. Share it only with a trusted assistant.</p>
+    <details><summary>Setup and sample prompt</summary>
+      <textarea aria-label="Review prompt" readonly rows="3">Review this agreement and leave notes before I sign. ${notes.link}</textarea>
+      <p class="hint">For review without account access, use <code class="hash">${o.connectorUrl}/mcp/reader</code>.</p>
     </details>`;
-    return html`<section class="assistant offer" id="assistant" aria-label="Your assistant">
-      <p class="assistant-ask">Have your own AI read this first</p>
-      ${chats}
-      <details ${o.error ? html`open` : ""}>
-        <summary>Using another assistant?</summary>
-        ${o.error ? html`<p class="notice error" role="alert">${o.error}</p>` : ""}
-        <p>Your assistant can read this agreement for you and leave notes beside the parts that need your attention: what you'd be agreeing to, what it costs, what to check. You then read and sign with its notes next to you.</p>
-        <p>The notes are yours alone. ${o.from} can't see them, or that you used an assistant, and they are never part of what you sign.</p>
-        <form method="post" action="${at}/notes/start"><button class="quiet">Get a private link for my assistant</button></form>
-      </details>
-    </section>`;
-  }
-
-  const share = html`<label class="field"><span>Private link for your assistant</span><input readonly value="${notes.link}"></label>
-    <label class="field"><span>Or copy this to it</span><textarea readonly rows="3">Read this agreement for me before I sign it, and leave your notes on it for me: ${notes.link}</textarea></label>
-    <p class="hint">Anyone with this link can read and replace your notes. Share it only with your own assistant. If you already connected YesDoc, use that connection. For review without account access, use <code class="hash">${o.connectorUrl}/mcp/reader</code>.</p>`;
-  const forget = html`<form method="post" action="${at}/notes/forget"><button class="link">Remove the notes and this private link</button></form>`;
+  const forget = html`<form method="post" action="${at}/notes/forget"><button class="link">Delete notes and disable link</button></form>`;
 
   if (!notes.left)
-    return html`<section class="assistant waiting" id="assistant" aria-label="Your assistant">
-      <p class="assistant-tag">Your assistant · private to you</p>
-      <h2>Give this to your assistant</h2>
+    return html`<section class="assistant waiting" id="assistant" aria-label="Private review">
+      <h2>Paste this link into your chat</h2>
       ${share}
-      <p><strong>No notes yet.</strong> When your assistant says it is done, <a href="${at}">load this page again</a>.</p>
+      <p>No notes yet. <a href="${at}">Refresh</a></p>
       ${forget}
     </section>`;
 
@@ -65,18 +42,12 @@ export function panel(o: { docId: string; from: string; notes?: ShownNotes; publ
   const gone = notes.notes.filter((note) => note.stale === "gone");
   const where = (note: ShownNote) => (note.partId ? html`<a href="#note-${note.partId}">${note.label}</a>` : html`${note.label}`);
   return html`<section class="assistant" id="assistant" aria-label="Notes from your assistant">
-    <h2>${
-      flagged.length
-        ? `Your assistant flagged ${count(flagged.length, "thing")} to look at before you sign`
-        : notes.notes.length
-          ? `Nothing flagged. ${count(notes.notes.length, "note")} beside the document.`
-          : "Your assistant read this"
-    }</h2>
+    <h2>${flagged.length ? `${count(flagged.length, "item")} to review` : "Private notes"}</h2>
     ${notes.summary ? html`<div class="assistant-summary">${paragraphs(notes.summary)}</div>` : ""}
     ${flagged.length ? html`<ul class="assistant-flags full">${flagged.map((note) => html`<li>${pin(note, "margin")} ${where(note)}${note.stale ? html` <em class="stale">${note.stale === "gone" ? "no longer in the document" : "changed since"}</em>` : ""}</li>`)}</ul>` : ""}
     ${
       notes.behind
-        ? html`<p class="notice info"><strong>${o.from} revised this after your assistant read it.</strong> Notes on parts that changed are marked. Ask your assistant to read it again with the private link below.</p>`
+        ? html`<p class="notice info"><strong>${o.from} updated the agreement.</strong> Some notes may be out of date.</p>`
         : ""
     }
     ${
@@ -85,9 +56,10 @@ export function panel(o: { docId: string; from: string; notes?: ShownNotes; publ
             <ul>${gone.map((note) => html`<li><strong>${note.label}:</strong> ${note.note}</li>`)}</ul></div>`
         : ""
     }
-    <p class="hint">Left ${notes.leftAt ? when(notes.leftAt) : ""} by ${notes.by ? html`“${notes.by}”` : "your assistant"}. ${o.from} can't see these notes and they are not part of what you sign.</p>
+    <p class="hint">${notes.by ? html`${notes.by} · ` : ""}${notes.leftAt ? when(notes.leftAt) : ""}</p>
+    <p class="hint">These notes stay private and won’t appear in the signed copy.</p>
     <details class="assistant-manage">
-      <summary>Update or remove these notes</summary>
+      <summary>Manage notes</summary>
       ${share}
       ${forget}
     </details>
@@ -123,7 +95,7 @@ export function beside(notes: ShownNotes | undefined, partId: string, docId?: st
   const first = notes!.notes.filter((note) => note.partId).sort((a, b) => a.n - b.n)[0];
   const head = first && first.partId === partId;
   return html`<aside class="agent-notes" aria-label="Your assistant's notes on this part">
-    ${head ? html`<p class="notes-head"><svg class="notes-mark" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/></svg><span><strong>Your assistant</strong><span class="sep" aria-hidden="true">·</span>only you see these</span></p>` : ""}
+    ${head ? html`<p class="notes-head"><svg class="notes-mark" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/></svg><strong>Private notes</strong></p>` : ""}
     ${mine.map(
       (note) => html`<div class="agent-note ${note.flag} ${tone(note)}" id="n-${String(note.n)}">
         ${pin(note, "margin")}
@@ -172,11 +144,10 @@ export function atSigning(o: { docId: string; from: string; notes?: ShownNotes }
   if (!notes?.left) return undefined;
   const flagged = notes.notes.filter((note) => note.flag === "attention");
   return html`<section class="assistant" aria-label="Notes from your assistant">
-    <p class="assistant-tag">Your assistant's notes · private to you</p>
-    <h2>${flagged.length ? `Your assistant flagged ${count(flagged.length, "thing")}` : "Your assistant flagged nothing"}</h2>
+    <h2>${flagged.length ? `${count(flagged.length, "item")} to review` : "Private notes"}</h2>
     ${notes.summary ? html`<div class="assistant-summary">${paragraphs(notes.summary)}</div>` : ""}
     ${flagged.length ? html`<ul class="assistant-flags full">${flagged.map((note) => html`<li>${pin(note, "margin")} <strong>${note.label}:</strong> ${withMoney(note.note)}${note.stale ? html` <em class="stale">${note.stale === "gone" ? "no longer in the document" : "written before this part changed"}</em>` : ""}</li>`)}</ul>` : ""}
-    <p class="hint"><a href="/d/${o.docId}?edit=1">Go back to read the notes beside the document.</a> ${o.from} can't see them, and they are not in the document or in anything that gets sealed.</p>
+    <p class="hint"><a href="/d/${o.docId}?edit=1">View private notes</a> · Excluded from the signed copy.</p>
   </section>`;
 }
 

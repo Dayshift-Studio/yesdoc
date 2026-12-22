@@ -4,7 +4,7 @@ import { html, type Html } from "./html.ts";
 const month = new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
 const fullMonth = new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" });
 
-function monthly(steps: Obligation[]) {
+function monthly(steps: Obligation[], equalAmounts = true) {
   const first = steps[0];
   if (steps.length < 3 || !first?.date || !first.cents || first.cents < 0) return false;
   const start = new Date(first.date);
@@ -14,13 +14,29 @@ function monthly(steps: Obligation[]) {
   if (!Number.isInteger(day) || day < 1 || day > 31) return false;
   return steps.every((step, i) => {
     // The core's due label equals the date only for explicit, fixed dates.
-    if (step.part !== first.part || step.cents !== first.cents || !step.date || step.date !== step.due) return false;
+    if (step.part !== first.part || (equalAmounts && step.cents !== first.cents) || !step.date || step.date !== step.due) return false;
     const expected = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + i + 1, 0));
     expected.setUTCDate(Math.min(day, expected.getUTCDate()));
     if (expected.toISOString().slice(0, 10) !== step.date) return false;
     const name = fullMonth.format(expected);
     return new RegExp(`\\b(month|monthly|retainer|${name}|${name.slice(0, 3)})\\b`, "i").test(step.text);
   });
+}
+
+/** Compact view for a dated monthly schedule with a single current term.
+ * Only show a paid amount when the schedule reconciles to the signed price.
+ * A variable final instalment can include selected extras. A renewal that added
+ * months, or an end that stopped some, changes what is owed: those keep the
+ * full schedule, since a stopped payment has nothing left on it but was never paid. */
+export function retainerSnapshot(due: Obligations | undefined, total: number) {
+  if (!due?.term || due.owedBackCents || total <= 0) return;
+  if (due.agreedCents !== undefined && due.agreedCents !== total) return;
+  const steps = due.steps.filter(step => step.part !== due.term!.id);
+  if (!monthly(steps, false) || steps.some(step => !step.cents || step.cents < 0 || step.leftCents === undefined ||
+      step.leftCents < 0 || step.leftCents > step.cents || step.heldCents || step.refundedCents || step.status === "refunded" || step.status === "stopped")) return;
+  if (steps.reduce((sum, step) => sum + step.cents!, 0) !== total) return;
+  const paid = total - steps.reduce((sum, step) => sum + step.leftCents!, 0);
+  return { paid, total, next: steps.find(step => step.leftCents), term: due.term };
 }
 
 function status(step: Obligation) {

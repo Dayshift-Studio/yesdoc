@@ -290,3 +290,54 @@ test("a quick answer to a question rests on the agreement's own words, or is not
   assert.equal(await createPlainReader({ apiKey: "k", fetch: gateway([new Error()]).call }).answer(doc, source, "Can I stop it?"), undefined);
   assert.deepEqual(await answer({ answer: "The agreement doesn't say.", quote: "" }), { text: "The agreement doesn't say." });
 });
+
+test("recipient review keeps chat links out of signing and skips empty summary columns", async (t) => {
+  let chromium;
+  try {
+    const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
+    ({ chromium } = found.default ?? found);
+  } catch (error) {
+    if (process.env.PLAYWRIGHT_MODULE) throw error;
+    return t.skip("no browser here");
+  }
+  const { base, cookie } = await start(t, gateway().call);
+  const sent = await fetch(`${base}/business/new`, {
+    method: "POST", redirect: "manual", headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ json: JSON.stringify(order()), send: "1" }),
+  });
+  const id = /\/business\/d\/([\w-]{22})/.exec(sent.headers.get("location") ?? "")![1]!;
+  const url = `${base}/d/${id}`;
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(6000);
+  const summary = { summary: "Weekly cleaning for one year.", signer: { name: "Maya Chen", notes: [] as typeof FIRST.signer }, sender: { name: "Northside Cleaning", notes: [] } };
+  await page.route("**/plain-read.json", (route: any) => route.fulfill({ json: summary }));
+  await page.goto(url + "?edit=1#private");
+  await page.waitForSelector("#plain-read.ready");
+  for (const width of [320, 390, 1100]) {
+    await page.setViewportSize({ width, height: 760 });
+    assert.equal(await page.locator(".plain-side").count(), 0);
+    assert.equal(await page.locator(".plain-read h2").innerText(), "Summary by YesDoc");
+    assert.equal(await page.locator(".plain-summary").innerText(), summary.summary);
+    assert.equal(await page.locator("#picks .review-tools, .next details, .next .ai-thread").count(), 0);
+    for (const host of ["chatgpt.com", "claude.ai"]) {
+      const chat = page.locator(`.review-chats a[href^="https://${host}/"]`);
+      assert.ok(await chat.isVisible());
+      assert.equal(new URL(await chat.getAttribute("href")).searchParams.get("q"), url);
+    }
+    const menu = page.locator(".review-more summary");
+    const privateLink = page.locator('.review-more form[action$="/notes/start"] button');
+    assert.ok(await privateLink.isHidden());
+    await menu.click();
+    assert.ok(await privateLink.isVisible(), `review options at ${width}px`);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    assert.ok((await page.locator(".next").boundingBox()).height < 140);
+    await menu.click();
+    assert.ok(await privateLink.isHidden());
+  }
+  summary.signer.notes.push({ note: "Renewal requires notice.", quote: RENEWS });
+  await page.reload();
+  await page.waitForSelector(".plain-side");
+  assert.deepEqual(await page.locator(".plain-side h3").allTextContents(), ["Maya Chen"]);
+});

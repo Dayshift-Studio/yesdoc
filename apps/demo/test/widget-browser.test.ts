@@ -177,7 +177,14 @@ test("in chat the sender can stage price and scope together, try the client's op
     { op: "set", id: "cedar", fields: { unitCents: 6000 } },
     { op: "set", id: "scope", fields: { text: wording } },
   ]]);
-  await button("Prepare for review").click();
+  const prepare = button("Prepare for review");
+  const root = app.locator("#root");
+  for (const fraction of [0, 0.5, 1]) {
+    await root.evaluate((n: HTMLElement, f: number) => { n.scrollTop = (n.scrollHeight - n.clientHeight) * f; }, fraction);
+    const gap = await prepare.evaluate((b: HTMLElement) => b.closest("#root")!.getBoundingClientRect().bottom - b.getBoundingClientRect().bottom);
+    assert.ok(gap >= 12 && gap < 24, `prepare button inset: ${gap}`);
+  }
+  await prepare.click();
   await button("Review and send").waitFor();
   assert.equal(await button(/Edit Red cedar|Prepare for review/).count(), 0);
   assert.equal(calls.at(-1).args.rev, saved.rev);
@@ -240,6 +247,26 @@ test("native host replays, a lost save receipt and concurrent edits cannot overw
   await app.getByText("Newer from chat", { exact: true }).waitFor();
   assert.equal(await page.locator("iframe").count(), 1);
   assert.equal((await read()).rev, 3);
+});
+
+test("a newer revision in an open draft preserves its height and scroll, including a host replay", async t => {
+  const card = await widget(t);
+  if (!card) return;
+  const { app, page, call, draftId, deliver, initial } = card;
+  const root = app.locator("#root");
+  await root.evaluate((n: HTMLElement) => { n.scrollTop = 80; });
+  const offset = await root.evaluate((n: HTMLElement) => n.scrollTop);
+  assert.ok(offset > 0);
+  const latest = await call("edit_draft", { draftId, rev: 1, moves: [{ op: "set_doc", fields: { title: "Revised agreement" } }] });
+  await deliver(latest);
+  await app.getByText("Revised agreement", { exact: true }).first().waitFor();
+  await deliver(initial);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await root.evaluate((n: HTMLElement) => n.scrollTop), offset);
+  assert.ok(await root.evaluate((n: HTMLElement) => !n.classList.contains("compact")));
+  const heights: number[] = await page.evaluate(() => (window as any).heights);
+  assert.equal(heights.at(-1), 520);
+  assert.equal(heights.filter(h => h === 520).length, 1);
 });
 
 test("a compact card stays small across revisions and opens the latest saved agreement from an older turn", async t => {
