@@ -15,6 +15,7 @@
 //   YESDOC_CONNECTOR_KEY, YESDOC_API_KEYS, YESDOC_OPEN_SEND, YESDOC_ACCOUNTS, YESDOC_SEALED_BY, YESDOC_TIME_ZONE, YESDOC_TRUST_PROXY,
 //   YESDOC_MAIL_FROM, YESDOC_RESEND_API_KEY / YESDOC_SMTP_URL, YESDOC_DEMO_SHOW_CODE,
 //   YESDOC_SUPPORT_EMAIL, YESDOC_REVIEWER ("email passcode"), YESDOC_OPENAI_CHALLENGE,
+//   YESDOC_EVENTS=off (no assistant can ask to be woken; set it on Convex too to stop those already asked for),
 //   YESDOC_LISTEN=1 (the /show screen listens to the call)
 //                          as in apps/demo/server.ts
 //   YESDOC_STRIPE_SANDBOX=1 explicitly enables sandbox payments in an isolated
@@ -159,6 +160,7 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
     hidden: { listening: env.YESDOC_LISTEN !== "1" },
     accounts: env.YESDOC_ACCOUNTS === "1" ? store.accounts() : undefined,
     oauth: env.YESDOC_ACCOUNTS === "1" ? store.oauth() : undefined,
+    events: env.YESDOC_EVENTS === "off" ? undefined : store.eventSubs(),
     publicUrl,
     connectorUrl: env.YESDOC_CONNECTOR_URL?.trim() || undefined,
     demo,

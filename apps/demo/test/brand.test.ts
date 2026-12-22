@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { deflateSync } from "node:zlib";
 import test from "node:test";
 
-import { assertPublicHost, cleanSvg, fetchable, get, palePng, publicIp, sniffImage } from "../src/brand-pull.ts";
+import { assertPublicHost, cleanSvg, fetchable, get, palePng, sniffImage } from "../src/brand-pull.ts";
+import { publicIp } from "../src/public-ip.ts";
 
 /** A w x h RGBA PNG, every pixel the colour given. */
 type Rgba = [number, number, number, number];

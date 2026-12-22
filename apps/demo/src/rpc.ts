@@ -4,14 +4,17 @@
 // same few lines inline.
 
 export type Rpc = { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: unknown };
-export type Reply = { jsonrpc: "2.0"; id: string | number | null; result?: unknown; error?: { code: number; message: string } };
+export type Reply = { jsonrpc: "2.0"; id: string | number | null; result?: unknown; error?: { code: number; message: string; data?: Record<string, unknown> } };
 export type ToolResult = { content: { type: "text"; text: string }[]; structuredContent?: Record<string, unknown>; isError?: boolean; _meta?: Record<string, unknown> };
 
 export class RpcError extends Error {
   readonly code: number;
-  constructor(code: number, message: string) {
+  /** More the caller may be told, such as why a callback was refused. */
+  readonly data?: Record<string, unknown>;
+  constructor(code: number, message: string, data?: Record<string, unknown>) {
     super(message);
     this.code = code;
+    this.data = data;
   }
 }
 

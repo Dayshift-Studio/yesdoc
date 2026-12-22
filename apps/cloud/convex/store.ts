@@ -6,12 +6,12 @@
 // Each mutation is one Convex transaction, which is what makes appendEvent,
 // consumeChallenge, settleProposal and the others atomic.
 
-import { mutationGeneric, queryGeneric, type DataModelFromSchemaDefinition, type GenericMutationCtx, type GenericQueryCtx, type MutationBuilder, type QueryBuilder } from "convex/server";
+import { makeFunctionReference, mutationGeneric, queryGeneric, type DataModelFromSchemaDefinition, type GenericMutationCtx, type GenericQueryCtx, type MutationBuilder, type QueryBuilder } from "convex/server";
 import { v } from "convex/values";
 
 import type { SealRecord, StoredVersion } from "@yesdoc/core";
 import { deliveryActivity, JOB_SAMPLE, updateDelivery } from "../../demo/src/delivery.ts";
-import { enqueue } from "./hooks.ts";
+import { enqueue, grantOwners } from "./hooks.ts";
 import type schema from "./schema.ts";
 
 // No generated code: the builders are typed straight from the schema.
@@ -19,6 +19,7 @@ type DataModel = DataModelFromSchemaDefinition<typeof schema>;
 const mutation = mutationGeneric as MutationBuilder<DataModel, "public">;
 const query = queryGeneric as QueryBuilder<DataModel, "public">;
 
+const lapse = makeFunctionReference<"mutation">("hooks:lapse");
 const GENESIS = "0".repeat(64);
 
 function guard(key: string) {
@@ -1016,15 +1017,6 @@ export const useOAuthRefresh = mutation({
   },
 });
 
-// A token keeps its guest ID even after confirmation. Resolve the same owners
-// for viewing and revoking, inside the same transaction as the token lookup.
-async function grantOwners(ctx: GenericQueryCtx<DataModel>, account: string) {
-  const self = await ctx.db.query("hostAccounts").withIndex("by_account", (q) => q.eq("id", account)).unique();
-  if (self?.mergedInto) return [];
-  const guests = await ctx.db.query("hostAccounts").withIndex("by_merged_into", (q) => q.eq("mergedInto", account)).collect();
-  return [account, ...guests.filter(row => row.email.startsWith("guest:")).map(row => row.id)];
-}
-
 export const listOAuthGrants = query({
   args: { key: v.string(), account: v.string(), now: v.string() },
   handler: async (ctx, { key, account, now }) => {
@@ -1063,7 +1055,63 @@ export const endOAuthGrant = mutation({
         .collect();
       for (const row of rows) await ctx.db.delete(row._id);
     }
+    // An assistant that was disconnected hears nothing more.
+    for (const sub of await subsOf(ctx, account)) if (sub.grant === grant) await ctx.db.delete(sub._id);
     return null;
+  },
+});
+
+// Assistants to wake when a client does something. Convex delivers (hooks.ts, events.ts).
+
+const subsOf = (ctx: GenericQueryCtx<DataModel>, owner: string) => ctx.db.query("hostEventSubs").withIndex("by_owner", (q) => q.eq("owner", owner)).collect();
+const subNamed = (ctx: GenericQueryCtx<DataModel>, id: string) => ctx.db.query("hostEventSubs").withIndex("by_sub", (q) => q.eq("id", id)).unique();
+
+export const getEventSub = query({
+  args: { key: v.string(), id: v.string() },
+  handler: async (ctx, { key, id }) => {
+    guard(key);
+    return plain(await subNamed(ctx, id));
+  },
+});
+
+/** Makes or renews one, unless the account already has `most` others that still run. */
+export const keepEventSub = mutation({
+  args: {
+    key: v.string(), now: v.string(), most: v.number(),
+    sub: v.object({ id: v.string(), owner: v.string(), grant: v.string(), name: v.string(), docId: v.optional(v.string()), url: v.string(), secret: v.string(), expiresAt: v.string() }),
+  },
+  handler: async (ctx, { key, sub, now, most }) => {
+    guard(key);
+    const live = (await subsOf(ctx, sub.owner)).filter((one) => one.expiresAt > now && one.id !== sub.id);
+    if (live.length >= most) return false;
+    const held = await subNamed(ctx, sub.id);
+    const row = held?._id ?? (await ctx.db.insert("hostEventSubs", sub));
+    if (held) await ctx.db.replace(row, sub);
+    await ctx.scheduler.runAt(Date.parse(sub.expiresAt) + 1000, lapse, { id: row });
+    return true;
+  },
+});
+
+export const dropEventSub = mutation({
+  args: { key: v.string(), owner: v.string(), id: v.string() },
+  handler: async (ctx, { key, owner, id }) => {
+    guard(key);
+    const held = await subNamed(ctx, id);
+    if (held?.owner === owner) await ctx.db.delete(held._id);
+    return null;
+  },
+});
+
+/** Counts one callback check, unless `most` were made since `since`: one transaction. */
+export const checkEventSub = mutation({
+  args: { key: v.string(), owner: v.string(), at: v.string(), since: v.string(), most: v.number() },
+  handler: async (ctx, { key, owner, at, since, most }) => {
+    guard(key);
+    const rows = await ctx.db.query("hostEventChecks").withIndex("by_owner", (q) => q.eq("owner", owner)).collect();
+    for (const row of rows) if (row.at <= since) await ctx.db.delete(row._id);
+    if (rows.filter((row) => row.at > since).length >= most) return false;
+    await ctx.db.insert("hostEventChecks", { owner, at });
+    return true;
   },
 });
 

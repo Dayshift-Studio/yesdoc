@@ -51,6 +51,13 @@ export default defineSchema({
     owner: v.string(), docId: v.string(), route: v.string(), event: v.string(), at: v.string(),
     ask: v.optional(v.number()), attempt: v.number(), state: v.string(), status: v.optional(v.number()),
   }),
+  /** Assistants that asked to be woken when a client does something. The secret signs each post, so it is kept as given. */
+  hostEventSubs: defineTable({
+    id: v.string(), owner: v.string(), grant: v.string(), name: v.string(), docId: v.optional(v.string()),
+    url: v.string(), secret: v.string(), expiresAt: v.string(),
+  }).index("by_sub", ["id"]).index("by_owner", ["owner"]),
+  /** Callback addresses tried in the last hour, so an account can't have many strangers posted to. */
+  hostEventChecks: defineTable({ owner: v.string(), at: v.string() }).index("by_owner", ["owner", "at"]),
   hostDocs: defineTable({ docId: v.string(), createdAt: v.string(), owner: v.string(), delivery: v.optional(v.string()) })
     .index("by_doc", ["docId"])
     .index("by_created", ["createdAt"])

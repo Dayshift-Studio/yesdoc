@@ -98,6 +98,7 @@ type Assistant = ReturnType<typeof createAssistant>;
 import { aimedText, applyMoves, draftShape } from "@yesdoc/schema";
 import { anchorsOf, createReaderNotes, memoryReaderNotes, type ReaderNotes } from "./notes.ts";
 import { createDesk, memoryDesk, markOf, nameOf, type AgentDesk } from "./desk.ts";
+import { createEvents, type EventSubs } from "./events.ts";
 import * as notesView from "./notes-view.ts";
 import { privacyPage, supportPage, termsPage, trustPage } from "./legal.ts";
 import { isPersonalPdf, LOCAL_PDF_BYTES, localPdfTransfer } from "./local-pdf.ts";
@@ -187,6 +188,8 @@ export type AppOptions = {
   readerNotes?: ReaderNotes;
   /** The agreements sent to each person and the questions they asked their own agent from the page (desk.ts). */
   desk?: AgentDesk;
+  /** Assistants to wake when a client does something. The host that keeps them delivers. Needs accounts and oauth. */
+  events?: EventSubs;
   /** Writes YesDoc's plain read: neutral notes both sides see. Without it, none are shown. */
   plainReader?: PlainReader;
   /** Where plain reads are kept. The signing service must read the same store (plainReadMark), so the signature page names the read both sides saw. */
@@ -1997,6 +2000,11 @@ export function createApp(options: AppOptions) {
     },
   });
 
+  const sentBy = async (account: string, docId: string) => {
+    const owner = await docs.ownerOf(docId);
+    return owner !== undefined && (await speaksFor(owner)) === (await speaksFor(account));
+  };
+
   // The person's own agent: the agreements sent to them and their questions from the page.
   const desk = createDesk({
     store: options.desk ?? memoryDesk(),
@@ -2004,10 +2012,7 @@ export function createApp(options: AppOptions) {
     notes: readerNotes,
     accounts: options.accounts,
     grants: oauth ? (account) => oauth.grants(account) : undefined,
-    sentBy: async (account, docId) => {
-      const owner = await docs.ownerOf(docId);
-      return owner !== undefined && (await speaksFor(owner)) === (await speaksFor(account));
-    },
+    sentBy,
     secret: createHmac("sha256", options.businessKey).update("yesdoc-person-notes").digest(),
     publicUrl,
     now,
@@ -2125,6 +2130,7 @@ export function createApp(options: AppOptions) {
         pdf: pdf && !docId && !guide,
         here,
         ...(docId && title ? { back: { href: `/d/${docId}`, title } } : {}),
+        events: Boolean(options.events),
         routine: "Every morning, check my YesDoc inbox. Tell me what clients did on agreements I sent, such as giving notice or asking for a change, and what is waiting on me. Leave notes on anything new I was sent and answer any questions I asked you there.",
       }),
     });
@@ -3818,6 +3824,9 @@ export function createApp(options: AppOptions) {
     selfSignUrl,
     // Review by link works for all connected users. Only OAuth adds a personal inbox.
     desk,
+    events: oauth && options.accounts && options.events
+      ? createEvents({ subs: options.events, confirmed: async (owner) => Boolean(await desk.emailOf(owner)), sentBy, now })
+      : undefined,
     proposals,
     drafts,
     screens,
@@ -3878,7 +3887,7 @@ export function createApp(options: AppOptions) {
     } catch {
       return json(400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "The body is not JSON." } });
     }
-    const reply = await connector.handle(body, owner);
+    const reply = await connector.handle(body, owner, async () => (oauth && bearer ? oauth.grantFor(bearer) : undefined));
     if (reply === undefined) {
       ctx.res.writeHead(202, { ...baseHeaders, ...MCP_CORS });
       return void ctx.res.end();
