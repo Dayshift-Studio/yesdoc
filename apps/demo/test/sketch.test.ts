@@ -302,6 +302,68 @@ test("a fee kept on cancelling is not a package, a second priced extra is an ext
   assert.deepEqual(factsOf("If they cancel more than 30 days out they get the deposit back, inside 30 days the deposit's kept.").values.rungs, [{ before: 30, percent: 100 }, { before: 0, percent: 0 }]);
 });
 
+test("a self-correction keeps the later number, and disagreeing numbers with no correction stay open", async () => {
+  assert.equal(factsOf("30% down, no wait, half down").values.deposit, 50);
+  assert.equal(factsOf("Wedding photos, $4,000, 30% down, no wait, half down").values.deposit, 50);
+  assert.equal(factsOf("30% deposit, actually 50%").values.deposit, 50);
+  assert.equal(factsOf("half down, no wait, 30% down").values.deposit, 30);
+  assert.equal(factsOf("30% down, wait, half down").values.deposit, 50);
+  assert.equal(factsOf("30% down, I mean half down").values.deposit, 50);
+  assert.equal(factsOf("30% down, sorry, half").values.deposit, 50);
+  assert.equal(factsOf("half down, actually 25%").values.deposit, 25);
+  assert.equal(factsOf("30% down and 50% on completion").values.deposit, 30);
+  const clash = factsOf("30% down and 50% down");
+  assert.equal(clash.values.deposit, undefined);
+  assert.ok(clash.conflicts?.some((one) => one.startsWith("deposit")), JSON.stringify(clash.conflicts));
+  assert.equal(factsOf("Kitchen reno, $3,000, no wait, $4,000").values.price, 400000);
+  assert.equal(factsOf("Kitchen reno, $3,000, no wait, $4,000").values.prices, undefined);
+  assert.equal(factsOf("Cancel with 14 days notice, no wait, 30 days notice").values.noticeDays, 30);
+
+  const sketch = await createSketcher().read("Wedding photos, $4,000, 30% down, no wait, half down");
+  assert.equal(sketch.values.deposit, 50);
+  const got = applyMoves({ parts: [] }, seedMoves(sketch));
+  assert.ok("draft" in got);
+  const pay = got.draft.parts!.find((part) => (part as { id: string }).id === "pay") as { steps: { percent?: number }[] };
+  assert.equal(pay.steps[0]!.percent, 5000);
+
+  const { notYetIn } = await import("../src/sketch.ts");
+  const held = { parts: [{ kind: "schedule", id: "pay", steps: [{ id: "d", text: "Deposit", percent: 5000 }, { id: "r", text: "Balance", rest: true }] }] };
+  assert.deepEqual(notYetIn("30% down, no wait, half down", held as never), []);
+});
+
+test("contradictory refund terms are flagged and left open, never silently dropped", async () => {
+  const both = factsOf("Full refund if they cancel at least 14 days before. No refunds.");
+  assert.equal(both.values.rungs, undefined);
+  assert.ok(both.conflicts?.some((one) => /refunds/.test(one) && /no refunds/i.test(one)), JSON.stringify(both.conflicts));
+
+  const sameDay = factsOf("full refund 30 days before, 50% refund 30 days before");
+  assert.equal(sameDay.values.rungs, undefined);
+  assert.ok(sameDay.conflicts?.some((one) => /refunds at 30 days/.test(one)), JSON.stringify(sameDay.conflicts));
+
+  const blanket = factsOf("Cancel with a full refund. The deposit is non-refundable.");
+  assert.equal(blanket.values.rungs, undefined);
+  assert.ok(blanket.conflicts?.some((one) => /refunds/.test(one)), JSON.stringify(blanket.conflicts));
+
+  // A correction is not a contradiction: the later refund words win.
+  assert.deepEqual(factsOf("no refunds, actually full refund 30 days out").values.rungs, [{ before: 30, percent: 100 }, { before: 0 }]);
+  assert.equal(factsOf("no refunds, actually full refund 30 days out").conflicts, undefined);
+  // A ladder that names both a refund window and a later no-refund step is not a contradiction.
+  assert.deepEqual(factsOf("full refund 90 days out, no refunds inside 14 days").values.rungs, [{ before: 90, percent: 100 }, { before: 14 }, { before: 0, percent: 0 }]);
+  assert.equal(factsOf("full refund 90 days out, no refunds inside 14 days").conflicts, undefined);
+  assert.deepEqual(factsOf("If they cancel more than 90 days out they get the deposit back, after that it's non refundable.").values.rungs, [{ before: 90, percent: 100 }, { before: 0, percent: 0 }]);
+
+  const sketch = await createSketcher().read("Deck repair, $3,000. Full refund if they cancel at least 14 days before. No refunds.");
+  assert.equal(sketch.values.rungs, undefined);
+  assert.ok(sketch.conflicts?.length);
+  assert.equal(sketch.sections.find((one) => one.key === "cancel")!.block, "refund-ladder");
+  const got = applyMoves({ parts: [] }, seedMoves(sketch));
+  assert.ok("draft" in got);
+  const cancel = JSON.stringify(got.draft.parts);
+  assert.match(cancel, /… days or more before/);
+  assert.doesNotMatch(cancel, /14 days or more before: a full refund/);
+  assert.doesNotMatch(cancel, /not refunded if you cancel/);
+});
+
 test("what they said with a number or a date that the draft doesn't hold is said back", async () => {
   const { notYetIn } = await import("../src/sketch.ts");
   const said = "It's June 14th next year at the Glenbow. Eight hours of coverage is 3,800. Second shooter is another 650. 30% deposit, the rest due two weeks before. Galleries delivered within 6 weeks. Plus GST.";
