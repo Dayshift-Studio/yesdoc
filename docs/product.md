@@ -54,6 +54,7 @@ The [sample PDF](https://yesdoc.app/static/sample.pdf) shows the original 36-inc
 
 - **Access.** Anyone with the agreement link can read the terms, signed versions and payment details. Check recipients, including anyone copied. Keep bank and card details out of payment references and notes. See [privacy](https://yesdoc.app/privacy) and [support](https://yesdoc.app/support).
 - **Evidence.** An email code confirms inbox access. YesDoc does not independently verify identity. A PDF seal lets you check for changes to the file. See [how signing works](https://yesdoc.app/trust) for the current certificate and what the record proves.
+- **Private questions, clause by clause.** Point at a clause, or tap the icon beside its heading on a phone, and ask your own AI. With an AI connected, the question waits in its YesDoc inbox and the answer comes back to that clause. Without one, it opens in ChatGPT or Claude with the clause already named. The sender sees neither.
 - **Private notes and shared questions.** Private notes stay off the shared agreement and signed PDF. Keep your [notes link](../README.md#the-readers-own-assistant) private. Anyone with it can read the notes. If you approve a question for your agent to send, anyone with the agreement link can read the question and reply.
 
 ## Pilot and pricing

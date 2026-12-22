@@ -1,0 +1,192 @@
+// Asking your own AI about a clause: where the icon is, what the question is
+// about, and that asking never touches the choices or the way to sign.
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import { fileSealKey, mailCodeSender, memoryMailer, SigningService, SqliteStore, type DocInput } from "@yesdoc/core";
+
+import { memoryAccounts } from "../src/accounts.ts";
+import { createApp } from "../src/app.ts";
+import { clauseAt, clausesOf, wordsAbout } from "../src/clauses.ts";
+import { memoryDesk } from "../src/desk.ts";
+import { memoryDocIndex } from "../src/docs.ts";
+import { memoryOAuth } from "../src/oauth.ts";
+
+const cleaning: DocInput = {
+  yesdoc: 1,
+  title: "Studio cleaning",
+  date: "2026-12-01",
+  from: { name: "Bright & Co" },
+  to: { name: "Sam Rivera" },
+  signers: [{ id: "s1", name: "Sam Rivera", email: "sam@example.com" }],
+  currency: "CAD",
+  parts: [
+    { kind: "text", id: "intro", text: "Every Friday after closing." },
+    { kind: "heading", id: "price", text: "Price" },
+    { kind: "lines", id: "work", items: [
+      { id: "clean", text: "Weekly clean", qty: 1, unitCents: 14000 },
+      { id: "glass", text: "Outside windows", qty: 1, unitCents: 9000, kind: "optional", on: false },
+    ] },
+    { kind: "heading", id: "stop", text: "Cancelling" },
+    { kind: "text", id: "notice", text: "Either of us can stop with 30 days' notice." },
+    { kind: "text", id: "late", text: "A visit cancelled the same day is charged in full." },
+  ],
+};
+
+async function start(t: test.TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), "yesdoc-ask-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const store = new SqliteStore(":memory:");
+  const mailer = memoryMailer();
+  const from = "YesDoc <sign@example.com>";
+  const now = () => new Date("2026-12-01T18:00:00Z");
+  const service = new SigningService({ store, sealKey: fileSealKey({ dir }), sender: mailCodeSender(mailer, { from }), now });
+  const server = createServer((req, res) => void app(req, res));
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+  const accounts = memoryAccounts();
+  const oauth = memoryOAuth();
+  const desk = memoryDesk();
+  const app = createApp({ service, store, docs: memoryDocIndex(), publicUrl: base, businessKey: "local-only-ask-test", accounts, oauth, desk, demo: false, links: { mailer, from }, now, log: () => {} });
+  const { docId } = await service.create(cleaning);
+  const { doc } = await service.doc(docId);
+  return { base, docId, doc, desk, accounts, oauth, mailer, now };
+}
+
+test("a heading and the part under it are one clause, and a question there covers the section", async (t) => {
+  const { doc } = await start(t);
+  const clauses = clausesOf(doc);
+  assert.deepEqual([...clauses].filter(([, one]) => one.asks).map(([id]) => id), ["intro", "price", "stop", "late"]);
+  assert.deepEqual([...clauses].filter(([, one]) => one.section).map(([id]) => id), ["intro", "price", "stop"]);
+  assert.equal(clauseAt(doc, "glass")?.at, "price", "a line belongs to the clause it is in");
+  assert.equal(clauseAt(doc, "gone"), undefined);
+  assert.match(wordsAbout(doc, "stop"), /30 days[\s\S]*same day/);
+  assert.doesNotMatch(wordsAbout(doc, "price"), /30 days/);
+  assert.doesNotMatch(wordsAbout(doc, "late"), /30 days/);
+});
+
+test("asking about a clause, with and without a connected AI", async (t) => {
+  let chromium;
+  try {
+    const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
+    ({ chromium } = found.default ?? found);
+  } catch (error) {
+    if (process.env.PLAYWRIGHT_MODULE) throw error;
+    return t.skip("no browser here");
+  }
+  const { base, docId, desk, accounts, oauth, mailer, now } = await start(t);
+  const browser = await chromium.launch({ executablePath: process.env.CHROME });
+  t.after(() => browser.close());
+  const link = `${base}/d/${docId}`;
+  const problems: string[] = [];
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  page.on("pageerror", (error: Error) => problems.push(error.message));
+  const icon = (id: string) => page.locator(`#ask-${id} > .ask-dot`);
+  const seen = (id: string) => icon(id).evaluate(async (node: any) => {
+    await Promise.all(node.getAnimations().map((one: any) => one.finished));
+    const { display, opacity } = getComputedStyle(node);
+    return display !== "none" && Number(opacity) > 0;
+  });
+  const panel = page.locator("#ask-panel");
+
+  // No AI connected: the question goes into the reader's own chat, and YesDoc keeps nothing.
+  await page.goto(link);
+  await page.mouse.move(2, 2);
+  assert.equal(await seen("stop"), false, "nothing shows until the mouse is on a clause");
+  await page.locator("#ask-notice").hover();
+  assert.equal(await seen("stop"), true, "the clause under a heading shows the heading's icon");
+  await page.locator("#ask-late").hover();
+  assert.equal(await seen("late"), true);
+  assert.equal(await seen("stop"), false);
+  await icon("late").click();
+  assert.match(await panel.locator("[data-ask-about]").innerText(), /same day/);
+  await panel.locator("textarea").fill("Even if I'm sick?");
+  for (const [name, start] of [["Ask Claude", "https://claude.ai/new?q="], ["Ask ChatGPT", "https://chatgpt.com/?q="]] as const) {
+    const href = (await panel.getByRole("link", { name }).getAttribute("href"))!;
+    assert.ok(href.startsWith(start));
+    const say = decodeURIComponent(href.slice(start.length));
+    assert.ok(say.startsWith(link) && say.includes("same day") && say.endsWith("Even if I'm sick?"), say);
+  }
+  assert.equal((await desk.asks("sam@example.com")).length, 0);
+  await page.keyboard.press("Escape");
+  assert.equal(await panel.isVisible(), false);
+  assert.equal(await icon("late").evaluate((node: any) => node === document.activeElement), true, "closing goes back to the clause");
+
+  // Signed in, with their Claude connected.
+  await page.goto(`${base}/business/signin`);
+  await page.locator("input[name=email]").first().fill("sam@example.com");
+  await Promise.all([page.waitForResponse((one: any) => one.request().method() === "GET" && /signin/.test(one.url())), page.keyboard.press("Enter")]);
+  await page.waitForLoadState();
+  await page.goto(/https?:\/\/\S+\/business\/signin\/[\w-]{22}/.exec(mailer.sent.at(-1)!.text)![0]);
+  await page.locator("main form button").first().click();
+  await page.waitForLoadState();
+  const account = await accounts.ensure({ id: "unused", email: "sam@example.com", createdAt: now().toISOString() });
+  await oauth.addClient({ id: "claude", name: "Claude", redirectUris: ["https://claude.ai/cb"], createdAt: now().toISOString() });
+  await oauth.putToken({ hash: "refresh", kind: "refresh", clientId: "claude", account: account.id, grant: "g1", createdAt: now().toISOString(), expiresAt: "2027-12-01T00:00:00Z" });
+  await page.goto(link);
+  await page.getByRole("checkbox", { name: /Outside windows/ }).check();
+  await page.waitForFunction(() => document.querySelector("#next-total strong")?.textContent === "$230.00");
+  await page.locator("#ask-stop").hover();
+  await icon("stop").click();
+  await panel.locator("textarea").fill("Can I stop by text message?");
+  await panel.getByRole("button", { name: "Save for Claude" }).click();
+  await panel.getByText("Claude will see this when it next checks YesDoc.").waitFor();
+  assert.equal(await panel.locator("textarea").inputValue(), "");
+  assert.equal(await icon("stop").getAttribute("data-state"), "waiting");
+  assert.equal(await panel.getByRole("link", { name: "Answer now in Claude" }).isVisible(), true);
+  assert.equal(await page.locator("#next-total strong").innerText(), "$230.00", "asking leaves the choices alone");
+  const [kept] = await desk.asks("sam@example.com");
+  assert.equal(kept!.at, "stop");
+  assert.equal(kept!.text, "Can I stop by text message?");
+
+  // A question that can't be kept says so, and stays in the field.
+  await panel.locator("textarea").fill("??");
+  await panel.getByRole("button", { name: "Save for Claude" }).click();
+  await panel.getByText("Write your question in words.").waitFor();
+  assert.equal(await panel.locator("textarea").inputValue(), "??");
+
+  // The answer arrives when they come back to the page. Another clause doesn't show it; the whole agreement does.
+  await desk.answer("sam@example.com", kept!.id, { text: "Yes, text counts as writing. <b>Keep a copy.</b>", by: "Claude", at: now().toISOString() });
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await panel.getByText("Yes, text counts as writing. <b>Keep a copy.</b>").waitFor();
+  assert.equal(await panel.locator(".ask-when").isVisible(), false);
+  assert.equal(await icon("stop").getAttribute("data-state"), "answered");
+  await page.keyboard.press("Escape");
+  await page.locator("#ask-price").hover();
+  await icon("price").click();
+  assert.equal(await panel.locator(".ai-thread:visible").count(), 0);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: /Private questions/ }).click();
+  assert.equal(await panel.locator(".ai-thread:visible").count(), 1);
+  await page.keyboard.press("Escape");
+
+  // Phone: one icon per section heading, big enough to press, and the page never scrolls sideways.
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const small = await phone.newPage();
+  small.on("pageerror", (error: Error) => problems.push(error.message));
+  await small.goto(link);
+  const dots = await small.locator(".ask-dot:visible").evaluateAll((all: any[]) => all.map((one) => [one.dataset.ask, one.offsetWidth, one.offsetHeight]));
+  assert.deepEqual(dots, [["intro", 44, 44], ["price", 44, 44], ["stop", 44, 44]]);
+  await small.locator("#ask-stop > .ask-dot").tap();
+  const sheet = (await small.locator("#ask-panel").boundingBox())!;
+  assert.deepEqual([sheet.x, sheet.width, Math.round(sheet.y + sheet.height)], [0, 390, 844]);
+  assert.equal(await small.evaluate(() => document.documentElement.scrollWidth), 390);
+  // On a sender's branded sheet each part is its own box, space above included. The icon still sits level with the words.
+  await small.evaluate(() => {
+    document.getElementById("ask-panel")!.hidePopover();
+    document.body.classList.add("branded");
+  });
+  await small.waitForFunction(() => {
+    const top = (selector: string) => document.querySelector(selector)!.getBoundingClientRect().top;
+    return Math.abs(top("#ask-stop > h2") - top("#ask-stop > .ask-dot")) < 12;
+  });
+  assert.deepEqual(problems, []);
+});

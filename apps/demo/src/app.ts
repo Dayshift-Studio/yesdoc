@@ -85,6 +85,7 @@ import { AGREEMENT_HTML } from "./agreement-view.ts";
 import { tourCall, tourPdf, tourStart } from "./tour.ts";
 import { normalEmail, OWNER, type Accounts } from "./accounts.ts";
 import { createOAuth, SCOPE, type ConnectRequest, type OAuthStore } from "./oauth.ts";
+import { clauseAt } from "./clauses.ts";
 import { createConnector } from "./connector.ts";
 import { privateDocumentPages, DocCursorError, type DocIndex, type IndexedDoc } from "./docs.ts";
 import { matchesDraft, memoryProposals, type Proposal, type Proposals } from "./proposals.ts";
@@ -314,7 +315,7 @@ export const STATIC: Record<string, string> = {
   "show.js": "text/javascript; charset=utf-8",
   "plain-read.js": "text/javascript; charset=utf-8",
   "notes.js": "text/javascript; charset=utf-8",
-  "agent.js": "text/javascript; charset=utf-8",
+  "ask.js": "text/javascript; charset=utf-8",
   "connect.js": "text/javascript; charset=utf-8",
   "local-time.js": "text/javascript; charset=utf-8",
   "icon.svg": "image/svg+xml",
@@ -1839,7 +1840,7 @@ export function createApp(options: AppOptions) {
         title: doc.title,
         side: "signer",
         brand: await brandFor(doc),
-        scripts: ["/static/live.js", "/static/local-time.js", ...(doc.form ? ["/static/form.js"] : []), ...(plain.on ? ["/static/plain-read.js"] : []), ...(noted?.left ? ["/static/notes.js"] : []), ...(agent.me?.asks.some((ask) => !ask.answer) ? ["/static/agent.js"] : [])],
+        scripts: ["/static/live.js", "/static/local-time.js", ...(doc.form ? ["/static/form.js"] : []), ...(plain.on ? ["/static/plain-read.js"] : []), ...(noted?.left ? ["/static/notes.js"] : []), ...(agent.me || agent.connect ? ["/static/ask.js"] : [])],
         data: `/d/${docId}/doc.json`,
         body: views.livePage({
           doc,
@@ -2052,13 +2053,17 @@ export function createApp(options: AppOptions) {
   }
   /** Asking from the page: the sender always; the reader's own agent once they connect one. */
   function agentOnPage(docId: string, doc: Doc, me: Awaited<ReturnType<typeof desk.viewer>>, signedIn: boolean): PageAgent {
-    const base = { sender: doc.from.name, action: `/d/${docId}/ask-here` };
+    const base = { sender: doc.from.name, action: `/d/${docId}/ask-here`, link: linkOf(docId) };
     if (me?.agent)
       return {
         ...base,
         me: {
-          topics: anchorsOf(doc).filter(({ id, partId }) => id === partId && doc.parts.some((p) => p.id === id && p.kind !== "heading" && !("when" in p && p.when))),
-          asks: me.asks.map(({ id, at, text, askedAt, answer, quick }) => ({ id, ...(at ? { at } : {}), text, askedAt, ...(answer ? { answer } : {}), ...(quick ? { quick } : {}) })),
+          name: me.agent.name,
+          marks: me.agent.marks,
+          asks: me.asks.map(({ id, at, text, askedAt, answer, quick }) => {
+            const about = clauseAt(doc, at);
+            return { id, ...(about ? { at: about.at, label: about.label } : {}), text, askedAt, ...(answer ? { answer } : {}), ...(quick ? { quick } : {}) };
+          }),
         },
       };
     // Someone signed in who isn't a signer (the sender, say) is offered no AI of their own here.
@@ -2092,16 +2097,19 @@ export function createApp(options: AppOptions) {
     const quick = (doc: Doc, q: string, part?: string) =>
       Promise.race([plain.quick(doc, q, part), new Promise<undefined>((done) => setTimeout(() => done(undefined), 12_000))]);
     const done = await desk.ask(ctx.account, docId, at || body.get("about") || undefined, text, quick);
+    // The page asks without leaving itself, so nothing the reader has filled in moves.
+    if (ctx.req.headers.accept === "application/json")
+      return "problem" in done ? send(ctx, 400, "application/json; charset=utf-8", JSON.stringify(done), { "Cache-Control": "no-store" }) : agentJson(ctx, docId);
     if ("problem" in done) return redirect(ctx, `/d/${docId}?agent=${encodeURIComponent(done.problem)}${at ? `#ask-${at}` : ""}`);
     redirect(ctx, `/d/${docId}#q-${done.id}`);
   }
 
-  /** The page's questions and answers, for the script that waits for the agent. */
+  /** The person's private questions and answers, for the page to redraw in place. */
   async function agentJson(ctx: Ctx, docId: string) {
     const { doc } = await service.doc(docId);
     const me = await desk.viewer(ctx.account, docId, doc);
-    const asks = (me?.asks ?? []).map(({ id, answer }) => ({ id, ...(answer ? { answer: answer.text } : {}) }));
-    send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ asks }), { "Cache-Control": "no-store" });
+    const asks = agentOnPage(docId, doc, me, true).me?.asks ?? [];
+    send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ asks: asks.map(({ id, at, answer }) => ({ id, at: at ?? "", answered: Boolean(answer) })), threads: String(views.privateThreads(asks)) }), { "Cache-Control": "no-store" });
   }
 
   function connectionSummary(grant: { grant: string; clientName: string }) {

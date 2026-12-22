@@ -238,7 +238,7 @@ test("an assistant reads what its person was sent and leaves notes only they see
   assert.match(page, /The one thing to stop at is the last tick box\./);
   assert.match(page, /<a href="#note-ack-costs">I understand the marketing costs/);
   assert.match(page, /These notes stay private and won’t appear in the signed copy/);
-  const besideAck = /<div class="noted" id="note-ack-costs">[\s\S]*?<\/aside>/.exec(page)![0];
+  const besideAck = /<div class="noted[^"]*" id="note-ack-costs">[\s\S]*?<\/aside>/.exec(page)![0];
   assert.match(besideAck, /name="ack\.ack-costs"/);
   // Design A: the column says once whose notes they are; each note has a numbered pin, also set on its words in the part, and its ask is a button.
   assert.match(page, /<p class="notes-head">[\s\S]*?<strong>Private notes<\/strong><\/p>/);
@@ -254,7 +254,7 @@ test("an assistant reads what its person was sent and leaves notes only they see
   assert.match(asking, /<option value="ack-costs" selected>/);
   assert.ok(besideAck.includes(SECRET));
   // A note on a line sits beside the part the line is in, and says which line.
-  const besideLines = /<div class="noted" id="note-marketing">[\s\S]*?<\/aside>/.exec(page)![0];
+  const besideLines = /<div class="noted[^"]*" id="note-marketing">[\s\S]*?<\/aside>/.exec(page)![0];
   assert.match(besideLines, /On “Staging”/);
   assert.match(besideLines, /Each room adds <strong>\$300<\/strong> &lt;b&gt;before&lt;\/b&gt; tax\./);
   assert.doesNotMatch(page, /<b>before<\/b>/);

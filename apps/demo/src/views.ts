@@ -11,6 +11,7 @@ import { dollars, draftFields, type Fields } from "./draft-form.ts";
 import type { Proposal } from "./proposals.ts";
 import { html, paragraphs, when, type Html } from "./html.ts";
 import type { AgentMark } from "./desk.ts";
+import { clausesOf, type Clause } from "./clauses.ts";
 import { agentMark } from "./marks.ts";
 
 const notice = (kind: "error" | "ok" | "info", text: string | undefined | null) =>
@@ -1587,18 +1588,24 @@ export type PageAgent = {
   toSender?: { at: string; text: string; answer?: string }[];
   /** Where a question is posted. */
   action: string;
+  /** The agreement's own link, for a question the reader takes to a chat. */
+  link: string;
   /** No agent connected (or nobody signed in): where to connect one. */
   connect?: string;
   me?: {
-    topics: { id: string; label: string }[];
-    asks: { id: string; at?: string; text: string; askedAt: string; answer?: { text: string; by?: string; at: string }; quick?: { text: string; quote?: string } }[];
+    /** What to call the reader's AI: "Claude", or "AI" when several are connected. */
+    name: string;
+    marks: AgentMark[];
+    asks: PrivateAsk[];
   };
 };
 
+/** A question the reader asked their own AI. `at` is the clause it is about; without one, the whole agreement. */
+export type PrivateAsk = { id: string; at?: string; label?: string; text: string; askedAt: string; answer?: { text: string; by?: string; at: string }; quick?: { text: string; quote?: string } };
+
 /** Keep chat links and private questions outside the signing form and its sticky controls. */
 function aiControl(agent: PageAgent, open: { chatgpt: string; claude: string }, docId: string, hasNotes: boolean): Html {
-  const me = agent.me;
-  const count = me?.asks.length ?? 0;
+  const count = agent.me?.asks.length ?? 0;
   return html`<div class="review-chats" role="group" aria-label="Review with AI">
       <span>Review with</span>
       <a href="${open.chatgpt}" target="_blank" rel="noopener noreferrer" aria-label="Open agreement link in ChatGPT">${agentMark("chatgpt", 16)}ChatGPT</a>
@@ -1611,19 +1618,50 @@ function aiControl(agent: PageAgent, open: { chatgpt: string; claude: string }, 
         </div>
       </details>` : ""}
     </div>
-    ${me ? html`<details class="review-questions">
-        <summary>Private questions${count ? html`<span>${count}</span>` : ""}</summary>
-        <p>Ask a connected assistant to check your YesDoc inbox. The sender can’t see these questions.</p>
-        <form id="ask-here" class="ai-compose" method="post" action="${agent.action}">
-          <select name="about" aria-label="Question about">
-            <option value="">Whole agreement</option>
-            ${me.topics.map((topic) => html`<option value="${topic.id}">${topic.label}</option>`)}
-          </select>
-          <textarea name="q." rows="2" required maxlength="400" placeholder="What would you like to know?" aria-label="Private question"></textarea>
-          <button name="to" value="agent:">Save question</button>
-        </form>
-        ${count ? html`<div class="ai-threads">${[...me.asks].reverse().map((ask) => thread(me, ask))}</div>` : ""}
-      </details>` : ""}`;
+    ${agent.me ? html`<button type="button" class="ask-all" data-ask="" data-clause="The whole agreement" aria-haspopup="dialog">Private questions<span data-ask-count ${count ? "" : html`hidden`}>${count}</span></button>` : ""}`;
+}
+
+/** The place to ask about one clause: a small icon in the sheet's margin, filled in once it holds an answer. */
+function askIcon(agent: PageAgent, clause: Clause): Html {
+  const here = agent.me?.asks.filter((ask) => ask.at === clause.at) ?? [];
+  const state = !here.length ? "" : here.some((ask) => !ask.answer) ? "waiting" : "answered";
+  return html`<button type="button" class="ask-dot" data-ask="${clause.at}" data-clause="${clause.label}" data-state="${state}" aria-haspopup="dialog" aria-label="Ask privately about ${clause.label}"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M20 11.4c0 3.9-3.6 7-8 7-1 0-2-.2-2.9-.5l-4.5 1.6 1.3-3.5C4.7 14.8 4 13.2 4 11.4c0-3.9 3.6-7 8-7s8 3.1 8 7Z"/></svg></button>`;
+}
+
+/** The one private question field on the page. ask.js opens it at a clause; it stays outside the signing form. */
+function askPanel(agent: PageAgent): Html {
+  const { me } = agent;
+  const live = me?.marks.filter((mark) => mark === "claude" || mark === "chatgpt") ?? [];
+  const now = (mark: "claude" | "chatgpt") => {
+    const say = encodeURIComponent("Check my YesDoc inbox and answer the questions I left there.");
+    return html`<a href="${mark === "claude" ? "https://claude.ai/new" : "https://chatgpt.com/"}?q=${say}" target="_blank" rel="noopener noreferrer">${agentMark(mark, 15)}Answer now in ${mark === "claude" ? "Claude" : "ChatGPT"}</a>`;
+  };
+  const field = html`<textarea name="q." rows="3" required maxlength="400" placeholder="Ask privately…" aria-label="Private question"></textarea>`;
+  return html`<section class="ask-panel" id="ask-panel" popover role="dialog" aria-label="Private question">
+    <header><p data-ask-about></p><button type="button" class="ask-close" data-ask-close aria-label="Close">×</button></header>
+    ${
+      me
+        ? html`<div class="ai-threads" data-ask-threads aria-live="polite">${privateThreads(me.asks)}</div>
+      <div class="ask-when">
+        <p>${me.name === "AI" ? "Your AI" : me.name} will see this when it next checks YesDoc.</p>
+        ${live.length ? live.map((mark) => now(mark as "claude" | "chatgpt")) : html`<p>To hear sooner, ask it to check your YesDoc inbox.</p>`}
+      </div>
+      <form id="ask-here" class="ai-compose" method="post" action="${agent.action}">
+        <input type="hidden" name="about" value="">
+        ${field}
+        <p class="problem" role="alert" data-ask-problem hidden></p>
+        <button name="to" value="agent:">Save for ${me.name === "AI" ? "your AI" : me.name}</button>
+      </form>`
+        : html`<form id="ask-here" class="ai-compose" data-ask-link="${agent.link}">
+        ${field}
+        <div class="ask-go">
+          <a data-ask-open="https://chatgpt.com/?q=" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">${agentMark("chatgpt", 15)}Ask ChatGPT</a>
+          <a data-ask-open="https://claude.ai/new?q=" href="https://claude.ai/new" target="_blank" rel="noopener noreferrer">${agentMark("claude", 15)}Ask Claude</a>
+        </div>
+        ${agent.connect ? html`<a class="ask-connect" href="${agent.connect}">Connect your AI to ask from here</a>` : ""}
+      </form>`
+    }
+  </section>`;
 }
 
 /** Shared questions stay beside the clause they refer to. */
@@ -1642,16 +1680,16 @@ function askHere(agent: PageAgent, partId: string): Html {
   }`;
 }
 
-function thread(me: NonNullable<PageAgent["me"]>, ask: NonNullable<PageAgent["me"]>["asks"][number]): Html {
-  const topic = me.topics.find((item) => item.id === ask.at);
-  return html`<div class="ai-thread" id="q-${ask.id}">
-    ${topic ? html`<p class="ai-who">${topic.label}</p>` : ""}
+/** Every private question, newest first. The page shows those about the clause that is open. */
+export function privateThreads(asks: PrivateAsk[]): Html {
+  return html`${[...asks].reverse().map((ask) => html`<div class="ai-thread" id="q-${ask.id}" data-about="${ask.at ?? ""}">
+    ${ask.label ? html`<p class="ai-who" data-thread-about>${ask.label}</p>` : ""}
     <p class="ai-q-text">${ask.text}</p>
     ${ask.quick?.quote && !ask.answer ? html`<div class="ai-a quick"><p class="ai-who">From the agreement</p><p>${ask.quick.text}</p><p class="ai-quote">“${ask.quick.quote}”</p></div>` : ""}
     ${ask.answer
       ? html`<div class="ai-a"><p class="ai-who">${ask.answer.by || "Reply"}</p><p>${ask.answer.text}</p></div>`
-      : html`<div class="ai-a waiting" data-agent-wait="${ask.id}"><p class="ai-who" data-when-answered="Reply">Awaiting reply</p><p></p></div>`}
-  </div>`;
+      : html`<p class="ai-wait" data-waiting>Waiting</p>`}
+  </div>`)}`;
 }
 
 /** A moment, said in the reader's own time once the page's script runs; UTC until then. */
@@ -2121,15 +2159,20 @@ export function livePage(options: {
     const off = away.has(part.id);
     return html`<div class="when" id="w-${part.id}" ${off ? html`hidden` : ""}><fieldset class="when-box" ${off ? html`disabled` : ""}>${drawn}</fieldset></div>`;
   });
-  const asking = !draft && !order ? options.agent : undefined;
+  const asking = draft ? undefined : options.agent;
+  // A private question can be asked at any clause, by the person this was sent to.
+  const clauses = asking?.me || asking?.connect ? clausesOf(doc) : undefined;
   const laid = boxed.map((drawn, i) => {
     const part = doc.parts[i]!;
     // A part switched off by a "when" asks nothing, and nothing is asked about it.
-    const here = asking && asking.toSender?.some((a) => a.at === part.id) && part.kind !== "heading" && !("when" in part && part.when) ? askHere(asking, part.id) : undefined;
+    const here = asking && !order && asking.toSender?.some((a) => a.at === part.id) && part.kind !== "heading" && !("when" in part && part.when) ? askHere(asking, part.id) : undefined;
+    const clause = clauses?.get(part.id);
+    const icon = asking && clause?.asks ? askIcon(asking, clause) : "";
+    const kind = clause ? `clause ${clause.section ? "section" : ""} ${clause.asks ? "" : "follows"}` : "";
     const one = noted[i]
-      ? html`<div class="noted" id="note-${doc.parts[i]!.id}"><div class="noted-part">${options.assistant?.mark ? options.assistant.mark(doc.parts[i]!.id, drawn) : drawn}${here ?? ""}</div>${noted[i]}</div>`
-      : here
-        ? html`<div class="askable" id="ask-${doc.parts[i]!.id}">${drawn}${here}</div>`
+      ? html`<div class="noted ${kind}" id="note-${part.id}"><div class="noted-part">${options.assistant?.mark ? options.assistant.mark(part.id, drawn) : drawn}${icon}${here ?? ""}</div>${noted[i]}</div>`
+      : here || clause
+        ? html`<div class="${here ? "askable" : ""} ${kind}" id="ask-${part.id}">${drawn}${icon}${here ?? ""}</div>`
         : drawn;
     // On a draft each part has a home the page can keep track of, so it moves smoothly when an edit lands rather than being redrawn in a jump.
     return draft ? html`<div class="part" data-part="${doc.parts[i]!.id}">${one}</div>` : one;
@@ -2212,6 +2255,7 @@ export function livePage(options: {
       </div>`
       }
     </form>
+    ${asking && clauses ? askPanel(asking) : ""}
     ${draft?.status ?? ""}
     ${options.asks ?? ""}
     ${

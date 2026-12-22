@@ -18,6 +18,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
 import { readForm, type Doc, type PlainReadFact, type SigningService, type Store } from "@yesdoc/core";
+import { wordsAbout } from "./clauses.ts";
 
 export const READ_URL = "https://ai-gateway.vercel.sh/v1/chat/completions";
 /** Chosen on 2026-12-03 by tools/neutral-notes: with the check pass it caught every key clause, at about 0.15 cents an agreement. */
@@ -257,7 +258,7 @@ export function createPlainReader(options: ReaderOptions) {
 
   /** A quick answer to one question, from the agreement's own words: what it says, with the words it says it in. Nothing when the model fails or strays. */
   async function answer(doc: Doc, source: Source, question: string, at?: string): Promise<QuickAnswer | undefined> {
-    const part = at ? source.anchors.filter((one) => one.id === at || one.id.startsWith(`${at}`)).map((one) => one.text).join("\n") : "";
+    const part = at ? wordsAbout(doc, at) : "";
     const system = [
       "You are YesDoc's neutral reader. Someone asked a question about an agreement they were sent. Answer ONLY from what the agreement says, in one or two plain sentences, with its numbers and names.",
       'Write JSON only: {"answer": "<under 280 characters>", "quote": "<4 to 30 words copied EXACTLY from the document that the answer rests on>"}.',

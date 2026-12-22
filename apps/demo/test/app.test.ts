@@ -3791,7 +3791,7 @@ test("the person's own agent works on what was sent to them, and answers in thei
   // One private form lets a connected signer ask about a part.
   const page = await (await fetch(`${base}/d/${id}`, { headers: { cookie: sam } })).text();
   assert.match(page, /aria-label="Review with AI"/);
-  assert.match(page, /<summary>Private questions/);
+  assert.match(page, /Private questions<span/);
   assert.doesNotMatch(page.match(/<div class="next">[\s\S]*?<\/form>/)![0], /review-chats|ai-thread|ask-here/);
   assert.equal(page.split('id="ask-here"').length - 1, 1);
   const emptyQuestion = await form(`/d/${id}/ask-here`, { to: "agent:", "q.": "??" }, sam);
@@ -3833,7 +3833,7 @@ test("the person's own agent works on what was sent to them, and answers in thei
   assert.ok((tried as any)._meta["yesdoc/pass"]);
   assert.equal((await service.doc(id)).state.status, "open");
   const theirs = await (await fetch(`${base}/d/${id}`, { headers: { cookie: sam } })).text();
-  assert.match(theirs, /Private questions<span>1<\/span>/);
+  assert.match(theirs, /Private questions<span data-ask-count\s*>1<\/span>/);
   assert.doesNotMatch(theirs.match(/<form [^>]*id="picks"[\s\S]*?<\/form>/)![0], /Can I change this later|Yes, until you sign/);
   assert.match(theirs, /Can I change this later\?/);
   assert.match(theirs, /Yes, until you sign\./);
