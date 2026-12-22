@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { LogConflict, nextLine, type Store } from "@yesdoc/core";
+import { dayIn, LogConflict, nextLine, type Store } from "@yesdoc/core";
 import { html } from "./html.ts";
 
 type Defaults = { business: string; tax: string; tax_label: string; tax_number: string };
@@ -38,7 +38,9 @@ export async function saveProfile(store: Store, owner: string, form: URLSearchPa
   return undefined;
 }
 
-export const bookkeepingDay = (at: Date) => new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Edmonton", year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
+/** Where the books are kept, and where an agreement's days are counted unless it or the install says otherwise. */
+export const localZone = "America/Edmonton";
+export const bookkeepingDay = (at: Date) => dayIn(at, localZone);
 
 type StripeSetup = "off" | "setup" | "ready" | "paused";
 

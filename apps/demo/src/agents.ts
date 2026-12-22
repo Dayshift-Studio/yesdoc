@@ -257,7 +257,7 @@ The rules that matter:
 - **List each signer in \`signers\`** with the correct name and email. All signers review the same version. The first signature fixes their shared answers.
 - **For a PDF the user wants to sign themselves**, ${connector ? "see [how to review the original PDF privately](#sign-a-pdf-the-user-received)." : "the user can place fields, sign personally and download the completed PDF."}
 - **For a PDF others need to sign**, preserve the original wording and check the field positions and signers. ${connector ? "If available, use `upload_form` and set `form` with `pdf`, `name` and `places`. " : ""}The business can use the [PDF upload page](${publicUrl}/business/upload).
-- **Dates are \`YYYY-MM-DD\`.** \`currency\` is three capital letters.
+- **Dates are \`YYYY-MM-DD\`** and run to midnight where the business works. Set \`timeZone\` to that place, such as \`America/Edmonton\`. \`currency\` is three capital letters.
 
 ### Parts
 

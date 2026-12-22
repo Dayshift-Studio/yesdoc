@@ -19,6 +19,8 @@ export type CurrentTerm = {
   id: string;
   key: string;
   today: string;
+  /** The time zone its days are counted in. */
+  timeZone?: string;
   ends: string;
   status: "Renews" | "Ends" | "Ended";
   noticeBy?: string;
@@ -92,10 +94,12 @@ export function currentTerm(id: string, term: SettledTerm, today: string, key: s
 }
 
 /** These URLs select a proposal only. The browser verifies the party and
- * binds confirmation to the reviewed snapshot, independently of the URL. */
+ * binds confirmation to the reviewed snapshot, independently of the URL.
+ * An offer names the dates it depends on, so a link lasts as long as its
+ * offer reads the same. */
 export function termReviews(docId: string, version: number, term: CurrentTerm, side: TermSide) {
   return term.offers[side].map(offer => {
-    const token = fingerprint([docId, version, side, term.key, term.today, term.history.length, offer]);
+    const token = fingerprint([docId, version, side, term.key, term.history.length, offer]);
     return { ...offer, token, path: `${side === "sender" ? "/business" : ""}/d/${docId}/term/${token}` };
   });
 }

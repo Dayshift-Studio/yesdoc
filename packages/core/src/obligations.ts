@@ -148,7 +148,7 @@ const dayOf = (date: string) => Date.parse(`${date}T00:00:00Z`);
 export function obligations(
   doc: Doc,
   answers: Answers,
-  o: { termEvents?: TermEvent[]; version?: number; canAct?: boolean; totalCents: number; signedOn: string; today: string; paidCents: number; payments?: StepPayment[]; stepPaymentCount?: number; done?: Record<string, { at: string; note?: string }>; shown?: (partId: string) => boolean },
+  o: { termEvents?: TermEvent[]; version?: number; canAct?: boolean; totalCents: number; signedOn: string; today: string; timeZone?: string; paidCents: number; payments?: StepPayment[]; stepPaymentCount?: number; done?: Record<string, { at: string; note?: string }>; shown?: (partId: string) => boolean },
 ): Obligations {
   let received = o.paidCents;
   const on = (id: string) => (o.payments ?? []).filter((one) => one.step === id);
@@ -168,6 +168,7 @@ export function obligations(
       if (single && term.starts && term.ends && term.months > 0 && doc.signers.length === 1) {
         const key = termKey(part.id, term, doc.signers[0]!.email);
         current = currentTerm(part.id, term, o.today, key, o.termEvents ?? [], o.version ?? 0, !!o.canAct);
+        if (o.timeZone) current.timeZone = o.timeZone;
       }
       const dated = (id: string, text: string, date: string | undefined) => {
         if (!date) return;

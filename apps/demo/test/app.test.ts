@@ -40,7 +40,7 @@ const sealKey = fileSealKey({ dir: join(home, "key") });
 
 const mark = JSON.stringify([[[10, 10], [200, 120], [400, 40]]]);
 
-async function start(t: { after(fn: () => unknown): void }, options: { proposals?: AppOptions["proposals"]; demo?: boolean; openSend?: boolean; connector?: boolean; accounts?: boolean; oauth?: boolean; fetch?: typeof fetch; reviewer?: { email: string; passcode: string }; supportEmail?: string; appsChallenge?: string; apiKeys?: AppOptions["apiKeys"]; assistant?: AppOptions["assistant"]; sketcher?: AppOptions["sketcher"]; connectorUrl?: string; reader?: AppOptions["reader"]; judge?: AppOptions["judge"]; assets?: AppOptions["assets"] } = {}) {
+async function start(t: { after(fn: () => unknown): void }, options: { proposals?: AppOptions["proposals"]; demo?: boolean; openSend?: boolean; connector?: boolean; accounts?: boolean; oauth?: boolean; fetch?: typeof fetch; reviewer?: { email: string; passcode: string }; supportEmail?: string; appsChallenge?: string; apiKeys?: AppOptions["apiKeys"]; assistant?: AppOptions["assistant"]; sketcher?: AppOptions["sketcher"]; connectorUrl?: string; reader?: AppOptions["reader"]; judge?: AppOptions["judge"]; assets?: AppOptions["assets"]; timeZone?: string } = {}) {
   const store = new SqliteStore(":memory:");
   const mailer = memoryMailer();
   const clock = { t: Date.parse("2026-12-01T18:00:00Z") };
@@ -53,6 +53,7 @@ async function start(t: { after(fn: () => unknown): void }, options: { proposals
     demo: options.demo,
     verifyUrl: "http://yesdoc.test/check",
     now,
+    timeZone: options.timeZone,
   });
   const server: Server = createServer((req, res) => void app(req, res));
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -842,8 +843,17 @@ test("after signing, the business proposes a change and the signer signs it on t
   assert.match(await (await get(`/business/d/${docId}`, "business")).text(), /Change order 2 signed as &quot;Sam Rivera&quot;/);
 });
 
-async function signedRepair(t: Parameters<typeof start>[0], options: { renewing?: boolean; schedule?: boolean; second?: boolean; counter?: boolean; unpriced?: boolean } = {}) {
-  const ctx = await start(t);
+/** Signs the way YesDoc did before a signature kept the time zone its days are counted in. */
+function keepNoZone(service: SigningService) {
+  const kept = service as unknown as { append(state: unknown, kind: string, data: Record<string, unknown>, ...rest: unknown[]): Promise<void> };
+  const append = kept.append.bind(service);
+  kept.append = (state, kind, { timeZone: _zone, ...data }, ...rest) => append(state, kind, data, ...rest);
+}
+
+async function signedRepair(t: Parameters<typeof start>[0], options: { renewing?: boolean; schedule?: boolean; second?: boolean; counter?: boolean; unpriced?: boolean; timeZone?: string; at?: string; earlier?: boolean } = {}) {
+  const ctx = await start(t, { timeZone: options.timeZone });
+  if (options.at) ctx.clock.t = Date.parse(options.at);
+  if (options.earlier) keepNoZone(ctx.service);
   await ctx.signIn();
   const job = sampleDoc("2026-12-01");
   job.title = "Deck repair";
@@ -4490,8 +4500,8 @@ test("a realtor saves and organizes a chat attachment, sends by name and checks 
   assert.equal(next.nextCursor, undefined);
 });
 
-async function termFixture(t: Parameters<typeof start>[0], renewing: boolean) {
-  const ctx = await signedRepair(t, { renewing, schedule: true });
+async function termFixture(t: Parameters<typeof start>[0], renewing: boolean, options: { timeZone?: string; at?: string; earlier?: boolean } = {}) {
+  const ctx = await signedRepair(t, { renewing, schedule: true, ...options });
   const { get, post, id, path, base } = ctx;
   const review = async (label: string, as: "business" | "anyone" = "anyone") => {
     const root = as === "business" ? path : "/d/" + id;
@@ -4576,6 +4586,49 @@ test("signed term renewal and early end require the other side, an old action ne
   assert.equal((await (await review("Approve early end", "business")).submit()).status, 303);
   clock.t += 86400000;
   assert.equal((await read()).agreement.term.status, "Ended");
+});
+
+test("the last day to give notice runs to midnight where the business is", async t => {
+  // Signed at 9pm on December 1 in Edmonton, which is already December 2 in UTC.
+  const { service, id, review, read, clock, lastCode, get, path } = await termFixture(t, true, { timeZone: "America/Edmonton", at: "2026-12-02T04:00:00Z" });
+  const term = async () => (await service.obligations(id))!.term!;
+  assert.deepEqual([(await term()).ends, (await term()).noticeBy], ["2027-05-31", "2027-05-01"]);
+  assert.match(await (await get(path, "business")).text(), /Notice by 2027-05-01 \(Edmonton time\)/);
+  assert.equal((await read()).agreement.term.timeZone, "America/Edmonton");
+
+  // 11am on the last day. The link still opens that evening, past midnight in UTC.
+  clock.t = Date.parse("2027-05-01T17:00:00Z");
+  const notice = await review("Give notice");
+  clock.t = Date.parse("2027-05-02T05:30:00Z");
+  assert.equal((await term()).today, "2027-05-01");
+  assert.equal((await term()).offers.signer.find(o => o.action === "notice")!.ends, "2027-05-31");
+  const form = await (await notice.submit()).text();
+  await notice.submit({ challenge: /name="challenge" value="([^"]+)"/.exec(form)![1]!, code: lastCode() });
+  assert.deepEqual([(await term()).status, (await term()).ends], ["Ends", "2027-05-31"]);
+  assert.match(await (await get("/d/" + id, "anyone")).text(), /2027-05-01 · Signer/);
+});
+
+test("notice after midnight where the business is stops the next cycle", async t => {
+  const { service, id, review, clock, get } = await termFixture(t, true, { timeZone: "America/Edmonton" });
+  clock.t = Date.parse("2027-05-02T05:59:00Z");
+  const { url } = await review("Give notice");
+  clock.t = Date.parse("2027-05-02T06:01:00Z");
+  assert.equal((await get(url, "anyone")).status, 409);
+  assert.equal((await service.obligations(id))!.term!.offers.signer.find(o => o.action === "notice")!.ends, "2027-11-30");
+});
+
+test("an agreement signed before the time zone was kept holds its dates and notices, and its deadline is now local", async t => {
+  // 9pm on December 1 in Edmonton. The page has always said it started December 2.
+  const { service, id, review, clock, lastCode } = await termFixture(t, true, { timeZone: "America/Edmonton", at: "2026-12-02T04:00:00Z", earlier: true });
+  const term = async () => (await service.obligations(id))!.term!;
+  const steps = (await service.obligations(id))!.steps;
+  assert.equal(steps.find(s => s.id === "deposit")!.status, "today");
+  assert.deepEqual([(await term()).ends, (await term()).noticeBy], ["2027-06-01", "2027-05-02"]);
+  clock.t = Date.parse("2027-05-03T01:00:00Z");
+  const notice = await review("Give notice");
+  const form = await (await notice.submit()).text();
+  await notice.submit({ challenge: /name="challenge" value="([^"]+)"/.exec(form)![1]!, code: lastCode() });
+  assert.deepEqual([(await term()).status, (await term()).ends, (await term()).history.length], ["Ends", "2027-06-01", 1]);
 });
 
 test("the connector keeps a six-month retainer and both extras on a fresh draft and a retry", async t => {

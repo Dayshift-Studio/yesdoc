@@ -95,7 +95,7 @@ import {
 import { appendLog, checkLog, nextLine, type LogCheck } from "./log.ts";
 import { actor, actorData } from "./actor.ts";
 import { recordOf, type AgreementRecord } from "./record.ts";
-import { changes, check, hasUnseen, unhide, checkAnswers, type Answers, type Change, type Doc, type Problem } from "@yesdoc/schema";
+import { changes, check, dayIn, hasUnseen, isTimeZone, unhide, checkAnswers, type Answers, type Change, type Doc, type Problem } from "@yesdoc/schema";
 
 import { money, PickError, type Draft } from "./model.ts";
 import { termReviews, type TermEvent, type TermSide } from "./term-actions.ts";
@@ -138,7 +138,7 @@ export type DocStatus =
 /** A point on the strip of nodes (docs/product.md). */
 export type DocNode =
   | { kind: "sent" | "revised"; seq: number; at: string; rev: number; note?: string }
-  | { kind: "signed"; seq: number; at: string; n: number; sealed: string }
+  | { kind: "signed"; seq: number; at: string; n: number; sealed: string; timeZone?: string }
   /** A change order the business proposed, or took back. */
   | { kind: "proposed"; seq: number; at: string; k: number; rev: number; note: string }
   | { kind: "withdrawn"; seq: number; at: string; k: number }
@@ -388,6 +388,8 @@ export type ServiceOptions = {
   /** The plain read both sides were shown of a revision, if there was one, for the signature page to name. */
   plainRead?: (docId: string, rev: number) => Promise<PlainReadFact | undefined>;
   now?: () => Date;
+  /** The time zone days are counted in when an agreement doesn't name its own. */
+  timeZone?: string;
 };
 
 export class SigningService {
@@ -404,6 +406,8 @@ export class SigningService {
   private readonly decide?: Decide;
   private readonly plainRead?: ServiceOptions["plainRead"];
   private readonly now: () => Date;
+  /** Where days are counted when an agreement names no time zone. */
+  readonly timeZone: string;
 
   constructor(options: ServiceOptions) {
     this.store = options.store;
@@ -418,6 +422,8 @@ export class SigningService {
     this.decide = options.decide;
     this.plainRead = options.plainRead;
     this.now = options.now ?? (() => new Date());
+    this.timeZone = options.timeZone ?? "UTC";
+    if (!isTimeZone(this.timeZone)) throw new Error(`"${this.timeZone}" is not a time zone. Use a name such as America/Edmonton.`);
     if (!this.sender && !this.demo)
       throw new YesdocError("no_sender", "Codes need a sender. Pass a sender, or turn on demo mode to show codes on screen.");
   }
@@ -718,11 +724,18 @@ export class SigningService {
     const frozen = signed ?? await this.version(docId, state.signed.n);
     const kept = new Set(frozen.parts.map((part) => part.id));
     // Dates counted from signing count from the first signature: a change order does not move them.
-    const first = state.nodes.find((node) => node.kind === "signed")?.at ?? state.signed.at;
+    const first = state.nodes.find((node) => node.kind === "signed");
+    const zone = doc.timeZone ?? first?.timeZone ?? this.timeZone;
+    // Agreements signed before the zone was kept have shown their UTC day
+    // since. It still starts their term, so their dates and notices stand.
+    const at = first?.at ?? state.signed.at;
+    const signedOn = first?.timeZone ? dayIn(at, first.timeZone) : at.slice(0, 10);
+    const today = dayIn(now, zone);
     return obligations(doc, answersOf(doc, frozen), {
       totalCents: frozen.totalCents,
-      signedOn: first.slice(0, 10),
-      today: now.toISOString().slice(0, 10),
+      signedOn,
+      today: today < signedOn ? signedOn : today,
+      timeZone: zone,
       termEvents: state.termEvents,
       version: state.signed.n,
       canAct: state.status === "signed" && !state.change && !!doc.signers[0]?.email,
@@ -1749,6 +1762,8 @@ export class SigningService {
       ...(fields ? { fields } : {}),
       ...(several ? { signer: signer.id, proof } : {}),
       ...(frozen.change ? { change: frozen.change.k } : {}),
+      // Terms and due dates count from this day. Later settings can't move it.
+      ...(waiting.length || state.signed ? {} : { timeZone: frozen.timeZone ?? this.timeZone }),
     }, now, {
       seal: { sha256: sha, docId, n: version.n, sealedAt: signedAt, ...(finalKey ? { final: true } : {}) },
       ...(sig.challenge ? { consume: sig.challenge } : {}),
@@ -1997,7 +2012,7 @@ export function fold(docId: string, lines: LogLine[]): DocState {
         state.status = "signed";
         state.signed = { n: d.n as number, fingerprint: d.fingerprint as string, sealed: d.sealed as string, at: inkAt(d) ?? line.at, rev, draft: drafts.get(rev) ?? state.draft };
         if (state.change) state.nodes.push({ kind: "change", seq: line.seq, at: line.at, k: state.change.k, n: d.n as number, sealed: d.sealed as string });
-        else state.nodes.push({ kind: "signed", seq: line.seq, at: line.at, n: d.n as number, sealed: d.sealed as string });
+        else state.nodes.push({ kind: "signed", seq: line.seq, at: line.at, n: d.n as number, sealed: d.sealed as string, ...(typeof d.timeZone === "string" ? { timeZone: d.timeZone } : {}) });
         state.change = undefined;
         break;
       }
@@ -2219,7 +2234,7 @@ function cents(value: unknown, what: string): number {
 
 /** An assistant may propose terms. Delivery, identity and the signed form stay with the sender. */
 function checkRequestScope(doc: Doc, wanted: Doc) {
-  for (const key of ["from", "to", "signers", "currency", "cc", "brand", "expiresAt", "whoMaySign", "form"] as const)
+  for (const key of ["from", "to", "signers", "currency", "cc", "brand", "expiresAt", "timeZone", "whoMaySign", "form"] as const)
     if (!isDeepStrictEqual(doc[key], wanted[key]))
       throw new YesdocError("ask_parties", `An ask can't change "${key}". Only the parts, the title, the date and the tax can be asked about.`);
 }

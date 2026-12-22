@@ -124,6 +124,10 @@ export type Doc = {
   cc?: CopyRecipient[];
   /** Optional ISO-8601 timestamp with timezone after which the agreement expires and can no longer be signed. */
   expiresAt?: string;
+  /** The time zone the agreement's days are counted in, such as
+   * "America/Edmonton": due dates and the last day to give notice run to
+   * midnight there. The install's own zone when left out. */
+  timeZone?: string;
   /** A PDF the sender already uses (such as a board form), signed on its own
    * pages. The parts then say what the form agrees to and what comes next;
    * the form's pages are what is signed. */

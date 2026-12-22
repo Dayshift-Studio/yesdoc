@@ -2,6 +2,7 @@
 // again here, before reading a job. Never use a document ID as a filename.
 import { checkLog, fingerprint, sha256, updateStepFunds, type FrozenDoc, type LogLine, type StepFunds, type Store } from "@yesdoc/core";
 import { verifyPdf } from "@yesdoc/verify";
+import { localZone } from "./bookkeeping.ts";
 import type { DocIndex, IndexedDoc } from "./docs.ts";
 import { checkSize, ExportError, JobArchive } from "./job-archive.ts";
 
@@ -151,7 +152,6 @@ async function archiveFor(job: Job) {
   return archive.finish();
 }
 
-const localZone = "America/Edmonton";
 const headers = [
   "Date", "Recorded UTC", "Event ID", "Job ID", "Customer", "Job", "Version", "Currency", "Event",
   "Invoice", "Invoice version", "Due date", "Step", "Payment", "Method", "Source",

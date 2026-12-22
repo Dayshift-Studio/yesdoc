@@ -12,7 +12,7 @@
 //   YESDOC_PUBLIC_URL      where people reach this install, e.g. https://yesdoc.app: every link people get starts with it
 //   YESDOC_CONNECTOR_URL   where assistants connect (MCP and OAuth), if not the same, e.g. https://yesdoc.dev
 //   YESDOC_BUSINESS_KEY    what the business types to sign in (12 characters or more)
-//   YESDOC_CONNECTOR_KEY, YESDOC_API_KEYS, YESDOC_OPEN_SEND, YESDOC_ACCOUNTS, YESDOC_SEALED_BY, YESDOC_TRUST_PROXY,
+//   YESDOC_CONNECTOR_KEY, YESDOC_API_KEYS, YESDOC_OPEN_SEND, YESDOC_ACCOUNTS, YESDOC_SEALED_BY, YESDOC_TIME_ZONE, YESDOC_TRUST_PROXY,
 //   YESDOC_MAIL_FROM, YESDOC_RESEND_API_KEY / YESDOC_SMTP_URL, YESDOC_DEMO_SHOW_CODE,
 //   YESDOC_SUPPORT_EMAIL, YESDOC_REVIEWER ("email passcode"), YESDOC_OPENAI_CHALLENGE,
 //   YESDOC_LISTEN=1 (the /show screen listens to the call)
@@ -22,6 +22,7 @@
 
 import { assistantFromEnv } from "@yesdoc/demo/src/assemble.ts";
 import { sketcherFromEnv } from "@yesdoc/demo/src/sketch.ts";
+import { localZone } from "@yesdoc/demo/src/bookkeeping.ts";
 import { cdpReader } from "@yesdoc/demo/src/brand-read.ts";
 import { judgeFromEnv } from "@yesdoc/demo/src/brand-judge.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -117,7 +118,7 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
   const timestampUrl = timestamp === "off" ? undefined : timestamp;
   const sealedBy = env.YESDOC_SEALED_BY?.trim() || `the yesdoc install at ${new URL(publicUrl).host}`;
   const reads = store.plainReads();
-  const service: SigningService = new SigningService({ store, sealKey, finalSealKey, useFinalSeal: policy?.useFinalSeal, sender, demo, sealedBy, verifyUrl: `${publicUrl}/check`, timestampUrl, decide: decideFromEnv(env), plainRead: plainReadMark(reads, store, () => service) });
+  const service: SigningService = new SigningService({ store, sealKey, finalSealKey, useFinalSeal: policy?.useFinalSeal, sender, demo, sealedBy, verifyUrl: `${publicUrl}/check`, timestampUrl, timeZone: env.YESDOC_TIME_ZONE?.trim() || localZone, decide: decideFromEnv(env), plainRead: plainReadMark(reads, store, () => service) });
   const reviewer = reviewerFrom(env.YESDOC_REVIEWER, businessKey);
   const app = createApp({
     ...(stripe ? { stripe } : {}),

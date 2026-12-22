@@ -3,7 +3,7 @@ import { schedulePanel } from "./schedule-view.ts";
 // The page bodies. Nothing here decides anything: each function draws what
 // the handlers in app.ts hand it.
 
-import { termReviews, billingLimits, stepRefundLimits, pendingSignerAsk, byWords, maskEmail, methodSays, money, paidSays, settledStatus, placeKey, readyToSign, stillToSign, type RecordActor, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Mark, type Obligation, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
+import { dayIn, termReviews, zoneSays, billingLimits, stepRefundLimits, pendingSignerAsk, byWords, maskEmail, methodSays, money, paidSays, settledStatus, placeKey, readyToSign, stillToSign, type RecordActor, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Mark, type Obligation, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
 
 import { SAMPLE_PDF_SHA256, SAMPLE_PDF_URL } from "./sample-proof.ts";
 import { sealFingerprints, type SealCertificates } from "./legal.ts";
@@ -124,11 +124,11 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
     </form>` : ""}
     ${due.term && state.signed ? html`<div class="term-current">
       <h3>Current term</h3>
-      <p><strong>${due.term.status} ${due.term.ends}</strong>${due.term.noticeBy ? ` · Notice by ${due.term.noticeBy}` : ""}</p>
+      <p><strong>${due.term.status} ${due.term.ends}</strong>${due.term.noticeBy ? ` · Notice by ${due.term.noticeBy}` : ""}${due.term.timeZone ? ` (${zoneSays(due.term.timeZone)})` : ""}</p>
       ${due.term.pending ? html`<p>${due.term.pending.side === "sender" ? "Sender" : "Signer"} requested ${due.term.pending.intent === "renew" ? `renewal through ${due.term.pending.ends}` : "an early end"}. Waiting for approval.</p>` : ""}
       <div class="actions">${termReviews(id, state.signed.n, due.term, options.business ? "sender" : "signer").map(option =>
         html`<a class="button quiet" href="${option.path}">${option.label}</a>`)}</div>
-      ${due.term.history.length ? html`<details><summary>Term history</summary>${due.term.history.map(event => html`<p>${event.at.slice(0, 10)} · ${event.side === "sender" ? "Sender" : "Signer"} confirmed “${event.summary}”</p>`)}</details>` : ""}
+      ${due.term.history.length ? html`<details><summary>Term history</summary>${due.term.history.map(event => html`<p>${dayIn(event.at, due.term!.timeZone ?? "UTC")} · ${event.side === "sender" ? "Sender" : "Signer"} confirmed “${event.summary}”</p>`)}</details>` : ""}
     </div>` : ""}
     ${retainerOverview(due, currency)}
     ${options.business ? "" : html`<details class="due-details"><summary>View schedule details</summary>`}
