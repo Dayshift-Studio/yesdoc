@@ -2556,6 +2556,7 @@ test("a realtor's form: the assistant uploads the PDF from the chat, proposes wh
   // The sellers see the form itself on the page, and sign it.
   let page = await (await get(`/d/${docId}`)).text();
   assert.match(page, /The form you sign/);
+  assert.match(page, /Not signed yet/);
   assert.match(page, /Pat Olson: 3 places/);
   assert.match(page, /Jo Olson: 4 places/);
   assert.equal((await get(`/d/${docId}/form.pdf`)).status, 200);

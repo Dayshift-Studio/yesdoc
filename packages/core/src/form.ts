@@ -774,6 +774,11 @@ export async function markForm(original: Uint8Array, places: Place[], names: Rec
     const idx = signerIds.indexOf(signer);
     return MARK_COLORS[(idx < 0 ? 0 : idx) % MARK_COLORS.length]!;
   };
+  const unsigned = "Not signed yet";
+  for (const page of pages) {
+    const box = page.getCropBox();
+    fit(page, font, unsigned, box.x + 12, box.y + box.height - 16, Math.max(72, box.width - 24), 9, colour(0.55, 0.2, 0.15));
+  }
   for (const place of places) {
     const page = pages[place.page - 1];
     if (!page) continue;

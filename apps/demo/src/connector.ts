@@ -378,7 +378,7 @@ const TOOLS = [
     name: "upload_form",
     title: "Open a saved form or prepare a PDF from chat",
     description:
-      "Open a saved form by template alone. To keep a reusable blank attachment, pass file and saveAs, optionally folder. The original PDF is kept exactly as supplied. For a PDF the user received, use selfSign: true with the original private file attachment to get a review link. A host holding a local PDF can instead use selfSign: true with localSha256 alone to start a private transfer. Never publish the file or expose tokens. The user reviews and signs in YesDoc. No invitation or reply is sent. For other signers omit selfSign. Returns the form id, text and spots for propose_document with form: { pdf, name, places }. Copy each spot's page, x, y, w and h and set its signer. Never retype the form as the agreement.",
+      "Open a saved form by template alone. To keep a reusable blank attachment, pass file and saveAs, optionally folder. The original PDF is kept exactly as supplied. For a PDF the user received, use selfSign: true with the original private file attachment to get a review link. A host holding a local PDF can instead use selfSign: true with localSha256 alone to start a private transfer. The result text and structured content both include uploadUrl and token for that POST. Never publish the file or show the token to the user. The user reviews and signs in YesDoc. No invitation or reply is sent. For other signers omit selfSign. Returns the form id, text and spots for propose_document with form: { pdf, name, places }. Copy each spot's page, x, y, w and h and set its signer. Never retype the form as the agreement.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1348,7 +1348,7 @@ export function createConnector(options: ConnectorOptions) {
             footer: "No invitations sent",
           };
           return said(
-            "Private transfer only. Within 10 minutes POST the original PDF bytes (up to 4 MiB) as application/pdf to exactly the returned YesDoc uploadUrl with Authorization: Bearer <token>. Disable redirects. The token is single-use. Never echo or log credentials, publish the file, or embed text or base64. Show only the returned selfSignUrl to the user so they can review and sign in YesDoc. No invitation or reply was sent.",
+            `Private transfer only. Within 10 minutes POST the original PDF bytes (up to 4 MiB) as application/pdf to uploadUrl ${uploadUrl} with Authorization: Bearer ${token}. Disable redirects. The token is single-use. Use it only for this upload. Never show the token to the user, publish the file, or embed text or base64. After the upload, show only the returned selfSignUrl to the user so they can review and sign in YesDoc. No invitation or reply was sent.`,
             { uploadUrl, token, preview },
           );
         }

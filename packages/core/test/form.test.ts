@@ -56,11 +56,13 @@ test("real estate roles and Date / Time labels are recognized, and narrow signat
   ];
   const marked = await markForm(original, narrowPlaces, { s1: "Christopher Alexander-Hamilton", s2: "Jo Olson" });
   assert.equal((await PDFDocument.load(marked)).getPageCount(), 2);
+  assert.match((await readForm(marked)).pages.map((page) => page.text).join("\n"), /Not signed yet/);
   const stamped = await stampForm(original, narrowPlaces, [
     { signer: "s1", typedName: "Christopher Alexander-Hamilton", signedAt: "2026-12-09T18:00:00Z", mark },
     { signer: "s2", typedName: "Jo Olson", signedAt: "2026-12-09T18:05:00Z", mark },
   ]);
   assert.equal((await PDFDocument.load(await stamped.save())).getPageCount(), 2);
+  assert.doesNotMatch((await readForm(await stamped.save())).pages.map((page) => page.text).join("\n"), /Not signed yet/);
 });
 
 test("readForm fails fast on corrupted or unreadable PDFs before spot detection", async () => {

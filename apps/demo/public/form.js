@@ -228,6 +228,23 @@ if (holder) {
       pageBoxes.set(n, { canvasWrap, width: base.width, height: base.height });
       await page.render({ canvasContext: canvas.getContext("2d"), viewport: view }).promise;
 
+      // Date spots are filled with today's date when the person signs. Show that date now so the box does not look empty or broken.
+      if (!isSigned) {
+        const today = new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric" });
+        for (const p of allPlaces.filter((place) => place.page === n && place.kind === "date")) {
+          const stamp = document.createElement("span");
+          stamp.className = "pdf-field-date";
+          stamp.style.left = `${(p.x / base.width) * 100}%`;
+          stamp.style.bottom = `${(p.y / base.height) * 100}%`;
+          stamp.style.width = `${(p.w / base.width) * 100}%`;
+          stamp.style.height = `${Math.max((p.h / base.height) * 100, 1.8)}%`;
+          stamp.textContent = today;
+          stamp.title = "Today's date. This fills in when you sign.";
+          stamp.setAttribute("aria-label", `Date ${today}. Fills in when you sign.`);
+          canvasWrap.append(stamp);
+        }
+      }
+
       // Mount live interactive text & checkbox overlays right on the PDF for the active signer, two-way synced with #sign-form.
       if (interactiveSigner && !isSigned) {
         const pageFields = allPlaces.filter((p) => p.page === n && p.signer === interactiveSigner && (p.kind === "text" || p.kind === "check") && p.key);
