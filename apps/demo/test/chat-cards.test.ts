@@ -21,7 +21,7 @@ async function setup(t: TestContext) {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const publicUrl = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
-  let at = new Date("2026-12-13T18:00:00Z");
+  let at = new Date();
   const now = () => at;
   const mailer = memoryMailer();
   const from = "Office <office@example.test>";
@@ -138,6 +138,20 @@ test("a person sends an agreement from the card, and pressing again never sends 
   await card.button("Open the agreement").waitFor();
   await card.app.getByText("Sent", { exact: true }).waitFor();
   assert.deepEqual(card.calls, ["card_send_form", "card_form_status"]);
+  assert.equal(kit.mailer.sent.length, 1);
+});
+
+test("a card drawn again in an old chat says what became of its proposal", async t => {
+  const kit = await setup(t);
+  kit.later(-1);
+  const old = await kit.propose("Wedding day coverage");
+  const { proposalId } = old.structuredContent;
+  assert.ok(!(await kit.call("send_document", { proposalId, to: ["sam@example.test"], totalCents: 420000 })).isError);
+  const card = await draw(t, kit, "propose_document", old);
+  if (!card) return;
+  await card.app.getByText("Sent", { exact: true }).waitFor();
+  assert.equal(await card.button("Review and send").count(), 0);
+  assert.deepEqual(card.calls, ["card_form_status"]);
   assert.equal(kit.mailer.sent.length, 1);
 });
 

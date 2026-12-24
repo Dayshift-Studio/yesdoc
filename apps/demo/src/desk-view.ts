@@ -319,7 +319,11 @@ const SCRIPT = String.raw`
     left.setAttribute("role", "status");
     if (note) left.textContent = note;
     else if (card.more && open) left.textContent = "Ask in the chat for older ones.";
-    else if (card.at && !isNaN(new Date(card.at))) left.textContent = "As of " + new Date(card.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    else if (card.at && !isNaN(new Date(card.at))) {
+      var asOf = new Date(card.at), clock = { hour: "numeric", minute: "2-digit" };
+      if (asOf.toDateString() !== new Date().toDateString()) Object.assign(clock, { month: "short", day: "numeric" });
+      left.textContent = "As of " + asOf.toLocaleString(undefined, clock);
+    }
     foot.appendChild(left);
     if (!open) foot.appendChild(press("", "Show all " + mine.length, function () {
       if (!roomy()) { all = true; return paint(); }

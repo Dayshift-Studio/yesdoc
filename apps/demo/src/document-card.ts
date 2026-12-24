@@ -218,6 +218,19 @@ export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
       start: function () { stage = "review"; ui.paint(); },
       back: function () { stage = ""; ui.fold(); },
       check: function () { stage = "unsure"; ask(false); },
+      // A chat opened again draws the old result. Never call something "Not sent" that went out since.
+      settle: function () {
+        var issued = parseInt(s.pass, 10) - 6 * 3600000;
+        if (!(Date.now() - issued > 60000)) return;
+        request("tools/call", { name: "card_form_status", arguments: { proposalId: s.proposalId } }).then(function (reply) {
+          var out = reply && !reply.error && reply.result, data = out && !out.isError && out.structuredContent;
+          if (busy || stage || !panel.isConnected || !data || data.proposalId !== s.proposalId) return;
+          if (data.sent === true && typeof data.documentId === "string") { sent = data; stage = "sent"; }
+          else if (data.status === "dismissed") stage = "replaced";
+          else return;
+          ui.paint();
+        }, function () {});
+      },
       caption: function () {
         return stage !== "sent" ? null : sent.stage === "Signed" ? "Signed" : sent.mailed === false || sent.deliveryFailed ? "Check the email" : "Sent";
       },
@@ -338,6 +351,7 @@ export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
     root.replaceChildren(reader, actions);
     var kept = window.openai && window.openai.widgetState;
     if (desk && kept && kept.sentProposal === sending.proposalId) desk.check();
+    else if (desk) desk.settle();
     size();
   }
 `;

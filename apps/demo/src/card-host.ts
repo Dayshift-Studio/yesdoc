@@ -54,7 +54,7 @@ export const HOST_SCRIPT = String.raw`
   }
   // Opened up by a press: beside the chat when it is long, in place when it is short.
   // Closing it there folds the card in the conversation again.
-  var TALL = 720, folds = null;
+  var TALL = 720, LONG = 1100, folds = null;
   function openUp(always, fold) {
     if (!roomy() || !(always || document.body.scrollHeight > TALL)) return Promise.resolve(false);
     return widen().then(function (wide) { if (wide) folds = fold; return wide; });
@@ -84,7 +84,7 @@ export const HOST_SCRIPT = String.raw`
 `;
 
 export const HOST_STYLE = `
-.wider { display: block; min-height: 44px; margin: 4px 0 8px; }
+.wider.wider { display: block; min-height: 44px; margin: 0; padding: 0; border: 0; box-shadow: none; background: none; color: inherit; font-size: 13px; font-weight: 580; text-decoration: underline; text-underline-offset: 3px; }
 html.beside, html.beside body { min-height: 100%; }
 html.beside body { padding: var(--safe-top, 0px) var(--safe-right, 0px) 0 var(--safe-left, 0px); }
 `;
