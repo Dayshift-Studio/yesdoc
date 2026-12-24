@@ -478,12 +478,13 @@ test("the business sends and revises, the signer picks, signs and downloads", as
   // A wrong code, then no drawn signature: the form comes back with the name kept.
   const signing = { challenge, name: "Sam Rivera", mark, agree: "1" };
   step = await post(`/d/${docId}/sign`, { ...signing, code: lastCode() === "000000" ? "000001" : "000000" });
-  assert.equal(step.status, 400);
-  page = await step.text();
+  assert.equal(step.status, 303);
+  page = await (await get(step.headers.get("location")!)).text();
   assert.match(page, /That code doesn(?:'|&#39;|&#x27;)t match\. 4 tries left/);
   assert.match(page, /value="Sam Rivera"/);
   step = await post(`/d/${docId}/sign`, { ...signing, mark: "", code: lastCode() });
-  assert.match(await step.text(), /Draw your signature/);
+  assert.equal(step.status, 303);
+  assert.match(await (await get(step.headers.get("location")!)).text(), /Draw your signature/);
 
   // Signed. The code may be typed with a space in the middle.
   step = await post(`/d/${docId}/sign`, { ...signing, code: `${lastCode().slice(0, 3)} ${lastCode().slice(3)}` });
@@ -545,7 +546,7 @@ test("the business sends and revises, the signer picks, signs and downloads", as
 });
 
 test("an expired challenge cannot carry a signature across a revised agreement", async t => {
-  const { post, service, clock, lastCode } = await start(t);
+  const { get, post, service, clock, lastCode } = await start(t);
   const original = draftToDoc({ ...readDraft(sample()), id: "original" });
   const { docId } = await service.create(original);
   await service.freeze(docId, 1);
@@ -554,7 +555,9 @@ test("an expired challenge cannot carry a signature across a revised agreement",
   clock.t += 11 * 60_000;
   await service.revise(docId, { ...original, signers: [{ ...original.signers[0]!, email: "other@example.test" }] }, "Corrected the email");
   await service.freeze(docId, 2);
-  const page = await (await post(`/d/${docId}/sign`, fields)).text();
+  const failed = await post(`/d/${docId}/sign`, fields);
+  assert.equal(failed.status, 303);
+  const page = await (await get(failed.headers.get("location")!)).text();
   assert.doesNotMatch(page, /value="Original signer"|id="sign-form"/);
   assert.ok(!page.includes(mark));
   assert.equal((await service.state(docId)).version?.signatures.length, 0);
@@ -884,7 +887,7 @@ async function signedRepair(t: Parameters<typeof start>[0], options: { renewing?
     const { n } = await ctx.service.freeze(id, rev);
     for (const signer of job.signers) {
       const { challengeId } = await ctx.service.requestCode(id, n, signer.id);
-      await ctx.service.sign(id, { challengeId, code: ctx.lastCode(), typedName: signer.id === "client" ? "Samuel Rivera" : signer.name, mark: JSON.parse(mark), agree: true });
+      await ctx.service.sign(id, { challengeId, code: ctx.lastCode(), typedName: signer.id === "client" ? "Samuel Rivera" : signer.name, mark: JSON.parse(mark), agree: true, confirmName: signer.id === "client" });
     }
   };
   await sign(1);
@@ -1637,7 +1640,7 @@ test("trying it on yourself: a send to your own address goes out at once, from a
   const code = await post(`${docPath}/code`, { n: "1" });
   assert.equal(mailer.sent.at(-1)!.to, "dana@example.com");
   const challenge = new URL(code.headers.get("location")!, base).searchParams.get("c")!;
-  assert.equal((await post(`${docPath}/sign`, { challenge, code: lastCode(), name: "Dana Okafor", mark, agree: "1" })).headers.get("location"), `${docPath}?signed=1`);
+  assert.equal((await post(`${docPath}/sign`, { challenge, code: lastCode(), name: "Sam Rivera", mark, agree: "1" })).headers.get("location"), `${docPath}?signed=1`);
 
   // A send to someone else still waits for the sender.
   assert.equal((await send({ document: doc })).status, 202);
@@ -4195,23 +4198,23 @@ test("a signer whose email this device confirmed signs the next agreement withou
   assert.match(await (await browse(`/d/${second}`)).text(), /Send me a code/);
   const forged = device.replace(/[0-9a-f]{64}$/, "0".repeat(64));
   step = await browse(`/d/${second}/sign`, forged, { ...signing, remembered: "1" });
-  assert.equal(step.status, 400);
-  assert.match(await step.text(), /Confirm your email with a code/);
+  assert.equal(step.status, 303);
+  assert.match(await (await browse(step.headers.get("location")!, forged)).text(), /Confirm your email with a code/);
   // Still a tick, a name and a drawing.
   step = await browse(`/d/${second}/sign`, device, { ...signing, agree: "", remembered: "1", n: "1" });
-  assert.equal(step.status, 400);
+  assert.equal(step.status, 303);
   // A second tab changes the price. The old page, including a page opened before
   // version binding was added, cannot sign the new terms or carry the mark over.
   await browse(`/d/${second}/freeze`, device, { picked: "1", rev: "1", "on.booking": "1" });
   assert.equal((await service.state(second)).version?.n, 2);
   step = await browse(`/d/${second}/sign`, device, { ...signing, remembered: "1", n: reviewedVersion(ready) });
-  assert.equal(step.status, 409);
-  const refreshed = await step.text();
+  assert.equal(step.status, 303);
+  const refreshed = await (await browse(step.headers.get("location")!, device)).text();
   assert.match(refreshed, /Review the current version before signing/);
   assert.match(refreshed, /name="mark" value=""/);
   assert.equal(reviewedVersion(refreshed), "2");
   step = await browse(`/d/${second}/sign`, device, { ...signing, remembered: "1" });
-  assert.equal(step.status, 409);
+  assert.equal(step.status, 303);
   assert.equal((await service.state(second)).version?.signatures.length, 0);
   step = await browse(`/d/${second}/sign`, device, { ...signing, remembered: "1", n: reviewedVersion(refreshed) });
   assert.equal(step.headers.get("location"), `/d/${second}?signed=1`);

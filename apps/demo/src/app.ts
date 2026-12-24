@@ -599,6 +599,31 @@ export function createApp(options: AppOptions) {
   const connectorOn = Boolean(options.connectorKey || oauth);
   /** Demo codes waiting to be shown once the page reloads. Demo mode only. */
   const demoCodes = new Map<string, { code: string; until: number }>();
+  type SignSaid = { error?: string; info?: string; challengeId?: string; expiredCode?: boolean; typedName?: string; mark?: string; fields?: Record<string, string | boolean>; forget?: boolean; confirmName?: boolean };
+  const signFlash = new Map<string, SignSaid & { docId: string; until: number }>();
+  const keepSignFlash = (docId: string, said: SignSaid) => {
+    for (const [id, kept] of signFlash) if (kept.until < now().getTime()) signFlash.delete(id);
+    const id = randomBytes(16).toString("base64url");
+    signFlash.set(id, { ...said, docId, until: now().getTime() + 10 * 60_000 });
+    return id;
+  };
+  const takeSignFlash = (docId: string, id: string | null): SignSaid | undefined => {
+    if (!id) return;
+    const kept = signFlash.get(id);
+    if (!kept || kept.docId !== docId || kept.until < now().getTime()) return;
+    signFlash.delete(id);
+    const { docId: _doc, until: _until, ...said } = kept;
+    return said;
+  };
+  const signRetry = (ctx: Ctx, docId: string, said: SignSaid) => {
+    const flash = keepSignFlash(docId, said);
+    const query = new URLSearchParams();
+    if (said.challengeId) query.set("c", said.challengeId);
+    const as = ctx.url.searchParams.get("as")?.trim();
+    if (as) query.set("as", as);
+    query.set("f", flash);
+    return redirect(ctx, `/d/${docId}?${query}#sign`);
+  };
 
   const same = (a: string, b: string) => {
     const x = createHmac("sha256", "compare").update(a).digest();
@@ -1378,7 +1403,7 @@ export function createApp(options: AppOptions) {
   }
 
   /** Every signature on a version, as typed and drawn, from the log lines that record them. */
-  async function signaturesOn(docId: string, n: number): Promise<(Signature & { mark?: Mark })[]> {
+  async function signaturesOn(docId: string, n: number): Promise<(Signature & { mark?: Mark; signer?: string; expectedName?: string })[]> {
     const lines = (await service.audit(docId)).lines;
     const last = lines.findLastIndex((one) => one.kind === "signed" && one.data.n === n);
     // Earlier signatures are "signature" lines since the version was frozen.
@@ -1386,6 +1411,7 @@ export function createApp(options: AppOptions) {
     const sigLines = lines
       .slice(frozenAt + 1, last + 1)
       .filter((one) => (one.kind === "signature" || one.kind === "signed") && one.data.n === n && typeof one.data.typedName === "string");
+    const frozen = await frozenOf(docId, n).catch(() => undefined);
     return Promise.all(
       sigLines.map(async (one) => {
         let mark: Mark | undefined;
@@ -1399,7 +1425,9 @@ export function createApp(options: AppOptions) {
         }
         // Ink signed in person shows when it was signed, not when it was recorded.
         const ink = (one.data.inPerson as { inkAt?: unknown } | undefined)?.inkAt;
-        return { name: one.data.typedName as string, at: typeof ink === "string" ? ink : one.at, ...(mark ? { mark } : {}) };
+        const signerId = typeof one.data.signer === "string" ? one.data.signer : frozen?.signers.length === 1 ? frozen.signers[0]!.id : undefined;
+        const expectedName = signerId ? frozen?.signers.find((signer) => signer.id === signerId)?.name : frozen?.signers[0]?.name;
+        return { name: one.data.typedName as string, at: typeof ink === "string" ? ink : one.at, ...(signerId ? { signer: signerId } : {}), ...(expectedName ? { expectedName } : {}), ...(mark ? { mark } : {}) };
       }),
     );
   }
@@ -1893,13 +1921,17 @@ export function createApp(options: AppOptions) {
   async function signStep(
     ctx: Ctx,
     docId: string,
-    said: { error?: string; info?: string; challengeId?: string; expiredCode?: boolean; typedName?: string; mark?: string; fields?: Record<string, string | boolean>; forget?: boolean } = {},
+    said: SignSaid = {},
     status = 200,
   ) {
     const state = await service.state(docId);
     if (state.status !== "frozen" || !state.version) return redirect(ctx, `/d/${docId}`);
     // Signing has no page of its own: the old address goes to the document.
     if (ctx.url.pathname.endsWith("/sign") && ctx.req.method !== "POST") return redirect(ctx, `/d/${docId}${ctx.url.search}#sign`);
+    if (!said.error && !said.info && !said.typedName && !said.mark) {
+      const flashed = takeSignFlash(docId, ctx.url.searchParams.get("f"));
+      if (flashed) said = flashed;
+    }
     const frozen = await frozenOf(docId, state.version.n);
     if (state.signed && (await frozenOf(docId, state.signed.n)).currency !== frozen.currency)
       return currencyMismatch(ctx, docId, state.signed.n);
@@ -1945,6 +1977,7 @@ export function createApp(options: AppOptions) {
         typedName: said.typedName,
         mark: said.mark,
         fields: said.fields,
+        confirmName: said.confirmName,
         error: said.error,
         info: said.info,
         expired: isExpired(frozen, now()),
@@ -2885,6 +2918,7 @@ export function createApp(options: AppOptions) {
     const body = await form(ctx);
     const challengeId = body.get("challenge") ?? "";
     const typedName = body.get("name") ?? "";
+    const confirmName = body.get("confirm_name") === "1";
     const drawn = body.get("mark") ?? "";
     const fields: Record<string, string | boolean> = {};
     for (const [k, v] of body.entries()) {
@@ -2906,13 +2940,14 @@ export function createApp(options: AppOptions) {
     const known = body.get("remembered") === "1" ? rememberedOf(ctx.req) : undefined;
     try {
       if (body.get("remembered") === "1") {
-        if (!known) return signStep(ctx, docId, { error: "Confirm your email with a code to sign.", typedName, mark: mark ? drawn : undefined, ...(hasFields ? { fields } : {}), forget: true }, 400);
+        if (!known) return signRetry(ctx, docId, { error: "Confirm your email with a code to sign.", typedName, mark: mark ? drawn : undefined, ...(hasFields ? { fields } : {}), confirmName, forget: true });
         ({ waiting, nextUp, n: signedVersion } = await service.signConfirmed(docId, {
           n: Number(body.get("n")),
           signerId: body.get("signer") || undefined,
           typedName,
           mark,
           agree: body.get("agree") === "1",
+          confirmName,
           ...(hasFields ? { fields } : {}),
           client: clientOf(ctx.req),
           confirmed: { email: known.email, at: new Date(known.at).toISOString(), doc: known.doc, challenge: known.challenge },
@@ -2924,6 +2959,7 @@ export function createApp(options: AppOptions) {
           typedName,
           mark,
           agree: body.get("agree") === "1",
+          confirmName,
           ...(hasFields ? { fields } : {}),
           client: clientOf(ctx.req),
         });
@@ -2939,12 +2975,12 @@ export function createApp(options: AppOptions) {
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
       if (problem.code === "superseded")
-        return signStep(ctx, docId, { error: "The agreement changed. Review the current version before signing." }, 409);
-      if (problem.code === "not_confirmed") return signStep(ctx, docId, { error: problem.message, typedName, mark: mark ? drawn : undefined, ...(hasFields ? { fields } : {}), forget: true }, 400);
+        return signRetry(ctx, docId, { error: "The agreement changed. Review the current version before signing." });
+      if (problem.code === "not_confirmed") return signRetry(ctx, docId, { error: problem.message, typedName, mark: mark ? drawn : undefined, ...(hasFields ? { fields } : {}), confirmName, forget: true });
       if (["code_missing", "code_used", "code_locked", "code_superseded", "code_unavailable"].includes(problem.code))
-        return signStep(ctx, docId, { error: problem.message, challengeId: "", forget: true }, 400);
-      const error = problem.code === "bad_mark" ? "Draw your signature in the box before signing." : problem.message;
-      return signStep(ctx, docId, { error, challengeId, expiredCode: problem.code === "code_expired", typedName, mark: mark ? drawn : undefined, ...(hasFields ? { fields } : {}) }, 400);
+        return signRetry(ctx, docId, { error: problem.message, challengeId: "", forget: true });
+      const error = problem.code === "bad_mark" ? "Draw your signature in the box before signing." : problem.code === "name_mismatch" ? undefined : problem.message;
+      return signRetry(ctx, docId, { error, challengeId, expiredCode: problem.code === "code_expired", typedName, mark: mark ? drawn : undefined, ...(hasFields ? { fields } : {}), confirmName });
     }
     if (nextUp.length && options.links) {
       try {

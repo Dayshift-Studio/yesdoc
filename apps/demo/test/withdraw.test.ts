@@ -49,7 +49,7 @@ async function start(t: { after(fn: () => unknown): void }) {
   const sign = async (id: string, signer: string) => {
     const { challengeId } = await service.requestCode(id, (await service.state(id)).version!.n, signer);
     const code = /^\s{4}(\d{6})$/m.exec(mailer.sent.at(-1)!.text)![1]!;
-    return () => service.sign(id, { challengeId, code, typedName: "A Signer", mark, agree: true });
+    return () => service.sign(id, { challengeId, code, typedName: signer === "s2" ? "Theo Park" : "Maya Chen", mark, agree: true });
   };
   return { get, post, send, sign, service, mailer, sender: () => cookie, tool: (name: string, args: unknown) => call("/mcp", name, args), reader: (name: string, args: unknown) => call("/mcp/reader", name, args) };
 }

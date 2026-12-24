@@ -5,6 +5,7 @@
 import fontkit from "@pdf-lib/fontkit";
 import { LineCapStyle, PDFDocument, type ColorTypes, type PDFFont, type PDFPage, type RGB, rgb } from "pdf-lib";
 
+import { sameSignerName } from "./codes.ts";
 import { money } from "./model.ts";
 import type { FrozenDoc } from "./parts.ts";
 import { refundSays, type Party } from "@yesdoc/schema";
@@ -644,7 +645,7 @@ export async function addSignaturePage(shown: Uint8Array, facts: SignatureFacts)
     room(pen, facts.signatures.length + (facts.waiting?.length ?? 0) > 1 ? 160 : 190);
     text(pen, "Signed by", { size: 8, bold: true, color: SOFT });
     text(pen, one.typedName, { size: 14, bold: true });
-    if (one.typedName.trim().toLowerCase() !== one.signerName.trim().toLowerCase())
+    if (!sameSignerName(one.typedName, one.signerName))
       text(pen, `Sent to: ${one.signerName}`, { color: SOFT });
 
     // With several signers the boxes are smaller, so the certificate stays on one page.
