@@ -319,6 +319,20 @@ test("a self-correction keeps the later number, and disagreeing numbers with no 
   assert.equal(factsOf("Kitchen reno, $3,000, no wait, $4,000").values.prices, undefined);
   assert.equal(factsOf("Cancel with 14 days notice, no wait, 30 days notice").values.noticeDays, 30);
 
+  // Only the number they took back goes. "Actually", "sorry" and "wait" are also just how people talk.
+  assert.deepEqual(factsOf("Wedding photography for Sarah, $4,000. They actually want two albums at $250 each.").values.prices, [400000, 25000]);
+  assert.deepEqual(factsOf("Wedding photos, $4,000, 30% down. Sorry, I forgot: travel is $300.").values.prices, [400000, 30000]);
+  assert.deepEqual(factsOf("Three packages: $2,500 for 6 hours, $4,000 for full day, actually $6,000 with a second shooter.").values.prices, [250000, 400000, 600000]);
+  assert.deepEqual(factsOf("$2,500 for 6 hours, $4,000 for full day, no wait, $4,500 for full day").values.prices, [250000, 450000]);
+  assert.equal(factsOf("Wedding, $4,000. Make it $250 per extra album.").values.price, 400000);
+  assert.equal(factsOf("House cleaning, $200 a visit, no wait, $250 a visit").values.rate, 25000);
+  const fence = factsOf("Fence, $5,000, half down, 30 days notice. Actually make that 40% down.");
+  assert.deepEqual([fence.values.price, fence.values.deposit, fence.values.noticeDays], [500000, 40, 30]);
+  assert.deepEqual(fence.corrected, ["40%, not half"]);
+  // A notice to reschedule is not a second notice to cancel, and changing the notice leaves the refund steps alone.
+  assert.equal(factsOf("Cancel with 14 days notice. Reschedule with 7 days notice.").values.noticeDays, 14);
+  assert.equal((factsOf("Full refund 60 days out, 50% back 30 days out. Actually make the notice 14 days.").values.rungs as unknown[]).length, 3);
+
   const sketch = await createSketcher().read("Wedding photos, $4,000, 30% down, no wait, half down");
   assert.equal(sketch.values.deposit, 50);
   const got = applyMoves({ parts: [] }, seedMoves(sketch));

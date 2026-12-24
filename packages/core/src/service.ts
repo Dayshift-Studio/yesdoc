@@ -1784,7 +1784,7 @@ export class SigningService {
               ...(one.fields ? { fields: one.fields } : {}),
             })),
             { signer: signer.id, typedName, signedAt, mark: mark!, ...(fields ? { fields } : {}) },
-          ])
+          ], { timeZone: frozen.timeZone ?? this.timeZone })
         ).save({ useObjectStreams: false })
       : shown;
     // A plain read that can't be found leaves the page without it; it never stops a signature.

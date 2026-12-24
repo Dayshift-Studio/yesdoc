@@ -1252,7 +1252,8 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
   const previewNote = el("p", "fe-preview-note", "Not signed yet");
   previewNote.hidden = true;
   previewNote.setAttribute("role", "status");
-  main.append(previewNote);
+  // In the bar that stays in view, so the page never passes for the signed copy however far down it is read.
+  toolbar.append(previewNote);
 
   const pagesWrap = el("div", "fe-pages");
   main.append(pagesWrap);
@@ -1823,10 +1824,9 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     }
   }
 
+  /** Today as the signed PDF prints it: "Dec 22, 2026". */
   function todayDateLabel() {
-    const d = new Date();
-    const pad = (n) => String(n).padStart(2, "0");
-    return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
+    return new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "short", day: "numeric" }).format(new Date());
   }
 
   function placeCaption(p, name) {

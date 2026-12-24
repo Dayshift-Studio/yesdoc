@@ -880,8 +880,8 @@ test("signer-fillable PDF fields: interactive fields per signer, validation pres
       agree: "1",
     }),
   });
-  assert.equal(missingField.status, 303);
-  const errHtml = await (await fetch(`${base}${missingField.headers.get("location")!}`)).text();
+  assert.equal(missingField.status, 400);
+  const errHtml = await missingField.text();
   assert.match(errHtml, /Fill in &quot;Buyer lawyer&quot; before signing/);
   assert.match(errHtml, /name="field_c_inspection" value="1" data-pdf-field="inspection" checked/);
 
@@ -894,7 +894,7 @@ test("signer-fillable PDF fields: interactive fields per signer, validation pres
       field_t_lawyer: "Sarah Chen LLP", field_c_inspection: "1", agree: "1",
     }),
   });
-  assert.equal(expired.status, 200);
+  assert.equal(expired.status, 400);
   const retry = await expired.text();
   assert.match(retry, /That code has expired/);
   assert.match(retry, /name="field_t_lawyer" value="Sarah Chen LLP"/);

@@ -54,7 +54,7 @@ test("real estate roles and Date / Time labels are recognized, and narrow signat
     { signer: "s1", kind: "signature" as const, page: 2, x: 54, y: 400, w: 95, h: 18 },
     { signer: "s2", kind: "initials" as const, page: 2, x: 200, y: 400, w: 36, h: 20 },
   ];
-  const marked = await markForm(original, narrowPlaces, { s1: "Christopher Alexander-Hamilton", s2: "Jo Olson" });
+  const marked = await markForm(original, narrowPlaces, { s1: "Christopher Alexander-Hamilton", s2: "Jo Olson" }, { unsigned: true });
   assert.equal((await PDFDocument.load(marked)).getPageCount(), 2);
   assert.match((await readForm(marked)).pages.map((page) => page.text).join("\n"), /Not signed yet/);
   const stamped = await stampForm(original, narrowPlaces, [

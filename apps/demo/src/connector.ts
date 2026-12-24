@@ -1556,7 +1556,7 @@ export function createConnector(options: ConnectorOptions) {
         const after = moves.length ? applyMoves(draft.input, moves) : { draft: draft.input };
         const keptOpen = [...(sketch.exact ?? []), ...(sketch.conflicts ?? [])];
         const notInIt = notYetIn(words, "problems" in after ? draft.input : after.draft, keptOpen);
-        const heard = { added: keys, unsure, read: sketch.read ? "decision model" : "rules", ...(sketch.exact ? { keptOpen: sketch.exact } : {}), ...(sketch.conflicts ? { conflicts: sketch.conflicts } : {}), ...(notInIt.length ? { notInIt } : {}) };
+        const heard = { added: keys, unsure, read: sketch.read ? "decision model" : "rules", ...(sketch.exact ? { keptOpen: sketch.exact } : {}), ...(sketch.conflicts ? { conflicts: sketch.conflicts } : {}), ...(sketch.corrected ? { corrected: sketch.corrected } : {}), ...(notInIt.length ? { notInIt } : {}) };
         const notInItTold = notInIt.length ? ` Not in the draft yet, from what they said: ${notInIt.map((one) => `"${one}"`).join(", ")}. Add each with edit_draft (a text part keeps their words), or ask them.` : "";
         const notInItSay = notInIt.length ? ` Not in it yet: ${notInIt.join("; ")}.` : "";
         const taxSay = taxSaid ? ` That's before ${taxSaid}, which isn't set yet.` : "";
@@ -1569,7 +1569,7 @@ export function createConnector(options: ConnectorOptions) {
         const clash = sketch.conflicts
           ? ` They said conflicting things (${sketch.conflicts.join("; ")}), so those terms are left open. Ask which they meant, then set them with edit_draft.`
           : "";
-        const clashSay = sketch.conflicts ? ` Conflicting terms left open: ${sketch.conflicts.join("; ")}.` : "";
+        const clashSay = (sketch.conflicts ? ` Conflicting terms left open: ${sketch.conflicts.join("; ")}.` : "") + (sketch.corrected ? ` I went with ${sketch.corrected.join("; and ")}.` : "");
         if (!moves.length) {
           const say = (exactSay + clashSay + notInItSay).trim();
           const done = await draftSaid(draft, `Nothing new to add from those words${unsure.length ? `; it may be asking for ${unsure.map((one) => one.says.toLowerCase()).join(", ")}, so ask them` : ""}. Carry on with edit_draft.${exactly}${clash}${notInItTold}${say ? ` If you are talking out loud, say this as written: ${say}` : ""}`);

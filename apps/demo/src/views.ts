@@ -1522,6 +1522,8 @@ export function formBlock(o: {
   readOnly?: boolean;
   signedIds?: string[];
   activeSigner?: string;
+  /** Where the agreement counts its days, so the date shown before signing is the one the signed PDF will print. */
+  timeZone?: string;
 }): Html {
   const pages = [...new Set(o.form.places.map((place) => place.page))].sort((a, b) => a - b);
   const count = (id: string) => o.form.places.filter((place) => place.signer === id).length;
@@ -1549,7 +1551,6 @@ export function formBlock(o: {
         }));
   return html`<section class="form-block" id="form">
     <h2>${o.personalTitle ?? (o.form.signedOnPaper ? "The signed agreement" : o.signed ? "The signed form" : o.readOnly ? "The form" : o.who === "business" ? "The form they sign" : "The form you sign")}</h2>
-    ${o.signed ? "" : html`<p class="form-unsigned" role="status"><strong>Not signed yet</strong></p>`}
     <p>${!o.personalTitle && o.form.name ? html`<strong>${o.form.name}</strong>. ` : ""}${
       o.personalTitle ? "Includes your signed pages and a signing certificate."
       : o.form.signedOnPaper
@@ -1557,8 +1558,8 @@ export function formBlock(o: {
         : o.signed
         ? "These are the sealed pages with every signature, initial, date and filled field drawn where marked, followed by the signing certificate."
         : doneSet.size
-          ? `Signatures already completed are stamped onto the pages below. Remaining signers' spots are still marked on ${pages.length === 1 ? `page ${pages[0]}` : `pages ${pages.join(", ")}`}. Date spots fill in when each person signs.`
-          : `This is the agreement: its own pages, unchanged. Signing puts each person's signature, initials, date and filled fields where they are marked on ${pages.length === 1 ? `page ${pages[0]}` : `pages ${pages.join(", ")}`}, and adds a signing certificate at the end. Date spots fill with the signing date.`
+          ? `Signatures already completed are stamped onto the pages below. Remaining signers' spots are still marked on ${pages.length === 1 ? `page ${pages[0]}` : `pages ${pages.join(", ")}`}.`
+          : `This is the agreement: its own pages, unchanged. Signing puts each person's signature, initials, date and filled fields where they are marked on ${pages.length === 1 ? `page ${pages[0]}` : `pages ${pages.join(", ")}`}, and adds a signing certificate at the end.`
     }</p>
     ${
       o.signed
@@ -1568,7 +1569,7 @@ export function formBlock(o: {
               html`<li><span class="signer-dot c${i % 6}" aria-hidden="true"></span>${signer.name}: ${count(signer.id)} ${count(signer.id) === 1 ? "place" : "places"}${doneSet.has(signer.id) ? html` <span class="signer-done">signed</span>` : ""}</li>`,
           )}</ul>`
     }
-    <div class="form-pages" data-form="${o.href}" data-mark-pages="${pages.join(",")}"${o.signed ? html` data-signed="1"` : ""}${guidePlaces.length && o.who !== "business" ? html` data-places="${JSON.stringify(guidePlaces)}"` : ""}${o.activeSigner ? html` data-active-signer="${o.activeSigner}"` : ""} aria-label="The form's pages"><noscript><p><a href="${o.href}">Open the form</a> to read it.</p></noscript></div>
+    <div class="form-pages" data-form="${o.href}" data-mark-pages="${pages.join(",")}"${o.signed ? html` data-signed="1"` : ""}${guidePlaces.length && o.who !== "business" ? html` data-places="${JSON.stringify(guidePlaces)}"` : ""}${o.activeSigner ? html` data-active-signer="${o.activeSigner}"` : ""}${o.timeZone ? html` data-time-zone="${o.timeZone}"` : ""} aria-label="The form's pages"><noscript><p><a href="${o.href}">Open the form</a> to read it.</p></noscript></div>
     <p><a class="button quiet" href="${o.href}" target="_blank" rel="noopener">${o.signed ? "Open the sealed PDF" : "Open the form (PDF)"}</a></p>
     ${o.who === "business" || o.signed || o.readOnly ? "" : html`<p class="hint">Below, ${"in plain words"}: what the sender says the form agrees to. If the two ever differ, the form is what you sign.</p>`}
   </section>`;
@@ -1893,7 +1894,7 @@ export function buildPage(o: { id: string; retry?: string; title?: string; chat:
 }
 
 /** Where a proposed draft stands for whoever has the page open: theirs to send now, sign in first, or already sent. */
-export type DraftSend = { proposalId: string; to: string; mine: boolean; sentDocId?: string; kind?: "new" | "revise" | "change" };
+export type DraftSend = { proposalId: string; to: string; mine: boolean; sentDocId?: string; sent?: boolean; kind?: "new" | "revise" | "change" };
 
 /** A draft's dock: where the signer's page has its total and Sign, the draft has its total and Send. Nothing sits above the agreement. */
 export function draftStatus(o: { id: string; rev: number; problems: Problem[]; proposalId?: string; framed?: boolean; send?: DraftSend; to?: string; total?: { cents: number; currency: string } }): Html {
@@ -1905,6 +1906,8 @@ export function draftStatus(o: { id: string; rev: number; problems: Problem[]; p
   const forWhom = to ? html`For <strong>${to}</strong>` : html``;
   const body = o.send?.sentDocId
     ? html`${say(html`Sent to <strong>${o.send.to}</strong>.`)}<a class="button" href="/business/d/${o.send.sentDocId}">See where it stands</a>`
+    : o.send?.sent
+    ? say(html`Sent to <strong>${o.send.to}</strong>.`)
     : o.send?.mine
       ? html`${say(html`${forWhom}. <a href="/business/proposed/${o.send.proposalId}">Look it over first</a>`)}
           <button form="draft-send">${o.send.kind === "change" ? "Send the change" : o.send.kind === "revise" ? "Send the revision" : "Send it"}</button>
@@ -1924,6 +1927,8 @@ export type Shown = { shown: ShownDoc; answers: Answers; problems: Problem[]; to
 
 export function livePage(options: {
   doc: Doc;
+  /** The zone days are counted in when the agreement names none. */
+  timeZone?: string;
   state: DocState;
   view: Shown;
   /** What changed since the revision the reader last read, when there is one. */
@@ -2167,7 +2172,7 @@ export function livePage(options: {
       ${options.agent && options.assistant?.open ? aiControl(options.agent, options.assistant.open, state.docId, Boolean(options.assistant.panel)) : ""}
       ${asideLinks({ notes: noted.some(Boolean), assistant: Boolean(options.assistant?.panel), plainRead: Boolean(options.plainRead) })}
     </div>
-    ${doc.form ? formBlock({ form: doc.form, signers: doc.signers, href: `/d/${state.docId}/form.pdf`, readOnly: options.expired }) : ""}
+    ${doc.form ? formBlock({ form: doc.form, signers: doc.signers, href: `/d/${state.docId}/form.pdf`, timeZone: doc.timeZone ?? options.timeZone, readOnly: options.expired }) : ""}
     ${
       changed
         ? html`<section class="notice info whats-new" aria-label="What changed">
@@ -2320,12 +2325,13 @@ function sigUnder(name: string, expected = "", confirm = false): Html {
     <input name="name" aria-label="Your full name" placeholder="Your full name" autocomplete="name" value="${name}" maxlength="200" required data-expected-name="${expected}">
     <span class="sig-date" data-today>${today}</span>
   </div>
-  ${expected ? html`<p class="hint">This agreement was sent to <strong>${expected}</strong>.</p>` : ""}
   <p class="notice error" role="alert" data-name-warning ${mismatch ? "" : "hidden"}>You typed “${typed}”, but this agreement was sent to ${expected}. Check the name, or confirm you want to sign as “${typed}”.</p>
   <label class="check name-confirm" data-name-confirm ${mismatch || confirm ? "" : "hidden"}><input type="checkbox" name="confirm_name" value="1"${confirm ? html` checked` : ""}> <span>Sign as the name I typed, even though it is different.</span></label>`;
 }
 
 export function signPage(options: {
+  /** The zone days are counted in when the agreement names none. */
+  timeZone?: string;
   paused?: boolean;
   asks?: Html;
   frozen: FrozenDoc;
@@ -2415,10 +2421,10 @@ export function signPage(options: {
   const several = frozen.signers.length > 1;
   const pdf = `/d/${id}/v/${n}.pdf`;
   const order = frozen.change;
-  const status = waiting ? "waiting for signatures" : "not signed yet";
+  const status = waiting || done.length ? "waiting for signatures" : "not signed yet";
   return html`<article class="paper">
     ${docHeader(frozen, options.expired ? "expired" : order ? `change order ${order.k}, ${status}` : status, frozen.expiresAt && !options.expired ? frozen.expiresAt : undefined)}
-    ${frozen.form ? formBlock({ form: frozen.form, signers: frozen.signers, href: `/d/${id}/form.pdf`, signedIds: done.map((one) => one.signer), activeSigner: activeSigner?.id, readOnly: waiting || options.expired }) : ""}
+    ${frozen.form ? formBlock({ form: frozen.form, signers: frozen.signers, href: `/d/${id}/form.pdf`, signedIds: done.map((one) => one.signer), activeSigner: activeSigner?.id, timeZone: frozen.timeZone ?? options.timeZone, readOnly: waiting || options.expired }) : ""}
     ${settled(frozen, done.length || options.expired ? undefined : `/d/${id}?edit=1`, options.changes)}
     <section class="sign-here" id="sign">
       <h2>${waiting ? "Signing progress" : order ? `Sign change order ${order.k}` : "Sign"}</h2>

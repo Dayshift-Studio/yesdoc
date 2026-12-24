@@ -55,6 +55,8 @@ export type Sketch = {
   exact?: string[];
   /** Terms the words contradict, or numbers that disagree with no correction: left open, and said so. */
   conflicts?: string[];
+  /** Numbers they took back, each with the one used instead ("$4,000, not $3,000"), so a misheard correction can be put right. */
+  corrected?: string[];
 };
 
 const KIND: Question = {
@@ -145,32 +147,81 @@ export function readByRule(text: string): Record<string, Answer> {
   };
 }
 
-type Facts = { values: Values; from: Record<string, string>; who?: string; exact?: string[]; conflicts?: string[] };
+type Facts = { values: Values; from: Record<string, string>; who?: string; exact?: string[]; conflicts?: string[]; corrected?: string[] };
 
 /** Numbers the words tie to a place. Code only reads what is unambiguous; the rest is left open. */
 /** A bare 4-digit number from 1900 to 2100 is a year, not a price; "$2,000" or "2,000" is a price. */
 const isYear = (raw: string) => /^(19|20)\d\d$|^2100$/.test(raw.trim());
 
-/** Spoken self-correction: "30% down, no wait, half down" keeps the later share. */
-const CORRECTION = /\b(?:no[, ]+wait|wait[, ]+no|wait,|actually|i mean(?:t)?|sorry,?|make (?:that|it)|or rather|rather,|scratch that|correction:?|hold on|hang on)(?!\w)/gi;
-
-function lastCorrectionEnd(text: string): number {
-  let end = -1;
-  for (const m of text.matchAll(CORRECTION)) end = m.index! + m[0].length;
-  return end;
-}
-
 type Mention = { at: number; end: number; value: number; said: string };
 
-/** Mentions after the last correction win; disagreeing mentions with no correction are a conflict. */
-function resolved(mentions: Mention[], text: string): { value?: number; said?: string; conflict?: string } {
-  if (!mentions.length) return {};
-  const cut = lastCorrectionEnd(text);
-  const pool = cut >= 0 && mentions.some((one) => one.end > cut) ? mentions.filter((one) => one.end > cut) : mentions;
-  const values = [...new Set(pool.map((one) => one.value))];
-  if (values.length > 1) return { conflict: pool.map((one) => `${one.value}`).join(" vs ") };
-  const last = pool[pool.length - 1]!;
-  return { value: last.value, said: last.said };
+/** What someone says when they take back the number just before: "no wait", "actually", "make that". */
+const TOOK_BACK = String.raw`(?:no[, ]+wait|wait[, ]+no|wait|scratch that|i mean|i meant|or rather|rather|correction|hold on|hang on|sorry|actually|make (?:that|it))`;
+/** Said on its own, this one always takes something back; "actually", "sorry" and "wait" are also just talk. */
+const SURELY = /no[, ]+wait|wait[, ]+no|scratch that|i mean|rather|correction|make (?:that|it)/i;
+const BEFORE_NEW = new RegExp(String.raw`(?:^|[\s,.;:–—-])((?:${TOOK_BACK}(?![\w'’])[\s,.:;–—-]*)+(?:(?:let['’]?s (?:say|do|make it)|make (?:that|it)|it['’]?s|it is|that['’]?s|(?:it |that )?should be|the|to|more like|say)\b[\s,]*)*)$`, "i");
+const PAY_LABEL = /^\s*(?:non[- ]?refundable\s+)?(?:deposit|retainer|down|up ?front|as a deposit|on signing)\b/i;
+const NOTICE_LABEL = /^['’]?s?['’]?\s*(?:written\s+)?notice\b/i;
+
+type Said = { kind: "money" | "share" | "span"; at: number; end: number; said: string };
+
+function numbersSaid(text: string): Said[] {
+  const out: Said[] = [];
+  const add = (kind: Said["kind"], pattern: RegExp) => {
+    for (const m of text.matchAll(pattern)) {
+      if (kind === "money" && isYear(m[0])) continue;
+      out.push({ kind, at: m.index!, end: m.index! + m[0].length, said: m[0] });
+    }
+  };
+  add("money", /\$\s?\d[\d,]*(?:\.\d\d)?k?\b|(?<![\d.,$])(?:\d{1,3}(?:,\d{3})+|\d{3,}k?|\d{2,3}k)\b(?!\s*(?:%|percent|days?|weeks?|months?|years?|hours?|hrs?|sq|ft|m2|walks?|visits?|sessions?))/gi);
+  add("share", /(?<![\d.])\d{1,3}(?:\.\d+)?\s*(?:%|percent\b)|\bhalf\b(?=\s*(?:$|[,.;]|up ?front|down|as a deposit|on signing|deposit))/gi);
+  add("span", /(?<![\d.])\d{1,3}\s*(?:days?|weeks?|months?)\b|\b(?:two|three|four|five|six)\s+(?:days?|weeks?|months?)\b|\b(?:a|one)\s+(?:week|month)(?=['’]?s?\s*notice)/gi);
+  return out.sort((a, b) => a.at - b.at);
+}
+
+/**
+ * The words as the person meant them, with each number they took back replaced by the one they gave instead:
+ * "30% down, no wait, half down" is "half down". Only a number of the same kind said straight after the correction
+ * replaces one, and only the one it follows, so "$4,000. They actually want two albums at $250 each" keeps both prices.
+ */
+export function settleWords(words: string): { text: string; corrected: string[] } {
+  let text = words.replace(/\s+/g, " ");
+  const corrected: string[] = [];
+  const next = () => {
+    const all = numbersSaid(text);
+    for (const now of all) {
+      const back = BEFORE_NEW.exec(text.slice(0, now.at));
+      if (!back) continue;
+      const from = now.at - back[1]!.length;
+      const after = text.slice(now.end);
+      const label = now.kind === "share" ? PAY_LABEL : now.kind === "span" ? NOTICE_LABEL : undefined;
+      const labelled = label?.exec(after)?.[0];
+      const earlier = all.filter((one) => one.kind === now.kind && one.end <= from);
+      const twin = labelled ? earlier.findLast((one) => label!.test(text.slice(one.end))) : undefined;
+      const was = twin ?? earlier.at(-1);
+      if (!was) continue;
+      const gap = text.slice(was.end, from);
+      const about = gap.replace(/^[\s,.;:–—-]+|[\s,.;:–—-]+$/g, "");
+      const bare = /^\s*(?:$|[,.;:!?)–—-]|and\b|plus\b|then\b|total\b)/i.test(after);
+      const repeated = Boolean(about) && after.trim().toLowerCase().startsWith(about.toLowerCase());
+      // "$250 per extra album" after "$4,000" is another price, not the same one put right.
+      const another = !repeated && /^\s*(?:\/|per\b|each\b|an?\s|(?:an?\s+)?extra\b|more\b|off\b|discount\b|on top\b)/i.test(after);
+      const near = about.length <= 40 && !/[,.;$\d]|\b(?:and|plus|is|are|with|but|then|or|costs?)\b/i.test(about);
+      const sure = SURELY.test(back[1]!);
+      const paused = /[,.;:–—-]\s*$/.test(gap);
+      if (near && !another && (!about || sure || (paused && (bare || repeated || twin)))) {
+        text = bare && about ? text.slice(0, was.at) + now.said + text.slice(was.end, from).replace(/[\s,.;:–—-]+$/, "") + after : text.slice(0, was.at) + text.slice(now.at);
+      } else if (twin && labelled) {
+        // "half down, 30 days notice. Actually make that 40% down": the same thing named again, further on.
+        text = text.slice(0, was.at) + now.said + text.slice(was.end, from).replace(/[\s,;:–—-]+$/, "") + after.slice(labelled.length);
+      } else continue;
+      corrected.push(`${now.said.trim()}, not ${was.said.trim()}`);
+      return true;
+    }
+    return false;
+  };
+  for (let i = 0; i < 12 && next(); i += 1);
+  return { text, corrected };
 }
 
 function depositMentions(text: string): Mention[] {
@@ -187,33 +238,21 @@ function depositMentions(text: string): Mention[] {
   return out.sort((a, b) => a.at - b.at);
 }
 
-/** After "actually" / "no wait", a bare "50%" or "half" is the corrected deposit. */
-function bareShareAfter(text: string, from: number): Mention | undefined {
-  const slice = text.slice(from);
-  const m = /^\s*[,:]?\s*(?:make (?:it|that)\s+)?(?:(half)|(\d{1,2})\s*(?:%|percent))(?!\w)/i.exec(slice);
-  if (!m) return undefined;
-  const value = m[1] ? 50 : Number(m[2]);
-  if (!Number.isFinite(value) || value <= 0 || value > 100) return undefined;
-  const at = from + m.index! + m[0].indexOf(m[1] ?? m[2]!);
-  return { at, end: from + m.index! + m[0].length, value, said: (m[1] ?? `${m[2]}%`).trim() };
+/** The notice periods named as notice, in days. A notice to reschedule is a different thing. */
+function noticeSaid(text: string): number[] {
+  const out: number[] = [];
+  for (const m of text.matchAll(/(?<![\d.])(\d{1,3}|two|three|four|a|one)\s*(days?|weeks?|months?)['’]?s?['’]?\s*(?:written\s+)?notice\b/gi)) {
+    if (/\bresched\w*[^.;]{0,20}$/i.test(text.slice(0, m.index)) || /^\s*(?:to|for)\s+(?:a\s+)?resched/i.test(text.slice(m.index! + m[0].length))) continue;
+    out.push(n(m[1]!) * (/^w/i.test(m[2]!) ? 7 : /^m/i.test(m[2]!) ? 30 : 1));
+  }
+  return [...new Set(out)];
 }
 
-function noticeMentions(text: string): Mention[] {
-  const out: Mention[] = [];
-  const add = (at: number, end: number, value: number, said: string) => {
-    if (!Number.isFinite(value) || value < 0) return;
-    if (out.some((one) => at < one.end && end > one.at)) return;
-    out.push({ at, end, value, said: said.trim() });
-  };
-  for (const m of text.matchAll(/(?:cancel\w*|notice|resched\w*|end (?:it|the agreement))[^.;]{0,40}?(?<![\d.])(\d{1,3})\s*days?/gi))
-    add(m.index!, m.index! + m[0].length, Number(m[1]), m[0]);
-  for (const m of text.matchAll(/(?<![\d.])(\d{1,3})\s*days?['’]?\s*(?:written\s+)?(?:notice|before)/gi))
-    add(m.index!, m.index! + m[0].length, Number(m[1]), m[0]);
-  for (const m of text.matchAll(/\b(\d{1,2}|two|three|four|a)\s*weeks?'?s?\s*notice/gi))
-    add(m.index!, m.index! + m[0].length, n(m[1]!) * 7, m[0]);
-  for (const m of text.matchAll(/\b(?:a|one)\s*month'?s?\s*notice/gi))
-    add(m.index!, m.index! + m[0].length, 30, m[0]);
-  return out.sort((a, b) => a.at - b.at);
+/** "No refunds, actually full refund 30 days out": the refund words after the correction are the ones that hold. */
+function refundWords(text: string): string {
+  let from = 0;
+  for (const m of text.matchAll(new RegExp(String.raw`\b${TOOK_BACK}[\s,.:;–—-]+(?=(?:no refunds?|non[- ]?refundable|(?:a\s+)?full refund|\d{1,3}\s*%\s*(?:refund|back))\b)`, "gi"))) from = m.index! + m[0].length;
+  return text.slice(from);
 }
 
 /** "no refunds" / "non-refundable" with no cutoff around it: a blanket rule, not one step of a ladder. */
@@ -235,7 +274,7 @@ function offersRefund(text: string): boolean {
 }
 
 export function factsOf(text: string): Facts {
-  const t = text.replace(/\s+/g, " ");
+  const { text: t, corrected } = settleWords(text);
   const values: Values = {};
   const from: Record<string, string> = {};
   /** Times said that a part can't hold exactly (a refund cutoff of "36 hours"): left open, and said so. */
@@ -327,20 +366,15 @@ export function factsOf(text: string): Facts {
     /^\s*(?:[a-z-]+\s+){0,2}(?:fee|charge|penalty)\b/i.test(t.slice(m.index! + m[0].length));
   const notExtra = (m: RegExpMatchArray) => !extraAts.has(m.index!) && !isFee(m);
   // Every other amount, in order: a $ sign, or a number of 3+ digits not tied to %, days, hours or a year.
-  const amountSaid = [...t.matchAll(/(\$\s?\d[\d,]*(?:\.\d\d)?k?|\b\d{1,3}(?:,\d{3})+\b|\b\d{3,}k?\b|\b\d{2,3}k\b)(?!\s*(%|percent|days?|weeks?|months?|years?|hours?|hrs?|sq|ft|m2|walks?|visits?|sessions?))/gi)]
+  const amounts = [...t.matchAll(/(\$\s?\d[\d,]*(?:\.\d\d)?k?|\b\d{1,3}(?:,\d{3})+\b|\b\d{3,}k?\b|\b\d{2,3}k\b)(?!\s*(%|percent|days?|weeks?|months?|years?|hours?|hrs?|sq|ft|m2|walks?|visits?|sessions?))/gi)]
     .filter((m) => !rateSaid || m.index !== rateSaid.index)
     .filter(notExtra)
     .filter((m) => !isYear(m[1]!))
-    .map((m) => ({ at: m.index!, cents: money(m[1]!) }))
-    .filter((one): one is { at: number; cents: number } => one.cents !== undefined && one.cents >= 1000);
-  // "$3,000, no wait, $4,000" is one price corrected, not two packages.
-  const cutPrice = lastCorrectionEnd(t);
-  const pricedAmounts = cutPrice >= 0 && amountSaid.some((one) => one.at >= cutPrice) ? amountSaid.filter((one) => one.at >= cutPrice) : amountSaid;
-  const amounts = pricedAmounts.map((one) => one.cents);
+    .map((m) => money(m[1]!))
+    .filter((cents): cents is number => cents !== undefined && cents >= 1000);
   // What each price is for: "2500 for 6 hours, 4000 for full day, 6000 with a second shooter", or "basic at $900".
   const pricedAt = [...t.matchAll(/(\$\s?\d[\d,]*(?:\.\d\d)?k?|\b\d{1,3}(?:,\d{3})+\b|\b\d{3,}k?\b|\b\d{2,3}k\b)(?!\s*(%|percent|days?|weeks?|months?|years?|hours?|hrs?|sq|ft|m2|walks?|visits?|sessions?))/gi)]
-    .filter((m) => (money(m[1]!) ?? 0) >= 1000 && !isYear(m[1]!) && (!rateSaid || m.index !== rateSaid.index) && notExtra(m))
-    .filter((m) => cutPrice < 0 || !amountSaid.some((one) => one.at >= cutPrice) || m.index! >= cutPrice);
+    .filter((m) => (money(m[1]!) ?? 0) >= 1000 && !isYear(m[1]!) && (!rateSaid || m.index !== rateSaid.index) && notExtra(m));
   const names = pricedAt.map((m) => {
     const after = /^\s*(?:for|with|gets?|includes?|buys?)\s+([^,.;$]{2,40})/i.exec(t.slice(m.index! + m[0].length));
     const before = /(?:^|[,.;:]\s*|\band\s+)([A-Za-z][^,.;:$]{1,30}?)\s*(?:for|at|is|costs?|:|-|–|=)\s*$/i.exec(t.slice(Math.max(0, m.index! - 40), m.index));
@@ -371,18 +405,12 @@ export function factsOf(text: string): Facts {
   const commission = take("price", /(\d+(?:\.\d+)?)\s*%\s*commission|commission\s*(?:of\s*)?(\d+(?:\.\d+)?)\s*%/i.exec(t));
   if (commission) values.commission = Number(commission[1] ?? commission[2]);
 
-  // Paying. A later correction ("30% down, no wait, half down") replaces the first share.
+  // Paying. Two different deposits with neither taken back: left open, and said so.
   const deposits = depositMentions(t);
-  const cutPay = lastCorrectionEnd(t);
-  if (cutPay >= 0 && deposits.length && !deposits.some((one) => one.end > cutPay)) {
-    const bare = bareShareAfter(t, cutPay);
-    if (bare) deposits.push(bare);
-  }
-  const deposit = resolved(deposits, t);
-  if (deposit.conflict) conflicts.push(`deposit ${deposit.conflict}`);
-  else if (deposit.value !== undefined) {
-    values.deposit = deposit.value;
-    if (deposit.said) from.pay = deposit.said;
+  if (new Set(deposits.map((one) => one.value)).size > 1) conflicts.push(`deposit: ${deposits.map((one) => one.said).join(" vs ")}`);
+  else if (deposits.length) {
+    values.deposit = deposits[0]!.value;
+    from.pay = deposits[0]!.said;
   }
   // When the balance is due: "rest a week before", "balance 14 days before the date".
   const balance = /\b(?:rest|balance|remainder|remaining)\b[^.;]{0,20}?\b(a|one|two|three|four|\d{1,2})\s*(weeks?|days?)\s+(?:before|prior)/i.exec(t);
@@ -430,17 +458,15 @@ export function factsOf(text: string): Facts {
     }
   }
 
-  // Cancelling. A correction keeps the later notice; two notices with no correction stay open.
-  const notice = resolved(noticeMentions(t), t);
-  if (notice.conflict) conflicts.push(`notice ${notice.conflict}`);
-  else if (notice.value !== undefined) {
-    values.noticeDays = notice.value;
-    if (notice.said) from.cancel = notice.said;
-  }
-  // After a correction, refunds are read from the later words when those words still talk about cancelling.
-  const cutCancel = lastCorrectionEnd(t);
-  const afterCancel = cutCancel >= 0 ? t.slice(cutCancel) : "";
-  const cancelText = cutCancel >= 0 && /\b(?:refunds?|cancel\w*|non[- ]?refundable|notice|deposit(?:'s|\s+is)\s+kept)\b/i.test(afterCancel) ? afterCancel : t;
+  // Cancelling. Two different notice periods with neither taken back: left open, and said so.
+  const notice = take("cancel", /(?:cancel\w*|notice|resched\w*|end (?:it|the agreement))[^.;]{0,40}?(?<![\d.])(\d{1,3})\s*days?/i.exec(t) ?? /(?<![\d.])(\d{1,3})\s*days?['’]?\s*(?:written\s+)?(?:notice|before)/i.exec(t));
+  const weeksNotice = take("cancel", /\b(\d{1,2}|two|three|four|a)\s*weeks?'?s?\s*notice/i.exec(t));
+  const monthNotice = take("cancel", /\b(?:a|one)\s*month'?s?\s*notice/i.exec(t));
+  const noticeDays = notice ? Number(notice[1]) : weeksNotice ? n(weeksNotice[1]!) * 7 : monthNotice ? 30 : undefined;
+  const notices = noticeSaid(t);
+  if (notices.length > 1) conflicts.push(`notice: ${notices.map((days) => `${days} days`).join(" vs ")}`);
+  else if (noticeDays !== undefined) values.noticeDays = noticeDays;
+  const cancelText = refundWords(t);
   // Refunds by notice. "Full refund 90 days out" holds from 90 days; "50% within 30 days" and "no refunds inside 14 days" hold below.
   // A cutoff the ladder can only hold in whole days is kept exactly as said or not at all: "36 hours" is never made "2 days".
   const atLeast = new Map<number, number>();
@@ -537,7 +563,7 @@ export function factsOf(text: string): Facts {
   const forWho = /\bfor\s+(?:the\s+(?=[A-Z]))?([A-Za-z][a-z'-]+(?:\s+(?:and|&)\s+[A-Za-z][a-z'-]+)?(?:\s+[A-Z][a-z'-]+)?)/.exec(t);
   const named = forWho && !STOP.has(forWho[1]!.split(/\s+/)[0]!.toLowerCase()) ? forWho[1]!.replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace(/\bAnd\b/g, "and") : undefined;
   const who = named && /^for\s+the\s/i.test(forWho![0]) ? `the ${named}` : named;
-  return { values, from, ...(who ? { who } : {}), ...(exact.length ? { exact } : {}), ...(conflicts.length ? { conflicts: [...new Set(conflicts)] } : {}) };
+  return { values, from, ...(who ? { who } : {}), ...(exact.length ? { exact } : {}), ...(conflicts.length ? { conflicts: [...new Set(conflicts)] } : {}), ...(corrected.length ? { corrected } : {}) };
 }
 
 /** The second round: questions about the blocks just picked, for slots the words didn't settle. */
@@ -588,9 +614,8 @@ export function sketchFrom(text: string, answers: Record<string, Answer>, read: 
     // Contradictory refunds stay an open ladder, never a guessed "no refunds" or a silent winner.
     if (family.key === "cancel" && refundClash) answer = { choice: "refund-ladder", probability: 1 };
     else if (family.key === "cancel" && !values.rungs && !refundClash) {
-      const cut = lastCorrectionEnd(text);
-      const later = cut >= 0 ? text.slice(cut) : "";
-      if (later && blanketNoRefund(later) && !offersRefund(later)) answer = { choice: "nonrefundable", probability: 1 };
+      const later = refundWords(text);
+      if (later !== text && blanketNoRefund(later) && !offersRefund(later)) answer = { choice: "nonrefundable", probability: 1 };
     }
     const block = answer && blockById(answer.choice);
     if (!block || block.family !== family.key) continue;
@@ -601,7 +626,7 @@ export function sketchFrom(text: string, answers: Record<string, Answer>, read: 
     sections.push({ key: family.key, block: block.id, p, title, ...(facts.from[family.key] ? { from: facts.from[family.key] } : {}), ...look });
   }
   const label = LABELS[kind] ?? "Agreement";
-  return { kind, label, title: kind === "other" ? "Agreement" : `${label} agreement`, ...(facts.who ? { to: facts.who } : {}), order: SECTIONS, sections, values, read, ...(facts.exact ? { exact: facts.exact } : {}), ...(facts.conflicts ? { conflicts: facts.conflicts } : {}) };
+  return { kind, label, title: kind === "other" ? "Agreement" : `${label} agreement`, ...(facts.who ? { to: facts.who } : {}), order: SECTIONS, sections, values, read, ...(facts.exact ? { exact: facts.exact } : {}), ...(facts.conflicts ? { conflicts: facts.conflicts } : {}), ...(facts.corrected ? { corrected: facts.corrected } : {}) };
 }
 
 export type Sketcher = { read(text: string): Promise<Sketch> };
@@ -754,13 +779,10 @@ function heardIn(input: DraftInput): { words: string; numbers: Set<number> } {
 export function notYetIn(said: string, input: DraftInput, keptOpen: string[] = []): string[] {
   const { words, numbers } = heardIn(input);
   const out: string[] = [];
-  for (const raw of said.replace(/\s+/g, " ").split(/(?<=[.;!?])\s+/)) {
+  for (const raw of settleWords(said).text.split(/(?<=[.;!?])\s+/)) {
     const clause = raw.trim().replace(/[.;!?]+$/, "");
     if (!clause || keptOpen.some((one) => clause.toLowerCase().includes(one.toLowerCase().slice(0, 30)))) continue;
-    const spoken = clause.toLowerCase();
-    // A self-correction supersedes the numbers before it: "30% down, no wait, half down" is held if half is.
-    const cut = lastCorrectionEnd(spoken);
-    const lower = cut >= 0 ? spoken.slice(cut) : spoken;
+    const lower = clause.toLowerCase();
     const tokens: number[][] = [];
     // A date: "June 14th", "14 June". Held only if the draft names that month and day.
     let missing = false;

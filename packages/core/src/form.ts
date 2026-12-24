@@ -763,8 +763,9 @@ function clearFieldsAt(doc: PDFDocument, rects: { page: number; x: number; y: nu
   }
 }
 
-/** The original pages with each place outlined and named, for the business to check before sending and the signer to see where they sign. */
-export async function markForm(original: Uint8Array, places: Place[], names: Record<string, string>): Promise<Uint8Array> {
+/** The original pages with each place outlined and named, for the business to check before sending and the signer to see where they sign.
+ * With `unsigned`, each page says nobody has signed it: leave that off as soon as one person has. */
+export async function markForm(original: Uint8Array, places: Place[], names: Record<string, string>, options: { unsigned?: boolean } = {}): Promise<Uint8Array> {
   const doc = await PDFDocument.load(original, { updateMetadata: false });
   const font = await doc.embedFont(StandardFonts.HelveticaBold);
   const pages = doc.getPages();
@@ -774,10 +775,11 @@ export async function markForm(original: Uint8Array, places: Place[], names: Rec
     const idx = signerIds.indexOf(signer);
     return MARK_COLORS[(idx < 0 ? 0 : idx) % MARK_COLORS.length]!;
   };
-  const unsigned = "Not signed yet";
-  for (const page of pages) {
-    const box = page.getCropBox();
-    fit(page, font, unsigned, box.x + 12, box.y + box.height - 16, Math.max(72, box.width - 24), 9, colour(0.55, 0.2, 0.15));
+  if (options.unsigned) {
+    for (const page of pages) {
+      const box = page.getCropBox();
+      fit(page, font, "Not signed yet", box.x + 12, box.y + box.height - 16, Math.max(72, box.width - 24), 9, colour(0.55, 0.2, 0.15));
+    }
   }
   for (const place of places) {
     const page = pages[place.page - 1];

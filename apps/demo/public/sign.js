@@ -1,17 +1,19 @@
 // Bring a failed submission back to its message, even on a long agreement.
-// The retry URL keeps #sign, and the browser may move focus there after load.
-function visibleProblem() {
-  return document.querySelector("#sign .notice[role=alert]:not([hidden])");
-}
-function focusProblem() {
-  const problem = visibleProblem();
-  if (!problem) return;
+const problem = document.querySelector("#sign .notice[role=alert]:not([hidden])");
+if (problem) {
   problem.tabIndex = -1;
   problem.focus();
 }
-focusProblem();
-window.addEventListener("pageshow", focusProblem);
-requestAnimationFrame(focusProblem);
+
+// A signature that was turned back is shown in the answer to the form itself. Point the address at the
+// agreement instead, so a refresh reads the page again and never sends the same code twice.
+if (location.pathname.endsWith("/sign")) {
+  const challenge = document.querySelector("#sign-form input[name=challenge]")?.value;
+  const agreement = location.pathname.slice(0, -"/sign".length) + (challenge ? "?c=" + encodeURIComponent(challenge) : "");
+  history.replaceState(null, "", agreement);
+  // The place on the page is added once it has loaded: any sooner and the browser moves the focus off the message.
+  addEventListener("load", () => setTimeout(() => history.replaceState(null, "", agreement + "#sign")));
+}
 
 // The signature pad. Strokes are kept as whole-number points in a 1000 x 300
 // box, which is what the server draws on the signature page.
@@ -158,7 +160,7 @@ if (resend && signing) {
       }
       if (!data.challengeId) throw new Error("Missing challenge");
       signing.elements.challenge.value = data.challengeId;
-      if (expired) visibleProblem()?.remove();
+      if (expired) problem?.remove();
       expired = false;
       history.replaceState(null, "", review.pathname + "?c=" + encodeURIComponent(data.challengeId) + "#sign");
       const demo = signing.querySelector(".code-demo .code");

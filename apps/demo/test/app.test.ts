@@ -15,7 +15,7 @@ import test from "node:test";
 import { encodePng, decodePng } from "../src/png.ts";
 import type { Reading } from "../src/brand-read.ts";
 
-import { appendLog, canonical, draftToDoc, drawVersion, fileSealKey, freezeDoc, memoryMailer, mailCodeSender, sha256, SigningService, SqliteStore } from "@yesdoc/core";
+import { appendLog, canonical, draftToDoc, drawVersion, fileSealKey, freezeDoc, memoryMailer, readForm, mailCodeSender, sha256, SigningService, SqliteStore } from "@yesdoc/core";
 import { check, type Doc } from "@yesdoc/schema";
 import { verifyPdf } from "@yesdoc/verify";
 
@@ -478,13 +478,12 @@ test("the business sends and revises, the signer picks, signs and downloads", as
   // A wrong code, then no drawn signature: the form comes back with the name kept.
   const signing = { challenge, name: "Sam Rivera", mark, agree: "1" };
   step = await post(`/d/${docId}/sign`, { ...signing, code: lastCode() === "000000" ? "000001" : "000000" });
-  assert.equal(step.status, 303);
-  page = await (await get(step.headers.get("location")!)).text();
+  assert.equal(step.status, 400);
+  page = await step.text();
   assert.match(page, /That code doesn(?:'|&#39;|&#x27;)t match\. 4 tries left/);
   assert.match(page, /value="Sam Rivera"/);
   step = await post(`/d/${docId}/sign`, { ...signing, mark: "", code: lastCode() });
-  assert.equal(step.status, 303);
-  assert.match(await (await get(step.headers.get("location")!)).text(), /Draw your signature/);
+  assert.match(await step.text(), /Draw your signature/);
 
   // Signed. The code may be typed with a space in the middle.
   step = await post(`/d/${docId}/sign`, { ...signing, code: `${lastCode().slice(0, 3)} ${lastCode().slice(3)}` });
@@ -546,7 +545,7 @@ test("the business sends and revises, the signer picks, signs and downloads", as
 });
 
 test("an expired challenge cannot carry a signature across a revised agreement", async t => {
-  const { get, post, service, clock, lastCode } = await start(t);
+  const { post, service, clock, lastCode } = await start(t);
   const original = draftToDoc({ ...readDraft(sample()), id: "original" });
   const { docId } = await service.create(original);
   await service.freeze(docId, 1);
@@ -555,9 +554,7 @@ test("an expired challenge cannot carry a signature across a revised agreement",
   clock.t += 11 * 60_000;
   await service.revise(docId, { ...original, signers: [{ ...original.signers[0]!, email: "other@example.test" }] }, "Corrected the email");
   await service.freeze(docId, 2);
-  const failed = await post(`/d/${docId}/sign`, fields);
-  assert.equal(failed.status, 303);
-  const page = await (await get(failed.headers.get("location")!)).text();
+  const page = await (await post(`/d/${docId}/sign`, fields)).text();
   assert.doesNotMatch(page, /value="Original signer"|id="sign-form"/);
   assert.ok(!page.includes(mark));
   assert.equal((await service.state(docId)).version?.signatures.length, 0);
@@ -2568,6 +2565,11 @@ test("a realtor's form: the assistant uploads the PDF from the chat, proposes wh
     const step = await post(`/d/${docId}/code`, { n: "1", signer: id! });
     const challenge = /\?c=([\w-]+)#sign$/.exec(step.headers.get("location")!)![1]!;
     await post(`/d/${docId}/sign`, { challenge, code: lastCode(), name: name!, mark, agree: "1" });
+    // Once one person has signed, neither the page nor its pages say nobody has.
+    assert.doesNotMatch(await (await get(`/d/${docId}`)).text(), /Not signed yet/i);
+    const copy = await get(`/d/${docId}/form.pdf`);
+    if (id === "pat") assert.doesNotMatch((await readForm(new Uint8Array(await copy.arrayBuffer()))).pages.map((one) => one.text).join(" "), /Not signed yet/);
+    else assert.equal(copy.headers.get("location"), `/d/${docId}/signed/1.pdf`);
   }
   assert.equal((await service.state(docId)).status, "signed");
   const sealed = new Uint8Array(await (await get(`/d/${docId}/sealed.pdf`)).arrayBuffer());
@@ -2774,7 +2776,10 @@ test("after signing, an old draft link opens the signed agreement instead of sta
   assert.equal(waiting.status, 200);
   assert.match(waiting.text, /Cedar deck, 12 by 16 feet/);
   assert.match(waiting.text, /Sent to .*See where it stands/s);
-  assert.equal((await get(`/live/${draftId}`)).status, 200);
+  const unsigned = await get(`/live/${draftId}`);
+  assert.equal(unsigned.status, 200);
+  assert.match(unsigned.text, /Sent to <strong>Sam Lee/);
+  assert.doesNotMatch(unsigned.text, /Send it/);
 
   const frozen = await post(`/d/${docId}/freeze`, { picked: "1", rev: "1" });
   assert.equal(frozen.headers.get("location"), `/d/${docId}#sign`);
@@ -2783,16 +2788,21 @@ test("after signing, an old draft link opens the signed agreement instead of sta
   const signed = await post(`/d/${docId}/sign`, { challenge, name: "Sam Lee", mark, agree: "1", code: lastCode() });
   assert.equal(signed.headers.get("location"), `/d/${docId}?signed=1`);
 
-  // Signed: the old draft link is the signed agreement, for anyone who has it.
+  // Signed: the old draft link takes the business to the signed agreement. Anyone else is told it is signed, without its address.
   for (const path of [`/live/${draftId}`, `/live/${draftId}?framed=1`]) {
-    const gone = await fetched(path);
-    assert.equal(gone.status, 303, path);
-    assert.equal(gone.headers.get("location"), `/d/${docId}`, path);
+    const mine = await fetched(path, "business");
+    assert.equal(mine.status, 303, path);
+    assert.equal(mine.headers.get("location"), `/d/${docId}`, path);
+    const theirs = await get(path);
+    assert.equal(theirs.status, 200, path);
+    assert.match(theirs.text, /Cedar deck is signed/);
+    assert.doesNotMatch(theirs.text, /Send it|12 by 16 feet/);
+    assert.ok(!theirs.text.includes(docId), "a draft link never gives away the agreement's address");
   }
   const staleSend = await post(`/live/${draftId}/propose`, {});
   assert.equal(staleSend.status, 303);
-  assert.equal(staleSend.headers.get("location"), `/d/${docId}`);
-  assert.equal(JSON.parse((await get(`/live/${draftId}/rev`)).text).signed, `/d/${docId}`);
+  assert.equal(staleSend.headers.get("location"), `/live/${draftId}`);
+  assert.equal(JSON.parse((await get(`/live/${draftId}/rev`)).text).signed, true);
   const studio = await fetched(`/business/build/${draftId}`, "business");
   assert.equal(studio.status, 303);
   assert.equal(studio.headers.get("location"), `/business/d/${docId}`);
@@ -2821,7 +2831,17 @@ test("after signing, an old draft link opens the signed agreement instead of sta
   const pending = await get(`/live/${changeId}`, "business");
   assert.equal(pending.status, 200);
   assert.match(pending.text, /Sent to .*See where it stands/s);
-  assert.equal((await get(`/live/${draftId}`)).location, `/d/${docId}`);
+  assert.equal((await get(`/live/${draftId}`, "business")).location, `/d/${docId}`);
+
+  // Edited after signing, the old draft is a new one: its link shows the new terms, not the signed ones.
+  const again = await tool("edit_draft", { draftId, moves: [{ op: "set", id: "deck", fields: { text: "Cedar deck, 20 by 20 feet", unitCents: 1500000 } }] });
+  assert.equal(again.isError, undefined, again.content?.[0]?.text);
+  for (const as of ["business", "anyone"] as const) {
+    const fresh = await get(`/live/${draftId}`, as);
+    assert.equal(fresh.status, 200);
+    assert.match(fresh.text, /20 by 20 feet/);
+  }
+  assert.equal((await fetched(`/business/build/${draftId}`, "business")).status, 200);
 });
 
 test("YesDoc's own chat builds the draft beside it, a tool call at a time, and the person proposes it", async (t) => {
@@ -3273,6 +3293,14 @@ test("add_from_words keeps a self-corrected deposit and warns when refund terms 
   assert.match(halfDraft, /"percent":5000/);
   assert.doesNotMatch(halfDraft, /"percent":3000/);
   assert.equal(corrected.structuredContent.heard.conflicts, undefined);
+  assert.match(corrected.structuredContent.say, /I went with half, not 30%/);
+
+  const both = (await tool("start_draft", { fields: { title: "Wedding", from: { name: "Half Light" }, to: { name: "Sarah" }, currency: "USD" } })).structuredContent.draftId;
+  // Two prices and no word of which is which: neither becomes the total on a guess, and both are said back.
+  const two = await tool("add_from_words", { draftId: both, said: "Wedding photography, $4,000. They actually want two albums at $250 each." });
+  assert.equal(two.structuredContent.heard.corrected, undefined);
+  assert.deepEqual(two.structuredContent.heard.notInIt, ["Wedding photography, $4,000", "They actually want two albums at $250 each"]);
+  assert.doesNotMatch(JSON.stringify((await tool("read_draft", { draftId: both })).structuredContent.document), /"unitCents":25000/);
 
   const clashId = (await tool("start_draft", { fields: { title: "Deck repair", from: { name: "Oak & Iron" }, to: { name: "Pat" }, currency: "CAD" } })).structuredContent.draftId;
   const clash = await tool("add_from_words", { draftId: clashId, said: "Deck repair, $3,000. Full refund if they cancel at least 14 days before. No refunds." });
@@ -4198,23 +4226,23 @@ test("a signer whose email this device confirmed signs the next agreement withou
   assert.match(await (await browse(`/d/${second}`)).text(), /Send me a code/);
   const forged = device.replace(/[0-9a-f]{64}$/, "0".repeat(64));
   step = await browse(`/d/${second}/sign`, forged, { ...signing, remembered: "1" });
-  assert.equal(step.status, 303);
-  assert.match(await (await browse(step.headers.get("location")!, forged)).text(), /Confirm your email with a code/);
+  assert.equal(step.status, 400);
+  assert.match(await step.text(), /Confirm your email with a code/);
   // Still a tick, a name and a drawing.
   step = await browse(`/d/${second}/sign`, device, { ...signing, agree: "", remembered: "1", n: "1" });
-  assert.equal(step.status, 303);
+  assert.equal(step.status, 400);
   // A second tab changes the price. The old page, including a page opened before
   // version binding was added, cannot sign the new terms or carry the mark over.
   await browse(`/d/${second}/freeze`, device, { picked: "1", rev: "1", "on.booking": "1" });
   assert.equal((await service.state(second)).version?.n, 2);
   step = await browse(`/d/${second}/sign`, device, { ...signing, remembered: "1", n: reviewedVersion(ready) });
-  assert.equal(step.status, 303);
-  const refreshed = await (await browse(step.headers.get("location")!, device)).text();
+  assert.equal(step.status, 409);
+  const refreshed = await step.text();
   assert.match(refreshed, /Review the current version before signing/);
   assert.match(refreshed, /name="mark" value=""/);
   assert.equal(reviewedVersion(refreshed), "2");
   step = await browse(`/d/${second}/sign`, device, { ...signing, remembered: "1" });
-  assert.equal(step.status, 303);
+  assert.equal(step.status, 409);
   assert.equal((await service.state(second)).version?.signatures.length, 0);
   step = await browse(`/d/${second}/sign`, device, { ...signing, remembered: "1", n: reviewedVersion(refreshed) });
   assert.equal(step.headers.get("location"), `/d/${second}?signed=1`);

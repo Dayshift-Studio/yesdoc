@@ -270,11 +270,8 @@ test("the personal upload link survives sign-in and never opens the sender's for
   } else {
     await page.locator(".fe-sheet").first().click({ position: { x: 80, y: 80 } });
   }
-  const today = await page.evaluate(() => {
-    const d = new Date();
-    const pad = (n: number) => String(n).padStart(2, "0");
-    return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
-  });
+  const today = await page.evaluate(() => new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "short", day: "numeric" }).format(new Date()));
+  assert.match(today, /^[A-Z][a-z]{2}\.? \d{1,2}, \d{4}$/);
   const dateBox = page.locator(".fe-place.placed.date");
   await dateBox.waitFor();
   assert.equal(await dateBox.locator(".fe-place-text").innerText(), today);

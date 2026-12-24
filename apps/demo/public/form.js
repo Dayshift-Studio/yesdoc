@@ -3,6 +3,16 @@
 // and (for signers on unsigned forms) a guided "Next spot" walkthrough that
 // scrolls directly to each signature, initial, date or name spot on the PDF.
 const holder = document.querySelector("[data-form]");
+/** Today as the signed PDF prints it: "Dec 22, 2026", in the time zone the agreement counts days in. */
+function dateHere(timeZone) {
+  const how = { year: "numeric", month: "short", day: "numeric" };
+  try {
+    return new Intl.DateTimeFormat("en-CA", { ...how, ...(timeZone ? { timeZone } : {}) }).format(new Date());
+  } catch {
+    return new Intl.DateTimeFormat("en-CA", how).format(new Date());
+  }
+}
+
 if (holder) {
   const say = (text) => holder.replaceChildren(Object.assign(document.createElement("p"), { className: "form-loading", textContent: text }));
   say("Loading the form…");
@@ -205,6 +215,9 @@ if (holder) {
     const width = Math.max(holder.clientWidth - 24, 280);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const interactiveSigner = holder.dataset.activeSigner || "";
+    const signerIds = new Set(allPlaces.map((p) => p.signer));
+    const dateSigner = interactiveSigner || (signerIds.size === 1 ? allPlaces[0].signer : "");
+    const today = dateHere(holder.dataset.timeZone);
     for (let n = 1; n <= doc.numPages; n += 1) {
       const page = await doc.getPage(n);
       const base = page.getViewport({ scale: 1 });
@@ -228,18 +241,20 @@ if (holder) {
       pageBoxes.set(n, { canvasWrap, width: base.width, height: base.height });
       await page.render({ canvasContext: canvas.getContext("2d"), viewport: view }).promise;
 
-      // Date spots are filled with today's date when the person signs. Show that date now so the box does not look empty or broken.
-      if (!isSigned) {
-        const today = new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric" });
-        for (const p of allPlaces.filter((place) => place.page === n && place.kind === "date")) {
+      // A date spot fills in with the day its signer signs. The person signing here sees today's date in it, written as the signed PDF writes it.
+      if (!isSigned && dateSigner) {
+        for (const p of allPlaces.filter((place) => place.page === n && place.kind === "date" && place.signer === dateSigner)) {
           const stamp = document.createElement("span");
           stamp.className = "pdf-field-date";
           stamp.style.left = `${(p.x / base.width) * 100}%`;
           stamp.style.bottom = `${(p.y / base.height) * 100}%`;
           stamp.style.width = `${(p.w / base.width) * 100}%`;
           stamp.style.height = `${Math.max((p.h / base.height) * 100, 1.8)}%`;
+          // The whole date fits the box, however small the page is drawn.
+          stamp.style.fontSize = `${Math.max(4, Math.min(11, ((p.w / base.width) * width - 6) / (today.length * 0.56)))}px`;
           stamp.textContent = today;
           stamp.title = "Today's date. This fills in when you sign.";
+          stamp.setAttribute("role", "img");
           stamp.setAttribute("aria-label", `Date ${today}. Fills in when you sign.`);
           canvasWrap.append(stamp);
         }

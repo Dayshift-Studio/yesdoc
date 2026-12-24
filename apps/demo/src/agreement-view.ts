@@ -1200,8 +1200,6 @@ const SCRIPT = `
     under.appendChild(name);
     under.appendChild(el("span", "date", new Date().toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })));
     box.appendChild(under);
-    var expected = expectedSignerName();
-    if (expected) box.appendChild(el("p", "soft", "This agreement was sent to " + expected + "."));
     var nameWarn = el("p", "said-wrong");
     nameWarn.hidden = true;
     nameWarn.setAttribute("data-name-warning", "");

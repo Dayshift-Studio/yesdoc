@@ -64,7 +64,7 @@ async function start(t: { after(fn: () => unknown): void }) {
       body: new URLSearchParams(fields),
     });
   const lastCode = () => /^\s{4}(\d{6})$/m.exec(mailer.sent.findLast((mail) => mail.subject.includes("code"))!.text)![1]!;
-  return { get, post, service, lastCode };
+  return { base, get, post, service, lastCode };
 }
 
 async function readyToSign(service: SigningService, post: (path: string, fields: Record<string, string>) => Promise<Response>) {
@@ -76,42 +76,67 @@ async function readyToSign(service: SigningService, post: (path: string, fields:
 }
 
 test("refreshing after a wrong verification code does not spend another try", async (t) => {
-  const { get, post, service, lastCode } = await start(t);
+  let chromium;
+  try {
+    const pw = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
+    ({ chromium } = pw.default ?? pw);
+  } catch { return t.skip("no browser here"); }
+  const { base, post, service, lastCode } = await start(t);
   const { docId, challenge } = await readyToSign(service, post);
-  const signing = { challenge, name: "ben boyle", mark, agree: "1" };
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
   const wrong = lastCode() === "000000" ? "000001" : "000000";
+  const tries = async () => (await service.audit(docId)).lines.filter((line) => line.kind === "code.wrong").length;
+  const attempt = async () => {
+    await page.locator("#sign-form [name=code]").fill(wrong);
+    await page.getByLabel("Your full name").fill("ben boyle");
+    await page.locator("#sign-form [name=agree]").check();
+    if (!(await page.locator("#sign-form [name=mark]").inputValue())) {
+      const pad = page.locator("canvas[data-pad]");
+      await pad.scrollIntoViewIfNeeded();
+      const box = (await pad.boundingBox())!;
+      await page.mouse.move(box.x + 15, box.y + 40);
+      await page.mouse.down();
+      await page.mouse.move(box.x + 60, box.y + 15, { steps: 5 });
+      await page.mouse.move(box.x + 90, box.y + 35, { steps: 5 });
+      await page.mouse.up();
+    }
+    await page.getByRole("button", { name: "Sign", exact: true }).click();
+  };
+  await page.goto(`${base}/d/${docId}?c=${challenge}#sign`);
+  await attempt();
+  await page.getByText("4 tries left").waitFor();
+  // What they typed and drew is still there, and the address is the agreement's own.
+  assert.equal(await page.getByLabel("Your full name").inputValue(), "ben boyle");
+  assert.notEqual(await page.locator("#sign-form [name=mark]").inputValue(), "");
+  await page.waitForURL(`${base}/d/${docId}?c=${challenge}#sign`);
+  await page.locator("#sign .notice.error:focus").waitFor();
+  assert.equal(await tries(), 1);
 
-  const failed = await post(`/d/${docId}/sign`, { ...signing, code: wrong });
-  assert.equal(failed.status, 303);
-  const retry = failed.headers.get("location")!;
-  assert.match(retry, new RegExp(`^/d/${docId}\\?c=${challenge}&f=`));
-  const first = await (await get(retry)).text();
-  assert.match(first, /That code doesn(?:'|&#39;|&#x27;)t match\. 4 tries left/);
-
-  // Reloading the page after the failed attempt is a GET, so the try count stays.
-  const refreshed = await get(`/d/${docId}?c=${challenge}`);
-  assert.equal(refreshed.status, 200);
-  assert.doesNotMatch(await refreshed.text(), /3 tries left/);
-  const wrongs = (await service.audit(docId)).lines.filter((line) => line.kind === "code.wrong");
-  assert.equal(wrongs.length, 1);
-  assert.equal(wrongs[0]!.data.triesLeft, 4);
-
-  const again = await post(`/d/${docId}/sign`, { ...signing, code: wrong });
-  assert.equal(again.status, 303);
-  assert.match(await (await get(again.headers.get("location")!)).text(), /That code doesn(?:'|&#39;|&#x27;)t match\. 3 tries left/);
+  for (let i = 0; i < 2; i += 1) {
+    const again = page.waitForRequest((request: { isNavigationRequest(): boolean }) => request.isNavigationRequest());
+    await page.reload();
+    assert.equal((await again).method(), "GET");
+    await page.locator("#sign-form").waitFor();
+    assert.equal(await tries(), 1);
+  }
+  await attempt();
+  await page.getByText("3 tries left").waitFor();
+  assert.equal(await tries(), 2);
 });
 
 test("signing with a name that is not the signer's asks for a clear warning first", async (t) => {
   const { get, post, service, lastCode } = await start(t);
   const { docId, challenge } = await readyToSign(service, post);
   const page = await (await get(`/d/${docId}?c=${challenge}`)).text();
-  assert.match(page, /This agreement was sent to <strong>ben boyle<\/strong>/);
   assert.match(page, /data-expected-name="ben boyle"/);
 
   const signing = { challenge, name: "b", mark, agree: "1", code: lastCode() };
   const warned = await post(`/d/${docId}/sign`, signing);
-  assert.equal(warned.status, 303);
-  const warning = await (await get(warned.headers.get("location")!)).text();
+  assert.equal(warned.status, 400);
+  const warning = await warned.text();
   assert.match(warning, /You typed “b”, but this agreement was sent to ben boyle/);
   assert.match(warning, /name="confirm_name"/);
   assert.match(warning, /value="b"/);
