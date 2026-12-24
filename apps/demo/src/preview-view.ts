@@ -8,7 +8,7 @@
 // user-supplied string is drawn with textContent, never as HTML.
 
 import type { BrandLook } from "@yesdoc/core";
-import { createHash } from "node:crypto";
+import { cardMark } from "./card-frame.ts";
 import { FORM_CARD_SCRIPT, FORM_CARD_STYLE, HOUSE } from "./form-card.ts";
 import { CARD_ART, CARD_SCRIPT, CARD_STYLE } from "./document-card.ts";
 import { DRAFT_SCRIPT, DRAFT_STYLE } from "./draft-studio.ts";
@@ -912,7 +912,7 @@ ${CARD_ART}
 
 // A chat keeps the page it fetched for an address, so the address carries a
 // mark of the page's contents: when the page changes, hosts fetch it again.
-export const PREVIEW_URI = `ui://yesdoc/preview-${createHash("sha256").update(PREVIEW_HTML).digest("hex").slice(0, 10)}.html`;
+export const PREVIEW_URI = `ui://yesdoc/preview-${cardMark(PREVIEW_HTML)}.html`;
 
 /** Any address this page was ever served at. */
 export const isPreviewUri = (uri: unknown) => typeof uri === "string" && /^ui:\/\/yesdoc\/preview(-[0-9a-f]{10})?\.html$/.test(uri);

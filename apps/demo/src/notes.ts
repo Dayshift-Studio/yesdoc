@@ -34,6 +34,7 @@ import { aimedAtAssistant, room, unhide } from "@yesdoc/schema";
 
 export { aimedAtAssistant };
 
+import { cardFrame } from "./card-frame.ts";
 import { AGREEMENT_HTML, AGREEMENT_URI, agreementView, isAgreementUri, type AgreementView } from "./agreement-view.ts";
 import { jsonRpc, RpcError, type ToolResult } from "./rpc.ts";
 
@@ -1125,7 +1126,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
 
   // The card may call this server, and nothing else, from inside the host's frame.
   // The card loads the sender's logo from this install, and nothing from anywhere else.
-  const FRAME = { ui: { domain: new URL(publicUrl).origin, prefersBorder: true, csp: { connectDomains: [new URL(publicUrl).origin], resourceDomains: [new URL(publicUrl).origin] } }, "openai/widgetCSP": { connect_domains: [new URL(publicUrl).origin], resource_domains: [new URL(publicUrl).origin] } };
+  const FRAME = cardFrame(publicUrl);
 
   const mcp = jsonRpc(async (method, params) => {
     switch (method) {
@@ -1181,7 +1182,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
     if (match) return { docId: match[1]!, key: match[2] };
   }
 
-  return { start, held, leave, shown, forget, guide, forAssistant, linkOf, writeOut, tried, mcp, call, ensure, receivedLink, tools: TOOLS, frame: FRAME };
+  return { start, held, leave, shown, forget, guide, forAssistant, linkOf, writeOut, tried, mcp, call, ensure, receivedLink, tools: TOOLS };
 }
 
 const AGREEMENT_MIME = "text/html;profile=mcp-app";

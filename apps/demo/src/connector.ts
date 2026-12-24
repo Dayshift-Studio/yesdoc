@@ -33,6 +33,7 @@ import type { Desk } from "./desk.ts";
 import { RpcError, type ToolResult } from "./rpc.ts";
 import type { createEvents } from "./events.ts";
 import { sampleDoc } from "./draft-form.ts";
+import { cardFrame } from "./card-frame.ts";
 import { agreementView, AGREEMENT_HTML, AGREEMENT_URI, isAgreementUri, type AgreementView } from "./agreement-view.ts";
 import { isPreviewUri, PREVIEW_HTML, PREVIEW_MIME, PREVIEW_URI, type FormView, type Preview } from "./preview-view.ts";
 import { matchesDraft, MAX_WAITING, type Proposal, type Proposals } from "./proposals.ts";
@@ -112,7 +113,7 @@ export type ConnectorOptions = {
   /** Wakes an assistant that can subscribe, when a client does something (events.ts). */
   events?: ReturnType<typeof createEvents>;
   /** Agreements sent TO the person, for their own agent: the inbox, their questions, notes kept with them (desk.ts). */
-  desk?: Pick<Desk, "TOOLS" | "instructions" | "call" | "frame">;
+  desk?: Pick<Desk, "TOOLS" | "instructions" | "call">;
   now?: () => Date;
 };
 
@@ -2090,11 +2091,10 @@ export function createConnector(options: ConnectorOptions) {
           resources: [
             { uri: "yesdoc://schema", name: "YesDoc document schema", mimeType: "application/schema+json" },
             { uri: PREVIEW_URI, name: "YesDoc document preview", mimeType: PREVIEW_MIME },
-            { uri: AGREEMENT_URI, name: "YesDoc agreement", mimeType: PREVIEW_MIME, _meta: options.desk?.frame },
+            { uri: AGREEMENT_URI, name: "YesDoc agreement", mimeType: PREVIEW_MIME, _meta: cardFrame(publicUrl) },
           ],
         };
       case "resources/read":
-        // The preview loads nothing from anywhere, so it asks for no domains.
         // The preview loads a form's pages, and pdf.js to draw them, from this install and nowhere else.
         if (isPreviewUri(params.uri))
           return {
@@ -2103,14 +2103,11 @@ export function createConnector(options: ConnectorOptions) {
                 uri: params.uri,
                 mimeType: PREVIEW_MIME,
                 text: PREVIEW_HTML,
-                _meta: {
-                  ui: { domain: new URL(publicUrl).origin, prefersBorder: true, csp: { connectDomains: [new URL(publicUrl).origin], resourceDomains: [new URL(publicUrl).origin] } },
-                  "openai/widgetCSP": { connect_domains: [new URL(publicUrl).origin], resource_domains: [new URL(publicUrl).origin] },
-                },
+                _meta: cardFrame(publicUrl),
               },
             ],
           };
-        if (isAgreementUri(params.uri)) return { contents: [{ uri: params.uri, mimeType: PREVIEW_MIME, text: AGREEMENT_HTML, _meta: options.desk?.frame ?? { ui: { domain: new URL(publicUrl).origin, prefersBorder: true } } }] };
+        if (isAgreementUri(params.uri)) return { contents: [{ uri: params.uri, mimeType: PREVIEW_MIME, text: AGREEMENT_HTML, _meta: cardFrame(publicUrl) }] };
         if (params.uri !== "yesdoc://schema") throw new RpcError(-32002, `There is no resource ${String(params.uri)}.`);
         return { contents: [{ uri: "yesdoc://schema", mimeType: "application/schema+json", text: JSON.stringify(schema, null, 2) }] };
       case "events/list":
