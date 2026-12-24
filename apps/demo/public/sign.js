@@ -1,8 +1,18 @@
 // Bring a failed submission back to its message, even on a long agreement.
-const problem = document.querySelector("#sign .notice[role=alert]");
+const problem = document.querySelector("#sign .notice[role=alert]:not([hidden])");
 if (problem) {
   problem.tabIndex = -1;
   problem.focus();
+}
+
+// A signature that was turned back is shown in the answer to the form itself. Point the address at the
+// agreement instead, so a refresh reads the page again and never sends the same code twice.
+if (location.pathname.endsWith("/sign")) {
+  const challenge = document.querySelector("#sign-form input[name=challenge]")?.value;
+  const agreement = location.pathname.slice(0, -"/sign".length) + (challenge ? "?c=" + encodeURIComponent(challenge) : "");
+  history.replaceState(null, "", agreement);
+  // The place on the page is added once it has loaded: any sooner and the browser moves the focus off the message.
+  addEventListener("load", () => setTimeout(() => history.replaceState(null, "", agreement + "#sign")));
 }
 
 // The signature pad. Strokes are kept as whole-number points in a 1000 x 300
@@ -210,6 +220,27 @@ for (const box of document.querySelectorAll("input[data-code]")) {
   box.addEventListener("paste", () => setTimeout(tidy, 0));
   window.addEventListener("pageshow", tidy);
   tidy();
+}
+
+// Warn when the typed signature is not the name this agreement was sent to.
+for (const input of document.querySelectorAll("input[name=name][data-expected-name]")) {
+  const expected = (input.getAttribute("data-expected-name") || "").trim();
+  const form = input.form;
+  const warning = form?.querySelector("[data-name-warning]");
+  const confirm = form?.querySelector("[data-name-confirm]");
+  const box = confirm?.querySelector("input");
+  const same = (typed) => typed.trim().replace(/\s+/g, " ").toLowerCase() === expected.replace(/\s+/g, " ").toLowerCase();
+  const show = () => {
+    if (!expected || !warning || !confirm) return;
+    const typed = input.value.trim();
+    const mismatch = Boolean(typed) && !same(typed);
+    warning.hidden = !mismatch;
+    confirm.hidden = !mismatch;
+    if (mismatch) warning.textContent = `You typed “${typed}”, but this agreement was sent to ${expected}. Check the name, or confirm you want to sign as “${typed}”.`;
+    else if (box) box.checked = false;
+  };
+  input.addEventListener("input", show);
+  show();
 }
 
 // The date under the signature line, in the signer's own calendar.

@@ -792,7 +792,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       description: `${FOR_CARD} Signs with the person's typed name, drawn signature and emailed code.`,
       inputSchema: {
         type: "object",
-        properties: { link: LINK, pass: PASS, challenge: { type: "string" }, code: { type: "string" }, name: { type: "string" }, mark: { type: "array" }, agree: { type: "boolean" } },
+        properties: { link: LINK, pass: PASS, challenge: { type: "string" }, code: { type: "string" }, name: { type: "string" }, mark: { type: "array" }, agree: { type: "boolean" }, confirmName: { type: "boolean" } },
         required: ["link", "pass", "challenge", "code", "name", "mark", "agree"],
         additionalProperties: false,
       },
@@ -1000,6 +1000,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       typedName: String(args.name ?? ""),
       mark: args.mark,
       agree: args.agree === true,
+      confirmName: args.confirmName === true,
       client: { userAgent: "the agreement card in the signer's chat" },
     });
     const still = waiting.length ? ` ${waiting.map((one) => one.name).join(" and ")} still ${waiting.length === 1 ? "signs" : "sign"}, with a code sent to their own address.` : "";
