@@ -37,13 +37,13 @@ const clip = (text: string, max = 160) => {
   const flat = oneLine(text);
   return flat.length <= max ? flat : `${flat.slice(0, max - 1).replace(/\s+\S*$/, "")}…`;
 };
-/** "8 Dec 2026": the day only, in UTC like every time YesDoc writes. */
+/** "Dec 8, 2026": the day only, in UTC like every time YesDoc writes. */
 export const dayOf = (iso: string) => {
   const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso.slice(0, 10) : date.toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
+  return Number.isNaN(date.getTime()) ? iso.slice(0, 10) : date.toLocaleDateString("en-US", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
 };
 
-/** A step of the schedule in a few words: "Deposit, $1,455.00, due 15 Dec 2026". */
+/** A step of the schedule in a few words: "Deposit, $1,455.00, due Dec 15, 2026". */
 function stepLine(step: Obligation, currency: string): string {
   const what = `${step.text}${step.cents !== undefined ? `, ${money(step.leftCents ?? step.cents, currency)}` : ""}`;
   const day = step.date ? dayOf(`${step.date}T00:00:00Z`) : undefined;

@@ -16,6 +16,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { money, type Doc, type DraftInput, type Form, type Part } from "@yesdoc/schema";
+import { inList } from "./html.ts";
 
 export type Sent = { docId: string; doc: Doc };
 
@@ -360,7 +361,7 @@ export function learnUsuals(sent: Sent[], prefs: UsualPref[] = [], tweaks: Map<s
       lastTo: newestSent.to.name,
       input,
       learned: tweak ? learned.filter((line) => !line.startsWith("Leaves out")) : learned,
-      fill: ["who it's for", form ? `who signs as ${form.signers.join(" and ")}, with their emails` : "who signs, with their email", ...(datesLeft ? ["the payment dates"] : [])],
+      fill: ["who it's for", form ? `who signs as ${inList(form.signers)}, with their emails` : "who signs, with their email", ...(datesLeft ? ["the payment dates"] : [])],
       tweaked: Boolean(tweak),
       ...(form ? { form } : {}),
       docIds: kind.map((one) => one.docId).reverse(),

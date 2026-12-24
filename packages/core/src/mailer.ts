@@ -69,12 +69,17 @@ export function codeMail(message: CodeMessage, from: string): Mail {
     "If you didn't ask for a code, ignore this email. Nothing is signed without it.",
     "",
   ].join("\n");
+  // Mail apps strip <style>, so everything is inline and laid out with tables.
+  const sans = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
   const html = [
-    `<p>Your code to sign <strong>${escapeHtml(what)}</strong> is:</p>`,
-    `<p style="font-size:28px;font-family:monospace;letter-spacing:4px;margin:16px 0"><strong>${escapeHtml(message.code)}</strong></p>`,
-    `<p>It works once, for ${minutes} minutes, and only for this version.</p>`,
-    "<p>Type it on the signing page yourself. Don't pass it on: whoever types it signs as you.<br>",
-    "If you didn't ask for a code, ignore this email. Nothing is signed without it.</p>",
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head><body style="margin:0;padding:24px 12px;background:#eceef1">`,
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center"><table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;table-layout:fixed;overflow-wrap:anywhere;background:#ffffff;border-radius:4px;font-family:${sans};font-size:15px;line-height:1.5;color:#15171c"><tr><td style="padding:28px">`,
+    `<div style="padding:0 0 12px;border-bottom:2px solid #15171c;font-size:20px;font-weight:800;letter-spacing:-0.03em">YesDoc<span style="color:#e6ad00">.</span></div>`,
+    `<p style="margin:26px 0 12px">Your code to sign <strong>${escapeHtml(what)}</strong> is:</p>`,
+    `<p style="margin:6px 0 18px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:32px;line-height:1.2;font-weight:700;letter-spacing:6px"><strong>${escapeHtml(message.code)}</strong></p>`,
+    `<p style="margin:0 0 12px">Type it on the signing page yourself. Don't pass it on: whoever types it signs as you.</p>`,
+    `<p style="margin:0;font-size:13px;color:#5d6270">It works once, for ${minutes} minutes, and only for this version. If you didn't ask for a code, ignore this email. Nothing is signed without it.</p>`,
+    "</td></tr></table></td></tr></table></body></html>",
   ].join("\n");
   return { from, to: message.to, subject: `${message.code} is your code to sign ${title}`, text, html };
 }

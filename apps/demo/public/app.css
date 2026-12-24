@@ -705,7 +705,7 @@ body.biz .auth h1 { font-size: 2rem; margin: 0 0 .5rem; }
 body.biz .auth > .sub { margin: 0 0 1.5rem; font-size: .98rem; }
 body.biz .auth details { margin-top: 1.1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
 body.biz .auth summary { color: var(--soft); font-weight: 550; font-size: .88rem; }
-body.biz:not(.in) .foot { color: var(--faint); }
+body.biz:not(.in) .foot { color: var(--soft); }
 
 /* Messages and the connect page sit in the middle. */
 body.biz .app-main > .card.narrow:only-child { margin-top: clamp(1rem, 6vh, 3.5rem); }

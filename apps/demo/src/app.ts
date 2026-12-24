@@ -1254,7 +1254,7 @@ export function createApp(options: AppOptions) {
           note: change
             ? "The signed terms stay in effect until everyone signs the change."
             : also.length
-              ? `Also signing this agreement — ${also.join(" and ")}. Each person signs separately.`
+              ? `Also signing this agreement: ${inList(also)}. Each person signs separately.`
               : "You can review and sign on your phone. No account needed.",
           foot: "Sent with YesDoc. Keep this link private. Anyone with it can open the agreement.",
         };
@@ -1602,14 +1602,14 @@ export function createApp(options: AppOptions) {
     const send: views.DraftSend | undefined = proposal
       ? {
           proposalId: proposal.id,
-          to: proposal.input.signers.map((one) => one.name).join(" and ") || "the client",
+          to: inList(proposal.input.signers.map((one) => one.name)) || "the client",
           mine: proposal.status === "waiting" && Boolean(ctx.account) && (proposal.owner ?? OWNER) === ctx.account,
           kind: proposal.kind,
           sent: proposal.status === "sent",
           sentDocId: proposal.status === "sent" && (proposal.owner ?? OWNER) === ctx.account ? (proposal.sentDocId ?? proposal.docId) : undefined,
         }
       : undefined;
-    const to = (draft.input.signers ?? []).map((one) => one.name).filter(Boolean).join(" and ") || undefined;
+    const to = inList((draft.input.signers ?? []).map((one) => one.name).filter(Boolean)) || undefined;
     const status = views.draftStatus({ id: draft.id, rev: draft.rev, problems: shape.problems, proposalId: proposal?.id, framed: q.get("framed") === "1", send, to, total: shape.doc.parts.some((part) => part.kind === "lines") ? { cents: view.shown.totalCents, currency: shape.doc.currency } : undefined });
     const state = { docId: id, rev: draft.rev, invoices: [] } as unknown as DocState;
     show(ctx, 200, {
@@ -2034,7 +2034,7 @@ export function createApp(options: AppOptions) {
     const record = await service.record(docId, "shared");
     if (json)
       return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ about: RECORD_ABOUT, page: linkOf(docId), title: doc.title, business: doc.from.name, ...record }, null, 2), { "Cache-Control": "private, no-store" });
-    show(ctx, 200, { title: `The record: ${doc.title}`, side: "signer", brand: await brandFor(doc), scripts: ["/static/local-time.js"], body: recordPage({ record, title: doc.title, business: doc.from.name, signer: doc.signers.map((one) => one.name).join(" and "), link: linkOf(docId) }) }, { "Cache-Control": "private, no-store" });
+    show(ctx, 200, { title: `The record: ${doc.title}`, side: "signer", brand: await brandFor(doc), scripts: ["/static/local-time.js"], body: recordPage({ record, title: doc.title, business: doc.from.name, signer: inList(doc.signers.map((one) => one.name)), link: linkOf(docId) }) }, { "Cache-Control": "private, no-store" });
   }
 
   // The reader's own assistant, and the notes it leaves for them.
@@ -3809,7 +3809,7 @@ export function createApp(options: AppOptions) {
       yesdoc: 1 as const,
       title,
       from: { name: fromName, ...(fromEmail ? { email: fromEmail } : {}) },
-      to: { name: signers.map((one) => one.name).filter(Boolean).join(" and ") || "Client" },
+      to: { name: inList(signers.map((one) => one.name).filter(Boolean)) || "Client" },
       date: today(),
       currency: "CAD",
       parts: [
@@ -4157,7 +4157,11 @@ export function createApp(options: AppOptions) {
         expiresAt: new Date(at.getTime() + SIGN_IN_LINK_MS).toISOString(), code: digest(code) });
       try {
         await options.links.mailer.send({ from: options.links.from, to: email, subject: "Confirm your YesDoc connection",
-          text: `Use ${code} on YesDoc only if you started this draft in your own assistant. This connects the assistant to your account. No agreement will be sent. The code expires in 15 minutes. Never share it in chat.` });
+          text: `Use ${code} on YesDoc only if you started this draft in your own assistant. This connects the assistant to your account. No agreement will be sent. The code expires in 15 minutes. Never share it in chat.`,
+          html: letterHtml(plainLook(), {
+            lead: ["Enter this code on YesDoc only if you started this draft in your own assistant. It connects the assistant to your account."], code,
+            note: "No agreement will be sent. The code expires in 15 minutes. Never share it in chat.",
+          }) });
       } catch {
         return screen(502, false, "The email could not be sent. Try again in a moment.");
       }
@@ -4741,20 +4745,22 @@ export function createApp(options: AppOptions) {
       if (!options.demo) throw new HttpError(503, "This install can't send email, so it can't send a sign-in code.");
       return signInPage(ctx, 200, { sentTo: email, demoLink: link, demoCode: code });
     }
+    const pilot = ctx.url.pathname === "/pilot";
+    const connecting = nextOf(ctx).startsWith("/oauth/") || nextOf(ctx).startsWith("/connect");
     try {
       await options.links.mailer.send({
         from: options.links.from,
         to: email,
         // The code is in the subject, so it can be read off the notification without opening the email.
         subject: `${code} is your YesDoc code`,
-        text: ctx.url.pathname === "/pilot" ? [
+        text: pilot ? [
           `Your YesDoc pilot code is ${code}`, "",
           "Enter this code on the pilot page to confirm your email and sign in to YesDoc.",
           "It expires in 15 minutes. If you didn’t ask for this code, ignore this email.",
         ].join("\n") : [
           `Your YesDoc sign-in code is ${code}`,
           "",
-          nextOf(ctx).startsWith("/oauth/") || nextOf(ctx).startsWith("/connect")
+          connecting
             ? "Enter the code on the YesDoc page where you started connecting. Only use the link below in that same browser. Never paste the code into chat."
             : "Type it on the page that asked for it. Or open this link to sign in here instead:",
           "",
@@ -4762,6 +4768,16 @@ export function createApp(options: AppOptions) {
           "",
           "Both work once, for 15 minutes. If you did not ask for this, ignore it: nobody can sign in without it.",
         ].join("\n"),
+        html: letterHtml(plainLook(), pilot ? {
+          lead: ["Enter this code on the pilot page to confirm your email and sign in to YesDoc."], code,
+          note: "It expires in 15 minutes. If you didn’t ask for this code, ignore this email.",
+        } : {
+          lead: [connecting ? "Enter this code on the YesDoc page where you started connecting." : "Your YesDoc sign-in code. Type it on the page that asked for it."], code,
+          after: [
+            { before: connecting ? "Or, in that same browser, " : "Or ", link: { label: "sign in with this link", href: link }, after: "." },
+            { before: `Both work once, for 15 minutes. ${connecting ? "Never paste the code into chat. " : ""}If you did not ask for this, ignore it: nobody can sign in without it.` },
+          ],
+        }),
       });
     } catch (error) {
       log("yesdoc.delivery.signin_failed");
@@ -5003,7 +5019,7 @@ export function createApp(options: AppOptions) {
           text: [
             `Hello ${oneLine(input.from.name)},`,
             "",
-            `"${oneLine(input.title)}" is ready to go to ${oneLine(input.signers.map((one) => one.name).join(" and "))} for signing. It was written for you, by an assistant or another program, and names this address as the sender.`,
+            `"${oneLine(input.title)}" is ready to go to ${oneLine(inList(input.signers.map((one) => one.name)))} for signing. It was written for you, by an assistant or another program, and names this address as the sender.`,
             "",
             "Read it over and send it here:",
             confirmUrl,
@@ -5012,6 +5028,12 @@ export function createApp(options: AppOptions) {
             "",
             "If you did not ask for this, ignore this email and nothing will happen.",
           ].join("\n"),
+          html: letterHtml(plainLook(), {
+            lead: [`Hello ${oneLine(input.from.name)},`, `This agreement is ready to go to ${oneLine(inList(input.signers.map((one) => one.name)))} for signing. It was written for you, by an assistant or another program, and names this address as the sender.`],
+            card: { title: oneLine(input.title), from: oneLine(input.from.name) },
+            button: { label: "Read it and send", href: confirmUrl },
+            note: `${shorter ? `Confirm before the agreement expires on ${new Date(expiresAt).toUTCString()}.` : `The link works for ${OPEN_SEND_HOURS} hours.`} If you did not ask for this, ignore this email and nothing will happen.`,
+          }),
         });
       } catch (error) {
         log("yesdoc.delivery.confirm_failed");

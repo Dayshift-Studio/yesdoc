@@ -35,7 +35,7 @@ export function proposalRow(proposal: Pick<Proposal, "id" | "kind" | "at" | "inp
   };
 }
 
-const names = (list: string[]) => (list.length < 3 ? list.join(" and ") : `${list.slice(0, 2).join(", ")} and ${list.length - 2} more`);
+const names = (list: string[]) => (list.length < 3 ? inList(list) : `${list.slice(0, 2).join(", ")} and ${list.length - 2} more`);
 
 /** One agreement in the list, from what list_documents already worked out about it. */
 export function agreementRow(one: {

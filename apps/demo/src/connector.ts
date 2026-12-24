@@ -739,7 +739,7 @@ function deliveryReadback(doc: Pick<Doc, "from" | "signers" | "cc">, accountCopy
   const to = doc.signers.map(({ name, email }) => ({ name, email }));
   const cc = (doc.cc ?? []).map(({ email }) => email);
   const senderEmail = doc.from.email;
-  const signers = to.map(({ name, email }) => `${name} <${email}>`).join(" and ");
+  const signers = inList(to.map(({ name, email }) => `${name} <${email}>`));
   const sender = senderEmail ? ` The sender address is ${senderEmail}.`
     : accountCopy ? " Your signed copy goes to your YesDoc account email." : "";
   const copied = cc.length ? ` The CC addresses are ${cc.join(", ")}.` : "";
@@ -1750,7 +1750,7 @@ export function createConnector(options: ConnectorOptions) {
         const taxSay = taxSaid ? ` That's before ${taxSaid}, which isn't set yet.` : "";
         // A cutoff the parts can't hold exactly is never rounded: it is left open, and both the agent and the read-back say so.
         const exactly = sketch.exact
-          ? ` They said ${sketch.exact.map((one) => `"${one}"`).join(" and ")}, which the refund steps can't hold exactly (they count whole days and shares of what was paid), so the cancelling terms are left open. Write them in their exact words with edit_draft, as a text part, and read that back.`
+          ? ` They said ${inList(sketch.exact.map((one) => `"${one}"`))}, which the refund steps can't hold exactly (they count whole days and shares of what was paid), so the cancelling terms are left open. Write them in their exact words with edit_draft, as a text part, and read that back.`
           : "";
         const exactSay = sketch.exact ? ` The cancelling terms (${sketch.exact.join("; ")}) are left to write out exactly.` : "";
         // Conflicting numbers or refund terms are never silently dropped: they stay open, and the agent is told.
@@ -2219,7 +2219,7 @@ export function createConnector(options: ConnectorOptions) {
         const done = await options.remind(id, state.rev);
         if (done === "nobody") return refused("Nothing sent. The signer who is next asked for a change. Answer that first.", { code: "paused", reminded: false });
         if (done === "too_soon") return refused("Nothing sent. They were emailed about this within the last day. Try again tomorrow, or give the person the link to pass on.", { code: "too_soon", reminded: false });
-        const who = done.who.join(" and ");
+        const who = inList(done.who);
         return drawn(said(done.mailed ? `Reminder emailed to ${who}.` : `The email to ${who} couldn't be confirmed. Check the address with the person. Do not send it again now.`,
           { documentId: id, reminded: done.mailed, who: done.who }), {
           kind: "done", stage: done.mailed ? "Reminded" : "Check the address", tone: done.mailed ? "good" : "warn", title: doc.title, from: doc.from.name,
@@ -2242,7 +2242,7 @@ export function createConnector(options: ConnectorOptions) {
         if (!set) return drawn(said("Reminders are off for this agreement.", { documentId: id, reminders: remindersSaid() }), {
           kind: "done", stage: "Reminders off", tone: "off", title: doc.title, from: doc.from.name, act,
         });
-        const next = dayOf(set.dueAt), who = set.who.join(" and ");
+        const next = dayOf(set.dueAt), who = inList(set.who);
         return drawn(said(`Reminders are on. ${who} gets one every ${every} days, next on ${next}, until it is signed.`,
           { documentId: id, reminders: remindersSaid(set), who: set.who }), {
           kind: "done", stage: "Reminders on", tone: "good", title: doc.title, from: doc.from.name,

@@ -81,7 +81,7 @@ code.hash { font: .78rem/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-
 .top nav form { margin: 0; }
 main { max-width: 49rem; margin: 0 auto; padding: .5rem 1rem 3rem; }
 main.wide { max-width: 68rem; }
-.foot { text-align: center; color: var(--faint); font-size: .78rem; padding: 0 1rem 2rem; }
+.foot { text-align: center; color: var(--soft); font-size: .78rem; padding: 0 1rem 2rem; }
 .foot a { color: inherit; }
 
 /* Keep the first steps off the signing canvas. */
@@ -915,7 +915,7 @@ body.bare:has(.screen) { background: #f4f3ef; overflow: hidden; }
 .screen-how { color: var(--soft); font-size: 1.02rem; line-height: 1.5; max-width: 34rem; margin: 0 0 1.6rem; text-wrap: balance; }
 .screen-wait-dot { display: inline-flex; align-items: center; gap: .5rem; font-size: .9rem; font-weight: 600; margin: 0; }
 .screen-wait-dot .live-dot { animation: sk-pulse 1.4s ease-in-out infinite; }
-.screen-foot { text-align: center; color: #8a877f; font: 500 .75rem var(--mono); margin: 0; }
+.screen-foot { text-align: center; color: #6b6961; font: 500 .75rem var(--mono); margin: 0; }
 .screen-live { flex: 1; padding: 1.2rem 1.6rem 1.6rem; }
 .screen-by { font-size: .85rem; color: var(--soft); }
 .screen-live .studio-window { position: relative; }

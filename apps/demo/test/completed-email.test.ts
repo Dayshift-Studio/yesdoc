@@ -58,7 +58,7 @@ test("each side's part is worked out from the signed version alone", () => {
   assert.deepEqual(agreed.client, [
     "Signed price of $5,092.50",
     "Editing style: Warm film look",
-    "Wedding date: 14 Jun 2027",
+    "Wedding date: Jun 14, 2027",
     "We will share a shot list at least two weeks before the day.",
   ]);
   assert.deepEqual(agreed.both, ["12 months from signing, then it ends."]);
@@ -70,10 +70,10 @@ test("a signer's copy leads with their side, then the business's, then what's ne
   assert.match(text, /^Hello Priya,\n\nWedding photography for Jordan & Priya is signed by everyone\. Your signed PDF is attached\./);
   assert.match(text, /Total: \$5,092\.50\nSigned by Jordan Lee and Priya Shah, sent by Harbour Light Photo/);
   assert.ok(text.indexOf("You agreed to:") < text.indexOf("Harbour Light Photo agreed to:"));
-  assert.match(text, /What happens next:\n- Next: Deposit, \$1,455\.00, due 15 Dec 2026\n- Balance, \$3,395\.00, due 31 May 2027\n- Ends: 8 Dec 2027/);
+  assert.match(text, /What happens next:\n- Next: Deposit, \$1,455\.00, due Dec 15, 2026\n- Balance, \$3,395\.00, due May 31, 2027\n- Ends: Dec 8, 2027/);
   assert.match(text, /Reply to this email to reach Harbour Light Photo\./);
   assert.match(text, /Open the signed agreement:\nhttps:\/\/yesdoc\.app\/d\/doc1/);
-  assert.equal(letter.card?.kicker, "Signed 8 Dec 2026");
+  assert.equal(letter.card?.kicker, "Signed Dec 8, 2026");
   const html = letterHtml(plainLook(), letter);
   assert.match(html, /Jordan &amp; Priya/);
   assert.doesNotMatch(html, /<script/);
@@ -83,7 +83,7 @@ test("the business's copy names who signed and leads with its own side", () => {
   const letter = completedLetter({ frozen: weddingFrozen(), person: { name: "Harbour Light Photo", email: "hello@harbourlight.example" }, side: "sender", signedBy, due: weddingDue, link: "https://yesdoc.app/d/doc1", check: "https://yesdoc.app/check" });
   const text = letterText(letter);
   assert.match(text, /^Your sealed PDF is attached for your records/);
-  assert.match(text, /Fully signed 8 Dec 2026/);
+  assert.match(text, /Fully signed Dec 8, 2026/);
   assert.match(text, /Signed by Jordan Lee and Priya Shah/);
   assert.ok(text.indexOf("View signed agreement") < text.indexOf("Your scope"));
   const html = letterHtml(plainLook(), letter);

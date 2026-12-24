@@ -467,7 +467,7 @@ function onlyIf(part: Doc["parts"][number], doc: Pick<Doc, "parts">): Html {
 
 /** The sender reads over a document an assistant wrote for them, before it goes anywhere. */
 export function confirmSend(o: { input: Pick<Doc, "title" | "from" | "to" | "signers" | "currency" | "parts">; token: string; totalCents: number; priced: boolean }): Html {
-  const signer = { name: o.input.signers.map((one) => one.name).join(" and ") };
+  const signer = { name: inList(o.input.signers.map((one) => one.name)) };
   const asks = o.input.parts.filter((part) => part.kind !== "heading" && part.kind !== "text" && part.kind !== "notice").length;
   return html`<section class="card narrow">
     <h1>Send “${o.input.title}”?</h1>
@@ -528,7 +528,7 @@ export function tryIt(o: { text: string; email: string; problems?: Problem[]; er
 }
 
 export function confirmSent(o: { input: Pick<Doc, "title" | "signers">; link: string; mailed?: boolean; canRetry: boolean; pending: boolean }): Html {
-  const signer = { name: o.input.signers.map((one) => one.name).join(" and ") };
+  const signer = { name: inList(o.input.signers.map((one) => one.name)) };
   return html`<section class="card narrow">
     <h1>${o.mailed ? "Sent." : "Your agreement is ready."}</h1>
     ${notice(o.mailed ? "ok" : "info", o.mailed ? `We emailed the agreement link to ${signer.name}.` : `Share the link below with ${signer.name}. Email delivery is unconfirmed.`)}
@@ -987,7 +987,7 @@ function preview(doc: Doc, shown: ShownDoc, lead: Html = html``): Html {
   const cash = (amount: number) => money(amount, doc.currency);
   const asked = (text: string) => html`<p class="asked"><span class="badge">The client answers</span> ${text}</p>`;
   return html`<article class="paper preview">
-    ${docHeader(doc, `for ${doc.signers.map((signer) => signer.name).join(" and ")} to sign`, doc.expiresAt)}
+    ${docHeader(doc, `for ${inList(doc.signers.map((signer) => signer.name))} to sign`, doc.expiresAt)}
     ${lead}
     ${doc.parts.map((part) => html`${onlyIf(part, doc)}${previewPart(part)}`)}
     ${
@@ -1166,7 +1166,7 @@ export function draftForm(options: { fields: Fields; error?: string; revise?: Re
 function byLine(line: LogLine, draft: Pick<Doc, "signers">): string {
   const by = line.data.actor as RecordActor | undefined;
   if (!by) return "";
-  const words = byWords(by, { business: "You", signer: draft.signers.map((one) => one.name).join(" and ") || "The signer" });
+  const words = byWords(by, { business: "You", signer: inList(draft.signers.map((one) => one.name)) || "The signer" });
   return ` · by ${words.replace(/^You’s agent/, "your agent").replace(/^You, from a draft their AI wrote/, "you, from a draft your AI wrote").replace(/^You, through/, "you, through").replace(/^You$/, "you")}`;
 }
 
@@ -1304,10 +1304,10 @@ export function businessDoc(options: {
   const currencyMismatch = currency !== draft.currency;
   const { unbilledCents } = billingLimits(state, options.agreedTotal ?? options.signedTotal);
   const id = state.docId;
-  const signers = draft.signers.map((one) => one.name).join(" and ");
+  const signers = inList(draft.signers.map((one) => one.name));
   // Single-signer records keep the typed name only on the final log line.
-  const signedNames = lines.filter(line => (line.kind === "signature" || line.kind === "signed") && line.data.n === state.signed?.n)
-    .map(line => line.data.typedName).filter(name => typeof name === "string").join(" and ");
+  const signedNames = inList(lines.filter(line => (line.kind === "signature" || line.kind === "signed") && line.data.n === state.signed?.n)
+    .map(line => line.data.typedName).filter(name => typeof name === "string"));
   const hasOrder = draft.signers.some((one) => (one.order ?? 1) > 1);
   const { withdrawn } = state;
   const signedSoFar = (state.version?.signatures ?? []).map((one) => draft.signers.find((s) => s.id === one.signer)?.name ?? one.signer);
@@ -1398,11 +1398,11 @@ export function businessDoc(options: {
           <h2>Withdrawn</h2>
           <p>You withdrew this agreement ${when(withdrawn.at)}. The link no longer shows it and nobody can sign it.</p>
           ${withdrawn.note ? html`<blockquote>${paragraphs(withdrawn.note)}</blockquote>` : ""}
-          ${signedSoFar.length ? html`<p class="hint">${signedSoFar.join(" and ")} had signed. Not everyone did, so it was never completed.</p>` : ""}
+          ${signedSoFar.length ? html`<p class="hint">${inList(signedSoFar)} had signed. Not everyone did, so it was never completed.</p>` : ""}
         </section>` : html`<section class="card link-card" id="delivery">
           <h2>${draft.signers.length > 1 ? "The signers' link" : "The signer's link"}</h2>
           <div class="link-box"><input class="copy" readonly value="${options.link}" aria-label="Link for ${signers}" data-copy-text><button type="button" class="quiet small" data-copy-button>Copy</button></div>
-          ${state.status === "signed" ? html`<p class="hint">${signedNames ? `Signed by ${signedNames}.` : "Signed."} Anyone with this link can see the agreement and payment updates.</p>` : html`<p class="hint">Anyone with it can read and answer. ${draft.signers.map((one) => `${one.name} (${one.email})`).join(" and ")} ${draft.signers.length > 1 ? "must each review and sign" : "must review and sign"}.</p>`}
+          ${state.status === "signed" ? html`<p class="hint">${signedNames ? `Signed by ${signedNames}.` : "Signed."} Anyone with this link can see the agreement and payment updates.</p>` : html`<p class="hint">Anyone with it can read and answer. ${inList(draft.signers.map((one) => `${one.name} (${one.email})`))} ${draft.signers.length > 1 ? "must each review and sign" : "must review and sign"}.</p>`}
           ${
             hasOrder || draft.signers.length > 1
               ? html`<ul class="signer-route">${draft.signers.map((one) => {
@@ -1466,7 +1466,7 @@ export function businessDoc(options: {
             <summary>Withdraw agreement</summary>
             <form method="post" action="/business/d/${id}/withdraw">
               <input type="hidden" name="head" value="${state.head.hash}">
-              <p class="hint">The link stops showing the agreement and nobody can sign it.${signedSoFar.length ? ` ${signedSoFar.join(" and ")} already signed, but the agreement won’t be completed.` : ""} This can’t be undone.${options.mails ? ` ${draft.signers.length > 1 ? "Signers who were invited are" : `${signers} is`} emailed.` : ""}</p>
+              <p class="hint">The link stops showing the agreement and nobody can sign it.${signedSoFar.length ? ` ${inList(signedSoFar)} already signed, but the agreement won’t be completed.` : ""} This can’t be undone.${options.mails ? ` ${draft.signers.length > 1 ? "Signers who were invited are" : `${signers} is`} emailed.` : ""}</p>
               <label class="field"><span>Reason, shown to ${draft.signers.length > 1 ? "the signers" : signers} (optional)</span><input name="note" maxlength="500" value="${options.withdrawing?.note ?? ""}"></label>
               <button class="quiet">Withdraw agreement</button>
             </form>
@@ -2540,7 +2540,7 @@ export function signPage(options: {
                 <form method="post" action="/d/${id}/forget"><button class="link">Not ${known.name}? Forget this device</button></form>
               </div>`
           : preferredLater
-            ? html`<p>This link is for <strong>${preferredLater.name}</strong>. You can read the agreement now; once <strong>${ready.map((one) => one.name).join(" and ")}</strong> ${ready.length === 1 ? "finishes" : "finish"} signing, it will be your turn to sign right here.</p>
+            ? html`<p>This link is for <strong>${preferredLater.name}</strong>. You can read the agreement now; once <strong>${inList(ready.map((one) => one.name))}</strong> ${ready.length === 1 ? "finishes" : "finish"} signing, it will be your turn to sign right here.</p>
               <p class="hint"><a href="/d/${id}#sign">Are you ${ready.map((one) => one.name).join(" or ")}? Sign now</a></p>`
           : signer
             ? html`<p>${signer.name} · <strong>${to}</strong></p>
@@ -2634,7 +2634,7 @@ export function signedPage(options: { setup?: boolean; frozen: FrozenDoc; state:
     const cash = (cents: number) => money(cents, frozen.currency);
     const recorded = term.history.findLast(event => event.action === "notice");
     return html`<article class="paper signed-retainer">
-      ${docHeader(frozen, "signed", undefined, html`Signed by <strong>${by.join(" and ")}</strong> · ${localWhen(signed.at)}`)}
+      ${docHeader(frozen, "signed", undefined, html`Signed by <strong>${inList(by)}</strong> · ${localWhen(signed.at)}`)}
       <div class="completion">
         <a class="button" href="${pdf}?download=1">Download signed PDF</a>
       </div>
@@ -2666,7 +2666,7 @@ export function signedPage(options: { setup?: boolean; frozen: FrozenDoc; state:
   }
   return html`<article class="paper">
     ${docHeader(frozen, "")}
-    <p class="signed-line"><span class="tick" aria-hidden="true"></span><strong>${head}</strong>${by.length && !options.justSigned ? html` by ${by.join(" and ")}` : ""} <span class="at">${by.length && !options.justSigned ? "· " : ""}${localWhen(signed.at)}</span>${pay && !options.checkout && !lastTest ? html` <span class="pay-standing${pay.settled ? " settled" : ""}${pay.late ? " late" : ""}">· ${pay.says}</span>` : ""}${frozen.change ? html` <span class="at">· replaces version ${frozen.change.since}</span>` : ""} <a href="${pdf}?download=1">Download PDF</a></p>
+    <p class="signed-line"><span class="tick" aria-hidden="true"></span><strong>${head}</strong>${by.length && !options.justSigned ? html` by ${inList(by)}` : ""} <span class="at">${by.length && !options.justSigned ? "· " : ""}${localWhen(signed.at)}</span>${pay && !options.checkout && !lastTest ? html` <span class="pay-standing${pay.settled ? " settled" : ""}${pay.late ? " late" : ""}">· ${pay.says}</span>` : ""}${frozen.change ? html` <span class="at">· replaces version ${frozen.change.since}</span>` : ""} <a href="${pdf}?download=1">Download PDF</a></p>
     ${schedulePanel(state, frozen.signers)}
     ${options.checkout || lastTest ? html`<section id="checkout" aria-label="Test payments">
       ${lastTest ? html`<p class="stripe-confirmation hint" role="status">
