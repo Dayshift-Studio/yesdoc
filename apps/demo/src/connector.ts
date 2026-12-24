@@ -32,6 +32,7 @@ import { COMING_DAYS, comingRow, comingSays, comingUp, inDateOrder, type Coming 
 import { dayOf } from "./completed-email.ts";
 import { inList } from "./html.ts";
 import { remindable } from "./delivery.ts";
+import { PAY_WHEN } from "./pay-reminders.ts";
 import { REMIND_DAYS, REMIND_TIMES, remindersFit, remindersSaid, type Reminders } from "./reminders.ts";
 import { privateDocumentPages, DocCursorError, type DocIndex } from "./docs.ts";
 import type { Desk } from "./desk.ts";
@@ -80,6 +81,8 @@ export type ConnectorOptions = {
   answerAsk?: (docId: string, r: number, how: "reply" | "accept", note?: string, reviewedHead?: string) => Promise<{ did: "replied" | "revised" | "proposed"; mailed?: boolean }>;
   /** Emails the signers who are up next again. "too_soon": they were emailed within the last day. */
   remind?: (docId: string, rev: number) => Promise<{ who: string[]; mailed: boolean } | "too_soon" | "nobody">;
+  /** Payment reminders on a signed agreement. Without `save`, what turning them on would do. */
+  setPayReminders?: (docId: string, on: boolean, save?: boolean) => Promise<{ next?: string; who: string[]; title: string; currency: string; overdue: { text: string; cents: number; date: string }[] } | "unsigned" | "paid" | void>;
   /** Reminders YesDoc sends by itself, every so many days until it is signed. 0 turns them off. */
   setReminders?: (docId: string, every: number) => Promise<(Reminders & { who: string[] }) | "closed" | void>;
   /** What the money on a signed agreement needs, in a few words: overdue, owed back, or what is left. */
@@ -628,6 +631,24 @@ const TOOLS = [
         confirmed: { type: "boolean", enum: [true], description: "True only when the person asked for this." },
       },
       required: ["documentId", "everyDays", "confirmed"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    _meta: { ...DRAWN_DESK },
+  },
+  {
+    name: "set_payment_reminders",
+    title: "Remind the client when payments are due",
+    description:
+      `Turns payment reminders on or off for one signed agreement. YesDoc then emails its signers by itself ${PAY_WHEN}. It only knows about payments recorded on the agreement, so first call it without confirmed: it lists what looks overdue and changes nothing. Ask the person whether any of that was already paid, and record those with record_payment. Turn it on only on their word, with confirmed true. get_document shows where they stand in \`paymentReminders\`. For reminders to sign, use set_reminders.`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        documentId: { type: "string", description: "The signed agreement's id or link." },
+        on: { type: "boolean", description: "True turns them on, false turns them off." },
+        confirmed: { type: "boolean", description: "True only when the person asked for this, knowing who is emailed and what looks overdue." },
+      },
+      required: ["documentId", "on"],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
@@ -2293,6 +2314,34 @@ export function createConnector(options: ConnectorOptions) {
           line: `Every ${every} days until it’s signed, ${REMIND_TIMES} at most.`,
           facts: [{ label: "To", value: who }, { label: "Next", value: next }],
           act,
+        });
+      }
+      case "set_payment_reminders": {
+        const id = idOf(args.documentId);
+        await theirs(id, owner);
+        if (!options.setPayReminders) return refused("This install can't email reminders.");
+        if (typeof args.on !== "boolean") return refused("Nothing changed. Say on: true or on: false.");
+        const act = { label: "Open the agreement", url: pageOf(id) };
+        const sure = args.confirmed === true;
+        if (!args.on && !sure) return refused("Nothing changed. Get the person's word to turn payment reminders off, then confirm.");
+        const set = await options.setPayReminders(id, args.on, sure);
+        if (set === "unsigned") return refused("Nothing changed. Payment reminders start once the agreement is signed. set_reminders reminds people to sign.", { code: "unsigned" });
+        if (set === "paid") return refused("Nothing changed. Nothing is left to pay on this agreement.", { code: "paid" });
+        if (!set) {
+          const { title } = await named(id);
+          return drawn(said("Payment reminders are off for this agreement.", { documentId: id, paymentReminders: { on: false } }), { kind: "done", stage: "Payment reminders off", tone: "off", title, act });
+        }
+        const who = inList(set.who), next = set.next && dayOf(`${set.next}T00:00:00Z`);
+        const late = set.overdue.map((one) => `${one.text}, ${money(one.cents, set.currency)}, due ${dayOf(`${one.date}T00:00:00Z`)}`);
+        const unpaid = late.length ? ` Not recorded as paid: ${late.join("; ")}.` : "";
+        const data = { documentId: id, paymentReminders: { on: sure, ...(set.next ? { next: set.next } : {}) }, who: set.who, overdue: set.overdue };
+        return drawn(said(sure
+          ? `Payment reminders are on. ${who} is emailed ${PAY_WHEN}. ${next ? `Next on ${next}.` : "Nothing has a due date yet, so none goes until something does."}${unpaid}`
+          : `Not on yet. ${who} would be emailed ${PAY_WHEN}${next ? `, first on ${next}` : ""}.${unpaid ? `${unpaid} Ask whether any of that was paid and record it first.` : ""} Get the person's yes, then call again with confirmed: true.`, data), {
+          kind: "done", stage: sure ? "Payment reminders on" : "Payment reminders", tone: sure ? "good" : "off", title: set.title,
+          line: PAY_WHEN[0]!.toUpperCase() + PAY_WHEN.slice(1) + ".",
+          facts: [{ label: "To", value: who }, { label: sure ? "Next" : "First", value: next ?? "When something has a due date" }, ...(late.length ? [{ label: "Not recorded as paid", value: late.join("; ") }] : [])],
+          act: sure ? act : { label: "Turn them on", say: `Yes, turn on payment reminders for “${set.title}”.`, about: `YesDoc agreement ${id}. The person confirmed set_payment_reminders.` },
         });
       }
       case "withdraw_document": {

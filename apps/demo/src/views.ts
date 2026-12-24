@@ -12,6 +12,7 @@ import type { Proposal } from "./proposals.ts";
 import { html, paragraphs, when, type Html, inList } from "./html.ts";
 import type { AgentMark } from "./desk.ts";
 import { dayOf } from "./completed-email.ts";
+import { PAY_WHEN } from "./pay-reminders.ts";
 import type { Reminders } from "./reminders.ts";
 import { clausesOf, type Clause } from "./clauses.ts";
 import { agentMark } from "./marks.ts";
@@ -1288,6 +1289,8 @@ export function businessDoc(options: {
   mails: boolean;
   failed?: string[];
   reminders?: Reminders;
+  /** Payment reminders, while the signed agreement has something left to pay. */
+  payReminders?: { on: boolean; next?: string; failed?: boolean };
   /** The withdraw form was sent back: what they had typed. */
   withdrawing?: { note: string };
   /** What the signer asked to change. */
@@ -1462,6 +1465,14 @@ export function businessDoc(options: {
                   html`<option value="${days}" ${days === (options.reminders?.every ?? 0) ? html`selected` : ""}>${days === 7 ? "Every week" : days ? `Every ${days} days` : "Never"}</option>`)}</select>
                 <button class="quiet small">Save</button>
                 ${options.reminders ? html`<p class="hint">Next ${dayOf(options.reminders.dueAt)}, until it’s signed. ${options.reminders.left} left.</p>` : ""}
+              </form>` : ""}
+          ${options.payReminders ? html`<form class="remind-every" id="payment-reminders" method="post" action="/business/d/${id}/payment-reminders">
+                <span>${options.payReminders.on ? "Payment reminders are on" : "Remind about payments"}</span>
+                <button name="on" value="${options.payReminders.on ? "0" : "1"}" class="quiet small">Turn ${options.payReminders.on ? "off" : "on"}</button>
+                <p class="hint">${options.payReminders.on
+                  ? options.payReminders.next ? `Next ${dayOf(`${options.payReminders.next}T00:00:00Z`)}, unless you record the payment first.` : "Nothing with a due date is waiting."
+                  : `Emails ${signers} ${PAY_WHEN}. Record payments here so nobody is reminded about one you have.`}</p>
+                ${options.payReminders.on && options.payReminders.failed ? html`<p class="notice error">The last payment reminder couldn’t be confirmed. Check with ${signers} directly.</p>` : ""}
               </form>` : ""}
           ${options.mails ? html`<p class="hint"><a href="/support#privacy-help">Sent to the wrong person?</a></p>` : ""}
           ${state.signed ? "" : html`<details class="withdraw" ${options.withdrawing ? html`open` : ""}>

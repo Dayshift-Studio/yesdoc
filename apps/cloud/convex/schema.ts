@@ -65,6 +65,10 @@ export default defineSchema({
     .index("by_remind", ["remindAt"])
     .index("by_created", ["createdAt"])
     .index("by_owner", ["owner", "createdAt"]),
+  /** Payment reminders the sender turned on for a signed agreement: `row` is JSON, `dueAt` when a run next reads it. */
+  hostPayReminders: defineTable({ docId: v.string(), dueAt: v.string(), row: v.string() })
+    .index("by_doc", ["docId"])
+    .index("by_due", ["dueAt"]),
   hostAccounts: defineTable({ id: v.string(), email: v.string(), createdAt: v.string(), mergedInto: v.optional(v.string()) })
     .index("by_created", ["createdAt"])
     .index("by_account", ["id"])

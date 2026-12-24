@@ -468,6 +468,52 @@ export const settleReminders = mutation({
   },
 });
 
+export const getPayReminders = query({
+  args: { key: v.string(), docId: v.string() },
+  handler: async (ctx, { key, docId }) => {
+    guard(key);
+    return (await ctx.db.query("hostPayReminders").withIndex("by_doc", q => q.eq("docId", docId)).unique())?.row ?? null;
+  },
+});
+
+export const setPayReminders = mutation({
+  args: { key: v.string(), docId: v.string(), next: v.optional(v.object({ dueAt: v.string(), row: v.string() })) },
+  handler: async (ctx, { key, docId, next }) => {
+    guard(key);
+    const kept = await ctx.db.query("hostPayReminders").withIndex("by_doc", q => q.eq("docId", docId)).unique();
+    if (kept && next) await ctx.db.patch(kept._id, next);
+    else if (kept) await ctx.db.delete(kept._id);
+    else if (next) await ctx.db.insert("hostPayReminders", { docId, ...next });
+    return null;
+  },
+});
+
+export const claimPayReminders = mutation({
+  args: { key: v.string(), at: v.string(), until: v.string(), limit: v.number() },
+  handler: async (ctx, { key, at, until, limit }) => {
+    guard(key);
+    const due = await ctx.db.query("hostPayReminders").withIndex("by_due", q => q.lte("dueAt", at)).take(Math.min(limit, 100));
+    return Promise.all(due.map(async kept => {
+      const row = JSON.stringify({ ...JSON.parse(kept.row), dueAt: until });
+      await ctx.db.patch(kept._id, { dueAt: until, row });
+      return { docId: kept.docId, row };
+    }));
+  },
+});
+
+export const settlePayReminders = mutation({
+  args: { key: v.string(), docId: v.string(), claimed: v.string(), next: v.optional(v.object({ dueAt: v.string(), row: v.string() })) },
+  handler: async (ctx, { key, docId, claimed, next }) => {
+    guard(key);
+    const kept = await ctx.db.query("hostPayReminders").withIndex("by_doc", q => q.eq("docId", docId)).unique();
+    // Turned off or changed since the run took it: that choice stands.
+    if (kept?.row !== claimed) return false;
+    if (next) await ctx.db.patch(kept._id, next);
+    else await ctx.db.delete(kept._id);
+    return true;
+  },
+});
+
 export const listDocs = query({
   args: { key: v.string(), limit: v.number(), owner: v.optional(v.string()) },
   handler: async (ctx, { key, limit, owner }) => {
