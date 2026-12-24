@@ -39,7 +39,9 @@ test("the privacy notice distinguishes the shared agreement, private notes and p
   }
   assert.doesNotMatch(notice, /private link only you hold|does not train on these requests/);
   assert.match(notice, /unanswered questions/);
-  assert.match(notice, /quick answer/);
+  assert.match(notice, /chat link includes the agreement link, a short excerpt and your question/);
+  assert.match(notice, /choose Copy, the same details go to your clipboard/);
+  assert.match(notice, /The sender does not see these questions/);
   assert.match(notice, /signed PDF and the live link/);
   for (const page of [notice, termsPage(facts, {})]) {
     assert.ok(page.includes("December 12, 2026") && page.includes("2026-12-12"));

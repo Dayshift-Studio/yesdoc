@@ -20,8 +20,8 @@
 //   for something or acts on the term. The desk keeps only which agreement and
 //   when; what happened is read from the agreement each time.
 //
-//   A web page can't wake an agent. A question waits on the desk until the
-//   agent next checks it, and the page says whose turn it is.
+//   A web page can't wake an agent. So the page opens the person's AI with the
+//   question written out, and keeps it here for the agent to answer onto the page.
 
 import { createHmac, randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -31,7 +31,8 @@ import { unhide } from "@yesdoc/schema";
 
 import { isGuest, normalEmail, type Accounts } from "./accounts.ts";
 import { inTurns } from "./in-turns.ts";
-import { anchorsOf, wordsAt, type ReaderNotesApi } from "./notes.ts";
+import { clauseAt, wordsAbout } from "./clauses.ts";
+import { anchorsOf, type ReaderNotesApi } from "./notes.ts";
 import type { ToolResult } from "./rpc.ts";
 
 /** A question the person asked their agent from an agreement's page. */
@@ -44,8 +45,6 @@ export type DeskAsk = {
   text: string;
   askedAt: string;
   answer?: { text: string; by?: string; at: string };
-  /** YesDoc's quick answer from the agreement's own words, given at once. */
-  quick?: { text: string; quote?: string };
 };
 
 export interface AgentDesk {
@@ -169,7 +168,7 @@ export function nameOf(name: string | undefined): string {
 }
 
 /** The agent a person connected, as the page shows it. */
-export type DeskAgent = { name: string; mark: AgentMark; checkedAt?: string };
+export type DeskAgent = { name: string; mark: AgentMark; checkedAt?: string; /** Every kind connected, once each: any of them can be the one that answers. */ marks: AgentMark[] };
 
 export type DeskOptions = {
   store: AgentDesk;
@@ -190,7 +189,7 @@ const said = (text: string, structured?: Record<string, unknown>): ToolResult =>
 const refused = (text: string, structured?: Record<string, unknown>): ToolResult => ({ ...said(text, structured), isError: true });
 
 export const DESK_INSTRUCTIONS =
-  "Call inbox for what clients did and what your person was sent. sentByYourPerson lists agreements they sent where the client gave notice, asked to renew or end early, or asked for a change. Tell your person what happened and when, and what still waits on them (waiting: true). Call get_document for the details, what it does to payments and the review link. Only your person can approve or decline. Agreements sent TO your person come here too, with the questions your person asked you from an agreement's page. Listing the inbox does not require opening agreements or saving anything. Use read_agreement to review a selected link. Only save notes or reply when requested, including in a routine the reader has set up. Use answer_question for a requested answer: one to three plain sentences, about the part it names, for your person (what it means for them, what to check). YesDoc may already have said what the agreement's words say (yesdocAlreadySaid); add what that leaves out rather than repeat it. Never say anything is agreed: only the agreement's own words bind. Your answers appear under Private questions on the agreement page. Notes appear beside the relevant parts. When your person first connects, offer a routine if your app can schedule one: each morning, check the YesDoc inbox, tell them what clients did on agreements they sent, and leave notes on anything new they were sent. On a routine, only report what is new since the last run and what still waits.";
+  "Call inbox for what clients did and what your person was sent. sentByYourPerson lists agreements they sent where the client gave notice, asked to renew or end early, or asked for a change. Tell your person what happened and when, and what still waits on them (waiting: true). Call get_document for the details, what it does to payments and the review link. Only your person can approve or decline. Agreements sent TO your person come here too, with the questions your person asked you from an agreement's page. Listing the inbox does not require opening agreements or saving anything. Use read_agreement to review a selected link. Only save notes or reply when requested, including in a routine the reader has set up. Use answer_question for a requested answer: one to three plain sentences, about the part it names, for your person (what it means for them, what to check). When your person brings a question here from the page, answer it in the chat, then use answer_question only if the agreement, clause and question match a pending question in inbox. If there is no clear match, just answer in chat. Never say anything is agreed: only the agreement's own words bind. Your answers appear beside the clause they are about on the agreement page, for your person only. Notes appear beside the relevant parts. When your person first connects, offer a routine if your app can schedule one: each morning, check the YesDoc inbox, tell them what clients did on agreements they sent, and leave notes on anything new they were sent. On a routine, only report what is new since the last run and what still waits.";
 
 export function createDesk(options: DeskOptions) {
   const { store, service, notes } = options;
@@ -213,12 +212,14 @@ export function createDesk(options: DeskOptions) {
   /** The agent this account connected, if any, and when it last checked. */
   async function agentOf(account: string, email: string): Promise<DeskAgent | undefined> {
     const grants = await options.grants?.(account);
-    if (grants && grants.length > 1) return { name: "AI", mark: "other" };
+    const marks = [...new Set((grants ?? []).map((one) => markOf(one.clientName)))];
+    // The same AI connected twice (its chat and its desktop app, say) is still that AI.
+    if (new Set((grants ?? []).map((one) => nameOf(one.clientName))).size > 1) return { name: "AI", mark: "other", marks };
     const grant = grants?.[0];
     const seen = await store.lastChecked(email);
     if (!grant) return undefined;
     const current = seen && seen.at >= grant.since && nameOf(seen.by) === nameOf(grant.clientName);
-    return { name: nameOf(grant.clientName), mark: markOf(grant.clientName), ...(current ? { checkedAt: seen.at } : {}) };
+    return { name: nameOf(grant.clientName), mark: markOf(grant.clientName), marks, ...(current ? { checkedAt: seen.at } : {}) };
   }
 
   /** Who is looking at an agreement's page: its signer, signed in, with or without an agent. */
@@ -230,7 +231,7 @@ export function createDesk(options: DeskOptions) {
   }
 
   /** The person asks their agent about a part, or the agreement as a whole. */
-  async function ask(account: string | undefined, docId: string, at: string | undefined, text: string, quick?: (doc: Doc, q: string, at?: string) => Promise<DeskAsk["quick"]>): Promise<{ ok: true; id: string } | { problem: string }> {
+  async function ask(account: string | undefined, docId: string, at: string | undefined, text: string): Promise<{ ok: true; id: string } | { problem: string }> {
     const email = await emailOf(account);
     const { doc } = await service.doc(docId);
     if (!email || !signerOf(doc, email)) return { problem: "Only the person this was sent to can ask their AI about it here." };
@@ -243,8 +244,7 @@ export function createDesk(options: DeskOptions) {
     const when = now();
     if ((await store.asks(email)).filter((one) => one.askedAt > new Date(when.getTime() - 3_600_000).toISOString()).length >= ASKS_PER_HOUR)
       return { problem: "That's a lot of questions in an hour. Try again a little later." };
-    const instant = quick ? await quick(doc, q, about) : undefined;
-    const kept = await store.ask({ id, email, docId, ...(about ? { at: about } : {}), text: q, askedAt: when.toISOString(), ...(instant ? { quick: instant } : {}) }, { since: new Date(when.getTime() - 3_600_000).toISOString(), most: ASKS_PER_HOUR });
+    const kept = await store.ask({ id, email, docId, ...(about ? { at: about } : {}), text: q, askedAt: when.toISOString() }, { since: new Date(when.getTime() - 3_600_000).toISOString(), most: ASKS_PER_HOUR });
     return kept ? { ok: true, id } : { problem: "That's a lot of questions in an hour. Try again a little later." };
   }
 
@@ -261,7 +261,7 @@ export function createDesk(options: DeskOptions) {
     {
       name: "answer_question",
       title: "Answer your person's question",
-      description: `Answers a question your person asked you from an agreement's page (from inbox). One to three plain sentences, up to ${MAX_ANSWER} characters, about the part it names. It appears under Private questions on the agreement page. Read the agreement first if you haven't. You are not their lawyer: where real money or rights are at stake, say a professional should look.`,
+      description: `Answers a question your person asked you from an agreement's page (from inbox). One to three plain sentences, up to ${MAX_ANSWER} characters, about the part it names. It appears beside that clause on the agreement page, for your person only. Read the agreement first if you haven't. You are not their lawyer: where real money or rights are at stake, say a professional should look.`,
       inputSchema: {
         type: "object",
         properties: { id: { type: "string", description: "The question's id, from inbox." }, answer: { type: "string", description: "Plain text." } },
@@ -367,7 +367,7 @@ export function createDesk(options: DeskOptions) {
       try {
         const { doc, state } = await service.doc(ask.docId);
         if (state.withdrawn) continue;
-        questions.push({ id: ask.id, agreement: doc.title, link: notes.linkOf(ask.docId, personKey(email, ask.docId)), about: ask.at ? { id: ask.at, says: wordsAt(doc, ask.at).slice(0, 400) } : "the agreement as a whole", question: ask.text, askedAt: ask.askedAt, ...(ask.quick ? { yesdocAlreadySaid: ask.quick.text } : {}) });
+        questions.push({ id: ask.id, agreement: doc.title, link: notes.linkOf(ask.docId, personKey(email, ask.docId)), about: ask.at ? { id: ask.at, label: clauseAt(doc, ask.at)?.label, says: wordsAbout(doc, ask.at).slice(0, 1200) } : "the agreement as a whole", question: ask.text, askedAt: ask.askedAt });
       } catch (problem) {
         if (!(problem instanceof YesdocError)) throw problem;
       }
