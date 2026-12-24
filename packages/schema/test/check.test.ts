@@ -78,6 +78,8 @@ const refusedByBoth: [string, (doc: any) => void, RegExp][] = [
   ["a date in words", (d) => (d.date = "Dec 1"), /YYYY-MM-DD/],
   ["a lowercase currency", (d) => (d.currency = "cad"), /three capital letters/],
   ["tax as a percent", (d) => (d.tax.bps = 5.5), /500 for 5%/],
+  ["a finer tax rate in one number", (d) => (d.tax.bps = 1497.5), /"bps": 1497 with "bpsHundredths": 50/],
+  ["too fine a tax rate", (d) => (d.tax.bpsHundredths = 100), /from 0 to 99/],
   ["no signers", (d) => (d.signers = []), /1 to 20 people/],
   ["a signer without an address", (d) => (d.signers[0].email = "sam"), /email address/],
   ["no parts", (d) => (d.parts = []), /1 to 200 parts/],

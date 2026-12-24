@@ -1,6 +1,6 @@
 // Revision pricing belongs here. A receipt is a fact, even when the price
 // changes. Only amounts enter the signed schedule, never private receipt data.
-import { addMonths, byMonth, settleSchedule, settleTerm, type Answers, type Doc, type Monthly, type SchedulePart, type SettledStep, type Step } from "@yesdoc/schema";
+import { addMonths, byMonth, settleSchedule, settleTerm, taxOn, type Answers, type Doc, type Monthly, type SchedulePart, type SettledStep, type Step } from "@yesdoc/schema";
 import { linesFor, type Draft } from "./model.ts";
 import type { StepPayment } from "./obligations.ts";
 
@@ -15,7 +15,7 @@ const termOf = (doc: Doc) => doc.parts.find((part) => part.kind === "term");
 function monthlyOf(step: Step, doc: Doc, answers: Answers): Monthly & { taxCents: number; onceCents: number; months: number } {
   const months = termOf(doc)?.months ?? 1;
   const items = doc.parts.flatMap((part) => (part.kind === "lines" ? part.items : []));
-  const tax = (net: number) => Math.floor((net * (doc.tax?.bps ?? 0) + 5000) / 10000);
+  const tax = (net: number) => taxOn(net, doc.tax);
   if (!items.length) return { cents: step.cents ?? 0, termCents: (step.cents ?? 0) * months, taxCents: 0, onceCents: 0, months };
   const { kept } = linesFor({ items } as Draft, { on: answers.on, choice: answers.group, qty: answers.qty });
   const net = (lines: typeof kept) => lines.reduce((sum, line) => sum + line.cents, 0);

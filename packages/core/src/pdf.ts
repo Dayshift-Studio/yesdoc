@@ -8,7 +8,7 @@ import { LineCapStyle, PDFDocument, type ColorTypes, type PDFFont, type PDFPage,
 import { sameSignerName } from "./codes.ts";
 import { money } from "./model.ts";
 import type { FrozenDoc } from "./parts.ts";
-import { refundSays, type Party } from "@yesdoc/schema";
+import { rateSays, refundSays, type Party } from "@yesdoc/schema";
 import type { PdfLook } from "./brand.ts";
 import { INSTRUMENT, INSTRUMENT_SEMIBOLD, NEWSREADER_TEXT, NEWSREADER_TITLE } from "./pdf-fonts.ts";
 
@@ -332,7 +332,7 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string,
         if (part === lastLines) {
           sum("Subtotal", frozen.subtotalCents);
           if (frozen.taxBps > 0 || frozen.taxLabel)
-            sum(`${frozen.taxLabel ?? "Tax"} (${(frozen.taxBps / 100).toFixed(2).replace(/\.?0+$/, "")}%)${frozen.taxNumber ? `, no. ${frozen.taxNumber}` : ""}`, frozen.taxCents);
+            sum(`${frozen.taxLabel ?? "Tax"} (${rateSays({ bps: frozen.taxBps, bpsHundredths: frozen.taxBpsHundredths })})${frozen.taxNumber ? `, no. ${frozen.taxNumber}` : ""}`, frozen.taxCents);
           sum("Total", frozen.totalCents, true);
         }
         pen.y -= 6;
@@ -717,7 +717,7 @@ export type StatementFacts = {
    * now paid on it, how the money came and who vouches for it. */
   step?: { text: string; cents: number; paidCents: number; method: string; paidOn: string; reference?: string; heldBy?: string; source: "recorded" | "stripe" };
   /** Tax included in this transaction. Missing cents means no reliable split. */
-  tax?: { label: string; bps: number; cents?: number; number?: string };
+  tax?: { label: string; bps: number; bpsHundredths?: number; cents?: number; number?: string };
   includesTrust?: boolean;
   /** Direct scheduled payments, net of refunds, excluding any invoice payments. */
   netStepCents?: number;
@@ -758,8 +758,8 @@ export async function drawStatement(facts: StatementFacts): Promise<PDFDocument>
     text(pen, label, { size: bold ? 12 : 10, bold, width: 320, gap: 3 });
   };
   if (facts.tax) {
-    const { label, bps, cents, number: registration } = facts.tax;
-    const rate = `${label} (${bps / 100}%)`;
+    const { label, cents, number: registration } = facts.tax;
+    const rate = `${label} (${rateSays(facts.tax)})`;
     if (cents !== undefined) {
       row(facts.step ? "Share before tax" : "Before tax", cash(facts.amountCents - cents));
       row(facts.step ? `${rate} share of signed price` : `${rate} included in this ${facts.kind === "invoice" ? "invoice" : "payment"}`, cash(cents));

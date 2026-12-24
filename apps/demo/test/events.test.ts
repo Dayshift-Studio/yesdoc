@@ -53,7 +53,8 @@ const refusal = async (promise: Promise<unknown>) => {
 };
 
 test("each event says what it carries, and only what a client did is carried", () => {
-  assert.deepEqual(EVENTS.map((one) => one.name), ["client.term", "client.request"]);
+  assert.deepEqual(EVENTS.map((one) => one.name), ["client.signed", "client.term", "client.request"]);
+  assert.equal(kindCarrying("agreement.signed"), "client.signed");
   for (const event of ["notice.given", "renewal.requested", "early_end.approved"]) assert.equal(kindCarrying(event), "client.term");
   for (const event of ["question.received", "change.requested", "request.withdrawn"]) assert.equal(kindCarrying(event), "client.request");
   for (const event of ["agreement.revised", "change.proposed", "payment.recorded"]) assert.equal(kindCarrying(event), undefined);

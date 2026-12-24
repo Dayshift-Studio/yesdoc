@@ -4,6 +4,7 @@
 import type { Doc, Item, Part } from "./types.ts";
 import { stepSays } from "./schedule.ts";
 import { ladderSays, termSays } from "./terms.ts";
+import { rateSays } from "./tax.ts";
 import { whenSays } from "./when.ts";
 import { zoneSays } from "./zones.ts";
 
@@ -34,7 +35,6 @@ const sorted = (value: unknown): unknown =>
       ? Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, v]) => [k, sorted(v)]))
       : value;
 const same = (a: unknown, b: unknown) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
-const percent = (bps: number) => `${(bps / 100).toFixed(2).replace(/\.?0+$/, "")}%`;
 
 function priced(item: Item, currency: string) {
   const each = money(item.unitCents, currency);
@@ -165,7 +165,7 @@ export function changes(before: Doc, after: Doc): Change[] {
   if (before.currency !== after.currency) top("currency", `Prices are now in ${after.currency}, were in ${before.currency}.`);
   if (!same(before.tax, after.tax)) {
     const name = after.tax?.label ?? before.tax?.label ?? "Tax";
-    top("tax", after.tax ? `${name} is now ${percent(after.tax.bps)}${before.tax ? `, was ${percent(before.tax.bps)}` : ""}.` : `${name} is no longer added.`);
+    top("tax", after.tax ? `${name} is now ${rateSays(after.tax)}${before.tax ? `, was ${rateSays(before.tax)}` : ""}.` : `${name} is no longer added.`);
   }
   if (!same(before.signers, after.signers)) top("signers", "Who signs changed.");
   if (!same(before.cc ?? [], after.cc ?? [])) top("cc", "Who receives a copy changed.");

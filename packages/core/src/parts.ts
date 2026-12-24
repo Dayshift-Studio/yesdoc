@@ -2,7 +2,7 @@
 // proposal in `model.ts` is one arrangement of parts: `draftToDoc` turns it
 // into them, and `freezeDoc` works out the same totals `freeze` does.
 
-import { check, checkAnswers, hidden, unhide, settleLadder, settleTerm, type Answers, type CopyRecipient, type SettledRung, type SettledStep, type SettledTerm, type Doc, type Form, type Part, type Problem } from "@yesdoc/schema";
+import { check, checkAnswers, hidden, unhide, settleLadder, settleTerm, taxOn, type Answers, type CopyRecipient, type SettledRung, type SettledStep, type SettledTerm, type Doc, type Form, type Part, type Problem } from "@yesdoc/schema";
 
 import type { StepPayment } from "./obligations.ts";
 import { paymentSchedule } from "./payment-schedule.ts";
@@ -10,7 +10,7 @@ import { fingerprint } from "./canonical.ts";
 import { linesFor, PickError, type Draft, type FrozenLine, type Party, type Picks, type Signer } from "./model.ts";
 
 export type { Answers, Change, CopyRecipient, Doc, Form, Part, Problem } from "@yesdoc/schema";
-export { changes, check, dayIn, hidden, settleSchedule, stepSays, whenSays, zoneSays } from "@yesdoc/schema";
+export { changes, check, dayIn, hidden, settleSchedule, stepSays, whenSays, rateSays, zoneSays } from "@yesdoc/schema";
 export type { SettledRung, SettledStep, SettledTerm } from "@yesdoc/schema";
 export { ladderSays, refundSays, settleLadder, settleTerm, termSays } from "@yesdoc/schema";
 export type { When } from "@yesdoc/schema";
@@ -43,6 +43,8 @@ export type FrozenDoc = {
   parts: FrozenPart[];
   subtotalCents: number;
   taxBps: number;
+  /** Added to taxBps for a finer rate, such as 14.975%. */
+  taxBpsHundredths?: number;
   taxLabel?: string;
   /** The sender's tax registration number (a GST/HST number), when given. */
   taxNumber?: string;
@@ -106,7 +108,7 @@ export function draftToDoc(draft: Draft): Doc {
     to: draft.to,
     date: draft.date,
     currency: draft.currency,
-    tax: { bps: draft.taxBps, ...(draft.taxLabel ? { label: draft.taxLabel } : {}), ...(draft.taxNumber ? { number: draft.taxNumber } : {}) },
+    tax: { bps: draft.taxBps, ...(draft.taxBpsHundredths ? { bpsHundredths: draft.taxBpsHundredths } : {}), ...(draft.taxLabel ? { label: draft.taxLabel } : {}), ...(draft.taxNumber ? { number: draft.taxNumber } : {}) },
     parts,
     signers: draft.signers,
   };
@@ -144,9 +146,7 @@ function settle(doc: Doc, answers: Answers, n: number, payments: readonly StepPa
   const leftById = new Map(left.map((line) => [line.id, line]));
 
   const subtotalCents = kept.reduce((sum, line) => sum + line.cents, 0);
-  const taxBps = doc.tax?.bps ?? 0;
-  // Rounded half up to the cent.
-  const taxCents = Math.floor((subtotalCents * taxBps + 5000) / 10000);
+  const taxCents = taxOn(subtotalCents, doc.tax);
   const totalCents = subtotalCents + taxCents;
 
   const away = hidden(doc, answers);
@@ -205,7 +205,8 @@ function settle(doc: Doc, answers: Answers, n: number, payments: readonly StepPa
     currency: doc.currency,
     parts,
     subtotalCents,
-    taxBps,
+    taxBps: doc.tax?.bps ?? 0,
+    ...(doc.tax?.bpsHundredths ? { taxBpsHundredths: doc.tax.bpsHundredths } : {}),
     taxLabel: doc.tax?.label,
     ...(doc.tax?.number ? { taxNumber: doc.tax.number } : {}),
     taxCents,
@@ -255,6 +256,7 @@ export function freezeDoc(doc: Doc, answers: Answers, n: number, change?: Change
   // Complete answers leave no choice open and no acknowledgement unticked.
   // A part that isn't shown for these answers isn't part of what is signed.
   const shown = settle(doc, answers, n, payments.slice(0, change?.stepPaymentCount));
+  if (shown.totalCents < 0) throw new PickError("These choices come to less than zero, so there is nothing to sign. Choose different options, or ask the sender to fix the prices.");
   const frozen = { ...shown, parts: shown.parts.filter((part) => !part.hidden), ...(change ? { change } : {}) } as FrozenDoc;
   return { frozen, fingerprint: fingerprint(frozen) };
 }

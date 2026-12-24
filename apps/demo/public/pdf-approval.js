@@ -1,6 +1,6 @@
 // An optional second use for an uploaded PDF. Keep all edits in this editor
 // until the sender requests a proposal. The original never becomes a bill.
-import { invoicePrices } from "./pdf-prices.js";
+import { invoicePrices, rateOf, taxOn } from "./pdf-prices.js";
 
 const amount = cents => (cents / 100).toFixed(2);
 function hundredths(value) {
@@ -38,7 +38,7 @@ export function approvalEditor(el, items, view, contact) {
   currency.value = prices?.currency ?? "";
   const settings = el("div", "fe-approval-pair");
   const taxName = field(settings, "Tax name", prices?.tax?.label || "Tax");
-  const rate = field(settings, "Tax (%)", prices?.tax ? amount(prices.tax.bps) : "0", "decimal");
+  const rate = field(settings, "Tax (%)", prices?.tax ? String((prices.tax.bps * 100 + (prices.tax.bpsHundredths || 0)) / 10000) : "0", "decimal");
   const total = el("strong", "fe-native-total");
   total.setAttribute("role", "status");
   const totals = el("div", "fe-native-totals");
@@ -111,12 +111,14 @@ export function approvalEditor(el, items, view, contact) {
       lines.push({ text, qty, unitCents });
       subtotal += qty * unitCents;
     }
-    const bps = hundredths(rate.value || "0");
-    if (!Number.isSafeInteger(bps) || bps > 10000 || (bps && !taxName.value.trim())) throw new Error("Check the tax name and rate.");
-    if (!Number.isSafeInteger(subtotal) || !Number.isSafeInteger(subtotal * bps + 5000)) throw new Error("Check the amounts on the invoice.");
-    const totalCents = subtotal + Math.floor((subtotal * bps + 5000) / 10000);
+    const percent = /^(\d{1,3})(?:\.(\d{1,4}))?$/.exec((rate.value || "0").trim());
+    const tax = percent && rateOf(percent[1], percent[2]);
+    const taxed = Boolean(tax && (tax.bps || tax.bpsHundredths));
+    if (!tax || tax.bps * 100 + (tax.bpsHundredths || 0) > 1000000 || (taxed && !taxName.value.trim())) throw new Error("Check the tax name and rate.");
+    if (!Number.isSafeInteger(subtotal) || !Number.isSafeInteger(subtotal * (tax.bps + 1) + 5000)) throw new Error("Check the amounts on the invoice.");
+    const totalCents = subtotal + taxOn(subtotal, tax);
     return {
-      pricing: { items: lines, currency: currency.value, totalCents, ...(bps ? { tax: { label: taxName.value.trim(), bps } } : {}) },
+      pricing: { items: lines, currency: currency.value, totalCents, ...(taxed ? { tax: { label: taxName.value.trim(), ...tax } } : {}) },
       terms: terms.value.trim(), client: client.value.trim(), usePdfBrand: checkbox.checked,
     };
   }

@@ -24,7 +24,7 @@ export async function saveProfile(store: Store, owner: string, form: URLSearchPa
   const defaults = { business: get("business"), tax: get("tax"), tax_label: get("tax_label"), tax_number: get("tax_number") };
   const clear = get("clear") === "1";
   if (!clear && (!defaults.business || defaults.business.length > 120 || !defaults.tax_label || defaults.tax_label.length > 32 ||
-      !/^\d{1,2}(?:\.\d{1,2})?$/.test(defaults.tax) || !defaults.tax_number || defaults.tax_number.length > 40 ||
+      !/^\d{1,2}(?:\.\d{1,4})?$/.test(defaults.tax) || !defaults.tax_number || defaults.tax_number.length > 40 ||
       Object.values(defaults).some(s => /[\u0000-\u001f\u007f]/.test(s)))) {
     return { status: 400, error: "Enter your business name, tax name, percentage (such as 5 or 9.75) and registration number.", values: defaults };
   }
@@ -94,7 +94,7 @@ export function booksPage(profile: Profile, now: Date, message?: string, error?:
         <label class="field"><span>Business name</span><input required name="business" autocomplete="organization" maxlength="120" value="${values?.business ?? ""}"></label>
         <div class="grid">
           <label class="field"><span>Tax name</span><input required name="tax_label" maxlength="32" placeholder="GST" value="${values?.tax_label ?? ""}"></label>
-          <label class="field"><span>Rate (%)</span><input required name="tax" maxlength="5" inputmode="decimal" placeholder="5" value="${values?.tax ?? ""}"></label>
+          <label class="field"><span>Rate (%)</span><input required name="tax" maxlength="7" inputmode="decimal" placeholder="5" value="${values?.tax ?? ""}"></label>
         </div>
         <label class="field"><span>Registration number</span><input required name="tax_number" maxlength="40" value="${values?.tax_number ?? ""}"></label>
         <p class="hint">Only new quotes use these defaults. Existing agreements, receipts and uploaded PDFs stay as they are.</p>

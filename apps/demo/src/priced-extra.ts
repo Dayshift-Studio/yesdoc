@@ -53,7 +53,7 @@ export function extraPage(doc: Doc, state: DocState, signed: FrozenDoc, fields?:
         <dl class="extra-totals">
           <div><dt>Signed total</dt><dd>${cash(signed.totalCents)}</dd></div>
           <div><dt>Extra work</dt><dd>+ ${cash(result.price)}</dd></div>
-          ${signed.taxBps ? html`<div><dt>${signed.taxLabel ?? "Tax"} on extra work</dt><dd>+ ${cash(result.tax)}</dd></div>` : ""}
+          ${signed.taxBps || signed.taxBpsHundredths ? html`<div><dt>${signed.taxLabel ?? "Tax"} on extra work</dt><dd>+ ${cash(result.tax)}</dd></div>` : ""}
           <div class="total"><dt>Proposed total</dt><dd>${cash(result.total)}</dd></div>
           ${result.credited ? html`<div><dt>Payments credited</dt><dd>− ${cash(result.credited)}</dd></div>` : ""}
           <div class="total"><dt>Remaining if signed</dt><dd>${cash(result.remaining)}</dd></div>

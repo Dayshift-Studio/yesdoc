@@ -182,3 +182,28 @@ test("the list shows what is out, reminds on the second press and picks one up i
   for (let i = 0; i < 40 && card.said.length < 2; i++) await card.page.waitForTimeout(50);
   assert.deepEqual(card.said.map(([method]) => method), ["ui/update-model-context", "ui/message"]);
 });
+
+test("an edit that can't be right is refused, so nothing the person sees disappears from the draft", async t => {
+  const { call } = await setup(t);
+  const { draftId, rev } = (await call("start_draft", {
+    fields: { title: "Deck repair", from: { name: "Half Light Photo" }, to: { name: "Sam Okafor" }, currency: "CAD" },
+    moves: [{ op: "add_part", part: { kind: "lines", id: "work", items: [{ id: "boards", text: "Boards", qty: 1, unitCents: 1000 }] } }],
+  })).structuredContent;
+  const edit = (...moves: object[]) => call("edit_draft", { draftId, rev, moves });
+  for (const [moves, at] of [
+    [{ op: "set", id: "boards", fields: { unitCents: "$55" } }, /unitCents/],
+    [{ op: "set", id: "boards", fields: { qty: 1.5 } }, /qty/],
+    [{ op: "set_doc", fields: { currency: "dollars" } }, /currency/],
+    [{ op: "set_doc", fields: { tax: { bps: 1497.5 } } }, /bpsHundredths/],
+    [{ op: "add_part", part: { kind: "image", id: "photo" } }, /kind/],
+  ] as const) {
+    const refused = await edit(moves);
+    assert.equal(refused.isError, true, JSON.stringify(moves));
+    assert.match(refused.content[0].text, at);
+  }
+  const now = (await call("read_draft", { draftId })).structuredContent;
+  assert.equal(now.rev, rev);
+  assert.equal(now.document.parts[0].items[0].unitCents, 1000);
+  // Something still missing is fine: a draft is built in stages. So is taking a line out on purpose.
+  assert.ok(!(await edit({ op: "add_part", part: { kind: "term", id: "term" } })).isError);
+});

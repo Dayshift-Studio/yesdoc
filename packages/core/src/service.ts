@@ -1693,7 +1693,7 @@ export class SigningService {
       version: { n: version.n, signedAt, fingerprint: hash, earlier, ...(priced ? { totalCents: version.totalCents } : {}) },
       ...(priced && !earlier ? { agreedCents: (await this.agreed(state, version)).totalCents } : {}),
       ...(priced && !facts.step?.heldBy && (version.taxBps || version.taxLabel || version.taxNumber)
-        ? { tax: { label: version.taxLabel ?? "Tax", bps: version.taxBps, cents: taxCents, number: version.taxNumber } }
+        ? { tax: { label: version.taxLabel ?? "Tax", bps: version.taxBps, ...(version.taxBpsHundredths ? { bpsHundredths: version.taxBpsHundredths } : {}), cents: taxCents, number: version.taxNumber } }
         : {}),
       includesTrust: Boolean(facts.step?.heldBy) || state.stepPayments.some(payment => payment.method === "trust"),
       logHead: state.head.hash,
@@ -2387,7 +2387,9 @@ export function checkDoc(doc: Doc): Doc {
   if (!problems.length) {
     try {
       // Prices and quantities must stay whole numbers when they are added up.
-      canonical(previewDoc(doc).shown);
+      const { shown } = previewDoc(doc);
+      canonical(shown);
+      if (shown.totalCents < 0) problems.push({ at: "parts", problem: `The lines come to ${money(shown.totalCents, doc.currency)}. An agreement can't start below zero. Check the credits and discounts.` });
     } catch (error) {
       problems.push({ at: "parts", problem: (error as Error).message });
     }
