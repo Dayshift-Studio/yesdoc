@@ -32,6 +32,8 @@ export type DeskRow = {
   /** When it last moved. The card says it in the reader's own time. */
   at?: string;
   amount?: string;
+  /** The day it is about (YYYY-MM-DD), drawn as a calendar leaf in place of the sheet. */
+  day?: string;
   /** What pressing the row says in the chat. */
   say?: string;
   /** What the assistant is told with it, so it opens the right one. */
@@ -48,6 +50,8 @@ export type DeskCard =
   | {
       kind: "list";
       title: string;
+      /** A line under the title, in place of how many need the person. */
+      sub?: string;
       rows: DeskRow[];
       /** Shown when there is nothing. */
       empty: { line: string; say?: string; verb?: string };
@@ -100,6 +104,11 @@ html.beside #root.document { border-radius: 0; box-shadow: none; min-height: 100
 .desk-row { flex: 1; min-width: 0; min-height: 58px; display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; align-items: center; gap: 0 12px; text-align: left; padding: 9px 20px; }
 .desk-row:hover { background: var(--color-background-tertiary); }
 .desk-row > svg { width: 26px; height: 32px; display: block; }
+.desk-row:has(.leaf) { grid-template-columns: 34px minmax(0, 1fr) auto; }
+.leaf { border: 1px solid var(--rule); border-radius: 7px; overflow: hidden; text-align: center; line-height: 1.15; }
+.leaf span { display: block; font-size: 10.500px; font-weight: 600; color: var(--muted); background: var(--color-background-tertiary); padding: 1px 0; }
+.leaf b { display: block; font-size: 15px; font-weight: 640; padding: 2px 0; font-variant-numeric: tabular-nums; }
+li.needs .leaf span { background: #ffe360; color: #1b1a12; }
 .desk-row strong { display: block; font-weight: 620; letter-spacing: -.012em; line-height: 1.3; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .desk-row .sub { color: var(--muted); font-size: 13px; }
 .desk-row .end { text-align: right; font-size: 13px; color: var(--muted); white-space: nowrap; }
@@ -217,6 +226,14 @@ const SCRIPT = String.raw`
     return svg;
   }
 
+  // The day as a calendar leaf. A date has no time zone, so it is read as written.
+  function leaf(day) {
+    var at = new Date(day + "T12:00:00"), node = el("span", "leaf");
+    node.append(el("span", "", at.toLocaleDateString(undefined, { month: "short" })), el("b", "", at.getDate()));
+    node.title = at.toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" });
+    return node;
+  }
+
   var card = null, tab = "", all = false, busy = false, note = "", reminded = {};
   function matches(row) { return !tab || row.tone === tab || (tab === "wait" && row.tone === "off"); }
   function go(row) {
@@ -251,7 +268,7 @@ const SCRIPT = String.raw`
     var li = el("li", row.tone);
     var open = press("desk-row", null, function () { go(row); });
     if (!row.say && !row.url) open.disabled = true;
-    open.appendChild(sheet(row.tone));
+    open.appendChild(row.day ? leaf(row.day) : sheet(row.tone));
     var what = el("span");
     what.append(el("strong", "", row.title), el("span", "sub", [row.who, row.state].filter(Boolean).join(" · ")));
     var end = el("span", "end");
@@ -286,7 +303,8 @@ const SCRIPT = String.raw`
     var head = el("header", "desk-head");
     head.appendChild(el("h1", "", card.title));
     var parts = [];
-    if (count.needs) parts.push(count.needs + (count.needs === 1 ? " needs you" : " need you"));
+    if (card.sub) parts.push(card.sub);
+    else if (count.needs) parts.push(count.needs + (count.needs === 1 ? " needs you" : " need you"));
     if (card.tabs && !count.needs && rows.length) parts.push("Nothing needs you");
     if (parts.length) head.appendChild(el("p", "", parts.join(" · ")));
     root.appendChild(head);

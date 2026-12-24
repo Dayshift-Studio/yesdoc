@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { BLOCKS, FAMILIES, blockById, familyQuestions } from "@yesdoc/core";
-import { applyMoves, check, draftShape } from "@yesdoc/schema";
+import { applyMoves, check, draftShape, type DraftInput } from "@yesdoc/schema";
 
-import { createSketcher, detailQuestions, factsOf, movesFrom, QUESTIONS, readByRule, seedMoves, SHOW, sketchFrom, sketchNote, stillToCome } from "../src/sketch.ts";
+import { createSketcher, detailQuestions, factsOf, movesFrom, notYetIn, QUESTIONS, readByRule, seedMoves, SHOW, sketchFrom, sketchNote, stillToCome } from "../src/sketch.ts";
 
 const BRIEF = "Wedding photos for Sarah and Tom, three packages from $2,500 to $6,000, 30% deposit to hold the date, album as an extra, no refunds inside 60 days";
 
@@ -427,4 +427,29 @@ test("a minimum and then month to month becomes one term, paid monthly", async (
   assert.deepEqual(rolling.find(p => p.kind === "term"), { kind: "term", id: "when", title: "Term", months: 1, renews: true, noticeDays: 30 });
   // The words already say how it is paid.
   assert.ok(!(await parts("Bookkeeping, $900 a month, 12 month term that renews, invoices net 15")).some(p => p.kind === "schedule"));
+});
+
+test("work said piece by piece becomes a line for each, and a stated tax rate is set", async () => {
+  const built = async (words: string) => {
+    const { moves } = movesFrom(await createSketcher().read(words), { parts: [] } as unknown as DraftInput);
+    const got = applyMoves({ parts: [] } as unknown as DraftInput, moves);
+    assert.ok("draft" in got);
+    const lines = (got.draft.parts as any[]).filter((part) => part.kind === "lines").flatMap((part) => part.items);
+    return { draft: got.draft, lines: lines.map((one: any) => [one.qty, one.text, one.unitCents]) };
+  };
+  const logo = "Logo design $1,500 plus three social templates at $120 each, half up front, balance on delivery";
+  const first = await built(logo);
+  assert.deepEqual(first.lines, [[1, "Logo design", 150000], [3, "Social templates", 12000]]);
+  assert.deepEqual(notYetIn(logo, first.draft), []);
+  assert.deepEqual((await built("Kitchen and bath tile $2,000, demo $500")).lines, [[1, "Kitchen and bath tile", 200000], [1, "Demo", 50000]]);
+  const taxed = await built("$1,200 for labour and $300 for materials, 14.975% tax");
+  assert.deepEqual([taxed.lines, taxed.draft.tax], [[[1, "Labour", 120000], [1, "Materials", 30000]], { label: "Tax", bps: 1497, bpsHundredths: 50 }]);
+  assert.deepEqual(notYetIn("14.975% tax", taxed.draft), []);
+  assert.equal((await built("Report $600, visit $150. 5% GST included")).draft.tax, undefined);
+  // A choice, a deposit or words without a price might not be pieces of the work: none are added up on a guess.
+  for (const words of ["Basic $1,200, standard $2,000 and premium $3,500", "Paint $900 or stain $1,100", "Fence for $3,200 and a $500 deposit", "Deck in cedar, $3,200, gate $350"]) {
+    const { lines, draft } = await built(words);
+    assert.deepEqual(lines, [[1, "The work", 0]], words);
+    assert.ok(notYetIn(words, draft).length, words);
+  }
 });

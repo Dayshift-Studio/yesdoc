@@ -290,3 +290,26 @@ test("an agreement on uploaded pages shows those pages in the chat, all of them 
   await broken.app.getByText("The pages couldn’t be shown here. Open the agreement to read them.").waitFor();
   await broken.app.getByText("The buyers offer to purchase 12 Lakeview Crescent.").waitFor();
 });
+
+test("what is coming up is drawn by date, and pressing one opens its agreement", async t => {
+  const kit = await setup(t);
+  const none = await kit.call("coming_up");
+  assert.equal(none.content[0].text, "Nothing is due in the next 30 days.");
+  assert.equal((await kit.call("coming_up", { days: 0 })).isError, true);
+  const soon = new Date(Date.now() + 5 * 86400_000).toISOString();
+  const { proposalId } = (await kit.call("propose_document", { document: {
+    yesdoc: 1, title: "Studio rental", date: "2026-12-13", expiresAt: soon, from: { name: "Half Light Photo" }, to: { name: "Sam Okafor" }, currency: "CAD",
+    signers: [{ id: "sam", name: "Sam Okafor", email: "sam@example.test" }],
+    parts: [{ kind: "lines", id: "work", items: [{ id: "day", text: "Studio", qty: 1, unitCents: 90000 }] }],
+  } })).structuredContent;
+  const { documentId } = (await kit.call("send_document", { proposalId, to: ["sam@example.test"], totalCents: 90000 })).structuredContent;
+  const result = await kit.call("coming_up");
+  assert.deepEqual(result.structuredContent.items.map((one: any) => [one.documentId, one.kind, one.days]), [[documentId, "expires", 5]]);
+  const card = await draw(t, kit, "coming_up", result);
+  if (!card) return;
+  await card.app.getByRole("heading", { name: "Coming up" }).waitFor();
+  assert.equal(await card.app.locator(".leaf b").innerText(), String(Number(soon.slice(8, 10))));
+  await card.button(/Expires unsigned/).click();
+  for (let n = 0; n < 40 && card.said.length < 2; n++) await card.page.waitForTimeout(50);
+  assert.match(JSON.stringify(card.said), /Show me “Studio rental” for Sam Okafor/);
+});

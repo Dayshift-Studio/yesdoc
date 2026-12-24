@@ -277,6 +277,7 @@ body.biz .search-bar button, .tabs a { min-height: 2.65rem; }
 .row-main { display: flex; flex-direction: column; gap: .15rem; min-width: 0; flex: 1; }
 .row-main strong { font: 500 1.15rem/1.25 var(--serif); letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-sub { color: var(--soft); font-size: .85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row-news { color: var(--ink); font-weight: 600; }
 .row-end { display: flex; align-items: center; gap: 1.1rem; flex: none; }
 .row-end time { color: var(--soft); font-size: .86rem; min-width: 4.6rem; text-align: right; font-variant-numeric: tabular-nums; }
 .row-go { font-weight: 650; font-size: .86rem; padding: .3rem .8rem; border-radius: 6px; background: var(--ink); color: #fff; }

@@ -96,7 +96,7 @@ Content-Type: application/json
 
 The existing agreement stands until all required signers sign the change order. Each signed version keeps its own sealed PDF.
 
-Businesses can include payment schedules with deposits and balances. For signed jobs without scheduled payment amounts, they can issue invoices instead. Businesses record deposits, payments and refunds made elsewhere. Clients see receipts and the remaining balance. YesDoc does not process payments. Where email is enabled, the sender can send a signature reminder from the page, or have their AI send one with `send_reminder` once they say yes. It goes to whoever signs next, at most once a day. They can also have YesDoc keep reminding every few days until it is signed, on the page or with `set_reminders`. There are no automatic payment reminders.
+Businesses can include payment schedules with deposits and balances. For signed jobs without scheduled payment amounts, they can issue invoices instead. Businesses record deposits, payments and refunds made elsewhere. Clients see receipts and the remaining balance. YesDoc does not process payments. Where email is enabled, the sender can send a signature reminder from the page, or have their AI send one with `send_reminder` once they say yes. It goes to whoever signs next, at most once a day. They can also have YesDoc keep reminding every few days until it is signed, on the page or with `set_reminders`. There are no automatic payment reminders. `coming_up` lists what falls due next across every agreement: payments, steps, notice days, renewals, ends and booked times.
 
 ### A fixed monthly retainer
 
