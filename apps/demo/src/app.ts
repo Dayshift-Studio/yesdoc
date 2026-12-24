@@ -109,7 +109,7 @@ import { requestPanel, confirmRequest } from "./request-view.ts";
 import * as asksView from "./asks-view.ts";
 import { cents, docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, sampleDoc, sampleFields, withSampleClients, type Fields } from "./draft-form.ts";
 import { pdfApproval } from "./pdf-approval.ts";
-import { escape, html, page, setStaticVersions, staticVersion, type PageOptions } from "./html.ts";
+import { escape, html, page, setStaticVersions, staticVersion, type PageOptions, inList } from "./html.ts";
 import { letterHtml, letterText, plainLook, type Letter, type Link, type Look } from "./email.ts";
 import { completedLetter, senderSubject, type Signature } from "./completed-email.ts";
 import { copyAction, copyPanel, copyRecipients, recordCopy } from "./copy-delivery.ts";
@@ -995,6 +995,8 @@ export function createApp(options: AppOptions) {
     send(ctx, 200, "application/pdf", bytes, {
       // A browser's PDF viewer needs room the page policy doesn't give it.
       "Content-Security-Policy": "frame-ancestors 'self'",
+      // The card a chat draws reads the pages from its own sandbox. The link is what lets anyone read them, never a cookie.
+      ...(ctx.url.pathname.startsWith("/d/") ? { "Access-Control-Allow-Origin": "*" } : {}),
       "Content-Disposition": `${ctx.url.searchParams.has("download") ? "attachment" : "inline"}; filename="${file}"`,
     });
   }
@@ -1949,7 +1951,7 @@ export function createApp(options: AppOptions) {
     }
     const challengeId = said.challengeId ?? ctx.url.searchParams.get("c") ?? undefined;
     if (ctx.url.searchParams.has("one") && !said.info && !said.error && state.version.signatures.length)
-      said = { ...said, info: `Signed. Thank you. ${waiting.map((one) => one.name).join(" and ")} still ${waiting.length === 1 ? "signs" : "sign"} on this same link after their own review.` };
+      said = { ...said, info: `Signed. Thank you. ${inList(waiting.map((one) => one.name))} still ${waiting.length === 1 ? "signs" : "sign"} on this same link after their own review.` };
     const demo = challengeId ? demoCodes.get(challengeId) : undefined;
     // Someone this browser already confirmed, whose turn it is to sign now, signs without a new code.
     const known = said.forget || challengeId ? undefined : rememberedOf(ctx.req);

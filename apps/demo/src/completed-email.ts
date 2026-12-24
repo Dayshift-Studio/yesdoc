@@ -9,6 +9,7 @@ import { money, type FrozenDoc, type Obligation, type Obligations } from "@yesdo
 
 import { retainerSnapshot } from "./retainer.ts";
 import type { Letter } from "./email.ts";
+import { inList } from "./html.ts";
 import { isPersonalPdf } from "./local-pdf.ts";
 
 export type Signature = { name: string; at: string };
@@ -41,7 +42,6 @@ export const dayOf = (iso: string) => {
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? iso.slice(0, 10) : date.toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
 };
-const both = (names: string[]) => (names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
 /** A step of the schedule in a few words: "Deposit, $1,455.00, due 15 Dec 2026". */
 function stepLine(step: Obligation, currency: string): string {
@@ -127,7 +127,7 @@ export function completedLetter(input: CompletedInput): Letter {
       card: {
         kicker: `Signed${last ? ` ${dayOf(last)}` : ""}`,
         title: title === "Document to sign" ? "Your signed PDF" : title,
-        signed: `Signed by ${both(names)}`,
+        signed: `Signed by ${inList(names)}`,
       },
       button: { label: "View your signed PDF", href: input.link },
       note: "Keep this link private. Anyone with it can view the signed PDF.",
@@ -144,13 +144,13 @@ export function completedLetter(input: CompletedInput): Letter {
     if (term.noticeBy) rows.push({ label: "Notice deadline", value: date(term.noticeBy) });
     rows.push({ label: term.status === "Renews" ? "Auto-renews after" : term.status, value: date(term.ends) });
     return {
-      preview: `${both(names)} signed · PDF attached`,
+      preview: `${inList(names)} signed · PDF attached`,
       lead: ["Your signed PDF is attached."],
       card: {
         kicker: last ? `Signed ${dayOf(last)}` : "Signed",
         title,
         ...(side === "sender" ? {} : { from: business }),
-        signed: `Signed by ${both(names)}`,
+        signed: `Signed by ${inList(names)}`,
         total: `${money(frozen.totalCents, frozen.currency)} ${frozen.currency}`,
         rows,
       },
@@ -173,7 +173,7 @@ export function completedLetter(input: CompletedInput): Letter {
   // The sender already sees the signed total in the summary.
   const agreed = agreedBySide(frozen, side !== "sender");
   const clients = frozen.signers.filter(s => s.email.trim().toLowerCase() !== frozen.from.email?.trim().toLowerCase());
-  const clientName = clients.length === frozen.signers.length ? both(names) : both(clients.map(s => oneLine(s.name))) || "Client";
+  const clientName = clients.length === frozen.signers.length ? inList(names) : inList(clients.map(s => oneLine(s.name))) || "Client";
   const sections: NonNullable<Letter["sections"]> = [];
   if (frozen.change) {
     const cash = (cents: number) => money(cents, frozen.currency);
@@ -209,14 +209,14 @@ export function completedLetter(input: CompletedInput): Letter {
 
   const check = input.check;
   return {
-    preview: side === "sender" ? `${clip(order, 85)} · Sealed PDF attached` : side === "copy" ? "Signed PDF attached for your records. No action needed." : `${both(names)} signed. Your signed PDF is attached.`,
+    preview: side === "sender" ? `${clip(order, 85)} · Sealed PDF attached` : side === "copy" ? "Signed PDF attached for your records. No action needed." : `${inList(names)} signed. Your signed PDF is attached.`,
     lead,
     card: {
       kicker: `${side === "sender" ? "Fully signed" : "Signed"}${last ? ` ${dayOf(last)}` : ""}`,
       title: frozen.change ? `${title}, change order ${frozen.change.k}` : title,
       ...(side === "sender" ? {} : { from: business }),
       ...(frozen.totalCents || frozen.parts.some(p => p.kind === "lines") ? { total: money(frozen.totalCents, frozen.currency) } : {}),
-      signed: side === "sender" ? `Signed by ${both(names)}` : `Signed by ${both(names)}, sent by ${business}`,
+      signed: side === "sender" ? `Signed by ${inList(names)}` : `Signed by ${inList(names)}, sent by ${business}`,
     },
     sections: side === "copy" ? [] : sections,
     senderCopy: side === "sender",

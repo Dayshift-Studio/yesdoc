@@ -628,6 +628,11 @@ export function createReaderNotes(options: ReaderNotesOptions) {
         const look = await options.look?.(doc.brand);
         return look ? { look } : {};
       })()),
+      // The page shows the same file: each signer's places marked, and the signatures made so far.
+      ...(doc.form && !state.withdrawn ? { form: {
+        url: signed ? `${publicUrl}/d/${docId}/signed/${signed.n}.pdf` : `${publicUrl}/d/${docId}/form.pdf?rev=${state.rev}.${state.version?.signatures.length ?? 0}`,
+        pdfjs: `${publicUrl}/static/pdfjs/pdf.min.mjs`, worker: `${publicUrl}/static/pdfjs/pdf.worker.min.mjs`,
+      } } : {}),
       ...(state.change && completed ? { previousPdf: completed } : {}),
       ...(state.withdrawn ? { closed: "This agreement was withdrawn. Nobody can sign it." } : {}),
       ...(signed && completed ? { pdfUrl: completed.url, closed: `This agreement is signed.${next ? ` Next: ${next}` : ""}` } : {}),

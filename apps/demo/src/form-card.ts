@@ -488,13 +488,19 @@ export const FORM_CARD_SCRIPT = String.raw`
       body.appendChild(actions(button("Back to draft",goBack),approve));
     }
     function receipt(body) {
-      var names = delivery.to.map(function (one) { return one.name; }).join(", ");
+      // With a signing order, only whoever signs first has been emailed.
+      var turn = function (i) { return (f.signers[i] && f.signers[i].order) || 1; };
+      var first = Math.min.apply(null,delivery.to.map(function (_,i) { return turn(i); }));
+      var now = delivery.to.filter(function (_,i) { return turn(i) === first; });
+      var later = delivery.to.filter(function (_,i) { return turn(i) !== first; }).map(function (one) { return one.name; });
+      var names = now.map(function (one) { return one.name; }).join(", ");
       var emailed = sent.mailed === true && !sent.deliveryFailed;
       var headline = emailed ? "Sent to " + names : "Invitation for " + names;
       var outcome = el("div","personLine");
       if (emailed) outcome.appendChild(el("b","delivered","✓"));
-      outcome.appendChild(pair(headline,delivery.to.map(function (one) { return one.email; }).join(", ")));
+      outcome.appendChild(pair(headline,now.map(function (one) { return one.email; }).join(", ")));
       body.appendChild(outcome);
+      if (later.length && sent.stage !== "Signed") body.appendChild(el("p","soft",later.join(", ") + (later.length === 1 ? " gets" : " get") + " an email when it’s their turn."));
       var steps = el("div","steps");
       var signed = sent.stage === "Signed";
       steps.append(el("span","done","Created"),el("span",emailed || signed ? "done" : "soft","Sent"),el("span",signed ? "done" : "soft","Signed"));
@@ -569,7 +575,7 @@ export const FORM_CARD_SCRIPT = String.raw`
         var count = f.pages.length;
         var badge = el("span","file","PDF");
         badge.setAttribute("aria-hidden","true");
-        var file = row(badge,pair("Uploaded PDF",count + (count === 1 ? " page" : " pages")));
+        var file = row(badge,pair(info.name || "Uploaded PDF",count + (count === 1 ? " page" : " pages")));
         area.appendChild(row(file,button("View original",function () { inspect(0); },"primary","expand"),"inside upload"));
         size(); return;
       }

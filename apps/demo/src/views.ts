@@ -9,7 +9,7 @@ import { SAMPLE_PDF_SHA256, SAMPLE_PDF_URL } from "./sample-proof.ts";
 import { sealFingerprints, type SealCertificates } from "./legal.ts";
 import { dollars, draftFields, type Fields } from "./draft-form.ts";
 import type { Proposal } from "./proposals.ts";
-import { html, paragraphs, when, type Html } from "./html.ts";
+import { html, paragraphs, when, type Html, inList } from "./html.ts";
 import type { AgentMark } from "./desk.ts";
 import { dayOf } from "./completed-email.ts";
 import type { Reminders } from "./reminders.ts";
@@ -2496,7 +2496,7 @@ export function signPage(options: {
       }
       ${
         later.length && !options.expired && ready.length
-          ? html`<p class="notice info">Signing in order: <strong>${ready.map((one) => one.name).join(" and ")}</strong> ${ready.length === 1 ? "signs" : "sign"} first, then ${later.map((one) => one.name).join(", ")}.</p>`
+          ? html`<p class="notice info">Signing in order: <strong>${inList(ready.map((one) => one.name))}</strong> ${ready.length === 1 ? "signs" : "sign"} ${done.length ? "next" : "first"}, then ${inList(later.map((one) => one.name))}.</p>`
           : ""
       }
       ${

@@ -37,6 +37,9 @@ export function html(strings: TemplateStringsArray, ...parts: Part[]): Html {
   return new Html(out);
 }
 
+/** "Avery, Noor and Tom". */
+export const inList = (names: string[]) => (names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+
 /** Text with line breaks kept, as paragraphs. */
 export function paragraphs(text: string | undefined): Html {
   if (!text?.trim()) return html``;

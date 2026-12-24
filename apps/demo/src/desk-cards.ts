@@ -3,6 +3,7 @@
 
 import type { BrandLook, PaymentMethod, ScheduleRule } from "@yesdoc/core";
 
+import { inList } from "./html.ts";
 import type { DeskCard, DeskRow } from "./desk-view.ts";
 import type { Proposal } from "./proposals.ts";
 import { slotTime } from "./schedule-view.ts";
@@ -83,7 +84,7 @@ export const METHOD_SAYS: Record<PaymentMethod, string> = {
 
 export function sentCard(o: {
   title: string; from?: string; look?: BrandLook; did: "sent" | "revised" | "proposed"; again?: boolean;
-  to: { name: string; email: string }[]; cc: string[]; total?: string; mailed?: boolean; documentId: string; page: string;
+  to: { name: string; email: string }[]; cc: string[]; total?: string; mailed?: boolean; later?: string[]; documentId: string; page: string;
 }): DeskCard {
   const who = names(o.to.map((one) => one.name));
   return {
@@ -93,6 +94,7 @@ export function sentCard(o: {
     title: o.title,
     ...(o.from ? { from: o.from } : {}),
     ...(o.look ? { look: o.look } : {}),
+    ...(o.later?.length ? { line: `${inList(o.later)} ${o.later.length === 1 ? "is" : "are"} emailed when it’s their turn to sign.` } : {}),
     facts: [
       ...o.to.map((one) => ({ label: one.name, value: one.email })),
       ...(o.cc.length ? [{ label: "Copy to", value: o.cc.join(", ") }] : []),

@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 
+import { PDFDocument } from "pdf-lib";
 import { fileSealKey, mailCodeSender, memoryMailer, SigningService, SqliteStore } from "@yesdoc/core";
 import { createApp } from "../src/app.ts";
 import { memoryDocIndex } from "../src/docs.ts";
@@ -54,7 +55,7 @@ async function setup(t: TestContext) {
     assert.ok(!sent.isError, sent.content[0].text);
     return sent;
   };
-  return { rpc, call, propose, send, mailer, later: (hours: number) => { at = new Date(at.getTime() + hours * 3600_000); } };
+  return { rpc, call, service, propose, send, mailer, later: (hours: number) => { at = new Date(at.getTime() + hours * 3600_000); } };
 }
 
 /** The served card in a frame, with a stand-in chat that can open it beside the conversation. */
@@ -220,4 +221,72 @@ test("an edit that can't be right is refused, so nothing the person sees disappe
   assert.equal(now.document.parts[0].items[0].unitCents, 1000);
   // Something still missing is fine: a draft is built in stages. So is taking a line out on purpose.
   assert.ok(!(await edit({ op: "add_part", part: { kind: "term", id: "term" } })).isError);
+});
+
+/** Two pages the buyers sign before the sellers do. */
+async function pages({ call, service }: Awaited<ReturnType<typeof setup>>) {
+  const file = await PDFDocument.create();
+  for (let n = 0; n < 2; n++) file.addPage([612, 792]).drawText("Residential purchase contract", { x: 40, y: 740, size: 14 });
+  const { pdf } = await service.upload(await file.save());
+  const signers = [["ada", 1], ["ben", 1], ["cy", 2], ["di", 2]].map(([id, order]) => ({ id, order, name: `${String(id)[0]!.toUpperCase()}${String(id).slice(1)} Holt`, email: `${id}@example.test` }));
+  const proposed = await call("propose_document", {
+    document: { yesdoc: 1, title: "Purchase contract", date: "2026-12-13", from: { name: "Half Light Realty" }, to: { name: "Ada Holt" }, currency: "CAD", signers,
+      parts: [{ kind: "text", id: "deal", text: "The buyers offer to purchase 12 Lakeview Crescent." }] },
+    form: { pdf, name: "Purchase contract", places: signers.map((one, n) => ({ signer: one.id, kind: "signature", page: 2, x: 40, y: 100 + n * 90, w: 200, h: 40 })) },
+  });
+  assert.ok(!proposed.isError, proposed.content[0].text);
+  return { proposed, to: signers.map((one) => one.email) };
+}
+
+async function contract(kit: Awaited<ReturnType<typeof setup>>) {
+  const { proposed, to } = await pages(kit);
+  const sent = await kit.call("send_document", { proposalId: proposed.structuredContent.proposalId, to, totalCents: 0 });
+  assert.ok(!sent.isError, sent.content[0].text);
+  return sent;
+}
+
+test("pages given beside the document are kept, and sent from the card in signing order", async t => {
+  const kit = await setup(t);
+  const { proposed } = await pages(kit);
+  assert.equal(proposed.structuredContent.preview.form.places.length, 4);
+  const twice = await kit.call("propose_document", { document: { form: {} }, form: {} });
+  assert.match(twice.content[0].text, /once, as `form` inside `document`/);
+  const card = await draw(t, kit, "propose_document", proposed);
+  if (!card) return;
+  await card.button("Review draft").click();
+  await card.button("Send for signature").click();
+  await card.app.getByText("Sent to Ada Holt, Ben Holt", { exact: true }).waitFor();
+  await card.app.getByText("Cy Holt, Di Holt get an email when it’s their turn.").waitFor();
+  assert.deepEqual(kit.mailer.sent.map((one) => one.to).sort(), ["ada@example.test", "ben@example.test"]);
+});
+
+test("with a signing order, the receipt says who was emailed and who waits their turn", async t => {
+  const kit = await setup(t);
+  const sent = await contract(kit);
+  assert.deepEqual(kit.mailer.sent.map((one) => one.to).sort(), ["ada@example.test", "ben@example.test"]);
+  assert.match(sent.structuredContent.say, /to Ada Holt and Ben Holt\. .*Cy Holt and Di Holt get an email when it's their turn\.$/);
+  assert.match(sent.content[0].text, /emailed to Ada Holt and Ben Holt\)/);
+  const card = await draw(t, kit, "send_document", sent);
+  if (!card) return;
+  await card.app.getByText("Cy Holt and Di Holt are emailed when it’s their turn to sign.").waitFor();
+});
+
+test("an agreement on uploaded pages shows those pages in the chat, all of them on a press", async t => {
+  const kit = await setup(t);
+  const { documentId } = (await contract(kit)).structuredContent;
+  const card = await draw(t, kit, "get_document", await kit.call("get_document", { documentId }));
+  if (!card) return;
+  const drawn = card.app.locator(".pages canvas");
+  await card.button("Read all 2 pages").click();
+  await card.app.getByRole("img", { name: "Page 2" }).waitFor();
+  assert.equal(await drawn.count(), 2);
+  await card.button("Show less").click();
+  assert.equal(await drawn.count(), 1);
+  // Pages that can't be read say where to read them, and the rest of the card stands.
+  const lost = await kit.call("get_document", { documentId });
+  const text = JSON.stringify(lost).replaceAll("/form.pdf?", "/gone.pdf?");
+  const broken = await draw(t, kit, "get_document", JSON.parse(text));
+  if (!broken) return;
+  await broken.app.getByText("The pages couldn’t be shown here. Open the agreement to read them.").waitFor();
+  await broken.app.getByText("The buyers offer to purchase 12 Lakeview Crescent.").waitFor();
 });
