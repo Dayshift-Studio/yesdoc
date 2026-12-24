@@ -12,6 +12,7 @@ import { freeze, PickError, type Draft, type Picks } from "../src/model.ts";
 import { sha256 } from "../src/canonical.ts";
 import { answersOf, draftToDoc, freezeDoc, picksToAnswers, previewDoc } from "../src/parts.ts";
 import { drawVersion } from "../src/pdf.ts";
+import { checkDoc } from "../src/service.ts";
 
 const draft: Draft = {
   id: "d1",
@@ -261,4 +262,25 @@ test("international Latin names and typographic Unicode fold cleanly on the PDF 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a finer tax rate is signed in whole numbers and worked out to the cent", () => {
+  const doc = { ...draftToDoc(draft), tax: { bps: 1497, bpsHundredths: 50, label: "GST + QST" } };
+  const { frozen } = freezeDoc(doc, {}, 1);
+  assert.deepEqual([frozen.taxBps, frozen.taxBpsHundredths], [1497, 50]);
+  assert.equal(frozen.taxCents, Math.round(frozen.subtotalCents * 0.14975));
+  // A whole rate signs the same bytes as before.
+  assert.ok(!("taxBpsHundredths" in freezeDoc(draftToDoc(draft), {}, 1).frozen));
+});
+
+test("nobody signs an agreement that comes to less than zero", () => {
+  const doc = draftToDoc({ ...draft, items: [
+    { id: "work", text: "Work", qty: 1, unitCents: 10_000 },
+    { id: "credit", text: "Credit", qty: 1, unitCents: -15_000, kind: "optional", on: false },
+  ] });
+  assert.ok(freezeDoc(doc, {}, 1));
+  assert.throws(() => freezeDoc(doc, { on: { credit: true } }, 1), /less than zero/);
+  const start = structuredClone(doc);
+  (start.parts[1] as any).items[1].on = true;
+  assert.throws(() => checkDoc(start), /can't start below zero/);
 });

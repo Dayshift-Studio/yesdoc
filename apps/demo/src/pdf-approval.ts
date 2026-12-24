@@ -69,22 +69,25 @@ export function pdfApproval(data: Record<string, unknown>, base: DocInput): DocI
     if (!Number.isSafeInteger(subtotal)) throw new FormError(`The amount on ${line} makes the subtotal too large.`);
     return { id: `item-${i + 1}`, text: text(item.text, `a description for ${line}`, 500), qty, unitCents };
   });
-  let taxBps = 0, taxLabel;
+  let taxBps = 0, taxBpsHundredths = 0, taxLabel;
   if (pricing.tax !== undefined) {
-    const tax = record(pricing.tax, ["label", "bps"], "the tax");
+    const tax = record(pricing.tax, ["label", "bps", "bpsHundredths"], "the tax");
     taxLabel = text(tax.label, "the tax name", 32);
-    if (typeof tax.bps !== "number" || !Number.isSafeInteger(tax.bps) || tax.bps < 0 || tax.bps > 10000)
-      throw new FormError("Enter a tax rate from 0 to 100% with at most two decimal places.");
+    const fine = tax.bpsHundredths ?? 0;
+    if (typeof tax.bps !== "number" || !Number.isSafeInteger(tax.bps) || tax.bps < 0 || tax.bps > 10000 ||
+        typeof fine !== "number" || !Number.isSafeInteger(fine) || fine < 0 || fine > 99 || (fine && tax.bps === 10000))
+      throw new FormError("Enter a tax rate from 0 to 100% with at most four decimal places.");
     taxBps = tax.bps;
+    taxBpsHundredths = fine;
     // The numerator must stay exact before the core rounds tax to the cent.
-    if (!Number.isSafeInteger(subtotal * taxBps + 5000)) throw new FormError("The subtotal is too large to calculate tax safely.");
+    if (!Number.isSafeInteger(subtotal * (taxBps + 1) + 5000)) throw new FormError("The subtotal is too large to calculate tax safely.");
   }
 
   const doc = draftToDoc({
     id: "approval", title: base.title, from: base.from, date: base.date, signers: base.signers,
     to: { ...base.to, name: text(data.client, "the client name", 500, true) || base.to.name },
     intro: text(data.note, "the note", 2000, true), terms: text(data.terms, "the terms", 20000, true),
-    currency: pricing.currency, items, taxBps, taxLabel,
+    currency: pricing.currency, items, taxBps, taxBpsHundredths, taxLabel,
   });
   if (base.cc) doc.cc = base.cc;
   if (base.expiresAt) doc.expiresAt = base.expiresAt;

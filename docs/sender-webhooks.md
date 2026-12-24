@@ -59,6 +59,7 @@ No operator is needed here. An assistant connected with a confirmed account can 
 
 | Event | Carries |
 | --- | --- |
+| `client.signed` | `agreement.signed` |
 | `client.term` | `notice.given`, `renewal.*`, `early_end.*` |
 | `client.request` | `question.received`, `change.requested`, `request.withdrawn` |
 

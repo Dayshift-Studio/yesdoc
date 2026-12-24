@@ -1,3 +1,5 @@
+import { taxOn } from "@yesdoc/schema";
+
 import { fingerprint } from "./canonical.ts";
 
 /** A line on the document. Money is in cents.
@@ -47,6 +49,7 @@ export type Draft = {
   items: Item[];
   /** Tax in basis points (500 = 5%). */
   taxBps: number;
+  taxBpsHundredths?: number;
   taxLabel?: string;
   taxNumber?: string;
   currency: string;
@@ -87,6 +90,7 @@ export type Frozen = {
   left: { id: string; text: string }[];
   subtotalCents: number;
   taxBps: number;
+  taxBpsHundredths?: number;
   taxLabel?: string;
   taxNumber?: string;
   taxCents: number;
@@ -165,7 +169,7 @@ export function freeze(draft: Draft, picks: Picks, n: number): { frozen: Frozen;
   const { kept, left } = linesFor(draft, picks);
   const subtotalCents = kept.reduce((sum, line) => sum + line.cents, 0);
   // Rounded half up to the cent.
-  const taxCents = Math.floor((subtotalCents * draft.taxBps + 5000) / 10000);
+  const taxCents = taxOn(subtotalCents, { bps: draft.taxBps, bpsHundredths: draft.taxBpsHundredths });
   const frozen: Frozen = {
     draftId: draft.id,
     n,
@@ -178,6 +182,7 @@ export function freeze(draft: Draft, picks: Picks, n: number): { frozen: Frozen;
     left,
     subtotalCents,
     taxBps: draft.taxBps,
+    ...(draft.taxBpsHundredths ? { taxBpsHundredths: draft.taxBpsHundredths } : {}),
     taxLabel: draft.taxLabel,
     ...(draft.taxNumber ? { taxNumber: draft.taxNumber } : {}),
     taxCents,

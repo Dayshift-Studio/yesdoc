@@ -4035,7 +4035,9 @@ async function bothAgents(t: Parameters<typeof start>[0], renews: boolean) {
 
 test("a client's notice reaches the sender's own AI in the inbox, the list and the agreement, and nobody else's", async (t) => {
   const { id, press, sender, client, stranger, mailer, base, clock } = await bothAgents(t, true);
-  assert.deepEqual((await sender("inbox")).structuredContent.sentByYourPerson, []);
+  // Signing is news too, for the sender only.
+  const signed = { at: "2026-12-01T18:00:00.000Z", what: "Sam Rivera signed.", waiting: false };
+  assert.deepEqual((await sender("inbox")).structuredContent.sentByYourPerson.map((one: any) => one.news), [[signed]]);
   assert.equal((await sender("list_documents")).structuredContent.documents[0].termNews, undefined);
   await press("nobody", "Give notice");
   const what = "Sam Rivera gave notice. The agreement ends 2027-05-31.";
@@ -4047,7 +4049,7 @@ test("a client's notice reaches the sender's own AI in the inbox, the list and t
   assert.ok(told.text.includes(what));
 
   const inbox = await sender("inbox");
-  assert.deepEqual(inbox.structuredContent.sentByYourPerson, [{ documentId: id, title: "Social media retainer", term: "Ends 2027-05-31", page: `${base}/business/d/${id}`, news: [news] }]);
+  assert.deepEqual(inbox.structuredContent.sentByYourPerson, [{ documentId: id, title: "Social media retainer", term: "Ends 2027-05-31", page: `${base}/business/d/${id}`, news: [news, signed] }]);
   assert.match(inbox.content[0].text, /1 agreement your person sent has news from the client:\n- Social media retainer: Sam Rivera gave notice\./);
   const listed = (await sender("list_documents")).structuredContent;
   assert.deepEqual(listed.documents[0].termNews, news);
@@ -4070,11 +4072,12 @@ test("a client's notice reaches the sender's own AI in the inbox, the list and t
 test("the sender's AI sees what the client asked for and agreed to, never the sender's own steps, until it is answered", async (t) => {
   const { id, press, sender, service, clock, post } = await bothAgents(t, false);
   const news = async () => ((await sender("inbox")).structuredContent.sentByYourPerson[0]?.news ?? []).map((one: any) => [one.what, one.waiting]);
+  const signed = ["Sam Rivera signed.", false];
   await press("office", "Request renewal");
-  assert.deepEqual(await news(), []);
+  assert.deepEqual(await news(), [signed]);
   clock.t += 60_000;
   await press("nobody", "Approve renewal");
-  assert.deepEqual(await news(), [["Sam Rivera agreed to renew through 2027-11-30.", false]]);
+  assert.deepEqual(await news(), [["Sam Rivera agreed to renew through 2027-11-30.", false], signed]);
   clock.t += 60_000;
   await press("nobody", "Request early end");
   assert.deepEqual((await news())[0], ["Sam Rivera asked to end the agreement early.", true]);

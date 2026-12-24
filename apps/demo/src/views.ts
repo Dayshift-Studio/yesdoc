@@ -3,7 +3,7 @@ import { schedulePanel } from "./schedule-view.ts";
 // The page bodies. Nothing here decides anything: each function draws what
 // the handlers in app.ts hand it.
 
-import { dayIn, termReviews, zoneSays, billingLimits, stepRefundLimits, pendingSignerAsk, byWords, maskEmail, methodSays, money, paidSays, settledStatus, placeKey, readyToSign, sameSignerName, stillToSign, type RecordActor, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Mark, type Obligation, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
+import { rateSays, dayIn, termReviews, zoneSays, billingLimits, stepRefundLimits, pendingSignerAsk, byWords, maskEmail, methodSays, money, paidSays, settledStatus, placeKey, readyToSign, sameSignerName, stillToSign, type RecordActor, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Mark, type Obligation, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
 
 import { SAMPLE_PDF_SHA256, SAMPLE_PDF_URL } from "./sample-proof.ts";
 import { sealFingerprints, type SealCertificates } from "./legal.ts";
@@ -992,7 +992,7 @@ function preview(doc: Doc, shown: ShownDoc, lead: Html = html``): Html {
       hasLines(doc)
         ? html`<dl class="totals">
             <div><dt>Subtotal</dt><dd>${cash(shown.subtotalCents)}</dd></div>
-            ${doc.tax ? html`<div><dt>${doc.tax.label ?? "Tax"} (${doc.tax.bps / 100}%)${doc.tax.number ? html` <small>no. ${doc.tax.number}</small>` : ""}</dt><dd>${cash(shown.taxCents)}</dd></div>` : ""}
+            ${doc.tax ? html`<div><dt>${doc.tax.label ?? "Tax"} (${rateSays(doc.tax)})${doc.tax.number ? html` <small>no. ${doc.tax.number}</small>` : ""}</dt><dd>${cash(shown.taxCents)}</dd></div>` : ""}
             <div class="total"><dt>Total as it starts${doc.currency === "CAD" || doc.currency === "USD" ? ` (${doc.currency})` : ""}</dt><dd>${cash(shown.totalCents)}</dd></div>
           </dl>`
         : ""
@@ -2074,11 +2074,11 @@ export function livePage(options: {
       </fieldset>
     </li>`;
   };
-  const taxRate = ((doc.tax?.bps ?? 0) / 100).toFixed(2).replace(/\.?0+$/, "");
+  const taxRate = doc.tax ? rateSays(doc.tax) : "";
   const totals = html`<div id="totals" aria-live="polite" data-live-output>
     <dl class="totals">
       <div><dt>Subtotal</dt><dd>${money(shown.subtotalCents, currency)}</dd></div>
-      ${doc.tax ? html`<div><dt>${doc.tax.label ?? "Tax"} (${taxRate}%)${doc.tax.number ? html` <small>no. ${doc.tax.number}</small>` : ""}</dt><dd>${money(shown.taxCents, currency)}</dd></div>` : ""}
+      ${doc.tax ? html`<div><dt>${doc.tax.label ?? "Tax"} (${taxRate})${doc.tax.number ? html` <small>no. ${doc.tax.number}</small>` : ""}</dt><dd>${money(shown.taxCents, currency)}</dd></div>` : ""}
       <div class="total"><dt>Total${currency === "CAD" || currency === "USD" ? ` (${currency})` : ""}</dt><dd>${money(shown.totalCents, currency)}</dd></div>
     </dl>
   </div>`;
@@ -2281,10 +2281,10 @@ function settled(frozen: FrozenDoc, changeHref?: string, changes: Change[] = [],
   const mark = (id: string) => (marks.has(id) ? html` <em class="changed">${marks.get(id)}</em>` : html``);
   const change = (id?: string) => (changeHref ? html` <a class="change-answer" href="${changeHref}${id ? `#p-${id}` : ""}">Change</a>` : html``);
   const lastLines = frozen.parts.findLast((part) => part.kind === "lines");
-  const taxRate = (frozen.taxBps / 100).toFixed(2).replace(/\.?0+$/, "");
+  const taxRate = rateSays({ bps: frozen.taxBps, bpsHundredths: frozen.taxBpsHundredths });
   const totals = html`<dl class="totals">
     <div><dt>Subtotal</dt><dd>${money(frozen.subtotalCents, currency)}</dd></div>
-    ${frozen.taxBps > 0 || frozen.taxLabel ? html`<div><dt>${frozen.taxLabel ?? "Tax"} (${taxRate}%)${frozen.taxNumber ? html` <small class="tax-number">no. ${frozen.taxNumber}</small>` : ""}</dt><dd>${money(frozen.taxCents, currency)}</dd></div>` : ""}
+    ${frozen.taxBps > 0 || frozen.taxLabel ? html`<div><dt>${frozen.taxLabel ?? "Tax"} (${taxRate})${frozen.taxNumber ? html` <small class="tax-number">no. ${frozen.taxNumber}</small>` : ""}</dt><dd>${money(frozen.taxCents, currency)}</dd></div>` : ""}
     <div class="total"><dt>Total${currency === "CAD" || currency === "USD" ? ` (${currency})` : ""}</dt><dd>${money(frozen.totalCents, currency)}</dd></div>
   </dl>`;
   return html`${frozen.parts.map((part) => {

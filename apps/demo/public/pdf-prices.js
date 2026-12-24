@@ -37,11 +37,19 @@ function cents(value) {
 }
 
 const header = /^(?:item(?: description)?|description|service|product|work) (?:(qty\.?|quantity) (?:unit price|unit cost|price|rate) )?(?:amount|price|(?:line )?total)$/i;
-const taxRate = /^(GST|HST|sales tax|tax):? (?:@ )?\(?(\d{1,2})(?:\.(\d{1,2}))?%\)?$/i;
+const taxRate = /^(GST|HST|sales tax|tax):? (?:@ )?\(?(\d{1,2})(?:\.(\d{1,4}))?%\)?$/i;
 const taxWords = /\b(?:tax(?:es)?|GST|HST|PST|QST|VAT)\b/i;
 const settlement = /\b(?:deposits?|(?:pre)?payments?|(?:pre)?paid|balances?|credits?|discounts?|refunds?|retainers?|amount due|partial|install?ments?)\b/i;
 const total = /^(?:(?:grand|invoice|estimate|quote) )?total(?: amount)?$/i;
 const currencies = new Set(Intl.supportedValuesOf?.("currency"));
+
+/** A rate as the agreement holds it: 14.975% is bps 1497 with bpsHundredths 50. */
+export function rateOf(whole, decimals = "") {
+  const places = decimals.padEnd(4, "0"), fine = Number(places.slice(2));
+  return { bps: Number(whole) * 100 + Number(places.slice(0, 2)), ...(fine ? { bpsHundredths: fine } : {}) };
+}
+/** Rounded half up to the cent, as the agreement works it out. */
+export const taxOn = (net, tax) => Number((BigInt(net) * BigInt(tax.bps * 100 + (tax.bpsHundredths || 0)) + 500000n) / 1000000n);
 
 export function invoicePrices(items, view) {
   const lines = pageLines(items, view);
@@ -84,10 +92,9 @@ export function invoicePrices(items, view) {
     } else if (taxWords.test(label)) {
       const rate = taxRate.exec(label);
       if (!rate || !subtotal || result.tax) return null;
-      const bps = Number(rate[2]) * 100 + Number((rate[3] || "").padEnd(2, "0"));
-      const numerator = subtotal * bps + 5000;
-      if (!Number.isSafeInteger(numerator) || Math.floor(numerator / 10000) !== amount) return null;
-      result.tax = { label: rate[1], bps };
+      const tax = rateOf(rate[2], rate[3]);
+      if (taxOn(subtotal, tax) !== amount) return null;
+      result.tax = { label: rate[1], ...tax };
       taxCents = amount;
     } else {
       if (subtotalSeen || result.tax || !amount) return null;

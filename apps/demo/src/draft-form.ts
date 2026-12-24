@@ -5,7 +5,7 @@
 
 import { randomBytes } from "node:crypto";
 
-import { canonical, draftToDoc, type Doc, type DocInput, type Draft, type DraftInput, type Item } from "@yesdoc/core";
+import { canonical, draftToDoc, rateSays, type Doc, type DocInput, type Draft, type DraftInput, type Item } from "@yesdoc/core";
 
 import { html, type Html } from "./html.ts";
 
@@ -89,8 +89,8 @@ export function readDraft(fields: Fields): DraftInput {
   }
   if (items.length === 0) throw new FormError("Add at least one line.");
 
-  const tax = /^(\d{1,2})(?:\.(\d{1,2}))?$/.exec(get("tax") || "0");
-  if (!tax) throw new FormError("Tax must be a percentage like 5 or 9.75");
+  const tax = /^(\d{1,2})(?:\.(\d{1,4}))?$/.exec(get("tax") || "0");
+  if (!tax) throw new FormError("Tax must be a percentage like 5, 9.75 or 14.975");
   const notices = (fields.notices ?? "")
     .split("\n")
     .map((line) => line.trim())
@@ -111,7 +111,8 @@ export function readDraft(fields: Fields): DraftInput {
     to: party("to"),
     date: get("date"),
     items,
-    taxBps: Number(tax[1]) * 100 + Number((tax[2] ?? "").padEnd(2, "0")),
+    taxBps: Number(tax[1]) * 100 + Number((tax[2] ?? "").padEnd(4, "0").slice(0, 2)),
+    ...(Number((tax[2] ?? "").slice(2).padEnd(2, "0")) ? { taxBpsHundredths: Number(tax[2]!.slice(2).padEnd(2, "0")) } : {}),
     currency: (get("currency") || "CAD").toUpperCase(),
     signers: [{ id: "s1", name: get("signer_name") || get("to_name"), email: get("signer_email") }],
   };
@@ -141,7 +142,7 @@ export function fieldsOf(draft: Draft | DraftInput): Fields {
     signer_name: draft.signers[0]?.name ?? "",
     signer_email: draft.signers[0]?.email ?? "",
     intro: draft.intro ?? "",
-    tax: `${Math.floor(draft.taxBps / 100)}${draft.taxBps % 100 ? `.${String(draft.taxBps % 100).padStart(2, "0")}` : ""}`,
+    tax: rateSays({ bps: draft.taxBps, bpsHundredths: draft.taxBpsHundredths }).slice(0, -1),
     tax_label: draft.taxLabel ?? "",
     tax_number: draft.taxNumber ?? "",
     currency: draft.currency,
@@ -314,6 +315,7 @@ export function docToDraft(doc: Doc): DraftInput | undefined {
     date: doc.date,
     items: [],
     taxBps: doc.tax?.bps ?? 0,
+    ...(doc.tax?.bpsHundredths ? { taxBpsHundredths: doc.tax.bpsHundredths } : {}),
     currency: doc.currency,
     signers: doc.signers,
   };

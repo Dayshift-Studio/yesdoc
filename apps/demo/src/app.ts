@@ -1434,6 +1434,8 @@ export function createApp(options: AppOptions) {
   // When everyone has signed, each signer and the sender get the completed copy: the
   // agreement as signed, what each side agreed to, what happens next, and the sealed PDF.
   // Best effort, like the bills: the link and the PDF on it are the record.
+  // The sender's own assistant finds it in the inbox, with email or without.
+  service.onSigned(async ({ docId, quiet }) => { if (!quiet) await tellSender(docId); });
   if (options.links) {
     const links = options.links;
     service.onSigned(async ({ docId, n, title, change, sealed, sha256, quiet }) => {
@@ -3174,7 +3176,7 @@ export function createApp(options: AppOptions) {
       // The business's own details rarely change: start from the last ones used.
       const { from, tax, currency } = (await service.doc(latest)).doc;
       if (profile.saved && profile.saved.business !== from.name) return fields;
-      const last = fieldsOf({ title: "", from, to: { name: "" }, date: today(), items: [], taxBps: tax?.bps ?? 0, taxLabel: tax?.label, currency, signers: [] });
+      const last = fieldsOf({ title: "", from, to: { name: "" }, date: today(), items: [], taxBps: tax?.bps ?? 0, taxBpsHundredths: tax?.bpsHundredths, taxLabel: tax?.label, currency, signers: [] });
       for (const name of ["from_name", "from_address", "from_email", "from_phone", "currency"]) fields[name] = last[name] ?? "";
       if (!profile.revision) {
         fields.tax = last.tax ?? "";

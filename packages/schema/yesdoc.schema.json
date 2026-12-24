@@ -59,6 +59,12 @@
           "maximum": 10000,
           "description": "The rate in hundredths of a percent: 500 for 5%."
         },
+        "bpsHundredths": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 99,
+          "description": "Only for a finer rate, added to bps: 14.975% is bps 1497 with bpsHundredths 50."
+        },
         "label": {
           "type": "string",
           "pattern": "\\S",

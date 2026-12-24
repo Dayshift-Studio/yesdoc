@@ -112,8 +112,8 @@ test("ChatGPT subscribes once, and hears the moment a client gives notice, with 
   const { sender, stranger, docId, act, subscribe, posts, news, service, tick } = await setup(t, true);
   const hello = (await sender("initialize", { protocolVersion: "2025-03-26" })).result;
   assert.deepEqual(hello.capabilities.events, {});
-  assert.match(hello.instructions, /subscribe to client\.term/);
-  assert.deepEqual((await sender("events/list")).result.events.map((one: any) => one.name), ["client.term", "client.request"]);
+  assert.match(hello.instructions, /subscribe to client\.signed.*client\.term/);
+  assert.deepEqual((await sender("events/list")).result.events.map((one: any) => one.name), ["client.signed", "client.term", "client.request"]);
 
   const made = (await subscribe()).result;
   assert.equal(made.refreshBefore, "2027-01-21T18:00:00.000Z");
