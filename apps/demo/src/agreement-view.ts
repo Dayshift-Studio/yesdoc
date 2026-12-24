@@ -1320,7 +1320,7 @@ const SCRIPT = `
     }
     if (payment) row(payment.status === "overdue" ? "Overdue" : payment.status === "today" ? "Due today" : "Next payment",
       payment.amount + " · " + calendarDay(payment.date), payment.status === "overdue");
-    else if (info.next) row("Next", info.next);
+    else if (info.next) row("Next", inWords(info.next));
     if (term) {
       if (term.noticeBy) row(term.passed ? "Notice deadline passed" : "Give notice by", calendarDay(term.noticeBy) + (term.zone ? " (" + term.zone + ")" : "") +
         (term.noticeEnds && !term.passed ? " to end " + calendarDay(term.noticeEnds) : ""));
@@ -1550,7 +1550,7 @@ const SCRIPT = `
       var again = root.querySelector('[name="' + focused.replace(/"/g, "") + '"]');
       if (again && again.type !== "radio" && again.type !== "checkbox") again.focus();
     }
-    if (roomy() && document.body.scrollHeight > TALL) {
+    if (roomy() && document.body.scrollHeight > LONG) {
       var wider = el("button", "plain wider", "Open beside the chat");
       wider.type = "button";
       wider.addEventListener("click", function () { openUp(true, function () { draw(view); }).then(function (wide) { if (wide) wider.remove(); }); });
@@ -1600,17 +1600,18 @@ const SCRIPT = `
   ${HOST_SCRIPT}
   ${REQUEST_SCRIPT}
   ${SENDER_SCRIPT}
-  function unavailable() {
+  function unavailable(data) {
     if (view || senderSession) return;
     root.textContent = "";
-    var message = el("p", "notice", "Couldn’t open this agreement. Check the link or ask the sender for a fresh copy.");
+    var message = el("p", "notice", data && Array.isArray(data.problems) ? "That didn’t go through. The chat says why."
+      : "Couldn’t open this agreement. Check the link or ask the sender for a fresh copy.");
     message.setAttribute("role", "alert");
     root.appendChild(message);
     size();
   }
   function result(params) {
     var data = params && params.structuredContent;
-    if (params && params.isError) return unavailable();
+    if (params && params.isError) return unavailable(data);
     if (senderCard(data)) return;
     if (data && data.request) return showRequest(data.request);
     if (activeRequest) return;
