@@ -29,6 +29,7 @@ import { OWNER } from "./accounts.ts";
 import { assertPublicHost, fetchable, PullError } from "./brand-pull.ts";
 import { memoryFormLibrary, templateLibrary, describeTemplate, type FormLibraryStore } from "./form-library.ts";
 import { dayOf } from "./completed-email.ts";
+import { inList } from "./html.ts";
 import { remindable } from "./delivery.ts";
 import { REMIND_DAYS, REMIND_TIMES, remindersFit, remindersSaid, type Reminders } from "./reminders.ts";
 import { privateDocumentPages, DocCursorError, type DocIndex } from "./docs.ts";
@@ -398,7 +399,7 @@ const TOOLS = [
     name: "upload_form",
     title: "Open a saved form or prepare a PDF from chat",
     description:
-      "Open a saved form by template alone. To keep a reusable blank attachment, pass file and saveAs, optionally folder. The original PDF is kept exactly as supplied. For a PDF the user received, use selfSign: true with the original private file attachment to get a review link. A host holding a local PDF can instead use selfSign: true with localSha256 alone to start a private transfer. The result text and structured content both include uploadUrl and token for that POST. Never publish the file or show the token to the user. The user reviews and signs in YesDoc. No invitation or reply is sent. For other signers omit selfSign. Returns the form id, text and spots for propose_document with form: { pdf, name, places }. Copy each spot's page, x, y, w and h and set its signer. Never retype the form as the agreement.",
+      "Open a saved form by template alone. To keep a reusable blank attachment, pass file and saveAs, optionally folder. The original PDF is kept exactly as supplied. For a PDF the user received, use selfSign: true with the original private file attachment to get a review link. A host holding a local PDF can instead use selfSign: true with localSha256 alone to start a private transfer. The result text and structured content both include uploadUrl and token for that POST. Never publish the file or show the token to the user. The user reviews and signs in YesDoc. No invitation or reply is sent. For other signers omit selfSign. Returns the form id, text and spots for propose_document, with form: { pdf, name, places } inside document. Copy each spot's page, x, y, w and h and set its signer. Never retype the form as the agreement.",
     inputSchema: {
       type: "object",
       properties: {
@@ -751,6 +752,13 @@ function matchesEmails(expected: string[], supplied: unknown) {
   if (!Array.isArray(supplied) || !supplied.every((email) => typeof email === "string")) return false;
   const normalized = (emails: string[]) => emails.map((email) => email.trim().toLowerCase()).sort();
   return isDeepStrictEqual(normalized(expected), normalized(supplied));
+}
+
+/** Who is emailed when an agreement goes out, and who waits for them to sign. */
+function turns(doc: Doc) {
+  const first = readyToSign(doc.signers, undefined);
+  const names = (list: Doc["signers"]) => list.map((one) => one.name);
+  return { first: names(first), later: names(doc.signers.filter((one) => !first.includes(one))) };
 }
 
 const PARTS = {
@@ -1155,7 +1163,7 @@ export function createConnector(options: ConnectorOptions) {
   /** The receipt a chat draws for something that went out. */
   async function sentTo(documentId: string, { doc, owner }: SentTo, did: "sent" | "revised" | "proposed", totalCents: number, mailed?: boolean, again = false) {
     return sentCard({
-      title: doc.title, from: doc.from.name, ...await letterhead(owner, doc), did, again,
+      title: doc.title, from: doc.from.name, ...await letterhead(owner, doc), did, again, later: turns(doc).later,
       to: doc.signers.map(({ name, email }) => ({ name, email })), cc: (doc.cc ?? []).map((one) => one.email),
       ...(doc.parts.some((part) => part.kind === "lines") ? { total: money(totalCents, doc.currency) } : {}),
       ...(mailed === undefined ? {} : { mailed }), documentId, page: pageOf(documentId),
@@ -1589,7 +1597,7 @@ export function createConnector(options: ConnectorOptions) {
               saved?.layout ? "To propose, pass template, templateVersion and document without form. Fill in names and emails for each role ID. Pass any new fills alongside document. YesDoc applies the saved pages, positions and order."
                 : "For future uses, save generic roles and positions with edit_template and layout. Leave out client details."] : []),
             "Ask the person who signs (name and email for each), if they have not said.",
-            ...(saved?.layout ? [] : ["Call propose_document with `form`: { pdf, name, places }. Each place is { signer, kind, page, x, y, w, h }, copied from a spot. Every signer needs at least one `signature` place. Give each signer's initials spots on every page if the form asks for initials."]),
+            ...(saved?.layout ? [] : ["Call propose_document with `form` inside `document`: { pdf, name, places }. Each place is { signer, kind, page, x, y, w, h }, copied from a spot. Every signer needs at least one `signature` place. Give each signer's initials spots on every page if the form asks for initials."]),
             "Spots with a `field` are the form's own fillable fields, named by whoever made the form: the surest places. Spots without one were found from printed lines and labels: check their labels.",
             "Spots marked `suggested` are not printed on the form: use them only when the form has nowhere else for initials.",
             "Parts say in plain words what the form agrees to: price, dates, conditions and what happens next, with a schedule part for deadlines. Only heading, text, notice and schedule parts. Quote numbers exactly as the form has them.",
@@ -1606,7 +1614,7 @@ export function createConnector(options: ConnectorOptions) {
             ...await formView(form, signers.map(s => ({ ...s, name: s.id })), undefined, read),
             card: template
               ? { name: template.name, folder: template.folder, look: await options.formLook?.(owner) }
-              : { name: "Uploaded PDF", uploaded: true },
+              : { name: typeof file?.file_name === "string" && file.file_name.trim() ? file.file_name.trim().slice(0, 120) : "Uploaded PDF", uploaded: true },
           },
         };
         return said(
@@ -1870,10 +1878,13 @@ export function createConnector(options: ConnectorOptions) {
         if (sent.mailed === undefined)
           return sentReceipt(sent.docId, sent.link, shown.totalCents, got.doc.currency, (await proposals.get(proposal.id))?.mailed, { doc: got.doc, owner });
         const what = sent.did === "sent" ? "Sent" : sent.did === "revised" ? "Revised and sent again" : "Change order sent";
+        // With a signing order, only whoever signs first has been emailed.
+        const { first, later } = turns(got.doc);
+        const then = later.length ? ` ${inList(later)} ${later.length === 1 ? "gets" : "get"} an email when it's their turn.` : "";
         const say = got.doc.form
-          ? `${what} to ${got.doc.signers.map(s => s.name).join(" and ")}. ${sent.mailed ? "The invitation went out by email." : "Share the link with them."}`
-          : `${what} to ${got.doc.signers.map((signer) => signer.name).join(" and ")}. It comes to ${spokenMoney(shown.totalCents, got.doc.currency)}${sent.mailed ? ", and they've been emailed the link" : ""}.`;
-        return drawn(said(`${what}: ${sent.link}${sent.mailed ? ` (emailed to ${who})` : " (email unsuccessful for one or more recipients: check delivery)"}. Tell the person in a line. If you are talking out loud, say: ${say}`, {
+          ? `${what} to ${inList(first)}. ${sent.mailed ? "The invitation went out by email." : "Share the link with them."}${then}`
+          : `${what} to ${inList(first)}. It comes to ${spokenMoney(shown.totalCents, got.doc.currency)}${sent.mailed ? ", and they've been emailed the link" : ""}.${then}`;
+        return drawn(said(`${what}: ${sent.link}${sent.mailed ? ` (emailed to ${later.length ? inList(first) : who}).${then}` : " (email unsuccessful for one or more recipients: check delivery)."} Tell the person in a line. If you are talking out loud, say: ${say}`, {
           sent: true,
           documentId: sent.docId,
           link: sent.link,
@@ -2382,6 +2393,13 @@ export function createConnector(options: ConnectorOptions) {
         try {
           const theirs = await options.desk?.call(params.name, args, owner);
           if (theirs) return theirs;
+          // Uploaded pages given beside the document belong to it. Dropped, the client would sign without them.
+          if (["propose_document", "propose_revision"].includes(String(params.name)) && args.form !== undefined) {
+            const doc = args.document as Record<string, unknown> | undefined;
+            if (!doc || typeof doc !== "object" || doc.form !== undefined || args.template !== undefined)
+              return refused("Give the uploaded pages once, as `form` inside `document`.");
+            args.document = { ...doc, form: args.form };
+          }
           const result = await call(params.name, args, owner);
           if (options.send && ["propose_document", "show_proposal", "set_places"].includes(String(params.name)) && !result.isError) {
             const form = (result.structuredContent?.preview as Preview | undefined)?.form;

@@ -66,6 +66,8 @@ export type AgreementView = {
   demoFill?: true;
   /** Once signed: the signature as drawn, shown at the foot of the agreement. Strokes in the pad's 1000 x 300 box. */
   signedBy?: { name: string; on: string; mark: number[][][] };
+  /** An agreement on uploaded pages: the pages themselves, and what draws them. */
+  form?: { url: string; pdfjs: string; worker: string };
   /** Once signed: where the signed PDF opens. */
   pdfUrl?: string;
   /** A pending change may reference only the agreement that is still in force. */
@@ -91,7 +93,7 @@ export type ViewPart = Hidden &
   );
 
 /** The view of a document for these answers, from the server's own preview. */
-export function agreementView(o: { receipt?: AgreementView["receipt"]; currentTerm?: import("@yesdoc/core").CurrentTerm; doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; review?: AgreementView["review"]; notes?: AgreementView["notes"]; problems: Problem[]; link: string; signUrl: string; closed?: string; agent?: string; sign?: AgreementView["sign"]; demoFill?: true; signedBy?: AgreementView["signedBy"]; pdfUrl?: string; previousPdf?: AgreementView["previousPdf"]; look?: BrandLook }): AgreementView {
+export function agreementView(o: { receipt?: AgreementView["receipt"]; currentTerm?: import("@yesdoc/core").CurrentTerm; doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; review?: AgreementView["review"]; notes?: AgreementView["notes"]; problems: Problem[]; link: string; signUrl: string; closed?: string; agent?: string; sign?: AgreementView["sign"]; demoFill?: true; signedBy?: AgreementView["signedBy"]; form?: AgreementView["form"]; pdfUrl?: string; previousPdf?: AgreementView["previousPdf"]; look?: BrandLook }): AgreementView {
   const { doc, shown, answers } = o;
   const cash = (cents: number) => money(cents, doc.currency);
   const drawn = new Map(shown.parts.map((part) => [part.id, part]));
@@ -230,6 +232,7 @@ export function agreementView(o: { receipt?: AgreementView["receipt"]; currentTe
     ...(o.sign ? { sign: o.sign } : {}),
     ...(o.demoFill ? { demoFill: true as const } : {}),
     ...(o.signedBy ? { signedBy: o.signedBy } : {}),
+    ...(o.form ? { form: o.form } : {}),
     ...(o.pdfUrl ? { pdfUrl: o.pdfUrl } : {}),
     ...(o.previousPdf ? { previousPdf: o.previousPdf } : {}),
   };
@@ -325,6 +328,14 @@ button.plain.note-ask:hover { background: none; text-decoration: underline; text
 #root.noted.float .block { display: block; padding-right: 256px; }
 #root.noted.float .notes-lone { margin-right: 256px; }
 #root.noted.float .block > .side { position: absolute; right: 0; width: 236px; }
+/* Uploaded pages: the top of the first one, then all of them once opened. */
+.pages { margin: 12px 0 16px; }
+.pages .sheets { position: relative; display: grid; gap: 12px; max-height: 420px; overflow: hidden; border: 1px solid var(--color-border-secondary, light-dark(#e4e0d5, #404146)); border-radius: 10px; }
+.pages.open .sheets { max-height: none; overflow: visible; border: 0; border-radius: 0; }
+.pages .sheet { background: #fff; }
+.pages.open .sheet { border: 1px solid var(--color-border-secondary, light-dark(#e4e0d5, #404146)); border-radius: 6px; overflow: hidden; }
+.pages canvas { display: block; width: 100%; height: auto; }
+.pages .read { display: block; min-height: 40px; padding: 0; border: 0; background: none; font-size: 13px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 .foot { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
 button { font: inherit; font-weight: 600; cursor: pointer; border: 0; border-radius: var(--border-radius-md, 8px); padding: 8px 14px; color: var(--color-text-inverse, light-dark(#fff, #16203a)); background: var(--color-background-inverse, light-dark(#16203a, #ecebe6)); }
 button[disabled] { opacity: .45; cursor: default; }
@@ -564,6 +575,80 @@ const SCRIPT = `
   function askFor(one, id) {
     var text = "Draft a request about part " + id + " of this agreement. The suggested request is " + JSON.stringify(one.ask) + ". Show me the exact message and who could see it. Wait for my approval before sending anything.";
     return followUp(text);
+  }
+  // The uploaded pages are the agreement, so the card shows them. Kept across redraws.
+  var paper = null;
+  function pages(form) {
+    if (paper && paper.url === form.url) return paper.node;
+    var node = el("section", "pages"), sheets = el("div", "sheets"), count = 0;
+    var first = el("div", "sheet");
+    first.style.aspectRatio = "8.5 / 11";
+    sheets.appendChild(first);
+    node.append(sheets);
+    paper = { url: form.url, node: node };
+    var file = null;
+    function open() {
+      file = file || (async function () {
+        var lib = await import(form.pdfjs);
+        globalThis.pdfjsWorker = await import(form.worker);
+        return lib.getDocument({ url: form.url, isEvalSupported: false }).promise;
+      })();
+      return file;
+    }
+    async function render(sheet, n) {
+      var page = await (await open()).getPage(n), plain = page.getViewport({ scale: 1 });
+      sheet.style.aspectRatio = plain.width + " / " + plain.height;
+      var scale = Math.min((sheet.clientWidth || 600) * Math.min(window.devicePixelRatio || 1, 2) / plain.width, 3000 / Math.max(plain.width, plain.height));
+      var view = page.getViewport({ scale: scale }), canvas = document.createElement("canvas");
+      canvas.width = Math.floor(view.width);
+      canvas.height = Math.floor(view.height);
+      canvas.setAttribute("role", "img");
+      canvas.setAttribute("aria-label", "Page " + n);
+      await page.render({ canvasContext: canvas.getContext("2d"), viewport: view }).promise;
+      sheet.replaceChildren(canvas);
+      size();
+    }
+    function failed() {
+      file = null;
+      node.replaceChildren(el("p", "soft", "The pages couldn’t be shown here. Open the agreement to read them."));
+      size();
+    }
+    // A page is drawn when it comes near, so a long form costs nothing until it is read.
+    var near = new IntersectionObserver(function (seen) {
+      seen.forEach(function (one) {
+        if (!one.isIntersecting) return;
+        near.unobserve(one.target);
+        render(one.target, Array.prototype.indexOf.call(sheets.children, one.target) + 1).then(function () {
+          if (!count) { count = 1; open().then(offer); }
+        }).catch(failed);
+      });
+    }, { rootMargin: "600px" });
+    near.observe(first);
+    function offer(doc) {
+      var says = doc.numPages === 1 ? "Read the whole page" : "Read all " + doc.numPages + " pages";
+      var read = el("button", "plain read", says);
+      read.type = "button";
+      function show(all) {
+        node.classList.toggle("open", all);
+        read.textContent = all ? "Show less" : says;
+        while (all && sheets.children.length < doc.numPages) {
+          var sheet = el("div", "sheet");
+          sheet.style.aspectRatio = first.style.aspectRatio;
+          sheets.appendChild(sheet);
+          near.observe(sheet);
+        }
+        while (!all && sheets.children.length > 1) sheets.lastChild.remove();
+        size();
+      }
+      read.addEventListener("click", function () {
+        var all = !node.classList.contains("open");
+        show(all);
+        if (all) openUp(true, function () { show(false); });
+      });
+      node.appendChild(read);
+      size();
+    }
+    return node;
   }
   // This button can only draft a follow-up in the host. It never calls ask_sender.
   var draft = null;
@@ -1401,8 +1486,8 @@ const SCRIPT = `
     root.classList.toggle("receipt", !!receipt);
     root.classList.toggle("recipient", standard);
     if (standard) {
-      var detail = v.sub.replace(/^for /, "For ");
-      if (receipt) detail = detail.replace(/ · \\d{4}-\\d\\d-\\d\\d$/, "") + " · " + calendarDay(receipt.date);
+      var detail = inWords(v.sub).replace(/^for /, "For ");
+      if (receipt) detail = v.sub.replace(/^for /, "For ").replace(/ · \\d{4}-\\d\\d-\\d\\d$/, "") + " · " + calendarDay(receipt.date);
       head = letter(v, v.closed ? "Signed" : revision || "For review", false, null, detail);
     } else head.appendChild(el("p", "soft", inWords(v.sub).replace(/^for /, "For ") + (revision ? " · " + revision : "")));
     root.appendChild(head);
@@ -1438,6 +1523,7 @@ const SCRIPT = `
       notesHead.appendChild(whose);
       if (v.notes.summary) notesHead.appendChild(el("p", "sum", v.notes.summary));
     }
+    if (v.form && !demoMode) contents.appendChild(pages(v.form));
     v.parts.forEach(function (part) {
       if (part.hidden) return;
       var block = el("div", "block");
