@@ -16,7 +16,7 @@
 //
 // Everything the sender wrote is set as text, never as markup.
 
-import { createHash } from "node:crypto";
+import { cardMark } from "./card-frame.ts";
 import { SENDER_SCRIPT, SENDER_STYLE } from "./sender-card.ts";
 import { REQUEST_SCRIPT, REQUEST_STYLE } from "./request-card.ts";
 import { CARD_ART, CARD_STYLE, LETTER_SCRIPT } from "./document-card.ts";
@@ -1024,6 +1024,15 @@ const SCRIPT = `
       if (typed < digits.length) setTimeout(step, 90);
     }, 900);
   }
+  function expectedSignerName() {
+    if (!signing) return "";
+    var chosen = signing.signers.find(function (one) { return one.id === signing.signer; }) || (signing.signers.length === 1 ? signing.signers[0] : null);
+    return chosen ? chosen.name : "";
+  }
+  function sameCardName(typed, expected) {
+    var norm = function (value) { return String(value || "").trim().replace(/\\s+/g, " ").toLowerCase(); };
+    return Boolean(norm(typed)) && norm(typed) === norm(expected);
+  }
   function signNow() {
     if (root.inert) return;
     // On the sample the code is filling itself in: use all of it.
@@ -1033,13 +1042,17 @@ const SCRIPT = `
     if (!signing.name.trim()) return fail("Type your name.");
     if (points < 2) return fail("Draw your signature in the box.");
     if (signing.code.length !== 6) return fail("Type the six-digit code from your email.");
+    var expected = expectedSignerName();
+    if (expected && !sameCardName(signing.name, expected) && !signing.confirmName)
+      return fail("You typed " + signing.name.trim() + ", but this agreement was sent to " + expected + ". Check the name, or confirm you want to sign as " + signing.name.trim() + ".");
     var which = signing;
     sending(true);
-    callTool("card_sign", { link: view.link, pass: pass, challenge: signing.challenge, code: signing.code, name: signing.name, mark: signing.strokes, agree: true }).then(function (result) {
+    callTool("card_sign", { link: view.link, pass: pass, challenge: signing.challenge, code: signing.code, name: signing.name, mark: signing.strokes, agree: true, confirmName: Boolean(signing.confirmName) }).then(function (result) {
       sending(false);
       if (signing !== which) return;
       var data = result.structuredContent;
       if (result.isError || !data || !data.signed) {
+        if (data && data.code === "name_mismatch") signing.confirmName = false;
         if (refreshSigning(result)) return;
         // A code that can no longer be used: back to asking for one.
         if (data && /^code_(missing|expired|used|locked|unavailable)$/.test(data.code || "")) {
@@ -1183,10 +1196,33 @@ const SCRIPT = `
     name.maxLength = 200;
     name.autocomplete = demoMode ? "off" : "name";
     name.readOnly = demoMode;
-    name.addEventListener("input", function () { signing.name = name.value; ready(); });
+    name.addEventListener("input", function () { signing.name = name.value; signing.confirmName = false; ready(); drawNameWarning(); });
     under.appendChild(name);
     under.appendChild(el("span", "date", new Date().toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })));
     box.appendChild(under);
+    var nameWarn = el("p", "said-wrong");
+    nameWarn.hidden = true;
+    nameWarn.setAttribute("data-name-warning", "");
+    box.appendChild(nameWarn);
+    var confirm = el("label", "agree");
+    confirm.hidden = true;
+    confirm.setAttribute("data-name-confirm", "");
+    var confirmTick = input("checkbox", "confirmName");
+    confirmTick.checked = Boolean(signing.confirmName);
+    confirmTick.addEventListener("change", function () { signing.confirmName = confirmTick.checked; });
+    confirm.appendChild(confirmTick);
+    confirm.appendChild(el("span", "", "Sign as the name I typed, even though it is different."));
+    box.appendChild(confirm);
+    function drawNameWarning() {
+      var want = expectedSignerName();
+      var typed = signing.name.trim();
+      var mismatch = Boolean(want && typed && !sameCardName(typed, want));
+      nameWarn.hidden = !mismatch;
+      confirm.hidden = !mismatch;
+      if (mismatch) nameWarn.textContent = "You typed " + typed + ", but this agreement was sent to " + want + ". Check the name, or confirm you want to sign as " + typed + ".";
+      else { signing.confirmName = false; confirmTick.checked = false; }
+    }
+    drawNameWarning();
     var go = el("div", "go");
     var sign = null;
     if (signing.challenge) {
@@ -1688,7 +1724,7 @@ export const AGREEMENT_HTML = agreementCardHTML();
 
 // A chat keeps the page it fetched for an address, so the address carries a
 // mark of the page's contents: when the page changes, hosts fetch it again.
-export const AGREEMENT_URI = `ui://yesdoc/agreement-${createHash("sha256").update(AGREEMENT_HTML).digest("hex").slice(0, 10)}.html`;
+export const AGREEMENT_URI = `ui://yesdoc/agreement-${cardMark(AGREEMENT_HTML)}.html`;
 
 /** Any address this page was ever served at, so a chat holding an older tool list still gets a page. */
 export const isAgreementUri = (uri: unknown) => typeof uri === "string" && /^ui:\/\/yesdoc\/agreement(-[0-9a-f]{10})?\.html$/.test(uri);

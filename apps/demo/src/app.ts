@@ -600,6 +600,7 @@ export function createApp(options: AppOptions) {
   const connectorOn = Boolean(options.connectorKey || oauth);
   /** Demo codes waiting to be shown once the page reloads. Demo mode only. */
   const demoCodes = new Map<string, { code: string; until: number }>();
+  type SignSaid = { error?: string; info?: string; challengeId?: string; expiredCode?: boolean; typedName?: string; mark?: string; fields?: Record<string, string | boolean>; forget?: boolean; confirmName?: boolean };
 
   const same = (a: string, b: string) => {
     const x = createHmac("sha256", "compare").update(a).digest();
@@ -1379,7 +1380,7 @@ export function createApp(options: AppOptions) {
   }
 
   /** Every signature on a version, as typed and drawn, from the log lines that record them. */
-  async function signaturesOn(docId: string, n: number): Promise<(Signature & { mark?: Mark })[]> {
+  async function signaturesOn(docId: string, n: number): Promise<(Signature & { mark?: Mark; signer?: string; expectedName?: string })[]> {
     const lines = (await service.audit(docId)).lines;
     const last = lines.findLastIndex((one) => one.kind === "signed" && one.data.n === n);
     // Earlier signatures are "signature" lines since the version was frozen.
@@ -1387,6 +1388,7 @@ export function createApp(options: AppOptions) {
     const sigLines = lines
       .slice(frozenAt + 1, last + 1)
       .filter((one) => (one.kind === "signature" || one.kind === "signed") && one.data.n === n && typeof one.data.typedName === "string");
+    const frozen = await frozenOf(docId, n).catch(() => undefined);
     return Promise.all(
       sigLines.map(async (one) => {
         let mark: Mark | undefined;
@@ -1400,7 +1402,9 @@ export function createApp(options: AppOptions) {
         }
         // Ink signed in person shows when it was signed, not when it was recorded.
         const ink = (one.data.inPerson as { inkAt?: unknown } | undefined)?.inkAt;
-        return { name: one.data.typedName as string, at: typeof ink === "string" ? ink : one.at, ...(mark ? { mark } : {}) };
+        const signerId = typeof one.data.signer === "string" ? one.data.signer : frozen?.signers.length === 1 ? frozen.signers[0]!.id : undefined;
+        const expectedName = signerId ? frozen?.signers.find((signer) => signer.id === signerId)?.name : frozen?.signers[0]?.name;
+        return { name: one.data.typedName as string, at: typeof ink === "string" ? ink : one.at, ...(signerId ? { signer: signerId } : {}), ...(expectedName ? { expectedName } : {}), ...(mark ? { mark } : {}) };
       }),
     );
   }
@@ -1516,6 +1520,28 @@ export function createApp(options: AppOptions) {
     if (!draft) throw new HttpError(404, "There is no such draft.");
     return draft;
   }
+  /** Once this draft was sent and that agreement is signed, its old live link stops showing the draft: the business
+   * is taken to the signed agreement, and anyone else is told it is signed. A draft link was never the key to that agreement. */
+  async function signedFromDraft(draft: Draft): Promise<{ docId: string; owner: string; title: string } | undefined> {
+    if (!draft.proposalId) return undefined;
+    const proposal = await proposals.get(draft.proposalId);
+    if (!proposal || proposal.status !== "sent") return undefined;
+    // Edited since it was sent: this is a new draft now, with its own terms to show and send.
+    if (draft.rev !== (draft.proposedFromRev ?? -2) + 1 && !matchesDraft(draft, proposal)) return undefined;
+    const docId = proposal.sentDocId ?? proposal.docId;
+    if (!docId) return undefined;
+    try {
+      const state = await service.state(docId);
+      // A pending change leaves status "open" while the signed version still stands.
+      if (!state.signed) return undefined;
+      // A change this draft sent is still waiting: keep the live page until the client signs it.
+      if (proposal.kind === "change" && state.change) return undefined;
+      return { docId, owner: proposal.owner ?? OWNER, title: proposal.input.title ?? "This agreement" };
+    } catch (problem) {
+      if (problem instanceof YesdocError && problem.code === "not_found") return undefined;
+      throw problem;
+    }
+  }
   /** The draft's revision. Given the one the page shows (`since`), and where the store can, this waits
    * until the draft moves past it, so the page redraws the moment an assistant edits, not on its next look. */
   async function draftRev(ctx: Ctx, id: string) {
@@ -1529,10 +1555,24 @@ export function createApp(options: AppOptions) {
       waited = true;
     } else rev = drafts.rev ? await drafts.rev(id) : (await drafts.get(id))?.rev;
     if (rev === undefined) throw new HttpError(404, "There is no such draft.");
+    const draft = await drafts.get(id);
+    const signed = draft ? await signedFromDraft(draft) : undefined;
+    if (signed) return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ rev, signed: true }), { "Cache-Control": "no-store" });
     return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(waited ? { rev, waited } : { rev }), { "Cache-Control": "no-store" });
   }
   async function livePageOfDraft(ctx: Ctx, id: string) {
     const draft = await draftOf(id);
+    const signed = await signedFromDraft(draft);
+    if (signed) {
+      if (signed.owner === ctx.account) return redirect(ctx, `/d/${signed.docId}`);
+      return show(ctx, 200, {
+        title: `${signed.title} is signed`,
+        side: "signer",
+        brand: await brandOf(draft.owner),
+        bare: ctx.url.searchParams.get("framed") === "1",
+        body: views.message(`${signed.title} is signed`, `This was the draft. The signed agreement is at the link in the email you were sent. If you sent it, sign in to open it.`, { href: `/business/build/${id}`, label: "Sign in to open it" }),
+      });
+    }
     const shape = draftShape(draft.input, { date: today(), id });
     const q = ctx.url.searchParams;
     const answers = q.get("picked") === "1" ? answersFrom(shape.doc, q) : draft.answers;
@@ -1548,6 +1588,7 @@ export function createApp(options: AppOptions) {
           to: proposal.input.signers.map((one) => one.name).join(" and ") || "the client",
           mine: proposal.status === "waiting" && Boolean(ctx.account) && (proposal.owner ?? OWNER) === ctx.account,
           kind: proposal.kind,
+          sent: proposal.status === "sent",
           sentDocId: proposal.status === "sent" && (proposal.owner ?? OWNER) === ctx.account ? (proposal.sentDocId ?? proposal.docId) : undefined,
         }
       : undefined;
@@ -1577,6 +1618,8 @@ export function createApp(options: AppOptions) {
 
   async function buildPage(ctx: Ctx, id: string, error?: string, status = 200, retry?: string) {
     const draft = await myDraft(ctx, id);
+    const signed = await signedFromDraft(draft);
+    if (signed) return redirect(ctx, `/business/d/${signed.docId}`);
     const linked = draft.proposalId ? await proposals.get(draft.proposalId) : undefined;
     const proposalId = linked && linked.status !== "dismissed" && matchesDraft(draft, linked) ? linked.id : undefined;
     const left = draftShape(draft.input, { date: today() }).problems.length;
@@ -1843,6 +1886,7 @@ export function createApp(options: AppOptions) {
         scripts: ["/static/live.js", "/static/local-time.js", ...(doc.form ? ["/static/form.js"] : []), ...(plain.on ? ["/static/plain-read.js"] : []), ...(noted?.left ? ["/static/notes.js"] : []), ...(agent.me || agent.connect ? ["/static/ask.js"] : [])],
         data: `/d/${docId}/doc.json`,
         body: views.livePage({
+          timeZone: service.timeZone,
           doc,
           state,
           view,
@@ -1868,7 +1912,7 @@ export function createApp(options: AppOptions) {
   async function signStep(
     ctx: Ctx,
     docId: string,
-    said: { error?: string; info?: string; challengeId?: string; expiredCode?: boolean; typedName?: string; mark?: string; fields?: Record<string, string | boolean>; forget?: boolean } = {},
+    said: SignSaid = {},
     status = 200,
   ) {
     const state = await service.state(docId);
@@ -1905,6 +1949,7 @@ export function createApp(options: AppOptions) {
       brand: await brandFor(frozen),
       scripts: ["/static/sign.js", "/static/local-time.js", ...(frozen.form ? ["/static/form.js"] : []), ...(plain.on ? ["/static/plain-read.js"] : [])],
       body: views.signPage({
+        timeZone: service.timeZone,
         asks: requests.body,
         paused: requests.paused,
         justSigned: ctx.url.searchParams.has("one") && state.version.signatures.length > 0,
@@ -1920,6 +1965,7 @@ export function createApp(options: AppOptions) {
         typedName: said.typedName,
         mark: said.mark,
         fields: said.fields,
+        confirmName: said.confirmName,
         error: said.error,
         info: said.info,
         expired: isExpired(frozen, now()),
@@ -2864,6 +2910,7 @@ export function createApp(options: AppOptions) {
     const body = await form(ctx);
     const challengeId = body.get("challenge") ?? "";
     const typedName = body.get("name") ?? "";
+    const confirmName = body.get("confirm_name") === "1";
     const drawn = body.get("mark") ?? "";
     const fields: Record<string, string | boolean> = {};
     for (const [k, v] of body.entries()) {
@@ -2885,13 +2932,14 @@ export function createApp(options: AppOptions) {
     const known = body.get("remembered") === "1" ? rememberedOf(ctx.req) : undefined;
     try {
       if (body.get("remembered") === "1") {
-        if (!known) return signStep(ctx, docId, { error: "Confirm your email with a code to sign.", typedName, mark: mark ? drawn : undefined, ...(hasFields ? { fields } : {}), forget: true }, 400);
+        if (!known) return signStep(ctx, docId, { error: "Confirm your email with a code to sign.", typedName, mark: mark ? drawn : undefined, ...(hasFields ? { fields } : {}), confirmName, forget: true }, 400);
         ({ waiting, nextUp, n: signedVersion } = await service.signConfirmed(docId, {
           n: Number(body.get("n")),
           signerId: body.get("signer") || undefined,
           typedName,
           mark,
           agree: body.get("agree") === "1",
+          confirmName,
           ...(hasFields ? { fields } : {}),
           client: clientOf(ctx.req),
           confirmed: { email: known.email, at: new Date(known.at).toISOString(), doc: known.doc, challenge: known.challenge },
@@ -2903,6 +2951,7 @@ export function createApp(options: AppOptions) {
           typedName,
           mark,
           agree: body.get("agree") === "1",
+          confirmName,
           ...(hasFields ? { fields } : {}),
           client: clientOf(ctx.req),
         });
@@ -2919,11 +2968,11 @@ export function createApp(options: AppOptions) {
       if (!(problem instanceof YesdocError)) throw problem;
       if (problem.code === "superseded")
         return signStep(ctx, docId, { error: "The agreement changed. Review the current version before signing." }, 409);
-      if (problem.code === "not_confirmed") return signStep(ctx, docId, { error: problem.message, typedName, mark: mark ? drawn : undefined, ...(hasFields ? { fields } : {}), forget: true }, 400);
+      if (problem.code === "not_confirmed") return signStep(ctx, docId, { error: problem.message, typedName, mark: mark ? drawn : undefined, ...(hasFields ? { fields } : {}), confirmName, forget: true }, 400);
       if (["code_missing", "code_used", "code_locked", "code_superseded", "code_unavailable"].includes(problem.code))
         return signStep(ctx, docId, { error: problem.message, challengeId: "", forget: true }, 400);
-      const error = problem.code === "bad_mark" ? "Draw your signature in the box before signing." : problem.message;
-      return signStep(ctx, docId, { error, challengeId, expiredCode: problem.code === "code_expired", typedName, mark: mark ? drawn : undefined, ...(hasFields ? { fields } : {}) }, 400);
+      const error = problem.code === "bad_mark" ? "Draw your signature in the box before signing." : problem.code === "name_mismatch" ? undefined : problem.message;
+      return signStep(ctx, docId, { error, challengeId, expiredCode: problem.code === "code_expired", typedName, mark: mark ? drawn : undefined, ...(hasFields ? { fields } : {}), confirmName }, 400);
     }
     if (nextUp.length && options.links) {
       try {
@@ -3321,10 +3370,10 @@ export function createApp(options: AppOptions) {
           return { signer: one.signer, typedName: one.typedName, signedAt: one.at, mark, ...(one.fields ? { fields: one.fields } : {}) };
         }),
       );
-      bytes = await (await stampForm(bytes, places, stamps)).save({ useObjectStreams: false });
+      bytes = await (await stampForm(bytes, places, stamps, { timeZone: doc.timeZone ?? service.timeZone })).save({ useObjectStreams: false });
       places = places.filter((place) => !done.has(place.signer));
     }
-    return markForm(bytes, places, names);
+    return markForm(bytes, places, names, { unsigned: !partial?.length });
   }
 
   // A one-document look can only be extracted from a file this account uploaded.
@@ -5255,6 +5304,8 @@ export function createApp(options: AppOptions) {
     if ((m = at(`/d/(${DOC_ID})/form\\.pdf`)) && method === "GET") {
       const { doc, state } = await service.doc(m[1]!);
       if (!doc.form) throw new HttpError(404, "This document is not signed on an uploaded form.");
+      // Everyone has signed: the form is the sealed copy, never the unsigned pages.
+      if (state.status === "signed" && state.signed) return redirect(ctx, `/d/${m[1]}/signed/${state.signed.n}.pdf`);
       return pdf(ctx, await markedForm(doc, state), doc.form.name ?? doc.title);
     }
     if ((m = at(`/d/(${DOC_ID})/v/(\\d{1,6})\\.pdf`)) && method === "GET") {
@@ -5298,6 +5349,7 @@ export function createApp(options: AppOptions) {
     if ((m = at(`/live/(${DOC_ID})/propose`)) && method === "POST") {
       await form(ctx);
       const draft = await draftOf(m[1]!);
+      if (await signedFromDraft(draft)) return redirect(ctx, `/live/${draft.id}`);
       const reply = (await connector.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "propose_document", arguments: { draftId: draft.id, rev: draft.rev } } }, draft.owner)) as { result?: { isError?: boolean; content?: { text: string }[]; structuredContent?: { proposalId?: string } } };
       const proposalId = reply?.result?.structuredContent?.proposalId;
       if (reply?.result?.isError || !proposalId) throw new HttpError(400, reply?.result?.content?.[0]?.text ?? "It couldn't be got ready to send.");

@@ -1131,6 +1131,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     b.type = "button";
     if (k === "text") b.title = "Place a text field the signer fills in before signing (e.g. lawyer name, forwarding address)";
     else if (k === "check") b.title = "Place a checkbox the signer ticks before signing";
+    else if (k === "date") b.title = "Today's date fills in when you sign. You do not type it.";
     b.addEventListener("click", () => {
       state.brush.kind = k;
       state.preview = false;
@@ -1181,7 +1182,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
 
   const previewBtn = el("button", "fe-tool-btn", "Preview");
   previewBtn.type = "button";
-  previewBtn.title = self ? "See your selected spots" : "Preview the form as signers will see it";
+  previewBtn.title = self ? "See your selected spots. This preview is not signed yet." : "Preview the form as signers will see it. This preview is not signed yet.";
   previewBtn.addEventListener("click", () => {
     state.preview = !state.preview;
     state.selected = null;
@@ -1241,12 +1242,18 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
   const tip = el(
     "p",
     "fe-tip",
-    self ? "Tap a suggested spot or choose a tool and tap the page. Drag to move or resize." :
-      "Click a page to place, drag to move, drag the corner to resize, or select a box to nudge with arrow keys (⌘/Ctrl+D to duplicate).",
+    self ? "Tap a suggested spot or choose a tool and tap the page. Date spots fill with today's date when you sign." :
+      "Click a page to place, drag to move, drag the corner to resize, or select a box to nudge with arrow keys (⌘/Ctrl+D to duplicate). Date spots fill with today's date when the signer signs.",
   );
   if (self) toolbar.append(toolsRow, tip);
   else toolbar.append(brushPeople, toolsRow, spotInspector, savedBar, tip);
   main.append(toolbar);
+
+  const previewNote = el("p", "fe-preview-note", "Not signed yet");
+  previewNote.hidden = true;
+  previewNote.setAttribute("role", "status");
+  // In the bar that stays in view, so the page never passes for the signed copy however far down it is read.
+  toolbar.append(previewNote);
 
   const pagesWrap = el("div", "fe-pages");
   main.append(pagesWrap);
@@ -1771,6 +1778,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     clearBtn.disabled = state.places.length === 0 && state.fills.length === 0;
     previewBtn.classList.toggle("on", state.preview);
     previewBtn.textContent = state.preview ? "Exit preview" : "Preview";
+    previewNote.hidden = !state.preview;
     main.classList.toggle("fe-preview", state.preview);
 
     repeatInitBtn.hidden = pages.length < 2;
@@ -1816,9 +1824,14 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     }
   }
 
+  /** Today as the signed PDF prints it: "Dec 22, 2026". */
+  function todayDateLabel() {
+    return new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "short", day: "numeric" }).format(new Date());
+  }
+
   function placeCaption(p, name) {
     if (p.kind === "initials") return initialsOf(name);
-    if (p.kind === "date") return "Date";
+    if (p.kind === "date") return todayDateLabel();
     if (p.kind === "check") return p.required ? "☑*" : "☐";
     if (p.kind === "text") {
       const base = (p.label || "").trim() || `${name} text`;
@@ -1837,7 +1850,9 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
       const span = node.querySelector(".fe-place-text");
       if (span) span.textContent = placeCaption(p, name);
       const extra = p.label?.trim() ? ` (${p.label.trim()})` : "";
-      node.title = `${name}: ${SIGNER_KINDS[p.kind]}${extra}${p.required ? " · required" : ""} (drag to move, corner to resize)`;
+      node.title = p.kind === "date"
+        ? `Today's date (${todayDateLabel()}). This fills in when you sign.`
+        : `${name}: ${SIGNER_KINDS[p.kind]}${extra}${p.required ? " · required" : ""} (drag to move, corner to resize)`;
     });
   }
 
@@ -1979,7 +1994,9 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
       node.append(el("span", "fe-place-text", SIGNER_KINDS[spot.kind].toLowerCase()));
       node.title = `${spot.label || SIGNER_KINDS[spot.kind]} — click to assign`;
       if (self) {
-        node.title = `Place my ${SIGNER_KINDS[spot.kind].toLowerCase()} here${spot.label ? " · " + spot.label : ""}`;
+        node.title = spot.kind === "date"
+          ? `Place my date here. Today's date fills in when you sign.${spot.label ? " · " + spot.label : ""}`
+          : `Place my ${SIGNER_KINDS[spot.kind].toLowerCase()} here${spot.label ? " · " + spot.label : ""}`;
         node.setAttribute("aria-label", node.title);
       }
       const assign = (event) => {
@@ -2097,7 +2114,9 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
       node.dataset.placeIdx = String(idx);
       node.style.setProperty("--ink", colorOf(p.signer));
       const extra = p.label?.trim() ? ` (${p.label.trim()})` : "";
-      node.title = `${name}: ${SIGNER_KINDS[p.kind]}${extra}${p.required ? " · required" : ""} (drag to move, corner to resize)`;
+      node.title = p.kind === "date"
+        ? `Today's date (${todayDateLabel()}). This fills in when you sign.`
+        : `${name}: ${SIGNER_KINDS[p.kind]}${extra}${p.required ? " · required" : ""} (drag to move, corner to resize)`;
 
       const labelText = placeCaption(p, name);
       node.append(el("span", "fe-place-text", labelText));

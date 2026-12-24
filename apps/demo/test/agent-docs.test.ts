@@ -104,6 +104,7 @@ test("a received PDF goes to private self-review while an existing signature req
     assert.match(guide, /private file transfer/i);
     assert.match(guide, /never.*public.*URL/i);
     assert.match(guide, /localSha256.*application\/pdf.*Bearer.*redirect/i);
+    assert.match(guide, /uploadUrl.*token/i);
     assert.ok(guide.includes(facts.publicUrl + "/business/upload?self=1"));
     assert.match(guide, /chat.*support.*attachment/i);
     assert.match(guide, /separate approval/i);

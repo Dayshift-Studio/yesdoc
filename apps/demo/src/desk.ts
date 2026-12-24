@@ -385,7 +385,7 @@ export function createDesk(options: DeskOptions) {
     return said(`${lines.join("\n")}\n\n${JSON.stringify({ sentByYourPerson, agreements, questions }, null, 2)}`, { sentByYourPerson, agreements, questions });
   }
 
-  return { TOOLS, call, viewer, ask, personKey, emailOf, store, frame: notes.frame, instructions: options.grants ? DESK_INSTRUCTIONS : "" };
+  return { TOOLS, call, viewer, ask, personKey, emailOf, store, instructions: options.grants ? DESK_INSTRUCTIONS : "" };
 }
 
 export type Desk = ReturnType<typeof createDesk>;

@@ -78,7 +78,8 @@ test("a local PDF handoff uses only a digest and a private upload credential, ne
   assert.deepEqual(preview.blocks, []);
   assert.match(preview.status, /review.*YesDoc/i);
   assert.doesNotMatch(JSON.stringify(preview), /https?:|QQQQ|6b6b6b/);
-  assert.doesNotMatch(JSON.stringify(response.content), /QQQQ|6b6b6b/);
+  assert.ok(response.content[0].text.includes(transfer.uploadUrl));
+  assert.ok(response.content[0].text.includes(transfer.token));
   assert.match(response.content[0].text, /POST.*application\/pdf.*Bearer.*redirect/i);
   const listed = (await rpc("tools/list")).tools.find((item: any) => item.name === "upload_form");
   assert.ok(listed.inputSchema.properties.localSha256);

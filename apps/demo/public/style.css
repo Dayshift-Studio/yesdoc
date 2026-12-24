@@ -672,6 +672,7 @@ dl.facts dd { margin: 0; }
 .pdf-field-input.filled { background: rgba(255, 255, 255, .96); border-color: #0b7f6e; }
 .pdf-field-input:focus { outline: none; border-color: #1b2780; box-shadow: 0 0 0 3px rgba(39, 71, 212, .28); }
 .pdf-field-check { position: absolute; z-index: 3; margin: 0; cursor: pointer; accent-color: #2747d4; min-width: 13px; min-height: 13px; }
+.pdf-field-date { position: absolute; z-index: 3; box-sizing: border-box; display: flex; align-items: center; padding: 0 2px; overflow: hidden; white-space: nowrap; font: 600 11px/1.1 var(--sans); color: #141e59; background: rgba(255, 255, 255, .94); border: 1.5px solid #8a4b08; border-radius: 3px; pointer-events: none; }
 .signer-fields { margin: 0 0 1.25rem; padding: .9rem 1rem 1rem; border: 1px solid var(--line); border-radius: 10px; background: #f8f9fc; }
 .signer-fields legend { font: 650 .92rem/1.3 var(--sans); color: var(--ink); padding: 0 .35rem; }
 .signer-fields > .hint { margin: 0 0 .75rem; font-size: .8rem; color: var(--soft); }
@@ -1038,6 +1039,8 @@ fieldset.ask legend { font: 500 1rem var(--sans); padding: 0; margin-bottom: .4r
 .pad.drawn + .pad-hint { opacity: 0; }
 .pad-clear { position: absolute; right: 0; top: calc(78% - 1.6rem); font-size: .8rem; }
 .sig-under { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin-top: calc(-6.6% + .3rem); position: relative; }
+.sig-block .name-confirm { margin: .6rem 0 0; }
+.sig-block [data-name-warning] { margin: .6rem 0 0; }
 .sig-under input { flex: 1; min-width: 0; padding: .1rem 0; border: 0; border-bottom: 1px dashed transparent; border-radius: 0; background: transparent; color: var(--hand); font: 400 1.05rem/1.4 var(--serif, Georgia, serif); box-shadow: none; }
 .sig-under input:hover, .sig-under input:focus { border-bottom-color: var(--line); outline: none; }
 .sig-under input::placeholder { color: var(--faint); }

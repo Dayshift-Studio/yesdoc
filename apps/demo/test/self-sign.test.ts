@@ -136,6 +136,8 @@ test("a local PDF can travel from an agent to a private review without a public 
   const { uploadUrl, token } = result.structuredContent;
   assert.equal(uploadUrl, base + "/business/upload/local");
   assert.match(token, /^[\w-]{43}$/);
+  assert.match(result.content[0].text, new RegExp(`uploadUrl ${uploadUrl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+  assert.match(result.content[0].text, new RegExp(`Authorization: Bearer ${token}`));
   assert.ok(!JSON.stringify(result).includes(sha256(bytes)));
   assert.equal(mailer.sent.length, 0);
   const transfer = () => fetch(uploadUrl, {
@@ -175,7 +177,8 @@ test("the local transfer accepts one exact PDF, never a changed file, expired pe
     const result = await call("upload_form", { selfSign: true, localSha256: sha256(file) });
     assert.ok(!result.isError, result.content?.[0]?.text);
     const { token, uploadUrl } = result.structuredContent;
-    assert.ok(!result.content[0].text.includes(token));
+    assert.ok(result.content[0].text.includes(uploadUrl));
+    assert.ok(result.content[0].text.includes(token));
     return async (body = file, headers = {}) => {
       const res = await fetch(uploadUrl, {
         method: "POST", redirect: "error", body,
@@ -259,6 +262,24 @@ test("the personal upload link survives sign-in and never opens the sender's for
   await spot.evaluate((element: Element) => element.scrollIntoView({ block: "center" }));
   await spot.click();
   assert.equal(await page.locator(".fe-place.placed").count(), 1);
+  await page.getByRole("button", { name: "Date", exact: true }).click();
+  const dateSpot = page.getByRole("button", { name: /^Place my date here/ }).last();
+  if (await dateSpot.count()) {
+    await dateSpot.evaluate((element: Element) => element.scrollIntoView({ block: "center" }));
+    await dateSpot.click();
+  } else {
+    await page.locator(".fe-sheet").first().click({ position: { x: 80, y: 80 } });
+  }
+  const today = await page.evaluate(() => new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "short", day: "numeric" }).format(new Date()));
+  assert.match(today, /^[A-Z][a-z]{2}\.? \d{1,2}, \d{4}$/);
+  const dateBox = page.locator(".fe-place.placed.date");
+  await dateBox.waitFor();
+  assert.equal(await dateBox.locator(".fe-place-text").innerText(), today);
+  assert.match(await dateBox.getAttribute("title") ?? "", /fills in when you sign/i);
+  assert.equal(await dateBox.locator("input").count(), 0);
+  await page.getByRole("button", { name: "Preview" }).click();
+  await page.getByRole("status").filter({ hasText: "Not signed yet" }).waitFor();
+  assert.equal(await page.locator(".fe-preview-note").innerText(), "Not signed yet");
   assert.equal(mailer.sent.length, 1);
   assert.equal(modelCalls(), 0);
 });
@@ -310,6 +331,7 @@ test("from a chat attachment to a signed PDF, only the account holder chooses a 
   assert.equal(posted.status(), 200);
   const originalBody = posted.request().postDataJSON();
   await page.waitForURL(/\/d\/[\w-]{22}$/);
+  await page.getByText("Not signed yet").first().waitFor();
   const docId = new URL(page.url()).pathname.split("/").at(-1)!;
   const retry = await request(cookie, "/business/upload/self", originalBody);
   const repeated = await retry.json() as any;
@@ -345,7 +367,7 @@ test("from a chat attachment to a signed PDF, only the account holder chooses a 
   await page.getByRole("button", { name: "Sign", exact: true }).click();
   const download = page.getByRole("link", { name: "Download signed PDF" });
   await download.waitFor();
-  assert.doesNotMatch(await page.locator("body").innerText(), /Request a change|Sent by Sam|Try YesDoc/);
+  assert.doesNotMatch(await page.locator("body").innerText(), /Request a change|Sent by Sam|Try YesDoc|Not signed yet/);
   const path = await download.getAttribute("href");
   assert.equal(path, "/d/" + docId + "/signed/1.pdf?download=1");
   const response = await page.request.get(base + path);

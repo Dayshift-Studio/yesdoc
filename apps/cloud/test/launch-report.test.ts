@@ -53,10 +53,10 @@ test("pilot activation counts accounts from signup to external send and signing,
   };
   const invite = (id: string, offset: number) =>
     docs.recordDelivery(id, { rev: 1, attempted: ["s1"], failed: [], acceptedAt: at(offset).toISOString() });
-  const sign = async (id: string, rev = 1) => {
+  const sign = async (id: string, rev = 1, typedName = "Erin McLeod") => {
     const { n } = await service.freeze(id, rev, { group: { Scope: "plus" }, ack: { "ack-terms": true } });
     const { challengeId } = await service.requestCode(id, n);
-    await service.sign(id, { challengeId, code, typedName: "Erin McLeod", mark: [[[8, 8], [172, 164], [600, 44]]], agree: true });
+    await service.sign(id, { challengeId, code, typedName, mark: [[[8, 8], [172, 164], [600, 44]]], agree: true });
   };
   const earlier = await create(2);
   const earlierManual = await create(6);
@@ -81,7 +81,7 @@ test("pilot activation counts accounts from signup to external send and signing,
   const self = await create(5);
   await docs.recordDelivery(self, { rev: 1, attempted: ["s1"], failed: [] });
   const forOffice = { ...input, signers: [{ id: "s1", name: "Office", email: "OFFICE@example.test" }] };
-  await sign(self, (await service.revise(self, forOffice, "Sign internally")).rev);
+  await sign(self, (await service.revise(self, forOffice, "Sign internally")).rev, "Office");
   const paper = await service.recordInPerson({
     recordedBy: "Staff",
     doc: { ...input, parts: [{ kind: "text", id: "scope", text: "Original paper contract." }],
@@ -103,7 +103,7 @@ test("pilot activation counts accounts from signup to external send and signing,
   await service.revise(requested, { ...input, title: "New terms" }, "Review again");
   for (const id of [earlier, earlierManual, first, repeat, waitlisted, manual, secondManual, failedManual]) await sign(id);
   const revision = await service.revise(second, forOffice, "Sign internally");
-  await sign(second, revision.rev);
+  await sign(second, revision.rev, "Office");
   const report = await launchReport(store, docs, at(20 * minute).getTime());
   assert.deepEqual(report.pilotActivation, {
     firstGroup: PILOT_LIMIT, waitlisted: 1, sent: 5, sentWithin5Minutes: 1, signed: 1, sentAgain: 1,

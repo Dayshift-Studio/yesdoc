@@ -38,6 +38,16 @@ export function codeTarget(signer: { email: string; phone?: string }, texts: boo
   return signer.phone && texts ? { to: signer.phone, by: "text" } : { to: signer.email, by: "email" };
 }
 
+/** Compare a typed signature with the name the agreement was sent to. */
+export function sameSignerName(typed: string, expected: string): boolean {
+  const norm = (value: string) => value.trim().replace(/\s+/g, " ").toLowerCase();
+  return Boolean(norm(typed)) && norm(typed) === norm(expected);
+}
+
+export function nameMismatchWarning(typed: string, expected: string): string {
+  return `You typed "${typed.trim()}", but this agreement was sent to ${expected}. Check the name, or confirm you want to sign as "${typed.trim()}".`;
+}
+
 /** +1 •••-•••-9863 style: the last four digits, enough to recognise. */
 export function maskPhone(phone: string): string {
   const digits = phone.replace(/\D/g, "");

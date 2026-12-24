@@ -33,6 +33,7 @@ import type { Desk } from "./desk.ts";
 import { RpcError, type ToolResult } from "./rpc.ts";
 import type { createEvents } from "./events.ts";
 import { sampleDoc } from "./draft-form.ts";
+import { cardFrame } from "./card-frame.ts";
 import { agreementView, AGREEMENT_HTML, AGREEMENT_URI, isAgreementUri, type AgreementView } from "./agreement-view.ts";
 import { isPreviewUri, PREVIEW_HTML, PREVIEW_MIME, PREVIEW_URI, type FormView, type Preview } from "./preview-view.ts";
 import { matchesDraft, MAX_WAITING, type Proposal, type Proposals } from "./proposals.ts";
@@ -112,7 +113,7 @@ export type ConnectorOptions = {
   /** Wakes an assistant that can subscribe, when a client does something (events.ts). */
   events?: ReturnType<typeof createEvents>;
   /** Agreements sent TO the person, for their own agent: the inbox, their questions, notes kept with them (desk.ts). */
-  desk?: Pick<Desk, "TOOLS" | "instructions" | "call" | "frame">;
+  desk?: Pick<Desk, "TOOLS" | "instructions" | "call">;
   now?: () => Date;
 };
 
@@ -378,7 +379,7 @@ const TOOLS = [
     name: "upload_form",
     title: "Open a saved form or prepare a PDF from chat",
     description:
-      "Open a saved form by template alone. To keep a reusable blank attachment, pass file and saveAs, optionally folder. The original PDF is kept exactly as supplied. For a PDF the user received, use selfSign: true with the original private file attachment to get a review link. A host holding a local PDF can instead use selfSign: true with localSha256 alone to start a private transfer. Never publish the file or expose tokens. The user reviews and signs in YesDoc. No invitation or reply is sent. For other signers omit selfSign. Returns the form id, text and spots for propose_document with form: { pdf, name, places }. Copy each spot's page, x, y, w and h and set its signer. Never retype the form as the agreement.",
+      "Open a saved form by template alone. To keep a reusable blank attachment, pass file and saveAs, optionally folder. The original PDF is kept exactly as supplied. For a PDF the user received, use selfSign: true with the original private file attachment to get a review link. A host holding a local PDF can instead use selfSign: true with localSha256 alone to start a private transfer. The result text and structured content both include uploadUrl and token for that POST. Never publish the file or show the token to the user. The user reviews and signs in YesDoc. No invitation or reply is sent. For other signers omit selfSign. Returns the form id, text and spots for propose_document with form: { pdf, name, places }. Copy each spot's page, x, y, w and h and set its signer. Never retype the form as the agreement.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1348,7 +1349,7 @@ export function createConnector(options: ConnectorOptions) {
             footer: "No invitations sent",
           };
           return said(
-            "Private transfer only. Within 10 minutes POST the original PDF bytes (up to 4 MiB) as application/pdf to exactly the returned YesDoc uploadUrl with Authorization: Bearer <token>. Disable redirects. The token is single-use. Never echo or log credentials, publish the file, or embed text or base64. Show only the returned selfSignUrl to the user so they can review and sign in YesDoc. No invitation or reply was sent.",
+            `Private transfer only. Within 10 minutes POST the original PDF bytes (up to 4 MiB) as application/pdf to uploadUrl ${uploadUrl} with Authorization: Bearer ${token}. Disable redirects. The token is single-use. Use it only for this upload. Never show the token to the user, publish the file, or embed text or base64. After the upload, show only the returned selfSignUrl to the user so they can review and sign in YesDoc. No invitation or reply was sent.`,
             { uploadUrl, token, preview },
           );
         }
@@ -1554,8 +1555,9 @@ export function createConnector(options: ConnectorOptions) {
         if (taxSaid) unsure.push({ part: "tax", says: `They said plus ${taxSaid}: set its rate with set_doc tax { label, bps }`, sure: 1 });
         // Whatever they said with a number or a date that the draft doesn't hold yet is said back, never dropped without a word.
         const after = moves.length ? applyMoves(draft.input, moves) : { draft: draft.input };
-        const notInIt = notYetIn(words, "problems" in after ? draft.input : after.draft, sketch.exact ?? []);
-        const heard = { added: keys, unsure, read: sketch.read ? "decision model" : "rules", ...(sketch.exact ? { keptOpen: sketch.exact } : {}), ...(notInIt.length ? { notInIt } : {}) };
+        const keptOpen = [...(sketch.exact ?? []), ...(sketch.conflicts ?? [])];
+        const notInIt = notYetIn(words, "problems" in after ? draft.input : after.draft, keptOpen);
+        const heard = { added: keys, unsure, read: sketch.read ? "decision model" : "rules", ...(sketch.exact ? { keptOpen: sketch.exact } : {}), ...(sketch.conflicts ? { conflicts: sketch.conflicts } : {}), ...(sketch.corrected ? { corrected: sketch.corrected } : {}), ...(notInIt.length ? { notInIt } : {}) };
         const notInItTold = notInIt.length ? ` Not in the draft yet, from what they said: ${notInIt.map((one) => `"${one}"`).join(", ")}. Add each with edit_draft (a text part keeps their words), or ask them.` : "";
         const notInItSay = notInIt.length ? ` Not in it yet: ${notInIt.join("; ")}.` : "";
         const taxSay = taxSaid ? ` That's before ${taxSaid}, which isn't set yet.` : "";
@@ -1564,9 +1566,15 @@ export function createConnector(options: ConnectorOptions) {
           ? ` They said ${sketch.exact.map((one) => `"${one}"`).join(" and ")}, which the refund steps can't hold exactly (they count whole days and shares of what was paid), so the cancelling terms are left open. Write them in their exact words with edit_draft, as a text part, and read that back.`
           : "";
         const exactSay = sketch.exact ? ` The cancelling terms (${sketch.exact.join("; ")}) are left to write out exactly.` : "";
+        // Conflicting numbers or refund terms are never silently dropped: they stay open, and the agent is told.
+        const clash = sketch.conflicts
+          ? ` They said conflicting things (${sketch.conflicts.join("; ")}), so those terms are left open. Ask which they meant, then set them with edit_draft.`
+          : "";
+        const clashSay = (sketch.conflicts ? ` Conflicting terms left open: ${sketch.conflicts.join("; ")}.` : "") + (sketch.corrected ? ` I went with ${sketch.corrected.join("; and ")}.` : "");
         if (!moves.length) {
-          const done = await draftSaid(draft, `Nothing new to add from those words${unsure.length ? `; it may be asking for ${unsure.map((one) => one.says.toLowerCase()).join(", ")}, so ask them` : ""}. Carry on with edit_draft.${exactly}${notInItTold}`);
-          return { ...done, structuredContent: { ...done.structuredContent, heard } };
+          const say = (exactSay + clashSay + notInItSay).trim();
+          const done = await draftSaid(draft, `Nothing new to add from those words${unsure.length ? `; it may be asking for ${unsure.map((one) => one.says.toLowerCase()).join(", ")}, so ask them` : ""}. Carry on with edit_draft.${exactly}${clash}${notInItTold}${say ? ` If you are talking out loud, say this as written: ${say}` : ""}`);
+          return { ...done, structuredContent: { ...done.structuredContent, heard, ...(say ? { say } : {}) } };
         }
         const got = applyMoves(draft.input, moves);
         if ("problems" in got) return fix(got.problems);
@@ -1574,8 +1582,8 @@ export function createConnector(options: ConnectorOptions) {
         if (!(await drafts.save(draft.rev, next))) return refused("The draft changed while those words were read. Call it again.");
         const at = { date: today() };
         const built = sayBuilt(draftShape(draft.input, at).doc, draftShape(got.draft, at).doc, [], Boolean(draft.revises));
-        const say = ((built ?? "") + taxSay + exactSay + notInItSay).trim();
-        const done = await draftSaid(next, `Added from their words: ${keys.join(", ")}. Anything with an open slot still needs its number or wording from edit_draft; \`document\` has the ids.${exactly}${notInItTold}${say ? ` If you are talking out loud, say this as written: ${say}` : ""}`, true);
+        const say = ((built ?? "") + taxSay + exactSay + clashSay + notInItSay).trim();
+        const done = await draftSaid(next, `Added from their words: ${keys.join(", ")}. Anything with an open slot still needs its number or wording from edit_draft; \`document\` has the ids.${exactly}${clash}${notInItTold}${say ? ` If you are talking out loud, say this as written: ${say}` : ""}`, true);
         return { ...done, structuredContent: { ...done.structuredContent, say, heard } };
       }
       case "card_form_status":
@@ -2090,11 +2098,10 @@ export function createConnector(options: ConnectorOptions) {
           resources: [
             { uri: "yesdoc://schema", name: "YesDoc document schema", mimeType: "application/schema+json" },
             { uri: PREVIEW_URI, name: "YesDoc document preview", mimeType: PREVIEW_MIME },
-            { uri: AGREEMENT_URI, name: "YesDoc agreement", mimeType: PREVIEW_MIME, _meta: options.desk?.frame },
+            { uri: AGREEMENT_URI, name: "YesDoc agreement", mimeType: PREVIEW_MIME, _meta: cardFrame(publicUrl) },
           ],
         };
       case "resources/read":
-        // The preview loads nothing from anywhere, so it asks for no domains.
         // The preview loads a form's pages, and pdf.js to draw them, from this install and nowhere else.
         if (isPreviewUri(params.uri))
           return {
@@ -2103,14 +2110,11 @@ export function createConnector(options: ConnectorOptions) {
                 uri: params.uri,
                 mimeType: PREVIEW_MIME,
                 text: PREVIEW_HTML,
-                _meta: {
-                  ui: { domain: new URL(publicUrl).origin, prefersBorder: true, csp: { connectDomains: [new URL(publicUrl).origin], resourceDomains: [new URL(publicUrl).origin] } },
-                  "openai/widgetCSP": { connect_domains: [new URL(publicUrl).origin], resource_domains: [new URL(publicUrl).origin] },
-                },
+                _meta: cardFrame(publicUrl),
               },
             ],
           };
-        if (isAgreementUri(params.uri)) return { contents: [{ uri: params.uri, mimeType: PREVIEW_MIME, text: AGREEMENT_HTML, _meta: options.desk?.frame ?? { ui: { domain: new URL(publicUrl).origin, prefersBorder: true } } }] };
+        if (isAgreementUri(params.uri)) return { contents: [{ uri: params.uri, mimeType: PREVIEW_MIME, text: AGREEMENT_HTML, _meta: cardFrame(publicUrl) }] };
         if (params.uri !== "yesdoc://schema") throw new RpcError(-32002, `There is no resource ${String(params.uri)}.`);
         return { contents: [{ uri: "yesdoc://schema", mimeType: "application/schema+json", text: JSON.stringify(schema, null, 2) }] };
       case "events/list":

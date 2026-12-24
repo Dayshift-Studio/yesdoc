@@ -92,6 +92,8 @@ import {
   maskEmail,
   maskPhone,
   maskTo,
+  nameMismatchWarning,
+  sameSignerName,
   newChallengeId,
   newCode,
   type CodeSender,
@@ -291,6 +293,11 @@ function checkPendingAsk(state: DocState, signerId: string) {
   if (ask) throw new YesdocError("ask_pending", "Your change request is waiting for a response. Wait for a reply or withdraw the request before signing.", { r: ask.r });
 }
 
+function checkTypedName(typedName: string, expected: string, confirmed?: boolean) {
+  if (sameSignerName(typedName, expected) || confirmed === true) return;
+  throw new YesdocError("name_mismatch", nameMismatchWarning(typedName, expected), { typedName, expectedName: expected });
+}
+
 export type CodeRequest = {
   challengeId: string;
   /** The masked address the code went to. */
@@ -309,6 +316,8 @@ export type SignInput = {
   mark: unknown;
   /** The signer ticked that they agree to the consent sentence. */
   agree: boolean;
+  /** Set when the typed name differs from the signer's name and they confirmed that. */
+  confirmName?: boolean;
   /** Values filled into this signer's `text` and `check` places on an uploaded form. */
   fields?: Record<string, string | boolean>;
   /** Where the signing came from, for the log. */
@@ -1293,6 +1302,8 @@ export class SigningService {
     const expectedSignerId = state.codeFor[input.challengeId] ?? frozen.signers[0]?.id;
     if (expectedSignerId) checkPendingAsk(state, expectedSignerId);
     if (expectedSignerId) validateSignerFields(frozen.form, expectedSignerId, input.fields);
+    const expectedSigner = expectedSignerId ? frozen.signers.find((one) => one.id === expectedSignerId) : undefined;
+    if (expectedSigner) checkTypedName(typedName, expectedSigner.name, input.confirmName);
     const result = await this.store.consumeChallenge(input.challengeId, codeHash(input.challengeId, String(input.code ?? "")), now.getTime(), Boolean(this.store.commitEvent));
     if (!result.ok) {
       if (result.reason === "wrong") {
@@ -1359,6 +1370,7 @@ export class SigningService {
     const signer = input.signerId ? pending.find((one) => one.id === input.signerId) : pending.length === 1 ? pending[0] : undefined;
     if (!signer) throw new YesdocError("not_confirmed", "This browser confirmed a different email. Send a code instead.");
     checkPendingAsk(state, signer.id);
+    checkTypedName(typedName, signer.name, input.confirmName);
     checkStoredFormText(frozen.form, version.signatures);
     const fields = validateSignerFields(frozen.form, signer.id, input.fields);
     const day = at.toISOString().slice(0, 10);
@@ -1772,7 +1784,7 @@ export class SigningService {
               ...(one.fields ? { fields: one.fields } : {}),
             })),
             { signer: signer.id, typedName, signedAt, mark: mark!, ...(fields ? { fields } : {}) },
-          ])
+          ], { timeZone: frozen.timeZone ?? this.timeZone })
         ).save({ useObjectStreams: false })
       : shown;
     // A plain read that can't be found leaves the page without it; it never stops a signature.

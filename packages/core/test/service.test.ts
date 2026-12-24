@@ -254,6 +254,36 @@ test("send, revise, freeze, sign, seal and check, end to end", async (t) => {
   assert.doesNotMatch(await pdfsig(changed), /Signature is Valid/);
 });
 
+test("a typed name that does not match the signer is refused before the code is used", async () => {
+  const { service, lastCode } = setup();
+  const { docId } = await service.create(draft);
+  await service.freeze(docId, 1);
+  const asked = await service.requestCode(docId, 1);
+  const signing = { challengeId: asked.challengeId, code: lastCode(), mark, agree: true };
+  await assert.rejects(
+    service.sign(docId, { ...signing, typedName: "b" }),
+    (error: unknown) => fails("name_mismatch")(error) && /sent to Sam Rivera/.test((error as YesdocError).message),
+  );
+  assert.equal((await service.state(docId)).status, "frozen");
+  await service.sign(docId, { ...signing, typedName: "Sam Rivera" });
+  assert.equal((await service.state(docId)).status, "signed");
+});
+
+test("a confirmed mismatched name still signs, and a matching name ignores case", async () => {
+  const { service, lastCode } = setup();
+  const first = await service.create(draft);
+  await service.freeze(first.docId, 1);
+  const one = await service.requestCode(first.docId, 1);
+  await service.sign(first.docId, { challengeId: one.challengeId, code: lastCode(), typedName: "sam rivera", mark, agree: true });
+  assert.equal((await service.state(first.docId)).status, "signed");
+
+  const second = await service.create(draft);
+  await service.freeze(second.docId, 1);
+  const two = await service.requestCode(second.docId, 1);
+  await service.sign(second.docId, { challengeId: two.challengeId, code: lastCode(), typedName: "b", mark, agree: true, confirmName: true });
+  assert.equal((await service.state(second.docId)).status, "signed");
+});
+
 test("a code is used once, expires, and locks after five wrong tries", async () => {
   const { service, clock, lastCode } = setup();
   const { docId } = await service.create(draft);

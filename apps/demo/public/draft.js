@@ -86,6 +86,8 @@ if (start) {
       const response = await fetch(`/live/${id}/rev?since=${rev}`, { cache: "no-store" });
       if (response.ok) {
         const got = await response.json();
+        // Signed: this address now leads to the signed agreement, or says it is signed. Never leave the old terms up.
+        if (got.signed) return location.reload();
         const before = rev;
         if (got.rev !== rev) await redraw(true);
         // Straight back only when this page is up to date; a redraw that failed waits a second first.

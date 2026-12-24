@@ -586,6 +586,9 @@ body.biz button.fe-page-op:disabled { opacity: .38; cursor: default; }
 .fe-place.placed.dragging, .fe-place.fill.dragging { cursor: grabbing; }
 .fe-place.placed.resizing, .fe-place.fill.resizing { cursor: nwse-resize; }
 .fe-place.placed.signature .fe-place-text, .fe-place.placed.initials .fe-place-text { font: italic 600 13px/1 "Snell Roundhand", "Apple Chancery", Georgia, serif; }
+/* The whole date shows, however narrow its box is drawn. */
+.fe-place.placed.date { container-type: inline-size; padding-inline: 1px; }
+.fe-place.placed.date .fe-place-text { font-size: clamp(5px, 13.5cqw, 12px); text-overflow: clip; }
 .fe-place.placed.initials { justify-content: center; align-items: center; padding: 0 2px; min-width: 22px; }
 .fe-place.fill { --ink: #161a24; color: #161a24; background: rgba(255, 255, 255, .92); border: 1px solid rgba(22, 26, 36, .45); cursor: grab; overflow: visible; align-items: center; font: 500 11.5px/1.2 var(--sans); }
 .fe-place.fill.check { justify-content: center; padding: 0; font: 700 13px/1 var(--sans); min-width: 16px; }
@@ -596,6 +599,7 @@ body.biz button.fe-place-x:hover { opacity: 1; background: #000; }
 .fe-place-resize { position: absolute; right: -5px; bottom: -5px; width: 10px; height: 10px; border-radius: 2px; background: #fff; border: 1.5px solid var(--ink); cursor: nwse-resize; opacity: .75; box-sizing: border-box; }
 .fe-place:hover .fe-place-resize, .fe-place.resizing .fe-place-resize, .fe-place.selected .fe-place-resize { opacity: 1; background: var(--ink); }
 
+.fe-preview-note { margin: .5rem 0 0; padding: .45rem .7rem; border-radius: 8px; background: #fff4e5; color: #8a4b08; font: 650 .85rem/1.3 var(--sans); }
 .fe-main.fe-preview .fe-place.open,
 .fe-main.fe-preview .fe-place-x,
 .fe-main.fe-preview .fe-place-resize { display: none; }

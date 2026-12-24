@@ -15,7 +15,7 @@ import test from "node:test";
 import { encodePng, decodePng } from "../src/png.ts";
 import type { Reading } from "../src/brand-read.ts";
 
-import { appendLog, canonical, draftToDoc, drawVersion, fileSealKey, freezeDoc, memoryMailer, mailCodeSender, sha256, SigningService, SqliteStore } from "@yesdoc/core";
+import { appendLog, canonical, draftToDoc, drawVersion, fileSealKey, freezeDoc, memoryMailer, readForm, mailCodeSender, sha256, SigningService, SqliteStore } from "@yesdoc/core";
 import { check, type Doc } from "@yesdoc/schema";
 import { verifyPdf } from "@yesdoc/verify";
 
@@ -884,7 +884,7 @@ async function signedRepair(t: Parameters<typeof start>[0], options: { renewing?
     const { n } = await ctx.service.freeze(id, rev);
     for (const signer of job.signers) {
       const { challengeId } = await ctx.service.requestCode(id, n, signer.id);
-      await ctx.service.sign(id, { challengeId, code: ctx.lastCode(), typedName: signer.id === "client" ? "Samuel Rivera" : signer.name, mark: JSON.parse(mark), agree: true });
+      await ctx.service.sign(id, { challengeId, code: ctx.lastCode(), typedName: signer.id === "client" ? "Samuel Rivera" : signer.name, mark: JSON.parse(mark), agree: true, confirmName: signer.id === "client" });
     }
   };
   await sign(1);
@@ -1637,7 +1637,7 @@ test("trying it on yourself: a send to your own address goes out at once, from a
   const code = await post(`${docPath}/code`, { n: "1" });
   assert.equal(mailer.sent.at(-1)!.to, "dana@example.com");
   const challenge = new URL(code.headers.get("location")!, base).searchParams.get("c")!;
-  assert.equal((await post(`${docPath}/sign`, { challenge, code: lastCode(), name: "Dana Okafor", mark, agree: "1" })).headers.get("location"), `${docPath}?signed=1`);
+  assert.equal((await post(`${docPath}/sign`, { challenge, code: lastCode(), name: "Sam Rivera", mark, agree: "1" })).headers.get("location"), `${docPath}?signed=1`);
 
   // A send to someone else still waits for the sender.
   assert.equal((await send({ document: doc })).status, 202);
@@ -1748,7 +1748,9 @@ test("the connector: an assistant reads and proposes over MCP, and sends only on
   // The address carries a mark of the page, so a chat fetches a changed page again; older addresses still answer.
   for (const uri of new Set(listed0.map((t: any) => t._meta?.ui?.resourceUri).filter(Boolean))) {
     const resource = (await rpc("resources/read", { uri })).body.result.contents[0];
-    assert.equal(resource._meta.ui.domain, base);
+    // Claude refuses to draw a card whose ui.domain is not its own sandbox address, so only ChatGPT is told ours.
+    assert.equal("domain" in resource._meta.ui, false);
+    assert.equal(resource._meta["openai/widgetDomain"], base);
     assert.deepEqual(resource._meta.ui.csp.connectDomains, [base]);
   }
   const drawnAt = listed0.find((entry: any) => entry.name === "get_document")._meta.ui.resourceUri;
@@ -2556,6 +2558,7 @@ test("a realtor's form: the assistant uploads the PDF from the chat, proposes wh
   // The sellers see the form itself on the page, and sign it.
   let page = await (await get(`/d/${docId}`)).text();
   assert.match(page, /The form you sign/);
+  assert.match(page, /Not signed yet/);
   assert.match(page, /Pat Olson: 3 places/);
   assert.match(page, /Jo Olson: 4 places/);
   assert.equal((await get(`/d/${docId}/form.pdf`)).status, 200);
@@ -2564,6 +2567,11 @@ test("a realtor's form: the assistant uploads the PDF from the chat, proposes wh
     const step = await post(`/d/${docId}/code`, { n: "1", signer: id! });
     const challenge = /\?c=([\w-]+)#sign$/.exec(step.headers.get("location")!)![1]!;
     await post(`/d/${docId}/sign`, { challenge, code: lastCode(), name: name!, mark, agree: "1" });
+    // Once one person has signed, neither the page nor its pages say nobody has.
+    assert.doesNotMatch(await (await get(`/d/${docId}`)).text(), /Not signed yet/i);
+    const copy = await get(`/d/${docId}/form.pdf`);
+    if (id === "pat") assert.doesNotMatch((await readForm(new Uint8Array(await copy.arrayBuffer()))).pages.map((one) => one.text).join(" "), /Not signed yet/);
+    else assert.equal(copy.headers.get("location"), `/d/${docId}/signed/1.pdf`);
   }
   assert.equal((await service.state(docId)).status, "signed");
   const sealed = new Uint8Array(await (await get(`/d/${docId}/sealed.pdf`)).arrayBuffer());
@@ -2739,6 +2747,103 @@ test("an agreement built live beside the chat: small moves, a page that redraws,
   const early = await tool("propose_document", { draftId: bare.structuredContent.draftId, rev: bare.structuredContent.rev });
   assert.equal(early.isError, true);
   assert.match(early.content[0].text, /signers/);
+});
+
+test("after signing, an old draft link opens the signed agreement instead of stale terms and Send it", async (t) => {
+  const { base, get: fetched, post, signIn, lastCode } = await start(t);
+  const get = async (path: string, as: "business" | "anyone" = "anyone") => {
+    const response = await fetched(path, as);
+    return { status: response.status, location: response.headers.get("location"), text: await response.text() };
+  };
+  let nextId = 0;
+  const tool = async (name: string, args: unknown = {}) => {
+    const response = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: (nextId += 1), method: "tools/call", params: { name, arguments: args } }) });
+    return ((await response.json()) as any).result;
+  };
+
+  const started = await tool("start_draft", {
+    fields: { title: "Cedar deck", from: { name: "Oak & Iron Builders" }, to: { name: "Sam Lee" }, currency: "CAD", signers: [{ id: "sam", name: "Sam Lee", email: "sam@example.com" }] },
+    moves: [{ op: "add_part", part: { kind: "lines", id: "price", items: [{ id: "deck", text: "Cedar deck, 12 by 16 feet", qty: 1, unitCents: 900000 }] } }],
+  });
+  assert.equal(started.isError, undefined, started.content?.[0]?.text);
+  const { draftId } = started.structuredContent;
+  const proposed = await tool("propose_document", { draftId, rev: started.structuredContent.rev });
+  assert.equal(proposed.isError, undefined, proposed.content[0].text);
+  await signIn();
+  const sent = await post(`/business/proposed/${proposed.structuredContent.proposalId}/send`, {}, "business");
+  const docId = /\/business\/d\/([\w-]{22})/.exec(sent.headers.get("location")!)![1]!;
+
+  // Sent, not yet signed: the draft link still stands, and the owner sees where it went.
+  const waiting = await get(`/live/${draftId}`, "business");
+  assert.equal(waiting.status, 200);
+  assert.match(waiting.text, /Cedar deck, 12 by 16 feet/);
+  assert.match(waiting.text, /Sent to .*See where it stands/s);
+  const unsigned = await get(`/live/${draftId}`);
+  assert.equal(unsigned.status, 200);
+  assert.match(unsigned.text, /Sent to <strong>Sam Lee/);
+  assert.doesNotMatch(unsigned.text, /Send it/);
+
+  const frozen = await post(`/d/${docId}/freeze`, { picked: "1", rev: "1" });
+  assert.equal(frozen.headers.get("location"), `/d/${docId}#sign`);
+  const coded = await post(`/d/${docId}/code`, { n: "1" });
+  const challenge = /\?c=([\w-]+)#sign$/.exec(coded.headers.get("location")!)![1]!;
+  const signed = await post(`/d/${docId}/sign`, { challenge, name: "Sam Lee", mark, agree: "1", code: lastCode() });
+  assert.equal(signed.headers.get("location"), `/d/${docId}?signed=1`);
+
+  // Signed: the old draft link takes the business to the signed agreement. Anyone else is told it is signed, without its address.
+  for (const path of [`/live/${draftId}`, `/live/${draftId}?framed=1`]) {
+    const mine = await fetched(path, "business");
+    assert.equal(mine.status, 303, path);
+    assert.equal(mine.headers.get("location"), `/d/${docId}`, path);
+    const theirs = await get(path);
+    assert.equal(theirs.status, 200, path);
+    assert.match(theirs.text, /Cedar deck is signed/);
+    assert.doesNotMatch(theirs.text, /Send it|12 by 16 feet/);
+    assert.ok(!theirs.text.includes(docId), "a draft link never gives away the agreement's address");
+  }
+  const staleSend = await post(`/live/${draftId}/propose`, {});
+  assert.equal(staleSend.status, 303);
+  assert.equal(staleSend.headers.get("location"), `/live/${draftId}`);
+  assert.equal(JSON.parse((await get(`/live/${draftId}/rev`)).text).signed, true);
+  const studio = await fetched(`/business/build/${draftId}`, "business");
+  assert.equal(studio.status, 303);
+  assert.equal(studio.headers.get("location"), `/business/d/${docId}`);
+
+  const agreement = await get(`/d/${docId}`);
+  assert.equal(agreement.status, 200);
+  assert.match(agreement.text, /Signed/);
+  assert.match(agreement.text, /Cedar deck, 12 by 16 feet/);
+  assert.doesNotMatch(agreement.text, /Send it/);
+  assert.doesNotMatch(agreement.text, /Live draft/);
+
+  // A change to that signed agreement is still a live draft of its own.
+  const change = await tool("start_draft", { documentId: docId });
+  assert.equal(change.isError, undefined, change.content?.[0]?.text);
+  const changeId = change.structuredContent.draftId as string;
+  const edited = await tool("edit_draft", { draftId: changeId, moves: [{ op: "set", id: "deck", fields: { unitCents: 950000 } }] });
+  assert.equal(edited.isError, undefined, edited.content?.[0]?.text);
+  const changeLive = await get(`/live/${changeId}`, "business");
+  assert.equal(changeLive.status, 200);
+  assert.match(changeLive.text, /Send it|Send the change/);
+  const changeProposed = await tool("propose_document", { draftId: changeId, rev: edited.structuredContent.rev });
+  assert.equal(changeProposed.isError, undefined, changeProposed.content?.[0]?.text);
+  assert.equal(changeProposed.structuredContent.kind, "change order");
+  await post(`/business/proposed/${changeProposed.structuredContent.proposalId}/send`, {}, "business");
+  // The signed version stands until the client signs the change: the change draft stays live.
+  const pending = await get(`/live/${changeId}`, "business");
+  assert.equal(pending.status, 200);
+  assert.match(pending.text, /Sent to .*See where it stands/s);
+  assert.equal((await get(`/live/${draftId}`, "business")).location, `/d/${docId}`);
+
+  // Edited after signing, the old draft is a new one: its link shows the new terms, not the signed ones.
+  const again = await tool("edit_draft", { draftId, moves: [{ op: "set", id: "deck", fields: { text: "Cedar deck, 20 by 20 feet", unitCents: 1500000 } }] });
+  assert.equal(again.isError, undefined, again.content?.[0]?.text);
+  for (const as of ["business", "anyone"] as const) {
+    const fresh = await get(`/live/${draftId}`, as);
+    assert.equal(fresh.status, 200);
+    assert.match(fresh.text, /20 by 20 feet/);
+  }
+  assert.equal((await fetched(`/business/build/${draftId}`, "business")).status, 200);
 });
 
 test("YesDoc's own chat builds the draft beside it, a tool call at a time, and the person proposes it", async (t) => {
@@ -3173,6 +3278,42 @@ test("the screen listens to the call and sketches what's still to come; the agen
   const screens = memoryScreens();
   await screens.open({ token: "s".repeat(22), code: "222222", at: "2026-12-04T00:00:00Z" }, "2026-12-03T23:30:00Z");
   assert.deepEqual([await screens.tally("s".repeat(22), 2), await screens.tally("s".repeat(22), 2), await screens.tally("s".repeat(22), 2)], [true, true, false]);
+});
+
+test("add_from_words keeps a self-corrected deposit and warns when refund terms contradict", async (t) => {
+  const { createSketcher } = await import("../src/sketch.ts");
+  const { base } = await start(t, { sketcher: createSketcher() });
+  const tool = async (name: string, args: unknown) => {
+    const response = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
+    return ((await response.json()) as any).result;
+  };
+
+  const half = (await tool("start_draft", { fields: { title: "Wedding photography", from: { name: "Half Light" }, to: { name: "Sarah" }, currency: "USD" } })).structuredContent.draftId;
+  const corrected = await tool("add_from_words", { draftId: half, said: "Wedding photos, $4,000, 30% down, no wait, half down" });
+  assert.equal(corrected.isError, undefined, corrected.content[0].text);
+  const halfDraft = JSON.stringify((await tool("read_draft", { draftId: half })).structuredContent.document);
+  assert.match(halfDraft, /"percent":5000/);
+  assert.doesNotMatch(halfDraft, /"percent":3000/);
+  assert.equal(corrected.structuredContent.heard.conflicts, undefined);
+  assert.match(corrected.structuredContent.say, /I went with half, not 30%/);
+
+  const both = (await tool("start_draft", { fields: { title: "Wedding", from: { name: "Half Light" }, to: { name: "Sarah" }, currency: "USD" } })).structuredContent.draftId;
+  // Two prices and no word of which is which: neither becomes the total on a guess, and both are said back.
+  const two = await tool("add_from_words", { draftId: both, said: "Wedding photography, $4,000. They actually want two albums at $250 each." });
+  assert.equal(two.structuredContent.heard.corrected, undefined);
+  assert.deepEqual(two.structuredContent.heard.notInIt, ["Wedding photography, $4,000", "They actually want two albums at $250 each"]);
+  assert.doesNotMatch(JSON.stringify((await tool("read_draft", { draftId: both })).structuredContent.document), /"unitCents":25000/);
+
+  const clashId = (await tool("start_draft", { fields: { title: "Deck repair", from: { name: "Oak & Iron" }, to: { name: "Pat" }, currency: "CAD" } })).structuredContent.draftId;
+  const clash = await tool("add_from_words", { draftId: clashId, said: "Deck repair, $3,000. Full refund if they cancel at least 14 days before. No refunds." });
+  assert.equal(clash.isError, undefined, clash.content[0].text);
+  assert.ok(clash.structuredContent.heard.conflicts?.some((one: string) => /refunds/.test(one) && /no refunds/i.test(one)), JSON.stringify(clash.structuredContent.heard));
+  assert.match(clash.content[0].text, /conflicting things.*refunds.*left open/i);
+  assert.match(clash.structuredContent.say, /Conflicting terms left open/);
+  const clashDraft = JSON.stringify((await tool("read_draft", { draftId: clashId })).structuredContent.document);
+  assert.doesNotMatch(clashDraft, /14 days or more before: a full refund/);
+  assert.doesNotMatch(clashDraft, /not refunded if you cancel/);
+  assert.match(clashDraft, /… days or more before/);
 });
 
 test("legacy guest proposals can be verified from both signed-out and signed-in browsers, with no automatic claim", async (t) => {
