@@ -8,6 +8,7 @@ import { isExpired, money, settledStatus, type Doc, type DocState, type SigningS
 import { dayOf } from "./completed-email.ts";
 import { openIt } from "./desk-cards.ts";
 import type { DeskRow } from "./desk-view.ts";
+import { owedNow } from "./pay-reminders.ts";
 import { slotTime } from "./schedule-view.ts";
 
 type SignedTerms = Awaited<ReturnType<SigningService["signedTerms"]>>;
@@ -50,14 +51,14 @@ export function comingUp({ doc, state }: { doc: Doc; state: DocState }, terms: S
   const term = new Set(frozen.parts.flatMap(part => part.kind === "term" ? [part.id] : []));
   for (const step of due?.steps ?? []) {
     if (!step.date || settledStatus(step.status)) continue;
-    if (step.cents !== undefined) add("payment", step.text, step.date, step.leftCents ? { leftCents: step.leftCents, currency } : {});
-    else if (!term.has(step.part)) add("step", step.text, step.date);
+    // Payments are read below, with the invoices that ask for them.
+    if (step.cents !== undefined) continue;
+    if (!term.has(step.part)) add("step", step.text, step.date);
     // A notice day or an end that has passed is history, not something overdue.
     else if (step.date >= today) add(step.id.endsWith(".notice") ? "notice" : step.text === "Renews" ? "renews" : "ends", step.text, step.date);
   }
-  for (const invoice of state.invoices)
-    if (!invoice.voided && invoice.due && invoice.amountCents > invoice.paidCents)
-      add("payment", "Invoice", invoice.due, { leftCents: invoice.amountCents - invoice.paidCents, currency });
+  for (const one of owedNow(state, terms, today).owed)
+    if (one.date) add("payment", one.text, one.date, { leftCents: one.cents, currency });
   const slot = state.scheduling?.at(-1);
   if (slot?.status === "confirmed" && slot.start && Date.parse(slot.end ?? slot.start) > now.getTime())
     add("booked", `Booked: ${slotTime(slot)}`, localDay(slot.start, slot.timeZone ?? timeZone));

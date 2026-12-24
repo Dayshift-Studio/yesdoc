@@ -21,13 +21,13 @@ const doc: Doc = {
     ] },
   ],
 };
-const state = (more: Partial<DocState> = {}) => ({ docId: "care", invoices: [], ...more }) as unknown as DocState;
+const state = (more: Partial<DocState> = {}) => ({ docId: "care", invoices: [], invoicedCents: 0, paidCents: 0, stepPayments: [paid], ...more }) as unknown as DocState;
 const paid = { at: "2026-11-01T10:30:00Z", p: 1, step: "nov", kind: "payment", amountCents: 50000, paidOn: "2026-11-01", method: "e-transfer", source: "recorded" } as const;
 const at = new Date("2026-12-10T18:00:00Z");
 
 function signed(within: number, more: Partial<DocState> = {}) {
   const due = obligations(doc, {}, { totalCents: 200000, signedOn: "2026-10-15", today: "2026-12-10", paidCents: 0, payments: [paid] });
-  const terms = { frozen: { currency: "CAD", parts: doc.parts }, due } as unknown as Parameters<typeof comingUp>[1];
+  const terms = { frozen: { currency: "CAD", parts: doc.parts, totalCents: 200000 }, due } as unknown as Parameters<typeof comingUp>[1];
   return inDateOrder(comingUp({ doc, state: state(more) }, terms, at, "UTC", within));
 }
 
@@ -49,11 +49,12 @@ test("a longer look adds the last day to give notice and the renewal, once each"
 });
 
 test("an unpaid invoice and a confirmed time count; a voided invoice and a withdrawn agreement don't", () => {
-  const invoice = { n: 1, amountCents: 30000, paidCents: 10000, due: "2026-12-12" };
+  const invoice = { i: 1, n: 1, amountCents: 30000, paidCents: 10000, due: "2026-12-12" };
   const slot = { status: "confirmed", start: "2026-12-15T02:00:00Z", end: "2026-12-15T03:00:00Z", timeZone: "America/Edmonton" };
-  const more = { invoices: [invoice, { ...invoice, n: 2, voided: true }], scheduling: [slot] } as unknown as Partial<DocState>;
+  // The invoice asks for part of what the schedule asks for, so December counts only the rest.
+  const more = { invoices: [invoice, { ...invoice, i: 2, voided: true }], scheduling: [slot] } as unknown as Partial<DocState>;
   const all = signed(7, more);
-  assert.deepEqual(all.map((one) => [one.kind, one.date, one.leftCents]), [["payment", "2026-12-01", 50000], ["payment", "2026-12-12", 20000], ["booked", "2026-12-14", undefined]]);
+  assert.deepEqual(all.map((one) => [one.kind, one.date, one.leftCents]), [["payment", "2026-12-01", 30000], ["payment", "2026-12-12", 20000], ["booked", "2026-12-14", undefined]]);
   assert.deepEqual(signed(30, { ...more, withdrawn: { at: "2026-12-09T00:00:00Z" } } as unknown as Partial<DocState>), []);
 });
 

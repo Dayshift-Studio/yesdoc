@@ -111,9 +111,10 @@ import { cents, docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, 
 import { pdfApproval } from "./pdf-approval.ts";
 import { escape, html, page, setStaticVersions, staticVersion, type PageOptions, inList } from "./html.ts";
 import { letterHtml, letterText, plainLook, type Letter, type Link, type Look } from "./email.ts";
-import { completedLetter, senderSubject, type Signature } from "./completed-email.ts";
+import { completedLetter, dayOf, senderSubject, type Signature } from "./completed-email.ts";
 import { copyAction, copyPanel, copyRecipients, recordCopy } from "./copy-delivery.ts";
 import { remindedLately } from "./delivery.ts";
+import { allPaid, nextPayMail, nextPayRun, owedNow, payRound, PAY_WHEN, type PayReminders } from "./pay-reminders.ts";
 import { dueAfter, nextDue, REMIND_DAYS, REMIND_TIMES, remindersFit, remindersSaid } from "./reminders.ts";
 import type { WaitingSends } from "./sends.ts";
 import { guideMd, guidePage, guides, guidesIndex, sitemapXml } from "./guides.ts";
@@ -2488,6 +2489,69 @@ export function createApp(options: AppOptions) {
     return { ...reminders, who: readyToSign(doc.signers, state.version).map((one) => one.name) };
   }
 
+  /** What is still owed on the signed agreement, by its own calendar. */
+  async function owedOn(docId: string) {
+    const state = await service.state(docId);
+    const terms = await service.signedTerms(state);
+    if (!terms) return undefined;
+    const { frozen, due } = terms, today = due?.term?.today ?? dayIn(now(), frozen.timeZone ?? service.timeZone);
+    return { frozen, today, ...owedNow(state, terms, today) };
+  }
+
+  /** Where an agreement's payment reminders stand, for its sender. */
+  async function payReminding(docId: string, row?: PayReminders) {
+    if (!row) return { on: false as const };
+    const read = await owedOn(docId);
+    return { on: true as const, next: read && nextPayMail(read.owed, row, read.today), ...(row.failed ? { failed: true } : {}) };
+  }
+
+  /** Turns payment reminders on or off for one signed agreement. Without `save`, says what turning them on would do. */
+  async function setPayReminders(docId: string, on: boolean, save = true) {
+    if (!on) return void await docs.payReminders.set(docId);
+    const read = await owedOn(docId);
+    if (!read) return "unsigned" as const;
+    if (allPaid(read)) return "paid" as const;
+    const kept = await docs.payReminders.get(docId);
+    const row = kept ?? { dueAt: nextPayRun(now()), sent: {} };
+    if (save && !kept) await docs.payReminders.set(docId, row);
+    return {
+      next: nextPayMail(read.owed, row, read.today), who: read.frozen.signers.map((one) => one.name), title: read.frozen.title,
+      overdue: read.owed.filter((one) => one.days !== undefined && one.days < 0).map((one) => ({ text: one.text, cents: one.cents, date: one.date! })), currency: read.frozen.currency,
+    };
+  }
+
+  async function runPayReminders() {
+    const started = Date.now(), at = now(), tomorrow = dueAfter(at, 1);
+    while (Date.now() - started < 10_000) {
+      const due = await docs.payReminders.claim(at.toISOString(), tomorrow, 8);
+      if (!due.length) return;
+      await Promise.all(due.map(async ({ docId, row }) => {
+        try {
+          const read = await owedOn(docId);
+          if (!read || allPaid(read)) return void await docs.payReminders.settle(docId, row);
+          const round = payRound(read.owed, row.sent);
+          // A payment going through right now is not chased. It is read again tomorrow.
+          const mail: typeof round.mail = [];
+          for (const one of round.mail) if (!await payments?.blocked(docId, one.key)) mail.push(one);
+          if (mail.length < round.mail.length) return;
+          const next: PayReminders = { dueAt: tomorrow, sent: round.sent, ...(row.failed && !mail.length ? { failed: true } : {}) };
+          // Written before the mail goes: a run cut short may lose one email, but never sends one twice.
+          if (!await docs.payReminders.settle(docId, row, next) || !mail.length) return;
+          const { frozen } = read, late = mail.some((one) => one.days! < 0);
+          const total = money(mail.reduce((sum, one) => sum + one.cents, 0), frozen.currency);
+          const lines = mail.map((one) => `${one.text}: ${money(one.cents, frozen.currency)}, ${one.days! < 0 ? "was due" : "due"} ${dayOf(`${one.date}T00:00:00Z`)}.`);
+          const sent = await signedNotice(docId, frozen.n, `${late ? "Payment overdue" : "Payment reminder"}, ${total}`, [
+            `sent a payment reminder for "${frozen.title}".`, ...lines, `Already paid? Let ${frozen.from.name} know.`,
+          ]);
+          if (!sent) await docs.payReminders.settle(docId, next, { ...next, failed: true });
+        } catch {
+          log("yesdoc.pay_reminders.failed");
+        }
+      }));
+    }
+    log("yesdoc.pay_reminders.more_due");
+  }
+
   /** The daily run. Every row is read against the agreement as it stands, so a missed or repeated run sends nothing extra. */
   async function runReminders() {
     const started = Date.now(), at = now(), tomorrow = dueAfter(at, 1);
@@ -2803,6 +2867,7 @@ export function createApp(options: AppOptions) {
       revision: state.rev,
       ...(business ? { scheduling: state.scheduling ?? [] } : {}),
       ...(business && options.links && !closedToSigning(doc, state) ? { reminders: remindersSaid(await docs.reminders(docId)) } : {}),
+      ...(business && options.links && state.signed ? { paymentReminders: await payReminding(docId, await docs.payReminders.get(docId)) } : {}),
       document: business ? doc : { ...shared, signers: doc.signers.map(maskSigner) },
       asItStarts: await (async () => {
         const { shown, todo } = previewDoc(doc, {}, state.lastN + 1, state.stepPayments);
@@ -3410,6 +3475,8 @@ export function createApp(options: AppOptions) {
     mailed: { ok: "The signer was emailed their link." },
     "reminders-on": { ok: "Reminders are on. They stop once it’s signed." },
     "reminders-off": { ok: "Reminders are off." },
+    "pay-reminders-on": { ok: `Payment reminders are on. They go ${PAY_WHEN}.` },
+    "pay-reminders-off": { ok: "Payment reminders are off." },
     declined: { ok: "Request declined. The signer was notified and the terms are unchanged." },
     "declined-unmailed": { error: "Request declined. Email unconfirmed. Let the signer know directly." },
     replied: { ok: "Reply sent. The signer sees it under the document." },
@@ -4056,6 +4123,7 @@ export function createApp(options: AppOptions) {
     answerAsk,
     remind: options.links ? remindSigners : undefined,
     setReminders: options.links ? setReminders : undefined,
+    setPayReminders: options.links ? setPayReminders : undefined,
     standing: listStanding,
     withdraw: withdrawAgreement,
     recordPayment: recordStepMoney,
@@ -4411,6 +4479,7 @@ export function createApp(options: AppOptions) {
         check,
         mails: Boolean(options.links),
         reminders: options.links ? await docs.reminders(docId) : undefined,
+        payReminders: options.links && frozen && !allPaid(owedNow(state, { frozen, due }, today())) ? await payReminding(docId, await docs.payReminders.get(docId)) : undefined,
         asks: asksView.businessAsks({
           canBuild: Boolean(options.assistant || connectorOn),
           docId, doc: draft, rev: state.rev,
@@ -5277,7 +5346,7 @@ export function createApp(options: AppOptions) {
       if (path === "/agents.md") return send(ctx, 200, "text/markdown; charset=utf-8", agentsMd(facts()), PUBLIC);
       if (path === "/scheduled/reminders") {
         if (options.scheduleKey && !same(String(ctx.req.headers.authorization ?? ""), `Bearer ${options.scheduleKey}`)) throw new HttpError(401, "This address is for the scheduler.");
-        if (options.links && !options.demo) await runReminders();
+        if (options.links && !options.demo) await Promise.all([runReminders(), runPayReminders()]);
         return send(ctx, 200, "application/json; charset=utf-8", "{}");
       }
       if (path === "/robots.txt") return send(ctx, 200, "text/plain; charset=utf-8", robotsTxt(publicUrl), PUBLIC);
@@ -5729,6 +5798,13 @@ export function createApp(options: AppOptions) {
         if (!options.links || every !== 0 && !remindersFit(every)) throw new HttpError(400, `Choose ${REMIND_DAYS.least} to ${REMIND_DAYS.most} days.`);
         if (await setReminders(m[1]!, every) === "closed") throw new HttpError(409, "This agreement is no longer waiting for a signature.");
         return redirect(ctx, `/business/d/${m[1]}?did=reminders-${every ? "on" : "off"}#delivery`);
+      }
+      if ((m = at(`/business/d/(${DOC_ID})/payment-reminders`)) && method === "POST") {
+        const on = (await form(ctx)).get("on") === "1";
+        if (!options.links) throw new HttpError(400, "This install can't email reminders.");
+        const set = await setPayReminders(m[1]!, on);
+        if (set === "unsigned" || set === "paid") throw new HttpError(409, set === "paid" ? "Nothing is left to pay on this agreement." : "This agreement isn't signed yet.");
+        return redirect(ctx, `/business/d/${m[1]}?did=pay-reminders-${on ? "on" : "off"}#payment-reminders`);
       }
       if ((m = at(`/business/d/(${DOC_ID})/send`)) && method === "POST") {
         const { doc, state } = await service.doc(m[1]!);

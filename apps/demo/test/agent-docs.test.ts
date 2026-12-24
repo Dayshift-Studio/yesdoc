@@ -80,11 +80,11 @@ test("only the business records money after it changes hands and an uncertain su
   }
 });
 
-test("the published billing choices are separate, and only signature reminders have a manual send action", () => {
+test("the published billing choices are separate, and payment reminders are the sender's to turn on", () => {
   for (const guide of [llmsTxt(facts), agentsMd(facts), skillMd(facts)]) {
     assert.match(guide, /payment schedules.*without.*invoices/i);
     assert.match(guide, /sender.*signature reminder/i);
-    assert.match(guide, /no automatic payment reminders/i);
+    assert.match(guide, /turn on payment reminders.*`set_payment_reminders`.*3 days before/i);
   }
 });
 

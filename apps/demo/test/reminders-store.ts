@@ -28,3 +28,26 @@ export async function holdsReminders(docs: DocIndex) {
   await docs.settleReminders("due", next);
   assert.equal(await docs.reminders("due"), undefined);
 }
+
+/** The same for the payment reminders. */
+export async function holdsPayReminders({ payReminders: rows }: DocIndex) {
+  const at = "2026-12-10T15:00:00.000Z", until = "2026-12-11T15:00:00.000Z";
+  const row = (dueAt: string, sent: Record<string, number> = {}) => ({ dueAt, sent });
+  await rows.set("pay-late", row("2026-12-08T15:00:00.000Z", { "balance 2026-12-09": 1 }));
+  await rows.set("pay-due", row(at));
+  await rows.set("pay-soon", row("2026-12-10T15:00:00.001Z"));
+  assert.equal(await rows.get("pay-never"), undefined);
+
+  const taken = (await Promise.all([rows.claim(at, until, 1), rows.claim(at, until, 1), rows.claim(at, until, 1)])).flat();
+  assert.deepEqual(taken, [{ docId: "pay-late", row: row(until, { "balance 2026-12-09": 1 }) }, { docId: "pay-due", row: row(until) }]);
+
+  await rows.set("pay-late");
+  const next = row("2026-12-12T15:00:00.000Z", { "balance 2026-12-13": 1 });
+  assert.equal(await rows.settle("pay-late", taken[0]!.row, next), false);
+  assert.equal(await rows.get("pay-late"), undefined);
+  assert.equal(await rows.settle("pay-due", taken[1]!.row, next), true);
+  assert.deepEqual(await rows.get("pay-due"), next);
+  assert.equal(await rows.settle("pay-due", taken[1]!.row), false);
+  assert.equal(await rows.settle("pay-due", next), true);
+  assert.equal(await rows.get("pay-due"), undefined);
+}

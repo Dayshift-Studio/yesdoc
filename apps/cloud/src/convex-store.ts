@@ -23,6 +23,7 @@ import {
 } from "@yesdoc/core";
 import { OWNER, type Account, type Accounts } from "@yesdoc/demo/src/accounts.ts";
 import type { Delivery } from "@yesdoc/demo/src/delivery.ts";
+import type { PayReminders } from "@yesdoc/demo/src/pay-reminders.ts";
 import type { Reminders } from "@yesdoc/demo/src/reminders.ts";
 import { documentPages, type DocPage, type DocIndex } from "@yesdoc/demo/src/docs.ts";
 import type { OAuthClient, OAuthCode, OAuthGrant, OAuthStore, OAuthToken } from "@yesdoc/demo/src/oauth.ts";
@@ -280,7 +281,18 @@ export class ConvexStore implements Store {
   // The demo host's own lists, on the same deployment.
 
   docIndex(): DocIndex {
+    const kept = (row?: PayReminders) => row && { dueAt: row.dueAt, row: JSON.stringify(row) };
     return {
+      payReminders: {
+        get: async docId => {
+          const row = await this.ask<string | null>("getPayReminders", { docId });
+          return row ? JSON.parse(row) : undefined;
+        },
+        set: async (docId, row) => void await this.tell("setPayReminders", lean({ docId, next: kept(row) })),
+        claim: async (at, until, limit) => (await this.tell<{ docId: string; row: string }[]>("claimPayReminders", { at, until, limit }))
+          .map(({ docId, row }) => ({ docId, row: JSON.parse(row) })),
+        settle: (docId, claimed, next) => this.tell<boolean>("settlePayReminders", lean({ docId, claimed: JSON.stringify(claimed), next: kept(next) })),
+      },
       resolveHook: (owner, eventId) => this.ask<{ docId: string; ask?: number } | null>("resolveHook", { owner, eventId }),
       founderActivity: (owner, since, until) => this.ask<import("@yesdoc/demo/src/delivery.ts").FounderActivity>("founderActivity", { owner, since, until }),
       delivery: async docId => (await this.ask<Delivery | null>("getDelivery", { docId })) ?? undefined,

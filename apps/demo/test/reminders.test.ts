@@ -15,11 +15,13 @@ import { createApp } from "../src/app.ts";
 import { memoryDocIndex, sqliteDocIndex } from "../src/docs.ts";
 import { memoryProposals } from "../src/proposals.ts";
 import { dueAfter, nextDue } from "../src/reminders.ts";
-import { holdsReminders } from "./reminders-store.ts";
+import { holdsPayReminders, holdsReminders } from "./reminders-store.ts";
 
 test("a due reminder goes to one run only in the local indexes", async () => {
   await holdsReminders(memoryDocIndex());
   await holdsReminders(sqliteDocIndex(new DatabaseSync(":memory:")));
+  await holdsPayReminders(memoryDocIndex());
+  await holdsPayReminders(sqliteDocIndex(new DatabaseSync(":memory:")));
 });
 
 test("the next one is counted from the last email and never set in the past", () => {
@@ -30,7 +32,7 @@ test("the next one is counted from the last email and never set in the past", ()
   assert.equal(nextDue(new Date("2026-12-10T09:00:00Z"), 3, "2026-11-01T00:00:00Z"), "2026-12-10T15:00:00.000Z");
 });
 
-async function setup(t: TestContext, scheduleKey?: string) {
+async function setup(t: TestContext, scheduleKey?: string, parts: object[] = []) {
   const dir = mkdtempSync(join(tmpdir(), "yesdoc-reminders-"));
   const store = new SqliteStore(":memory:");
   const server = createServer();
@@ -57,7 +59,7 @@ async function setup(t: TestContext, scheduleKey?: string) {
   };
   const document = { yesdoc: 1 as const, title: "Deck repair", date: "2026-12-10", from: { name: "Half Light" }, to: { name: "Sam Okafor" }, currency: "CAD",
     signers: [{ id: "sam", name: "Sam Okafor", email: "sam@example.test" }],
-    parts: [{ kind: "lines" as const, id: "work", items: [{ id: "deck", text: "Deck", qty: 1, unitCents: 420000 }] }] };
+    parts: [{ kind: "lines" as const, id: "work", items: [{ id: "deck", text: "Deck", qty: 1, unitCents: 420000 }] }, ...parts] };
   const { proposalId } = (await call("propose_document", { document })).structuredContent;
   const { documentId } = (await call("send_document", { proposalId, to: ["sam@example.test"], totalCents: 420000 })).structuredContent;
   return {
@@ -157,4 +159,102 @@ test("the sender turns them on and off on the page", async (t) => {
   assert.equal((await post("90")).status, 400);
   assert.equal((await post("0")).status, 303);
   assert.equal(await docs.reminders(documentId), undefined);
+});
+
+const PAYMENTS = [{ kind: "schedule", id: "money", steps: [
+  { id: "deposit", text: "Deposit", cents: 100000, due: { date: "2026-12-14" } },
+  { id: "balance", text: "Balance", rest: true, due: { date: "2026-12-20" } },
+] }];
+
+async function signedSetup(t: TestContext, parts: object[] = PAYMENTS) {
+  const it = await setup(t, undefined, parts);
+  const { service, documentId, mailer } = it;
+  const { n } = await service.freeze(documentId, 1);
+  const { challengeId } = await service.requestCode(documentId, n);
+  const code = /\b\d{6}\b/.exec(mailer.sent.at(-1)!.text)![0];
+  const sign = () => service.sign(documentId, { challengeId, code, typedName: "Sam Okafor", mark: [[[10, 10], [200, 120]]], agree: true });
+  const pay = (more: object = {}) => it.call("set_payment_reminders", { documentId, on: true, confirmed: true, ...more });
+  const mails = () => mailer.sent.filter((one) => /: Payment (reminder|overdue), /.test(one.subject));
+  /** Runs every day from one to the next, three times over, and says which days had mail. */
+  const days = async (from: number, to: number) => {
+    const sent: [number, string][] = [];
+    for (let n = from; n <= to; n++) {
+      it.to(day(n));
+      const before = mails().length;
+      await Promise.all([it.run(), it.run(), it.run()]);
+      for (const one of mails().slice(before)) sent.push([n, one.subject]);
+    }
+    return sent;
+  };
+  return { ...it, sign, pay, mails, days };
+}
+
+test("payment reminders go before a payment is due and after, and stop once it is recorded", async (t) => {
+  const { sign, pay, days, mails, call, documentId, docs, service } = await signedSetup(t);
+  assert.equal((await pay()).structuredContent.code, "unsigned");
+  await sign();
+  const asked = await pay({ confirmed: false });
+  assert.deepEqual(asked.structuredContent.paymentReminders, { on: false, next: "2026-12-11" });
+  assert.equal(await docs.payReminders.get(documentId), undefined, "asking changes nothing");
+  assert.deepEqual((await pay()).structuredContent.paymentReminders, { on: true, next: "2026-12-11" });
+  assert.deepEqual((await call("get_document", { documentId })).structuredContent.paymentReminders, { on: true, next: "2026-12-11" });
+
+  assert.deepEqual(await days(11, 16), [[11, "Half Light: Payment reminder, $1,000.00"], [15, "Half Light: Payment overdue, $1,000.00"]]);
+  assert.equal(mails()[0]!.to, "sam@example.test");
+  assert.match(mails()[0]!.text, /Deposit: \$1,000\.00, due Dec 14, 2026\./);
+  assert.match(mails()[1]!.text, /Deposit: \$1,000\.00, was due Dec 14, 2026\./);
+
+  await service.payStep(documentId, "deposit", { method: "e-transfer", paidOn: "2026-12-16" });
+  assert.deepEqual(await days(17, 22), [[17, "Half Light: Payment reminder, $3,200.00"], [21, "Half Light: Payment overdue, $3,200.00"]]);
+  await service.payStep(documentId, "balance", { method: "cheque", paidOn: "2026-12-22" });
+  assert.deepEqual(await days(23, 31), []);
+  assert.equal(await docs.payReminders.get(documentId), undefined, "they end once everything is paid");
+  assert.equal((await pay()).structuredContent.code, "paid");
+});
+
+test("missed days are caught up in one email, and off means off", async (t) => {
+  const { sign, pay, days, mails } = await signedSetup(t);
+  await sign();
+  await pay();
+  assert.deepEqual(await days(19, 20), [[19, "Half Light: Payment overdue, $4,200.00"]]);
+  assert.match(mails()[0]!.text, /Deposit: .*was due Dec 14[\s\S]*Balance: \$3,200\.00, due Dec 20/);
+  await pay({ on: false });
+  assert.deepEqual(await days(21, 28), []);
+});
+
+test("a payment reminder that couldn't be sent is said to the sender, and never repeated", async (t) => {
+  const { sign, pay, days, breakMail, call, documentId } = await signedSetup(t);
+  await sign();
+  await pay();
+  breakMail(true);
+  await days(11, 11);
+  breakMail(false);
+  assert.deepEqual(await days(12, 14), []);
+  assert.equal((await call("get_document", { documentId })).structuredContent.paymentReminders.failed, true);
+  assert.equal((await days(15, 15)).length, 1);
+  assert.equal((await call("get_document", { documentId })).structuredContent.paymentReminders.failed, undefined);
+});
+
+test("an invoice sent later is reminded about too", async (t) => {
+  const { sign, pay, days, service, documentId } = await signedSetup(t, []);
+  await sign();
+  assert.deepEqual((await pay()).structuredContent.paymentReminders, { on: true });
+  assert.deepEqual(await days(11, 12), []);
+  await service.invoice(documentId, { amountCents: 50000, due: "2026-12-16" });
+  assert.deepEqual(await days(13, 18), [[13, "Half Light: Payment reminder, $500.00"], [17, "Half Light: Payment overdue, $500.00"]]);
+});
+
+test("the sender turns payment reminders on and off on the page", async (t) => {
+  const { publicUrl, documentId, docs, sign } = await signedSetup(t);
+  await sign();
+  const login = await fetch(publicUrl + "/business/signin", { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", origin: publicUrl }, body: "key=a-local-business-key" });
+  const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+  const page = `${publicUrl}/business/d/${documentId}`;
+  const read = async () => (await fetch(page, { headers: { cookie } })).text();
+  const post = (on: string) => fetch(page + "/payment-reminders", { method: "POST", redirect: "manual", headers: { cookie, origin: publicUrl, "content-type": "application/x-www-form-urlencoded" }, body: "on=" + on });
+  assert.match(await read(), /Remind about payments/);
+  assert.equal((await post("1")).status, 303);
+  assert.match(await read(), /Payment reminders are on[\s\S]*Next Dec 11, 2026/);
+  assert.equal((await post("0")).status, 303);
+  assert.equal(await docs.payReminders.get(documentId), undefined);
 });
