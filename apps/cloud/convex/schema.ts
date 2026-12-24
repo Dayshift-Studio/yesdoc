@@ -58,8 +58,11 @@ export default defineSchema({
   }).index("by_sub", ["id"]).index("by_owner", ["owner"]),
   /** Callback addresses tried in the last hour, so an account can't have many strangers posted to. */
   hostEventChecks: defineTable({ owner: v.string(), at: v.string() }).index("by_owner", ["owner", "at"]),
-  hostDocs: defineTable({ docId: v.string(), createdAt: v.string(), owner: v.string(), delivery: v.optional(v.string()) })
+  hostDocs: defineTable({ docId: v.string(), createdAt: v.string(), owner: v.string(), delivery: v.optional(v.string()),
+    /** Reminders the sender turned on, as JSON, and when the next is due. Both or neither. */
+    reminders: v.optional(v.string()), remindAt: v.optional(v.string()) })
     .index("by_doc", ["docId"])
+    .index("by_remind", ["remindAt"])
     .index("by_created", ["createdAt"])
     .index("by_owner", ["owner", "createdAt"]),
   hostAccounts: defineTable({ id: v.string(), email: v.string(), createdAt: v.string(), mergedInto: v.optional(v.string()) })

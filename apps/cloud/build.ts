@@ -78,6 +78,8 @@ await writeFile(
   JSON.stringify(
     {
       version: 3,
+      // Reminders. Once a day works on every Vercel plan. The second run picks up what the first missed.
+      crons: ["0 15 * * *", "0 17 * * *"].map((schedule) => ({ path: "/scheduled/reminders", schedule })),
       // Where several routes match, the last one's headers win, so the general rule goes first.
       routes: [
         { src: "^/static/(.*)$", headers: { ...baseSec, "Cache-Control": "public, max-age=300, stale-while-revalidate=86400" }, continue: true },

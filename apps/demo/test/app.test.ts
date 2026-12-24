@@ -1728,7 +1728,7 @@ test("the connector: an assistant reads and proposes over MCP, and sends only on
   assert.equal(((await bad.json()) as any).error.code, -32700);
 
   const tools = (await rpc("tools/list")).body.result.tools.map((entry: any) => entry.name);
-  assert.deepEqual(tools, ["start_draft", "edit_draft", "read_draft", "preview_draft", "add_from_words", "send_document", "show_on_screen", "upload_form", "set_places", "get_schema", "validate_document", "check_document", "propose_document", "propose_revision", "show_proposal", "list_templates", "save_template", "edit_template", "remove_template", "list_usuals", "list_documents", "answer_ask", "send_reminder", "withdraw_document", "record_payment", "get_document", "try_answers", "set_brand", "card_send_form", "card_form_status", "enable_schedule", "offer_schedule", "cancel_schedule", "read_agreement", "leave_notes", "write_out_change", "ask_sender", "card_start_signing", "card_send_code", "card_sign"]);
+  assert.deepEqual(tools, ["start_draft", "edit_draft", "read_draft", "preview_draft", "add_from_words", "send_document", "show_on_screen", "upload_form", "set_places", "get_schema", "validate_document", "check_document", "propose_document", "propose_revision", "show_proposal", "list_templates", "save_template", "edit_template", "remove_template", "list_usuals", "list_documents", "answer_ask", "send_reminder", "set_reminders", "withdraw_document", "record_payment", "get_document", "try_answers", "set_brand", "card_send_form", "card_form_status", "enable_schedule", "offer_schedule", "cancel_schedule", "read_agreement", "leave_notes", "write_out_change", "ask_sender", "card_start_signing", "card_send_code", "card_sign"]);
 
   // Where the chat can draw, the document tools point at one preview page, served as a resource.
   const listed0 = (await rpc("tools/list")).body.result.tools;
@@ -1743,7 +1743,7 @@ test("the connector: an assistant reads and proposes over MCP, and sends only on
     assert.match(
       entry._meta?.ui?.resourceUri ?? "none",
       ["start_draft", "edit_draft", "read_draft", "add_from_words", "upload_form", "set_places", "check_document", "propose_document", "propose_revision", "show_proposal"].includes(entry.name) ? /^ui:\/\/yesdoc\/preview-[0-9a-f]{10}\.html$/ : ["get_document", "read_agreement", "try_answers", "leave_notes", "write_out_change"].includes(entry.name) ? /^ui:\/\/yesdoc\/agreement-[0-9a-f]{10}\.html$/ :
-        ["list_documents", "list_usuals", "list_templates", "save_template", "edit_template", "remove_template", "send_document", "answer_ask", "send_reminder", "withdraw_document", "record_payment", "set_brand", "enable_schedule", "offer_schedule", "cancel_schedule"].includes(entry.name) ? /^ui:\/\/yesdoc\/desk-[0-9a-f]{10}\.html$/ : /^none$/,
+        ["list_documents", "list_usuals", "list_templates", "save_template", "edit_template", "remove_template", "send_document", "answer_ask", "send_reminder", "set_reminders", "withdraw_document", "record_payment", "set_brand", "enable_schedule", "offer_schedule", "cancel_schedule"].includes(entry.name) ? /^ui:\/\/yesdoc\/desk-[0-9a-f]{10}\.html$/ : /^none$/,
       entry.name,
     );
   // The address carries a mark of the page, so a chat fetches a changed page again; older addresses still answer.

@@ -42,7 +42,7 @@ export function agreementRow(one: {
   standing: "withdrawn" | "expired" | "signed" | "change" | "out";
   outstanding: { name: string; status: string; deliveryFailed?: boolean }[];
   signedSoFar: number; signers: number; asks: number; term?: { what: string; waiting?: boolean };
-  focus?: string; balance?: string; total?: string; remind?: { rev: number };
+  focus?: string; balance?: string; total?: string; remind?: { rev: number }; reminding?: boolean;
 }): DeskRow {
   const failed = one.outstanding.filter((s) => s.deliveryFailed).map((s) => s.name);
   const next = one.outstanding.filter((s) => s.status === "up next").map((s) => s.name);
@@ -63,7 +63,7 @@ export function agreementRow(one: {
   return {
     title: one.title,
     who: one.to,
-    state: needs?.[0] ?? plain,
+    state: needs?.[0] ?? (one.reminding ? `${plain}, reminders on` : plain),
     tone: needs ? "needs" : one.standing === "signed" ? "done" : one.standing === "withdrawn" || one.standing === "expired" ? "off" : "wait",
     at: one.at,
     ...(one.total ? { amount: one.total } : {}),

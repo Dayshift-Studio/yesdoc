@@ -11,6 +11,8 @@ import { dollars, draftFields, type Fields } from "./draft-form.ts";
 import type { Proposal } from "./proposals.ts";
 import { html, paragraphs, when, type Html } from "./html.ts";
 import type { AgentMark } from "./desk.ts";
+import { dayOf } from "./completed-email.ts";
+import type { Reminders } from "./reminders.ts";
 import { clausesOf, type Clause } from "./clauses.ts";
 import { agentMark } from "./marks.ts";
 
@@ -1283,6 +1285,7 @@ export function businessDoc(options: {
   check: LogCheck;
   mails: boolean;
   failed?: string[];
+  reminders?: Reminders;
   /** The withdraw form was sent back: what they had typed. */
   withdrawing?: { note: string };
   /** What the signer asked to change. */
@@ -1450,6 +1453,14 @@ export function businessDoc(options: {
                 : ""
             }
           </div>
+          ${options.mails && state.status !== "signed" && !options.expired && !currencyMismatch
+            ? html`<form class="remind-every" method="post" action="/business/d/${id}/reminders">
+                <label for="remind-every">Keep reminding</label>
+                <select id="remind-every" name="every">${[...new Set([0, 2, 3, 7, options.reminders?.every ?? 0])].sort((a, b) => a - b).map((days) =>
+                  html`<option value="${days}" ${days === (options.reminders?.every ?? 0) ? html`selected` : ""}>${days === 7 ? "Every week" : days ? `Every ${days} days` : "Never"}</option>`)}</select>
+                <button class="quiet small">Save</button>
+                ${options.reminders ? html`<p class="hint">Next ${dayOf(options.reminders.dueAt)}, until it’s signed. ${options.reminders.left} left.</p>` : ""}
+              </form>` : ""}
           ${options.mails ? html`<p class="hint"><a href="/support#privacy-help">Sent to the wrong person?</a></p>` : ""}
           ${state.signed ? "" : html`<details class="withdraw" ${options.withdrawing ? html`open` : ""}>
             <summary>Withdraw agreement</summary>

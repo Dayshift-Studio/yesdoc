@@ -10,6 +10,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { holdsDrafts } from "@yesdoc/demo/test/drafts-store.ts";
+import { holdsReminders } from "@yesdoc/demo/test/reminders-store.ts";
 import { holdsDesk } from "@yesdoc/demo/test/desk-store.ts";
 import { holdsProposalReservation } from "@yesdoc/demo/test/proposals-store.ts";
 import { convexTest } from "convex-test";
@@ -337,6 +338,8 @@ test("invitation receipts survive a new host and stay separate from later sends 
   assert.equal((await host().proposals().get("second"))?.mailed, true);
   assert.deepEqual(await host().readLog("same"), []);
 });
+
+test("a due reminder goes to one run only, and the sender's later choice stands", () => holdsReminders(fresh().docIndex()));
 
 test("documents and proposals are listed per business, and waiting sends are kept", async () => {
   const store = fresh();
