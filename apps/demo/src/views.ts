@@ -1549,6 +1549,7 @@ export function formBlock(o: {
         }));
   return html`<section class="form-block" id="form">
     <h2>${o.personalTitle ?? (o.form.signedOnPaper ? "The signed agreement" : o.signed ? "The signed form" : o.readOnly ? "The form" : o.who === "business" ? "The form they sign" : "The form you sign")}</h2>
+    ${o.signed ? "" : html`<p class="form-unsigned" role="status"><strong>Not signed yet</strong></p>`}
     <p>${!o.personalTitle && o.form.name ? html`<strong>${o.form.name}</strong>. ` : ""}${
       o.personalTitle ? "Includes your signed pages and a signing certificate."
       : o.form.signedOnPaper
@@ -1556,8 +1557,8 @@ export function formBlock(o: {
         : o.signed
         ? "These are the sealed pages with every signature, initial, date and filled field drawn where marked, followed by the signing certificate."
         : doneSet.size
-          ? `Signatures already completed are stamped onto the pages below. Remaining signers' spots are still marked on ${pages.length === 1 ? `page ${pages[0]}` : `pages ${pages.join(", ")}`}.`
-          : `This is the agreement: its own pages, unchanged. Signing puts each person's signature, initials, date and filled fields where they are marked on ${pages.length === 1 ? `page ${pages[0]}` : `pages ${pages.join(", ")}`}, and adds a signing certificate at the end.`
+          ? `Signatures already completed are stamped onto the pages below. Remaining signers' spots are still marked on ${pages.length === 1 ? `page ${pages[0]}` : `pages ${pages.join(", ")}`}. Date spots fill in when each person signs.`
+          : `This is the agreement: its own pages, unchanged. Signing puts each person's signature, initials, date and filled fields where they are marked on ${pages.length === 1 ? `page ${pages[0]}` : `pages ${pages.join(", ")}`}, and adds a signing certificate at the end. Date spots fill with the signing date.`
     }</p>
     ${
       o.signed
@@ -2408,7 +2409,7 @@ export function signPage(options: {
   const several = frozen.signers.length > 1;
   const pdf = `/d/${id}/v/${n}.pdf`;
   const order = frozen.change;
-  const status = waiting ? "waiting for signatures" : "ready to sign";
+  const status = waiting ? "waiting for signatures" : "not signed yet";
   return html`<article class="paper">
     ${docHeader(frozen, options.expired ? "expired" : order ? `change order ${order.k}, ${status}` : status, frozen.expiresAt && !options.expired ? frozen.expiresAt : undefined)}
     ${frozen.form ? formBlock({ form: frozen.form, signers: frozen.signers, href: `/d/${id}/form.pdf`, signedIds: done.map((one) => one.signer), activeSigner: activeSigner?.id, readOnly: waiting || options.expired }) : ""}
