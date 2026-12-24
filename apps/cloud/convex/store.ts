@@ -11,6 +11,7 @@ import { v } from "convex/values";
 
 import type { SealRecord, StoredVersion } from "@yesdoc/core";
 import { deliveryActivity, JOB_SAMPLE, updateDelivery } from "../../demo/src/delivery.ts";
+import { leased } from "../../demo/src/reminders.ts";
 import { enqueue, grantOwners } from "./hooks.ts";
 import type schema from "./schema.ts";
 
@@ -416,6 +417,57 @@ export const getDelivery = query({
   },
 });
 
+const reminding = v.object({ every: v.number(), left: v.number(), dueAt: v.string(), after: v.number() });
+const keptReminders = (row?: { dueAt: string }) => ({ reminders: row && JSON.stringify(row), remindAt: row?.dueAt });
+
+export const getReminders = query({
+  args: { key: v.string(), docId: v.string() },
+  handler: async (ctx, { key, docId }) => {
+    guard(key);
+    const row = await ctx.db.query("hostDocs").withIndex("by_doc", q => q.eq("docId", docId)).unique();
+    return row?.reminders ? JSON.parse(row.reminders) : null;
+  },
+});
+
+export const setReminders = mutation({
+  args: { key: v.string(), docId: v.string(), row: v.optional(reminding) },
+  handler: async (ctx, { key, docId, row }) => {
+    guard(key);
+    const doc = await ctx.db.query("hostDocs").withIndex("by_doc", q => q.eq("docId", docId)).unique();
+    if (!doc) throw new Error("File the agreement before setting reminders.");
+    await ctx.db.patch(doc._id, keptReminders(row));
+    return null;
+  },
+});
+
+/** One transaction reads and holds what is due, so two runs never take the same agreement. */
+export const claimReminders = mutation({
+  args: { key: v.string(), at: v.string(), until: v.string(), limit: v.number() },
+  handler: async (ctx, { key, at, until, limit }) => {
+    guard(key);
+    const due = await ctx.db.query("hostDocs").withIndex("by_remind", q => q.gt("remindAt", "").lte("remindAt", at)).take(Math.min(limit, 100));
+    return Promise.all(due.map(async doc => {
+      const reminders = leased(JSON.parse(doc.reminders!), until);
+      await ctx.db.patch(doc._id, keptReminders(reminders));
+      return { docId: doc.docId, reminders };
+    }));
+  },
+});
+
+export const settleReminders = mutation({
+  args: { key: v.string(), docId: v.string(), claimed: reminding, next: v.optional(reminding) },
+  handler: async (ctx, { key, docId, claimed, next }) => {
+    guard(key);
+    const doc = await ctx.db.query("hostDocs").withIndex("by_doc", q => q.eq("docId", docId)).unique();
+    if (!doc?.reminders) return null;
+    const row = JSON.parse(doc.reminders);
+    // Turned off or changed while the run was sending: that choice stands.
+    if (row.dueAt !== claimed.dueAt || row.every !== claimed.every || row.left !== claimed.left || row.after !== claimed.after) return null;
+    await ctx.db.patch(doc._id, keptReminders(next));
+    return null;
+  },
+});
+
 export const listDocs = query({
   args: { key: v.string(), limit: v.number(), owner: v.optional(v.string()) },
   handler: async (ctx, { key, limit, owner }) => {
@@ -446,8 +498,8 @@ export const pageDocs = query({
     // lookup at the opposite end keeps that empty page out of the web UI.
     const more = !batch.isDone && batch.page.at(-1)?._id !== (await index().first())?._id;
     return {
-      rows: batch.page.map(({ docId, owner, createdAt, delivery }) => ({
-        docId, owner, createdAt, ...(delivery ? { delivery: JSON.parse(delivery) } : {}),
+      rows: batch.page.map(({ docId, owner, createdAt, delivery, reminders }) => ({
+        docId, owner, createdAt, ...(delivery ? { delivery: JSON.parse(delivery) } : {}), ...(reminders ? { reminders: JSON.parse(reminders) } : {}),
       })),
       ...(more ? { cursor: batch.continueCursor } : {}),
     };

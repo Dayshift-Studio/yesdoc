@@ -517,6 +517,10 @@ body.biz button.route-copy.copied { color: var(--yes); background: none; box-sha
 .signer-route .route-status { font-size: .74rem; font-weight: 600; color: var(--soft); white-space: nowrap; }
 .signer-route .route-status.done { color: var(--yes); }
 .signer-route .route-status.up { color: #2747d4; }
+.remind-every { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; margin: .75rem 0 0; font-size: .84rem; }
+.remind-every label { margin: 0; }
+body.biz .remind-every select { width: auto; height: 2rem; padding: 0 .5rem; font-size: .84rem; }
+.remind-every .hint { flex-basis: 100%; margin: 0; }
 .sms-copy-wrap { display: inline-flex; align-items: center; }
 .fe-status { margin: 0 0 .75rem; font-size: .86rem; color: var(--soft); line-height: 1.4; }
 .fe-status.ok { color: var(--yes); font-weight: 550; }

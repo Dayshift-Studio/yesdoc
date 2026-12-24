@@ -23,6 +23,7 @@ import {
 } from "@yesdoc/core";
 import { OWNER, type Account, type Accounts } from "@yesdoc/demo/src/accounts.ts";
 import type { Delivery } from "@yesdoc/demo/src/delivery.ts";
+import type { Reminders } from "@yesdoc/demo/src/reminders.ts";
 import { documentPages, type DocPage, type DocIndex } from "@yesdoc/demo/src/docs.ts";
 import type { OAuthClient, OAuthCode, OAuthGrant, OAuthStore, OAuthToken } from "@yesdoc/demo/src/oauth.ts";
 import type { Proposal, Proposals } from "@yesdoc/demo/src/proposals.ts";
@@ -284,6 +285,10 @@ export class ConvexStore implements Store {
       founderActivity: (owner, since, until) => this.ask<import("@yesdoc/demo/src/delivery.ts").FounderActivity>("founderActivity", { owner, since, until }),
       delivery: async docId => (await this.ask<Delivery | null>("getDelivery", { docId })) ?? undefined,
       recordDelivery: async (docId, event) => void await this.tell("recordDelivery", { docId, event }),
+      reminders: async docId => (await this.ask<Reminders | null>("getReminders", { docId })) ?? undefined,
+      setReminders: async (docId, row) => void await this.tell("setReminders", lean({ docId, row })),
+      claimReminders: (at, until, limit) => this.tell<{ docId: string; reminders: Reminders }[]>("claimReminders", { at, until, limit }),
+      settleReminders: async (docId, claimed, next) => void await this.tell("settleReminders", lean({ docId, claimed, next })),
       add: async (docId, at, owner = OWNER) => void (await this.tell("addDoc", { docId, createdAt: at, owner })),
       list: (limit, owner) => this.ask<string[]>("listDocs", lean({ limit, owner })),
       page: documentPages(input => this.ask<DocPage>("pageDocs", lean(input))),

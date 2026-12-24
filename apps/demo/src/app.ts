@@ -114,6 +114,7 @@ import { letterHtml, letterText, plainLook, type Letter, type Link, type Look } 
 import { completedLetter, senderSubject, type Signature } from "./completed-email.ts";
 import { copyAction, copyPanel, copyRecipients, recordCopy } from "./copy-delivery.ts";
 import { remindedLately } from "./delivery.ts";
+import { dueAfter, nextDue, REMIND_DAYS, REMIND_TIMES, remindersFit, remindersSaid } from "./reminders.ts";
 import type { WaitingSends } from "./sends.ts";
 import { guideMd, guidePage, guides, guidesIndex, sitemapXml } from "./guides.ts";
 import { sampleCard, sampleForSelf } from "./home-examples.ts";
@@ -204,6 +205,8 @@ export type AppOptions = {
   connectorUrl?: string;
   /** Keep signing, consent and verification codes on the YesDoc page for hosted MCP clients. */
   mcpSigning?: "page" | "card";
+  /** What the host's scheduler must present to start the daily reminder run. Without it anyone can start one, which only sends what is already due. */
+  scheduleKey?: string;
   /** Demo mode is on in the service: every page carries the banner. */
   demo: boolean;
   /** How pages name this install, as on the signature page. */
@@ -2470,6 +2473,48 @@ export function createApp(options: AppOptions) {
     return { who: targets.map((one) => one.name), mailed };
   }
 
+  const closedToSigning = (doc: Doc, state: DocState) => state.status === "signed" || state.status === "withdrawn" || isExpired(doc, now());
+
+  /** Turns YesDoc's own reminders on for one agreement, or off with 0. */
+  async function setReminders(docId: string, every: number) {
+    const { doc, state } = await service.doc(docId);
+    if (!every) return void await docs.setReminders(docId);
+    if (closedToSigning(doc, state)) return "closed" as const;
+    const { mailedAt, acceptedAt } = await docs.delivery(docId) ?? {};
+    const reminders = { every, left: REMIND_TIMES, dueAt: nextDue(now(), every, mailedAt ?? acceptedAt), after: state.signed?.n ?? 0 };
+    await docs.setReminders(docId, reminders);
+    return { ...reminders, who: readyToSign(doc.signers, state.version).map((one) => one.name) };
+  }
+
+  /** The daily run. Every row is read against the agreement as it stands, so a missed or repeated run sends nothing extra. */
+  async function runReminders() {
+    const started = Date.now(), at = now(), tomorrow = dueAfter(at, 1);
+    // The host stops a request at 30 seconds. What is left over stays due.
+    while (Date.now() - started < 15_000) {
+      const due = await docs.claimReminders(at.toISOString(), tomorrow, 8);
+      if (!due.length) return;
+      await Promise.all(due.map(async ({ docId, reminders }) => {
+        try {
+          const { doc, state } = await service.doc(docId);
+          if (closedToSigning(doc, state) || (state.signed?.n ?? 0) !== reminders.after) return await docs.settleReminders(docId, reminders);
+          const delivery = await docs.delivery(docId);
+          const last = delivery?.mailedAt ?? delivery?.acceptedAt;
+          const next = last && dueAfter(new Date(last), reminders.every);
+          if (next && next > at.toISOString()) return await docs.settleReminders(docId, reminders, { ...reminders, dueAt: next });
+          // Someone waiting for an answer, or whose address already failed, is left alone until the sender deals with it.
+          const targets = readyToSign(doc.signers, state.version).filter((one) =>
+            !pendingSignerAsk(state, one.id) && !(delivery?.rev === state.rev && delivery.failed.includes(one.id)));
+          if (!targets.length || !await mailLink(docId, state.rev, state.change?.note, targets, undefined, true)) return;
+          const left = reminders.left - 1;
+          await docs.settleReminders(docId, reminders, left ? { ...reminders, left, dueAt: dueAfter(at, reminders.every) } : undefined);
+        } catch {
+          log("yesdoc.reminders.failed");
+        }
+      }));
+    }
+    log("yesdoc.reminders.more_due");
+  }
+
   async function withdrawAgreement(docId: string, note: string | undefined, reviewedHead: string): Promise<{ mailed?: boolean }> {
     const { doc, state } = await service.doc(docId);
     // Later signers in an ordered agreement were never told about it, so there is nothing to take back from them.
@@ -2755,6 +2800,7 @@ export function createApp(options: AppOptions) {
       status: state.status,
       revision: state.rev,
       ...(business ? { scheduling: state.scheduling ?? [] } : {}),
+      ...(business && options.links && !closedToSigning(doc, state) ? { reminders: remindersSaid(await docs.reminders(docId)) } : {}),
       document: business ? doc : { ...shared, signers: doc.signers.map(maskSigner) },
       asItStarts: await (async () => {
         const { shown, todo } = previewDoc(doc, {}, state.lastN + 1, state.stepPayments);
@@ -3355,6 +3401,8 @@ export function createApp(options: AppOptions) {
     "part-paid": { ok: "Payment recorded. The link shows the sealed receipt and what is still owing." },
     voided: { ok: "Invoice voided. Its amount can be invoiced again." },
     mailed: { ok: "The signer was emailed their link." },
+    "reminders-on": { ok: "Reminders are on. They stop once it’s signed." },
+    "reminders-off": { ok: "Reminders are off." },
     declined: { ok: "Request declined. The signer was notified and the terms are unchanged." },
     "declined-unmailed": { error: "Request declined. Email unconfirmed. Let the signer know directly." },
     replied: { ok: "Reply sent. The signer sees it under the document." },
@@ -4000,6 +4048,7 @@ export function createApp(options: AppOptions) {
     brand: brandFromAgent,
     answerAsk,
     remind: options.links ? remindSigners : undefined,
+    setReminders: options.links ? setReminders : undefined,
     standing: listStanding,
     withdraw: withdrawAgreement,
     recordPayment: recordStepMoney,
@@ -4350,6 +4399,7 @@ export function createApp(options: AppOptions) {
         lines,
         check,
         mails: Boolean(options.links),
+        reminders: options.links ? await docs.reminders(docId) : undefined,
         asks: asksView.businessAsks({
           canBuild: Boolean(options.assistant || connectorOn),
           docId, doc: draft, rev: state.rev,
@@ -5196,6 +5246,11 @@ export function createApp(options: AppOptions) {
       if (path === "/tour/start") return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(tourStart(today())), { "Vercel-CDN-Cache-Control": "max-age=300, stale-while-revalidate=600" });
       if (path === "/llms.txt") return send(ctx, 200, "text/plain; charset=utf-8", llmsTxt(facts()), PUBLIC);
       if (path === "/agents.md") return send(ctx, 200, "text/markdown; charset=utf-8", agentsMd(facts()), PUBLIC);
+      if (path === "/scheduled/reminders") {
+        if (options.scheduleKey && !same(String(ctx.req.headers.authorization ?? ""), `Bearer ${options.scheduleKey}`)) throw new HttpError(401, "This address is for the scheduler.");
+        if (options.links && !options.demo) await runReminders();
+        return send(ctx, 200, "application/json; charset=utf-8", "{}");
+      }
       if (path === "/robots.txt") return send(ctx, 200, "text/plain; charset=utf-8", robotsTxt(publicUrl), PUBLIC);
       if (path === "/sample.json") return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(sampleDoc(today()), null, 2), PUBLIC);
       if (path === "/skill.md") return send(ctx, 200, "text/markdown; charset=utf-8", skillMd(facts()), PUBLIC);
@@ -5640,6 +5695,12 @@ export function createApp(options: AppOptions) {
       if ((m = at(`/business/d/(${DOC_ID})/step/([A-Za-z0-9._-]{1,64})/(paid|refund)`)) && method === "POST") return payStepForm(ctx, m[1]!, m[2]!, m[3] as "paid" | "refund");
       if ((m = at(`/business/d/(${DOC_ID})/invoice`)) && method === "POST") return billStep(ctx, m[1]!, "invoice");
       if ((m = at(`/business/d/(${DOC_ID})/invoice/(\\d{1,6})/(paid|void)`)) && method === "POST") return billStep(ctx, m[1]!, m[3] as "paid" | "void", Number(m[2]));
+      if ((m = at(`/business/d/(${DOC_ID})/reminders`)) && method === "POST") {
+        const every = Number((await form(ctx)).get("every"));
+        if (!options.links || every !== 0 && !remindersFit(every)) throw new HttpError(400, `Choose ${REMIND_DAYS.least} to ${REMIND_DAYS.most} days.`);
+        if (await setReminders(m[1]!, every) === "closed") throw new HttpError(409, "This agreement is no longer waiting for a signature.");
+        return redirect(ctx, `/business/d/${m[1]}?did=reminders-${every ? "on" : "off"}#delivery`);
+      }
       if ((m = at(`/business/d/(${DOC_ID})/send`)) && method === "POST") {
         const { doc, state } = await service.doc(m[1]!);
         const fields = await form(ctx);

@@ -7,8 +7,9 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { updateDelivery, type Delivery, type DeliveryUpdate } from "./delivery.ts";
 import { OWNER } from "./accounts.ts";
+import { leased, type Reminders } from "./reminders.ts";
 
-export type IndexedDoc = { docId: string; createdAt: string; owner: string; delivery?: Delivery };
+export type IndexedDoc = { docId: string; createdAt: string; owner: string; delivery?: Delivery; reminders?: Reminders };
 export type DocPage = { rows: IndexedDoc[]; cursor?: string };
 export class DocCursorError extends Error {
   constructor() { super("Open the agreement list again to start a new page."); }
@@ -20,6 +21,14 @@ export interface DocIndex {
   founderActivity?(owner: string, since: string, until: string): Promise<import("./delivery.ts").FounderActivity>;
   delivery(docId: string): Promise<Delivery | undefined>;
   recordDelivery(docId: string, event: DeliveryUpdate): Promise<void>;
+  /** The reminders YesDoc sends by itself for this document, if the sender turned them on. */
+  reminders(docId: string): Promise<Reminders | undefined>;
+  /** Turns them on, or off with nothing. */
+  setReminders(docId: string, row?: Reminders): Promise<void>;
+  /** Takes the earliest due by `at` for one run, each held until `until` so no other run takes it. */
+  claimReminders(at: string, until: string, limit: number): Promise<{ docId: string; reminders: Reminders }[]>;
+  /** What a run leaves behind. Ignored when the sender changed them since the run took it. */
+  settleReminders(docId: string, claimed: Reminders, next?: Reminders): Promise<void>;
   /** Without an owner, the document belongs to the holder of the business key. */
   add(docId: string, at: string, owner?: string): Promise<void>;
   /** The newest documents first: one business's, or with no owner given, all of them. */
@@ -74,11 +83,27 @@ function localPage(rows: LocalRow[], limit: number): DocPage {
 
 export function memoryDocIndex(): DocIndex {
   const status = new Map<string, Delivery>();
+  const reminding = new Map<string, Reminders>();
   const rows: LocalRow[] = [];
   return {
     delivery: async (id) => status.get(id),
     recordDelivery: async (id, event) => {
       status.set(id, updateDelivery(status.get(id), event));
+    },
+    reminders: async (id) => reminding.get(id),
+    setReminders: async (id, row) => void (row ? reminding.set(id, row) : reminding.delete(id)),
+    async claimReminders(at, until, limit) {
+      const due = [...reminding].filter(([, row]) => row.dueAt <= at).sort(([, a], [, b]) => a.dueAt.localeCompare(b.dueAt)).slice(0, limit);
+      return due.map(([docId, row]) => {
+        const reminders = leased(row, until);
+        reminding.set(docId, reminders);
+        return { docId, reminders };
+      });
+    },
+    async settleReminders(id, claimed, next) {
+      if (JSON.stringify(reminding.get(id)) !== JSON.stringify(claimed)) return;
+      if (next) reminding.set(id, next);
+      else reminding.delete(id);
     },
     async add(docId, at, owner = OWNER) {
       if (rows.some((row) => row.docId === docId)) return;
@@ -93,8 +118,8 @@ export function memoryDocIndex(): DocIndex {
       for (let i = start; i < rows.length && matches.length <= limit; i++) {
         const row = rows[i]!;
         if (owner !== undefined && row.owner !== owner) continue;
-        const delivery = status.get(row.docId);
-        matches.push(delivery ? { ...row, delivery } : row);
+        const delivery = status.get(row.docId), reminders = reminding.get(row.docId);
+        matches.push({ ...row, ...(delivery ? { delivery } : {}), ...(reminders ? { reminders } : {}) });
       }
       return localPage(matches, limit);
     }),
@@ -120,6 +145,8 @@ export function sqliteDocIndex(db: DatabaseSync, { readOnly = false } = {}): Doc
     )
       db.exec(`ALTER TABLE host_docs ADD COLUMN owner TEXT NOT NULL DEFAULT '${OWNER}'`);
     db.exec("CREATE TABLE IF NOT EXISTS host_delivery (doc_id TEXT PRIMARY KEY, status TEXT NOT NULL) STRICT");
+    db.exec("CREATE TABLE IF NOT EXISTS host_reminders (doc_id TEXT PRIMARY KEY, due_at TEXT NOT NULL, row TEXT NOT NULL) STRICT");
+    db.exec("CREATE INDEX IF NOT EXISTS host_reminders_by_due ON host_reminders(due_at)");
     db.exec("CREATE INDEX IF NOT EXISTS host_docs_by_created ON host_docs(created_at)");
     db.exec("CREATE INDEX IF NOT EXISTS host_docs_by_owner ON host_docs(owner, created_at)");
   }
@@ -140,6 +167,32 @@ export function sqliteDocIndex(db: DatabaseSync, { readOnly = false } = {}): Doc
         throw error;
       }
     },
+    async reminders(id) {
+      const row = db.prepare("SELECT row FROM host_reminders WHERE doc_id=?").get(id);
+      return row ? JSON.parse(String(row.row)) : undefined;
+    },
+    async setReminders(id, row) {
+      if (row) db.prepare("INSERT INTO host_reminders VALUES (?,?,?) ON CONFLICT(doc_id) DO UPDATE SET due_at=excluded.due_at, row=excluded.row").run(id, row.dueAt, JSON.stringify(row));
+      else db.prepare("DELETE FROM host_reminders WHERE doc_id=?").run(id);
+    },
+    async claimReminders(at, until, limit) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const due = db.prepare("SELECT doc_id, row FROM host_reminders WHERE due_at <= ? ORDER BY due_at LIMIT ?").all(at, limit)
+          .map((row) => ({ docId: String(row.doc_id), reminders: leased(JSON.parse(String(row.row)), until) }));
+        for (const { docId, reminders } of due) db.prepare("UPDATE host_reminders SET due_at=?, row=? WHERE doc_id=?").run(until, JSON.stringify(reminders), docId);
+        db.exec("COMMIT");
+        return due;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    async settleReminders(id, claimed, next) {
+      const was = JSON.stringify(claimed);
+      if (next) db.prepare("UPDATE host_reminders SET due_at=?, row=? WHERE doc_id=? AND row=?").run(next.dueAt, JSON.stringify(next), id, was);
+      else db.prepare("DELETE FROM host_reminders WHERE doc_id=? AND row=?").run(id, was);
+    },
     async add(docId, at, owner = OWNER) {
       db.prepare("INSERT OR IGNORE INTO host_docs (doc_id, created_at, owner) VALUES (?, ?, ?)").run(docId, at, owner);
     },
@@ -156,13 +209,14 @@ export function sqliteDocIndex(db: DatabaseSync, { readOnly = false } = {}): Doc
         conditions.push("(d.created_at, d.rowid) < (?, ?)");
         params.push(String(anchor.created_at), Number(cursor));
       }
-      const rows = db.prepare(`SELECT d.rowid, d.doc_id, d.created_at, d.owner, s.status
-        FROM host_docs d LEFT JOIN host_delivery s ON s.doc_id = d.doc_id
+      const rows = db.prepare(`SELECT d.rowid, d.doc_id, d.created_at, d.owner, s.status, r.row AS reminders
+        FROM host_docs d LEFT JOIN host_delivery s ON s.doc_id = d.doc_id LEFT JOIN host_reminders r ON r.doc_id = d.doc_id
         ${conditions.length ? "WHERE " + conditions.join(" AND ") : ""}
         ORDER BY d.created_at DESC, d.rowid DESC LIMIT ?`).all(...params, limit + 1);
       return localPage(rows.map(row => ({
         docId: String(row.doc_id), owner: String(row.owner), createdAt: String(row.created_at), sequence: Number(row.rowid),
         ...(row.status !== null ? { delivery: JSON.parse(String(row.status)) } : {}),
+        ...(row.reminders !== null ? { reminders: JSON.parse(String(row.reminders)) } : {}),
       })), limit);
     }),
     async list(limit, owner) {

@@ -130,5 +130,7 @@ createServer((req, res) => void app(req, res)).listen(port, () => {
   console.log(`yesdoc is at ${publicUrl} (business side: ${publicUrl}/business)`);
   if (connectorKey || env.YESDOC_ACCOUNTS === "1") console.log(`The connector is on at ${publicUrl}/mcp`);
   console.log(`The reader's connector is at ${publicUrl}/mcp/reader`);
+  // The hosted build has a daily schedule for this. Here the process looks every hour.
+  setInterval(() => void fetch(`http://127.0.0.1:${port}/scheduled/reminders`).catch(() => {}), 3_600_000);
   if (demo) console.log("Demo mode: codes are shown on screen and signatures carry no proof of who signed.");
 });
