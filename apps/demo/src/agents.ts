@@ -41,7 +41,7 @@ If \`send_document\` is available, first read back the signers' names and emails
 - Check the result. A page link alone does not confirm email delivery. A true \`mailed\` means the mail service accepted the invitation, not that it reached an inbox. If delivery is uncertain, check the existing agreement before trying again.`;
 
 const billing = "Businesses can include payment schedules with deposits and balances. For signed jobs without scheduled payment amounts, they can issue invoices instead. Businesses record deposits, payments and refunds made elsewhere. Clients see receipts and the remaining balance. YesDoc does not process payments.";
-const reminders = "Where email is enabled, the sender can send a signature reminder from the page, or have their AI send one with `send_reminder` once they say yes. It goes to whoever signs next, at most once a day. They can also have YesDoc keep reminding every few days until it is signed, on the page or with `set_reminders`. There are no automatic payment reminders.";
+const reminders = "Where email is enabled, the sender can send a signature reminder from the page, or have their AI send one with `send_reminder` once they say yes. It goes to whoever signs next, at most once a day. They can also have YesDoc keep reminding every few days until it is signed, on the page or with `set_reminders`. There are no automatic payment reminders. `coming_up` lists what falls due next across every agreement: payments, steps, notice days, renewals, ends and booked times.";
 
 const savedForms = `## Saved forms and outstanding signatures
 

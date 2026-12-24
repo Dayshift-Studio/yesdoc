@@ -14,7 +14,7 @@
 // deposit", "cancel ... 14 days"). Anything else stays an open slot for the
 // wording model to fill after Enter, or for the person to say.
 
-import { FAMILIES, blockById, decideFromEnv, familyQuestions, type Answer, type Decide, type Look, type Question, type Values } from "@yesdoc/core";
+import { FAMILIES, blockById, decideFromEnv, familyQuestions, type Answer, type Decide, type Look, type Piece, type Question, type Values } from "@yesdoc/core";
 import { applyMoves, type DraftInput, type Move } from "@yesdoc/schema";
 
 /** The families a sketch can have, in the order they sit on the page. */
@@ -273,6 +273,42 @@ function offersRefund(text: string): boolean {
   return /\b(?:full refund|\d{1,3}\s*%\s*(?:refund\w*|back)|(?:gets?|receives?|are owed)\s+(?:the|their|a|all|everything|it)?\s*(?:deposit|money|payment|refund|everything)?[^.;]{0,12}?\b(?:back|refunded)|deposit back)\b/i.test(text);
 }
 
+/** Work said piece by piece, each with its own price: "logo $1,500 plus three templates at $120 each",
+ * "$1,850 labour, $420 paint". Every price of the work must read plainly as one piece. If any doesn't, or the
+ * words could be a choice or a payment, nothing is taken and the prices are said back as still to add. */
+function piecesIn(t: string, at: number[], money: (raw: string) => number | undefined): Piece[] | undefined {
+  if (at.length < 2 || /\b(?:or|either|vs|versus|packages?|tiers?|options?|levels?|plans?|basic|standard|premium|deluxe|bronze|silver|gold)\b/i.test(t)) return undefined;
+  const NOT_WORK = /\b(?:deposit|down|up ?front|balance|rest|remainder|retainer|fee|refund\w*|late|total|budget|discount|off|credit|tax|instal?lments?|payments?|now|later|then|hours?|days?|weeks?|months?)\b/i;
+  const pieces: Piece[] = [];
+  let from = 0;
+  // Commas inside a number ("$1,500") don't end a piece, and "and" ends one only beside a price ("kitchen and bath tile $900" is one).
+  const split = t.split(/(,(?!\d)|[;:.](?!\d)|\s\+\s|\bplus\b|\band\b(?=\s*\$)|(?<=\$\s?[\d,.]+k?(?:\s+each)?\s)and\b)/i);
+  for (const [i, said] of split.entries()) {
+    const here = at.filter((one) => one >= from && one < from + said.length);
+    from += said.length;
+    if (i % 2) continue;
+    const words = said.trim();
+    if (!here.length) {
+      // Words with no price must be a heading, or about paying or timing. Anything else might be work left out.
+      if (words && split[i + 1] !== ":" && !NOT_WORK.test(words) && !/\d|\b(?:GST|HST|PST|QST|VAT|deliver\w*|sign\w*|complet\w*|optional)\b/i.test(words)) return undefined;
+      continue;
+    }
+    const after = /^([a-z][^$]*?)\s*(?:\b(?:for|at|is|are|costs?)\b|[-–=])?\s*(\$\s?\d[\d,]*(?:\.\d\d)?k?)(\s+each)?$/i.exec(words) ?? /^(\d{1,3}\s+[a-z][^$]*?)\s+at\s+(\$\s?\d[\d,]*(?:\.\d\d)?k?)(\s+each)$/i.exec(words);
+    const before = after ? null : /^(\$\s?\d[\d,]*(?:\.\d\d)?k?)\s+(?:for\s+)?([a-z][^$]*)$/i.exec(words);
+    let text = (after?.[1] ?? before?.[2] ?? "").trim().replace(/^(?:a|an|the)\s+/i, "");
+    const cents = money(after?.[2] ?? before?.[1] ?? "");
+    let qty = 1;
+    if (after?.[3]) {
+      const many = /^(\d{1,3}|[a-z]+)\s+(.+)$/i.exec(text);
+      qty = many ? (/^\d/.test(many[1]!) ? Number(many[1]) : NUMBER_WORDS[many[1]!.toLowerCase()] ?? 0) : 0;
+      text = many?.[2] ?? "";
+    }
+    if (here.length > 1 || !cents || !qty || !text || text.split(/\s+/).length > 6 || NOT_WORK.test(text)) return undefined;
+    pieces.push({ text, cents, qty });
+  }
+  return pieces.length === at.length ? pieces : undefined;
+}
+
 export function factsOf(text: string): Facts {
   const { text: t, corrected } = settleWords(text);
   const values: Values = {};
@@ -397,6 +433,8 @@ export function factsOf(text: string): Facts {
     }
   } else if (amounts.length >= 2) values.prices = amounts;
   if (amounts.length === 1) values.price = amounts[0];
+  const pieces = range || count ? undefined : piecesIn(t, pricedAt.map((m) => m.index!), money);
+  if (pieces) values.pieces = pieces;
   if (rate) {
     values.rate = money(rate[1]!);
     values.unit = rate[2]!.toLowerCase().replace(/^hr$/, "hour").replace(/^(person|head)$/, "guest");
@@ -555,6 +593,14 @@ export function factsOf(text: string): Facts {
     take("extras", extra);
   }
 
+  // "5% GST", "plus 14.975% tax": the rate as said, unless the price already has it in it.
+  const rated = /(\d{1,2}(?:\.\d{1,4})?)\s*%\s*(GST|HST|PST|QST|VAT|sales tax|tax)\b/gi;
+  const rates = [...t.matchAll(rated)];
+  if (rates.length === 1 && !/\b(?:includ\w*|incl)\b/i.test(t)) {
+    values.taxLabel = /tax/i.test(rates[0]![2]!) ? "Tax" : rates[0]![2]!.toUpperCase();
+    values.taxRate = Number(rates[0]![1]);
+  }
+
   // "Plus GST", "plus HST", "+ tax": the rate isn't guessed; it is said back as still to set.
   const tax = /(?:\bplus|\+)\s*(GST|HST|PST|QST|VAT|sales tax|tax(?:es)?)\b/i.exec(t);
   if (tax) values.taxSaid = /^(?:sales tax|tax(?:es)?)$/i.test(tax[1]!) ? "tax" : tax[1]!.toUpperCase();
@@ -605,6 +651,7 @@ export function sketchFrom(text: string, answers: Record<string, Answer>, read: 
     let answer = answers[family.key];
     if (family.key === "price" && onePrice && (!answer || answer.choice === "tiers" || answer.choice === family.none.id || answer.probability < SETTLE))
       answer = { choice: "quote", probability: Math.max(SETTLE, answer?.choice === "quote" ? answer.probability : 0) };
+    if (family.key === "price" && values.pieces && answer?.choice !== "tiers") answer = { choice: "quote", probability: 1 };
     if (family.key === "when" && values.termMonths) answer = { choice: "term", probability: 1 };
     if (family.key === "price" && values.unit === "month" && values.rate && !values.count) answer = { choice: "recurring", probability: 1 };
     if (family.key === "extras" && values.extraPrice) answer = { choice: "add-ons", probability: 1 };
@@ -711,6 +758,14 @@ export function stillToCome(sketch: Sketch, input: DraftInput): Sketch {
   return { ...sketch, sections: sketch.sections.filter((section) => !covered(section)) };
 }
 
+/** The tax rate they said, where the draft has none and there is a price for it to go on. */
+function taxOf({ values, sections }: Sketch, input: DraftInput) {
+  if (input.tax || typeof values.taxRate !== "number" || values.taxRate <= 0) return {};
+  if (!sections.some((one) => one.key === "price" && one.p >= SHOW) && !(input.parts ?? []).some((part) => (part as { kind?: string }).kind === "lines")) return {};
+  const all = Math.round(values.taxRate * 10_000), bps = Math.floor(all / 100), more = all % 100;
+  return { tax: { label: String(values.taxLabel), bps, ...(more ? { bpsHundredths: more } : {}) } };
+}
+
 /** The moves that add what a sketch is sure of to a draft, empty or not:
  * each section only if it fits beside what is there. Returns the moves and
  * the sections they come from. */
@@ -722,7 +777,7 @@ export function movesFrom(sketch: Sketch, input: DraftInput): { moves: Move[]; k
   const moves: Move[] = [];
   // The title and who it's for come from the words only where the draft has none yet.
   const to = (input as { to?: { name?: string } }).to?.name;
-  const fields = { ...(input.title ? {} : { title: left.title }), ...(left.to && !to ? { to: { name: left.to } } : {}) };
+  const fields = { ...(input.title ? {} : { title: left.title }), ...(left.to && !to ? { to: { name: left.to } } : {}), ...taxOf(sketch, input) };
   if (Object.keys(fields).length) moves.push({ op: "set_doc", fields });
   const keys: string[] = [];
   let draft = moves.length ? applyMoves(input, moves) : { draft: input };
@@ -772,6 +827,7 @@ function heardIn(input: DraftInput): { words: string; numbers: Set<number> } {
     else if (value && typeof value === "object") for (const [k, v] of Object.entries(value)) if (k !== "id") walk(v, k);
   };
   walk(input);
+  if (input.tax?.bpsHundredths) numbers.add((input.tax.bps * 100 + input.tax.bpsHundredths) / 10_000);
   return { words: words.join(" \n "), numbers };
 }
 

@@ -733,6 +733,8 @@ export type ListRow = {
   docId: string;
   focus?: { label: string; anchor: string };
   balance?: string;
+  /** What the client last did about the term, such as giving notice. */
+  news?: string;
   title: string;
   to: string;
   status: DocState["status"];
@@ -906,7 +908,7 @@ export function businessList(rows: ListRow[], broken: number, waiting: WaitingRo
                     (row) => html`<li><a class="row" href="/business/d/${row.docId}${row.focus?.anchor ?? ""}">
                       <span class="row-main"><strong>${row.title}</strong><span class="row-sub">${row.to}${row.rev > 1 ? ` · revision ${row.rev}` : ""}${
                         row.signerCount && row.status !== "signed" ? ` · ${row.signedCount ?? 0}/${row.signerCount} signed` : ""
-                      }${row.upNext ? ` · Up next: ${row.upNext}` : ""}${row.balance ? ` · ${row.balance}` : ""}${row.focus && row.change ? " · Change pending" : row.focus && row.status === "signed" ? " · Signed" : ""}</span></span>
+                      }${row.upNext ? ` · Up next: ${row.upNext}` : ""}${row.balance ? ` · ${row.balance}` : ""}${row.news ? html` · <b class="row-news">${row.news}</b>` : ""}${row.focus && row.change ? " · Change pending" : row.focus && row.status === "signed" ? " · Signed" : ""}</span></span>
                       <span class="row-end">${row.focus ? html`<span class="pill focus">${row.focus.label}</span>` : pill(row.status, row.change, row.expired)}${ago(row.at)}</span>
                     </a></li>`,
                   )}

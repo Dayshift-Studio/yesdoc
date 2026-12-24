@@ -3126,7 +3126,11 @@ export function createApp(options: AppOptions) {
             const standing = listStanding(state, terms);
             if (state.asks.some(ask => !ask.answered)) standing.focus = { label: "Review request", anchor: "#asks" };
             else if (failed.length) standing.focus = { label: "Check delivery", anchor: "#delivery" };
-            return { docId, doc, state, standing, signed: terms?.frozen };
+            // A client's notice, or their request to renew or end early, is told in the list until the term has ended.
+            const term = terms?.due?.term;
+            const [news] = term && term.status !== "Ended" ? termNews(term, "signer", doc.signers[0]!.name) : [];
+            if (news?.waiting) standing.focus ??= { label: "Review term request", anchor: "#due" };
+            return { docId, doc, state, standing, signed: terms?.frozen, ...(news && !news.waiting ? { news: news.what.replace(/\.$/, "") } : {}) };
           } catch (problem) {
             log("yesdoc.record.read_failed");
             return undefined;
@@ -3158,6 +3162,7 @@ export function createApp(options: AppOptions) {
         title: one.signed?.title ?? doc.title,
         to: one.signed?.to.name ?? doc.to.name,
         ...one.standing,
+        ...(one.news ? { news: one.news } : {}),
         status: state.status,
         rev: state.rev,
         at: state.head.at,

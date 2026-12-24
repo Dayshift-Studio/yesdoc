@@ -28,7 +28,7 @@ Use a blank original. Anything printed on the PDF stays on it. The saved layout 
 
 **You collect payment through your usual method.** YesDoc does not process payments or transfer funds. Record the deposit or payment after you receive it. Your client sees the receipt and remaining balance. If you return money, record the refund after paying it back.
 
-- **Payment schedules.** Set milestones such as a 25% deposit on signing and the balance on a specific date. Record each payment against its step. Due dates do not trigger automatic reminders.
+- **Payment schedules.** Set milestones such as a 25% deposit on signing and the balance on a specific date. Record each payment against its step. Due dates do not trigger automatic reminders. Ask your AI what is coming up to see every payment, notice day, renewal and booked time across your agreements in one card.
 - **Invoices.** For signed work without a priced payment schedule, issue invoices up to the agreed total. Each invoice has its own sealed PDF on the agreement link.
 
 You can [download job records and monthly bookkeeping exports](bookkeeping-exports.md).

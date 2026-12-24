@@ -32,8 +32,11 @@ export type Rung = { before?: number; percent?: number };
 /** An optional extra said with its own price. */
 export type Extra = { text: string; cents: number };
 
+/** A piece of the work said with its own price: "three templates at $120 each" is { text: "templates", qty: 3, cents: 12000 }. */
+export type Piece = Extra & { qty: number };
+
 export type Values = {
-  [slot: string]: number | string | number[] | string[] | Rung[] | Stage[] | Extra[] | undefined;
+  [slot: string]: number | string | number[] | string[] | Rung[] | Stage[] | Extra[] | Piece[] | undefined;
 };
 
 /** A payment step as the words gave it: "a third at rough-in" is { text: "At rough-in", percent: 33.33 }. */
@@ -94,6 +97,9 @@ const extrasOf = (values: Values): { text: string; cents: number | undefined }[]
   Array.isArray(values.extras) && values.extras.length && typeof values.extras[0] === "object"
     ? (values.extras as Extra[]).map((one) => ({ text: cap(one.text), cents: one.cents }))
     : [{ text: cap(text(values, "extra") ?? "Add-on"), cents: num(values, "extraPrice") }];
+/** The pieces of the work and their prices, or the one price for all of it. */
+const piecesOf = (values: Values): { text: string; cents?: number; qty: number }[] =>
+  Array.isArray(values.pieces) && values.pieces.length ? (values.pieces as Piece[]).map((one) => ({ ...one, text: cap(one.text) })) : [{ text: "The work", cents: num(values, "price"), qty: 1 }];
 const line = (id: string, words: string, cents: number | undefined, more: Partial<Item> = {}): Item => ({ id, text: words, qty: 1, unitCents: cents ?? 0, ...more });
 
 /** Refund steps, highest notice first, as sentences. */
@@ -139,8 +145,8 @@ export const FAMILIES: Family[] = [
         says: "one price or fixed quote for the work",
         title: "Price",
         slots: [{ id: "price", type: "cents", says: "the price for the work" }],
-        look: (values) => ({ look: "offers", offers: [{ id: "price-1", text: "The work", cents: num(values, "price") }] }),
-        parts: (values) => [{ kind: "lines", id: "price", title: "Price", items: [line("price-1", "The work", num(values, "price"))] }],
+        look: (values) => ({ look: "offers", offers: piecesOf(values).map((one, i) => ({ id: `price-${i + 1}`, text: one.qty > 1 ? `${one.qty} × ${one.text}` : one.text, cents: one.cents === undefined ? undefined : one.cents * one.qty })) }),
+        parts: (values) => [{ kind: "lines", id: "price", title: "Price", items: piecesOf(values).map((one, i) => line(`price-${i + 1}`, one.text, one.cents, { qty: one.qty })) }],
       },
       {
         id: "per-unit",
