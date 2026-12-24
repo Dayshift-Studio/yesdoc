@@ -19,11 +19,10 @@ export const DRAFT_STYLE = String.raw`
 #root.studio:not(.compact) {
   --inset: clamp(14px, 4vw, 22px);
   padding-block: 0;
-  scroll-padding-block: 48px 96px;
   overflow-anchor: none;
 }
 #root.studio:not(.compact) > .actions:not(:empty) {
-  position: sticky; bottom: 0; z-index: 2;
+  position: sticky; bottom: 0; z-index: 2; padding-bottom: calc(14px + var(--safe-bottom, 0px)) !important;
   margin-inline: calc(-1 * var(--inset));
   border-top: 1px solid var(--line); padding: 14px var(--inset);
   background: var(--surface);
@@ -379,13 +378,13 @@ export const DRAFT_SCRIPT = String.raw`
       }
       collapsed = false;
       paint();
-      root.scrollTop = 0;
+      // Editing has room beside the chat, where the conversation stays in view.
+      openUp(true, function () { if (!collapsed && !busy && !editing) { collapsed = true; paint(); } });
       root.querySelector(".fold button").focus({ preventScroll: true });
     }
     function collapse() {
       collapsed = true;
       paint();
-      root.scrollTop = 0;
       actions.querySelector("button").focus({ preventScroll: true });
     }
     function paint() {
@@ -476,11 +475,11 @@ export const DRAFT_SCRIPT = String.raw`
       if (moves.length || editing || trial) { conflict(); return true; }
       // Accept a newer revision without remounting an open editor as a compact card.
       if (!collapsed) {
-        var offset = root.scrollTop;
+        var offset = document.documentElement.scrollTop;
         saved = current = p;
         stale = false;
         paint();
-        root.scrollTop = offset;
+        document.documentElement.scrollTop = offset;
         return true;
       }
       return false;

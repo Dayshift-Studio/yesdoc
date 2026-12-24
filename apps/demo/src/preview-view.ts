@@ -9,6 +9,7 @@
 
 import type { BrandLook } from "@yesdoc/core";
 import { cardMark } from "./card-frame.ts";
+import { CARD_CAPABILITIES, HOST_SCRIPT, HOST_STYLE } from "./card-host.ts";
 import { FORM_CARD_SCRIPT, FORM_CARD_STYLE, HOUSE } from "./form-card.ts";
 import { CARD_ART, CARD_SCRIPT, CARD_STYLE } from "./document-card.ts";
 import { DRAFT_SCRIPT, DRAFT_STYLE } from "./draft-studio.ts";
@@ -87,10 +88,14 @@ const STYLE = `
 :root { color-scheme: light dark; }
 * { box-sizing: border-box; }
 body { margin: 0; font: 14px/1.5 var(--font-sans, system-ui, sans-serif); color: var(--color-text-primary, light-dark(#191b20, #f5f5f5)); background: var(--color-background-primary, light-dark(#fff, #1c1c1c)); overflow-wrap: anywhere; }
-/* Keep long drafts inside the card. A streaming call gets one footprint
-   instead of pushing the conversation down with each new paragraph. */
+/* A streaming call gets one footprint instead of pushing the conversation
+   down with each new paragraph. Nothing here scrolls inside the chat: on a
+   phone the conversation takes that gesture, so the rest would be out of reach. */
 #root { padding: clamp(14px, 4vw, 22px); }
-#root:not(.pdf) { max-height: 520px; overflow: auto; }
+html.beside #root { border-radius: 0; box-shadow: none; min-height: 100vh; }
+html.beside #root.document { overflow: visible; }
+html.beside #root > .card-actions, html.beside #root.document > .card-actions { position: sticky; bottom: 0; z-index: 2; background: var(--surface); padding-bottom: calc(9px + var(--safe-bottom, 0px)); }
+html.beside #root.document > .reader { flex: 1; }
 #root.writing { height: 156px; padding:0; }
 .writing > :not(.letter) { margin-inline:16px; }
 .writing .status { margin-block:8px; }
@@ -211,6 +216,7 @@ const SCRIPT = `
   }
   var studio = null;
   var capabilities = {};
+  ${HOST_SCRIPT}
   ${DRAFT_TRIAL_SCRIPT}
   ${CARD_SCRIPT}
   ${DRAFT_SCRIPT}
@@ -224,7 +230,7 @@ const SCRIPT = `
       return;
     }
     if (!p.writing && !p.form) {
-      documentCard(p);
+      documentCard(p, meta);
       return;
     }
     root.textContent = "";
@@ -814,15 +820,6 @@ const SCRIPT = `
     queued = next;
     if (first) (window.requestAnimationFrame || setTimeout)(function () { var p = queued; queued = null; if (!answered) draw(p); });
   }
-  function context(ctx) {
-    if (!ctx || typeof ctx !== "object") return;
-    if (ctx.theme === "light" || ctx.theme === "dark") document.documentElement.style.colorScheme = ctx.theme;
-    var vars = ctx.styles && ctx.styles.variables;
-    if (vars && typeof vars === "object")
-      Object.keys(vars).forEach(function (name) {
-        if (/^--[a-z0-9-]+$/.test(name) && typeof vars[name] === "string") document.documentElement.style.setProperty(name, vars[name]);
-      });
-  }
   var last = "", nativeHeight = 0;
   var ready = false;
   // Layout may change several times in a single tool result. Send only the settled size.
@@ -839,6 +836,7 @@ const SCRIPT = `
     });
   }
   function reportSize() {
+    if (beside()) { last = ""; return; }
     // Skip the temporary "Waiting" line, including when the host remounts a card.
     if (!answered && !root.classList.contains("writing")) return;
     var box = document.documentElement.getBoundingClientRect();
@@ -876,12 +874,14 @@ const SCRIPT = `
   var given = window.openai && window.openai.toolOutput;
   if (given && given.preview) result({ structuredContent: given, _meta: window.openai.toolResponseMetadata });
   else if (window.openai && window.openai.toolInput) partial({ arguments: window.openai.toolInput });
+  if (window.openai && window.openai.displayMode) display(window.openai.displayMode);
   window.addEventListener("openai:set_globals", function () {
+    if (window.openai && window.openai.displayMode) display(window.openai.displayMode);
     var now = window.openai && window.openai.toolOutput;
     if (now && now.preview) result({ structuredContent: now, _meta: window.openai.toolResponseMetadata });
     else if (window.openai && window.openai.toolInput) partial({ arguments: window.openai.toolInput });
   });
-  request("ui/initialize", { appInfo: { name: "YesDoc preview", version: "0.1.0" }, appCapabilities: {}, protocolVersion: "2026-01-26" }).then(function (reply) {
+  request("ui/initialize", { appInfo: { name: "YesDoc preview", version: "0.1.0" }, appCapabilities: ${CARD_CAPABILITIES}, protocolVersion: "2026-01-26" }).then(function (reply) {
     if (reply.result) {
       capabilities = reply.result.hostCapabilities || {};
       context(reply.result.hostContext);
@@ -899,7 +899,7 @@ export const PREVIEW_HTML = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>YesDoc preview</title>
-<style>${STYLE}${FORM_CARD_STYLE}${DRAFT_STYLE}${DRAFT_TRIAL_STYLE}${CARD_STYLE}</style>
+<style>${STYLE}${FORM_CARD_STYLE}${DRAFT_STYLE}${DRAFT_TRIAL_STYLE}${CARD_STYLE}${HOST_STYLE}</style>
 </head>
 <body>
 <div id="root"><p class="soft">Waiting for the document.</p></div>

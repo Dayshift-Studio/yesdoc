@@ -113,6 +113,7 @@ import { escape, html, page, setStaticVersions, staticVersion, type PageOptions 
 import { letterHtml, letterText, plainLook, type Letter, type Link, type Look } from "./email.ts";
 import { completedLetter, senderSubject, type Signature } from "./completed-email.ts";
 import { copyAction, copyPanel, copyRecipients, recordCopy } from "./copy-delivery.ts";
+import { remindedLately } from "./delivery.ts";
 import type { WaitingSends } from "./sends.ts";
 import { guideMd, guidePage, guides, guidesIndex, sitemapXml } from "./guides.ts";
 import { sampleCard, sampleForSelf } from "./home-examples.ts";
@@ -1192,6 +1193,7 @@ export function createApp(options: AppOptions) {
     revisedNote?: string,
     targets?: Doc["signers"],
     turnVersion?: number,
+    reminder = false,
   ): Promise<boolean> {
     if (!options.links) return false;
     const { doc: draft, state } = await service.doc(docId);
@@ -1225,6 +1227,8 @@ export function createApp(options: AppOptions) {
             ? `It is now your turn to sign ${title}.`
             : change
               ? `${from} is asking to change ${title}.`
+              : reminder
+                ? `${title} is still waiting for your signature.`
               : revisedNote
                 ? `${from} revised ${title}.`
                 : `${from} sent you ${title} to read and sign.`,
@@ -1233,7 +1237,9 @@ export function createApp(options: AppOptions) {
             turnReady
               ? `The earlier signers have finished. It’s your turn to review and sign ${change ? "the proposed change" : "the agreement"}.`
               : change
-                ? `${from} proposed a change to this agreement. ${oneLine(revisedNote ?? "")}`.trim()
+                ? `${reminder ? `A reminder that ${from}` : from} proposed a change to this agreement. ${oneLine(revisedNote ?? "")}`.trim()
+                : reminder
+                  ? `A reminder from ${from}. This agreement is still waiting for you to read and sign.`
                 : revisedNote
                   ? `${from} revised this agreement. ${oneLine(revisedNote)}`
                   : `${from} sent you this agreement to read and sign.`,
@@ -1261,7 +1267,9 @@ export function createApp(options: AppOptions) {
           subject: turnReady
             ? `Your turn to sign: ${title}`
             : change
-              ? `${from} asks to change ${title}`
+              ? `${reminder ? "Reminder: " : ""}${from} asks to change ${title}`
+              : reminder
+                ? `Reminder: ${title} from ${from}`
               : revisedNote
                 ? `${from} revised ${title}`
                 : `${from} sent you ${title}`,
@@ -1292,6 +1300,8 @@ export function createApp(options: AppOptions) {
     await rememberDelivery(docId, {
       rev: revision, attempted, failed,
       ...(external.size ? { acceptedAt: now().toISOString() } : {}),
+      // Every accepted signing email counts here, whoever it went to.
+      ...(attempted.length > failed.length ? { mailedAt: now().toISOString() } : {}),
     });
     return failed.length === 0 && attempted.length === recipients.length;
   }
@@ -2448,6 +2458,16 @@ export function createApp(options: AppOptions) {
   }
 
   /** Takes an agreement back before everyone has signed, and tells the signers who were invited to it. */
+  /** Emails whoever is up next to sign again, at most once a day. */
+  async function remindSigners(docId: string, rev: number) {
+    const { doc, state } = await service.doc(docId);
+    const targets = readyToSign(doc.signers, state.version).filter((one) => !pendingSignerAsk(state, one.id));
+    if (state.rev !== rev || !targets.length) return "nobody" as const;
+    if (remindedLately(await docs.delivery(docId), now())) return "too_soon" as const;
+    const mailed = await mailLink(docId, rev, state.change?.note, targets, undefined, true);
+    return { who: targets.map((one) => one.name), mailed };
+  }
+
   async function withdrawAgreement(docId: string, note: string | undefined, reviewedHead: string): Promise<{ mailed?: boolean }> {
     const { doc, state } = await service.doc(docId);
     // Later signers in an ordered agreement were never told about it, so there is nothing to take back from them.
@@ -3977,6 +3997,8 @@ export function createApp(options: AppOptions) {
     },
     brand: brandFromAgent,
     answerAsk,
+    remind: options.links ? remindSigners : undefined,
+    standing: listStanding,
     withdraw: withdrawAgreement,
     recordPayment: recordStepMoney,
     publicUrl, now, fetch: options.fetch, read: (docId, since) => dataOf(docId, since, true), tried: (docId, answers) => readerNotes.tried(docId, answers, "sender") });
@@ -5629,7 +5651,7 @@ export function createApp(options: AppOptions) {
           targets = targets.filter(s => delivery.failed.includes(s.id));
         }
         if (!targets.length) return redirect(ctx, `/business/d/${m[1]}`);
-        const mailed = await mailLink(m[1]!, state.rev, state.change?.note, targets);
+        const mailed = await mailLink(m[1]!, state.rev, state.change?.note, targets, undefined, retry === null);
         return redirect(ctx, `/business/d/${m[1]}?did=${mailed ? "mailed" : "unmailed"}`);
       }
     }

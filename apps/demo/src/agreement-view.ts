@@ -17,6 +17,7 @@
 // Everything the sender wrote is set as text, never as markup.
 
 import { cardMark } from "./card-frame.ts";
+import { CARD_CAPABILITIES, HOST_SCRIPT, HOST_STYLE } from "./card-host.ts";
 import { SENDER_SCRIPT, SENDER_STYLE } from "./sender-card.ts";
 import { REQUEST_SCRIPT, REQUEST_STYLE } from "./request-card.ts";
 import { CARD_ART, CARD_STYLE, LETTER_SCRIPT } from "./document-card.ts";
@@ -375,7 +376,6 @@ body:has(.recipient) { padding: 0; background: transparent; }
 .receipt .facts dd { margin: 0 0 0 auto; text-align: right; font-weight: 620; }
 .receipt .facts .late { color: light-dark(#a23b1d,#ffb094); }
 .receipt .full summary { font-weight: 600; cursor: pointer; padding: 12px 0; }
-.receipt .full .terms { max-height: 310px; overflow: auto; padding-right: 6px; }
 .receipt .foot { margin: 0; border-top: 1px solid var(--rule); padding: 14px 0 0; gap: 10px; }
 .receipt .foot button { font-size: 13px; padding: 9px 16px; }
 .receipt .foot button:not(.plain) { margin-left: auto; }
@@ -900,7 +900,7 @@ const SCRIPT = `
       var line = el("div", "row");
       var what = el("div");
       what.appendChild(el("span", "", step.text));
-      if (step.due) what.appendChild(el("span", "due soft", step.due));
+      if (step.due) what.appendChild(el("span", "due soft", inWords(step.due)));
       line.appendChild(what);
       line.appendChild(el("span", "amount", step.amount || ""));
       box.appendChild(line);
@@ -1293,6 +1293,8 @@ const SCRIPT = `
     ready();
     return box;
   }
+  /** Written days, such as 2027-06-14, as people say them. */
+  function inWords(text) { return String(text).replace(/\\b\\d{4}-\\d\\d-\\d\\d\\b/g, calendarDay); }
   function calendarDay(iso) {
     if (!/^\\d{4}-\\d\\d-\\d\\d$/.test(iso)) return iso;
     return new Date(iso + "T00:00:00Z").toLocaleDateString("en-US", { month:"short", day:"numeric", year:"numeric", timeZone:"UTC" });
@@ -1348,7 +1350,6 @@ const SCRIPT = `
     // A recorded payment changes the summary, not the signed version underneath.
     var previousDetails = sameRevision && v.receipt && v.pdfUrl && view.pdfUrl === v.pdfUrl && view.sender === v.sender
       ? root.querySelector(".full[open] .terms") : null;
-    var previousOffset = previousDetails ? previousDetails.scrollTop : 0;
     if (!sameRevision || v.closed) draft = null;
     if (sameRevision && v.review && !v.review.changes && view.review.changes)
       v = Object.assign({}, v, { review: Object.assign({}, v.review, { changes: view.review.changes }) });
@@ -1365,6 +1366,8 @@ const SCRIPT = `
       v.parts.forEach(function (part) { if (part.kind === "ack") acks[part.id] = true; });
     }
     var focused = document.activeElement && document.activeElement.name;
+    // Beside the chat the card is its own page, so a redraw keeps the reader's place.
+    var place = sameRevision ? document.documentElement.scrollTop : 0;
     root.textContent = "";
     var look = v.look && typeof v.look === "object" ? v.look : null;
     root.classList.remove("branded", "spined", "dark-spine");
@@ -1401,7 +1404,7 @@ const SCRIPT = `
       var detail = v.sub.replace(/^for /, "For ");
       if (receipt) detail = detail.replace(/ · \\d{4}-\\d\\d-\\d\\d$/, "") + " · " + calendarDay(receipt.date);
       head = letter(v, v.closed ? "Signed" : revision || "For review", false, null, detail);
-    } else head.appendChild(el("p", "soft", v.sub + (revision ? " · " + revision : "")));
+    } else head.appendChild(el("p", "soft", inWords(v.sub).replace(/^for /, "For ") + (revision ? " · " + revision : "")));
     root.appendChild(head);
     if (v.closed && !receipt) root.appendChild(el("p", "closed", v.closed));
     var contents = receipt ? el("div", "terms") : root;
@@ -1477,8 +1480,9 @@ const SCRIPT = `
       full.open = !!previousDetails || !!v.notes;
       full.append(el("summary", "", "Agreement details"), contents);
       full.addEventListener("toggle", size);
+      // The whole agreement reads better beside the chat than as a long card in it.
+      full.firstChild.addEventListener("click", function () { if (!full.open) openUp(true, function () { full.open = false; }); });
       root.appendChild(full);
-      if (previousDetails) contents.scrollTop = previousOffset;
     }
     // Notes with only a summary: the label and the summary above the parts' end, where the column would start.
     if (notesHead) { var lone = el("div", "notes-lone"); lone.appendChild(notesHead); contents.prepend(lone); notesHead = null; }
@@ -1546,6 +1550,13 @@ const SCRIPT = `
       var again = root.querySelector('[name="' + focused.replace(/"/g, "") + '"]');
       if (again && again.type !== "radio" && again.type !== "checkbox") again.focus();
     }
+    if (roomy() && document.body.scrollHeight > TALL) {
+      var wider = el("button", "plain wider", "Open beside the chat");
+      wider.type = "button";
+      wider.addEventListener("click", function () { openUp(true, function () { draw(view); }).then(function (wide) { if (wide) wider.remove(); }); });
+      head.after(wider);
+    }
+    document.documentElement.scrollTop = place;
     size();
   }
   /** On a wide card, each part's notes sit level with the words they are about, pushed down only as far as the note above needs, so a short clause is never padded out to its note's height. */
@@ -1586,10 +1597,7 @@ const SCRIPT = `
     root.style.minHeight = Math.ceil(floor) + "px";
   }
   window.addEventListener("resize", function () { if (view) floatNotes(); });
-  function openUrl(url) {
-    if (window.openai && typeof window.openai.openExternal === "function") window.openai.openExternal({ href: url });
-    else request("ui/open-link", { url: url });
-  }
+  ${HOST_SCRIPT}
   ${REQUEST_SCRIPT}
   ${SENDER_SCRIPT}
   function unavailable() {
@@ -1618,15 +1626,6 @@ const SCRIPT = `
     if (view && view.receipt && data && data.view && JSON.stringify(view) === JSON.stringify(data.view)) return;
     if (data && data.view) draw(data.view);
   }
-  function context(ctx) {
-    if (!ctx || typeof ctx !== "object") return;
-    if (ctx.theme === "light" || ctx.theme === "dark") document.documentElement.style.colorScheme = ctx.theme;
-    var vars = ctx.styles && ctx.styles.variables;
-    if (vars && typeof vars === "object")
-      Object.keys(vars).forEach(function (name) {
-        if (/^--[a-z0-9-]+$/.test(name) && typeof vars[name] === "string") document.documentElement.style.setProperty(name, vars[name]);
-      });
-  }
   var last = "";
   var ready = false;
   // Layout may change several times in a single tool result. Send only the settled size.
@@ -1644,6 +1643,7 @@ const SCRIPT = `
   }
   function reportSize() {
     if (root.querySelector("#waiting")) return;
+    if (beside()) { last = ""; return; }
     var box = document.documentElement.getBoundingClientRect();
     var width = Math.ceil(box.width);
     // The body's own height, not the document's, which is never less than the frame and so could never shrink.
@@ -1681,7 +1681,9 @@ const SCRIPT = `
     else if (given.view) draw(given.view);
     else if (given.code || given.ok === false) unavailable();
   }
+  if (window.openai && window.openai.displayMode) display(window.openai.displayMode);
   window.addEventListener("openai:set_globals", function () {
+    if (window.openai && window.openai.displayMode) display(window.openai.displayMode);
     var now = window.openai && window.openai.toolOutput;
     var had = pass;
     keep(window.openai && window.openai.toolResponseMetadata);
@@ -1693,7 +1695,7 @@ const SCRIPT = `
       view.pdfUrl === now.view.pdfUrl && JSON.stringify(view) !== JSON.stringify(now.view)) draw(now.view);
     else if (now && (now.code || now.ok === false)) unavailable();
   });
-  request("ui/initialize", { appInfo: { name: "YesDoc agreement", version: "0.1.0" }, appCapabilities: {}, protocolVersion: "2026-01-26" }).then(function (reply) {
+  request("ui/initialize", { appInfo: { name: "YesDoc agreement", version: "0.1.0" }, appCapabilities: ${CARD_CAPABILITIES}, protocolVersion: "2026-01-26" }).then(function (reply) {
     if (reply.result) context(reply.result.hostContext);
     post({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} });
     ready = true;
@@ -1710,7 +1712,7 @@ export function agreementCardHTML(extraScript = "", extraStyle = "") {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>YesDoc agreement</title>
-<style>${CARD_STYLE}${STYLE}${REQUEST_STYLE}${SENDER_STYLE}${extraStyle}</style>
+<style>${CARD_STYLE}${STYLE}${REQUEST_STYLE}${SENDER_STYLE}${HOST_STYLE}html.beside body { padding: calc(16px + var(--safe-top, 0px)) calc(16px + var(--safe-right, 0px)) calc(16px + var(--safe-bottom, 0px)) calc(16px + var(--safe-left, 0px)); }${extraStyle}</style>
 </head>
 <body>
 ${CARD_ART}

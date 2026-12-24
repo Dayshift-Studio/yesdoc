@@ -179,11 +179,10 @@ test("in chat the sender can stage price and scope together, try the client's op
   ]]);
   const prepare = button("Prepare for review");
   const root = app.locator("#root");
-  for (const fraction of [0, 0.5, 1]) {
-    await root.evaluate((n: HTMLElement, f: number) => { n.scrollTop = (n.scrollHeight - n.clientHeight) * f; }, fraction);
-    const gap = await prepare.evaluate((b: HTMLElement) => b.closest("#root")!.getBoundingClientRect().bottom - b.getBoundingClientRect().bottom);
-    assert.ok(gap >= 12 && gap < 24, `prepare button inset: ${gap}`);
-  }
+  // The chat scrolls, never the card: everything it draws is in its own height.
+  assert.ok(await root.evaluate((n: HTMLElement) => n.scrollHeight <= n.clientHeight + 1));
+  const gap = await prepare.evaluate((b: HTMLElement) => b.closest("#root")!.getBoundingClientRect().bottom - b.getBoundingClientRect().bottom);
+  assert.ok(gap >= 12 && gap < 24, `prepare button inset: ${gap}`);
   await prepare.click();
   await button("Review and send").waitFor();
   assert.equal(await button(/Edit Red cedar|Prepare for review/).count(), 0);
@@ -254,19 +253,19 @@ test("a newer revision in an open draft preserves its height and scroll, includi
   if (!card) return;
   const { app, page, call, draftId, deliver, initial } = card;
   const root = app.locator("#root");
-  await root.evaluate((n: HTMLElement) => { n.scrollTop = 80; });
-  const offset = await root.evaluate((n: HTMLElement) => n.scrollTop);
+  // Shorter than the card, as beside a chat.
+  await page.evaluate(() => { document.querySelector("iframe")!.style.height = "300px"; });
+  const offset = await root.evaluate(() => { document.documentElement.scrollTop = 80; return document.documentElement.scrollTop; });
   assert.ok(offset > 0);
   const latest = await call("edit_draft", { draftId, rev: 1, moves: [{ op: "set_doc", fields: { title: "Revised agreement" } }] });
   await deliver(latest);
   await app.getByText("Revised agreement", { exact: true }).first().waitFor();
+  const height = await root.evaluate((n: HTMLElement) => n.offsetHeight);
   await deliver(initial);
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  assert.equal(await root.evaluate((n: HTMLElement) => n.scrollTop), offset);
+  assert.equal(await root.evaluate(() => document.documentElement.scrollTop), offset);
   assert.ok(await root.evaluate((n: HTMLElement) => !n.classList.contains("compact")));
-  const heights: number[] = await page.evaluate(() => (window as any).heights);
-  assert.equal(heights.at(-1), 520);
-  assert.equal(heights.filter(h => h === 520).length, 1);
+  assert.equal(await root.evaluate((n: HTMLElement) => n.offsetHeight), height);
 });
 
 test("a compact card stays small across revisions and opens the latest saved agreement from an older turn", async t => {
@@ -296,10 +295,7 @@ test("a compact card stays small across revisions and opens the latest saved agr
   await button("View latest draft").click();
   await app.getByText("Another revision", { exact: true }).waitFor();
   const root = app.locator("#root");
-  assert.ok(await root.evaluate((n: HTMLElement) => n.clientHeight === 520 && n.scrollHeight > n.clientHeight));
-  await root.evaluate((n: HTMLElement) => { n.scrollTop = n.scrollHeight; });
-  assert.ok(await button("Collapse").evaluate((b: HTMLElement) => b.getBoundingClientRect().top >= 0));
-  await root.evaluate((n: HTMLElement) => { n.scrollTop = 0; });
+  assert.ok(await root.evaluate((n: HTMLElement) => n.clientHeight > 520 && n.scrollHeight <= n.clientHeight + 1));
   await button("Edit title").click();
   await app.getByLabel("Title").fill("My unsaved title");
   await button("Apply").click();
@@ -641,11 +637,9 @@ test("standalone checks and proposals share a compact card and only the matching
   assert.equal(await root.locator("table").first().isVisible(), false);
   await button("View details").click();
   assert.equal(await root.locator("tr.extra").first().isVisible(), true);
-  await root.locator(".reader").evaluate((n: HTMLElement) => n.scrollTop = n.scrollHeight);
-  const position = await root.locator(".reader").evaluate((n: HTMLElement) => n.scrollTop);
-  assert.ok(position > 0);
+  assert.ok(await root.locator(".reader").evaluate((n: HTMLElement) => n.scrollHeight <= n.clientHeight + 1));
   await show(check);
-  assert.equal(await root.locator(".reader").evaluate((n: HTMLElement) => n.scrollTop), position);
+  assert.equal(await root.locator("tr.extra").first().isVisible(), true);
   await button("Collapse").click();
   assert.equal(await button("View details").getAttribute("aria-expanded"), "false");
   const brand = await call("set_brand", { name: document.from.name, ink: "#2e3d36", accent: "#5b7a8c", paper: "#f5f1ea", typeface: "serif" });
@@ -663,10 +657,9 @@ test("standalone checks and proposals share a compact card and only the matching
     await page.setViewportSize({ width, height: 750 });
     await page.emulateMedia({ colorScheme: width === 306 ? "light" : "dark" });
     await button("View details").click();
-    assert.ok(await root.evaluate((n: HTMLElement) => n.scrollWidth <= n.clientWidth && n.scrollHeight <= 520));
+    assert.ok(await root.evaluate((n: HTMLElement) => n.scrollWidth <= n.clientWidth && n.scrollHeight <= n.clientHeight + 1));
     await button("Collapse").click();
   }
   await button("Review and send").click();
-  assert.equal(await page.evaluate(() => (window as any).opened), proposal.structuredContent.reviewUrl);
   assert.equal(mailer.sent.length, 0);
 });

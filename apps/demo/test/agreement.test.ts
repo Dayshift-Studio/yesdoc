@@ -1153,7 +1153,7 @@ test("in a browser, the page draws the agreement, asks the host for new totals o
   await app.locator(".card.on").filter({ hasText: "Half day" }).waitFor();
   await app.locator('input[name="field.wedding-date"]').fill("2027-06-12");
   await app.locator('input[name="field.wedding-date"]').blur();
-  await app.getByText("2027-05-29").waitFor();
+  await app.getByText("May 29, 2027").waitFor();
   assert.match(await app.locator(".totals .total").innerText(), /\$2,950\.00/);
   // Both edits happen before the host replies to either. The latest total
   // and handoff link must include both changes.

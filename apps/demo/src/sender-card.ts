@@ -87,7 +87,7 @@ export const SENDER_SCRIPT = String.raw`
       head.querySelector(".letter-id").replaceWith(el("h1","",change ? "Change request" : "Question"));
       var meta = el("div","sender-meta");
       var who = el("div");
-      who.append(el("strong","","For " + doc.to.name),el("span","soft"," · " + new Date(ask.at).toLocaleString(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})));
+      who.append(el("strong","","From " + (ask.name || doc.to.name)),el("span","soft"," · " + new Date(ask.at).toLocaleString(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})));
       meta.append(who);
       if (open.length > 1) {
         select = el("select");
