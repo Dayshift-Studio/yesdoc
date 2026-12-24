@@ -515,7 +515,7 @@ test("the business sends and revises, the signer picks, signs and downloads", as
       assert.match(mail.text, /Signed by Sam Rivera/);
       continue;
     }
-    assert.match(mail.html!, />Signed 1 Dec 2026<\/div><h1[^>]*>Website refresh proposal<\/h1>/);
+    assert.match(mail.html!, />Signed Dec 1, 2026<\/div><h1[^>]*>Website refresh proposal<\/h1>/);
     assert.match(mail.html!, new RegExp(`<a href="[^"]*/d/${docId}"[^>]*>Open the signed agreement</a>`));
     // Not a bare notice: the total, who signed, what each side agreed to.
     assert.match(mail.text, /Total: \$4,851\.00/);
@@ -530,7 +530,7 @@ test("the business sends and revises, the signer picks, signs and downloads", as
   assert.match(toSam.text, /Dayshift Studio agreed to:\nProvide/);
   const toBusiness = copies.find((mail) => mail.to !== "sam@example.com");
   if (toBusiness) {
-    assert.match(toBusiness.text, /Fully signed 1 Dec 2026/);
+    assert.match(toBusiness.text, /Fully signed Dec 1, 2026/);
     assert.match(toBusiness.text, /Your scope:\n- Design and build, five pages/);
     assert.match(toBusiness.text, /Total: \$4,851\.00/);
   }
@@ -3021,6 +3021,7 @@ test("with accounts, the emailed code signs in on the same page and goes back to
   assert.match(page, /autocomplete="one-time-code"/);
   const mail = mailer.sent.at(-1)!;
   assert.match(mail.text, /Your YesDoc sign-in code is \b\d{6}\b/);
+  assert.match(mail.html!, new RegExp(`>${/\d{6}/.exec(mail.text)![0]}<`));
   assert.match(mail.text, /\/business\/signin\/[\w-]{22}/);
   const code = codeOf();
 
@@ -4793,9 +4794,9 @@ test("monthly signing gives both parties the same dates and the signed page trac
   for (const mail of copies) {
     assert.equal(mail.attachments?.length, 1);
     for (const body of [mail.text, mail.html!]) {
-      assert.match(body, /Due today.*?\$850\.00 · 21 Dec 2026/s);
-      assert.match(body, /Notice deadline.*?21 May 2027/s);
-      assert.match(body, /Auto-renews after.*?20 Jun 2027/s);
+      assert.match(body, /Due today.*?\$850\.00 · Dec 21, 2026/s);
+      assert.match(body, /Notice deadline.*?May 21, 2027/s);
+      assert.match(body, /Auto-renews after.*?Jun 20, 2027/s);
     }
   }
   await service.payStep(id, "m1", { method: "e-transfer", paidOn: date });

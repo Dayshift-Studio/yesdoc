@@ -153,7 +153,7 @@ test("the sender turns them on and off on the page", async (t) => {
   assert.equal((await docs.reminders(documentId))?.every, 7);
   const shown = await (await fetch(page, { headers: { cookie } })).text();
   assert.match(shown, /<option value="7" selected>Every week/);
-  assert.match(shown, /Next 17 Dec 2026, until it’s signed/);
+  assert.match(shown, /Next Dec 17, 2026, until it’s signed/);
   assert.equal((await post("90")).status, 400);
   assert.equal((await post("0")).status, 303);
   assert.equal(await docs.reminders(documentId), undefined);

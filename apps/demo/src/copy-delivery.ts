@@ -1,5 +1,6 @@
 import { checkLog, LogConflict, nextLine, type DocState, type FrozenDoc, type LogLine, type Mailer, type SigningService, type Store } from "@yesdoc/core";
 import { html, when } from "./html.ts";
+import { letterHtml, plainLook } from "./email.ts";
 
 // Private operational history. Slots refer only to a specific frozen version.
 // No address, provider response or copy event goes in the agreement's log.
@@ -102,6 +103,10 @@ export async function copyAction(store: Store, service: SigningService, docId: s
       from: links.from, to: signer.email,
       subject: `Signed copy of ${frozen.title.replace(/\s+/g, " ").trim()} (version ${node.n})`,
       text: `${frozen.from.name} sent you another copy of version ${node.n} of “${frozen.title}”. The signed PDF is attached. No new signature is requested.`,
+      html: letterHtml(plainLook(), {
+        lead: [`${frozen.from.name} sent you another copy of this signed agreement. The PDF is attached. No new signature is requested.`],
+        card: { kicker: `Version ${node.n}`, title: frozen.title, from: frozen.from.name },
+      }),
       attachments: [{ filename: `signed-version-${node.n}.pdf`, content: bytes }],
     });
     accepted = true;

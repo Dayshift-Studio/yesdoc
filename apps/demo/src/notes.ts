@@ -37,6 +37,7 @@ export { aimedAtAssistant };
 import { cardFrame } from "./card-frame.ts";
 import { AGREEMENT_HTML, AGREEMENT_URI, agreementView, isAgreementUri, type AgreementView } from "./agreement-view.ts";
 import { jsonRpc, RpcError, type ToolResult } from "./rpc.ts";
+import { inList } from "./html.ts";
 
 export type Note = {
   /** The id of the part or line it is about. */
@@ -1008,7 +1009,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       confirmName: args.confirmName === true,
       client: { userAgent: "the agreement card in the signer's chat" },
     });
-    const still = waiting.length ? ` ${waiting.map((one) => one.name).join(" and ")} still ${waiting.length === 1 ? "signs" : "sign"}, with a code sent to their own address.` : "";
+    const still = waiting.length ? ` ${inList(waiting.map((one) => one.name))} still ${waiting.length === 1 ? "signs" : "sign"}, with a code sent to their own address.` : "";
     return passed(said(`Signed.${still}`, { ok: true, signed: true, say: `Signed. Thank you.${still}`, view: await tried(docId, {}, "reader", at.key) }), docId);
   }
 

@@ -18,6 +18,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
 import { readForm, type Doc, type PlainReadFact, type SigningService, type Store } from "@yesdoc/core";
+import { inList } from "./html.ts";
 
 export const READ_URL = "https://ai-gateway.vercel.sh/v1/chat/completions";
 /** Chosen on 2026-12-03 by tools/neutral-notes: with the check pass it caught every key clause, at about 0.15 cents an agreement. */
@@ -123,7 +124,7 @@ export async function sourceOf(doc: Doc, formBytes?: (sha256: string) => Promise
     parts: doc.parts,
   };
   const text = [
-    `Sent by: ${doc.from.name}. To be signed by: ${doc.signers.map((one) => one.name).join(" and ") || doc.to.name}.`,
+    `Sent by: ${doc.from.name}. To be signed by: ${inList(doc.signers.map((one) => one.name)) || doc.to.name}.`,
     pages ? `An uploaded form, ${pages.length} ${pages.length === 1 ? "page" : "pages"}, as text:\n\n${pages.map((page, i) => `[page ${i + 1}]\n${page}`).join("\n\n")}\n\nAround the form, the agreement as parts:` : "The agreement as parts:",
     JSON.stringify(shown, null, 1),
   ].join("\n\n");
@@ -230,7 +231,7 @@ export function createPlainReader(options: ReaderOptions) {
   }
 
   async function write(doc: Doc, source: Source): Promise<PlainRead> {
-    const signerName = doc.signers.map((one) => one.name).join(" and ") || doc.to.name;
+    const signerName = inList(doc.signers.map((one) => one.name)) || doc.to.name;
     const senderName = doc.from.name;
     const system = SYSTEM(signerName, senderName);
     const first = await ask(system, source.text);

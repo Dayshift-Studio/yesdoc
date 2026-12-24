@@ -2,6 +2,7 @@
 // one specific change request or scheduling response. Never sign with it.
 import { createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { appendLog, maskEmail, YesdocError, type Doc, type Mailer, type Store } from "@yesdoc/core";
+import { letterHtml, plainLook } from "./email.ts";
 
 type Signer = Doc["signers"][number];
 export type RequestFields = { signer: string; rev: number; text: string; about: string; wanted: string; withdraw: number };
@@ -46,13 +47,15 @@ export function requestProof(options: {
         const action = "term" in fields ? `confirm “${fields.summary}”` : "slot" in fields
           ? (fields.answer === "confirmed" ? "confirm the time " : "request another time instead of ") + fields.time
           : fields.withdraw ? "withdraw a change request" : "request a change";
+        const lead = `Enter this code to ${action} on “${doc.title}”.`;
         await links.mailer.send({
           from: links.from, to: signer.email, subject: "term" in fields ? "Your YesDoc term verification code" : "slot" in fields ? "Your YesDoc time verification code" : "Your YesDoc change request code",
           text: [
-            `Enter this code to ${action} on “${doc.title}”.`,
+            lead,
             "", `    ${code}`, "", "It expires in 10 minutes. It cannot sign an agreement.",
             "If you did not request this code, ignore this email.",
           ].join("\n"),
+          html: letterHtml(plainLook(), { lead: [lead], code, note: "It expires in 10 minutes. It cannot sign an agreement. If you did not request this code, ignore this email." }),
         });
       } catch {
         throw new YesdocError("no_mail", "The verification email couldn't be sent. Try again or contact the sender directly.");

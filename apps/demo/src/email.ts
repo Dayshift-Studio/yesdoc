@@ -31,6 +31,8 @@ export type Letter = {
   preview?: string;
   /** The first lines, plain text. Each string is a paragraph. */
   lead: string[];
+  /** A code to type, large and on its own so it can be read, copied or filled in by the phone. */
+  code?: string;
   /** Someone's own words, set off as a quote after the lead. */
   quote?: string;
   /** The agreement as a card. */
@@ -78,6 +80,7 @@ export function letterHtml(look: Look, letter: Letter): string {
   const line = "#e3e5ea";
   const lead =
     letter.lead.map((one) => `<p style="margin:0 0 12px">${escape(one)}</p>`).join("") +
+    (letter.code ? `<p style="margin:6px 0 18px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:32px;line-height:1.2;font-weight:700;letter-spacing:6px;color:${look.ink}">${escape(letter.code)}</p>` : "") +
     (letter.quote ? `<blockquote style="margin:4px 0 18px;padding:2px 0 2px 16px;border-left:3px solid ${HAND};font-size:16px;color:${look.ink}">${escape(letter.quote).replace(/\n/g, "<br>")}</blockquote>` : "");
   const accent = letter.senderCopy ? "#146446" : HAND;
   const buttonColor = look.button?.bg ?? (letter.senderCopy ? PRINT : HAND);
@@ -149,6 +152,7 @@ export function letterHtml(look: Look, letter: Letter): string {
 export function letterText(letter: Letter): string {
   const out: string[] = [];
   out.push(letter.lead.join("\n\n"));
+  if (letter.code) out.push(`    ${letter.code}`);
   if (letter.quote) out.push(letter.quote.split("\n").map((line) => `> ${line}`).join("\n"));
   if (letter.card) {
     out.push(
