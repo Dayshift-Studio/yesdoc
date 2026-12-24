@@ -54,7 +54,6 @@ export const CARD_STYLE = `
 .document :focus-visible { outline:2px solid light-dark(#2459ae,#8abaff); outline-offset:2px; }
 .document #review,.studio.compact .card-actions .primary { background:#ffe360; color:#1b1a12; }
 .document #review:hover,.studio.compact .card-actions .primary:hover { background:#ffda35; filter:none; }
-.document .reader { overflow:auto; scrollbar-width:thin; }
 .document .sheet-body { padding:0 20px; }
 .document .sheet-body > :first-child { margin-top:14px; }
 .document .sheet-body > :last-child { margin-bottom:15px; }
@@ -66,7 +65,6 @@ export const CARD_STYLE = `
 .document .lines .extra td:last-child { color:var(--muted); font-weight:450; }
 .document .lines .extra .tag { color:var(--muted); }
 #root.studio.compact .card-actions { border-top:1px solid var(--rule); }
-.document .reader:focus-visible { outline-offset:-3px; }
 .studio .letter h1 .revised { color:inherit; }
 .studio .letter:has(.editor) { padding-left:16px; }
 .studio .letter:has(.editor) .letter-art { display:none; }
@@ -84,6 +82,15 @@ export const CARD_STYLE = `
 .document .total > span:last-child { font-size:21px; }
 .document .notice,.document .changes,.studio .notice { background:var(--color-background-tertiary); border:0; }
 .document .error { padding:16px 20px; margin:0; }
+.send-panel { border-top:1px solid var(--rule); padding:11px 20px; font-size:14px; }
+.send-row { display:flex; justify-content:space-between; gap:4px 16px; flex-wrap:wrap; padding:3px 0; }
+.send-row span { color:var(--muted); }
+.send-row b { font-weight:560; }
+.send-said { margin:4px 0 0; }
+.send-said:empty { display:none; }
+.document .card-actions .disclose-off { background:transparent; color:inherit; margin-left:0; padding-inline:4px; }
+.document .card-actions .card-amount + .disclose-off { margin-left:auto; }
+.document .card-actions .disclose-off + button { margin-left:0; }
 .studio.compact :is(.issue,.feedback):not(:empty) { padding:8px 18px; }
 #root.studio:not(.compact) .letter { margin-inline:calc(-1 * clamp(14px,4vw,22px)); }
 .studio .letter h1 .touch:enabled:hover { color:inherit; background:none; box-shadow:none; text-decoration:underline; }
@@ -100,6 +107,7 @@ export const CARD_STYLE = `
   .card-actions button,.studio .card-actions button { padding-inline:12px; }
   .card-actions:has(#review) .card-amount { width:100%; display:flex; }
   .card-actions:has(#review) strong { margin-left:auto; }
+  .send-panel { padding-inline:13px; }
   .document .lines .tag { display:table; margin:4px 0 0; }
 }
 `;
@@ -147,11 +155,116 @@ export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
     actions.prepend(amount);
   }
 
+  // The person's own press sends. What it confirms, and the pass for it, came
+  // beside the drawn result, where the assistant can't see them.
+  var sending = null;
+  function sendDesk(p, ui) {
+    var s = sending, stage = "", busy = false, sent = null;
+    var panel = el("section", "send-panel");
+    panel.setAttribute("aria-label", "Send");
+    var status = el("p", "send-said");
+    status.setAttribute("role", "status");
+    function names() {
+      var all = s.to.map(function (one) { return one.name; });
+      return all.length < 3 ? all.join(" and ") : all[0] + " and " + (all.length - 1) + " others";
+    }
+    function row(label, value) {
+      var line = el("div", "send-row");
+      line.append(el("span", "", label), el("b", "", value));
+      return line;
+    }
+    function press(label, cls, fn) {
+      var b = el("button", cls, label);
+      b.type = "button";
+      b.onclick = function () { if (!busy) fn(); };
+      return b;
+    }
+    // Only a hint that a send was tried. After a reload the card asks what became of it.
+    function remember() {
+      if (!window.openai || typeof window.openai.setWidgetState !== "function") return;
+      try { Promise.resolve(window.openai.setWidgetState({ sentProposal: s.proposalId })).catch(function () {}); } catch (_) {}
+    }
+    function tell(id) {
+      if (capabilities.updateModelContext) request("ui/update-model-context", { content: [{ type: "text", text:
+        "The person sent YesDoc proposal " + s.proposalId + " themselves, from the card. It is now agreement " + id + ". Do not send it again. Use get_document for where it stands." }] }).catch(function () {});
+    }
+    async function ask(send) {
+      if (busy) return;
+      busy = true;
+      ui.lock(true);
+      status.textContent = send ? "Sending…" : "Checking…";
+      if (send) remember();
+      var args = { proposalId: s.proposalId };
+      if (send) Object.assign(args, { pass: s.pass, confirmed: true, to: s.to.map(function (one) { return one.email; }),
+        cc: s.cc, senderEmail: s.senderEmail || "", totalCents: s.totalCents });
+      var reply = await request("tools/call", { name: send ? "card_send_form" : "card_form_status", arguments: args }).catch(function () { return null; });
+      busy = false;
+      ui.lock(false);
+      if (!panel.isConnected) return;
+      var out = reply && !reply.error && reply.result, data = out && (out.structuredContent || out);
+      if (data && !out.isError && data.proposalId === s.proposalId && data.sent === true && typeof data.documentId === "string") {
+        sent = Object.assign({}, sent, data);
+        stage = "sent";
+        if (send) tell(data.documentId);
+      } else if (!send && data && !out.isError && data.proposalId === s.proposalId && data.status === "waiting") {
+        stage = "review";
+      } else if (!send && data && data.status === "dismissed") stage = "replaced";
+      else if (send && out && out.isError && data && (data.sent === false || data.code === "review_required" || data.code === "outdated")) stage = data.reviewUrl ? "confirm" : "refused";
+      else stage = "unsure";
+      ui.paint();
+    }
+    return {
+      stage: function () { return stage; },
+      start: function () { stage = "review"; ui.paint(); },
+      back: function () { stage = ""; ui.fold(); },
+      check: function () { stage = "unsure"; ask(false); },
+      caption: function () {
+        return stage !== "sent" ? null : sent.stage === "Signed" ? "Signed" : sent.mailed === false || sent.deliveryFailed ? "Check the email" : "Sent";
+      },
+      node: panel,
+      paint: function (actions) {
+        panel.replaceChildren();
+        status.textContent = "";
+        panel.hidden = !stage;
+        if (!stage) return false;
+        if (stage === "review" || stage === "sent") {
+          s.to.forEach(function (one) { panel.append(row(one.name, one.email)); });
+          if (s.cc.length) panel.append(row("Copy to", s.cc.join(", ")));
+          if (stage === "review" && s.senderEmail) panel.append(row("Replies to", s.senderEmail));
+          else if (stage === "review" && s.accountCopy) panel.append(row("Signed copy to", "Your YesDoc email"));
+        }
+        panel.append(status);
+        if (stage === "review") {
+          actions.append(press("Back", "disclose-off", function () { stage = ""; ui.fold(); }), press("Send to " + names(), "", function () { ask(true); }));
+          return true;
+        }
+        if (stage === "sent") {
+          if (sent.stage && sent.stage !== "Signed" && sent.waiting && sent.waiting.length) status.textContent = "Waiting for " + sent.waiting.join(", ") + ".";
+          if (sent.mailed === false || sent.deliveryFailed) status.textContent = "The email didn’t go to everyone. Check the address, or give them the link yourself.";
+          actions.append(press("Where it stands", "disclose-off", function () { ask(false); }));
+          if (sent.page || sent.link) actions.append(press("Open the agreement", "", function () { openUrl(sent.page || sent.link); }));
+          return true;
+        }
+        status.textContent = stage === "unsure" ? "Couldn’t confirm it went. Check before sending again."
+          : stage === "confirm" ? "Confirm your email in YesDoc for the first send."
+          : stage === "replaced" ? "This was replaced by a newer version in the chat."
+          : "Not sent. Something changed since this was drawn. Ask for the latest in the chat.";
+        if (stage === "unsure") actions.append(press("Check", "", function () { ask(false); }));
+        if (stage === "confirm") actions.append(press("Open YesDoc", "", function () { openUrl(p.reviewUrl); }));
+        return true;
+      },
+    };
+  }
+
   var snapshot;
-  function documentCard(p) {
+  function documentCard(p, meta) {
     var key = JSON.stringify(p);
-    if (snapshot === key && root.querySelector(".reader")) return;
+    var given = meta && meta["yesdoc/send"];
+    var fresh = given && Array.isArray(given.to) && Array.isArray(given.cc) && given.pass && (!sending || sending.proposalId !== given.proposalId);
+    if (snapshot === key && !fresh && root.querySelector(".reader")) return;
+    if (fresh) sending = given;
     snapshot = key;
+    var desk = null;
     var caption = p.reviewUrl ? "For review · Not sent" : p.liveUrl ? "Draft · Not sent" : "Preview";
     var body = el("section", "sheet-body");
     body.id = "document-details";
@@ -173,12 +286,30 @@ export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
     toggle.setAttribute("aria-controls", body.id);
     actions.appendChild(toggle);
     if (p.liveUrl) actions.appendChild(openDraft(p));
-    addReview(p, actions);
+    if (sending && p.reviewUrl && p.reviewUrl.endsWith("/" + sending.proposalId)) desk = sendDesk(p, {
+      paint: function () { paint(); size(); },
+      fold: function () { expanded = noted; paint(); size(); },
+      lock: function (on) { actions.inert = on; root.setAttribute("aria-busy", String(on)); },
+    });
+    else addReview(p, actions);
+    var idle = Array.from(actions.childNodes);
+    var sendButton = desk && el("button", "", "Review and send");
+    if (desk) {
+      sendButton.type = "button";
+      sendButton.id = "review";
+      sendButton.onclick = function () { desk.start(); openUp(false, function () { if (desk.stage() === "review") desk.back(); }); };
+      idle.push(sendButton);
+    }
     // Keep any warnings and proposed changes visible on the first read.
-    var expanded = Boolean(p.status || p.omitted || (p.needs && p.needs.length) || (p.changes && p.changes.length));
+    var noted = Boolean(p.status || p.omitted || (p.needs && p.needs.length) || (p.changes && p.changes.length));
+    var expanded = noted;
     var head;
     function paint() {
-      var next = letter(p, caption, !expanded);
+      actions.replaceChildren.apply(actions, idle);
+      var stage = desk ? desk.stage() : "";
+      if (stage === "review") expanded = true;
+      if (stage === "sent") expanded = false;
+      var next = letter(p, desk && desk.caption() || caption, !expanded);
       if (head) head.replaceWith(next);
       head = next;
       body.hidden = !expanded;
@@ -187,20 +318,26 @@ export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
       if (!expanded) cardAmount(p, actions);
       toggle.setAttribute("aria-expanded", String(expanded));
       toggle.textContent = expanded ? "Collapse" : "View details";
+      if (stage) {
+        actions.replaceChildren();
+        desk.paint(actions);
+        if (stage !== "sent") cardAmount(p, actions);
+      } else if (desk) desk.paint(actions);
     }
     toggle.onclick = function () {
       expanded = !expanded;
       paint();
-      reader.scrollTop = 0;
-      size();
+      if (expanded) openUp(false, function () { expanded = false; paint(); }).then(size);
+      else size();
     };
     paint();
     root.className = "document";
     var reader = el("div", "reader");
     reader.append(head, note, body);
-    reader.tabIndex = 0;
+    if (desk) reader.append(desk.node);
     root.replaceChildren(reader, actions);
-    root.scrollTop = 0;
+    var kept = window.openai && window.openai.widgetState;
+    if (desk && kept && kept.sentProposal === sending.proposalId) desk.check();
     size();
   }
 `;

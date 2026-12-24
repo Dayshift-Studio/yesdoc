@@ -352,6 +352,9 @@ test("documents and proposals are listed per business, and waiting sends are kep
   // A change request the business was not reached about is kept once, beside the rest.
   for (const ask of [2, 2, 3]) await docs.recordDelivery("d2", { ask, told: false });
   assert.deepEqual(await docs.delivery("d2"), {rev: 1, failed: [], acceptedAt:"2026-12-01", returned:true, asksUntold: [2, 3]});
+  // The latest signing email spaces out reminders. An older report never moves it back.
+  for (const mailedAt of ["2026-12-05", "2026-12-04"]) await docs.recordDelivery("d2", { rev: 1, attempted: ["b"], failed: [], mailedAt });
+  assert.equal((await docs.delivery("d2"))?.mailedAt, "2026-12-05");
   assert.deepEqual(await docs.list(10, "a1"), ["d3", "d2"]);
   assert.deepEqual(await docs.list(1, "a1"), ["d3"]);
   assert.deepEqual(await docs.list(10, OWNER), ["d1"]);

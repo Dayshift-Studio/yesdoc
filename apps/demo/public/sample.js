@@ -20,7 +20,7 @@ function decorateAgreement(root, u, el, send) {
   // Keep the reader's role and the fictional dates explicit throughout,
   // including the signature pad (which normally uses the visitor's date).
   const byline = root.querySelector(".head p.soft");
-  byline.textContent = byline.textContent.replace(/^for /, "Client view · ").replace("2026-12-11", "Dec 11, 2026");
+  byline.textContent = byline.textContent.replace(/^for /i, "Client view · ").replace("2026-12-11", "Dec 11, 2026");
   const date = root.querySelector(".signing .date");
   if (date) date.textContent = "Dec 11, 2026";
   const edit = root.querySelector(".signing .links .link");

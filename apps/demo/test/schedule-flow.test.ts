@@ -228,19 +228,24 @@ test("a signed retainer keeps its card, payment progress and scroll position on 
     await page.getByText("Agreement details").click();
     const terms = page.locator(".terms");
     assert.ok(await terms.getByText("Excluded").isVisible());
-    const y = await terms.evaluate((n: HTMLElement) => { n.scrollTop = n.scrollHeight; return n.scrollTop; });
-    assert.ok(y > 0);
+    // The chat scrolls, never the card; beside the chat the page itself does.
+    assert.ok(await terms.evaluate((n: HTMLElement) => n.scrollHeight <= n.clientHeight + 1));
+    await page.setViewportSize({ width, height: 400 });
+    const scrolled = () => page.evaluate(() => document.documentElement.scrollTop);
+    await page.evaluate(() => { document.documentElement.scrollTop = 120; });
+    const y = await scrolled();
+    assert.equal(y, 120);
     await deliver();
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.ok(await terms.isVisible());
-    assert.equal(await terms.evaluate((n: HTMLElement) => n.scrollTop), y);
+    assert.equal(await scrolled(), y);
     const refreshed = structuredClone(data);
     refreshed.view.receipt.paid = "$1,700.00";
     refreshed.view.receipt.progress = 2/6;
     await deliver(refreshed);
     await page.getByText("$1,700.00", { exact: true }).waitFor();
     assert.ok(await terms.isVisible());
-    assert.equal(await terms.evaluate((n: HTMLElement) => n.scrollTop), y);
+    assert.equal(await scrolled(), y);
     await page.close();
   }
 });

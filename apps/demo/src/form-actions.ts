@@ -1,9 +1,12 @@
-// App-only controls for the sender's PDF preview. Keep the general-purpose
+// App-only controls for the sender's proposal card, PDF or not. Keep the general-purpose
 // send_document tool out of the frame. The approval is for one immutable
 // proposal, never a template, a mutable draft or another account's document.
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 export const FORM_PASS = "yesdoc/formPass";
+/** What Send on a proposal's card confirms: who it goes to and what it comes to, with the pass for that one send. */
+export const CARD_SEND = "yesdoc/send";
+export type CardSend = { proposalId: string; to: { name: string; email: string }[]; cc: string[]; senderEmail?: string; accountCopy?: boolean; totalCents: number; pass: string };
 const privateTool = {
   ui: { visibility: ["app"] }, "openai/visibility": "private", "openai/widgetAccessible": true,
 };
@@ -11,13 +14,14 @@ const proposalId = { type: "string", minLength: 1 };
 const emails = { type: "array", items: { type: "string" } };
 export const FORM_ACTIONS = [
   {
-    name: "card_send_form", title: "Send the reviewed PDF for signature",
-    description: "Only from the PDF card after the sender reviews this proposal and presses Send for signature.",
+    name: "card_send_form", title: "Send the reviewed agreement",
+    description: "Only from the card, after the sender reviews this proposal and presses Send.",
     inputSchema: {
       type: "object", additionalProperties: false,
       properties: {
         proposalId, pass: { type: "string" }, confirmed: { type: "boolean", const: true },
         to: emails, cc: emails, senderEmail: { type: "string" },
+        totalCents: { type: "integer", minimum: 0 },
       },
       required: ["proposalId", "pass", "confirmed", "to", "cc", "senderEmail"],
     },
@@ -25,8 +29,8 @@ export const FORM_ACTIONS = [
     _meta: privateTool,
   },
   {
-    name: "card_form_status", title: "Check this PDF invitation",
-    description: "Read the current status of the sender's PDF proposal. Never sends or resends an email.",
+    name: "card_form_status", title: "Check what was sent",
+    description: "Read the current status of the sender's proposal. Never sends or resends an email.",
     inputSchema: { type: "object", additionalProperties: false, properties: { proposalId }, required: ["proposalId"] },
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     _meta: privateTool,
