@@ -1515,6 +1515,25 @@ export function createApp(options: AppOptions) {
     if (!draft) throw new HttpError(404, "There is no such draft.");
     return draft;
   }
+  /** Once this draft was sent and that agreement is signed, the old live link is the signed agreement. */
+  async function signedFromDraft(draft: Draft): Promise<string | undefined> {
+    if (!draft.proposalId) return undefined;
+    const proposal = await proposals.get(draft.proposalId);
+    if (!proposal || proposal.status !== "sent") return undefined;
+    const docId = proposal.sentDocId ?? proposal.docId;
+    if (!docId) return undefined;
+    try {
+      const state = await service.state(docId);
+      // A pending change leaves status "open" while the signed version still stands.
+      if (!state.signed) return undefined;
+      // A change this draft sent is still waiting: keep the live page until the client signs it.
+      if (proposal.kind === "change" && state.change) return undefined;
+      return docId;
+    } catch (problem) {
+      if (problem instanceof YesdocError && problem.code === "not_found") return undefined;
+      throw problem;
+    }
+  }
   /** The draft's revision. Given the one the page shows (`since`), and where the store can, this waits
    * until the draft moves past it, so the page redraws the moment an assistant edits, not on its next look. */
   async function draftRev(ctx: Ctx, id: string) {
@@ -1528,10 +1547,15 @@ export function createApp(options: AppOptions) {
       waited = true;
     } else rev = drafts.rev ? await drafts.rev(id) : (await drafts.get(id))?.rev;
     if (rev === undefined) throw new HttpError(404, "There is no such draft.");
+    const draft = await drafts.get(id);
+    const signedId = draft ? await signedFromDraft(draft) : undefined;
+    if (signedId) return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ rev, signed: `/d/${signedId}` }), { "Cache-Control": "no-store" });
     return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(waited ? { rev, waited } : { rev }), { "Cache-Control": "no-store" });
   }
   async function livePageOfDraft(ctx: Ctx, id: string) {
     const draft = await draftOf(id);
+    const signedId = await signedFromDraft(draft);
+    if (signedId) return redirect(ctx, `/d/${signedId}`);
     const shape = draftShape(draft.input, { date: today(), id });
     const q = ctx.url.searchParams;
     const answers = q.get("picked") === "1" ? answersFrom(shape.doc, q) : draft.answers;
@@ -1576,6 +1600,8 @@ export function createApp(options: AppOptions) {
 
   async function buildPage(ctx: Ctx, id: string, error?: string, status = 200, retry?: string) {
     const draft = await myDraft(ctx, id);
+    const signedId = await signedFromDraft(draft);
+    if (signedId) return redirect(ctx, `/business/d/${signedId}`);
     const linked = draft.proposalId ? await proposals.get(draft.proposalId) : undefined;
     const proposalId = linked && linked.status !== "dismissed" && matchesDraft(draft, linked) ? linked.id : undefined;
     const left = draftShape(draft.input, { date: today() }).problems.length;
@@ -5293,6 +5319,8 @@ export function createApp(options: AppOptions) {
     if ((m = at(`/live/(${DOC_ID})/propose`)) && method === "POST") {
       await form(ctx);
       const draft = await draftOf(m[1]!);
+      const signedId = await signedFromDraft(draft);
+      if (signedId) return redirect(ctx, `/d/${signedId}`);
       const reply = (await connector.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "propose_document", arguments: { draftId: draft.id, rev: draft.rev } } }, draft.owner)) as { result?: { isError?: boolean; content?: { text: string }[]; structuredContent?: { proposalId?: string } } };
       const proposalId = reply?.result?.structuredContent?.proposalId;
       if (reply?.result?.isError || !proposalId) throw new HttpError(400, reply?.result?.content?.[0]?.text ?? "It couldn't be got ready to send.");
