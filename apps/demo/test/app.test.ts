@@ -1748,7 +1748,9 @@ test("the connector: an assistant reads and proposes over MCP, and sends only on
   // The address carries a mark of the page, so a chat fetches a changed page again; older addresses still answer.
   for (const uri of new Set(listed0.map((t: any) => t._meta?.ui?.resourceUri).filter(Boolean))) {
     const resource = (await rpc("resources/read", { uri })).body.result.contents[0];
-    assert.equal(resource._meta.ui.domain, base);
+    // Claude refuses to draw a card whose ui.domain is not its own sandbox address, so only ChatGPT is told ours.
+    assert.equal("domain" in resource._meta.ui, false);
+    assert.equal(resource._meta["openai/widgetDomain"], base);
     assert.deepEqual(resource._meta.ui.csp.connectDomains, [base]);
   }
   const drawnAt = listed0.find((entry: any) => entry.name === "get_document")._meta.ui.resourceUri;

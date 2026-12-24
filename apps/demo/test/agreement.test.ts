@@ -507,6 +507,8 @@ test("the reader's connector offers the agreement as a page the host can draw", 
   assert.equal(read.text, AGREEMENT_HTML);
   // The card may call this server from inside the host's frame, and the server lets it.
   assert.deepEqual(read._meta.ui.csp.connectDomains, [base]);
+  assert.equal("domain" in read._meta.ui, false);
+  assert.equal(read._meta["openai/widgetDomain"], base);
   assert.deepEqual(read._meta["openai/widgetCSP"].connect_domains, [base]);
   const asked = await fetch(`${base}/mcp/reader`, { method: "OPTIONS", headers: { origin: "null", "access-control-request-method": "POST", "access-control-request-headers": "content-type" } });
   assert.equal(asked.status, 204);

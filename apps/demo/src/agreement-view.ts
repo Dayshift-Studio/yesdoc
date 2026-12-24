@@ -16,7 +16,7 @@
 //
 // Everything the sender wrote is set as text, never as markup.
 
-import { createHash } from "node:crypto";
+import { cardMark } from "./card-frame.ts";
 import { SENDER_SCRIPT, SENDER_STYLE } from "./sender-card.ts";
 import { REQUEST_SCRIPT, REQUEST_STYLE } from "./request-card.ts";
 import { CARD_ART, CARD_STYLE, LETTER_SCRIPT } from "./document-card.ts";
@@ -1688,7 +1688,7 @@ export const AGREEMENT_HTML = agreementCardHTML();
 
 // A chat keeps the page it fetched for an address, so the address carries a
 // mark of the page's contents: when the page changes, hosts fetch it again.
-export const AGREEMENT_URI = `ui://yesdoc/agreement-${createHash("sha256").update(AGREEMENT_HTML).digest("hex").slice(0, 10)}.html`;
+export const AGREEMENT_URI = `ui://yesdoc/agreement-${cardMark(AGREEMENT_HTML)}.html`;
 
 /** Any address this page was ever served at, so a chat holding an older tool list still gets a page. */
 export const isAgreementUri = (uri: unknown) => typeof uri === "string" && /^ui:\/\/yesdoc\/agreement(-[0-9a-f]{10})?\.html$/.test(uri);
