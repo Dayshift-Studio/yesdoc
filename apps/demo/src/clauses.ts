@@ -36,6 +36,23 @@ export function clausesOf(doc: Doc): Map<string, Clause> {
     const at = under ? above.id : part.id;
     out.set(part.id, { at, label: labels.get(at) ?? "This part", asks: !under, section: part.kind === "heading" || !headed });
   }
+  // Count places to ask, not the number of parts. The first paragraph shares
+  // its heading's label in the panel, chat prompt and private history.
+  const groups = new Map<string, Clause[]>();
+  for (const clause of out.values()) {
+    if (!clause.asks) continue;
+    const group = groups.get(clause.label) ?? [];
+    group.push(clause);
+    groups.set(clause.label, group);
+  }
+  for (const group of groups.values()) {
+    if (group.length > 1) group.forEach((clause, index) => {
+      clause.label += ` (${index + 1} of ${group.length})`;
+    });
+  }
+  for (const clause of out.values()) {
+    if (!clause.asks) clause.label = out.get(clause.at)!.label;
+  }
   return out;
 }
 

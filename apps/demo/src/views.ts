@@ -1651,6 +1651,7 @@ function askPanel(agent: PageAgent): Html {
         ${shown.map((chat) => html`<a data-ask-open="${chat.at}" href="${chat.at}" target="_blank" rel="noopener noreferrer">${agentMark(chat.mark, 15)}Ask ${chat.name}</a>`)}
         ${other ? html`<button type="button" class="quiet" data-ask-copy>Copy for ${me!.marks.length === 1 ? me!.name : "your other AI"}</button>` : ""}
       </div>
+      ${me ? html`<small role="status" data-ask-status hidden></small>` : ""}
       ${agent.connect ? html`<a class="ask-connect" href="${agent.connect}">Connect your AI to keep its answers here</a>` : ""}
     </div>
   </section>`;

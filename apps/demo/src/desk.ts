@@ -31,7 +31,7 @@ import { unhide } from "@yesdoc/schema";
 
 import { isGuest, normalEmail, type Accounts } from "./accounts.ts";
 import { inTurns } from "./in-turns.ts";
-import { wordsAbout } from "./clauses.ts";
+import { clauseAt, wordsAbout } from "./clauses.ts";
 import { anchorsOf, type ReaderNotesApi } from "./notes.ts";
 import type { ToolResult } from "./rpc.ts";
 
@@ -189,7 +189,7 @@ const said = (text: string, structured?: Record<string, unknown>): ToolResult =>
 const refused = (text: string, structured?: Record<string, unknown>): ToolResult => ({ ...said(text, structured), isError: true });
 
 export const DESK_INSTRUCTIONS =
-  "Call inbox for what clients did and what your person was sent. sentByYourPerson lists agreements they sent where the client gave notice, asked to renew or end early, or asked for a change. Tell your person what happened and when, and what still waits on them (waiting: true). Call get_document for the details, what it does to payments and the review link. Only your person can approve or decline. Agreements sent TO your person come here too, with the questions your person asked you from an agreement's page. Listing the inbox does not require opening agreements or saving anything. Use read_agreement to review a selected link. Only save notes or reply when requested, including in a routine the reader has set up. Use answer_question for a requested answer: one to three plain sentences, about the part it names, for your person (what it means for them, what to check). When your person brings a question here from the page, answer it in the chat, then find it in inbox and save the same answer with answer_question. Never say anything is agreed: only the agreement's own words bind. Your answers appear beside the clause they are about on the agreement page, for your person only. Notes appear beside the relevant parts. When your person first connects, offer a routine if your app can schedule one: each morning, check the YesDoc inbox, tell them what clients did on agreements they sent, and leave notes on anything new they were sent. On a routine, only report what is new since the last run and what still waits.";
+  "Call inbox for what clients did and what your person was sent. sentByYourPerson lists agreements they sent where the client gave notice, asked to renew or end early, or asked for a change. Tell your person what happened and when, and what still waits on them (waiting: true). Call get_document for the details, what it does to payments and the review link. Only your person can approve or decline. Agreements sent TO your person come here too, with the questions your person asked you from an agreement's page. Listing the inbox does not require opening agreements or saving anything. Use read_agreement to review a selected link. Only save notes or reply when requested, including in a routine the reader has set up. Use answer_question for a requested answer: one to three plain sentences, about the part it names, for your person (what it means for them, what to check). When your person brings a question here from the page, answer it in the chat, then use answer_question only if the agreement, clause and question match a pending question in inbox. If there is no clear match, just answer in chat. Never say anything is agreed: only the agreement's own words bind. Your answers appear beside the clause they are about on the agreement page, for your person only. Notes appear beside the relevant parts. When your person first connects, offer a routine if your app can schedule one: each morning, check the YesDoc inbox, tell them what clients did on agreements they sent, and leave notes on anything new they were sent. On a routine, only report what is new since the last run and what still waits.";
 
 export function createDesk(options: DeskOptions) {
   const { store, service, notes } = options;
@@ -367,7 +367,7 @@ export function createDesk(options: DeskOptions) {
       try {
         const { doc, state } = await service.doc(ask.docId);
         if (state.withdrawn) continue;
-        questions.push({ id: ask.id, agreement: doc.title, link: notes.linkOf(ask.docId, personKey(email, ask.docId)), about: ask.at ? { id: ask.at, says: wordsAbout(doc, ask.at).slice(0, 1200) } : "the agreement as a whole", question: ask.text, askedAt: ask.askedAt });
+        questions.push({ id: ask.id, agreement: doc.title, link: notes.linkOf(ask.docId, personKey(email, ask.docId)), about: ask.at ? { id: ask.at, label: clauseAt(doc, ask.at)?.label, says: wordsAbout(doc, ask.at).slice(0, 1200) } : "the agreement as a whole", question: ask.text, askedAt: ask.askedAt });
       } catch (problem) {
         if (!(problem instanceof YesdocError)) throw problem;
       }

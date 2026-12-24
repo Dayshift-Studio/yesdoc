@@ -56,7 +56,7 @@ async function start(t: test.TestContext) {
   const app = createApp({ service, store, docs: memoryDocIndex(), publicUrl: base, businessKey: "local-only-ask-test", accounts, oauth, desk, demo: false, links: { mailer, from }, now, log: () => {} });
   const { docId } = await service.create(cleaning);
   const { doc } = await service.doc(docId);
-  return { base, docId, doc, desk, accounts, oauth, mailer, now };
+  return { base, docId, doc, desk, accounts, oauth, mailer, now, service };
 }
 
 test("a heading and the part under it are one clause, and a question there covers the section", async (t) => {
@@ -80,7 +80,7 @@ test("asking about a clause, with and without a connected AI", async (t) => {
     if (process.env.PLAYWRIGHT_MODULE) throw error;
     return t.skip("no browser here");
   }
-  const { base, docId, desk, accounts, oauth, mailer, now } = await start(t);
+  const { base, docId, desk, accounts, oauth, mailer, now, service } = await start(t);
   const browser = await chromium.launch({ executablePath: process.env.CHROME });
   t.after(() => browser.close());
   const link = `${base}/d/${docId}`;
@@ -121,6 +121,25 @@ test("asking about a clause, with and without a connected AI", async (t) => {
   assert.equal(await panel.isVisible(), false);
   assert.equal(await icon("late").evaluate((node: any) => node === document.activeElement), true, "closing goes back to the clause");
 
+  // Two identical headings need distinct prompts even without a YesDoc inbox.
+  const repeated = await service.create({ ...cleaning, parts: [
+    ...cleaning.parts,
+    { kind: "heading", id: "later", text: "Cancelling" },
+    { kind: "text", id: "refund", text: "If we cancel, you receive a full refund." },
+  ] });
+  await page.goto(`${base}/d/${repeated.docId}`);
+  for (const [id, n] of [["stop", 1], ["later", 2]] as const) {
+    await icon(id).click();
+    await panel.locator("textarea").fill("How long do I have?");
+    const label = `Cancelling (${n} of 2)`;
+    assert.equal(await panel.locator("[data-ask-about]").innerText(), label);
+    for (const name of ["Ask Claude", "Ask ChatGPT"]) {
+      const href = await panel.getByRole("link", { name }).getAttribute("href");
+      assert.ok(new URL(href).searchParams.get("q")?.includes(label));
+    }
+    await page.keyboard.press("Escape");
+  }
+
   // Signed in, with their Claude connected.
   await page.goto(`${base}/business/signin`);
   await page.locator("input[name=email]").first().fill("sam@example.com");
@@ -145,7 +164,7 @@ test("asking about a clause, with and without a connected AI", async (t) => {
   const [chat] = await Promise.all([context.waitForEvent("page"), panel.getByRole("link", { name: "Ask Claude" }).click()]);
   const say = new URL(chat.url()).searchParams.get("q")!;
   assert.ok(say.startsWith(`${link}\n\nAbout the part “Cancelling”: Can I stop by text message?`), say);
-  assert.match(say, /YesDoc inbox/);
+  assert.match(say, /If this question is in my YesDoc inbox/);
   await chat.close();
   await panel.locator(".ai-thread:visible").waitFor();
   assert.equal(await panel.locator("textarea").inputValue(), "");
@@ -168,6 +187,57 @@ test("asking about a clause, with and without a connected AI", async (t) => {
   await page.getByRole("button", { name: /Private questions/ }).click();
   assert.equal(await panel.locator(".ai-thread:visible").count(), 1);
   await page.keyboard.press("Escape");
+
+  // A failed handoff to a copy-only assistant must not create an inbox entry.
+  await oauth.addClient({ id: "grok", name: "Grok", redirectUris: ["https://grok.com/cb"], createdAt: now().toISOString() });
+  await oauth.putToken({ hash: "refresh3", kind: "refresh", clientId: "grok", account: account.id, grant: "g3", createdAt: now().toISOString(), expiresAt: "2027-12-01T00:00:00Z" });
+  await page.reload();
+  await icon("price").click();
+  const copy = panel.locator("[data-ask-copy]");
+  const field = panel.locator("textarea");
+  const saved = () => desk.asks("sam@example.com");
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+    configurable: true, value: { writeText: async () => { throw new Error("denied"); } },
+  }));
+  const question = "Are windows included?";
+  await field.fill(question);
+  await copy.click();
+  await panel.getByText(/Couldn’t copy/).waitFor();
+  assert.equal(await field.inputValue(), question);
+  assert.equal((await saved()).length, 1);
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+    value: { writeText: async (text: string) => { document.body.dataset.copied = text; } },
+  }));
+  // A new draft typed during the retry must survive the earlier save.
+  let resume!: () => void;
+  const paused = new Promise<void>((resolve) => { resume = resolve; });
+  await page.route("**/ask-here", async (route: any) => { await paused; await route.continue(); }, { times: 1 });
+  await Promise.all([page.waitForRequest("**/ask-here"), copy.click()]);
+  assert.ok((await page.locator("body").getAttribute("data-copied")).includes(question));
+  await field.fill("What about tax?");
+  resume();
+  await panel.locator(".ai-thread:visible").waitFor();
+  assert.equal(await field.inputValue(), "What about tax?");
+  assert.deepEqual((await saved()).filter((a) => a.at === "price").map((a) => a.text), [question]);
+
+  // Expiry must leave a usable chat link and retain the unsaved draft on this clause.
+  await context.clearCookies();
+  const [tab, failed] = await Promise.all([
+    context.waitForEvent("page"), page.waitForResponse("**/ask-here"),
+    panel.getByRole("link", { name: "Ask Claude" }).click(),
+  ]);
+  assert.equal(failed.ok(), false);
+  const prompt = new URL(tab.url()).searchParams.get("q")!;
+  assert.ok(prompt.includes("What about tax?") && prompt.includes("If this question is in my YesDoc inbox"), prompt);
+  await tab.close();
+  await panel.getByText(/not saved to YesDoc/).waitFor();
+  await page.keyboard.press("Escape");
+  await icon("late").click();
+  assert.equal(await field.inputValue(), "");
+  await page.keyboard.press("Escape");
+  await icon("price").click();
+  assert.equal(await field.inputValue(), "What about tax?");
+  assert.equal((await saved()).length, 2);
 
   // Phone: one icon per section heading, big enough to press, and the page never scrolls sideways.
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });

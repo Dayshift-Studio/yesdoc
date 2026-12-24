@@ -13,6 +13,14 @@
   const threads = panel.querySelector("[data-ask-threads]");
   const buttons = [...paper.querySelectorAll("[data-ask]")];
   const drafts = new Map();
+  const status = panel.querySelector("[data-ask-status]");
+  const pending = new Map();
+  function feedback(message = "") {
+    if (!status) return;
+    status.textContent = message;
+    status.hidden = !message;
+    if (panel.matches(":popover-open")) place();
+  }
   let opener;
   let closed = { opener: undefined, at: 0 };
 
@@ -71,6 +79,7 @@
 
   function open(button) {
     opener = button;
+    feedback();
     about.textContent = button.dataset.clause;
     field.value = drafts.get(button.dataset.ask) ?? "";
     sift();
@@ -97,6 +106,7 @@
   });
   field.addEventListener("input", () => {
     drafts.set(opener.dataset.ask, field.value);
+    if (status && !status.hidden) feedback();
     link();
   });
   addEventListener("resize", () => panel.matches(":popover-open") && place());
@@ -107,43 +117,51 @@
   function words() {
     const clause = opener.dataset.clause.replace(/["“”]/g, "'");
     const about = opener.dataset.ask ? `About the part “${clause}”: ` : "";
-    return `${panel.dataset.link}\n\n${about}${question()}${threads ? "\n\nThis question is in my YesDoc inbox too. Save your answer there so I see it on the agreement." : ""}`;
+    return `${panel.dataset.link}\n\n${about}${question()}${threads ? "\n\nIf this question is in my YesDoc inbox for this agreement and clause, save your answer there." : ""}`;
   }
   function link() {
     for (const one of panel.querySelectorAll("[data-ask-open]")) one.href = one.dataset.askOpen + encodeURIComponent(words());
   }
   panel.addEventListener("click", async (event) => {
-    if (event.target.closest("[data-ask-open]")) return keep();
     const copy = event.target.closest("[data-ask-copy]");
-    if (!copy) return;
-    const label = copy.dataset.was ?? (copy.dataset.was = copy.textContent);
-    const text = words();
-    keep();
-    try {
-      await navigator.clipboard.writeText(text);
-      copy.textContent = "Copied";
-    } catch {
-      copy.textContent = "Couldn’t copy";
-    }
-    setTimeout(() => (copy.textContent = label), 2000);
-  });
-
-  /** With an AI connected, the question is kept so the answer has a place to land. The chat opens either way. */
-  async function keep() {
-    if (!threads) return;
+    if (!threads || (!copy && !event.target.closest("[data-ask-open]"))) return;
+    // Let the native link open immediately. Capture the clause and draft before
+    // either clipboard access or the save can yield to another edit.
     const at = opener.dataset.ask;
-    const body = new URLSearchParams({ to: "agent:", about: at, "q.": question() });
-    drafts.delete(at);
+    const draft = field.value;
+    const q = question();
+    const current = () => opener.dataset.ask === at && field.value === draft;
+    if (pending.get(at) === draft) return;
+    pending.set(at, draft);
+    feedback();
     try {
-      // The page may go to the background at once: a phone hands the link to the AI's own app.
+      if (copy) {
+        try {
+          await navigator.clipboard.writeText(words());
+        } catch {
+          if (current()) feedback("Couldn’t copy. Allow clipboard access and try again.");
+          return;
+        }
+        if (current()) feedback("Copied");
+      }
+      const body = new URLSearchParams({ to: "agent:", about: at, "q.": q });
+      // A phone may already be handing the link to the chat app.
       const response = await fetch(threads.dataset.save, { method: "POST", headers: { Accept: "application/json" }, body, keepalive: true });
-      if (!response.ok) return;
-      field.value = drafts.get(opener.dataset.ask) ?? "";
-      link();
-      show(await response.json());
+      if (!response.ok) throw new Error("Save failed");
+      const got = await response.json();
+      show(got);
       wait();
-    } catch { /* The chat has the question. Only the answer's place here is missing. */ }
-  }
+      if (drafts.get(at) === draft) drafts.delete(at);
+      if (current()) {
+        field.value = "";
+        link();
+      }
+    } catch {
+      if (current()) feedback(copy ? "Copied, but not saved to YesDoc." : "Question not saved to YesDoc. You can still ask in chat.");
+    } finally {
+      if (pending.get(at) === draft) pending.delete(at);
+    }
+  });
   if (!threads) return;
 
   /** Redraws the questions and each icon from what the server holds. */
