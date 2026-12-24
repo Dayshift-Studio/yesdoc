@@ -1554,8 +1554,9 @@ export function createConnector(options: ConnectorOptions) {
         if (taxSaid) unsure.push({ part: "tax", says: `They said plus ${taxSaid}: set its rate with set_doc tax { label, bps }`, sure: 1 });
         // Whatever they said with a number or a date that the draft doesn't hold yet is said back, never dropped without a word.
         const after = moves.length ? applyMoves(draft.input, moves) : { draft: draft.input };
-        const notInIt = notYetIn(words, "problems" in after ? draft.input : after.draft, sketch.exact ?? []);
-        const heard = { added: keys, unsure, read: sketch.read ? "decision model" : "rules", ...(sketch.exact ? { keptOpen: sketch.exact } : {}), ...(notInIt.length ? { notInIt } : {}) };
+        const keptOpen = [...(sketch.exact ?? []), ...(sketch.conflicts ?? [])];
+        const notInIt = notYetIn(words, "problems" in after ? draft.input : after.draft, keptOpen);
+        const heard = { added: keys, unsure, read: sketch.read ? "decision model" : "rules", ...(sketch.exact ? { keptOpen: sketch.exact } : {}), ...(sketch.conflicts ? { conflicts: sketch.conflicts } : {}), ...(notInIt.length ? { notInIt } : {}) };
         const notInItTold = notInIt.length ? ` Not in the draft yet, from what they said: ${notInIt.map((one) => `"${one}"`).join(", ")}. Add each with edit_draft (a text part keeps their words), or ask them.` : "";
         const notInItSay = notInIt.length ? ` Not in it yet: ${notInIt.join("; ")}.` : "";
         const taxSay = taxSaid ? ` That's before ${taxSaid}, which isn't set yet.` : "";
@@ -1564,9 +1565,15 @@ export function createConnector(options: ConnectorOptions) {
           ? ` They said ${sketch.exact.map((one) => `"${one}"`).join(" and ")}, which the refund steps can't hold exactly (they count whole days and shares of what was paid), so the cancelling terms are left open. Write them in their exact words with edit_draft, as a text part, and read that back.`
           : "";
         const exactSay = sketch.exact ? ` The cancelling terms (${sketch.exact.join("; ")}) are left to write out exactly.` : "";
+        // Conflicting numbers or refund terms are never silently dropped: they stay open, and the agent is told.
+        const clash = sketch.conflicts
+          ? ` They said conflicting things (${sketch.conflicts.join("; ")}), so those terms are left open. Ask which they meant, then set them with edit_draft.`
+          : "";
+        const clashSay = sketch.conflicts ? ` Conflicting terms left open: ${sketch.conflicts.join("; ")}.` : "";
         if (!moves.length) {
-          const done = await draftSaid(draft, `Nothing new to add from those words${unsure.length ? `; it may be asking for ${unsure.map((one) => one.says.toLowerCase()).join(", ")}, so ask them` : ""}. Carry on with edit_draft.${exactly}${notInItTold}`);
-          return { ...done, structuredContent: { ...done.structuredContent, heard } };
+          const say = (exactSay + clashSay + notInItSay).trim();
+          const done = await draftSaid(draft, `Nothing new to add from those words${unsure.length ? `; it may be asking for ${unsure.map((one) => one.says.toLowerCase()).join(", ")}, so ask them` : ""}. Carry on with edit_draft.${exactly}${clash}${notInItTold}${say ? ` If you are talking out loud, say this as written: ${say}` : ""}`);
+          return { ...done, structuredContent: { ...done.structuredContent, heard, ...(say ? { say } : {}) } };
         }
         const got = applyMoves(draft.input, moves);
         if ("problems" in got) return fix(got.problems);
@@ -1574,8 +1581,8 @@ export function createConnector(options: ConnectorOptions) {
         if (!(await drafts.save(draft.rev, next))) return refused("The draft changed while those words were read. Call it again.");
         const at = { date: today() };
         const built = sayBuilt(draftShape(draft.input, at).doc, draftShape(got.draft, at).doc, [], Boolean(draft.revises));
-        const say = ((built ?? "") + taxSay + exactSay + notInItSay).trim();
-        const done = await draftSaid(next, `Added from their words: ${keys.join(", ")}. Anything with an open slot still needs its number or wording from edit_draft; \`document\` has the ids.${exactly}${notInItTold}${say ? ` If you are talking out loud, say this as written: ${say}` : ""}`, true);
+        const say = ((built ?? "") + taxSay + exactSay + clashSay + notInItSay).trim();
+        const done = await draftSaid(next, `Added from their words: ${keys.join(", ")}. Anything with an open slot still needs its number or wording from edit_draft; \`document\` has the ids.${exactly}${clash}${notInItTold}${say ? ` If you are talking out loud, say this as written: ${say}` : ""}`, true);
         return { ...done, structuredContent: { ...done.structuredContent, say, heard } };
       }
       case "card_form_status":

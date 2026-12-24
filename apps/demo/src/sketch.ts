@@ -53,6 +53,8 @@ export type Sketch = {
   read: boolean;
   /** Times said that the parts can't hold exactly ("36 hours" in a ladder of whole days): left open, never rounded. */
   exact?: string[];
+  /** Terms the words contradict, or numbers that disagree with no correction: left open, and said so. */
+  conflicts?: string[];
 };
 
 const KIND: Question = {
@@ -143,11 +145,94 @@ export function readByRule(text: string): Record<string, Answer> {
   };
 }
 
-type Facts = { values: Values; from: Record<string, string>; who?: string; exact?: string[] };
+type Facts = { values: Values; from: Record<string, string>; who?: string; exact?: string[]; conflicts?: string[] };
 
 /** Numbers the words tie to a place. Code only reads what is unambiguous; the rest is left open. */
 /** A bare 4-digit number from 1900 to 2100 is a year, not a price; "$2,000" or "2,000" is a price. */
 const isYear = (raw: string) => /^(19|20)\d\d$|^2100$/.test(raw.trim());
+
+/** Spoken self-correction: "30% down, no wait, half down" keeps the later share. */
+const CORRECTION = /\b(?:no[, ]+wait|wait[, ]+no|wait,|actually|i mean(?:t)?|sorry,?|make (?:that|it)|or rather|rather,|scratch that|correction:?|hold on|hang on)(?!\w)/gi;
+
+function lastCorrectionEnd(text: string): number {
+  let end = -1;
+  for (const m of text.matchAll(CORRECTION)) end = m.index! + m[0].length;
+  return end;
+}
+
+type Mention = { at: number; end: number; value: number; said: string };
+
+/** Mentions after the last correction win; disagreeing mentions with no correction are a conflict. */
+function resolved(mentions: Mention[], text: string): { value?: number; said?: string; conflict?: string } {
+  if (!mentions.length) return {};
+  const cut = lastCorrectionEnd(text);
+  const pool = cut >= 0 && mentions.some((one) => one.end > cut) ? mentions.filter((one) => one.end > cut) : mentions;
+  const values = [...new Set(pool.map((one) => one.value))];
+  if (values.length > 1) return { conflict: pool.map((one) => `${one.value}`).join(" vs ") };
+  const last = pool[pool.length - 1]!;
+  return { value: last.value, said: last.said };
+}
+
+function depositMentions(text: string): Mention[] {
+  const out: Mention[] = [];
+  const add = (m: RegExpMatchArray, value: number) => {
+    if (!Number.isFinite(value) || value <= 0 || value > 100) return;
+    const at = m.index!;
+    if (out.some((one) => at < one.end && at + m[0].length > one.at)) return;
+    out.push({ at, end: at + m[0].length, value, said: m[0].trim() });
+  };
+  for (const m of text.matchAll(/(\d{1,2})\s*(?:%|percent)\s*(?:non[- ]?refundable\s+)?(?:deposit|retainer|down|up ?front)/gi)) add(m, Number(m[1]));
+  for (const m of text.matchAll(/(?:deposit|retainer|down payment)\s*(?:of\s*)?(\d{1,2})\s*(?:%|percent)/gi)) add(m, Number(m[1]));
+  for (const m of text.matchAll(/\bhalf\s+(?:up ?front|down|as a deposit|on signing)/gi)) add(m, 50);
+  return out.sort((a, b) => a.at - b.at);
+}
+
+/** After "actually" / "no wait", a bare "50%" or "half" is the corrected deposit. */
+function bareShareAfter(text: string, from: number): Mention | undefined {
+  const slice = text.slice(from);
+  const m = /^\s*[,:]?\s*(?:make (?:it|that)\s+)?(?:(half)|(\d{1,2})\s*(?:%|percent))(?!\w)/i.exec(slice);
+  if (!m) return undefined;
+  const value = m[1] ? 50 : Number(m[2]);
+  if (!Number.isFinite(value) || value <= 0 || value > 100) return undefined;
+  const at = from + m.index! + m[0].indexOf(m[1] ?? m[2]!);
+  return { at, end: from + m.index! + m[0].length, value, said: (m[1] ?? `${m[2]}%`).trim() };
+}
+
+function noticeMentions(text: string): Mention[] {
+  const out: Mention[] = [];
+  const add = (at: number, end: number, value: number, said: string) => {
+    if (!Number.isFinite(value) || value < 0) return;
+    if (out.some((one) => at < one.end && end > one.at)) return;
+    out.push({ at, end, value, said: said.trim() });
+  };
+  for (const m of text.matchAll(/(?:cancel\w*|notice|resched\w*|end (?:it|the agreement))[^.;]{0,40}?(?<![\d.])(\d{1,3})\s*days?/gi))
+    add(m.index!, m.index! + m[0].length, Number(m[1]), m[0]);
+  for (const m of text.matchAll(/(?<![\d.])(\d{1,3})\s*days?['’]?\s*(?:written\s+)?(?:notice|before)/gi))
+    add(m.index!, m.index! + m[0].length, Number(m[1]), m[0]);
+  for (const m of text.matchAll(/\b(\d{1,2}|two|three|four|a)\s*weeks?'?s?\s*notice/gi))
+    add(m.index!, m.index! + m[0].length, n(m[1]!) * 7, m[0]);
+  for (const m of text.matchAll(/\b(?:a|one)\s*month'?s?\s*notice/gi))
+    add(m.index!, m.index! + m[0].length, 30, m[0]);
+  return out.sort((a, b) => a.at - b.at);
+}
+
+/** "no refunds" / "non-refundable" with no cutoff around it: a blanket rule, not one step of a ladder. */
+function blanketNoRefund(text: string): string | undefined {
+  for (const m of text.matchAll(/\b(?:no refunds?|non[- ]?refundable|(?:the\s+)?deposit(?:'s|\s+is)\s+(?:not refunded|kept|forfeited|lost)|nothing back)\b/gi)) {
+    const before = text.slice(Math.max(0, m.index! - 48), m.index);
+    const after = text.slice(m.index! + m[0].length, m.index! + m[0].length + 36);
+    if (/\b(?:inside|within|less than|under|in the last)\s*$/i.test(before)) continue;
+    if (/^\s*(?:inside|within|less than|under)\b/i.test(after)) continue;
+    if (/\b(?:after that|otherwise|closer than that|inside that|any later|later than that)\b/i.test(before)) continue;
+    if (/\b(?:inside|within|less than|under)\s+\d/i.test(before)) continue;
+    return m[0];
+  }
+  return undefined;
+}
+
+function offersRefund(text: string): boolean {
+  return /\b(?:full refund|\d{1,3}\s*%\s*(?:refund\w*|back)|(?:gets?|receives?|are owed)\s+(?:the|their|a|all|everything|it)?\s*(?:deposit|money|payment|refund|everything)?[^.;]{0,12}?\b(?:back|refunded)|deposit back)\b/i.test(text);
+}
 
 export function factsOf(text: string): Facts {
   const t = text.replace(/\s+/g, " ");
@@ -155,6 +240,8 @@ export function factsOf(text: string): Facts {
   const from: Record<string, string> = {};
   /** Times said that a part can't hold exactly (a refund cutoff of "36 hours"): left open, and said so. */
   const exact: string[] = [];
+  /** Contradictory terms, or numbers that disagree with no correction: left open, and said so. */
+  const conflicts: string[] = [];
   const money = (raw: string) => {
     const k = /k$/i.test(raw);
     const v = Number(raw.replace(/[$,k\s]/gi, ""));
@@ -240,15 +327,20 @@ export function factsOf(text: string): Facts {
     /^\s*(?:[a-z-]+\s+){0,2}(?:fee|charge|penalty)\b/i.test(t.slice(m.index! + m[0].length));
   const notExtra = (m: RegExpMatchArray) => !extraAts.has(m.index!) && !isFee(m);
   // Every other amount, in order: a $ sign, or a number of 3+ digits not tied to %, days, hours or a year.
-  const amounts = [...t.matchAll(/(\$\s?\d[\d,]*(?:\.\d\d)?k?|\b\d{1,3}(?:,\d{3})+\b|\b\d{3,}k?\b|\b\d{2,3}k\b)(?!\s*(%|percent|days?|weeks?|months?|years?|hours?|hrs?|sq|ft|m2|walks?|visits?|sessions?))/gi)]
+  const amountSaid = [...t.matchAll(/(\$\s?\d[\d,]*(?:\.\d\d)?k?|\b\d{1,3}(?:,\d{3})+\b|\b\d{3,}k?\b|\b\d{2,3}k\b)(?!\s*(%|percent|days?|weeks?|months?|years?|hours?|hrs?|sq|ft|m2|walks?|visits?|sessions?))/gi)]
     .filter((m) => !rateSaid || m.index !== rateSaid.index)
     .filter(notExtra)
     .filter((m) => !isYear(m[1]!))
-    .map((m) => money(m[1]!))
-    .filter((cents): cents is number => cents !== undefined && cents >= 1000);
+    .map((m) => ({ at: m.index!, cents: money(m[1]!) }))
+    .filter((one): one is { at: number; cents: number } => one.cents !== undefined && one.cents >= 1000);
+  // "$3,000, no wait, $4,000" is one price corrected, not two packages.
+  const cutPrice = lastCorrectionEnd(t);
+  const pricedAmounts = cutPrice >= 0 && amountSaid.some((one) => one.at >= cutPrice) ? amountSaid.filter((one) => one.at >= cutPrice) : amountSaid;
+  const amounts = pricedAmounts.map((one) => one.cents);
   // What each price is for: "2500 for 6 hours, 4000 for full day, 6000 with a second shooter", or "basic at $900".
   const pricedAt = [...t.matchAll(/(\$\s?\d[\d,]*(?:\.\d\d)?k?|\b\d{1,3}(?:,\d{3})+\b|\b\d{3,}k?\b|\b\d{2,3}k\b)(?!\s*(%|percent|days?|weeks?|months?|years?|hours?|hrs?|sq|ft|m2|walks?|visits?|sessions?))/gi)]
-    .filter((m) => (money(m[1]!) ?? 0) >= 1000 && !isYear(m[1]!) && (!rateSaid || m.index !== rateSaid.index) && notExtra(m));
+    .filter((m) => (money(m[1]!) ?? 0) >= 1000 && !isYear(m[1]!) && (!rateSaid || m.index !== rateSaid.index) && notExtra(m))
+    .filter((m) => cutPrice < 0 || !amountSaid.some((one) => one.at >= cutPrice) || m.index! >= cutPrice);
   const names = pricedAt.map((m) => {
     const after = /^\s*(?:for|with|gets?|includes?|buys?)\s+([^,.;$]{2,40})/i.exec(t.slice(m.index! + m[0].length));
     const before = /(?:^|[,.;:]\s*|\band\s+)([A-Za-z][^,.;:$]{1,30}?)\s*(?:for|at|is|costs?|:|-|–|=)\s*$/i.exec(t.slice(Math.max(0, m.index! - 40), m.index));
@@ -279,10 +371,19 @@ export function factsOf(text: string): Facts {
   const commission = take("price", /(\d+(?:\.\d+)?)\s*%\s*commission|commission\s*(?:of\s*)?(\d+(?:\.\d+)?)\s*%/i.exec(t));
   if (commission) values.commission = Number(commission[1] ?? commission[2]);
 
-  // Paying.
-  const deposit = take("pay", /(\d{1,2})\s*(?:%|percent)\s*(?:non[- ]?refundable\s+)?(?:deposit|retainer|down|up ?front)/i.exec(t) ?? /(?:deposit|retainer|down payment)\s*(?:of\s*)?(\d{1,2})\s*(?:%|percent)/i.exec(t));
-  if (deposit) values.deposit = Number(deposit[1]);
-  else if (take("pay", /\bhalf\s+(?:up ?front|down|as a deposit|on signing)/i.exec(t))) values.deposit = 50;
+  // Paying. A later correction ("30% down, no wait, half down") replaces the first share.
+  const deposits = depositMentions(t);
+  const cutPay = lastCorrectionEnd(t);
+  if (cutPay >= 0 && deposits.length && !deposits.some((one) => one.end > cutPay)) {
+    const bare = bareShareAfter(t, cutPay);
+    if (bare) deposits.push(bare);
+  }
+  const deposit = resolved(deposits, t);
+  if (deposit.conflict) conflicts.push(`deposit ${deposit.conflict}`);
+  else if (deposit.value !== undefined) {
+    values.deposit = deposit.value;
+    if (deposit.said) from.pay = deposit.said;
+  }
   // When the balance is due: "rest a week before", "balance 14 days before the date".
   const balance = /\b(?:rest|balance|remainder|remaining)\b[^.;]{0,20}?\b(a|one|two|three|four|\d{1,2})\s*(weeks?|days?)\s+(?:before|prior)/i.exec(t);
   if (balance) values.balanceDays = n(balance[1]!) * (/week/i.test(balance[2]!) ? 7 : 1);
@@ -329,12 +430,17 @@ export function factsOf(text: string): Facts {
     }
   }
 
-  // Cancelling.
-  const notice = take("cancel", /(?:cancel\w*|notice|resched\w*|end (?:it|the agreement))[^.;]{0,40}?(?<![\d.])(\d{1,3})\s*days?/i.exec(t) ?? /(?<![\d.])(\d{1,3})\s*days?['’]?\s*(?:written\s+)?(?:notice|before)/i.exec(t));
-  const weeksNotice = take("cancel", /\b(\d{1,2}|two|three|four|a)\s*weeks?'?s?\s*notice/i.exec(t));
-  const monthNotice = take("cancel", /\b(?:a|one)\s*month'?s?\s*notice/i.exec(t));
-  const noticeDays = notice ? Number(notice[1]) : weeksNotice ? n(weeksNotice[1]!) * 7 : monthNotice ? 30 : undefined;
-  if (noticeDays !== undefined) values.noticeDays = noticeDays;
+  // Cancelling. A correction keeps the later notice; two notices with no correction stay open.
+  const notice = resolved(noticeMentions(t), t);
+  if (notice.conflict) conflicts.push(`notice ${notice.conflict}`);
+  else if (notice.value !== undefined) {
+    values.noticeDays = notice.value;
+    if (notice.said) from.cancel = notice.said;
+  }
+  // After a correction, refunds are read from the later words when those words still talk about cancelling.
+  const cutCancel = lastCorrectionEnd(t);
+  const afterCancel = cutCancel >= 0 ? t.slice(cutCancel) : "";
+  const cancelText = cutCancel >= 0 && /\b(?:refunds?|cancel\w*|non[- ]?refundable|notice|deposit(?:'s|\s+is)\s+kept)\b/i.test(afterCancel) ? afterCancel : t;
   // Refunds by notice. "Full refund 90 days out" holds from 90 days; "50% within 30 days" and "no refunds inside 14 days" hold below.
   // A cutoff the ladder can only hold in whole days is kept exactly as said or not at all: "36 hours" is never made "2 days".
   const atLeast = new Map<number, number>();
@@ -350,13 +456,16 @@ export function factsOf(text: string): Facts {
     return undefined;
   };
   const each = (pattern: string, onMatch: (m: RegExpMatchArray) => void) => {
-    for (const m of t.matchAll(new RegExp(pattern, "gi"))) {
+    for (const m of cancelText.matchAll(new RegExp(pattern, "gi"))) {
       take("cancel", m);
       onMatch(m);
     }
   };
   const set = (map: Map<number, number>, days: number | undefined, percent: number) => {
-    if (days !== undefined) map.set(days, percent);
+    if (days === undefined) return;
+    const had = map.get(days);
+    if (had !== undefined && had !== percent) conflicts.push(`refunds at ${days} days: ${had}% vs ${percent}%`);
+    map.set(days, percent);
   };
   // "full refund up to 90 days out", "full refund if they cancel at least 36 hours before"
   each(String.raw`full refund[^.;,]{0,40}?${SPAN}`, (m) => set(atLeast, daysOf(m, 1), 100));
@@ -367,16 +476,29 @@ export function factsOf(text: string): Facts {
   // "If they cancel more than 90 days out they get the deposit back"
   each(String.raw`(?:more than|over|at least)\s+${SPAN}[^.;]{0,40}?\b(?:gets?|receives?|are owed)\s+(?:the|their|a|all|everything|it)?\s*(?:deposit|money|payment|refund|everything)?[^.;]{0,12}?\b(?:back|refunded)`, (m) => {
     // "the deposit back minus a $250 booking fee": not all of it, and the steps hold only a share. Left open, in their words.
-    const held = /^[^.;,]{0,6}?\b(?:minus|less|except|keeping|withholding|but\s+(?:we|I)\s+keep)\b[^.;,]{0,40}/i.exec(t.slice(m.index! + m[0].length));
+    const held = /^[^.;,]{0,6}?\b(?:minus|less|except|keeping|withholding|but\s+(?:we|I)\s+keep)\b[^.;,]{0,40}/i.exec(cancelText.slice(m.index! + m[0].length));
     if (held) inexact.push(`${m[0].replace(/^.*?\b(gets?|receives?|are owed)\s+/i, "")}${held[0]}`.trim());
     else set(atLeast, daysOf(m, 1), 100);
   });
   // "no refunds within 30 days", "less than 14 days is non-refundable"
   each(String.raw`(?:less than|within|inside|under)\s+${SPAN}[^.;,]{0,30}?(?:non[- ]?refundable|no refunds?|nothing back|not refunded|(?:the\s+)?deposit(?:'s|\s+is)\s+(?:kept|forfeited|lost)|(?:we\s+|I\s+)?keeps?\s+the\s+deposit|forfeits?\s+the\s+deposit)`, (m) => set(below, daysOf(m, 1), 0));
   // "after that it's non-refundable": nothing back below the last step said.
-  if (atLeast.size && /(?:after that|otherwise|closer than that|inside that|any later|later than that)[^.;]{0,25}?(?:non[- ]?refundable|no refunds?|nothing back|not refunded|(?:deposit|it) is kept|keeps? the deposit)/i.test(t)) {
+  if (atLeast.size && /(?:after that|otherwise|closer than that|inside that|any later|later than that)[^.;]{0,25}?(?:non[- ]?refundable|no refunds?|nothing back|not refunded|(?:deposit|it) is kept|keeps? the deposit)/i.test(cancelText)) {
     const last = Math.min(...atLeast.keys());
     if (!below.has(last)) below.set(last, 0);
+  }
+  // "full refund inside 30 days" and "no refunds inside 30 days" cannot both hold.
+  for (const m of cancelText.matchAll(new RegExp(String.raw`full refund[^.;,]{0,20}?\b(?:within|inside|less than|under)\s+${SPAN}`, "gi"))) {
+    const days = daysOf(m, 1);
+    if (days !== undefined && below.get(days) === 0) conflicts.push(`refunds at ${days} days: full refund vs no refund`);
+  }
+  // A blanket "no refunds" beside a refund is a contradiction: never keep one side and drop the other.
+  const blanket = blanketNoRefund(cancelText);
+  const refundClash = Boolean(blanket && (offersRefund(cancelText) || [...atLeast.values(), ...below.values()].some((percent) => percent > 0)));
+  if (refundClash) conflicts.push(`refunds: ${blanket} vs a refund`);
+  if (conflicts.some((one) => one.startsWith("refunds"))) {
+    atLeast.clear();
+    below.clear();
   }
   if (inexact.length) {
     // Part of the ladder can't be held in whole days: leave it all open for exact words, never a rounded half.
@@ -415,7 +537,7 @@ export function factsOf(text: string): Facts {
   const forWho = /\bfor\s+(?:the\s+(?=[A-Z]))?([A-Za-z][a-z'-]+(?:\s+(?:and|&)\s+[A-Za-z][a-z'-]+)?(?:\s+[A-Z][a-z'-]+)?)/.exec(t);
   const named = forWho && !STOP.has(forWho[1]!.split(/\s+/)[0]!.toLowerCase()) ? forWho[1]!.replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace(/\bAnd\b/g, "and") : undefined;
   const who = named && /^for\s+the\s/i.test(forWho![0]) ? `the ${named}` : named;
-  return { values, from, ...(who ? { who } : {}), ...(exact.length ? { exact } : {}) };
+  return { values, from, ...(who ? { who } : {}), ...(exact.length ? { exact } : {}), ...(conflicts.length ? { conflicts: [...new Set(conflicts)] } : {}) };
 }
 
 /** The second round: questions about the blocks just picked, for slots the words didn't settle. */
@@ -445,7 +567,8 @@ const sure = (answer: Answer | undefined, none: string) => (!answer ? 0 : answer
 export function sketchFrom(text: string, answers: Record<string, Answer>, read: boolean, details: Record<string, Answer> = {}): Sketch {
   const facts = factsOf(text);
   const values: Values = { ...facts.values };
-  for (const [slot, answer] of Object.entries(details)) if (answer.choice !== "unspecified" && answer.probability >= 0.5 && values[slot] === undefined && !(facts.exact && slot === "rungs")) values[slot] = answer.choice;
+  const refundClash = Boolean(facts.conflicts?.some((one) => one.startsWith("refunds")));
+  for (const [slot, answer] of Object.entries(details)) if (answer.choice !== "unspecified" && answer.probability >= 0.5 && values[slot] === undefined && !((facts.exact || refundClash) && slot === "rungs") && !(facts.conflicts?.some((one) => one.startsWith("deposit")) && slot === "deposit") && !(facts.conflicts?.some((one) => one.startsWith("notice")) && slot === "noticeDays")) values[slot] = answer.choice;
   const kind = answers.kind && answers.kind.probability >= 0.5 ? answers.kind.choice : "other";
   const context = { kind };
   const sections: Section[] = [];
@@ -462,6 +585,13 @@ export function sketchFrom(text: string, answers: Record<string, Answer>, read: 
     // The structured term already states the notice right. A second free-text
     // cancellation clause could turn nonrenewal into an immediate right to exit.
     if (family.key === "cancel" && values.termMonths && answer?.choice === "notice") continue;
+    // Contradictory refunds stay an open ladder, never a guessed "no refunds" or a silent winner.
+    if (family.key === "cancel" && refundClash) answer = { choice: "refund-ladder", probability: 1 };
+    else if (family.key === "cancel" && !values.rungs && !refundClash) {
+      const cut = lastCorrectionEnd(text);
+      const later = cut >= 0 ? text.slice(cut) : "";
+      if (later && blanketNoRefund(later) && !offersRefund(later)) answer = { choice: "nonrefundable", probability: 1 };
+    }
     const block = answer && blockById(answer.choice);
     if (!block || block.family !== family.key) continue;
     const look = block.look(values, context);
@@ -471,7 +601,7 @@ export function sketchFrom(text: string, answers: Record<string, Answer>, read: 
     sections.push({ key: family.key, block: block.id, p, title, ...(facts.from[family.key] ? { from: facts.from[family.key] } : {}), ...look });
   }
   const label = LABELS[kind] ?? "Agreement";
-  return { kind, label, title: kind === "other" ? "Agreement" : `${label} agreement`, ...(facts.who ? { to: facts.who } : {}), order: SECTIONS, sections, values, read, ...(facts.exact ? { exact: facts.exact } : {}) };
+  return { kind, label, title: kind === "other" ? "Agreement" : `${label} agreement`, ...(facts.who ? { to: facts.who } : {}), order: SECTIONS, sections, values, read, ...(facts.exact ? { exact: facts.exact } : {}), ...(facts.conflicts ? { conflicts: facts.conflicts } : {}) };
 }
 
 export type Sketcher = { read(text: string): Promise<Sketch> };
@@ -498,7 +628,7 @@ export function createSketcher(options: { decide?: Decide; log?: (said: string) 
       const picked = Object.values(answers).map((answer) => answer.choice);
       const facts = factsOf(words);
       // A cutoff said in hours or minutes stays the person's words: nobody is asked to turn it into days.
-      const ask = Object.fromEntries(Object.entries(detailQuestions(picked, facts.values)).filter(([slot]) => !(facts.exact && slot === "rungs")));
+      const ask = Object.fromEntries(Object.entries(detailQuestions(picked, facts.values)).filter(([slot]) => !((facts.exact || facts.conflicts?.some((one) => one.startsWith("refunds"))) && slot === "rungs")));
       let details: Record<string, Answer> = {};
       if (Object.keys(ask).length) {
         if (read && options.decide) {
@@ -627,7 +757,10 @@ export function notYetIn(said: string, input: DraftInput, keptOpen: string[] = [
   for (const raw of said.replace(/\s+/g, " ").split(/(?<=[.;!?])\s+/)) {
     const clause = raw.trim().replace(/[.;!?]+$/, "");
     if (!clause || keptOpen.some((one) => clause.toLowerCase().includes(one.toLowerCase().slice(0, 30)))) continue;
-    const lower = clause.toLowerCase();
+    const spoken = clause.toLowerCase();
+    // A self-correction supersedes the numbers before it: "30% down, no wait, half down" is held if half is.
+    const cut = lastCorrectionEnd(spoken);
+    const lower = cut >= 0 ? spoken.slice(cut) : spoken;
     const tokens: number[][] = [];
     // A date: "June 14th", "14 June". Held only if the draft names that month and day.
     let missing = false;

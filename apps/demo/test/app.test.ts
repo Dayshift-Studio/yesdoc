@@ -3255,6 +3255,34 @@ test("the screen listens to the call and sketches what's still to come; the agen
   assert.deepEqual([await screens.tally("s".repeat(22), 2), await screens.tally("s".repeat(22), 2), await screens.tally("s".repeat(22), 2)], [true, true, false]);
 });
 
+test("add_from_words keeps a self-corrected deposit and warns when refund terms contradict", async (t) => {
+  const { createSketcher } = await import("../src/sketch.ts");
+  const { base } = await start(t, { sketcher: createSketcher() });
+  const tool = async (name: string, args: unknown) => {
+    const response = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
+    return ((await response.json()) as any).result;
+  };
+
+  const half = (await tool("start_draft", { fields: { title: "Wedding photography", from: { name: "Half Light" }, to: { name: "Sarah" }, currency: "USD" } })).structuredContent.draftId;
+  const corrected = await tool("add_from_words", { draftId: half, said: "Wedding photos, $4,000, 30% down, no wait, half down" });
+  assert.equal(corrected.isError, undefined, corrected.content[0].text);
+  const halfDraft = JSON.stringify((await tool("read_draft", { draftId: half })).structuredContent.document);
+  assert.match(halfDraft, /"percent":5000/);
+  assert.doesNotMatch(halfDraft, /"percent":3000/);
+  assert.equal(corrected.structuredContent.heard.conflicts, undefined);
+
+  const clashId = (await tool("start_draft", { fields: { title: "Deck repair", from: { name: "Oak & Iron" }, to: { name: "Pat" }, currency: "CAD" } })).structuredContent.draftId;
+  const clash = await tool("add_from_words", { draftId: clashId, said: "Deck repair, $3,000. Full refund if they cancel at least 14 days before. No refunds." });
+  assert.equal(clash.isError, undefined, clash.content[0].text);
+  assert.ok(clash.structuredContent.heard.conflicts?.some((one: string) => /refunds/.test(one) && /no refunds/i.test(one)), JSON.stringify(clash.structuredContent.heard));
+  assert.match(clash.content[0].text, /conflicting things.*refunds.*left open/i);
+  assert.match(clash.structuredContent.say, /Conflicting terms left open/);
+  const clashDraft = JSON.stringify((await tool("read_draft", { draftId: clashId })).structuredContent.document);
+  assert.doesNotMatch(clashDraft, /14 days or more before: a full refund/);
+  assert.doesNotMatch(clashDraft, /not refunded if you cancel/);
+  assert.match(clashDraft, /… days or more before/);
+});
+
 test("legacy guest proposals can be verified from both signed-out and signed-in browsers, with no automatic claim", async (t) => {
   const proposals = memoryProposals();
   const { base, mailer, appOptions } = await start(t, { accounts: true, oauth: true, connector: false, proposals });
