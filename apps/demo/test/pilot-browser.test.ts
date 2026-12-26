@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { fileSealKey, mailCodeSender, memoryMailer, SigningService, SqliteStore } from "@yesdoc/core";
+import { contrast, fileSealKey, mailCodeSender, memoryMailer, SigningService, SqliteStore } from "@yesdoc/core";
 import { memoryAccounts } from "../src/accounts.ts";
 import { createApp } from "../src/app.ts";
 import { memoryDocIndex } from "../src/docs.ts";
@@ -194,6 +194,7 @@ test("guided setup checks the selected provider, handles a failed check and keep
   // Reopening the instructions should confirm the new grant again, not
   // tell the same person to wait for another connection.
   await host.locator("summary").click();
+  await host.locator("[data-connect-wait]:empty").waitFor({ state: "attached" });
   await host.locator("summary").click();
   await host.getByText(/ChatGPT authorized/).waitFor({ timeout: 6000 });
   assert.equal(checks, 3);
@@ -378,6 +379,22 @@ test("on mobile, See pricing and Solo lead to a verified pilot signup and the se
   await page.getByRole("link", { name: "Use the proposal form" }).click();
   assert.equal(page.url(), base + "/business/new?form=1");
   assert.ok(await page.getByRole("heading", { name: "Write it yourself" }).isVisible());
+  await page.setViewportSize({ width: 320, height: 680 });
+  for (const [path, name] of [["/business/new?form=1", "title"], ["/business/bookkeeping", "month"], ["/business/brand", "site"]]) {
+    await page.goto(base + path);
+    await fits();
+    const size = await page.locator(`input[name="${name}"]`).first().evaluate((el: HTMLElement) => parseFloat(getComputedStyle(el).fontSize));
+    assert.ok(size >= 16, name + " has full-size text on a phone");
+  }
+  const preview = page.locator(".brand-preview .preview");
+  for (const selector of [".item.off .amount", ".badge"]) {
+    const colour = await preview.locator(selector).first().evaluate((el: HTMLElement) => {
+      const ctx = document.createElement("canvas").getContext("2d")!;
+      ctx.fillStyle = getComputedStyle(el).color;
+      return ctx.fillStyle;
+    });
+    assert.ok(contrast(colour, "#ffffff") >= 4.5, selector + " readable on white");
+  }
   const login = await page.request.post(base + "/business/signin", {
     form: { key: "pilot-local-only-test" }, headers: { origin: base }, maxRedirects: 0,
   });

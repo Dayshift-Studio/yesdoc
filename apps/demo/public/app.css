@@ -186,6 +186,8 @@ body.biz .demo-banner { font-size: .8rem; padding: .4rem 1rem; }
 
 @media (max-width: 899px) {
   html:has(body.biz .app-side) { scroll-padding-top: 4.5rem; }
+  /* Keep editable fields at the phone's normal text size, including on focus. */
+  body.biz :is(input:not([type]), input[type=text], input[type=email], input[type=password], input[type=date], input[type=number], select, textarea) { font-size: 1rem; }
   .app { display: block; }
   body.biz:has(.demo-banner) .app { min-height: auto; }
   .app-side {
@@ -868,7 +870,7 @@ body.biz .extra-totals div { display:flex; justify-content:space-between; flex-w
 body.biz .extra-totals .total { margin-top:6px; padding-top:12px; font-weight:650; border-top:1px solid var(--line-strong); }
 body.biz .extra-totals dd { margin:0; font-variant-numeric:tabular-nums; }
 body.biz header + .books, body.biz h1 + .books, body.biz .books .hint + form { margin-top:1rem; }
-body.biz .books input[type=month] { font:inherit; padding:.6rem .8rem; color:var(--ink); background:white; border:1px solid var(--line-strong); border-radius:8px; }
+body.biz .books input[type=month] { font:inherit; font-size:1rem; padding:.6rem .8rem; color:var(--ink); background:white; border:1px solid var(--line-strong); border-radius:8px; }
 #trade-quote details { margin:0; }
 #trade-quote summary { width:fit-content; padding:.55rem 0; margin:0; color:var(--soft); }
 #trade-quote details[open] > summary { color:var(--ink); margin-bottom:.4rem; }
