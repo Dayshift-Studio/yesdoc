@@ -111,9 +111,9 @@ import { cents, docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, 
 import { pdfApproval } from "./pdf-approval.ts";
 import { escape, html, page, setStaticVersions, staticVersion, type PageOptions, inList } from "./html.ts";
 import { letterHtml, letterText, plainLook, type Letter, type Link, type Look } from "./email.ts";
-import { completedLetter, dayOf, paymentLetter, senderSubject, stepLine, type Signature } from "./completed-email.ts";
+import { completedLetter, dayOf, invoiceLetter, invoiceReceiptLetter, paymentLetter, senderSubject, stepLine, type Signature } from "./completed-email.ts";
 import { copyAction, copyPanel, copyRecipients, recordCopy } from "./copy-delivery.ts";
-import { invoiceBalance } from "./amount.ts";
+import { amountWithCurrency, invoiceBalance } from "./amount.ts";
 import { currentReminders, reminderAudience, sameReminderTargets } from "./reminder-consent.ts";
 import { reserveReminder, type ReminderAttempt } from "./delivery.ts";
 import { allPaid, nextPayRun, owedNow, payRound, payTiming, PAY_WHEN, type PayReminders } from "./pay-reminders.ts";
@@ -4471,21 +4471,16 @@ export function createApp(options: AppOptions) {
       if (step === "invoice") {
         const amountCents = cents(said("amount") || "0", "Amount");
         const sent = await service.invoice(docId, { owner: ctx.account!, amountCents, due: said("due") || undefined, note: said("note") || undefined }, head);
-        const mailed = await signedNotice(docId, doc.n, `Invoice ${sent.number ?? sent.i} for ${money(amountCents, doc.currency)}`, [
-          `sent you invoice ${sent.number ?? sent.i} for ${money(amountCents, doc.currency)} under "${doc.title}"${said("due") ? `, due ${said("due")}` : ""}.`,
-          said("note"),
-        ], { label: "Download invoice (PDF)", href: `${linkOf(docId)}/invoice/${sent.i}.pdf` });
+        const amount = amountWithCurrency(amountCents, doc.currency);
+        const mailed = await signedNotice(docId, doc.n, `Invoice ${sent.number ?? sent.i} for ${amount}`,
+          invoiceLetter(doc, linkOf(docId), sent, amount, said("due"), said("note")));
         did = options.links ? (mailed ? "invoiced-mailed" : "invoiced-unmailed") : "invoiced";
       } else if (step === "paid") {
         const amount = said("amount");
         const paid = await service.recordPayment(docId, i, { amountCents: amount ? cents(amount, "Amount") : undefined, note: said("note") || undefined }, head);
         const number = state.invoices.find(inv => inv.i === i)?.number ?? i;
-        const balance = paid.collectibleCents !== undefined
-          ? paid.collectibleCents ? `${money(paid.collectibleCents, doc.currency)} remains payable across the agreement at the revised price.` : "No further payment is due under the signed agreement."
-          : paid.owingCents ? `${money(paid.owingCents, doc.currency)} remains on this invoice.` : "It is paid in full.";
-        const mailed = await signedNotice(docId, doc.n, `Payment received on invoice ${number}`, [
-          `recorded a payment of ${money(paid.amountCents, doc.currency)} on invoice ${number} for “${doc.title}”. ${balance}`,
-        ], { label: "Download receipt (PDF)", href: `${linkOf(docId)}/receipt/${paid.p}.pdf` });
+        const mailed = await signedNotice(docId, doc.n, `Payment received on invoice ${number}`,
+          invoiceReceiptLetter(doc, linkOf(docId), number, paid));
         did = options.links && !mailed ? "paid-unmailed" : paid.collectibleCents === 0 ? "paid-limit" : paid.owingCents ? "part-paid" : "paid";
       } else {
         await service.voidInvoice(docId, i, said("note"), head);

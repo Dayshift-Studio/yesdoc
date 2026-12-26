@@ -1164,8 +1164,12 @@ test("payment emails follow the signed price cut even while the original invoice
   await pay("20");
   await checkBalance(3250, "$32.50 CAD");
   const partial = mailer.sent.at(-1)!;
-  assert.match(partial.text, /\$32\.50 remains payable across the agreement/);
-  assert.doesNotMatch(partial.text, /\$85\.00/);
+  assert.match(partial.text, /Agreement balance: \$32\.50 CAD/);
+  assert.match(partial.html!, /Agreement balance.*\$32\.50 CAD/s);
+  for (const body of [partial.text, partial.html!]) {
+    assert.doesNotMatch(body, /\$85\.00|Invoice balance/);
+    assert.equal(body.split("$32.50").length, 2);
+  }
   assert.match(partial.text, /\$20\.00/);
   assert.match(partial.html!, /\$32\.50/);
   assert.match(partial.html!, /\/receipt\/1\.pdf/);
@@ -1221,7 +1225,16 @@ test("after signing, the business invoices and records the payment, and the same
   step = await bill(`/business/d/${docId}/invoice`, { amount: "500", due: "2026-12-15", note: "Deposit for photography" });
   assert.match(step.headers.get("location")!, /did=invoiced-mailed/);
   assert.match(mailer.sent.at(-1)!.subject, /Invoice INV-000001 for \$500\.00/);
-  assert.match(mailer.sent.at(-1)!.text, new RegExp(`/d/${docId}`));
+  const issued = mailer.sent.at(-1)!;
+  assert.match(issued.subject, /\$500\.00 CAD/);
+  assert.match(issued.text, /Due: Dec 15, 2026/);
+  assert.equal(issued.html!.match(/<h1\b/g)?.length, 1);
+  for (const body of [issued.text, issued.html!]) {
+    for (const phrase of ["Invoice INV-000001", "$500.00 CAD", "Deposit for photography", "Dec 15, 2026", `/d/${docId}/invoice/1.pdf`]) {
+      assert.ok(body.includes(phrase), phrase);
+    }
+    assert.ok(body.indexOf("Download invoice (PDF)") < body.indexOf("Open the agreement"));
+  }
 
   // The client's link now shows the invoice, with its own sealed PDF. The signed agreement is untouched.
   page = await (await get(`/d/${docId}`)).text();
@@ -1245,9 +1258,19 @@ test("after signing, the business invoices and records the payment, and the same
   step = await bill(`/business/d/${docId}/invoice/1/paid`, { amount: "200", note: "E-transfer" });
   assert.match(step.headers.get("location")!, /did=part-paid/);
   assert.match(await (await get(`/d/${docId}`)).text(), /\$300\.00 still owing/);
+  const receiptMail = mailer.sent.at(-1)!;
+  assert.match(receiptMail.text, /Invoice balance: \$300\.00 CAD/);
+  assert.equal(receiptMail.html!.match(/<h1\b/g)?.length, 1);
+  for (const body of [receiptMail.text, receiptMail.html!]) {
+    for (const phrase of ["Payment receipt", "INV-000001", "$200.00 CAD", "$300.00 CAD", `/d/${docId}/receipt/1.pdf`]) {
+      assert.ok(body.includes(phrase), phrase);
+    }
+    assert.ok(!body.includes("E-transfer"));
+    assert.ok(body.indexOf("Download receipt (PDF)") < body.indexOf("Open the agreement"));
+  }
   step = await bill(`/business/d/${docId}/invoice/1/paid`, { amount: "" });
   assert.match(step.headers.get("location")!, /did=paid$/);
-  assert.match(mailer.sent.at(-1)!.text, /It is paid in full\./);
+  assert.match(mailer.sent.at(-1)!.text, /Invoice balance: Paid in full/);
 
   page = await (await get(`/d/${docId}`)).text();
   assert.match(page, /<span class="badge paid">Paid<\/span>/);

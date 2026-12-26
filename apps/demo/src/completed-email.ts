@@ -94,6 +94,38 @@ export function paymentLetter(doc: FrozenDoc, step: Obligation, payment: StepPay
   };
 }
 
+/** The original invoice keeps its face value. A later change may cap the
+ * balance for the agreement, even when the original invoice is still open. */
+export function invoiceReceiptLetter(doc: FrozenDoc, link: string, number: string | number, paid: {
+  p: number; amountCents: number; owingCents: number; collectibleCents?: number;
+}): Letter {
+  const amount = (cents: number) => amountWithCurrency(cents, doc.currency);
+  const balance = paid.collectibleCents !== undefined
+    ? { label: "Agreement balance", value: paid.collectibleCents ? amount(paid.collectibleCents) : "No further payment is due." }
+    : { label: "Invoice balance", value: paid.owingCents ? amount(paid.owingCents) : "Paid in full" };
+  return {
+    preview: oneLine(doc.title),
+    lead: [`${oneLine(doc.from.name)} recorded a payment of ${amount(paid.amountCents)}.`],
+    card: { kicker: "Payment receipt", title: oneLine(doc.title), rows: [{ label: "Invoice", value: String(number) }, balance] },
+    button: { label: "Download receipt (PDF)", href: `${link}/receipt/${paid.p}.pdf` },
+    after: [{ link: { label: "Open the agreement", href: link } }],
+  };
+}
+
+export function invoiceLetter(doc: FrozenDoc, link: string, sent: { i: number; number?: string }, amount: string, due: string, note: string): Letter {
+  return {
+    preview: oneLine(doc.title),
+    lead: [`${oneLine(doc.from.name)} sent you an invoice for ${amount}.`],
+    card: {
+      kicker: `Invoice ${sent.number ?? sent.i}`, title: oneLine(doc.title),
+      rows: due ? [{ label: "Due", value: dayOf(due) }] : [],
+    },
+    ...(note ? { sections: [{ title: "Note", intro: oneLine(note), items: [] }] } : {}),
+    button: { label: "Download invoice (PDF)", href: `${link}/invoice/${sent.i}.pdf` },
+    after: [{ link: { label: "Open the agreement", href: link } }],
+  };
+}
+
 /** What each side agreed to, from the signed version: the business's lines, the client's answers and ticks. */
 export function agreedBySide(frozen: FrozenDoc): { business: string[]; client: string[]; both: string[] } {
   const business: string[] = [];
