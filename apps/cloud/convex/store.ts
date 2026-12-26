@@ -1495,6 +1495,15 @@ export const deskPatch = mutation({
     guard(key);
     const found = await deskRow(ctx, email, kind, ref);
     if (!found) return false;
+    // Two connected assistants may read the same open question. Resolve
+    // competing answers here, in the transaction that writes the first one.
+    if (kind === "ask") {
+      const question = JSON.parse(found.body);
+      const { answer } = JSON.parse(body);
+      if (!answer?.text) return false;
+      if (question.answer) return question.answer.text === answer.text;
+      body = JSON.stringify({ ...question, answer });
+    }
     await ctx.db.patch(found._id, { body });
     return true;
   },

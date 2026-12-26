@@ -64,7 +64,7 @@ export interface AgentDesk {
   ask(ask: DeskAsk, cap: { since: string; most: number }): Promise<boolean>;
   /** This address's questions, oldest first: on one agreement, or all. */
   asks(email: string, docId?: string): Promise<DeskAsk[]>;
-  /** Answers one of this address's questions. False when there is no such question. */
+  /** Keep the first answer. Return true for an identical retry, false for a different or unknown one. */
   answer(email: string, id: string, answer: NonNullable<DeskAsk["answer"]>): Promise<boolean>;
   /** The agent checked the desk. */
   checked(email: string, by: string, at: string): Promise<void>;
@@ -102,7 +102,8 @@ export function memoryDesk(): AgentDesk {
     async answer(email, id, answer) {
       const one = asks.find((ask) => ask.email === email && ask.id === id);
       if (!one) return false;
-      one.answer = answer;
+      if (one.answer) return one.answer.text === answer.text;
+      one.answer = { ...answer };
       return true;
     },
     checked: async (email, by, at) => void seen.set(email, { by, at }),
@@ -132,10 +133,11 @@ export function sqliteDesk(db: DatabaseSync): AgentDesk {
     },
     asks: async (email, docId) => (rows(email, "ask") as DeskAsk[]).filter((one) => !docId || one.docId === docId),
     async answer(email, id, answer) {
+      const saved = db.prepare("UPDATE host_desk SET body = json_set(body, '$.answer', json(?)) WHERE email = ? AND kind = 'ask' AND ref = ? AND json_type(body, '$.answer') IS NULL")
+        .run(JSON.stringify(answer), email, id);
+      if (saved.changes) return true;
       const row = db.prepare("SELECT body FROM host_desk WHERE email = ? AND kind = 'ask' AND ref = ?").get(email, id);
-      if (!row) return false;
-      const ask = { ...(JSON.parse(String(row.body)) as DeskAsk), answer };
-      return db.prepare("UPDATE host_desk SET body = ? WHERE email = ? AND kind = 'ask' AND ref = ?").run(JSON.stringify(ask), email, id).changes > 0;
+      return !!row && (JSON.parse(String(row.body)) as DeskAsk).answer?.text === answer.text;
     },
     async checked(email, by, at) {
       db.prepare("INSERT INTO host_desk (email, kind, ref, at, body) VALUES (?, 'seen', '', ?, ?) ON CONFLICT (email, kind, ref) DO UPDATE SET at = excluded.at, body = excluded.body").run(email, at, JSON.stringify({ by, at }));
@@ -366,14 +368,14 @@ export function createDesk(options: DeskOptions) {
       const text = typeof args.answer === "string" ? unhide(args.answer).trim() : "";
       if (!text) return refused("Give the answer as plain text.");
       if (text.length > MAX_ANSWER) return refused(`Keep the answer under ${MAX_ANSWER} characters: one to three sentences.`);
-      const pending = (await store.asks(email)).find(one => one.id === id && !one.answer);
-      if (!pending) return refused("There is no open question with that id. Check the inbox again.");
-      const { doc, rev, state } = await service.doc(pending.docId);
-      if (!signerOf(doc, email) || state.withdrawn || !atRevision(pending, rev))
+      const question = (await store.asks(email)).find(one => one.id === id);
+      if (!question) return refused("There is no question with that id. Check the inbox again.");
+      const { doc, rev, state } = await service.doc(question.docId);
+      if (!signerOf(doc, email) || state.withdrawn || !atRevision(question, rev))
         return refused("That question no longer applies to the current agreement. Check the inbox again.");
       const by = nameOf(clientName ?? (await options.grants?.(account))?.[0]?.clientName);
       const done = await store.answer(email, id, { text, by, at: now().toISOString() });
-      if (!done) return refused("There is no question with that id for your person. Call inbox for the open ones.");
+      if (!done) return refused("That question already has an answer. Check the inbox before answering another.");
       await store.checked(email, by, now().toISOString());
       return said("Answered. It now shows beside that part on your person's page. Tell them in a line only if you are talking with them now.", { ok: true });
     }

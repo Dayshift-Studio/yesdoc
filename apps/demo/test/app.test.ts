@@ -3994,7 +3994,10 @@ test("the person's own agent works on what was sent to them, and answers in thei
   assert.equal(inbox.structuredContent.questions[0].question, "Can I change this later?");
 
   // The answer goes into private questions and the note stays beside its part.
-  assert.equal((await call("answer_question", { id: inbox.structuredContent.questions[0].id, answer: "Yes, until you sign." })).isError, undefined);
+  const reply = { id: inbox.structuredContent.questions[0].id, answer: "Yes, until you sign." };
+  assert.equal((await call("answer_question", reply)).isError, undefined);
+  assert.equal((await call("answer_question", reply)).isError, undefined); // Same answer after a lost response.
+  assert.equal((await call("answer_question", { id: inbox.structuredContent.questions[0].id, answer: "No, never." })).isError, true);
   assert.equal((await call("answer_question", { id: "nope", answer: "x" })).isError, true);
   const empty = await call("leave_notes", { link: shared, notes: [] });
   assert.ok(empty.structuredContent.view);

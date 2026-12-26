@@ -35,6 +35,15 @@ export async function holdsDesk(store: AgentDesk) {
   assert.equal(await store.answer("sam@x.test", "zz", { text: "no", at: "2026-12-01T10:05:00.000Z" }), false);
   assert.equal((await store.asks("sam@x.test", "doc1"))[0]!.answer?.text, "yes");
 
+  // Two connected assistants can pick up the same open question. The
+  // first answer stays put. A repeat after a lost response is harmless.
+  const answers = ["First", "Second"].map((text, i) => ({ text, at: "2026-12-01T10:06:0" + i + ".000Z" }));
+  const won = await Promise.all(answers.map(answer => store.answer("sam@x.test", "b", answer)));
+  assert.equal(won.filter(Boolean).length, 1);
+  const winner = answers[won.indexOf(true)]!;
+  assert.equal(await store.answer("sam@x.test", "b", { ...winner, by: "Another", at: "2026-12-01T10:08:00.000Z" }), true);
+  assert.deepEqual((await store.asks("sam@x.test", "doc2"))[0]!.answer, winner);
+
   assert.equal(await store.lastChecked("sam@x.test"), undefined);
   await store.checked("sam@x.test", "Claude", "2026-12-01T10:00:00.000Z");
   await store.checked("sam@x.test", "Claude", "2026-12-01T11:00:00.000Z");
