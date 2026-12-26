@@ -4034,6 +4034,32 @@ async function bothAgents(t: Parameters<typeof start>[0], renews: boolean) {
   return { ...ctx, id, press, as, sender: await agentOf("office@example.test"), client: await agentOf("sam@example.test"), stranger: await agentOf("other@example.test") };
 }
 
+test("signature and notice news stay with the signed version until a change is actually signed", async (t) => {
+  const { id, press, sender, service, lastCode, as } = await bothAgents(t, true);
+  const read = async () => (await sender("inbox")).structuredContent.sentByYourPerson[0];
+  await press("nobody", "Give notice");
+  const original = await read();
+  assert.equal(original.news[1].what, "Sam Rivera signed.");
+  const { doc } = await service.doc(id);
+  const revised = { ...doc, title: "New campaign", signers: [{ id: "other", name: "Kit Wells", email: "other@example.test" }] };
+  await service.proposeChange(id, revised, "New signer");
+  assert.deepEqual(await read(), original);
+  const notice = original.news[0];
+  assert.equal((await sender("list_documents")).structuredContent.documents[0].termNews.what, notice.what);
+  assert.equal((await sender("get_document", { documentId: id })).structuredContent.term.fromTheClient[0].what, notice.what);
+  assert.match(await (await as("office", "/business")).text(), /Sam Rivera gave notice/);
+  await service.withdrawChange(id);
+  assert.deepEqual(await read(), original);
+
+  const { rev } = await service.proposeChange(id, revised, "Confirmed replacement");
+  const { n } = await service.freeze(id, rev);
+  const { challengeId } = await service.requestCode(id, n, "other");
+  await service.sign(id, { challengeId, code: lastCode(), typedName: "Kit Wells", mark: JSON.parse(mark), agree: true });
+  const changed = await read();
+  assert.equal(changed.title, revised.title);
+  assert.deepEqual(changed.news.map((item: { what: string }) => item.what), ["Kit Wells signed the change."]);
+});
+
 test("a client's notice reaches the sender's own AI in the inbox, the list and the agreement, and nobody else's", async (t) => {
   const { id, press, as, sender, client, stranger, mailer, base, clock } = await bothAgents(t, true);
   const coming = async (who = sender) => (await who("coming_up", { days: 200 })).structuredContent.items.map((one: any) => [one.documentId, one.kind, one.date]);

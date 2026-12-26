@@ -2128,7 +2128,7 @@ export function createConnector(options: ConnectorOptions) {
           const priced = (terms?.frozen ?? doc).parts.some(part => part.kind === "lines");
           return {
             // Only the client's latest step on the term. get_document has the rest.
-            news: state.termEvents?.length && term ? termNews(term, "signer", doc.signers[0]!.name)[0] : undefined,
+            news: state.termEvents?.length && term && terms ? termNews(term, "signer", terms.frozen.signers[0]!.name)[0] : undefined,
             standing: options.standing?.(state, terms) ?? {},
             ...(priced ? {
               totalCents: terms ? terms.due?.agreedCents ?? terms.frozen.totalCents : previewDoc(doc).shown.totalCents,

@@ -288,19 +288,22 @@ export function createDesk(options: DeskOptions) {
       try {
         if (!(await options.sentBy(account, docId))) return;
         const { doc, state } = await service.doc(docId);
-        const term = (await service.signedTerms(state))?.due?.term;
+        // A proposal can change both the title and the signers. Only the frozen
+        // agreement can tell us who signed, gave notice or agreed to a change.
+        const { frozen, due } = await service.signedTerms(state) ?? {};
+        const term = due?.term;
         const who = (signer?: string) => doc.signers.find((one) => one.id === signer)?.name ?? doc.to.name;
         // Signing by the sender themselves is no news to them.
-        const others = doc.signers.filter((one) => normalEmail(one.email ?? "") !== email);
-        const signed = state.signed && others.length
-          ? [{ at: state.signed.at, what: `${doc.signers.length === 1 ? `${doc.signers[0]!.name} signed` : "Everyone signed"}${state.changes ? " the change" : ""}.`, waiting: false }] : [];
+        const others = frozen?.signers.some((one) => normalEmail(one.email ?? "") !== email);
+        const signed = state.signed && frozen && others
+          ? [{ at: state.signed.at, what: `${frozen.signers.length === 1 ? `${frozen.signers[0]!.name} signed` : "Everyone signed"}${frozen.change ? " the change" : ""}.`, waiting: false }] : [];
         const news = [
-          ...(term ? termNews(term, "signer", who(doc.signers[0]?.id)) : []),
+          ...(term && frozen ? termNews(term, "signer", frozen.signers[0]!.name) : []),
           ...state.asks.filter((ask) => !ask.answered).map((ask) => ({ at: ask.at, what: `${who(ask.signerId)} ${ask.signerId || ask.draft ? "asked for a change" : "asked a question"}.`, waiting: true, ask: ask.r })),
           ...signed,
         ].filter((one) => one.waiting || one.at >= since).sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
         if (!news.length) return;
-        return { documentId: docId, title: doc.title, ...(term ? { term: `${term.status} ${term.ends}` } : {}), page: `${publicUrl}/business/d/${docId}`, news };
+        return { documentId: docId, title: frozen?.title ?? doc.title, ...(term ? { term: `${term.status} ${term.ends}` } : {}), page: `${publicUrl}/business/d/${docId}`, news };
       } catch (problem) {
         if (!(problem instanceof YesdocError)) throw problem;
       }
