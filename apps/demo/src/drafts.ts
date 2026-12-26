@@ -7,6 +7,7 @@
 
 import type { DatabaseSync } from "node:sqlite";
 
+import { checkPayments, type StepPayment } from "@yesdoc/core";
 import { draftShape, type Answers, type Change, type Doc, type DraftInput } from "@yesdoc/schema";
 
 export type Draft = {
@@ -36,9 +37,18 @@ export type Draft = {
   chat?: { role: "person" | "assistant"; text: string; at: string }[];
 };
 
-/** A valid document can still omit a tax instruction from the sender. */
-export function reviewDraft(draft: Draft, defaults: { date: string; id?: string }) {
-  const shape = draftShape(draft.input, defaults);
+/** A valid document can still omit a tax instruction from the sender, or ask
+ * for payments its total doesn't cover. A change to a signed agreement is held
+ * against the money already on it, so without `payments` that waits until it
+ * is proposed. */
+export function reviewDraft(draft: Draft, defaults: { date: string; id?: string; payments?: readonly StepPayment[] }) {
+  const { payments, ...rest } = defaults;
+  const shape = draftShape(draft.input, rest);
+  // A part left off the page may be the lines the payments come from.
+  if (!shape.left.length && (payments || !draft.revises))
+    shape.problems.push(...checkPayments(shape.doc, payments).problems.map((p) => ({
+      ...p, at: p.at.replace(/^parts\[(\d+)\]/, (_, i: string) => shape.doc.parts[Number(i)]!.id),
+    })));
   if (draft.taxCheck) shape.problems.unshift({ at: "tax", problem: draft.taxCheck });
   return shape;
 }

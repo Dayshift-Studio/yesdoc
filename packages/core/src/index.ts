@@ -15,6 +15,7 @@ export * from "./model.ts";
 export * from "./obligations.ts";
 export * from "./term-actions.ts";
 export * from "./parts.ts";
+export { checkPayments } from "./payment-total.ts";
 export * from "./pdf.ts";
 export * from "./record.ts";
 export * from "./seal-key.ts";

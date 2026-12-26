@@ -237,3 +237,35 @@ test("concurrent review clicks leave just one waiting proposal, bound to the rev
   assert.equal(replies.find(reply => !reply.isError).structuredContent.proposalId, waiting[0]!.id);
   assert.equal(replies.find(reply => reply.isError).structuredContent.code, "stale_draft");
 });
+
+test("payments that don't match the total are refused before review and pointed out when they fall short", async () => {
+  const { tool, proposals } = setup();
+  const paying = (...percents: number[]): DocInput => ({ ...quote, parts: [
+    { kind: "lines", id: "work", items: [{ id: "job", text: "Job", qty: 1, unitCents: 10000 }] },
+    { kind: "schedule", id: "pay", steps: percents.map((percent, i) => ({ id: `p${i}`, text: `Payment ${i + 1}`, percent })) },
+  ] });
+  const over = paying(7000, 7000), under = paying(3000, 3000);
+  for (const name of ["validate_document", "check_document", "propose_document"]) {
+    const refused = await tool(name, { document: over });
+    assert.equal(refused.isError, true, name);
+    assert.match(refused.content[0].text, /parts\[1\]\.steps: The payments add up to 140% of the total/);
+  }
+  const { yesdoc: _version, parts: overParts, ...rest } = over;
+  const begun = (await tool("start_draft", { fields: rest, moves: overParts.map((part) => ({ op: "add_part", part })) })).structuredContent;
+  assert.equal(begun.ready, false);
+  assert.equal(begun.stillToSettle[0].at, "pay.steps");
+  assert.deepEqual(begun.leftOffThePage, [], "the schedule stays on the page to be fixed");
+  assert.equal((await tool("propose_document", { draftId: begun.draftId, rev: 1 })).isError, true);
+  assert.deepEqual(await proposals.waiting(5, owner), []);
+  // Fixing it, and leaving it short.
+  const short = await tool("edit_draft", { draftId: begun.draftId, rev: 1, moves: ["p0", "p1"].map((id) => ({ op: "set", id, fields: { percent: 3000 } })) });
+  assert.equal(short.structuredContent.ready, true);
+  assert.match(short.content[0].text, /Tell the sender[^]*\$60\.00 of the \$100\.00 total/);
+  for (const name of ["validate_document", "propose_document"]) {
+    const allowed = await tool(name, { document: under });
+    assert.ok(!allowed.isError, name);
+    assert.match(allowed.structuredContent.warnings[0].problem, /No payment covers the other \$40\.00/);
+    assert.match(allowed.content[0].text, /\$60\.00 of the \$100\.00 total/);
+  }
+  assert.equal((await tool("validate_document", { document: quote })).structuredContent.warnings, undefined);
+});

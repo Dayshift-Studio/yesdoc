@@ -25,7 +25,7 @@ export function additionalWork(doc: Doc, state: DocState, signed: FrozenDoc, fie
     throw new FormError("This agreement uses a custom line ID. Add the work in the full editor.");
   }
   lines.items.push({ id, text: description, qty: 1, unitCents: price });
-  const { frozen } = freezeDoc(checkDoc(next), answersOf(doc, signed), signed.n + 1, undefined, state.stepPayments);
+  const { frozen } = freezeDoc(checkDoc(next, state.stepPayments), answersOf(doc, signed), signed.n + 1, undefined, state.stepPayments);
   if (frozen.subtotalCents !== signed.subtotalCents + price) throw new FormError("The original choices need review. Use the full editor.");
   const credited = state.paidCents + state.stepPayments.reduce((sum, payment) =>
     sum + (payment.kind === "refund" ? -payment.amountCents : payment.amountCents), 0);

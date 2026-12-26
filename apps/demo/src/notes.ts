@@ -658,7 +658,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
         ? "This offer has expired. Update the deadline before sending it again."
         : "This offer has expired. Ask the sender for a new copy." } : {}),
       ...(state.withdrawn ? { closedState: "Withdrawn", closed: "This agreement was withdrawn. Nobody can sign it." } : {}),
-      ...(signed && completed ? { pdfUrl: completed.url, closed: `This agreement is signed.${next ? ` Next: ${next}` : ""}` } : {}),
+      ...(signed && completed ? { pdfUrl: completed.url, closed: `This agreement is signed.${next && frozen ? ` Next: ${nextSays(next, frozen.currency)}` : ""}` } : {}),
     });
   }
 

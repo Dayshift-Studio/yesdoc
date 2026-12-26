@@ -109,6 +109,7 @@ import { methodSays, obligations, PAYMENT_METHODS, stepRefundLimits, type Obliga
 import { answersOf, draftToDoc, freezeDoc, previewDoc, type FrozenDoc, type ShownDoc } from "./parts.ts";
 import { pdfLook } from "./brand.ts";
 import { receivedOnSteps } from "./payment-schedule.ts";
+import { checkPayments, paymentsFit } from "./payment-total.ts";
 import { allocatedTax, refundedTax, signedTax } from "./statement-tax.ts";
 import { addSignaturePage, checkMark, drawStatement, drawVersion, type Mark, type PlainReadFact, type StatementFacts } from "./pdf.ts";
 import { editFormPages, fillForm, FORM_BYTES, FORM_PAGES, formTextProblem, isPdf, mergeForms, placeKey, readForm, stampForm, type Decide, type ReadForm } from "./form.ts";
@@ -597,7 +598,7 @@ export class SigningService {
       } else if (state.lastRev !== 1) throw new YesdocError("revised", "Prepare a new request from the current agreement.");
     } else want = { ...wanted, id: docId };
     checkRequestScope(doc, want);
-    const checked = await this.checkedDraft(docId, want);
+    const checked = await this.checkedDraft(docId, want, false, state.stepPayments);
     const diff = changes(doc, checked);
     if (!diff.length) throw new YesdocError("unchanged", "That is the document as it already reads.");
     const kept: KeptRequest = { baseRev: state.rev, wanted: checked };
@@ -1205,6 +1206,7 @@ export class SigningService {
     let n = state.lastN + 1;
     while (await this.store.getVersion(docId, n)) n++;
     const { frozen, fingerprint: print } = picked(() => freezeDoc(doc, answers, n, change, state.stepPayments));
+    picked(() => paymentsFit(frozen, state.stepPayments));
     this.checkPaidSteps(state, frozen);
     // A form is signed on its own pages: bake any sender-filled text/checkmarks into the frozen version PDF.
     const pdf = frozen.form
@@ -1621,8 +1623,8 @@ export class SigningService {
     if (problems.length) throw new YesdocError("bad_draft", `${problems[0]!.at}: ${problems[0]!.problem}`, { problems });
   }
 
-  private async checkedDraft(docId: string, input: DocInput | DraftInput, onPaper = false): Promise<Doc> {
-    const doc = checkDoc(asDoc(input, docId));
+  private async checkedDraft(docId: string, input: DocInput | DraftInput, onPaper = false, payments: readonly StepPayment[] = []): Promise<Doc> {
+    const doc = checkDoc(asDoc(input, docId), payments);
     if (Boolean(doc.form?.signedOnPaper) !== onPaper)
       throw new YesdocError("bad_draft", onPaper ? "form.signedOnPaper: An in-person record is a form signed on paper." : "form.signedOnPaper: Only a business recording an in-person signing sets this. Leave it out.", { problems: [{ at: "form.signedOnPaper", problem: onPaper ? "Set it to true." : "Leave it out." }] });
     await this.checkForm(doc);
@@ -1630,7 +1632,7 @@ export class SigningService {
   }
 
   private async keepDraft(docId: string, input: DocInput | DraftInput, options: { onPaper?: boolean; revising?: DocState }): Promise<string> {
-    const doc = await this.checkedDraft(docId, input, options.onPaper);
+    const doc = await this.checkedDraft(docId, input, options.onPaper, options.revising?.stepPayments);
     if (options.revising) await this.checkChangeCurrency(options.revising, doc.currency);
     return this.store.putBlob(new TextEncoder().encode(canonical(doc)));
   }
@@ -2388,8 +2390,9 @@ function asDoc(input: DocInput | DraftInput, docId: string): Doc {
 
 /** Checks a document, so a bad one is refused when it is sent, not when the
  * signer taps Sign. The error says the first thing to fix and carries all of
- * them in `details.problems`. */
-export function checkDoc(doc: Doc): Doc {
+ * them in `details.problems`. A change to a signed document gives the
+ * `payments` already on its steps, which its payments are held against. */
+export function checkDoc(doc: Doc, payments: readonly StepPayment[] = []): Doc {
   const problems = check(doc);
   if (!problems.length && doc.form)
     doc.parts.forEach((part, i) => {
@@ -2407,6 +2410,7 @@ export function checkDoc(doc: Doc): Doc {
       const { shown } = previewDoc(doc);
       canonical(shown);
       if (shown.totalCents < 0) problems.push({ at: "parts", problem: `The lines come to ${money(shown.totalCents, doc.currency)}. An agreement can't start below zero. Check the credits and discounts.` });
+      else problems.push(...checkPayments(doc, payments).problems);
     } catch (error) {
       problems.push({ at: "parts", problem: (error as Error).message });
     }
