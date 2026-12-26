@@ -12,6 +12,16 @@ export const CARD_CAPABILITIES = `{ availableDisplayModes: ["inline", "fullscree
 /** Needs `post`, `request` and `size`, which each card defines. */
 export const HOST_SCRIPT = String.raw`
   var host = { mode: "inline", modes: [], changed: null };
+  // Hosts can replay the same JSON with the object keys in another order.
+  // Keep array order, including the actual order of clauses and signers.
+  function contentKey(value) {
+    return JSON.stringify(value, function (_, part) {
+      if (!part || typeof part !== "object" || Array.isArray(part)) return part;
+      var ordered = Object.create(null);
+      Object.keys(part).sort().forEach(function (key) { ordered[key] = part[key]; });
+      return ordered;
+    });
+  }
   // The theme, the room left by the host's own controls, and whether the card is beside the chat.
   function context(ctx) {
     if (!ctx || typeof ctx !== "object") return;

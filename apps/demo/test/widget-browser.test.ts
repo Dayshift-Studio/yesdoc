@@ -805,6 +805,15 @@ test("a direct upload stays compact through blocked PDF requests, retry and repl
   await app.getByLabel("PDF page").selectOption({ label: "11 / 11" });
   await app.locator(".viewer canvas").waitFor();
   assert.equal(await app.locator("canvas").count(), 1);
+  const book = app.getByLabel("PDF page");
+  const selected = await book.inputValue();
+  await book.evaluate((_: Element, data: any) => {
+    data.preview.form = Object.fromEntries(Object.entries(data.preview.form).reverse());
+    (window as any).openai.toolOutput = data;
+    window.dispatchEvent(new Event("openai:set_globals"));
+  }, raw.structuredContent);
+  assert.equal(await book.isVisible(), true);
+  assert.equal(await book.inputValue(), selected);
   await button("Done").click();
   assert.ok(await height() <= 100);
   const old = structuredClone(raw);

@@ -1843,8 +1843,8 @@ const SCRIPT = `
     // A host may deliver the original tool result on resize or focus, long
     // after a choice changed the total. Compare it with the last delivery,
     // not just the current preview. A late pass can enable the current view.
-    var incoming = JSON.stringify(next);
-    if (same && (incoming === lastDelivery || incoming === JSON.stringify(view))) {
+    var incoming = contentKey(next);
+    if (same && (incoming === lastDelivery || incoming === contentKey(view))) {
       var had = pass;
       keep(params._meta);
       if (!had && here() && !pendingAnswers) draw(view);

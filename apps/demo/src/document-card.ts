@@ -309,7 +309,7 @@ export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
 
   var snapshot;
   function documentCard(p, meta) {
-    var key = JSON.stringify(p);
+    var key = contentKey(p);
     var given = meta && meta["yesdoc/send"];
     var fresh = given && p.reviewUrl && p.reviewUrl.endsWith("/" + given.proposalId) &&
       Array.isArray(given.to) && Array.isArray(given.cc) && given.pass && (!sending || sending.proposalId !== given.proposalId);

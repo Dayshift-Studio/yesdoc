@@ -99,6 +99,9 @@ async function draw(t: TestContext, { rpc, call }: Awaited<ReturnType<typeof set
       post(message);
     });
     w.deliver = (data = result) => deliver({ method: "ui/notifications/tool-result", params: data });
+    // A host can round-trip through another JSON encoder when restoring a chat.
+    w.replay = () => w.deliver(JSON.parse(JSON.stringify(result, (_key, value) =>
+      value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).reverse()) : value)));
     window.addEventListener("message", async ({ data: m }) => {
       if (m.method === "ui/initialize") post({ id: m.id, result: { hostContext: { displayMode: "inline", availableDisplayModes: ["inline", "fullscreen"] }, hostCapabilities: { message: { text: {} }, updateModelContext: { text: {} } } } });
       else if (m.method === "ui/notifications/initialized") w.deliver();
@@ -143,6 +146,8 @@ test("a person sends an agreement from the card, and pressing again never sends 
   if (!card) return;
   await card.button("Review and send").click();
   await card.app.getByText("sam@example.test").waitFor();
+  await card.page.evaluate(() => (window as any).replay());
+  assert.equal(await card.button("Send to Sam Okafor").isVisible(), true);
   assert.equal(kit.mailer.sent.length, 0);
   // The answer is lost after the email went: the card checks instead of sending again.
   card.host.override = async (name, args) => {
@@ -458,6 +463,7 @@ test("a replay of the hosted review never resets a choice or an open change draf
   const field = c.app.locator("textarea");
   await field.fill("Can we move the session?");
   await c.page.evaluate(() => (window as any).deliver());
+  await c.page.evaluate(() => (window as any).replay());
   assert.equal(await c.album.isChecked(), true);
   assert.equal(await field.inputValue(), "Can we move the session?");
   assert.ok(await field.evaluate((el: HTMLElement) => document.activeElement === el));
@@ -614,6 +620,7 @@ test("an empty desk can refresh, stays current on host replay and reports one in
   const item = card.app.locator(".desk-row").filter({ hasText: "New agreement" });
   await item.waitFor();
   await card.page.evaluate(() => (window as any).deliver());
+  await card.page.evaluate(() => (window as any).replay());
   await card.page.waitForTimeout(100);
   assert.equal(await item.isVisible(), true);
   card.host.override = () => ({ isError: true });

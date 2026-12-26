@@ -302,7 +302,7 @@ const SCRIPT = String.raw`
       var out = reply && !reply.error && reply.result;
       var next = out && !out.isError && cardOf(out._meta);
       busy = false;
-      if (next && next.kind === "list" && JSON.stringify(next.again) === JSON.stringify(source.again)) {
+      if (next && next.kind === "list" && contentKey(next.again) === contentKey(source.again)) {
         note = ""; card = next; reminded = {};
       } else note = "Couldn’t refresh. Last view shown.";
       paint("refresh");
@@ -421,8 +421,8 @@ const SCRIPT = String.raw`
     root.removeAttribute("aria-busy");
     if (next) {
       // Hosts deliver the same result again on layout changes. Keep the tab and the press in progress.
-      var key = JSON.stringify(next);
-      if (key === delivered || (card && JSON.stringify(card) === key)) return;
+      var key = contentKey(next);
+      if (key === delivered || (card && contentKey(card) === key)) return;
       // A replay of the initial result must not undo an in-card refresh.
       delivered = key;
       card = next;

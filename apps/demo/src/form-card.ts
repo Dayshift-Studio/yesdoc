@@ -265,7 +265,7 @@ export const FORM_CARD_SCRIPT = String.raw`
       if (busy || sent || uncertain || state.saving) return true;
       // Hosts replay tool results during layout and theme updates. Keep the
       // selected page, zoom and collapsed state of an unchanged saved PDF.
-      if (!delivery && next && !next.proposalId && JSON.stringify(next) === JSON.stringify(f)) return true;
+      if (!delivery && next && !next.proposalId && contentKey(next) === contentKey(f)) return true;
       if (next && f.proposalId && next.proposalId === f.proposalId) {
         if (!pass && metadata && metadata["yesdoc/formPass"]) {
           pass = metadata["yesdoc/formPass"];
