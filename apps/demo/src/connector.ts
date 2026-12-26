@@ -1623,8 +1623,10 @@ export function createConnector(options: ConnectorOptions) {
 
         // The pages' words, so the assistant can say what the form agrees to. Long forms are cut, never the spots.
         let room = 60_000;
+        const incomplete: number[] = [];
         const pages = read.pages.map((page) => {
           const text = page.text.slice(0, Math.max(room, 0));
+          if (!text.trim() || text.length < page.text.length) incomplete.push(page.page);
           room -= text.length;
           return { page: page.page, width: page.width, height: page.height, text: text.length < page.text.length ? `${text}\n[cut: the form is longer than this tool shows]` : text };
         });
@@ -1641,8 +1643,8 @@ export function createConnector(options: ConnectorOptions) {
                 : "For future uses, save generic roles and positions with edit_template and layout. Leave out client details."] : []),
             "Ask the person who signs (name and email for each), if they have not said.",
             ...(saved?.layout ? [] : ["Call propose_document with `form` inside `document`: { pdf, name, places }. Each place is { signer, kind, page, x, y, w, h }, copied from a spot. Every signer needs at least one `signature` place. Give each signer's initials spots on every page if the form asks for initials."]),
-            "Spots with a `field` are the form's own fillable fields, named by whoever made the form: the surest places. Spots without one were found from printed lines and labels: check their labels.",
-            "Spots marked `suggested` are not printed on the form: use them only when the form has nowhere else for initials.",
+            ...(saved?.layout ? [] : ["Detection can miss fields. Check each signer’s places against the PDF. A `field` comes from the form. A `suggested` spot is only a fallback for missing initials."]),
+            ...(incomplete.length ? [`Missing or partial text on ${incomplete.length === 1 ? "page" : "pages"} ${incomplete.join(", ")}. Check the PDF or ask the sender about unclear terms or positions. Never guess.`] : []),
             "Parts say in plain words what the form agrees to: price, dates, conditions and what happens next, with a schedule part for deadlines. Only heading, text, notice and schedule parts. Quote numbers exactly as the form has them.",
           ],
         };
@@ -1650,7 +1652,7 @@ export function createConnector(options: ConnectorOptions) {
         const preview: Preview = {
           title: template?.name ?? "Uploaded form",
           from: "",
-          sub: `${read.pages.length} ${read.pages.length === 1 ? "page" : "pages"} · ${found.length} ${found.length === 1 ? "place" : "places"} found to sign, initial or date`,
+          sub: `${read.pages.length} ${read.pages.length === 1 ? "page" : "pages"} · ${found.length} ${found.length === 1 ? "field" : "fields"} detected`,
           blocks: [],
           footer: template ? "Saved form · No invitations sent" : "",
           form: {
@@ -1666,7 +1668,7 @@ export function createConnector(options: ConnectorOptions) {
             saved?.layout
               ? `Use the saved layout with ${saved.layout.places.length} fields. Ask only for missing details for this copy.`
               : found.length
-              ? `Places to sign, initial or date found on it:\n${found.map((spot) => `- ${spot.id}: page ${spot.page}, ${spot.kind}, "${spot.label}"${spot.field ? ` (fillable field ${spot.field})` : ""}`).join("\n")}`
+              ? `Detected fields:\n${found.map((spot) => `- ${spot.id}: page ${spot.page}, ${spot.kind}, "${spot.label}"${spot.field ? ` (fillable field ${spot.field})` : ""}`).join("\n")}`
               : "No printed places to sign were found (it may be a scan). Ask the person where each signer signs, and give places by page and position.",
             "",
             ...body.next,

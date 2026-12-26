@@ -3053,6 +3053,22 @@ test("a form uploads from whichever of the site's addresses the page was opened 
   assert.equal(away.status, 403);
 });
 
+test("an upload with some detected fields still flags a page with no readable text", async (t) => {
+  const { sampleForm } = await import("../../../packages/core/test/form-fixture.ts");
+  const { PDFDocument } = await import("pdf-lib");
+  const file = await PDFDocument.load(await sampleForm());
+  const scan = file.addPage();
+  scan.drawRectangle({ x: 12, y: 160, width: 200, height: 30 });
+  const { base, service } = await start(t);
+  const { pdf } = await service.upload(await file.save());
+  const up = await senderTool(base)("upload_form", { pdf });
+  assert.ok(up.structuredContent.spots.some((s: { kind: string }) => s.kind === "signature"));
+  const guidance = up.structuredContent.next.join("\n");
+  assert.match(guidance, /Detection can miss fields/);
+  assert.ok(guidance.includes(`Missing or partial text on page ${file.getPageCount()}.`));
+  assert.ok(up.content[0].text.includes("Never guess."));
+});
+
 test("a realtor's form: the assistant uploads the PDF from the chat, proposes who signs where, and the sellers sign on its own pages", async (t) => {
   const { sampleForm } = await import("../../../packages/core/test/form-fixture.ts");
   const original = await sampleForm();
