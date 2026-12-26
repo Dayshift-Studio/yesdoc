@@ -5347,7 +5347,7 @@ test("signed term notice requires the signer's code, updates the reader card and
 });
 
 test("signed term renewal and early end require the other side, an old action never approves a new request", async t => {
-  const { service, id, review, read, post, lastCode, clock, mailer, base } = await termFixture(t, false);
+  const { service, id, review, read, post, lastCode, clock, mailer, base, get, path } = await termFixture(t, false);
   const propose = await review("Request renewal", "business");
   const fromChat = await fetch(base + "/mcp", { method: "POST", headers: { "Content-Type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_document", arguments: { documentId: id } } }) });
@@ -5361,6 +5361,11 @@ test("signed term renewal and early end require the other side, an old action ne
   const pending = (await service.obligations(id))!.term!;
   assert.equal(pending.ends, "2027-05-31");
   assert.deepEqual(pending.offers.sender.map(o => o.action), ["withdraw"]);
+  const incoming = (await read()).view.receipt.term;
+  assert.equal(incoming.pending, "Renew through 2027-11-30");
+  assert.equal(incoming.yourTurn, true);
+  assert.match(await (await get(path, "business")).text(), /You asked to renew through Nov 30, 2027/);
+  assert.match(await (await get("/d/" + id)).text(), /The sender asked to renew through Nov 30, 2027/);
   const stale = await review("Approve renewal");
   assert.equal((await (await review("Withdraw request", "business")).submit()).status, 303);
   assert.equal((await stale.submit()).status, 409);
@@ -5375,8 +5380,13 @@ test("signed term renewal and early end require the other side, an old action ne
   await verify("Approve renewal");
   assert.equal((await read()).agreement.term.ends, "2027-11-30");
   await verify("Request early end");
+  const outgoing = (await read()).view.receipt.term;
+  assert.equal(outgoing.pending, "End on approval");
+  assert.equal(outgoing.yourTurn, false);
   assert.equal((await read()).agreement.term.ends, "2027-11-30");
   assert.equal((await (await review("Approve early end", "business")).submit()).status, 303);
+  const ended = await (await get("/d/" + id)).text();
+  assert.doesNotMatch(ended, /Ends<small>Due today/);
   clock.t += 86400000;
   assert.equal((await read()).agreement.term.status, "Ended");
 });
@@ -5398,7 +5408,7 @@ test("the last day to give notice runs to midnight where the business is", async
   const form = await (await notice.submit()).text();
   await notice.submit({ challenge: /name="challenge" value="([^"]+)"/.exec(form)![1]!, code: lastCode() });
   assert.deepEqual([(await term()).status, (await term()).ends], ["Ends", "2027-05-31"]);
-  assert.match(await (await get("/d/" + id, "anyone")).text(), /May 1, 2027 · Signer/);
+  assert.match(await (await get("/d/" + id, "anyone")).text(), /May 1, 2027 · The signer gave notice\. The agreement ends May 31, 2027\./);
 });
 
 test("notice after midnight where the business is stops the next cycle", async t => {
@@ -5442,7 +5452,8 @@ test("a sender and a signer each review the latest balance before confirming a r
   assert.equal(mailer.sent.length, count);
   assert.equal((await service.obligations(id))?.term?.pending, undefined);
   const fresh = await review("Request renewal", "business");
-  assert.match(fresh.form, /\$9,817\.50/);
+  assert.match(fresh.form, /\$9,817\.50 CAD/);
+  assert.doesNotMatch(fresh.form, /Confirm · Request renewal/);
   assert.equal((await fresh.submit()).status, 303);
 
   const verify = async () => {
@@ -5484,7 +5495,7 @@ test("a retainer rolls to month to month: the next payment appears, can be invoi
   assert.deepEqual([now.agreement.term.noticeBy, now.agreement.term.noticeEnds], ["2027-05-31", "2027-06-30"]);
   assert.match(await text(path, "business"), /\$6,247\.50 agreed to date\. \$5,355\.00 was signed\..*Social media, June 2027/);
   // June is already agreed, so ending early today is what takes it off.
-  assert.match((await review("Request early end")).form, /<dt>No longer due<\/dt><dd>Social media, June 2027, \$892\.50<\/dd>/);
+  assert.match((await review("Request early end")).form, /<dt>No longer due<\/dt><dd>\$892\.50 CAD<span>Social media, June 2027<\/span><\/dd>/);
   await service.invoice(id, { amountCents: 89250 });
 
   const notice = await review("Give notice");
@@ -5523,8 +5534,8 @@ test("the page to end early says what stops, and what was owed before that day s
   await service.payStep(id, "monthly.1", { amountCents: 89250, method: "e-transfer", paidOn: "2026-12-01" });
   clock.t = Date.parse("2027-02-10T18:00:00Z");
   const ask = await review("Request early end", "business");
-  assert.match(ask.form, /<dt>No longer due<\/dt><dd>Social media, March 2027, \$892\.50; Social media, April 2027, \$892\.50; Social media, May 2027, \$892\.50<\/dd>/);
-  assert.match(ask.form, /<dt>Left to pay if agreed today<\/dt><dd>\$1,785\.00<\/dd>/);
+  assert.match(ask.form, /<dt>No longer due<\/dt><dd>\$2,677\.50 CAD<span>Social media, March 2027 · \$892\.50<\/span><span>Social media, April 2027 · \$892\.50<\/span><span>Social media, May 2027 · \$892\.50<\/span><\/dd>/);
+  assert.match(ask.form, /<dt>Left to pay if agreed today<\/dt><dd>\$1,785\.00 CAD<\/dd>/);
   assert.equal((await ask.submit()).status, 303);
   assert.equal((await service.obligations(id))!.agreedCents, 535500, "a request changes nothing");
   const approve = await review("Approve early end");
@@ -5551,7 +5562,7 @@ test("renewing a fixed term shows the months it adds before either side confirms
   clock.t = Date.parse("2027-05-10T18:00:00Z");
   await signIn();
   const ask = await review("Request renewal", "business");
-  assert.match(ask.form, /<dt>Adds<\/dt><dd>6 payments, \$5,355\.00 in all, from Social media, June 2027 to Social media, November 2027<\/dd>/);
+  assert.match(ask.form, /<dt>Adds<\/dt><dd>\$5,355\.00 CAD<span>6 payments · Jun 1, 2027 to Nov 1, 2027<\/span><\/dd>/);
   await ask.submit();
   assert.equal((await service.obligations(id))!.agreedCents, 535500);
 });

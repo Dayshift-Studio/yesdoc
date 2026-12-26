@@ -612,7 +612,10 @@ export function createReaderNotes(options: ReaderNotesOptions) {
         ...(due.term.timeZone ? { zone: zoneSays(due.term.timeZone) } : {}),
         passed: !!due.term.noticeBy && due.term.noticeBy < due.term.today,
         notice: due.term.history.filter(event => event.action === "notice").map(event => dayIn(event.at, due.term!.timeZone ?? "UTC")).at(-1),
-        pending: due.term.pending?.summary,
+        ...(due.term.pending ? {
+          pending: due.term.pending.intent === "renew" ? `Renew through ${due.term.pending.ends}` : "End on approval",
+          yourTurn: due.term.pending.side !== (side === "sender" ? "sender" : "signer"),
+        } : {}),
         actions: termReviews(docId, signed.n, due.term, side === "sender" ? "sender" : "signer")
           .map(({ label, path }) => ({ label, url: publicUrl + path })),
       } } : {}),

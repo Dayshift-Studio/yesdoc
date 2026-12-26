@@ -42,7 +42,7 @@ export type AgreementView = {
     date: string; currency: string; paid?: string; total?: string; progress?: number; next?: string;
     balance?: { label: string; amount: string };
     payment?: { label?: string; amount: string; date: string; status: string };
-    term?: { ends: string; status: string; noticeBy?: string; noticeEnds?: string; zone?: string; passed: boolean; notice?: string; pending?: string;
+    term?: { ends: string; status: string; noticeBy?: string; noticeEnds?: string; zone?: string; passed: boolean; notice?: string; pending?: string; yourTurn?: boolean;
       actions: { label: string; url: string }[] };
   };
   /** Set when the sender lets the reader's own assistant sign, within a permission they signed. */
@@ -1486,7 +1486,7 @@ const SCRIPT = `
         (term.noticeEnds && !term.passed ? " to end " + calendarDay(term.noticeEnds) : ""));
       if (term.notice) row("Notice given", calendarDay(term.notice));
       row(term.status === "Renews" ? "Auto-renews after" : term.status, calendarDay(term.ends));
-      if (term.pending) row("Awaiting approval", term.pending);
+      if (term.pending) row(term.yourTurn ? "For your approval" : "Awaiting approval", inWords(term.pending));
     }
     panel.appendChild(facts);
     if (term && term.actions.length) {

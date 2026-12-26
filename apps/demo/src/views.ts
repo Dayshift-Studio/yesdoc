@@ -5,7 +5,7 @@ import { schedulePanel } from "./schedule-view.ts";
 // the handlers in app.ts hand it.
 
 import { unitWord } from "@yesdoc/schema";
-import { rateSays, dayIn, termReviews, zoneSays, billingLimits, stepRefundLimits, pendingSignerAsk, byWords, maskEmail, methodSays, money, paidSays, settledStatus, placeKey, readyToSign, sameSignerName, stillToSign, type RecordActor, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Mark, type Obligation, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
+import { rateSays, dayIn, termReviews, termSaid, zoneSays, billingLimits, stepRefundLimits, pendingSignerAsk, byWords, maskEmail, methodSays, money, paidSays, settledStatus, placeKey, readyToSign, sameSignerName, stillToSign, type RecordActor, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Mark, type Obligation, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
 
 import { SAMPLE_PDF_SHA256, SAMPLE_PDF_URL } from "./sample-proof.ts";
 import { sealFingerprints, type SealCertificates } from "./legal.ts";
@@ -118,10 +118,13 @@ function checkoutPanel(id: string, offer: CheckoutView, currency: string, busine
 }
 
 function termControls(id: string, version: number, term: NonNullable<Obligations["term"]>, side: "sender" | "signer"): Html {
-  return html`${term.pending ? html`<p>${term.pending.side === "sender" ? "Sender" : "Signer"} requested ${term.pending.intent === "renew" ? `renewal through ${term.pending.ends}` : "an early end"}. Waiting for approval.</p>` : ""}
+  const describe = (event: (typeof term.history)[number]) =>
+    termSaid(event, event.side === "signer" ? "The signer" : side === "sender" ? "You" : "The sender")
+      .replace(/\b\d{4}-\d\d-\d\d\b/g, longDate);
+  return html`${term.pending ? html`<p>${describe(term.pending)}${term.pending.side === side ? " Awaiting approval." : ""}</p>` : ""}
       <div class="actions">${termReviews(id, version, term, side).map(option =>
         html`<a class="button quiet" href="${option.path}">${option.label}</a>`)}</div>
-      ${term.history.length ? html`<details><summary>Term history</summary>${term.history.map(event => html`<p>${longDate(dayIn(event.at, term.timeZone ?? "UTC"))} · ${event.side === "sender" ? "Sender" : "Signer"} confirmed “${event.summary}”</p>`)}</details>` : ""}`;
+      ${term.history.length ? html`<details><summary>Term history</summary>${term.history.map(event => html`<p>${longDate(dayIn(event.at, term.timeZone ?? "UTC"))} · ${describe(event)}</p>`)}</details>` : ""}`;
 }
 
 export function obligationsList(state: DocState, due: Obligations | undefined, currency: string, options: { business?: boolean; summarized?: boolean; canInvoiceCents?: number; signedTotal?: number; from?: string; checkout?: CheckoutView } = {}): Html {
@@ -386,8 +389,12 @@ export function termEffect(before: Obligations | undefined, after: Obligations |
   if (!before || !after || !pays(after).length || action.action === "withdraw" || action.action === "decline") return html``;
   const was = new Map(pays(before).map((step) => [step.id, step.status]));
   const list = (steps: Obligation[]) => {
-    const total = money(steps.reduce((sum, step) => sum + (step.cents ?? 0), 0), currency);
-    return steps.length > 3 ? `${steps.length} payments, ${total} in all, from ${steps[0]!.text} to ${steps.at(-1)!.text}` : steps.map((step) => `${step.text}, ${money(step.cents!, currency)}`).join("; ");
+    const total = amountWithCurrency(steps.reduce((sum, step) => sum + (step.cents ?? 0), 0), currency);
+    const label = (step: Obligation) => step.date ? longDate(step.date) : step.text;
+    const details = steps.length > 3
+      ? [`${steps.length} payments · ${label(steps[0]!)} to ${label(steps.at(-1)!)}`]
+      : steps.map(step => steps.length === 1 ? step.text : `${step.text} · ${money(step.cents!, currency)}`);
+    return html`${total}${details.map(line => html`<span>${line}</span>`)}`;
   };
   // A month nobody has paid that no longer begins isn't listed after an end, so it is found from before.
   const now = new Map(pays(after).map((step) => [step.id, step.status]));
@@ -399,8 +406,8 @@ export function termEffect(before: Obligations | undefined, after: Obligations |
   return html`<dl class="facts">
     ${stops.length ? html`<dt>No longer due</dt><dd>${list(stops)}</dd>` : ""}
     ${adds.length ? html`<dt>Adds</dt><dd>${list(adds)}</dd>` : ""}
-    <dt>${asked ? "Left to pay if agreed today" : "Left to pay"}</dt><dd>${left ? money(left, currency) : "Nothing"}</dd>
-    ${after.owedBackCents ? html`<dt>Owed back to the client</dt><dd>${money(after.owedBackCents, currency)}</dd>` : ""}
+    <dt>${asked ? "Left to pay if agreed today" : "Left to pay"}</dt><dd>${left ? amountWithCurrency(left, currency) : "Nothing"}</dd>
+    ${after.owedBackCents ? html`<dt>Owed back to the client</dt><dd>${amountWithCurrency(after.owedBackCents, currency)}</dd>` : ""}
   </dl>${stops.length ? html`<p class="hint">To settle on a different amount, propose a change to the agreement first.</p>` : ""}
   ${action.intent === "renew" && !adds.length ? html`<p class="hint">The agreement lists its payments one by one, so renewing adds none. To add them, propose a change.</p>` : ""}`;
 }
@@ -418,7 +425,8 @@ function signedNext(due: Obligations | undefined, currency: string): Html {
     const paid = prices.length && prices.every(item => item.status === "paid" && !item.heldCents);
     return html`<div class="signed-next complete">${paid ? "Paid in full" : "Schedule complete"}</div>`;
   }
-  const timing = step.status === "today" ? "Due today"
+  const timing = step.part === due.term?.id && step.date ? longDate(step.date)
+    : step.status === "today" ? "Due today"
     : step.date ? `${step.status === "overdue" ? "Overdue since" : "Due"} ${longDate(step.date)}`
     : step.due || "No date set";
   const left = step.leftCents;

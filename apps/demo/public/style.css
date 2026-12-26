@@ -89,7 +89,7 @@ body.entry { --ink: #1e1f1b; --soft: #555650; --line: #deded5; background: #fff;
 .entry .top { width: min(89%, 77rem); min-height: clamp(4.8rem, 11svh, 6.75rem); padding: 0; border: 0; }
 .entry .top .brand { font: 800 clamp(1.75rem, 3vw, 2rem)/1 var(--wordmark); letter-spacing: -.065em; color: var(--ink); }
 /* On unbranded links the sender stays in the letterhead. Keep secondary prices legible. */
-body.reader, body.biz .preview { --faint: #686c77; }
+body.reader, body.biz .preview, body.biz .item.left-off { --faint: #686c77; }
 .reader .top .brand { font-size: 1.35rem; letter-spacing: -.06em; color: var(--ink); }
 .entry .top .brand::after, .reader .top .brand::after, .studio-top .brand::after { width: .21em; height: .21em; margin-left: .015em; background: #f5c31b; box-shadow: none; }
 .entry .top nav a { display: block; padding: .65rem 0; color: var(--ink); font-size: .98rem; font-weight: 600; }
@@ -1546,7 +1546,16 @@ details.assistant.fallback[open] > summary { margin-bottom: .6rem; }
 .signed-retainer .doc-state::before { background: #228459; }
 .signed-retainer .completion { margin: 0 0 1.65rem; }
 .signed-retainer .completion .button { padding: .7rem 1rem; font-size: .88rem; }
+.term-review { max-width: 38rem; margin-inline: auto; overflow-wrap: anywhere; }
 .term-review .actions { margin-top: 1rem; }
+.term-review dl.facts { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: .85rem 1rem; border-block: 1px solid var(--line); padding-block: 1rem; }
+.term-review .facts dd { font-weight: 650; font-variant-numeric: tabular-nums; }
+.term-review .facts dd span { display: block; color: var(--soft); font-size: .92em; font-weight: 400; }
+@media (max-width: 32rem) {
+  .term-review dl.facts { grid-template-columns: minmax(0, 1fr); gap: .1rem; }
+  .term-review .facts dt { font-size: .9rem; }
+  .term-review .facts dd + dt { margin-top: .65rem; }
+}
 .retainer-summary { scroll-margin-top: 1.2rem; margin: 1.5rem 0 .8rem; font: .95rem/1.45 var(--sans); }
 .paid-total { font-size: .94rem; color: var(--soft); font-variant-numeric: tabular-nums; }
 .paid-total span { display: block; margin-bottom: .25rem; font-weight: 500; }

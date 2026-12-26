@@ -2316,18 +2316,20 @@ export function createApp(options: AppOptions) {
     // to the exact offer and money shown, then compare the live head on commit.
     const head = hashOf(JSON.stringify([state.signed.fingerprint, token, effect.text]));
     const fields = { term: token, summary: option.summary, head };
-    const confirm = option.action === "notice" ? "Confirm notice" : `Confirm · ${option.label}`;
+    const confirm = option.action === "notice" ? "Confirm notice" : option.label;
+    const summary = option.action === "notice" && term.status === "Renews"
+      ? `If you confirm, this agreement will end on ${views.longDate(option.ends)} and won’t renew.`
+      : option.action === "renew"
+        ? `If approved, the same terms continue through ${views.longDate(option.ends)}.`
+        : option.summary.replace(/\b\d{4}-\d\d-\d\d\b/g, views.longDate);
     const render = (verify?: CodePrompt, stale = false) =>
       show(ctx, stale ? 409 : verify?.error ? 400 : 200, { title: option.label, side: business ? "business" : "signer",
-        body: html`<section class="card term-review"><p>${doc.from.name} · ${doc.title}</p><h1>${option.label}</h1>
+        body: html`<section class="card term-review"><p class="hint">${business ? signer.name : doc.from.name} · ${doc.title}</p><h1>${option.label}</h1>
           ${stale ? html`<p class="notice error" role="alert">Nothing confirmed. Review the updated amounts before continuing.</p>` : ""}
-          <p>${business ? doc.from.name : signer.name}${term.timeZone ? ` · Days are counted in ${zoneSays(term.timeZone)}` : ""}</p>
-          <p><strong>${option.action === "notice" && term.status === "Renews"
-            ? `If you confirm, this agreement will end on ${views.longDate(option.ends)} and won’t renew.`
-            : option.summary.replace(/\b\d{4}-\d\d-\d\d\b/g, views.longDate)}</strong></p>
+          <p class="hint">As ${business ? doc.from.name : signer.name}${term.timeZone ? ` · ${zoneSays(term.timeZone)}` : ""}</p>
+          <p><strong>${summary}</strong></p>
           ${effect}
-          <p>Both sides will see this once you confirm. The signed PDF stays the same.</p>
-          <p class="hint">We’ll try to email the other party. Check your agreement for any other notice requirements.</p>
+          <p class="hint">Both sides will see this on the agreement. The signed PDF stays the same.${options.links && !options.demo ? " We’ll also try to notify the other party by email." : ""}${option.action === "notice" ? " Check your agreement for any other notice requirements." : ""}</p>
           <form method="post" action="${option.path}">
             <input type="hidden" name="head" value="${fields.head}">
             ${verify ? codeControls(verify, confirm, back)
@@ -2368,7 +2370,7 @@ export function createApp(options: AppOptions) {
     } catch { log("yesdoc.delivery.term_failed"); }
     if (!notified && !options.demo) return show(ctx, 200, {
       title: "Recorded in YesDoc", side: business ? "business" : "signer",
-      body: html`<section class="card"><h1>Recorded in YesDoc</h1><p>${option.summary}</p>
+      body: html`<section class="card"><h1>Recorded in YesDoc</h1><p>${termSaid(event, who).replace(/\b\d{4}-\d\d-\d\d\b/g, views.longDate)}</p>
         <p>We couldn’t confirm an email to the other party. Let them know directly. Your action is already on the agreement.</p>
         <a href="${back}">View the updated term</a></section>`,
     });
