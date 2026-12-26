@@ -507,12 +507,17 @@ dl.facts dd { margin: 0; }
 .signed-by p { margin: 0; }
 
 /* A change order asks for its signature under the change itself, as part of the document. */
-.agree-change { margin: 1.2rem 0 0; padding: .2rem 0 .2rem 1rem; border-left: 4px solid var(--ink); }
-.agree-change p { margin: 0 0 .4rem; }
-.agree-change ul { margin: .2rem 0 .5rem; padding-left: 1.2rem; }
+.agree-change { margin: 1.35rem 0 0; padding: 1rem 1.1rem; border: 1px solid var(--line); border-radius: 12px; overflow-wrap: anywhere; }
+.paper .agree-change p { margin: .25rem 0 0; font: .95rem/1.5 var(--sans); }
+.agree-change ul { margin: .55rem 0; padding-left: 1.2rem; font-size: .92rem; }
 .agree-change .removed { color: var(--soft); }
-.agree-row { display: flex; flex-wrap: wrap; gap: .8rem; align-items: center; justify-content: space-between; margin-top: .6rem; }
-.agree-row p { margin: 0; flex: 1 1 16rem; font-size: .9rem; }
+.amounts { margin: .85rem 0; font: .9rem/1.45 var(--sans); }
+.amounts > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: .15rem .6rem; padding: .4rem 0; border-top: 1px solid var(--line); }
+.amounts dd { margin: 0 0 0 auto; font-variant-numeric: tabular-nums; }
+.amounts > div:last-child { font-weight: 650; }
+.agree-row { display: flex; flex-wrap: wrap; gap: .85rem; align-items: center; justify-content: space-between; margin-top: .75rem; }
+.paper .agree-row p { margin: 0; flex: 1 1 15rem; font-size: .875rem; color: var(--soft); }
+@media (max-width: 480px) { .agree-row button { width: 100%; } }
 .sign-here .agree-change { margin: 0 0 1.2rem; }
 .agreed-change { margin: 1rem 0; padding-left: 1rem; border-left: 4px solid var(--yes); }
 .agreed-change ul { margin: .2rem 0 .4rem; padding-left: 1.2rem; }

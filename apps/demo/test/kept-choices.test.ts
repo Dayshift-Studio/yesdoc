@@ -103,4 +103,22 @@ test("a reload keeps the client's choices, and a new revision starts clean", asy
   await total("$5,050.00");
   assert.equal(await page.getByLabel("The hall").isChecked(), false);
   assert.equal(await page.locator('[name="field.notes"]').inputValue(), "");
+
+  // Once this version is signed, only the proposed total can move.
+  const { n } = await service.freeze(docId, (await service.state(docId)).rev, {
+    choice: { place: "hall" }, field: { when: "2027-06-12", notes: "Use the main entrance." }, ack: { ack: true },
+  });
+  const { challengeId } = await service.requestCode(docId, n);
+  const code = /^\s{4}(\d{6})$/m.exec(mailer.sent.at(-1)!.text)![1]!;
+  await service.sign(docId, { challengeId, code, agree: true, typedName: "Sam Rivera", mark: [[[5, 9], [110, 70], [250, 25]]] });
+  await service.proposeChange(docId, doc(95000), "Updated album price");
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto(link);
+  await page.locator('[name="on.album"]').check();
+  const comparison = page.locator("#change-total dd");
+  await page.locator("#change-total").getByText("$6,000.00 CAD", { exact: true }).waitFor();
+  assert.deepEqual(await comparison.allTextContents(), ["$5,050.00 CAD", "$6,000.00 CAD"]);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+  assert.equal(await page.getByRole("button", { name: "Continue to sign" }).count(), 1);
+  assert.equal((await service.state(docId)).signed!.n, n);
 });

@@ -804,19 +804,22 @@ test("after signing, the business proposes a change and the signer signs it on t
 
   // The signer's link asks them to sign the change, with their earlier answers kept.
   page = await (await get(`/d/${docId}`)).text();
-  assert.match(page, /is asking to change what you signed\.<\/strong> The lot shows best from above/);
+  assert.match(page, /Proposed by [^<]+<\/strong>[\s\S]*?The lot shows best from above/);
   assert.match(page, /Added: &quot;Drone footage of the lot&quot;, \$250\.00\./);
-  assert.match(page, /The total you signed was <strong>\$1,732\.50<\/strong>/);
-  assert.match(page, new RegExp(`href="/d/${docId}/signed/1\\.pdf">version 1, which you signed</a>, stands`));
+  assert.match(page, /id="change-total" data-live-output/);
+  assert.match(page, /Signed total<\/dt><dd>\$1,732\.50 CAD/);
+  assert.match(page, /Proposed total<\/dt><dd>\$1,995\.00 CAD/);
+  assert.match(page, new RegExp(`href="/d/${docId}/signed/1\\.pdf">Version 1</a> stays in effect until everyone signs`));
   assert.match(page, /Drone footage of the lot <em class="changed">New<\/em>/);
   // The ask is part of the document, under the change, with one button: no banner, no second bar.
   assert.doesNotMatch(page, /whats-new|class="next"/);
   assert.ok(page.indexOf('class="agree-change"') > page.indexOf("Drone footage of the lot"));
-  assert.equal(page.split("Agree and sign").length, 2);
+  assert.equal(page.split("Continue to sign").length, 2);
   assert.match(page, /value="pkg-premium" checked/);
   assert.match(page, /name="field\.keys" value="2"/);
   assert.match(page, /\$1,995\.00/);
-  assert.match(page, /Agree and sign/);
+  assert.match(page, /Continue to sign/);
+  assert.doesNotMatch(page, /you signed|Agree and sign/i);
   // Version 1 is still the sealed agreement.
   assert.equal(sha256(new Uint8Array(await (await get(`/d/${docId}/sealed.pdf`)).arrayBuffer())), first);
   const data = (await (await get(`/d/${docId}/doc.json`)).json()) as any;
@@ -834,6 +837,9 @@ test("after signing, the business proposes a change and the signer signs it on t
   assert.equal(step.headers.get("location"), `/d/${docId}#sign`);
   page = await (await get(`/d/${docId}`)).text();
   assert.match(page, /Sign change order 2/);
+  assert.match(page, /Signed total<\/dt><dd>\$1,732\.50 CAD/);
+  assert.match(page, /Proposed total<\/dt><dd>\$1,995\.00 CAD/);
+  assert.doesNotMatch(page, /you signed|Continue to sign|id="change-total"/);
   assert.match(page, /Send me a code/);
   step = await signVersion(2);
   assert.equal(step.headers.get("location"), `/d/${docId}?signed=1`);
@@ -1108,8 +1114,8 @@ test("pricing previously unpriced work is never described as an increase from ze
   const { rev } = await service.proposeChange(id, job, "Show the invoiced price");
   const { n } = await service.freeze(id, rev);
   const page = await (await get("/d/" + id)).text();
-  assert.match(page, /Proposed total <strong>\$105\.00/);
-  assert.doesNotMatch(page, /total you signed was/);
+  assert.match(page, /Proposed total<\/dt><dd>\$105\.00 CAD/);
+  assert.doesNotMatch(page, /total you signed was|Signed total<\/dt>/);
   const { challengeId } = await service.requestCode(id, n);
   await service.sign(id, { challengeId, code: lastCode(), typedName: "Sam Rivera", mark: JSON.parse(mark), agree: true });
   const revised = await service.sealedPdf(id);
@@ -1321,7 +1327,8 @@ test("after signing, the business invoices and records the payment, and the same
   doc.signers[0]!.email = "otherparty@example.test";
   await post(`/business/d/${docId}/change`, { json: JSON.stringify(doc), note: "From above", send: "1" }, "business");
   page = await (await get(`/d/${docId}`)).text();
-  assert.match(page, /Agree and sign/);
+  assert.match(page, /Continue to sign/);
+  assert.doesNotMatch(page, /you signed|Agree and sign/i);
   assert.match(page, /Invoices and payments/);
   const count = mailer.sent.length;
   assert.equal((await bill(`/business/d/${docId}/invoice/3/paid`, { amount: "90" })).status, 303);
@@ -4210,6 +4217,22 @@ test("the recipient inbox only asks the signer whose turn it is, through a reque
   }
   await expect(client, "signed", "done");
   await expect(stranger, "signed", "done");
+});
+
+test("an expired change leaves the signed version in force and stops offering a signature", async t => {
+  const { get, service, job, id, clock } = await signedRepair(t);
+  const changed = { ...job, title: "Revised work", expiresAt: new Date(clock.t + 60000).toISOString() };
+  const { rev } = await service.proposeChange(id, changed, "Revise the project name");
+  const { n } = await service.freeze(id, rev);
+  clock.t += 61000;
+  for (const suffix of ["", "?edit=1"]) {
+    const page = await (await get(`/d/${id}${suffix}`)).text();
+    assert.match(page, /This change has expired/);
+    assert.match(page, /signed\/1\.pdf">Version 1<\/a> stays in effect/);
+    assert.doesNotMatch(page, /Agree and sign|Continue to sign|Send me a code|Sign change order|This agreement expired|until everyone signs/);
+  }
+  await assert.rejects(service.requestCode(id, n), /expired/i);
+  assert.equal((await service.state(id)).signed?.n, 1);
 });
 
 test("an expired invitation stops asking the recipient to act", async t => {

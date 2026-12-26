@@ -2003,6 +2003,29 @@ export function draftStatus(o: { id: string; rev: number; problems: Problem[]; p
 
 export type Shown = { shown: ShownDoc; answers: Answers; problems: Problem[]; todo: Problem[] };
 
+/** A replacement signer may be seeing this agreement for the first time.
+ * Keep the comparison in the same place when the answers are frozen. */
+function changeReview(change: {
+  id: string; k: number; since: number; from: string; notes: string[]; changes: (Change | string)[];
+  currency: string; was?: number; proposed?: number; expired?: boolean; live?: boolean; paused?: boolean;
+}): Html {
+  const { id, k, since, currency, was, proposed, expired, live } = change;
+  return html`<section class="agree-change" id="change" aria-label="Change order ${k}">
+    <strong>Proposed by ${change.from}</strong>
+    ${change.notes.map(note => html`<p>${note}</p>`)}
+    ${change.changes.length ? html`<ul class="changes">${change.changes.map(c =>
+      typeof c === "string" ? html`<li>${c}</li>` : html`<li class="${c.change}">${c.say}</li>`)}</ul>` : ""}
+    ${was !== undefined || proposed !== undefined ? html`<dl class="amounts"${live ? html` id="change-total" data-live-output` : ""}>
+      ${was !== undefined ? html`<div><dt>Signed total</dt><dd>${amountWithCurrency(was, currency)}</dd></div>` : ""}
+      <div><dt>Proposed total</dt><dd>${proposed === undefined ? "No price listed" : amountWithCurrency(proposed, currency)}</dd></div>
+    </dl>` : ""}
+    <div class="agree-row">
+      <p>${expired ? html`<strong>This change has expired.</strong> ` : ""}<a href="/d/${id}/signed/${since}.pdf">Version ${since}</a> stays in effect${expired ? "." : " until everyone signs."}</p>
+      ${live && !expired && !change.paused ? html`<button formmethod="post" formaction="/d/${id}/freeze">Continue to sign</button>` : ""}
+    </div>
+  </section>`;
+}
+
 export function livePage(options: {
   doc: Doc;
   /** The zone days are counted in when the agreement names none. */
@@ -2226,22 +2249,12 @@ export function livePage(options: {
   // A change order asks for its signature right under the last thing it changes: the same document, the change marked in place, one button.
   const touched = (part: Doc["parts"][number]) => marks.has(part.id) || (part.kind === "lines" && part.items.some((item) => marks.has(item.id)));
   const agreeAt = order ? doc.parts.findLastIndex(touched) : -1;
-  const agree = order
-    ? html`<section class="agree-change" id="change" aria-label="Change order ${order.k}">
-        <p><strong>${doc.from.name} is asking to change what you signed.</strong> ${order.notes.map((n) => n.note).join(" ")}</p>
-        ${
-          order.changes.length
-            ? html`<ul class="changes">${order.changes.map((c) => html`<li class="${c.change}">${c.say}</li>`)}</ul>`
-            : html`<p>Nothing in the document itself reads differently.</p>`
-        }
-        ${hasLines(doc) ? html`<p id="change-total" data-live-output>${order.wasTotalCents === undefined ? "Proposed total" : html`The total you signed was <strong>${money(order.wasTotalCents, currency)}</strong>. With the change it is`} <strong>${money(shown.totalCents, currency)}</strong>.</p>` : ""}
-        <div class="agree-row">
-          <p>Nothing changes unless you agree. Until then, <a href="/d/${state.docId}/signed/${order.since}.pdf">version ${order.since}, which you signed</a>, stands.</p>
-          ${options.paused ? "" : html`<button formmethod="post" formaction="/d/${state.docId}/freeze">Agree and sign</button>`}
-        </div>
-      </section>`
-    : html``;
-  if (order) laid.splice(agreeAt + 1, 0, agree);
+  if (order) laid.splice(agreeAt + 1, 0, changeReview({
+    id: state.docId, k: order.k, since: order.since, from: doc.from.name,
+    notes: order.notes.map(n => n.note), changes: order.changes, currency,
+    was: order.wasTotalCents, proposed: hasLines(doc) ? shown.totalCents : undefined,
+    expired: options.expired, paused: options.paused, live: true,
+  }));
   const canPick = allItems.some((item) => (item.kind ?? "fixed") !== "fixed" || item.qtyRange);
   const asks = doc.parts.filter((part) => part.kind === "choice" || part.kind === "field" || part.kind === "acknowledge").length;
   const todo = view.todo.length;
@@ -2250,7 +2263,7 @@ export function livePage(options: {
   const liveLater = doc.signers.filter((one) => !liveReady.some((r) => r.id === one.id));
 
   return html`<article class="paper ${noted.some(Boolean) ? "has-notes" : ""}">
-    ${docHeader(doc, draft ? `live draft, revision ${draft.rev}` : order ? `change order ${order.k}` : options.expired ? "expired" : state.rev > 1 ? `revision ${state.rev}` : "not signed yet", doc.expiresAt && !draft && !options.expired ? doc.expiresAt : undefined)}
+    ${docHeader(doc, draft ? `live draft, revision ${draft.rev}` : order ? `change order ${order.k}${options.expired ? ", expired" : ""}` : options.expired ? "expired" : state.rev > 1 ? `revision ${state.rev}` : "not signed yet", doc.expiresAt && !draft && !options.expired ? doc.expiresAt : undefined)}
     <div class="review-tools">
       ${options.agent && options.assistant?.open ? aiControl(options.agent, options.assistant.open, state.docId, Boolean(options.assistant.panel)) : ""}
       ${asideLinks({ notes: noted.some(Boolean), assistant: Boolean(options.assistant?.panel), plainRead: Boolean(options.plainRead) })}
@@ -2511,25 +2524,20 @@ export function signPage(options: {
     ${frozen.form ? formBlock({ form: frozen.form, signers: frozen.signers, href: `/d/${id}/form.pdf`, signedIds: done.map((one) => one.signer), activeSigner: activeSigner?.id, timeZone: frozen.timeZone ?? options.timeZone, readOnly: waiting || options.expired }) : ""}
     ${settled(frozen, done.length || options.expired ? undefined : `/d/${id}?edit=1`, options.changes)}
     <section class="sign-here" id="sign">
-      <h2>${waiting ? "Signing progress" : order ? `Sign change order ${order.k}` : "Sign"}</h2>
+      <h2>${options.expired ? (order ? `Change order ${order.k}` : "Signing closed") : waiting ? "Signing progress" : order ? `Sign change order ${order.k}` : "Sign"}</h2>
       <p class="sign-pdf"><a href="${pdf}" target="_blank" rel="noopener">View PDF</a> · Version ${n}</p>
       ${options.assistant ?? ""}
-      ${
-        order
-          ? html`<div class="agree-change">
-              <p><strong>${frozen.from.name} is asking to change what you signed.</strong> ${order.note}</p>
-              ${order.changes.length ? html`<ul class="changes">${order.changes.map((say) => html`<li>${say}</li>`)}</ul>` : html`<p>Nothing in the document itself reads differently.</p>`}
-              ${hasLines(frozen) ? html`<p>${order.wasUnpriced ? "Proposed total" : html`The total you signed was <strong>${money(order.wasTotalCents, frozen.currency)}</strong>. With the change it is`} <strong>${money(frozen.totalCents, frozen.currency)}</strong>.</p>` : ""}
-              <p>The change takes effect when everyone signs. Until then, <a href="/d/${id}/signed/${order.since}.pdf">version ${order.since}</a> stands.</p>
-            </div>`
-          : ""
-      }
+      ${order ? changeReview({
+        id, k: order.k, since: order.since, from: frozen.from.name, notes: [order.note],
+        changes: order.changes, currency: frozen.currency, was: order.wasUnpriced ? undefined : order.wasTotalCents,
+        proposed: hasLines(frozen) ? frozen.totalCents : undefined, expired: options.expired,
+      }) : ""}
       ${notice("info", options.info ?? (completed ? `${nameOf(completed.signer)} has already signed this ${order ? "change order" : "agreement"}.` : undefined))}${notice("error", options.error)}
       ${
         done.length
           ? html`<ul class="signed-so-far">${done.map((one) => html`<li><strong>${nameOf(one.signer)}</strong> signed ${when(one.at)}.</li>`)}</ul>
-              <p>Still to sign: ${pending.map((one) => one.name).join(", ")}. Everyone signs the document exactly as it reads above.</p>`
-          : several
+              ${options.expired ? "" : html`<p>Still to sign: ${pending.map((one) => one.name).join(", ")}. Everyone signs the document exactly as it reads above.</p>`}`
+          : several && !options.expired
             ? html`<p>${frozen.signers.length} people sign this: ${frozen.signers.map((one) => one.name).join(", ")}. Each reviews and signs the same document.</p>`
             : ""
       }
@@ -2540,7 +2548,7 @@ export function signPage(options: {
       }
       ${
         options.expired
-          ? html`<p class="notice error" role="alert">This agreement expired ${frozen.expiresAt ? when(frozen.expiresAt) : ""} and can no longer be signed. Ask ${frozen.from.name} to send a new copy.</p>`
+          ? order ? "" : html`<p class="notice error" role="alert">This agreement expired ${frozen.expiresAt ? when(frozen.expiresAt) : ""} and can no longer be signed. Ask ${frozen.from.name} to send a new copy.</p>`
           : waiting ? html`<p class="hint"><a href="/d/${id}#sign">Open as another signer</a></p>`
           : options.paused ? ""
           : challengeId
