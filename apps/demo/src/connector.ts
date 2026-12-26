@@ -32,7 +32,7 @@ import { COMING_DAYS, comingRow, comingSays, comingUp, inDateOrder, type Coming 
 import { dayOf } from "./completed-email.ts";
 import { inList } from "./html.ts";
 import { remindable } from "./delivery.ts";
-import { PAY_WHEN } from "./pay-reminders.ts";
+import { noPayDate, PAY_WHEN } from "./pay-reminders.ts";
 import { REMIND_DAYS, REMIND_TIMES, remindersFit, remindersSaid, type Reminders } from "./reminders.ts";
 import { privateDocumentPages, DocCursorError, type DocIndex } from "./docs.ts";
 import type { Desk } from "./desk.ts";
@@ -84,7 +84,7 @@ export type ConnectorOptions = {
   /** Where people sign: "page" serves a card that can't ask for a signing code. */
   mcpSigning?: "page" | "card";
   /** Payment reminders on a signed agreement. Without `save`, what turning them on would do. */
-  setPayReminders?: (docId: string, on: boolean, save?: boolean) => Promise<{ next?: string; who: string[]; title: string; currency: string; overdue: { text: string; cents: number; date: string }[] } | "unsigned" | "paid" | void>;
+  setPayReminders?: (docId: string, on: boolean, save?: boolean) => Promise<{ status: { on: boolean; next?: string; exhausted?: boolean; failed?: boolean }; who: string[]; title: string; currency: string; overdue: { text: string; cents: number; date: string }[] } | "unsigned" | "paid" | void>;
   /** Reminders YesDoc sends by itself, every so many days until it is signed. 0 turns them off. */
   setReminders?: (docId: string, every: number) => Promise<(Reminders & { who: string[] }) | "closed" | void>;
   /** What the money on a signed agreement needs, in a few words: overdue, owed back, or what is left. */
@@ -2333,17 +2333,21 @@ export function createConnector(options: ConnectorOptions) {
           const { title } = await named(id);
           return drawn(said("Payment reminders are off for this agreement.", { documentId: id, paymentReminders: { on: false } }), { kind: "done", stage: "Payment reminders off", tone: "off", title, act });
         }
-        const who = inList(set.who), next = set.next && dayOf(`${set.next}T00:00:00Z`);
+        const { on, failed, exhausted } = set.status;
+        const who = inList(set.who), next = set.status.next && dayOf(`${set.status.next}T00:00:00Z`);
         const late = set.overdue.map((one) => `${one.text}, ${money(one.cents, set.currency)}, due ${dayOf(`${one.date}T00:00:00Z`)}`);
         const unpaid = late.length ? ` Not recorded as paid: ${late.join("; ")}.` : "";
-        const data = { documentId: id, paymentReminders: { on: sure, ...(set.next ? { next: set.next } : {}) }, who: set.who, overdue: set.overdue };
-        return drawn(said(sure
-          ? `Payment reminders are on. ${who} is emailed ${PAY_WHEN}. ${next ? `Next on ${next}.` : "Nothing has a due date yet, so none goes until something does."}${unpaid}`
-          : `Not on yet. ${who} would be emailed ${PAY_WHEN}${next ? `, first on ${next}` : ""}.${unpaid ? `${unpaid} Ask whether any of that was paid and record it first.` : ""} Get the person's yes, then call again with confirmed: true.`, data), {
-          kind: "done", stage: sure ? "Payment reminders on" : "Payment reminders", tone: sure ? "good" : "off", title: set.title,
+        const data = { documentId: id, paymentReminders: set.status, who: set.who, overdue: set.overdue };
+        const schedule = next ? `${on ? "Next" : "First"} on ${next}.` : noPayDate(exhausted);
+        const warn = failed ? "The last email couldn’t be confirmed. Check with the recipient." : undefined;
+        return drawn(said(on
+          ? `Payment reminders are on. ${who} is emailed ${PAY_WHEN}. ${schedule}${unpaid}${warn ? " " + warn : ""}`
+          : `Payment reminders are off. ${who} would be emailed ${PAY_WHEN}. ${schedule}${unpaid ? `${unpaid} Ask whether any of that was paid and record it first.` : ""} Get the person's yes, then call again with confirmed: true.`, data), {
+          kind: "done", stage: on ? "Payment reminders on" : "Payment reminders off", tone: failed ? "warn" : on ? "good" : "off", title: set.title,
           line: PAY_WHEN[0]!.toUpperCase() + PAY_WHEN.slice(1) + ".",
-          facts: [{ label: "To", value: who }, { label: sure ? "Next" : "First", value: next ?? "When something has a due date" }, ...(late.length ? [{ label: "Not recorded as paid", value: late.join("; ") }] : [])],
-          act: sure ? act : { label: "Turn them on", say: `Yes, turn on payment reminders for “${set.title}”.`, about: `YesDoc agreement ${id}. The person confirmed set_payment_reminders.` },
+          facts: [{ label: "To", value: who }, { label: on ? "Next" : "First", value: next ?? schedule }, ...(late.length ? [{ label: "Not recorded as paid", value: late.join("; ") }] : [])],
+          warn,
+          act: on ? act : { label: "Turn them on", say: `Yes, turn on payment reminders for “${set.title}”.`, about: `YesDoc agreement ${id}. The person confirmed set_payment_reminders.` },
         });
       }
       case "withdraw_document": {

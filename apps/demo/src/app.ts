@@ -114,7 +114,7 @@ import { letterHtml, letterText, plainLook, type Letter, type Link, type Look } 
 import { completedLetter, dayOf, senderSubject, type Signature } from "./completed-email.ts";
 import { copyAction, copyPanel, copyRecipients, recordCopy } from "./copy-delivery.ts";
 import { remindedLately } from "./delivery.ts";
-import { allPaid, nextPayMail, nextPayRun, owedNow, payRound, PAY_WHEN, type PayReminders } from "./pay-reminders.ts";
+import { allPaid, nextPayRun, owedNow, payRound, payTiming, PAY_WHEN, type PayReminders } from "./pay-reminders.ts";
 import { dueAfter, nextDue, REMIND_DAYS, REMIND_TIMES, remindersFit, remindersSaid } from "./reminders.ts";
 import type { WaitingSends } from "./sends.ts";
 import { guideMd, guidePage, guides, guidesIndex, sitemapXml } from "./guides.ts";
@@ -2502,7 +2502,8 @@ export function createApp(options: AppOptions) {
   async function payReminding(docId: string, row?: PayReminders) {
     if (!row) return { on: false as const };
     const read = await owedOn(docId);
-    return { on: true as const, next: read && nextPayMail(read.owed, row, read.today), ...(row.failed ? { failed: true } : {}) };
+    if (!read || allPaid(read)) return { on: false as const };
+    return { on: true as const, ...payTiming(read.owed, row, read.today) };
   }
 
   /** Turns payment reminders on or off for one signed agreement. Without `save`, says what turning them on would do. */
@@ -2515,7 +2516,8 @@ export function createApp(options: AppOptions) {
     const row = kept ?? { dueAt: nextPayRun(now()), sent: {} };
     if (save && !kept) await docs.payReminders.set(docId, row);
     return {
-      next: nextPayMail(read.owed, row, read.today), who: read.frozen.signers.map((one) => one.name), title: read.frozen.title,
+      status: { on: !!kept || save, ...payTiming(read.owed, row, read.today) },
+      who: read.frozen.signers.map((one) => one.name), title: read.frozen.title,
       overdue: read.owed.filter((one) => one.days !== undefined && one.days < 0).map((one) => ({ text: one.text, cents: one.cents, date: one.date! })), currency: read.frozen.currency,
     };
   }
@@ -2537,10 +2539,13 @@ export function createApp(options: AppOptions) {
           const next: PayReminders = { dueAt: tomorrow, sent: round.sent, ...(row.failed && !mail.length ? { failed: true } : {}) };
           // Written before the mail goes: a run cut short may lose one email, but never sends one twice.
           if (!await docs.payReminders.settle(docId, row, next) || !mail.length) return;
-          const { frozen } = read, late = mail.some((one) => one.days! < 0);
-          const total = money(mail.reduce((sum, one) => sum + one.cents, 0), frozen.currency);
+          // One email may cover an overdue deposit and a future balance.
+          // Keep both dates in the body but label only the late amount as overdue.
+          const { frozen } = read;
+          const overdue = mail.filter((one) => one.days! < 0);
+          const total = money((overdue.length ? overdue : mail).reduce((sum, one) => sum + one.cents, 0), frozen.currency);
           const lines = mail.map((one) => `${one.text}: ${money(one.cents, frozen.currency)}, ${one.days! < 0 ? "was due" : "due"} ${dayOf(`${one.date}T00:00:00Z`)}.`);
-          const sent = await signedNotice(docId, frozen.n, `${late ? "Payment overdue" : "Payment reminder"}, ${total}`, [
+          const sent = await signedNotice(docId, frozen.n, `${overdue.length ? "Payment overdue" : "Payment reminder"}, ${total}`, [
             `sent a payment reminder for "${frozen.title}".`, ...lines, `Already paid? Let ${frozen.from.name} know.`,
           ]);
           if (!sent) await docs.payReminders.settle(docId, next, { ...next, failed: true });

@@ -216,7 +216,7 @@ test("missed days are caught up in one email, and off means off", async (t) => {
   const { sign, pay, days, mails } = await signedSetup(t);
   await sign();
   await pay();
-  assert.deepEqual(await days(19, 20), [[19, "Half Light: Payment overdue, $4,200.00"]]);
+  assert.deepEqual(await days(19, 20), [[19, "Half Light: Payment overdue, $1,000.00"]]);
   assert.match(mails()[0]!.text, /Deposit: .*was due Dec 14[\s\S]*Balance: \$3,200\.00, due Dec 20/);
   await pay({ on: false });
   assert.deepEqual(await days(21, 28), []);
@@ -257,4 +257,36 @@ test("the sender turns payment reminders on and off on the page", async (t) => {
   assert.match(await read(), /Payment reminders are on[\s\S]*Next Dec 11, 2026/);
   assert.equal((await post("0")).status, 303);
   assert.equal(await docs.payReminders.get(documentId), undefined);
+});
+
+test("a combined reminder cannot call the future balance overdue", async t => {
+  const parts = structuredClone(PAYMENTS);
+  parts[0]!.steps[1]!.due.date = "2026-12-24";
+  const k = await signedSetup(t, parts);
+  await k.sign();
+  await k.pay();
+  const sent = await k.days(11, 21);
+  const subjects = sent.filter(([n]) => n === 21).map(([, subject]) => subject);
+  assert.deepEqual(subjects, ["Half Light: Payment overdue, $1,000.00"]);
+  assert.match(k.mails().at(-1)!.text, /Deposit: .*was due Dec 14[\s\S]*Balance: \$3,200.00, due Dec 24/);
+});
+
+test("previewing an active payment reminder plan reports its real status", async t => {
+  const k = await signedSetup(t);
+  await k.sign();
+  await k.pay();
+  const before = await k.docs.payReminders.get(k.documentId);
+  const active = await k.pay({ confirmed: false });
+  assert.deepEqual(active.structuredContent.paymentReminders, { on: true, next: "2026-12-11" });
+  assert.doesNotMatch(JSON.stringify(active), /Turn them on|Not on yet/);
+  assert.deepEqual(await k.docs.payReminders.get(k.documentId), before);
+  await k.days(11, 27);
+  const preview = await k.pay({ confirmed: false });
+  const again = await k.pay();
+  for (const result of [preview, again, await k.call("get_document", { documentId: k.documentId })]) {
+    assert.deepEqual(result.structuredContent.paymentReminders, { on: true, exhausted: true });
+  }
+  assert.match(preview.content[0].text, /No more reminders/);
+  assert.equal(preview.structuredContent.overdue.length, 2);
+  assert.equal((await k.days(28, 31)).length, 0);
 });

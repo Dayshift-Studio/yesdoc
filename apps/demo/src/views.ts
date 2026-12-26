@@ -12,7 +12,7 @@ import type { Proposal } from "./proposals.ts";
 import { html, paragraphs, when, type Html, inList } from "./html.ts";
 import type { AgentMark } from "./desk.ts";
 import { dayOf } from "./completed-email.ts";
-import { PAY_WHEN } from "./pay-reminders.ts";
+import { noPayDate, PAY_WHEN } from "./pay-reminders.ts";
 import type { Reminders } from "./reminders.ts";
 import { clausesOf, type Clause } from "./clauses.ts";
 import { agentMark } from "./marks.ts";
@@ -1290,7 +1290,7 @@ export function businessDoc(options: {
   failed?: string[];
   reminders?: Reminders;
   /** Payment reminders, while the signed agreement has something left to pay. */
-  payReminders?: { on: boolean; next?: string; failed?: boolean };
+  payReminders?: { on: boolean; next?: string; failed?: boolean; exhausted?: boolean };
   /** The withdraw form was sent back: what they had typed. */
   withdrawing?: { note: string };
   /** What the signer asked to change. */
@@ -1470,7 +1470,7 @@ export function businessDoc(options: {
                 <span>${options.payReminders.on ? "Payment reminders are on" : "Remind about payments"}</span>
                 <button name="on" value="${options.payReminders.on ? "0" : "1"}" class="quiet small">Turn ${options.payReminders.on ? "off" : "on"}</button>
                 <p class="hint">${options.payReminders.on
-                  ? options.payReminders.next ? `Next ${dayOf(`${options.payReminders.next}T00:00:00Z`)}, unless you record the payment first.` : "Nothing with a due date is waiting."
+                  ? options.payReminders.next ? `Next ${dayOf(`${options.payReminders.next}T00:00:00Z`)}, unless you record the payment first.` : noPayDate(options.payReminders.exhausted)
                   : `Emails ${signers} ${PAY_WHEN}. Record payments here so nobody is reminded about one you have.`}</p>
                 ${options.payReminders.on && options.payReminders.failed ? html`<p class="notice error">The last payment reminder couldn’t be confirmed. Check with ${signers} directly.</p>` : ""}
               </form>` : ""}

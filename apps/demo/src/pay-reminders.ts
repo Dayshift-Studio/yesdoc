@@ -68,6 +68,19 @@ export function nextPayMail(owed: Owed[], row: PayReminders, today: string): str
   return days.filter((day) => day > today).sort()[0];
 }
 
+/** A plan can still be on when every dated payment has used its last reminder. */
+export function payTiming(owed: Owed[], row: PayReminders, today: string) {
+  const next = nextPayMail(owed, row, today);
+  return {
+    ...(next ? { next } : owed.some(step => step.date) ? { exhausted: true as const } : {}),
+    ...(row.failed ? { failed: true as const } : {}),
+  };
+}
+
+export const noPayDate = (exhausted?: boolean) => exhausted
+  ? "No more reminders are scheduled for these dates."
+  : "Reminders start when a payment has a due date.";
+
 /** The next daily run. */
 export const nextPayRun = (now: Date) => {
   const today = dueAfter(now, 0);
