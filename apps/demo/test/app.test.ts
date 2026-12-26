@@ -3172,6 +3172,27 @@ test("assistant sends require every completed-copy recipient, even when a revisi
   assert.equal(mailer.sent.length, 2);
 });
 
+test("reopening the chat receipt after a successful retry clears the delivery warning", async t => {
+  const { base, signIn, post, mailer } = await start(t);
+  await signIn();
+  const tool = senderTool(base);
+  const document = sampleDoc("2026-12-01");
+  const { proposalId, totalCents } = (await tool("propose_document", { document })).structuredContent;
+  const send = mailer.send.bind(mailer);
+  mailer.send = async () => { throw new Error("temporary provider error"); };
+  const sent = await tool("send_document", { proposalId, totalCents, to: document.signers.map(s => s.email) });
+  const check = async () => (await tool("card_form_status", { proposalId })).structuredContent;
+  const failed = await check();
+  assert.equal(failed.deliveryFailed, true);
+  assert.equal(failed.mailed, false);
+  mailer.send = send;
+  assert.equal((await post(`/business/d/${sent.structuredContent.documentId}/send`, { retry: "1" }, "business")).status, 303);
+  const restored = await check();
+  assert.equal(restored.deliveryFailed, false);
+  assert.equal(restored.mailed, true);
+  assert.deepEqual(mailer.sent.map(m => m.to), document.signers.map(s => s.email));
+});
+
 test("a retry preserves failed invitations and never guesses at missing receipts", async t => {
   for (const lost of [false, true]) {
     const proposals = memoryProposals();

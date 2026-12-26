@@ -505,6 +505,45 @@ test("saved PDF in chat: open, inspect, correct the signer, review, send once an
   assert.equal(clean.structuredContent.preview.form.fills, undefined);
 });
 
+test("an old PDF receipt follows the signing order without crediting the next person early", async t => {
+  const w = await widget(t, true, false, true);
+  if (!w) return;
+  const { app, button, call, deliver, service, mailer, fits } = w;
+  const [owner] = listingArgs.document.signers;
+  const other = { id: "other", name: "Jordan Kim", email: "jordan@example.com" };
+  const roles = [{ id: "owner", order: 1 }, { id: "other", order: 2 }];
+  const places = roles.map(({ id }, index) => ({ signer: id, kind: "signature", page: 2, x: 50, y: 520 - index * 50, w: 220, h: 26 }));
+  const template = listingArgs.template;
+  const edit = await call("edit_template", { template, layout: { roles, places } });
+  assert.ok(!edit.isError);
+  const result = await call("propose_document", { ...listingArgs, document: { ...listingArgs.document, signers: [owner, other] } });
+  const { proposalId } = result.structuredContent;
+  const sent = await call("send_document", { proposalId, totalCents: 0, to: [owner!.email, other.email] });
+  const id = sent.structuredContent.documentId;
+  assert.deepEqual(mailer.sent.map(m => m.to), [owner!.email]);
+  await deliver(result);
+  await app.getByText("Sent to Erin McLeod").waitFor();
+  assert.doesNotMatch(await app.locator(".inside").innerText(), /Waiting for Erin McLeod, Jordan Kim/);
+  const frozen = await service.freeze(id, 1);
+  for (const signer of [owner!, other]) {
+    const { challengeId } = await service.requestCode(id, frozen.n, signer.id);
+    const code = /^\s{4}(\d{6})$/m.exec(mailer.sent.at(-1)!.text)![1]!;
+    await service.sign(id, { challengeId, code, typedName: signer.name, mark: [[[10,10],[200,120],[400,40]]], agree: true });
+    await button("Check status").click();
+    if (signer === owner) {
+      await app.getByText("Waiting for Jordan Kim", { exact: true }).waitFor();
+      assert.match(await app.locator(".inside").innerText(), /1 of 2 signed/);
+    } else {
+      await app.locator(".banner > p").filter({ hasText: /^Signed$/ }).waitFor();
+      assert.match(await app.locator(".inside").innerText(), /2 of 2 signed/);
+      assert.doesNotMatch(await app.locator(".inside").innerText(), /Waiting for/);
+    }
+    assert.doesNotMatch(await app.locator(".inside").innerText(), /Sent to Erin/);
+    assert.equal(await button("Send for signature").count(), 0);
+    await fits();
+  }
+});
+
 test("PDF native host: no private metadata falls back, a lost send reply never retries automatically", async t => {
   const w = await widget(t, true, false, true);
   if (!w) return;

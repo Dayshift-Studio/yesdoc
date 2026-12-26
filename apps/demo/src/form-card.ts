@@ -278,7 +278,7 @@ export const FORM_CARD_SCRIPT = String.raw`
     };
     function receiptLabel() {
       if (sent.stage && sent.stage !== "Awaiting signature") return sent.stage;
-      if (sent.deliveryFailed || sent.mailed === false) return "Check delivery";
+      if (sent.deliveryFailed || (sent.mailed === false && !sent.signedSoFar)) return "Check delivery";
       return sent.stage || (sent.mailed ? "Sent for signature" : "Invitation created");
     }
     function header() {
@@ -508,26 +508,33 @@ export const FORM_CARD_SCRIPT = String.raw`
       var now = delivery.to.filter(function (_,i) { return turn(i) === first; });
       var later = delivery.to.filter(function (_,i) { return turn(i) !== first; }).map(function (one) { return one.name; });
       var names = now.map(function (one) { return one.name; }).join(", ");
-      var emailed = sent.mailed === true && !sent.deliveryFailed;
-      var headline = emailed ? "Sent to " + names : "Invitation for " + names;
-      var outcome = el("div","personLine");
-      if (emailed) outcome.appendChild(el("b","delivered","✓"));
-      outcome.appendChild(pair(headline,now.map(function (one) { return one.email; }).join(", ")));
-      body.appendChild(outcome);
-      if (later.length && !sent.stage) body.appendChild(el("p","soft",later.join(", ") + (later.length === 1 ? " gets" : " get") + " an email when it’s their turn."));
-      var steps = el("div","steps");
       var signed = sent.stage === "Signed";
-      steps.append(el("span","done","Created"),el("span",emailed || signed ? "done" : "soft","Sent"),el("span",signed ? "done" : "soft","Signed"));
-      body.appendChild(steps);
-      if (!signed && sent.deliveryFailed) body.appendChild(el("p","","At least one email failed. Check delivery in YesDoc."));
-      else if (!signed && sent.mailed === false) body.appendChild(el("p","","Email delivery wasn’t confirmed for everyone. Check delivery before sharing the link."));
-      if (sent.stage) {
-        var waiting = sent.stage === "Awaiting signature" && Array.isArray(sent.waiting) && sent.waiting.length;
-        if (waiting && (delivery.to.length > 1 || sent.revision > 1))
-          body.appendChild(el("p","","Waiting for " + sent.waiting.join(", ")));
-        if (sent.revision > 1) body.appendChild(el("p","soft","The agreement has changed. This preview shows the original invitation."));
+      var open = !sent.stage || sent.stage === "Awaiting signature";
+      var progressed = sent.signedSoFar > 0 && sent.signers >= sent.signedSoFar;
+      var emailed = sent.mailed === true && !sent.deliveryFailed;
+      var outcome = el("div","personLine");
+      if (progressed && sent.signers > 1 && (open || signed)) {
+        if (signed) outcome.appendChild(el("b","delivered","✓"));
+        var waiting = open && sent.waiting && sent.waiting.length ? "Waiting for " + sent.waiting.join(", ") : "";
+        outcome.appendChild(pair(sent.signedSoFar + " of " + sent.signers + " signed",waiting));
+        body.appendChild(outcome);
+      } else if (open && !(sent.revision > 1)) {
+        if (emailed) outcome.appendChild(el("b","delivered","✓"));
+        outcome.appendChild(pair((emailed ? "Sent to " : "Invitation for ") + names,now.map(function (one) { return one.email; }).join(", ")));
+        body.appendChild(outcome);
+        if (later.length) body.appendChild(el("p","soft",later.join(", ") + (later.length === 1 ? " gets" : " get") + " an email when it’s their turn."));
+      } else if (open && sent.waiting && sent.waiting.length) {
+        body.appendChild(el("p","","Waiting for " + sent.waiting.join(", ")));
       }
-      if (!signed && sent.mailed === false && sent.link) {
+      if (open || signed) {
+        var steps = el("div","steps");
+        steps.append(el("span","done","Created"),el("span",emailed || signed || progressed ? "done" : "soft","Sent"),el("span",signed ? "done" : "soft","Signed"));
+        body.appendChild(steps);
+      }
+      if (open && sent.deliveryFailed) body.appendChild(el("p","","An invitation may not have arrived. Check delivery in YesDoc."));
+      else if (open && sent.mailed === false && !progressed) body.appendChild(el("p","","Email delivery wasn’t confirmed for everyone. Check delivery before sharing the link."));
+      if (sent.revision > 1) body.appendChild(el("p","soft","The agreement has changed. This preview shows the original invitation."));
+      if (open && !progressed && sent.mailed === false && sent.link) {
         var link = el("input"); link.readOnly = true; link.value = sent.link;
         link.setAttribute("aria-label","Private link for the signers"); link.onfocus = function () { link.select(); };
         body.appendChild(link);

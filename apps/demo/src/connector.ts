@@ -1837,15 +1837,21 @@ export function createConnector(options: ConnectorOptions) {
           await theirs(documentId, owner);
           const { doc, state } = await service.doc(documentId);
           const signed = state.status === "signed";
-          const waiting = signed || state.withdrawn ? [] : stillToSign(doc.signers, state.version).map(s => s.name);
-          const stage = state.withdrawn ? "Withdrawn" : state.change ? "Change pending" : signed ? "Signed" : isExpired(doc, now()) ? "Expired"
+          const stage = state.withdrawn ? "Withdrawn" : signed ? "Signed" : isExpired(doc, now()) ? "Expired" : state.change ? "Change pending"
             : doc.signers.some(s => pendingSignerAsk(state, s.id)) ? "Change requested" : "Awaiting signature";
+          // Someone later in the signing order cannot act yet. Never attribute
+          // an earlier email or a failed delivery to that person's turn.
+          const turn = stage === "Awaiting signature" ? readyToSign(doc.signers, state.version) : [];
+          const waiting = turn.map(s => s.name);
           const delivery = await docs.delivery(documentId);
-          const deliveryFailed = delivery?.rev === state.rev && delivery.failed.length > 0;
+          const deliveryFailed = delivery?.rev === state.rev && turn.some(s => delivery.failed.includes(s.id));
+          // The original receipt stays immutable. A later confirmed retry can
+          // clear that warning only on the same invitation, never a revision.
+          const recovered = proposal.mailed === false && delivery?.rev === 1 && delivery.mailedAt && !delivery.failed.length;
           return said(stage, {
             proposalId, status, sent: true, documentId, page: pageOf(documentId), stage, waiting, deliveryFailed, revision: state.rev,
-            // A remounted PDF card can recover the original receipt after losing the send reply.
-            ...(proposal.kind === "new" && state.rev === 1 && proposal.mailed !== undefined ? { mailed: proposal.mailed } : {}),
+            frozen: Boolean(state.version), signedSoFar: state.version?.signatures.length ?? 0, signers: doc.signers.length,
+            ...(proposal.kind === "new" && state.rev === 1 && proposal.mailed !== undefined ? { mailed: recovered ? true : proposal.mailed } : {}),
           });
         }
         if (args.confirmed !== true || !passes.valid(owner, proposalId, args.pass) ||

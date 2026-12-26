@@ -180,6 +180,9 @@ export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
     panel.setAttribute("aria-label", "Send");
     var status = el("p", "send-said");
     status.setAttribute("role", "status");
+    function unconfirmed() {
+      return sent.deliveryFailed || (sent.mailed === false && !sent.signedSoFar);
+    }
     function names() {
       var all = s.to.map(function (one) { return one.name; });
       return all.length < 3 ? all.join(" and ") : all[0] + " and " + (all.length - 1) + " others";
@@ -210,7 +213,7 @@ export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
       ui.lock(true);
       // Put progress in the existing button. A temporary line under the
       // recipients moves the very control the sender just pressed.
-      ui.progress(send ? "Sending…" : "Checking…");
+      var finish = ui.progress(send ? "Sending…" : "Checking…", stage === "sent");
       if (send) remember();
       var args = { proposalId: s.proposalId };
       if (send) Object.assign(args, { pass: s.pass, confirmed: true, to: s.to.map(function (one) { return one.email; }),
@@ -218,6 +221,7 @@ export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
       var reply = await request("tools/call", { name: send ? "card_send_form" : "card_form_status", arguments: args }).catch(function () { return null; });
       if (!panel.isConnected) return;
       busy = false;
+      if (finish) finish();
       ui.lock(false);
       var out = reply && !reply.error && reply.result, data = out && (out.structuredContent || out);
       var current = data && !out.isError && data.proposalId === s.proposalId;
@@ -256,7 +260,8 @@ export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
         if (stage === "refused" || stage === "confirm") return "Review required";
         if (!sent) return checked ? "For review" : "Checking…";
         if (sent.stage && sent.stage !== "Awaiting signature") return sent.stage;
-        return sent.mailed === false || sent.deliveryFailed ? "Check delivery" : "Sent";
+        if (unconfirmed()) return "Check delivery";
+        return sent.signedSoFar > 0 && sent.signers > sent.signedSoFar ? sent.signedSoFar + " of " + sent.signers + " signed" : "Sent";
       },
       node: panel,
       paint: function (actions) {
@@ -276,12 +281,12 @@ export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
         panel.append(status);
         if (stage === "sent") {
           if (unavailable) status.textContent = "Couldn’t refresh. Showing the last known status.";
-          else if ((sent.mailed === false || sent.deliveryFailed) && (!sent.stage || sent.stage === "Awaiting signature"))
+          else if (unconfirmed() && (!sent.stage || sent.stage === "Awaiting signature"))
             status.textContent = "An invitation may not have arrived. Check delivery in YesDoc.";
           else panel.hidden = true;
           // Retain the original quote only while it still describes the
           // invitation. A later signature or revision can change the amount.
-          if (!sent.stage || (sent.stage === "Awaiting signature" && sent.revision === 1)) cardAmount(p, actions);
+          if (!sent.stage || (sent.stage === "Awaiting signature" && sent.revision === 1 && !sent.frozen)) cardAmount(p, actions);
           actions.append(press("Refresh", "disclose-off", function () { ask(false); }));
           if (sent.page || sent.link) actions.append(press("Open the agreement", "receipt-action", function () { openUrl(sent.page || sent.link); }));
           return true;
@@ -339,16 +344,10 @@ export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
       lock: function (on) {
         actions.inert = on;
         root.setAttribute("aria-busy", String(on));
-        if (!on && sendButton) {
-          sendButton.textContent = "Review and send";
-          sendButton.style.minWidth = "";
-        }
       },
-      progress: function (label) {
-        var button = actions.querySelector("button:last-child");
-        if (!button) return;
-        button.style.minWidth = button.getBoundingClientRect().width + "px";
-        button.textContent = label;
+      progress: function (label, refreshing) {
+        var button = actions.querySelector(refreshing ? ".disclose-off" : "button:last-child");
+        if (button) return progressLabel(button, refreshing ? "Wait…" : label);
       },
     });
     else addReview(p, actions);

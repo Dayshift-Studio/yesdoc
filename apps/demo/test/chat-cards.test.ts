@@ -237,6 +237,37 @@ test("the list shows what is out, reminds on the second press and picks one up i
   assert.deepEqual(card.said.map(([method]) => method), ["ui/update-model-context", "ui/message"]);
 });
 
+test("an old proposal shows the current signing turn and drops its starting amount once choices are frozen", async t => {
+  const kit = await setup(t);
+  const signers = [
+    { id: "one", name: "First signer", email: "first@example.test", order: 1 },
+    { id: "two", name: "Second signer", email: "second@example.test", order: 2 },
+  ];
+  const old = await kit.call("propose_document", { document: {
+    yesdoc: 1, title: "Hourly rental", from: { name: "Example Studio" }, to: { name: "Example Client" }, signers,
+    date: "2026-12-13", currency: "CAD", parts: [{ kind: "lines", id: "work", items: [
+      { id: "hours", text: "Studio", qty: 1, qtyRange: { min: 1, max: 2 }, unitCents: 9000 },
+    ] }],
+  } });
+  const sent = await kit.call("send_document", { proposalId: old.structuredContent.proposalId, to: signers.map(s => s.email), totalCents: 9000 });
+  assert.ok(!sent.isError, sent.content[0].text);
+  const id = sent.structuredContent.documentId;
+  const card = await draw(t, kit, "propose_document", old);
+  if (!card) return;
+  await card.app.getByText("Waiting for First signer", { exact: true }).waitFor();
+  assert.match(await card.app.locator(".card-amount").innerText(), /90\.00/);
+  const { n } = await kit.service.freeze(id, 1, { qty: { hours: 2 } });
+  await card.button("Refresh").click();
+  await card.app.locator(".card-amount").waitFor({ state: "detached" });
+  const { challengeId } = await kit.service.requestCode(id, n, "one");
+  const code = /\b\d{6}\b/.exec(kit.mailer.sent.at(-1)!.text)![0]!;
+  await kit.service.sign(id, { challengeId, code, typedName: "First signer", mark: [[[10, 10], [200, 120]]], agree: true });
+  await card.button("Refresh").click();
+  await card.app.getByText("Waiting for Second signer", { exact: true }).waitFor();
+  assert.match(await card.app.locator(".letter").innerText(), /1 of 2 signed/);
+  assert.equal(await card.app.locator(".card-amount").count(), 0);
+});
+
 test("refreshing a changed reminder in chat asks again before emailing the next signer", async t => {
   const kit = await setup(t);
   const signers = [
