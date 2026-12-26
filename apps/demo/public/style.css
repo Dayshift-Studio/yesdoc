@@ -1559,6 +1559,7 @@ details.assistant.fallback[open] > summary { margin-bottom: .6rem; }
 .retainer-summary { scroll-margin-top: 1.2rem; margin: 1.5rem 0 .8rem; font: .95rem/1.45 var(--sans); }
 .paid-total { font-size: .94rem; color: var(--soft); font-variant-numeric: tabular-nums; }
 .paid-total span { display: block; margin-bottom: .25rem; font-weight: 500; }
+.signed-retainer .sub time, .paid-total .paid-of { display: inline-block; }
 .paid-total strong { font: 500 2.2rem/1.2 var(--serif); color: var(--ink); letter-spacing: -.025em; }
 .paid-total progress { display: block; margin-top: .85rem; width: 100%; height: .5rem; appearance: none; border: 0; border-radius: 99px; overflow: hidden; color: #227450; background: #e9ecef; }
 .paid-total progress::-webkit-progress-bar { background: #e9ecef; }
@@ -1568,6 +1569,8 @@ details.assistant.fallback[open] > summary { margin-bottom: .6rem; }
 .retainer-summary dl div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .25rem .55rem; align-items: baseline; padding: .8rem 0; border-bottom: 1px solid var(--line); }
 .retainer-summary dt { color: var(--soft); }
 .retainer-summary dd { margin: 0 0 0 auto; font-weight: 600; font-variant-numeric: tabular-nums; }
+.retainer-summary dl small { display: block; font-size: .84rem; font-weight: 400; color: var(--soft); }
+.retainer-summary dd { text-align: right; }
 .retainer-summary .overdue dt, .retainer-summary .overdue dd { color: #a3361f; }
 .retainer-summary .actions { gap: .6rem; margin: 0; }
 .retainer-summary .button { font-size: .9rem; padding: .65rem .9rem; }
@@ -1588,6 +1591,9 @@ details.assistant.fallback[open] > summary { margin-bottom: .6rem; }
   .signed-retainer .completion .button { width: 100%; text-align: center; }
   .retainer-summary .button { flex: 1 1 auto; text-align: center; padding-inline: .55rem; }
   .retainer-summary dl { font-size: .89rem; }
+  .paid-total strong { font-size: clamp(1.6rem, 8.6vw, 2.2rem); }
+  .signed-retainer .signed-separator { display: none; }
+  .signed-retainer .sub time { display: block; }
 }
 @media print {
   .signed-retainer .completion a, .retainer-summary .actions { display: none; }

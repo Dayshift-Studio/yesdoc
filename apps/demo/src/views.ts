@@ -1,5 +1,5 @@
 import { amountWithCurrency, invoiceBalance } from "./amount.ts";
-import { retainerOverview, retainerSnapshot } from "./retainer.ts";
+import { currentRetainer, paymentAfterDeadline, paymentLabel, retainerOverview } from "./retainer.ts";
 import { schedulePanel } from "./schedule-view.ts";
 // The page bodies. Nothing here decides anything: each function draws what
 // the handlers in app.ts hand it.
@@ -127,7 +127,9 @@ function termControls(id: string, version: number, term: NonNullable<Obligations
       ${term.history.length ? html`<details><summary>Term history</summary>${term.history.map(event => html`<p>${longDate(dayIn(event.at, term.timeZone ?? "UTC"))} · ${describe(event)}</p>`)}</details>` : ""}`;
 }
 
-export function obligationsList(state: DocState, due: Obligations | undefined, currency: string, options: { business?: boolean; summarized?: boolean; canInvoiceCents?: number; signedTotal?: number; from?: string; checkout?: CheckoutView } = {}): Html {
+type ScheduleOptions = { business?: boolean; summarized?: boolean; canInvoiceCents?: number; signedTotal?: number; from?: string; checkout?: CheckoutView };
+
+export function obligationsList(state: DocState, due: Obligations | undefined, currency: string, options: ScheduleOptions = {}): Html {
   if (!due?.steps.length) return html``;
   const id = state.docId;
   const next = due.next;
@@ -148,7 +150,14 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
       ${termControls(id, state.signed.n, due.term, options.business ? "sender" : "signer")}
     </div>` : ""}
     ${retainerOverview(due, currency)}
-    ${options.business ? "" : html`<details class="due-details"><summary>View schedule details</summary>`}
+    ${scheduleDetails(state, due, currency, options)}
+  </section>`;
+}
+
+function scheduleDetails(state: DocState, due: Obligations, currency: string, options: ScheduleOptions): Html {
+  const id = state.docId;
+  const next = due.next;
+  return html`${options.business ? "" : html`<details class="due-details"><summary>View schedule details</summary>`}
     <ol class="due-steps">
       ${due.steps.map((step, index) => {
         const settled = settledStatus(step.status);
@@ -222,8 +231,7 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
       })}
     </ol>
     ${options.business ? "" : html`</details>`}
-    ${options.business ? html`<p class="hint">Record money that came by e-Transfer, cheque, cash or wire, or a deposit held in trust. Your client sees it on the line, marked as recorded by you, with a sealed receipt.</p>` : ""}
-  </section>`;
+    ${options.business ? html`<p class="hint">Record money that came by e-Transfer, cheque, cash or wire, or a deposit held in trust. Your client sees it on the line, marked as recorded by you, with a sealed receipt.</p>` : ""}`;
 }
 
 // The landing and sign-in pages.
@@ -414,26 +422,33 @@ export function termEffect(before: Obligations | undefined, after: Obligations |
 
 /** Use the same earliest open step and remaining amount as the schedule.
  * The signed total stays on the document, even after a partial payment. */
-function signedNext(due: Obligations | undefined, currency: string): Html {
+function signedNext(due: Obligations | undefined, frozen: FrozenDoc): Html {
   if (!due) return html``;
-  const step = due.next;
-  const refund = due.owedBackCents ? html`<div class="signed-next"><span>Refund due</span>
-    <strong>${amountWithCurrency(due.owedBackCents, currency)}</strong></div>` : "";
-  if (!step) {
-    if (refund || !due.steps.length) return html`${refund}`;
+  const { currency, totalCents: signedTotal } = frozen;
+  const amounts = html`
+    ${due.term && due.agreedCents !== undefined && due.agreedCents !== signedTotal ? html`<div class="signed-next"><span>Current total</span>
+      <strong>${amountWithCurrency(due.agreedCents, currency)}</strong></div>` : ""}
+    ${due.owedBackCents ? html`<div class="signed-next"><span>Refund due</span>
+      <strong>${amountWithCurrency(due.owedBackCents, currency)}</strong></div>` : ""}`;
+  if (!due.next) {
+    if (due.owedBackCents || !due.steps.length) return amounts;
     const prices = due.steps.filter(item => item.cents);
     const paid = prices.length && prices.every(item => item.status === "paid" && !item.heldCents);
-    return html`<div class="signed-next complete">${paid ? "Paid in full" : "Schedule complete"}</div>`;
+    return html`${amounts}<div class="signed-next complete">${paid ? "Paid in full" : "Schedule complete"}</div>`;
   }
-  const timing = step.part === due.term?.id && step.date ? longDate(step.date)
-    : step.status === "today" ? "Due today"
-    : step.date ? `${step.status === "overdue" ? "Overdue since" : "Due"} ${longDate(step.date)}`
-    : step.due || "No date set";
-  const left = step.leftCents;
-  return html`${refund}<div class="signed-next ${step.status}">
-    <span>${step.text}<small>${timing}</small></span>
-    ${left === undefined ? "" : html`<strong>${amountWithCurrency(left, currency)}${step.cents && left < step.cents ? " left" : ""}</strong>`}
-  </div>`;
+  const row = (step: Obligation) => {
+    const timing = step.part === due.term?.id && step.date ? longDate(step.date)
+      : step.status === "today" ? "Due today"
+      : step.date ? `${step.status === "overdue" ? "Overdue since" : "Due"} ${longDate(step.date)}`
+      : step.due || "No date set";
+    const left = step.leftCents;
+    return html`<div class="signed-next ${step.status}">
+      <span>${paymentLabel(step, frozen)}<small>${timing}</small></span>
+      ${left === undefined ? "" : html`<strong>${amountWithCurrency(left, currency)}${step.cents && left < step.cents ? " left" : ""}</strong>`}
+    </div>`;
+  };
+  const payment = paymentAfterDeadline(due);
+  return html`${amounts}${row(due.next)}${payment ? row(payment) : ""}`;
 }
 
 /** Refunds by notice as the reader sees them: a bar per step, filled to what comes back, with the last day each holds once the date is known. The step that holds today is lit. */
@@ -2680,13 +2695,13 @@ export function signedPage(options: { setup?: boolean; frozen: FrozenDoc; state:
       }
     </section>`;
   const plan = !frozen.form && !frozen.change && !options.checkout && !lastTest
-    ? retainerSnapshot(options.due, frozen.totalCents) : undefined;
+    ? currentRetainer(options.due, frozen.totalCents) : undefined;
   if (plan) {
     const { next, paid, total, term } = plan;
     const cash = (cents: number) => money(cents, frozen.currency);
     const recorded = term.history.findLast(event => event.action === "notice");
     return html`<article class="paper signed-retainer">
-      ${docHeader(frozen, "signed", undefined, html`Signed by <strong>${inList(by)}</strong> · ${localWhen(signed.at)}`)}
+      ${docHeader(frozen, "signed", undefined, html`Signed by <strong>${inList(by)}</strong><span class="signed-separator"> ·</span> ${localWhen(signed.at)}`)}
       <div class="completion">
         <a class="button" href="${pdf}?download=1">Download signed PDF</a>
       </div>
@@ -2695,13 +2710,13 @@ export function signedPage(options: { setup?: boolean; frozen: FrozenDoc; state:
       <section class="retainer-summary" id="due" aria-label="Current agreement">
         <div class="paid-total">
           <span>${paid === total ? "Paid in full" : "Paid to date"}</span>
-          <strong>${cash(paid)}</strong> of ${cash(total)} ${frozen.currency}
+          <strong>${cash(paid)}</strong> <span class="paid-of">of ${cash(total)} ${frozen.currency}</span>
           <progress value="${paid}" max="${total}" aria-label="Payment progress"></progress>
         </div>
         <dl>
           ${next ? html`<div class="${next.status}"><dt>${next.status === "overdue" ? "Overdue" : next.status === "today" ? "Due today" : "Next payment"}</dt>
             <dd>${cash(next.leftCents!)} · ${longDate(next.date!)}</dd></div>` : ""}
-          ${term.noticeBy ? html`<div><dt>${term.noticeBy < term.today ? "Notice deadline passed" : "Give notice by"}</dt><dd>${longDate(term.noticeBy)}${term.timeZone ? ` (${zoneSays(term.timeZone)})` : ""}${term.noticeEnds && term.noticeEnds !== term.ends && term.noticeBy >= term.today ? ` to end ${longDate(term.noticeEnds)}` : ""}</dd></div>` : ""}
+          ${term.noticeBy ? html`<div><dt>${term.noticeBy < term.today ? "Notice deadline passed" : "Give notice by"}${term.timeZone ? html`<small>${zoneSays(term.timeZone)}</small>` : ""}</dt><dd>${longDate(term.noticeBy)}${term.noticeEnds && term.noticeEnds !== term.ends && term.noticeBy >= term.today ? html`<small>to end ${longDate(term.noticeEnds)}</small>` : ""}</dd></div>` : ""}
           ${recorded && term.status !== "Renews" ? html`<div><dt>Notice given</dt><dd>${localWhen(recorded.at)}</dd></div>` : ""}
           <div><dt>${term.status === "Renews" ? "Auto-renews after" : term.status}</dt><dd>${longDate(term.ends)}</dd></div>
         </dl>
@@ -2712,7 +2727,8 @@ export function signedPage(options: { setup?: boolean; frozen: FrozenDoc; state:
         ${settled(frozen, undefined, [], { due: options.due!, from: frozen.from.name })}
         ${signatures}
       </details>
-      ${state.invoices.length ? html`<section class="billing"><h2>Invoices and payments</h2>${billing(state, frozen.currency, { signedTotal: frozen.totalCents })}</section>` : ""}
+      ${total !== frozen.totalCents ? scheduleDetails(state, options.due!, frozen.currency, { from: frozen.from.name }) : ""}
+      ${state.invoices.length ? html`<section class="billing"><h2>Invoices and payments</h2>${billing(state, frozen.currency, { signedTotal: frozen.totalCents, agreedTotal: total })}</section>` : ""}
       <details class="signed-activity"><summary>History and receipts</summary>${strip(state.nodes, state.docId, state.invoices)}</details>
     </article>`;
   }
@@ -2726,7 +2742,7 @@ export function signedPage(options: { setup?: boolean; frozen: FrozenDoc; state:
         </p>
         <a class="button" href="${pdf}?download=1">Download signed PDF</a>
       </div>
-      ${summarized ? signedNext(options.due, frozen.currency) : ""}
+      ${summarized ? signedNext(options.due, frozen) : ""}
     </section>
     ${schedulePanel(state, frozen.signers)}
     ${options.checkout || lastTest ? html`<section id="checkout" aria-label="Test payments">

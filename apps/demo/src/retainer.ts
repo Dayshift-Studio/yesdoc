@@ -1,4 +1,4 @@
-import { money, type Obligation, type Obligations } from "@yesdoc/core";
+import { money, type FrozenDoc, type Obligation, type Obligations } from "@yesdoc/core";
 import { amountWithCurrency } from "./amount.ts";
 import { html, type Html } from "./html.ts";
 
@@ -38,6 +38,31 @@ export function retainerSnapshot(due: Obligations | undefined, total: number) {
   if (steps.reduce((sum, step) => sum + step.cents!, 0) !== total) return;
   const paid = total - steps.reduce((sum, step) => sum + step.leftCents!, 0);
   return { paid, total, next: steps.find(step => step.leftCents), term: due.term };
+}
+
+/** The signed price still belongs on the PDF and signing email. On the
+ * live agreement an extended monthly term can add real instalments. Keep
+ * the full reconciliation checks, including stopped and refunded months. */
+export function currentRetainer(due: Obligations | undefined, signedTotal: number) {
+  const total = due?.agreedCents !== undefined && due.agreedCents > signedTotal && due.steps.some(step => step.repeats)
+    ? due.agreedCents : signedTotal;
+  return retainerSnapshot(due, total);
+}
+
+/** The schedule adds the month to each repeating row. On a card with a
+ * separate due date keep just the label the sender gave that payment. */
+export function paymentLabel(step: Obligation, frozen: FrozenDoc) {
+  if (!step.repeats) return step.text;
+  const part = frozen.parts.find(p => p.id === step.part);
+  return part?.kind === "schedule" ? part.steps.find(s => s.id === step.repeats)?.text ?? step.text : step.text;
+}
+
+/** A renewal date or notice deadline can come before the next instalment.
+ * Keep both visible, taking amounts from the live schedule. */
+export function paymentAfterDeadline(due: Obligations) {
+  if (!due.term || due.next?.part !== due.term.id) return;
+  return due.steps.filter(step => step.repeats && step.date && step.leftCents)
+    .sort((a, b) => a.date!.localeCompare(b.date!))[0];
 }
 
 function status(step: Obligation) {

@@ -40,6 +40,7 @@ export type AgreementView = {
   closedState?: "Withdrawn" | "Expired";
   receipt?: {
     date: string; currency: string; paid?: string; total?: string; progress?: number; next?: string;
+    currentTotal?: string;
     balance?: { label: string; amount: string };
     payment?: { label?: string; amount: string; date: string; status: string };
     term?: { ends: string; status: string; noticeBy?: string; noticeEnds?: string; zone?: string; passed: boolean; notice?: string; pending?: string; yourTurn?: boolean;
@@ -392,6 +393,7 @@ body:has(.recipient) { padding: 0; background: transparent; }
 .receipt .facts { font-variant-numeric: tabular-nums; margin: 0; }
 .receipt .facts .row { align-items: baseline; flex-wrap: wrap; gap: 2px 8px; }
 .receipt .facts dd { margin: 0 0 0 auto; text-align: right; font-weight: 620; }
+.receipt .facts .detail { display: block; font-weight: 450; font-size: 13px; text-wrap: balance; }
 .receipt .instalment dt { flex: 1 1 9rem; min-width: 0; font-weight: 600; }
 .receipt .instalment time { display: block; margin-top: 2px; font-size: 13px; font-weight: 450; }
 .receipt .instalment dd { font-size: 16px; }
@@ -1461,11 +1463,14 @@ const SCRIPT = `
       panel.appendChild(balance);
     }
     var facts = el("dl", "facts");
-    function row(label, value, late) {
-      var line = el("div", "row");
-      line.append(el("dt", late ? "late" : "soft", label), el("dd", "", value));
+    function row(label, value, late, detail, zone) {
+      var line = el("div", "row"), what = el("dt", late ? "late" : "soft", label), data = el("dd", "", value);
+      if (zone) what.appendChild(el("span", "detail", zone));
+      if (detail) data.appendChild(el("span", "detail soft", detail));
+      line.append(what, data);
       facts.appendChild(line);
     }
+    if (info.currentTotal) row("Current total", info.currentTotal);
     if (info.balance) row(info.balance.label, info.balance.amount);
     if (payment && payment.label) {
       var line = el("div", "row instalment"), what = el("dt", "", payment.label);
@@ -1482,8 +1487,8 @@ const SCRIPT = `
       payment.amount + " · " + calendarDay(payment.date), payment.status === "overdue");
     else if (info.next) row("Next", inWords(info.next));
     if (term) {
-      if (term.noticeBy) row(term.passed ? "Notice deadline passed" : "Give notice by", calendarDay(term.noticeBy) + (term.zone ? " (" + term.zone + ")" : "") +
-        (term.noticeEnds && !term.passed ? " to end " + calendarDay(term.noticeEnds) : ""));
+      if (term.noticeBy) row(term.passed ? "Notice deadline passed" : "Give notice by", calendarDay(term.noticeBy), false,
+        term.noticeEnds && !term.passed ? "to end " + calendarDay(term.noticeEnds) : "", term.zone);
       if (term.notice) row("Notice given", calendarDay(term.notice));
       row(term.status === "Renews" ? "Auto-renews after" : term.status, calendarDay(term.ends));
       if (term.pending) row(term.yourTurn ? "For your approval" : "Awaiting approval", inWords(term.pending));

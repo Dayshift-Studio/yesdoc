@@ -5493,10 +5493,24 @@ test("a retainer rolls to month to month: the next payment appears, can be invoi
   const now = await read();
   assert.deepEqual([now.agreement.schedule.agreedCents, now.agreement.schedule.steps.find((s: any) => s.id === "monthly.7").status], [624750, "upcoming"]);
   assert.deepEqual([now.agreement.term.noticeBy, now.agreement.term.noticeEnds], ["2027-05-31", "2027-06-30"]);
+  const receipt = now.view.receipt;
+  assert.equal(receipt.term.noticeEnds, "2027-06-30");
+  assert.equal(receipt.paid, "$5,355.00");
+  assert.equal(receipt.total, "$6,247.50", "the current term has a seventh payment");
+  assert.equal(receipt.payment.date, "2027-06-01");
+  assert.equal(receipt.payment.amount, "$892.50");
+  const page = await text("/d/" + id, "anyone");
+  assert.match(page, /Paid to date \$5,355\.00 of \$6,247\.50 CAD.*Next payment \$892\.50 .*Jun 1, 2027/);
+  assert.match(page, /Give notice by .*May 31, 2027.*to end Jun 30, 2027/);
+  assert.match(page, /View schedule details.*Social media, June 2027/);
+  assert.equal(receipt.payment.label, "Social media", "the date appears once alongside the original payment label");
   assert.match(await text(path, "business"), /\$6,247\.50 agreed to date\. \$5,355\.00 was signed\..*Social media, June 2027/);
   // June is already agreed, so ending early today is what takes it off.
   assert.match((await review("Request early end")).form, /<dt>No longer due<\/dt><dd>\$892\.50 CAD<span>Social media, June 2027<\/span><\/dd>/);
   await service.invoice(id, { amountCents: 89250 });
+  const withInvoice = await text("/d/" + id, "anyone");
+  assert.match(withInvoice, /Invoices and payments.*\$892\.50/);
+  assert.doesNotMatch(withInvoice, /overbilled|exceed.*current total|holds more than|is owed back/);
 
   const notice = await review("Give notice");
   assert.match(notice.form, /<dt>Left to pay<\/dt>/);
@@ -5543,7 +5557,10 @@ test("the page to end early says what stops, and what was owed before that day s
   await approve.submit({ challenge: /name="challenge" value="([^"]+)"/.exec(form)![1]!, code: lastCode() });
 
   clock.t = Date.parse("2027-04-10T18:00:00Z");
-  const after = (await read()).agreement;
+  const result = await read();
+  const after = result.agreement;
+  assert.equal(result.view.receipt.currentTotal, "$2,677.50 CAD");
+  assert.equal(result.view.receipt.paid, undefined, "stopped payments must never look paid");
   assert.deepEqual(after.schedule.steps.filter((s: any) => s.cents).map((s: any) => s.status), ["paid", "overdue", "overdue", "stopped", "stopped", "stopped"]);
   assert.equal(after.schedule.agreedCents, 267750);
   const page = await (await get("/d/" + id)).text();

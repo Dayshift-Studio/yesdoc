@@ -29,7 +29,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import type { DatabaseSync } from "node:sqlite";
 
 import { amountWithCurrency, invoiceBalance } from "./amount.ts";
-import { retainerSnapshot } from "./retainer.ts";
+import { currentRetainer, paymentAfterDeadline, paymentLabel } from "./retainer.ts";
 import { dayIn, zoneSays, termReviews, money, actAs, actor, answersOf, isExpired, sayWhere, changes, consent, freezeDoc, maskEmail, maskSigner, nextSays, PickError, previewDoc, stillToSign, YesdocError, type Answers, type BrandLook, type Doc, type DocState, type FrozenDoc, type Problem, type SigningService } from "@yesdoc/core";
 import { aimedAtAssistant, room, unhide } from "@yesdoc/schema";
 
@@ -585,10 +585,11 @@ export function createReaderNotes(options: ReaderNotesOptions) {
     const page = noted?.left && key ? linkOf(docId, key) : undefined;
     // Use one signed version for the PDF, balances, dates and review links.
     const due = signed ? (await service.signedTerms(state))?.due : undefined;
-    const plan = frozen && !frozen.form && !frozen.change ? retainerSnapshot(due, frozen.totalCents) : undefined;
+    const changedTotal = due?.term && due.agreedCents !== frozen?.totalCents ? due.agreedCents : undefined;
+    const plan = frozen && !frozen.form && !frozen.change ? currentRetainer(due, frozen.totalCents) : undefined;
     // Term dates have their own rows. For an instalment, keep the name,
     // date and unpaid portion together without parsing a display sentence.
-    const next = plan ? plan.next : due?.next?.part === due?.term?.id ? undefined : due?.next;
+    const next = plan ? plan.next : due?.term && due.next?.part === due.term.id ? paymentAfterDeadline(due) : due?.next;
     const invoices = signed && frozen && state.invoices.some(i => !i.voided)
       ? invoiceBalance(state, frozen.parts.some(p => p.kind === "lines") ? due?.agreedCents ?? frozen.totalCents : undefined)
       : undefined;
@@ -599,12 +600,13 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       currency: frozen.currency,
       ...(owedBack ? { balance: { label: "Owed back to client", amount: amountWithCurrency(owedBack, frozen.currency) } }
         : invoices ? { balance: { label: "Invoice balance", amount: amountWithCurrency(invoices.owingCents, frozen.currency) } } : {}),
+      ...(changedTotal !== undefined && !plan ? { currentTotal: amountWithCurrency(changedTotal, frozen.currency) } : {}),
       ...(plan ? {
         paid: money(plan.paid, frozen.currency), total: money(plan.total, frozen.currency),
         progress: plan.paid / plan.total,
       } : {}),
       ...(next?.date && next.leftCents ? {
-        payment: { label: next.text, amount: money(next.leftCents, frozen.currency), date: next.date, status: next.status },
+        payment: { label: paymentLabel(next, frozen), amount: money(next.leftCents, frozen.currency), date: next.date, status: next.status },
       } : next ? { next: nextSays(next, frozen.currency) } : {}),
       ...(due?.term ? { term: {
         ends: due.term.ends, status: due.term.status, noticeBy: due.term.noticeBy,
