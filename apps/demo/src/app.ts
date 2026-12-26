@@ -2300,20 +2300,27 @@ export function createApp(options: AppOptions) {
 
   async function reviewTerm(ctx: Ctx, docId: string, token: string, business: boolean) {
     const { doc, state } = await service.doc(docId);
-    const term = (await service.signedTerms(state))?.due?.term;
+    const due = (await service.signedTerms(state))?.due;
+    const term = due?.term;
     const side = business ? "sender" : "signer";
     const option = term && state.signed && termReviews(docId, state.signed.n, term, side).find(o => o.token === token);
     const back = `${business ? "/business" : ""}/d/${docId}#due`;
-    if (!term || !option) throw new HttpError(409, "This review expired. Open the agreement to check the current term.");
-    // Issuing a code appends request.code. Bind the proof to the signed
-    // version and exact dated offer, and compare the live log head on commit.
-    const fields = { term: token, summary: option.summary, head: state.signed!.fingerprint };
+    const outcome = option && await service.termOutcome(state, side, token);
+    if (!term || !option || !outcome || !state.signed) return show(ctx, 409, {
+      title: "Review expired", side: business ? "business" : "signer",
+      body: views.message("This review expired", "Check the latest dates and available actions.", { href: back, label: "Back to agreement" }),
+    });
     const signer = doc.signers[0]!;
-    const effect = views.termEffect((await service.signedTerms(state))?.due, await service.termOutcome(state, side, token), option, doc.currency);
+    const effect = views.termEffect(due, outcome, option, doc.currency);
+    // Sending a code itself appends to the log. Bind the review and code
+    // to the exact offer and money shown, then compare the live head on commit.
+    const head = hashOf(JSON.stringify([state.signed.fingerprint, token, effect.text]));
+    const fields = { term: token, summary: option.summary, head };
     const confirm = option.action === "notice" ? "Confirm notice" : `Confirm · ${option.label}`;
-    const render = (verify?: CodePrompt) =>
-      show(ctx, verify?.error ? 400 : 200, { title: option.label, side: business ? "business" : "signer",
+    const render = (verify?: CodePrompt, stale = false) =>
+      show(ctx, stale ? 409 : verify?.error ? 400 : 200, { title: option.label, side: business ? "business" : "signer",
         body: html`<section class="card term-review"><p>${doc.from.name} · ${doc.title}</p><h1>${option.label}</h1>
+          ${stale ? html`<p class="notice error" role="alert">Nothing confirmed. Review the updated amounts before continuing.</p>` : ""}
           <p>${business ? doc.from.name : signer.name}${term.timeZone ? ` · Days are counted in ${zoneSays(term.timeZone)}` : ""}</p>
           <p><strong>${option.action === "notice" && term.status === "Renews"
             ? `If you confirm, this agreement will end on ${views.longDate(option.ends)} and won’t renew.`
@@ -2333,7 +2340,7 @@ export function createApp(options: AppOptions) {
     // browser metadata as well when the origin was stripped.
     if (ctx.req.headers.origin === "null" && ctx.req.headers["sec-fetch-site"] !== "same-origin") throw new HttpError(403, OTHER_SITE);
     const body = await form(ctx);
-    if (fields.head !== body.get("head")) throw new HttpError(409, "The agreement changed. Review the term again.");
+    if (fields.head !== body.get("head")) return render(undefined, true);
     if (!business) {
       const prompt = await codePrompt(doc, signer, fields, body, false);
       if (prompt) return render(prompt);

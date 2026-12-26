@@ -5431,6 +5431,44 @@ const retainerParts = (renews: boolean): Doc["parts"] => [
   { kind: "schedule", id: "terms", steps: [{ id: "monthly", text: "Social media", every: "month" }] },
 ];
 
+test("a sender and a signer each review the latest balance before confirming a renewal", async t => {
+  const { service, id, review, lastCode, mailer } = await termFixture(t, false, { parts: retainerParts(false) });
+  const pay = (i: number) => service.payStep(id, `monthly.${i}`, { amountCents: 89250, method: "e-transfer" });
+  const first = await review("Request renewal", "business");
+  assert.match(first.form, /\$10,710\.00/);
+  await pay(1);
+  const count = mailer.sent.length;
+  assert.equal((await first.submit()).status, 409);
+  assert.equal(mailer.sent.length, count);
+  assert.equal((await service.obligations(id))?.term?.pending, undefined);
+  const fresh = await review("Request renewal", "business");
+  assert.match(fresh.form, /\$9,817\.50/);
+  assert.equal((await fresh.submit()).status, 303);
+
+  const verify = async () => {
+    const offer = await review("Approve renewal");
+    const verifyForm = await (await offer.submit()).text();
+    const challenge = /name="challenge" value="([^"]+)"/.exec(verifyForm)?.[1];
+    assert.ok(challenge);
+    const code = lastCode();
+    return { verifyForm, confirm: () => offer.submit({ challenge, code }) };
+  };
+  const opened = await verify();
+  assert.match(opened.verifyForm, /\$9,817\.50/);
+  await pay(2);
+  const stale = await opened.confirm();
+  assert.equal(stale.status, 409);
+  const notice = await stale.text();
+  assert.match(notice, /Nothing confirmed[\s\S]*\$8,925\.00[\s\S]*Email me a code/);
+  assert.doesNotMatch(notice, /name="challenge"/);
+  assert.equal((await service.obligations(id))?.term?.pending?.action, "renew");
+  const current = await verify();
+  assert.match(current.verifyForm, /\$8,925\.00/);
+  assert.equal((await current.confirm()).status, 200);
+  assert.equal((await service.obligations(id))?.term?.pending, undefined);
+  assert.equal((await service.obligations(id))?.agreedCents, 1071000);
+});
+
 test("a retainer rolls to month to month: the next payment appears, can be invoiced, and notice stops the rest", async t => {
   const { service, id, review, read, clock, lastCode, get, path, signIn } = await termFixture(t, true, { parts: retainerParts(true) });
   const text = async (url: string, as: "business" | "anyone") => (await (await get(url, as)).text()).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
