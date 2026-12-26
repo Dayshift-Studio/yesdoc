@@ -192,7 +192,7 @@ const SCRIPT = `
       var timer;
       function finish(reply) { clearTimeout(timer); resolve(reply); }
       if (method === "tools/call" || method === "ui/update-model-context") {
-        timer = setTimeout(function () { delete pending[id]; reject(new Error("No reply from the host")); }, 30000);
+        timer = setTimeout(function () { delete pending[id]; reject(new Error("No reply from the host")); }, params.name === "card_form_status" ? 8000 : 30000);
         if (method === "tools/call" && window.openai && typeof window.openai.callTool === "function") {
           Promise.resolve().then(function () { return window.openai.callTool(params.name, params.arguments); })
             .then(function (result) { finish({ result: result }); }, function () { finish({ error: true }); });
@@ -242,7 +242,7 @@ const SCRIPT = `
       return;
     }
     if (p.drafting) root.classList.add("drafting");
-    var caption = p.writing ? (p.drafting ? "Draft" : "Preview") : p.reviewUrl ? "For review · Not sent" : p.liveUrl ? "Draft · Not sent" : "Preview";
+    var caption = p.writing ? (p.drafting ? "Draft" : "Preview") : p.reviewUrl ? "For review" : p.liveUrl ? "Draft" : "Preview";
     root.appendChild(letter(p, caption, p.writing));
     if (p.status) root.appendChild(el("p", "status", p.status));
     drawNeeds(p, root);

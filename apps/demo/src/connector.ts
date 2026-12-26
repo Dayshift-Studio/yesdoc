@@ -991,7 +991,7 @@ export function previewOf(doc: Doc, shown: ShownDoc, todo: Problem[], extra: Pic
         }
       : {}),
     footer: extra.needs?.length ? "Add the missing details in chat." : clientSteps(todo)
-      || (extra.reviewUrl ? "Confirm recipients before sending." : extra.liveUrl ? "Ask for edits or a final review in chat." : ""),
+      || (extra.liveUrl && !extra.reviewUrl ? "Ask for edits or a final review in chat." : ""),
   };
 }
 

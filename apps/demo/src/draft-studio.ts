@@ -292,7 +292,10 @@ export const DRAFT_SCRIPT = String.raw`
       var body = reply && !reply.error && reply.result;
       var result = body && (body.structuredContent || body);
       if (result && result.code === "stale_draft") { conflict(); return; }
-      if (body && !body.isError && valid(result, method, args)) return result;
+      // Keep the card-only approval alongside the validated preview. Dropping
+      // it here would force senders out of the chat after editing a draft.
+      if (body && !body.isError && valid(result, method, args))
+        return preparing ? { preview: result.preview, rev: result.rev, meta: body._meta } : result;
       var reason = result && result.problems && result.problems[0];
       var feedback = warn || issue;
       feedback.textContent = reason && typeof reason.problem === "string" ? reason.problem
@@ -341,7 +344,7 @@ export const DRAFT_SCRIPT = String.raw`
       if (!result) return;
       frozen = true;
       inform(result.rev, true);
-      draw(result.preview);
+      draw(result.preview, result.meta);
     }
     async function tryAnswers(answers, focusKey) {
       var extras = { answers: answers };

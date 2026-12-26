@@ -138,22 +138,45 @@ test("a person sends an agreement from the card, and pressing again never sends 
   await card.button("Check").click();
   await card.button("Open the agreement").waitFor();
   await card.app.getByText("Sent", { exact: true }).waitFor();
-  assert.deepEqual(card.calls, ["card_send_form", "card_form_status"]);
+  assert.deepEqual(card.calls, ["card_form_status", "card_form_status", "card_send_form", "card_form_status"]);
   assert.equal(kit.mailer.sent.length, 1);
 });
 
-test("a card drawn again in an old chat says what became of its proposal", async t => {
+test("an open proposal checks again before review and a failed refresh can’t turn a receipt back into a send", async t => {
   const kit = await setup(t);
-  kit.later(-1);
   const old = await kit.propose("Wedding day coverage");
-  const { proposalId } = old.structuredContent;
-  assert.ok(!(await kit.call("send_document", { proposalId, to: ["sam@example.test"], totalCents: 420000 })).isError);
   const card = await draw(t, kit, "propose_document", old);
   if (!card) return;
+  await card.button("Review and send").waitFor();
+  const { proposalId } = old.structuredContent;
+  assert.ok(!(await kit.call("send_document", { proposalId, to: ["sam@example.test"], totalCents: 420000 })).isError);
+  await card.button("Review and send").click();
   await card.app.getByText("Sent", { exact: true }).waitFor();
-  assert.equal(await card.button("Review and send").count(), 0);
-  assert.deepEqual(card.calls, ["card_form_status"]);
+  card.host.override = () => ({ isError: true });
+  await card.button("Refresh").click();
+  await card.app.getByText(/last known status/).waitFor();
+  assert.equal(await card.button(/Review and send|Send to/).count(), 0);
+  assert.deepEqual(card.calls, ["card_form_status", "card_form_status", "card_form_status"]);
   assert.equal(kit.mailer.sent.length, 1);
+});
+
+test("a delayed or mismatched status never approves a proposal and retry only reads", async t => {
+  const kit = await setup(t);
+  const proposal = await kit.propose("Wedding day coverage");
+  const card = await draw(t, kit, "propose_document", proposal);
+  if (!card) return;
+  await card.button("Review and send").waitFor();
+  card.host.override = () => ({ structuredContent: { proposalId: "different", sent: false, status: "waiting" } });
+  await card.button("Review and send").click();
+  await card.button("Check status").waitFor();
+  assert.equal(await card.button("Send to Sam Okafor").count(), 0);
+  assert.doesNotMatch(await card.app.locator("body").innerText(), /Not sent/);
+  delete card.host.override;
+  await card.button("Check status").click();
+  await card.button("Review and send").waitFor();
+  assert.equal(await card.button("Send to Sam Okafor").count(), 0);
+  assert.equal(kit.mailer.sent.length, 0);
+  assert.deepEqual(card.calls, ["card_form_status", "card_form_status", "card_form_status"]);
 });
 
 test("a reminder goes only to a waiting signer, on a yes, for the version read, once a day", async t => {
@@ -312,4 +335,18 @@ test("what is coming up is drawn by date, and pressing one opens its agreement",
   await card.button(/Expires unsigned/).click();
   for (let n = 0; n < 40 && card.said.length < 2; n++) await card.page.waitForTimeout(50);
   assert.match(JSON.stringify(card.said), /Show me “Studio rental” for Sam Okafor/);
+});
+
+for (const hours of [0, 1]) test(`a chat reopened ${hours ? "an hour" : "seconds"} after sending elsewhere recovers the receipt`, async t => {
+  const kit = await setup(t);
+  kit.later(-hours);
+  const old = await kit.propose("Wedding day coverage");
+  const { proposalId } = old.structuredContent;
+  assert.ok(!(await kit.call("send_document", { proposalId, to: ["sam@example.test"], totalCents: 420000 })).isError);
+  const card = await draw(t, kit, "propose_document", old);
+  if (!card) return;
+  await card.app.getByText("Sent", { exact: true }).waitFor();
+  assert.deepEqual(card.calls, ["card_form_status"]);
+  assert.equal(await card.button("Review and send").count(), 0);
+  assert.equal(kit.mailer.sent.length, 1);
 });

@@ -186,11 +186,13 @@ test("in chat the sender can stage price and scope together, try the client's op
   await prepare.click();
   await button("Review and send").waitFor();
   assert.equal(await button(/Edit Red cedar|Prepare for review/).count(), 0);
-  assert.equal(calls.at(-1).args.rev, saved.rev);
+  assert.equal(calls.find(c => c.name === "propose_document").args.rev, saved.rev);
   const final = await read();
   assert.equal((await proposals.get(final.proposalId))?.input.parts[0]?.kind, "text");
   await deliver(initial);
-  await button("Review and send").waitFor();
+  await button("Review and send").click();
+  await app.getByText("barb@example.test").waitFor();
+  assert.equal(calls.filter(c => c.name === "card_form_status").length, 2);
   assert.equal(mailer.sent.length, 0);
   assert.equal(calls.some(c => c.name === "send_document"), false);
 });
@@ -652,7 +654,8 @@ test("standalone checks and proposals share a compact card and only the matching
   assert.equal(proposal.structuredContent.sent, false, proposal.content[0].text);
   await show(proposal);
   assert.equal(await root.locator(".custom").count(), 1);
-  assert.match(await root.innerText(), /For review · Not sent/);
+  assert.match(await root.innerText(), /For review/);
+  assert.doesNotMatch(await root.innerText(), /Not sent/); // a host without status metadata
   for (const width of [306, 720]) {
     await page.setViewportSize({ width, height: 750 });
     await page.emulateMedia({ colorScheme: width === 306 ? "light" : "dark" });
