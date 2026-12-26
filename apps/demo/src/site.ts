@@ -11,6 +11,7 @@ export type SiteFacts = {
   selfSign?: boolean;
   publicUrl: string;
   supportEmail?: string;
+  sample?: { date: string };
   pilot?: boolean;
   /** Where assistants connect (MCP and OAuth). Defaults to publicUrl; kept on its own so existing connectors keep their address when people's links move. */
   connectorUrl?: string;
@@ -133,12 +134,12 @@ function formsSection({ selfSign }: SiteFacts): Html {
   </section>`;
 }
 
-function agentsSection({ publicUrl, connectorUrl = publicUrl, openSend, connector }: SiteFacts): Html {
+function agentsSection({ publicUrl, connectorUrl = publicUrl, openSend, connector, sample }: SiteFacts): Html {
   return html`<section class="section agents" id="agents">
     <div class="wrap split">
       <div class="lede">
         <h1>${pages["/developers"][0]}</h1>
-        <p>YesDoc is agent-first on both sides of an agreement. The sender’s agent can draft terms and preview choices. The recipient’s agent can compare offers and leave private notes. People approve sends and sign for themselves.</p>
+        <p>Use the connector to draft or review an agreement in chat. People approve what gets sent and sign for themselves.</p>
         <ul class="links">
           <li><span>What it is and when to use it</span> <a href="/llms.txt">/llms.txt</a></li>
           <li><span>How to write, send and read a document</span> <a href="/agents.md">/agents.md</a></li>
@@ -155,17 +156,31 @@ function agentsSection({ publicUrl, connectorUrl = publicUrl, openSend, connecto
 Content-Type: application/json
 
 { "document": {
-    "title": "Website proposal for Pat’s Lunch Counter",
-    "from": { "name": "Nikki Tran Design",
-              "email": "nikki@example.com" },
-    "signers": [{ "name": "Pat Olson",
-                  "email": "pat@example.com" }],
-    "parts": [ ... ] } }
+  "yesdoc": 1,
+  "title": "Website review",
+  "date": "${sample?.date ?? "2027-01-01"}",
+  "currency": "CAD",
+  "from": {
+    "name": "Studio",
+    "email": "a@example.com"
+  },
+  "to": { "name": "Client" },
+  "signers": [{
+    "id": "s1",
+    "name": "Client",
+    "email": "b@example.com"
+  }],
+  "parts": [{
+    "kind": "text",
+    "id": "scope",
+    "text": "Review in 5 days."
+  }]
+} }
 
 202 Accepted
 { "status": "awaiting_sender",
   "statusUrl": "${publicUrl}/api/send/…" }</code></pre>
-              <p>The direct API needs no prior signup or key. For other recipients, the sender confirms by email. Self-tests go out immediately. Delivery can create or reuse an account.</p>`
+              <p>The direct API needs no prior signup or key. The sender confirms recipient invitations by email. Self-tests go out immediately. Delivery can create or reuse an account.</p>`
             : html`<pre><code>GET ${publicUrl}/d/&lt;id&gt;/doc.json
 
 { "status": "signed",

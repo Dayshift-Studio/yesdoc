@@ -1599,6 +1599,7 @@ test("the homepage contract stays local, with a paid receipt and a separate chan
     for (const path of ["/contractors", "/photographers", "/agencies", "/pdf", "/developers", "/ai", "/pricing"]) {
       await page.goto(base + path);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), path + " must fit the viewport");
+      if (path === "/developers") assert.ok(await page.locator(".call pre").evaluate((p: HTMLElement) => p.scrollWidth <= p.clientWidth + 1), "the request fits without scrolling sideways");
     }
     assert.deepEqual(issues, []);
     await page.close();

@@ -1554,6 +1554,20 @@ test("direct email and trial links cannot ask someone to approve a PDF without s
   assert.equal(mailer.sent.length, 0);
 });
 
+test("the direct request on the developer page works exactly as printed", async t => {
+  const { base, get, mailer } = await start(t, { openSend: true });
+  const page = await (await get("/developers")).text();
+  const block = page.match(/<pre><code>POST (\S+)\nContent-Type: application\/json\n\n([\s\S]+?)\n\n202 Accepted/);
+  assert.ok(block);
+  assert.equal(block[1], base + "/api/send");
+  const body = block[2]!;
+  const parsed = JSON.parse(body);
+  const response = await fetch(block[1]!, { method: "POST", headers: { "content-type": "application/json" }, body });
+  assert.equal(response.status, 202);
+  assert.equal((await response.json()).status, "awaiting_sender");
+  assert.deepEqual(mailer.sent.map(m => m.to), [parsed.document.from.email]);
+});
+
 test("the examples all pass the checker, can be sent as they are, and the skill in the repo is the one served", async (t) => {
   const { base, get } = await start(t, { openSend: true });
   const list = (await (await get("/examples.json")).json()) as { examples: { slug: string; title: string; about: string; document: string }[] };
