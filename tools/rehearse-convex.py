@@ -128,11 +128,16 @@ def ready(port, instance):
 @contextmanager
 def deployment(tmp, backend):
     cloud = tmp / "apps/cloud"
-    for path in ("cloud/package.json", "cloud/convex/schema.ts", "cloud/convex/store.ts",
-                 "demo/src/delivery.ts"):
-        target = tmp / "apps" / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / "apps" / path, target)
+    # Stage the backend together with its shared TypeScript sources. A list
+    # of individual imports silently gets out of date as the store evolves.
+    # Never copy a configured deployment, credentials or local environment.
+    for source in ("cloud/convex", "demo/src"):
+        target = tmp / "apps" / source
+        target.mkdir(parents=True, exist_ok=True)
+        for path in (ROOT / "apps" / source).glob("*.ts"):
+            if path.is_file() and not path.is_symlink():
+                shutil.copyfile(path, target / path.name)
+    shutil.copyfile(ROOT / "apps/cloud/package.json", cloud / "package.json")
     (tmp / "node_modules").symlink_to(ROOT / "node_modules", target_is_directory=True)
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp), "TMPDIR": str(tmp), "CI": "1"}
     instance = "rehearsal-" + secrets.token_hex(8)
