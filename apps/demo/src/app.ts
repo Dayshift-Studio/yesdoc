@@ -2238,6 +2238,7 @@ export function createApp(options: AppOptions) {
     show(ctx, 200, {
       title: "Connect your AI",
       side: "public",
+      connecting: true,
       scripts: ["/static/connect.js"],
       body: views.connectPage({
         email,

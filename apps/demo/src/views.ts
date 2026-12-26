@@ -659,33 +659,36 @@ export function connectPage(o: {
   connections?: { name: string; mark: AgentMark; id: string }[];
   back?: { href: string; title: string }; routine: string; events?: boolean; prompt?: string; pdf?: boolean;
 }): Html {
-  const copy = (value: string, label: string) => html`<div class="copy-row"><input readonly value="${value}" aria-label="${label}"><button type="button" class="quiet" data-copy="${value}">Copy</button></div>`;
+  const copy = (value: string, label: string, prompt = false) => html`<div class="copy-row">
+    <textarea readonly spellcheck="false" rows="${prompt ? 3 : 2}" class="${prompt ? "say-this" : "copy-address"}" aria-label="${label}">${value}</textarea>
+    <button type="button" class="quiet" data-copy="${value}" aria-live="polite">Copy</button>
+  </div>`;
   const link = o.back ? new URL(o.back.href.split(/[?#]|\/notes\//, 1)[0]!, o.publicUrl).href : undefined;
   const connections = o.connections ?? [];
   const names = [...new Set(connections.map(g => g.name))];
   const prompt = o.prompt ?? "Use YesDoc to draft a quote. Ask me about the work and the price first. Show me the draft before sending.";
   const manual = copy(o.address, "YesDoc’s connector address");
-  return html`<section class="card narrow connect" data-setup data-reference="${o.reference}" data-known="${connections.map(g => g.id).join(",")}">
+  return html`<section class="narrow connect" data-setup data-reference="${o.reference}" data-known="${connections.map(g => g.id).join(",")}">
     <h1>${connections.length ? "Your AI connections" : "Connect your AI"}</h1>
     <form class="connect-account" method="post" action="/business/signout">
       <strong>${o.email}</strong><button class="link" name="setup" value="${o.here ?? "/connect"}">Use another account</button>
     </form>
     ${names.length ? html`<p class="connect-grants">${names.join(" · ")} <a href="/business/account#ai">Manage access</a></p>` : ""}
-    <h2>${connections.length ? "Connect another AI" : "Choose your AI"}</h2>
+    ${connections.length ? html`<h2>Connect another AI</h2>` : ""}
     <div class="connect-pick">
       <details name="ai" data-provider="chatgpt">
         <summary>${agentMark("chatgpt", 20)} ChatGPT</summary>
         <div class="connect-steps">
-          <p>Already connected? Type <strong>@</strong> in your chat and select YesDoc.</p>
+          <p>Choose YesDoc in Plugins. If you’re connected, type <strong>@YesDoc</strong> in chat.</p>
           <p><a class="button" href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">Open ChatGPT plugins</a></p>
-          <p>Choose YesDoc if available. If your workspace offers <strong>Add custom MCP server</strong>, you can use this address instead.</p>
+          <p>For manual setup, choose <strong>Add custom MCP server</strong> if your workspace offers it.</p>
           ${manual}
         </div>
       </details>
       <details name="ai" data-provider="claude">
         <summary>${agentMark("claude", 20)} Claude</summary>
         <div class="connect-steps">
-          <p>Find YesDoc in Connectors. If it’s already there, select it and connect. Otherwise choose <strong>Add custom connector</strong> and paste this address.</p>
+          <p>Choose YesDoc in Connectors. If it’s missing, select <strong>Add custom connector</strong> and paste this address.</p>
           ${manual}
           <p><a class="button" href="https://claude.ai/settings/connectors" target="_blank" rel="noopener noreferrer">Open Claude connectors</a></p>
         </div>
@@ -693,28 +696,28 @@ export function connectPage(o: {
       <details name="ai" data-provider="claude">
         <summary>${agentMark("claude", 20)} Claude Code</summary>
         <div class="connect-steps">
-          <p>Run <code>/mcp</code> first. If YesDoc is listed, select it and authenticate.</p>
-          <p>For a new connection, run this in your terminal, then open Claude Code and use <code>/mcp</code>.</p>
+          <p>Run <code>/mcp</code>. If YesDoc is listed, select it and sign in.</p>
+          <p>Otherwise, run this in your terminal, then use <code>/mcp</code> in Claude Code.</p>
           ${copy("claude mcp add --transport http yesdoc " + o.address, "Claude Code command")}
         </div>
       </details>
       <details name="ai" data-provider="grok">
         <summary>${agentMark("grok", 20)} Grok</summary>
-        <div class="connect-steps"><p>In your private bot, use an existing YesDoc connection or add this remote MCP server if supported. Choose OAuth and approve access. Scheduled checks are separate.</p>${manual}</div>
+        <div class="connect-steps"><p>In your private bot, select YesDoc or add this remote MCP server with OAuth if supported. Set up scheduled checks separately.</p>${manual}</div>
       </details>
       <details name="ai" data-provider="other">
         <summary>${agentMark("other", 20)} Another AI</summary>
-        <div class="connect-steps"><p>Add YesDoc as a remote MCP server with OAuth. If your AI already has YesDoc, sign in through that connection.</p>${manual}</div>
+        <div class="connect-steps"><p>Select YesDoc if it’s listed. Otherwise, add this remote MCP server with OAuth.</p>${manual}</div>
       </details>
     </div>
-    <p class="hint">Approve access on YesDoc as <strong>${o.email}</strong>. Enter your code only on YesDoc.</p>
+    <p class="hint">Approve access and enter your code only on YesDoc.</p>
     <div class="connect-status" aria-live="polite"><span data-connect-wait></span> <button type="button" class="link" data-retry hidden>Try again</button></div>
     <div class="connect-next">
       <h2>${link ? "Review this agreement" : o.pdf ? "Prepare a PDF" : "Start in your chat"}</h2>
-      ${link ? html`<p>Paste just this link into your chat with YesDoc selected.</p>${copy(link, "Agreement link")}`
-        : o.pdf ? html`<p>Ask your AI to find a saved YesDoc form, or attach a blank PDF if your AI supports file uploads. Check the signer and fields before sending.</p>`
-        : html`<p>Tell your AI what to draft, or paste your agreement link to review it.</p>
-          <div class="copy-row say"><textarea class="say-this" rows="3" readonly aria-label="Draft prompt">${prompt}</textarea><button type="button" class="quiet" data-copy="${prompt}">Copy</button></div>`}
+      ${link ? html`<p>Select YesDoc in chat and paste this link.</p>${copy(link, "Agreement link")}`
+        : o.pdf ? html`<p>Ask for a saved form or attach a blank PDF if your chat supports uploads. Check the signer and fields before sending.</p>`
+        : html`<p>Describe the work or paste your agreement link.</p>
+          ${copy(prompt, "Draft prompt", true)}`}
       <p><a href="${o.back?.href ?? (o.pdf ? "/business/upload" : "/business/build")}">${o.back ? "Back to " + o.back.title : "Continue in your browser"} →</a></p>
     </div>
     <details><summary>Check your connection</summary>
@@ -724,7 +727,7 @@ export function connectPage(o: {
     <details><summary>${o.events ? "Hear when a client does something" : "Optional daily inbox check"}</summary>
       ${o.events ? html`<p class="hint">ChatGPT can tell you as it happens. Ask it to alert you when a client gives notice or asks for something in YesDoc. With any other AI, use the daily check.</p>` : ""}
       <p class="hint">If your assistant supports scheduled tasks, ask it to check your YesDoc inbox.</p>
-      <div class="copy-row say"><textarea class="say-this" rows="3" readonly aria-label="Daily inbox prompt">${o.routine}</textarea><button type="button" class="quiet" data-copy="${o.routine}">Copy</button></div>
+      ${copy(o.routine, "Daily inbox prompt", true)}
     </details>
   </section>`;
 }

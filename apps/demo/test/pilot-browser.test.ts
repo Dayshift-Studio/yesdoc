@@ -191,6 +191,12 @@ test("guided setup checks the selected provider, handles a failed check and keep
   await host.getByText(/ChatGPT authorized/).waitFor({timeout: 10000});
   assert.equal(checks, 2);
   await fits();
+  // Reopening the instructions should confirm the new grant again, not
+  // tell the same person to wait for another connection.
+  await host.locator("summary").click();
+  await host.locator("summary").click();
+  await host.getByText(/ChatGPT authorized/).waitFor({ timeout: 6000 });
+  assert.equal(checks, 3);
   await page.getByRole("button", { name: "Use another account" }).click();
   await page.waitForURL(base + "/business/signin");
   assert.ok((await page.context().cookies()).some((c: { value: string }) => decodeURIComponent(c.value) === "/connect?task=pdf"));
@@ -337,12 +343,29 @@ test("on mobile, See pricing and Solo lead to a verified pilot signup and the se
   assert.ok((await confirmation.innerText()).includes(email));
   await confirmation.getByRole("link", { name: "Connect your AI" }).click();
   await page.waitForURL(base + "/connect");
+  await page.setViewportSize({ width: 320, height: 710 });
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+    configurable: true, value: { writeText: async () => { throw Error("Unavailable"); } },
+  }));
   for (const provider of ["ChatGPT", "Claude", "Claude Code", "Grok", "Another AI"]) {
     await page.locator(".connect-pick summary").filter({ hasText: new RegExp(provider + "$") }).click();
-    const field = page.locator(".connect-pick [open] input");
-    assert.ok((await field.inputValue()).includes(base + "/mcp"));
+    const field = page.locator(".connect-pick [open] :is(input, textarea)");
+    const command = provider === "Claude Code" ? "claude mcp add --transport http yesdoc " : "";
+    assert.equal(await field.inputValue(), command + base + "/mcp");
+    assert.ok(await field.evaluate((el: HTMLTextAreaElement) =>
+      el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1), provider + " shows the full address");
+    await page.locator(".connect-pick [open] [data-copy]").click();
+    assert.equal(await field.evaluate((el: HTMLTextAreaElement) =>
+      el === document.activeElement && el.selectionStart === 0 && el.selectionEnd === el.value.length), true);
     await fits();
   }
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+    configurable: true, value: { writeText: async (text: string) => { document.body.dataset.copied = text; } },
+  }));
+  const starter = page.locator(".connect-next");
+  await starter.getByRole("button", { name: "Copy" }).click();
+  await starter.getByRole("button", { name: "Copied" }).waitFor();
+  assert.equal(await page.locator("body").getAttribute("data-copied"), await starter.locator("textarea").inputValue());
   await page.getByRole("link", { name: "Continue in your browser" }).click();
   await page.waitForURL(base + "/business/build");
   assert.equal(await page.locator("#first-job").count(), 0, "an install without a model only offers the connector and manual paths");

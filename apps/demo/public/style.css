@@ -1415,22 +1415,6 @@ body.branded .paper .next .next-total { align-items: center; }
   .ask-panel textarea { font-size: 1rem; }
   .ask-panel::backdrop { background: rgba(20, 23, 28, .25); }
 }
-/* Connecting your AI */
-.connect .lede { color: var(--soft); }
-.connect-pick { display: grid; gap: .5rem; margin: 1.2rem 0; }
-.connect-pick details { border-radius: 12px; box-shadow: 0 0 0 1px rgba(20, 23, 28, .1); background: #fff; }
-.connect-pick details[open] { box-shadow: 0 0 0 1.5px var(--ink); }
-.connect-pick summary { list-style: none; display: flex; align-items: center; gap: .65rem; padding: .85rem 1rem; font: 600 .98rem/1 var(--sans); cursor: pointer; }
-.connect-pick summary::-webkit-details-marker { display: none; }
-.connect-steps { margin: 0; padding: 0 1rem 1rem 2.4rem; display: grid; gap: .9rem; }
-.connect-steps p { margin: 0 0 .4rem; }
-.copy-row { display: flex; gap: .4rem; }
-.copy-row input { flex: 1; min-width: 0; font: 400 .84rem/1.3 var(--mono, monospace); }
-.copy-row button.copied { color: var(--yes); border-color: color-mix(in srgb, var(--yes) 45%, transparent); background: var(--yes-bg); }
-.connect-wait { display: flex; align-items: center; gap: .5rem; color: var(--soft); font-size: .9rem; }
-.copy-row.say { align-items: flex-start; }
-.paper .say-this, .say-this { flex: 1; margin: 0; padding: .6rem .8rem; border-radius: 8px; background: #f4f4f2; font: 400 .92rem/1.45 var(--sans); color: var(--ink); }
-.connect textarea.say-this { min-width: 0; field-sizing: content; overflow-wrap: anywhere; }
 
 /* The record: the agreement's history, who moved, what changed, what was signed. */
 .record { max-width: 46rem; margin-inline: auto; }
@@ -1520,28 +1504,41 @@ details.assistant.fallback[open] > summary { margin-bottom: .6rem; }
 .retainer .overdue, .retainer .today { background: var(--warn-bg, #fff4dc); color: var(--warn, #794300); }
 
 /* Assistant setup */
-.connect.card { max-width: 36rem; overflow-wrap: anywhere; }
-.connect h1 { letter-spacing: -.04em; line-height: 1.1; }
+.connect h1 { font: 705 clamp(2rem, 6vw, 2.625rem)/1.08 var(--wordmark); letter-spacing: -.05em; text-align: center; }
 .connect h2 { font-size: 1.1rem; margin: 1.45rem 0 .6rem; }
-.connect-account, .connect-grants { display: flex; align-items: baseline; flex-wrap: wrap; gap: .3rem 1rem; font-size: .92rem; }
-.connect-account .link, .connect-grants a { margin-left: auto; font-size: .86rem; }
-.connect-pick details { margin: 0; }
-.connect-pick { margin: .7rem 0; grid-template-columns: minmax(0, 1fr); }
+.connect-account, .connect-grants { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 0 .9rem; color: var(--soft); font-size: .94rem; text-align: center; }
+.connect-account strong { max-width: 100%; font-weight: 550; }
+.connect-account .link, .connect-grants a, .connect-next a, .connect-status button { display: inline-flex; align-items: center; min-height: 2.75rem; font-size: .94rem; }
+.connect-account .link, .connect-grants a { font-size: .9rem; color: var(--ink); }
+.connect-pick { display: grid; grid-template-columns: minmax(0, 1fr); gap: .6rem; margin: 1.125rem 0 .875rem; }
+.connect-pick details { margin: 0; border-radius: 12px; box-shadow: 0 0 0 1px var(--line); }
+.connect-pick details[open] { box-shadow: 0 0 0 1.5px var(--ink); }
+.connect-pick summary { list-style: none; display: flex; align-items: center; gap: .7rem; padding: .82rem 1rem; font: 600 1rem/1.15 var(--sans); cursor: pointer; }
+.connect-pick summary::-webkit-details-marker { display: none; }
 .connect-pick summary::after { content: "+"; margin-left: auto; color: var(--soft); font-size: 1.25rem; }
 .connect-pick details[open] summary::after { content: "−"; }
-.connect-steps { grid-template-columns: minmax(0, 1fr); padding: .3rem 1rem 1rem; font-size: .95rem; }
+.connect-steps { display: grid; grid-template-columns: minmax(0, 1fr); gap: .85rem; padding: .25rem 1rem 1rem; font-size: .95rem; }
 .connect-steps p { margin: 0; }
-.connect .copy-row { min-width: 0; align-items: center; }
-.connect .copy-row input, .connect textarea.say-this { min-width: 0; width: 0; }
-.connect .copy-row button { flex-shrink: 0; }
-.connect-status { font-size: .9rem; font-weight: 600; }
-.connect-status:has([data-connect-wait]:empty) { display: none; }
-.connect-status [hidden] { display: none; }
-.connect-next { padding: 1.05rem; margin: 1rem 0; background: #f7f7f2; color: #20211f; border-radius: 16px; }
+.connect-steps .button { min-height: 2.75rem; }
+.connect summary { margin-bottom: 0; }
+.connect .copy-row { display: flex; gap: .35rem; min-width: 0; align-items: center; padding: .25rem; background: #fff; border: 1px solid var(--line); border-radius: 12px; }
+.connect .copy-row textarea { flex: 1; min-width: 0; width: 0; min-height: 2.75rem; padding: .6rem .4rem; margin: 0; border: 0; font: 400 1rem/1.4 var(--sans); field-sizing: content; overflow-wrap: anywhere; background: #fff; color: var(--ink); resize: none; }
+.connect .copy-row .copy-address { letter-spacing: -.02em; }
+.connect .copy-row button { flex: 0 0 4.75rem; min-height: 2.75rem; padding: .45rem .25rem; background: #f5f5f0; border-color: transparent; font-size: .9rem; }
+@media (max-width: 30rem) {
+  .connect .copy-row:has(.say-this) { display: grid; padding: .5rem; }
+  .connect .copy-row .say-this { width: 100%; padding: .2rem .375rem .5rem; }
+}
+.connect .copy-row button.copied { color: var(--yes); border-color: color-mix(in srgb, var(--yes) 45%, transparent); background: var(--yes-bg); }
+.connect-status { font-size: .9rem; font-weight: 600; color: var(--soft); }
+.connect-status:has([data-connect-wait]:empty), .connect-status [hidden] { display: none; }
+.connect-next { padding: 1rem 1rem .45rem; margin: 1rem 0; background: #f7f7f2; color: #20211f; border-radius: 16px; }
 .connect-next h2 { margin: 0; }
 .connect-next p { margin: .5rem 0; }
-.connect-next textarea.say-this { background: #fff; }
-.connect > details { margin-top: .65rem; font-size: .92rem; }
+.connect-next p:last-child { margin: 0; }
+.connect > details { margin: 0; font-size: .94rem; border-top: 1px solid var(--line); }
+.connect > details > summary { padding: .8rem 0; cursor: pointer; }
+.connect > details[open] { padding-bottom: 1rem; }
 
 /* The current term stays separate from the signed original. */
 .signed-retainer .doc-head { margin-bottom: .8rem; }
