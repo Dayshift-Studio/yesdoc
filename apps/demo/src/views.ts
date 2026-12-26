@@ -236,24 +236,25 @@ export function billing(state: DocState, currency: string, options: { business?:
   let balanceNotice: Html | undefined;
   if (owedBackCents) {
     balanceNotice = html`<p class="notice info" role="status"><strong>${cash(owedBackCents)} is owed back to the client.</strong>
-      Recorded payments and credits exceed the signed total.
+      Payments and credits exceed the current total.
       ${options.business ? "Check your records and arrange the return with the client." : "Contact the business to confirm the return."}
       YesDoc does not move money.</p>`;
   } else if (overcommittedCents) {
     balanceNotice = html`<p class="notice info" role="status">
       <strong>${owing ? `${cash(owing)} remains payable across the agreement.` : "No further payment is due."}</strong>
-      The original invoice balances exceed the current balance by ${cash(overcommittedCents)}.
-      ${options.business ? "Reconcile the invoices against the signed total." : "Use the current balance when checking your payments."}</p>`;
+      The open invoices show ${cash(overcommittedCents)} more than is due.
+      ${options.business ? "Check the invoices against the current terms." : ""}</p>`;
   }
-  const summary = [
-    total === undefined ? `${cash(state.invoicedCents)} is invoiced.`
-      : balanceNotice ? `${moved ? "Agreed" : "Signed"} total ${cash(total)}. Invoiced ${cash(state.invoicedCents)}.`
-      : `${cash(state.invoicedCents)} of the ${cash(total)} ${moved ? "agreed" : "signed"} is invoiced.`,
-    `${cash(state.paidCents)} is received${netStepCents ? " on invoices" : ""}.`,
-    netStepCents ? `${cash(netStepCents)} is credited separately on the schedule.` : "",
-  ];
-  if (!balanceNotice && state.invoicedCents > 0) summary.push(owing > 0 ? `${cash(owing)} is owing.` : "Nothing is owing.");
-  return html`${balanceNotice}<p class="bill-sum">${summary.filter(Boolean).join(" ")}</p>
+  const row = (label: string, cents: number) =>
+    html`<div><dt>${label}</dt><dd>${amountWithCurrency(cents, currency)}</dd></div>`;
+  return html`<dl class="amounts bill-sum">
+      ${total === undefined ? "" : row(moved ? "Agreed to date" : "Signed total", total)}
+      ${row("Invoiced", state.invoicedCents)}
+      ${row(netStepCents ? "Paid on invoices" : "Received", state.paidCents)}
+      ${netStepCents ? row("Schedule credit", netStepCents) : ""}
+      ${!balanceNotice && state.invoicedCents > 0 ? row("Invoice balance", owing) : ""}
+    </dl>
+    ${balanceNotice}
     <ol class="bill">
       ${state.invoices.map((invoice) => {
         const left = invoice.amountCents - invoice.paidCents;
@@ -268,7 +269,7 @@ export function billing(state: DocState, currency: string, options: { business?:
             <span class="bill-amount">${cash(invoice.amountCents)}</span>
             <span class="badge ${status}">${badge}</span>
           </p>
-          <p class="hint">Sent ${when(invoice.at)}${invoice.due ? html` · due ${invoice.due}` : ""} · <a href="/d/${id}/invoice/${invoice.i}.pdf">Sealed invoice</a></p>
+          <p class="hint">Sent ${when(invoice.at)}${invoice.due ? html` · due ${dayOf(invoice.due)}` : ""} · <a href="/d/${id}/invoice/${invoice.i}.pdf">Sealed invoice</a></p>
           ${invoice.note ? html`<p>${invoice.note}</p>` : ""}
           ${invoice.voided ? html`<p class="hint">Voided ${when(invoice.voided.at)}: ${invoice.voided.note}</p>` : ""}
           ${invoice.payments.map(

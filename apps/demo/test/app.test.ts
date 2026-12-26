@@ -1246,8 +1246,11 @@ test("after signing, the business invoices and records the payment, and the same
   page = await (await get(`/d/${docId}`)).text();
   assert.match(page, /<strong>Signed<\/strong> by /);
   assert.match(page, /Invoices and payments/);
-  assert.match(page, /\$500\.00 of the \$1,732\.50 signed is invoiced\. \$0\.00 is received\. \$500\.00 is owing\./);
-  assert.match(page, /due 2026-12-15/);
+  assert.match(page, /Signed total<\/dt><dd>\$1,732\.50 CAD/);
+  assert.match(page, /Invoiced<\/dt><dd>\$500\.00 CAD/);
+  assert.match(page, /Received<\/dt><dd>\$0\.00 CAD/);
+  assert.match(page, /Invoice balance<\/dt><dd>\$500\.00 CAD/);
+  assert.match(page, /due Dec 15, 2026/);
   assert.match(page, /Deposit for photography/);
   assert.match(page, /Invoice INV-000001 sent/);
   assert.doesNotMatch(page, /Record payment/);
@@ -1280,7 +1283,9 @@ test("after signing, the business invoices and records the payment, and the same
 
   page = await (await get(`/d/${docId}`)).text();
   assert.match(page, /<span class="badge paid">Paid<\/span>/);
-  assert.match(page, /\$500\.00 is received\. Nothing is owing\./);
+  assert.match(page, /Received<\/dt><dd>\$500\.00 CAD/);
+  assert.match(page, /Invoice balance<\/dt><dd>\$0\.00 CAD/);
+  assert.doesNotMatch(page, /Nothing is owing/);
   assert.match(page, /Payment on invoice INV-000001/);
   const receipt = new Uint8Array(await (await get(`/d/${docId}/receipt/2.pdf`)).arrayBuffer());
   assert.equal((await verifyPdf(receipt)).status, "intact");
@@ -5302,9 +5307,10 @@ test("reviewing a proposed change keeps the current renewed balance until everyo
     const page = await (await get(path, as)).text();
     assert.match(page, /Invoices and payments/, path);
     const billing = page.slice(page.indexOf("Invoices and payments")).split("</ol>")[0]!;
-    assert.doesNotMatch(billing, /No payment due|No further payment is due|exceed the current balance/);
-    assert.match(billing, /\$6,247\.50/);
-    assert.match(billing, /\$892\.50/);
+    assert.doesNotMatch(billing, /No payment due|No further payment is due|open invoices show/);
+    assert.match(billing, /Agreed to date<\/dt><dd>\$6,247\.50 CAD/);
+    assert.match(billing, /Schedule credit<\/dt><dd>\$5,355\.00 CAD/);
+    assert.match(billing, /Invoice balance<\/dt><dd>\$892\.50 CAD/);
   }
 });
 

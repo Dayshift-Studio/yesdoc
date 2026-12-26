@@ -419,7 +419,7 @@ em.changed { font-style: normal; font-size: .7rem; font-weight: 600; letter-spac
 
 /* Invoices and payments */
 .billing { margin: 1.2rem 0; }
-.bill-sum { font-weight: 600; }
+.bill-sum:not(:has(+ .notice)) > div:last-child { font-weight: 650; }
 .bill { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; gap: .6rem; }
 .bill li { border: 1px solid var(--line); border-left: 4px solid #ecd28f; border-radius: 8px; padding: .7rem .9rem; }
 .bill li.paid { border-left-color: var(--yes); }
@@ -514,7 +514,7 @@ dl.facts dd { margin: 0; }
 .amounts { margin: .85rem 0; font: .9rem/1.45 var(--sans); }
 .amounts > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: .15rem .6rem; padding: .4rem 0; border-top: 1px solid var(--line); }
 .amounts dd { margin: 0 0 0 auto; font-variant-numeric: tabular-nums; }
-.amounts > div:last-child { font-weight: 650; }
+.agree-change .amounts > div:last-child { font-weight: 650; }
 .agree-row { display: flex; flex-wrap: wrap; gap: .85rem; align-items: center; justify-content: space-between; margin-top: .75rem; }
 .paper .agree-row p { margin: 0; flex: 1 1 15rem; font-size: .875rem; color: var(--soft); }
 @media (max-width: 480px) { .agree-row button { width: 100%; } }
