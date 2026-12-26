@@ -74,7 +74,7 @@ def inventory(path, original_tables=None):
                         # Keep every original mapping and compare every data row.
                         if (table == "_tables" and original_tables is not None
                                 and row["name"] not in original_tables
-                                and row["name"] in ("sealTerms", "sealReservations", "usageDays")):
+                                and row["name"] in ("sealTerms", "sealReservations", "usageDays", "hostPayReminders")):
                             continue
                         normalized = json.dumps(row, sort_keys=True, separators=(",", ":"))
                         digests.append(hashlib.sha256(normalized.encode()).digest())
