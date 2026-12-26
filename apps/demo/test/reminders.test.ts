@@ -100,6 +100,31 @@ test("reminders go out on the chosen days, once each, five at most", async (t) =
   assert.equal(await docs.reminders(documentId), undefined);
 });
 
+test("automatic reminders still stop after five if the worker stops after sending", async t => {
+  const k = await setup(t);
+  await k.set(2);
+  const settle = k.docs.settleReminders.bind(k.docs);
+  let atStart = 0, activeAfterFive: boolean | undefined;
+  // Model stopping after the mail service accepted a round. The worker
+  // cannot undo that email or rely on any more local writes that day.
+  k.docs.settleReminders = async (...args) => {
+    if (k.reminders().length !== atStart) throw new Error("worker stopped after sending");
+    return settle(...args);
+  };
+  for (let n = 12; n <= 30; n++) {
+    k.to(day(n));
+    atStart = k.reminders().length;
+    await k.run();
+    if (k.reminders().length === 5 && activeAfterFive === undefined) {
+      const view = await k.call("get_document", { documentId: k.documentId });
+      activeAfterFive = view.structuredContent.reminders.on;
+    }
+  }
+  assert.equal(k.reminders().length, 5);
+  assert.equal(activeAfterFive, false);
+  assert.equal(await k.docs.reminders(k.documentId), undefined);
+});
+
 test("a reminder the sender sends themselves moves the next one, and off means off", async (t) => {
   const { set, run, to, reminders, call, documentId } = await setup(t);
   await set(3);

@@ -23,7 +23,7 @@ export function sameReminderTargets(doc: Doc, targets: Doc["signers"], approved:
 }
 
 export function currentReminders(row: Reminders | undefined, doc: Doc, state: DocState, delivery?: Delivery): Reminders | undefined {
-  if (!row || row.after !== (state.signed?.n ?? 0) || row.audience !== reminderAudience(state.docId, doc)) return;
+  if (!row || row.left <= 0 || row.after !== (state.signed?.n ?? 0) || row.audience !== reminderAudience(state.docId, doc)) return;
   // A manual reminder or next-turn invite can postpone the next automatic
   // email before the scheduler has had a chance to persist the new date.
   const last = delivery?.mailedAt ?? delivery?.acceptedAt;

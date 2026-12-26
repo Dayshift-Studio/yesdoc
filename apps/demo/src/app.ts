@@ -2631,11 +2631,13 @@ export function createApp(options: AppOptions) {
             !pendingSignerAsk(state, one.id) && !(delivery?.rev === state.rev && delivery.failed.includes(one.id)));
           const attempt = { rev: state.rev, at: now().toISOString(), scheduled: reminders };
           if (!targets.length || !await docs.reserveReminder(docId, attempt)) return;
-          // Count the round even when only one provider acknowledgement is
-          // missing. Otherwise the successful recipients can get a sixth email.
-          await mailLink(docId, state.rev, state.change?.note, targets, undefined, attempt);
-          const left = reminders.left - 1;
-          await docs.settleReminders(docId, reminders, left ? { ...reminders, left, dueAt: dueAfter(at, reminders.every) } : undefined);
+          // Spend the round before handing any email to the provider. A crash
+          // after acceptance must never give a recipient a sixth reminder.
+          // Keep the final row until mailLink checks consent for each signer.
+          const remaining = { ...reminders, left: reminders.left - 1, dueAt: dueAfter(at, reminders.every) };
+          await docs.settleReminders(docId, reminders, remaining);
+          await mailLink(docId, state.rev, state.change?.note, targets, undefined, { ...attempt, scheduled: remaining });
+          if (!remaining.left) await docs.settleReminders(docId, remaining);
         } catch {
           log("yesdoc.reminders.failed");
         }
