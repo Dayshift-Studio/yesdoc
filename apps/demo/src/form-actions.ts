@@ -6,7 +6,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 export const FORM_PASS = "yesdoc/formPass";
 /** What Send on a proposal's card confirms: who it goes to and what it comes to, with the pass for that one send. */
 export const CARD_SEND = "yesdoc/send";
-export type CardSend = { proposalId: string; to: { name: string; email: string }[]; cc: string[]; senderEmail?: string; accountCopy?: boolean; totalCents: number; pass: string };
+export type CardSend = { proposalId: string; to: { name: string; email: string; step?: number }[]; cc: string[]; senderEmail?: string; accountCopy?: boolean; totalCents: number; pass: string };
 const privateTool = {
   ui: { visibility: ["app"] }, "openai/visibility": "private", "openai/widgetAccessible": true,
 };

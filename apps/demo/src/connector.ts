@@ -31,6 +31,7 @@ import { memoryFormLibrary, templateLibrary, describeTemplate, type FormLibraryS
 import { COMING_DAYS, comingRow, comingSays, comingUp, inDateOrder, type Coming } from "./coming-up.ts";
 import { dayOf } from "./completed-email.ts";
 import { inList } from "./html.ts";
+import { signingOrder } from "./signing-order.ts";
 import { remindable } from "./delivery.ts";
 import { noPayDate, PAY_WHEN } from "./pay-reminders.ts";
 import { currentReminders } from "./reminder-consent.ts";
@@ -772,13 +773,14 @@ const idOf = (value: unknown) => /(?:\/d\/)?([\w-]{22})(?:[/?#.]|$)/.exec(String
 
 /** Only for the sender's assistant. Keep delivery addresses out of client previews and outlines. */
 function deliveryReadback(doc: Pick<Doc, "from" | "signers" | "cc">, accountCopy = false) {
-  const to = doc.signers.map(({ name, email }) => ({ name, email }));
+  const { groups, step } = signingOrder(doc.signers);
+  const to = doc.signers.map(one => ({ name: one.name, email: one.email, ...(groups.length > 1 ? { step: step(one) } : {}) }));
   const cc = (doc.cc ?? []).map(({ email }) => email);
   const senderEmail = doc.from.email;
-  const signers = inList(to.map(({ name, email }) => `${name} <${email}>`));
+  const signers = groups.map(group => inList(group.map(({ name, email }) => `${name} <${email}>`))).join(", then ");
   const sender = senderEmail ? ` The sender address is ${senderEmail}.`
     : accountCopy ? " Your signed copy goes to your YesDoc account email." : "";
-  const copied = cc.length ? ` The CC addresses are ${cc.join(", ")}.` : "";
+  const copied = cc.length ? ` CC after everyone signs: ${cc.join(", ")}.` : "";
   const copies = `${sender}${copied} All listed recipients can receive the signed PDF and live link, including later updates.`.trim();
   return { fields: { to, cc, ...(senderEmail ? { senderEmail } : accountCopy ? { accountCopy: true } : {}) }, signers, copies, text: `For signature, send to ${signers}. ${copies}` };
 }
@@ -792,9 +794,9 @@ function matchesEmails(expected: string[], supplied: unknown) {
 
 /** Who is emailed when an agreement goes out, and who waits for them to sign. */
 function turns(doc: Doc) {
-  const first = readyToSign(doc.signers, undefined);
+  const [first, ...later] = signingOrder(doc.signers).groups;
   const names = (list: Doc["signers"]) => list.map((one) => one.name);
-  return { first: names(first), later: names(doc.signers.filter((one) => !first.includes(one))) };
+  return { first: names(first ?? []), later: names(later.flat()) };
 }
 
 const PARTS = {
@@ -824,8 +826,8 @@ export function formSays(doc: Doc): string {
 }
 
 function signerLine(doc: Doc): string {
-  const names = doc.signers.map(signer => signer.name).filter(name => name && name !== "…");
-  return names.length ? `${names.length > 1 ? "Signers" : "Signer"} · ${names.join(", ")}` : "";
+  const groups = signingOrder(doc.signers).groups.map(group => group.map(signer => signer.name).filter(name => name && name !== "…").join(", ")).filter(Boolean);
+  return groups.length ? `${doc.signers.length > 1 ? "Signers" : "Signer"} · ${groups.join(" → ")}` : "";
 }
 
 function clientSteps(todo: Problem[]): string {
@@ -1201,7 +1203,7 @@ export function createConnector(options: ConnectorOptions) {
   async function sentTo(documentId: string, { doc, owner }: SentTo, did: "sent" | "revised" | "proposed", totalCents: number, mailed?: boolean, again = false) {
     return sentCard({
       title: doc.title, from: doc.from.name, ...await letterhead(owner, doc), did, again, later: turns(doc).later,
-      to: doc.signers.map(({ name, email }) => ({ name, email })), cc: (doc.cc ?? []).map((one) => one.email),
+      to: deliveryReadback(doc).fields.to, cc: (doc.cc ?? []).map((one) => one.email),
       ...(doc.parts.some((part) => part.kind === "lines") ? { total: money(totalCents, doc.currency) } : {}),
       ...(mailed === undefined ? {} : { mailed }), documentId, page: pageOf(documentId),
     });

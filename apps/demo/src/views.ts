@@ -12,6 +12,7 @@ import { sealFingerprints, type SealCertificates } from "./legal.ts";
 import { dollars, draftFields, type Fields } from "./draft-form.ts";
 import type { Proposal } from "./proposals.ts";
 import { html, paragraphs, when, type Html, inList } from "./html.ts";
+import { signingOrder } from "./signing-order.ts";
 import type { AgentMark } from "./desk.ts";
 import { dayOf } from "./completed-email.ts";
 import { noPayDate, PAY_WHEN } from "./pay-reminders.ts";
@@ -1101,6 +1102,7 @@ export function proposedPage(options: {
   plainRead?: string;
 }): Html {
   const { proposal, doc, view, changed } = options;
+  const steps = signingOrder(doc?.signers ?? []).groups;
   const what = { new: "a new agreement", revise: "a revision", change: "a change order" }[proposal.kind];
   const send = { new: "Send to the client", revise: "Send the revision", change: "Send the change order" }[proposal.kind];
   const waiting = proposal.status === "waiting";
@@ -1111,10 +1113,10 @@ export function proposedPage(options: {
         <p class="eyebrow"><span class="pill ${proposal.status === "waiting" ? "waiting" : proposal.status === "sent" ? "signed" : "open"}">${{ waiting: "Waiting for you", sent: "Sent", dismissed: "Dismissed" }[proposal.status]}</span><span>Draft of ${what} · ${ago(proposal.at)}${waiting && proposal.kind === "change" ? ". The signed version stands until the client signs the change." : proposal.status === "dismissed" ? ". Dismissed." : ""}</span></p>
         <h1>${proposal.input.title}</h1>
         ${waiting && doc && options.mails ? html`
-          <p class="hint"><strong>Signers</strong> ${doc.signers.map(one => `${one.order ? one.order + ". " : ""}${one.name} <${one.email}>`).join(", ")}</p>
+          ${steps.map((group, index) => html`<p class="hint"><strong>${steps.length > 1 ? `Step ${index + 1}` : "Signers"}</strong> ${group.map(one => `${one.name} <${one.email}>`).join(", ")}</p>`)}
           ${doc.from.email ? html`<p class="hint"><strong>Sender</strong> ${doc.from.email}</p>`
             : options.accountCopy ? html`<p class="hint"><strong>Your signed copy</strong> ${options.accountCopy} · Account email</p>` : ""}
-          ${doc.cc?.length ? html`<p class="hint"><strong>CC</strong> ${doc.cc.map(one => one.email).join(", ")}</p>` : ""}
+          ${doc.cc?.length ? html`<p class="hint"><strong>Signed copy</strong> ${doc.cc.map(one => one.email).join(", ")}</p>` : ""}
           <p class="hint">After signing, everyone listed here can receive the PDF and the live link, including future updates.</p>` : ""}
       </div>
       ${
@@ -1348,7 +1350,8 @@ export function businessDoc(options: {
   // Single-signer records keep the typed name only on the final log line.
   const signedNames = inList(lines.filter(line => (line.kind === "signature" || line.kind === "signed") && line.data.n === state.signed?.n)
     .map(line => line.data.typedName).filter(name => typeof name === "string"));
-  const hasOrder = draft.signers.some((one) => (one.order ?? 1) > 1);
+  const route = signingOrder(draft.signers);
+  const hasOrder = route.groups.length > 1;
   const { withdrawn } = state;
   const signedSoFar = (state.version?.signatures ?? []).map((one) => draft.signers.find((s) => s.id === one.signer)?.name ?? one.signer);
   const doneIds = new Set(state.status === "signed" ? draft.signers.map((one) => one.id) : (state.version?.signatures ?? []).map((one) => one.signer));
@@ -1446,15 +1449,15 @@ export function businessDoc(options: {
           ${state.status === "signed" ? html`<p class="hint">${signedNames ? `Signed by ${signedNames}.` : "Signed."} Anyone with this link can see the agreement and payment updates.</p>` : html`<p class="hint">Anyone with it can read and answer. ${inList(draft.signers.map((one) => `${one.name} (${one.email})`))} ${draft.signers.length > 1 ? "must each review and sign" : "must review and sign"}.</p>`}
           ${
             hasOrder || draft.signers.length > 1
-              ? html`<ul class="signer-route">${draft.signers.map((one) => {
+              ? html`<ul class="signer-route">${route.groups.flat().map((one) => {
                   const isDone = doneIds.has(one.id);
                   const isUp = readyIds.has(one.id);
-                  const statusLabel = isDone ? "Signed" : isUp ? "Up next" : `Waiting for step ${Math.min(...stillToSign(draft.signers, state.version).map((s) => s.order ?? 1))}`;
+                  const statusLabel = isDone ? "Signed" : isUp ? "Up next" : `Waiting for step ${Math.min(...stillToSign(draft.signers, state.version).map(route.step))}`;
                   const personalLink = `${options.link}?as=${encodeURIComponent(one.id)}`;
                   const firstName = one.name.split(" ")[0] || one.name;
                   const personalSms = `Hi ${firstName}, please review and sign "${draft.title}": ${personalLink}`;
                   return html`<li>
-                    <div class="route-row"><span>${hasOrder ? html`<span class="step-tag">Step ${one.order ?? 1}</span>` : ""}${one.name}</span><span class="route-status${isDone ? " done" : isUp ? " up" : ""}">${statusLabel}</span></div>
+                    <div class="route-row"><span>${hasOrder ? html`<span class="step-tag">Step ${route.step(one)}</span>` : ""}${one.name}</span><span class="route-status${isDone ? " done" : isUp ? " up" : ""}">${statusLabel}</span></div>
                     ${
                       !isDone && !options.expired && !currencyMismatch
                         ? html`<div class="route-actions">

@@ -237,6 +237,36 @@ test("the list shows what is out, reminds on the second press and picks one up i
   assert.deepEqual(card.said.map(([method]) => method), ["ui/update-model-context", "ui/message"]);
 });
 
+test("the send confirmation and receipt follow signing order, including ties, defaults and copy-only recipients", async t => {
+  const kit = await setup(t, "page");
+  const signers = [
+    { id: "last", name: "Director", email: "office@example.test", order: 7 },
+    { id: "one", name: "Photographer", email: "photo@example.test" },
+    { id: "two", name: "Producer", email: "producer@example.test", order: 1 },
+  ];
+  const proposed = await kit.call("propose_document", { document: {
+    yesdoc: 1, title: "Photo session", from: { name: "Example Studio" }, to: { name: "Example Client" },
+    signers, cc: [{ email: "records@example.test" }], date: "2026-12-13", currency: "CAD",
+    parts: [{ kind: "lines", id: "work", items: [{ id: "day", text: "Portraits", qty: 1, unitCents: 9000 }] }],
+  } });
+  assert.ok(!proposed.isError, proposed.content[0].text);
+  const card = await draw(t, kit, "propose_document", proposed);
+  if (!card) return;
+  await card.button("Review and send").click();
+  await card.app.getByText("records@example.test").waitFor();
+  const panel = await card.app.locator(".send-panel").innerText();
+  assert.match(panel, /Step 1 · Photographer[\s\S]*Step 1 · Producer[\s\S]*Step 2 · Director[\s\S]*Signed copy[\s\S]*records@example\.test/);
+  assert.match(proposed.content[0].text, /photo@example\.test.*producer@example\.test.*then.*office@example\.test/);
+  assert.equal(kit.mailer.sent.length, 0);
+  await card.button("Send in order").click();
+  await card.button("Open the agreement").waitFor();
+  assert.match(await card.app.locator(".letter").innerText(), /Waiting for Photographer, Producer/);
+  assert.deepEqual(kit.mailer.sent.map(m => m.to).sort(), ["photo@example.test", "producer@example.test"]);
+  await card.button("Refresh").click();
+  await card.app.getByText("Waiting for Photographer, Producer", { exact: true }).waitFor();
+  assert.equal(kit.mailer.sent.length, 2);
+});
+
 test("an old proposal shows the current signing turn and drops its starting amount once choices are frozen", async t => {
   const kit = await setup(t);
   const signers = [

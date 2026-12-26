@@ -183,8 +183,10 @@ export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
     function unconfirmed() {
       return sent.deliveryFailed || (sent.mailed === false && !sent.signedSoFar);
     }
+    var route = s.to.slice().sort(function (a, b) { return (a.step || 1) - (b.step || 1); });
+    var ordered = route.some(function (one) { return one.step > 1; });
     function names() {
-      var all = s.to.map(function (one) { return one.name; });
+      var all = route.map(function (one) { return one.name; });
       return all.length < 3 ? all.join(" and ") : all[0] + " and " + (all.length - 1) + " others";
     }
     function row(label, value) {
@@ -249,6 +251,8 @@ export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
         if (sent.revision > 1) return "Version " + sent.revision + " · Original proposal";
         if (sent.stage === "Awaiting signature" && sent.waiting && sent.waiting.length)
           return "Waiting for " + sent.waiting.join(", ");
+        if (ordered && !sent.stage && !sent.alreadySent && sent.mailed === true)
+          return "Waiting for " + route.filter(function (one) { return one.step === 1; }).map(function (one) { return one.name; }).join(", ");
       },
       // Chat history contains a snapshot. Even a brand-new proposal can already
       // have gone out elsewhere. Recheck on a press if it sat open in this tab.
@@ -270,12 +274,12 @@ export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
         panel.hidden = !stage;
         if (!stage) return false;
         if (stage === "review") {
-          s.to.forEach(function (one) { panel.append(row(one.name, one.email)); });
-          if (s.cc.length) panel.append(row("Copy to", s.cc.join(", ")));
+          route.forEach(function (one) { panel.append(row(ordered ? "Step " + one.step + " · " + one.name : one.name, one.email)); });
+          if (s.cc.length) panel.append(row("Signed copy", s.cc.join(", ")));
           if (s.senderEmail) panel.append(row("Replies to", s.senderEmail));
           else if (s.accountCopy) panel.append(row("Signed copy to", "Your YesDoc email"));
           panel.append(status);
-          actions.append(press("Back", "disclose-off", function () { stage = ""; ui.fold(); }), press("Send to " + names(), "", function () { ask(true); }));
+          actions.append(press("Back", "disclose-off", function () { stage = ""; ui.fold(); }), press(ordered ? "Send in order" : "Send to " + names(), "", function () { ask(true); }));
           return true;
         }
         panel.append(status);

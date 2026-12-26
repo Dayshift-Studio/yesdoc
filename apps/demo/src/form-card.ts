@@ -463,18 +463,21 @@ export const FORM_CARD_SCRIPT = String.raw`
       },"primary","check")));
     }
     function review(body) {
-      delivery.to.forEach(function (one,i) {
-        var id = f.signers[i].id;
+      // Sort the display only. A field still belongs to its original signer.
+      delivery.to.map(function (_,i) { return i; }).sort(function (a,b) {
+        return (f.signers[a].order || 1) - (f.signers[b].order || 1);
+      }).forEach(function (i) {
+        var one = delivery.to[i], id = f.signers[i].id;
         var own = f.places.filter(function (spot) { return spot.signer === id; });
         var person = el("div","personLine");
         var initials = one.name.trim().split(/\s+/).slice(0,2).map(function (w) { return w.charAt(0); }).join("").toUpperCase();
-        person.append(el("b","",initials),pair(one.name,one.email + " · " + pageList(own) + (f.signers[i].order ? " · Signing order " + f.signers[i].order : "")));
+        person.append(el("b","",initials),pair(one.name,one.email + " · " + pageList(own) + (one.step ? " · Signing order " + one.step : "")));
         body.appendChild(person);
       });
       var summary = el("div","summary");
       var copy = el("div","copy");
       copy.append(el("span","soft","Sender"),el("b","",p.from + (delivery.senderEmail ? " · " + delivery.senderEmail : delivery.accountCopy ? " · Signed copy to your YesDoc account email" : "")));
-      if (delivery.cc.length) copy.append(el("span","soft","CC"),el("b","",delivery.cc.join(", ")));
+      if (delivery.cc.length) copy.append(el("span","soft","Signed copy"),el("b","",delivery.cc.join(", ")));
       summary.appendChild(copy);
       // First block is the generated placement inventory. Keep the actual
       // human-readable terms (including money on a PDF) visible for review.

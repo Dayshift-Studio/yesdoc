@@ -61,7 +61,7 @@ export type FormView = {
     look?: BrandLook;
     date?: string;
     delivery?: {
-      to: { name: string; email: string }[];
+      to: { name: string; email: string; step?: number }[];
       cc: string[];
       senderEmail?: string;
       accountCopy?: boolean;

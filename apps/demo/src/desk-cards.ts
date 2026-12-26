@@ -85,9 +85,10 @@ export const METHOD_SAYS: Record<PaymentMethod, string> = {
 
 export function sentCard(o: {
   title: string; from?: string; look?: BrandLook; did: "sent" | "revised" | "proposed"; again?: boolean;
-  to: { name: string; email: string }[]; cc: string[]; total?: string; mailed?: boolean; later?: string[]; documentId: string; page: string;
+  to: { name: string; email: string; step?: number }[]; cc: string[]; total?: string; mailed?: boolean; later?: string[]; documentId: string; page: string;
 }): DeskCard {
-  const who = names(o.to.map((one) => one.name));
+  const route = o.to.slice().sort((a, b) => (a.step ?? 1) - (b.step ?? 1));
+  const who = names(route.filter(one => !one.step || one.step === 1).map(one => one.name));
   return {
     kind: "done",
     stage: o.again ? "Already sent" : o.did === "sent" ? "Sent" : o.did === "revised" ? "Revision sent" : "Change sent",
@@ -97,8 +98,8 @@ export function sentCard(o: {
     ...(o.look ? { look: o.look } : {}),
     ...(o.later?.length ? { line: `${inList(o.later)} ${o.later.length === 1 ? "is" : "are"} emailed when it’s their turn to sign.` } : {}),
     facts: [
-      ...o.to.map((one) => ({ label: one.name, value: one.email })),
-      ...(o.cc.length ? [{ label: "Copy to", value: o.cc.join(", ") }] : []),
+      ...route.map((one) => ({ label: one.step ? `Step ${one.step} · ${one.name}` : one.name, value: one.email })),
+      ...(o.cc.length ? [{ label: "Signed copy", value: o.cc.join(", ") }] : []),
       ...(o.total ? [{ label: "Total", value: o.total, strong: true as const }] : []),
     ],
     ...(o.mailed === false ? { warn: `The email didn’t go to everyone. Check the address, or give ${who} the link yourself.` } : {}),
