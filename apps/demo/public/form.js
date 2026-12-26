@@ -260,14 +260,14 @@ if (holder) {
       const scale = Math.min((width / base.width) * dpr, 4096 / base.height);
       const view = page.getViewport({ scale: scale / unit });
       // Places are stamped in raw crop-box units. A scan can carry a page
-      // rotation: show it upright and turn each place along with it, its
-      // words running the way the signed copy will print them.
+      // rotation: show it upright and turn each place along with it.
       if (page.rotate) for (const p of allPlaces.filter(one => one.page === n)) {
         const [left, bottom] = page.view;
         const [x1, y1, x2, y2] = base.convertToViewportRectangle([left + p.x, bottom + p.y, left + p.x + p.w, bottom + p.y + p.h]);
         Object.assign(p, { x: Math.min(x1, x2), y: base.height - Math.max(y1, y2), w: Math.abs(x2 - x1), h: Math.abs(y2 - y1) });
       }
-      const sideways = page.rotate === 90 ? "vertical-rl" : page.rotate === 270 ? "sideways-lr" : "";
+      // Words read upright, except along a long, narrow place (runsAlong, where they are printed).
+      const wayOf = (p) => page.rotate % 180 === 0 || p.h <= p.w * (p.kind === "text" ? 3 : 1.5) ? "" : page.rotate === 90 ? "vertical-rl" : "sideways-lr";
       const wrap = document.createElement("figure");
       wrap.className = "form-sheet";
       const canvasWrap = document.createElement("div");
@@ -331,8 +331,8 @@ if (holder) {
           stamp.style.width = `${(p.w / base.width) * 100}%`;
           stamp.style.height = `${Math.max((p.h / base.height) * 100, 1.8)}%`;
           // The whole date fits the box, however small the page is drawn.
-          stamp.style.fontSize = `${Math.max(4, Math.min(11, (((sideways ? p.h : p.w) / base.width) * width - 6) / (today.length * 0.56)))}px`;
-          stamp.style.writingMode = sideways;
+          stamp.style.fontSize = `${Math.max(4, Math.min(11, (((wayOf(p) ? p.h : p.w) / base.width) * width - 6) / (today.length * 0.56)))}px`;
+          stamp.style.writingMode = wayOf(p);
           stamp.textContent = today;
           stamp.title = "Today's date. This fills in when you sign.";
           stamp.setAttribute("role", "img");
@@ -354,7 +354,7 @@ if (holder) {
           input.style.bottom = `${(p.y / base.height) * 100}%`;
           input.style.width = `${(p.w / base.width) * 100}%`;
           input.style.height = `${Math.max((p.h / base.height) * 100, p.kind === "check" ? 1.8 : 2.2)}%`;
-          input.style.writingMode = sideways;
+          input.style.writingMode = p.kind === "check" ? "" : wayOf(p);
           input.setAttribute("aria-label", p.label || (p.kind === "check" ? `Checkbox on page ${n}` : `Text field on page ${n}`));
           if (p.kind === "text") {
             input.maxLength = 500;

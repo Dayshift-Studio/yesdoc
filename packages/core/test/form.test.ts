@@ -1,11 +1,12 @@
 // Finding where people sign on an uploaded form, and drawing their marks there.
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import test from "node:test";
 
-import { PDFDocument } from "pdf-lib";
+import { concatTransformationMatrix, degrees, PDFDocument } from "pdf-lib";
 
-import { fillForm, kindOf, markForm, mergeForms, readForm, stampForm } from "../src/form.ts";
+import { fillForm, kindOf, markForm, mergeForms, pageSizes, readForm, stampForm, turned } from "../src/form.ts";
 import { fillableForm, sampleForm } from "./form-fixture.ts";
 
 const mark = [[[10, 10], [200, 120], [400, 40]]];
@@ -112,4 +113,50 @@ test("fillForm stamps sender text and vector checkmarks cleanly and mergeForms c
   const mergedRead = await readForm(merged);
   assert.equal(mergedRead.pages.length, 4);
   assert.match(mergedRead.pages[0]!.text, /12 Elm St, Victoria BC/);
+});
+
+test("a page that is shown turned finds its places and takes ink the right way up", async () => {
+  const mark = [[[0, 150], [500, 0], [1000, 150]]] as never;
+  for (const turn of [90, 180, 270]) {
+    const doc = await PDFDocument.create();
+    const side = turn !== 180;
+    // Letter paper as it is read, stored turned, with a crop box that doesn't start at 0.
+    const [w, h] = side ? [792, 612] : [612, 792];
+    const page = doc.addPage([w + 20, h + 30]);
+    page.setCropBox(10, 20, w, h);
+    page.setRotation(degrees(turn));
+    const [right, top] = [10 + w, 20 + h];
+    page.pushOperators(concatTransformationMatrix(...(turn === 90 ? [0, 1, -1, 0, right, 20] : turn === 180 ? [-1, 0, 0, -1, right, top] : [0, -1, 1, 0, 10, top]) as [number, number, number, number, number, number]));
+    page.drawLine({ start: { x: 50, y: 520 }, end: { x: 270, y: 520 }, thickness: 0.7 });
+    page.drawText("Signature of Seller", { x: 50, y: 510, size: 7 });
+    page.drawLine({ start: { x: 300, y: 520 }, end: { x: 420, y: 520 }, thickness: 0.7 });
+    page.drawText("Date", { x: 300, y: 510, size: 7 });
+    const bytes = await doc.save();
+    const { pages, spots } = await readForm(bytes);
+    assert.deepEqual(pageSizes(pages), [{ page: 1, width: w, height: h, rotate: turn }]);
+    assert.match(pages[0]!.text, /Signature of Seller\s+Date/);
+    const places = spots.filter(spot => !spot.suggested).map(({ kind, page, x, y, w, h }) => ({ signer: "a", kind, page, x, y, w, h }));
+    assert.deepEqual(places.map(place => place.kind).sort(), ["date", "signature"]);
+    const note = turned({ x: 60, y: 300, w: 60, h: 70 }, { width: 612, height: 792 }, 360 - turn);
+    const filled = await fillForm(bytes, [{ kind: "text", text: "Closing costs are shared", page: 1, ...note }]);
+    const signed = await (await stampForm(filled, places, [{ signer: "a", typedName: "Sam Rivera", signedAt: "2026-12-02T18:00:00Z", mark }])).save();
+    // pdftotext reports each word where a person sees it, measured from the top.
+    const words = [...execFileSync("pdftotext", ["-cropbox", "-bbox", "-", "-"], { input: signed, encoding: "utf8" })
+      .matchAll(/xMin="([^"]+)" yMin="([^"]+)" xMax="([^"]+)" yMax="([^"]+)">([^<]*)</g)]
+      .map(([, x, y, x2, y2, word]) => ({ x: +x!, y: +y!, w: +x2! - +x!, h: +y2! - +y!, word }));
+    const at = (word: string) => words.find(one => one.word === word) ?? assert.fail(`${word} is missing at ${turn}`);
+    for (const word of ["Closing", "signed", "2026"]) assert.ok(at(word).w > at(word).h, `${word} reads across at ${turn}`);
+    assert.ok(at("2026").x > 300 && at("2026").x < 420 && at("2026").y > 792 - 545 && at("2026").y < 792 - 510);
+    assert.ok(at("signed").x > 50 && at("signed").x < 270);
+    assert.ok(at("Closing").x >= 60 && at("shared").y > at("Closing").y, "words wrap down the box");
+  }
+});
+
+test("a place laid along the lines of a turned page keeps running along them", async () => {
+  const doc = await PDFDocument.create();
+  doc.addPage([612, 792]).setRotation(degrees(90));
+  const wide = { signer: "a", kind: "name" as const, page: 1, x: 100, y: 400, w: 200, h: 20 };
+  const signed = await (await stampForm(await doc.save(), [wide], [{ signer: "a", typedName: "Rivera", signedAt: "2026-12-02T18:00:00Z", mark: [] }])).save();
+  const [, x, y, x2, y2] = /xMin="([^"]+)" yMin="([^"]+)" xMax="([^"]+)" yMax="([^"]+)">Rivera/.exec(execFileSync("pdftotext", ["-bbox", "-", "-"], { input: signed, encoding: "utf8" }))!;
+  assert.ok(+y2! - +y! > +x2! - +x!);
 });

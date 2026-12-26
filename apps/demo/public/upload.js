@@ -132,6 +132,27 @@ async function mergePdfIds(pdfs) {
   return body;
 }
 
+/** A box on a page once it is turned clockwise. The rest of the circle turns it back. */
+function turned(b, { width, height }, turn) {
+  if (turn === 90) return { ...b, x: b.y, y: Math.max(0, width - b.x - b.w), w: b.h, h: b.w };
+  if (turn === 180) return { ...b, x: Math.max(0, width - b.x - b.w), y: Math.max(0, height - b.y - b.h) };
+  if (turn === 270) return { ...b, x: Math.max(0, height - b.y - b.h), y: b.x, w: b.h, h: b.w };
+  return { ...b };
+}
+// The server keeps places in the PDF's own coordinates. The editor lays each
+// page out the way it is read, and turns places back when it sends them.
+const quarter = (pg) => pg.rotate === 90 || pg.rotate === 270;
+const swapSides = (pg) => (quarter(pg) ? { ...pg, width: pg.height, height: pg.width } : pg);
+const pagesAsRead = (own) => (Array.isArray(own) ? own.map(swapSides) : []);
+const boxesAsRead = (boxes, pages) => (Array.isArray(boxes) ? boxes : []).map((b) => {
+  const pg = pages[b.page - 1];
+  return pg ? turned(b, swapSides(pg), pg.rotate) : { ...b };
+});
+const boxAsStored = (b, pages) => {
+  const pg = pages[b.page - 1];
+  return pg?.rotate ? turned(b, pg, 360 - pg.rotate) : b;
+};
+
 function requireMatchingPages(previous, next) {
   if (!previous?.length || previous.length !== next?.length || !previous.every(({ width, height }, i) =>
     Math.abs(width - next[i].width) < 1 && Math.abs(height - next[i].height) < 1)) {
@@ -373,9 +394,9 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
   const defaultEmail = studio?.dataset.senderEmail || "";
   const self = seed?.mode === "self";
   const formName = seed?.formName || cleanTitle(fileName) || "Uploaded form";
-  let spots = Array.isArray(uploaded.spots) ? uploaded.spots : [];
+  let pages = pagesAsRead(uploaded.pages);
+  let spots = boxesAsRead(uploaded.spots, pages);
   if (self) spots = spots.filter(spot => !spot.suggested);
-  let pages = Array.isArray(uploaded.pages) ? uploaded.pages : [];
   let realSpots = spots.filter((s) => !s.suggested);
 
   const sigSpots = realSpots.filter((s) => s.kind === "signature");
@@ -445,8 +466,8 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     sheets: {},
   };
   if (seed && Array.isArray(seed.places)) {
-    state.places = seed.places.map((p) => ({ ...p }));
-    state.fills = Array.isArray(seed.fills) ? seed.fills.map((f) => ({ ...f })) : [];
+    state.places = boxesAsRead(seed.places, pages);
+    state.fills = boxesAsRead(seed.fills, pages);
   } else {
     state.places = autoAssign(spots, state.signers);
   }
@@ -686,8 +707,8 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
         state.sourceNames.length === 2
           ? `${cleanTitle(state.sourceNames[0])} + ${cleanTitle(state.sourceNames[1])}.pdf`
           : `${cleanTitle(state.sourceNames[0])} + ${state.sourceNames.length - 1} more.pdf`;
-      pages = Array.isArray(merged.pages) ? merged.pages : [];
-      spots = Array.isArray(merged.spots) ? merged.spots : [];
+      pages = pagesAsRead(merged.pages);
+      spots = boxesAsRead(merged.spots, pages);
       realSpots = spots.filter((s) => !s.suggested);
       // Auto-assign spots only on the newly appended pages so existing placements stay untouched.
       const newSpots = spots.filter((s) => s.page > oldPageCount);
@@ -724,14 +745,18 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     swapKeepBtn.textContent = "Swapping…";
     try {
       const uploadedNext = await uploadSinglePdf(file);
-      requireMatchingPages(pages, uploadedNext.pages);
+      requireMatchingPages(pages.map(swapSides), uploadedNext.pages);
       snapshot();
+      const stored = (boxes) => boxes.map((b) => boxAsStored(b, pages));
+      const [places, fills] = [stored(state.places), stored(state.fills)];
       state.pdf = uploadedNext.pdf;
       state.pdfUrl = uploadedNext.pdfUrl || `/form/${uploadedNext.pdf}.pdf`;
       state.fileName = file.name;
       state.sourceNames = [file.name];
-      pages = Array.isArray(uploadedNext.pages) ? uploadedNext.pages : [];
-      spots = Array.isArray(uploadedNext.spots) ? uploadedNext.spots : [];
+      pages = pagesAsRead(uploadedNext.pages);
+      spots = boxesAsRead(uploadedNext.spots, pages);
+      state.places = boxesAsRead(places, pages);
+      state.fills = boxesAsRead(fills, pages);
       realSpots = spots.filter((s) => !s.suggested);
       state.selected = null;
       state.editingFillIdx = -1;
@@ -1022,12 +1047,14 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     try {
       const cleanFills = state.fills
         .filter((f) => f.kind === "check" || (f.kind === "text" && f.text.trim().length > 0))
+        .map((f) => boxAsStored(f, pages))
         .map((f) =>
           f.kind === "check"
             ? { kind: "check", page: f.page, x: Math.round(f.x), y: Math.round(f.y), w: Math.round(f.w), h: Math.round(f.h) }
             : { kind: "text", text: f.text.trim(), page: f.page, x: Math.round(f.x), y: Math.round(f.y), w: Math.round(f.w), h: Math.round(f.h) },
         );
-      const cleanPlaces = state.places.map((p) => {
+      const cleanPlaces = state.places.map((one) => {
+        const p = boxAsStored(one, pages);
         const out = {
           signer: p.signer,
           kind: p.kind,
@@ -1313,11 +1340,11 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
           if (!response.ok) throw new Error("Could not load that layout. Choose another form.");
           const source = await response.json();
           if (source.mode !== "from" || source.pdf || !source.places?.length) throw new Error("Refresh to load the latest layout.");
-          requireMatchingPages(source.pages, pages);
+          requireMatchingPages(source.pages, pages.map(swapSides));
           snapshot();
           while (state.signers.length < source.signers.length) state.signers.push(makeSigner());
           const ids = new Map(source.signers.map((person, i) => [person.id, state.signers[i].id]));
-          state.places = source.places.map((p) => ({ ...p, signer: ids.get(p.signer) }));
+          state.places = boxesAsRead(source.places, pages).map((p) => ({ ...p, signer: ids.get(p.signer) }));
           state.selected = null;
           renderSigners();
           refresh();
@@ -1462,10 +1489,9 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
         const page = await doc.getPage(sheetObj.pg.page);
         const width = Math.max(sheetObj.node.clientWidth || 640, 320);
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        // Edits and PDF stamps use the unrotated crop box. Applying the
-        // viewer's /Rotate here would put a click on a different line.
-        const ref = page.getViewport({ scale: 1, rotation: 0 });
-        const view = page.getViewport({ rotation: 0, scale: Math.min(width * dpr / ref.width, 4096 / ref.height) });
+        const rotation = sheetObj.pg.rotate || 0;
+        const ref = page.getViewport({ scale: 1, rotation });
+        const view = page.getViewport({ rotation, scale: Math.min(width * dpr / ref.width, 4096 / ref.height) });
         const canvas = document.createElement("canvas");
         canvas.width = Math.floor(view.width);
         canvas.height = Math.floor(view.height);
@@ -1519,8 +1545,8 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
       state.editingFillIdx = -1;
       state.pdf = data.pdf;
       state.pdfUrl = data.pdfUrl || `/form/${data.pdf}.pdf`;
-      pages = Array.isArray(data.pages) ? data.pages : [];
-      spots = Array.isArray(data.spots) ? data.spots : [];
+      pages = pagesAsRead(data.pages);
+      spots = boxesAsRead(data.spots, pages);
       realSpots = spots.filter((s) => !s.suggested);
       pdfPromise = null;
       rebuildSheets();

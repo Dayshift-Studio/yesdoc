@@ -22,7 +22,7 @@ import { CARD_SEND, FORM_ACTIONS, FORM_PASS, formPasses, type CardSend } from ".
 import { inTurns } from "./in-turns.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { amountWithCurrency, dayIn, layoutFillText, isExpired, pendingSignerAsk, readyToSign, stillToSign, FORM_BYTES, changes, checkDoc, money, previewDoc, sayBuilt, spokenMoney, stepSays, ladderSays, refundSays, termNews, termSays, whenSays, LogConflict, YesdocError, PAYMENT_METHODS, type PaymentMethod, type BrandLook, type Answers, type Doc, type DocInput, type DocState, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
+import { amountWithCurrency, dayIn, layoutFillText, pageSizes, runsAlong, textBox, isExpired, pendingSignerAsk, readyToSign, stillToSign, FORM_BYTES, changes, checkDoc, money, previewDoc, sayBuilt, spokenMoney, stepSays, ladderSays, refundSays, termNews, termSays, whenSays, LogConflict, YesdocError, PAYMENT_METHODS, type PaymentMethod, type BrandLook, type Answers, type Doc, type DocInput, type DocState, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
 
 import type { EnableSchedule, OfferSchedule, ScheduleRule } from "@yesdoc/core";
 import { OWNER } from "./accounts.ts";
@@ -1347,14 +1347,15 @@ export function createConnector(options: ConnectorOptions) {
       pdfUrl: `${publicUrl}/form/${form.pdf}.pdf`,
       pdfjs: `${publicUrl}/static/pdfjs/pdf.min.mjs`,
       worker: `${publicUrl}/static/pdfjs/pdf.worker.min.mjs`,
-      pages: pages.map(({ page, width, height }) => ({ page, width, height })),
+      pages: pageSizes(pages),
       signers: signers.map(({ id, name, order }) => ({ id, name, ...(order !== undefined ? { order } : {}) })),
       places: form.places,
       ...(form.fills?.length ? { fills: form.fills.map(fill => {
         if (fill.kind === "check") return fill;
-        const layout = layoutFillText(fill.text, fill);
+        const turn = pages.find(one => one.page === fill.page)?.rotate;
+        const layout = layoutFillText(fill.text, textBox(fill, turn));
         if ("problem" in layout) throw new YesdocError("bad_form", layout.problem);
-        return { ...fill, ...layout };
+        return { ...fill, ...layout, ...(runsAlong(fill, turn) ? { along: true as const } : {}) };
       }) } : {}),
       spots: spots.filter((spot) => !spot.suggested),
       ...(proposalId ? { proposalId } : {}),
@@ -1628,7 +1629,7 @@ export function createConnector(options: ConnectorOptions) {
           const text = page.text.slice(0, Math.max(room, 0));
           if (!text.trim() || text.length < page.text.length) incomplete.push(page.page);
           room -= text.length;
-          return { page: page.page, width: page.width, height: page.height, text: text.length < page.text.length ? `${text}\n[cut: the form is longer than this tool shows]` : text };
+          return { page: page.page, width: page.width, height: page.height, ...(page.rotate ? { rotate: page.rotate } : {}), text: text.length < page.text.length ? `${text}\n[cut: the form is longer than this tool shows]` : text };
         });
         const body = {
           ...(template ? { template, form, signers } : {}),
@@ -1644,6 +1645,7 @@ export function createConnector(options: ConnectorOptions) {
             "Ask the person who signs (name and email for each), if they have not said.",
             ...(saved?.layout ? [] : ["Call propose_document with `form` inside `document`: { pdf, name, places }. Each place is { signer, kind, page, x, y, w, h }, copied from a spot. Every signer needs at least one `signature` place. Give each signer's initials spots on every page if the form asks for initials."]),
             ...(saved?.layout ? [] : ["Detection can miss fields. Check each signer’s places against the PDF. A `field` comes from the form. A `suggested` spot is only a fallback for missing initials."]),
+            ...(read.pages.some(page => page.rotate) ? ["A page with `rotate` is shown turned clockwise by that much. Its size and places stay in the unturned page’s points. Copy the spots, which already allow for it, or let the person place fields in the editor."] : []),
             ...(incomplete.length ? [`Missing or partial text on ${incomplete.length === 1 ? "page" : "pages"} ${incomplete.join(", ")}. Check the PDF or ask the sender about unclear terms or positions. Never guess.`] : []),
             "Parts say in plain words what the form agrees to: price, dates, conditions and what happens next, with a schedule part for deadlines. Only heading, text, notice and schedule parts. Quote numbers exactly as the form has them.",
           ],

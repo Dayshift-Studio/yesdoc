@@ -174,7 +174,7 @@ export const HOUSE = `
 
 export const FORM_CARD_SCRIPT = String.raw`
   function drawFormCard(p, meta) {
-    var f = p.form, info = f.card || { uploaded:true }, delivery = info.delivery;
+    var f = asRead(p.form), info = f.card || { uploaded:true }, delivery = info.delivery;
     var look = info.look;
     var pass = meta && meta["yesdoc/formPass"];
     var folded = false, mode = "draft", previous = "draft", pageIndex = 0, zoom = 1;
@@ -265,7 +265,7 @@ export const FORM_CARD_SCRIPT = String.raw`
       if (busy || sent || uncertain || state.saving) return true;
       // Hosts replay tool results during layout and theme updates. Keep the
       // selected page, zoom and collapsed state of an unchanged saved PDF.
-      if (!delivery && next && !next.proposalId && contentKey(next) === contentKey(f)) return true;
+      if (!delivery && next && !next.proposalId && contentKey(next) === contentKey(p.form)) return true;
       if (next && f.proposalId && next.proposalId === f.proposalId) {
         if (!pass && metadata && metadata["yesdoc/formPass"]) {
           pass = metadata["yesdoc/formPass"];
