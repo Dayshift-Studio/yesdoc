@@ -1053,6 +1053,24 @@ test("a pending signer replacement suppresses payment notices and the sender see
   assert.match(await (await get(result.headers.get("location")!, "business")).text(), /Payment recorded\. Email unconfirmed/);
 });
 
+test("a replacement during a payment notice stops delivery before the next mailbox", async t => {
+  const { bill, get, path, service, job, id, mailer } = await signedRepair(t, { schedule: true, second: true });
+  const count = mailer.sent.length;
+  const deliver = mailer.send;
+  mailer.send = async mail => {
+    await deliver(mail);
+    if (mailer.sent.length === count + 1) {
+      job.signers[1]!.email = "replacement@example.test";
+      await service.proposeChange(id, job, "Change second signer");
+    }
+  };
+  const result = await bill(path + "/step/deposit/paid", { method: "cash" });
+  assert.deepEqual(mailer.sent.slice(count).map(m => m.to), [job.signers[0]!.email]);
+  const page = await (await get(result.headers.get("location")!, "business")).text();
+  assert.match(page, /Payment recorded\. Email unconfirmed/);
+  assert.equal((await service.state(id)).stepPayments.length, 1);
+});
+
 test("an unpriced job with an invoice does not show a zero cap during a pending change", async t => {
   const { get, bill, path, service, job, id } = await signedRepair(t, { unpriced: true });
   await bill(path + "/invoice", { amount: "105" });

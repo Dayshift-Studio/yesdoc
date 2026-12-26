@@ -1367,7 +1367,14 @@ export function createApp(options: AppOptions) {
         log("yesdoc.delivery.notice_audience_changed");
         return false;
       }
-      return mailBill(frozen, docId, subject, say, pdf);
+      // Rendering the letter or delivering the previous copy may take
+      // time. Check again just before each handoff, outside the request cache.
+      return await mailBill(frozen, docId, subject, say, pdf, {
+        current: async () => {
+          const latest = await service.state(docId, { fresh: true });
+          return !latest.withdrawn && latest.rev === state.rev && latest.signed?.n === current.n;
+        },
+      });
     } catch {
       log("yesdoc.delivery.notice_failed");
       return false;
@@ -1378,7 +1385,7 @@ export function createApp(options: AppOptions) {
    * continue with other recipients without repeating the business action. */
   async function mailBill(
     draft: Pick<Doc, "title" | "from" | "signers"> & { brand?: string }, docId: string, subject: string, say: string[] | Letter, pdf?: Link,
-    delivery?: { key: string; current: () => Promise<boolean> },
+    delivery?: { key?: string; current: () => Promise<boolean> },
   ): Promise<boolean> {
     if (!options.links) return false;
     const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -1400,7 +1407,7 @@ export function createApp(options: AppOptions) {
         if (delivery && !await delivery.current()) return false;
         await options.links.mailer.send({
           ...(replyTo ? { replyTo } : {}),
-          ...(delivery ? { idempotencyKey: hashOf(JSON.stringify([delivery.key, signer.id])) } : {}),
+          ...(delivery?.key ? { idempotencyKey: hashOf(JSON.stringify([delivery.key, signer.id])) } : {}),
           to: signer.email,
           subject: oneLine(`${from}: ${subject}`),
           ...message,
