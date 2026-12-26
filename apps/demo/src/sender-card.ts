@@ -36,7 +36,7 @@ export const SENDER_STYLE = `
 export const SENDER_SCRIPT = String.raw`
   var senderSession = null;
   function senderCard(data) {
-    if (!data || !data.documentId || !data.view || !data.view.sender || !data.document) return false;
+    if (!data || !data.documentId || !data.view || !data.view.sender || !data.document || data.view.withdrawn) return false;
     var bundle = data.readerAsks;
     var open = bundle && Array.isArray(bundle.asks) && bundle.asks.filter(function (a) { return a.answer === "waiting"; });
     if (data.eventAsk && (!open || !open.some(function (a) { return a.ask === data.eventAsk; }))) {

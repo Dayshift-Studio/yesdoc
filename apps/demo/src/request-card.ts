@@ -34,11 +34,11 @@ export const REQUEST_SCRIPT = String.raw`
   function showRequest(data) {
     var send = data.send;
     if (!send || !send.requestId || !send.link || !send.text) return unavailable();
-    if (reviewedRequest === send.requestId || (activeRequest && activeRequest.key === send.requestId)) return;
+    if (retiredLinks.has(publicLink(send.link)) || reviewedRequest === send.requestId || (activeRequest && activeRequest.key === send.requestId)) return;
     stopRequest();
     stopReader();
     view = null;
-    var state = { key:send.requestId, stop:stop };
+    var state = { key:send.requestId, link:send.link, stop:stop };
     activeRequest = state;
     var timer, observer, visible = false, checks = 0, busy = false, done = false;
     var number, message = send.text;
@@ -113,6 +113,7 @@ export const REQUEST_SCRIPT = String.raw`
       viaHost("ask_sender", Object.assign({}, send, {text:message})).then(function (result) {
         if (activeRequest !== state) return;
         var receipt = result && result.structuredContent;
+        if (withdrawn(receipt)) return;
         if (!receipt || !receipt.sent || !Number.isInteger(receipt.ask) || result.isError) {
           if (!result || !result.isError) throw Error();
           busy = false;
@@ -174,6 +175,7 @@ export const REQUEST_SCRIPT = String.raw`
         var result = await viaHost("read_agreement",{link:send.link});
         if (activeRequest !== state) return;
         var body = result.structuredContent;
+        if (withdrawn(body)) return;
         var latest = body.view;
         var ask = (body.yourPersonAsked || []).find(function (a) { return a.number === number; });
         if (result.isError || !latest.review || !ask || latest.review.revision < send.baseRevision) throw Error();

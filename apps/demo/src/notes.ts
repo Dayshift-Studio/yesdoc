@@ -635,7 +635,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
         pdfjs: `${publicUrl}/static/pdfjs/pdf.min.mjs`, worker: `${publicUrl}/static/pdfjs/pdf.worker.min.mjs`,
       } } : {}),
       ...(state.change && completed ? { previousPdf: completed } : {}),
-      ...(state.withdrawn ? { closed: "This agreement was withdrawn. Nobody can sign it." } : {}),
+      ...(state.withdrawn ? { withdrawn: true as const, closed: "This agreement was withdrawn. Nobody can sign it." } : {}),
       ...(signed && completed ? { pdfUrl: completed.url, closed: `This agreement is signed.${next ? ` Next: ${next}` : ""}` } : {}),
     });
   }

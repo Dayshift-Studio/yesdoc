@@ -36,6 +36,7 @@ export type AgreementView = {
   review?: { revision: number; waiting: number; currency: string; changes?: string[] };
   /** Set when there is nothing to answer here, e.g. "Signed." */
   closed?: string;
+  withdrawn?: true;
   receipt?: {
     date: string; currency: string; paid?: string; total?: string; progress?: number; next?: string;
     payment?: { amount: string; date: string; status: string };
@@ -93,7 +94,7 @@ export type ViewPart = Hidden &
   );
 
 /** The view of a document for these answers, from the server's own preview. */
-export function agreementView(o: { receipt?: AgreementView["receipt"]; currentTerm?: import("@yesdoc/core").CurrentTerm; doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; review?: AgreementView["review"]; notes?: AgreementView["notes"]; problems: Problem[]; link: string; signUrl: string; closed?: string; agent?: string; sign?: AgreementView["sign"]; demoFill?: true; signedBy?: AgreementView["signedBy"]; form?: AgreementView["form"]; pdfUrl?: string; previousPdf?: AgreementView["previousPdf"]; look?: BrandLook }): AgreementView {
+export function agreementView(o: { receipt?: AgreementView["receipt"]; currentTerm?: import("@yesdoc/core").CurrentTerm; doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; review?: AgreementView["review"]; notes?: AgreementView["notes"]; problems: Problem[]; link: string; signUrl: string; closed?: string; withdrawn?: true; agent?: string; sign?: AgreementView["sign"]; demoFill?: true; signedBy?: AgreementView["signedBy"]; form?: AgreementView["form"]; pdfUrl?: string; previousPdf?: AgreementView["previousPdf"]; look?: BrandLook }): AgreementView {
   const { doc, shown, answers } = o;
   const cash = (cents: number) => money(cents, doc.currency);
   const drawn = new Map(shown.parts.map((part) => [part.id, part]));
@@ -209,6 +210,7 @@ export function agreementView(o: { receipt?: AgreementView["receipt"]; currentTe
     from: doc.from.name,
     sub: `for ${doc.to.name} · ${doc.date}`,
     ...(o.closed ? { closed: o.closed } : {}),
+    ...(o.withdrawn ? { withdrawn: true as const } : {}),
     ...(o.receipt ? { receipt: o.receipt } : {}),
     ...(o.agent ? { agent: o.agent } : {}),
     ...(o.look ? { look: o.look } : {}),
@@ -526,7 +528,7 @@ const SCRIPT = `
     // to a signature or code request must never send it a second time.
     else call = serverRequest("ping", {}).then(function () { if (readerSession === session) direct = true; return serverTool(); }, hostTool);
     return call.then(function (result) {
-      if (session === readerSession) keep(result && result._meta);
+      if (session === readerSession && !withdrawn(result && result.structuredContent)) keep(result && result._meta);
       return result || {};
     });
   }
@@ -1532,7 +1534,7 @@ const SCRIPT = `
     if (standard) {
       var detail = inWords(v.sub).replace(/^for /, "For ");
       if (receipt) detail = v.sub.replace(/^for /, "For ").replace(/ · \\d{4}-\\d\\d-\\d\\d$/, "") + " · " + calendarDay(receipt.date);
-      head = letter(v, v.closed ? "Signed" : revision || "For review", false, null, detail);
+      head = letter(v, v.withdrawn ? "Withdrawn" : v.closed ? "Signed" : revision || "For review", false, null, detail);
     } else head.appendChild(el("p", "soft", inWords(v.sub).replace(/^for /, "For ") + (revision ? " · " + revision : "")));
     root.appendChild(head);
     if (v.closed && !receipt) root.appendChild(el("p", "closed", v.closed));
@@ -1625,7 +1627,7 @@ const SCRIPT = `
     if (thanks) root.appendChild(el("p", "thanks", thanks));
     var foot = el("div", "foot");
     var left = Array.isArray(v.todo) ? v.todo.length : 0;
-    var canOpen = typeof v.signUrl === "string" && /^https?:\\/\\//.test(v.signUrl);
+    var canOpen = !v.withdrawn && typeof v.signUrl === "string" && /^https?:\\/\\//.test(v.signUrl);
     function opener(label, plain) {
       var open = el("button", plain ? "plain" : "", label);
       open.type = "button";
@@ -1733,6 +1735,28 @@ const SCRIPT = `
   ${HOST_SCRIPT}
   ${REQUEST_SCRIPT}
   ${SENDER_SCRIPT}
+  // Once the server has withdrawn this link, a replay of the original
+  // reader result must not put its terms or signing controls back on screen.
+  var retiredLinks = new Set();
+  function publicLink(link) { return (link || "").split("/notes/")[0]; }
+  function withdrawn(data) {
+    if (!data || data.code !== "withdrawn" || !data.withdrawn) return false;
+    var link = activeRequest ? activeRequest.link : view && view.link;
+    if (link) retiredLinks.add(publicLink(link));
+    stopRequest();
+    stopReader();
+    view = null;
+    senderSession = null;
+    draft = null;
+    folds = null;
+    root.className = "recipient";
+    root.style.minHeight = "";
+    var header = letter(data.withdrawn, "Withdrawn", false, null, data.withdrawn.reason);
+    header.setAttribute("role", "status");
+    root.replaceChildren(header);
+    size();
+    return true;
+  }
   function unavailable(data) {
     if (view || senderSession) return;
     root.textContent = "";
@@ -1744,14 +1768,20 @@ const SCRIPT = `
   }
   function result(params) {
     var data = params && params.structuredContent;
+    if (withdrawn(data)) return;
     if (params && params.isError) return unavailable(data);
     if (senderCard(data)) return;
     if (data && data.request) return showRequest(data.request);
     if (activeRequest) return;
     var next = data && data.view;
     if (!next || !Array.isArray(next.parts)) return;
+    if (!next.sender && retiredLinks.has(publicLink(next.link))) return;
     var same = view && next.link === view.link && next.sender === view.sender;
-    if (same && next.review && view.review && next.review.revision < view.review.revision) return;
+    if (same && view.withdrawn && !next.withdrawn) return;
+    if (same && next.review && view.review) {
+      if (next.review.revision < view.review.revision) return;
+      if (view.closed && !next.closed && next.review.revision === view.review.revision) return;
+    }
     // A host may deliver the original tool result on resize or focus, long
     // after a choice changed the total. Compare it with the last delivery,
     // not just the current preview. A late pass can enable the current view.

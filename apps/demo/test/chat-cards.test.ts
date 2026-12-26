@@ -266,7 +266,7 @@ async function reviewWithChoice(t: TestContext) {
   await card.page.route("**/mcp/reader", (route: any) => route.abort());
   const album = card.app.locator('input[name="on.album"]');
   await album.waitFor();
-  return { ...card, kit, album, data };
+  return { ...card, kit, album, data, id: sent.structuredContent.documentId };
 }
 
 test("hosted review recovers from a failed price refresh before handing off to sign", async t => {
@@ -320,6 +320,49 @@ test("a slow price refresh cannot replace another agreement delivered in the sam
   await c.page.waitForFunction(() => (window as any).lastReply === "try_answers");
   assert.equal(await c.app.getByText("Second shoot").count(), 1);
   assert.equal(await c.album.count(), 0);
+});
+
+test("a withdrawal closes the hosted reader on the next price check, even after replay", async t => {
+  const c = await reviewWithChoice(t);
+  if (!c) return;
+  await c.kit.service.withdraw(c.id);
+  await c.album.check();
+  await c.page.waitForFunction(() => (window as any).lastReply === "try_answers");
+  await c.page.evaluate(() => (window as any).deliver());
+  assert.equal(await c.app.locator(".letter-state").textContent(), "Withdrawn");
+  assert.equal(await c.app.locator("input,button").count(), 0);
+  assert.doesNotMatch(await c.app.locator("#root").innerText(), /Photography|Album|4,200|signed/i);
+});
+
+test("the sender can still see history after withdrawal without a Signed badge", async t => {
+  const kit = await setup(t, "page");
+  const { documentId } = (await kit.send("Studio rental")).structuredContent;
+  await kit.service.withdraw(documentId);
+  const data = await kit.call("get_document", { documentId });
+  const c = await draw(t, kit, "get_document", data);
+  if (!c) return;
+  await c.app.getByText("Studio rental").first().waitFor();
+  assert.equal(await c.app.locator(".letter-state").textContent(), "Withdrawn");
+  assert.ok(await c.app.getByText("Photography").count());
+  assert.equal(await c.button(/sign|download|client/i).count(), 0);
+});
+
+test("a withdrawn agreement retires a pending request in chat", async t => {
+  const kit = await setup(t, "page");
+  const { documentId } = (await kit.send("Photo session")).structuredContent;
+  const link = "/d/" + documentId;
+  const draft = await kit.call("write_out_change", { link, text: "Please change the date." });
+  const c = await draw(t, kit, "write_out_change", draft);
+  if (!c) return;
+  await c.button("Approve & send").click();
+  await c.button("Check for updates").waitFor();
+  await kit.service.withdraw(documentId);
+  await c.button("Check for updates").click();
+  await c.page.waitForFunction(() => (window as any).lastReply === "read_agreement");
+  await c.page.evaluate(() => (window as any).deliver());
+  assert.equal(await c.app.locator(".letter-state").textContent(), "Withdrawn");
+  assert.equal(await c.app.locator("button").count(), 0);
+  assert.deepEqual(c.calls, ["ask_sender", "read_agreement"]);
 });
 
 test("the reader and the sender both keep their layout until their change is confirmed", async t => {
