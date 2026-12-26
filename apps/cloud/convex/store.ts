@@ -834,7 +834,8 @@ export const addWaitingSend = mutation({
   args: { key: v.string(), send: v.object(waitingSend) },
   handler: async (ctx, args) => {
     guard(args.key);
-    await ctx.db.insert("hostWaitingSends", args.send);
+    const existing = await ctx.db.query("hostWaitingSends").withIndex("by_status", q => q.eq("statusHash", args.send.statusHash)).unique();
+    if (!existing) await ctx.db.insert("hostWaitingSends", args.send);
     return null;
   },
 });

@@ -5036,10 +5036,10 @@ export function createApp(options: AppOptions) {
   const hashOf = (token: string) => createHash("sha256").update(token).digest("hex");
   const previewOf = (input: DocInput) => previewDoc({ ...input, id: "waiting" });
 
-  /** A posted document as the service takes it, or the problems with it. The id is the document's address, which the service sets. */
   // A PDF id alone supplies no reviewable pages on direct email or trial
   // confirmations. In-person imports have their own authorized PDF upload.
   const directPdf = "Upload the PDF in YesDoc or use upload_form with a connected account to review the pages before sending.";
+  /** The service assigns the final document id after validation. */
   function postedDoc(posted: unknown, source: "in-person" | "email"): { input: DocInput } | { problems: Problem[] } {
     if (!posted || typeof posted !== "object" || Array.isArray(posted))
       return { problems: [{ at: "document", problem: 'Put the document under "document": { "document": { "yesdoc": 1, ... } }. See /agents.md.' }] };
@@ -5136,10 +5136,10 @@ export function createApp(options: AppOptions) {
   }
 
   /** A send to yourself goes out at once: the only inbox it reaches is the one it names as the sender, so that email is the proof. */
-  async function sendToSelf(sends: WaitingSends, input: DocInput, senderEmail: string, how: string): Promise<{ docId: string; statusToken: string; mailed: boolean }> {
+  async function sendToSelf(sends: WaitingSends, input: DocInput, senderEmail: string, how: string, tokens = randomBytes(32)): Promise<{ docId: string; statusToken: string; mailed: boolean }> {
     if (!toSelf(input, senderEmail) || input.cc?.length) throw new HttpError(400, "A test can only go to your own email.");
-    const statusToken = randomBytes(16).toString("base64url");
-    const confirmToken = randomBytes(16).toString("base64url");
+    const statusToken = tokens.subarray(0, 16).toString("base64url");
+    const confirmToken = tokens.subarray(16).toString("base64url");
     const at = now();
     await sends.add({ statusHash: hashOf(statusToken), confirmHash: hashOf(confirmToken), input: JSON.stringify(input), senderEmail, createdAt: at.toISOString(), expiresAt: new Date(at.getTime() + OPEN_SEND_HOURS * HOUR).toISOString() });
     const { docId, mailed } = await deliverOpenSend(sends, hashOf(confirmToken), input, senderEmail, how);
@@ -5347,7 +5347,7 @@ export function createApp(options: AppOptions) {
     if (!sends) throw new HttpError(404, "This install does not take documents from outside.");
     const render = (status: number, o: Parameters<typeof views.tryIt>[0]) => o.problems?.some(one => one.at === "form")
       ? show(ctx, status, { title: "Review the PDF", side: "public", body: views.reviewPdfFirst() })
-      : show(ctx, status, { title: "Try the client view", side: "public", body: views.tryIt({ ...o, demo: options.demo, byEmail: Boolean(options.accounts) }) });
+      : show(ctx, status, { title: "Try the client view", side: "public", scripts: ["/static/app.js"], body: views.tryIt({ ...o, submission: randomBytes(16).toString("base64url"), demo: options.demo, byEmail: Boolean(options.accounts) }) });
     if (ctx.req.method !== "POST") {
       const receipt = ctx.url.searchParams.get("sent");
       if (receipt !== null) {
@@ -5367,10 +5367,10 @@ export function createApp(options: AppOptions) {
         return render(200, { text: JSON.stringify(example.doc), email: "", ready: example.doc });
       }
       const read_ = docFromText(given);
-      const named = "posted" in read_ ? (read_.posted as { from?: { email?: unknown } } | null)?.from?.email : undefined;
-      const email = typeof named === "string" ? named : "";
-      const checked = "posted" in read_ ? forSelf(read_.posted, email || "you@example.com") : undefined;
-      return render(200, { text: checked && "input" in checked ? JSON.stringify(checked.input) : given, email, problems: checked && "problems" in checked ? checked.problems : undefined, error: "problem" in read_ ? read_.problem : undefined, ready: checked && "input" in checked ? checked.input : undefined });
+      // A link may contain an example author's address. The person trying it
+      // chooses their own inbox, just as they do for a built-in example.
+      const checked = "posted" in read_ ? forSelf(read_.posted, "you@example.com") : undefined;
+      return render(200, { text: checked && "input" in checked ? JSON.stringify(checked.input) : given, email: "", problems: checked && "problems" in checked ? checked.problems : undefined, error: "problem" in read_ ? read_.problem : undefined, ready: checked && "input" in checked ? checked.input : undefined });
     }
     const fields = await form(ctx);
     const text = fields.get("document") ?? "";
@@ -5382,8 +5382,20 @@ export function createApp(options: AppOptions) {
     if ("problems" in checked) return render(400, { text, email, problems: checked.problems });
     if (!emailValid) return render(400, { text, email, ready: checked.input, error: "Enter your email address to try this agreement." });
     if (isExpired(checked.input, now())) return render(400, { text, email, error: expiredOffer.error });
+    // One browser form, recipient and payload name one trial across retries.
+    // Changing a field or loading a new form is a different action. Older
+    // forms without the nonce keep the ordinary random receipt behaviour.
+    const submission = fields.get("submission");
+    if (submission !== null && !/^[\w-]{22}$/.test(submission)) throw new HttpError(400, "Reload this sample agreement and try again.");
+    const tokens = submission
+      ? createHmac("sha256", sessionKey).update(JSON.stringify(["trial-v1", submission, email, checked.input])).digest()
+      : undefined;
+    if (tokens) {
+      const receipt = tokens.subarray(0, 16).toString("base64url");
+      if ((await sends.byStatus(hashOf(receipt)))?.docId) return redirect(ctx, `/try?sent=${receipt}`);
+    }
     if (!(await openSendRoom(sends, email))) return render(429, { text, email, ready: checked.input, error: "Too many tries from this address in the last hour. Wait a while, then try again." });
-    const sent = await sendToSelf(sends, checked.input, email, trialOrigins.browser);
+    const sent = await sendToSelf(sends, checked.input, email, trialOrigins.browser, tokens);
     return redirect(ctx, `/try?sent=${sent.statusToken}`);
   }
 

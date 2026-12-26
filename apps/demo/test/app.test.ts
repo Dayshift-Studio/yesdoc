@@ -2052,6 +2052,74 @@ test("confirmation resumes after a filing failure and two host instances mail on
   assert.equal((await (await fetch(interrupted.status)).json()).mailed, true);
 });
 
+test("a trial retried after a restart recovers its agreement without repeating an unconfirmed delivery", async t => {
+  const { appOptions, mailer } = await start(t);
+  const db = join(home, "trial-retry.sqlite");
+  const server = createServer((req, res) => void handler(req, res));
+  t.after(() => { server.close(); store.close(); });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const publicUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const host = (store: SqliteStore, stop = false) => {
+    const sends = sqliteWaitingSends(store.db);
+    if (stop) sends.recordMail = async () => { throw new Error("stopped after provider acceptance"); };
+    const service = new SigningService({ store, sealKey, now: appOptions.now, sender: mailCodeSender(mailer, { from: "Studio <studio@example.test>" }) });
+    return createApp({ ...appOptions, service, publicUrl, store, docs: sqliteDocIndex(store.db), openSend: { sends } });
+  };
+  let store = new SqliteStore(db);
+  let handler = host(store, true);
+  const fields = new URLSearchParams({
+    submission: randomBytes(16).toString("base64url"), email: "trial@example.test", document: JSON.stringify(sampleDoc("2026-12-01")),
+  });
+  const submit = () => fetch(publicUrl + "/try", { method: "POST", redirect: "manual", body: fields });
+  assert.equal((await submit()).status, 500);
+  assert.equal(mailer.sent.length, 1);
+  const document = /\/d\/[\w-]{22}/.exec(mailer.sent[0]!.text)![0];
+
+  store.close();
+  store = new SqliteStore(db);
+  handler = host(store);
+  const retry = await submit();
+  assert.equal(retry.status, 303);
+  const recovered = await (await fetch(publicUrl + retry.headers.get("location"))).text();
+  assert.ok(recovered.includes(document));
+  assert.doesNotMatch(recovered, /We sent/);
+  assert.equal(mailer.sent.length, 1);
+  assert.equal(await sqliteWaitingSends(store.db).countSince("2020-01-01"), 1);
+});
+
+test("a double tap, retry or Back on one trial gives one receipt and one invitation", async t => {
+  const { get, post, mailer, appOptions } = await start(t, { openSend: true });
+  const form = async () => {
+    const page = await get("/try?example=fence");
+    assert.match(page.headers.get("cache-control")!, /no-store/);
+    const markup = await page.text();
+    const nonce = /name="submission" value="([\w-]{22})"/.exec(markup)?.[1];
+    assert.ok(nonce);
+    return nonce;
+  };
+  const submission = await form();
+  const owner = "sample@example.test", doc = sampleDoc("2026-12-01");
+  const send = async (email = owner, document = doc, key = submission) => {
+    const answer = await post("/try", { document: JSON.stringify(document), email, submission: key });
+    assert.equal(answer.status, 303);
+    return answer.headers.get("location")!;
+  };
+  const receipts = await Promise.all([send(), send(), send()]);
+  const receipt = receipts[0]!;
+  assert.ok(receipts.every(value => value === receipt));
+  assert.equal(await send(), receipt);
+  assert.ok(!receipt.includes(submission));
+  assert.equal((await get(receipt)).status, 200);
+  assert.equal(await appOptions.openSend!.sends.countSince("2020-01-01"), 1);
+  assert.deepEqual(mailer.sent.map(m => m.to), [owner]);
+
+  // The receipt belongs to this one form, address and agreement.
+  assert.notEqual(await send("another@example.test"), receipt);
+  assert.notEqual(await send(owner, { ...doc, title: "Changed sample" }), receipt);
+  assert.notEqual(await send(owner, doc, await form()), receipt);
+  assert.deepEqual(mailer.sent.map(m => m.to), [owner, "another@example.test", owner, owner]);
+});
+
 test("trying it on yourself: a send to your own address goes out at once, from an agent or from the try page", async (t) => {
   const { base, get, post, mailer, lastCode } = await start(t, { openSend: true });
   const send = (body: unknown) => fetch(`${base}/api/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -2096,7 +2164,8 @@ test("trying it on yourself: a send to your own address goes out at once, from a
   const before = mailer.sent.length;
   const linked = await (await get(`/try?d=${encodeURIComponent(JSON.stringify(doc))}`)).text();
   assert.match(linked, /Read it over first/);
-  assert.match(linked, /value="dana@example\.com"/);
+  assert.match(linked, /name="email" value=""/, "the author of a shared sample is not the person trying it");
+  assert.doesNotMatch(linked, /value="dana@example\.com"/);
   assert.equal(mailer.sent.length, before);
   // Whatever names are in it, a try reaches only the address typed in.
   const tried = await post("/try", { document: "Here it is:\n```json\n" + JSON.stringify({ document: doc }) + "\n```", email: "Lee@Example.com" });

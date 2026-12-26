@@ -404,7 +404,7 @@ test("documents and proposals are listed per business, and waiting sends are kep
 
   const sends = store.waitingSends();
   const send = { statusHash: sha("s"), confirmHash: sha("c"), input: JSON.stringify(input), senderEmail: "dana@example.com", createdAt: "2026-12-01T10:00:00.000Z", expiresAt: "2026-12-03T10:00:00.000Z" };
-  await sends.add(send);
+  await Promise.all([sends.add(send), sends.add(send)]);
   await sends.add({ ...send, statusHash: sha("s2"), confirmHash: sha("c2"), senderEmail: "lee@example.com", createdAt: "2026-12-01T10:30:00.000Z", expiresAt: "2026-12-03T10:30:00.000Z" });
   assert.deepEqual(await sends.byStatus(sha("s")), send);
   assert.deepEqual(await sends.byConfirm(sha("c")), send);
@@ -420,6 +420,7 @@ test("documents and proposals are listed per business, and waiting sends are kep
   await sends.recordMail(sha("c"), "10:05", true);
   assert.equal((await sends.byStatus(sha("s")))!.mailed, undefined);
   await sends.recordMail(sha("c"), "10:11", false);
+  await sends.add(send); // a replay cannot clear a recorded delivery
   assert.equal((await sends.byStatus(sha("s")))!.mailed, false);
   assert.equal((await sends.byStatus(sha("s")))!.docId, "d1");
   // A send that ran out is forgotten, unless it became a document.

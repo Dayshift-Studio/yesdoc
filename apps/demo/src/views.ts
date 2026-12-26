@@ -526,7 +526,6 @@ export function confirmSend(o: { input: Omit<Doc, "id">; token: string; shown: S
   </section>`;
 }
 
-/** Try it on yourself: paste what an assistant wrote, get it in your own inbox, and sign it. */
 export function reviewPdfFirst(): Html {
   return html`<section class="entry-intro">
     <h1>Review the original PDF.</h1>
@@ -538,7 +537,8 @@ export function reviewPdfFirst(): Html {
   </section>`;
 }
 
-export function tryIt(o: { text: string; email: string; problems?: Problem[]; error?: string; ready?: Pick<Doc, "title" | "from" | "parts" | "currency">; sentTo?: string; link?: string; open?: { claude: string; chatgpt: string }; mailed?: boolean; title?: string; demo?: boolean; byEmail?: boolean }): Html {
+/** Try it on yourself: paste what an assistant wrote, get it in your own inbox, and sign it. */
+export function tryIt(o: { text: string; email: string; submission?: string; problems?: Problem[]; error?: string; ready?: Pick<Doc, "title" | "from" | "parts" | "currency">; sentTo?: string; link?: string; open?: { claude: string; chatgpt: string }; mailed?: boolean; title?: string; demo?: boolean; byEmail?: boolean }): Html {
   if (o.sentTo)
     return html`<section class="entry-intro">
       <h1>Now be the client.</h1>
@@ -566,6 +566,7 @@ export function tryIt(o: { text: string; email: string; problems?: Problem[]; er
         ${o.ready.parts.map((part) => html`${onlyIf(part, o.ready!)}${readOver(part, o.ready!.currency)}`)}
       </details>` : ""}
     <form method="post" action="/try">
+      ${o.submission ? html`<input type="hidden" name="submission" value="${o.submission}">` : ""}
       ${o.ready
         ? html`<input type="hidden" name="document" value="${o.text}">`
         : html`<label class="field"><span>Your agreement</span>

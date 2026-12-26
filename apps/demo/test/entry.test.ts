@@ -146,7 +146,7 @@ test("a new sender can verify their email, start drafting and send a sample only
     await preview.click();
     const before = mailer.sent.length;
     await page.getByLabel("Your email").fill(email);
-    await page.getByRole("button", { name: "Email me the agreement" }).click();
+    await page.getByRole("button", { name: "Email me the agreement" }).dblclick();
     await page.waitForURL(/\/try\?sent=/);
     await fits();
     assert.deepEqual(mailer.sent.slice(before).map((message) => message.to), [email]);
