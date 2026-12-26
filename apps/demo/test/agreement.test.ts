@@ -584,6 +584,7 @@ test("trying answers works out the total, the schedule, what appears and what is
   // The link carries the answers to the page, without the tick.
   const sign = new URL(view.signUrl);
   assert.equal(sign.pathname, `/d/${id}`);
+  assert.equal(sign.searchParams.get("rev"), "1");
   assert.equal(sign.searchParams.get("group.Coverage"), "pkg-half");
   assert.equal(sign.searchParams.get("qty.extra-hours"), "2");
   assert.equal(sign.searchParams.get("field.wedding-date"), "2027-06-12");
@@ -592,6 +593,12 @@ test("trying answers works out the total, the schedule, what appears and what is
   const page = await (await fetch(view.signUrl, { headers: { accept: "text/html" } })).text();
   assert.match(page, /\$3,650\.00/);
   assert.match(page, />The Old Mill</);
+
+  // The handoff can carry preferences, never a tick on the reader's behalf.
+  sign.searchParams.set("ack.ack-cancel", "1");
+  const linked = await (await fetch(sign, { headers: { accept: "text/html" } })).text();
+  assert.match(linked, /name="ack\.ack-cancel"/);
+  assert.doesNotMatch(linked, /name="ack\.ack-cancel"[^>]*checked/);
 
   // An answer the sender does not allow is set aside and said, and the rest stand.
   const wrong = (await tool("try_answers", { link, answers: { qty: { "extra-hours": 9 }, on: { second: true } } })).structuredContent.view;
@@ -603,6 +610,17 @@ test("trying answers works out the total, the schedule, what appears and what is
   assert.equal(state.status, "open");
   assert.equal(state.lastN, 0);
   assert.equal((await service.audit(id)).lines.length, 1);
+
+  // A choice or field name may be reused in a new revision.
+  await service.revise(id, { ...booking(), title: "Revised booking" }, "Review the new booking");
+  const latest = await (await fetch(view.signUrl, { headers: { accept: "text/html" } })).text();
+  assert.match(latest, /Revised booking/);
+  assert.doesNotMatch(latest, />The Old Mill</);
+  sign.searchParams.delete("rev");
+  assert.doesNotMatch(await (await fetch(sign, { headers: { accept: "text/html" } })).text(), />The Old Mill</);
+  const current = (await tool("try_answers", { link, answers: { field: { venue: "New Studio" } } })).structuredContent.view;
+  assert.equal(new URL(current.signUrl).searchParams.get("rev"), "2");
+  assert.match(await (await fetch(current.signUrl, { headers: { accept: "text/html" } })).text(), />New Studio</);
 });
 
 test("the first read draws the agreement and optional saved notes follow to the page with the answers", async (t) => {
@@ -1199,6 +1217,7 @@ test("in a browser, the page draws the agreement, asks the host for new totals o
   assert.equal(opened.length, 1);
   const sign = new URL(opened[0]);
   assert.equal(sign.searchParams.get("on.album"), "1");
+  assert.equal(sign.searchParams.get("rev"), "1");
   assert.equal(sign.searchParams.get("group.Coverage"), "pkg-half");
   assert.equal(sign.searchParams.get("field.wedding-date"), "2027-06-12");
   assert.equal(sign.searchParams.get("field.venue"), "A new venue");

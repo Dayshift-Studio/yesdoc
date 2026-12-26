@@ -1883,8 +1883,11 @@ export function createApp(options: AppOptions) {
     }
     // A price or clause can change while the reader types. Never apply
     // choices or acknowledgements to a different version of the terms.
-    const sameTerms = q.get("rev") === String(state.rev) || (!said.preview && !q.has("rev"));
-    const asked = said.answers ?? (sameTerms && q.get("picked") === "1" ? answersFrom(doc, q) : undefined);
+    // Older handoffs without a revision can only match the original.
+    const sameTerms = q.get("rev") === String(state.rev) || (!said.preview && !q.has("rev") && state.rev === 1);
+    const choices = sameTerms && q.get("picked") === "1" ? answersFrom(doc, q) : undefined;
+    if (choices && !said.preview) delete choices.ack; // Only the person on the page may tick a statement.
+    const asked = said.answers ?? choices;
     // Answered and ready to sign: the same page, with the answers in ink and the signature under them.
     if (state.status === "frozen" && !asked && !q.has("edit") && !said.error && !said.askError && !q.has("asked")) return signStep(ctx, docId);
     // Once someone has signed, the answers are settled for everyone else.

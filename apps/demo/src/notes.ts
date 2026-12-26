@@ -526,8 +526,8 @@ export function createReaderNotes(options: ReaderNotesOptions) {
   }
 
   /** The reader's page with these answers made, for a link. */
-  function answersLink(docId: string, doc: Doc, answers: Answers): string {
-    const q = new URLSearchParams({ picked: "1" });
+  function answersLink(docId: string, doc: Doc, rev: number, answers: Answers): string {
+    const q = new URLSearchParams({ picked: "1", rev: String(rev) });
     for (const part of doc.parts) {
       if (part.kind === "lines") {
         for (const item of part.items) {
@@ -633,7 +633,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       // A form is signed on its own pages, which only the page shows.
       ...(card && side === "reader" && !over && !doc.form ? { sign: { rev: state.rev, ...(begun ? { locked: true as const } : {}) } } : {}),
       // With notes, the page is opened through the private link, so the notes are beside the parts there too.
-      signUrl: signed ? (page ?? `${publicUrl}/d/${docId}`) : page ? answersLink(docId, doc, view.answers).replace(`${publicUrl}/d/${docId}?`, `${page}?`) : answersLink(docId, doc, view.answers),
+      signUrl: signed ? (page ?? `${publicUrl}/d/${docId}`) : page ? answersLink(docId, doc, state.rev, view.answers).replace(`${publicUrl}/d/${docId}?`, `${page}?`) : answersLink(docId, doc, state.rev, view.answers),
       ...(await (async () => {
         const look = await options.look?.(doc.brand);
         return look ? { look } : {};
@@ -728,7 +728,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
    * sender already allows comes back as answers on a link; the rest is kept
    * for the person to read and, if they choose, ask the sender for. */
   async function writeOut(docId: string, body: Record<string, unknown>): Promise<{ problems: Problem[] } | { fits: true; link: string; answers: Answers; outside: string[] } | { fits: false; link: string; change: string; partly?: string; outside: string[] }> {
-    const { doc } = await service.doc(docId);
+    const { doc, state } = await service.doc(docId);
     const text = typeof body.text === "string" ? body.text.trim() : "";
     if (!text || text.length > 2000) return { problems: [{ at: "text", problem: "Give your person's ask in their words, up to 2,000 characters." }] };
     const about = typeof body.about === "string" && body.about ? body.about : undefined;
@@ -741,7 +741,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
     } catch {
       return { problems: [{ at: "wanted", problem: "That is not an agreement in the shape read_agreement gave. Change that one and send it whole." }] };
     }
-    if (split.fits) return { fits: true, link: answersLink(docId, doc, split.answers), answers: split.answers, outside: [] };
+    if (split.fits) return { fits: true, link: answersLink(docId, doc, state.rev, split.answers), answers: split.answers, outside: [] };
     let sha: string;
     try {
       sha = await service.keepWanted(docId, want);
@@ -755,7 +755,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       fits: false,
       link: `${publicUrl}/d/${docId}/ask?${q}`,
       change: sha,
-      ...(Object.keys(split.answers).length ? { partly: answersLink(docId, doc, split.answers) } : {}),
+      ...(Object.keys(split.answers).length ? { partly: answersLink(docId, doc, state.rev, split.answers) } : {}),
       outside: split.outside.map((change) => change.say),
     };
   }
