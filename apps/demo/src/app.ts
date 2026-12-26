@@ -37,6 +37,7 @@ import {
   PickError,
   changes,
   checkDoc,
+  checkPayments,
   checkMark,
   type Mark,
   consent,
@@ -1650,10 +1651,10 @@ export function createApp(options: AppOptions) {
         body: views.message(`${signed.title} is signed`, `This was the draft. The signed agreement is at the link in the email you were sent. If you sent it, sign in to open it.`, { href: `/business/build/${id}`, label: "Sign in to open it" }),
       });
     }
-    const shape = reviewDraft(draft, { date: today(), id });
-    const answers = q.get("picked") === "1" ? answersFrom(shape.doc, q) : draft.answers;
     const payments = draft.revises && draft.owner === await docs.ownerOf(draft.revises.docId)
       ? (await service.state(draft.revises.docId)).stepPayments : [];
+    const shape = reviewDraft(draft, { date: today(), id, payments });
+    const answers = q.get("picked") === "1" ? answersFrom(shape.doc, q) : draft.answers;
     const view = previewDoc(shape.doc, answers, 1, payments);
     // Once proposed, the page it was built on is where it is sent from: no hunting for another page.
     const linked = draft.proposalId ? await proposals.get(draft.proposalId) : undefined;
@@ -1669,7 +1670,7 @@ export function createApp(options: AppOptions) {
         }
       : undefined;
     const to = inList((draft.input.signers ?? []).map((one) => one.name).filter(Boolean)) || undefined;
-    const status = views.draftStatus({ id: draft.id, rev: draft.rev, problems: shape.problems, proposalId: proposal?.id, framed: q.get("framed") === "1", send, to, total: shape.doc.parts.some((part) => part.kind === "lines") ? { cents: view.shown.totalCents, currency: shape.doc.currency } : undefined });
+    const status = views.draftStatus({ id: draft.id, rev: draft.rev, problems: shape.problems, ...(shape.problems.length ? {} : { warnings: checkPayments(shape.doc, payments).warnings }), proposalId: proposal?.id, framed: q.get("framed") === "1", send, to, total: shape.doc.parts.some((part) => part.kind === "lines") ? { cents: view.shown.totalCents, currency: shape.doc.currency } : undefined });
     const state = { docId: id, rev: draft.rev, invoices: [] } as unknown as DocState;
     show(ctx, 200, {
       title: `${shape.doc.title} (draft)`,
@@ -4434,7 +4435,7 @@ export function createApp(options: AppOptions) {
     let doc: Doc | undefined;
     let problems: string[] = [];
     try {
-      doc = checkDoc({ ...proposal.input, id: docId ?? "proposed" });
+      doc = checkDoc({ ...proposal.input, id: docId ?? "proposed" }, current?.state.stepPayments);
       if (current && proposal.status === "waiting" && !proposal.sentDocId)
         await service.checkChangeCurrency(current.state, doc.currency);
       if (proposal.status === "waiting" && !proposal.sentDocId && isExpired(doc, now())) {
@@ -4459,6 +4460,7 @@ export function createApp(options: AppOptions) {
         doc,
         view: doc && previewDoc(doc, {}, 1, current?.state.stepPayments),
         problems,
+        warnings: doc ? checkPayments(doc, current?.state.stepPayments).warnings.map((one) => one.problem) : [],
         changed: doc && current ? changes(current.doc, doc) : undefined,
         // The document moved on since the assistant read it.
         moved: Boolean(current && proposal.baseRev !== undefined && current.state.rev !== proposal.baseRev),
@@ -5984,7 +5986,8 @@ export function createApp(options: AppOptions) {
       if ((m = at(`/business/proposed/(${PROPOSAL_ID})/(send|dismiss)`)) && method === "POST") return settleProposed(ctx, m[1]!, m[2] as "send" | "dismiss");
       if ((m = at(`/business/proposed/(${PROPOSAL_ID})/plain-read\\.json`)) && method === "GET") {
         const proposal = await proposalOf(ctx, m[1]!);
-        return plainReadJson(ctx, checkDoc({ ...proposal.input, id: proposal.docId ?? "proposed" }));
+        const payments = proposal.docId ? (await service.state(proposal.docId)).stepPayments : [];
+        return plainReadJson(ctx, checkDoc({ ...proposal.input, id: proposal.docId ?? "proposed" }, payments));
       }
       if ((m = at(`/business/d/(${DOC_ID})`)) && method === "GET") return businessDoc(ctx, m[1]!);
       if ((m = at(`/business/d/(${DOC_ID})/copy`)) && method === "POST") {

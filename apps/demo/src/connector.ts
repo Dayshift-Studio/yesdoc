@@ -22,9 +22,9 @@ import { CARD_SEND, FORM_ACTIONS, FORM_PASS, formPasses, type CardSend } from ".
 import { inTurns } from "./in-turns.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { amountWithCurrency, dayIn, layoutFillText, pageSizes, runsAlong, textBox, isExpired, pendingSignerAsk, readyToSign, stillToSign, FORM_BYTES, changes, checkDoc, money, previewDoc, sayBuilt, spokenMoney, stepSays, ladderSays, refundSays, termNews, termSays, whenSays, LogConflict, YesdocError, PAYMENT_METHODS, type PaymentMethod, type BrandLook, type Answers, type Doc, type DocInput, type DocState, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
+import { amountWithCurrency, dayIn, layoutFillText, pageSizes, runsAlong, textBox, isExpired, pendingSignerAsk, readyToSign, stillToSign, FORM_BYTES, changes, checkDoc, checkPayments, money, previewDoc, sayBuilt, spokenMoney, stepSays, ladderSays, refundSays, termNews, termSays, whenSays, LogConflict, YesdocError, PAYMENT_METHODS, type PaymentMethod, type BrandLook, type Answers, type Doc, type DocInput, type DocState, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
 
-import type { EnableSchedule, OfferSchedule, ScheduleRule } from "@yesdoc/core";
+import type { StepPayment, EnableSchedule, OfferSchedule, ScheduleRule } from "@yesdoc/core";
 import { OWNER } from "./accounts.ts";
 import { assertPublicHost, fetchable, PullError } from "./brand-pull.ts";
 import { memoryFormLibrary, templateLibrary, describeTemplate, type FormLibraryStore } from "./form-library.ts";
@@ -465,7 +465,7 @@ const TOOLS = [
   {
     name: "validate_document",
     title: "Validate a document",
-    description: "Check a document silently without a card or a save. Use for background checks, rehearsals and calculations. Returns errors, totals, outstanding answers and an outline.",
+    description: "Check a document silently without a card or a save. Use for background checks, rehearsals and calculations. Returns errors, warnings to raise with the sender, totals, outstanding answers and an outline.",
     inputSchema: { type: "object", properties: { document: DOCUMENT }, required: ["document"], additionalProperties: false },
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   },
@@ -800,7 +800,7 @@ function turns(doc: Doc) {
 }
 
 const PARTS = {
-  schedule: "Payments or milestones. steps[] each have id, text, optional due ({date: YYYY-MM-DD}, {afterSigning: days} or {field: dateFieldId, days: offset}), and at most one of cents, percent (basis points, 3000 = 30%) or rest: true. For a monthly payment, one step with every: \"month\" beside a term: it charges the lines with unit \"month\" (qty equal to the term's months) each month, plus one-time lines with the first month. Renewals add months and an end stops them. Leave cents out when the document has lines.",
+  schedule: "Payments or milestones. Payments must not ask for more than the total. steps[] each have id, text, optional due ({date: YYYY-MM-DD}, {afterSigning: days} or {field: dateFieldId, days: offset}), and at most one of cents, percent (basis points, 3000 = 30%) or rest: true. For a monthly payment, one step with every: \"month\" beside a term: it charges the lines with unit \"month\" (qty equal to the term's months) each month, plus one-time lines with the first month. Renewals add months and an end stops them. Leave cents out when the document has lines.",
   ladder: "Refund tiers. Optional from references a date field. rungs[] have id, before (days ahead, include 0), percent (100 = full refund).",
   term: "Duration in months. Optional starts uses the same shape as due and defaults to signing. renews: true repeats the same period until notice. Add renewMonths when it renews for a different length: months: 6, renews: true, renewMonths: 1 is six months, then month to month. noticeDays specifies advance notice for nonrenewal or, on a fixed term, permission to end early. Only include agreed rights. The last day runs to midnight in the document's timeZone, so set timeZone to where the business works, such as \"America/Edmonton\".",
   heading: "A title above the parts that follow.",
@@ -847,6 +847,11 @@ function draftNeeds(problems: Problem[], taxCheck?: string): string[] {
 function previewDate(value: string) {
   if (!/^\d{4}-\d\d-\d\d$/.test(value)) return value;
   return new Date(value + "T00:00:00Z").toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" });
+}
+
+/** What is allowed but may not be meant. The sender decides. */
+function toCheck(warnings: Problem[]): string[] {
+  return warnings.length ? ["", "Tell the sender before this goes out. It can go as it is if they meant it:", ...warnings.map((p) => `- ${p.at}: ${p.problem}`)] : [];
 }
 
 /** What the client would see, as plain text an assistant can show in a chat. */
@@ -1036,19 +1041,21 @@ export function createConnector(options: ConnectorOptions) {
   }
 
   /** The document an assistant gave, as the service would keep it, or its problems. */
-  function read(value: unknown, docId = "proposed"): { doc: Doc; input: DocInput } | { problems: Problem[] } {
+  function read(value: unknown, docId = "proposed", payments: readonly StepPayment[] = []): { doc: Doc; input: DocInput } | { problems: Problem[] } {
     if (!value || typeof value !== "object" || Array.isArray(value)) return { problems: [{ at: "document", problem: "Give the document as one JSON object." }] };
     // The id is the document's address, which the service sets.
     const { id: _id, ...rest } = value as Record<string, unknown>;
     const input = { parts: [], ...rest } as unknown as DocInput;
     try {
-      return { doc: checkDoc({ ...input, id: docId }), input };
+      return { doc: checkDoc({ ...input, id: docId }, payments), input };
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
       return { problems: (problem.details.problems as Problem[] | undefined) ?? [{ at: "document", problem: problem.message }] };
     }
   }
 
+  /** The money already on an agreement that is being changed. */
+  const paidOn = async (docId: string | undefined) => (docId ? (await service.state(docId)).stepPayments : []);
 
   async function draftOf(id: unknown, owner: string): Promise<Draft> {
     const draft = await drafts.get(String(id ?? ""));
@@ -1070,9 +1077,10 @@ export function createConnector(options: ConnectorOptions) {
 
   /** Drafts and unsaved trials use the same drawing and the same payments. Only an
    * editable draft has controls. A proposal is always a separate snapshot. */
-  async function drawDraft(draft: Draft, shape = reviewDraft(draft, { date: today() })) {
+  async function drawDraft(draft: Draft) {
     if (draft.revises) await theirs(draft.revises.docId, draft.owner);
     const payments = draft.revises ? (await service.state(draft.revises.docId)).stepPayments : [];
+    const shape = reviewDraft(draft, { date: today(), payments });
     const { shown, todo } = previewDoc(shape.doc, {}, 1, payments);
     const preview = previewOf(shape.doc, shown, todo, {
       ...await letterhead(draft.owner, shape.doc),
@@ -1086,12 +1094,12 @@ export function createConnector(options: ConnectorOptions) {
       ...(draft.lit.length ? { changes: draft.lit.map((change) => change.say) } : {}),
       liveUrl: liveUrl(draft.id),
     });
-    return { shape, shown, todo, payments, preview };
+    return { shape, shown, todo, payments, preview, warnings: shape.problems.length ? [] : checkPayments(shape.doc, payments).warnings };
   }
 
   /** A draft as the assistant reads it back: where it stands, what is missing, and what the person tried on the page. */
   async function draftSaid(draft: Draft, lead: string, withDocument = false): Promise<ToolResult> {
-    const { shape, shown, todo, payments, preview } = await drawDraft(draft);
+    const { shape, shown, todo, payments, preview, warnings } = await drawDraft(draft);
     const tried = previewDoc(shape.doc, draft.answers, 1, payments);
     const picked = Object.values(draft.answers).some((one) => one && Object.keys(one).length);
     const cash = (cents: number) => money(cents, shape.doc.currency);
@@ -1104,6 +1112,7 @@ export function createConnector(options: ConnectorOptions) {
       ...(draft.proposalId ? [`Proposed for review: ${reviewUrl(draft.proposalId)}. Further edits change the draft, not that proposal.`] : []),
       ...(draft.lit.length ? ["", "What changed:", ...draft.lit.map((change) => `- ${change.say}`)] : []),
       ...(shape.problems.length ? ["", "Still to settle before it can be proposed:", ...shape.problems.map((p) => `- ${p.at}: ${p.problem}`)] : ["", "Ready for review. Use the latest draftId and rev when calling propose_document."]),
+      ...toCheck(warnings),
       ...(draft.taxCheck ? ["Ask the sender about tax before preparing this draft. Use edit_draft with set_doc fields.tax for their confirmed rate or null for no added tax. A rate covers the whole quote."] : []),
       ...(shape.left.length ? [`Left off the page until fixed: ${shape.left.join(", ")}.`] : []),
       ...(picked
@@ -1119,6 +1128,7 @@ export function createConnector(options: ConnectorOptions) {
       liveUrl: liveUrl(draft.id),
       changes: draft.lit,
       stillToSettle: shape.problems,
+      ...(warnings.length ? { warnings } : {}),
       leftOffThePage: shape.left,
       // The parts with their ids, so the next edit_draft can name what it changes.
       ...(withDocument ? { document: draft.input } : {}),
@@ -1155,6 +1165,7 @@ export function createConnector(options: ConnectorOptions) {
     const { shown, todo } = previewDoc(got.doc, {}, 1, state.stepPayments);
     const audience = await deliveryFor(owner, got.doc);
     const what = kind === "change" ? "change order" : state.change ? `revision of change order ${state.change.k}` : "revision";
+    const { warnings } = checkPayments(got.doc, state.stepPayments);
     return sendable(said(
       [
         `Saved as a ${what}. A Send button is now on the live page the person has open (${liveUrl(from.id)}); the same proposal is also at ${reviewUrl(kept.id)}.`,
@@ -1163,6 +1174,7 @@ export function createConnector(options: ConnectorOptions) {
         audience.text,
         "What would change:",
         ...changed.map((change) => `- ${change.say}`),
+        ...toCheck(warnings),
       ]
         .filter((line, at) => line || at === 2)
         .join("\n"),
@@ -1175,6 +1187,7 @@ export function createConnector(options: ConnectorOptions) {
         kind: what,
         reviewUrl: reviewUrl(kept.id),
         changes: changed,
+        ...(warnings.length ? { warnings } : {}),
         preview: previewOf(got.doc, shown, todo, {
           ...await letterhead(owner, got.doc),
           ...(kind === "change" ? { status: "The signed version stands until the client signs the change." } : {}),
@@ -1398,17 +1411,19 @@ export function createConnector(options: ConnectorOptions) {
 
   /** A waiting proposal, drawn again as it would go out. */
   async function showProposal(proposal: Proposal, owner: string): Promise<ToolResult> {
-    const got = read(proposal.input, proposal.docId ?? "proposed");
-    if ("problems" in got) return fix(got.problems);
     const state = proposal.docId ? await service.state(proposal.docId) : undefined;
+    const got = read(proposal.input, proposal.docId ?? "proposed", state?.stepPayments);
+    if ("problems" in got) return fix(got.problems);
     if (state && proposal.baseRev !== undefined && state.rev !== proposal.baseRev)
       return refused("The agreement changed after this was prepared, so it can't be sent. Start a new change from the current version with start_draft and its documentId.", { code: "outdated", proposalId: proposal.id });
     const { shown, todo } = previewDoc(got.doc, {}, 1, state?.stepPayments);
     const audience = await deliveryFor(owner, got.doc);
+    const { warnings } = checkPayments(got.doc, state?.stepPayments);
     const changed = proposal.docId ? changes((await service.doc(proposal.docId)).doc, got.doc) : [];
-    return sendable(said(`Waiting to be sent. ${audience.text} The person can press Send on the card or tell you to. Get their approval before send_document.\n\n${outline(got.doc, shown, todo)}`, {
+    return sendable(said(`Waiting to be sent. ${audience.text} The person can press Send on the card or tell you to. Get their approval before send_document.\n${[...toCheck(warnings), "", outline(got.doc, shown, todo)].join("\n")}`, {
       proposalId: proposal.id, ...audience.fields, sent: false, reviewUrl: reviewUrl(proposal.id), totalCents: shown.totalCents, currency: got.doc.currency,
       ...(changed.length ? { changes: changed } : {}),
+      ...(warnings.length ? { warnings } : {}),
       preview: {
         ...previewOf(got.doc, shown, todo, {
           ...await letterhead(owner, got.doc),
@@ -1427,7 +1442,7 @@ export function createConnector(options: ConnectorOptions) {
       const missing = reviewDraft(from, { date: today() }).problems;
       if (missing.length) return fix(missing);
     }
-    const got = read(from ? { yesdoc: 1, date: today(), ...from.input } : args.document, from?.revises?.docId);
+    const got = read(from ? { yesdoc: 1, date: today(), ...from.input } : args.document, from?.revises?.docId, await paidOn(from?.revises?.docId));
     if ("problems" in got) return fix(got.problems);
     const onForm = await formProblems(got.doc);
     if (onForm.length) return fix(onForm);
@@ -1438,7 +1453,8 @@ export function createConnector(options: ConnectorOptions) {
     if (from && !(await linkDraft(from, kept))) return staleDraft(await draftOf(from.id, owner));
     const { shown, todo } = previewDoc(got.doc);
     const audience = await deliveryFor(owner, got.doc);
-    const summary = `${audience.text}\n\n${outline(got.doc, shown, todo)}`;
+    const { warnings } = checkPayments(got.doc);
+    const summary = [audience.text, ...toCheck(warnings), "", outline(got.doc, shown, todo)].join("\n");
     return sendable(said(
       from
         ? `Saved for review. The same proposal is at ${reviewUrl(kept.id)}. If the live page (${publicUrl}/live/${from.id}) is open, they can press Send there. Read back the signers, sender, CCs and total and wait for approval before send_document.\n\n${summary}`
@@ -1451,6 +1467,7 @@ export function createConnector(options: ConnectorOptions) {
         reviewUrl: reviewUrl(kept.id),
         totalCents: shown.totalCents,
         currency: got.doc.currency,
+        ...(warnings.length ? { warnings } : {}),
         preview: {
           ...previewOf(got.doc, shown, todo, { ...await letterhead(owner, got.doc), reviewUrl: reviewUrl(kept.id) }),
           ...(got.doc.form ? { form: await proposedForm(got.doc, kept) } : {}),
@@ -1750,7 +1767,7 @@ export function createConnector(options: ConnectorOptions) {
         if ("content" in changed) return changed;
         const { candidate, shape } = changed;
         if (previewOnly) {
-          const { payments, preview } = await drawDraft(candidate, shape);
+          const { payments, preview } = await drawDraft(candidate);
           const { ack: _ack, ...given } = args.answers && typeof args.answers === "object" && !Array.isArray(args.answers) ? args.answers as Answers : {};
           const tried = previewDoc(shape.doc, given, 1, payments);
           const todo = tried.todo.filter(p => !p.at.startsWith("ack."));
@@ -1888,7 +1905,7 @@ export function createConnector(options: ConnectorOptions) {
           proposal = await proposals.get(String(args.proposalId));
           if (!proposal || (proposal.owner ?? OWNER) !== owner) return refused("There is no such proposal.");
           if (proposal.status === "dismissed") return refused("That proposal was set aside. Prepare a new proposal to send.");
-          got = read(proposal.input, proposal.docId ?? "proposed");
+          got = read(proposal.input, proposal.docId ?? "proposed", await paidOn(proposal.docId));
         } else {
           if (args.rev === undefined) return missingRevision();
           draft = await draftOf(args.draftId, owner);
@@ -1899,7 +1916,7 @@ export function createConnector(options: ConnectorOptions) {
             return refused(`The draft is now at revision ${draft.rev}. Read it back again before sending.`);
           const missing = reviewDraft(draft, { date: today() }).problems;
           if (missing.length) return fix(missing);
-          got = read(proposal?.input ?? { yesdoc: 1, date: today(), ...draft.input }, draft.revises?.docId);
+          got = read(proposal?.input ?? { yesdoc: 1, date: today(), ...draft.input }, draft.revises?.docId, await paidOn(draft.revises?.docId));
         }
         if ("problems" in got) return fix(got.problems);
         const { shown } = previewDoc(got.doc);
@@ -2001,10 +2018,12 @@ export function createConnector(options: ConnectorOptions) {
         const { shown, todo } = previewDoc(got.doc);
         const text = outline(got.doc, shown, todo);
         const audience = await deliveryFor(owner, got.doc);
-        return said(`Document structure checked. ${audience.text}\n\nThis is what the client would see:\n\n${text}`, {
+        const { warnings } = checkPayments(got.doc);
+        return said(`Document structure checked. ${audience.text}${toCheck(warnings).map((line) => `\n${line}`).join("")}\n\nThis is what the client would see:\n\n${text}`, {
           ok: true,
           ...audience.fields,
           problems: [],
+          ...(warnings.length ? { warnings } : {}),
           totals: { subtotalCents: shown.subtotalCents, taxCents: shown.taxCents, totalCents: shown.totalCents, currency: got.doc.currency },
           stillToAnswer: todo,
           outline: text,
@@ -2054,7 +2073,7 @@ export function createConnector(options: ConnectorOptions) {
           ...(Array.isArray(emails) ? { signers: proposal.input.signers.map((s, i) => ({ ...s, email: emails[i] })) } : {}),
           form: { ...proposal.input.form, places: args.places },
         } as DocInput;
-        const got = read(input, proposal.docId ?? "proposed");
+        const got = read(input, proposal.docId ?? "proposed", await paidOn(proposal.docId));
         if ("problems" in got) return fix(got.problems);
         const onForm = await formProblems(got.doc);
         if (onForm.length) return fix(onForm);
@@ -2079,7 +2098,7 @@ export function createConnector(options: ConnectorOptions) {
         if (!note || note.length > 500) return refused("Say in one line, up to 500 characters, why this changed. The client is shown it.");
         await theirs(docId, owner);
         const { doc: current, state } = await service.doc(docId);
-        const got = read(args.document, docId);
+        const got = read(args.document, docId, state.stepPayments);
         if ("problems" in got) return fix(got.problems);
         if (state.withdrawn) return refused(OVER);
         await service.checkChangeCurrency(state, got.doc.currency);
@@ -2092,6 +2111,7 @@ export function createConnector(options: ConnectorOptions) {
         const { shown, todo } = previewDoc(got.doc, {}, 1, state.stepPayments);
         const audience = await deliveryFor(owner, got.doc);
         const what = kind === "change" ? "change order" : state.change ? `revision of change order ${state.change.k}` : "revision";
+        const { warnings } = checkPayments(got.doc, state.stepPayments);
         return sendable(said(
           [
             `Saved as a ${what}. A person at the business reviews it and presses Send here: ${reviewUrl(kept.id)}`,
@@ -2100,6 +2120,7 @@ export function createConnector(options: ConnectorOptions) {
             audience.text,
             "What would change:",
             ...changed.map((change) => `- ${change.say}`),
+            ...toCheck(warnings),
           ]
             .filter((line, at) => line || at === 2)
             .join("\n"),
@@ -2110,6 +2131,7 @@ export function createConnector(options: ConnectorOptions) {
             kind: what,
             reviewUrl: reviewUrl(kept.id),
             changes: changed,
+            ...(warnings.length ? { warnings } : {}),
             preview: previewOf(got.doc, shown, todo, {
               ...await letterhead(owner, got.doc),
               ...(kind === "change" ? { status: "The signed version stands until the client signs the change." } : {}),

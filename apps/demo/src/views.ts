@@ -1171,6 +1171,8 @@ export function proposedPage(options: {
   doc?: Doc;
   view?: { shown: ShownDoc; todo: Problem[] };
   problems: string[];
+  /** Allowed, but maybe not meant: the sender reads it before sending. */
+  warnings?: string[];
   changed?: Change[];
   moved: boolean;
   mails: boolean;
@@ -1216,6 +1218,7 @@ export function proposedPage(options: {
         ${doc && view ? html`${preview(doc, view.shown)}<p class="hint">${view.todo.length ? `The client has ${view.todo.length} ${view.todo.length === 1 ? "thing" : "things"} to answer before they can sign.` : "The client can sign without answering anything."}</p>` : ""}
       </div>
       <aside class="doc-rail">
+        ${waiting && options.warnings?.length ? html`<section class="card"><h2>Check the payments</h2>${options.warnings.map((line) => html`<p>${line}</p>`)}</section>` : ""}
         ${
           changed
             ? html`<section class="card">
@@ -2080,26 +2083,27 @@ export function buildPage(o: { id: string; retry?: string; title?: string; chat:
 export type DraftSend = { proposalId: string; to: string; mine: boolean; sentDocId?: string; sent?: boolean; kind?: "new" | "revise" | "change" };
 
 /** A draft's dock: where the signer's page has its total and Sign, the draft has its total and Send. Nothing sits above the agreement. */
-export function draftStatus(o: { id: string; rev: number; problems: Problem[]; proposalId?: string; framed?: boolean; send?: DraftSend; to?: string; total?: { cents: number; currency: string } }): Html {
+export function draftStatus(o: { id: string; rev: number; problems: Problem[]; warnings?: Problem[]; proposalId?: string; framed?: boolean; send?: DraftSend; to?: string; total?: { cents: number; currency: string } }): Html {
   const left = o.problems.length;
   // Inside YesDoc's own chat the bar above says all this; the dock stays for draft.js to read.
   if (o.framed) return html`<section class="live-draft" data-draft="${o.id}" data-rev="${o.rev}" hidden></section>`;
   const to = o.send?.to ?? o.to;
   const say = (line: Html) => html`<div class="next-say"><p>${line}</p></div>`;
   const forWhom = to ? html`For <strong>${to}</strong>` : html``;
+  const check = o.warnings?.length && !o.send?.sent ? html`<details><summary><strong>Check the payments</strong></summary>${o.warnings.map((p) => html`<p>${p.problem}</p>`)}</details>` : "";
   const body = o.send?.sentDocId
     ? html`${say(html`Sent to <strong>${o.send.to}</strong>.`)}<a class="button" href="/business/d/${o.send.sentDocId}">See where it stands</a>`
     : o.send?.sent
     ? say(html`Sent to <strong>${o.send.to}</strong>.`)
     : o.send?.mine
-      ? html`${say(html`${forWhom}. <a href="/business/proposed/${o.send.proposalId}">Look it over first</a>`)}
+      ? html`${say(html`${forWhom}. <a href="/business/proposed/${o.send.proposalId}">Look it over first</a>${check}`)}
           <button form="draft-send">${o.send.kind === "change" ? "Send the change" : o.send.kind === "revise" ? "Send the revision" : "Send it"}</button>
           <form id="draft-send" method="post" action="/business/proposed/${o.send.proposalId}/send" hidden></form>`
       : o.proposalId
-        ? html`${say(html`${forWhom}. You confirm your email with a code first.`)}<a class="button" href="/business/proposed/${o.proposalId}">Send it</a>`
+        ? html`${say(html`${forWhom}. You confirm your email with a code first.${check}`)}<a class="button" href="/business/proposed/${o.proposalId}">Send it</a>`
         : left
           ? say(html`<details><summary><strong>${left} ${left === 1 ? "thing" : "things"} to settle</strong> before it can go out</summary><ul>${o.problems.map((p) => html`<li>${p.problem}</li>`)}</ul></details>`)
-          : html`${say(forWhom)}<button form="draft-send">Send it</button><form id="draft-send" method="post" action="/live/${o.id}/propose" hidden></form>`;
+          : html`${say(html`${forWhom}${check}`)}<button form="draft-send">Send it</button><form id="draft-send" method="post" action="/live/${o.id}/propose" hidden></form>`;
   return html`<section class="next draft-next" aria-label="Send" data-draft="${o.id}" data-rev="${o.rev}" aria-live="polite">
     ${o.total ? html`<p class="next-total"><span>Total</span> <strong>${money(o.total.cents, o.total.currency)}</strong></p>` : ""}
     ${body}

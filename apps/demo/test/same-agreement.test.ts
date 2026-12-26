@@ -45,7 +45,7 @@ async function start(t: { after(fn: () => unknown): void }) {
     const response = await fetch(`${base}/mcp/reader`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: (nextId += 1), method: "tools/call", params: { name, arguments: args } }) });
     return ((await response.json()) as any).result;
   };
-  return { base, send, post, tool, service };
+  return { base, send, post, tool, service, mailer };
 }
 
 /** A deal that uses every kind of part a signer answers or reads. */
@@ -231,4 +231,29 @@ test("the card and the page agree on every example a sender starts from", async 
       }
     }
   }
+});
+
+test("a signed agreement says its next payment in words in the chat", async (t) => {
+  const { send, tool, base, service, mailer } = await start(t);
+  const docId = await send(deal());
+  await service.freeze(docId, 1, { ...answers, ack: { "ack-content": true } });
+  const { challengeId } = await service.requestCode(docId, 1);
+  const code = /\b\d{6}\b/.exec(mailer.sent.at(-1)!.text)![0];
+  await service.sign(docId, { challengeId, code, agree: true, typedName: "Ana Harbour", mark: [[[10, 50], [100, 90], [300, 40]]] });
+  const said = await tool("try_answers", { link: `${base}/d/${docId}`, answers: {} });
+  assert.match(said.structuredContent.view.closed, /^This agreement is signed\. Next: Deposit, \$[\d,.]+, due today\.$/);
+  assert.doesNotMatch(JSON.stringify(said), /\[object Object\]/);
+});
+
+test("choices that come to less than the payments can't be signed", async (t) => {
+  const { send, service } = await start(t);
+  const docId = await send({ ...deal(), parts: [
+    { kind: "lines", id: "price", items: [
+      { id: "small", text: "Small", qty: 1, unitCents: 40000, kind: "choice", group: "Size" },
+      { id: "large", text: "Large", qty: 1, unitCents: 100000, kind: "choice", group: "Size" },
+    ] },
+    { kind: "schedule", id: "pay", steps: [{ id: "deposit", text: "Deposit", cents: 50000 }, { id: "balance", text: "Balance", rest: true }] },
+  ] });
+  await assert.rejects(service.freeze(docId, 1, { group: { Size: "small" } }), { code: "bad_pick", message: /add up to \$500\.00, but with these choices the total is \$420\.00/ });
+  assert.equal((await service.freeze(docId, 1, { group: { Size: "large" } })).n, 1);
 });
