@@ -354,7 +354,7 @@ function scheduleTable(title: string | undefined, steps: SettledStep[], currency
     const next = months.find((one) => !settledStatus(one.status));
     return [`${months.filter((one) => one.status === "paid").length} of ${months.length} paid`, next ? `${next.text}: ${lineSays(next, currency, standing!.from).toLowerCase()}` : ""].filter(Boolean).join(" · ");
   };
-  return html`<h3 class="lines-title">${title ?? "Schedule"}</h3>
+  return html`<h2 class="lines-title">${title ?? "Schedule"}</h2>
     <ol class="sched">
       ${steps.map((settledStep) => {
         const at = now(settledStep.id);
@@ -441,7 +441,7 @@ function ladderView(title: string | undefined, rungs: SettledRung[], mark: (id: 
   // Today's step: the first whose last day hasn't passed, or the last step once they all have.
   const now = dated ? (rungs.find((rung) => rung.until && rung.until >= today) ?? rungs.at(-1))?.id : undefined;
   const back = refundSays;
-  return html`<h3 class="lines-title">${title ?? "Cancelling"}</h3>
+  return html`<h2 class="lines-title">${title ?? "Cancelling"}</h2>
     <ol class="ladder">
       ${rungs.map(
         (rung) => html`<li class="rung ${rung.id === now ? "now" : ""}">
@@ -460,7 +460,7 @@ function termView(title: string | undefined, term: SettledTerm, mark: (id: strin
   const runs = (months: number) => months % 12 === 0 ? `${months / 12} ${months === 12 ? "year" : "years"}` : `${months} ${months === 1 ? "month" : "months"}`;
   const length = runs(term.months);
   const again = term.renewMonths ?? term.months;
-  return html`<h3 class="lines-title">${title ?? "Term"}${mark(id)}</h3>
+  return html`<h2 class="lines-title">${title ?? "Term"}${mark(id)}</h2>
     <dl class="term">
       <div><dt>Runs for</dt><dd>${length}</dd></div>
       <div><dt>Starts</dt><dd>${term.starts ?? term.startsSays}</dd></div>
@@ -1028,7 +1028,7 @@ function preview(doc: Doc, shown: ShownDoc, lead: Html = html``): Html {
         case "notice":
           return html`<div class="notice info">${paragraphs(part.text)}</div>`;
         case "lines":
-          return html`${part.title ? html`<h3 class="lines-title">${part.title}</h3>` : ""}
+          return html`${part.title ? html`<h2 class="lines-title">${part.title}</h2>` : ""}
             <ul class="items">
               ${part.items.map(
                 (item) => html`<li class="item${item.kind === "optional" && !item.on ? " off" : ""}">
@@ -2140,7 +2140,7 @@ export function livePage(options: {
       case "notice":
         return html`<p class="required-notice" id="t-${part.id}">${part.text}${mark(part.id)}</p>`;
       case "lines":
-        return html`${part.title ? html`<h3 class="lines-title">${part.title}</h3>` : ""}
+        return html`${part.title ? html`<h2 class="lines-title">${part.title}</h2>` : ""}
           <ul class="items" id="t-${part.id}">${part.items.map(row)}</ul>
           ${part === lastLines ? totals : ""}`;
       case "choice": {
@@ -2344,7 +2344,7 @@ function settled(frozen: FrozenDoc, changeHref?: string, changes: Change[] = [],
       case "notice":
         return html`<p class="required-notice">${part.text}${mark(part.id)}</p>`;
       case "lines":
-        return html`${part.title ? html`<h3 class="lines-title">${part.title}</h3>` : ""}
+        return html`${part.title ? html`<h2 class="lines-title">${part.title}</h2>` : ""}
           <ul class="items">
             ${part.lines.map(
               (line) => html`<li class="item">

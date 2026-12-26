@@ -105,7 +105,7 @@ html.beside #root.document > .reader { flex: 1; }
 .stage::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #edbb24; margin-right: 6px; vertical-align: 1px; }
 h1 { font-size: clamp(19px, 4.6vw, 24px); line-height: 1.2; letter-spacing: -.035em; margin: 10px 0 4px; }
 h2 { font-size: 15px; margin: 18px 0 6px; }
-h3 { font-size: 13px; margin: 12px 0 4px; }
+.section-label { font-size: 13px; margin: 12px 0 4px; }
 p { margin: 0 0 8px; white-space: pre-wrap; }
 .head { padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--color-border-secondary, light-dark(#dee0e5, #444)); }
 .head p { margin: 0; font-size: 13px; }
@@ -304,7 +304,7 @@ const SCRIPT = `
       else if (block.kind === "text") root.appendChild(el("p", "", block.text));
       else if (block.kind === "notice") root.appendChild(el("p", "notice", block.text));
       else if (block.kind === "lines") {
-        if (block.title) root.appendChild(el("h3", "", block.title));
+        if (block.title) root.appendChild(el("h2", "section-label", block.title));
         var table = el("table", "lines");
         (block.items || []).forEach(function (item, i) {
           var original = before && before.items && before.items[i];
@@ -939,7 +939,7 @@ export const PREVIEW_HTML = `<!doctype html>
 <style>${STYLE}${FORM_CARD_STYLE}${DRAFT_STYLE}${DRAFT_TRIAL_STYLE}${CARD_STYLE}${HOST_STYLE}</style>
 </head>
 <body>
-<div id="root"><p class="soft">Waiting for the document.</p></div>
+<main id="root"><p class="soft">Waiting for the document.</p></main>
 ${CARD_ART}
 <template id="listing-art">${HOUSE}</template>
 <script>${SCRIPT.replace(/<\/script/gi, "<\\/script")}</script>

@@ -139,6 +139,13 @@ test("draft controls include their visible labels and keep keyboard focus after 
   await app.getByLabel("Title").press("Escape");
   assert.ok(await title.evaluate((el: HTMLElement) => el === document.activeElement));
   assert.ok(await button(/Edit title.*Backyard fence/).isVisible());
+  const main = app.getByRole("main");
+  const optional = main.getByRole("button", { name: /Edit Staining.*Optional.*excluded.*480/ });
+  assert.match(await optional.textContent(), /Staining\s+Optional .*excluded\s+\$480/);
+  assert.ok(await main.locator(".actions").evaluate((el: HTMLElement) => {
+    const style = getComputedStyle(el);
+    return style.borderBottomRightRadius === getComputedStyle(el.parentElement!).borderBottomRightRadius;
+  }));
   const line = button(/Edit Red cedar.*4,600/);
   await line.press("Enter");
   const price = app.getByLabel(/Unit price/);
@@ -147,6 +154,7 @@ test("draft controls include their visible labels and keep keyboard focus after 
   await total("$5,150.00");
   const edited = button(/Edit Red cedar.*4,800/);
   assert.ok(await edited.evaluate((el: HTMLElement) => el === document.activeElement));
+  assert.match(await edited.getAttribute("aria-description"), /Previously .*4,600/);
   assert.deepEqual(calls.map(item => item.name), ["preview_draft"]);
 });
 

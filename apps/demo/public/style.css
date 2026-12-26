@@ -46,7 +46,7 @@ body {
 }
 a { color: inherit; text-underline-offset: 3px; }
 h1, h2 { font-family: var(--sans); font-weight: 700; letter-spacing: -.03em; line-height: 1.15; margin: 0 0 .5rem; }
-.paper h1, .paper h2 { font-family: var(--serif); font-weight: 600; letter-spacing: -.012em; }
+.paper h1, .paper h2:where(:not(.lines-title)) { font-family: var(--serif); font-weight: 600; letter-spacing: -.012em; }
 h1 { font-size: 1.9rem; letter-spacing: -.01em; }
 h2 { font-size: 1.2rem; }
 p { margin: 0 0 .9rem; }
@@ -993,7 +993,7 @@ body.bare:has(.screen) { background: #f4f3ef; overflow: hidden; }
 .doc-head .sub b { color: var(--ink); font-weight: 500; }
 
 /* Headings and parts */
-.paper h2, .part-heading { font-size: 1.4rem; font-weight: 600; margin: 2.6rem 0 .5rem; font-variation-settings: "opsz" 32; }
+.paper h2:where(:not(.lines-title)), .part-heading { font-size: 1.4rem; font-weight: 600; margin: 2.6rem 0 .5rem; font-variation-settings: "opsz" 32; }
 .lines-title, .item.group legend, .when-note, fieldset.line legend { font: 500 .85rem/1.4 var(--sans); text-transform: none; letter-spacing: 0; color: var(--soft); }
 .lines-title { margin: 1.2rem 0 -.4rem; }
 
@@ -1118,7 +1118,7 @@ input.code-box.cells.complete { border: 0; }
   .doc-head { margin-bottom: 1.8rem; }
   .doc-head h1, h1 { font-size: 1.95rem; }
   .paper p, .paper .part-text { font-size: 1.06rem; }
-  .paper h2, .part-heading { font-size: 1.25rem; margin-top: 2rem; }
+  .paper h2:where(:not(.lines-title)), .part-heading { font-size: 1.25rem; margin-top: 2rem; }
   .next { margin: 2rem -1.35rem -2rem; padding: .75rem 1.35rem calc(.85rem + env(safe-area-inset-bottom)); grid-template-columns: minmax(0, 1fr) auto; gap: .15rem .85rem; border-radius: 0; }
   .next-total { grid-column: 1; grid-row: 1; }
   .next-say { display: block; grid-column: 1; grid-row: 2; }
@@ -1157,7 +1157,7 @@ body.branded .paper {
 }
 body.branded .paper > *, body.branded .paper :where(#picks, .doc-head, .sheet) > * { grid-column: 3; min-width: 0; }
 body.branded .paper .doc-head, body.branded .paper > .sheet, body.branded .paper #picks { display: contents; }
-body.branded .paper h1, body.branded .paper h2, body.branded .paper .part-heading { font-family: var(--brand-title); font-variation-settings: normal; }
+body.branded .paper h1, body.branded .paper h2:where(:not(.lines-title)), body.branded .paper .part-heading { font-family: var(--brand-title); font-variation-settings: normal; }
 body.branded .paper .doc-head h1 { font-size: 2.5rem; letter-spacing: -.02em; }
 /* The spine: the mark and where the agreement stands. */
 body.branded .paper .letterhead {

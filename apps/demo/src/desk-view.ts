@@ -494,7 +494,7 @@ export const DESK_HTML = `<!doctype html>
 <style>${CARD_STYLE}${STYLE}${HOST_STYLE}</style>
 </head>
 <body>
-<div id="root" class="document" aria-busy="true"><div class="ghost"></div><div class="ghost"></div><div class="ghost"></div></div>
+<main id="root" class="document" aria-busy="true"><div class="ghost"></div><div class="ghost"></div><div class="ghost"></div></main>
 ${CARD_ART}
 <script>${SCRIPT.replace(/<\/script/gi, "<\\/script")}</script>
 </body>

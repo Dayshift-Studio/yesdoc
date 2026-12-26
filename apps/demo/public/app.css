@@ -40,9 +40,9 @@ body.biz h1, body.biz h2, body.biz h3 { font-family: var(--sans); color: var(--i
 body.biz h1 { font-size: clamp(1.6rem, 1.3rem + 1vw, 2.1rem); font-weight: 600; letter-spacing: -.025em; line-height: 1.1; margin: 0; }
 body.biz h2 { font-size: 1rem; font-weight: 600; letter-spacing: -.01em; line-height: 1.25; margin: 0 0 .7rem; }
 body.biz h3 { font-size: .98rem; font-weight: 650; letter-spacing: -.01em; margin: 0 0 .6rem; }
-body.biz .paper h1, body.biz .paper h2, body.biz .paper h3 { font-family: var(--serif); letter-spacing: -.01em; }
+body.biz .paper h1, body.biz .paper h2:where(:not(.lines-title)), body.biz .paper h3 { font-family: var(--serif); letter-spacing: -.01em; }
 body.biz .paper h1 { font-size: 2rem; font-weight: 500; letter-spacing: -.018em; }
-body.biz .paper h2 { font-size: 1.2rem; font-weight: 600; }
+body.biz .paper h2:where(:not(.lines-title)) { font-size: 1.2rem; font-weight: 600; }
 body.biz .hint, body.biz .sub, body.biz small { color: var(--soft); }
 body.biz code { font-family: var(--code); font-size: .85em; }
 body.biz a { text-decoration-thickness: .07em; text-underline-offset: .2em; }
@@ -390,7 +390,7 @@ body.biz .preview .lines-title { margin: 1.4rem 0 0; }
 body.biz .the-agreement .paper, body.biz .preview.paper, body.biz .paper.agreement { border: 0; border-radius: 3px; box-shadow: 0 0 0 1px rgba(21, 23, 28, .05), 0 1px 2px rgba(21, 23, 28, .04), 0 18px 48px -24px rgba(21, 23, 28, .18); padding: clamp(1.4rem, 3vw, 2.4rem); background: #fff; }
 body.biz .the-agreement .paper { padding: 3rem 3.75rem 3.25rem; }
 body.biz .the-agreement .paper h1 { font-family: var(--serif); font-size: 2.3rem; font-weight: 500; letter-spacing: -.018em; }
-body.biz .the-agreement .paper h2 { font-family: var(--serif); font-size: 1.3rem; }
+body.biz .the-agreement .paper h2:where(:not(.lines-title)) { font-family: var(--serif); font-size: 1.3rem; }
 body.biz .due h2 { margin-bottom: .8rem; }
 body.biz .asks-business { background: #fff; border: 0; border-radius: 16px; padding: 1.35rem 1.45rem; box-shadow: 0 0 0 1px var(--line), 0 24px 50px -34px rgb(0 0 0 / .4); margin: 0 0 1.5rem; }
 body.biz .asks-business h2 { font-family: var(--sans); }

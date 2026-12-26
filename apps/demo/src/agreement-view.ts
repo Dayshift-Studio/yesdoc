@@ -248,7 +248,7 @@ body { margin: 0; padding: 16px; font: 14px/1.5 var(--font-sans, system-ui, sans
 .from { font-weight: 600; margin: 0; }
 h1 { font: 500 24px/1.15 var(--font-serif, "Iowan Old Style", "Palatino Linotype", Georgia, serif); letter-spacing: -.005em; margin: 0 0 4px; }
 h2 { font: 500 17px/1.3 var(--font-serif, "Iowan Old Style", "Palatino Linotype", Georgia, serif); margin: 20px 0 6px; }
-h3 { font-size: 13px; margin: 14px 0 4px; }
+.section-label { font: 650 13px/1.5 var(--font-sans, system-ui, sans-serif); margin: 14px 0 4px; }
 p { margin: 0 0 8px; white-space: pre-wrap; }
 /* The signer's ink: what the client picks, answers and signs is in it; the sender's print stays near-black. */
 :root { --hand: light-dark(#2433a0, #a9b3f5); --on-hand: light-dark(#ffffff, #14172a); --hand-wash: light-dark(#eef0fb, #23263d); }
@@ -369,6 +369,9 @@ body:has(.recipient) { padding: 0; background: transparent; }
 .recipient .letter h1 { font-weight: 690; }
 .recipient .letter-state { white-space: nowrap; }
 .recipient .row { padding-block: 10px; }
+.recipient:not(.branded) .main > h2 { font: 650 15px/1.4 var(--font-sans, system-ui, sans-serif); }
+.recipient .row .off { color: var(--muted); opacity: 1; }
+.recipient :is(.block:has(+ .foot.review-actions), .terms .block:last-child) .main > div:last-child > .row:last-child { border: 0; padding-bottom: 0; }
 .recipient .totals { margin-block: 12px 16px; }
 .recipient .totals .total { border-top-width: 1px; align-items: baseline; }
 .recipient .totals .total span:last-child { font-size: 20px; letter-spacing: -.025em; }
@@ -398,7 +401,10 @@ body:has(.recipient) { padding: 0; background: transparent; }
   .receipt .facts { font-size: 13px; }
   .receipt .foot button { padding-inline: 12px; flex: 1 1 auto; }
 }
-.recipient .closed { background: light-dark(#eaf6ec,#1e382a); margin-top: 12px; }
+.recipient .closed { background: var(--color-background-tertiary); margin-top: 12px; }
+.recipient:has(> .letter:only-child) { padding-bottom: 0; }
+.recipient > .letter:only-child { margin-bottom: 0; border-bottom: 0; }
+.receipt .terms { padding-bottom: 12px; }
 .recipient .foot button { border-radius: 22px; min-height: 42px; }
 .recipient .foot button:not(.plain) { background: #ffe360; color: #1b1a12; }
 .recipient .foot button:not(.plain):hover { background: #ffda35; }
@@ -849,7 +855,7 @@ const SCRIPT = `
   }
   function lines(part) {
     var box = el("div");
-    if (part.title) box.appendChild(el("h3", "soft", part.title));
+    if (part.title) box.appendChild(el("h2", "section-label soft", part.title));
     var groups = {};
     part.items.forEach(function (item) {
       if (view.receipt && view.closed) {
@@ -1019,8 +1025,8 @@ const SCRIPT = `
     });
   }
   function schedule(part) {
-    var box = el("div");
-    box.appendChild(el("h3", "soft", part.title));
+    var box = el("div", "schedule-steps");
+    box.appendChild(el("h2", "section-label soft", part.title));
     part.steps.forEach(function (step) {
       var line = el("div", "row");
       var what = el("div");
@@ -1656,7 +1662,7 @@ const SCRIPT = `
     } else
   /* end of signing in the card */
     if (v.review && !v.closed && canOpen) {
-      var hint = left ? left + (left === 1 ? " question left." : " questions left.") + " Your answers carry over to YesDoc." : "Review and sign on YesDoc. You’ll verify your email there.";
+      var hint = left ? left + (left === 1 ? " question left." : " questions left.") + " Your answers carry over to YesDoc." : "You’ll verify your email on YesDoc.";
       reviewActions(foot, v, opener(left ? "Finish on YesDoc" : "Continue to sign"), hint);
     } else {
       var ticks = v.toTick ? " There " + (v.toTick === 1 ? "is 1 statement" : "are " + v.toTick + " statements") + " to tick on the page." : "";
@@ -1878,7 +1884,7 @@ export function agreementCardHTML(extraScript = "", extraStyle = "") {
 </head>
 <body>
 ${CARD_ART}
-<div id="root"><p id="waiting" class="soft">Waiting for the agreement.</p></div>
+<main id="root"><p id="waiting" class="soft">Waiting for the agreement.</p></main>
 <script>${(extraScript + "\n" + SCRIPT).replace(/<\/script/gi, "<\\/script")}</script>
 </body>
 </html>`;

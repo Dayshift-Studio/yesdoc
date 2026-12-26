@@ -5,7 +5,7 @@
 
 export const DRAFT_TRIAL_STYLE = String.raw`
 .trial { --trial-ink: light-dark(#304ab8, #b5c4ff); --trial-border: var(--color-border-secondary, light-dark(#dedfe4, #444)); }
-.trial h3 { margin: 15px 0 3px; }
+.trial .section-label { margin: 15px 0 3px; }
 .trial .totals { margin: 10px 0 16px; }
 .trial .totals div > span:last-child { text-align: right; }
 .trial :is(p, .ask) { margin-top: 12px; }
@@ -170,11 +170,11 @@ export const DRAFT_TRIAL_SCRIPT = String.raw`
       else if (part.kind === "text") body.appendChild(el("p", "", part.text));
       else if (part.kind === "notice") body.appendChild(el("p", "notice", part.text));
       else if (part.kind === "lines") {
-        if (part.title) body.appendChild(el("h3", "", part.title));
+        if (part.title) body.appendChild(el("h2", "section-label", part.title));
         part.items.forEach(function (item, i) { body.appendChild(line(item, key + "-" + i)); });
         if (part === lastLines) totals();
       } else if (part.kind === "schedule") {
-        body.appendChild(el("h3", "", part.title));
+        body.appendChild(el("h2", "section-label", part.title));
         part.steps.forEach(function (step) {
           var entry = el("div", "trial-line");
           entry.appendChild(row(step.text, step.amount));

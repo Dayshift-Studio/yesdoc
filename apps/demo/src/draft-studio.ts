@@ -26,6 +26,8 @@ export const DRAFT_STYLE = String.raw`
   margin-inline: calc(-1 * var(--inset));
   border-top: 1px solid var(--line); padding: 14px var(--inset);
   background: var(--surface);
+  border-bottom-left-radius: inherit;
+  border-bottom-right-radius: inherit;
 }
 #root.studio:not(.compact) > .actions:empty { margin-top: 16px; }
 .studio .fold { position: sticky; top: 0; z-index: 1; background: var(--color-background-primary, light-dark(#fff, #1c1c1c)); display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--quiet); font-size: 12px; }
@@ -143,11 +145,11 @@ export const DRAFT_SCRIPT = String.raw`
       touch.appendChild(text);
       if (line) {
         var detail = [entry.detail].concat(entry.tags || []).filter(Boolean).join(" · ");
-        if (detail) text.appendChild(el("span", "price-detail", detail));
+        if (detail) text.append(" ", el("span", "price-detail", detail));
         label = [label, detail, entry.amount].filter(Boolean).join(", ");
         var amount = el("span", "amount", entry.amount);
         if (before) delta(amount, before.amount, entry.amount);
-        touch.appendChild(amount);
+        touch.append(" ", amount);
       }
       touch.setAttribute("aria-label", label);
       if (before) {
