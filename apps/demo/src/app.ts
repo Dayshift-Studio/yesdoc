@@ -696,7 +696,9 @@ export function createApp(options: AppOptions) {
   async function autoBrand(owner: string, email: string, timeoutMs = 4500) {
     try {
       const domain = email.split("@")[1]?.toLowerCase();
-      if (!domain || email.startsWith(GUEST) || FREE_MAIL.test(domain) || (await brandOf(owner))) return;
+      if (!domain || email.startsWith(GUEST) || FREE_MAIL.test(domain)) return;
+      // Reserved example sites are reachable, but never identify a business.
+      if (/(^|\.)example\.(com|net|org)\.?$/.test(domain) || (await brandOf(owner))) return;
       const pulled = await pullSite(domain, { reader: options.reader, judge: options.judge, fetch: options.fetch ?? fetch, put, timeoutMs });
       if (!pulled.found.includes("logo") && !pulled.found.includes("colour")) return;
       const { sha } = await keepBrand(store, pulled.brand);
@@ -4846,8 +4848,9 @@ export function createApp(options: AppOptions) {
   async function signupAccount(accounts: Accounts, email: string, createdAt: string, via: "sample" | "verified" | "pilot") {
     const id = randomBytes(16).toString("base64url");
     const account = await accounts.ensure({ id, email, createdAt });
-    if (alerts && eligible(email)) await accountSignup(store, alerts, account, account.id === id, via);
-    return account;
+    const created = account.id === id;
+    if (alerts && eligible(email)) await accountSignup(store, alerts, account, created, via);
+    return { account, created };
   }
 
   async function pilotScreen(ctx: Ctx, status: number, said: { sentTo?: string; error?: string } = {}) {
@@ -4955,8 +4958,8 @@ export function createApp(options: AppOptions) {
       failedSignIns.push(now().getTime());
       return signInPage(ctx, 400, { sentTo: email, error: "That code isn't right, or it has run out. Check the newest email, or ask for a new code." });
     }
-    const account = await signupAccount(accounts, email, at, ctx.url.pathname === "/pilot" ? "pilot" : "verified");
-    if (account.createdAt === at) await autoBrand(account.id, email);
+    const { account, created } = await signupAccount(accounts, email, at, ctx.url.pathname === "/pilot" ? "pilot" : "verified");
+    if (created) await autoBrand(account.id, email);
     if (ctx.url.pathname === "/pilot") return registerPilot(ctx, account.id, email, progress);
     return signedInAs(ctx, account.id, allowing, email);
   }
@@ -5042,8 +5045,8 @@ export function createApp(options: AppOptions) {
     await form(ctx);
     const email = await accounts.useLink(hashOf(token), at);
     if (!email) return gone();
-    const account = await signupAccount(accounts, email, at, "verified");
-    if (account.createdAt === at) await autoBrand(account.id, email);
+    const { account, created } = await signupAccount(accounts, email, at, "verified");
+    if (created) await autoBrand(account.id, email);
     return signedInAs(ctx, account.id, false, email);
   }
 
@@ -5097,7 +5100,7 @@ export function createApp(options: AppOptions) {
     // A self-send can create an account before the recipient opens their inbox.
     // Only confirmed sends to others prove a new sender here.
     const owner = options.accounts
-      ? (await signupAccount(options.accounts, sender, now().toISOString(), toSelf(input, sender) ? "sample" : "verified")).id
+      ? (await signupAccount(options.accounts, sender, now().toISOString(), toSelf(input, sender) ? "sample" : "verified")).account.id
       : OWNER;
     // A first send already wears the sender's brand, pulled from their email's website.
     if (options.accounts) await autoBrand(owner, sender, 3500);

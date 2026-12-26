@@ -2514,6 +2514,39 @@ test("without a connector key there is no connector", async (t) => {
   assert.equal(response.status, 404);
 });
 
+test("signing in with an example address never visits a website to find its brand", async t => {
+  const sites: string[] = [];
+  const { post, mailer } = await start(t, {
+    accounts: true, fetch: async url => { sites.push(String(url)); return new Response("", { status: 404 }); },
+  });
+  for (const host of ["example.com", "office.example.org", "EXAMPLE.NET", "studio.example", "studio.test", "studio.invalid", "studio.localhost"]) {
+    const email = `sam@${host}`;
+    assert.equal((await post("/business/signin", { email })).status, 200);
+    const path = /\/business\/signin\/[\w-]{22}/.exec(mailer.sent.at(-1)!.text)![0];
+    assert.equal((await post(path, {})).headers.get("location"), "/business");
+  }
+  assert.deepEqual(sites, []);
+});
+
+test("two sign-ins at the same instant try the business website only when creating the account", async t => {
+  const sites: string[] = [];
+  const { post, mailer } = await start(t, {
+    accounts: true, fetch: async url => { sites.push(String(url)); return new Response("", { status: 404 }); },
+  });
+  const email = "sender@harbourpine.com";
+  const request = async () => {
+    assert.equal((await post("/business/signin", { email })).status, 200);
+    return mailer.sent.at(-1)!;
+  };
+  const first = await request();
+  const code = /\b\d{6}\b/.exec(first.subject)![0];
+  assert.equal((await post("/business/signin", { email, code })).headers.get("location"), "/business");
+  assert.deepEqual(sites, ["https://harbourpine.com/"]);
+  const path = /\/business\/signin\/[\w-]{22}/.exec((await request()).text)![0];
+  assert.equal((await post(path, {})).headers.get("location"), "/business");
+  assert.deepEqual(sites, ["https://harbourpine.com/"]);
+});
+
 test("with accounts, each business signs in by an emailed link and sees only its own documents", async (t) => {
   const { base, post, mailer, service } = await start(t, { accounts: true, openSend: true });
   const as = (cookie: string) => ({
