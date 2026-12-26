@@ -216,20 +216,26 @@ function tableRow(pen: Pen, label: string, values: Column[], style: {
   const count = Math.max(...cells.map(cell => cell.lines.length)), height = size * 1.4;
   const gap = style.gap ?? 4;
   if (count * height + gap < LETTER[1] - 2 * MARGIN - 24) room(pen, count * height + gap);
-  for (let i = 0; i < count; i++) {
+  // Allocate rows by line, then draw each cell in reading order. PDF
+  // readers should never insert dates or prices into a wrapped sentence.
+  const rows = Array.from({ length: count }, () => {
     room(pen, height);
-    for (const cell of cells) {
-      const value = cell.lines[i];
+    const row = { page: pen.page, top: pen.y };
+    pen.y -= height;
+    return row;
+  });
+  for (const cell of cells) {
+    for (const [i, value] of cell.lines.entries()) {
       if (!value) continue;
+      const { page, top } = rows[i]!;
       const length = font.widthOfTextAtSize(value, cell.points);
       const left = cell.right ? cell.end - length : cell.start;
-      pen.page.drawText(value, { x: left, y: pen.y - cell.points, size: cell.points, font, color });
+      page.drawText(value, { x: left, y: top - cell.points, size: cell.points, font, color });
       if (style.strike && !cell.right) {
-        const y = pen.y - cell.points * .65;
-        pen.page.drawLine({ start: { x: left, y }, end: { x: left + length, y }, thickness: .6, color });
+        const y = top - cell.points * .65;
+        page.drawLine({ start: { x: left, y }, end: { x: left + length, y }, thickness: .6, color });
       }
     }
-    pen.y -= height;
   }
   pen.y -= gap;
 }
