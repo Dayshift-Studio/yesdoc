@@ -64,7 +64,7 @@ async function start(t: { after(fn: () => unknown): void }, connector: "/mcp/rea
   return { base, cookie, send, rpc, tool, service, mailer };
 }
 
-async function formStudio(t: TestContext) {
+async function formBrowser(t: TestContext) {
   let chromium;
   try {
     const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
@@ -73,11 +73,18 @@ async function formStudio(t: TestContext) {
     t.skip("no browser here");
     return;
   }
-  const { base, cookie, mailer } = await start(t);
+  const { base, cookie, mailer, service } = await start(t);
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ reducedMotion: "reduce" });
   page.setDefaultTimeout(6000);
+  return { base, cookie, mailer, service, page };
+}
+
+async function formStudio(t: TestContext) {
+  const client = await formBrowser(t);
+  if (!client) return;
+  const { base, cookie, mailer, page } = client;
   const [name, value] = cookie.split("=");
   await page.context().addCookies([{ url: base, name, value }]);
   let sends = 0;
@@ -90,6 +97,72 @@ async function formStudio(t: TestContext) {
   await page.goto(base + "/business/upload");
   return { base, page, mailer, sends: () => sends };
 }
+
+test("PDF guide on a phone reaches the last page immediately, keeps fields and never implies a signature", async (t) => {
+  const client = await formBrowser(t);
+  if (!client) return;
+  const { page, service, base } = client;
+  const file = await PDFDocument.create();
+  for (let i = 1; i <= 18; i++) file.addPage([612, 792]).drawText(`Sample page ${i}`, { x: 24, y: 730 });
+  const { pdf } = await service.upload(await file.save());
+  const signer = "guest";
+  const { docId } = await service.create({
+    yesdoc: 1, title: "Practice form", date: "2026-12-01", currency: "CAD", from: { name: "Studio" }, to: { name: "Recipient" },
+    signers: [{ id: signer, name: "Recipient", email: "recipient@example.com" }],
+    parts: [{ kind: "text", id: "summary", text: "No booking or payment." }],
+    form: { pdf, places: [
+      { signer, kind: "initials", page: 1, x: 539, y: 24, w: 51, h: 25 },
+      { signer, kind: "text", label: "Office", required: true, page: 18, x: 148, y: 504, w: 324, h: 29 },
+      { signer, kind: "check", label: "Details correct", page: 18, x: 44, y: 410, w: 24, h: 24 },
+      { signer, kind: "signature", page: 18, x: 16, y: 266, w: 303, h: 33 },
+    ] },
+  });
+  const { n } = await service.freeze(docId, 1);
+  const { challengeId } = await service.requestCode(docId, n, signer);
+  await page.setViewportSize({ width: 320, height: 652 });
+  await page.goto(`${base}/d/${docId}?c=${challengeId}#sign`);
+  const last = page.getByRole("button", { name: "Page 18", exact: true }).and(page.locator(".form-jump"));
+  await last.evaluate((el: HTMLButtonElement) => el.click());
+  const pages = page.getByRole("region", { name: "PDF pages" });
+  assert.ok(await pages.evaluate((el: HTMLElement) => el.scrollTop > el.clientHeight * 5));
+  assert.doesNotMatch(await pages.innerText(), /signed here/i);
+  const next = page.locator(".form-guide-btn:not(.quiet)");
+  await next.click();
+  const bounds = await pages.boundingBox();
+  const label = await pages.locator(".form-spot-tag").boundingBox();
+  assert.ok(label.x >= bounds.x && label.x + label.width <= bounds.x + bounds.width);
+  assert.ok((await page.locator(".form-toolbar").boundingBox()).y >= 0);
+  await next.click();
+  const field = page.getByRole("textbox", { name: "Office", exact: true }).and(pages.locator("input"));
+  await field.fill("Suite 12");
+  const linked = page.locator('#sign-form [data-pdf-field][type="text"]');
+  assert.equal(await linked.inputValue(), "Suite 12");
+  await linked.fill("Suite 14");
+  await page.locator(".field-locate").last().click();
+  await pages.getByRole("checkbox", { name: "Details correct" }).check();
+  await page.locator(".form-jump").first().click();
+  await page.waitForFunction(() => document.querySelector(".form-sheet:first-child .form-canvas-wrap:not([aria-busy])"));
+  await last.click();
+  await page.waitForFunction(() => document.querySelector(".form-sheet:last-child .form-canvas-wrap:not([aria-busy])"));
+  assert.equal(await field.inputValue(), "Suite 14");
+  assert.ok(await page.locator('#sign-form [data-pdf-field][type="checkbox"]').isChecked());
+  assert.ok(await pages.evaluate((el: HTMLElement) => Array.from(el.querySelectorAll("canvas")).filter(c => c.width).length < 10));
+  await page.locator(".field-locate").last().click();
+  await next.click();
+  await next.click();
+  const agree = page.locator('#sign-form [name="agree"]');
+  assert.ok(await agree.evaluate((el: HTMLInputElement) => document.activeElement === el && !el.checked));
+
+  // Without a working inline preview, keep the downloadable form and the
+  // normal input controls, but don't display dead page/field shortcuts.
+  await page.route("**/static/pdfjs/pdf.min.mjs", (route: any) => route.abort());
+  await page.reload();
+  await pages.getByText(/preview unavailable/i).waitFor();
+  assert.ok(await page.locator(".field-locate").first().isHidden());
+  assert.ok(await linked.isEditable());
+  const download = page.getByRole("link", { name: "Open the form (PDF)" });
+  assert.equal(await download.getAttribute("href"), `/d/${docId}/form.pdf`);
+});
 
 // The sender and the customer share each baseline in a two-column invoice.
 // Reading in plain text order would put the wrong address into the invitation.

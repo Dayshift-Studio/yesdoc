@@ -1668,16 +1668,12 @@ export function formBlock(o: {
         }));
   return html`<section class="form-block" id="form">
     <h2>${o.personalTitle ?? (o.form.signedOnPaper ? "The signed agreement" : o.signed ? "The signed form" : o.readOnly ? "The form" : o.who === "business" ? "The form they sign" : "The form you sign")}</h2>
-    <p>${!o.personalTitle && o.form.name ? html`<strong>${o.form.name}</strong>. ` : ""}${
-      o.personalTitle ? "Includes your signed pages and a signing certificate."
-      : o.form.signedOnPaper
-        ? "Signed in ink, in person. These are its pages as they were signed, sealed, followed by the signing certificate."
-        : o.signed
-        ? "These are the sealed pages with every signature, initial, date and filled field drawn where marked, followed by the signing certificate."
-        : doneSet.size
-          ? `Signatures already completed are stamped onto the pages below. Remaining signers' spots are still marked on ${pages.length === 1 ? `page ${pages[0]}` : `pages ${pages.join(", ")}`}.`
-          : `This is the agreement: its own pages, unchanged. Signing puts each person's signature, initials, date and filled fields where they are marked on ${pages.length === 1 ? `page ${pages[0]}` : `pages ${pages.join(", ")}`}, and adds a signing certificate at the end.`
-    }</p>
+    ${!o.personalTitle && o.form.name ? html`<p><strong>${o.form.name}</strong></p>` : ""}
+    ${o.form.signedOnPaper
+      ? html`<p>Signed in ink, in person. The certificate follows the signed pages.</p>`
+      : o.signed
+        ? html`<p>The signing certificate follows the signed pages.</p>`
+        : ""}
     ${
       o.signed
         ? ""
@@ -1686,9 +1682,9 @@ export function formBlock(o: {
               html`<li><span class="signer-dot c${i % 6}" aria-hidden="true"></span>${signer.name}: ${count(signer.id)} ${count(signer.id) === 1 ? "place" : "places"}${doneSet.has(signer.id) ? html` <span class="signer-done">signed</span>` : ""}</li>`,
           )}</ul>`
     }
-    <div class="form-pages" role="region" aria-label="PDF pages" tabindex="0" data-form="${o.href}" data-mark-pages="${pages.join(",")}"${o.signed ? html` data-signed="1"` : ""}${guidePlaces.length && o.who !== "business" ? html` data-places="${JSON.stringify(guidePlaces)}"` : ""}${o.activeSigner ? html` data-active-signer="${o.activeSigner}"` : ""}${o.timeZone ? html` data-time-zone="${o.timeZone}"` : ""} aria-label="The form's pages"><noscript><p><a href="${o.href}">Open the form</a> to read it.</p></noscript></div>
+    <div class="form-pages" role="region" aria-label="PDF pages" tabindex="0" data-form="${o.href}" data-mark-pages="${pages.join(",")}"${o.signed ? html` data-signed="1"` : ""}${guidePlaces.length && o.who !== "business" ? html` data-places="${JSON.stringify(guidePlaces)}"` : ""}${o.activeSigner ? html` data-active-signer="${o.activeSigner}"` : ""}${o.timeZone ? html` data-time-zone="${o.timeZone}"` : ""}><noscript><p><a href="${o.href}">Open the form</a> to read it.</p></noscript></div>
     <p><a class="button quiet" href="${o.href}" target="_blank" rel="noopener">${o.signed ? "Open the sealed PDF" : "Open the form (PDF)"}</a></p>
-    ${o.who === "business" || o.signed || o.readOnly ? "" : html`<p class="hint">Below, ${"in plain words"}: what the sender says the form agrees to. If the two ever differ, the form is what you sign.</p>`}
+    ${o.who === "business" || o.signed || o.readOnly ? "" : html`<p class="hint">You sign the PDF. The sender’s summary is below.</p>`}
   </section>`;
 }
 
@@ -2564,20 +2560,20 @@ export function signPage(options: {
       : [];
   const fieldsHtml = signerFields.length
     ? html`<fieldset class="signer-fields">
-        <legend>Fill in your form fields</legend>
-        <p class="hint">You can fill these here or directly on the form pages above — both stay in sync and are stamped into the sealed PDF.</p>
+        <legend>Form fields</legend>
+        <p class="hint">Fill these in here or on the PDF.</p>
         ${signerFields.map(({ place, key }) => {
           const title = place.label?.trim() || (place.kind === "check" ? `Checkbox (page ${place.page})` : `Field (page ${place.page})`);
           const saved = options.fields?.[key];
           if (place.kind === "check") {
             return html`<div class="signer-field-row">
               <label class="check"><input type="checkbox" name="field_c_${key}" value="1" data-pdf-field="${key}"${saved === true ? html` checked` : ""}${place.required ? html` required` : ""}> <span>${title}${place.required ? html` <em class="req-tag">required</em>` : ""}</span></label>
-              <button type="button" class="link field-locate" data-jump-spot="${key}">Page ${place.page}</button>
+              <button type="button" class="link field-locate" data-jump-spot="${key}" aria-label="Page ${place.page}, ${title}" hidden>Page ${place.page}</button>
             </div>`;
           }
           return html`<div class="signer-field-row">
             <label class="field"><span>${title}${place.required ? html` <em class="req-tag">required</em>` : ""}</span><input type="text" name="field_t_${key}" value="${typeof saved === "string" ? saved : ""}" maxlength="500" data-pdf-field="${key}"${place.required ? html` required` : ""}></label>
-            <button type="button" class="link field-locate" data-jump-spot="${key}">Page ${place.page}</button>
+            <button type="button" class="link field-locate" data-jump-spot="${key}" aria-label="Page ${place.page}, ${title}" hidden>Page ${place.page}</button>
           </div>`;
         })}
       </fieldset>`
@@ -2602,8 +2598,8 @@ export function signPage(options: {
       ${notice("info", options.info ?? (completed ? `${nameOf(completed.signer)} has already signed this ${order ? "change order" : "agreement"}.` : undefined))}${notice("error", options.error)}
       ${
         done.length
-          ? html`<ul class="signed-so-far">${done.map((one) => html`<li><strong>${nameOf(one.signer)}</strong> signed ${when(one.at)}.</li>`)}</ul>
-              ${options.expired ? "" : html`<p>Still to sign: ${pending.map((one) => one.name).join(", ")}. Everyone signs the document exactly as it reads above.</p>`}`
+          ? html`<ul class="signed-so-far">${done.map((one) => html`<li><strong>${nameOf(one.signer)}</strong> signed ${when(one.at)}</li>`)}</ul>
+              ${options.expired ? "" : html`<p>Still to sign: ${inList(pending.map((one) => one.name))}</p>`}`
           : several && !options.expired
             ? html`<p>${frozen.signers.length} people sign this: ${frozen.signers.map((one) => one.name).join(", ")}. Each reviews and signs the same document.</p>`
             : ""
