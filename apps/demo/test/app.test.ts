@@ -4187,7 +4187,8 @@ test("the person's own agent works on what was sent to them, and answers in thei
   assert.match(await (await fetch(`${base}/d/${id}`, { headers: { cookie: sam } })).text(), /Connect an assistant/);
   // The connect page gives the connector's address and the routine to ask for.
   const connect = await (await fetch(`${base}/connect?doc=${id}`, { headers: { cookie: sam } })).text();
-  assert.match(connect, new RegExp(`value="${base}/mcp"`));
+  assert.ok(connect.includes(`>${base}/mcp</textarea>`));
+  assert.ok(connect.includes(`data-copy="${base}/mcp"`));
   assert.match(connect, /Every morning, check my YesDoc inbox/);
   assert.equal((await fetch(`${base}/connect`, { redirect: "manual" })).status, 303);
 
