@@ -517,17 +517,16 @@ test("the business sends and revises, the signer picks, signs and downloads", as
     }
     assert.match(mail.html!, />Signed Dec 1, 2026<\/div><h1[^>]*>Website refresh proposal<\/h1>/);
     assert.match(mail.html!, new RegExp(`<a href="[^"]*/d/${docId}"[^>]*>Open the signed agreement</a>`));
-    // Not a bare notice: the total, who signed, what each side agreed to.
-    assert.match(mail.text, /Total: \$4,851\.00/);
-    assert.match(mail.text, /Signed by Sam Rivera, sent by /);
-    assert.match(mail.text, /agreed to:\n- Signed price of \$4,851\.00/);
-    assert.match(mail.text, /agreed to:\nProvide, as written:\n- Design and build, five pages\n/);
+    // The summary identifies both sides and states the price once.
+    assert.match(mail.text, /Total: \$4,851\.00 CAD/);
+    assert.equal(mail.text.match(/\$4,851\.00/g)?.length, 1);
+    assert.match(mail.text, /Signed by Sam Rivera/);
+    assert.match(mail.text, /Dayshift Studio agreed to:\n- Design and build, five pages\n/);
   }
   const toSam = copies.find((mail) => mail.to === "sam@example.com")!;
   assert.match(toSam.text, /^Hello Sam,/);
-  assert.match(toSam.text, /is signed by everyone/);
-  assert.match(toSam.text, /You agreed to:\n- Signed price of \$4,851\.00/);
-  assert.match(toSam.text, /Dayshift Studio agreed to:\nProvide/);
+  assert.match(toSam.text, /Everyone has signed/);
+  assert.doesNotMatch(toSam.text, /Signed price of|Provide, as written/);
   const toBusiness = copies.find((mail) => mail.to !== "sam@example.com");
   if (toBusiness) {
     assert.match(toBusiness.text, /Fully signed Dec 1, 2026/);

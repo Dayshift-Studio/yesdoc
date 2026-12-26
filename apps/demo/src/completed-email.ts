@@ -5,8 +5,9 @@
  * along, and the button opens the living page, which keeps going after this email.
  * Everything here is worked out from the signed version: no model writes a word of it.
  */
-import { money, type FrozenDoc, type Obligation, type Obligations } from "@yesdoc/core";
+import { money, settledStatus, type FrozenDoc, type Obligation, type Obligations } from "@yesdoc/core";
 
+import { amountWithCurrency } from "./amount.ts";
 import { retainerSnapshot } from "./retainer.ts";
 import type { Letter } from "./email.ts";
 import { inList } from "./html.ts";
@@ -59,7 +60,7 @@ function stepLine(step: Obligation, currency: string): string {
     case "overdue":
       return `${what}, was due ${day}`;
     case "today":
-      return `${what}, due today`;
+      return day ? `${what}, due ${day}` : `${what}, due today`;
     case "upcoming":
       return step.cents !== undefined ? `${what}, due ${day}` : `${what}: ${day}`;
     case "open":
@@ -67,12 +68,11 @@ function stepLine(step: Obligation, currency: string): string {
   }
 }
 
-/** What each side agreed to, from the signed version: the business's lines, the client's total, answers and ticks. */
-export function agreedBySide(frozen: FrozenDoc, includePrice = true): { business: string[]; client: string[]; both: string[] } {
+/** What each side agreed to, from the signed version: the business's lines, the client's answers and ticks. */
+export function agreedBySide(frozen: FrozenDoc): { business: string[]; client: string[]; both: string[] } {
   const business: string[] = [];
   const client: string[] = [];
   const shared: string[] = [];
-  const currency = frozen.currency;
   for (const part of frozen.parts) {
     switch (part.kind) {
       case "lines":
@@ -92,7 +92,6 @@ export function agreedBySide(frozen: FrozenDoc, includePrice = true): { business
         break;
     }
   }
-  if (includePrice && frozen.totalCents > 0) client.unshift(`Signed price of ${money(frozen.totalCents, currency)}`);
   return { business, client, both: shared };
 }
 
@@ -151,7 +150,7 @@ export function completedLetter(input: CompletedInput): Letter {
         title,
         ...(side === "sender" ? {} : { from: business }),
         signed: `Signed by ${inList(names)}`,
-        total: `${money(frozen.totalCents, frozen.currency)} ${frozen.currency}`,
+        total: amountWithCurrency(frozen.totalCents, frozen.currency),
         rows,
       },
       senderCopy: side === "sender",
@@ -168,10 +167,10 @@ export function completedLetter(input: CompletedInput): Letter {
     ? [`${business} sent you a signed copy of ${order} for your records. No signature or payment is requested from you.`]
     : side === "sender"
       ? ["Your sealed PDF is attached for your records."]
-      : [`Hello ${first},`, `${order} is signed by everyone. Your signed PDF is attached.`];
+      : [`Hello ${first},`, "Everyone has signed. Your PDF is attached."];
 
-  // The sender already sees the signed total in the summary.
-  const agreed = agreedBySide(frozen, side !== "sender");
+  // Every copy already shows the signed price in the summary.
+  const agreed = agreedBySide(frozen);
   const clients = frozen.signers.filter(s => s.email.trim().toLowerCase() !== frozen.from.email?.trim().toLowerCase());
   const clientName = clients.length === frozen.signers.length ? inList(names) : inList(clients.map(s => oneLine(s.name))) || "Client";
   const sections: NonNullable<Letter["sections"]> = [];
@@ -190,7 +189,7 @@ export function completedLetter(input: CompletedInput): Letter {
   // The reader's own side first.
   const sides: ("business" | "client")[] = side === "signer" ? ["client", "business"] : ["business", "client"];
   for (const who of frozen.change ? [] : sides) {
-    if (who === "business" && agreed.business.length) sections.push({ title: side === "sender" ? "Your scope" : `${business} agreed to`, ...(side === "sender" ? {} : { intro: "Provide, as written:" }), items: agreed.business });
+    if (who === "business" && agreed.business.length) sections.push({ title: side === "sender" ? "Your scope" : `${business} agreed to`, items: agreed.business });
     if (who === "client" && agreed.client.length) sections.push({ title: side === "signer" ? "You agreed to" : `${clientName} agreed to`, items: agreed.client });
   }
   if (!frozen.change && agreed.both.length) sections.push({ title: "Both sides", items: agreed.both });
@@ -199,11 +198,15 @@ export function completedLetter(input: CompletedInput): Letter {
     sections.unshift({ title: "Balance to review", intro: `Recorded payments and credits are ${money(due.owedBackCents, frozen.currency)} above the signed total. Confirm how to return the difference.`, items: [] });
   }
   if (steps.length) {
+    // The first six rows may all be complete, or out of date order.
+    const next = due?.next;
+    const rest = steps.filter(step => step.id !== next?.id);
+    const ordered = next ? [next, ...rest.filter(step => !settledStatus(step.status)), ...rest.filter(step => settledStatus(step.status))] : steps;
     sections.push({
-      title: "What happens next",
+      title: "Schedule",
       ...(due?.next || due?.owedBackCents ? {} : { intro: "Everything in the schedule is done." }),
-      items: steps.slice(0, 6).map((step) => `${step.id === due?.next?.id ? "Next: " : ""}${stepLine(step, frozen.currency)}`),
-      ...(steps.length > 6 ? { more: `And ${steps.length - 6} more on the page.` } : {}),
+      items: ordered.slice(0, 6).map(step => `${step === next ? "Next · " : ""}${stepLine(step, frozen.currency)}`),
+      ...(steps.length > 6 ? { more: `${steps.length - 6} more in the agreement.` } : {}),
     });
   }
 
@@ -213,10 +216,10 @@ export function completedLetter(input: CompletedInput): Letter {
     lead,
     card: {
       kicker: `${side === "sender" ? "Fully signed" : "Signed"}${last ? ` ${dayOf(last)}` : ""}`,
-      title: frozen.change ? `${title}, change order ${frozen.change.k}` : title,
+      title: order,
       ...(side === "sender" ? {} : { from: business }),
-      ...(frozen.totalCents || frozen.parts.some(p => p.kind === "lines") ? { total: money(frozen.totalCents, frozen.currency) } : {}),
-      signed: side === "sender" ? `Signed by ${inList(names)}` : `Signed by ${inList(names)}, sent by ${business}`,
+      ...(frozen.totalCents || frozen.parts.some(p => p.kind === "lines") ? { total: amountWithCurrency(frozen.totalCents, frozen.currency) } : {}),
+      signed: `Signed by ${inList(names)}`,
     },
     sections: side === "copy" ? [] : sections,
     senderCopy: side === "sender",
