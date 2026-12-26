@@ -113,9 +113,9 @@ import { escape, html, page, setStaticVersions, staticVersion, type PageOptions,
 import { letterHtml, letterText, plainLook, type Letter, type Link, type Look } from "./email.ts";
 import { completedLetter, dayOf, senderSubject, type Signature } from "./completed-email.ts";
 import { copyAction, copyPanel, copyRecipients, recordCopy } from "./copy-delivery.ts";
-import { remindedLately } from "./delivery.ts";
+import { reserveReminder, type ReminderAttempt } from "./delivery.ts";
 import { allPaid, nextPayRun, owedNow, payRound, payTiming, PAY_WHEN, type PayReminders } from "./pay-reminders.ts";
-import { dueAfter, nextDue, REMIND_DAYS, REMIND_TIMES, remindersFit, remindersSaid } from "./reminders.ts";
+import { dueAfter, nextDue, REMIND_DAYS, REMIND_TIMES, remindersFit, remindersSaid, sameReminder } from "./reminders.ts";
 import type { WaitingSends } from "./sends.ts";
 import { guideMd, guidePage, guides, guidesIndex, sitemapXml } from "./guides.ts";
 import { sampleCard, sampleForSelf } from "./home-examples.ts";
@@ -1199,9 +1199,10 @@ export function createApp(options: AppOptions) {
     revisedNote?: string,
     targets?: Doc["signers"],
     turnVersion?: number,
-    reminder = false,
+    attempt?: ReminderAttempt,
   ): Promise<boolean> {
     if (!options.links) return false;
+    const reminder = attempt && !attempt.retry;
     const { doc: draft, state } = await service.doc(docId);
     const change = Boolean(state.change);
     if (change && state.signed && (await frozenOf(docId, state.signed.n)).currency !== draft.currency) return false;
@@ -1263,12 +1264,14 @@ export function createApp(options: AppOptions) {
         const message = await letter(draft.brand, from, write);
         // An earlier provider call may have taken long enough for the
         // business to replace a signer, or for the signer to finish.
+        if (attempt?.scheduled && !sameReminder(await docs.reminders(docId), attempt.scheduled)) break;
         const latest = await service.state(docId, { fresh: true });
         if (!current(latest)) break;
         if (!ready(latest).some(one => one.id === signer.id)) continue;
         attempted.push(signer.id);
         await options.links.mailer.send({
           to: signer.email,
+          ...(attempt ? { idempotencyKey: hashOf(JSON.stringify(["signing-reminder", docId, revision, signer.id, attempt.at])) } : {}),
           ...(replyTo ? { replyTo } : {}),
           subject: turnReady
             ? `Your turn to sign: ${title}`
@@ -2465,14 +2468,14 @@ export function createApp(options: AppOptions) {
     return { did: made.k !== undefined ? "proposed" : "revised", ...(options.links ? { mailed: Boolean(mailed) } : {}) };
   }
 
-  /** Takes an agreement back before everyone has signed, and tells the signers who were invited to it. */
   /** Emails whoever is up next to sign again, at most once a day. */
   async function remindSigners(docId: string, rev: number) {
     const { doc, state } = await service.doc(docId);
     const targets = readyToSign(doc.signers, state.version).filter((one) => !pendingSignerAsk(state, one.id));
     if (state.rev !== rev || !targets.length) return "nobody" as const;
-    if (remindedLately(await docs.delivery(docId), now())) return "too_soon" as const;
-    const mailed = await mailLink(docId, rev, state.change?.note, targets, undefined, true);
+    const attempt = { rev, at: now().toISOString() };
+    if (!await docs.reserveReminder(docId, attempt)) return "too_soon" as const;
+    const mailed = await mailLink(docId, rev, state.change?.note, targets, undefined, attempt);
     return { who: targets.map((one) => one.name), mailed };
   }
 
@@ -2575,7 +2578,9 @@ export function createApp(options: AppOptions) {
           // Someone waiting for an answer, or whose address already failed, is left alone until the sender deals with it.
           const targets = readyToSign(doc.signers, state.version).filter((one) =>
             !pendingSignerAsk(state, one.id) && !(delivery?.rev === state.rev && delivery.failed.includes(one.id)));
-          if (!targets.length || !await mailLink(docId, state.rev, state.change?.note, targets, undefined, true)) return;
+          const attempt = { rev: state.rev, at: now().toISOString(), scheduled: reminders };
+          if (!targets.length || !await docs.reserveReminder(docId, attempt)) return;
+          if (!await mailLink(docId, state.rev, state.change?.note, targets, undefined, attempt)) return;
           const left = reminders.left - 1;
           await docs.settleReminders(docId, reminders, left ? { ...reminders, left, dueAt: dueAfter(at, reminders.every) } : undefined);
         } catch {
@@ -3131,9 +3136,8 @@ export function createApp(options: AppOptions) {
 
   const buildOptions = { selfServe: Boolean(oauth), mcpUrl: oauth?.resource ?? (connectorOn ? `${connectorUrl}/mcp` : undefined), studio: Boolean(options.assistant) };
 
-  async function failedInvites(doc: Doc, state: DocState, indexed?: IndexedDoc) {
+  function failedInvites(doc: Doc, state: DocState, delivery?: IndexedDoc["delivery"]) {
     if (!options.links || state.status === "signed" || state.status === "withdrawn" || isExpired(doc, now())) return [];
-    const delivery = indexed ? indexed.delivery : await docs.delivery(state.docId).catch(() => { log("yesdoc.delivery.read_failed"); return undefined; });
     if (delivery?.rev !== state.rev || !delivery.failed.length) return [];
     return readyToSign(doc.signers, state.version).filter(s => delivery.failed.includes(s.id) && !pendingSignerAsk(state, s.id));
   }
@@ -3192,7 +3196,7 @@ export function createApp(options: AppOptions) {
           try {
             const { docId } = entry;
             const { doc, state } = await service.doc(docId);
-            const [terms, failed] = await Promise.all([service.signedTerms(state), failedInvites(doc, state, entry)]);
+            const terms = await service.signedTerms(state), failed = failedInvites(doc, state, entry.delivery);
             const standing = listStanding(state, terms);
             if (state.asks.some(ask => !ask.answered)) standing.focus = { label: "Review request", anchor: "#asks" };
             else if (failed.length) standing.focus = { label: "Check delivery", anchor: "#delivery" };
@@ -3478,6 +3482,7 @@ export function createApp(options: AppOptions) {
     "part-paid": { ok: "Payment recorded. The link shows the sealed receipt and what is still owing." },
     voided: { ok: "Invoice voided. Its amount can be invoiced again." },
     mailed: { ok: "The signer was emailed their link." },
+    "reminder-wait": { error: "No new email sent. Please wait 24 hours between reminders." },
     "reminders-on": { ok: "Reminders are on. They stop once it’s signed." },
     "reminders-off": { ok: "Reminders are off." },
     "pay-reminders-on": { ok: `Payment reminders are on. They go ${PAY_WHEN}.` },
@@ -4457,7 +4462,8 @@ export function createApp(options: AppOptions) {
     const formHref = hasForm ? (state.signed ? `/d/${docId}/signed/${state.signed.n}.pdf` : `/d/${docId}/form.pdf`) : undefined;
     const signedIds = state.status === "frozen" ? state.version?.signatures.map((one) => one.signer) : undefined;
     const scripts = [...(plain.on ? ["/static/plain-read.js"] : []), ...(hasForm ? ["/static/form.js"] : [])];
-    const failed = await failedInvites(draft, state);
+    const delivery = options.links ? await docs.delivery(docId).catch(() => { log("yesdoc.delivery.read_failed"); return undefined; }) : undefined;
+    const failed = failedInvites(draft, state, delivery);
     show(ctx, status, {
       title: draft.title,
       side: "business",
@@ -4471,6 +4477,7 @@ export function createApp(options: AppOptions) {
         copies: frozen ? await copyPanel(store, service, state, frozen, ctx.url.searchParams.get("copyVersion"), Boolean(options.links && !options.demo), ctx.email)
           .catch(() => html`<p class="notice error">Signed copy history is unavailable. Reload before resending.</p>`) : undefined,
         failed: failed.map(s => s.name),
+        waitToRemind: !reserveReminder(delivery, undefined, { at: now().toISOString(), rev: state.rev, retry: !!failed.length }),
         signedFor: frozen?.to.name,
         draft,
         state,
@@ -5825,7 +5832,9 @@ export function createApp(options: AppOptions) {
           targets = targets.filter(s => delivery.failed.includes(s.id));
         }
         if (!targets.length) return redirect(ctx, `/business/d/${m[1]}`);
-        const mailed = await mailLink(m[1]!, state.rev, state.change?.note, targets, undefined, retry === null);
+        const attempt = { rev: state.rev, at: now().toISOString(), retry: retry !== null };
+        if (!await docs.reserveReminder(m[1]!, attempt)) return redirect(ctx, `/business/d/${m[1]}?did=reminder-wait#delivery`);
+        const mailed = await mailLink(m[1]!, state.rev, state.change?.note, targets, undefined, attempt);
         return redirect(ctx, `/business/d/${m[1]}?did=${mailed ? "mailed" : "unmailed"}`);
       }
     }

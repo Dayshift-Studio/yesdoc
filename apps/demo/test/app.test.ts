@@ -901,7 +901,7 @@ test("a fixed-price invite has one review action and the sender sees the name ac
 });
 
 test("an adjustable quantity is a starting price until the signer freezes their choice", async t => {
-  const { post, signIn, service, mailer } = await start(t);
+  const { post, signIn, service, mailer, clock, get } = await start(t);
   await signIn();
   const job = sampleDoc("2026-12-01");
   job.parts = [{ kind: "lines", id: "work", items: [{ id: "rail", text: "Repair rail", qty: 1, qtyRange: { min: 1, max: 3 }, unitCents: 10000 }] }];
@@ -909,7 +909,14 @@ test("an adjustable quantity is a starting price until the signer freezes their 
   const id = docIdOf(await post("/business/new", { json: JSON.stringify(job), send: "1" }, "business"));
   assert.match(mailer.sent[0]!.text, /Starting total: \$100\.00/);
   await service.freeze(id, 1, { qty: { rail: 2 } });
-  assert.equal((await post("/business/d/" + id + "/send", { rev: "1" }, "business")).status, 303);
+  const path = "/business/d/" + id;
+  assert.doesNotMatch(await (await get(path, "business")).text(), /Email reminder/);
+  assert.match((await post(path + "/send", { rev: "1" }, "business")).headers.get("location")!, /reminder-wait/);
+  assert.equal(mailer.sent.length, 1);
+  clock.t += 24 * 3_600_000;
+  await signIn();
+  assert.match(await (await get(path, "business")).text(), /Email reminder/);
+  assert.equal((await post(path + "/send", { rev: "1" }, "business")).status, 303);
   assert.match(mailer.sent.at(-1)!.text, /Total: \$200\.00/);
 });
 

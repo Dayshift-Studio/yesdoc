@@ -32,7 +32,10 @@ test("the next one is counted from the last email and never set in the past", ()
   assert.equal(nextDue(new Date("2026-12-10T09:00:00Z"), 3, "2026-11-01T00:00:00Z"), "2026-12-10T15:00:00.000Z");
 });
 
-async function setup(t: TestContext, scheduleKey?: string, parts: object[] = []) {
+const samSigner = { id: "sam", name: "Sam Okafor", email: "sam@example.test" };
+const kitSigner = { id: "kit", name: "Kit Wells", email: "kit@example.test" };
+
+async function setup(t: TestContext, scheduleKey?: string, parts: object[] = [], signers = [samSigner]) {
   const dir = mkdtempSync(join(tmpdir(), "yesdoc-reminders-"));
   const store = new SqliteStore(":memory:");
   const server = createServer();
@@ -58,10 +61,10 @@ async function setup(t: TestContext, scheduleKey?: string, parts: object[] = [])
     return (await response.json() as any).result;
   };
   const document = { yesdoc: 1 as const, title: "Deck repair", date: "2026-12-10", from: { name: "Half Light" }, to: { name: "Sam Okafor" }, currency: "CAD",
-    signers: [{ id: "sam", name: "Sam Okafor", email: "sam@example.test" }],
+    signers,
     parts: [{ kind: "lines" as const, id: "work", items: [{ id: "deck", text: "Deck", qty: 1, unitCents: 420000 }] }, ...parts] };
   const { proposalId } = (await call("propose_document", { document })).structuredContent;
-  const { documentId } = (await call("send_document", { proposalId, to: ["sam@example.test"], totalCents: 420000 })).structuredContent;
+  const { documentId } = (await call("send_document", { proposalId, to: signers.map(s => s.email), totalCents: 420000 })).structuredContent;
   return {
     call, documentId, docs, service, mailer, publicUrl,
     set: (everyDays: number, more: object = {}) => call("set_reminders", { documentId, everyDays, confirmed: true, ...more }),
@@ -289,4 +292,58 @@ test("previewing an active payment reminder plan reports its real status", async
   assert.match(preview.content[0].text, /No more reminders/);
   assert.equal(preview.structuredContent.overdue.length, 2);
   assert.equal((await k.days(28, 31)).length, 0);
+});
+
+test("a slow reminder in chat blocks duplicates from chat, the page and the scheduler", async t => {
+  const k = await setup(t);
+  await k.set(2);
+  k.to(day(13));
+  const headers = { origin: k.publicUrl, "content-type": "application/x-www-form-urlencoded" };
+  const login = await fetch(k.publicUrl + "/business/signin", { method: "POST", redirect: "manual", headers, body: "key=a-local-business-key" });
+  const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+  const send = k.mailer.send.bind(k.mailer);
+  const ready = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  k.mailer.send = async mail => { ready.resolve(); await finish.promise; return send(mail); };
+  const press = () => k.call("send_reminder", { documentId: k.documentId, revision: 1, confirmed: true });
+  const first = press();
+  await ready.promise;
+  // No provider acknowledgement yet, just a reservation.
+  k.mailer.send = send;
+  try {
+    const [again, page] = await Promise.all([press(), fetch(`${k.publicUrl}/business/d/${k.documentId}/send`, {
+      method: "POST", headers: { ...headers, cookie }, redirect: "manual", body: "rev=1",
+    }), k.run()]);
+    assert.equal(again.structuredContent.code, "too_soon");
+    assert.match(page.headers.get("location")!, /reminder-wait/);
+    assert.equal(k.reminders().length, 0);
+  } finally { finish.resolve(); }
+  assert.equal((await first).structuredContent.reminded, true);
+  assert.equal(k.reminders().length, 1);
+  assert.match(k.reminders()[0]!.idempotencyKey!, /^[a-f0-9]{64}$/);
+});
+
+test("turning reminders off mid-send stops the remaining recipients", async t => {
+  const k = await setup(t, undefined, [], [samSigner, kitSigner]);
+  await k.set(2);
+  k.to(day(13));
+  const send = k.mailer.send.bind(k.mailer);
+  k.mailer.send = async mail => { await send(mail); await k.set(0); };
+  await k.run();
+  assert.deepEqual(k.reminders().map(m => m.to), [samSigner.email]);
+  assert.equal(await k.docs.reminders(k.documentId), undefined);
+});
+
+test("disabling reminders after the batch is claimed stops unsent mail", async t => {
+  const k = await setup(t);
+  await k.set(2);
+  k.to(day(13));
+  const claim = k.docs.claimReminders.bind(k.docs);
+  k.docs.claimReminders = async (...args) => {
+    const rows = await claim(...args);
+    if (rows.length) await k.set(0);
+    return rows;
+  };
+  await k.run();
+  assert.equal(await k.docs.reminders(k.documentId), undefined);
+  assert.equal(k.reminders().length, 0);
 });

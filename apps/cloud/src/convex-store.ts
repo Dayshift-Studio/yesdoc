@@ -298,6 +298,7 @@ export class ConvexStore implements Store {
       founderActivity: (owner, since, until) => this.ask<import("@yesdoc/demo/src/delivery.ts").FounderActivity>("founderActivity", { owner, since, until }),
       delivery: async docId => (await this.ask<Delivery | null>("getDelivery", { docId })) ?? undefined,
       recordDelivery: async (docId, event) => void await this.tell("recordDelivery", { docId, event }),
+      reserveReminder: (docId, attempt) => this.tell<boolean>("reserveSigningReminder", { docId, attempt }),
       reminders: async docId => (await this.ask<Reminders | null>("getReminders", { docId })) ?? undefined,
       setReminders: async (docId, row) => void await this.tell("setReminders", lean({ docId, row })),
       claimReminders: (at, until, limit) => this.tell<{ docId: string; reminders: Reminders }[]>("claimReminders", { at, until, limit }),

@@ -1288,6 +1288,7 @@ export function businessDoc(options: {
   check: LogCheck;
   mails: boolean;
   failed?: string[];
+  waitToRemind?: boolean;
   reminders?: Reminders;
   /** Payment reminders, while the signed agreement has something left to pay. */
   payReminders?: { on: boolean; next?: string; failed?: boolean; exhausted?: boolean };
@@ -1451,7 +1452,7 @@ export function businessDoc(options: {
                 : ""
             }
             ${
-              options.mails && nextSigners.some(s => !state.asks.some(a => a.signerId === s.id && !a.answered)) && !options.expired && !currencyMismatch
+              options.mails && !options.waitToRemind && nextSigners.some(s => !state.asks.some(a => a.signerId === s.id && !a.answered)) && !options.expired && !currencyMismatch
                 ? html`<form method="post" action="/business/d/${id}/send">${options.failed?.length
                     ? html`<button name="retry" value="${state.rev}" class="quiet small">Retry failed emails</button>`
                     : html`<button name="rev" value="${state.rev}" class="quiet small">Email reminder</button>`}</form>`

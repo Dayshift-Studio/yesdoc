@@ -14,7 +14,17 @@ export type Reminders = {
   dueAt: string;
   /** The version signed when they were turned on, 0 for none. A later signature ends them. */
   after: number;
+  /** A new opt-in gets a new id even if the dates match a cancelled one. */
+  generation?: string;
+  /** Bound to the approved signer addresses. Older rows lack this and require confirmation. */
+  audience?: string;
 };
+
+/** Convex may return object fields in a different order. Compare the actual lease. */
+export function sameReminder(row: Reminders | undefined, claimed: Reminders) {
+  return row?.dueAt === claimed.dueAt && row.every === claimed.every && row.left === claimed.left &&
+    row.after === claimed.after && row.audience === claimed.audience && row.generation === claimed.generation;
+}
 
 const DAY = 86_400_000;
 /** Mid-morning in most of North America. */

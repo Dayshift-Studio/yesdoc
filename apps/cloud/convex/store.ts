@@ -10,8 +10,8 @@ import { makeFunctionReference, mutationGeneric, queryGeneric, type DataModelFro
 import { v } from "convex/values";
 
 import type { SealRecord, StoredVersion } from "@yesdoc/core";
-import { deliveryActivity, JOB_SAMPLE, updateDelivery } from "../../demo/src/delivery.ts";
-import { leased } from "../../demo/src/reminders.ts";
+import { deliveryActivity, JOB_SAMPLE, reserveReminder, updateDelivery } from "../../demo/src/delivery.ts";
+import { leased, sameReminder } from "../../demo/src/reminders.ts";
 import { enqueue, grantOwners } from "./hooks.ts";
 import type schema from "./schema.ts";
 
@@ -417,7 +417,26 @@ export const getDelivery = query({
   },
 });
 
-const reminding = v.object({ every: v.number(), left: v.number(), dueAt: v.string(), after: v.number() });
+const reminding = v.object({
+  every: v.number(), left: v.number(), dueAt: v.string(), after: v.number(),
+  generation: v.optional(v.string()), audience: v.optional(v.string()),
+});
+
+export const reserveSigningReminder = mutation({
+  args: { key: v.string(), docId: v.string(), attempt: v.object({
+    at: v.string(), rev: v.number(), scheduled: v.optional(reminding), retry: v.optional(v.boolean()),
+  }) },
+  handler: async (ctx, { key, docId, attempt }) => {
+    guard(key);
+    const doc = await ctx.db.query("hostDocs").withIndex("by_doc", q => q.eq("docId", docId)).unique();
+    if (!doc) return false;
+    const next = reserveReminder(doc.delivery && JSON.parse(doc.delivery), doc.reminders && JSON.parse(doc.reminders), attempt);
+    if (!next) return false;
+    await ctx.db.patch(doc._id, { delivery: JSON.stringify(next) });
+    return true;
+  },
+});
+
 const keptReminders = (row?: { dueAt: string }) => ({ reminders: row && JSON.stringify(row), remindAt: row?.dueAt });
 
 export const getReminders = query({
@@ -462,7 +481,7 @@ export const settleReminders = mutation({
     if (!doc?.reminders) return null;
     const row = JSON.parse(doc.reminders);
     // Turned off or changed while the run was sending: that choice stands.
-    if (row.dueAt !== claimed.dueAt || row.every !== claimed.every || row.left !== claimed.left || row.after !== claimed.after) return null;
+    if (!sameReminder(row, claimed)) return null;
     await ctx.db.patch(doc._id, keptReminders(next));
     return null;
   },

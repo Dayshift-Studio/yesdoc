@@ -2285,7 +2285,7 @@ export function createConnector(options: ConnectorOptions) {
         if (state.withdrawn || isExpired(doc, now())) return refused("Nothing sent. This agreement can't be signed any more.", { code: "closed", reminded: false });
         const done = await options.remind(id, state.rev);
         if (done === "nobody") return refused("Nothing sent. The signer who is next asked for a change. Answer that first.", { code: "paused", reminded: false });
-        if (done === "too_soon") return refused("Nothing sent. They were emailed about this within the last day. Try again tomorrow, or give the person the link to pass on.", { code: "too_soon", reminded: false });
+        if (done === "too_soon") return refused("Nothing sent. Wait 24 hours between reminders. An email was already attempted or is in progress.", { code: "too_soon", reminded: false });
         const who = inList(done.who);
         return drawn(said(done.mailed ? `Reminder emailed to ${who}.` : `The email to ${who} couldn't be confirmed. Check the address with the person. Do not send it again now.`,
           { documentId: id, reminded: done.mailed, who: done.who }), {

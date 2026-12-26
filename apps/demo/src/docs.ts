@@ -5,7 +5,7 @@
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
-import { updateDelivery, type Delivery, type DeliveryUpdate } from "./delivery.ts";
+import { reserveReminder, updateDelivery, type Delivery, type DeliveryUpdate, type ReminderAttempt } from "./delivery.ts";
 import { OWNER } from "./accounts.ts";
 import type { PayReminders } from "./pay-reminders.ts";
 import { leased, type Reminders } from "./reminders.ts";
@@ -33,6 +33,8 @@ export interface DocIndex {
   founderActivity?(owner: string, since: string, until: string): Promise<import("./delivery.ts").FounderActivity>;
   delivery(docId: string): Promise<Delivery | undefined>;
   recordDelivery(docId: string, event: DeliveryUpdate): Promise<void>;
+  /** Reserve a signing reminder before handing it to the mail service. */
+  reserveReminder(docId: string, attempt: ReminderAttempt): Promise<boolean>;
   /** The reminders YesDoc sends by itself for this document, if the sender turned them on. */
   reminders(docId: string): Promise<Reminders | undefined>;
   /** Turns them on, or off with nothing. */
@@ -160,6 +162,12 @@ export function memoryDocIndex(): DocIndex {
     recordDelivery: async (id, event) => {
       status.set(id, updateDelivery(status.get(id), event));
     },
+    async reserveReminder(id, attempt) {
+      const next = reserveReminder(status.get(id), reminding.get(id), attempt);
+      if (!next) return false;
+      status.set(id, next);
+      return true;
+    },
     reminders: async (id) => reminding.get(id),
     setReminders: async (id, row) => void (row ? reminding.set(id, row) : reminding.delete(id)),
     async claimReminders(at, until, limit) {
@@ -226,24 +234,28 @@ export function sqliteDocIndex(db: DatabaseSync, { readOnly = false } = {}): Doc
     const row = db.prepare("SELECT status FROM host_delivery WHERE doc_id=?").get(id);
     return row ? JSON.parse(String(row.status)) : undefined;
   };
+  const reminders = (id: string): Reminders | undefined => {
+    const row = db.prepare("SELECT row FROM host_reminders WHERE doc_id=?").get(id);
+    return row ? JSON.parse(String(row.row)) : undefined;
+  };
+  const changeDelivery = (id: string, change: (before?: Delivery) => Delivery | undefined) => {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const next = change(read(id));
+      if (next) db.prepare("INSERT INTO host_delivery VALUES (?,?) ON CONFLICT(doc_id) DO UPDATE SET status=excluded.status").run(id, JSON.stringify(next));
+      db.exec("COMMIT");
+      return !!next;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  };
   return {
     payReminders: sqliteDueRows(db, "host_pay_reminders"),
     delivery: async (id) => read(id),
-    async recordDelivery(id, event) {
-      db.exec("BEGIN IMMEDIATE");
-      try {
-        const next = updateDelivery(read(id), event);
-        db.prepare("INSERT INTO host_delivery VALUES (?,?) ON CONFLICT(doc_id) DO UPDATE SET status=excluded.status").run(id, JSON.stringify(next));
-        db.exec("COMMIT");
-      } catch (error) {
-        db.exec("ROLLBACK");
-        throw error;
-      }
-    },
-    async reminders(id) {
-      const row = db.prepare("SELECT row FROM host_reminders WHERE doc_id=?").get(id);
-      return row ? JSON.parse(String(row.row)) : undefined;
-    },
+    recordDelivery: async (id, event) => void changeDelivery(id, before => updateDelivery(before, event)),
+    reserveReminder: async (id, attempt) => changeDelivery(id, before => reserveReminder(before, reminders(id), attempt)),
+    reminders: async (id) => reminders(id),
     async setReminders(id, row) {
       if (row) db.prepare("INSERT INTO host_reminders VALUES (?,?,?) ON CONFLICT(doc_id) DO UPDATE SET due_at=excluded.due_at, row=excluded.row").run(id, row.dueAt, JSON.stringify(row));
       else db.prepare("DELETE FROM host_reminders WHERE doc_id=?").run(id);
