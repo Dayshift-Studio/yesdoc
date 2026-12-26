@@ -2411,7 +2411,7 @@ function sigUnder(name: string, expected = "", confirm = false): Html {
     <span class="sig-date" data-today>${today}</span>
   </div>
   <p class="notice error" role="alert" data-name-warning ${mismatch ? "" : "hidden"}>You typed “${typed}”, but this agreement was sent to ${expected}. Check the name, or confirm you want to sign as “${typed}”.</p>
-  <label class="check name-confirm" data-name-confirm ${mismatch || confirm ? "" : "hidden"}><input type="checkbox" name="confirm_name" value="1"${confirm ? html` checked` : ""}> <span>Sign as the name I typed, even though it is different.</span></label>`;
+  <label class="check name-confirm" data-name-confirm ${mismatch ? "" : "hidden"}><input type="checkbox" name="confirm_name" value="1"${mismatch && confirm ? html` checked` : ""}> <span>Sign as the name I typed, even though it is different.</span></label>`;
 }
 
 export function signPage(options: {

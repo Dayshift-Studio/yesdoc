@@ -421,7 +421,7 @@ body:has(.recipient) { padding: 0; background: transparent; }
 .thanks { margin: 14px 0 0; font-weight: 600; }
 /* Signing: the signature block at the foot of the agreement, as on paper. */
 .signing { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--color-border-secondary, light-dark(#d9d4c7, #45453f)); max-width: 480px; }
-.signing .agree { display: flex; gap: 10px; align-items: baseline; margin: 0 0 6px; font: 15px/1.5 var(--font-serif, "Iowan Old Style", "Palatino Linotype", Georgia, serif); cursor: pointer; }
+.signing .agree:not([hidden]) { display: flex; gap: 10px; align-items: baseline; margin: 0 0 6px; font: 15px/1.5 var(--font-serif, "Iowan Old Style", "Palatino Linotype", Georgia, serif); cursor: pointer; }
 .signing .agree input { flex: none; width: 15px; height: 15px; margin: 0; position: relative; top: 2px; }
 .signing .who { border: 0; padding: 0; margin: 10px 0 0; }
 .signing .who legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
@@ -1306,7 +1306,7 @@ const SCRIPT = `
         var pick = input("radio", "signer");
         pick.checked = signing.signer === one.id;
         pick.disabled = Boolean(signing.challenge);
-        pick.addEventListener("change", function () { signing.signer = one.id; });
+        pick.addEventListener("change", function () { signing.signer = one.id; resetConfirmation(); });
         label.appendChild(pick);
         label.appendChild(el("span", "", one.name));
         who.appendChild(label);
@@ -1332,7 +1332,7 @@ const SCRIPT = `
     name.maxLength = 200;
     name.autocomplete = demoMode ? "off" : "name";
     name.readOnly = demoMode;
-    name.addEventListener("input", function () { signing.name = name.value; signing.confirmName = false; ready(); drawNameWarning(); });
+    name.addEventListener("input", function () { signing.name = name.value; resetConfirmation(); ready(); });
     under.appendChild(name);
     under.appendChild(el("span", "date", new Date().toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })));
     box.appendChild(under);
@@ -1349,6 +1349,11 @@ const SCRIPT = `
     confirm.appendChild(confirmTick);
     confirm.appendChild(el("span", "", "Sign as the name I typed, even though it is different."));
     box.appendChild(confirm);
+    function resetConfirmation() {
+      signing.confirmName = false;
+      confirmTick.checked = false;
+      drawNameWarning();
+    }
     function drawNameWarning() {
       var want = expectedSignerName();
       var typed = signing.name.trim();
