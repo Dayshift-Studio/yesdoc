@@ -15,6 +15,9 @@ export type PayReminders = {
   dueAt: string;
   /** For each payment still owed, how many of the stages above are behind it. */
   sent: Record<string, number>;
+  /** Old, unbound rows cannot send. A fresh opt-in gets a new generation. */
+  audience?: string;
+  generation?: string;
   /** The mail service didn't confirm the last one. */
   failed?: boolean;
 };

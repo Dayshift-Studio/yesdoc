@@ -33,6 +33,7 @@ import { dayOf } from "./completed-email.ts";
 import { inList } from "./html.ts";
 import { remindable } from "./delivery.ts";
 import { noPayDate, PAY_WHEN } from "./pay-reminders.ts";
+import { currentReminders } from "./reminder-consent.ts";
 import { REMIND_DAYS, REMIND_TIMES, remindersFit, remindersSaid, type Reminders } from "./reminders.ts";
 import { privateDocumentPages, DocCursorError, type DocIndex } from "./docs.ts";
 import type { Desk } from "./desk.ts";
@@ -80,13 +81,13 @@ export type ConnectorOptions = {
   /** Answers a client's ask for the business: in words, or by making the change they wrote out (and telling the client). */
   answerAsk?: (docId: string, r: number, how: "reply" | "accept", note?: string, reviewedHead?: string) => Promise<{ did: "replied" | "revised" | "proposed"; mailed?: boolean }>;
   /** Emails the signers who are up next again. "too_soon": they were emailed within the last day. */
-  remind?: (docId: string, rev: number) => Promise<{ who: string[]; mailed: boolean } | "too_soon" | "nobody">;
+  remind?: (docId: string, rev: number) => Promise<{ who: string[]; recipients: string[]; mailed: boolean } | "too_soon" | "nobody">;
   /** Where people sign: "page" serves a card that can't ask for a signing code. */
   mcpSigning?: "page" | "card";
   /** Payment reminders on a signed agreement. Without `save`, what turning them on would do. */
-  setPayReminders?: (docId: string, on: boolean, save?: boolean) => Promise<{ status: { on: boolean; next?: string; exhausted?: boolean; failed?: boolean }; who: string[]; title: string; currency: string; overdue: { text: string; cents: number; date: string }[] } | "unsigned" | "paid" | void>;
+  setPayReminders?: (docId: string, on: boolean, save?: boolean, revision?: number) => Promise<{ revision: number; recipients: string[]; status: { on: boolean; next?: string; exhausted?: boolean; failed?: boolean }; who: string[]; title: string; currency: string; overdue: { text: string; cents: number; date: string }[] } | "unsigned" | "paid" | "changed" | "pending" | void>;
   /** Reminders YesDoc sends by itself, every so many days until it is signed. 0 turns them off. */
-  setReminders?: (docId: string, every: number) => Promise<(Reminders & { who: string[] }) | "closed" | void>;
+  setReminders?: (docId: string, every: number, revision?: number) => Promise<(Reminders & { who: string[]; recipients: string[] }) | "closed" | "changed" | void>;
   /** What the money on a signed agreement needs, in a few words: overdue, owed back, or what is left. */
   standing?: (state: DocState, terms: Awaited<ReturnType<SigningService["signedTerms"]>>) => { focus?: { label: string }; balance?: string };
   /** Takes an agreement back before everyone has signed, and tells the signers who were invited. */
@@ -624,11 +625,12 @@ const TOOLS = [
     name: "set_reminders",
     title: "Remind the signers until it is signed",
     description:
-      `Turns on reminder emails that YesDoc sends by itself for one waiting agreement, or changes or turns them off. They go to whoever is up next to sign, count from the last email about it, skip anyone waiting for an answer, and stop when it is signed, withdrawn or expired, or after ${REMIND_TIMES}. Only on the person's word: say who gets them and how often first. If they gave no number of days, suggest 3. get_document shows where they stand in \`reminders\`.`,
+      `Turns on reminder emails that YesDoc sends by itself for one waiting agreement, or changes or turns them off. They go to whoever is up next to sign, count from the last email about it, skip anyone waiting for an answer, and stop when it is signed, withdrawn or expired, or after ${REMIND_TIMES}. Get the person's approval for the signer addresses and timing in the latest revision. A recipient change stops them. If they gave no number of days, suggest 3. get_document shows where they stand in \`reminders\`.`,
     inputSchema: {
       type: "object",
       properties: {
         documentId: { type: "string", description: "The agreement's id or link." },
+        revision: { type: "integer", minimum: 1, description: "Pass revision from get_document when turning reminders on. Required after the first revision." },
         everyDays: { type: "integer", minimum: 0, maximum: REMIND_DAYS.most, description: `Days between emails, ${REMIND_DAYS.least} to ${REMIND_DAYS.most}. 0 turns them off.` },
         confirmed: { type: "boolean", enum: [true], description: "True only when the person asked for this." },
       },
@@ -647,6 +649,7 @@ const TOOLS = [
       type: "object",
       properties: {
         documentId: { type: "string", description: "The signed agreement's id or link." },
+        revision: { type: "integer", minimum: 1, description: "Pass the preview's revision when confirming the recipients. Required after the first revision." },
         on: { type: "boolean", description: "True turns them on, false turns them off." },
         confirmed: { type: "boolean", description: "True only when the person asked for this, knowing who is emailed and what looks overdue." },
       },
@@ -2136,9 +2139,9 @@ export function createConnector(options: ConnectorOptions) {
             } : {}),
           };
         };
-        const reminding = new Map(page.rows.flatMap(({ docId, reminders }) => reminders ? [[docId, reminders] as const] : []));
         const [read, waitingRaw] = await Promise.all([
-          inTurns(page.rows, ({ docId, delivery }) => service.doc(docId).then(async one => ({ docId, delivery, ...one,
+          inTurns(page.rows, ({ docId, delivery, reminders }) => service.doc(docId).then(async one => ({ docId, delivery, ...one,
+            reminding: currentReminders(reminders, one.doc, one.state, delivery),
             ...await latest(one.doc, one.state) }))
             // One agreement that can't be read never hides the rest.
             .catch(() => { unreadable.push(docId); return undefined; })),
@@ -2163,7 +2166,7 @@ export function createConnector(options: ConnectorOptions) {
             status: state.withdrawn ? "withdrawn" : expired && state.status !== "signed" ? "expired" : state.change ? "signed, change order waiting for the client" : state.status === "signed" ? "signed" : "waiting for the client",
             revision: state.rev,
             lastStepAt: state.head.at,
-            ...(outstanding.length && reminding.has(docId) ? { reminders: remindersSaid(reminding.get(docId)) } : {}),
+            ...(outstanding.length && one.reminding ? { reminders: remindersSaid(one.reminding) } : {}),
             ...(state.asks.some((ask) => !ask.answered) ? { asksWaiting: state.asks.filter((ask) => !ask.answered).length } : {}),
             ...(news ? { termNews: news } : {}),
             ...(state.invoices.length ? { invoicedCents: state.invoicedCents, receivedCents: state.paidCents } : {}),
@@ -2180,7 +2183,7 @@ export function createConnector(options: ConnectorOptions) {
             ...(standing.focus ? { focus: standing.focus.label } : {}),
             ...(standing.balance ? { balance: standing.balance } : {}),
             ...(totalCents !== undefined ? { total: money(totalCents, currency!) } : {}),
-            ...(outstanding.length && reminding.has(docId) ? { reminding: true } : {}),
+            ...(outstanding.length && one.reminding ? { reminding: true } : {}),
             ...(options.remind && remindable(delivery, state, now()) ? { remind: { rev: state.rev } } : {}),
           }));
         }
@@ -2290,7 +2293,7 @@ export function createConnector(options: ConnectorOptions) {
         return drawn(said(done.mailed ? `Reminder emailed to ${who}.` : `The email to ${who} couldn't be confirmed. Check the address with the person. Do not send it again now.`,
           { documentId: id, reminded: done.mailed, who: done.who }), {
           kind: "done", stage: done.mailed ? "Reminded" : "Check the address", tone: done.mailed ? "good" : "warn", title: doc.title, from: doc.from.name,
-          facts: doc.signers.filter((one) => done.who.includes(one.name)).map((one) => ({ label: one.name, value: one.email })),
+          facts: done.who.map((name, i) => ({ label: name, value: done.recipients[i]! })),
           ...(done.mailed ? {} : { warn: "The email couldn’t be confirmed. Check the address before trying again." }),
           act: { label: "Open the agreement", url: pageOf(id) },
         });
@@ -2300,9 +2303,10 @@ export function createConnector(options: ConnectorOptions) {
         await theirs(id, owner);
         if (!options.setReminders) return refused("This install can't email reminders.");
         if (args.confirmed !== true) return refused("Nothing changed. Say who gets the reminders and how often, and get the person's yes first.");
-        const every = Number(args.everyDays);
+        const every = typeof args.everyDays === "number" ? args.everyDays : NaN;
         if (every !== 0 && !remindersFit(every)) return refused(`Nothing changed. everyDays is ${REMIND_DAYS.least} to ${REMIND_DAYS.most}, or 0 for off.`);
-        const set = await options.setReminders(id, every);
+        const set = await options.setReminders(id, every, args.revision as number | undefined);
+        if (set === "changed") return refused("Nothing changed. Read get_document, confirm the signer addresses again and pass the current revision.", { code: "changed" });
         if (set === "closed") return refused("Nothing changed. This agreement isn't waiting to be signed any more.", { code: "closed" });
         const { doc } = await service.doc(id);
         const act = { label: "Open the agreement", url: pageOf(id) };
@@ -2310,11 +2314,12 @@ export function createConnector(options: ConnectorOptions) {
           kind: "done", stage: "Reminders off", tone: "off", title: doc.title, from: doc.from.name, act,
         });
         const next = dayOf(set.dueAt), who = inList(set.who);
-        return drawn(said(`Reminders are on. ${who} gets one every ${every} days, next on ${next}, until it is signed.`,
+        const to = inList(set.who.map((name, i) => `${name} (${set.recipients[i]})`));
+        return drawn(said(`Signing reminders are on for ${who}. Every ${every} days, next on ${next}.`,
           { documentId: id, reminders: remindersSaid(set), who: set.who }), {
           kind: "done", stage: "Reminders on", tone: "good", title: doc.title, from: doc.from.name,
-          line: `Every ${every} days until it’s signed, ${REMIND_TIMES} at most.`,
-          facts: [{ label: "To", value: who }, { label: "Next", value: next }],
+          line: `Every ${every} days until it’s signed, ${set.left} left.`,
+          facts: [{ label: "To", value: to }, { label: "Next", value: next }],
           act,
         });
       }
@@ -2326,7 +2331,9 @@ export function createConnector(options: ConnectorOptions) {
         const act = { label: "Open the agreement", url: pageOf(id) };
         const sure = args.confirmed === true;
         if (!args.on && !sure) return refused("Nothing changed. Get the person's word to turn payment reminders off, then confirm.");
-        const set = await options.setPayReminders(id, args.on, sure);
+        const set = await options.setPayReminders(id, args.on, sure, args.revision as number | undefined);
+        if (set === "changed") return refused("Nothing changed. Preview again, confirm the recipients and pass that revision.", { code: "changed" });
+        if (set === "pending") return refused("Payment reminders are paused while a change to the recipients is pending.", { code: "pending" });
         if (set === "unsigned") return refused("Nothing changed. Payment reminders start once the agreement is signed. set_reminders reminds people to sign.", { code: "unsigned" });
         if (set === "paid") return refused("Nothing changed. Nothing is left to pay on this agreement.", { code: "paid" });
         if (!set) {
@@ -2334,20 +2341,20 @@ export function createConnector(options: ConnectorOptions) {
           return drawn(said("Payment reminders are off for this agreement.", { documentId: id, paymentReminders: { on: false } }), { kind: "done", stage: "Payment reminders off", tone: "off", title, act });
         }
         const { on, failed, exhausted } = set.status;
-        const who = inList(set.who), next = set.status.next && dayOf(`${set.status.next}T00:00:00Z`);
+        const who = inList(set.who.map((name, i) => `${name} (${set.recipients[i]})`)), next = set.status.next && dayOf(`${set.status.next}T00:00:00Z`);
         const late = set.overdue.map((one) => `${one.text}, ${money(one.cents, set.currency)}, due ${dayOf(`${one.date}T00:00:00Z`)}`);
         const unpaid = late.length ? ` Not recorded as paid: ${late.join("; ")}.` : "";
-        const data = { documentId: id, paymentReminders: set.status, who: set.who, overdue: set.overdue };
+        const data = { documentId: id, revision: set.revision, paymentReminders: set.status, who: set.who, recipients: set.recipients, overdue: set.overdue };
         const schedule = next ? `${on ? "Next" : "First"} on ${next}.` : noPayDate(exhausted);
         const warn = failed ? "The last email couldn’t be confirmed. Check with the recipient." : undefined;
         return drawn(said(on
-          ? `Payment reminders are on. ${who} is emailed ${PAY_WHEN}. ${schedule}${unpaid}${warn ? " " + warn : ""}`
+          ? `Payment reminders are on for ${who}. Emails go out ${PAY_WHEN}. ${schedule}${unpaid}${warn ? " " + warn : ""}`
           : `Payment reminders are off. ${who} would be emailed ${PAY_WHEN}. ${schedule}${unpaid ? `${unpaid} Ask whether any of that was paid and record it first.` : ""} Get the person's yes, then call again with confirmed: true.`, data), {
           kind: "done", stage: on ? "Payment reminders on" : "Payment reminders off", tone: failed ? "warn" : on ? "good" : "off", title: set.title,
           line: PAY_WHEN[0]!.toUpperCase() + PAY_WHEN.slice(1) + ".",
           facts: [{ label: "To", value: who }, { label: on ? "Next" : "First", value: next ?? schedule }, ...(late.length ? [{ label: "Not recorded as paid", value: late.join("; ") }] : [])],
           warn,
-          act: on ? act : { label: "Turn them on", say: `Yes, turn on payment reminders for “${set.title}”.`, about: `YesDoc agreement ${id}. The person confirmed set_payment_reminders.` },
+          act: on ? act : { label: "Turn them on", say: `Yes, turn on payment reminders for “${set.title}”.`, about: `YesDoc agreement ${id}. The person confirmed set_payment_reminders for revision ${set.revision}.` },
         });
       }
       case "withdraw_document": {

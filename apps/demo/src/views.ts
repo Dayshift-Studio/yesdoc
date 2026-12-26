@@ -1291,7 +1291,7 @@ export function businessDoc(options: {
   waitToRemind?: boolean;
   reminders?: Reminders;
   /** Payment reminders, while the signed agreement has something left to pay. */
-  payReminders?: { on: boolean; next?: string; failed?: boolean; exhausted?: boolean };
+  payReminders?: { on: boolean; next?: string; failed?: boolean; exhausted?: boolean; paused?: boolean; enabled?: boolean };
   /** The withdraw form was sent back: what they had typed. */
   withdrawing?: { note: string };
   /** What the signer asked to change. */
@@ -1461,19 +1461,27 @@ export function businessDoc(options: {
           </div>
           ${options.mails && state.status !== "signed" && !options.expired && !currencyMismatch
             ? html`<form class="remind-every" method="post" action="/business/d/${id}/reminders">
-                <label for="remind-every">Keep reminding</label>
+                <input type="hidden" name="rev" value="${state.rev}">
+                <label for="remind-every">Signing reminders</label>
                 <select id="remind-every" name="every">${[...new Set([0, 2, 3, 7, options.reminders?.every ?? 0])].sort((a, b) => a - b).map((days) =>
                   html`<option value="${days}" ${days === (options.reminders?.every ?? 0) ? html`selected` : ""}>${days === 7 ? "Every week" : days ? `Every ${days} days` : "Never"}</option>`)}</select>
                 <button class="quiet small">Save</button>
                 ${options.reminders ? html`<p class="hint">Next ${dayOf(options.reminders.dueAt)}, until it’s signed. ${options.reminders.left} left.</p>` : ""}
+                ${state.rev > 1 ? html`<p class="hint">To ${inList(stillToSign(draft.signers, state.version).map(s => s.email))}</p>` : ""}
               </form>` : ""}
           ${options.payReminders ? html`<form class="remind-every" id="payment-reminders" method="post" action="/business/d/${id}/payment-reminders">
+                <input type="hidden" name="rev" value="${state.rev}">
+                ${options.payReminders.paused ? html`
+                  <p class="hint">Payment reminders are paused while a recipient change is pending.</p>
+                  ${options.payReminders.enabled ? html`<button name="on" value="0" class="quiet small">Turn off</button>` : ""}
+                ` : html`
                 <span>${options.payReminders.on ? "Payment reminders are on" : "Remind about payments"}</span>
                 <button name="on" value="${options.payReminders.on ? "0" : "1"}" class="quiet small">Turn ${options.payReminders.on ? "off" : "on"}</button>
                 <p class="hint">${options.payReminders.on
                   ? options.payReminders.next ? `Next ${dayOf(`${options.payReminders.next}T00:00:00Z`)}, unless you record the payment first.` : noPayDate(options.payReminders.exhausted)
-                  : `Emails ${signers} ${PAY_WHEN}. Record payments here so nobody is reminded about one you have.`}</p>
+                  : `Emails ${inList(draft.signers.map(s => s.email))} ${PAY_WHEN}.`}</p>
                 ${options.payReminders.on && options.payReminders.failed ? html`<p class="notice error">The last payment reminder couldn’t be confirmed. Check with ${signers} directly.</p>` : ""}
+                `}
               </form>` : ""}
           ${options.mails ? html`<p class="hint"><a href="/support#privacy-help">Sent to the wrong person?</a></p>` : ""}
           ${state.signed ? "" : html`<details class="withdraw" ${options.withdrawing ? html`open` : ""}>

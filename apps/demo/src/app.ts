@@ -113,6 +113,7 @@ import { escape, html, page, setStaticVersions, staticVersion, type PageOptions,
 import { letterHtml, letterText, plainLook, type Letter, type Link, type Look } from "./email.ts";
 import { completedLetter, dayOf, senderSubject, type Signature } from "./completed-email.ts";
 import { copyAction, copyPanel, copyRecipients, recordCopy } from "./copy-delivery.ts";
+import { currentReminders, reminderAudience } from "./reminder-consent.ts";
 import { reserveReminder, type ReminderAttempt } from "./delivery.ts";
 import { allPaid, nextPayRun, owedNow, payRound, payTiming, PAY_WHEN, type PayReminders } from "./pay-reminders.ts";
 import { dueAfter, nextDue, REMIND_DAYS, REMIND_TIMES, remindersFit, remindersSaid, sameReminder } from "./reminders.ts";
@@ -1354,10 +1355,8 @@ export function createApp(options: AppOptions) {
       if (!state.signed) return false;
       const frozen = await frozenOf(docId, n);
       const current = state.signed.n === n ? frozen : await frozenOf(docId, state.signed.n);
-      const audience = (d: Pick<Doc, "signers" | "from">) => JSON.stringify([
-        d.from.email?.trim().toLowerCase(), d.signers.map(s => s.email.trim().toLowerCase()).sort(),
-      ]);
-      if (audience(frozen) !== audience(doc) || audience(frozen) !== audience(current)) {
+      const approved = reminderAudience(docId, frozen);
+      if (approved !== reminderAudience(docId, doc) || approved !== reminderAudience(docId, current)) {
         log("yesdoc.delivery.notice_audience_changed");
         return false;
       }
@@ -1370,7 +1369,10 @@ export function createApp(options: AppOptions) {
 
   /** One private message per recipient. An error may follow acceptance, so
    * continue with other recipients without repeating the business action. */
-  async function mailBill(draft: Pick<Doc, "title" | "from" | "signers"> & { brand?: string }, docId: string, subject: string, say: string[], pdf?: Link): Promise<boolean> {
+  async function mailBill(
+    draft: Pick<Doc, "title" | "from" | "signers"> & { brand?: string }, docId: string, subject: string, say: string[], pdf?: Link,
+    reminder?: { key: string; current: () => Promise<boolean> },
+  ): Promise<boolean> {
     if (!options.links) return false;
     const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
     const from = oneLine(draft.from.name);
@@ -1378,17 +1380,20 @@ export function createApp(options: AppOptions) {
     let accepted = draft.signers.length > 0;
     for (const signer of draft.signers) {
       try {
+        const message = await letter(draft.brand, from, {
+          preview: oneLine(draft.title),
+          lead: [`Hello ${oneLine(signer.name)},`, ...say.filter(Boolean).map((text, at) => oneLine(at === 0 ? `${from} ${text}` : text))],
+          button: { label: "Open the agreement", href: linkOf(docId) },
+          ...(pdf ? { after: [{ link: pdf }] } : {}),
+          foot: "Sent with YesDoc. Keep this link private. Anyone with it can view the agreement.",
+        });
+        if (reminder && !await reminder.current()) return false;
         await options.links.mailer.send({
           ...(replyTo ? { replyTo } : {}),
+          ...(reminder ? { idempotencyKey: hashOf(JSON.stringify([reminder.key, signer.id])) } : {}),
           to: signer.email,
           subject: oneLine(`${from}: ${subject}`),
-          ...(await letter(draft.brand, from, {
-            preview: oneLine(draft.title),
-            lead: [`Hello ${oneLine(signer.name)},`, ...say.filter(Boolean).map((text, at) => oneLine(at === 0 ? `${from} ${text}` : text))],
-            button: { label: "Open the agreement", href: linkOf(docId) },
-            ...(pdf ? { after: [{ link: pdf }] } : {}),
-            foot: "Sent with YesDoc. Keep this link private. Anyone with it can view the agreement.",
-          })),
+          ...message,
         });
       } catch {
         accepted = false;
@@ -2476,51 +2481,67 @@ export function createApp(options: AppOptions) {
     const attempt = { rev, at: now().toISOString() };
     if (!await docs.reserveReminder(docId, attempt)) return "too_soon" as const;
     const mailed = await mailLink(docId, rev, state.change?.note, targets, undefined, attempt);
-    return { who: targets.map((one) => one.name), mailed };
+    return { who: targets.map(s => s.name), recipients: targets.map(s => s.email), mailed };
   }
 
   const closedToSigning = (doc: Doc, state: DocState) => state.status === "signed" || state.status === "withdrawn" || isExpired(doc, now());
 
   /** Turns YesDoc's own reminders on for one agreement, or off with 0. */
-  async function setReminders(docId: string, every: number) {
-    const { doc, state } = await service.doc(docId);
+  async function setReminders(docId: string, every: number, revision = 1) {
     if (!every) return void await docs.setReminders(docId);
+    const { doc, state } = await service.doc(docId);
     if (closedToSigning(doc, state)) return "closed" as const;
-    const { mailedAt, acceptedAt } = await docs.delivery(docId) ?? {};
-    const reminders = { every, left: REMIND_TIMES, dueAt: nextDue(now(), every, mailedAt ?? acceptedAt), after: state.signed?.n ?? 0 };
+    if (state.rev !== revision) return "changed" as const;
+    const delivery = await docs.delivery(docId);
+    const kept = currentReminders(await docs.reminders(docId), doc, state, delivery);
+    const waiting = stillToSign(doc.signers, state.version);
+    const contacts = { who: waiting.map(s => s.name), recipients: waiting.map(s => s.email) };
+    if (kept?.every === every) return { ...kept, ...contacts };
+    const last = delivery?.rev === state.rev ? delivery.mailedAt ?? delivery.acceptedAt : undefined;
+    const reminders = {
+      every, left: kept?.left ?? REMIND_TIMES, dueAt: nextDue(now(), every, last), after: state.signed?.n ?? 0,
+      audience: reminderAudience(docId, doc), generation: randomBytes(12).toString("hex"),
+    };
     await docs.setReminders(docId, reminders);
-    return { ...reminders, who: readyToSign(doc.signers, state.version).map((one) => one.name) };
+    return { ...reminders, ...contacts };
   }
 
   /** What is still owed on the signed agreement, by its own calendar. */
   async function owedOn(docId: string) {
-    const state = await service.state(docId);
+    const { doc, state } = await service.doc(docId);
     const terms = await service.signedTerms(state);
     if (!terms) return undefined;
     const { frozen, due } = terms, today = due?.term?.today ?? dayIn(now(), frozen.timeZone ?? service.timeZone);
-    return { frozen, today, ...owedNow(state, terms, today) };
+    const audience = reminderAudience(docId, frozen);
+    return { frozen, today, audience, pending: audience !== reminderAudience(docId, doc), revision: state.rev,
+      head: state.head.hash, ...owedNow(state, terms, today) };
   }
 
   /** Where an agreement's payment reminders stand, for its sender. */
   async function payReminding(docId: string, row?: PayReminders) {
-    if (!row) return { on: false as const };
     const read = await owedOn(docId);
     if (!read || allPaid(read)) return { on: false as const };
+    if (read.pending) return { on: false as const, paused: true as const, enabled: row?.audience === read.audience };
+    if (row?.audience !== read.audience) return { on: false as const };
     return { on: true as const, ...payTiming(read.owed, row, read.today) };
   }
 
   /** Turns payment reminders on or off for one signed agreement. Without `save`, says what turning them on would do. */
-  async function setPayReminders(docId: string, on: boolean, save = true) {
+  async function setPayReminders(docId: string, on: boolean, save = true, revision = 1) {
     if (!on) return void await docs.payReminders.set(docId);
     const read = await owedOn(docId);
     if (!read) return "unsigned" as const;
     if (allPaid(read)) return "paid" as const;
-    const kept = await docs.payReminders.get(docId);
-    const row = kept ?? { dueAt: nextPayRun(now()), sent: {} };
+    if (read.pending) return "pending" as const;
+    if (save && read.revision !== revision) return "changed" as const;
+    const prior = await docs.payReminders.get(docId);
+    const kept = prior?.audience === read.audience ? prior : undefined;
+    const row = kept ?? { dueAt: nextPayRun(now()), sent: {}, audience: read.audience, generation: randomBytes(12).toString("hex") };
     if (save && !kept) await docs.payReminders.set(docId, row);
     return {
       status: { on: !!kept || save, ...payTiming(read.owed, row, read.today) },
-      who: read.frozen.signers.map((one) => one.name), title: read.frozen.title,
+      revision: read.revision, who: read.frozen.signers.map((one) => one.name),
+      recipients: read.frozen.signers.map(s => s.email), title: read.frozen.title,
       overdue: read.owed.filter((one) => one.days !== undefined && one.days < 0).map((one) => ({ text: one.text, cents: one.cents, date: one.date! })), currency: read.frozen.currency,
     };
   }
@@ -2533,13 +2554,15 @@ export function createApp(options: AppOptions) {
       await Promise.all(due.map(async ({ docId, row }) => {
         try {
           const read = await owedOn(docId);
-          if (!read || allPaid(read)) return void await docs.payReminders.settle(docId, row);
+          if (!read || allPaid(read) || row.audience !== read.audience) return void await docs.payReminders.settle(docId, row);
+          if (read.pending) return; // no links to a pending replacement, no stages consumed
           const round = payRound(read.owed, row.sent);
           // A payment going through right now is not chased. It is read again tomorrow.
           const mail: typeof round.mail = [];
           for (const one of round.mail) if (!await payments?.blocked(docId, one.key)) mail.push(one);
           if (mail.length < round.mail.length) return;
-          const next: PayReminders = { dueAt: tomorrow, sent: round.sent, ...(row.failed && !mail.length ? { failed: true } : {}) };
+          const next: PayReminders = { ...row, dueAt: tomorrow, sent: round.sent };
+          if (mail.length) delete next.failed;
           // Written before the mail goes: a run cut short may lose one email, but never sends one twice.
           if (!await docs.payReminders.settle(docId, row, next) || !mail.length) return;
           // One email may cover an overdue deposit and a future balance.
@@ -2548,10 +2571,24 @@ export function createApp(options: AppOptions) {
           const overdue = mail.filter((one) => one.days! < 0);
           const total = money((overdue.length ? overdue : mail).reduce((sum, one) => sum + one.cents, 0), frozen.currency);
           const lines = mail.map((one) => `${one.text}: ${money(one.cents, frozen.currency)}, ${one.days! < 0 ? "was due" : "due"} ${dayOf(`${one.date}T00:00:00Z`)}.`);
-          const sent = await signedNotice(docId, frozen.n, `${overdue.length ? "Payment overdue" : "Payment reminder"}, ${total}`, [
+          // This signed audience must still match both the draft and the
+          // outstanding balance when the letter is ready, for each recipient.
+          let attempted = false;
+          const sent = await mailBill(frozen, docId, `${overdue.length ? "Payment overdue" : "Payment reminder"}, ${total}`, [
             `sent a payment reminder for "${frozen.title}".`, ...lines, `Already paid? Let ${frozen.from.name} know.`,
-          ]);
-          if (!sent) await docs.payReminders.settle(docId, next, { ...next, failed: true });
+          ], undefined, {
+            key: hashOf(JSON.stringify(["payment-reminder", docId, read.audience, round.sent])),
+            current: async () => {
+              const plan = await docs.payReminders.get(docId);
+              if (plan?.generation !== next.generation || plan?.dueAt !== next.dueAt) return false;
+              if ((await service.state(docId, { fresh: true })).head.hash !== read.head) return false;
+              attempted = true;
+              return true;
+            },
+          });
+          // A change before any handoff leaves tomorrow's run free to recompute.
+          // Once a provider may have accepted mail we never repeat that stage.
+          if (!sent) await docs.payReminders.settle(docId, next, attempted ? { ...next, failed: true } : row);
         } catch {
           log("yesdoc.pay_reminders.failed");
         }
@@ -2570,7 +2607,7 @@ export function createApp(options: AppOptions) {
       await Promise.all(due.map(async ({ docId, reminders }) => {
         try {
           const { doc, state } = await service.doc(docId);
-          if (closedToSigning(doc, state) || (state.signed?.n ?? 0) !== reminders.after) return await docs.settleReminders(docId, reminders);
+          if (closedToSigning(doc, state) || !currentReminders(reminders, doc, state)) return await docs.settleReminders(docId, reminders);
           const delivery = await docs.delivery(docId);
           const last = delivery?.mailedAt ?? delivery?.acceptedAt;
           const next = last && dueAfter(new Date(last), reminders.every);
@@ -2580,7 +2617,9 @@ export function createApp(options: AppOptions) {
             !pendingSignerAsk(state, one.id) && !(delivery?.rev === state.rev && delivery.failed.includes(one.id)));
           const attempt = { rev: state.rev, at: now().toISOString(), scheduled: reminders };
           if (!targets.length || !await docs.reserveReminder(docId, attempt)) return;
-          if (!await mailLink(docId, state.rev, state.change?.note, targets, undefined, attempt)) return;
+          // Count the round even when only one provider acknowledgement is
+          // missing. Otherwise the successful recipients can get a sixth email.
+          await mailLink(docId, state.rev, state.change?.note, targets, undefined, attempt);
           const left = reminders.left - 1;
           await docs.settleReminders(docId, reminders, left ? { ...reminders, left, dueAt: dueAfter(at, reminders.every) } : undefined);
         } catch {
@@ -2876,7 +2915,7 @@ export function createApp(options: AppOptions) {
       status: state.status,
       revision: state.rev,
       ...(business ? { scheduling: state.scheduling ?? [] } : {}),
-      ...(business && options.links && !closedToSigning(doc, state) ? { reminders: remindersSaid(await docs.reminders(docId)) } : {}),
+      ...(business && options.links && !closedToSigning(doc, state) ? { reminders: remindersSaid(currentReminders(await docs.reminders(docId), doc, state, await docs.delivery(docId))) } : {}),
       ...(business && options.links && state.signed ? { paymentReminders: await payReminding(docId, await docs.payReminders.get(docId)) } : {}),
       document: business ? doc : { ...shared, signers: doc.signers.map(maskSigner) },
       asItStarts: await (async () => {
@@ -4491,7 +4530,7 @@ export function createApp(options: AppOptions) {
         lines,
         check,
         mails: Boolean(options.links),
-        reminders: options.links ? await docs.reminders(docId) : undefined,
+        reminders: options.links ? currentReminders(await docs.reminders(docId), draft, state, delivery) : undefined,
         payReminders: options.links && frozen && !allPaid(owedNow(state, { frozen, due }, today())) ? await payReminding(docId, await docs.payReminders.get(docId)) : undefined,
         asks: asksView.businessAsks({
           canBuild: Boolean(options.assistant || connectorOn),
@@ -5807,15 +5846,20 @@ export function createApp(options: AppOptions) {
       if ((m = at(`/business/d/(${DOC_ID})/invoice`)) && method === "POST") return billStep(ctx, m[1]!, "invoice");
       if ((m = at(`/business/d/(${DOC_ID})/invoice/(\\d{1,6})/(paid|void)`)) && method === "POST") return billStep(ctx, m[1]!, m[3] as "paid" | "void", Number(m[2]));
       if ((m = at(`/business/d/(${DOC_ID})/reminders`)) && method === "POST") {
-        const every = Number((await form(ctx)).get("every"));
+        const fields = await form(ctx);
+        const every = Number(fields.get("every") ?? NaN);
         if (!options.links || every !== 0 && !remindersFit(every)) throw new HttpError(400, `Choose ${REMIND_DAYS.least} to ${REMIND_DAYS.most} days.`);
-        if (await setReminders(m[1]!, every) === "closed") throw new HttpError(409, "This agreement is no longer waiting for a signature.");
+        const set = await setReminders(m[1]!, every, Number(fields.get("rev") ?? 1));
+        if (set === "changed") throw new HttpError(409, "The agreement changed. Check the recipients again before turning reminders on.");
+        if (set === "closed") throw new HttpError(409, "This agreement is no longer waiting for a signature.");
         return redirect(ctx, `/business/d/${m[1]}?did=reminders-${every ? "on" : "off"}#delivery`);
       }
       if ((m = at(`/business/d/(${DOC_ID})/payment-reminders`)) && method === "POST") {
-        const on = (await form(ctx)).get("on") === "1";
-        if (!options.links) throw new HttpError(400, "This install can't email reminders.");
-        const set = await setPayReminders(m[1]!, on);
+        const fields = await form(ctx);
+        if (!options.links || !["0", "1"].includes(fields.get("on") ?? "")) throw new HttpError(400, "Choose whether to send payment reminders.");
+        const on = fields.get("on") === "1";
+        const set = await setPayReminders(m[1]!, on, true, Number(fields.get("rev") ?? 1));
+        if (set === "pending" || set === "changed") throw new HttpError(409, "The recipients may have changed. Review the signed agreement before turning reminders on.");
         if (set === "unsigned" || set === "paid") throw new HttpError(409, set === "paid" ? "Nothing is left to pay on this agreement." : "This agreement isn't signed yet.");
         return redirect(ctx, `/business/d/${m[1]}?did=pay-reminders-${on ? "on" : "off"}#payment-reminders`);
       }
