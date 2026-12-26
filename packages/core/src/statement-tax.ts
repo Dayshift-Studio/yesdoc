@@ -6,7 +6,7 @@ type Entry = { amountCents: number; taxCents?: number; kind?: string };
 
 /** Round cumulative shares once, including the final cent. All inputs are
  * safe whole cents but their product can exceed JS's exact integer range. */
-function share(amount: number, total: number, tax: number): number {
+export function share(amount: number, total: number, tax: number): number {
   return Number((BigInt(amount) * BigInt(tax) * 2n + BigInt(total)) / (2n * BigInt(total)));
 }
 

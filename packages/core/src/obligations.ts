@@ -16,6 +16,7 @@ import { dueSteps, receivedOnSteps, type DueStep } from "./payment-schedule.ts";
 import { settleTerm, type Answers, type Doc } from "@yesdoc/schema";
 
 import { money } from "./model.ts";
+import { share as taxShare } from "./statement-tax.ts";
 
 /** How money came. "trust" is money held in trust for the agreement (a
  * brokerage's or a lawyer's trust account): it satisfies the step, but it
@@ -180,8 +181,9 @@ export function obligations(
   type Row = { step: DueStep; payments: StepPayment[]; paidCents: number; heldCents: number; refundedCents: number; left: number; over: boolean };
   const rows = new Map<string, Row>();
   const schedules = new Map(parts.flatMap((part) => part.kind === "schedule" ? [[part.id, dueSteps(part, doc, o.totalCents, answers, history, o.signedOn, running?.through, o.payments ?? [])] as const] : []));
-  let agreedCents = o.totalCents;
-  let agreedTaxCents = o.taxCents;
+  let originalCents = o.totalCents;
+  let renewalCents = 0;
+  let renewalTaxCents = 0;
   for (const step of [...schedules.values()].flat()) {
     if (step.cents === undefined) continue;
     const payments = on(step.id);
@@ -199,14 +201,25 @@ export function obligations(
     const left = step.cents - covered - applied;
     const over = step.stopped === true || (!step.repeats && !!running?.stopsAfter && !!step.date && step.date > running.stopsAfter && left > 0);
     rows.set(step.id, { step, payments, paidCents, heldCents, refundedCents, left: over ? 0 : left, over });
-    const moved = step.repeats ? (step.stopped ? 0 : step.cents) - step.signedCents! : over ? -left : 0;
-    agreedCents += moved;
-    // A month carries its own tax. Any other amount carries the signed total's share.
-    if (moved && agreedTaxCents !== undefined)
-      agreedTaxCents += step.repeats && Math.abs(moved) === step.cents ? Math.sign(moved) * step.taxCents! : o.totalCents ? Math.round((moved * o.taxCents!) / o.totalCents) : 0;
+    if (step.signedCents !== undefined) {
+      originalCents += (step.stopped ? 0 : step.cents) - step.signedCents;
+    } else if (step.renewalTaxCents !== undefined) {
+      if (!step.stopped) {
+        renewalCents += step.cents;
+        renewalTaxCents += step.renewalTaxCents;
+      }
+    } else if (over) originalCents -= left;
   }
-  agreedCents = Math.max(0, agreedCents);
-  if (agreedTaxCents !== undefined) agreedTaxCents = Math.min(agreedCents, Math.max(0, agreedTaxCents));
+  // Receipts share the tax rounded once on the signed price. Round the
+  // retained share once too, even for a term cut short partway through
+  // an advance. Each extra month brings its own tax on top.
+  const agreedCents = Math.max(0, originalCents + renewalCents);
+  let agreedTaxCents = o.taxCents;
+  if (agreedTaxCents !== undefined) {
+    if (originalCents !== o.totalCents && o.totalCents > 0)
+      agreedTaxCents = taxShare(Math.max(0, originalCents), o.totalCents, agreedTaxCents);
+    agreedTaxCents = Math.min(agreedCents, Math.max(0, agreedTaxCents + renewalTaxCents));
+  }
   // Allocate any credit even when the customer paid the last step first.
   let collectible = priced ? Math.max(0, agreedCents - coveredCents) : Infinity;
   const steps: Obligation[] = [];
