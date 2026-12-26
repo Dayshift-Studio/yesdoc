@@ -151,8 +151,25 @@ def deployment(tmp, backend):
     command = [backend, "--interface", HOST, "--port", str(port), "--site-proxy-port",
                str(proxy), "--disable-beacon", "--control-plane-url", local, *identity,
                "--local-storage", str(tmp / "files"), str(tmp / "db.sqlite3")]
+    # The backend also starts a Node worker. Give this rehearsal its own
+    # process group so shutdown cannot leave a worker behind or stop a
+    # second local deployment running in the same terminal.
+    private_group = os.name == "posix"
     process = subprocess.Popen(command, cwd=tmp, env=env, stdin=subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               start_new_session=private_group)
+
+    def stop(force=False):
+        if private_group:
+            try:
+                os.killpg(process.pid, signal.SIGKILL if force else signal.SIGTERM)
+            except ProcessLookupError:
+                pass  # The server and its workers have already exited.
+        elif force:
+            process.kill()
+        else:
+            process.terminate()
+
     try:
         deadline = time.monotonic() + 30
         while not ready(port, instance):
@@ -169,11 +186,11 @@ def deployment(tmp, backend):
 
         yield cli, dict(env, CONVEX_URL=local, YESDOC_STORE_KEY=secrets.token_hex(32))
     finally:
-        process.terminate()
+        stop()
         try:
             process.wait(timeout=10)
         except subprocess.TimeoutExpired:
-            process.kill()
+            stop(force=True)
             process.wait()
 
 
