@@ -2919,8 +2919,15 @@ export function createApp(options: AppOptions) {
     // Copy recipients are delivery instructions for the sender. A shared
     // link or reader assistant only needs the masked signing contacts.
     const { cc: _cc, ...shared } = doc;
+    // Preserve the stored lifecycle status. A deadline can pass without a write.
+    const expired = !state.withdrawn && state.status !== "signed" && isExpired(doc, now());
+    const description = state.withdrawn ? "The sender withdrew this agreement. It cannot be signed."
+      : expired ? "This offer expired. A fresh deadline is needed before signing."
+      : state.status === "signed" ? "This agreement is signed. Read the signed version at `page`."
+      : "An agreement the reader can answer and sign at `page`.";
     const body = {
-      about: "A YesDoc document: an agreement the reader can answer and sign at `page`. `document` follows the YesDoc schema (@yesdoc/schema). Totals are worked out by the server. Only the person can accept and sign the version they review.",
+      about: description + " `document` follows the YesDoc schema (@yesdoc/schema). Totals are worked out by the server. Only the person can accept and sign the version they review.",
+      ...(expired ? { expired: true } : {}),
       page: linkOf(docId),
       status: state.status,
       revision: state.rev,

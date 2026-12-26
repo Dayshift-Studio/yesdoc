@@ -29,7 +29,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import type { DatabaseSync } from "node:sqlite";
 
 import { retainerSnapshot } from "./retainer.ts";
-import { dayIn, zoneSays, termReviews, money, actAs, actor, answersOf, sayWhere, changes, consent, freezeDoc, maskEmail, maskSigner, nextSays, PickError, previewDoc, stillToSign, YesdocError, type Answers, type BrandLook, type Doc, type DocState, type FrozenDoc, type Problem, type SigningService } from "@yesdoc/core";
+import { dayIn, zoneSays, termReviews, money, actAs, actor, answersOf, isExpired, sayWhere, changes, consent, freezeDoc, maskEmail, maskSigner, nextSays, PickError, previewDoc, stillToSign, YesdocError, type Answers, type BrandLook, type Doc, type DocState, type FrozenDoc, type Problem, type SigningService } from "@yesdoc/core";
 import { aimedAtAssistant, room, unhide } from "@yesdoc/schema";
 
 export { aimedAtAssistant };
@@ -560,7 +560,8 @@ export function createReaderNotes(options: ReaderNotesOptions) {
   async function tried(docId: string, answers: Answers = {}, side: "reader" | "sender" = "reader", key?: string, review?: { doc: Doc; state: DocState; frozen?: FrozenDoc }): Promise<AgreementView> {
     const { doc, state } = review ?? await service.doc(docId);
     const signed = state.status === "signed" && state.signed && !state.change ? state.signed : undefined;
-    const over = signed ?? state.withdrawn;
+    const expired = !signed && !state.withdrawn && isExpired(doc, now());
+    const over = signed || state.withdrawn || expired;
     // A newer draft, or even a partially signed change, has no completed PDF.
     // Pin the download to the signed event so an old chat keeps the same file.
     const completed = state.signed && {
@@ -635,7 +636,10 @@ export function createReaderNotes(options: ReaderNotesOptions) {
         pdfjs: `${publicUrl}/static/pdfjs/pdf.min.mjs`, worker: `${publicUrl}/static/pdfjs/pdf.worker.min.mjs`,
       } } : {}),
       ...(state.change && completed ? { previousPdf: completed } : {}),
-      ...(state.withdrawn ? { withdrawn: true as const, closed: "This agreement was withdrawn. Nobody can sign it." } : {}),
+      ...(expired ? { closedState: "Expired", closed: side === "sender"
+        ? "This offer has expired. Update the deadline before sending it again."
+        : "This offer has expired. Ask the sender for a new copy." } : {}),
+      ...(state.withdrawn ? { closedState: "Withdrawn", closed: "This agreement was withdrawn. Nobody can sign it." } : {}),
       ...(signed && completed ? { pdfUrl: completed.url, closed: `This agreement is signed.${next ? ` Next: ${next}` : ""}` } : {}),
     });
   }

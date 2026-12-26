@@ -249,10 +249,10 @@ test("a hosted agreement reports its first complete layout, including the signin
   assert.deepEqual(await c.page.evaluate(() => (window as any).heights), [full]);
 });
 
-async function reviewWithChoice(t: TestContext) {
+async function reviewWithChoice(t: TestContext, expiresAt?: string) {
   const kit = await setup(t, "page");
   const proposal = await kit.call("propose_document", { document: {
-    yesdoc: 1, title: "Original shoot", date: "2026-12-13", from: { name: "Studio" }, to: { name: "Sam" }, currency: "CAD",
+    yesdoc: 1, title: "Original shoot", expiresAt, date: "2026-12-13", from: { name: "Studio" }, to: { name: "Sam" }, currency: "CAD",
     signers: [{ id: "sam", name: "Sam", email: "sam@example.test" }],
     parts: [{ kind: "lines", id: "work", items: [
       { id: "day", text: "Photography", qty: 1, unitCents: 420000 },
@@ -363,6 +363,42 @@ test("a withdrawn agreement retires a pending request in chat", async t => {
   assert.equal(await c.app.locator(".letter-state").textContent(), "Withdrawn");
   assert.equal(await c.app.locator("button").count(), 0);
   assert.deepEqual(c.calls, ["ask_sender", "read_agreement"]);
+});
+
+test("the signing deadline closes an open review on the next refresh and still permits reading", async t => {
+  const c = await reviewWithChoice(t, new Date(Date.now() + 3600_000).toISOString());
+  if (!c) return;
+  await c.button("Continue to sign").waitFor();
+  c.kit.later(2);
+  await c.album.check();
+  await c.page.waitForFunction(() => (window as any).lastReply === "try_answers");
+  await c.page.evaluate(() => (window as any).deliver());
+  assert.equal(await c.app.locator(".letter-state").textContent(), "Expired");
+  assert.equal(await c.button(/sign|suggest/i).count(), 0);
+  assert.equal(await c.album.isDisabled(), true);
+  assert.ok(await c.button("Open agreement").isEnabled());
+  const read = await c.kit.call("read_agreement", { link: "/d/" + c.id });
+  assert.equal(read.structuredContent.agreement.expired, true);
+  assert.match(read.structuredContent.agreement.about, /expired/i);
+  const sender = await c.kit.call("get_document", { documentId: c.id });
+  assert.equal(sender.structuredContent.expired, true);
+  assert.match(sender.structuredContent.view.closed, /expired/i);
+  assert.equal((await c.kit.service.state(c.id)).status, "open");
+});
+
+test("a fresh reader of an expired offer has no signing controls or pass", async t => {
+  const kit = await setup(t);
+  const { documentId } = (await kit.send("Photo session")).structuredContent;
+  const original = await kit.service.doc(documentId);
+  await kit.service.revise(documentId, { ...original.doc, expiresAt: new Date(Date.now() + 3600_000).toISOString() }, "Closes today");
+  kit.later(2);
+  const link = "/d/" + documentId;
+  for (const name of ["read_agreement", "try_answers"]) {
+    const result = await kit.call(name, { link, perspective: "reader" });
+    assert.match(result.structuredContent.view.closed ?? "", /expired/i);
+    assert.equal(result._meta?.["yesdoc/pass"], undefined);
+    assert.equal(result.structuredContent.view.sign, undefined);
+  }
 });
 
 test("the reader and the sender both keep their layout until their change is confirmed", async t => {

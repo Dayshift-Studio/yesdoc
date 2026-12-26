@@ -191,11 +191,12 @@ export const REQUEST_SCRIPT = String.raw`
         // A text reply can precede the actual revision. Keep the remaining
         // checks, without rebuilding unchanged controls under the reader.
         else if (auto && badge.textContent === "Answered") return;
-        badge.textContent = latest.closed ? "Signed" : updated ? "Revision " + latest.review.revision : "Answered";
-        feedback.replaceChildren(el("p","confirmed", latest.closed ? "Agreement signed" : updated ?
+        badge.textContent = latest.closedState || (latest.closed ? "Signed" : updated ? "Revision " + latest.review.revision : "Answered");
+        if (latest.closedState) feedback.replaceChildren();
+        else feedback.replaceChildren(el("p","confirmed", latest.closed ? "Agreement signed" : updated ?
           data.from + " updated the agreement." : "Reply from " + data.from));
         if (reply) feedback.append(el("p","reply",reply));
-        status.textContent = latest.closed ? "Your copy is ready." : updated ?
+        status.textContent = latest.closedState ? latest.closed : latest.closed ? "Your copy is ready." : updated ?
           (ask.answer === "waiting" ? "Your request is still open." : "Review the latest terms before signing.") : "The agreement is unchanged.";
         controls.replaceChildren();
         if (!done) button("Check for updates",function () { check(false); });
