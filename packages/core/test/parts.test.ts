@@ -167,7 +167,7 @@ function checkPrintArea(pdf: Uint8Array) {
 
 test("printed quantities and headings never cover descriptions, and long references survive wrapping", async () => {
   const reference = "https://files.example.test/" + "asset-release-".repeat(10) + "final.pdf";
-  const { frozen, fingerprint } = freezeDoc({ ...listing, parts: [
+  const { frozen, fingerprint } = freezeDoc({ ...listing, currency: "USD", parts: [
     { kind: "lines", id: "scope", title: "On-site production, creative editing and transfer of all final files for the studio and its partners", items: [
       { id: "report", text: "Production reporting and publishing with two rounds of revisions", qty: 6, unit: "month", unitCents: 85000 },
       { id: "edit", text: "Audio restoration, transcription and final editing for distribution", qty: 12, unit: "studio sessions", unitCents: 9000 },
@@ -178,6 +178,7 @@ test("printed quantities and headings never cover descriptions, and long referen
   assert.ok(printed.replace(/\s/g, "").includes(reference));
   assert.match(printed, /6\s+months/);
   assert.match(printed, /\$1,080\.00/);
+  assert.match(printed, /Total\s+\$[\d,]+\.\d\d USD\b/);
   assert.ok(frozen.parts[0]?.kind === "lines");
   assert.equal(frozen.parts[0].lines[0]!.unit, "month");
 });
@@ -196,6 +197,18 @@ test("a multi-page table keeps long labels, prices and page numbers in the print
   assert.match(printed, /\$215\.00/);
 });
 
+test("the invoice labels the amount due with its currency exactly once", async () => {
+  for (const currency of ["CAD", "USD", "AUD"]) {
+    const invoice = await drawStatement({
+      kind: "invoice", i: 1, title: "Studio rental", version: { n: 1, signedAt: "2026-12-01T12:15:00Z", fingerprint: "a".repeat(64) },
+      from: listing.from, to: listing.to, currency, at: "2026-12-01T13:00:00Z", amountCents: 15050,
+      invoicedCents: 15050, paidCents: 0, logHead: "b".repeat(64), logLength: 5, sealedBy: "Example Studio",
+    });
+    const printed = checkPrintArea(await invoice.save());
+    assert.equal(printed.split("\n").find(line => line.startsWith("Amount due"))?.replace(/\s+/g, " ").trim(), `Amount due $150.50 ${currency}`);
+  }
+});
+
 test("a receipt fits a long bank reference and keeps its page number", async () => {
   const reference = "AB12CD34".repeat(14);
   const sheet = await drawStatement({
@@ -208,6 +221,7 @@ test("a receipt fits a long bank reference and keeps its page number", async () 
   const printed = checkPrintArea(await sheet.save());
   assert.ok(printed.replace(/\s/g, "").includes(reference));
   assert.match(printed, /page 1 of 1/);
+  assert.match(printed, /Payment received\s+\$50\.00 CAD\b/);
 });
 
 test("every kind of part is drawn on the PDF", async () => {

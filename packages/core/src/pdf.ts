@@ -6,7 +6,7 @@ import fontkit from "@pdf-lib/fontkit";
 import { LineCapStyle, PDFDocument, type ColorTypes, type PDFFont, type PDFPage, type RGB, rgb } from "pdf-lib";
 
 import { sameSignerName } from "./codes.ts";
-import { money } from "./model.ts";
+import { amountWithCurrency, money } from "./model.ts";
 import type { FrozenDoc } from "./parts.ts";
 import { rateSays, refundSays, unitWord, type Party } from "@yesdoc/schema";
 import type { PdfLook } from "./brand.ts";
@@ -331,8 +331,9 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string,
   const amountWidth = (cents: number) => Math.ceil(pen.regular.widthOfTextAtSize(cash(cents), 10));
   const sum = (label: string, cents: number, bold = false) => {
     const font = bold ? pen.serif : pen.regular, size = bold ? 12 : 10;
-    const width = Math.max(86, Math.ceil(font.widthOfTextAtSize(cash(cents), size)));
-    tableRow(pen, label, [{ text: cash(cents), width }], { font, size, rightLabel: true, gap: 2 });
+    const value = bold ? amountWithCurrency(cents, frozen.currency) : cash(cents);
+    const width = Math.max(86, Math.ceil(font.widthOfTextAtSize(value, size)));
+    tableRow(pen, label, [{ text: value, width }], { font, size, rightLabel: true, gap: 2 });
   };
   const label = (value: string) => text(pen, value, { size: 8, bold: true, color: SOFT });
   /** An answer, set in from a green rule as on the page. The rule is left off if the answer runs over a page. */
@@ -797,10 +798,10 @@ export async function drawStatement(facts: StatementFacts): Promise<PDFDocument>
     if (registration) text(pen, `${label} registration no. ${registration}`, { size: 9, color: SOFT, gap: 4 });
   }
   if (facts.kind === "invoice") {
-    row("Amount due", cash(facts.amountCents), true);
+    row("Amount due", amountWithCurrency(facts.amountCents, facts.currency), true);
     if (facts.due) row("Due", facts.due);
   } else {
-    row(facts.step?.heldBy ? `Held in trust by ${facts.step.heldBy}` : "Payment received", cash(facts.amountCents), true);
+    row(facts.step?.heldBy ? `Held in trust by ${facts.step.heldBy}` : "Payment received", amountWithCurrency(facts.amountCents, facts.currency), true);
     if (facts.step) {
       row("Paid on", facts.step.paidOn);
       if (facts.step.method) row("How", facts.step.method);

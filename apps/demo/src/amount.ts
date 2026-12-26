@@ -1,9 +1,6 @@
-import { billingLimits, money, type DocState } from "@yesdoc/core";
+import { billingLimits, type DocState } from "@yesdoc/core";
 
-/** A standalone amount must distinguish Canadian and US dollars. */
-export function amountWithCurrency(cents: number, currency: string): string {
-  return money(cents, currency) + (currency === "CAD" || currency === "USD" ? " " + currency : "");
-}
+export { amountWithCurrency } from "@yesdoc/core";
 
 /** Issued invoices keep their face value. Only the part still covered by
  * the current signed price is collectible, across all of them together. */
