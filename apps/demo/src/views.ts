@@ -2278,7 +2278,8 @@ export function livePage(options: {
         : ""
     }
     ${notice("info", options.info)}${notice("error", options.error)}
-    <form method="get" action="${draft?.action ?? `/d/${state.docId}`}" id="picks" data-live>
+    <form method="post" action="${draft?.action ?? `/d/${state.docId}`}" id="picks" data-live
+      data-review="${state.version?.n ?? 0}-${options.paused ? "paused" : options.expired ? "expired" : "open"}">
       <input type="hidden" name="picked" value="1">
       <input type="hidden" name="rev" value="${state.rev}">
       ${options.asSigner ? html`<input type="hidden" name="as" value="${options.asSigner}">` : ""}

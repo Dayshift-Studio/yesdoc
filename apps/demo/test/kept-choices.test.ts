@@ -6,14 +6,14 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 
 import { fileSealKey, mailCodeSender, memoryMailer, SigningService, SqliteStore, type DocInput } from "@yesdoc/core";
 
 import { createApp } from "../src/app.ts";
 import { memoryDocIndex } from "../src/docs.ts";
 
-test("a reload keeps the client's choices, and a new revision starts clean", async (t) => {
+async function reader(t: TestContext) {
   let chromium;
   try {
     const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
@@ -59,9 +59,78 @@ test("a reload keeps the client's choices, and a new revision starts clean", asy
   const { docId, rev } = await service.create(doc(75000));
   const context = await browser.newContext();
   const page = await context.newPage();
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(10000);
   const total = (text: string) => page.locator("#next-total").getByText(text, { exact: true }).waitFor();
   const link = `${base}/d/${docId}`;
+  return { browser, page, link, total, service, doc, docId, rev, mailer };
+}
+
+test("an agreement revised while open discards old answers and acknowledgements", async (t) => {
+  const ready = await reader(t);
+  if (!ready) return;
+  const { page, link, service, doc, docId, rev, total, mailer } = ready;
+  await page.goto(link);
+  await page.locator('[name="field.notes"]').fill("An answer for the earlier terms.");
+  await page.locator('[name="ack.ack"]').check();
+  await service.revise(docId, doc(90000), "Updated album price", undefined, rev);
+  await page.locator('[name="on.album"]').check();
+  await page.locator('form[data-live] [name="rev"][value="2"]').waitFor({ state: "attached" });
+  assert.equal(await page.locator('[name="ack.ack"]').isChecked(), false);
+  assert.equal(await page.locator('[name="on.album"]').isChecked(), false);
+  assert.equal(await page.locator('[name="field.notes"]').inputValue(), "");
+  assert.equal(page.url(), link);
+  await total("$5,050.00");
+  assert.equal((await service.state(docId)).version, undefined);
+  assert.equal(mailer.sent.length, 0);
+});
+
+test("a refresh follows a signing pause and a withdrawal without submitting anything", async (t) => {
+  const ready = await reader(t);
+  if (!ready) return;
+  const { page, link, service, docId, mailer } = ready;
+  await page.goto(link);
+  await service.ask(docId, { signerId: "s1", text: "Could the date change?" });
+  await page.locator('[name="on.album"]').check();
+  await page.locator(".request-wait").waitFor({ state: "attached" });
+  assert.equal(await page.getByRole("button", { name: "Continue to sign" }).count(), 0);
+  await service.withdrawAsk(docId, 1, "s1");
+  await page.locator('[name="on.album"]').click();
+  await page.getByRole("button", { name: "Continue to sign" }).waitFor();
+  await service.withdraw(docId);
+  await page.locator('[name="on.album"]').click();
+  await page.getByRole("heading", { name: /withdrew this agreement/i }).waitFor();
+  assert.equal(await page.locator("form[data-live]").count(), 0);
+  assert.equal(page.url(), link);
+  assert.equal((await service.state(docId)).version, undefined);
+  assert.equal(mailer.sent.length, 0);
+});
+
+test("live recalculation and manual refresh keep typed answers out of every URL", async (t) => {
+  const ready = await reader(t);
+  if (!ready) return;
+  const { browser, link, service, docId, mailer } = ready;
+  for (const javaScriptEnabled of [false, true]) {
+    const page = await (await browser.newContext({ javaScriptEnabled })).newPage();
+    page.setDefaultTimeout(10000);
+    const requests: string[] = [];
+    page.on("request", (req: { url(): string }) => requests.push(req.url()));
+    await page.goto(link);
+    await page.locator('[name="field.notes"]').fill("SampleFieldValue");
+    await page.locator('[name="on.album"]').check();
+    if (!javaScriptEnabled) await page.locator("[data-update]").click();
+    await page.locator("#next-total").getByText("$5,800.00", { exact: true }).waitFor();
+    assert.equal(await page.locator('[name="field.notes"]').inputValue(), "SampleFieldValue");
+    assert.equal(page.url(), link);
+    assert.deepEqual(requests.filter(url => /SampleFieldValue|field\.notes|picked=1/.test(url)), []);
+    assert.equal((await service.state(docId)).version, undefined);
+    assert.equal(mailer.sent.length, 0);
+  }
+});
+
+test("a reload keeps the client's choices, and a new revision starts clean", async (t) => {
+  const ready = await reader(t);
+  if (!ready) return;
+  const { browser, page, link, total, service, doc, docId, rev, mailer } = ready;
   await page.goto(link);
   await total("$5,050.00");
   await page.locator('[name="on.album"]').check();

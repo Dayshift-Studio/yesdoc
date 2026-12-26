@@ -2778,6 +2778,12 @@ test("an agreement built live beside the chat: small moves, a page that redraws,
   assert.equal(stale.isError, true);
   assert.match(stale.content[0].text, /revision 2/);
 
+  // A preview uses a POST body for form fields. It does not save or send.
+  const repriced = await post(`/live/${draftId}`, { picked: "1", rev: "2", "group.frame": "steel", framed: "1" });
+  assert.equal(repriced.status, 200);
+  assert.match(await repriced.text(), /\$12,500\.00/);
+  assert.equal((await tool("read_draft", { draftId })).structuredContent.triedOnThePage, undefined);
+
   // The person tries the steel frame on the page; the assistant reads it back, priced.
   assert.equal((await post(`/live/${draftId}/tried`, { picked: "1", "group.frame": "steel" })).status, 204);
   const read = await tool("read_draft", { draftId });

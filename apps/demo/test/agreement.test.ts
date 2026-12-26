@@ -437,7 +437,7 @@ test("on a phone, changes update the terms, a failed refresh can be retried, and
   await page.locator("#s-refunds").getByText("2027-05-13").waitFor();
   await page.locator("#s-term").getByText("2028-06-11").waitFor();
 
-  const refreshUrl = `**/d/${id}?*`;
+  const refreshUrl = `${base}/d/${id}`;
   await page.route(refreshUrl, (route: any) => route.abort());
   await date.fill("2027-07-14");
   await date.blur();
@@ -447,6 +447,7 @@ test("on a phone, changes update the terms, a failed refresh can be retried, and
   await page.unroute(refreshUrl);
   await retry.click();
   await page.locator("#s-refunds").getByText("2027-06-14").waitFor();
+  assert.equal(page.url(), refreshUrl);
   await page.locator("#s-term").getByText("2028-07-13").waitFor();
   await page.locator("#s-payments").getByText("2027-06-30").waitFor();
   await page.getByLabel("Where is it?", { exact: true }).fill("The Old Mill");

@@ -1597,6 +1597,7 @@ export function createApp(options: AppOptions) {
     return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify(waited ? { rev, waited } : { rev }), { "Cache-Control": "no-store" });
   }
   async function livePageOfDraft(ctx: Ctx, id: string) {
+    const q = ctx.req.method === "POST" ? await form(ctx) : ctx.url.searchParams;
     const draft = await draftOf(id);
     const signed = await signedFromDraft(draft);
     if (signed) {
@@ -1605,12 +1606,11 @@ export function createApp(options: AppOptions) {
         title: `${signed.title} is signed`,
         side: "signer",
         brand: await brandOf(draft.owner),
-        bare: ctx.url.searchParams.get("framed") === "1",
+        bare: q.get("framed") === "1",
         body: views.message(`${signed.title} is signed`, `This was the draft. The signed agreement is at the link in the email you were sent. If you sent it, sign in to open it.`, { href: `/business/build/${id}`, label: "Sign in to open it" }),
       });
     }
     const shape = draftShape(draft.input, { date: today(), id });
-    const q = ctx.url.searchParams;
     const answers = q.get("picked") === "1" ? answersFrom(shape.doc, q) : draft.answers;
     const payments = draft.revises && draft.owner === await docs.ownerOf(draft.revises.docId)
       ? (await service.state(draft.revises.docId)).stepPayments : [];
@@ -1860,9 +1860,9 @@ export function createApp(options: AppOptions) {
     });
   }
 
-  async function live(ctx: Ctx, docId: string, said: { error?: string; info?: string; answers?: Answers; pressed?: boolean; askError?: string } = {}, status = 200) {
+  async function live(ctx: Ctx, docId: string, said: { error?: string; info?: string; answers?: Answers; pressed?: boolean; askError?: string; preview?: URLSearchParams } = {}, status = 200) {
     const { doc, state } = await service.doc(docId);
-    const q = ctx.url.searchParams;
+    const q = said.preview ?? ctx.url.searchParams;
     if (state.status === "signed" && state.signed) {
       if (ctx.req.method === "GET" && !options.demo && !q.has("signed") && !ctx.account &&
           seenBy(ctx, state.rev).returning && now().getTime() - Date.parse(state.signed.at) >= 86_400_000)
@@ -1881,7 +1881,10 @@ export function createApp(options: AppOptions) {
         checkout, testPayments: !!payments, asks: (await askSection(ctx, doc, state, frozen, said.askError)).body,
       }) });
     }
-    const asked = said.answers ?? (q.get("picked") === "1" ? answersFrom(doc, q) : undefined);
+    // A price or clause can change while the reader types. Never apply
+    // choices or acknowledgements to a different version of the terms.
+    const sameTerms = q.get("rev") === String(state.rev) || (!said.preview && !q.has("rev"));
+    const asked = said.answers ?? (sameTerms && q.get("picked") === "1" ? answersFrom(doc, q) : undefined);
     // Answered and ready to sign: the same page, with the answers in ink and the signature under them.
     if (state.status === "frozen" && !asked && !q.has("edit") && !said.error && !said.askError && !q.has("asked")) return signStep(ctx, docId);
     // Once someone has signed, the answers are settled for everyone else.
@@ -5518,6 +5521,9 @@ export function createApp(options: AppOptions) {
 
     // Open to anyone holding the document's link.
     if ((m = at(`/d/(${DOC_ID})`)) && method === "GET") return live(ctx, m[1]!);
+    // Recalculate without putting typed field values in URLs, including
+    // manual refreshes when JavaScript is off or a request failed.
+    if ((m = at(`/d/(${DOC_ID})`)) && method === "POST") return live(ctx, m[1]!, { preview: await form(ctx) });
     if ((m = at(`/d/(${DOC_ID})/doc\\.json`)) && method === "GET") return asData(ctx, m[1]!);
     if ((m = at(`/d/(${DOC_ID})/record(\\.json)?`)) && method === "GET") return recordStep(ctx, m[1]!, Boolean(m[2]));
     if ((m = at(`/d/(${DOC_ID})/plain-read\\.json`)) && method === "GET") return plainReadJson(ctx, (await service.doc(m[1]!)).doc);
@@ -5591,7 +5597,7 @@ export function createApp(options: AppOptions) {
     if (path === "/show" && method === "GET") return openScreen(ctx);
     if ((m = at(`/show/(${TOKEN})(\\.json)?`)) && method === "GET") return showScreen(ctx, m[1]!, Boolean(m[2]));
     if ((m = at(`/show/(${TOKEN})/heard`)) && method === "POST") return screenHeard(ctx, m[1]!);
-    if ((m = at(`/live/(${DOC_ID})`)) && method === "GET") return livePageOfDraft(ctx, m[1]!);
+    if ((m = at(`/live/(${DOC_ID})`)) && (method === "GET" || method === "POST")) return livePageOfDraft(ctx, m[1]!);
     if ((m = at(`/live/(${DOC_ID})/rev`)) && method === "GET") return draftRev(ctx, m[1]!);
     // A finished draft is sent from the page it was built on: proposing here does what the assistant's
     // propose_document would, then the proposal page sends it (asking for a code first if needed).
