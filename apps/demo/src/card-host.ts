@@ -30,6 +30,15 @@ export const HOST_SCRIPT = String.raw`
     if (Array.isArray(ctx.availableDisplayModes)) host.modes = ctx.availableDisplayModes;
     display(ctx.displayMode);
   }
+  // Native chat can choose a different theme from the device, even when
+  // there is no MCP host-context message. Leave the current card mounted.
+  function nativeTheme(event) {
+    var globals = event && event.detail && event.detail.globals;
+    var theme = globals ? globals.theme : window.openai && window.openai.theme;
+    if (theme) context({ theme: theme });
+  }
+  nativeTheme();
+  window.addEventListener("openai:set_globals", nativeTheme);
   function display(mode) {
     if (typeof mode !== "string") return;
     var was = host.mode;

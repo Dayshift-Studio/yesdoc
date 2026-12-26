@@ -820,12 +820,23 @@ test("a direct upload stays compact through blocked PDF requests, retry and repl
   const native = await page.context().browser().newPage();
   await native.setViewportSize({ width: 535, height: 900 });
   await native.evaluate((data: any) => {
-    (window as any).openai = { toolOutput: data, notifyIntrinsicHeight: (height: number) => { (window as any).reported = height; } };
+    (window as any).openai = { theme: "dark", toolOutput: data, notifyIntrinsicHeight: (height: number) => { (window as any).reported = height; } };
   }, old.structuredContent);
   await native.setContent(PREVIEW_HTML);
   await native.getByText("Uploaded PDF").waitFor();
   const reported = await native.evaluate(() => (window as any).reported);
   assert.ok(reported > 0 && reported <= 100);
+  // The chat can have a different theme from the browser underneath it.
+  const surface = () => native.evaluate(() => getComputedStyle(document.querySelector("#root")!).backgroundColor);
+  const dark = await surface();
+  assert.equal(await native.evaluate(() => getComputedStyle(document.documentElement).colorScheme), "dark");
+  await native.evaluate(() => {
+    (window as any).openai.theme = "light";
+    window.dispatchEvent(new CustomEvent("openai:set_globals", { detail: { globals: { theme: "light" } } }));
+  });
+  assert.notEqual(await surface(), dark);
+  assert.equal(await native.evaluate(() => getComputedStyle(document.documentElement).colorScheme), "light");
+  assert.equal(await native.evaluate(() => (window as any).reported), reported);
   await native.close();
 });
 
