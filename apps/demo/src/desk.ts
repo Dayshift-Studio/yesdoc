@@ -389,6 +389,10 @@ export function createDesk(options: DeskOptions) {
       if (!snapshots.has(id)) snapshots.set(id, service.doc(id));
       return snapshots.get(id)!;
     }
+    // The private URL doesn't exist until the recipient leaves notes.
+    // Hosts without in-chat follow-up open this link in a browser.
+    const links = new Map<string, string>();
+    const pageFor = (id: string) => links.get(id) ?? `${publicUrl}/d/${id}`;
     const agreements = [];
     for (const one of sent) {
       try {
@@ -396,12 +400,13 @@ export function createDesk(options: DeskOptions) {
         if (!signerOf(doc, email)) continue;
         const key = personKey(email, one.docId);
         const set = await notes.held(one.docId, key);
+        if (set?.leftAt) links.set(one.docId, notes.linkOf(one.docId, key));
         agreements.push({
           title: doc.title,
           from: doc.from.name,
           sentAt: one.at,
           status: receivedStatus(doc, state, email),
-          link: notes.linkOf(one.docId, key),
+          link: pageFor(one.docId),
           yourNotes: set?.leftAt ? (set.rev !== undefined && set.rev !== state.rev ? "left, but the agreement was revised since: read it again" : "left") : "none yet",
           openQuestions: state.withdrawn ? 0 : asks.filter((ask) => ask.docId === one.docId && atRevision(ask, state.rev)).length,
         });
@@ -414,7 +419,7 @@ export function createDesk(options: DeskOptions) {
       try {
         const { doc, state } = await snapshot(ask.docId);
         if (state.withdrawn || !signerOf(doc, email) || !atRevision(ask, state.rev)) continue;
-        questions.push({ id: ask.id, agreement: doc.title, link: notes.linkOf(ask.docId, personKey(email, ask.docId)), about: ask.at ? { id: ask.at, label: clauseAt(doc, ask.at)?.label, says: wordsAbout(doc, ask.at).slice(0, 1200) } : "the agreement as a whole", question: ask.text, askedAt: ask.askedAt });
+        questions.push({ id: ask.id, agreement: doc.title, link: pageFor(ask.docId), about: ask.at ? { id: ask.at, label: clauseAt(doc, ask.at)?.label, says: wordsAbout(doc, ask.at).slice(0, 1200) } : "the agreement as a whole", question: ask.text, askedAt: ask.askedAt });
       } catch (problem) {
         if (!(problem instanceof YesdocError)) throw problem;
       }
@@ -445,7 +450,7 @@ export function createDesk(options: DeskOptions) {
           title: one.title, who: `From ${one.from}`, at: one.sentAt, url: one.link,
           state: withdrawn ? "withdrawn" : ready ? "waiting for you" : one.status,
           tone, ...(ready ? { verb: "Read" } : {}),
-          say: `Show me “${one.title}” from ${one.from}.`, about: `The person pressed the agreement sent to them at ${one.link}. Open it with read_agreement. The link is private to them.`,
+          say: `Show me “${one.title}” from ${one.from}.`, about: `The person pressed the agreement sent to them at ${one.link}. Open it with read_agreement. Keep this link private.`,
         };
       }),
       ...questions.map((one): DeskRow => ({
@@ -457,7 +462,7 @@ export function createDesk(options: DeskOptions) {
       ...said(`${lines.join("\n")}\n\n${JSON.stringify({ sentByYourPerson, agreements, questions }, null, 2)}`, { sentByYourPerson, agreements, questions }),
       _meta: deskMeta({
         kind: "list", title: "What’s new", rows: inOrder(rows), tabs: true, again: { tool: "inbox", args: {} }, at: now().toISOString(),
-        empty: { line: "Nothing from clients, and nothing sent to you to sign." },
+        empty: { line: "No activity yet." },
       }),
     };
   }

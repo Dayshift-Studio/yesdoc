@@ -3968,8 +3968,13 @@ test("the person's own agent works on what was sent to them, and answers in thei
   let inbox = await call("inbox");
   assert.equal(inbox.structuredContent.agreements.length, 1);
   assert.equal(inbox.structuredContent.agreements[0].yourNotes, "none yet");
-  const link = inbox.structuredContent.agreements[0].link as string;
-  assert.match(link, new RegExp(`/d/${id}/notes/[\\w-]{22}$`));
+  const firstLink = inbox.structuredContent.agreements[0].link as string;
+  // Opening the link before anyone leaves notes must work in a browser
+  // too, including hosts where the card can only open its fallback URL.
+  const web = await fetch(firstLink, { headers: { cookie: sam, accept: "text/html" } });
+  assert.equal(web.status, 200);
+  assert.equal(firstLink, shared);
+  assert.equal((inbox as any)._meta["yesdoc/card"].rows[0].url, shared);
 
   // One private form lets a connected signer ask about a part.
   const page = await (await fetch(`${base}/d/${id}`, { headers: { cookie: sam } })).text();
@@ -3992,6 +3997,8 @@ test("the person's own agent works on what was sent to them, and answers in thei
   assert.equal(inbox.structuredContent.questions.length, 1);
   assert.equal(inbox.structuredContent.questions[0].about.id, part);
   assert.equal(inbox.structuredContent.questions[0].question, "Can I change this later?");
+  assert.equal(inbox.structuredContent.questions[0].link, shared);
+  assert.equal((inbox as any)._meta["yesdoc/card"].rows.every((row: any) => row.url === shared), true);
 
   // The answer goes into private questions and the note stays beside its part.
   const reply = { id: inbox.structuredContent.questions[0].id, answer: "Yes, until you sign." };
@@ -4004,7 +4011,10 @@ test("the person's own agent works on what was sent to them, and answers in thei
   assert.equal(empty.structuredContent.view.notes, undefined);
   const left = await call("leave_notes", { link: shared, notes: [{ at: part, flag: "info", note: "Worth a look before signing." }] });
   assert.equal(left.isError, undefined);
-  assert.equal(left.structuredContent.privateLink, link);
+  const link = left.structuredContent.privateLink as string;
+  assert.match(link, new RegExp(`/d/${id}/notes/[\\w-]{22}$`));
+  assert.equal((await call("inbox")).structuredContent.agreements[0].link, link);
+  assert.equal((await fetch(link, { headers: { cookie: sam, accept: "text/html" } })).status, 200);
   const reread = await call("read_agreement", { link: shared });
   assert.deepEqual(reread.structuredContent.view.notes, left.structuredContent.view.notes);
   const reopened = await call("leave_notes", { link: shared, notes: [] });
