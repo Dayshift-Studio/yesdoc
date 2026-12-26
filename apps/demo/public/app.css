@@ -536,10 +536,11 @@ body.biz .fe-cc-field { margin: .85rem 0 0; padding-top: .7rem; border-top: 1px 
 .deal-meta-pill { display: inline-flex; align-items: center; gap: .3rem; padding: .15rem .5rem; border-radius: 999px; background: var(--hover); color: var(--ink); font-weight: 550; }
 .deal-meta-pill.expired { background: #fdecec; color: #b42318; }
 .signer-route { list-style: none; margin: .65rem 0 .75rem; padding: 0; display: grid; gap: .35rem; font-size: .84rem; }
-.signer-route li { display: grid; gap: .25rem; padding: .4rem .55rem; border-radius: 8px; background: var(--hover); }
-.signer-route .route-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.signer-route li { display: grid; min-width: 0; overflow-wrap: anywhere; gap: .25rem; padding: .4rem .55rem; border-radius: 8px; background: var(--hover); }
+.signer-route .route-email { color: var(--soft); font-size: .8rem; }
+.signer-route .route-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
 .signer-route .route-actions { display: flex; flex-wrap: wrap; gap: .65rem; font-size: .75rem; }
-body.biz button.route-copy { font-size: .75rem; color: var(--soft); text-decoration: none; }
+body.biz button.route-copy { min-height: 2rem; white-space: normal; font-size: .825rem; color: var(--ink); text-underline-offset: 3px; text-decoration-color: var(--line-strong); }
 body.biz button.route-copy:hover { color: var(--ink); text-decoration: underline; }
 body.biz button.route-copy.copied { color: var(--yes); background: none; box-shadow: none; }
 .signer-route .step-tag { font-size: .72rem; font-weight: 650; color: var(--soft); margin-right: .35rem; }
@@ -550,7 +551,12 @@ body.biz button.route-copy.copied { color: var(--yes); background: none; box-sha
 .remind-every label { margin: 0; }
 body.biz .remind-every select { width: auto; height: 2rem; padding: 0 .5rem; font-size: .84rem; }
 .remind-every .hint { flex-basis: 100%; margin: 0; }
-.sms-copy-wrap { display: inline-flex; align-items: center; }
+.sms-copy-wrap { display: inline-flex; align-items: center; max-width: 100%; }
+.sms-copy-wrap:has(textarea:not([hidden])) { flex: 1 0 100%; flex-direction: column; align-items: start; gap: .35rem; }
+body.biz .sms-copy-wrap textarea {
+  box-sizing: border-box; field-sizing: content; min-height: 6rem; max-height: min(16rem, 48vh); width: 100%;
+  resize: vertical; font-size: 1rem; overflow-wrap: anywhere; scroll-margin-block: .75rem;
+}
 .fe-status { margin: 0 0 .75rem; font-size: .86rem; color: var(--soft); line-height: 1.4; }
 .fe-status.ok { color: var(--yes); font-weight: 550; }
 .fe-status.warn { color: #a04a00; font-weight: 550; }

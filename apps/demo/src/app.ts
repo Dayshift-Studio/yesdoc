@@ -4572,17 +4572,20 @@ export function createApp(options: AppOptions) {
     const { doc: draft, state } = await service.doc(docId);
     const { lines, check } = await service.audit(docId);
     const { frozen, due } = await service.signedTerms(state) ?? {};
-    const currency = frozen?.currency ?? draft.currency;
-    const priced = (frozen ?? draft).parts.some((part) => part.kind === "lines");
+    // The first signature fixes the choices for everyone. A partially signed
+    // change must not replace the signed version for display or billing.
+    const partial = state.status === "frozen" && state.version?.signatures.length
+      ? await frozenOf(docId, state.version.n) : undefined;
+    const display = frozen ?? partial;
+    const currency = display?.currency ?? draft.currency;
+    const priced = (display ?? draft).parts.some(part => part.kind === "lines");
     const signedTotal = frozen && priced ? frozen.totalCents : undefined;
-    const shown = state.signed ? undefined : (await service.preview(docId)).shown;
+    const shown = display ? undefined : (await service.preview(docId)).shown;
     const amount = state.signed
-      ? signedTotal !== undefined
-        ? `Signed for ${money(signedTotal, currency)}`
-        : "Signed"
-      : priced && shown
-        ? `${money(shown.totalCents, draft.currency)} as it starts`
-        : "No prices";
+      ? signedTotal !== undefined ? `Signed for ${amountWithCurrency(signedTotal, currency)}` : "Signed"
+      : priced && partial ? amountWithCurrency(partial.totalCents, currency)
+      : priced && shown ? `${amountWithCurrency(shown.totalCents, currency)} as it starts`
+      : "No prices";
     const hasForm = Boolean(draft.form || frozen?.form);
     const formHref = hasForm ? (state.signed ? `/d/${docId}/signed/${state.signed.n}.pdf` : `/d/${docId}/form.pdf`) : undefined;
     const signedIds = state.status === "frozen" ? state.version?.signatures.map((one) => one.signer) : undefined;
@@ -4604,6 +4607,8 @@ export function createApp(options: AppOptions) {
         failed,
         waitToRemind: !reserveReminder(delivery, undefined, { at: now().toISOString(), rev: state.rev, retry: !!failed.length }),
         signedFor: frozen?.to.name,
+        proposedTotal: state.change && partial?.parts.some(p => p.kind === "lines")
+          ? amountWithCurrency(partial.totalCents, partial.currency) : undefined,
         draft,
         state,
         link: linkOf(docId),
@@ -4638,7 +4643,7 @@ export function createApp(options: AppOptions) {
           changeOpen: Boolean(state.change),
         }),
         ...(plain.on ? { plainRead: `/d/${docId}/plain-read.json` } : {}),
-        agreement: views.businessAgreement(draft, { shown, frozen, formHref, signed: Boolean(state.signed), signedIds, ...(due ? { due } : {}) }),
+        agreement: views.businessAgreement(draft, { shown, frozen: display, formHref, signed: Boolean(state.signed), signedIds, ...(due ? { due } : {}) }),
         ...said,
       }),
     });

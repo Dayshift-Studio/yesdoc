@@ -5,22 +5,31 @@ for (const button of document.querySelectorAll("[data-copy-button]")) {
   const source = button.parentElement?.querySelector("[data-copy-text]");
   if (!source) continue;
   const label = button.textContent;
+  const accessible = button.getAttribute("aria-label");
+  const fallback = source.hidden;
   let reset = 0;
   button.addEventListener("click", async () => {
     const text = "value" in source ? source.value : source.textContent;
     clearTimeout(reset);
     try {
       await navigator.clipboard.writeText(text.trim());
+      if (fallback) source.hidden = true;
       button.textContent = "Copied";
       button.classList.add("copied");
     } catch {
       // No clipboard here: select it so it can be copied by hand.
-      if ("select" in source) source.select();
-      else getSelection()?.selectAllChildren(source);
+      if ("select" in source) {
+        if (fallback) source.hidden = false;
+        source.focus({ preventScroll: true });
+        source.select();
+        if (fallback) source.scrollIntoView({ block: "nearest" });
+      } else getSelection()?.selectAllChildren(source);
       button.textContent = "Selected";
     }
+    if (accessible) button.removeAttribute("aria-label");
     reset = setTimeout(() => {
       button.textContent = label;
+      if (accessible) button.setAttribute("aria-label", accessible);
       button.classList.remove("copied");
     }, 1800);
   });

@@ -1333,8 +1333,10 @@ export function businessDoc(options: {
   draft: Pick<Doc, "title" | "from" | "to" | "signers" | "currency" | "cc" | "expiresAt" | "form">;
   state: DocState;
   link: string;
-  /** The total in words, e.g. "$4,200.00 as it starts". */
+  /** The signed price, or the price being reviewed before signing. */
   amount: string;
+  /** Separate from the binding price until the last signature. */
+  proposedTotal?: string;
   /** The currency in force, including during a proposed change. */
   currency: string;
   /** The signed total, when the document is signed and has priced lines. */
@@ -1368,25 +1370,36 @@ export function businessDoc(options: {
   const currencyMismatch = currency !== draft.currency;
   const { unbilledCents } = billingLimits(state, options.agreedTotal ?? options.signedTotal);
   const id = state.docId;
-  const signers = inList(draft.signers.map((one) => one.name));
+  const route = signingOrder(draft.signers);
+  const signers = inList(route.groups.flat().map(one => one.name));
   // Single-signer records keep the typed name only on the final log line.
   const signedNames = inList(lines.filter(line => (line.kind === "signature" || line.kind === "signed") && line.data.n === state.signed?.n)
     .map(line => line.data.typedName).filter(name => typeof name === "string"));
-  const route = signingOrder(draft.signers);
   const hasOrder = route.groups.length > 1;
   const { withdrawn } = state;
   const signedSoFar = (state.version?.signatures ?? []).map((one) => draft.signers.find((s) => s.id === one.signer)?.name ?? one.signer);
   const doneIds = new Set(state.status === "signed" ? draft.signers.map((one) => one.id) : (state.version?.signatures ?? []).map((one) => one.signer));
   const pendingDecision = state.asks.some((a) => a.signerId && !a.answered);
-  const readyIds = new Set(state.status === "signed" || withdrawn ? [] : readyToSign(draft.signers, state.version).map((one) => one.id));
-  const nextSigners = draft.signers.filter((one) => readyIds.has(one.id));
-  const reminderTargets = options.failed?.length ? options.failed : nextSigners.filter(s => !pendingSignerAsk(state, s.id));
-  const smsWho = nextSigners.length ? nextSigners.map((one) => one.name.split(" ")[0]).join(" & ") : draft.to.name;
-  const smsLink = nextSigners.length === 1 && draft.signers.length > 1 ? `${options.link}?as=${encodeURIComponent(nextSigners[0]!.id)}` : options.link;
-  const smsText = `Hi ${smsWho}, please review and sign "${draft.title}": ${smsLink}`;
+  const nextSigners = state.status === "signed" || withdrawn ? []
+    : readyToSign(draft.signers, state.version).filter(one => !pendingSignerAsk(state, one.id));
+  const reminderTargets = options.failed?.length ? options.failed : nextSigners;
+  const copyFor = (name: string, link: string, kind: "link" | "sms") => {
+    const first = name.trim().split(/\s+/)[0] || name;
+    const message = kind === "sms";
+    const text = message ? `Hi ${first}, please review and sign "${draft.title}": ${link}` : link;
+    const label = message ? "Copy SMS" : html`Copy ${first}'s link`;
+    return html`<span class="sms-copy-wrap">
+      <textarea hidden readonly rows="6" aria-label="${message ? "Text message" : "Signing link"} for ${name}" data-copy-text>${text}</textarea>
+      <button type="button" class="${draft.signers.length > 1 ? "link route-copy" : "quiet small"}" data-copy-button aria-live="polite"
+        aria-label="${message ? `Copy SMS for ${name}` : html`${label} (${name})`}">${label}</button>
+    </span>`;
+  };
   // The agreement leads: one slim bar above it (where you are, where it stands, what to do), everything else beside or below it.
+  const inProgress = state.status === "frozen" && signedSoFar.length > 0;
   const notes = state.change && state.signed
-    ? notice("info", `Change order ${state.change.k} is waiting for the signer. Version ${state.signed.n} stands until they sign it.`)
+    ? notice("info", inProgress
+      ? `Change order ${state.change.k}. ${options.proposedTotal ? `Proposed total ${options.proposedTotal}. ` : ""}Version ${state.signed.n} stands until everyone signs.`
+      : `Change order ${state.change.k} is waiting for the signer. Version ${state.signed.n} stands until they sign it.`)
     : "";
   return html`<header class="doc-bar">
       <p class="crumb"><a class="back" href="/business">${backArrow} Agreements</a><span class="crumb-title">${draft.title}</span></p>
@@ -1408,7 +1421,7 @@ export function businessDoc(options: {
       <div class="doc-main">
         ${schedulePanel(state, draft.signers, true)}
         ${pendingDecision ? options.asks : ""}
-        ${options.agreement ? html`<section class="the-agreement" aria-label="${state.signed ? `The agreement as signed, version ${state.signed.n}` : "The agreement as it starts"}">${options.agreement}</section>` : ""}
+        ${options.agreement ? html`<section class="the-agreement" aria-label="${state.signed ? `The agreement as signed, version ${state.signed.n}` : inProgress ? "The version being signed" : "The agreement as it starts"}">${options.agreement}</section>` : ""}
         ${pendingDecision ? "" : options.asks}
         ${obligationsList(state, options.due, currency, { business: true, from: draft.from.name, canInvoiceCents: unbilledCents, signedTotal: options.signedTotal, checkout: options.checkout })}
         ${
@@ -1450,6 +1463,7 @@ export function businessDoc(options: {
           <p class="sum-label">${state.signed ? "Signed for" : "For"} ${options.signedFor ?? draft.to.name}${state.signed ? `, version ${state.signed.n}` : state.rev > 1 ? `, revision ${state.rev}` : ""}</p>
           <p class="sum-amount">${options.amount}</p>
           <div class="deal-meta">
+            ${inProgress ? html`<span class="deal-meta-pill">${state.change ? "Change · " : ""}${signedSoFar.length} of ${draft.signers.length} signed</span>` : ""}
             ${
               draft.expiresAt && state.status !== "signed" && !withdrawn
                 ? options.expired
@@ -1468,23 +1482,23 @@ export function businessDoc(options: {
         </section>` : html`<section class="card link-card" id="delivery">
           <h2>${draft.signers.length > 1 ? "The signers' link" : "The signer's link"}</h2>
           <div class="link-box"><input class="copy" readonly value="${options.link}" aria-label="Link for ${signers}" data-copy-text><button type="button" class="quiet small" data-copy-button>Copy</button></div>
-          ${state.status === "signed" ? html`<p class="hint">${signedNames ? `Signed by ${signedNames}.` : "Signed."} Anyone with this link can see the agreement and payment updates.</p>` : html`<p class="hint">Anyone with it can read and answer. ${inList(draft.signers.map((one) => `${one.name} (${one.email})`))} ${draft.signers.length > 1 ? "must each review and sign" : "must review and sign"}.</p>`}
+          ${state.status === "signed" ? html`<p class="hint">${signedNames ? `Signed by ${signedNames}.` : "Signed."} Anyone with this link can see the agreement and payment updates.</p>` : html`<p class="hint">Anyone with the link can read the agreement.${draft.signers.length === 1 ? ` For ${draft.signers[0]!.name} (${draft.signers[0]!.email}) to sign.` : ""}</p>`}
           ${
             hasOrder || draft.signers.length > 1
               ? html`<ul class="signer-route">${route.groups.flat().map((one) => {
                   const isDone = doneIds.has(one.id);
-                  const isUp = readyIds.has(one.id);
-                  const statusLabel = isDone ? "Signed" : isUp ? "Up next" : `Waiting for step ${Math.min(...stillToSign(draft.signers, state.version).map(route.step))}`;
+                  const isUp = !options.expired && !currencyMismatch && nextSigners.includes(one);
+                  const statusLabel = isDone ? "Signed" : options.expired ? "Expired" : currencyMismatch ? "On hold"
+                    : pendingSignerAsk(state, one.id) ? "Needs a reply" : isUp ? "Up next" : `Waiting for step ${Math.min(...stillToSign(draft.signers, state.version).map(route.step))}`;
                   const personalLink = `${options.link}?as=${encodeURIComponent(one.id)}`;
-                  const firstName = one.name.split(" ")[0] || one.name;
-                  const personalSms = `Hi ${firstName}, please review and sign "${draft.title}": ${personalLink}`;
                   return html`<li>
                     <div class="route-row"><span>${hasOrder ? html`<span class="step-tag">Step ${route.step(one)}</span>` : ""}${one.name}</span><span class="route-status${isDone ? " done" : isUp ? " up" : ""}">${statusLabel}</span></div>
+                    <span class="route-email">${one.email}</span>
                     ${
                       !isDone && !options.expired && !currencyMismatch
                         ? html`<div class="route-actions">
-                            <span class="sms-copy-wrap"><textarea class="visually-hidden" readonly data-copy-text>${personalLink}</textarea><button type="button" class="link route-copy" data-copy-button>Copy ${firstName}'s link</button></span>
-                            <span class="sms-copy-wrap"><textarea class="visually-hidden" readonly data-copy-text>${personalSms}</textarea><button type="button" class="link route-copy" data-copy-button>Copy SMS</button></span>
+                            ${copyFor(one.name, personalLink, "link")}
+                            ${isUp ? copyFor(one.name, personalLink, "sms") : ""}
                           </div>`
                         : ""
                     }
@@ -1497,18 +1511,13 @@ export function businessDoc(options: {
               ? html`<p class="hint">The completed PDF and live link also go to ${draft.cc.map((one) => (one.name ? `${one.name} (${one.email})` : one.email)).join(", ")}.</p>`
               : ""
           }
-          ${
-            state.status === "frozen" && state.version?.signatures.length
-              ? html`<p class="notice info">Signed so far by ${state.version.signatures.map((one) => draft.signers.find((s) => s.id === one.signer)?.name ?? one.signer).join(", ")}. Still to sign: ${stillToSign(draft.signers, state.version).map((one) => one.name).join(", ")}.</p>`
-              : ""
-          }
           ${options.failed?.length && state.status !== "signed" && !options.expired
             ? html`<p class="notice error">Email delivery unconfirmed for ${options.failed.map(s => s.name).join(", ")}. Check the address and ask if it arrived before retrying.</p>` : ""}
           <div class="actions">
             <a class="button quiet small" href="/d/${id}" target="_blank" rel="noopener">Open as ${draft.signers.length > 1 ? "a signer" : "the signer"}</a>
             ${
-              state.status !== "signed" && !options.expired && !currencyMismatch
-                ? html`<span class="sms-copy-wrap"><textarea class="visually-hidden" readonly data-copy-text>${smsText}</textarea><button type="button" class="quiet small" data-copy-button>Copy SMS</button></span>`
+              draft.signers.length === 1 && nextSigners[0] && !options.expired && !currencyMismatch
+                ? copyFor(nextSigners[0].name, options.link, "sms")
                 : ""
             }
             ${
@@ -1563,7 +1572,7 @@ export function businessDoc(options: {
           ${strip(state.nodes, state.docId, state.invoices)}
           ${
             state.status === "frozen" && state.version
-              ? html`<p class="hint">The signer is at the sign step with <a href="/d/${id}/v/${state.version.n}.pdf">version ${state.version.n}</a>. Revising now throws that version away.</p>`
+              ? html`<p class="hint">Review <a href="/d/${id}/v/${state.version.n}.pdf">version ${state.version.n}</a>. ${inProgress ? "Revising requires everyone to sign again." : "Revising replaces this version."}</p>`
               : ""
           }
           ${state.signed ? html`<p class="hint">Sealed file <code class="hash">${state.signed.sealed}</code></p>` : ""}
@@ -1601,7 +1610,7 @@ export function businessAgreement(
     form && o.formHref
       ? formBlock({ form, signers, href: o.formHref, who: "business", signed: o.signed, signedIds: o.signedIds })
       : html``;
-  if (o.frozen) return html`<article class="paper agreement">${docHeader(doc, "")}${formHtml}${settled(o.frozen, undefined, [], o.due ? { due: o.due, from: o.frozen.from.name } : undefined)}</article>`;
+  if (o.frozen) return html`<article class="paper agreement">${docHeader(o.frozen, "")}${formHtml}${settled(o.frozen, undefined, [], o.due ? { due: o.due, from: o.frozen.from.name } : undefined)}</article>`;
   return o.shown ? preview(doc, o.shown, formHtml) : html``;
 }
 

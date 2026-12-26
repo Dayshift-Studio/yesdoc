@@ -1844,7 +1844,7 @@ test("phone approval keeps long recipient addresses and the send control visible
     return t.skip("no browser here");
   }
   const peer = "studio.production.approvals.and.accounting@agreements.example.test";
-  const { base, confirm, mailer } = await orderedConfirmation(t, peer);
+  const { base, confirm, mailer, status } = await orderedConfirmation(t, peer);
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 306, height: 680 }, isMobile: true, hasTouch: true });
@@ -1870,6 +1870,28 @@ test("phone approval keeps long recipient addresses and the send control visible
   await page.getByText(/We emailed the agreement/).waitFor();
   await fits();
   assert.deepEqual(mailer.sent.map(m => m.to), ["owner@example.test", "first@example.test", peer]);
+
+  // A blocked clipboard must leave something the sender can actually copy.
+  const id = new URL((await status()).page).pathname.split("/").at(-1)!;
+  await page.request.post(base + "/business/signin", { form: { key: KEY }, maxRedirects: 0 });
+  await page.goto(base + "/business/d/" + id);
+  await fits();
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));
+  const message = page.locator("#delivery textarea:visible");
+  assert.equal(await message.count(), 0);
+  await page.getByRole("button", { name: "Copy SMS for Photographer" }).tap();
+  await message.waitFor();
+  await fits();
+  assert.match(await message.inputValue(), /\?as=peer$/);
+  assert.equal(await message.evaluate((field: HTMLTextAreaElement) =>
+    field === document.activeElement && field.selectionStart === 0 && field.selectionEnd === field.value.length
+  ), true);
+  assert.equal(await message.evaluate((field: HTMLTextAreaElement) => {
+    const box = field.getBoundingClientRect();
+    return box.bottom <= innerHeight && box.top >= 0 && field.scrollHeight <= field.clientHeight + 1
+      && document.elementFromPoint(box.left + 8, box.top + 8) === field;
+  }), true);
+  assert.equal(mailer.sent.length, 3);
 });
 
 test("an original invitation can never retry into a later signing step", async t => {
@@ -2778,6 +2800,61 @@ test("after signing, the link says what is next in the schedule, and the busines
   assert.match(mine, /Not done after all/);
   await post(`/business/d/${docId}/step/step.delivery/reopen`, {}, "business");
   assert.equal(((await (await get(`/d/${docId}/doc.json`)).json()) as any).schedule.steps[2].status, "upcoming");
+});
+
+test("the sender sees the first signature’s choices and only invites the signer whose turn it is", async t => {
+  const { get, post, lastCode, service, signIn } = await start(t);
+  await signIn();
+  const doc = sampleDoc("2026-12-01");
+  doc.title = "Studio rental";
+  doc.parts = [{ kind: "lines", id: "prices", items: [
+    { id: "session", text: "Rental", qty: 1, unitCents: 85000 },
+    { id: "lighting", text: "Lighting", qty: 1, unitCents: 5000, kind: "optional" },
+  ] }];
+  const first = { id: "first", name: "First signer", email: "first@example.test", order: 1 };
+  const next = { id: "next", name: "Next signer", email: "next@example.test", order: 2 };
+  doc.signers = [next, first];
+  const id = docIdOf(await post("/business/new", { json: JSON.stringify(doc), send: "1" }, "business"));
+  const read = async () => (await get("/business/d/" + id, "business")).text();
+  const sign = async (n: number, who: typeof first) => {
+    const { challengeId } = await service.requestCode(id, n, who.id);
+    await service.sign(id, { challengeId, code: lastCode(), typedName: who.name, mark: JSON.parse(mark), agree: true });
+  };
+  const initial = await read();
+  assert.match(initial, /first@example\.test[\s\S]*next@example\.test/);
+  assert.match(initial, /Hi First, please review and sign/);
+  assert.doesNotMatch(initial, /Hi Next, please/);
+  assert.equal(initial.match(/>Copy SMS</g)?.length, 1);
+  const { r } = await service.ask(id, { signerId: first.id, text: "Could we move the date?" });
+  assert.doesNotMatch(await read(), /Copy SMS/);
+  await service.withdrawAsk(id, r, first.id);
+  const { n } = await service.freeze(id, 1, { on: { lighting: true } });
+  await sign(n, first);
+  const half = await read();
+  assert.match(half, /1 of 2 signed/);
+  assert.match(half, /Lighting[\s\S]*\$945\.00/);
+  assert.match(half, /class="sum-amount">\$945\.00 CAD</);
+  assert.doesNotMatch(half, /\$892\.50|Hi First, please|id="billing"|Signed for \$945/);
+  assert.match(half, /Hi Next, please review and sign/);
+  assert.equal(half.match(/>Copy SMS</g)?.length, 1);
+  await sign(n, next);
+  const done = await read();
+  assert.match(done, /Signed for \$945\.00 CAD/);
+  assert.doesNotMatch(done, /Copy SMS/);
+
+  // A partially signed change is a proposal. Keep the old header, price and billing together.
+  const replacement = { ...doc, title: "Shorter rental", to: { name: "Other group" } };
+  await service.proposeChange(id, replacement, "Without lighting");
+  const offered = await service.freeze(id, 2, {});
+  await sign(offered.n, first);
+  const pending = await read();
+  const paper = /<section class="the-agreement"[\s\S]*?<\/article>/.exec(pending)![0];
+  assert.match(paper, /Studio rental[\s\S]*\$945\.00/);
+  assert.doesNotMatch(paper, /Shorter rental|Other group|\$892\.50/);
+  assert.match(pending, /Signed for \$945\.00 CAD/);
+  assert.match(pending, /Proposed total[\s\S]*\$892\.50 CAD/);
+  await sign(offered.n, next);
+  assert.match(await read(), /Signed for \$892\.50 CAD/);
 });
 
 test("two signers each sign the same document on the one link", async (t) => {
@@ -5174,7 +5251,7 @@ test("an old reminder cannot email a changed recipient or someone waiting on a r
   const { r } = await service.ask(id, { signerId: first.id, text: "Can you change the start date?" });
   await send("1");
   assert.equal(mailer.sent.length, 1);
-  assert.doesNotMatch(await (await get(path, "business")).text(), /Email reminder/);
+  assert.doesNotMatch(await (await get(path, "business")).text(), /Email reminder|Copy SMS/);
   await service.withdrawAsk(id, r, first.id);
   await service.revise(id, { ...doc, signers: [{ ...first, email: "new@example.test" }] }, "Change recipient");
   assert.equal((await send("1")).status, 409);
