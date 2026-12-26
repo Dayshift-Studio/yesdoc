@@ -356,6 +356,7 @@ body.biz .search-bar button, .tabs a { min-height: 2.65rem; }
 body.biz .link-box input.copy { flex: 1; min-width: 0; border: 0; background: transparent; box-shadow: none; padding: .35rem .5rem; font: .8rem var(--code); color: var(--ink); text-overflow: ellipsis; }
 .link-card .hint { font-size: .85rem; line-height: 1.45; }
 .link-card .actions { margin-top: .9rem; }
+.link-card .delivery-help { display: inline-block; margin-top: .35rem; padding-block: .4rem; }
 
 @media (max-width: 1099px) {
   .doc-grid { grid-template-columns: minmax(0, 1fr); gap: 1.6rem; }
@@ -884,6 +885,9 @@ body.biz .books input[type=month] { font:inherit; padding:.6rem .8rem; color:var
   #trade-quote input, #trade-quote textarea, #trade-quote select { font-size:1rem; }
 }
 body.biz .books summary { cursor:pointer; font-weight:600; }
+body.biz #copies { overflow-wrap:anywhere; }
+body.biz #copies button { max-width:100%; white-space:normal; }
+body.biz #copies summary { min-height:1.5rem; }
 body.biz #copies .due-act form { display:grid; gap:.6rem; justify-items:start; }
 body.biz #copies .due-act label { display:flex; gap:.45rem; align-items:start; }
 @media (max-width: 600px) {

@@ -1500,7 +1500,7 @@ export function businessDoc(options: {
                 ${options.payReminders.on && options.payReminders.failed ? html`<p class="notice error">The last payment reminder couldn’t be confirmed. Check with ${signers} directly.</p>` : ""}
                 `}
               </form>` : ""}
-          ${options.mails ? html`<p class="hint"><a href="/support#privacy-help">Sent to the wrong person?</a></p>` : ""}
+          ${options.mails ? html`<p class="hint"><a class="delivery-help" href="/support#privacy-help">Sent to the wrong person?</a></p>` : ""}
           ${state.signed ? "" : html`<details class="withdraw" ${options.withdrawing ? html`open` : ""}>
             <summary>Withdraw agreement</summary>
             <form method="post" action="/business/d/${id}/withdraw">
