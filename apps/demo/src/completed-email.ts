@@ -95,6 +95,24 @@ export function paymentLetter(doc: FrozenDoc, step: Obligation, payment: StepPay
   };
 }
 
+/** A recorded refund can reduce a credit or reopen a payment. Show only
+ * the relevant amount and the sender’s note for the recipient. */
+export function refundLetter(doc: FrozenDoc, step: Obligation, refund: StepPayment, due: Obligations, link: string): Letter {
+  const amount = (cents: number) => amountWithCurrency(cents, doc.currency);
+  const method = refund.method === "trust" ? "Returned from trust" : methodSays(refund.method);
+  const rows = [{ label: "For", value: oneLine(step.text) }];
+  if (method) rows.push({ label: "Method", value: method });
+  if (due.owedBackCents) rows.push({ label: "Owed back", value: amount(due.owedBackCents) });
+  else if (step.leftCents) rows.push({ label: "Left on this step", value: amount(step.leftCents) });
+  return {
+    preview: oneLine(doc.title),
+    lead: [`${oneLine(doc.from.name)} recorded a refund of ${amount(refund.amountCents)}.`],
+    card: { kicker: `Refund · ${dayOf(refund.paidOn)}`, title: oneLine(doc.title), rows },
+    ...(refund.note ? { sections: [{ title: "Note", intro: oneLine(refund.note), items: [] }] } : {}),
+    button: { label: "Open the agreement", href: link },
+  };
+}
+
 /** The original invoice keeps its face value. A later change may cap the
  * balance for the agreement, even when the original invoice is still open. */
 export function invoiceReceiptLetter(doc: FrozenDoc, link: string, number: string | number, paid: {

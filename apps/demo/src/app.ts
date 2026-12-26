@@ -111,7 +111,7 @@ import { cents, docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, 
 import { pdfApproval } from "./pdf-approval.ts";
 import { escape, html, page, setStaticVersions, staticVersion, type PageOptions, inList } from "./html.ts";
 import { letterHtml, letterText, plainLook, type Letter, type Link, type Look } from "./email.ts";
-import { completedLetter, dayOf, invoiceLetter, invoiceReceiptLetter, paymentLetter, senderSubject, stepLine, type Signature } from "./completed-email.ts";
+import { completedLetter, dayOf, invoiceLetter, invoiceReceiptLetter, paymentLetter, refundLetter, senderSubject, stepLine, type Signature } from "./completed-email.ts";
 import { copyAction, copyPanel, copyRecipients, recordCopy } from "./copy-delivery.ts";
 import { amountWithCurrency, invoiceBalance } from "./amount.ts";
 import { currentReminders, reminderAudience, sameReminderTargets } from "./reminder-consent.ts";
@@ -2801,8 +2801,12 @@ export function createApp(options: AppOptions) {
     const text = before?.text ?? stepId;
     if (how === "refund") {
       const done = await service.refundStep(docId, stepId, { amountCents: input.amountCents ?? 0, method: input.method, paidOn, reference: input.reference, note: input.note }, expectedHead);
-      const mailed = await signedNotice(docId, doc.n, `Refund on ${text}`, [`recorded a refund of ${money(input.amountCents ?? 0, doc.currency)} on "${text}" under "${doc.title}"${methodSays(input.method) ? `, by ${methodSays(input.method)}` : ""}.`, input.note ?? ""]);
-      const after = (await service.obligations(docId))?.steps.find((one) => one.id === stepId);
+      const due = await service.obligations(docId);
+      const after = due?.steps.find((one) => one.id === stepId);
+      const refund = after?.payments?.find(p => p.p === done.p && p.kind === "refund");
+      const mailed = after && refund && due ? await signedNotice(
+        docId, doc.n, `Refund on ${text}`, refundLetter(doc, after, refund, due, linkOf(docId)),
+      ) : false;
       return { p: done.p, mailed, standing: after ? standingSays(after, doc.currency, doc.from.name) : "" };
     }
     const done = await service.payStep(docId, stepId, { ...input, paidOn }, expectedHead);
@@ -3059,7 +3063,9 @@ export function createApp(options: AppOptions) {
             } } : {}),
             schedule: {
               about: `Where each step of the signed schedule stands today, as the page shows it on each line. Money belongs to a step. Each payment says how it came and who vouches for it: "business" means ${doc.from.name} recorded it (an e-Transfer, cheque, cash or wire); "payment processor" means the processor confirmed it. Money held in trust (method "trust") satisfies the step but is held by heldBy, not paid to the business. Other steps are done when the business says so.`,
-              ...(due.next ? { next: nextSays(due.next, doc.currency) } : { next: "Everything in the schedule is done." }),
+              next: due.next ? nextSays(due.next, doc.currency)
+                : due.owedBackCents ? `${amountWithCurrency(due.owedBackCents, doc.currency)} is owed back to the client.`
+                : "Everything in the schedule is done.",
               ...(due.owedBackCents ? { owedBackCents: due.owedBackCents } : {}),
               // What it comes to today: the signed total, with months a renewal added and without payments an end stopped.
               ...(due.agreedCents !== undefined ? { agreedCents: due.agreedCents } : {}),

@@ -592,13 +592,13 @@ export function createReaderNotes(options: ReaderNotesOptions) {
     const invoices = signed && frozen && state.invoices.some(i => !i.voided)
       ? invoiceBalance(state, frozen.parts.some(p => p.kind === "lines") ? due?.agreedCents ?? frozen.totalCents : undefined)
       : undefined;
+    // A deposit can exceed a newly signed price even if no invoice was issued.
+    const owedBack = due?.owedBackCents ?? invoices?.owedBackCents;
     const receipt: AgreementView["receipt"] = signed && frozen ? {
       date: dayIn(signed.at, due?.term?.timeZone ?? "UTC"),
       currency: frozen.currency,
-      ...(invoices ? { balance: {
-        label: invoices.owedBackCents ? "Owed back to client" : "Invoice balance",
-        amount: amountWithCurrency(invoices.owedBackCents || invoices.owingCents, frozen.currency),
-      } } : {}),
+      ...(owedBack ? { balance: { label: "Owed back to client", amount: amountWithCurrency(owedBack, frozen.currency) } }
+        : invoices ? { balance: { label: "Invoice balance", amount: amountWithCurrency(invoices.owingCents, frozen.currency) } } : {}),
       ...(plan ? {
         paid: money(plan.paid, frozen.currency), total: money(plan.total, frozen.currency),
         progress: plan.paid / plan.total,

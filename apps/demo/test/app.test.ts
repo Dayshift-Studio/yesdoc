@@ -1207,6 +1207,76 @@ test("the chat receipt separates a credit from an outstanding invoice or a price
   assert.deepEqual((await read(separate)).balance, { label: "Invoice balance", amount: "$30.00 CAD" });
 });
 
+test("the payment card keeps its own amount when a refund is recorded during delivery", async t => {
+  const { base, id, mailer, service } = await signedRepair(t, { schedule: true });
+  const tool = senderTool(base);
+  const { paymentRevision } = (await tool("get_document", { documentId: id })).structuredContent;
+  const send = mailer.send;
+  mailer.send = async mail => {
+    await send(mail);
+    await service.refundStep(id, "deposit", { amountCents: 500, method: "cash" });
+  };
+  const paid = await tool("record_payment", { documentId: id, paymentRevision, step: "deposit", method: "cash" });
+  assert.equal(paid.isError, undefined, paid.content[0].text);
+  assert.deepEqual((await service.state(id)).stepPayments.map(p => p.amountCents), [2625, 500]);
+  const card = paid._meta["yesdoc/card"];
+  assert.equal(card.facts.find((f: any) => f.label === "Received").value, "$26.25 CAD");
+  assert.equal(card.facts.find((f: any) => f.label === "Left on this step").value, "$5.00 CAD");
+  assert.match(mailer.sent.at(-1)!.text, /\$26\.25 CAD/);
+});
+
+test("a deposit above the new signed total stays visible in both chats until it is returned", async t => {
+  const { base, id, job, service, sign, mailer } = await signedRepair(t, { schedule: true });
+  const tool = senderTool(base);
+  const owner = async () => (await tool("get_document", { documentId: id })).structuredContent;
+  const reader = async () => (await tool("read_agreement", { link: `/d/${id}` })).structuredContent;
+  await service.payStep(id, "deposit", { method: "cash" });
+  job.parts.find(p => p.kind === "lines")!.items[0]!.unitCents = 2000;
+  const revision = await service.proposeChange(id, job, "Shorter job");
+  assert.equal((await service.obligations(id))?.owedBackCents, undefined);
+  await sign(revision.rev); // 26.25 paid against a new signed price of 21.00, no invoice.
+  const compare = async (amount?: string) => {
+    for (const data of [await owner(), await reader()]) {
+      const summary = data.agreement ?? data;
+      const receipt = data.view.receipt;
+      assert.deepEqual(receipt.balance, amount ? { label: "Owed back to client", amount } : undefined);
+      if (amount) {
+        assert.ok(summary.schedule.next.includes(amount), summary.schedule.next);
+        assert.equal(receipt.payment, undefined);
+      } else assert.equal(summary.schedule.owedBackCents, undefined);
+    }
+  };
+  await compare("$5.25 CAD");
+  const repay = async (amountCents: number) => {
+    const draft = { documentId: id, step: "deposit", method: "cash", refund: true, amountCents,
+      note: "Session shortened.", reference: "bank-ref", paymentRevision: (await owner()).paymentRevision };
+    const count = mailer.sent.length;
+    const done = await tool("record_payment", draft);
+    assert.equal(done.isError, undefined, done.content[0].text);
+    assert.equal((await tool("record_payment", draft)).isError, true);
+    assert.equal(mailer.sent.length, count + 1);
+    const notice = mailer.sent.at(-1)!;
+    assert.match(notice.text, /Session shortened\./);
+    assert.doesNotMatch(notice.text + notice.html, /bank-ref|Download receipt/);
+    return { facts: done._meta["yesdoc/card"].facts, notice };
+  };
+  const first = await repay(300);
+  assert.ok(first.facts.some((f: any) => f.label === "Still owed back" && f.value === "$2.25 CAD"));
+  for (const body of [first.notice.text, first.notice.html!]) {
+    assert.match(body, /\$3\.00 CAD/);
+    assert.match(body, /Owed back[^$]+\$2\.25 CAD/);
+  }
+  await compare("$2.25 CAD");
+  const last = await repay(225);
+  assert.doesNotMatch(last.notice.text, /Owed back|Left on this step/);
+  assert.ok(!last.facts.some((f: any) => f.label === "Still owed back"));
+  await compare();
+  // Returning more than the excess is different. It reopens a balance.
+  const reopened = await repay(100);
+  assert.match(reopened.notice.text, /Left on this step: \$1\.00 CAD/);
+  assert.equal((await reader()).view.receipt.payment.amount, "$1.00");
+});
+
 test("after signing, the business invoices and records the payment, and the same link shows each stage", async (t) => {
   const { get, post, bill, signIn, lastCode, mailer, service } = await start(t);
   await signIn();

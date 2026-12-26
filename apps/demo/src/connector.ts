@@ -22,7 +22,7 @@ import { CARD_SEND, FORM_ACTIONS, FORM_PASS, formPasses, type CardSend } from ".
 import { inTurns } from "./in-turns.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { dayIn, layoutFillText, isExpired, pendingSignerAsk, readyToSign, stillToSign, FORM_BYTES, changes, checkDoc, money, previewDoc, sayBuilt, spokenMoney, stepSays, ladderSays, refundSays, termNews, termSays, whenSays, LogConflict, YesdocError, PAYMENT_METHODS, type PaymentMethod, type BrandLook, type Answers, type Doc, type DocInput, type DocState, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
+import { amountWithCurrency, dayIn, layoutFillText, isExpired, pendingSignerAsk, readyToSign, stillToSign, FORM_BYTES, changes, checkDoc, money, previewDoc, sayBuilt, spokenMoney, stepSays, ladderSays, refundSays, termNews, termSays, whenSays, LogConflict, YesdocError, PAYMENT_METHODS, type PaymentMethod, type BrandLook, type Answers, type Doc, type DocInput, type DocState, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
 
 import type { EnableSchedule, OfferSchedule, ScheduleRule } from "@yesdoc/core";
 import { OWNER } from "./accounts.ts";
@@ -2420,12 +2420,13 @@ export function createConnector(options: ConnectorOptions) {
         if (refund && typeof args.amountCents !== "number") return refused("A refund needs amountCents.");
         const text = (key: string) => (typeof args[key] === "string" && (args[key] as string).trim() ? { [key]: (args[key] as string).trim() } : {});
         /** The step in words, and what the entry just made came to. */
-        const stepNamed = async (docId: string, step: string) => {
+        const stepNamed = async (docId: string, step: string, p: number) => {
           try {
             const state = await service.state(docId);
-            const found = (await service.signedTerms(state))?.due?.steps.find((one) => one.id === step);
-            const took = state.stepPayments.filter((one) => one.step === step).at(-1);
-            return found && { text: found.text, tookCents: took?.amountCents };
+            const due = (await service.signedTerms(state))?.due;
+            const found = due?.steps.find((one) => one.id === step);
+            const took = state.stepPayments.find(one => one.p === p && one.step === step);
+            return found && { text: found.text, tookCents: took?.amountCents, leftCents: found.leftCents, owedBackCents: due?.owedBackCents };
           } catch {
             return undefined;
           }
@@ -2441,7 +2442,9 @@ export function createConnector(options: ConnectorOptions) {
           }, args.paymentRevision);
           const page = `${publicUrl}/d/${id}`;
           const { title, who, doc } = await named(id);
-          const step = await stepNamed(id, String(args.step));
+          const step = await stepNamed(id, String(args.step), done.p);
+          // Quote the amount of this entry and the latest remaining balance.
+          const left = refund ? step?.leftCents || undefined : step?.leftCents ?? done.leftCents;
           return drawn(said(
             `${refund ? "Refund recorded" : "Recorded"}. ${done.standing}. ${done.mailed ? "The mail service accepted the notice." : "Email unconfirmed. Verify the recipient before sharing. Do not record this again."}${done.receipt ? ` Sealed receipt (${done.receipt}).` : ""} ${page}`,
             { documentId: id, step: args.step, ...done, page },
@@ -2449,10 +2452,11 @@ export function createConnector(options: ConnectorOptions) {
             kind: "done", stage: refund ? "Refund recorded" : method === "trust" ? "Held in trust" : "Payment recorded", tone: done.mailed ? "good" : "warn",
             title: step?.text ?? title, who: [step ? title : "", who ? `For ${who}` : ""].filter(Boolean).join(" · "),
             facts: [
-              ...(typeof args.amountCents === "number" || step?.tookCents ? [{ label: refund ? "Given back" : "Received", value: money(typeof args.amountCents === "number" ? args.amountCents : step!.tookCents!, doc?.currency ?? "CAD"), strong: true as const }] : []),
+              ...(typeof args.amountCents === "number" || step?.tookCents ? [{ label: refund ? "Given back" : "Received", value: amountWithCurrency(typeof args.amountCents === "number" ? args.amountCents : step!.tookCents!, doc?.currency ?? "CAD"), strong: true as const }] : []),
               { label: "How", value: [METHOD_SAYS[method], typeof args.reference === "string" ? args.reference.trim() : ""].filter(Boolean).join(" · ") },
               ...(typeof args.heldBy === "string" && args.heldBy.trim() ? [{ label: "Held by", value: args.heldBy.trim() }] : []),
-              ...(done.leftCents !== undefined && doc ? [{ label: "Left on this step", value: done.leftCents ? money(done.leftCents, doc.currency) : "Nothing" }] : []),
+              ...(refund && step?.owedBackCents && doc ? [{ label: "Still owed back", value: amountWithCurrency(step.owedBackCents, doc.currency) }]
+                : left !== undefined && doc ? [{ label: "Left on this step", value: left ? amountWithCurrency(left, doc.currency) : "Nothing" }] : []),
             ],
             ...(done.mailed ? {} : { warn: "It’s on the agreement. The email to the client couldn’t be confirmed." }),
             act: { label: "Open the agreement", url: pageOf(id) },
