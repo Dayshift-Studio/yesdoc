@@ -66,6 +66,8 @@ const result = await yesdoc.send(draft);
 // { status: "problems", problems }: nothing was sent
 ```
 
+If a send loses its response, look for the agreement and check the sender’s inbox before trying again. The CLI and SDK never retry a send automatically.
+
 Every type and helper from the schema is exported too: `Doc`, `Part`, `check`, `changes`, `checkAnswers` and the rest. The JSON Schema itself is `@yesdoc/cli/schema.json`, and its permanent address is `https://yesdoc.dev/schema/v1.json`.
 
 ## Refresh a copied skill

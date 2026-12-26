@@ -98,6 +98,40 @@ test("read takes a link or an id", async () => {
   assert.deepEqual(await client.read("https://y.test/d/abc/doc.json"), { url: "https://y.test/d/abc/doc.json" });
 });
 
+test("read follows personal, signing and revision links without sending private query or fragment data", async () => {
+  const install = fakeInstall((url) => [200, { url }]);
+  const client = createClient({ base: "https://x.test", fetch: install.fetch });
+  const url = "https://x.test/d/abc/doc.json";
+  for (const link of ["/d/abc", "/d/abc?as=signer", "https://x.test/d/abc?choices=test#sign", "https://x.test/d/abc/#private", url + "?q=question#private"]) {
+    assert.deepEqual(await client.read(link), { url });
+  }
+  assert.deepEqual(await client.read(url + "?as=signer&since=1#private"), { url: url + "?since=1" });
+  const requests = install.asked.length;
+  for (const link of ["", "https://x.test/confirm/abc", "file:///d/abc", "https://x.test/d/abc/notes", "//other.test/d/abc"])
+    await assert.rejects(client.read(link), /agreement link/i);
+  assert.equal(install.asked.length, requests);
+});
+
+test("a lost or malformed reply never reports a successful read or advises a blind resend", async () => {
+  let next: [number, unknown] = [200, "An HTML page instead of the agreement"];
+  const install = fakeInstall(() => next);
+  const client = createClient({ base: "https://x.test", fetch: install.fetch });
+  await assert.rejects(client.read("abc"));
+  next = [200, { status: "sent" }];
+  await assert.rejects(client.status("https://x.test/api/send/abc"));
+  next = [200, { status: "awaiting_sender" }];
+  await assert.rejects(client.status("https://x.test/api/send/abc"));
+  next = [404, { status: "gone", error: "Not available." }];
+  assert.equal((await client.status("https://x.test/api/send/abc")).status, "gone");
+  for (next of [[201, {}], [202, { status: "awaiting_sender" }], [200, "An HTML page"], [503, { error: "Not available." }]] as [number, unknown][]) {
+    const count = install.asked.length;
+    await assert.rejects(client.send(draft()), /unconfirmed.*check.*before/i);
+    assert.equal(install.asked.length, count + 1);
+  }
+  const offline = createClient({ fetch: async () => { throw new TypeError("fetch failed"); } });
+  await assert.rejects(offline.send(draft()), /unconfirmed.*check.*before/i);
+});
+
 test("the command checks, sends to you, and explains what went wrong", async () => {
   const dir = mkdtempSync(join(tmpdir(), "yesdoc-"));
   const file = join(dir, "doc.json");

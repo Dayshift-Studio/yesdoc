@@ -69,6 +69,33 @@ export function tryLink(draft: unknown, base: string = DEFAULT_BASE, options?: {
   return `${trim(base)}/try?d=${encodeURIComponent(JSON.stringify(document))}`;
 }
 
+/** Only the document path and an optional revision belong in a public read.
+ * In particular, don't put answers, signer hints or private notes in the request. */
+function dataLink(base: string, linkOrId: string): string {
+  const link = linkOrId.trim();
+  if (/^[A-Za-z0-9_-]+$/.test(link)) return `${base}/d/${link}/doc.json`;
+  const invalid = new Error("Give a YesDoc agreement link or document id.");
+  if (!/^(?:https?:\/\/|\/?d\/)/i.test(link)) throw invalid;
+  let url: URL;
+  try { url = new URL(link, `${base}/`); } catch { throw invalid; }
+  if (url.username || url.password || !/\/d\/[A-Za-z0-9_-]+(?:\/doc\.json)?\/*$/.test(url.pathname)) throw invalid;
+  url.pathname = url.pathname.replace(/(?:\/doc\.json)?\/*$/, "/doc.json");
+  const since = url.searchParams.get("since");
+  url.search = since && /^\d+$/.test(since) && Number.isSafeInteger(Number(since)) ? `?since=${since}` : "";
+  url.hash = "";
+  return url.href;
+}
+
+function sent(body: Record<string, unknown>) {
+  return body.status === "sent" && typeof body.page === "string" && !!body.page &&
+    typeof body.data === "string" && (body.mailed == null || typeof body.mailed === "boolean");
+}
+
+function pending(body: Record<string, unknown>) {
+  return body.status === "awaiting_sender" && typeof body.confirmSentTo === "string" && !!body.confirmSentTo &&
+    typeof body.expiresAt === "string" && !!body.expiresAt;
+}
+
 /** A client for one install. */
 export function createClient(options: ClientOptions = {}) {
   const base = trim(options.base ?? DEFAULT_BASE);
@@ -91,21 +118,32 @@ export function createClient(options: ClientOptions = {}) {
     async send(draft: Draft): Promise<SendResult> {
       const problems = checkDraft(draft);
       if (problems.length) return { status: "problems", problems };
-      const res = await go(`${base}/api/send`, {
-        method: "POST",
-        headers: { "content-type": "application/json", accept: "application/json" },
-        body: JSON.stringify({ document: { ...draft, yesdoc: draft.yesdoc ?? 1 } }),
-      });
-      const body = await bodyOf(res);
+      // A lost reply can follow a successful delivery. Don't present it as a
+      // refusal, invent a receipt, or retry on the person's behalf.
+      const unconfirmed = new Error("Delivery is unconfirmed. Check YesDoc and the sender’s inbox before trying again.");
+      const payload = JSON.stringify({ document: { ...draft, yesdoc: draft.yesdoc ?? 1 } });
+      let res: Response, body: Record<string, unknown>;
+      try {
+        res = await go(`${base}/api/send`, {
+          method: "POST",
+          headers: { "content-type": "application/json", accept: "application/json" },
+          body: payload,
+        });
+        body = await bodyOf(res);
+      } catch { throw unconfirmed; }
       if (res.status === 400 && Array.isArray(body.problems)) return { status: "problems", problems: body.problems as Problem[] };
-      if (res.status === 201 || res.status === 202) return body as unknown as SendResult;
-      return { status: "refused", httpStatus: res.status, error: String(body.error ?? `The install answered ${res.status}.`) };
+      if ((res.status === 201 && sent(body)) ||
+          (res.status === 202 && pending(body) && typeof body.statusUrl === "string" && body.statusUrl))
+        return body as unknown as SendResult;
+      if (res.status >= 400 && res.status < 500)
+        return { status: "refused", httpStatus: res.status, error: String(body.error ?? `The install answered ${res.status}.`) };
+      throw unconfirmed;
     },
 
     /** Where a send stands, from the `statusUrl` that `send` gave back. */
     async status(statusUrl: string): Promise<SendStatus> {
       const { httpStatus, body } = await getJson(statusUrl);
-      if (!(httpStatus === 200 && (body.status === "sent" || body.status === "awaiting_sender")) && !(httpStatus === 404 && body.status === "gone")) {
+      if (!(httpStatus === 200 && (sent(body) || pending(body))) && !(httpStatus === 404 && body.status === "gone" && typeof body.error === "string")) {
         throw new Error(String(body.error ?? `Could not read this send's status (HTTP ${httpStatus}).`));
       }
       return body as unknown as SendStatus;
@@ -113,9 +151,8 @@ export function createClient(options: ClientOptions = {}) {
 
     /** A sent document as data: its parts, status, history and what changed. Takes the page link or the document id. */
     async read(linkOrId: string): Promise<Record<string, unknown>> {
-      const page = linkOrId.includes("/") ? linkOrId.replace(/\/doc\.json$/, "").replace(/\/+$/, "") : `${base}/d/${linkOrId}`;
-      const { httpStatus, body } = await getJson(`${page}/doc.json`);
-      if (httpStatus !== 200) throw new Error(String(body.error ?? `No document there (${httpStatus}).`));
+      const { httpStatus, body } = await getJson(dataLink(base, linkOrId));
+      if (httpStatus !== 200 || "error" in body || !Object.keys(body).length) throw new Error(String(body.error ?? `No document there (${httpStatus}).`));
       return body;
     },
 
@@ -146,8 +183,8 @@ async function bodyOf(res: Response): Promise<Record<string, unknown>> {
   const text = await res.text();
   try {
     const parsed = JSON.parse(text);
-    return parsed && typeof parsed === "object" ? parsed : { error: text };
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : { error: "Expected a JSON object from YesDoc." };
   } catch {
-    return { error: text.slice(0, 300) || `The install answered ${res.status}.` };
+    return { error: `YesDoc did not return JSON (HTTP ${res.status}).` };
   }
 }
