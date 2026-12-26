@@ -264,14 +264,29 @@ export const DRAFT_SCRIPT = String.raw`
         });
       });
     }
-    function lock(value, text) {
+    var restoreLabel;
+    function lock(value, method) {
       busy = value;
       root.setAttribute("aria-busy", String(value));
       content.inert = value;
       actions.inert = value;
-      if (collapsed && !stale) {
-        actions.firstChild.textContent = value ? "Loading…" : "View latest draft";
-      } else status.textContent = text || "";
+      if (!value) {
+        if (restoreLabel) restoreLabel();
+        restoreLabel = null;
+        return;
+      }
+      var action, text;
+      if (method === "preview_draft") {
+        action = content.querySelector(editing ? ".editor button.primary" : ".tabs .client-tab");
+        text = editing ? "…" : "Updating…";
+      } else if (method === "read_draft") {
+        action = actions.querySelector(".reload") || actions.querySelector(".primary");
+        text = "Loading…";
+      } else {
+        action = actions.querySelector(".save, .primary");
+        text = method === "edit_draft" ? "Saving…" : "Preparing…";
+      }
+      if (action) restoreLabel = progressLabel(action, text);
     }
     function conflict() {
       stale = true;
@@ -286,7 +301,7 @@ export const DRAFT_SCRIPT = String.raw`
       var args = Object.assign({ draftId: saved.draft.id }, extras);
       if (method !== "read_draft") args.rev = saved.draft.rev;
       var saving = method === "edit_draft", preparing = method === "propose_document";
-      lock(true, saving ? "Saving…" : preparing ? "Preparing review…" : "Updating…");
+      lock(true, method);
       var reply = await request("tools/call", { name: method, arguments: args }).catch(function () { return null; });
       lock(false);
       var body = reply && !reply.error && reply.result;
@@ -433,7 +448,7 @@ export const DRAFT_SCRIPT = String.raw`
       content.appendChild(letter(current, moves.length ? "Unsaved changes" : d.revises ? "Draft change · Not sent" : "Draft · Not sent", false, holder));
       var tabs = el("div", "tabs");
       var editTab = button("Edit draft", "", function () { if (trial) { trial = null; paint(); } });
-      var previewTab = button("Client preview", "", function () { if (!trial) tryAnswers({}); });
+      var previewTab = button("Client preview", "client-tab", function () { if (!trial) tryAnswers({}); });
       editTab.setAttribute("aria-pressed", String(!trial));
       previewTab.setAttribute("aria-pressed", String(!!trial));
       previewTab.disabled = !!editing || !current.blocks.length;

@@ -1734,13 +1734,15 @@ const SCRIPT = `
   function size() {
     // The host may keep an iframe hidden until it receives the initial height.
     // Animation frames can be suspended while it waits.
-    if (!last && !nativeHeight) return reportSize();
     if (sizing) return;
     sizing = true;
-    (window.requestAnimationFrame || setTimeout)(function () {
+    function settled() {
       sizing = false;
       reportSize();
-    });
+    }
+    // First draw adds the document and then the signing controls synchronously.
+    if (!last && !nativeHeight) queueMicrotask(settled);
+    else (window.requestAnimationFrame || setTimeout)(settled);
   }
   function reportSize() {
     if (root.querySelector("#waiting")) return;

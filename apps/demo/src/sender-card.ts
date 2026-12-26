@@ -6,6 +6,8 @@ export const SENDER_STYLE = `
 .sender-card .letter p { margin-top:4px; }
 .sender-card .letter .letter-state { color:light-dark(#705300,#ffe18a); background:light-dark(#fff4c6,#393123); }
 .sender-card .letter-state::before { content:""; display:inline-block; width:7px; height:7px; border-radius:50%; background:#ebbb23; margin-right:6px; }
+.sender-card .letter .letter-state.done { color:light-dark(#126349,#9be3b9); background:light-dark(#e6f5ee,#193b2d); }
+.sender-card .letter-state.done::before { background:currentColor; }
 .sender-card .sender-meta { display:flex; justify-content:space-between; align-items:center; gap:10px; margin:17px 0 5px; }
 .sender-card .sender-meta select { font:inherit; max-width:45%; border:1px solid var(--color-border-secondary); background:var(--surface); color:inherit; padding:5px; border-radius:8px; }
 .sender-card blockquote { font-size:clamp(17px,3.2vw,20px); margin:0 0 17px; font-weight:500; letter-spacing:-.02em; white-space:pre-wrap; }
@@ -185,23 +187,27 @@ export const SENDER_SCRIPT = String.raw`
       if (busy || senderSession !== session) return;
       busy = true;
       if (select) select.disabled = true;
-      actions.replaceChildren();
-      status.textContent = "Sending…";
+      actions.querySelectorAll("button").forEach(function (b) { b.disabled = true; });
+      progressLabel(actions.querySelector("button:not(.plain)"),"Sending…");
       viaHost("answer_ask",Object.assign({documentId:data.documentId,ask:ask.ask,reviewedHead:bundle.head},fields)).then(function (out) {
         if (session !== senderSession) return;
         var receipt = out && out.structuredContent;
         if (!receipt || out.isError || receipt.documentId !== data.documentId || receipt.ask !== ask.ask ||
             receipt.did !== (fields.reply ? "replied" : "revised")) throw Error();
-        head.querySelector(".letter-state").textContent = fields.reply ? "Replied" : "Revised";
+        actions.replaceChildren();
+        var badge = head.querySelector(".letter-state");
+        badge.textContent = fields.reply ? "Replied" : "Revised";
+        badge.classList.add("done");
         panel.replaceChildren(el("p","body",fields.reply || "Revision saved. Awaiting signature."));
-        status.textContent = (fields.reply ? "Reply posted. Terms unchanged." : "The agreement was updated.") +
-          (receipt.mailed === false ? " Email delivery failed. Share the agreement link." : "");
+        status.textContent = (fields.reply ? "Reply posted. Terms unchanged." : "") +
+          (receipt.mailed === false ? " Email unconfirmed. Share the agreement link." : "");
         busy = false;
         button("View agreement",original);
         if (open.length > 1) button("Check remaining requests",refresh,true);
       }).catch(function () {
         if (session !== senderSession) return;
         busy = false;
+        actions.replaceChildren();
         status.textContent = "Couldn’t confirm this action. Check the latest agreement before trying again.";
         button("View agreement",original);
         button("Check status",refresh,true);
@@ -222,6 +228,7 @@ export const SENDER_SCRIPT = String.raw`
         } else {
           clear();
           head.querySelector(".letter-state").textContent = "Closed";
+          head.querySelector(".letter-state").classList.add("done");
           status.textContent = "No pending requests.";
           button("View agreement",original);
         }

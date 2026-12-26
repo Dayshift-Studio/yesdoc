@@ -197,6 +197,28 @@ test("in chat the sender can stage price and scope together, try the client's op
   assert.equal(calls.some(c => c.name === "send_document"), false);
 });
 
+test("the compact draft keeps its amount during loading and review never grows a progress row", async t => {
+  const w = await widget(t, false, true);
+  if (!w) return;
+  const { app, button, host, call, mailer } = w;
+  const root = app.locator("#root");
+  for (const [action, pending] of [["View latest draft", /Loading/], ["Prepare for review", /Preparing/]] as const) {
+    const height = () => root.evaluate((e: HTMLElement) => e.getBoundingClientRect().height);
+    const before = await height();
+    let resume!: () => void;
+    const gate = new Promise<void>(resolve => { resume = resolve; });
+    host.override = async (name, args) => { await gate; return call(name, args); };
+    try {
+      await button(action).click();
+      await app.getByText(pending).first().waitFor();
+      assert.equal(await height(), before);
+      assert.match(await root.innerText(), /\$4,950\.00/);
+    } finally { resume(); }
+    await button(action === "View latest draft" ? "Prepare for review" : "Review and send").waitFor();
+  }
+  assert.equal(mailer.sent.length, 0);
+});
+
 test("native host replays, a lost save receipt and concurrent edits cannot overwrite a newer quote", async t => {
   const card = await widget(t, true);
   if (!card) return;

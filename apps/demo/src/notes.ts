@@ -1083,8 +1083,13 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       const kept = out && await service.wanted(at.docId, out.change);
       const edits = kept?.changes ?? [];
       const id = edits.length === 1 ? edits[0]!.at : about;
-      const line = (d: Doc) => d.parts.flatMap(p => p.kind === "lines" ? p.items : []).find(item => item.id === id);
-      const before = line(doc), after = kept && line(kept.wanted);
+      const wording = (d: Doc) => {
+        if (!id) return;
+        const part = d.parts.find(p => p.id === id);
+        if (part && "text" in part && typeof part.text === "string") return part;
+        return d.parts.flatMap(p => p.kind === "lines" ? p.items : []).find(item => item.id === id);
+      };
+      const before = wording(doc), after = kept && wording(kept.wanted);
       const pair = edits.length === 1 && before && after && before.text !== after.text && JSON.stringify({...before,text:after.text}) === JSON.stringify(after)
         ? { before: before.text, after: after.text } : undefined;
       const reviewUrl = out?.link ?? link;

@@ -347,6 +347,9 @@ test("when the reader says send it, their assistant sends the ask from the chat,
   const one = await tool("write_out_change", { link: `/d/${id}`, text: "Could this read differently?", wanted: { parts: [whole.parts[at]] } });
   assert.equal(one.structuredContent.change, full.structuredContent.change, one.content[0].text);
   assert.equal(one.structuredContent.outside.length, 1);
+  assert.deepEqual(one.structuredContent.request.pair, {
+    before: read.structuredContent.agreement.document.parts[at].text, after: whole.parts[at].text,
+  });
 
   // The reader said "send it": the assistant sends it, and the business can make it with one press.
   const sent = await tool("ask_sender", { link: `/d/${id}`, text: "Could we add a cancellation clause? Also, what is your overtime rate?", change: written.structuredContent.change });

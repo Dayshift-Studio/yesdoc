@@ -14,7 +14,7 @@ import { memoryDocIndex } from "../src/docs.ts";
 import { memoryProposals } from "../src/proposals.ts";
 
 // The cards for sending, listing and reminding, from the tool call to the press.
-async function setup(t: TestContext) {
+async function setup(t: TestContext, mcpSigning?: "page") {
   const dir = mkdtempSync(join(tmpdir(), "yesdoc-cards-"));
   const store = new SqliteStore(":memory:");
   const server = createServer();
@@ -28,7 +28,7 @@ async function setup(t: TestContext) {
   const from = "Office <office@example.test>";
   const service = new SigningService({ store, now, sealKey: fileSealKey({ dir }), sender: mailCodeSender(mailer, { from }) });
   const connectorKey = "a-secret-just-for-this-local-test";
-  server.on("request", createApp({ service, store, demo: false, docs: memoryDocIndex(), businessKey: "a-local-business-key", connectorKey, publicUrl, now, links: { mailer, from }, proposals: memoryProposals() }));
+  server.on("request", createApp({ service, store, mcpSigning, demo: false, docs: memoryDocIndex(), businessKey: "a-local-business-key", connectorKey, publicUrl, now, links: { mailer, from }, proposals: memoryProposals() }));
   let id = 0;
   const rpc = async (method: string, params: object = {}) => {
     const response = await fetch(publicUrl + "/mcp", {
@@ -222,6 +222,56 @@ test("the list shows what is out, reminds on the second press and picks one up i
   await rows.nth(6).locator(".desk-row").click();
   for (let i = 0; i < 40 && card.said.length < 2; i++) await card.page.waitForTimeout(50);
   assert.deepEqual(card.said.map(([method]) => method), ["ui/update-model-context", "ui/message"]);
+});
+
+test("a hosted agreement reports its first complete layout, including the signing handoff", async t => {
+  const kit = await setup(t, "page");
+  const { documentId } = (await kit.send("Photography")).structuredContent;
+  const data = await kit.call("read_agreement", { link: "/d/" + documentId });
+  const c = await draw(t, kit, "read_agreement", data);
+  if (!c) return;
+  await c.button("Continue to sign").waitFor();
+  await c.page.waitForFunction(() => (window as any).heights.length > 0);
+  const full = await c.app.locator("body").evaluate((el: HTMLElement) => Math.ceil(el.getBoundingClientRect().height));
+  assert.deepEqual(await c.page.evaluate(() => (window as any).heights), [full]);
+});
+
+test("the reader and the sender both keep their layout until their change is confirmed", async t => {
+  const kit = await setup(t, "page");
+  const { documentId } = (await kit.send("Photography")).structuredContent;
+  const link = "/d/" + documentId;
+  const wanted = structuredClone((await kit.service.doc(documentId)).doc);
+  const part = wanted.parts[0]!;
+  assert.equal(part.kind, "lines");
+  part.items[0]!.text = "Studio photography";
+  const change = await kit.call("write_out_change", { link, wanted, text: "Can we specify the studio?" });
+  async function pending(c: Exclude<Awaited<ReturnType<typeof draw>>, void>, label: RegExp) {
+    const root = c.app.locator("#root");
+    const height = () => root.evaluate((e: HTMLElement) => e.getBoundingClientRect().height);
+    const before = await height();
+    let resume!: () => void;
+    const gate = new Promise<void>(resolve => { resume = resolve; });
+    c.host.override = async () => { await gate; };
+    try {
+      await c.button(label).click();
+      await c.app.getByText(/Sending/).first().waitFor();
+      assert.equal(await height(), before);
+    } finally { resume(); }
+  }
+  const reader = await draw(t, kit, "write_out_change", change);
+  if (!reader) return;
+  await reader.button("Approve & send").waitFor();
+  await pending(reader, /Approve & send/);
+  await reader.button("Check for updates").waitFor();
+  const sender = await draw(t, kit, "get_document", await kit.call("get_document", { documentId }));
+  if (!sender) return;
+  await sender.button("Review changes").click();
+  await sender.button("Review revision").click();
+  await pending(sender, /^Send .*revision/);
+  await sender.app.getByText(/Revision saved/).waitFor();
+  assert.equal((await kit.service.state(documentId)).rev, 2);
+  assert.deepEqual(reader.calls, ["ask_sender"]);
+  assert.deepEqual(sender.calls, ["answer_ask"]);
 });
 
 test("an empty desk can refresh, stays current on host replay and reports one initial size", async t => {

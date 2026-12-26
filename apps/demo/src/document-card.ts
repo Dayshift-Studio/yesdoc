@@ -19,6 +19,9 @@ body:has(> #root:is(.document,.studio)) { background:transparent; }
 }
 #root.document, #root.studio.compact { padding:0; box-shadow:inset 0 0 0 1px var(--rule); }
 #root.document { display:flex; flex-direction:column; overflow:hidden; }
+button.working { position:relative; }
+button.working > [aria-hidden] { visibility:hidden; }
+button.working > [role=status] { position:absolute; inset:0; display:grid; place-items:center; }
 .letter {
   position:relative; isolation:isolate; overflow:hidden; flex:none;
   background:var(--cover,transparent);
@@ -115,6 +118,17 @@ body:has(> #root:is(.document,.studio)) { background:transparent; }
 `;
 
 export const LETTER_SCRIPT = String.raw`
+  // Keep the original button footprint, even when the actions wrap in a narrow chat.
+  function progressLabel(button, text) {
+    var label = button.textContent;
+    var hidden = el("span", "", label);
+    hidden.setAttribute("aria-hidden", "true");
+    var working = el("span", "", text);
+    working.setAttribute("role", "status");
+    button.classList.add("working");
+    button.replaceChildren(hidden, working);
+    return function () { button.classList.remove("working"); button.textContent = label; };
+  }
   function letter(p, caption, short, title, detail) {
     var look = p.look;
     var head = el("header", "letter" + (short ? " short" : "") + (look ? " custom" : ""));

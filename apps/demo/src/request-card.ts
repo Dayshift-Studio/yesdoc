@@ -6,6 +6,9 @@ export const REQUEST_STYLE = `
 .request-card .comparison span { color:var(--muted); font-size:13px; }
 .request-card .comparison b { display:block; font-size:17px; line-height:1.3; letter-spacing:-.025em; margin-top:4px; }
 .request-card .comparison div:last-child b { color:light-dark(#126349,#9be3b9); }
+.request-card .comparison.wording { grid-template-columns:minmax(0,1fr); }
+.request-card .comparison.wording > span { display:none; }
+.request-card .comparison.wording b { font-size:15px; font-weight:500; line-height:1.45; white-space:pre-wrap; letter-spacing:normal; }
 .request-card .body { padding:16px 0; white-space:pre-wrap; font-size:15px; line-height:1.45; }
 .request-card .soft { margin:0 0 12px; line-height:1.45; font-size:13px; }
 .request-card .go { margin:0; }
@@ -53,6 +56,8 @@ export const REQUEST_SCRIPT = String.raw`
     root.replaceChildren(head);
     if (data.pair) {
       var compare = el("div","comparison");
+      if ([data.pair.before,data.pair.after].some(function (s) { return s.length > 40 || s.includes("\n"); }))
+        compare.classList.add("wording");
       function side(label, text) {
         var node = el("div");
         node.append(el("span","",label), el("b","",text));
@@ -104,8 +109,8 @@ export const REQUEST_SCRIPT = String.raw`
     function approve() {
       if (busy || number || activeRequest !== state) return;
       busy = true;
-      controls.replaceChildren();
-      status.textContent = "Sending to " + data.from + "…";
+      controls.querySelectorAll("button").forEach(function (b) { b.disabled = true; });
+      progressLabel(controls.querySelector("button:not(.plain)"),"Sending…");
       viaHost("ask_sender", Object.assign({}, send, {text:message})).then(function (result) {
         if (activeRequest !== state) return;
         var receipt = result && result.structuredContent;
