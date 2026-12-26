@@ -160,6 +160,10 @@ test("PDF guide on a phone reaches the last page immediately, keeps fields and n
     const [r, g, b] = canvas.getContext("2d")!.getImageData(x, y, 1, 1).data;
     return g! > 144 && r! < 100 && b! < 100;
   }), "the editable field is over the printed box");
+  assert.ok(await field.evaluate((input: HTMLInputElement) => {
+    const page = input.parentElement!.getBoundingClientRect(), box = input.getBoundingClientRect();
+    return page.width > page.height && box.height > box.width;
+  }), "a rotated scan reads upright, with its field turned along with it");
   assert.ok(await page.locator('#sign-form [data-pdf-field][type="checkbox"]').isChecked());
   assert.ok(await pages.evaluate((el: HTMLElement) => Array.from(el.querySelectorAll("canvas")).filter(c => c.width).length < 10));
   await page.locator(".field-locate").last().click();

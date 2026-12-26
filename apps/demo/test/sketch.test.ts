@@ -536,6 +536,11 @@ test("restricted, included, multiple and malformed tax rates never become whole-
     assert.deepEqual(draftShape(got.draft, { date: "2026-12-01" }).doc.parts.flatMap(p =>
       p.kind === "lines" ? p.items.map(i => i.unitCents) : []), [100000, 20000], phrase);
   }
+  for (const words of ["Bookkeeping for Sam: GST filing and personal tax return, $450", "GST/PST filing for $300", "Tax prep and tax planning, $900"])
+    assert.equal(factsOf(words).values.taxReview, undefined, words);
+  assert.equal(factsOf("Tax prep for Lee $300, plus GST").values.taxSaid, "GST");
+  assert.equal(factsOf("Tax return for Lee $300 plus 5% GST").values.taxRate, 5);
+  assert.ok(factsOf("Tax return for Lee $300 plus 5% GST and 6% PST").values.taxReview);
   assert.equal(factsOf("Labour $1,000 plus 5% GST, paint $200").values.taxRate, undefined);
   assert.equal(factsOf("Draft a proposal $400 plus 5% GST").values.taxRate, 5);
   assert.equal(factsOf("Labour $1,000, paint $200. Add 5% GST on the total.").values.taxRate, 5);

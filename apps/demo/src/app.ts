@@ -3640,6 +3640,7 @@ export function createApp(options: AppOptions) {
     voided: { ok: "Invoice voided. Its amount can be invoiced again." },
     mailed: { ok: "The signer was emailed their link." },
     "reminder-wait": { error: "No new email sent. Please wait 24 hours between reminders." },
+    "retry-wait": { error: "No new email sent. The last attempt has finished or is still going out. Check below in a few minutes." },
     "reminders-on": { ok: "Reminders are on. They stop once it’s signed." },
     "reminders-off": { ok: "Reminders are off." },
     "pay-reminders-on": { ok: `Payment reminders are on. They go ${PAY_WHEN}.` },
@@ -6058,7 +6059,7 @@ export function createApp(options: AppOptions) {
         if (!sameReminderTargets(doc, targets, fields.has("signer") ? fields.getAll("signer") : undefined))
           throw new HttpError(409, "The recipients changed. Reopen the agreement to review them before sending.");
         const attempt = { rev: state.rev, at: now().toISOString(), retry: retry !== null };
-        if (!await docs.reserveReminder(m[1]!, attempt)) return redirect(ctx, `/business/d/${m[1]}?did=reminder-wait#delivery`);
+        if (!await docs.reserveReminder(m[1]!, attempt)) return redirect(ctx, `/business/d/${m[1]}?did=${attempt.retry ? "retry" : "reminder"}-wait#delivery`);
         const mailed = await mailLink(m[1]!, state.rev, state.change?.note, targets, undefined, attempt);
         return redirect(ctx, `/business/d/${m[1]}?did=${mailed ? "mailed" : "unmailed"}`);
       }

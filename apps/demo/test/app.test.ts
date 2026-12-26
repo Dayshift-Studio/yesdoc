@@ -5481,6 +5481,9 @@ test("the sender can recover a partial delivery without re-mailing the other sig
   assert.doesNotMatch(await (await get("/d/" + id)).text(), /Retry failed emails/);
   assert.equal((await post(path + "/send", { retry: "1" })).status, 403);
   assert.equal((await post(path + "/send", { retry: "2" }, "business")).status, 409);
+  // The provider is still down: the sender can try again as soon as it is back.
+  assert.match((await post(path + "/send", { retry: "1", signer: "s2" }, "business")).headers.get("location")!, /did=unmailed/);
+  assert.match(await (await get(path, "business")).text(), /Retry failed emails/);
   mailer.send = send;
   assert.equal((await post(path + "/send", { retry: "1" }, "business")).status, 409);
   assert.equal((await post(path + "/send", { retry: "1", signer: "s1" }, "business")).status, 409);

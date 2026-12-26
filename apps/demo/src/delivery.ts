@@ -8,6 +8,7 @@ export type Delivery = {
   acceptedAt?: string; // first provider acceptance of an external invitation
   mailedAt?: string; // the latest accepted signing email, to space out reminders
   reminderAt?: string; // reserved before dispatch, even if the provider never confirms
+  sending?: true; // reserved, with no outcome recorded yet
   returned?: boolean; // one bit per document, never a reader timeline
   asksUntold?: number[]; // requests whose email to the business was not confirmed
 };
@@ -22,12 +23,15 @@ export function updateDelivery(previous: Delivery | undefined, event: DeliveryUp
   if (event.mailedAt && (!before.mailedAt || event.mailedAt > before.mailedAt)) result.mailedAt = event.mailedAt;
   if (event.rev < before.rev) return result;
   if (event.rev > before.rev) delete result.reminderAt;
+  delete result.sending;
   const untried = event.rev === before.rev ? before.failed.filter((id) => !event.attempted.includes(id)) : [];
   return { ...result, rev: event.rev, failed: [...new Set([...untried, ...event.failed])] };
 }
 
 /** A reminder goes out at most once a day, counted from the latest signing email. */
 const REMIND_EVERY = 24 * 3_600_000;
+/** How long an attempt that never reported back holds off a retry. */
+const SENDING_FOR = 5 * 60_000;
 export const remindedLately = (delivery: Delivery | undefined, now: Date) => {
   return [delivery?.mailedAt ?? delivery?.acceptedAt, delivery?.reminderAt]
     .some(last => last !== undefined && now.getTime() - Date.parse(last) < REMIND_EVERY);
@@ -43,11 +47,12 @@ export function reserveReminder(before: Delivery | undefined, row: Reminders | u
   if (before && before.rev > rev) return;
   if (retry) {
     // Recover only failed invitations, never race another retry or reminder.
+    // Once an attempt has an outcome, a sender can try the failed ones again.
     if (before?.rev !== rev || !before.failed.length) return;
-    if (before.reminderAt && Date.parse(at) - Date.parse(before.reminderAt) < REMIND_EVERY) return;
+    if (before.sending && before.reminderAt && Date.parse(at) - Date.parse(before.reminderAt) < SENDING_FOR) return;
   } else if (before?.rev === rev && remindedLately(before, new Date(at))) return;
   // Advance the revision even if a replacement has not received their invite yet.
-  return { ...before, rev, failed: before?.rev === rev ? before.failed : [], reminderAt: at };
+  return { ...before, rev, failed: before?.rev === rev ? before.failed : [], reminderAt: at, sending: true };
 }
 /** Whether the list offers a reminder: still open, and the last word was over a day ago. */
 export const remindable = (delivery: Delivery | undefined, state: { status: string; head: { at: string } }, now: Date) =>

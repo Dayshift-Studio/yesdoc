@@ -313,7 +313,11 @@ function piecesIn(t: string, at: number[], money: (raw: string) => number | unde
 // rate, or one explicitly on the whole total. Leave any exception to the sender.
 const TAX_RATE = /(?<![\d.])(\d{1,2}(?:\.\d{1,4})?)\s*%\s*(GST|HST|PST|QST|VAT|sales tax|tax(?:es)?)\b/i;
 
-function taxFacts(text: string): Values {
+// Tax as the work itself ("GST filing", "a personal tax return") says nothing about what to charge.
+const TAX_WORK = /\b(?:GST|HST|PST|QST|VAT|sales tax|tax(?:es)?)(?:\s*(?:\/|&|and)\s*(?:GST|HST|PST|QST|VAT|tax(?:es)?))*(?=\s+(?:fil(?:ing|ings|ed)|returns?|prep|preparation|remittances?|registrations?|planning|advice|consult\w*|account\w*|bookkeeping|audits?|slips?)\b)/gi;
+
+function taxFacts(said: string): Values {
+  const text = said.replace(TAX_WORK, "work");
   const [tax, another] = text.matchAll(/\b(?:GST|HST|PST|QST|VAT|sales tax|tax(?:es)?)\b/gi);
   if (!tax) return {};
   if (another) return { taxReview: "Confirm the tax breakdown before sending. This draft supports one rate." };

@@ -43,11 +43,24 @@ export async function holdsReminders(docs: DocIndex) {
   const race = await Promise.all([consent, undefined, undefined].map(scheduled =>
     docs.reserveReminder("due", { rev: 2, at, ...(scheduled && { scheduled }) })));
   assert.equal(race.filter(Boolean).length, 1);
-  assert.deepEqual(await docs.delivery("due"), { rev: 2, failed: [], reminderAt: at });
+  assert.deepEqual(await docs.delivery("due"), { rev: 2, failed: [], reminderAt: at, sending: true });
   assert.equal(await docs.reserveReminder("due", { rev: 1, at: until }), false);
   assert.equal(await docs.reserveReminder("due", { rev: 2, at: until, scheduled: consent }), true);
   await docs.recordDelivery("due", { rev: 2, attempted: ["second"], failed: [] });
   assert.equal(await docs.reserveReminder("due", { rev: 2, at: until, retry: true }), false);
+
+  // A retry that also failed can be tried again at once. While its outcome is
+  // unknown, only a few minutes pass before another. Reminders keep their day.
+  const after = (minutes: number) => new Date(Date.parse(until) + minutes * 60_000).toISOString();
+  const retry = (minutes: number) => docs.reserveReminder("due", { rev: 2, at: after(minutes), retry: true });
+  const unsent = () => docs.recordDelivery("due", { rev: 2, attempted: ["third"], failed: ["third"] });
+  await unsent();
+  assert.deepEqual(await Promise.all([retry(1), retry(1)]), [true, false]);
+  await unsent();
+  assert.equal(await retry(2), true);
+  assert.equal(await retry(6), false);
+  assert.equal(await retry(7), true);
+  assert.equal(await docs.reserveReminder("due", { rev: 2, at: after(60) }), false);
 }
 
 /** The same for the payment reminders. */
