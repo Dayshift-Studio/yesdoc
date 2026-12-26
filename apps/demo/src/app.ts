@@ -1888,11 +1888,18 @@ export function createApp(options: AppOptions) {
     if (state.status === "frozen" && state.version?.signatures.length && !said.askError && !q.has("asked")) return signStep(ctx, docId, { error: said.error });
     // A change order starts from the answers the reader signed, where they still fit.
     const before = state.status === "frozen" && state.version ? state.version.n : state.change && state.signed ? state.signed.n : undefined;
-    const answers = asked ?? (before ? answersOf(doc, await frozenOf(docId, before)) : {});
-    const told = state.change && state.signed ? await service.changeOrder(docId) : undefined;
-    const original = told && await frozenOf(docId, told.since);
+    const terms = state.change ? await service.signedTerms(state) : undefined;
+    const original = terms?.frozen;
+    const answers = asked ?? (before ? answersOf(doc, original?.n === before ? original : await frozenOf(docId, before)) : {});
+    const told = original && await service.changeOrder(docId);
     if (original && original.currency !== doc.currency) return currencyMismatch(ctx, docId, original.n);
-    const order = told && { ...told, wasTotalCents: original?.parts.some(part => part.kind === "lines") ? original.totalCents : undefined };
+    // Compare the original signatures, but bill against the term in force
+    // today. A proposed edit must neither undo a renewal nor revive ended work.
+    const priced = original?.parts.some(part => part.kind === "lines");
+    const order = told && {
+      ...told, wasTotalCents: priced ? original.totalCents : undefined,
+      agreedTotal: priced ? terms.due?.agreedCents : undefined,
+    };
     // An answer the business didn't allow is set aside and named on the page; the rest are kept.
     const view = await service.preview(docId, answers);
     // Answers carried over from the signed version that no longer fit are dropped quietly: the reader didn't just give them.

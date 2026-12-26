@@ -2012,7 +2012,7 @@ export function livePage(options: {
   /** What changed since the revision the reader last read, when there is one. */
   changed?: { from: number; to: number; changes: Change[]; notes: { rev: number; at: string; note: string }[]; returning: boolean };
   /** A change order to the signed version, waiting for the reader. */
-  order?: { k: number; since: number; changes: Change[]; notes: { rev: number; at: string; note: string }[]; wasTotalCents?: number };
+  order?: { k: number; since: number; changes: Change[]; notes: { rev: number; at: string; note: string }[]; wasTotalCents?: number; agreedTotal?: number };
   /** Where this document is served as data. */
   dataUrl?: string;
   /** Optional signer id from a direct ?as= link, preserved when advancing to #sign. */
@@ -2313,7 +2313,7 @@ export function livePage(options: {
       state.invoices.length
         ? html`<section class="billing">
             <h2>Invoices and payments</h2>
-            ${billing(state, doc.currency, { signedTotal: order?.wasTotalCents })}
+            ${billing(state, doc.currency, { signedTotal: order?.wasTotalCents, agreedTotal: order?.agreedTotal })}
           </section>`
         : ""
     }

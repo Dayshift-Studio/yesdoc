@@ -5264,8 +5264,29 @@ test("a retainer rolls to month to month: the next payment appears, can be invoi
   assert.deepEqual([over.term!.status, over.agreedCents, over.steps.some(s => s.id === "monthly.8")], ["Ended", 624750, false]);
 });
 
+test("reviewing a proposed change keeps the current renewed balance until everyone signs", async t => {
+  const { service, job, id, get, read, clock, signIn } = await termFixture(t, true, { parts: retainerParts(true) });
+  for (let month = 1; month <= 6; month++) {
+    await service.payStep(id, `monthly.${month}`, { amountCents: 89250, method: "e-transfer", paidOn: "2026-12-01" });
+  }
+  clock.t = Date.parse("2027-05-02T18:00:00Z");
+  await service.invoice(id, { amountCents: 89250 });
+  await service.proposeChange(id, { ...job, title: "Updated title" }, "Rename the project");
+  await signIn();
+  const reader = await read();
+  assert.equal(reader.agreement.billing.owingCents, 89250);
+  for (const [path, as] of [[`/d/${id}`, "anyone"], [`/business/d/${id}`, "business"]] as const) {
+    const page = await (await get(path, as)).text();
+    assert.match(page, /Invoices and payments/, path);
+    const billing = page.slice(page.indexOf("Invoices and payments")).split("</ol>")[0]!;
+    assert.doesNotMatch(billing, /No payment due|No further payment is due|exceed the current balance/);
+    assert.match(billing, /\$6,247\.50/);
+    assert.match(billing, /\$892\.50/);
+  }
+});
+
 test("the page to end early says what stops, and what was owed before that day stays owed", async t => {
-  const { service, id, review, read, clock, get, lastCode } = await termFixture(t, false, { parts: retainerParts(false) });
+  const { service, id, review, read, clock, get, lastCode, job } = await termFixture(t, false, { parts: retainerParts(false) });
   await service.payStep(id, "monthly.1", { amountCents: 89250, method: "e-transfer", paidOn: "2026-12-01" });
   clock.t = Date.parse("2027-02-10T18:00:00Z");
   const ask = await review("Request early end", "business");
@@ -5286,6 +5307,10 @@ test("the page to end early says what stops, and what was owed before that day s
   await assert.rejects(service.payStep(id, "monthly.5", { amountCents: 100, method: "cash", paidOn: "2027-04-10" }), /no longer due/);
   await assert.rejects(service.invoice(id, { amountCents: 178501 }), /1,785\.00/);
   await service.invoice(id, { amountCents: 178500 });
+  await service.proposeChange(id, { ...job, title: "Closeout" }, "Rename the project");
+  const pending = await (await get("/d/" + id)).text();
+  assert.match(pending, /Invoices and payments[\s\S]*?\$2,677\.50/);
+  assert.equal((await read()).agreement.billing.owingCents, 178500);
 });
 
 test("renewing a fixed term shows the months it adds before either side confirms", async t => {
