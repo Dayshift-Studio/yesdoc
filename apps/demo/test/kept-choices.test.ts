@@ -72,9 +72,23 @@ test("an agreement revised while open discards old answers and acknowledgements"
   await page.goto(link);
   await page.locator('[name="field.notes"]').fill("An answer for the earlier terms.");
   await page.locator('[name="ack.ack"]').check();
-  await service.revise(docId, doc(90000), "Updated album price", undefined, rev);
+  // Revise while the final preview of the original terms is in flight.
+  // Otherwise a delayed acknowledgement can navigate the browser first
+  // and Playwright ends up checking the album on the *new* terms.
+  let previous: URLSearchParams | undefined;
+  await page.route(link, async (route: any) => {
+    const fields = new URLSearchParams(route.request().postData() ?? "");
+    if (!previous && fields.has("on.album")) {
+      previous = fields;
+      await service.revise(docId, doc(90000), "Updated album price", undefined, rev);
+    }
+    await route.continue();
+  });
   await page.locator('[name="on.album"]').check();
   await page.locator('form[data-live] [name="rev"][value="2"]').waitFor({ state: "attached" });
+  assert.equal(previous?.get("rev"), "1");
+  assert.equal(previous?.get("ack.ack"), "1");
+  assert.equal(previous?.get("field.notes"), "An answer for the earlier terms.");
   assert.equal(await page.locator('[name="ack.ack"]').isChecked(), false);
   assert.equal(await page.locator('[name="on.album"]').isChecked(), false);
   assert.equal(await page.locator('[name="field.notes"]').inputValue(), "");
