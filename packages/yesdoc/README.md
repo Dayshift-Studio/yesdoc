@@ -31,6 +31,8 @@ The last command prints the agreement link and reports whether the mailer accept
 | `yesdoc try <file> --fictional` | Embeds the entire example in a browser URL. Use fictional data only. For real drafts use guided setup. |
 | `yesdoc skill [dir]` | Saves the Agent Skill, by default to `.claude/skills/yesdoc/SKILL.md`. |
 
+Use `yesdoc check` for a local check without sending. `--help` never sends. An unknown option, extra file or repeated destination stops the command before it reads the draft.
+
 `<file>` can be `-` to read standard input. `--json` prints answers as JSON. `--base <url>` or `YESDOC_URL` points at another install.
 
 ## In code

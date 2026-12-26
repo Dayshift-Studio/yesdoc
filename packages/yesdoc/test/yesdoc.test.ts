@@ -135,6 +135,40 @@ test("the command checks, sends to you, and explains what went wrong", async () 
   assert.equal((await run("skill", skillDir)).code, 2, "never overwrites a skill already there");
 });
 
+test("help and ambiguous sends stop before reading the agreement or contacting any install", async () => {
+  const real = globalThis.fetch;
+  const install = fakeInstall(() => [201, { status: "sent", page: "https://x.test/d/abc", data: "https://x.test/d/abc/doc.json" }]);
+  globalThis.fetch = install.fetch;
+  try {
+    let reads = 0;
+    const out: string[] = [], err: string[] = [];
+    const io = { out: (s: string) => out.push(s), err: (s: string) => err.push(s), stdin: () => { reads++; return JSON.stringify(draft()); } };
+    for (const help of ["--help", "-h"]) {
+      assert.equal(await main(["send", "-", help], io), 0);
+      assert.match(out.pop()!, /yesdoc send/);
+    }
+    const me = "owner@example.test", other = "someone@example.test";
+    for (const args of [
+      ["--dry-run"], ["--to_me", me], ["--to", me], ["--to-me"], ["--to-me="], ["--to-me", "--json"],
+      ["--to-me", " "], ["--to-me", me, "--to-me=" + other], ["--to-me", "nobody"],
+      ["--fictional"], ["--json", "--extra"], ["another.json"], ["--base"], ["--base", ""],
+      ["--base", "--json"], ["--base="], ["--base", "invalid"], ["--base", "https://x.test", "--base=https://y.test"],
+    ]) assert.equal(await main(["send", "-", ...args], io), 2, args.join(" "));
+    assert.equal(await main(["check", "-", "--to-me", me], io), 2);
+    assert.equal(reads, 0);
+    assert.equal(install.asked.length, 0);
+    assert.doesNotMatch(err.join(""), /owner@|someone@/);
+
+    assert.equal(await main(["--base=https://x.test/subpath/", "send", "-", "--to-me=" + me, "--json"], io), 0);
+    assert.equal(JSON.parse(out.pop()!).status, "sent");
+    assert.equal(install.asked.length, 1);
+    assert.equal(install.asked[0]!.url, "https://x.test/subpath/api/send");
+    assert.deepEqual(install.asked[0]!.body.document, { ...toSelf(draft(), me), yesdoc: 1 });
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
 test("the published build runs on its own", () => {
   const here = new URL("..", import.meta.url).pathname;
   execFileSync("node", [join(here, "build.mjs")], { stdio: "pipe" });
