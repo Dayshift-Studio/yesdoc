@@ -95,10 +95,15 @@
     const button = event.target.closest?.("[data-ask]");
     if (!button) return;
     // Pressing outside closes the panel first. Pressing its own icon again should leave it closed.
-    if (closed.opener === button && Date.now() - closed.at < 400) return;
+    if (event.detail && closed.opener === button && Date.now() - closed.at < 400) return;
     open(button);
   });
   panel.querySelector("[data-ask-close]").addEventListener("click", () => panel.hidePopover());
+  // A popover can stay over the next control when someone tabs out.
+  // Only close on focus elsewhere in this page. Opening a chat changes tabs.
+  document.addEventListener("focusin", (event) => {
+    if (panel.matches(":popover-open") && !panel.contains(event.target)) panel.hidePopover();
+  });
   panel.addEventListener("toggle", (event) => {
     if (event.newState !== "closed") return;
     closed = { opener, at: Date.now() };
