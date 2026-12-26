@@ -563,7 +563,7 @@ export function signIn(
   const setup = options.then?.startsWith("/connect");
   const building = options.then === "/business/build";
   const heading = c ? html`Connect ${c.name} to YesDoc` : setup ? "Connect your AI" : options.sending ? "Confirm your email to send" : "Sign in to YesDoc.";
-  const lead = c ? html`Enter your YesDoc email. New here? Confirming your email creates your account.`
+  const lead = c ? html`Use your YesDoc email. We’ll create an account if you’re new.`
     : setup ? "Use the same YesDoc email for each assistant. Once you sign in, choose your AI and approve access."
     : options.sending ? "Confirm your address to return to the agreement and send it."
     : building ? "Create your first draft. You’ll review it before anyone else sees it."
@@ -582,7 +582,7 @@ export function signIn(
         <input type="hidden" name="email" value="${options.sentTo}">
         ${allowing}
         <label class="field"><span>Verification code</span><input class="code-box" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="64" required autofocus placeholder="123456" data-code ${c ? "" : "data-code-submit"}></label>
-        ${c?.backTo ? html`<p class="hint">Connecting gives ${c.name} access and sends you back to <strong>${c.backTo}</strong>.</p>`
+        ${c?.backTo ? html`<p class="hint">Allowing access sends you back to <strong>${c.backTo}</strong>.</p>`
           : c ? html`<p class="hint">Only connect your own assistant. Its drafts will move to this account. Nothing will be sent.</p>` : ""}
         <button class="entry-action">${c ? html`Connect ${c.name}` : "Continue"}</button>
       </form>
@@ -754,23 +754,30 @@ export type WaitingRow = { id: string; kind: string; title: string; at: string }
 export type DraftRow = { id: string; title: string; to: string; at: string; href: string; revises?: boolean };
 
 function assistantPermissions(): Html {
-  return html`<p>This assistant can read your sent and received agreements, draft changes for you to review, leave notes and answer questions.</p>
-    <p>It can <strong>send agreements</strong>, reply to requests and <strong>record payments or refunds</strong>. This may email clients. It cannot sign for you.</p>
-    <p class="hint">Disconnect in Account. <a href="/privacy#ai" target="_blank" rel="noopener">What AI services receive</a></p>`;
+  return html`<div class="permissions">
+    <p>This assistant can read sent and received agreements, draft changes for you to review, leave notes and answer questions.</p>
+    <p>It can <strong>send agreements</strong>, reply to requests and <strong>record payments or refunds</strong>. This may email recipients. It cannot sign for you.</p>
+    <p class="hint">Disconnect in Account. <a href="/privacy#ai" target="_blank" rel="noopener">What’s shared</a></p>
+  </div>`;
 }
 
 /** The page where a business allows an assistant to connect. `fields` go back with the answer. */
 export function connectAssistant(options: { name: string; backTo: string; as?: string; stale?: boolean; fields: [string, string][] }): Html {
-  return html`<section class="card narrow">
+  return html`<section class="entry-intro">
     <h1>Connect ${options.name} to YesDoc</h1>
+    <p>${options.as ? html`Signed in as <strong>${options.as}</strong>` : "Access to this YesDoc install’s documents"}</p>
+  </section>
+  <section class="entry-panel">
     ${notice("error", options.stale ? "The account or request changed, or this approval expired. Check the details and approve again." : null)}
-    <p><strong>${options.name}</strong> is asking to work with ${options.as ? html`the YesDoc account of <strong>${options.as}</strong>` : "this YesDoc install's documents"}.</p>
     ${assistantPermissions()}
-    <p class="hint">You will be sent back to <strong>${options.backTo}</strong>. Only allow this if you started it from your own assistant.</p>
+    <p class="hint">Only allow a request you started. You’ll return to <strong>${options.backTo}</strong>.</p>
     <form method="post" action="/oauth/authorize">
       ${options.fields.map(([name, value]) => html`<input type="hidden" name="${name}" value="${value}">`)}
-      <p><button name="answer" value="allow">Allow</button> <button class="quiet" name="answer" value="deny">Don't allow</button></p>
-      <button class="link" name="answer" value="switch">Use another account</button>
+      <div class="consent-actions">
+        <button class="entry-action" name="answer" value="allow">Allow</button>
+        <button class="entry-action quiet" name="answer" value="deny">Don't allow</button>
+      </div>
+      <div class="code-options"><button name="answer" value="switch">Use another account</button></div>
     </form>
   </section>`;
 }

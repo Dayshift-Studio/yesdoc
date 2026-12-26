@@ -114,6 +114,25 @@ body.reader { --faint: #686c77; }
 .entry .code-options { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: .25rem; margin-top: 1.1rem; }
 .entry .code-options :is(button,a) { padding: .35rem 0; border: 0; background: none; font: 570 .9375rem var(--sans); color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .entry-extra { width: min(100%, 26rem); margin: 1.4rem auto 0; text-wrap: balance; color: var(--soft); font-size: .9375rem; text-align: center; }
+/* One permission screen, whether the account is already open or needs a code. */
+.connecting .top { min-height: clamp(4rem, 9svh, 5.5rem); justify-content: center; }
+.connecting main { width: min(92%, 32rem); margin-block: clamp(1rem, 3svh, 2.5rem) 2.25rem; }
+.connecting .entry-intro h1 { font-size: clamp(2rem, 6vw, 2.625rem); line-height: 1.08; }
+.connecting .entry-intro p { font-size: 1.0625rem; margin: .75rem auto 1.2rem; }
+.connecting .entry-intro strong { display: inline-block; max-width: 100%; }
+.connecting .entry-panel { padding: clamp(1rem, 4vw, 1.625rem); }
+.connecting .permissions { border-bottom: 1px solid var(--line); margin-bottom: 1rem; }
+.connecting .entry-intro .hint { font-size: .9375rem; }
+.connecting .permissions p { font-size: .9375rem; line-height: 1.44; margin: 0 0 .75rem; }
+.connecting .entry-panel .hint { margin: 0 0 .875rem; text-align: left; color: var(--soft); font-size: .875rem; }
+.connecting .entry-panel .field { margin-bottom: .875rem; }
+.connecting .code-options { margin-top: .625rem; gap: .25rem .875rem; }
+.connecting .code-options :only-child { margin-inline: auto; }
+.connecting .code-options :is(button,a) { display: inline-flex; min-height: 44px; align-items: center; }
+.connecting .consent-actions { display: flex; flex-wrap: wrap; gap: .625rem; }
+.connecting .consent-actions button { flex: 1 1 7rem; padding-inline: .75rem; }
+.connecting .consent-actions .quiet { background: #fff; border: 1px solid var(--line); color: var(--ink); }
+.connecting .consent-actions .quiet:hover { background: #f7f7f3; }
 .entry .admin-access summary { width: fit-content; margin: auto; padding: .4rem; cursor: pointer; font-size: .9375rem; font-weight: 500; color: var(--soft); }
 .entry .admin-access form { margin: 1rem .75rem 0; text-align: left; }
 .foot .policy-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 1.5rem; color: var(--soft); font-size: .9375rem; }

@@ -4726,7 +4726,7 @@ export function createApp(options: AppOptions) {
       }
     }
     fields.push(["consent", await auth.consent(request, ctx.account, scope)]);
-    show(ctx, press ? 409 : 200, { title: "Connect an assistant", side: "business", body: views.connectAssistant({
+    show(ctx, press ? 409 : 200, { title: "Connect an assistant", side: "business", connecting: true, body: views.connectAssistant({
       name: request.client.name, backTo: new URL(request.redirectUri).host, as, fields, stale: press,
     }) });
   }
@@ -4790,6 +4790,7 @@ export function createApp(options: AppOptions) {
       {
         title: "Sign in",
         side: "business",
+        connecting: Boolean(connecting || guest),
         body: views.signIn({
           ...said,
           byEmail: Boolean(options.accounts),

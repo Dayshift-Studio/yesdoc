@@ -58,7 +58,19 @@ test("two origins, one account: a second assistant opens the original draft and 
   const { page, base, connectorUrl, mailer, fits } = site;
   const redirect = "https://assistant.example/callback";
   await page.route(redirect + "**", (route: any) => route.fulfill({ body: "Connected" }));
-  const email = "erin@example.test";
+  const email = "agreements+studio.management@example.test";
+  const checkApproval = async (button: any) => {
+    await fits();
+    assert.equal(await page.locator(".app-new, .app-nav").count(), 0);
+    const words = await page.locator("main").innerText();
+    for (const term of [email, "assistant.example", "record payments or refunds", "cannot sign"]) assert.ok(words.includes(term), term);
+    const bottom = await button.evaluate((b: HTMLElement) => b.getBoundingClientRect().bottom + scrollY);
+    assert.ok(bottom <= 800, "Approval below the first screen at " + bottom);
+    await page.setViewportSize({ width: 320, height: 640 });
+    await fits();
+    await page.setViewportSize({ width: 360, height: 800 });
+  };
+  await page.setViewportSize({ width: 360, height: 800 });
   const connect = async (client_name: string, first: boolean) => {
     const registered = await page.request.post(connectorUrl + "/oauth/register", {
       data: { client_name, redirect_uris: [redirect], token_endpoint_auth_method: "none" },
@@ -75,12 +87,16 @@ test("two origins, one account: a second assistant opens the original draft and 
       await page.locator('input[name=email]').first().fill(email);
       await page.getByRole("button", { name: "Email me a code" }).click();
       await page.locator("[data-code]").fill(mailer.sent.at(-1)!.subject.slice(0, 6));
-      await fits();
-      await page.getByRole("button", { name: "Connect " + client_name }).click();
+      const approve = page.getByRole("button", { name: "Connect " + client_name });
+      await checkApproval(approve);
+      await approve.click();
     } else {
       assert.ok(await page.getByText(email, { exact: true }).isVisible());
-      await fits();
-      await page.locator('button[value=allow]').click();
+      const allow = page.locator('button[value=allow]');
+      await checkApproval(allow);
+      assert.ok(await page.locator('button[value=deny]').isVisible());
+      assert.ok(await page.locator('button[value=switch]').isVisible());
+      await allow.click();
     }
     await page.waitForURL(redirect + "**");
     const back = new URL(page.url()).searchParams;

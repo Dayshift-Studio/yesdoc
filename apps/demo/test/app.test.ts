@@ -2229,9 +2229,10 @@ test("an assistant connects by OAuth and then speaks for the business that allow
   const consent = await fetch(base + dana.to, { headers: { cookie: dana.cookie } });
   assert.equal(consent.status, 200);
   const page = await consent.text();
-  assert.match(page, /<strong>Claude<\/strong> is asking/);
-  assert.match(page, /dana@example\.com/);
-  assert.match(page, /for you to review/);
+  assert.match(page, /<h1>Connect Claude to YesDoc<\/h1>/);
+  assert.match(page, /Signed in as <strong>dana@example\.com<\/strong>/);
+  assert.match(page, /draft changes for you to review/);
+  assert.match(page, /return to <strong>assistant\.example<\/strong>/);
   assert.match(consent.headers.get("content-security-policy")!, /form-action 'self';/);
 
   // A request for an address the assistant never registered is not sent anywhere.
