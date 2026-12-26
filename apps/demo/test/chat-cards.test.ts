@@ -237,6 +237,40 @@ test("the list shows what is out, reminds on the second press and picks one up i
   assert.deepEqual(card.said.map(([method]) => method), ["ui/update-model-context", "ui/message"]);
 });
 
+test("refreshing a changed reminder in chat asks again before emailing the next signer", async t => {
+  const kit = await setup(t);
+  const signers = [
+    { id: "one", name: "First signer", email: "first@example.test", order: 1 },
+    { id: "two", name: "Second signer", email: "second@example.test", order: 2 },
+  ];
+  const proposed = await kit.call("propose_document", { document: {
+    yesdoc: 1, title: "Two signatures", from: { name: "Example Studio" }, to: { name: "Example Client" }, signers,
+    date: "2026-12-13", currency: "CAD", parts: [{ kind: "text", id: "work", text: "A one-day session." }],
+  } });
+  const sent = await kit.call("send_document", { proposalId: proposed.structuredContent.proposalId, to: signers.map(s => s.email), totalCents: 0 });
+  assert.ok(!sent.isError, sent.content[0].text);
+  const id = sent.structuredContent.documentId;
+  kit.later(25);
+  const card = await draw(t, kit, "list_documents", await kit.call("list_documents"));
+  if (!card) return;
+  await card.button("Remind First signer about Two signatures").click();
+  const { n } = await kit.service.freeze(id, 1);
+  const { challengeId } = await kit.service.requestCode(id, n, "one");
+  const code = /\b\d{6}\b/.exec(kit.mailer.sent.at(-1)!.text)![0]!;
+  await kit.service.sign(id, { challengeId, code, typedName: "First signer", mark: [[[10, 10], [200, 120]]], agree: true });
+  kit.later(25);
+  const count = kit.mailer.sent.length;
+  await card.button("Email First signer?").click();
+  await card.app.getByText("Signers changed. Nothing sent.").waitFor();
+  await card.button("Refresh list").click();
+  await card.button("Remind Second signer about Two signatures").click();
+  assert.equal(kit.mailer.sent.length, count);
+  await card.button("Email Second signer?").click();
+  await card.button("Reminded").waitFor();
+  assert.deepEqual(kit.mailer.sent.slice(count).map(m => m.to), [signers[1]!.email]);
+  assert.deepEqual(card.calls, ["send_reminder", "list_documents", "send_reminder"]);
+});
+
 test("a hosted agreement reports its first complete layout, including the signing handoff", async t => {
   const kit = await setup(t, "page");
   const { documentId } = (await kit.send("Photography")).structuredContent;

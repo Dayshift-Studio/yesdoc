@@ -410,6 +410,40 @@ test("payment reminders need fresh consent for a new audience", async t => {
   assert.deepEqual(k.mails().map(m => m.to), [kitSigner.email]);
 });
 
+for (const surface of ["chat", "page"] as const) {
+  test(`a ${surface} reminder approved for the first signer cannot follow the turn to the second`, async t => {
+    const k = await setup(t, undefined, [], [{ ...samSigner, order: 1 }, { ...kitSigner, order: 2 }]);
+    k.to(day(12));
+    const page = await businessPage(k);
+    const original = await page.read();
+    const listed = await k.call("list_documents");
+    const { n } = await k.service.freeze(k.documentId, 1);
+    const { challengeId } = await k.service.requestCode(k.documentId, n, samSigner.id);
+    const code = /\b\d{6}\b/.exec(k.mailer.sent.at(-1)!.text)![0]!;
+    await k.service.sign(k.documentId, { challengeId, code, typedName: samSigner.name, mark: [[[10, 10], [200, 120]]], agree: true });
+    // Leave the original view open until the new invitation's cooldown expires.
+    k.to(day(14));
+    const remind = (signerIds?: string[]) => k.call("send_reminder", { documentId: k.documentId, revision: 1, confirmed: true, signerIds });
+    if (surface === "chat") {
+      const result = await remind([samSigner.id]);
+      assert.deepEqual(k.reminders().map(mail => mail.to), []);
+      assert.equal(result.structuredContent.code, "changed");
+      assert.equal((await remind()).isError, true);
+      assert.equal((await remind([kitSigner.id, kitSigner.id])).isError, true);
+      assert.equal((await remind([kitSigner.id])).structuredContent.reminded, true);
+      assert.deepEqual(listed._meta["yesdoc/card"].rows[0].remind.signerIds, [samSigner.id]);
+    } else {
+      const result = await page.post("send", "rev=1&signer=sam");
+      assert.deepEqual(k.reminders().map(mail => mail.to), []);
+      assert.equal(result.status, 409);
+      assert.match(original, /name="signer" value="sam"/);
+      assert.match(await page.read(), /name="signer" value="kit"/);
+      assert.equal((await page.post("send", "rev=1&signer=kit")).status, 303);
+    }
+    assert.deepEqual(k.reminders().map(mail => mail.to), [kitSigner.email]);
+  });
+}
+
 test("reminders follow the agreed order and repeating the same instruction does not refill the plan", async t => {
   const k = await setup(t, undefined, [], [{ ...samSigner, order: 1 }, { ...kitSigner, order: 2 }]);
   const result = await k.set(2);

@@ -43,7 +43,7 @@ export type DeskRow = {
   /** The label at the end of a row that needs the person. */
   verb?: string;
   /** Signers who can be emailed again now. */
-  remind?: { documentId: string; rev: number; who: string };
+  remind?: { documentId: string; rev: number; signerIds: string[]; who: string };
 };
 
 export type DeskCard =
@@ -251,21 +251,24 @@ const SCRIPT = String.raw`
   function nudge(row) {
     var r = row.remind, key = r.documentId + ":" + r.rev, was = reminded[key];
     var b = press("nudge" + (was === "sure" ? " sure" : ""), was === "sure" ? "Email " + r.who + "?" : was || "Remind", function () {
+      if (was === "Refresh list") return refresh();
       if (reminded[key] !== "sure") { reminded[key] = "sure"; return paint(key); }
       var attempts = reminded;
       attempts[key] = "Sending…";
       paint();
-      request("tools/call", { name: "send_reminder", arguments: { documentId: r.documentId, revision: r.rev, confirmed: true } }).then(function (reply) {
+      request("tools/call", { name: "send_reminder", arguments: { documentId: r.documentId, revision: r.rev, signerIds: r.signerIds, confirmed: true } }).then(function (reply) {
         var out = reply && !reply.error && reply.result, data = out && out.structuredContent;
         // A reservation isn't a delivery receipt. Only claim success when
         // the server actually confirms it, including after a lost reply.
+        if (attempts === reminded && data && data.code === "changed") note = "Signers changed. Nothing sent.";
         attempts[key] = data && !out.isError && data.reminded === true ? "Reminded"
+          : data && data.code === "changed" ? "Refresh list"
           : data && data.code === "too_soon" ? "Recent attempt"
           : data && out.isError && data.reminded === false ? "Not sent" : "Unconfirmed";
       }, function () { attempts[key] = "Unconfirmed"; }).then(function () { if (attempts === reminded) paint(); });
     });
     b.dataset.key = key;
-    b.disabled = Boolean(was && was !== "sure");
+    b.disabled = Boolean(was && was !== "sure" && was !== "Refresh list");
     if (!was) b.setAttribute("aria-label", "Remind " + r.who + " about " + row.title);
     return b;
   }

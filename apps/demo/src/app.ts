@@ -113,7 +113,7 @@ import { escape, html, page, setStaticVersions, staticVersion, type PageOptions,
 import { letterHtml, letterText, plainLook, type Letter, type Link, type Look } from "./email.ts";
 import { completedLetter, dayOf, paymentLetter, senderSubject, stepLine, type Signature } from "./completed-email.ts";
 import { copyAction, copyPanel, copyRecipients, recordCopy } from "./copy-delivery.ts";
-import { currentReminders, reminderAudience } from "./reminder-consent.ts";
+import { currentReminders, reminderAudience, sameReminderTargets } from "./reminder-consent.ts";
 import { reserveReminder, type ReminderAttempt } from "./delivery.ts";
 import { allPaid, nextPayRun, owedNow, payRound, payTiming, PAY_WHEN, type PayReminders } from "./pay-reminders.ts";
 import { dueAfter, nextDue, REMIND_DAYS, REMIND_TIMES, remindersFit, remindersSaid, sameReminder } from "./reminders.ts";
@@ -2487,10 +2487,11 @@ export function createApp(options: AppOptions) {
   }
 
   /** Emails whoever is up next to sign again, at most once a day. */
-  async function remindSigners(docId: string, rev: number) {
+  async function remindSigners(docId: string, rev: number, signerIds?: string[]) {
     const { doc, state } = await service.doc(docId);
     const targets = readyToSign(doc.signers, state.version).filter((one) => !pendingSignerAsk(state, one.id));
-    if (state.rev !== rev || !targets.length) return "nobody" as const;
+    if (!targets.length) return "nobody" as const;
+    if (state.rev !== rev || !sameReminderTargets(doc, targets, signerIds)) return "changed" as const;
     const attempt = { rev, at: now().toISOString() };
     if (!await docs.reserveReminder(docId, attempt)) return "too_soon" as const;
     const mailed = await mailLink(docId, rev, state.change?.note, targets, undefined, attempt);
@@ -4528,7 +4529,7 @@ export function createApp(options: AppOptions) {
         canAddWork: canAddWork(draft, state),
         copies: frozen ? await copyPanel(store, service, state, frozen, ctx.url.searchParams.get("copyVersion"), Boolean(options.links && !options.demo), ctx.email)
           .catch(() => html`<p class="notice error">Signed copy history is unavailable. Reload before resending.</p>`) : undefined,
-        failed: failed.map(s => s.name),
+        failed,
         waitToRemind: !reserveReminder(delivery, undefined, { at: now().toISOString(), rev: state.rev, retry: !!failed.length }),
         signedFor: frozen?.to.name,
         draft,
@@ -5890,6 +5891,8 @@ export function createApp(options: AppOptions) {
           targets = targets.filter(s => delivery.failed.includes(s.id));
         }
         if (!targets.length) return redirect(ctx, `/business/d/${m[1]}`);
+        if (!sameReminderTargets(doc, targets, fields.has("signer") ? fields.getAll("signer") : undefined))
+          throw new HttpError(409, "The recipients changed. Reopen the agreement to review them before sending.");
         const attempt = { rev: state.rev, at: now().toISOString(), retry: retry !== null };
         if (!await docs.reserveReminder(m[1]!, attempt)) return redirect(ctx, `/business/d/${m[1]}?did=reminder-wait#delivery`);
         const mailed = await mailLink(m[1]!, state.rev, state.change?.note, targets, undefined, attempt);

@@ -15,6 +15,13 @@ export function reminderAudience(id: string, doc: Pick<Doc, "from" | "signers">)
   ])).digest("hex");
 }
 
+/** The signing turn can change without a new revision. One signer on
+ * one revision is the only unambiguous confirmation from an older client. */
+export function sameReminderTargets(doc: Doc, targets: Doc["signers"], approved: unknown): boolean {
+  if (approved === undefined) return doc.signers.length === 1;
+  return Array.isArray(approved) && approved.length === targets.length && targets.every(s => approved.includes(s.id));
+}
+
 export function currentReminders(row: Reminders | undefined, doc: Doc, state: DocState, delivery?: Delivery): Reminders | undefined {
   if (!row || row.after !== (state.signed?.n ?? 0) || row.audience !== reminderAudience(state.docId, doc)) return;
   // A manual reminder or next-turn invite can postpone the next automatic

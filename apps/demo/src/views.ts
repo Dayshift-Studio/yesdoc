@@ -1302,7 +1302,7 @@ export function businessDoc(options: {
   lines: LogLine[];
   check: LogCheck;
   mails: boolean;
-  failed?: string[];
+  failed?: Doc["signers"];
   waitToRemind?: boolean;
   reminders?: Reminders;
   /** Payment reminders, while the signed agreement has something left to pay. */
@@ -1336,6 +1336,7 @@ export function businessDoc(options: {
   const pendingDecision = state.asks.some((a) => a.signerId && !a.answered);
   const readyIds = new Set(state.status === "signed" || withdrawn ? [] : readyToSign(draft.signers, state.version).map((one) => one.id));
   const nextSigners = draft.signers.filter((one) => readyIds.has(one.id));
+  const reminderTargets = options.failed?.length ? options.failed : nextSigners.filter(s => !pendingSignerAsk(state, s.id));
   const smsWho = nextSigners.length ? nextSigners.map((one) => one.name.split(" ")[0]).join(" & ") : draft.to.name;
   const smsLink = nextSigners.length === 1 && draft.signers.length > 1 ? `${options.link}?as=${encodeURIComponent(nextSigners[0]!.id)}` : options.link;
   const smsText = `Hi ${smsWho}, please review and sign "${draft.title}": ${smsLink}`;
@@ -1458,7 +1459,7 @@ export function businessDoc(options: {
               : ""
           }
           ${options.failed?.length && state.status !== "signed" && !options.expired
-            ? html`<p class="notice error">Email delivery unconfirmed for ${options.failed.join(", ")}. Check the address and ask if it arrived before retrying.</p>` : ""}
+            ? html`<p class="notice error">Email delivery unconfirmed for ${options.failed.map(s => s.name).join(", ")}. Check the address and ask if it arrived before retrying.</p>` : ""}
           <div class="actions">
             <a class="button quiet small" href="/d/${id}" target="_blank" rel="noopener">Open as ${draft.signers.length > 1 ? "a signer" : "the signer"}</a>
             ${
@@ -1467,8 +1468,10 @@ export function businessDoc(options: {
                 : ""
             }
             ${
-              options.mails && !options.waitToRemind && nextSigners.some(s => !state.asks.some(a => a.signerId === s.id && !a.answered)) && !options.expired && !currencyMismatch
-                ? html`<form method="post" action="/business/d/${id}/send">${options.failed?.length
+              options.mails && !options.waitToRemind && reminderTargets.length > 0 && !options.expired && !currencyMismatch
+                ? html`<form method="post" action="/business/d/${id}/send">
+                  ${reminderTargets.map(s => html`<input type="hidden" name="signer" value="${s.id}">`)}
+                  ${options.failed?.length
                     ? html`<button name="retry" value="${state.rev}" class="quiet small">Retry failed emails</button>`
                     : html`<button name="rev" value="${state.rev}" class="quiet small">Email reminder</button>`}</form>`
                 : ""
