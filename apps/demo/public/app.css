@@ -185,6 +185,7 @@ body.biz .brand { font-family: var(--wordmark); font-weight: 800; font-size: 1.1
 body.biz .demo-banner { font-size: .8rem; padding: .4rem 1rem; }
 
 @media (max-width: 899px) {
+  html:has(body.biz .app-side) { scroll-padding-top: 4.5rem; }
   .app { display: block; }
   body.biz:has(.demo-banner) .app { min-height: auto; }
   .app-side {
@@ -200,7 +201,13 @@ body.biz .demo-banner { font-size: .8rem; padding: .4rem 1rem; }
   .app-new { order: 1; margin: 0; padding: .5rem .95rem; font-size: .88rem; }
   .app-menu > summary { margin: 0 !important; }
   .app-menu { display: block; order: 2; position: static; }
-  .app-menu[open]::before { content: ""; position: fixed; inset: 0; background: rgba(21, 23, 28, .22); z-index: -1; }
+  /* The filtered header contains fixed children. Start the backdrop
+     below it, on the aside, so a tap outside the panel closes the menu. */
+  .app-side:has(.app-menu[open])::before {
+    content: ""; position: absolute; inset: 100% 0 auto;
+    height: calc(100vh - 100%); height: calc(100dvh - 100%);
+    background: rgba(21, 23, 28, .22); z-index: -1;
+  }
   .app-menu summary { list-style: none; display: grid; place-content: center; gap: 5px; width: 2.3rem; height: 2.3rem; border-radius: 999px; cursor: pointer; box-shadow: inset 0 0 0 1.5px var(--line-strong); margin: 0; }
   .app-menu summary::-webkit-details-marker { display: none; }
   .app-menu summary span { display: block; width: 16px; height: 1.8px; border-radius: 2px; background: var(--ink); transition: transform .2s var(--ease); }
@@ -208,6 +215,9 @@ body.biz .demo-banner { font-size: .8rem; padding: .4rem 1rem; }
   .app-menu[open] summary span:last-child { transform: translateY(-3.4px) rotate(-45deg); }
   .app-nav-phone {
     position: absolute; left: .75rem; right: .75rem; top: calc(100% + .5rem);
+    max-height: calc(100vh - 100% - 1.25rem);
+    max-height: calc(100dvh - 100% - 1.25rem - env(safe-area-inset-bottom));
+    overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: .5rem;
     padding: .5rem; background: #fff; border-radius: 16px;
     box-shadow: 0 0 0 1px var(--line), 0 24px 50px -34px rgb(0 0 0 / .4);
     animation: drop .18s var(--ease);
@@ -215,6 +225,10 @@ body.biz .demo-banner { font-size: .8rem; padding: .4rem 1rem; }
   .app-nav-phone a { font-size: 1rem; padding: .75rem .8rem; }
   .app-nav-phone a.app-account { margin-top: .3rem; padding: .7rem .6rem; border-top-left-radius: 0; border-top-right-radius: 0; box-shadow: 0 -1px 0 var(--line); }
   .app-main { padding: 1.5rem 1rem 4rem; }
+}
+@media (min-width: 540px) and (max-width: 899px) and (max-height: 410px) {
+  .app-nav-phone { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .app-nav-phone a.app-account { margin: 0; padding: .4rem .8rem; box-shadow: none; border-radius: 10px; }
 }
 @keyframes drop { from { opacity: 0; transform: translateY(-6px); } }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } }

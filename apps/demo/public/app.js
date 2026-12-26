@@ -110,9 +110,11 @@ for (const row of document.querySelectorAll("[data-line-row]")) {
 
 const menu = document.querySelector(".app-menu");
 if (menu) {
-  document.addEventListener("click", (event) => {
+  const closeOutside = (event) => {
     if (menu.open && !menu.contains(event.target)) menu.open = false;
-  });
+  };
+  document.addEventListener("click", closeOutside);
+  document.addEventListener("focusin", closeOutside);
   for (const link of menu.querySelectorAll("a")) link.addEventListener("click", () => (menu.open = false));
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && menu.open) {
@@ -123,7 +125,7 @@ if (menu) {
 }
 
 // Guard POST forms against accidental double-submits; restore on Back navigation.
-for (const form of document.querySelectorAll('form[method="post"]')) {
+for (const form of document.querySelectorAll('form[method="post"]:not([data-live])')) {
   form.addEventListener("submit", (event) => {
     if (event.defaultPrevented) return;
     const submitter = event.submitter instanceof HTMLButtonElement ? event.submitter : form.querySelector("button:not([type=button])");

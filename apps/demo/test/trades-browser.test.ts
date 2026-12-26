@@ -89,7 +89,26 @@ test("a contractor saves tax settings, downloads monthly and job records and edi
   await input("key").fill(businessKey);
   await button("Sign in").click();
   await page.waitForURL(base + "/business");
-  await page.locator(".app-menu summary").click();
+  // The account link must be reachable on a phone turned sideways.
+  await page.setViewportSize({ width: 640, height: 320 });
+  const toggle = page.locator(".app-menu summary");
+  await toggle.focus();
+  await page.keyboard.press("Enter");
+  const menu = page.locator(".app-nav-phone");
+  assert.ok(await menu.evaluate((el: HTMLElement) => el.getBoundingClientRect().bottom <= innerHeight));
+  for (let i = 0; i < await menu.locator("a").count(); i++) await page.keyboard.press("Tab");
+  await menu.locator(".app-account:focus").waitFor();
+  assert.ok(await menu.locator(".app-account").evaluate((el: HTMLElement) => {
+    const box = el.getBoundingClientRect();
+    return box.top >= 0 && box.bottom <= innerHeight;
+  }));
+  await page.keyboard.press("Tab");
+  assert.equal(await menu.isVisible(), false, "the menu closes when focus moves back to the page");
+  await page.setViewportSize(mobile);
+  await toggle.click();
+  await page.keyboard.press("Escape");
+  assert.equal(await menu.isVisible(), false);
+  await toggle.click();
   await link("Bookkeeping").click();
   await page.waitForURL(base + "/business/bookkeeping");
   await input("business").fill("West End Painting Ltd.");
