@@ -4124,6 +4124,7 @@ export function createApp(options: AppOptions) {
     remind: options.links ? remindSigners : undefined,
     setReminders: options.links ? setReminders : undefined,
     setPayReminders: options.links ? setPayReminders : undefined,
+    mcpSigning: options.mcpSigning,
     standing: listStanding,
     withdraw: withdrawAgreement,
     recordPayment: recordStepMoney,

@@ -42,7 +42,7 @@ import { sampleDoc } from "./draft-form.ts";
 import { cardFrame } from "./card-frame.ts";
 import { agreementRow, inOrder, METHOD_SAYS, openIt, proposalRow, scheduleCard, sentCard } from "./desk-cards.ts";
 import { DESK_HTML, DESK_URI, deskMeta, isDeskUri, type DeskCard, type DeskRow } from "./desk-view.ts";
-import { agreementView, AGREEMENT_HTML, AGREEMENT_URI, isAgreementUri, type AgreementView } from "./agreement-view.ts";
+import { agreementView, AGREEMENT_HTML, AGREEMENT_PAGE_HTML, AGREEMENT_URI, isAgreementUri, type AgreementView } from "./agreement-view.ts";
 import { isPreviewUri, PREVIEW_HTML, PREVIEW_MIME, PREVIEW_URI, type FormView, type Preview } from "./preview-view.ts";
 import { matchesDraft, MAX_WAITING, type Proposal, type Proposals } from "./proposals.ts";
 import { draftFrom, MAX_DRAFTS_A_DAY, memoryDrafts, noteOf, type Draft, type Drafts } from "./drafts.ts";
@@ -81,6 +81,8 @@ export type ConnectorOptions = {
   answerAsk?: (docId: string, r: number, how: "reply" | "accept", note?: string, reviewedHead?: string) => Promise<{ did: "replied" | "revised" | "proposed"; mailed?: boolean }>;
   /** Emails the signers who are up next again. "too_soon": they were emailed within the last day. */
   remind?: (docId: string, rev: number) => Promise<{ who: string[]; mailed: boolean } | "too_soon" | "nobody">;
+  /** Where people sign: "page" serves a card that can't ask for a signing code. */
+  mcpSigning?: "page" | "card";
   /** Payment reminders on a signed agreement. Without `save`, what turning them on would do. */
   setPayReminders?: (docId: string, on: boolean, save?: boolean) => Promise<{ next?: string; who: string[]; title: string; currency: string; overdue: { text: string; cents: number; date: string }[] } | "unsigned" | "paid" | void>;
   /** Reminders YesDoc sends by itself, every so many days until it is signed. 0 turns them off. */
@@ -390,7 +392,7 @@ const TOOLS = [
     name: "show_on_screen",
     title: "Show the live agreement on the person's screen",
     description:
-      "For a voice call, or anywhere the person can't click a link: ask them to open the address yesdoc.app/show (this install's /show) on a computer or tablet. It shows a six-digit code. When they read it to you, call this with the code and the draftId: that screen then shows the draft and redraws as you edit it, with what changed lit up. You can move the same screen to another of your drafts. Keep talking as you build; they watch it assemble.",
+      "For a voice call, or anywhere the person can't click a link: ask them to open the address yesdoc.app/show (this install's /show) on a computer or tablet. It shows six digits that only pair that screen: they are not a sign-in or signing code. When the person reads them to you, call this with them and the draftId: that screen then shows the draft and redraws as you edit it, with what changed lit up. You can move the same screen to another of your drafts. Keep talking as you build; they watch it assemble.",
     inputSchema: {
       type: "object",
       properties: { draftId: { type: "string" }, code: { type: "string", description: "The six digits on their screen, as they said them." } },
@@ -2536,7 +2538,7 @@ export function createConnector(options: ConnectorOptions) {
               },
             ],
           };
-        if (isAgreementUri(params.uri)) return { contents: [{ uri: params.uri, mimeType: PREVIEW_MIME, text: AGREEMENT_HTML, _meta: cardFrame(publicUrl) }] };
+        if (isAgreementUri(params.uri)) return { contents: [{ uri: params.uri, mimeType: PREVIEW_MIME, text: options.mcpSigning === "page" ? AGREEMENT_PAGE_HTML : AGREEMENT_HTML, _meta: cardFrame(publicUrl) }] };
         if (isDeskUri(params.uri)) return { contents: [{ uri: params.uri, mimeType: PREVIEW_MIME, text: DESK_HTML, _meta: cardFrame(publicUrl) }] };
         if (params.uri !== "yesdoc://schema") throw new RpcError(-32002, `There is no resource ${String(params.uri)}.`);
         return { contents: [{ uri: "yesdoc://schema", mimeType: "application/schema+json", text: JSON.stringify(schema, null, 2) }] };

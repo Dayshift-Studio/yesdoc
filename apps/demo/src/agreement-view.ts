@@ -430,10 +430,12 @@ body:has(.recipient) { padding: 0; background: transparent; }
 .signing .under input::placeholder { color: var(--color-text-secondary, light-dark(#8a8f9c, #8d8c86)); }
 .signing .under .date { font-size: 13px; color: var(--color-text-secondary, light-dark(#646a7a, #a5a49e)); white-space: nowrap; }
 .signing .go { margin-top: 22px; display: block; }
+/* signing in the card */
 .signing .otp { flex: 1; min-width: 0; }
 .signing .otp .said { display: flex; gap: 10px; align-items: baseline; font-size: 13px; color: var(--color-text-secondary, light-dark(#646a7a, #a5a49e)); margin-bottom: 6px; }
 .signing .otp input { --cell: 30px; width: calc(var(--cell) * 6 + 16px); padding: 4px 0 6px calc((var(--cell) - 8px - 1ch) / 2); border: 0; border-radius: 0; outline: none; color: var(--hand); font: 500 21px/1.2 ui-monospace, "Geist Mono", "SF Mono", Menlo, monospace; letter-spacing: calc(var(--cell) - 1ch); background: repeating-linear-gradient(90deg, var(--color-border-secondary, light-dark(#b9b3a4, #5c5c55)) 0 calc(var(--cell) - 8px), transparent calc(var(--cell) - 8px) var(--cell)) 0 100% / calc(var(--cell) * 6 - 8px) 1.5px no-repeat; }
 .signing .otp input:focus { background-image: repeating-linear-gradient(90deg, var(--hand) 0 calc(var(--cell) - 8px), transparent calc(var(--cell) - 8px) var(--cell)); }
+/* end of signing in the card */
 .signing .row-go { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px 18px; }
 .signing .links { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 16px; }
 .signing .row-go .sign { margin-left: auto; min-width: 132px; padding: 11px 22px; font-size: 15px; border-radius: 999px; }
@@ -441,7 +443,10 @@ body:has(.recipient) { padding: 0; background: transparent; }
 button.link { padding: 0; border: 0; border-radius: 0; background: none; color: var(--color-text-secondary, light-dark(#646a7a, #a5a49e)); font-weight: 500; font-size: 13px; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 3px; }
 button.link:hover { color: var(--color-text-primary, light-dark(#16203a, #ecebe6)); opacity: 1; }
 .signing.compact .pad { max-width: none; }
-@media (max-width: 440px) { .signing .row-go .sign { flex: 1 1 100%; } .signing .otp .said { flex-wrap: wrap; } }
+@media (max-width: 440px) { .signing .row-go .sign { flex: 1 1 100%; } }
+/* signing in the card */
+@media (max-width: 440px) { .signing .otp .said { flex-wrap: wrap; } }
+/* end of signing in the card */
 .busy { opacity: .6; }
 button, .card { transition: opacity .15s, border-color .15s, background-color .15s, box-shadow .15s; }
 .card:hover { border-color: var(--hand); }
@@ -992,6 +997,7 @@ const SCRIPT = `
     });
     return box;
   }
+  /* signing in the card */
   /** Sign here: the answers and ticks become the version to sign. */
   function begin() {
     if (pendingAnswers || root.inert || invalidQty.size) return;
@@ -1061,11 +1067,13 @@ const SCRIPT = `
     draw(view);
     if (!signing) thanks = "";
   }
+  /* end of signing in the card */
   function sending(on) {
     root.inert = on;
     root.setAttribute("aria-busy", String(on));
     root.classList.toggle("busy", on);
   }
+  /* signing in the card */
   function refreshSigning(result) {
     var data = result && result.structuredContent;
     if (!data || !/^(revised|not_frozen|superseded|code_superseded|signed|signing_started|already_signed)$/.test(data.code || "")) return false;
@@ -1156,6 +1164,7 @@ const SCRIPT = `
       thanks = "";
     }, function () { sending(false); fail("The signature could not be confirmed. Open your agreement page to check its status."); });
   }
+  /* end of signing in the card */
   /** The signature as it lands on the signed agreement. */
   function signature(by) {
     var box = el("div", "signed-by");
@@ -1183,6 +1192,7 @@ const SCRIPT = `
     }, 0);
     return box;
   }
+  /* signing in the card */
   /** The signature pad. Strokes are whole-number points in a 1000 x 300 box, as the server draws them. */
   function pad() {
     var canvas = document.createElement("canvas");
@@ -1378,6 +1388,7 @@ const SCRIPT = `
     ready();
     return box;
   }
+  /* end of signing in the card */
   /** Written days, such as 2027-06-14, as people say them. */
   function inWords(text) { return String(text).replace(/\\b\\d{4}-\\d\\d-\\d\\d\\b/g, calendarDay); }
   function calendarDay(iso) {
@@ -1590,6 +1601,7 @@ const SCRIPT = `
       });
       return open;
     }
+  /* signing in the card */
     if (here() && signing) {
       Array.prototype.forEach.call(root.querySelectorAll("input"), function (node) { node.disabled = true; });
       root.appendChild(signPanel());
@@ -1606,7 +1618,9 @@ const SCRIPT = `
       start.addEventListener("click", begin);
       go.appendChild(start);
       foot.appendChild(go);
-    } else if (v.review && !v.closed && canOpen) {
+    } else
+  /* end of signing in the card */
+    if (v.review && !v.closed && canOpen) {
       var hint = left ? left + (left === 1 ? " question left." : " questions left.") + " Your answers carry over to YesDoc." : "Review and sign on YesDoc. You’ll verify your email there.";
       reviewActions(foot, v, opener(left ? "Finish on YesDoc" : "Continue to sign"), hint);
     } else {
@@ -1811,9 +1825,13 @@ ${CARD_ART}
 
 export const AGREEMENT_HTML = agreementCardHTML();
 
+/** The same card where people sign on the YesDoc page: nothing in it can ask for a signing code.
+ * ChatGPT doesn't let a plugin ask for one, so hosted installs serve this. */
+export const AGREEMENT_PAGE_HTML = AGREEMENT_HTML.replace(/\/\* signing in the card \*\/[\s\S]*?\/\* end of signing in the card \*\//g, "");
+
 // A chat keeps the page it fetched for an address, so the address carries a
 // mark of the page's contents: when the page changes, hosts fetch it again.
-export const AGREEMENT_URI = `ui://yesdoc/agreement-${cardMark(AGREEMENT_HTML)}.html`;
+export const AGREEMENT_URI = `ui://yesdoc/agreement-${cardMark(AGREEMENT_HTML + AGREEMENT_PAGE_HTML)}.html`;
 
 /** Any address this page was ever served at, so a chat holding an older tool list still gets a page. */
 export const isAgreementUri = (uri: unknown) => typeof uri === "string" && /^ui:\/\/yesdoc\/agreement(-[0-9a-f]{10})?\.html$/.test(uri);

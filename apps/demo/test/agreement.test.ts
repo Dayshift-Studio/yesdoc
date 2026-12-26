@@ -692,6 +692,11 @@ test(`hosted MCP hands signing to YesDoc and refuses stale card calls (${endpoin
     assert.equal(reply.error?.code, -32602, name);
     assert.match(reply.error.message, /no tool named/i);
   }
+  // Nothing served can ask for the emailed code either: ChatGPT doesn't let a plugin take one.
+  const { text: served } = (await rpc("resources/read", { uri: AGREEMENT_URI })).result.contents[0];
+  assert.doesNotMatch(served, /one-time|card_send_code|card_sign|name="code"|six-digit/);
+  assert.doesNotThrow(() => new Function(/<script>([\s\S]*)<\/script>/.exec(served)![1]!));
+  assert.doesNotMatch(JSON.stringify(tools.map((entry: any) => entry.inputSchema)), /challenge|one-time|password|sign(ing|-in) code/i);
   const preview = await tool("try_answers", { link, perspective: "reader", answers: { ...ANSWERED, ack: { "ack-cancel": true } } });
   const notes = await tool("leave_notes", { link, notes: [] });
   for (const result of [await tool("read_agreement", { link }), preview, notes]) {

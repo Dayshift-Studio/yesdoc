@@ -35,7 +35,7 @@ import { aimedAtAssistant, room, unhide } from "@yesdoc/schema";
 export { aimedAtAssistant };
 
 import { cardFrame } from "./card-frame.ts";
-import { AGREEMENT_HTML, AGREEMENT_URI, agreementView, isAgreementUri, type AgreementView } from "./agreement-view.ts";
+import { AGREEMENT_HTML, AGREEMENT_PAGE_HTML, AGREEMENT_URI, agreementView, isAgreementUri, type AgreementView } from "./agreement-view.ts";
 import { jsonRpc, RpcError, type ToolResult } from "./rpc.ts";
 import { inList } from "./html.ts";
 
@@ -1165,7 +1165,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       case "resources/templates/list":
         return { resourceTemplates: [] };
       case "resources/read":
-        if (isAgreementUri(params.uri)) return { contents: [{ uri: params.uri, mimeType: AGREEMENT_MIME, text: AGREEMENT_HTML, _meta: FRAME }] };
+        if (isAgreementUri(params.uri)) return { contents: [{ uri: params.uri, mimeType: AGREEMENT_MIME, text: card ? AGREEMENT_HTML : AGREEMENT_PAGE_HTML, _meta: FRAME }] };
         throw new RpcError(-32002, `There is no resource ${String(params.uri)}.`);
       default:
         throw new RpcError(-32601, `This connector has no method ${method}.`);
