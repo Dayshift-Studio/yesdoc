@@ -145,11 +145,16 @@
         if (current()) feedback("Copied");
       }
       const body = new URLSearchParams({ to: "agent:", about: at, "q.": q });
+      if (threads.dataset.rev) body.set("rev", threads.dataset.rev);
       // A phone may already be handing the link to the chat app.
       const response = await fetch(threads.dataset.save, { method: "POST", headers: { Accept: "application/json" }, body, keepalive: true });
+      if (response.status === 409) {
+        if (current()) feedback("The agreement changed. Reload before asking.");
+        return;
+      }
       if (!response.ok) throw new Error("Save failed");
       const got = await response.json();
-      show(got);
+      if (!show(got)) return;
       wait();
       if (drafts.get(at) === draft) drafts.delete(at);
       if (current()) {
@@ -166,6 +171,10 @@
 
   /** Redraws the questions and each icon from what the server holds. */
   function show(got) {
+    if (threads.dataset.rev && got.rev !== undefined && Number(threads.dataset.rev) !== got.rev) {
+      feedback("The agreement changed. Reload to see the latest version.");
+      return false;
+    }
     threads.innerHTML = got.threads;
     sift();
     for (const button of buttons) {
@@ -179,6 +188,7 @@
       }
     }
     if (panel.matches(":popover-open")) place();
+    return true;
   }
 
   // Look for an answer now and then, and at once when the reader comes back from their chat.

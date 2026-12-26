@@ -4042,6 +4042,7 @@ async function bothAgents(t: Parameters<typeof start>[0], renews: boolean) {
     const token = createHash("sha256").update(email).digest("base64url");
     const account = await appOptions.accounts!.ensure({ id: "unused", email, createdAt: new Date(clock.t).toISOString() });
     await appOptions.oauth!.putToken({ account: account.id, kind: "access", hash: sha256(token), clientId: "chat", grant: email, createdAt: new Date(clock.t).toISOString(), expiresAt: "2030-01-01T00:00:00Z" });
+    await appOptions.oauth!.putToken({ account: account.id, kind: "refresh", hash: sha256(token + "-refresh"), clientId: "chat", grant: email, createdAt: new Date(clock.t).toISOString(), expiresAt: "2030-01-01T00:00:00Z" });
     return async (name: string, args: unknown = {}) =>
       ((await (await fetch(base + "/mcp", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) })).json()) as any).result;
   };
@@ -4073,6 +4074,64 @@ async function bothAgents(t: Parameters<typeof start>[0], renews: boolean) {
   };
   return { ...ctx, id, press, as, sender: await agentOf("office@example.test"), client: await agentOf("sam@example.test"), stranger: await agentOf("other@example.test") };
 }
+
+test("a change of signer updates the right inbox and never transfers a private question", async t => {
+  const { id, as, service, client, stranger } = await bothAgents(t, true);
+  const { doc } = await service.doc(id);
+  const fresh = docIdOf(await as("office", "/business/new", { json: JSON.stringify(doc), send: "1" }));
+  const asked = await as("sam", `/d/${fresh}/ask-here`, { to: "agent:", about: "work", "q.": "Is this a monthly amount?" });
+  assert.equal(asked.status, 303);
+  const question = (await client("inbox")).structuredContent.questions[0];
+  assert.equal(question?.question, "Is this a monthly amount?");
+  const revised = { ...doc, title: "New campaign", signers: [{ id: "client", name: "Next signer", email: "other@example.test" }] };
+  const result = await as("office", `/business/d/${fresh}/revise`, { json: JSON.stringify(revised), note: "New contact" });
+  assert.equal(result.status, 303);
+  const former = await client("inbox");
+  assert.deepEqual(former.structuredContent.agreements.map((one: any) => one.title), [doc.title]);
+  assert.deepEqual(former.structuredContent.questions, []);
+  assert.ok(!JSON.stringify(former).includes(fresh));
+  assert.equal((await client("answer_question", { id: question.id, answer: "A late answer." })).isError, true);
+  const current = await stranger("inbox");
+  assert.deepEqual(current.structuredContent.agreements.map((one: any) => one.title), [revised.title]);
+  assert.deepEqual(current.structuredContent.questions, []);
+  assert.ok(!JSON.stringify(current).includes(question.question));
+});
+
+test("a replacement signing a proposed change only sees it in their inbox while it applies", async t => {
+  const { id, as, service, client, stranger } = await bothAgents(t, true);
+  const { doc } = await service.doc(id);
+  const next = { ...doc, title: "Pending campaign", signers: [{ id: "other", name: "Next signer", email: "other@example.test" }] };
+  assert.equal((await as("office", `/business/d/${id}/change`, { json: JSON.stringify(next), note: "New signer" })).status, 303);
+  const titles = async (who: typeof client) => (await who("inbox")).structuredContent.agreements.map((a: any) => a.title);
+  assert.deepEqual(await titles(stranger), [next.title]);
+  assert.deepEqual(await titles(client), []);
+  await service.withdrawChange(id);
+  assert.deepEqual(await titles(client), [doc.title]);
+  assert.deepEqual(await titles(stranger), []);
+});
+
+test("an old question is not answered against rewritten terms for the same signer", async t => {
+  const { id, as, service, client } = await bothAgents(t, true);
+  const { doc } = await service.doc(id);
+  const fresh = docIdOf(await as("office", "/business/new", { json: JSON.stringify(doc), send: "1" }));
+  await as("sam", `/d/${fresh}/ask-here`, { to: "agent:", about: "work", "q.": "What does this include?" });
+  const question = (await client("inbox")).structuredContent.questions[0];
+  assert.equal(question?.question, "What does this include?");
+  const next = { ...doc, parts: [{ kind: "text", id: "work", text: "A different service." }] };
+  assert.equal((await as("office", `/business/d/${fresh}/revise`, { json: JSON.stringify(next), note: "Updated scope" })).status, 303);
+  const received = (await client("inbox")).structuredContent;
+  assert.equal(received.agreements.length, 2);
+  assert.equal(received.agreements.find((one: any) => one.link.includes(fresh)).openQuestions, 0);
+  assert.deepEqual(received.questions, []);
+  assert.equal((await client("answer_question", { id: question.id, answer: "The previous terms." })).isError, true);
+  assert.doesNotMatch(await (await as("sam", `/d/${fresh}`)).text(), /What does this include/);
+  for (const rev of [undefined, "1"]) {
+    const stale = await as("sam", `/d/${fresh}/ask-here`, { to: "agent:", about: "work", "q.": "Previous page", ...(rev ? { rev } : {}) });
+    assert.match(stale.headers.get("location")!, /agreement%20changed/);
+  }
+  await as("sam", `/d/${fresh}/ask-here`, { to: "agent:", about: "work", "q.": "What changed?", rev: "2" });
+  assert.deepEqual((await client("inbox")).structuredContent.questions.map((q: any) => q.question), ["What changed?"]);
+});
 
 test("signature and notice news stay with the signed version until a change is actually signed", async (t) => {
   const { id, press, sender, service, lastCode, as } = await bothAgents(t, true);

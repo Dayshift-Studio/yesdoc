@@ -172,6 +172,7 @@ test("asking about a clause, with and without a connected AI", async (t) => {
   assert.equal(await page.locator("#next-total strong").innerText(), "$230.00", "asking leaves the choices alone");
   const [kept] = await desk.asks("sam@example.com");
   assert.equal(kept!.at, "stop");
+  assert.equal(kept!.rev, 1);
   assert.equal(kept!.text, "Can I stop by text message?");
 
   // The answer arrives when they come back to the page. Another clause doesn't show it; the whole agreement does.

@@ -1202,7 +1202,6 @@ export function createApp(options: AppOptions) {
     turnVersion?: number,
     attempt?: ReminderAttempt,
   ): Promise<boolean> {
-    if (!options.links) return false;
     const reminder = attempt && !attempt.retry;
     const { doc: draft, state } = await service.doc(docId);
     const change = Boolean(state.change);
@@ -1211,6 +1210,13 @@ export function createApp(options: AppOptions) {
     const current = (s: DocState) => s.rev === revision && s.status !== "signed" && s.status !== "withdrawn" && !isExpired(draft, now())
       && (!turnReady || s.version?.n === turnVersion);
     if (!current(state)) return false;
+    // A revision may go to someone who wasn't on the original. Refresh
+    // their inbox even on an install where the sender shares links by hand.
+    if (revision > 1 && !targets) {
+      try { await fileRecipients(docId, draft, now().toISOString()); }
+      catch { log("yesdoc.delivery.desk_failed"); }
+    }
+    if (!options.links) return false;
     const ready = (s: DocState) => readyToSign(draft.signers, s.version).filter(one => !pendingSignerAsk(s, one.id));
     const recipients = ready(state).filter(s => !targets || targets.some(one => s.id === one.id && s.email === one.email));
     if (!recipients.length) return false;
@@ -1890,7 +1896,7 @@ export function createApp(options: AppOptions) {
     const seen = seenBy(ctx, state.rev);
     const changed = seen.base < state.rev ? { ...(await service.changes(docId, seen.base)), returning: seen.returning } : undefined;
     // The person this was sent to, signed in: their own agent's notes and answers are here, and they can ask it from the page.
-    const me = oauth ? await desk.viewer(ctx.account, docId, doc) : undefined;
+    const me = oauth ? await desk.viewer(ctx.account, docId, doc, state.rev) : undefined;
     const noted = await readerNotes.shown(docId, notesKey(ctx) ?? me?.key, doc, state.rev);
     const agent = {
       ...agentOnPage(docId, doc, me, Boolean(ctx.account)),
@@ -1967,7 +1973,7 @@ export function createApp(options: AppOptions) {
     const knownAs = known ? ready.filter((one) => one.email.trim().toLowerCase() === known.email.toLowerCase()) : [];
     const current = await service.doc(docId);
     const requests = await askSection(ctx, current.doc, current.state, frozen, undefined, undefined, challengeId ? state.codeFor[challengeId] : undefined);
-    const key = notesKey(ctx) ?? (oauth ? (await desk.viewer(ctx.account, docId, current.doc))?.key : undefined);
+    const key = notesKey(ctx) ?? (oauth ? (await desk.viewer(ctx.account, docId, current.doc, current.rev))?.key : undefined);
     const noted = await readerNotes.shown(docId, key, current.doc, current.state.rev);
     show(ctx, status, {
       title: `Sign ${frozen.title}`,
@@ -2165,20 +2171,20 @@ export function createApp(options: AppOptions) {
       return redirect(ctx, `/d/${docId}?asked=1${(await service.state(docId)).status === "frozen" ? "&edit=1" : ""}${at ? `#ask-${at}` : "#asks"}`);
     }
     if (to !== "agent" || !oauth) throw new HttpError(400, "Choose who to ask.");
-    const done = await desk.ask(ctx.account, docId, at || body.get("about") || undefined, text);
+    const done = await desk.ask(ctx.account, docId, at || body.get("about") || undefined, text, body.has("rev") ? Number(body.get("rev")) : undefined);
     // The page asks without leaving itself, so nothing the reader has filled in moves.
     if (ctx.req.headers.accept === "application/json")
-      return "problem" in done ? send(ctx, 400, "application/json; charset=utf-8", JSON.stringify(done), { "Cache-Control": "no-store" }) : agentJson(ctx, docId);
+      return "problem" in done ? send(ctx, done.stale ? 409 : 400, "application/json; charset=utf-8", JSON.stringify(done), { "Cache-Control": "no-store" }) : agentJson(ctx, docId);
     if ("problem" in done) return redirect(ctx, `/d/${docId}?agent=${encodeURIComponent(done.problem)}${at ? `#ask-${at}` : ""}`);
     redirect(ctx, `/d/${docId}#q-${done.id}`);
   }
 
   /** The person's private questions and answers, for the page to redraw in place. */
   async function agentJson(ctx: Ctx, docId: string) {
-    const { doc } = await service.doc(docId);
-    const me = await desk.viewer(ctx.account, docId, doc);
+    const { doc, rev } = await service.doc(docId);
+    const me = await desk.viewer(ctx.account, docId, doc, rev);
     const asks = agentOnPage(docId, doc, me, true).me?.asks ?? [];
-    send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ asks: asks.map(({ id, at, answer }) => ({ id, at: at ?? "", answered: Boolean(answer) })), threads: String(views.privateThreads(asks)) }), { "Cache-Control": "no-store" });
+    send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ rev, asks: asks.map(({ id, at, answer }) => ({ id, at: at ?? "", answered: Boolean(answer) })), threads: String(views.privateThreads(asks)) }), { "Cache-Control": "no-store" });
   }
 
   function connectionSummary(grant: { grant: string; clientName: string }) {
@@ -2224,7 +2230,6 @@ export function createApp(options: AppOptions) {
     });
   }
 
-  /** Files a document that went out, and puts it on each signer's desk. */
   /** Throws when this business has sent as many new agreements as it may lately. The business-key holder runs the install and has no cap. */
   async function sendRoom(owner: string | undefined) {
     if (!owner || owner === OWNER) return;
@@ -2233,11 +2238,16 @@ export function createApp(options: AppOptions) {
       throw new YesdocError("slow_down", `That's a lot of new agreements at once: up to ${SENDS_PER_HOUR} an hour and ${SENDS_PER_DAY} a day. Wait a while, or write to support if you need more.`);
   }
 
+  async function fileRecipients(docId: string, doc: Doc, at: string) {
+    for (const signer of doc.signers) if (signer.email) await desk.store.sent(normalEmail(signer.email), docId, at);
+  }
+
+  /** Files the new agreement once. Revisions update only the recipients. */
   async function fileDoc(docId: string, owner: string | undefined) {
     const at = now().toISOString();
     await docs.add(docId, at, owner);
     const { doc } = await service.doc(docId);
-    for (const signer of doc.signers) if (signer.email) await desk.store.sent(normalEmail(signer.email), docId, at);
+    await fileRecipients(docId, doc, at);
   }
 
   async function reviewTerm(ctx: Ctx, docId: string, token: string, business: boolean) {

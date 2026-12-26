@@ -1665,7 +1665,7 @@ function askIcon(agent: PageAgent, clause: Clause): Html {
 
 /** The one private question field on the page. ask.js opens it at a clause; it stays outside the signing form.
  * Asking opens the reader's AI with the question written out. A connected one can put its answer back at the clause. */
-function askPanel(agent: PageAgent): Html {
+function askPanel(agent: PageAgent, rev: number): Html {
   const { me } = agent;
   const chats = [
     { mark: "chatgpt", name: "ChatGPT", at: "https://chatgpt.com/?q=" },
@@ -1677,7 +1677,7 @@ function askPanel(agent: PageAgent): Html {
   const shown = connected.length || other ? connected : chats;
   return html`<section class="ask-panel" id="ask-panel" popover role="dialog" aria-label="Private question" data-link="${agent.link}">
     <header><p data-ask-about></p><button type="button" class="ask-close" data-ask-close aria-label="Close">×</button></header>
-    ${me ? html`<div class="ai-threads" data-ask-threads data-save="${agent.action}" aria-live="polite">${privateThreads(me.asks)}</div>` : ""}
+    ${me ? html`<div class="ai-threads" data-ask-threads data-rev="${rev}" data-save="${agent.action}" aria-live="polite">${privateThreads(me.asks)}</div>` : ""}
     <div class="ai-compose">
       <textarea rows="3" maxlength="400" placeholder="Ask privately…" aria-label="Private question"></textarea>
       <div class="ask-go">
@@ -2284,7 +2284,7 @@ export function livePage(options: {
       </div>`
       }
     </form>
-    ${asking && clauses ? askPanel(asking) : ""}
+    ${asking && clauses ? askPanel(asking, state.rev) : ""}
     ${draft?.status ?? ""}
     ${options.asks ?? ""}
     ${

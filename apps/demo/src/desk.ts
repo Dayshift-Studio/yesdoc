@@ -42,6 +42,8 @@ export type DeskAsk = {
   id: string;
   email: string;
   docId: string;
+  /** Private questions and answers stay with the wording that was read. */
+  rev?: number;
   /** The part or line it is about. Missing: the agreement as a whole. */
   at?: string;
   text: string;
@@ -211,6 +213,10 @@ export function createDesk(options: DeskOptions) {
 
   const signerOf = (doc: Doc, email: string) => doc.signers.some((signer) => normalEmail(signer.email ?? "") === email);
 
+  // A clause can keep its id while every word changes. Old questions that
+  // predate revision tracking are safe to display only on the original.
+  const atRevision = (ask: DeskAsk, rev: number) => (ask.rev ?? 1) === rev;
+
   /** The agent this account connected, if any, and when it last checked. */
   async function agentOf(account: string, email: string): Promise<DeskAgent | undefined> {
     const grants = await options.grants?.(account);
@@ -225,18 +231,19 @@ export function createDesk(options: DeskOptions) {
   }
 
   /** Who is looking at an agreement's page: its signer, signed in, with or without an agent. */
-  async function viewer(account: string | undefined, docId: string, doc: Doc): Promise<{ email: string; key: string; agent?: DeskAgent; asks: DeskAsk[] } | undefined> {
+  async function viewer(account: string | undefined, docId: string, doc: Doc, rev: number): Promise<{ email: string; key: string; agent?: DeskAgent; asks: DeskAsk[] } | undefined> {
     const email = await emailOf(account);
     if (!email || !signerOf(doc, email)) return undefined;
     const agent = await agentOf(account!, email);
-    return { email, key: personKey(email, docId), ...(agent ? { agent } : {}), asks: await store.asks(email, docId) };
+    return { email, key: personKey(email, docId), ...(agent ? { agent } : {}), asks: (await store.asks(email, docId)).filter(one => atRevision(one, rev)) };
   }
 
   /** The person asks their agent about a part, or the agreement as a whole. */
-  async function ask(account: string | undefined, docId: string, at: string | undefined, text: string): Promise<{ ok: true; id: string } | { problem: string }> {
+  async function ask(account: string | undefined, docId: string, at: string | undefined, text: string, seenRev = 1): Promise<{ ok: true; id: string } | { problem: string; stale?: true }> {
     const email = await emailOf(account);
-    const { doc } = await service.doc(docId);
-    if (!email || !signerOf(doc, email)) return { problem: "Only the person this was sent to can ask their AI about it here." };
+    const { doc, rev, state } = await service.doc(docId);
+    if (!email || !signerOf(doc, email)) return { problem: "Only the person this was sent to can ask about it here." };
+    if (state.withdrawn || seenRev !== rev) return { problem: "The agreement changed. Reload before asking.", stale: true };
     if (!(await options.grants?.(account!))?.length) return { problem: "Reconnect your AI before leaving a question." };
     const q = unhide(text).replace(/\s+/g, " ").trim();
     if (!/[\p{L}\p{N}]/u.test(q)) return { problem: "Write your question in words." };
@@ -246,7 +253,7 @@ export function createDesk(options: DeskOptions) {
     const when = now();
     if ((await store.asks(email)).filter((one) => one.askedAt > new Date(when.getTime() - 3_600_000).toISOString()).length >= ASKS_PER_HOUR)
       return { problem: "That's a lot of questions in an hour. Try again a little later." };
-    const kept = await store.ask({ id, email, docId, ...(about ? { at: about } : {}), text: q, askedAt: when.toISOString() }, { since: new Date(when.getTime() - 3_600_000).toISOString(), most: ASKS_PER_HOUR });
+    const kept = await store.ask({ id, email, docId, rev, ...(about ? { at: about } : {}), text: q, askedAt: when.toISOString() }, { since: new Date(when.getTime() - 3_600_000).toISOString(), most: ASKS_PER_HOUR });
     return kept ? { ok: true, id } : { problem: "That's a lot of questions in an hour. Try again a little later." };
   }
 
@@ -345,6 +352,11 @@ export function createDesk(options: DeskOptions) {
       const text = typeof args.answer === "string" ? unhide(args.answer).trim() : "";
       if (!text) return refused("Give the answer as plain text.");
       if (text.length > MAX_ANSWER) return refused(`Keep the answer under ${MAX_ANSWER} characters: one to three sentences.`);
+      const pending = (await store.asks(email)).find(one => one.id === id && !one.answer);
+      if (!pending) return refused("There is no open question with that id. Check the inbox again.");
+      const { doc, rev, state } = await service.doc(pending.docId);
+      if (!signerOf(doc, email) || state.withdrawn || !atRevision(pending, rev))
+        return refused("That question no longer applies to the current agreement. Check the inbox again.");
       const by = nameOf(clientName ?? (await options.grants?.(account))?.[0]?.clientName);
       const done = await store.answer(email, id, { text, by, at: now().toISOString() });
       if (!done) return refused("There is no question with that id for your person. Call inbox for the open ones.");
@@ -354,10 +366,18 @@ export function createDesk(options: DeskOptions) {
     // inbox
     const [sentByYourPerson, sent] = await Promise.all([outgoing(account, email), store.inbox(email, 20)]);
     const asks = (await store.asks(email)).filter((one) => !one.answer);
+    // The desk indexes invitations, not permission to show later versions.
+    // Reuse the same current snapshot for a row and its private questions.
+    const snapshots = new Map<string, ReturnType<SigningService["doc"]>>();
+    function snapshot(id: string) {
+      if (!snapshots.has(id)) snapshots.set(id, service.doc(id));
+      return snapshots.get(id)!;
+    }
     const agreements = [];
     for (const one of sent) {
       try {
-        const { doc, state } = await service.doc(one.docId);
+        const { doc, state } = await snapshot(one.docId);
+        if (!signerOf(doc, email)) continue;
         const key = personKey(email, one.docId);
         const set = await notes.held(one.docId, key);
         agreements.push({
@@ -366,8 +386,8 @@ export function createDesk(options: DeskOptions) {
           sentAt: one.at,
           status: state.status === "signed" ? "signed" : state.status === "withdrawn" ? "withdrawn by the sender: nothing to do" : "waiting for your person",
           link: notes.linkOf(one.docId, key),
-          yourNotes: set?.leftAt ? (set.rev !== undefined && set.rev < state.rev ? "left, but the agreement was revised since: read it again" : "left") : "none yet",
-          openQuestions: asks.filter((ask) => ask.docId === one.docId).length,
+          yourNotes: set?.leftAt ? (set.rev !== undefined && set.rev !== state.rev ? "left, but the agreement was revised since: read it again" : "left") : "none yet",
+          openQuestions: state.withdrawn ? 0 : asks.filter((ask) => ask.docId === one.docId && atRevision(ask, state.rev)).length,
         });
       } catch (problem) {
         if (!(problem instanceof YesdocError)) throw problem;
@@ -376,8 +396,8 @@ export function createDesk(options: DeskOptions) {
     const questions = [];
     for (const ask of asks) {
       try {
-        const { doc, state } = await service.doc(ask.docId);
-        if (state.withdrawn) continue;
+        const { doc, state } = await snapshot(ask.docId);
+        if (state.withdrawn || !signerOf(doc, email) || !atRevision(ask, state.rev)) continue;
         questions.push({ id: ask.id, agreement: doc.title, link: notes.linkOf(ask.docId, personKey(email, ask.docId)), about: ask.at ? { id: ask.at, label: clauseAt(doc, ask.at)?.label, says: wordsAbout(doc, ask.at).slice(0, 1200) } : "the agreement as a whole", question: ask.text, askedAt: ask.askedAt });
       } catch (problem) {
         if (!(problem instanceof YesdocError)) throw problem;
