@@ -738,25 +738,38 @@ export function createSketcher(options: { decide?: Decide; log?: (said: string) 
   };
 }
 
-/** The moves that put a sketch on an empty draft: the blocks it is sure of, with numbers only where the words gave them. */
-export function seedMoves(sketch: Sketch, dismissed: string[] = []): Move[] {
+/** Keep each section with the moves it contributes. A monthly schedule
+ * comes from the price and the term together, not a separate "pay" block. */
+function seedGroups(sketch: Sketch, dismissed: string[]) {
   const off = new Set(dismissed);
   const kept = sketch.sections.filter((section) => section.p >= SHOW && !off.has(section.key));
-  if (!kept.length) return [];
-  const moves: Move[] = [{ op: "set_doc", fields: { title: sketch.title, ...(sketch.to ? { to: { name: sketch.to } } : {}) } }];
-  // A ladder counts back from the client's date when the sketch asks for one.
+  const groups: { key: string; moves: Move[]; monthly?: boolean }[] = [];
   const context = { kind: sketch.kind, ...(kept.some((section) => section.block === "event-date") ? { dateField: "when" } : {}) };
   for (const section of kept) {
     // A retainer add-on without a known price stays in the questions. It
     // shouldn't look like free work on a priced agreement.
     if (section.block === "add-ons" && sketch.values.termMonths && sketch.values.extraPrice === undefined) continue;
-    for (const part of blockById(section.block)?.parts(sketch.values, context) ?? []) moves.push({ op: "add_part", part });
+    const parts = blockById(section.block)?.parts(sketch.values, context) ?? [];
+    if (parts.length) groups.push({ key: section.key, moves: parts.map(part => ({ op: "add_part", part })) });
   }
   // A monthly price over a term is paid each month, unless the words said how it is paid.
   const has = (block: string) => kept.some((section) => section.block === block);
-  if (has("recurring") && has("term") && sketch.values.unit === "month" && sketch.values.rate && sketch.values.termMonths && !kept.some((section) => section.key === "pay"))
-    moves.push({ op: "add_part", part: { kind: "schedule", id: "pay", title: "Payments", steps: [{ id: "pay-monthly", text: "Monthly payment", every: "month" }] } });
-  return moves;
+  if (has("recurring") && has("term") && sketch.values.unit === "month" && sketch.values.rate && sketch.values.termMonths &&
+      !off.has("pay") && !sketch.sections.some((section) => section.key === "pay"))
+    groups.push({ key: "pay", monthly: true, moves: [
+      { op: "add_part", part: { kind: "schedule", id: "pay", title: "Payments", steps: [{ id: "pay-monthly", text: "Monthly payment", every: "month" }] } },
+    ] });
+  return groups;
+}
+
+/** The moves that put a sketch on an empty draft: the blocks it is sure of, with numbers only where the words gave them. */
+export function seedMoves(sketch: Sketch, dismissed: string[] = []): Move[] {
+  const groups = seedGroups(sketch, dismissed);
+  if (!groups.length) return [];
+  return [
+    { op: "set_doc", fields: { title: sketch.title, ...(sketch.to ? { to: { name: sketch.to } } : {}) } },
+    ...groups.flatMap(group => group.moves),
+  ];
 }
 
 /** Kinds of part a draft has one of at most, as far as a sketch goes: if the draft has one, the sketch's version is already covered. */
@@ -805,9 +818,10 @@ function taxOf({ values, sections }: Sketch, input: DraftInput) {
  * the sections they come from. */
 export function movesFrom(sketch: Sketch, input: DraftInput): { moves: Move[]; keys: string[] } {
   const left = stillToCome(sketch, input);
-  const all = seedMoves(left);
-  if (!all.length) return { moves: [], keys: [] };
-  const [, ...rest] = all;
+  const parts = (input.parts ?? []) as { id?: string; kind?: string }[];
+  const hasPlan = parts.some(part => part.kind === "schedule" || part.id === "pay");
+  const groups = seedGroups(left, hasPlan ? ["pay"] : []);
+  if (!groups.length) return { moves: [], keys: [] };
   const moves: Move[] = [];
   // The title and who it's for come from the words only where the draft has none yet.
   const to = (input as { to?: { name?: string } }).to?.name;
@@ -816,14 +830,13 @@ export function movesFrom(sketch: Sketch, input: DraftInput): { moves: Move[]; k
   const keys: string[] = [];
   let draft = moves.length ? applyMoves(input, moves) : { draft: input };
   if ("problems" in draft) return { moves: [], keys: [] };
-  for (const section of left.sections.filter((one) => one.p >= SHOW)) {
-    const mine = rest.filter((move) => move.op === "add_part" && blockById(section.block)?.parts(sketch.values, { kind: sketch.kind }).some((part) => part.id === (move.part as { id: string }).id));
-    if (!mine.length) continue;
-    const tried = applyMoves(draft.draft, mine);
+  for (const group of groups) {
+    if (group.monthly && !(keys.includes("price") && keys.includes("when"))) continue;
+    const tried = applyMoves(draft.draft, group.moves);
     if ("problems" in tried) continue;
     draft = tried;
-    moves.push(...mine);
-    keys.push(section.key);
+    moves.push(...group.moves);
+    keys.push(group.key);
   }
   return keys.length ? { moves, keys } : { moves: [], keys: [] };
 }

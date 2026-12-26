@@ -429,6 +429,31 @@ test("a minimum and then month to month becomes one term, paid monthly", async (
   assert.ok(!(await parts("Bookkeeping, $900 a month, 12 month term that renews, invoices net 15")).some(p => p.kind === "schedule"));
 });
 
+test("the monthly plan survives in chat only where it fits the draft", async () => {
+  const said = "Six-month website retainer at $850/month. Then month to month with 30 days’ notice.";
+  const sketch = await createSketcher().read(said);
+  const fresh = movesFrom(sketch, { parts: [] });
+  assert.ok(fresh.keys.includes("pay"));
+  assert.deepEqual(fresh.moves, seedMoves(sketch));
+  const built = applyMoves({ parts: [] }, fresh.moves);
+  assert.ok("draft" in built);
+  assert.deepEqual(movesFrom(sketch, built.draft).moves, []);
+  const hasPlan = (moves: typeof fresh.moves) =>
+    moves.some(move => move.op === "add_part" && move.part.kind === "schedule");
+  assert.ok(hasPlan(fresh.moves));
+  assert.ok(!hasPlan(seedMoves(sketch, ["pay"])));
+  for (const part of [
+    { kind: "text", id: "pay", text: "Invoiced separately." },
+    { kind: "schedule", id: "billing", steps: [{ id: "balance", text: "All on signing", rest: true }] },
+  ]) {
+    const existing = movesFrom(sketch, { parts: [part] });
+    assert.ok(!hasPlan(existing.moves));
+    assert.ok(existing.keys.includes("price") && existing.keys.includes("when"));
+  }
+  const net = await createSketcher().read(said + " Invoices net 15.");
+  assert.ok(!hasPlan(movesFrom(net, { parts: [] }).moves));
+});
+
 test("work said piece by piece becomes a line for each, and a stated tax rate is set", async () => {
   const built = async (words: string) => {
     const { moves } = movesFrom(await createSketcher().read(words), { parts: [] } as unknown as DraftInput);

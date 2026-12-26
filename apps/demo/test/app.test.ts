@@ -5536,5 +5536,8 @@ test("the connector keeps a six-month retainer and both extras on a fresh draft 
     const items = parts.flatMap((part: any) => part.items ?? []);
     assert.deepEqual(items.map((item: any) => item.qty * item.unitCents), [510000, 30000, 6000]);
     assert.equal(parts.find((p: any) => p.kind === "term").months, 6);
+    const schedules = parts.filter((p: any) => p.kind === "schedule");
+    assert.equal(schedules.length, 1, "chat drafts retain the monthly plan exactly once");
+    assert.equal(schedules[0].steps[0].every, "month");
   }
 });
