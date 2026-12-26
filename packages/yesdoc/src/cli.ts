@@ -155,7 +155,7 @@ export async function main(argv: string[], io = { out: (s: string) => console.lo
         if (!first) throw new Usage("Give the example's slug. yesdoc examples lists them.");
         const doc = JSON.stringify(await client.example(first), null, 2);
         if (second) {
-          writeFileSync(second, doc + "\n");
+          saveNew(second, doc + "\n");
           io.out(`Saved ${second}. Change it, then: yesdoc check ${second}`);
         } else io.out(doc);
         return 0;
@@ -170,9 +170,8 @@ export async function main(argv: string[], io = { out: (s: string) => console.lo
       case "skill": {
         const dir = first ?? join(".claude", "skills", "yesdoc");
         const target = join(dir, "SKILL.md");
-        if (existsSync(target)) throw new Usage(`${target} is already there. Remove it first to replace it.`);
         mkdirSync(dirname(target), { recursive: true });
-        writeFileSync(target, skillText());
+        saveNew(target, skillText());
         io.out(`Saved ${target}.`);
         return 0;
       }
@@ -192,6 +191,16 @@ export async function main(argv: string[], io = { out: (s: string) => console.lo
 }
 
 class Usage extends Error {}
+
+// Creation must be exclusive even if another process writes to the same path.
+function saveNew(target: string, content: string) {
+  try {
+    writeFileSync(target, content, { flag: "wx" });
+  } catch (problem) {
+    if ((problem as NodeJS.ErrnoException).code === "EEXIST") throw new Usage(`${target} is already there. Choose a new file or directory.`);
+    throw problem;
+  }
+}
 
 /** The Agent Skill: beside the built command, or in the repo's skills folder. */
 function skillText(): string {

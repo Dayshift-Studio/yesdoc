@@ -171,14 +171,19 @@ export function createClient(options: ClientOptions = {}) {
 
     /** The example agreements to start from. */
     async examples(): Promise<{ slug: string; title: string; about: string; document: string }[]> {
-      const { body } = await getJson(`${base}/examples.json`);
-      return (body.examples as { slug: string; title: string; about: string; document: string }[]) ?? [];
+      const { httpStatus, body } = await getJson(`${base}/examples.json`);
+      if (httpStatus !== 200 || !Array.isArray(body.examples) ||
+          !body.examples.every(item => item && ["slug", "title", "about", "document"].every(key => typeof item[key] === "string")))
+        throw new Error("Could not load the list of examples.");
+      return body.examples;
     },
 
     /** One example agreement, ready to change and send. */
     async example(slug: string): Promise<Draft> {
       const { httpStatus, body } = await getJson(`${base}/examples/${encodeURIComponent(slug)}.json`);
-      if (httpStatus !== 200) throw new Error(`There is no example called "${slug}".`);
+      if (httpStatus === 404) throw new Error(`There is no example called "${slug}".`);
+      if (httpStatus !== 200 || check({ yesdoc: 1, ...body, id: "example" }).length)
+        throw new Error("Could not load a valid example agreement.");
       return body as unknown as Draft;
     },
 

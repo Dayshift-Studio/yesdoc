@@ -27,7 +27,7 @@ The last command prints the agreement link and reports whether the mailer accept
 | `yesdoc send <file> --to-me <email>` | Sends a single-signer draft only to you, immediately. Removes all CCs from the trial. |
 | `yesdoc status <statusUrl>` | Shows where a send stands. |
 | `yesdoc read <link or id>` | Prints a sent document as data: its parts, status and history. |
-| `yesdoc examples` / `yesdoc example <slug> [file]` | Lists the example agreements, or saves one to start from. |
+| `yesdoc examples` / `yesdoc example <slug> [file]` | Lists example agreements or saves one to a new file. Existing files stay untouched. |
 | `yesdoc try <file> --fictional` | Embeds the entire example in a browser URL. Use fictional data only. For real drafts use guided setup. |
 | `yesdoc skill [dir]` | Saves the Agent Skill, by default to `.claude/skills/yesdoc/SKILL.md`. |
 

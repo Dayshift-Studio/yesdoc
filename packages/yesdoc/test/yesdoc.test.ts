@@ -221,6 +221,31 @@ test("help and ambiguous sends stop before reading the agreement or contacting a
   }
 });
 
+test("downloading another example preserves a draft and fails clearly when the install cannot serve examples", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "yesdoc-example-"));
+  const file = join(dir, "current.json");
+  const real = globalThis.fetch;
+  let reply: [number, unknown] = [200, draft()];
+  const install = fakeInstall(() => reply);
+  globalThis.fetch = install.fetch;
+  try {
+    const err: string[] = [];
+    const io = { out: () => {}, err: (s: string) => err.push(s), stdin: () => "" };
+    assert.equal(await main(["example", "test", file], io), 0);
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).title, draft().title);
+    writeFileSync(file, "work in progress");
+    assert.equal(await main(["example", "test", file], io), 2);
+    assert.match(err.at(-1)!, /already/);
+    assert.equal(readFileSync(file, "utf8"), "work in progress");
+    for (reply of [[503, { error: "Unavailable" }], [200, "HTML page"], [200, {}]] as [number, unknown][]) {
+      assert.equal(await main(["examples"], io), 1);
+      assert.equal(await main(["example", "test"], io), 1);
+    }
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
 test("the published build runs on its own", () => {
   const here = new URL("..", import.meta.url).pathname;
   execFileSync("node", [join(here, "build.mjs")], { stdio: "pipe" });
