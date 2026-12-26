@@ -57,9 +57,10 @@ test("a new sender can verify their email, start drafting and send a sample only
   const browser = await chromium.launch();
   t.after(() => browser.close());
   for (const width of [320, 390, 900, 1440]) {
-    const page = await browser.newPage({ viewport: { width, height: 830 }, reducedMotion: "reduce" });
+    const context = await browser.newContext({ viewport: { width, height: 830 }, reducedMotion: "reduce" });
+    const page = await context.newPage();
     page.setDefaultTimeout(5000);
-    await page.route("**/*", (route: any) => route.request().url().startsWith(base + "/") ? route.continue() : route.abort());
+    await context.route("**/*", (route: any) => route.request().url().startsWith(base + "/") ? route.continue() : route.abort());
     const fits = async () => {
       await page.evaluate(() => document.fonts.ready);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), page.url());
@@ -83,7 +84,33 @@ test("a new sender can verify their email, start drafting and send a sample only
       await box.fill(malformed);
       assert.ok(await box.inputValue() === malformed, "a bad paste must not auto-submit the first six digits");
     }
-    await box.fill(code.slice(0, 3) + "\u2009\u200b" + code.slice(3));
+    const pasted = code.slice(0, 3) + "\u2009\u200b" + code.slice(3);
+    if (width === 390) {
+      // Returning from Mail can focus the tab before the first authenticated page loads.
+      const polls = await box.evaluate((input: HTMLInputElement, value: string) => {
+        let checks = 0;
+        const fetch = window.fetch;
+        window.fetch = (url, init) => {
+          if (url === "/business/signin/check") checks++;
+          return fetch(url, init);
+        };
+        input.value = value;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        window.dispatchEvent(new Event("focus"));
+        return checks;
+      }, pasted);
+      assert.equal(polls, 0, "a link check cannot interrupt the code sign-in");
+    } else if (width === 900) {
+      // A tab still waiting for the code should pick up a sign-in in the same browser.
+      const link = mailer.sent.at(-1)!.text.split("\n").find(line => line.startsWith(base + "/business/signin/"));
+      assert.ok(link);
+      const other = await context.newPage();
+      await other.goto(link);
+      await other.getByRole("button", { name: "Sign in", exact: true }).click();
+      await other.waitForURL(base + "/business/build");
+      await other.close();
+      await page.bringToFront();
+    } else await box.fill(pasted);
     await page.waitForURL(base + "/business/build");
     await fits();
     const entry = page.getByRole("button", { name: /Draft with AI/ });
@@ -154,6 +181,6 @@ test("a new sender can verify their email, start drafting and send a sample only
     await page.locator(".paper").waitFor();
     assert.ok(await page.getByRole("heading", { name: "Backyard fence replacement" }).isVisible());
     await fits();
-    await page.close();
+    await context.close();
   }
 });
