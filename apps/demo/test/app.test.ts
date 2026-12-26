@@ -2861,7 +2861,7 @@ test("after signing, the link says what is next in the schedule, and the busines
   assert.match(summary(page), /Deposit, which holds the date.*Due today.*\$1,140\.00 USD/);
   assert.match(page, /<summary>History and receipts<\/summary>/);
   assert.match(page, />Signing record<\/a>/);
-  assert.match(page, /2027-05-29 · Due in 179 days/);
+  assert.match(page, /<time datetime="2027-05-29">May 29, 2027<\/time> · Due in 179 days/);
   assert.doesNotMatch(page, /Mark done|\/step\//);
 
   // Each payment line remains on the agreement. The summary follows the earliest open step.
@@ -5934,7 +5934,14 @@ test("a retainer rolls to month to month: the next payment appears, can be invoi
   assert.match(page, /Give notice by .*May 31, 2027.*to end Jun 30, 2027/);
   assert.match(page, /View schedule details.*Social media, June 2027/);
   assert.equal(receipt.payment.label, "Social media", "the date appears once alongside the original payment label");
-  assert.match(await text(path, "business"), /\$6,247\.50 agreed to date\. \$5,355\.00 was signed\..*Social media, June 2027/);
+  const owner = await text(path, "business");
+  assert.match(owner, /Paid to date \$5,355\.00 of \$6,247\.50 CAD.*Next payment \$892\.50 .*Jun 1, 2027/);
+  assert.match(owner, /Signed total \$5,355\.00 CAD/);
+  assert.match(owner, /Social media, June 2027.*Record a payment.*6 paid months.*Record a refund/);
+  const markup = await (await get(path, "business")).text();
+  assert.match(markup, /<details class="paid-months">/);
+  assert.equal((markup.match(/\/step\/monthly\.\d+\/refund"/g) ?? []).length, 6);
+  assert.doesNotMatch(await (await get("/d/" + id, "anyone")).text(), /class="paid-months"|Record a refund/);
   // June is already agreed, so ending early today is what takes it off.
   assert.match((await review("Request early end")).form, /<dt>No longer due<\/dt><dd>\$892\.50 CAD<span>Social media, June 2027<\/span><\/dd>/);
   await service.invoice(id, { amountCents: 89250 });
@@ -5949,6 +5956,29 @@ test("a retainer rolls to month to month: the next payment appears, can be invoi
   clock.t = Date.parse("2027-09-01T18:00:00Z");
   const over = (await service.obligations(id))!;
   assert.deepEqual([over.term!.status, over.agreedCents, over.steps.some(s => s.id === "monthly.8")], ["Ended", 624750, false]);
+});
+
+test("trust, refunded payments and money owed back stay visible above past payments", async t => {
+  const { service, id, review, get, path, lastCode } = await termFixture(t, false, { parts: retainerParts(false) });
+  const page = async () => (await (await get(path, "business")).text());
+  for (let month = 1; month <= 5; month++) await service.payStep(id, `monthly.${month}`, { method: "e-transfer" });
+  await service.payStep(id, "monthly.6", { method: "trust", heldBy: "Test brokerage" });
+  await service.refundStep(id, "monthly.1", { amountCents: 500, method: "e-transfer" });
+  const [current, paid] = (await page()).split('<details class="paid-months">');
+  assert.match(current!, /\/step\/monthly\.1\/paid"/);
+  assert.match(current!, /\/step\/monthly\.6\/refund"/);
+  assert.match(paid!, /4 paid months/);
+  assert.equal((paid!.match(/\/step\/monthly\.\d+\/refund"/g) ?? []).length, 4);
+
+  const ask = await review("Request early end", "business");
+  assert.equal((await ask.submit()).status, 303);
+  const approve = await review("Approve early end");
+  const form = await (await approve.submit()).text();
+  await approve.submit({ challenge: /name="challenge" value="([^"]+)"/.exec(form)![1]!, code: lastCode() });
+  const after = await page();
+  assert.match(after, /owed back to the client/);
+  assert.doesNotMatch(after, /class="paid-months"|class="paid-total"/);
+  assert.equal((after.match(/\/step\/monthly\.\d+\/refund"/g) ?? []).length, 6);
 });
 
 test("reviewing a proposed change keeps the current renewed balance until everyone signs", async t => {

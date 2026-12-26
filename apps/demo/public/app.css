@@ -311,6 +311,9 @@ body.biz .search-bar button, .tabs a { min-height: 2.65rem; }
   .row-end { flex-direction: row; justify-content: space-between; align-items: center; gap: .5rem; }
   .row-end time { min-width: 0; font-size: .8rem; text-align: right; }
 }
+@media (max-width: 305px) {
+  .app-side .app-new svg { display:none; }
+}
 @media (max-width: 400px) {
   .app-side .app-new { padding: .65rem .58rem; gap: .25rem; font-size: .82rem; white-space: nowrap; }
   .app-side { gap: .4rem; }

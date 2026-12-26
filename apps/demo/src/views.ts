@@ -128,12 +128,43 @@ function termControls(id: string, version: number, term: NonNullable<Obligations
       ${term.history.length ? html`<details><summary>Term history</summary>${term.history.map(event => html`<p>${longDate(dayIn(event.at, term.timeZone ?? "UTC"))} · ${describe(event)}</p>`)}</details>` : ""}`;
 }
 
+function retainerSummary(id: string, version: number, plan: NonNullable<ReturnType<typeof currentRetainer>>, currency: string, side: "sender" | "signer", signedTotal?: number) {
+  const { next, paid, total, term } = plan;
+  const cash = (cents: number) => money(cents, currency);
+  const recorded = term.history.findLast(event => event.action === "notice");
+  return html`<section class="retainer-summary"${side === "signer" ? html` id="due"` : ""} aria-label="Current agreement">
+    <div class="paid-total">
+      <span>${paid === total ? "Paid in full" : "Paid to date"}</span>
+      <strong>${cash(paid)}</strong> <span class="paid-of">of ${cash(total)} ${currency}</span>
+      <progress value="${paid}" max="${total}" aria-label="Payment progress"></progress>
+    </div>
+    <dl>
+      ${next ? html`<div class="${next.status}"><dt>${next.status === "overdue" ? "Overdue" : next.status === "today" ? "Due today" : "Next payment"}</dt>
+        <dd>${cash(next.leftCents!)} · ${longDate(next.date!)}</dd></div>` : ""}
+      ${term.noticeBy ? html`<div><dt>${term.noticeBy < term.today ? "Notice deadline passed" : "Give notice by"}${term.timeZone ? html`<small>${zoneSays(term.timeZone)}</small>` : ""}</dt><dd>${longDate(term.noticeBy)}${term.noticeEnds && term.noticeEnds !== term.ends && term.noticeBy >= term.today ? html`<small>to end ${longDate(term.noticeEnds)}</small>` : ""}</dd></div>` : ""}
+      ${recorded && term.status !== "Renews" ? html`<div><dt>Notice given</dt><dd>${localWhen(recorded.at)}</dd></div>` : ""}
+      <div><dt>${term.status === "Renews" ? "Auto-renews after" : term.status}</dt><dd>${longDate(term.ends)}</dd></div>
+      ${signedTotal !== undefined && signedTotal !== total ? html`<div><dt>Signed total</dt><dd>${amountWithCurrency(signedTotal, currency)}</dd></div>` : ""}
+    </dl>
+    ${termControls(id, version, term, side)}
+  </section>`;
+}
+
 type ScheduleOptions = { business?: boolean; summarized?: boolean; canInvoiceCents?: number; signedTotal?: number; from?: string; checkout?: CheckoutView };
 
 export function obligationsList(state: DocState, due: Obligations | undefined, currency: string, options: ScheduleOptions = {}): Html {
   if (!due?.steps.length) return html``;
   const id = state.docId;
   const next = due.next;
+  const plan = options.business && !options.checkout && options.signedTotal !== undefined
+    ? currentRetainer(due, options.signedTotal) : undefined;
+  if (plan && state.signed) {
+    return html`<section class="card due" id="due">
+      ${retainerSummary(id, state.signed.n, plan, currency, "sender", options.signedTotal)}
+      ${retainerOverview(due, currency)}
+      ${scheduleDetails(state, due, currency, { ...options, summarized: true })}
+    </section>`;
+  }
   return html`<section class="${options.business ? "card " : ""}due" id="due">
     ${options.summarized ? "" : html`<h2>${next || due.owedBackCents ? "What happens next" : "Everything in the schedule is done"}</h2>
       ${due.owedBackCents ? html`<p class="due-next">${money(due.owedBackCents, currency)} is owed back to the client.</p>` : ""}
@@ -158,9 +189,15 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
 function scheduleDetails(state: DocState, due: Obligations, currency: string, options: ScheduleOptions): Html {
   const id = state.docId;
   const next = due.next;
-  return html`${options.business ? "" : html`<details class="due-details"><summary>View schedule details</summary>`}
-    <ol class="due-steps">
-      ${due.steps.map((step, index) => {
+  // Keep the next payment above a long run of settled months. Leave
+  // refunds, held money and anything owed back in the full schedule.
+  const paid = new Set(options.business && !due.owedBackCents ? due.steps.filter(step =>
+    step.repeats && step.status === "paid" && step.cents && step.paidCents === step.cents &&
+    step.payments?.every(p => p.kind === "payment" && p.source === "recorded" && p.method !== "trust") &&
+    step.id !== options.checkout?.step) : []);
+  if (paid.size < 3) paid.clear();
+  const list = (steps: Obligation[]) => !steps.length ? "" : html`<ol class="due-steps">
+      ${steps.map((step, index) => {
         const settled = settledStatus(step.status);
         const { receivedCents, heldCents, unallocatedCents, processorCents } = stepRefundLimits(step.payments ?? []);
         const blocked = options.checkout?.step === step.id && (options.checkout.state !== "ready" || options.checkout.reserved);
@@ -168,8 +205,11 @@ function scheduleDetails(state: DocState, due: Obligations, currency: string, op
         return html`<li class="due-step ${step.status}${step === next ? " due-now" : ""}">
           <span class="due-mark" aria-hidden="true">${settled ? "✓" : String(index + 1)}</span>
           <div class="due-what">
-            <span class="due-text">${step.text}</span>
-            <span class="due-when">${step.date && !settled ? html`${step.date} · ` : ""}${standingSays(step, currency, options.from)}</span>
+            <div class="due-label">
+              <span class="due-text">${step.text}</span>
+              ${step.cents !== undefined ? html`<span class="due-amount">${money(step.cents, currency)}</span>` : ""}
+            </div>
+            <span class="due-when">${step.date && !settled ? html`<time datetime="${step.date}">${longDate(step.date)}</time> · ` : ""}${standingSays(step, currency, options.from)}</span>
             ${
               options.business && step.part !== due.term?.id && !settled && step.cents === undefined
                 ? html`<form class="due-act" method="post" action="/business/d/${id}/step/${step.id}/done">
@@ -187,15 +227,15 @@ function scheduleDetails(state: DocState, due: Obligations, currency: string, op
               options.business && available > 0 && !blocked
                 ? html`<details class="due-act pay-record">
                     <summary>Record a payment</summary>
-                    <p class="hint">Record money you’ve already received or hold in trust. Anyone with the agreement link can see the reference. Leave out bank and card details.</p>
+                    <p class="hint">Only record money received or held in trust. Anyone with the link can see the reference. Omit bank and card details.</p>
                     <form method="post" action="/business/d/${id}/step/${step.id}/paid">
                       <label><span>Amount</span><input name="amount" inputmode="decimal" value="${dollars(available)}" required></label>
                       <label><span>How</span><select name="method">
                         ${PAY_METHODS.map(([value, label]) => html`<option value="${value}">${label}</option>`)}
                       </select></label>
-                      <label><span>Paid on</span><input type="date" name="paidOn" aria-describedby="paid-on-${step.id}"></label><span class="hint" id="paid-on-${step.id}">Today in Edmonton, unless you pick a day</span>
+                      <label><span>Paid on</span><input type="date" name="paidOn" aria-describedby="paid-on-${step.id}"></label><span class="hint" id="paid-on-${step.id}">Defaults to today in Edmonton.</span>
                       <label><span>Reference</span><input name="reference" maxlength="80" placeholder="Optional"></label>
-                      <label><span>Held by</span><input name="heldBy" maxlength="120" placeholder="Only for money held in trust"></label>
+                      <label><span>Held by (trust only)</span><input name="heldBy" maxlength="120"></label>
                       <input type="hidden" name="billingHead" value="${state.head.hash}">
                       <button class="quiet">Record payment</button>
                     </form>
@@ -219,7 +259,7 @@ function scheduleDetails(state: DocState, due: Obligations, currency: string, op
                       <label><span>How</span><select name="method">
                         ${PAY_METHODS.filter(([value]) => value === "trust" ? heldCents > 0 : receivedCents > 0).map(([value, label]) => html`<option value="${value}">${value === "trust" ? "Returned from trust" : label}</option>`)}
                       </select></label>
-                      <label><span>Why</span><input name="note" maxlength="200" placeholder="A line for the client (optional)"></label>
+                      <label><span>Reason shown to the client</span><input name="note" maxlength="200" placeholder="Optional"></label>
                       <input type="hidden" name="billingHead" value="${state.head.hash}">
                       <button class="quiet">Record the refund</button>
                     </form>
@@ -227,12 +267,15 @@ function scheduleDetails(state: DocState, due: Obligations, currency: string, op
                 : ""
             }
           </div>
-          <span class="due-amount">${step.cents !== undefined ? money(step.cents, currency) : ""}</span>
         </li>`;
       })}
-    </ol>
-    ${options.business ? "" : html`</details>`}
-    ${options.business ? html`<p class="hint">Record money that came by e-Transfer, cheque, cash or wire, or a deposit held in trust. Your client sees it on the line, marked as recorded by you, with a sealed receipt.</p>` : ""}`;
+    </ol>`;
+  if (!options.business) return html`<details class="due-details"><summary>View schedule details</summary>${list(due.steps)}</details>`;
+  // The term summary above already gives the renewal and notice dates.
+  const remaining = due.steps.filter(step => !paid.has(step) && (!options.summarized || step.part !== due.term?.id));
+  return html`${list(remaining)}
+    ${paid.size ? html`<details class="paid-months"><summary>${paid.size} paid months</summary>${list([...paid])}</details>` : ""}
+    ${due.steps.some(step => step.cents !== undefined) ? html`<p class="hint">Each payment you record creates a sealed receipt for the client.</p>` : ""}`;
 }
 
 // The landing and sign-in pages.
@@ -2739,9 +2782,7 @@ export function signedPage(options: { setup?: boolean; frozen: FrozenDoc; state:
   const plan = !frozen.form && !frozen.change && !options.checkout && !lastTest
     ? currentRetainer(options.due, frozen.totalCents) : undefined;
   if (plan) {
-    const { next, paid, total, term } = plan;
-    const cash = (cents: number) => money(cents, frozen.currency);
-    const recorded = term.history.findLast(event => event.action === "notice");
+    const { total } = plan;
     return html`<article class="paper signed-retainer">
       ${docHeader(frozen, "signed", undefined, html`Signed by <strong>${inList(by)}</strong><span class="signed-separator"> ·</span> ${localWhen(signed.at)}`)}
       <div class="completion">
@@ -2749,21 +2790,7 @@ export function signedPage(options: { setup?: boolean; frozen: FrozenDoc; state:
       </div>
       ${frozen.parts.map(part => part.kind === "notice" ? html`<p class="required-notice">${part.text}</p>` : "")}
       ${schedulePanel(state, frozen.signers)}
-      <section class="retainer-summary" id="due" aria-label="Current agreement">
-        <div class="paid-total">
-          <span>${paid === total ? "Paid in full" : "Paid to date"}</span>
-          <strong>${cash(paid)}</strong> <span class="paid-of">of ${cash(total)} ${frozen.currency}</span>
-          <progress value="${paid}" max="${total}" aria-label="Payment progress"></progress>
-        </div>
-        <dl>
-          ${next ? html`<div class="${next.status}"><dt>${next.status === "overdue" ? "Overdue" : next.status === "today" ? "Due today" : "Next payment"}</dt>
-            <dd>${cash(next.leftCents!)} · ${longDate(next.date!)}</dd></div>` : ""}
-          ${term.noticeBy ? html`<div><dt>${term.noticeBy < term.today ? "Notice deadline passed" : "Give notice by"}${term.timeZone ? html`<small>${zoneSays(term.timeZone)}</small>` : ""}</dt><dd>${longDate(term.noticeBy)}${term.noticeEnds && term.noticeEnds !== term.ends && term.noticeBy >= term.today ? html`<small>to end ${longDate(term.noticeEnds)}</small>` : ""}</dd></div>` : ""}
-          ${recorded && term.status !== "Renews" ? html`<div><dt>Notice given</dt><dd>${localWhen(recorded.at)}</dd></div>` : ""}
-          <div><dt>${term.status === "Renews" ? "Auto-renews after" : term.status}</dt><dd>${longDate(term.ends)}</dd></div>
-        </dl>
-        ${termControls(state.docId, signed.n, term, "signer")}
-      </section>
+      ${retainerSummary(state.docId, signed.n, plan, frozen.currency, "signer")}
       ${options.asks ?? ""}
       <details class="signed-original" open><summary>Signed agreement and schedule</summary>
         ${settled(frozen, undefined, [], { due: options.due!, from: frozen.from.name })}

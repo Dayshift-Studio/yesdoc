@@ -629,11 +629,15 @@ dl.facts dd { margin: 0; }
 @media (max-width: 36rem) { .signed-summary .completion .button { width: 100%; } }
 @media print { .signed-summary .completion .button { display: none; } }
 .tax-number { font-weight: 400; color: var(--soft); }
-.pay-record { display: block; }
-.pay-record summary { cursor: pointer; font-size: .88rem; font-weight: 600; }
-.pay-record form { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .5rem .75rem; margin-top: .5rem; align-items: end; }
+.due-act.pay-record { display: block; margin-top: 0; }
+.pay-record summary, .paid-months > summary, .term-current > details > summary, .retainer-summary > details > summary {
+  margin: 0; padding: .65rem 0; min-height: 2.6rem; cursor: pointer;
+}
+.pay-record summary { font-size: .88rem; font-weight: 600; }
+.paid-months > summary { font-size: .95rem; }
+.pay-record form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .5rem .75rem; margin-top: .5rem; align-items: end; }
 .pay-record label span { display: block; font-size: .78rem; color: var(--soft); }
-.pay-record label input, .pay-record label select { width: 100%; }
+.pay-record label, .pay-record label input, .pay-record label select { min-width: 0; width: 100%; }
 .pay-record button { grid-column: 1 / -1; justify-self: start; }
 /* Refunds by notice: a bar per step, filled to what comes back; today's step lit. */
 .ladder { list-style: none; margin: 0 0 1rem; padding: .9rem 0 0; border-top: 1px solid var(--line); display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: .7rem; align-items: stretch; }
@@ -686,14 +690,15 @@ dl.facts dd { margin: 0; }
 .due-step.due-now .due-mark { background: var(--ink); border-color: var(--ink); color: #fff; }
 .due-step.paid .due-mark, .due-step.done .due-mark { background: var(--yes); border-color: var(--yes); color: #fff; }
 .due-what { flex: 1; min-width: 0; }
-.due-text { display: block; font-weight: 600; }
+.due-label { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .75rem; }
+.due-text { flex: 1 1 min(100%, 11ch); font-weight: 600; overflow-wrap: anywhere; }
 .due-step.paid .due-text, .due-step.done .due-text { font-weight: 400; color: var(--soft); }
 .due-when { display: block; font-size: .875rem; color: var(--soft); }
 .due-step.overdue .due-when { color: #b3261e; font-weight: 600; }
 .due-step.today .due-when { color: var(--ink); font-weight: 600; }
-.due-amount { white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; }
+.due-amount { margin-left: auto; max-width: 100%; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; font-weight: 600; }
 .due-act { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .4rem; }
-.due-act input[name=note] { flex: 1; min-width: 10rem; }
+.due-act > input[name=note] { flex: 1; min-width: min(100%, 10rem); }
 
 /* An uploaded form, shown as its own pages. */
 .form-block { margin: 1.5rem 0; font-family: var(--sans); overflow-wrap: anywhere; }
@@ -1059,6 +1064,7 @@ body.bare:has(.screen) { background: #f4f3ef; overflow: hidden; }
 .totals dt { color: var(--soft); }
 .totals .total { border-top: 1px solid var(--ink); margin-top: .5rem; padding-top: .7rem; font: 500 1.55rem var(--serif); }
 .totals .total dd { color: var(--hand); }
+.paper .totals + :is(.part-heading,.part-text,.term-part,.schedule) { margin-top: 1.5rem; }
 
 /* Questions the client answers: no boxes, the answer in their ink. */
 .ask { border: 0; border-radius: 0; padding: 0; margin: 1.6rem 0 0; }
@@ -1117,6 +1123,9 @@ fieldset.ask legend { font: 500 1rem var(--sans); padding: 0; margin-bottom: .4r
 .sig-code { margin-top: 1.6rem; }
 .paper .sign-here .code-said, .paper .sign-here .code-demo { font-size: .85rem; color: var(--soft); margin: 0 0 .35rem; }
 .code-said .link { margin-left: .4rem; font-size: inherit; }
+.sign-here :is(.code-said .link,.sign-pdf a,.hint a), .signed-by .sig-pdf a {
+  display: inline-flex; align-items: center; min-height: 2.5rem;
+}
 .paper .sign-here .code-demo .code { font: 600 .95rem ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .06em; color: var(--ink); }
 .sig-go { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 1rem 1.4rem; margin-top: .3rem; }
 .sig-go button[data-sign] { margin-left: auto; min-width: 9rem; border-radius: 999px; padding: .8rem 1.6rem; font-size: 1rem; }
@@ -1531,7 +1540,8 @@ details.assistant.fallback[open] > summary { margin-bottom: .6rem; }
 .schedule-answer > :last-child { margin-bottom: 0; }
 
 .retainer { margin: 1rem 0; }
-.retainer h3 { font: 650 1rem/1.4 var(--sans); margin: 0 0 .6rem; }
+.retainer h3 small { color: var(--soft); font-size: .9rem; font-weight: 500; }
+.retainer h3 { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .15rem .5rem; font: 650 1rem/1.4 var(--sans); margin: 0 0 .6rem; }
 .retainer ol { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,6.6rem),1fr)); gap: .4rem; list-style: none; padding: 0; margin: 0; }
 .retainer li { background: var(--info-bg, #f3f4f5); padding: .55rem .65rem; border-radius: 8px; font-size: .84rem; line-height: 1.35; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .retainer time, .retainer span { display: block; }
@@ -1593,6 +1603,7 @@ details.assistant.fallback[open] > summary { margin-bottom: .6rem; }
   .term-review .facts dd + dt { margin-top: .65rem; }
 }
 .retainer-summary { scroll-margin-top: 1.2rem; margin: 1.5rem 0 .8rem; font: .95rem/1.45 var(--sans); }
+.card.due .retainer-summary { margin-top: 0; }
 .paid-total { font-size: .94rem; color: var(--soft); font-variant-numeric: tabular-nums; }
 .paid-total span { display: block; margin-bottom: .25rem; font-weight: 500; }
 .signed-retainer .sub time, .paid-total .paid-of { display: inline-block; }

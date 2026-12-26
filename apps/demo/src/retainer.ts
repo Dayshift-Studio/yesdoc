@@ -81,7 +81,7 @@ export function retainerOverview(due: Obligations | undefined, currency: string)
   if (!cents || !(repeating.length || monthly(steps))) return;
   const amount = amountWithCurrency(cents, currency);
   return html`<section class="retainer" aria-label="Monthly payments">
-    <h3>Monthly payments${steps.every(s => s.cents === cents) ? ` · ${amount} each` : ""}</h3>
+    <h3>Monthly payments${steps.every(s => s.cents === cents) ? html` <small>${amount} each</small>` : ""}</h3>
     <ol role="list">${steps.map(step => {
       const left = step.leftCents && step.leftCents < step.cents! ? html`<span>${money(step.leftCents, currency)} left</span>` : "";
       return html`<li class="${step.status}"><time datetime="${step.date}">${month.format(new Date(step.date!))}</time><span>${status(step)}</span>${left}</li>`;
