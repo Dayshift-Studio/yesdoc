@@ -95,7 +95,7 @@ export function letterHtml(look: Look, letter: Letter): string {
           : ""
       }${
         (letter.card.rows ?? []).map(row =>
-          `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:10px"><tr><td style="font-size:14px;color:${muted};padding-right:8px">${escape(row.label)}</td><td align="right" style="font-size:14px;font-weight:600">${escape(row.value)}</td></tr></table>`
+          `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:10px"><tr><td valign="top" width="35%" style="font-size:14px;color:${muted};padding-right:8px;overflow-wrap:normal;word-break:normal">${escape(row.label)}</td><td valign="top" align="right" style="font-size:14px;font-weight:600">${escape(row.value)}</td></tr></table>`
         ).join("")
       }${
         letter.card.signed ? `<div style="margin-top:12px;font-size:13px;color:${muted}"><span style="color:${accent}">&#10003;</span> ${escape(letter.card.signed)}</div>` : ""

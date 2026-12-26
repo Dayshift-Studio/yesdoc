@@ -3,7 +3,7 @@ import test from "node:test";
 
 import type { FrozenDoc, Obligations } from "@yesdoc/core";
 
-import { agreedBySide, completedLetter, senderSubject } from "../src/completed-email.ts";
+import { agreedBySide, completedLetter, paymentLetter, senderSubject } from "../src/completed-email.ts";
 import { letterHtml, letterText, plainLook } from "../src/email.ts";
 
 /** A wedding booking with a pick, a field, a tick, a deposit schedule and a term. */
@@ -103,6 +103,29 @@ test("sender subjects are single-line and distinguish a completed change", () =>
   assert.equal(senderSubject(single, signer), "Sam Rivera signed your agreement");
   const change = { k: 2, since: 1, note: "Album", changes: ["New album"], wasTotalCents: 441000 };
   assert.equal(senderSubject({ ...single, change }, signer), "Sam Rivera signed change order 2");
+});
+
+test("a payment receipt names neither signer as payer and keeps internal notes out", () => {
+  const step = { ...weddingDue.steps[0]!, status: "paid" as const, leftCents: 0 };
+  const transfer = {
+    p: 4, at: "2026-12-12T20:00:00Z", paidOn: "2026-12-11", step: step.id, kind: "payment" as const,
+    amountCents: step.cents!, method: "e-transfer" as const, source: "recorded" as const,
+    reference: "bankref", note: "private memo",
+  };
+  const uri = "https://example.test/d/book";
+  const notice = paymentLetter(weddingFrozen(), step, transfer, weddingDue.steps[1], uri);
+  const body = letterText(notice);
+  assert.match(body, /recorded a payment of \$1,455\.00 CAD/);
+  assert.match(body, /Method: e-Transfer/);
+  assert.match(body, /Dec 11, 2026/);
+  assert.doesNotMatch(body, /Dec 12|your e-Transfer|Left on this step|bankref|private memo/);
+  assert.equal(notice.button!.href, uri + "/receipt/4.pdf");
+  assert.equal(notice.after![0]!.link!.href, uri);
+
+  const held = paymentLetter(weddingFrozen(), step, { ...transfer, method: "trust", heldBy: "Example & Co." }, undefined, uri);
+  assert.match(letterText(held), /held in trust by Example & Co\./);
+  assert.doesNotMatch(letterText(held), /payment received|recorded a payment|Next:|Payment receipt/i);
+  assert.match(letterHtml(plainLook(), held), /Example &amp; Co\./);
 });
 
 test("a long signed schedule still tells both sides about the next payment once", () => {

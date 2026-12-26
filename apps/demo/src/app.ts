@@ -111,7 +111,7 @@ import { cents, docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, 
 import { pdfApproval } from "./pdf-approval.ts";
 import { escape, html, page, setStaticVersions, staticVersion, type PageOptions, inList } from "./html.ts";
 import { letterHtml, letterText, plainLook, type Letter, type Link, type Look } from "./email.ts";
-import { completedLetter, dayOf, senderSubject, type Signature } from "./completed-email.ts";
+import { completedLetter, dayOf, paymentLetter, senderSubject, stepLine, type Signature } from "./completed-email.ts";
 import { copyAction, copyPanel, copyRecipients, recordCopy } from "./copy-delivery.ts";
 import { currentReminders, reminderAudience } from "./reminder-consent.ts";
 import { reserveReminder, type ReminderAttempt } from "./delivery.ts";
@@ -1354,7 +1354,7 @@ export function createApp(options: AppOptions) {
 
   // Payment notices concern a signed version. Never redirect them to someone
   // named only on a pending replacement, or send an old signer a new link.
-  async function signedNotice(docId: string, n: number, subject: string, say: string[], pdf?: Link) {
+  async function signedNotice(docId: string, n: number, subject: string, say: string[] | Letter, pdf?: Link) {
     if (!options.links) return false;
     try {
       const { doc, state } = await service.doc(docId);
@@ -1376,7 +1376,7 @@ export function createApp(options: AppOptions) {
   /** One private message per recipient. An error may follow acceptance, so
    * continue with other recipients without repeating the business action. */
   async function mailBill(
-    draft: Pick<Doc, "title" | "from" | "signers"> & { brand?: string }, docId: string, subject: string, say: string[], pdf?: Link,
+    draft: Pick<Doc, "title" | "from" | "signers"> & { brand?: string }, docId: string, subject: string, say: string[] | Letter, pdf?: Link,
     reminder?: { key: string; current: () => Promise<boolean> },
   ): Promise<boolean> {
     if (!options.links) return false;
@@ -1386,11 +1386,14 @@ export function createApp(options: AppOptions) {
     let accepted = draft.signers.length > 0;
     for (const signer of draft.signers) {
       try {
-        const message = await letter(draft.brand, from, {
+        const details: Letter = Array.isArray(say) ? {
           preview: oneLine(draft.title),
           lead: [`Hello ${oneLine(signer.name)},`, ...say.filter(Boolean).map((text, at) => oneLine(at === 0 ? `${from} ${text}` : text))],
           button: { label: "Open the agreement", href: linkOf(docId) },
           ...(pdf ? { after: [{ link: pdf }] } : {}),
+        } : say;
+        const message = await letter(draft.brand, from, {
+          ...details,
           foot: "Sent with YesDoc. Keep this link private. Anyone with it can view the agreement.",
         });
         if (reminder && !await reminder.current()) return false;
@@ -2726,7 +2729,7 @@ export function createApp(options: AppOptions) {
       const doc = await frozenOf(docId, state.signed!.n);
       const step = (await service.obligations(docId))?.steps.find((one) => one.id === stepId);
       const next = (await service.obligations(docId))?.next;
-      const mailed = await signedNotice(docId, doc.n, `Done: ${step?.text ?? stepId}`, [`marked "${step?.text ?? stepId}" as done under "${doc.title}".`, note, next ? `Next: ${nextSays(next, doc.currency)}` : ""]);
+      const mailed = await signedNotice(docId, doc.n, `Done: ${step?.text ?? stepId}`, [`marked "${step?.text ?? stepId}" as done under "${doc.title}".`, note, next ? `Next: ${stepLine(next, doc.currency)}` : ""]);
       redirect(ctx, `/business/d/${docId}?did=${options.links && !mailed ? "step-done-unmailed#delivery-status" : "step-done#due"}`);
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
@@ -2772,22 +2775,15 @@ export function createApp(options: AppOptions) {
     const done = await service.payStep(docId, stepId, { ...input, paidOn }, expectedHead);
     const due = await service.obligations(docId);
     const after = due?.steps.find((one) => one.id === stepId);
-    const amount = after?.payments?.find(p => p.p === done.p)?.amountCents ?? input.amountCents ?? 0;
+    const payment = after?.payments?.find(p => p.p === done.p && p.kind === "payment");
     const receipt = `${linkOf(docId)}/receipt/${done.p}.pdf`;
-    const held = input.method === "trust";
-    const mailed = await signedNotice(
+    // A concurrent revision can change the schedule. Never invent a $0 receipt.
+    const mailed = after && payment && due ? await signedNotice(
       docId,
       doc.n,
-      held ? `${text} held in trust` : `${text}: ${money(amount, doc.currency)} received`,
-      [
-        held
-          ? `recorded that ${money(amount, doc.currency)} for "${text}" is held in trust by ${input.heldBy}.`
-          : `recorded your ${methodSays(input.method) ? `${methodSays(input.method)} of ` : "payment of "}${money(amount, doc.currency)} for "${text}" under "${doc.title}".`,
-        done.leftCents ? `${money(done.leftCents, doc.currency)} is still to pay on it.` : "",
-        due?.next ? `Next: ${nextSays(due.next, doc.currency)}` : "",
-      ],
-      { label: "Download receipt (PDF)", href: receipt },
-    );
+      payment.method === "trust" ? `${text} held in trust` : `${text}: ${money(payment.amountCents, doc.currency)} received`,
+      paymentLetter(doc, after, payment, due.next, linkOf(docId)),
+    ) : false;
     return { p: done.p, leftCents: done.leftCents, settled: done.settled, mailed, receipt, standing: after ? standingSays(after, doc.currency, doc.from.name) : "" };
   }
 

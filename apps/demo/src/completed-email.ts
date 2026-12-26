@@ -5,7 +5,7 @@
  * along, and the button opens the living page, which keeps going after this email.
  * Everything here is worked out from the signed version: no model writes a word of it.
  */
-import { money, settledStatus, type FrozenDoc, type Obligation, type Obligations } from "@yesdoc/core";
+import { methodSays, money, settledStatus, type FrozenDoc, type Obligation, type Obligations, type StepPayment } from "@yesdoc/core";
 
 import { amountWithCurrency } from "./amount.ts";
 import { retainerSnapshot } from "./retainer.ts";
@@ -45,8 +45,8 @@ export const dayOf = (iso: string) => {
 };
 
 /** A step of the schedule in a few words: "Deposit, $1,455.00, due Dec 15, 2026". */
-function stepLine(step: Obligation, currency: string): string {
-  const what = `${step.text}${step.cents !== undefined ? `, ${money(step.leftCents ?? step.cents, currency)}` : ""}`;
+export function stepLine(step: Obligation, currency: string, amount: (cents: number, currency: string) => string = money): string {
+  const what = `${step.text}${step.cents !== undefined ? `, ${amount(step.leftCents ?? step.cents, currency)}` : ""}`;
   const day = step.date ? dayOf(`${step.date}T00:00:00Z`) : undefined;
   switch (step.status) {
     case "paid":
@@ -66,6 +66,32 @@ function stepLine(step: Obligation, currency: string): string {
     case "open":
       return `${what}${step.due ? `, ${step.due.charAt(0).toLowerCase()}${step.due.slice(1)}` : ""}`;
   }
+}
+
+/** Send only the public receipt fields. Keep any private memo and payment reference off the email. */
+export function paymentLetter(doc: FrozenDoc, step: Obligation, payment: StepPayment, next: Obligation | undefined, link: string): Letter {
+  const held = payment.method === "trust";
+  const amount = amountWithCurrency(payment.amountCents, doc.currency);
+  const method = methodSays(payment.method);
+  const from = oneLine(doc.from.name);
+  const isTransfer = doc.signers.length === 1 && payment.method === "e-transfer";
+  const rows = [{ label: "For", value: oneLine(step.text) }];
+  if (!held && !isTransfer && method) rows.push({ label: "Method", value: method });
+  if (step.leftCents) {
+    rows.push({ label: "Left on this step", value: amountWithCurrency(step.leftCents, doc.currency) });
+    if (step.date) rows.push({ label: "Due", value: dayOf(step.date) });
+    else if (step.due) rows.push({ label: "Due", value: oneLine(step.due) });
+  }
+  if (next && next.id !== step.id) rows.push({ label: "Next", value: oneLine(stepLine(next, doc.currency, amountWithCurrency)) });
+  return {
+    preview: oneLine(doc.title),
+    lead: [held
+      ? `${from} recorded ${amount} held in trust${payment.heldBy ? ` by ${oneLine(payment.heldBy)}` : ""}.`
+      : `${from} recorded ${isTransfer ? "your e-Transfer" : "a payment"} of ${amount}.`],
+    card: { kicker: `${held ? "Held in trust" : "Payment receipt"} · ${dayOf(payment.paidOn)}`, title: oneLine(doc.title), rows },
+    button: { label: "Download receipt (PDF)", href: `${link}/receipt/${payment.p}.pdf` },
+    after: [{ link: { label: "Open the agreement", href: link } }],
+  };
 }
 
 /** What each side agreed to, from the signed version: the business's lines, the client's answers and ticks. */
@@ -139,7 +165,7 @@ export function completedLetter(input: CompletedInput): Letter {
     const { term, next } = plan;
     const date = (iso: string) => dayOf(`${iso}T00:00:00Z`);
     const rows = [];
-    if (next) rows.push({ label: next.status === "overdue" ? "Overdue" : next.status === "today" ? "Due today" : "Next payment", value: `${money(next.leftCents!, frozen.currency)} · ${date(next.date!)}` });
+    if (next) rows.push({ label: next.status === "overdue" ? "Overdue" : "Next payment", value: `${money(next.leftCents!, frozen.currency)} · ${date(next.date!)}` });
     if (term.noticeBy) rows.push({ label: "Notice deadline", value: date(term.noticeBy) });
     rows.push({ label: term.status === "Renews" ? "Auto-renews after" : term.status, value: date(term.ends) });
     return {

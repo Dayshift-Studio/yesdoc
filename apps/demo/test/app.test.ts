@@ -2362,13 +2362,23 @@ test("after signing, the link says what is next in the schedule, and the busines
   assert.equal((await bill(`/business/d/${docId}/step/deposit/paid`, { amount: "2000", method: "e-transfer" })).status, 400);
   assert.equal((await bill(`/business/d/${docId}/step/deposit/paid`, { amount: "140", method: "e-transfer", reference: "CA88" })).headers.get("location"), `/business/d/${docId}?did=step-paid#due`);
   assert.match(mailer.sent.at(-1)!.subject, /Deposit, which holds the date: \$140\.00 received/);
-  assert.match(mailer.sent.at(-1)!.text, /recorded your e-Transfer of \$140\.00/);
-  assert.match(mailer.sent.at(-1)!.text, /\$1,000\.00 is still to pay on it/);
+  const receipt = mailer.sent.at(-1)!;
+  assert.match(receipt.text, /recorded your e-Transfer of \$140\.00 USD/);
+  for (const copy of [receipt.text, receipt.html!]) {
+    assert.equal(copy.match(/\$1,000\.00 USD/g)?.length, 1);
+    assert.match(copy, /Left on this step/);
+    assert.match(copy, /Dec 1, 2026/);
+    assert.doesNotMatch(copy, /\b(?:today|yesterday|tomorrow)\b|in \d+ days|CA88/i);
+    assert.match(copy, /Download receipt \(PDF\)[\s\S]+Open the agreement/);
+  }
+  assert.match(receipt.html!, /<h1\b[^>]*>[^<]+<\/h1>/);
   assert.match(mailer.sent.at(-1)!.text, /\/receipt\/1\.pdf/);
   page = await flat(`/d/${docId}`);
   assert.match(page, /<span class="step-standing today">\$1,000\.00 left, due today<\/span>/);
   assert.match(summary(page), /Due today.*\$1,000\.00 USD left/);
   await bill(`/business/d/${docId}/step/deposit/paid`, { method: "e-transfer" });
+  assert.match(mailer.sent.at(-1)!.text, /Next: Balance, \$2,660\.00 USD, due May 29, 2027/);
+  assert.doesNotMatch(mailer.sent.at(-1)!.text, /Left on this step|in 179 days/);
   page = await flat(`/d/${docId}`);
   assert.match(summary(page), /Balance.*Due May 29, 2027.*\$2,660\.00 USD/);
   assert.doesNotMatch(summary(page), /Deposit|Due today/);
@@ -4993,7 +5003,8 @@ test("monthly signing gives both parties the same dates and the signed page trac
   for (const mail of copies) {
     assert.equal(mail.attachments?.length, 1);
     for (const body of [mail.text, mail.html!]) {
-      assert.match(body, /Due today.*?\$850\.00 · Dec 21, 2026/s);
+      assert.match(body, /Next payment.*?\$850\.00 · Dec 21, 2026/s);
+      assert.doesNotMatch(body, /Due today/);
       assert.match(body, /Notice deadline.*?May 21, 2027/s);
       assert.match(body, /Auto-renews after.*?Jun 20, 2027/s);
     }
