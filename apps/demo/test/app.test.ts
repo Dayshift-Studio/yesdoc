@@ -5578,4 +5578,14 @@ test("the connector keeps a six-month retainer and both extras on a fresh draft 
     assert.equal(schedules.length, 1, "chat drafts retain the monthly plan exactly once");
     assert.equal(schedules[0].steps[0].every, "month");
   }
+
+  const other = await tool("start_draft", { fields: { title: "Bookkeeping" } });
+  for (let i = 0; i < 2; i++) {
+    const response = await tool("add_from_words", { draftId: other.draftId, said: "Six-month retainer at $850/month, billed quarterly." });
+    assert.ok(!response.heard.added.includes("pay"));
+    assert.ok(response.heard.unsure.some((s: any) => s.part === "pay" && /Confirm the payment dates/.test(s.says)));
+    assert.match(response.say, /Confirm the payment dates/);
+  }
+  const parts = (await tool("read_draft", { draftId: other.draftId })).document.parts;
+  assert.ok(!parts.some((p: any) => p.kind === "schedule"));
 });

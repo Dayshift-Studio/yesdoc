@@ -1786,6 +1786,9 @@ export function createConnector(options: ConnectorOptions) {
         const keptOpen = [...(sketch.exact ?? []), ...(sketch.conflicts ?? [])];
         const proposed = "problems" in after ? draft.input : after.draft;
         const { taxRate: rate, taxOff: off } = sketch.values;
+        const billing = sketch.values.billingReview;
+        const billingSay = typeof billing === "string" ? ` ${billing}` : "";
+        if (typeof billing === "string") unsure.push({ part: "pay", says: billing, sure: 1 });
         const review = taxQuestion(sketch, proposed);
         const taxCheck = review && !taxSaid ? `${proposed.tax ? "The draft’s tax is unchanged." : "No tax added."} ${review}` : undefined;
         if (taxCheck) unsure.push({ part: "tax", says: taxCheck, sure: 1 });
@@ -1814,15 +1817,15 @@ export function createConnector(options: ConnectorOptions) {
           if (!(await drafts.save(draft.rev, next))) return staleDraft(await draftOf(draft.id, owner));
         }
         if (!moves.length) {
-          const say = (taxSay + exactSay + clashSay + notInItSay).trim();
-          const other = unsure.filter(one => one.part !== "tax");
+          const say = (taxSay + billingSay + exactSay + clashSay + notInItSay).trim();
+          const other = unsure.filter(one => one.part !== "tax" && !(billingSay && one.part === "pay"));
           const lead = next === draft ? "Nothing new to add from those words." : pending ? "Tax needs confirmation." : "Tax confirmed.";
           const done = await draftSaid(next, `${lead}${other.length ? ` Ask about ${other.map(one => one.says.toLowerCase()).join(", ")}.` : ""} Carry on with edit_draft.${exactly}${clash}${notInItTold}${say ? ` If you are talking out loud, say this as written: ${say}` : ""}`);
           return { ...done, structuredContent: { ...done.structuredContent, heard, ...(say ? { say } : {}) } };
         }
         const at = { date: today() };
         const built = sayBuilt(draftShape(draft.input, at).doc, draftShape(next.input, at).doc, [], Boolean(draft.revises));
-        const say = ((built ?? "") + taxSay + exactSay + clashSay + notInItSay).trim();
+        const say = ((built ?? "") + taxSay + billingSay + exactSay + clashSay + notInItSay).trim();
         const done = await draftSaid(next, `Added from their words: ${keys.join(", ")}. Fill open slots with edit_draft using the ids in \`document\`.${exactly}${clash}${notInItTold}${say ? ` If you are talking out loud, say this as written: ${say}` : ""}`, true);
         return { ...done, structuredContent: { ...done.structuredContent, say, heard } };
       }

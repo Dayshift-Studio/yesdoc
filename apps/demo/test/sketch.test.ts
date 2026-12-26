@@ -429,6 +429,39 @@ test("a minimum and then month to month becomes one term, paid monthly", async (
   assert.ok(!(await parts("Bookkeeping, $900 a month, 12 month term that renews, invoices net 15")).some(p => p.kind === "schedule"));
 });
 
+test("a monthly rate does not override different billing instructions", async () => {
+  const read = (billing: string) => createSketcher().read(`Six-month bookkeeping retainer at $850 a month, ${billing}.`);
+  for (const billing of [
+    "billed quarterly", "paid every two months", "two payments", "paid at the end of each month",
+    "billed on the 15th", "first payment due January 15", "monthly billing, first month due 20 days after signing",
+    "invoiced quarterly", "paid in advance every three months", "monthly payments in arrears",
+    "no monthly payments", "pay half now and half on completion",
+  ]) {
+    const sketch = await read(billing);
+    for (const moves of [seedMoves(sketch), movesFrom(sketch, {}).moves]) {
+      const parts = moves.flatMap(move => move.op === "add_part" ? [move.part] : []);
+      assert.deepEqual(parts.map(p => p.kind), ["lines", "term"], billing);
+      const price = parts.find(p => p.kind === "lines");
+      assert.ok(price?.kind === "lines");
+      assert.deepEqual(price.items.map(item => [item.qty, item.unitCents]), [[6, 85000]], billing);
+    }
+    assert.match(sketchNote(sketch, ["price", "when"]), /Confirm the payment dates/, billing);
+  }
+  const words = "Six-month bookkeeping retainer at $850 a month, billed quarterly.";
+  const guess = sketchFrom(words, { ...readByRule(words), pay: { choice: "upfront", probability: 1 } }, true);
+  assert.ok(!movesFrom(guess, {}).keys.includes("pay"), "a model's choice cannot override the billing instruction");
+  for (const billing of ["paid monthly", "paid each month", "monthly payments", "billed monthly", "includes quarterly reviews"]) {
+    const sketch = await read(billing);
+    assert.ok(movesFrom(sketch, {}).keys.includes("pay"), billing);
+    assert.doesNotMatch(sketchNote(sketch, []), /Confirm the payment dates/);
+  }
+  for (const billing of ["invoices net 15", "paid up front", "a 20% deposit", "on completion"]) {
+    const sketch = await read(billing);
+    assert.ok(sketch.sections.some(s => s.key === "pay"), billing);
+    assert.doesNotMatch(sketchNote(sketch, []), /Confirm the payment dates/);
+  }
+});
+
 test("the monthly plan survives in chat only where it fits the draft", async () => {
   const said = "Six-month website retainer at $850/month. Then month to month with 30 days’ notice.";
   const sketch = await createSketcher().read(said);

@@ -656,6 +656,19 @@ function detailsByRule(text: string, questions: Record<string, Question>): Recor
 
 const sure = (answer: Answer | undefined, none: string) => (!answer ? 0 : answer.choice === none ? 1 - answer.probability : answer.probability);
 
+/** A monthly rate sets the price. The default schedule starts at signing
+ * and repeats on that day. Never turn another billing instruction into it,
+ * or treat “paid in advance every quarter” as the whole fee up front. */
+function billingToConfirm(text: string, values: Values, pay?: string) {
+  if (!values.termMonths || values.unit !== "month" || !values.rate) return false;
+  if (/\b(?:no|not|without) (?:monthly )?(?:pay(?:ment)?s?|billing)\b|\b(?:half|part) now\b/i.test(text)) return true;
+  const rest = text.replace(/\b(?:(?:paid|billed|pay|payable) (?:monthly|each month|every month)|monthly (?:payments?|billing))\b(?=\s*(?:[,.;!?]|$))/gi, "");
+  if (/\b(?:pay|paid|payable|payments?|billed|billing|invoiced|charge[ds]?)\b[^,.;]{0,36}\b(?:quarterly|annually|weekly|every|in arrears|at the end|on the \d+)\b/i.test(rest)) return true;
+  // Keep explicit plans the existing blocks can represent.
+  if (pay && blockById(pay)?.family === "pay" && (pay !== "net-terms" || values.netDays)) return false;
+  return /\b(?:pay|payments?|payable|paid|billed|billing|invoices?|invoiced|due|balance|in arrears)\b/i.test(rest);
+}
+
 /** What the answers and the numbers make: one block per family the words ask for, each with how sure the reading is. */
 export function sketchFrom(text: string, answers: Record<string, Answer>, read: boolean, details: Record<string, Answer> = {}): Sketch {
   const facts = factsOf(text);
@@ -665,10 +678,12 @@ export function sketchFrom(text: string, answers: Record<string, Answer>, read: 
   const kind = answers.kind && answers.kind.probability >= 0.5 ? answers.kind.choice : "other";
   const context = { kind };
   const sections: Section[] = [];
+  if (billingToConfirm(text, values, answers.pay?.choice)) values.billingReview = "Confirm the payment dates before sending.";
   // One plain price in the words ("$2,400"), with no packages, rate or commission: that is the price of the work,
   // whatever the model guessed. Code reads the number, so it is shown, not left out as unsure.
   const onePrice = values.price !== undefined && values.prices === undefined && values.count === undefined && values.rate === undefined && values.commission === undefined;
   for (const family of FAMILIES) {
+    if (family.key === "pay" && values.billingReview) continue;
     let answer = answers[family.key];
     if (family.key === "price" && onePrice && (!answer || answer.choice === "tiers" || answer.choice === family.none.id || answer.probability < SETTLE))
       answer = { choice: "quote", probability: Math.max(SETTLE, answer?.choice === "quote" ? answer.probability : 0) };
@@ -755,7 +770,7 @@ function seedGroups(sketch: Sketch, dismissed: string[]) {
   // A monthly price over a term is paid each month, unless the words said how it is paid.
   const has = (block: string) => kept.some((section) => section.block === block);
   if (has("recurring") && has("term") && sketch.values.unit === "month" && sketch.values.rate && sketch.values.termMonths &&
-      !off.has("pay") && !sketch.sections.some((section) => section.key === "pay"))
+      !sketch.values.billingReview && !off.has("pay") && !sketch.sections.some((section) => section.key === "pay"))
     groups.push({ key: "pay", monthly: true, moves: [
       { op: "add_part", part: { kind: "schedule", id: "pay", title: "Payments", steps: [{ id: "pay-monthly", text: "Monthly payment", every: "month" }] } },
     ] });
@@ -847,6 +862,7 @@ export function sketchNote(sketch: Sketch, ids: string[]) {
     "<sketch>",
     `Before you were asked, the page was laid out from the person's words as they typed: parts ${ids.join(", ")}, from these blocks: ${sketch.sections.map((section) => `${section.key} (${section.block})`).join(", ")}. Treat it as a first guess, not as what they said.`,
     "Keep the parts the words support and write their real wording with set moves (texts, features, prices, due dates). A … in the wording, a price of 0 or a step without a share is open: fill it from the words, or ask.",
+    ...(sketch.values.billingReview ? [`Keep the monthly rate. ${sketch.values.billingReview}`] : []),
     ...(sketch.values.taxReview ? [`Leave tax open. ${sketch.values.taxReview}`] : []),
     ...(sketch.values.taxOff ? [`Do not add ${sketch.values.taxOff}.`] : []),
     "Remove any part the words don't support, and change how many offers there are to match the words. Add what the words ask for that isn't there.",
