@@ -22,6 +22,7 @@ import { SENDER_SCRIPT, SENDER_STYLE } from "./sender-card.ts";
 import { REQUEST_SCRIPT, REQUEST_STYLE } from "./request-card.ts";
 import { CARD_ART, CARD_STYLE, LETTER_SCRIPT } from "./document-card.ts";
 
+import { unitWord } from "@yesdoc/schema";
 import { money, refundSays, zoneSays, type Answers, type BrandLook, type Doc, type Problem, type ShownDoc } from "@yesdoc/core";
 
 
@@ -119,12 +120,12 @@ export function agreementView(o: { receipt?: AgreementView["receipt"]; currentTe
             return {
               id: item.id,
               text: item.text,
-              ...(qty === 1 && !item.unit && !item.qtyRange ? {} : { detail: `${qty}${item.unit ? ` ${item.unit === "month" && qty !== 1 ? "months" : item.unit}` : ""} × ${cash(item.unitCents)}` }),
+              ...(qty === 1 && !item.unit && !item.qtyRange ? {} : { detail: `${qty}${item.unit ? ` ${unitWord(qty, item.unit)}` : ""} × ${cash(item.unitCents)}` }),
               amount: cash(line ? line.cents : qty * item.unitCents),
               on: Boolean(line),
               pick: kind === "optional" ? ("tick" as const) : kind === "choice" ? ("one" as const) : ("none" as const),
               ...(item.group ? { group: item.group } : {}),
-              ...(item.qtyRange ? { qty: { ...item.qtyRange, value: qty, ...(item.unit ? { unit: item.unit } : {}) } } : {}),
+              ...(item.qtyRange ? { qty: { ...item.qtyRange, value: qty, ...(item.unit ? { unit: unitWord(qty, item.unit) } : {}) } } : {}),
               ...(item.features?.length ? { features: item.features } : {}),
             };
           }),

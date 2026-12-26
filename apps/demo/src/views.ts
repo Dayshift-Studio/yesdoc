@@ -4,6 +4,7 @@ import { schedulePanel } from "./schedule-view.ts";
 // The page bodies. Nothing here decides anything: each function draws what
 // the handlers in app.ts hand it.
 
+import { unitWord } from "@yesdoc/schema";
 import { rateSays, dayIn, termReviews, zoneSays, billingLimits, stepRefundLimits, pendingSignerAsk, byWords, maskEmail, methodSays, money, paidSays, settledStatus, placeKey, readyToSign, sameSignerName, stillToSign, type RecordActor, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Mark, type Obligation, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
 
 import { SAMPLE_PDF_SHA256, SAMPLE_PDF_URL } from "./sample-proof.ts";
@@ -299,14 +300,6 @@ export function billing(state: DocState, currency: string, options: { business?:
         </li>`;
       })}
     </ol>`;
-}
-
-/** Inflect familiar units only. Preserve other sender-provided labels. */
-function unitWord(qty: number, unit?: string): string {
-  if (!unit) return "";
-  if (qty !== 1 && /^(hour|day|week|month|year|post)$/i.test(unit)) return `${unit}s`;
-  if (qty === 1 && /[a-rt-z]s$/i.test(unit) && !/(ss|us|is|pcs)$/i.test(unit)) return unit.slice(0, -1);
-  return unit;
 }
 
 /** One part in plain words, for the sender reading it over. */

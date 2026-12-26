@@ -8,7 +8,7 @@ import { LineCapStyle, PDFDocument, type ColorTypes, type PDFFont, type PDFPage,
 import { sameSignerName } from "./codes.ts";
 import { money } from "./model.ts";
 import type { FrozenDoc } from "./parts.ts";
-import { rateSays, refundSays, type Party } from "@yesdoc/schema";
+import { rateSays, refundSays, unitWord, type Party } from "@yesdoc/schema";
 import type { PdfLook } from "./brand.ts";
 import { INSTRUMENT, INSTRUMENT_SEMIBOLD, NEWSREADER_TEXT, NEWSREADER_TITLE } from "./pdf-fonts.ts";
 
@@ -307,7 +307,7 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string,
           const lines = wrap(pen.regular, line.text, 10, 300);
           room(pen, lines.length * 14 + 4);
           const top = pen.y;
-          right(pen, `${line.qty}${line.unit ? ` ${line.unit}` : ""}`, col.qty);
+          right(pen, `${line.qty}${line.unit ? ` ${unitWord(line.qty, line.unit)}` : ""}`, col.qty);
           right(pen, money(line.unitCents, frozen.currency), col.unit);
           right(pen, money(line.cents, frozen.currency), col.total);
           pen.y = top;

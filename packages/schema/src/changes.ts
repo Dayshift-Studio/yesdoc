@@ -36,9 +36,22 @@ const sorted = (value: unknown): unknown =>
       : value;
 const same = (a: unknown, b: unknown) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
 
+/** Only inflect familiar countable units. A custom label (e.g. SMS) is
+ * part of the sender's wording. Leave it alone even when it ends in s. */
+export function unitWord(qty: number, unit?: string): string {
+  if (!unit) return "";
+  const base = /^(minute|hour|day|week|month|year|post|room|session|visit|page|seat)s?$/i.exec(unit)?.[1];
+  if (!base) return unit;
+  return qty === 1 ? base : base + (base === base.toUpperCase() ? "S" : "s");
+}
+
+function quantity(item: Item, inflect = true) {
+  return `${item.qty}${item.unit ? ` ${inflect ? unitWord(item.qty, item.unit) : item.unit}` : ""}`;
+}
+
 function priced(item: Item, currency: string) {
   const each = money(item.unitCents, currency);
-  return item.qty === 1 && !item.unit ? each : `${item.qty}${item.unit ? ` ${item.unit}` : ""} at ${each} each`;
+  return item.qty === 1 && !item.unit ? each : `${quantity(item)} at ${each} each`;
 }
 
 const NAMES: Record<Part["kind"], string> = {
@@ -63,7 +76,7 @@ function itemChanges(before: Item, after: Item, currency: string, out: Change[])
   if (before.text !== after.text) say(`${q(before.text)} now reads ${name}.`);
   if (before.unitCents !== after.unitCents) say(`${name} is now ${money(after.unitCents, currency)}${after.qty === 1 && !after.unit ? "" : " each"}, was ${money(before.unitCents, currency)}.`);
   if (before.qty !== after.qty || (before.unit ?? "") !== (after.unit ?? ""))
-    say(`${name} is now ${after.qty}${after.unit ? ` ${after.unit}` : ""}, was ${before.qty}${before.unit ? ` ${before.unit}` : ""}.`);
+    say(`${name} is now ${quantity(after, before.qty !== after.qty)}, was ${quantity(before, before.qty !== after.qty)}.`);
   const kind = (item: Item) => item.kind ?? "fixed";
   if (kind(before) !== kind(after) || (before.group ?? "") !== (after.group ?? ""))
     say(

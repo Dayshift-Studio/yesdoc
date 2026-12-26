@@ -5,6 +5,7 @@
  * along, and the button opens the living page, which keeps going after this email.
  * Everything here is worked out from the signed version: no model writes a word of it.
  */
+import { unitWord } from "@yesdoc/schema";
 import { methodSays, money, settledStatus, type FrozenDoc, type Obligation, type Obligations, type StepPayment } from "@yesdoc/core";
 
 import { amountWithCurrency } from "./amount.ts";
@@ -134,7 +135,7 @@ export function agreedBySide(frozen: FrozenDoc): { business: string[]; client: s
   for (const part of frozen.parts) {
     switch (part.kind) {
       case "lines":
-        for (const line of part.lines) business.push(clip(line.qty === 1 && !line.unit ? line.text : `${line.text}, ${line.qty}${line.unit ? ` ${line.unit}` : ""}`));
+        for (const line of part.lines) business.push(clip(line.qty === 1 && !line.unit ? line.text : `${line.text}, ${line.qty}${line.unit ? ` ${unitWord(line.qty, line.unit)}` : ""}`));
         break;
       case "choice":
         client.push(clip(`${part.ask.replace(/[?:]\s*$/, "")}: ${part.picked.text}`));
