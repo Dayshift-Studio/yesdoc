@@ -9,7 +9,7 @@ import { sameSignerName } from "./codes.ts";
 import { amountWithCurrency, money } from "./model.ts";
 import type { FrozenDoc } from "./parts.ts";
 import { rateSays, refundSays, unitWord, type Party } from "@yesdoc/schema";
-import type { PdfLook } from "./brand.ts";
+import { textOn, toHex, type PdfLook } from "./brand.ts";
 import { INSTRUMENT, INSTRUMENT_SEMIBOLD, NEWSREADER_TEXT, NEWSREADER_TITLE } from "./pdf-fonts.ts";
 
 const bytesOf = (b64: string) => Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
@@ -457,63 +457,59 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string,
   return pen.doc.save({ useObjectStreams: false });
 }
 
-/**
- * A sample's signature, drawn under the agreement as on paper. Only for samples:
- * a real signed copy keeps the version's bytes untouched and adds a signature page.
- */
-/** The sender's letterhead: their logo (or their name in their colour), with how to reach them beside it. */
+/** The sender's name, mark and contact details share one measured area.
+ * Long contacts move below the mark rather than losing part of an address. */
 async function letterhead(pen: Pen, from: Party, look: PdfLook) {
-  const top = pen.y;
-  const contact = [from.address, from.phone, from.email].filter((one): one is string => Boolean(one));
-  const bandPad = look.band ? 12 : 0;
-  let height = 0;
-  let nameShown = false;
-  if (look.image) {
-    const art = look.image.png ? await pen.doc.embedPng(look.image.bytes) : await pen.doc.embedJpg(look.image.bytes);
-    // A wordmark up to 190 wide and 46 tall; a square mark 40 tall, with the name beside it.
-    const h = look.image.wide ? Math.min(46, (190 * look.image.h) / look.image.w) : 40;
-    const w = (h * look.image.w) / look.image.h;
-    height = h;
-    if (look.band) pen.page.drawRectangle({ x: MARGIN, y: top - h - bandPad * 2, width: LETTER[0] - MARGIN * 2, height: h + bandPad * 2, color: rgb(...look.band) });
-    pen.page.drawImage(art, { x: MARGIN + bandPad, y: top - h - bandPad, width: w, height: h });
-    if (!look.image.wide) {
-      const name = safe(pen.bold, from.name);
-      pen.page.drawText(name, { x: MARGIN + bandPad + w + 10, y: top - bandPad - h / 2 - 5, size: 13, font: pen.serif === pen.bold ? pen.bold : pen.serif, color: look.band ? bandText(look.band) : rgb(...look.ink) });
-      nameShown = true;
-    } else nameShown = true;
-  } else if (look.wordmark) {
-    // A wordmark is type: drawn as its runs, each in its colour, heavy runs bold.
-    let x = MARGIN;
-    for (const run of look.wordmark) {
-      const font = run.bold ? pen.bold : pen.regular;
-      const s = safe(font, run.text);
-      pen.page.drawText(s, { x, y: top - 18, size: 20, font, color: rgb(...run.color) });
-      x += font.widthOfTextAtSize(s, 20);
+  const image = look.image;
+  // Typed wordmarks come in colours chosen for white paper.
+  const mark = image ? undefined : look.wordmark;
+  const band = mark ? undefined : look.band;
+  const pad = band ? 12 : 0, inner = PRINT_WIDTH - 2 * pad;
+  const onBand = band && (textOn(toHex([band[0] * 255, band[1] * 255, band[2] * 255])) === "#ffffff"
+    ? rgb(1, 1, 1) : rgb(0.067, 0.067, 0.067));
+  const contact = [from.address, from.phone, from.email].filter((line): line is string => Boolean(line));
+  const side = contact.flatMap(line => wrap(pen.regular, line, 8.5, PRINT_WIDTH));
+  const sideWidth = Math.max(0, ...side.map(line => pen.regular.widthOfTextAtSize(line, 8.5)));
+  // A wide logo is the whole mark. A square one sits beside the company name.
+  const h = !image ? 0 : image.wide ? Math.min(46, 190 * image.h / image.w) : 40;
+  const w = image ? h * image.w / image.h : 0;
+  const runs = mark?.map(run => {
+    const font = run.bold ? pen.bold : pen.regular;
+    return { font, text: safe(font, run.text), color: rgb(...run.color) };
+  });
+  const markWidth = runs?.reduce((total, run) => total + run.font.widthOfTextAtSize(run.text, 20), 0) ?? 0;
+  const below = side.length > 4 || sideWidth > 220 || (side.length > 0 && markWidth + GUTTER + sideWidth > inner);
+  const width = inner - (below || !side.length ? 0 : sideWidth + GUTTER);
+  const size = image ? 13 : 16, offset = image ? w + 10 : 0;
+  const name = runs || image?.wide ? [] : wrap(pen.serif, from.name.replace(/\s+/g, " "), size, width - offset);
+  const nameHeight = name.length * size * 1.3;
+  const height = Math.max(22, h, nameHeight, below ? 0 : side.length * 12);
+  const x = MARGIN + pad, top = pen.y - pad;
+  if (band) pen.page.drawRectangle({ x: MARGIN, y: top - height - pad, width: PRINT_WIDTH, height: height + 2 * pad, color: rgb(...band) });
+  if (image) {
+    const art = image.png ? await pen.doc.embedPng(image.bytes) : await pen.doc.embedJpg(image.bytes);
+    pen.page.drawImage(art, { x, y: top - (height + h) / 2, width: w, height: h });
+  }
+  if (runs) {
+    let left = x;
+    const points = 20 * Math.min(1, width / markWidth);
+    for (const run of runs) {
+      pen.page.drawText(run.text, { x: left, y: top - height / 2 - points * 0.35, size: points, font: run.font, color: run.color });
+      left += run.font.widthOfTextAtSize(run.text, points);
     }
-    height = 22;
-    nameShown = true;
-  } else {
-    if (look.band) pen.page.drawRectangle({ x: MARGIN, y: top - 22 - bandPad * 2, width: LETTER[0] - MARGIN * 2, height: 22 + bandPad * 2, color: rgb(...look.band) });
-    pen.page.drawText(safe(pen.bold, from.name), { x: MARGIN + bandPad, y: top - 17 - bandPad, size: 16, font: pen.serif, color: look.band ? bandText(look.band) : rgb(...look.accent) });
-    height = 22;
-    nameShown = true;
   }
-  // How to reach them, set right, in the band's height or under it.
-  let y = top - bandPad - 2;
-  const side = look.band ? bandText(look.band) : SOFT;
-  for (const line of contact.slice(0, 3)) {
-    const s = safe(pen.regular, line).slice(0, 70);
-    pen.page.drawText(s, { x: LETTER[0] - MARGIN - bandPad - pen.regular.widthOfTextAtSize(s, 8.5), y: y - 8.5, size: 8.5, font: pen.regular, color: side });
-    y -= 12;
-  }
-  pen.y = Math.min(top - height - bandPad * 2, y) - 8;
-  // The legal name always reads in the PDF, even when the logo says it.
-  if (nameShown && (look.image?.wide || look.wordmark)) text(pen, from.name, { size: 9, color: SOFT });
-}
-
-function bandText(band: [number, number, number]) {
-  const lum = 0.2126 * band[0] + 0.7152 * band[1] + 0.0722 * band[2];
-  return lum > 0.55 ? INK : rgb(1, 1, 1);
+  name.forEach((line, i) => pen.page.drawText(line, {
+    x: x + offset, y: top - (height - nameHeight) / 2 - size - i * size * 1.3,
+    size, font: pen.serif, color: onBand ?? rgb(...(image ? look.ink : look.accent)),
+  }));
+  if (!below) side.forEach((line, i) => pen.page.drawText(line, {
+    x: x + inner - pen.regular.widthOfTextAtSize(line, 8.5), y: top - (height - side.length * 12) / 2 - 8.5 - i * 12,
+    size: 8.5, font: pen.regular, color: onBand ?? SOFT,
+  }));
+  pen.y = top - height - pad - 8;
+  if (image?.wide || mark) text(pen, from.name, { size: 9, color: SOFT });
+  if (below) for (const line of contact) text(pen, line, { size: 8.5, color: SOFT });
+  if (below || image?.wide || mark) pen.y -= 4;
 }
 
 export type InkedSample = { name: string; on: string; mark: Mark; note?: string };

@@ -11,6 +11,7 @@ import { check, type Doc } from "@yesdoc/schema";
 import { freeze, PickError, type Draft, type Picks } from "../src/model.ts";
 import { sha256 } from "../src/canonical.ts";
 import { answersOf, draftToDoc, freezeDoc, picksToAnswers, previewDoc } from "../src/parts.ts";
+import type { PdfLook } from "../src/brand.ts";
 import { drawStatement, drawVersion } from "../src/pdf.ts";
 import { checkDoc } from "../src/service.ts";
 
@@ -195,6 +196,30 @@ test("a multi-page table keeps long labels, prices and page numbers in the print
   const lines = [...printed.matchAll(/Item\d[\s\S]*?EndOfLine/g)];
   assert.deepEqual(lines.map(([value]) => value.replace(/\s+\d\s+\$21\.50\s+\$21\.50/, "").replace(/\s/g, "")), items.map(item => item.text));
   assert.match(printed, /\$215\.00/);
+});
+
+test("branded copies keep long contact details separate from the name or wordmark", async () => {
+  const from = {
+    name: "Example Architecture and Urban Planning Services Limited",
+    address: "100 Example Boulevard, Suite 204, Second Street Professional Building, Vancouver, BC V0M 0A0",
+    email: "estimating.projectmanagement+agreement@urban-planning-services.example.test", phone: "604 555 0100",
+  };
+  const { frozen, fingerprint } = freezeDoc({ ...listing, from, parts: [{ kind: "text", id: "session", text: "Studio booking" }] }, {}, 1);
+  const look: PdfLook = { name: from.name, accent: [0.1, 0.2, 0.3], ink: [0.1, 0.1, 0.1], serif: false, band: [0.1, 0.2, 0.3] };
+  const mark = { text: "Example Architecture and Planning", color: look.ink, bold: true };
+  for (const design of [look, { ...look, band: undefined, serif: true }, { ...look, wordmark: [mark] }]) {
+    const pdf = await drawVersion(frozen, fingerprint, undefined, design);
+    const printed = checkPrintArea(pdf);
+    if (design.wordmark) {
+      // Typed marks and the contact block beneath them sit on white paper even for a dark brand.
+      const xml = execFileSync("pdftohtml", ["-i", "-xml", "-stdout", "-", "-"], { input: pdf, encoding: "utf8" });
+      assert.match(xml, /<fontspec /);
+      assert.doesNotMatch(xml, /color="#ffffff"/i);
+    }
+    assert.ok(printed.includes(from.email));
+    assert.ok(printed.replace(/\s/g, "").includes(from.address.replace(/\s/g, "")));
+    assert.ok(printed.includes(from.phone));
+  }
 });
 
 test("the invoice labels the amount due with its currency exactly once", async () => {
