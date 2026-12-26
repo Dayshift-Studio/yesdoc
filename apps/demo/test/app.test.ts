@@ -3289,6 +3289,39 @@ test("the screen listens to the call and sketches what's still to come; the agen
   assert.deepEqual([await screens.tally("s".repeat(22), 2), await screens.tally("s".repeat(22), 2), await screens.tally("s".repeat(22), 2)], [true, true, false]);
 });
 
+test("add_from_words reports uncertain tax beside the actual total, even when a price matches the rate", async t => {
+  const { createSketcher } = await import("../src/sketch.ts");
+  const { base, mailer } = await start(t, { sketcher: createSketcher() });
+  const tool = async (name: string, args: unknown) => {
+    const response = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${CONNECTOR_KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
+    return (await response.json() as any).result.structuredContent;
+  };
+  const build = async (said: string) => {
+    const { draftId } = await tool("start_draft", { fields: { title: "Painting", from: { name: "Studio" }, to: { name: "Client" }, currency: "CAD" } });
+    return tool("add_from_words", { draftId, said });
+  };
+  const restricted = await build("Labour $1,000, paint $200, 5% GST on labour only");
+  assert.equal(restricted.totalCents, 120000);
+  assert.match(restricted.say, /No tax added.*whole quote/);
+  assert.match(restricted.preview.needs[0], /GST/);
+  assert.equal(restricted.heard.notInIt, undefined);
+  assert.equal(restricted.heard.unsure.filter((q: any) => q.part === "tax").length, 1);
+  const same = await build("Labour $1,000, paint $5, 5% GST already in the price");
+  assert.equal(same.totalCents, 100500);
+  assert.match(same.say, /includes GST/);
+  const none = await build("Labour $1,000, paint $200, no 5% GST");
+  assert.equal(none.totalCents, 120000);
+  assert.match(none.say, /No GST added/);
+  assert.doesNotMatch(none.say, /Not in it yet/);
+  const plain = await build("Labour $1,000, paint $200, 5% GST");
+  assert.equal(plain.totalCents, 126000);
+  assert.equal(plain.heard.unsure.some((q: any) => q.part === "tax"), false);
+  const kept = await tool("add_from_words", { draftId: plain.draftId, said: "Remove GST." });
+  assert.equal(kept.totalCents, 126000, "this tool cannot silently rewrite an existing draft");
+  assert.match(kept.say, /tax is unchanged.*remove GST/);
+  assert.equal(mailer.sent.length, 0);
+});
+
 test("add_from_words keeps a self-corrected deposit and warns when refund terms contradict", async (t) => {
   const { createSketcher } = await import("../src/sketch.ts");
   const { base } = await start(t, { sketcher: createSketcher() });

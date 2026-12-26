@@ -442,6 +442,12 @@ test("work said piece by piece becomes a line for each, and a stated tax rate is
   assert.deepEqual(first.lines, [[1, "Logo design", 150000], [3, "Social templates", 12000]]);
   assert.deepEqual(notYetIn(logo, first.draft), []);
   assert.deepEqual((await built("Kitchen and bath tile $2,000, demo $500")).lines, [[1, "Kitchen and bath tile", 200000], [1, "Demo", 50000]]);
+  for (const [amount, cents] of [["$0.01", 1], ["$4.5", 450], ["$5", 500], ["$9.99", 999], ["$10", 1000]] as const) {
+    const words = `Labour $1,000, paint ${amount}, 5% GST`;
+    const { draft, lines } = await built(words);
+    assert.deepEqual(lines, [[1, "Labour", 100000], [1, "Paint", cents]], words);
+    assert.deepEqual(notYetIn(words, draft), []);
+  }
   const taxed = await built("$1,200 for labour and $300 for materials, 14.975% tax");
   assert.deepEqual([taxed.lines, taxed.draft.tax], [[[1, "Labour", 120000], [1, "Materials", 30000]], { label: "Tax", bps: 1497, bpsHundredths: 50 }]);
   assert.deepEqual(notYetIn("14.975% tax", taxed.draft), []);
@@ -452,4 +458,27 @@ test("work said piece by piece becomes a line for each, and a stated tax rate is
     assert.deepEqual(lines, [[1, "The work", 0]], words);
     assert.ok(notYetIn(words, draft).length, words);
   }
+});
+
+test("restricted, included, multiple and malformed tax rates never become whole-quote charges", async () => {
+  const cases = [
+    "no 5% GST", "do not add 5% GST", "don't charge 5% GST", "without 5% GST",
+    "5% GST on labour only", "5% GST on paint", "5% GST already in the price", "5% GST included",
+    "add 5% GST to labour only", "5% GST except on paint", "5% GST and 6% PST",
+    "105% GST", "0.12345% tax", "5% GST?", "5% GST if applicable",
+  ];
+  for (const phrase of cases) {
+    const words = "Labour $1,000, paint $200, " + phrase;
+    const input = { parts: [] };
+    const sketch = await createSketcher().read(words);
+    const got = applyMoves(input, movesFrom(sketch, input).moves);
+    assert.ok("draft" in got);
+    assert.equal(got.draft.tax, undefined, phrase);
+    assert.ok(sketch.values.taxReview || sketch.values.taxOff, phrase);
+    assert.deepEqual(draftShape(got.draft, { date: "2026-12-01" }).doc.parts.flatMap(p =>
+      p.kind === "lines" ? p.items.map(i => i.unitCents) : []), [100000, 20000], phrase);
+  }
+  assert.equal(factsOf("Labour $1,000 plus 5% GST, paint $200").values.taxRate, undefined);
+  assert.equal(factsOf("Draft a proposal $400 plus 5% GST").values.taxRate, 5);
+  assert.equal(factsOf("Labour $1,000, paint $200. Add 5% GST on the total.").values.taxRate, 5);
 });

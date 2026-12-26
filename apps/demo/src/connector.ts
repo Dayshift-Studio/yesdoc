@@ -1087,8 +1087,9 @@ export function createConnector(options: ConnectorOptions) {
   }
 
   /** A draft as the assistant reads it back: where it stands, what is missing, and what the person tried on the page. */
-  async function draftSaid(draft: Draft, lead: string, withDocument = false): Promise<ToolResult> {
+  async function draftSaid(draft: Draft, lead: string, withDocument = false, taxCheck?: string): Promise<ToolResult> {
     const { shape, shown, todo, payments, preview } = await drawDraft(draft);
+    if (taxCheck) preview.needs = [taxCheck, ...(preview.needs ?? [])];
     const tried = previewDoc(shape.doc, draft.answers, 1, payments);
     const picked = Object.values(draft.answers).some((one) => one && Object.keys(one).length);
     const cash = (cents: number) => money(cents, shape.doc.currency);
@@ -1781,11 +1782,21 @@ export function createConnector(options: ConnectorOptions) {
         // Whatever they said with a number or a date that the draft doesn't hold yet is said back, never dropped without a word.
         const after = moves.length ? applyMoves(draft.input, moves) : { draft: draft.input };
         const keptOpen = [...(sketch.exact ?? []), ...(sketch.conflicts ?? [])];
-        const notInIt = notYetIn(words, "problems" in after ? draft.input : after.draft, keptOpen);
+        const proposed = "problems" in after ? draft.input : after.draft;
+        const rate = sketch.values.taxRate;
+        const applied = proposed.tax && (proposed.tax.bps * 100 + (proposed.tax.bpsHundredths ?? 0));
+        const off = sketch.values.taxOff;
+        const review = off && proposed.tax ? `Confirm whether to remove ${off}.`
+          : typeof sketch.values.taxReview === "string" ? sketch.values.taxReview
+          : typeof rate === "number" && rate > 0 && (applied !== Math.round(rate * 10_000) || proposed.tax?.label !== sketch.values.taxLabel)
+            ? `Confirm ${rate}% ${sketch.values.taxLabel} before sending.` : undefined;
+        const taxCheck = review ? `${proposed.tax ? "The draft’s tax is unchanged." : "No tax added."} ${review}` : undefined;
+        if (taxCheck) unsure.push({ part: "tax", says: taxCheck, sure: 1 });
+        const notInIt = notYetIn(words, proposed, keptOpen, !!taxCheck || !!off);
         const heard = { added: keys, unsure, read: sketch.read ? "decision model" : "rules", ...(sketch.exact ? { keptOpen: sketch.exact } : {}), ...(sketch.conflicts ? { conflicts: sketch.conflicts } : {}), ...(sketch.corrected ? { corrected: sketch.corrected } : {}), ...(notInIt.length ? { notInIt } : {}) };
         const notInItTold = notInIt.length ? ` Not in the draft yet, from what they said: ${notInIt.map((one) => `"${one}"`).join(", ")}. Add each with edit_draft (a text part keeps their words), or ask them.` : "";
         const notInItSay = notInIt.length ? ` Not in it yet: ${notInIt.join("; ")}.` : "";
-        const taxSay = taxSaid ? ` That's before ${taxSaid}, which isn't set yet.` : "";
+        const taxSay = taxCheck ? ` ${taxCheck}` : off ? ` No ${off} added.` : taxSaid ? ` That's before ${taxSaid}, which isn't set yet.` : "";
         // A cutoff the parts can't hold exactly is never rounded: it is left open, and both the agent and the read-back say so.
         const exactly = sketch.exact
           ? ` They said ${inList(sketch.exact.map((one) => `"${one}"`))}, which the refund steps can't hold exactly (they count whole days and shares of what was paid), so the cancelling terms are left open. Write them in their exact words with edit_draft, as a text part, and read that back.`
@@ -1797,8 +1808,9 @@ export function createConnector(options: ConnectorOptions) {
           : "";
         const clashSay = (sketch.conflicts ? ` Conflicting terms left open: ${sketch.conflicts.join("; ")}.` : "") + (sketch.corrected ? ` I went with ${sketch.corrected.join("; and ")}.` : "");
         if (!moves.length) {
-          const say = (exactSay + clashSay + notInItSay).trim();
-          const done = await draftSaid(draft, `Nothing new to add from those words${unsure.length ? `; it may be asking for ${unsure.map((one) => one.says.toLowerCase()).join(", ")}, so ask them` : ""}. Carry on with edit_draft.${exactly}${clash}${notInItTold}${say ? ` If you are talking out loud, say this as written: ${say}` : ""}`);
+          const say = (taxSay + exactSay + clashSay + notInItSay).trim();
+          const other = unsure.filter(one => one.part !== "tax");
+          const done = await draftSaid(draft, `Nothing new to add from those words.${other.length ? ` Ask about ${other.map(one => one.says.toLowerCase()).join(", ")}.` : ""} Carry on with edit_draft.${exactly}${clash}${notInItTold}${say ? ` If you are talking out loud, say this as written: ${say}` : ""}`, false, taxCheck);
           return { ...done, structuredContent: { ...done.structuredContent, heard, ...(say ? { say } : {}) } };
         }
         const got = applyMoves(draft.input, moves);
@@ -1808,7 +1820,7 @@ export function createConnector(options: ConnectorOptions) {
         const at = { date: today() };
         const built = sayBuilt(draftShape(draft.input, at).doc, draftShape(got.draft, at).doc, [], Boolean(draft.revises));
         const say = ((built ?? "") + taxSay + exactSay + clashSay + notInItSay).trim();
-        const done = await draftSaid(next, `Added from their words: ${keys.join(", ")}. Anything with an open slot still needs its number or wording from edit_draft; \`document\` has the ids.${exactly}${clash}${notInItTold}${say ? ` If you are talking out loud, say this as written: ${say}` : ""}`, true);
+        const done = await draftSaid(next, `Added from their words: ${keys.join(", ")}. Fill open slots with edit_draft using the ids in \`document\`.${exactly}${clash}${notInItTold}${say ? ` If you are talking out loud, say this as written: ${say}` : ""}`, true, taxCheck);
         return { ...done, structuredContent: { ...done.structuredContent, say, heard } };
       }
       case "card_form_status":

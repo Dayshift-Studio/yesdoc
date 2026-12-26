@@ -173,7 +173,7 @@ function numbersSaid(text: string): Said[] {
       out.push({ kind, at: m.index!, end: m.index! + m[0].length, said: m[0] });
     }
   };
-  add("money", /\$\s?\d[\d,]*(?:\.\d\d)?k?\b|(?<![\d.,$])(?:\d{1,3}(?:,\d{3})+|\d{3,}k?|\d{2,3}k)\b(?!\s*(?:%|percent|days?|weeks?|months?|years?|hours?|hrs?|sq|ft|m2|walks?|visits?|sessions?))/gi);
+  add("money", /\$\s?\d[\d,]*(?:\.\d{1,2})?k?\b|(?<![\d.,$])(?:\d{1,3}(?:,\d{3})+|\d{3,}k?|\d{2,3}k)\b(?!\s*(?:%|percent|days?|weeks?|months?|years?|hours?|hrs?|sq|ft|m2|walks?|visits?|sessions?))/gi);
   add("share", /(?<![\d.])\d{1,3}(?:\.\d+)?\s*(?:%|percent\b)|\bhalf\b(?=\s*(?:$|[,.;]|up ?front|down|as a deposit|on signing|deposit))/gi);
   add("span", /(?<![\d.])\d{1,3}\s*(?:days?|weeks?|months?)\b|\b(?:two|three|four|five|six)\s+(?:days?|weeks?|months?)\b|\b(?:a|one)\s+(?:week|month)(?=['’]?s?\s*notice)/gi);
   return out.sort((a, b) => a.at - b.at);
@@ -293,8 +293,8 @@ function piecesIn(t: string, at: number[], money: (raw: string) => number | unde
       if (words && split[i + 1] !== ":" && !NOT_WORK.test(words) && !/\d|\b(?:GST|HST|PST|QST|VAT|deliver\w*|sign\w*|complet\w*|optional)\b/i.test(words)) return undefined;
       continue;
     }
-    const after = /^([a-z][^$]*?)\s*(?:\b(?:for|at|is|are|costs?)\b|[-–=])?\s*(\$\s?\d[\d,]*(?:\.\d\d)?k?)(\s+each)?$/i.exec(words) ?? /^(\d{1,3}\s+[a-z][^$]*?)\s+at\s+(\$\s?\d[\d,]*(?:\.\d\d)?k?)(\s+each)$/i.exec(words);
-    const before = after ? null : /^(\$\s?\d[\d,]*(?:\.\d\d)?k?)\s+(?:for\s+)?([a-z][^$]*)$/i.exec(words);
+    const after = /^([a-z][^$]*?)\s*(?:\b(?:for|at|is|are|costs?)\b|[-–=])?\s*(\$\s?\d[\d,]*(?:\.\d{1,2})?k?)(\s+each)?$/i.exec(words) ?? /^(\d{1,3}\s+[a-z][^$]*?)\s+at\s+(\$\s?\d[\d,]*(?:\.\d{1,2})?k?)(\s+each)$/i.exec(words);
+    const before = after ? null : /^(\$\s?\d[\d,]*(?:\.\d{1,2})?k?)\s+(?:for\s+)?([a-z][^$]*)$/i.exec(words);
     let text = (after?.[1] ?? before?.[2] ?? "").trim().replace(/^(?:a|an|the)\s+/i, "");
     const cents = money(after?.[2] ?? before?.[1] ?? "");
     let qty = 1;
@@ -307,6 +307,41 @@ function piecesIn(t: string, at: number[], money: (raw: string) => number | unde
     pieces.push({ text, cents, qty });
   }
   return pieces.length === at.length ? pieces : undefined;
+}
+
+// A rate on the document applies to every priced line. Accept an unqualified
+// rate, or one explicitly on the whole total. Leave any exception to the sender.
+const TAX_RATE = /(?<![\d.])(\d{1,2}(?:\.\d{1,4})?)\s*%\s*(GST|HST|PST|QST|VAT|sales tax|tax(?:es)?)\b/i;
+
+function taxFacts(text: string): Values {
+  const [tax, another] = text.matchAll(/\b(?:GST|HST|PST|QST|VAT|sales tax|tax(?:es)?)\b/gi);
+  if (!tax) return {};
+  if (another) return { taxReview: "Confirm the tax breakdown before sending. This draft supports one rate." };
+  const label = /tax/i.test(tax[0]) ? "Tax" : tax[0].toUpperCase();
+  const rate = TAX_RATE.exec(text);
+  const check = { taxReview: `Check how to apply ${label}. A single rate would cover the whole quote.` };
+  if (!rate) {
+    const before = text.slice(0, tax.index).trimEnd();
+    const after = text.slice(tax.index + tax[0].length).trimStart();
+    if (/%$/.test(before) || /^(?:(?:at|of)\s*)?\d+[.\d]*\s*%/.test(after))
+      return { taxReview: `Confirm the ${label} rate before sending.` };
+    if (/\b(?:no|without|remove|skip|waive)$/i.test(before)) return { taxOff: label };
+    if (/(?:\bplus|\+)$/i.test(before)) return { taxSaid: label === "Tax" ? "tax" : label };
+    return {};
+  }
+  const before = text.slice(0, rate.index).trimEnd();
+  const after = text.slice(rate.index + rate[0].length).trimStart();
+  if (/\b(?:no|not|never|without|skip|waive|minus|remove|exclude|don['’]t)(?:\s+(?:add|apply|charge|the))*$/i.test(before))
+    return { taxOff: label };
+  if (/\b(?:only|excluding|except|unless|if)\b[^.;!?]*$/i.test(before)) return check;
+  if (/\b(?:exempt|non[- ]?taxable|tax[- ]?free)\b/i.test(text) || /\$\s*\d/.test(after)) return check;
+  if (/\b(?:includ\w*|inclusive|incl|built[- ]in|already in|baked in)\b/i.test(text))
+    return { taxReview: `Check whether the price already includes ${label}.` };
+  const adds = !before || /(?:[,;.]|\+|\b(?:plus|add|apply|charge|and|with))$/i.test(before);
+  const whole = /^(?:on (?:the )?(?:total|subtotal|whole (?:quote|amount)|all (?:work|items|lines))|on top)?\s*(?:$|[,;.!])/i.test(after);
+  if (!adds || !whole || /\b(?:only|except|excluding|excludes|exempt)\b/i.test(after) || /\?$/.test(after)) return check;
+  if (Number(rate[1]) === 0) return { taxOff: label };
+  return { taxLabel: label, taxRate: Number(rate[1]) };
 }
 
 export function factsOf(text: string): Facts {
@@ -330,13 +365,13 @@ export function factsOf(text: string): Facts {
   // Packages: how many, and their prices.
   const count = take("price", /\b(two|three|four|five|six|[2-6])\s+(?:\w+\s+)?(?:packages|tiers|options|levels|plans)\b/i.exec(t));
   if (count) values.count = n(count[1]!);
-  const range = /from\s+(\$?\d[\d,]*(?:\.\d\d)?k?)\s+(?:to|-|up to)\s+(\$?\d[\d,]*(?:\.\d\d)?k?)/i.exec(t);
+  const range = /from\s+(\$?\d[\d,]*(?:\.\d{1,2})?k?)\s+(?:to|-|up to)\s+(\$?\d[\d,]*(?:\.\d{1,2})?k?)/i.exec(t);
   // A rate: "$25 a walk", "$120/hour", "$900 a month".
-  const rateSaid = /(\$\s?\d[\d,]*(?:\.\d\d)?)\s*(?:a|an|per|\/)\s*(hour|hr|day|week|month|walk|visit|session|lesson|class|guest|person|head|room|item)\b/i.exec(t) ?? /(\$\s?\d[\d,]*(?:\.\d\d)?)\s+(month)ly\b/i.exec(t);
+  const rateSaid = /(\$\s?\d[\d,]*(?:\.\d{1,2})?)\s*(?:a|an|per|\/)\s*(hour|hr|day|week|month|walk|visit|session|lesson|class|guest|person|head|room|item)\b/i.exec(t) ?? /(\$\s?\d[\d,]*(?:\.\d{1,2})?)\s+(month)ly\b/i.exec(t);
   // A rate for changes ("changes at $95/hr") is not the price of the work.
   const rate = rateSaid && !/chang\w*[^.;]{0,40}$/i.test(t.slice(0, rateSaid.index)) ? rateSaid : null;
   // An extra with its own price ("copywriting is an extra 600", "album for $450 extra"): that amount is not a package's.
-  const AMOUNT = String.raw`(\$\s?\d[\d,]*(?:\.\d\d)?k?|\b\d[\d,]*(?:\.\d\d)?k?)`;
+  const AMOUNT = String.raw`(\$\s?\d[\d,]*(?:\.\d{1,2})?k?|\b\d[\d,]*(?:\.\d{1,2})?k?)`;
   const extraPriced =
     new RegExp(String.raw`\b([A-Za-z][A-Za-z-]{2,20})\s+(?:is|as|for)\s+an?\s+(?:optional\s+)?(?:extra|add-?on|upgrade)\s+(?:of\s+|for\s+|at\s+)?${AMOUNT}`, "i").exec(t) ??
     new RegExp(String.raw`\b([A-Za-z][A-Za-z-]{2,20})\s+(?:for|at|is)\s+(?:an?\s+)?${AMOUNT}\s+(?:extra|more|on top|as an?\s+(?:extra|add-?on|upgrade))\b`, "i").exec(t) ??
@@ -369,7 +404,7 @@ export function factsOf(text: string): Facts {
   }
   // Capture the amount's position as well as the label. The package reader
   // must never count an upgrade as a second base price.
-  const cost = String.raw`(?<cost>\$\s?\d[\d,]*(?:\.\d\d)?k?)`;
+  const cost = String.raw`(?<cost>\$\s?\d[\d,]*(?:\.\d{1,2})?k?)`;
   const label = String.raw`(?<label>[a-z][a-z-]*(?:\s+(?!and\b|or\b|plus\b|for\b|at\b|are\b|is\b|costs?\b|add-?on\b)[a-z][a-z-]*){0,3})`;
   const addOns = [
     String.raw`\boptional\s+${label}\s+(?:(?:at|for|is|costs?)\s+)?${cost}`,
@@ -401,16 +436,11 @@ export function factsOf(text: string): Facts {
     /\b(?:minus|less|keep|keeps|kept|withhold|withholds|deduct|deducts|except|but)\s+(?:an?\s+|the\s+|our\s+)?$/i.test(t.slice(Math.max(0, m.index! - 20), m.index)) ||
     /^\s*(?:[a-z-]+\s+){0,2}(?:fee|charge|penalty)\b/i.test(t.slice(m.index! + m[0].length));
   const notExtra = (m: RegExpMatchArray) => !extraAts.has(m.index!) && !isFee(m);
-  // Every other amount, in order: a $ sign, or a number of 3+ digits not tied to %, days, hours or a year.
-  const amounts = [...t.matchAll(/(\$\s?\d[\d,]*(?:\.\d\d)?k?|\b\d{1,3}(?:,\d{3})+\b|\b\d{3,}k?\b|\b\d{2,3}k\b)(?!\s*(%|percent|days?|weeks?|months?|years?|hours?|hrs?|sq|ft|m2|walks?|visits?|sessions?))/gi)]
-    .filter((m) => !rateSaid || m.index !== rateSaid.index)
-    .filter(notExtra)
-    .filter((m) => !isYear(m[1]!))
-    .map((m) => money(m[1]!))
-    .filter((cents): cents is number => cents !== undefined && cents >= 1000);
-  // What each price is for: "2500 for 6 hours, 4000 for full day, 6000 with a second shooter", or "basic at $900".
-  const pricedAt = [...t.matchAll(/(\$\s?\d[\d,]*(?:\.\d\d)?k?|\b\d{1,3}(?:,\d{3})+\b|\b\d{3,}k?\b|\b\d{2,3}k\b)(?!\s*(%|percent|days?|weeks?|months?|years?|hours?|hrs?|sq|ft|m2|walks?|visits?|sessions?))/gi)]
-    .filter((m) => (money(m[1]!) ?? 0) >= 1000 && !isYear(m[1]!) && (!rateSaid || m.index !== rateSaid.index) && notExtra(m));
+  // An explicit dollar amount can be a small price. An unmarked number
+  // needs more evidence, and a date or percentage is never a price.
+  const pricedAt = [...t.matchAll(/(\$\s?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?k?|(?<![.$])\b(?:\d{1,3}(?:,\d{3})+|\d{3,}k?|\d{2,3}k)\b)(?!\d|[.,]\d|\s*(?:%|percent|days?|weeks?|months?|years?|hours?|hrs?|sq|ft|m2|walks?|visits?|sessions?))/gi)]
+    .filter(m => (money(m[1]!) ?? 0) > 0 && !isYear(m[1]!) && m.index !== rateSaid?.index && notExtra(m));
+  const amounts = pricedAt.map(m => money(m[1]!)!);
   const names = pricedAt.map((m) => {
     const after = /^\s*(?:for|with|gets?|includes?|buys?)\s+([^,.;$]{2,40})/i.exec(t.slice(m.index! + m[0].length));
     const before = /(?:^|[,.;:]\s*|\band\s+)([A-Za-z][^,.;:$]{1,30}?)\s*(?:for|at|is|costs?|:|-|–|=)\s*$/i.exec(t.slice(Math.max(0, m.index! - 40), m.index));
@@ -425,7 +455,8 @@ export function factsOf(text: string): Facts {
   });
   if (pricedAt.length >= 2 && names.some(Boolean)) values.names = names;
   if (range) {
-    const ends = [money(range[1]!), money(range[2]!)].filter((v): v is number => v !== undefined && v >= 1000);
+    const ends = [range[1]!, range[2]!].filter(raw => raw.startsWith("$") || (!isYear(raw) && (money(raw) ?? 0) >= 1000))
+      .map(money).filter((v): v is number => v !== undefined && v > 0);
     if (ends.length === 2) {
       values.prices = ends;
       values.range = "yes";
@@ -593,17 +624,7 @@ export function factsOf(text: string): Facts {
     take("extras", extra);
   }
 
-  // "5% GST", "plus 14.975% tax": the rate as said, unless the price already has it in it.
-  const rated = /(\d{1,2}(?:\.\d{1,4})?)\s*%\s*(GST|HST|PST|QST|VAT|sales tax|tax)\b/gi;
-  const rates = [...t.matchAll(rated)];
-  if (rates.length === 1 && !/\b(?:includ\w*|incl)\b/i.test(t)) {
-    values.taxLabel = /tax/i.test(rates[0]![2]!) ? "Tax" : rates[0]![2]!.toUpperCase();
-    values.taxRate = Number(rates[0]![1]);
-  }
-
-  // "Plus GST", "plus HST", "+ tax": the rate isn't guessed; it is said back as still to set.
-  const tax = /(?:\bplus|\+)\s*(GST|HST|PST|QST|VAT|sales tax|tax(?:es)?)\b/i.exec(t);
-  if (tax) values.taxSaid = /^(?:sales tax|tax(?:es)?)$/i.test(tax[1]!) ? "tax" : tax[1]!.toUpperCase();
+  Object.assign(values, taxFacts(t));
 
   const STOP = new Set([...Object.keys(NUMBER_WORDS), "the", "a", "an", "my", "our", "their", "his", "her", "this", "that", "them", "him", "it", "each", "every", "per", "up", "half", "full", "two", "three", "four", "one", "all", "free", "financing", "inspection", "delivery", "another", "extra", "additional", "more", "only", "just", "about", "around"]);
   const forWho = /\bfor\s+(?:the\s+(?=[A-Z]))?([A-Za-z][a-z'-]+(?:\s+(?:and|&)\s+[A-Za-z][a-z'-]+)?(?:\s+[A-Z][a-z'-]+)?)/.exec(t);
@@ -800,6 +821,8 @@ export function sketchNote(sketch: Sketch, ids: string[]) {
     "<sketch>",
     `Before you were asked, the page was laid out from the person's words as they typed: parts ${ids.join(", ")}, from these blocks: ${sketch.sections.map((section) => `${section.key} (${section.block})`).join(", ")}. Treat it as a first guess, not as what they said.`,
     "Keep the parts the words support and write their real wording with set moves (texts, features, prices, due dates). A … in the wording, a price of 0 or a step without a share is open: fill it from the words, or ask.",
+    ...(sketch.values.taxReview ? [`Leave tax open. ${sketch.values.taxReview}`] : []),
+    ...(sketch.values.taxOff ? [`Do not add ${sketch.values.taxOff}.`] : []),
     "Remove any part the words don't support, and change how many offers there are to match the words. Add what the words ask for that isn't there.",
     "</sketch>",
   ].join("\n");
@@ -832,13 +855,15 @@ function heardIn(input: DraftInput): { words: string; numbers: Set<number> } {
 }
 
 /** The things they said, clause by clause, that carry a number or a date and that the draft doesn't hold yet: said back, so nothing they said is dropped without a word. */
-export function notYetIn(said: string, input: DraftInput, keptOpen: string[] = []): string[] {
+export function notYetIn(said: string, input: DraftInput, keptOpen: string[] = [], taxReported = false): string[] {
   const { words, numbers } = heardIn(input);
   const out: string[] = [];
   for (const raw of settleWords(said).text.split(/(?<=[.;!?])\s+/)) {
     const clause = raw.trim().replace(/[.;!?]+$/, "");
     if (!clause || keptOpen.some((one) => clause.toLowerCase().includes(one.toLowerCase().slice(0, 30)))) continue;
-    const lower = clause.toLowerCase();
+    // The tax question already accounts for this rate. Still check any
+    // prices, dates or other numbers in the very same sentence.
+    const lower = (taxReported ? clause.replace(TAX_RATE, "") : clause).toLowerCase();
     const tokens: number[][] = [];
     // A date: "June 14th", "14 June". Held only if the draft names that month and day.
     let missing = false;
