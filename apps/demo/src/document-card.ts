@@ -380,7 +380,7 @@ export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
     reader.append(head, note, body);
     if (desk) reader.append(desk.node);
     root.replaceChildren(reader, actions);
-    if (desk) desk.check();
+    if (desk) checkOnMount(desk.check);
     size();
   }
 `;

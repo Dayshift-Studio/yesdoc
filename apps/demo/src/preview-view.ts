@@ -669,7 +669,9 @@ const SCRIPT = `
       if (save) { save.hidden = !state.dirty; save.disabled = !!state.saving || !!(f.card && failed && state.editing); }
       var review = document.getElementById("review");
       if (review) review.hidden = state.dirty;
-      size();
+      // The placement editor is seeded off screen for the PDF card. Its
+      // empty interim height is not the widget’s height.
+      if (!f.card || state.editing) size();
     }
 
     var failed = false;
@@ -820,7 +822,22 @@ const SCRIPT = `
     queued = next;
     if (first) (window.requestAnimationFrame || setTimeout)(function () { var p = queued; queued = null; if (!answered) draw(p); });
   }
-  var last = "", nativeHeight = 0;
+  var last = "", nativeHeight = 0, awaitingReceipt;
+  // A cached proposal often turns into a shorter receipt as soon as the host
+  // replies. Give a fast read one chance to settle before sizing the iframe.
+  // Never make the first height depend on the host replying or showing us.
+  function checkOnMount(work) {
+    if (last || nativeHeight) return work();
+    function release() {
+      clearTimeout(timer);
+      if (awaitingReceipt !== release) return;
+      awaitingReceipt = null;
+      size();
+    }
+    awaitingReceipt = release;
+    var timer = setTimeout(release, 200);
+    work().then(release, release);
+  }
   var ready = false;
   // Layout may change several times in a single tool result. Send only the settled size.
   var sizing = false;
@@ -836,12 +853,14 @@ const SCRIPT = `
     });
   }
   function reportSize() {
+    if (awaitingReceipt) return;
     if (beside()) { last = ""; return; }
     // Skip the temporary "Waiting" line, including when the host remounts a card.
     if (!answered && !root.classList.contains("writing")) return;
     var box = document.documentElement.getBoundingClientRect();
     var width = Math.ceil(box.width);
     var height = Math.ceil(document.body.getBoundingClientRect().height);
+    if (!height) return;
     // A native-only host can deliver a result without replying to ui/initialize.
     if (!ready) {
       if (height && height !== nativeHeight && window.openai && typeof window.openai.notifyIntrinsicHeight === "function") {

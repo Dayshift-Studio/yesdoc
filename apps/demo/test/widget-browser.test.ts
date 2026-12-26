@@ -422,8 +422,18 @@ test("saved PDF in chat: open, inspect, correct the signer, review, send once an
   assert.equal(replay.mailed, true);
   assert.equal((await call("card_form_status", { proposalId: args.proposalId })).structuredContent.mailed, true);
   assert.equal(mailer.sent.filter(m => m.to === "owner@example.com").length, 1);
+  // Slow reads keep progress inside the existing action. Neither starting
+  // the check nor receiving the same status should nudge the chat scroll.
+  await page.evaluate(() => { (window as any).heights.length = 0; });
+  w.host.override = async (name, args) => {
+    await new Promise(resolve => setTimeout(resolve, 120));
+    return call(name, args);
+  };
   await button("Check status").click();
   await app.getByText(/Awaiting signature/).waitFor();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
+  assert.deepEqual(await page.evaluate(() => (window as any).heights), []);
+  delete w.host.override;
   const docId = (await proposals.get(args.proposalId))!.sentDocId!;
   const frozen = await w.service.freeze(docId, 1);
   const { challengeId } = await w.service.requestCode(docId, frozen.n, "owner");
@@ -433,7 +443,7 @@ test("saved PDF in chat: open, inspect, correct the signer, review, send once an
   const { verifyPdf } = await import("@yesdoc/verify");
   assert.equal((await verifyPdf(await w.service.sealedPdf(docId))).status, "intact");
   await button("Check status").click();
-  await app.locator(".inside > p").filter({ hasText: /^Signed$/ }).waitFor();
+  await app.locator(".banner > p").filter({ hasText: /^Signed$/ }).waitFor();
   const clean = await call("upload_form", { template: listingArgs.template });
   assert.doesNotMatch(JSON.stringify(clean.structuredContent), /owner@example|erin@example|Erin McLeod/);
   assert.equal(clean.structuredContent.preview.form.fills, undefined);
@@ -463,6 +473,51 @@ test("PDF native host: no private metadata falls back, a lost send reply never r
   await app.getByText(/Awaiting signature/).waitFor();
   assert.match(await app.locator(".inside").innerText(), /Sent to Erin McLeod/);
   assert.equal(calls.filter(c => c.name === "card_send_form").length, 1);
+  assert.equal(mailer.sent.filter(m => m.to === "erin@example.com").length, 1);
+});
+
+test("an old PDF card recovers a send from another chat without relying on device state", async t => {
+  const w = await widget(t, false, false, true);
+  if (!w) return;
+  const { app, button, call, deliver, calls, mailer, host } = w;
+  const draft = await call("propose_document", listingArgs);
+  const proposalId = draft.structuredContent.proposalId;
+  const sent = await call("send_document", { proposalId, to: ["erin@example.com"], totalCents: 0 });
+  assert.ok(!sent.isError, sent.content[0].text);
+  assert.equal(calls.length, 0); // no status traffic on the saved, reusable original
+  await deliver(draft);
+  await app.getByText("Sent to Erin McLeod").waitFor();
+  await deliver(draft);
+  assert.equal(await button("Review draft").count(), 0);
+  host.override = () => ({ isError: true });
+  await button("Check status").click();
+  await app.getByText(/last known status/).waitFor();
+  assert.equal(await button("Send for signature").count(), 0);
+  assert.deepEqual(calls.map(c => c.name), ["card_form_status", "card_form_status"]);
+  assert.equal(mailer.sent.filter(m => m.to === "erin@example.com").length, 1);
+});
+
+test("a PDF checks a proposal again on review and can recover from a wrong status without resending", async t => {
+  const w = await widget(t, true, false, true);
+  if (!w) return;
+  const { app, button, call, deliver, calls, mailer, host } = w;
+  const draft = await call("propose_document", listingArgs);
+  await deliver(draft);
+  await button("Review draft").waitFor();
+  host.override = () => ({ structuredContent: { proposalId: "other", status: "waiting", sent: false } });
+  await button("Review draft").click();
+  await button("Check status").waitFor();
+  assert.equal(await button("Send for signature").count(), 0);
+  delete host.override;
+  await button("Check status").click();
+  await button("Review draft").waitFor();
+  const proposalId = draft.structuredContent.proposalId;
+  const sent = await call("send_document", { proposalId, to: ["erin@example.com"], totalCents: 0 });
+  assert.ok(!sent.isError, sent.content[0].text);
+  await button("Review draft").click();
+  await app.getByText("Sent to Erin McLeod").waitFor();
+  assert.equal(await button("Send for signature").count(), 0);
+  assert.equal(calls.every(c => c.name === "card_form_status"), true);
   assert.equal(mailer.sent.filter(m => m.to === "erin@example.com").length, 1);
 });
 

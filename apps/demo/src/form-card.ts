@@ -1,6 +1,7 @@
 // Sender-only PDF workspace, embedded in the preview resource. The artwork is
 // static. All names, PDF text and tool results enter the DOM as text nodes.
 export const FORM_CARD_STYLE = `
+body:has(> #root.pdf.fc) { background:transparent; }
 #root.pdf.fc { padding:0; --rule:var(--color-border-secondary,light-dark(#deded9,#454544)); --panel:light-dark(#f3f3ef,#373736); background:light-dark(white,#282827); color:light-dark(#1e211e,#f7f7f5); border-radius:18px; overflow:hidden; }
 .fc .upload > div { display:flex; align-items:center; gap:12px; }
 .fc .upload .file { padding:7px 6px; background:var(--panel); border:1px solid var(--rule); border-radius:6px; font:bold 11px/1.6 system-ui; }
@@ -267,16 +268,17 @@ export const FORM_CARD_SCRIPT = String.raw`
       if (next && f.proposalId && next.proposalId === f.proposalId) {
         if (!pass && metadata && metadata["yesdoc/formPass"]) {
           pass = metadata["yesdoc/formPass"];
-          if (mode === "review") paint();
+          if (mode === "review") submit(false,"review");
+          else if (mode === "draft" && !state.dirty) submit(false,"mount");
         }
         return true;
       }
       return false;
     };
     function receiptLabel() {
-      if (sent.stage === "Signed") return "Signed agreement";
+      if (sent.stage && sent.stage !== "Awaiting signature") return sent.stage;
       if (sent.deliveryFailed || sent.mailed === false) return "Check delivery";
-      return sent.mailed ? "Sent for signature" : "Invitation created";
+      return sent.stage || (sent.mailed ? "Sent for signature" : "Invitation created");
     }
     function header() {
       var top = el("div","banner");
@@ -298,7 +300,7 @@ export const FORM_CARD_SCRIPT = String.raw`
       } else {
         brand.append(el("b","",source.charAt(0).toUpperCase()),name);
       }
-      top.append(brand,el("h1","",p.title),el("p","",sent ? receiptLabel() : delivery ? "Draft · " + (info.date || p.sub || "Not sent") : "Saved form" + (info.folder ? " · " + info.folder : "")));
+      top.append(brand,el("h1","",p.title),el("p","",sent ? receiptLabel() : delivery ? "For review · " + (info.date || p.sub || "PDF") : "Saved form" + (info.folder ? " · " + info.folder : "")));
       top.appendChild(button("Collapse form",function () { folded = true; paint(); },"fold","up",true));
       return top;
     }
@@ -429,7 +431,10 @@ export const FORM_CARD_SCRIPT = String.raw`
         data.appendChild(places);
       }
       tile.append(thumb,data); body.appendChild(tile);
-      if (delivery) body.appendChild(actions(viewPDF(),button("Review draft",function () { change("review"); },"primary","arrow")));
+      if (delivery) body.appendChild(actions(viewPDF(),button("Review draft",function () {
+        if (pass && delivery.canSend) submit(false,"review");
+        else change("review");
+      },"primary","arrow")));
     }
     function emailEditor(body) {
       body.appendChild(el("h2","","Signing addresses"));
@@ -463,7 +468,7 @@ export const FORM_CARD_SCRIPT = String.raw`
       var summary = el("div","summary");
       var copy = el("div","copy");
       copy.append(el("span","soft","Sender"),el("b","",p.from + (delivery.senderEmail ? " · " + delivery.senderEmail : delivery.accountCopy ? " · Signed copy to your YesDoc account email" : "")));
-      copy.append(el("span","soft","CC"),el("b","",delivery.cc.join(", ") || "None"));
+      if (delivery.cc.length) copy.append(el("span","soft","CC"),el("b","",delivery.cc.join(", ")));
       summary.appendChild(copy);
       // First block is the generated placement inventory. Keep the actual
       // human-readable terms (including money on a PDF) visible for review.
@@ -481,7 +486,7 @@ export const FORM_CARD_SCRIPT = String.raw`
       }
       var all = el("details");
       all.append(el("summary","","Fields and entries"),el("p","soft",p.blocks[0] && p.blocks[0].text));
-      body.append(row(all,viewPDF()),el("p","soft","Check the amounts on the PDF. Everyone listed can receive the signed PDF, live link and later updates."));
+      body.append(row(all,viewPDF()),el("p","soft","Check the amounts on the PDF. Everyone listed can receive the signed copy, link and updates."));
       var canSend = signature && pass && delivery.canSend && !failed && !unavailable;
       var approve = canSend ? button("Send for signature",function () { submit(true); },"primary confirm","send") : external();
       if (canSend) approve.disabled = true; // The actual page must render before approval.
@@ -500,23 +505,25 @@ export const FORM_CARD_SCRIPT = String.raw`
       if (emailed) outcome.appendChild(el("b","delivered","✓"));
       outcome.appendChild(pair(headline,now.map(function (one) { return one.email; }).join(", ")));
       body.appendChild(outcome);
-      if (later.length && sent.stage !== "Signed") body.appendChild(el("p","soft",later.join(", ") + (later.length === 1 ? " gets" : " get") + " an email when it’s their turn."));
+      if (later.length && !sent.stage) body.appendChild(el("p","soft",later.join(", ") + (later.length === 1 ? " gets" : " get") + " an email when it’s their turn."));
       var steps = el("div","steps");
       var signed = sent.stage === "Signed";
       steps.append(el("span","done","Created"),el("span",emailed || signed ? "done" : "soft","Sent"),el("span",signed ? "done" : "soft","Signed"));
       body.appendChild(steps);
-      if (sent.deliveryFailed) body.appendChild(el("p","","At least one email failed. Check delivery in YesDoc."));
-      else if (sent.mailed === false) body.appendChild(el("p","","Email delivery wasn’t confirmed for everyone. Check delivery before sharing the link."));
+      if (!signed && sent.deliveryFailed) body.appendChild(el("p","","At least one email failed. Check delivery in YesDoc."));
+      else if (!signed && sent.mailed === false) body.appendChild(el("p","","Email delivery wasn’t confirmed for everyone. Check delivery before sharing the link."));
       if (sent.stage) {
-        body.appendChild(el("p","",sent.stage + (sent.waiting.length ? " · " + sent.waiting.join(", ") : "")));
+        var waiting = sent.stage === "Awaiting signature" && Array.isArray(sent.waiting) && sent.waiting.length;
+        if (waiting && (delivery.to.length > 1 || sent.revision > 1))
+          body.appendChild(el("p","","Waiting for " + sent.waiting.join(", ")));
         if (sent.revision > 1) body.appendChild(el("p","soft","The agreement has changed. This preview shows the original invitation."));
-      } else body.appendChild(el("p","soft","Check the latest status to see who still needs to sign."));
-      if (sent.mailed === false && sent.link) {
+      }
+      if (!signed && sent.mailed === false && sent.link) {
         var link = el("input"); link.readOnly = true; link.value = sent.link;
         link.setAttribute("aria-label","Private link for the signers"); link.onfocus = function () { link.select(); };
         body.appendChild(link);
       }
-      body.appendChild(actions(viewPDF(),button("Check status",function () { submit(false); },"","next")));
+      body.appendChild(actions(button("View original",function () { inspect(0); },"","expand"),button("Check status",function () { submit(false); },"","next")));
     }
     // Persist only a hint, never approval or a capability. A remounted card
     // must ask the server what happened even if the send reply was lost.
@@ -526,48 +533,61 @@ export const FORM_CARD_SCRIPT = String.raw`
         Promise.resolve(window.openai.setWidgetState({ sentProposal:f.proposalId })).catch(function () {});
       } catch (_) {}
     }
-    async function submit(send) {
+    async function submit(send, reason) {
       if (!active() || busy || state.dirty || !delivery || !delivery.canSend) return;
       if (send && (sent || uncertain || failed || mode !== "review" || !pass || unavailable)) return;
       var args = { proposalId:f.proposalId };
       if (send) Object.assign(args,{ pass:pass, confirmed:true, cc:delivery.cc, senderEmail:delivery.senderEmail || "",
         to:delivery.to.map(function (one) { return one.email; }) });
       busy = area.inert = true;
-      if (send) rememberAttempt();
-      warn(send ? "Sending for signature…" : "Checking status…");
+      if (send) { attempted = true; rememberAttempt(); }
+      area.setAttribute("aria-busy","true");
+      // A transient alert used to grow the host frame by a whole row on
+      // every check. Keep progress inside the existing action’s footprint.
+      var button = area.querySelector(".actions > button:last-child");
+      if (reason !== "mount" && button) {
+        button.style.minWidth = button.getBoundingClientRect().width + "px";
+        button.textContent = send ? "Sending…" : "Checking…";
+      }
       var reply = await request("tools/call",{ name:send ? "card_send_form" : "card_form_status", arguments:args }).catch(function () { return null; });
       if (!active()) return;
       busy = area.inert = false;
+      area.removeAttribute("aria-busy");
       var result = reply && !reply.error && reply.result;
       var data = result && (result.structuredContent || result);
-      if (data && !result.isError && data.proposalId === f.proposalId && data.sent === true && typeof data.documentId === "string") {
-        sent = Object.assign({},sent,data);
+      var current = data && !result.isError && data.proposalId === f.proposalId;
+      if (current && data.sent === true && typeof data.documentId === "string" && data.documentId) {
+        sent = data;
         uncertain = false;
         if (send && capabilities.updateModelContext) request("ui/update-model-context", { content:[{ type:"text",text:
           "YesDoc proposal " + f.proposalId + " is now document " + sent.documentId + ". Do not send again. Use get_document for the current status." }] }).catch(function () {});
         change("receipt");
+      } else if (sent) {
+        paint();
+        warn("Couldn’t refresh. Showing the last known status.");
       } else if (send && result && result.isError && data && (data.sent === false || data.code === "review_required")) {
         unavailable = true;
         paint();
         warn(data.reviewUrl ? "Confirm your email in YesDoc to complete the first send." :
           "This card couldn’t send. Check the latest proposal in YesDoc before continuing.");
-      } else if (!send && data && data.proposalId === f.proposalId && data.status === "dismissed") {
+      } else if (!send && current && data.status === "dismissed") {
         uncertain = false;
         unavailable = true;
         area.replaceChildren(el("div","inside","This draft was replaced. Use the latest proposal in chat."));
         warn("");
-      } else if (!send && data && !result.isError && data.proposalId === f.proposalId && data.status === "waiting" && !sent) {
+      } else if (!send && current && data.status === "waiting" && data.sent === false) {
         uncertain = false;
-        change("review");
-        warn("This proposal is still waiting. Check the details before sending.");
+        // Leave the current thumbnail in place. Re-rendering the PDF here
+        // would flash, reset the viewer and repeat a potentially large fetch.
+        if (reason !== "mount") change(reason === "review" ? "review" : "draft");
       } else {
-        if (send) uncertain = true;
+        uncertain = true;
         paint();
-        warn("Couldn’t confirm the current status. Check it before trying anything else.");
       }
     }
     function paint() {
-      warn("");
+      notice.textContent = "";
+      notice.hidden = true;
       area.replaceChildren();
       editor.hidden = mode !== "places";
       if (mode === "pdf") { viewer(); size(); return; }
@@ -593,7 +613,7 @@ export const FORM_CARD_SCRIPT = String.raw`
       }
       area.appendChild(header());
       var body = el("div","inside"); area.appendChild(body);
-      if (uncertain) body.appendChild(row(el("b","","Send unconfirmed"),button("Check status",function () { submit(false); },"primary")));
+      if (uncertain) body.appendChild(row(el("b","",attempted ? "Send unconfirmed" : "Status unavailable"),button("Check status",function () { submit(false); },"primary")));
       else if (sent) receipt(body);
       else if (mode === "email") emailEditor(body);
       else if (mode === "review") review(body);
@@ -601,10 +621,11 @@ export const FORM_CARD_SCRIPT = String.raw`
       size();
     }
     var saved = window.openai && window.openai.widgetState;
-    if (delivery && delivery.canSend && saved && saved.sentProposal === f.proposalId) {
-      uncertain = true;
-      paint();
-      submit(false);
+    var attempted = saved && saved.sentProposal === f.proposalId;
+    // A sender can use another device, another chat or the review link.
+    // The local hint alone can never tell us that a PDF is still a draft.
+    if (delivery && delivery.canSend && (pass || attempted)) {
+      checkOnMount(function () { paint(); return submit(false,"mount"); });
     } else paint();
   }
 `;
