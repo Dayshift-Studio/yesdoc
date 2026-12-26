@@ -216,7 +216,7 @@ Set \`document.from.email\` to the sender's address. For a send to another perso
 
 Nothing has gone to the signer yet. ${demo ? "If the response includes `demoConfirm`, give that review link to the sender instead of asking them to check email." : "YesDoc emailed a review link to the sender."} The sender reviews the document and presses **Send it** to send the link to the signer.
 
-\`GET statusUrl\` answers \`{ "status": "awaiting_sender" }\` until then, and after it \`{ "status": "sent", "page": "${publicUrl}/d/<id>", "data": "${publicUrl}/d/<id>/doc.json" }\`. Give the person the \`page\` link. The response also includes \`mailed\`. True means the mailer accepted every signer’s link, false means delivery was unavailable or incomplete, and null means delivery is unconfirmed.
+\`GET statusUrl\` answers \`{ "status": "awaiting_sender" }\` until then, and after it \`{ "status": "sent", "page": "${publicUrl}/d/<id>", "data": "${publicUrl}/d/<id>/doc.json" }\`. Give the person the \`page\` link. The response also includes \`mailed\`. True means the mailer accepted invitations for the first signing step. Later signers receive their links in turn. False means delivery was unavailable or incomplete, and null means delivery is unconfirmed.
 
 If the document has something to fix, the answer is \`400\` with every problem and where it is. Fix them and post again:
 

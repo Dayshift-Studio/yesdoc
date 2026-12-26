@@ -110,6 +110,7 @@ import * as asksView from "./asks-view.ts";
 import { cents, docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, sampleDoc, sampleFields, withSampleClients, type Fields } from "./draft-form.ts";
 import { pdfApproval } from "./pdf-approval.ts";
 import { escape, html, page, setStaticVersions, staticVersion, type PageOptions, inList } from "./html.ts";
+import { signingOrder } from "./signing-order.ts";
 import { letterHtml, letterText, plainLook, type Letter, type Link, type Look } from "./email.ts";
 import { completedLetter, dayOf, invoiceLetter, invoiceReceiptLetter, paymentLetter, refundLetter, senderSubject, stepLine, type Signature } from "./completed-email.ts";
 import { copyAction, copyPanel, copyRecipients, recordCopy } from "./copy-delivery.ts";
@@ -118,7 +119,7 @@ import { currentReminders, reminderAudience, sameReminderTargets } from "./remin
 import { reserveReminder, type ReminderAttempt } from "./delivery.ts";
 import { allPaid, nextPayRun, owedNow, payRound, payTiming, PAY_WHEN, type PayReminders } from "./pay-reminders.ts";
 import { dueAfter, nextDue, REMIND_DAYS, REMIND_TIMES, remindersFit, remindersSaid, sameReminder } from "./reminders.ts";
-import type { WaitingSends } from "./sends.ts";
+import type { WaitingSend, WaitingSends } from "./sends.ts";
 import { guideMd, guidePage, guides, guidesIndex, sitemapXml } from "./guides.ts";
 import { sampleCard, sampleForSelf } from "./home-examples.ts";
 import { publicPages, sitePage } from "./site.ts";
@@ -1207,6 +1208,14 @@ export function createApp(options: AppOptions) {
     const { doc: draft, state } = await service.doc(docId);
     const change = Boolean(state.change);
     if (change && state.signed && (await frozenOf(docId, state.signed.n)).currency !== draft.currency) return false;
+    if (attempt?.retry) {
+      // Resend can lose its reply after accepting mail. Restore the same
+      // invitation and key, including a later turn or a revised agreement.
+      const initial = readyToSign(draft.signers, undefined);
+      if (targets?.some(one => !initial.some(s => s.id === one.id))) turnVersion = state.version?.n;
+      const revisionNode = state.nodes.find(node => node.kind === "revised" && node.rev === revision);
+      if (revisionNode?.kind === "revised") revisedNote ??= revisionNode.note;
+    }
     const turnReady = turnVersion !== undefined;
     const current = (s: DocState) => s.rev === revision && s.status !== "signed" && s.status !== "withdrawn" && !isExpired(draft, now())
       && (!turnReady || s.version?.n === turnVersion);
@@ -1279,7 +1288,11 @@ export function createApp(options: AppOptions) {
         attempted.push(signer.id);
         await options.links.mailer.send({
           to: signer.email,
-          ...(attempt ? { idempotencyKey: hashOf(JSON.stringify(["signing-reminder", docId, revision, signer.id, attempt.at])) } : {}),
+          // The same initial invitation may resume after a worker stops
+          // between provider acceptance and the delivery record.
+          idempotencyKey: hashOf(JSON.stringify(reminder
+            ? ["signing-reminder", docId, revision, signer.id, attempt.at]
+            : ["signing-invite", docId, revision, signer.id, turnVersion])),
           ...(replyTo ? { replyTo } : {}),
           subject: turnReady
             ? `Your turn to sign: ${title}`
@@ -5072,13 +5085,43 @@ export function createApp(options: AppOptions) {
     return { docId, mailed: await notifyOpenSend(sends, confirmHash, docId, senderEmail) };
   }
 
-  async function notifyOpenSend(sends: WaitingSends, hash: string, docId: string, senderEmail: string): Promise<boolean> {
+  type InviteRetry = { targets: Doc["signers"]; attempt?: ReminderAttempt };
+
+  /** The original approval covers one invitation to the first signing group.
+   * It must never become a way to remind a later signer, or repeat a success. */
+  async function originalRetry(waiting: WaitingSend): Promise<InviteRetry | undefined> {
+    const { docId } = waiting;
+    const at = now().toISOString();
+    if (!docId || !options.links || waiting.mailed || waiting.expiresAt <= at || (waiting.mailUntil && waiting.mailUntil > at)) return;
+    const { doc, state } = await service.doc(docId);
+    if (state.rev !== 1 || state.signed || state.withdrawn || isExpired(doc, now())) return;
+    const initial = readyToSign(doc.signers, undefined);
+    const delivery = await docs.delivery(docId).catch(() => { log("yesdoc.delivery.read_failed"); return null; });
+    if (delivery === null) return; // Unavailable is different from no attempt on file.
+    if (!delivery?.rev) {
+      // A worker may have stopped before or after claiming the invitation.
+      // Reuse the original provider keys only inside their 24 hour window.
+      const recent = Date.parse(at) - Date.parse(waiting.createdAt) < 24 * HOUR;
+      if (recent && waiting.mailed === undefined && !state.version?.signatures.length && initial.every(s => !pendingSignerAsk(state, s.id)))
+        return { targets: initial };
+      return;
+    }
+    const targets = failedInvites(doc, state, delivery).filter(one => initial.includes(one));
+    const attempt = { rev: 1, at, retry: true };
+    if (targets.length && reserveReminder(delivery, undefined, attempt)) return { targets, attempt };
+  }
+
+  async function notifyOpenSend(sends: WaitingSends, hash: string, docId: string, senderEmail: string, retry?: InviteRetry): Promise<boolean> {
     const { doc, state } = await service.doc(docId);
     if (state.rev !== 1 || state.signed || isExpired(doc, now())) throw new HttpError(409, "This agreement has moved on. Open its current link to see where it stands.");
     const at = now();
     const until = new Date(at.getTime() + 5 * 60_000).toISOString();
     if (!(await sends.claimMail(hash, at.toISOString(), until))) return (await sends.byConfirm(hash))?.mailed === true;
-    const mailed = toSelf(doc, senderEmail) ? await mailOwnCopy(doc, docId) : await mailLink(docId, 1);
+    // The confirmation link and the business desk can be open at once.
+    // Share the same failed-invitation reservation across both pages.
+    const claimed = !retry?.attempt || await docs.reserveReminder(docId, retry.attempt);
+    const mailed = claimed && (toSelf(doc, senderEmail) ? await mailOwnCopy(doc, docId)
+      : await mailLink(docId, 1, undefined, retry?.targets ?? readyToSign(doc.signers, undefined), undefined, retry?.attempt));
     await sends.recordMail(hash, until, mailed);
     return mailed;
   }
@@ -5206,6 +5249,9 @@ export function createApp(options: AppOptions) {
     const shorter = isExpired(input, confirmationDeadline);
     const expiresAt = shorter ? new Date(input.expiresAt!).toISOString() : confirmationDeadline.toISOString();
     const confirmUrl = `${publicUrl}/confirm/${confirmToken}`;
+    const groups = signingOrder(input.signers).groups;
+    const who = groups.map(group => inList(group.map(one => one.name))).join(", then ");
+    const copies = input.cc?.length ? ` · ${input.cc.length} signed copy recipient${input.cc.length === 1 ? "" : "s"}` : "";
     const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
     if (!options.links && !options.demo) return json(ctx, 503, { error: "This install cannot email the sender, so it cannot take this send." });
     // A confirmation must already be readable when its email arrives.
@@ -5219,7 +5265,8 @@ export function createApp(options: AppOptions) {
           text: [
             `Hello ${oneLine(input.from.name)},`,
             "",
-            `"${oneLine(input.title)}" is ready to go to ${oneLine(inList(input.signers.map((one) => one.name)))} for signing. It was written for you, by an assistant or another program, and names this address as the sender.`,
+            `Review “${oneLine(input.title)}” before sending from this address.`,
+            `For signature: ${oneLine(who)}${copies}`,
             "",
             "Read it over and send it here:",
             confirmUrl,
@@ -5229,7 +5276,7 @@ export function createApp(options: AppOptions) {
             "If you did not ask for this, ignore this email and nothing will happen.",
           ].join("\n"),
           html: letterHtml(plainLook(), {
-            lead: [`Hello ${oneLine(input.from.name)},`, `This agreement is ready to go to ${oneLine(inList(input.signers.map((one) => one.name)))} for signing. It was written for you, by an assistant or another program, and names this address as the sender.`],
+            lead: [`Hello ${oneLine(input.from.name)},`, "Review this agreement before sending from this address.", `For signature: ${oneLine(who)}${copies}`],
             card: { title: oneLine(input.title), from: oneLine(input.from.name) },
             button: { label: "Read it and send", href: confirmUrl },
             note: `${shorter ? `Confirm before the agreement expires on ${new Date(expiresAt).toUTCString()}.` : `The link works for ${OPEN_SEND_HOURS} hours.`} If you did not ask for this, ignore this email and nothing will happen.`,
@@ -5348,16 +5395,24 @@ export function createApp(options: AppOptions) {
     if (!waiting.docId && isExpired(input, now()))
       throw new HttpError(404, "This agreement expired. Ask the sender for an updated agreement.");
     if (waiting.docId) {
-      const canRetry = Boolean(options.links) && !waiting.mailed && waiting.expiresAt > now().toISOString();
+      const retry = await originalRetry(waiting);
       if (press) {
-        if (canRetry && (await form(ctx)).get("retryEmail") === "1") await notifyOpenSend(sends, hash, waiting.docId, waiting.senderEmail);
+        const fields = await form(ctx);
+        if (retry && fields.get("retryEmail") === "1") {
+          if (!sameReminderTargets(input, retry.targets, fields.has("signer") ? fields.getAll("signer") : undefined))
+            throw new HttpError(409, "The recipients changed. Review the current invitation before retrying.");
+          await notifyOpenSend(sends, hash, waiting.docId, waiting.senderEmail, retry);
+        }
         return redirect(ctx, `/confirm/${token}`);
       }
-      return show(ctx, 200, { title: `Agreement: ${input.title}`, side: "public", scripts: ["/static/app.js"], body: views.confirmSent({ input, link: linkOf(waiting.docId), mailed: waiting.mailed, canRetry, pending: Boolean(waiting.mailUntil && waiting.mailUntil > now().toISOString()) }) });
+      return show(ctx, 200, { title: `Agreement: ${input.title}`, side: "public", scripts: ["/static/app.js"], body: views.confirmSent({
+        input, link: linkOf(waiting.docId), mailed: waiting.mailed,
+        retry: retry?.targets, pending: Boolean(waiting.mailUntil && waiting.mailUntil > now().toISOString()),
+      }) });
     }
     if (!press) {
       const { shown } = previewOf(input);
-      return show(ctx, 200, { title: `Send ${input.title}?`, side: "public", body: views.confirmSend({ input, token, totalCents: shown.totalCents, priced: input.parts.some((part) => part.kind === "lines") }) });
+      return show(ctx, 200, { title: `Send ${input.title}?`, side: "public", scripts: ["/static/app.js"], body: views.confirmSend({ input, token, shown }) });
     }
     await form(ctx);
     await deliverOpenSend(sends, hash, input, waiting.senderEmail, "Sent from an assistant and confirmed by the sender by email");

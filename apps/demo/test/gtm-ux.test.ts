@@ -273,7 +273,7 @@ test("UX polish: ETag 304 on static assets, local-time on /record, singular unit
   const { base: openBase } = await start(t, { openSend: { sends: { add: async () => {}, byConfirm: async () => undefined, byStatus: async () => undefined, sent: async () => false, claimMail: async () => false, recordMail: async () => {}, countSince: async () => 0, clear: async () => {} } } });
   const tryHtml = await (await fetch(`${openBase}/try?example=photography-booking`)).text();
   assert.match(tryHtml, /<label class="field"><span>Your email<\/span>/);
-  assert.match(tryHtml, /Extra hours: 1 hour at \$350\.00/);
+  assert.match(tryHtml, /Extra hours<small>1 hour × \$350\.00 · Choose 1–4 · Optional · excluded<\/small>/);
   assert.doesNotMatch(tryHtml, /1 hours/);
 
   // Create a document with a schedule and verify /record, /d/<id>, sign pad, and signed SVG signature.

@@ -324,13 +324,18 @@ function readOver(part: Doc["parts"][number], currency: string): Html {
     case "notice":
       return html`<div class="notice">${paragraphs(part.text)}</div>`;
     case "lines":
-      return html`${part.title ? html`<h3>${part.title}</h3>` : ""}
-        <ul>${part.items.map((item) => {
-          const kind = item.kind ?? "fixed";
-          const how = kind === "optional" ? `optional, starts ${item.on ? "on" : "off"}` : kind === "choice" ? `one of "${item.group}"${item.on ? ", picked to start" : ""}` : "";
-          const range = item.qtyRange ? `the reader may change the quantity from ${item.qtyRange.min} to ${item.qtyRange.max}` : "";
+      return html`${part.title ? html`<h2>${part.title}</h2>` : ""}
+        <ul class="entry-lines">${part.items.map((item) => {
+          const how = item.kind === "optional" ? `Optional · ${item.on ? "included" : "excluded"}`
+            : item.kind === "choice" ? `Pick one · ${item.group}${item.on ? " · selected" : ""}` : "";
+          const range = item.qtyRange ? `Choose ${item.qtyRange.min}–${item.qtyRange.max}` : "";
+          const rate = money(item.unitCents, currency);
           const unit = unitWord(item.qty, item.unit);
-          return html`<li>${item.text}: ${item.qty}${unit ? ` ${unit}` : ""} at ${money(item.unitCents, currency)}${[how, range].filter(Boolean).map((note) => html` <span class="hint">(${note})</span>`)}</li>`;
+          const qty = item.qty !== 1 || unit || range ? `${item.qty}${unit ? ` ${unit}` : ""} × ${rate}` : "";
+          const detail = [qty, range, how].filter(Boolean).join(" · ");
+          return html`<li><div>${item.text}${detail ? html`<small>${detail}</small>` : ""}
+            ${item.features?.length ? html`<ul>${item.features.map(point => html`<li>${point}</li>`)}</ul>` : ""}
+          </div><strong>${money(item.qty * item.unitCents, currency)}</strong></li>`;
         })}</ul>`;
     case "choice":
       return html`<p>${part.ask} <span class="hint">(the reader picks one)</span></p><ul>${part.options.map((option) => html`<li>${option.text}</li>`)}</ul>`;
@@ -339,11 +344,11 @@ function readOver(part: Doc["parts"][number], currency: string): Html {
     case "acknowledge":
       return html`<p>${part.text} <span class="hint">(the reader ticks this before signing)</span></p>`;
     case "schedule":
-      return html`<h3>${part.title ?? "Schedule"}</h3><ul>${part.steps.map((step) => html`<li>${stepSays(step, currency)}</li>`)}</ul>`;
+      return html`<h2>${part.title ?? "Schedule"}</h2><ul>${part.steps.map((step) => html`<li>${stepSays(step, currency)}</li>`)}</ul>`;
     case "ladder":
-      return html`<h3>${part.title ?? "Cancelling"}</h3><p>${ladderSays(part)}<span class="hint">${part.from ? " (counted back from the date the reader gives)" : ""}</span></p>`;
+      return html`<h2>${part.title ?? "Cancelling"}</h2><p>${ladderSays(part)}<span class="hint">${part.from ? " (counted back from the date the reader gives)" : ""}</span></p>`;
     case "term":
-      return html`<h3>${part.title ?? "Term"}</h3><p>${termSays(part)}</p>`;
+      return html`<h2>${part.title ?? "Term"}</h2><p>${termSays(part)}</p>`;
   }
 }
 
@@ -492,23 +497,32 @@ function onlyIf(part: Doc["parts"][number], doc: Pick<Doc, "parts">): Html {
 }
 
 /** The sender reads over a document an assistant wrote for them, before it goes anywhere. */
-export function confirmSend(o: { input: Pick<Doc, "title" | "from" | "to" | "signers" | "currency" | "parts">; token: string; totalCents: number; priced: boolean }): Html {
-  const signer = { name: inList(o.input.signers.map((one) => one.name)) };
-  const asks = o.input.parts.filter((part) => part.kind !== "heading" && part.kind !== "text" && part.kind !== "notice").length;
-  return html`<section class="card narrow">
-    <h1>Send “${o.input.title}”?</h1>
-    <p>This document was written for you and names you, ${o.input.from.name}, as the sender.</p>
-    <dl class="facts">
-      <dt>To</dt><dd>${o.input.to.name}</dd>
-      <dt>Signs</dt><dd>${o.input.signers.map((one) => `${one.name} (${one.email})`).join("; ")}</dd>
-      ${o.priced ? html`<dt>Total as it starts</dt><dd>${money(o.totalCents, o.input.currency)}</dd>` : ""}
-      <dt>In it</dt><dd>${o.input.parts.length} ${o.input.parts.length === 1 ? "part" : "parts"}, ${asks} for the reader to answer</dd>
+export function confirmSend(o: { input: Omit<Doc, "id">; token: string; shown: ShownDoc }): Html {
+  const { input, shown } = o;
+  const { groups } = signingOrder(input.signers);
+  const who = (name: string | undefined, email: string | undefined) => html`<div>${name ? html`<strong>${name}</strong>` : ""}<span>${email}</span></div>`;
+  return html`<section class="send-review">
+    <p class="eyebrow">Review before sending</p>
+    <h1>${input.title}</h1>
+    <p class="sub">For ${input.to.name} · ${input.date}${input.expiresAt ? html`<br>Expires ${when(input.expiresAt)}` : ""}</p>
+    <dl class="send-people">
+      <dt>From</dt><dd>${who(input.from.name, input.from.email)}</dd>
+      ${groups.map((group, i) => html`<dt>${groups.length > 1 ? `Step ${i + 1}` : "Signs"}</dt><dd>${group.map(one => who(one.name, one.email))}</dd>`)}
+      ${input.cc?.length ? html`<dt>Signed copy</dt><dd>${input.cc.map(one => who(one.name, one.email))}</dd>` : ""}
     </dl>
-    <details open><summary>What the reader will see</summary>${o.input.parts.map((part) => html`${onlyIf(part, o.input)}${readOver(part, o.input.currency)}`)}</details>
+    <details class="entry-preview" open>
+      <summary>Agreement details</summary>
+      ${input.parts.map(part => html`${onlyIf(part, input)}${readOver(part, input.currency)}`)}
+    </details>
+    ${input.parts.some(part => part.kind === "lines") ? html`<dl class="send-prices">
+      ${input.tax ? html`<dt>Subtotal</dt><dd>${money(shown.subtotalCents, input.currency)}</dd>
+        <dt>${input.tax.label || "Tax"}</dt><dd>${money(shown.taxCents, input.currency)}</dd>` : ""}
+      <dt>Starting total</dt><dd>${amountWithCurrency(shown.totalCents, input.currency)}</dd>
+    </dl>` : ""}
+    <p class="hint">${groups.length > 1 ? "Each signer gets an email when it’s their turn." : "Signing links go out by email."} All listed addresses receive the signed PDF and a link to future updates.</p>
     <form method="post" action="/confirm/${o.token}">
-      <p><button>Send it</button></p>
+      <button class="entry-action">Send it</button>
     </form>
-    <p class="hint">Sending emails ${signer.name} a link to read, answer and sign. If something is wrong, close this page and have the document written again.</p>
   </section>`;
 }
 
@@ -553,16 +567,24 @@ export function tryIt(o: { text: string; email: string; problems?: Problem[]; er
   </section>`;
 }
 
-export function confirmSent(o: { input: Pick<Doc, "title" | "signers">; link: string; mailed?: boolean; canRetry: boolean; pending: boolean }): Html {
-  const signer = { name: inList(o.input.signers.map((one) => one.name)) };
-  return html`<section class="card narrow">
-    <h1>${o.mailed ? "Sent." : "Your agreement is ready."}</h1>
-    ${notice(o.mailed ? "ok" : "info", o.mailed ? `We emailed the agreement link to ${signer.name}.` : `Share the link below with ${signer.name}. Email delivery is unconfirmed.`)}
-    <p>“${o.input.title}” lives at this link. It shows where the document stands, now and after it is signed:</p>
+export function confirmSent(o: { input: Pick<Doc, "title" | "signers">; link: string; mailed?: boolean; retry?: Doc["signers"]; pending: boolean }): Html {
+  const { groups } = signingOrder(o.input.signers);
+  const first = inList(groups[0]!.map(one => one.name));
+  const later = groups.slice(1).flat();
+  return html`<section class="send-review">
+    <p class="eyebrow">${o.input.title}</p>
+    <h1>${o.mailed ? "Sent." : o.pending ? "Sending…" : "Check delivery"}</h1>
+    <p>${o.mailed ? `We emailed the agreement link to ${first}.` : o.pending ? "" : "Email delivery is unconfirmed."}</p>
+    ${later.length && o.mailed ? html`<p>${inList(later.map(one => one.name))} ${later.length === 1 ? "gets" : "get"} an email when it’s their turn.</p>` : ""}
+    ${o.pending ? html`<p class="hint">An email attempt is in progress. Refresh this page to check delivery.</p>` : o.retry?.length ? html`
+      <form method="post">
+        ${o.retry.map(one => html`<input type="hidden" name="signer" value="${one.id}">`)}
+        <p>${o.retry.map(one => one.email).join(", ")}</p>
+        <button class="entry-action" name="retryEmail" value="1">Retry for ${inList(o.retry.map(one => one.name))}</button>
+      </form>` : ""}
     <div class="link-box"><input class="copy" readonly value="${o.link}" aria-label="Agreement link" data-copy-text><button type="button" class="quiet small" data-copy-button>Copy</button></div>
-    <p><a href="${o.link}">Open the agreement</a></p>
-    ${o.pending ? html`<p class="hint">An email attempt is in progress. Refresh this page to check delivery.</p>` : o.canRetry ? html`<form method="post"><button name="retryEmail" value="1">Email the link to all signers again</button></form>` : ""}
-    <p class="hint">Anyone with the link can read the document, so pass it only to people who should see it. Only ${signer.name} should sign.</p>
+    <p class="hint">Anyone with the link can read the agreement.</p>
+    <p><a class="send-open" href="${o.link}">Open the agreement</a></p>
   </section>`;
 }
 

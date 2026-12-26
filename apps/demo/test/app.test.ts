@@ -1681,6 +1681,215 @@ test("a first-time visitor opens a prepared agreement, then sends it only to the
   assert.deepEqual(mailer.sent.map((mail) => mail.to), ["visitor@example.com"]);
 });
 
+async function orderedConfirmation(t: Parameters<typeof start>[0], peer = "other@example.test") {
+  const kit = await start(t, { openSend: true });
+  const document = {
+    yesdoc: 1, title: "Rental", date: "2026-12-01", currency: "CAD",
+    from: { name: "Studio", email: "owner@example.test" }, to: { name: "Group" },
+    signers: [
+      { id: "last", name: "Director", email: "last@example.test", order: 5 },
+      { id: "first", name: "Producer", email: "first@example.test" },
+      { id: "peer", name: "Photographer", email: peer, order: 1 },
+    ],
+    cc: [{ name: "Accounts", email: "copies@example.test" }],
+    expiresAt: "2026-12-04T18:00:00Z",
+    parts: [{ kind: "lines", id: "prices", items: [{
+      id: "studio", text: "Rental", qty: 2, unit: "day", unitCents: 42500, features: ["Lights included", "No overtime"],
+    }] }],
+    tax: { label: "GST", bps: 500 },
+  };
+  const response = await fetch(kit.base + "/api/send", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ document }),
+  });
+  assert.equal(response.status, 202);
+  const { statusUrl } = await response.json();
+  const confirm = /\/confirm\/[\w-]{22}/.exec(kit.mailer.sent[0]!.text)![0];
+  const status = () => fetch(statusUrl).then(r => r.json());
+  return { ...kit, confirm, status };
+}
+
+test("the sender sees the signing steps and all copy recipients before an emailed approval", async t => {
+  const { get, post, mailer, confirm, status } = await orderedConfirmation(t);
+  const html = await (await get(confirm)).text();
+  assert.match(html, /Step 1[\s\S]*first@example\.test[\s\S]*other@example\.test[\s\S]*Step 2[\s\S]*last@example\.test/);
+  assert.match(html, /Signed copy[\s\S]*copies@example\.test/);
+  assert.match(html, /owner@example\.test/);
+  assert.match(html, /Expires[\s\S]*2026-12-04T18:00:00Z/);
+  assert.match(html, /2 days × \$425\.00[\s\S]*Lights included[\s\S]*No overtime[\s\S]*\$850\.00/);
+  assert.match(html, /GST[\s\S]*\$42\.50[\s\S]*\$892\.50 CAD/);
+  assert.deepEqual(mailer.sent.map(m => m.to), ["owner@example.test"]);
+  for (const part of [mailer.sent[0]!.text, mailer.sent[0]!.html!]) {
+    assert.match(part, /1 signed copy recipient/);
+    assert.match(part, /Producer and Photographer.*then Director/);
+  }
+  assert.equal((await post(confirm, {})).status, 303);
+  assert.deepEqual(mailer.sent.map(m => m.to), ["owner@example.test", "first@example.test", "other@example.test"]);
+  const receipt = await (await get(confirm)).text();
+  assert.match(receipt, /We emailed the agreement link to Producer and Photographer\./);
+  assert.match(receipt, /Director.*turn/);
+  assert.doesNotMatch(JSON.stringify(await status()), /@example\.test/);
+  const { data } = await status();
+  assert.doesNotMatch(JSON.stringify(await (await fetch(data)).json()), /copies@example\.test/);
+});
+
+test("retrying a partially delivered confirmation reaches only the missing invitation once", async t => {
+  const { get, post, mailer, confirm, status } = await orderedConfirmation(t);
+  const send = mailer.send;
+  mailer.send = async mail => {
+    if (mail.to === "other@example.test") throw new Error("First attempt unavailable");
+    return send(mail);
+  };
+  await post(confirm, {});
+  mailer.send = send;
+  assert.equal((await status()).mailed, false);
+  const before = await (await get(confirm)).text();
+  assert.match(before, /name="signer" value="peer"/);
+  assert.equal((await post(confirm, { retryEmail: "1", signer: "first" })).status, 409);
+  assert.equal((await post(confirm, { retryEmail: "1" })).status, 409);
+  const retry = () => post(confirm, { retryEmail: "1", signer: "peer" });
+  await Promise.all([retry(), retry()]);
+  assert.deepEqual(mailer.sent.map(m => m.to), ["owner@example.test", "first@example.test", "other@example.test"]);
+  assert.match(before, /Retry.*Photographer/);
+  assert.doesNotMatch(before, /Email the link to all signers/);
+  assert.equal((await status()).mailed, true);
+  assert.doesNotMatch(await (await get(confirm)).text(), /retryEmail/);
+});
+
+test("an original email approval and the business page share the same delivery retry", async t => {
+  const { mailer, post, confirm, status, signIn, appOptions, get } = await orderedConfirmation(t);
+  await signIn();
+  const send = mailer.send;
+  mailer.send = async mail => {
+    if (mail.to === "other@example.test") throw new Error("First attempt unavailable");
+    return send(mail);
+  };
+  await post(confirm, {});
+  mailer.send = send;
+  const id = new URL((await status()).page).pathname.split("/").at(-1)!;
+  // Hold both calls immediately before the reservation.
+  const docs = appOptions.docs!;
+  const reserve = docs.reserveReminder;
+  let arrived = 0;
+  const both = Promise.withResolvers<void>();
+  const release = setTimeout(() => both.resolve(), 5000);
+  t.after(() => clearTimeout(release));
+  docs.reserveReminder = async (...args) => {
+    if (++arrived === 2) both.resolve();
+    await both.promise;
+    return reserve(...args);
+  };
+  const replies = await Promise.all([
+    post(`/business/d/${id}/send`, { retry: "1", signer: "peer" }, "business"),
+    post(confirm, { retryEmail: "1", signer: "peer" }),
+  ]);
+  assert.deepEqual(replies.map(r => r.status), [303, 303]);
+  assert.equal(arrived, 2);
+  assert.deepEqual(mailer.sent.map(m => m.to), ["owner@example.test", "first@example.test", "other@example.test"]);
+  assert.deepEqual((await docs.delivery(id))!.failed, []);
+  assert.doesNotMatch(await (await get(confirm)).text(), /retryEmail/);
+});
+
+test("a lost mail provider reply reuses the original invitation key on retry", async t => {
+  const { post, mailer, confirm, status } = await orderedConfirmation(t);
+  const send = mailer.send;
+  const accepted = new Map<string, typeof mailer.sent[number]>();
+  let repeated = 0;
+  mailer.send = async mail => {
+    const key = mail.idempotencyKey!;
+    assert.ok(key);
+    const original = accepted.get(key);
+    if (original) {
+      assert.deepEqual(mail, original);
+      repeated++;
+      return;
+    }
+    await send(mail);
+    accepted.set(key, mail);
+    if (mail.to === "other@example.test") throw new Error("Lost provider response");
+  };
+  await post(confirm, {});
+  assert.equal((await status()).mailed, false);
+  await post(confirm, { retryEmail: "1", signer: "peer" });
+  assert.deepEqual(mailer.sent.map(m => m.to), ["owner@example.test", "first@example.test", "other@example.test"]);
+  assert.equal(repeated, 1);
+  assert.equal((await status()).mailed, true);
+});
+
+test("an interrupted email approval after provider acceptance does not send twice", async t => {
+  const { get, post, mailer, confirm, appOptions, clock } = await orderedConfirmation(t);
+  const sends = appOptions.openSend!.sends;
+  sends.recordMail = async () => { throw new Error("Stopped after the delivery record"); };
+  assert.equal((await post(confirm, {})).status, 500);
+  assert.deepEqual(mailer.sent.map(m => m.to), ["owner@example.test", "first@example.test", "other@example.test"]);
+  const keys = mailer.sent.slice(1).map(m => m.idempotencyKey);
+  assert.ok(keys.every(Boolean));
+  assert.notEqual(keys[0], keys[1]);
+  clock.t += 5 * 60_000;
+  assert.doesNotMatch(await (await get(confirm)).text(), /retryEmail/);
+  const docs = appOptions.docs!;
+  docs.delivery = async () => { throw new Error("Delivery record offline"); };
+  const receipt = await get(confirm);
+  assert.equal(receipt.status, 200);
+  assert.doesNotMatch(await receipt.text(), /retryEmail/);
+  assert.equal((await post(confirm, { retryEmail: "1" })).status, 303);
+  assert.equal(mailer.sent.length, 3);
+});
+
+test("phone approval keeps long recipient addresses and the send control visible", async t => {
+  let chromium;
+  try {
+    const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
+    ({ chromium } = found.default ?? found);
+  } catch {
+    return t.skip("no browser here");
+  }
+  const peer = "studio.production.approvals.and.accounting@agreements.example.test";
+  const { base, confirm, mailer } = await orderedConfirmation(t, peer);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 306, height: 680 }, isMobile: true, hasTouch: true });
+  page.setDefaultTimeout(5000);
+  await page.goto(base + confirm);
+  const fits = async () => {
+    await page.evaluate(() => document.fonts.ready);
+    assert.ok(await page.evaluate(() => innerWidth === 306 && document.documentElement.scrollWidth <= innerWidth));
+  };
+  await fits();
+  assert.equal(await page.getByText(peer, { exact: true }).isVisible(), true);
+  const send = mailer.send;
+  mailer.send = async mail => {
+    if (mail.to === peer) throw new Error("Temporary outage");
+    return send(mail);
+  };
+  await page.getByRole("button", { name: "Send it" }).tap();
+  const missing = page.getByRole("button", { name: /Retry.*Photographer/ });
+  await missing.waitFor();
+  await fits();
+  mailer.send = send;
+  await missing.tap();
+  await page.getByText(/We emailed the agreement/).waitFor();
+  await fits();
+  assert.deepEqual(mailer.sent.map(m => m.to), ["owner@example.test", "first@example.test", peer]);
+});
+
+test("an original invitation can never retry into a later signing step", async t => {
+  const { get, post, mailer, confirm, status, service, lastCode } = await orderedConfirmation(t);
+  const send = mailer.send;
+  mailer.send = async () => { throw new Error("Invitation unavailable"); };
+  await post(confirm, {});
+  mailer.send = send;
+  const id = new URL((await status()).page).pathname.split("/").at(-1)!;
+  const { n } = await service.freeze(id, 1, {});
+  for (const [signer, typedName] of [["first", "Producer"], ["peer", "Photographer"]] as const) {
+    const { challengeId } = await service.requestCode(id, n, signer);
+    await service.sign(id, { challengeId, code: lastCode(), typedName, mark: JSON.parse(mark), agree: true });
+  }
+  assert.doesNotMatch(await (await get(confirm)).text(), /retryEmail/);
+  const before = mailer.sent.length;
+  await post(confirm, { retryEmail: "1", signer: "last" });
+  assert.equal(mailer.sent.length, before);
+});
+
 test("confirmation resumes after a filing failure and two host instances mail one agreement", async (t) => {
   const { store, mailer, appOptions, clock } = await start(t);
   const docs = sqliteDocIndex(store.db);

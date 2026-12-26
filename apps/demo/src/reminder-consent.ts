@@ -17,7 +17,7 @@ export function reminderAudience(id: string, doc: Pick<Doc, "from" | "signers">)
 
 /** The signing turn can change without a new revision. One signer on
  * one revision is the only unambiguous confirmation from an older client. */
-export function sameReminderTargets(doc: Doc, targets: Doc["signers"], approved: unknown): boolean {
+export function sameReminderTargets(doc: Pick<Doc, "signers">, targets: Doc["signers"], approved: unknown): boolean {
   if (approved === undefined) return doc.signers.length === 1;
   return Array.isArray(approved) && approved.length === targets.length && targets.every(s => approved.includes(s.id));
 }

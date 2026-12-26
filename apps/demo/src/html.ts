@@ -159,7 +159,7 @@ export function staticUrl(src: string): string {
 export function page(options: PageOptions): string {
   if (options.brand && options.side === "signer") options = { ...options, body: sheeted(options.body) };
   const onCheck = options.path === "/check";
-  const entry = options.connecting || onCheck || options.path === "/try" || options.path === "/business/signin" || options.path?.startsWith("/business/signin/");
+  const entry = options.connecting || onCheck || options.path === "/try" || options.path?.startsWith("/confirm/") || options.path === "/business/signin" || options.path?.startsWith("/business/signin/");
   const business = options.side === "business" && !options.bare;
   const reader = options.side === "signer" && !options.brand && !options.bare;
   const app = business && !entry;

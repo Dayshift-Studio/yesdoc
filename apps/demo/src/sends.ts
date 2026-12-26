@@ -18,7 +18,7 @@ export type WaitingSend = {
   expiresAt: string;
   /** Set once the sender confirmed and the document exists. */
   docId?: string;
-  /** True once the mailer accepted every signer's link. Older sends have no delivery record. */
+  /** True once the mailer accepted the first signing group's invitations. Older sends have no delivery record. */
   mailed?: boolean;
   /** An active mail attempt may finish until this time. */
   mailUntil?: string;

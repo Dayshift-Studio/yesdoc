@@ -105,6 +105,39 @@ body.reader, body.biz .preview, body.biz .item.left-off { --faint: #686c77; }
 .entry-preview { margin: .25rem 0 1.35rem; padding-bottom: .55rem; border-bottom: 1px solid var(--line); }
 .entry-preview summary { color: var(--ink); font-weight: 600; padding: .5rem 0; cursor: pointer; }
 .entry-panel .hint:last-child { margin: 1rem 0 0; text-align: center; }
+/* An email confirmation can be opened on a phone with long addresses. */
+.entry main:has(.send-review) { margin-top: clamp(1rem, 3vh, 2rem); }
+.send-review { font-size: 1rem; overflow-wrap: anywhere; }
+.send-review .eyebrow { margin: 0 0 .45rem; color: var(--soft); font-weight: 550; font-size: .94rem; }
+.send-review h1 { font: 740 clamp(1.9rem, 5vw, 2.55rem)/1.1 var(--wordmark); letter-spacing: -.045em; }
+.send-review h2 { margin: 1.1rem 0 .35rem; font-size: 1.07rem; }
+.send-review dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: .85rem 1rem; margin: 1.25rem 0; }
+.send-review dl.send-people { padding: 1.2rem 0; border-block: 1px solid var(--line); }
+.send-review dt { color: var(--soft); }
+.send-review dd { margin: 0; }
+.send-review dd span { display: block; font-size: .94rem; color: var(--soft); }
+.send-review dd div + div { margin-top: .7rem; }
+.send-review .entry-preview { margin: 0 0 1rem; }
+.send-review .entry-preview summary { font-size: 1.1rem; }
+.send-review .entry-preview ul:not(.entry-lines) { padding-left: 1.25rem; margin-top: .25rem; }
+.send-review dl.send-prices { grid-template-columns: 1fr auto; gap: .2rem 1rem; font-variant-numeric: tabular-nums; }
+.send-prices dd { text-align: right; }
+.send-review .send-prices :is(dt,dd):nth-last-child(-n+2) { font-size: 1.1rem; font-weight: 670; color: var(--ink); }
+.send-review .link-box { display: flex; gap: .5rem; margin: 1.5rem 0 .5rem; }
+.send-review .link-box input { font-size: 1rem; flex: 1; min-width: 0; }
+.send-review .link-box button { min-height: 44px; }
+.send-review .send-open { display: inline-flex; align-items: center; min-height: 44px; }
+.entry-lines { list-style: none; padding: 0; font-variant-numeric: tabular-nums; margin: 0; }
+.entry-lines > li { display: flex; gap: .25rem 1rem; flex-wrap: wrap; justify-content: space-between; padding: .45rem 0; }
+.entry-lines > li > div { flex: 1 1 55%; }
+.entry-lines li strong { margin-left: auto; font-weight: 600; }
+.entry-lines small { display: block; margin-top: .1rem; }
+@media (max-width: 480px) {
+  .send-review dl.send-people { grid-template-columns: minmax(0, 1fr); gap: .1rem; }
+  .send-review dt { font-size: .9rem; }
+  .send-review .send-people dd + dt { margin-top: .7rem; }
+  .send-review .send-prices :is(dt,dd):nth-last-child(-n+2) { font-size: 1rem; }
+}
 .entry .field { gap: .4rem; margin-bottom: 1.2rem; }
 .entry .field > span { font: 640 1rem/1.3 var(--sans); color: var(--ink); }
 .entry .field :is(input:not([type=file]), textarea) { width: 100%; min-height: 3.375rem; padding: .7rem 1rem; border: 1px solid #bcbdb4; border-radius: 12px; background: #fff; font: 450 1.0625rem/1.45 var(--sans); }
