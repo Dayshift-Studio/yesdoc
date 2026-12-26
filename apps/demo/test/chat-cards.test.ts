@@ -88,16 +88,29 @@ async function draw(t: TestContext, { rpc, call }: Awaited<ReturnType<typeof set
     const w = window as any, frame = document.querySelector("iframe")!;
     const post = (data: object) => frame.contentWindow!.postMessage({ jsonrpc: "2.0", ...data }, "*");
     w.heights = [];
-    w.deliver = (data = result) => post({ method: "ui/notifications/tool-result", params: data });
+    // A posted message is async. Resolve only after the card has consumed it.
+    const deliver = (message: any) => new Promise<void>(resolve => {
+      const received = ({ data }: MessageEvent) => {
+        if (data.id !== message.id || data.method !== message.method) return;
+        frame.contentWindow!.removeEventListener("message", received);
+        resolve();
+      };
+      frame.contentWindow!.addEventListener("message", received);
+      post(message);
+    });
+    w.deliver = (data = result) => deliver({ method: "ui/notifications/tool-result", params: data });
     window.addEventListener("message", async ({ data: m }) => {
       if (m.method === "ui/initialize") post({ id: m.id, result: { hostContext: { displayMode: "inline", availableDisplayModes: ["inline", "fullscreen"] }, hostCapabilities: { message: { text: {} }, updateModelContext: { text: {} } } } });
       else if (m.method === "ui/notifications/initialized") w.deliver();
       else if (m.method === "ui/notifications/size-changed") w.heights.push(m.params.height);
-      else if (m.method === "tools/call") post({ id: m.id, result: await w.tool(m.params.name, m.params.arguments) });
+      else if (m.method === "tools/call") {
+        await deliver({ id: m.id, result: await w.tool(m.params.name, m.params.arguments) });
+        w.lastReply = m.params.name;
+      }
       else if (m.method === "ui/request-display-mode") {
         w.mode = m.params.mode;
         post({ id: m.id, result: { mode: m.params.mode } });
-      } else if (m.id) { await w.said(m.method, m.params); post({ id: m.id, result: {} }); }
+      } else if (m.id) { await w.said(m.method, m.params); w.lastAction = m.method; post({ id: m.id, result: {} }); }
     });
     frame.srcdoc = html;
   }, { html, result });
@@ -234,6 +247,79 @@ test("a hosted agreement reports its first complete layout, including the signin
   await c.page.waitForFunction(() => (window as any).heights.length > 0);
   const full = await c.app.locator("body").evaluate((el: HTMLElement) => Math.ceil(el.getBoundingClientRect().height));
   assert.deepEqual(await c.page.evaluate(() => (window as any).heights), [full]);
+});
+
+async function reviewWithChoice(t: TestContext) {
+  const kit = await setup(t, "page");
+  const proposal = await kit.call("propose_document", { document: {
+    yesdoc: 1, title: "Original shoot", date: "2026-12-13", from: { name: "Studio" }, to: { name: "Sam" }, currency: "CAD",
+    signers: [{ id: "sam", name: "Sam", email: "sam@example.test" }],
+    parts: [{ kind: "lines", id: "work", items: [
+      { id: "day", text: "Photography", qty: 1, unitCents: 420000 },
+      { id: "album", text: "Album", qty: 1, unitCents: 75000, kind: "optional" },
+    ] }],
+  } });
+  const sent = await kit.call("send_document", { proposalId: proposal.structuredContent.proposalId, to: ["sam@example.test"], totalCents: 420000 });
+  const data = await kit.call("read_agreement", { link: "/d/" + sent.structuredContent.documentId });
+  const card = await draw(t, kit, "read_agreement", data);
+  if (!card) return;
+  await card.page.route("**/mcp/reader", (route: any) => route.abort());
+  const album = card.app.locator('input[name="on.album"]');
+  await album.waitFor();
+  return { ...card, kit, album, data };
+}
+
+test("hosted review recovers from a failed price refresh before handing off to sign", async t => {
+  const c = await reviewWithChoice(t);
+  if (!c) return;
+  c.host.override = () => ({ isError: true, content: [{ type: "text", text: "Couldn’t update the total." }] });
+  await c.album.check();
+  await c.app.locator("#root:not(.busy)").waitFor();
+  assert.equal(await c.app.getByRole("alert").count(), 1);
+  assert.equal(await c.album.isChecked(), false);
+  assert.equal(await c.button("Continue to sign").isEnabled(), true);
+  c.host.override = undefined;
+  await c.album.check();
+  await c.app.getByText("$4,950.00", { exact: true }).first().waitFor();
+  assert.equal(await c.app.getByRole("alert").count(), 0);
+  await c.button("Continue to sign").click();
+  await c.page.waitForFunction(() => (window as any).lastAction === "ui/open-link");
+  assert.equal(new URL(c.said.find(([m]) => m === "ui/open-link")[1].url).searchParams.get("on.album"), "1");
+});
+
+test("a replay of the hosted review never resets a choice or an open change draft", async t => {
+  const c = await reviewWithChoice(t);
+  if (!c) return;
+  await c.album.check();
+  await c.app.getByText("$4,950.00", { exact: true }).first().waitFor();
+  await c.button("Suggest a change").click();
+  const field = c.app.locator("textarea");
+  await field.fill("Can we move the session?");
+  await c.page.evaluate(() => (window as any).deliver());
+  assert.equal(await c.album.isChecked(), true);
+  assert.equal(await field.inputValue(), "Can we move the session?");
+  assert.ok(await field.evaluate((el: HTMLElement) => document.activeElement === el));
+  assert.deepEqual(c.calls, ["try_answers"]);
+});
+
+test("a slow price refresh cannot replace another agreement delivered in the same frame", async t => {
+  const c = await reviewWithChoice(t);
+  if (!c) return;
+  const { documentId } = (await c.kit.send("Second shoot")).structuredContent;
+  const second = await c.kit.call("read_agreement", { link: "/d/" + documentId });
+  let resume!: () => void;
+  const gate = new Promise<void>(resolve => { resume = resolve; });
+  c.host.override = async (name, args) => { const response = await c.kit.call(name, args); await gate; return response; };
+  try {
+    await c.album.check();
+    await c.app.locator("#root.busy").waitFor();
+    await c.page.evaluate((v: unknown) => (window as any).deliver(v), second);
+    await c.app.getByText("Second shoot").first().waitFor();
+    assert.equal(await c.button("Continue to sign").isEnabled(), true);
+  } finally { resume(); }
+  await c.page.waitForFunction(() => (window as any).lastReply === "try_answers");
+  assert.equal(await c.app.getByText("Second shoot").count(), 1);
+  assert.equal(await c.album.count(), 0);
 });
 
 test("the reader and the sender both keep their layout until their change is confirmed", async t => {

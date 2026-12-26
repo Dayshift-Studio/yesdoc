@@ -42,9 +42,8 @@ export const SENDER_SCRIPT = String.raw`
     if (data.eventAsk && (!open || !open.some(function (a) { return a.ask === data.eventAsk; }))) {
       stopRequest();
       senderSession = { key: null };
+      stopReader();
       view = null;
-      signing = null;
-      pass = null;
       root.className = "recipient sender-card";
       root.replaceChildren(letter({from:data.document.to.name,title:"Request closed"},"Closed",false,null,data.document.title));
       size();
@@ -54,9 +53,8 @@ export const SENDER_SCRIPT = String.raw`
     var key = data.documentId + ":" + bundle.head + ":" + (data.eventAsk || "");
     if (senderSession && senderSession.key === key) return true;
     stopRequest();
+    stopReader();
     view = null;
-    signing = null;
-    pass = null;
     var session = senderSession = {key:key};
     var ask = open.find(function (a) { return a.ask === data.eventAsk; }) || open[open.length-1];
     var busy = false, message = "", select, head, panel, actions, status;

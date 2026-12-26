@@ -463,7 +463,8 @@ const SCRIPT = `
   var pending = {};
   var nextId = 1;
   var view = null;
-  var asking = 0;
+  var asking = 0, readerSession = 0;
+  var lastDelivery = "";
   var pendingAnswers = null;
   // Only valid quantities reach the server. Keep unfinished corrections local
   // when a different answer redraws the same version.
@@ -506,20 +507,41 @@ const SCRIPT = `
     });
   }
   function callTool(name, args) {
+    var session = readerSession;
     var straight = direct !== false && view && !view.sender && typeof fetch === "function" && /^https?:\\/\\//.test(view.link);
-    function serverTool() { return serverRequest("tools/call", { name: name, arguments: args }); }
-    function hostTool() { direct = false; return viaHost(name, args); }
+    function serverTool() {
+      if (readerSession !== session) return {};
+      return serverRequest("tools/call", { name: name, arguments: args });
+    }
+    function hostTool() {
+      if (readerSession !== session) return {};
+      direct = false;
+      return viaHost(name, args);
+    }
     var call;
     if (!straight) call = viaHost(name, args);
     else if (direct === true) call = serverTool();
-    else if (name === "try_answers") call = serverTool().then(function (result) { direct = true; return result; }, hostTool);
+    else if (name === "try_answers") call = serverTool().then(function (result) { if (readerSession === session) direct = true; return result; }, hostTool);
     // On the first write, test the connection with a ping. Losing the reply
     // to a signature or code request must never send it a second time.
-    else call = serverRequest("ping", {}).then(function () { direct = true; return serverTool(); }, hostTool);
+    else call = serverRequest("ping", {}).then(function () { if (readerSession === session) direct = true; return serverTool(); }, hostTool);
     return call.then(function (result) {
-      keep(result && result._meta);
+      if (session === readerSession) keep(result && result._meta);
       return result || {};
     });
+  }
+  // A price reply belongs to the view that requested it, including when
+  // the host reuses this frame for another agreement or a request card.
+  function stopReader() {
+    readerSession++;
+    asking++;
+    pendingAnswers = null;
+    sending(false);
+    direct = null;
+    pass = null;
+    signing = null;
+    thanks = "";
+    lastDelivery = "";
   }
   function keep(meta) {
     if (meta && typeof meta["yesdoc/pass"] === "string") pass = meta["yesdoc/pass"];
@@ -800,17 +822,28 @@ const SCRIPT = `
     holdActions();
     callTool("try_answers", { link: view.link, answers: answers, perspective: view.sender ? undefined : "reader" }).then(function (result) {
       if (mine !== asking) return;
-      pendingAnswers = null;
-      root.classList.remove("busy");
       var data = result && result.structuredContent;
-      if (data && data.view) draw(data.view);
-      else fail(result && result.isError ? wordsOf(result) : "That answer did not go through. Try again, or open the page.");
-    }, function (problem) {
-      if (mine !== asking) return;
+      if (result.isError || !data || !data.view) return failed(result.isError ? wordsOf(result) : "");
       pendingAnswers = null;
       root.classList.remove("busy");
-      fail(((problem && problem.message) || "That answer did not go through.") + " Try again, or open the page.");
-    });
+      draw(data.view);
+    }, failed);
+    // Hosted builds omit all signing code. Recovering a preview must work
+    // independently of signing, with the choices and handoff in sync.
+    function failed(problem) {
+      if (mine !== asking) return;
+      root.classList.remove("busy");
+      // The field's change/blur handler will submit both edits together.
+      if (document.activeElement && document.activeElement.dataset.editing) return;
+      pendingAnswers = null;
+      draw(view);
+      var detail = typeof problem === "string" ? problem : problem && problem.message;
+      var issue = el("p", "problems", detail ? detail + " Try again, or open the page." : "Couldn’t update the agreement. Previous choices restored. Try again.");
+      issue.setAttribute("role", "alert");
+      root.insertBefore(issue, root.querySelector(".foot"));
+      floatNotes();
+      size();
+    }
   }
   function lines(part) {
     var box = el("div");
@@ -1007,8 +1040,8 @@ const SCRIPT = `
     view.parts.forEach(function (part) { if (part.kind === "ack" && !part.hidden && acks[part.id]) answers.ack[part.id] = true; });
     sending(true);
     callTool("card_start_signing", { link: view.link, pass: pass, rev: view.sign.rev, answers: answers }).then(function (result) {
-      sending(false);
       if (view !== reading) return;
+      sending(false);
       var data = result.structuredContent;
       if (result.isError || !data || !data.signing) {
         if (data && data.code === "review_frozen" && data.view) {
@@ -1026,7 +1059,7 @@ const SCRIPT = `
       if (signing.signers.length === 1) signing.signer = signing.signers[0].id;
       draw(data.signing.view || view);
       if (data.signing.fill) fillSigning(signing, data.signing.fill);
-    }, function () { sending(false); fail("That did not work. Try again, or open the page."); });
+    }, function () { if (view !== reading) return; sending(false); fail("That did not work. Try again, or open the page."); });
   }
   // The front page's sample only: the card types the name, draws a signature
   // and asks for the code by itself, so the viewer just watches and presses Sign.
@@ -1090,8 +1123,8 @@ const SCRIPT = `
     var which = signing;
     sending(true);
     callTool("card_send_code", { link: view.link, pass: pass, n: signing.n, signer: signing.signer || undefined }).then(function (result) {
-      sending(false);
       if (signing !== which) return;
+      sending(false);
       var data = result.structuredContent;
       if (result.isError || !data || !data.challenge) { if (!refreshSigning(result)) fail(wordsOf(result)); return; }
       signing.challenge = data.challenge;
@@ -1101,7 +1134,7 @@ const SCRIPT = `
       signing.error = "";
       draw(view);
       if (signing.demoCode) fillDemoCode(signing, String(signing.demoCode));
-    }, function () { sending(false); fail("The code could not be sent. Try again."); });
+    }, function () { if (signing !== which) return; sending(false); fail("The code could not be sent. Try again."); });
   }
   // In demo mode nothing is emailed, so the card types the code in itself, a
   // moment later, the way a phone fills a code from a text.
@@ -1141,8 +1174,8 @@ const SCRIPT = `
     var which = signing;
     sending(true);
     callTool("card_sign", { link: view.link, pass: pass, challenge: signing.challenge, code: signing.code, name: signing.name, mark: signing.strokes, agree: true, confirmName: Boolean(signing.confirmName) }).then(function (result) {
-      sending(false);
       if (signing !== which) return;
+      sending(false);
       var data = result.structuredContent;
       if (result.isError || !data || !data.signed) {
         if (data && data.code === "name_mismatch") signing.confirmName = false;
@@ -1162,7 +1195,7 @@ const SCRIPT = `
       if (!window.openai) request("ui/update-model-context", { content: [{ type: "text", text: "Your person signed this agreement themselves, in the card." }] });
       if (data.view) draw(data.view);
       thanks = "";
-    }, function () { sending(false); fail("The signature could not be confirmed. Open your agreement page to check its status."); });
+    }, function () { if (signing !== which) return; sending(false); fail("The signature could not be confirmed. Open your agreement page to check its status."); });
   }
   /* end of signing in the card */
   /** The signature as it lands on the signed agreement. */
@@ -1715,17 +1748,25 @@ const SCRIPT = `
     if (senderCard(data)) return;
     if (data && data.request) return showRequest(data.request);
     if (activeRequest) return;
-    // A host may deliver a new preview while a signature is being drawn.
-    // Keep the frozen version pinned, or discard its credentials on a switch.
-    if (signing && data && data.view) {
-      if (!data.view.closed && data.view.link === view.link && data.view.sign && data.view.sign.rev === view.sign.rev) return;
-      signing = null;
-      acks = {};
+    var next = data && data.view;
+    if (!next || !Array.isArray(next.parts)) return;
+    var same = view && next.link === view.link && next.sender === view.sender;
+    if (same && next.review && view.review && next.review.revision < view.review.revision) return;
+    // A host may deliver the original tool result on resize or focus, long
+    // after a choice changed the total. Compare it with the last delivery,
+    // not just the current preview. A late pass can enable the current view.
+    var incoming = JSON.stringify(next);
+    if (same && (incoming === lastDelivery || incoming === JSON.stringify(view))) {
+      var had = pass;
+      keep(params._meta);
+      if (!had && here() && !pendingAnswers) draw(view);
+      return;
     }
-    keep(params && params._meta);
-    // Preserve the reader’s scroll and disclosure state on duplicate host deliveries.
-    if (view && view.receipt && data && data.view && JSON.stringify(view) === JSON.stringify(data.view)) return;
-    if (data && data.view) draw(data.view);
+    if (signing && same && !next.closed && next.sign && next.sign.rev === view.sign.rev) return;
+    stopReader();
+    lastDelivery = incoming;
+    keep(params._meta);
+    draw(next);
   }
   var last = "";
   var ready = false;
@@ -1777,27 +1818,15 @@ const SCRIPT = `
     }
   });
   if (typeof ResizeObserver === "function") new ResizeObserver(size).observe(document.body);
-  var given = window.openai && window.openai.toolOutput;
-  keep(window.openai && window.openai.toolResponseMetadata);
-  if (given && !senderCard(given)) {
-    if (given.request) showRequest(given.request);
-    else if (given.view) draw(given.view);
-    else if (given.code || given.ok === false) unavailable();
+  function nativeResult() {
+    var host = window.openai;
+    if (!host) return;
+    if (host.displayMode) display(host.displayMode);
+    var now = host.toolOutput;
+    if (now) result({ structuredContent: now, _meta: host.toolResponseMetadata, isError: now.code || now.ok === false });
   }
-  if (window.openai && window.openai.displayMode) display(window.openai.displayMode);
-  window.addEventListener("openai:set_globals", function () {
-    if (window.openai && window.openai.displayMode) display(window.openai.displayMode);
-    var now = window.openai && window.openai.toolOutput;
-    var had = pass;
-    keep(window.openai && window.openai.toolResponseMetadata);
-    if (senderCard(now)) return;
-    if (now && now.request) return showRequest(now.request);
-    if (activeRequest) return;
-    if (now && now.view && (!view || (!had && pass))) draw(now.view);
-    else if (now && now.view && view && view.receipt && now.view.receipt && view.link === now.view.link &&
-      view.pdfUrl === now.view.pdfUrl && JSON.stringify(view) !== JSON.stringify(now.view)) draw(now.view);
-    else if (now && (now.code || now.ok === false)) unavailable();
-  });
+  nativeResult();
+  window.addEventListener("openai:set_globals", nativeResult);
   request("ui/initialize", { appInfo: { name: "YesDoc agreement", version: "0.1.0" }, appCapabilities: ${CARD_CAPABILITIES}, protocolVersion: "2026-01-26" }).then(function (reply) {
     if (reply.result) context(reply.result.hostContext);
     post({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} });

@@ -36,9 +36,8 @@ export const REQUEST_SCRIPT = String.raw`
     if (!send || !send.requestId || !send.link || !send.text) return unavailable();
     if (reviewedRequest === send.requestId || (activeRequest && activeRequest.key === send.requestId)) return;
     stopRequest();
+    stopReader();
     view = null;
-    signing = null;
-    pass = null;
     var state = { key:send.requestId, stop:stop };
     activeRequest = state;
     var timer, observer, visible = false, checks = 0, busy = false, done = false;
