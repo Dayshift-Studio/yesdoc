@@ -195,7 +195,8 @@ export class ConvexStore implements Store {
     throw new Error(`Line ${line.seq} of ${line.docId} should be ${said.wantSeq}`);
   }
 
-  async readLog(docId: string) {
+  async readLog(docId: string, options?: { fresh?: boolean }) {
+    if (options?.fresh) this.forget(docId);
     return (await this.once(`log:${docId}`, () => this.ask<StoredLine[]>("readLog", { docId }))).map(toLine);
   }
 

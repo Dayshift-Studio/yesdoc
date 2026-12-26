@@ -1263,7 +1263,7 @@ export function createApp(options: AppOptions) {
         const message = await letter(draft.brand, from, write);
         // An earlier provider call may have taken long enough for the
         // business to replace a signer, or for the signer to finish.
-        const latest = await service.state(docId);
+        const latest = await service.state(docId, { fresh: true });
         if (!current(latest)) break;
         if (!ready(latest).some(one => one.id === signer.id)) continue;
         attempted.push(signer.id);

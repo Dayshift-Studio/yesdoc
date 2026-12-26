@@ -158,6 +158,14 @@ test("one request reads a log from Convex once, a write drops it, and stored byt
     const second = await appendLog(store, "d1", { kind: "frozen", data: { n: 1, fingerprint: sha("v1") }, at });
     assert.deepEqual(await store.readLog("d1"), [first, second]);
   });
+  // A recipient can change in a different request while the first email is on its way.
+  await oneRequest(async () => {
+    const before = await store.readLog("d1");
+    const changed = await oneRequest(() => appendLog(store, "d1", { kind: "revised", at }));
+    assert.deepEqual(await store.readLog("d1"), before);
+    assert.deepEqual(await store.readLog("d1", { fresh: true }), [...before, changed]);
+    assert.deepEqual(await store.logHead("d1"), changed);
+  });
   // Outside a request, every read goes to Convex.
   asked.length = 0;
   await store.readLog("d1");
