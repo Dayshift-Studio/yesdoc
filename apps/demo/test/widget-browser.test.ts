@@ -611,6 +611,70 @@ test("long PDF in chat keeps the original clean, brands the right sender and det
   assert.equal(mailer.sent.length, 0);
 });
 
+test("a blocked PDF still needs the missing page before review can resume in chat", async t => {
+  const w = await widget(t, false, false, true);
+  if (!w) return;
+  const { app, button, call, deliver, mailer, page, fits } = w;
+  const proposal = await call("propose_document", listingArgs);
+  let blocked = true;
+  await page.route(proposal.structuredContent.preview.form.pdfUrl, (route: any) => blocked ? route.abort() : route.continue());
+  await deliver(proposal);
+  await app.getByText("PDF unavailable").waitFor();
+  await button("Review draft").click();
+  await button("Review in YesDoc").waitFor();
+  assert.equal(await button("Send for signature").count(), 0);
+
+  // Page two loads, but page one was never visible. Keep approval off.
+  await button("View PDF").click();
+  await button("Retry page").waitFor();
+  blocked = false;
+  await button("Next page").click();
+  await app.locator(".viewer canvas").waitFor();
+  await button("Done").click();
+  assert.equal(await button("Send for signature").count(), 0);
+
+  // Now page one really did load. Return to review, with a fresh crop.
+  await button("View PDF").click();
+  await app.locator(".viewer canvas").waitFor();
+  await button("Close PDF").click();
+  assert.equal(await button("Send for signature").count(), 1);
+  await app.locator(".crop canvas").waitFor();
+  assert.equal(await button("Send for signature").isEnabled(), true);
+  await fits();
+  assert.equal(mailer.sent.length, 0);
+});
+
+test("recovering after the PDF field editor was offline retains entries in the viewer and the review", async t => {
+  const w = await widget(t, false, false, true);
+  if (!w) return;
+  const { app, button, call, deliver, mailer, page } = w;
+  const proposal = await call("propose_document", listingArgs);
+  let offline = true;
+  await page.route(proposal.structuredContent.preview.form.pdfUrl, (route: any) => offline ? route.abort() : route.continue());
+  await deliver(proposal);
+  await app.getByText("PDF unavailable").waitFor();
+  await button(/3 signing fields/).click();
+  await app.locator(".editor .sheet.unavailable").nth(1).waitFor();
+  // A failed image must not destroy the PDF entries used by the other views.
+  assert.equal(await app.locator(".editor .entries text").count(), 1);
+  offline = false;
+  await button("Retry page 2").click();
+  await app.locator(".editor .sheet canvas").waitFor();
+  await button("Retry page 1").click();
+  await app.locator(".editor .sheet canvas").nth(1).waitFor();
+  await button("Back to draft").click();
+  await button("View PDF").click();
+  await button("Signature").click();
+  await app.locator(".viewer canvas").waitFor();
+  assert.equal(await app.locator(".viewer .entries text").textContent(), "40 Sample Avenue");
+  await button("Done").click();
+  await button("Review draft").click();
+  await app.locator(".crop canvas").waitFor();
+  assert.equal(await app.locator(".crop .entries text").textContent(), "40 Sample Avenue");
+  assert.equal(await button("Send for signature").isEnabled(), true);
+  assert.equal(mailer.sent.length, 0);
+});
+
 test("a direct upload stays compact through blocked PDF requests, retry and replay of an older chat", async t => {
   const w = await widget(t, true, false, true);
   if (!w) return;

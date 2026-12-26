@@ -177,7 +177,7 @@ export const FORM_CARD_SCRIPT = String.raw`
     var look = info.look;
     var pass = meta && meta["yesdoc/formPass"];
     var folded = false, mode = "draft", previous = "draft", pageIndex = 0, zoom = 1;
-    var busy = false, sent = null, failed = false, uncertain = false, unavailable = false;
+    var busy = false, sent = null, uncertain = false, unavailable = false;
     var paths = {
       down:"m5 9 7 7 7-7", up:"m5 15 7-7 7 7", prev:"m15 6-6 6 6 6", next:"m9 6 6 6-6 6",
       expand:"M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5", arrow:"M4 12h15m-6-6 6 6-6 6",
@@ -226,7 +226,7 @@ export const FORM_CARD_SCRIPT = String.raw`
     function change(next) { mode = next; paint(); }
     function goBack() {
       if (state.saving) return;
-      if (state.dirty) state.discard();
+      if (state.dirty || state.editing) state.discard();
       change("draft");
     }
     function inspect(n) {
@@ -235,7 +235,7 @@ export const FORM_CARD_SCRIPT = String.raw`
       zoom = 1;
       change("pdf");
     }
-    function viewPDF() { return button("View PDF",function () { inspect(0); },"","expand"); }
+    function viewPDF() { return button("View PDF",function () { inspect((state.missing.values().next().value || 1)-1); },"","expand"); }
     var editor = el("div","editor"), area = el("section"), notice = el("p","alert");
     root.classList.add("fc");
     if (look) {
@@ -332,6 +332,7 @@ export const FORM_CARD_SCRIPT = String.raw`
       });
       state.raster(pg,width).then(function (canvas) {
         if (!wrap.isConnected) return;
+        state.missing.delete(pg.page);
         loading.remove();
         wrap.classList.remove("pending");
         wrap.prepend(canvas);
@@ -340,16 +341,16 @@ export const FORM_CARD_SCRIPT = String.raw`
         if (confirm && wrap.closest(".crop")) confirm.disabled = false;
       }).catch(function () {
         if (!active() || !wrap.isConnected) return;
-        failed = true;
+        state.missing.add(pg.page);
         wrap.replaceChildren(el("span","", "PDF unavailable"));
         wrap.classList.remove("pending");
         wrap.classList.add("unavailable");
-        if (mode === "review") paint();
+        if (mode === "review") { paint(); return; }
         if (mode === "pdf") {
           notice.replaceChildren(button("Retry page",paint,"","next"));
           notice.hidden = false;
           size();
-        } else warn(delivery ? "The PDF couldn’t load here. Review the original in YesDoc." : "Open the original to retry.");
+        } else warn(delivery ? "Open the PDF to retry." : "Open the original to retry.");
       });
       return wrap;
     }
@@ -474,7 +475,7 @@ export const FORM_CARD_SCRIPT = String.raw`
       // human-readable terms (including money on a PDF) visible for review.
       drawBody({ blocks:p.blocks.slice(1) },summary);
       body.appendChild(summary);
-      if (signature && !failed) {
+      if (signature && !state.missing.size) {
         var pg = f.pages[signature.page-1];
         var crop = button("Inspect page " + pg.page,function () { inspect(pg.page-1); },"crop",null,true);
         var height = Math.min(pg.height,Math.max(pg.width*.15,signature.h+46));
@@ -487,7 +488,8 @@ export const FORM_CARD_SCRIPT = String.raw`
       var all = el("details");
       all.append(el("summary","","Fields and entries"),el("p","soft",p.blocks[0] && p.blocks[0].text));
       body.append(row(all,viewPDF()),el("p","soft","Check the amounts on the PDF. Everyone listed can receive the signed copy, link and updates."));
-      var canSend = signature && pass && delivery.canSend && !failed && !unavailable;
+      if (state.missing.size) body.appendChild(el("p","soft","Page " + state.missing.values().next().value + " couldn’t load. Use View PDF to retry."));
+      var canSend = signature && pass && delivery.canSend && !state.missing.size && !unavailable;
       var approve = canSend ? button("Send for signature",function () { submit(true); },"primary confirm","send") : external();
       if (canSend) approve.disabled = true; // The actual page must render before approval.
       body.appendChild(actions(button("Back to draft",goBack),approve));
@@ -535,7 +537,7 @@ export const FORM_CARD_SCRIPT = String.raw`
     }
     async function submit(send, reason) {
       if (!active() || busy || state.dirty || !delivery || !delivery.canSend) return;
-      if (send && (sent || uncertain || failed || mode !== "review" || !pass || unavailable)) return;
+      if (send && (sent || uncertain || state.missing.size || mode !== "review" || !pass || unavailable)) return;
       var args = { proposalId:f.proposalId };
       if (send) Object.assign(args,{ pass:pass, confirmed:true, cc:delivery.cc, senderEmail:delivery.senderEmail || "",
         to:delivery.to.map(function (one) { return one.email; }) });

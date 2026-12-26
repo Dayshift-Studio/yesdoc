@@ -362,7 +362,7 @@ const SCRIPT = `
     into.appendChild(box);
     var editable = typeof f.proposalId === "string" && f.signers.length > 0;
     formState = { f: f, places: f.places.slice(), brush: { signer: f.signers[0] && f.signers[0].id, kind: "signature" }, sheets: {}, open: {}, dirty: false,
-      container: box, replaced: formState ? formState.replaced : [] };
+      container: box, missing: new Set(), replaced: formState ? formState.replaced : [] };
     var state = formState;
     // Share a lazy PDF loader across the thumbnail, viewer and editor.
     var loading = null;
@@ -666,7 +666,7 @@ const SCRIPT = `
           changed();
         });
       });
-      if (save) { save.hidden = !state.dirty; save.disabled = !!state.saving || !!(f.card && failed && state.editing); }
+      if (save) { save.hidden = !state.dirty; save.disabled = !!state.saving || !!(f.card && state.editing && pages.querySelector(".unavailable")); }
       var review = document.getElementById("review");
       if (review) review.hidden = state.dirty;
       // The placement editor is seeded off screen for the PDF card. Its
@@ -681,16 +681,34 @@ const SCRIPT = `
       state.raster(s.pg, s.node.clientWidth || 600).then(function (canvas) {
         var blank = s.node.querySelector(".blank");
         if (blank) blank.replaceWith(canvas);
+        if (f.card && state.editing) state.missing.delete(s.pg.page);
+        if (s.node.classList.contains("unavailable")) {
+          s.node.classList.remove("unavailable");
+          refresh();
+        }
         size();
       }).catch(function () {
         if (f.card) {
-          s.node.replaceChildren(el("p", "soft", "Page unavailable"));
+          // The later PDF review copies the sender's entries from here.
+          // Replace only the loader, never the entries or field positions.
+          if (state.editing) state.missing.add(s.pg.page);
+          var blank = s.node.querySelector(".blank");
+          var retry = el("button", "control", "Retry page " + s.pg.page);
+          retry.type = "button";
+          retry.onclick = function () {
+            retry.replaceWith(blank);
+            s.drawn = false;
+            render(s);
+          };
+          blank.replaceWith(retry);
           s.node.classList.add("unavailable");
+          refresh();
+          return;
         }
         if (failed) return;
         failed = true;
         refresh();
-        box.insertBefore(el("p", "soft hint", f.card ? "This page couldn’t load. Go back to the draft and review in YesDoc." : "The form's pages can't be drawn in this chat, so only the places show. Open the review page to see them on the form."), pages);
+        box.insertBefore(el("p", "soft hint", "The form's pages can't be drawn in this chat, so only the places show. Open the review page to see them on the form."), pages);
         size();
       });
     }
