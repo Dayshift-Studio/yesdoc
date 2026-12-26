@@ -115,7 +115,7 @@ import { letterHtml, letterText, plainLook, type Letter, type Link, type Look } 
 import { completedLetter, dayOf, invoiceLetter, invoiceReceiptLetter, paymentLetter, refundLetter, senderSubject, stepLine, type Signature } from "./completed-email.ts";
 import { copyAction, copyPanel, copyRecipients, recordCopy } from "./copy-delivery.ts";
 import { amountWithCurrency, invoiceBalance } from "./amount.ts";
-import { currentReminders, reminderAudience, sameReminderTargets } from "./reminder-consent.ts";
+import { currentReminders, reminderAudience, sameReminderTargets, signingAudience } from "./reminder-consent.ts";
 import { reserveReminder, type ReminderAttempt } from "./delivery.ts";
 import { allPaid, nextPayRun, owedNow, payRound, payTiming, PAY_WHEN, type PayReminders } from "./pay-reminders.ts";
 import { dueAfter, nextDue, REMIND_DAYS, REMIND_TIMES, remindersFit, remindersSaid, sameReminder } from "./reminders.ts";
@@ -2591,7 +2591,7 @@ export function createApp(options: AppOptions) {
     const last = delivery?.rev === state.rev ? delivery.mailedAt ?? delivery.acceptedAt : undefined;
     const reminders = {
       every, left: kept?.left ?? REMIND_TIMES, dueAt: nextDue(now(), every, last), after: state.signed?.n ?? 0,
-      audience: reminderAudience(docId, doc), generation: randomBytes(12).toString("hex"),
+      audience: signingAudience(state, doc), generation: randomBytes(12).toString("hex"),
     };
     await docs.setReminders(docId, reminders);
     return { ...reminders, ...contacts };
@@ -2759,12 +2759,20 @@ export function createApp(options: AppOptions) {
 
   async function withdrawStep(ctx: Ctx, docId: string, body: URLSearchParams) {
     const note = (body.get("note") ?? "").trim();
+    const change = !body.has("head");
     try {
+      if (change) {
+        // A change can be withdrawn and replaced between two page loads.
+        // Even a form from before this check must come back for review.
+        await service.withdrawChange(docId, body.get("changeHead") ?? "");
+        return redirect(ctx, `/business/d/${docId}?did=withdrawn`);
+      }
       const { mailed } = await withdrawAgreement(docId, note || undefined, body.get("head") ?? "");
       return redirect(ctx, `/business/d/${docId}?did=recalled${mailed === undefined ? "" : mailed ? "-mailed" : "-unmailed"}`);
     } catch (problem) {
       const moved = problem instanceof LogConflict || (problem instanceof YesdocError && problem.code === "revised");
       if (!moved && (!(problem instanceof YesdocError) || problem.code === "not_found")) throw problem;
+      if (change) return businessDoc(ctx, docId, { error: "Nothing was withdrawn. Review the latest version before withdrawing a change." }, 409);
       return businessDoc(ctx, docId, { error: moved ? "The agreement changed while you were deciding. Check where it stands, then withdraw it if you still want to." : (problem as YesdocError).message, withdrawing: { note } }, 409);
     }
   }
@@ -6008,13 +6016,7 @@ export function createApp(options: AppOptions) {
       if ((m = at(`/business/d/(${DOC_ID})/ask/(\\d{1,4})/(accept|reply|decline)`)) && method === "POST") return settleAsk(ctx, m[1]!, Number(m[2]), m[3] as "accept" | "reply" | "decline");
       if ((m = at(`/business/d/(${DOC_ID})/term/([a-f0-9]{64})`)) && (method === "GET" || method === "POST")) return reviewTerm(ctx, m[1]!, m[2]!, true);
       if ((m = at(`/business/d/(${DOC_ID})/schedule/cancel`)) && method === "POST") return scheduleStep(ctx, m[1]!, true);
-      if ((m = at(`/business/d/(${DOC_ID})/withdraw`)) && method === "POST") {
-        // The two forms look alike from here. Only the one that names what was reviewed takes back the agreement itself.
-        const body = await form(ctx);
-        if (body.has("head")) return withdrawStep(ctx, m[1]!, body);
-        await service.withdrawChange(m[1]!);
-        return redirect(ctx, `/business/d/${m[1]}?did=withdrawn`);
-      }
+      if ((m = at(`/business/d/(${DOC_ID})/withdraw`)) && method === "POST") return withdrawStep(ctx, m[1]!, await form(ctx));
       if ((m = at(`/business/d/(${DOC_ID})/step/([A-Za-z0-9._-]{1,64})/(done|reopen)`)) && method === "POST") return markStep(ctx, m[1]!, m[2]!, m[3] as "done" | "reopen");
       if ((m = at(`/business/d/(${DOC_ID})/step/([A-Za-z0-9._-]{1,64})/(paid|refund)`)) && method === "POST") return payStepForm(ctx, m[1]!, m[2]!, m[3] as "paid" | "refund");
       if ((m = at(`/business/d/(${DOC_ID})/invoice`)) && method === "POST") return billStep(ctx, m[1]!, "invoice");

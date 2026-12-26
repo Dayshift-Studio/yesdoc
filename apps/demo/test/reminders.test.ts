@@ -448,6 +448,55 @@ test("scheduled signing reminders pause on a change of recipient", async t => {
   assert.deepEqual(k.reminders().map(m => m.to), [kitSigner.email]);
 });
 
+test("a signing reminder plan ends with the proposed change, even if the next one has the same signer", async t => {
+  const k = await signedSetup(t);
+  await k.sign();
+  const { doc } = await k.service.doc(k.documentId);
+  const id = k.documentId;
+  await k.service.proposeChange(id, { ...doc, title: "First option" }, "Later start");
+  await k.set(2, { revision: 2 });
+  await k.service.revise(id, { ...doc, title: "First option, revised" }, "Clarified the date");
+  const status = async () => (await k.call("get_document", { documentId: id })).structuredContent.reminders.on;
+  assert.equal(await status(), true, "editing the same change keeps the approved schedule");
+  await k.service.withdrawChange(id);
+  await k.service.proposeChange(id, { ...doc, title: "Different option" }, "Different work");
+  k.to(day(13));
+  const inherited = await status();
+  await k.run();
+  assert.deepEqual({ inherited, emails: k.reminders().length }, { inherited: false, emails: 0 });
+  await k.set(2, { revision: 4 });
+  k.to(day(15));
+  await k.run();
+  assert.equal(k.reminders().length, 1, "the new change can have reminders of its own");
+});
+
+test("an old sender tab cannot withdraw a newer change or discard a newly reviewed version", async t => {
+  const k = await signedSetup(t);
+  await k.sign();
+  const { service, documentId: id } = k;
+  const { doc, state } = await service.doc(id);
+  const page = await businessPage(k);
+  await service.proposeChange(id, { ...doc, title: "First option" }, "Later start");
+  const first = (await service.state(id)).head.hash;
+  await service.withdrawChange(id);
+  await service.proposeChange(id, { ...doc, title: "Second option" }, "Different work");
+  const second = (await service.state(id)).head.hash;
+  const stale = await page.post("withdraw", "changeHead=" + first);
+  assert.equal(stale.status, 409);
+  assert.match(await stale.text(), /Second option/);
+  assert.equal((await page.post("withdraw", "")).status, 409);
+  assert.equal((await service.state(id)).head.hash, second);
+  await service.freeze(id, 3);
+  assert.equal((await page.post("withdraw", "changeHead=" + second)).status, 409);
+  const open = await service.state(id);
+  assert.equal(open.change?.k, 2);
+  assert.ok((await page.read()).includes(`name="changeHead" value="${open.head.hash}"`));
+  assert.equal((await page.post("withdraw", "changeHead=" + open.head.hash)).status, 303);
+  const restored = await service.state(id);
+  assert.equal(restored.change, undefined);
+  assert.equal(restored.signed?.sealed, state.signed?.sealed);
+});
+
 test("payment reminders need fresh consent for a new audience", async t => {
   const k = await signedSetup(t);
   await k.sign();

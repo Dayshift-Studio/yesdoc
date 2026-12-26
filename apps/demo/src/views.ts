@@ -1420,7 +1420,7 @@ export function businessDoc(options: {
         ${state.signed ? html`<a class="button quiet small" href="/d/${id}/signed/${state.signed.n}.pdf">Sealed PDF</a><a class="button quiet small" href="/business/d/${id}/records.zip" download>Download job records</a>` : ""}
         ${(state.status === "frozen" || withdrawn) && state.version?.signatures.length ? html`<a class="button quiet small" href="/d/${id}/v/${state.version.n}.pdf?download=1">In-progress PDF</a>` : ""}
         ${draft.form && !options.personalPdf && !withdrawn ? html`<a class="button quiet small" href="/business/upload?from=${id}">Use for a new client</a>` : ""}
-        ${state.change ? html`<form method="post" action="/business/d/${id}/withdraw"><button class="quiet small">Withdraw the change</button></form>` : ""}
+        ${state.change ? html`<form method="post" action="/business/d/${id}/withdraw"><input type="hidden" name="changeHead" value="${state.head.hash}"><button class="quiet small">Withdraw the change</button></form>` : ""}
         ${withdrawn ? html`<form method="post" action="/business/build"><input type="hidden" name="from" value="${id}"><button class="small">Start a new one from this</button></form>` :
           options.canAddWork && !options.expired ? html`<a class="button small" href="/business/d/${id}/extra">Propose a change</a>` :
           html`<form method="post" action="/business/build"><input type="hidden" name="from" value="${id}"><button class="small">${state.status !== "signed" ? (state.change ? "Revise the change" : "Revise") : "Propose a change"}</button></form>`}

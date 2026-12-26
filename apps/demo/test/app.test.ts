@@ -805,6 +805,7 @@ test("after signing, the business proposes a change and the signer signs it on t
   page = await (await get(`/business/d/${docId}`, "business")).text();
   assert.match(page, /Change order 1 is waiting for the signer\. Version 1 stands until they sign it\./);
   assert.match(page, /Withdraw the change/);
+  const changeHead = /name="changeHead" value="([a-f0-9]{64})"/.exec(page)![1]!;
 
   // The signer's link asks them to sign the change, with their earlier answers kept.
   page = await (await get(`/d/${docId}`)).text();
@@ -831,7 +832,7 @@ test("after signing, the business proposes a change and the signer signs it on t
   assert.equal(new URL(data.signed.sealedPdf).pathname, `/d/${docId}/signed/1.pdf`);
 
   // Withdrawn: the link is back to the signed agreement. Proposed again: change order 2.
-  assert.match((await post(`/business/d/${docId}/withdraw`, {}, "business")).headers.get("location")!, /did=withdrawn/);
+  assert.match((await post(`/business/d/${docId}/withdraw`, { changeHead }, "business")).headers.get("location")!, /did=withdrawn/);
   assert.match(await (await get(`/d/${docId}`)).text(), /<p class="signed-line">[\s\S]*?<strong>Signed<\/strong> by /);
   await post(`/business/d/${docId}/change`, { json: JSON.stringify(doc), note: "The lot shows best from above", send: "1" }, "business");
 

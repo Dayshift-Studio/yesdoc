@@ -15,6 +15,13 @@ export function reminderAudience(id: string, doc: Pick<Doc, "from" | "signers">)
   ])).digest("hex");
 }
 
+/** Revisions of one change share approval. Withdrawing that change and
+ * proposing another one never transfers the signing reminder schedule. */
+export function signingAudience(state: DocState, doc: Doc) {
+  const scope = state.change ? `${state.docId}/change/${state.change.proposedRev}` : state.docId;
+  return reminderAudience(scope, doc);
+}
+
 /** The signing turn can change without a new revision. One signer on
  * one revision is the only unambiguous confirmation from an older client. */
 export function sameReminderTargets(doc: Pick<Doc, "signers">, targets: Doc["signers"], approved: unknown): boolean {
@@ -23,7 +30,7 @@ export function sameReminderTargets(doc: Pick<Doc, "signers">, targets: Doc["sig
 }
 
 export function currentReminders(row: Reminders | undefined, doc: Doc, state: DocState, delivery?: Delivery): Reminders | undefined {
-  if (!row || row.left <= 0 || row.after !== (state.signed?.n ?? 0) || row.audience !== reminderAudience(state.docId, doc)) return;
+  if (!row || row.left <= 0 || row.after !== (state.signed?.n ?? 0) || row.audience !== signingAudience(state, doc)) return;
   // A manual reminder or next-turn invite can postpone the next automatic
   // email before the scheduler has had a chance to persist the new date.
   const last = delivery?.mailedAt ?? delivery?.acceptedAt;

@@ -964,8 +964,9 @@ export class SigningService {
   }
 
   /** The business takes an unsigned change order back. The signed version stands as it did. */
-  async withdrawChange(docId: string): Promise<void> {
+  async withdrawChange(docId: string, reviewedHead?: string): Promise<void> {
     const state = await this.state(docId);
+    checkReview(state, reviewedHead);
     if (!state.change) throw new YesdocError("no_change", "There is no change order waiting.");
     await this.append(state, "change.withdrawn", { k: state.change.k, ...(state.version ? { discards: state.version.n } : {}), ...await this.requestChanges(state) });
   }
