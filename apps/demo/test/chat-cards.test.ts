@@ -87,9 +87,12 @@ async function draw(t: TestContext, { rpc, call }: Awaited<ReturnType<typeof set
   await page.evaluate(({ html, result }: any) => {
     const w = window as any, frame = document.querySelector("iframe")!;
     const post = (data: object) => frame.contentWindow!.postMessage({ jsonrpc: "2.0", ...data }, "*");
+    w.heights = [];
+    w.deliver = (data = result) => post({ method: "ui/notifications/tool-result", params: data });
     window.addEventListener("message", async ({ data: m }) => {
       if (m.method === "ui/initialize") post({ id: m.id, result: { hostContext: { displayMode: "inline", availableDisplayModes: ["inline", "fullscreen"] }, hostCapabilities: { message: { text: {} }, updateModelContext: { text: {} } } } });
-      else if (m.method === "ui/notifications/initialized") post({ method: "ui/notifications/tool-result", params: result });
+      else if (m.method === "ui/notifications/initialized") w.deliver();
+      else if (m.method === "ui/notifications/size-changed") w.heights.push(m.params.height);
       else if (m.method === "tools/call") post({ id: m.id, result: await w.tool(m.params.name, m.params.arguments) });
       else if (m.method === "ui/request-display-mode") {
         w.mode = m.params.mode;
@@ -219,6 +222,65 @@ test("the list shows what is out, reminds on the second press and picks one up i
   await rows.nth(6).locator(".desk-row").click();
   for (let i = 0; i < 40 && card.said.length < 2; i++) await card.page.waitForTimeout(50);
   assert.deepEqual(card.said.map(([method]) => method), ["ui/update-model-context", "ui/message"]);
+});
+
+test("an empty desk can refresh, stays current on host replay and reports one initial size", async t => {
+  const kit = await setup(t);
+  const card = await draw(t, kit, "list_documents", await kit.call("list_documents"));
+  if (!card) return;
+  await card.app.locator(".desk-empty").waitFor();
+  assert.equal(await card.button("Refresh").count(), 1);
+  await card.page.waitForFunction(() => (window as any).heights.length > 0);
+  assert.equal(await card.page.evaluate(() => (window as any).heights.length), 1);
+  await kit.send("New agreement");
+  await card.button("Refresh").click();
+  const item = card.app.locator(".desk-row").filter({ hasText: "New agreement" });
+  await item.waitFor();
+  await card.page.evaluate(() => (window as any).deliver());
+  await card.page.waitForTimeout(100);
+  assert.equal(await item.isVisible(), true);
+  card.host.override = () => ({ isError: true });
+  await card.button("Refresh").click();
+  await card.app.getByText(/Couldn’t refresh/).waitFor();
+  assert.equal(await item.isVisible(), true);
+});
+
+test("refreshing after the last filtered result disappears leaves a usable list", async t => {
+  const kit = await setup(t);
+  for (const title of ["One", "Two", "Three", "Four", "Five", "Six"]) await kit.send(title);
+  const old = await kit.call("list_documents");
+  // One item needs attention, one is closed and the rest are waiting.
+  const rows = old._meta["yesdoc/card"].rows;
+  Object.assign(rows[0], { tone: "needs", state: "question", verb: "Reply" });
+  Object.assign(rows[1], { tone: "off", state: "expired" });
+  const card = await draw(t, kit, "list_documents", old);
+  if (!card) return;
+  await card.button(/Needs you/).click();
+  assert.equal(await card.app.locator(".desk-row").count(), 1);
+  assert.match(await card.button(/Waiting/).innerText(), /4/);
+  await card.button("Refresh").click();
+  await card.app.locator(".desk-foot").getByText(/As of/).waitFor();
+  assert.equal(await card.app.locator(".desk-row").count(), 6);
+  assert.ok(await card.app.locator("body").evaluate((body: HTMLElement) => body.scrollWidth <= body.clientWidth));
+});
+
+test("an uncertain email is not shown as definitely sent or definitely unsent", async t => {
+  const kit = await setup(t);
+  await kit.send("First");
+  await kit.send("Second");
+  kit.later(25);
+  const card = await draw(t, kit, "list_documents", await kit.call("list_documents"));
+  if (!card) return;
+  card.host.override = () => ({ structuredContent: { reminded: false } });
+  await card.button("Remind Sam Okafor about First").click();
+  await card.button("Email Sam Okafor?").click();
+  await card.button("Sending…").waitFor({state:"detached"});
+  assert.equal(await card.button("Unconfirmed").count(), 1);
+  card.host.override = () => ({ isError: true, structuredContent: { code: "too_soon", reminded: false } });
+  await card.button("Remind Sam Okafor about Second").click();
+  await card.button("Email Sam Okafor?").click();
+  await card.button("Recent attempt").waitFor();
+  assert.deepEqual(card.calls, ["send_reminder", "send_reminder"]);
 });
 
 test("an edit that can't be right is refused, so nothing the person sees disappears from the draft", async t => {
