@@ -1391,8 +1391,9 @@ test("in a browser, a second signer reviews the first signer's frozen terms and 
   await app.locator('input[name="ack.ack-cancel"]').check();
   await app.getByRole("button", { name: "Sign here" }).click();
   await app.getByText(/Another signer has signed this version/).waitFor();
-  assert.equal(await app.getByLabel("Where is it?").inputValue(), "The Lakeside Hall");
-  assert.equal(await app.getByLabel("Where is it?").isDisabled(), true);
+  assert.match(await app.locator("body").innerText(), /Where is it\?\s*The Lakeside Hall/);
+  assert.equal(await app.getByLabel("Where is it?").count(), 0);
+  assert.match(await app.locator("body").innerText(), /1 of 2 signed/);
   assert.equal(await app.locator('input[name="ack.ack-cancel"]').isChecked(), false);
   assert.equal(await app.locator('input[name="agree"]').count(), 0);
   await app.locator('input[name="ack.ack-cancel"]').check();

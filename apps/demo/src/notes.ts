@@ -36,7 +36,7 @@ import { aimedAtAssistant, room, unhide } from "@yesdoc/schema";
 export { aimedAtAssistant };
 
 import { cardFrame } from "./card-frame.ts";
-import { AGREEMENT_HTML, AGREEMENT_PAGE_HTML, AGREEMENT_URI, agreementView, isAgreementUri, type AgreementView } from "./agreement-view.ts";
+import { AGREEMENT_HTML, AGREEMENT_PAGE_HTML, AGREEMENT_URI, agreementView, isAgreementUri, fixedChoices, type AgreementView } from "./agreement-view.ts";
 import { jsonRpc, RpcError, type ToolResult } from "./rpc.ts";
 import { inList } from "./html.ts";
 
@@ -635,14 +635,15 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       answers: view.answers,
       todo: over ? [] : view.todo.filter((p) => !p.at.startsWith("ack.")),
       toTick: over ? 0 : ticks.length,
-      ...(side === "sender" ? { sender: true as const } : {}),
+      ...(side === "sender" ? { sender: true as const, senderRevision: state.rev } : {}),
+      ...(begun && !over ? { progress: { signed: begun.signatures.length, total: doc.signers.length } } : {}),
       problems: over ? [] : view.problems,
       ...(noted?.left && ((!noted.behind && noted.summary) || Object.keys(at).length) ? { notes: { ...(!noted.behind && noted.summary ? { summary: noted.summary } : {}), at } } : {}),
       link: page ?? `${publicUrl}/d/${docId}`,
       // A form is signed on its own pages, which only the page shows.
       ...(card && side === "reader" && !over && !doc.form ? { sign: { rev: state.rev, ...(begun ? { locked: true as const } : {}) } } : {}),
       // With notes, the page is opened through the private link, so the notes are beside the parts there too.
-      signUrl: signed ? (page ?? `${publicUrl}/d/${docId}`) : page ? answersLink(docId, doc, state.rev, view.answers).replace(`${publicUrl}/d/${docId}?`, `${page}?`) : answersLink(docId, doc, state.rev, view.answers),
+      signUrl: fixed ? (page ?? `${publicUrl}/d/${docId}`) : page ? answersLink(docId, doc, state.rev, view.answers).replace(`${publicUrl}/d/${docId}?`, `${page}?`) : answersLink(docId, doc, state.rev, view.answers),
       ...(await (async () => {
         const look = await options.look?.(doc.brand);
         return look ? { look } : {};
@@ -1064,6 +1065,8 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       const snapshot = await service.doc(at.docId);
       const view = await tried(at.docId, given, "reader", at.key, snapshot);
       if (view.closed) return said(view.closed, { ok: true, view });
+      const fixed = fixedChoices(view);
+      if (fixed) return said(fixed, { ok: true, view, spoken: { say: fixed, stillOpen: 0 } });
       const total = view.totals?.find((row) => row.total)?.value;
       // On a voice call nobody sees the card: what to say, worked out from the agreement, so the numbers heard are the page's.
       const voice = sayWhere(snapshot.doc, view.answers, [], { hasPayments: Boolean(snapshot.state.stepPayments.length || snapshot.state.paidCents) });

@@ -35,6 +35,9 @@ export type AgreementView = {
   sub: string;
   /** Public suggestions only. Verified private requests stay on the signing page. */
   review?: { revision: number; waiting: number; currency: string; changes?: string[] };
+  /** One or more signatures fix the choices even when signing happens on the page. */
+  progress?: { signed: number; total: number };
+  senderRevision?: number;
   /** Set when there is nothing to answer here, e.g. "Signed." */
   closed?: string;
   closedState?: "Withdrawn" | "Expired";
@@ -97,7 +100,7 @@ export type ViewPart = Hidden &
   );
 
 /** The view of a document for these answers, from the server's own preview. */
-export function agreementView(o: { receipt?: AgreementView["receipt"]; currentTerm?: import("@yesdoc/core").CurrentTerm; doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; review?: AgreementView["review"]; notes?: AgreementView["notes"]; problems: Problem[]; link: string; signUrl: string; closed?: string; closedState?: AgreementView["closedState"]; agent?: string; sign?: AgreementView["sign"]; demoFill?: true; signedBy?: AgreementView["signedBy"]; form?: AgreementView["form"]; pdfUrl?: string; previousPdf?: AgreementView["previousPdf"]; look?: BrandLook }): AgreementView {
+export function agreementView(o: { progress?: AgreementView["progress"]; senderRevision?: number; receipt?: AgreementView["receipt"]; currentTerm?: import("@yesdoc/core").CurrentTerm; doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; review?: AgreementView["review"]; notes?: AgreementView["notes"]; problems: Problem[]; link: string; signUrl: string; closed?: string; closedState?: AgreementView["closedState"]; agent?: string; sign?: AgreementView["sign"]; demoFill?: true; signedBy?: AgreementView["signedBy"]; form?: AgreementView["form"]; pdfUrl?: string; previousPdf?: AgreementView["previousPdf"]; look?: BrandLook }): AgreementView {
   const { doc, shown, answers } = o;
   const cash = (cents: number) => money(cents, doc.currency);
   const drawn = new Map(shown.parts.map((part) => [part.id, part]));
@@ -209,6 +212,8 @@ export function agreementView(o: { receipt?: AgreementView["receipt"]; currentTe
   return {
     link: o.link,
     ...(o.review ? { review: o.review } : {}),
+    ...(o.progress ? { progress: o.progress } : {}),
+    ...(o.senderRevision ? { senderRevision: o.senderRevision } : {}),
     title: doc.title,
     from: doc.from.name,
     sub: `for ${doc.to.name} · ${doc.date}`,
@@ -241,6 +246,12 @@ export function agreementView(o: { receipt?: AgreementView["receipt"]; currentTe
     ...(o.pdfUrl ? { pdfUrl: o.pdfUrl } : {}),
     ...(o.previousPdf ? { previousPdf: o.previousPdf } : {}),
   };
+}
+
+export function fixedChoices(view: AgreementView): string | undefined {
+  if (!view.progress) return;
+  const total = view.totals?.find(row => row.total)?.value;
+  return "Someone has already signed. The choices are fixed for this version." + (total ? ` The total is ${total}.` : "");
 }
 
 const STYLE = `
@@ -479,7 +490,7 @@ const SCRIPT = `
   var pending = {};
   var nextId = 1;
   var view = null;
-  var asking = 0, readerSession = 0;
+  var asking = 0, readerSession = 0, fieldGeneration = 0;
   var lastDelivery = "";
   var pendingAnswers = null;
   // Only valid quantities reach the server. Keep unfinished corrections local
@@ -866,7 +877,7 @@ const SCRIPT = `
     if (part.title) box.appendChild(el("h2", "section-label soft", part.title));
     var groups = {};
     part.items.forEach(function (item) {
-      if (view.receipt && view.closed) {
+      if (view.progress || (view.receipt && view.closed)) {
         var line = el("div", "row");
         var what = el("div", "", item.text);
         if (item.on && item.detail) what.appendChild(el("span", "detail soft", item.detail));
@@ -974,7 +985,7 @@ const SCRIPT = `
   }
   function ask(part) {
     var closed = Boolean(view.closed);
-    if (closed && view.receipt && part.kind !== "ack") {
+    if ((view.progress || (closed && view.receipt)) && part.kind !== "ack") {
       var selected = part.kind === "choice" ? part.options.find(function (o) { return o.id === part.picked; }) : null;
       var fixed = el("div", "row");
       fixed.append(el("span", "", part.ask), el("strong", "", selected ? selected.text : part.value == null ? "—" : part.value));
@@ -1026,11 +1037,16 @@ const SCRIPT = `
     return box;
   }
   function editField(field, commit) {
+    // Replacing a focused input can fire change/blur synchronously. Never
+    // submit a removed field (or its error) against the next agreement.
+    var generation = fieldGeneration;
+    function save() {
+      delete field.dataset.editing;
+      if (view && generation === fieldGeneration) commit();
+    }
     field.addEventListener("input", function () { field.dataset.editing = "1"; });
-    field.addEventListener("change", function () { delete field.dataset.editing; commit(); });
-    field.addEventListener("blur", function () {
-      if (field.dataset.editing) { delete field.dataset.editing; commit(); }
-    });
+    field.addEventListener("change", save);
+    field.addEventListener("blur", function () { if (field.dataset.editing) save(); });
   }
   function schedule(part) {
     var box = el("div", "schedule-steps");
@@ -1511,18 +1527,20 @@ const SCRIPT = `
     if (!v || typeof v !== "object" || !Array.isArray(v.parts)) return;
     senderSession = null;
     root.classList.remove("sender-card","review-actions","request-card");
-    var sameRevision = view && view.link === v.link && (view.review && view.review.revision) === (v.review && v.review.revision) && (view.sign && view.sign.rev) === (v.sign && v.sign.rev);
+    var locked = v.progress || (v.sign && v.sign.locked);
+    var sameRevision = view && view.link === v.link && view.senderRevision === v.senderRevision && (view.review && view.review.revision) === (v.review && v.review.revision) && (view.sign && view.sign.rev) === (v.sign && v.sign.rev);
     // A recorded payment changes the summary, not the signed version underneath.
     var previousDetails = sameRevision && v.receipt && v.pdfUrl && view.pdfUrl === v.pdfUrl && view.sender === v.sender
       ? root.querySelector(".full[open] .terms") : null;
-    if (!sameRevision || v.closed) draft = null;
+    var firstSignature = locked && !(view && (view.progress || (view.sign && view.sign.locked)));
+    if (!sameRevision || v.closed || firstSignature) draft = null;
     if (sameRevision && v.review && !v.review.changes && view.review.changes)
       v = Object.assign({}, v, { review: Object.assign({}, v.review, { changes: view.review.changes }) });
-    if (!sameRevision) acks = {};
-    if (!sameRevision || v.closed || (v.sign && v.sign.locked)) invalidQty.clear();
+    if (!sameRevision || firstSignature) acks = {};
+    if (!sameRevision || v.closed || locked) invalidQty.clear();
     // An older preview may arrive while the reader is still typing. Keep the
     // native control alive until its change is submitted and acknowledged.
-    if (sameRevision && !signing && !v.closed && !(v.sign && v.sign.locked) &&
+    if (sameRevision && !signing && !v.closed && !locked &&
         document.activeElement && document.activeElement.dataset.editing) { view = v; return; }
     view = v;
     if (v.demoFill && !demoTicked) {
@@ -1533,6 +1551,7 @@ const SCRIPT = `
     var focused = sameRevision && document.hasFocus() && document.activeElement && document.activeElement.name;
     // Beside the chat the card is its own page, so a redraw keeps the reader's place.
     var place = sameRevision ? document.documentElement.scrollTop : 0;
+    fieldGeneration++;
     root.textContent = "";
     var look = v.look && typeof v.look === "object" ? v.look : null;
     root.classList.remove("branded", "spined", "dark-spine");
@@ -1558,18 +1577,20 @@ const SCRIPT = `
       if (!look.logoWide) letterhead.appendChild(el("span", "", v.from));
       head.appendChild(letterhead);
     } else head.appendChild(el("p", "from", v.from));
-    if (v.sender && !v.closed) head.appendChild(el("p", "soft", "Client preview · Trying choices here won’t change the agreement."));
+    if (v.sender && !v.closed && !locked) head.appendChild(el("p", "soft", "Client preview · Trying choices here won’t change the agreement."));
     head.appendChild(el("h1", "", v.title));
     var revision = v.review && v.review.revision > 1 ? "Revision " + v.review.revision : "";
     var receipt = v.closed && !demoMode && v.receipt;
+    var progress = v.progress ? v.progress.signed + " of " + v.progress.total + " signed" : "";
     var standard = !!receipt || !!(v.closed && !demoMode) || !!(v.review && !look && !v.sign);
     root.classList.toggle("receipt", !!receipt);
     root.classList.toggle("recipient", standard);
     if (standard) {
       var detail = inWords(v.sub).replace(/^for /, "For ");
       if (receipt) detail = v.sub.replace(/^for /, "For ").replace(/ · \\d{4}-\\d\\d-\\d\\d$/, "") + " · " + calendarDay(receipt.date);
-      head = letter(v, v.closedState || (v.closed ? "Signed" : revision || "For review"), false, null, detail);
-    } else head.appendChild(el("p", "soft", inWords(v.sub).replace(/^for /, "For ") + (revision ? " · " + revision : "")));
+      if (progress && revision) detail += " · " + revision;
+      head = letter(v, v.closedState || (v.closed ? "Signed" : progress || revision || "For review"), false, null, detail);
+    } else head.appendChild(el("p", "soft", [inWords(v.sub).replace(/^for /, "For "), revision, progress].filter(Boolean).join(" · ")));
     root.appendChild(head);
     if (v.closed && !receipt) root.appendChild(el("p", "closed", v.closed));
     var contents = receipt ? el("div", "terms") : root;
@@ -1652,7 +1673,7 @@ const SCRIPT = `
     }
     // Notes with only a summary: the label and the summary above the parts' end, where the column would start.
     if (notesHead) { var lone = el("div", "notes-lone"); lone.appendChild(notesHead); contents.prepend(lone); notesHead = null; }
-    if (v.closed || (v.sign && v.sign.locked)) {
+    if (v.closed || locked) {
       Array.prototype.forEach.call(root.querySelectorAll("input"), function (node) {
         if (v.closed || !node.name.startsWith("ack.")) node.disabled = true;
       });
@@ -1812,9 +1833,12 @@ const SCRIPT = `
     if (!next.sender && retiredLinks.has(publicLink(next.link))) return;
     var same = view && next.link === view.link && next.sender === view.sender;
     if (same && view.closedState === "Withdrawn" && next.closedState !== "Withdrawn") return;
-    if (same && next.review && view.review) {
-      if (next.review.revision < view.review.revision) return;
-      if (view.closed && !next.closed && next.review.revision === view.review.revision) return;
+    if (view && next.sender === view.sender && publicLink(next.link) === publicLink(view.link)) {
+      var priorRev = view.review ? view.review.revision : view.senderRevision;
+      var nextRev = next.review ? next.review.revision : next.senderRevision;
+      if (nextRev < priorRev) return;
+      if (nextRev === priorRev && !next.closed &&
+          (view.closed || (view.progress && (!next.progress || next.progress.signed < view.progress.signed)))) return;
     }
     // A host may deliver the original tool result on resize or focus, long
     // after a choice changed the total. Compare it with the last delivery,

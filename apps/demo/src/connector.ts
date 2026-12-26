@@ -43,7 +43,7 @@ import { sampleDoc } from "./draft-form.ts";
 import { cardFrame } from "./card-frame.ts";
 import { agreementRow, inOrder, METHOD_SAYS, openIt, proposalRow, scheduleCard, sentCard } from "./desk-cards.ts";
 import { DESK_HTML, DESK_URI, deskMeta, isDeskUri, type DeskCard, type DeskRow } from "./desk-view.ts";
-import { agreementView, AGREEMENT_HTML, AGREEMENT_PAGE_HTML, AGREEMENT_URI, isAgreementUri, type AgreementView } from "./agreement-view.ts";
+import { agreementView, AGREEMENT_HTML, AGREEMENT_PAGE_HTML, AGREEMENT_URI, isAgreementUri, fixedChoices, type AgreementView } from "./agreement-view.ts";
 import { isPreviewUri, PREVIEW_HTML, PREVIEW_MIME, PREVIEW_URI, type FormView, type Preview } from "./preview-view.ts";
 import { matchesDraft, MAX_WAITING, type Proposal, type Proposals } from "./proposals.ts";
 import { draftFrom, MAX_DRAFTS_A_DAY, memoryDrafts, noteOf, reviewDraft, taxAfterEdit, type Draft, type Drafts } from "./drafts.ts";
@@ -2494,10 +2494,10 @@ export function createConnector(options: ConnectorOptions) {
         const total = view.totals?.find((row) => row.total)?.value;
         return said(
           [
-            view.closed ?? `With these answers${total ? ` the total is ${total}` : ""}. This is how the client would see it.`,
+            view.closed ?? fixedChoices(view) ?? `With these answers${total ? ` the total is ${total}` : ""}. This is how the client would see it.`,
             ...(view.problems.length ? ["", "Not allowed by the document as written:", ...view.problems.map((line) => `- ${line}`)] : []),
             ...view.parts.flatMap((part) => (part.kind === "schedule" && !part.hidden ? ["", `${part.title}:`, ...part.steps.map((step) => `- ${[step.text, step.amount, step.due].filter(Boolean).join(", ")}`)] : [])),
-            ...(view.closed ? [] : ["", ...(view.todo.length ? ["The client would still have to answer:", ...view.todo.map((line) => `- ${line}`)] : ["Every question is answered."])]),
+            ...(view.closed || view.progress ? [] : ["", ...(view.todo.length ? ["The client would still have to answer:", ...view.todo.map((line) => `- ${line}`)] : ["Every question is answered."])]),
           ].join("\n"),
           { ok: true, view },
         );

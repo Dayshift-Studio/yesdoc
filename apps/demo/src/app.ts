@@ -2971,9 +2971,12 @@ export function createApp(options: AppOptions) {
     const { cc: _cc, ...shared } = doc;
     // Preserve the stored lifecycle status. A deadline can pass without a write.
     const expired = !state.withdrawn && state.status !== "signed" && isExpired(doc, now());
+    const inProgress = state.status === "frozen" && state.version?.signatures.length ? state.version : undefined;
+    const fixed = inProgress ? await service.version(docId, inProgress.n) : undefined;
     const description = state.withdrawn ? "The sender withdrew this agreement. It cannot be signed."
       : expired ? "This offer expired. A fresh deadline is needed before signing."
       : state.status === "signed" ? "This agreement is signed. Read the signed version at `page`."
+      : fixed ? "Signing has started. The choices are fixed. Use `signingProgress` for the current signature count and any amount to sign."
       : "An agreement the reader can answer and sign at `page`.";
     const body = {
       about: description + " `document` follows the YesDoc schema (@yesdoc/schema). Totals are worked out by the server. Only the person can accept and sign the version they review.",
@@ -2985,6 +2988,10 @@ export function createApp(options: AppOptions) {
       ...(business && options.links && !closedToSigning(doc, state) ? { reminders: remindersSaid(currentReminders(await docs.reminders(docId), doc, state, await docs.delivery(docId))) } : {}),
       ...(business && options.links && state.signed ? { paymentReminders: await payReminding(docId, await docs.payReminders.get(docId)) } : {}),
       document: business ? doc : { ...shared, signers: doc.signers.map(maskSigner) },
+      ...(inProgress && fixed ? { signingProgress: {
+        version: fixed.n, signed: inProgress.signatures.length, total: fixed.signers.length,
+        ...(fixed.parts.some(part => part.kind === "lines") ? { totalCents: fixed.totalCents, currency: fixed.currency } : {}),
+      } } : {}),
       asItStarts: await (async () => {
         const { shown, todo } = previewDoc(doc, {}, state.lastN + 1, state.stepPayments);
         return { subtotalCents: shown.subtotalCents, taxCents: shown.taxCents, totalCents: shown.totalCents, stillToAnswer: todo };
@@ -3021,7 +3028,9 @@ export function createApp(options: AppOptions) {
       ...(state.change && state.signed
         ? { changeOrder: { number: state.change.k, changes: `version ${state.signed.n}`, standsUntilSigned: true, ...(await service.changeOrder(docId)) } }
         : {}),
-      ...(state.signed ? { signed: { version: state.signed.n, at: state.signed.at, fingerprint: state.signed.fingerprint, sealedPdf: `${linkOf(docId)}/signed/${state.signed.n}.pdf`, sha256: state.signed.sealed } } : {}),
+      ...(state.signed ? { signed: { version: state.signed.n, at: state.signed.at,
+        ...(signedVersion?.parts.some(part => part.kind === "lines") ? { totalCents: signedVersion.totalCents, currency: signedVersion.currency } : {}),
+        fingerprint: state.signed.fingerprint, sealedPdf: `${linkOf(docId)}/signed/${state.signed.n}.pdf`, sha256: state.signed.sealed } } : {}),
       record: `${linkOf(docId)}/record.json`,
       ...(state.withdrawn ? { withdrawn: state.withdrawn } : {}),
       ...(business && !state.signed && !state.withdrawn

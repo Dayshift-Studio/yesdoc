@@ -310,7 +310,8 @@ ${selfSign(publicUrl)}
 
 - \`status\`: \`open\`, \`frozen\` (the reader is at the signing step) or \`signed\`.
 - \`document\`: the parts in force, with the signer's address masked.
-- \`asItStarts\`: the totals before the reader changes anything, and what is still to answer.
+- \`asItStarts\`: the starting defaults only. Once someone signs, choices are fixed for that version.
+- \`signingProgress\`: how many have signed and the total to sign while others are still to sign. After completion, \`signed.totalCents\` is the price signed before later term decisions.
 - \`changed\`: what the last revision changed, as plain sentences. Add \`?since=<revision>\` to compare from an earlier one.
 - \`history\`: sent, revised, signed, change orders, invoices and payments, in order.
 - \`signed\`, \`changeOrder\` and \`billing\` when there is one, with links to the sealed PDFs.

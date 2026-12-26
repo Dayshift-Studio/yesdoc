@@ -268,6 +268,70 @@ test("an old proposal shows the current signing turn and drops its starting amou
   assert.equal(await card.app.locator(".card-amount").count(), 0);
 });
 
+test("after a first signature, a hosted review and its assistant keep the agreed price through changes and old results", async t => {
+  const kit = await setup(t, "page");
+  const signers = [
+    { id: "one", name: "First signer", email: "first@example.test", order: 1 },
+    { id: "two", name: "Second signer", email: "second@example.test", order: 2 },
+  ];
+  const proposal = await kit.call("propose_document", { document: {
+    yesdoc: 1, title: "Studio rental", from: { name: "Example Studio" }, to: { name: "Group" }, signers,
+    date: "2026-12-13", currency: "CAD", parts: [{ kind: "lines", id: "work", items: [
+      { id: "hours", text: "Studio", qty: 1, qtyRange: { min: 1, max: 3 }, unitCents: 9000 },
+      { id: "kit", text: "Lighting", kind: "optional", qty: 1, unitCents: 2000 },
+    ] }],
+  } });
+  const sent = await kit.call("send_document", { proposalId: proposal.structuredContent.proposalId, to: signers.map(s => s.email), totalCents: 9000 });
+  assert.ok(!sent.isError, sent.content[0].text);
+  const id = sent.structuredContent.documentId;
+  const link = "/d/" + id;
+  const old = await kit.call("read_agreement", { link });
+  const card = await draw(t, kit, "read_agreement", old);
+  if (!card) return;
+  await card.app.getByRole("spinbutton").fill("8");
+  assert.equal(await card.button("Continue to sign").isDisabled(), true);
+  const { n } = await kit.service.freeze(id, 1, { qty: { hours: 2 }, on: { kit: true } });
+  const { challengeId } = await kit.service.requestCode(id, n, "one");
+  const code = /\b\d{6}\b/.exec(kit.mailer.sent.at(-1)!.text)![0]!;
+  await kit.service.sign(id, { challengeId, code, typedName: "First signer", mark: [[[10, 10], [200, 120]]], agree: true });
+  const locked = await kit.call("read_agreement", { link });
+  const { agreement, view } = locked.structuredContent;
+  assert.equal(view.sign, undefined);
+  assert.equal(new URL(view.signUrl).search, "");
+  assert.equal(agreement.signingProgress.totalCents, 20000);
+  assert.equal(agreement.asItStarts.totalCents, 9000);
+  assert.match(locked.content[0].text, /"totalCents": 20000/);
+  assert.doesNotMatch(locked.content[0].text, /first@example.test|second@example.test/);
+  for (const perspective of ["reader", "sender"]) {
+    const attempted = await kit.call("try_answers", { link, perspective, answers: { qty: { hours: 3 }, on: { kit: false } } });
+    assert.match(attempted.content[0].text, /fixed.*\$200.00/);
+    assert.doesNotMatch(attempted.content[0].text, /With these answers/);
+    if (perspective === "reader") assert.match(attempted.structuredContent.spoken.say, /fixed.*\$200.00/);
+  }
+  await card.page.evaluate((v: unknown) => (window as any).deliver(v), locked);
+  await card.app.getByText("1 of 2 signed", { exact: true }).waitFor();
+  // The host can replay the pre-signature result when the frame resizes.
+  await card.page.evaluate(() => (window as any).deliver());
+  await card.button("Continue to sign").click();
+  await card.page.waitForFunction(() => (window as any).lastAction === "ui/open-link");
+  assert.equal(card.said.find(([m]) => m === "ui/open-link")[1].url, view.signUrl);
+  assert.equal(await card.app.locator("input").count(), 0);
+  assert.match(await card.app.locator("body").innerText(), /2 × \$90\.00[\s\S]*Lighting[\s\S]*\$200\.00/);
+  assert.ok(await card.button("Suggest a change").isEnabled());
+  assert.deepEqual(card.calls, []);
+  const second = await kit.service.requestCode(id, n, "two");
+  const nextCode = /\b\d{6}\b/.exec(kit.mailer.sent.at(-1)!.text)![0]!;
+  await kit.service.sign(id, { challengeId: second.challengeId, code: nextCode, typedName: "Second signer", mark: [[[12, 20], [100, 90]]], agree: true });
+  const completed = await kit.call("read_agreement", { link });
+  assert.equal(completed.structuredContent.agreement.signed.totalCents, 20000);
+  assert.equal(completed.structuredContent.agreement.signingProgress, undefined);
+  await card.page.evaluate((v: unknown) => (window as any).deliver(v), completed);
+  await card.app.getByText("Signed", { exact: true }).first().waitFor();
+  await card.page.evaluate((v: unknown) => (window as any).deliver(v), locked);
+  await card.button("Download signed PDF").waitFor();
+  assert.equal(await card.button("Continue to sign").count(), 0);
+});
+
 test("refreshing a changed reminder in chat asks again before emailing the next signer", async t => {
   const kit = await setup(t);
   const signers = [
