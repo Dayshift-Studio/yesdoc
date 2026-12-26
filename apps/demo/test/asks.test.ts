@@ -228,6 +228,50 @@ test("a signer waiting on a change cannot hide a second signer's code on a share
   assert.doesNotMatch(await htmlOf(await reader.get(path)), /declined the change|The terms are unchanged/);
 });
 
+test("replacing a signer as a reply is saved never forwards that request to a new address", async (t) => {
+  for (const action of ["reply", "decline"]) {
+    const { service, mailer, sender, send } = await start(t);
+    const id = await send(doc());
+    await service.ask(id, { text: "Move the appointment to Saturday", signerId: "s1", baseRev: 1 });
+    // Emulate a second sender tab committing after the answer and before
+    // the provider call. The replacement has the same on-form signer id.
+    const reply = service.replyToAsk.bind(service);
+    service.replyToAsk = async (...args) => {
+      await reply(...args);
+      const next = doc();
+      next.signers[0]!.email = "replacement@example.test";
+      await service.revise(id, next, "Changed recipient");
+    };
+    const count = mailer.sent.length;
+    const saved = await sender.post(`/business/d/${id}/ask/1/${action}`, { rev: "1", note: "We are closed on Saturday." });
+    assert.equal(saved.status, 303);
+    assert.equal((await service.state(id)).rev, 2);
+    assert.equal((await service.state(id)).asks[0]?.answered?.how, action === "reply" ? "replied" : "declined");
+    assert.equal(mailer.sent.length, count, `${action} should stay on record without sending to a changed list`);
+    assert.match(saved.headers.get("location")!, /-unmailed/);
+  }
+});
+
+test("a shared reply rechecks the recipients between deliveries", async (t) => {
+  const { service, mailer, sender, send } = await start(t);
+  const original = doc();
+  original.signers.push({ id: "s2", name: "Second reader", email: "second@example.test" });
+  const id = await send(original);
+  await service.ask(id, { text: "Are weekends available?", baseRev: 1 });
+  const sent = mailer.sent.length;
+  const deliver = mailer.send.bind(mailer);
+  mailer.send = async (message) => {
+    await deliver(message);
+    if (mailer.sent.length === sent + 1) await service.revise(id, doc(), "One recipient now");
+  };
+  const saved = await sender.post(`/business/d/${id}/ask/1/reply`, { rev: "1", note: "Only Sundays." });
+  assert.equal(saved.status, 303);
+  assert.match(saved.headers.get("location")!, /replied-unmailed/);
+  assert.equal(mailer.sent.length, sent + 1);
+  assert.equal(mailer.sent.at(-1)?.to, original.signers[0]!.email);
+  assert.equal((await service.state(id)).rev, 2);
+});
+
 test("the reader asks in words; the business replies, and the reader sees the answer", async (t) => {
   const { send, browser, sender, mailer } = await start(t);
   const id = await send(doc());

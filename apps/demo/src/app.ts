@@ -1378,7 +1378,7 @@ export function createApp(options: AppOptions) {
    * continue with other recipients without repeating the business action. */
   async function mailBill(
     draft: Pick<Doc, "title" | "from" | "signers"> & { brand?: string }, docId: string, subject: string, say: string[] | Letter, pdf?: Link,
-    reminder?: { key: string; current: () => Promise<boolean> },
+    delivery?: { key: string; current: () => Promise<boolean> },
   ): Promise<boolean> {
     if (!options.links) return false;
     const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -1397,10 +1397,10 @@ export function createApp(options: AppOptions) {
           ...details,
           foot: "Sent with YesDoc. Keep this link private. Anyone with it can view the agreement.",
         });
-        if (reminder && !await reminder.current()) return false;
+        if (delivery && !await delivery.current()) return false;
         await options.links.mailer.send({
           ...(replyTo ? { replyTo } : {}),
-          ...(reminder ? { idempotencyKey: hashOf(JSON.stringify([reminder.key, signer.id])) } : {}),
+          ...(delivery ? { idempotencyKey: hashOf(JSON.stringify([delivery.key, signer.id])) } : {}),
           to: signer.email,
           subject: oneLine(`${from}: ${subject}`),
           ...message,
@@ -2474,13 +2474,24 @@ export function createApp(options: AppOptions) {
   }
 
   /** The business makes the change as asked, or replies in words. */
+  // A signer id can survive a recipient change. Address the answer from
+  // the reviewed snapshot and recheck before handing off each message.
+  function replyDelivery(state: DocState, request: number) {
+    return {
+      key: hashOf(JSON.stringify(["request-reply", state.docId, request])),
+      current: async () => {
+        const latest = await service.state(state.docId, { fresh: true });
+        return !latest.withdrawn && latest.rev === state.rev;
+      },
+    };
+  }
+
   /** The business answers ask r: in words, or by making the change as the reader wrote it out, and telling them. */
   async function answerAsk(docId: string, r: number, how: "accept" | "reply", note?: string, reviewedHead?: string): Promise<{ did: "replied" | "revised" | "proposed"; mailed?: boolean }> {
     if (how === "reply") {
-      await service.replyToAsk(docId, r, note ?? "", undefined, reviewedHead);
-      // The client hears back where they asked: one email with the reply, so nobody has to keep checking the page.
-      const { doc } = await service.doc(docId);
-      const asked = (await service.state(docId)).asks.find((one) => one.r === r);
+      const { doc, state } = await service.doc(docId);
+      const asked = state.asks.find((one) => one.r === r);
+      await service.replyToAsk(docId, r, note ?? "", undefined, reviewedHead ?? state.head.hash);
       const mailed = await mailBill(
         asked?.signerId ? { ...doc, signers: doc.signers.filter((s) => s.id === asked.signerId) } : doc,
         docId,
@@ -2491,6 +2502,8 @@ export function createApp(options: AppOptions) {
           `${doc.from.name} said: "${(note ?? "").slice(0, 1000)}"`,
           "The agreement itself is unchanged.",
         ],
+        undefined,
+        replyDelivery(state, r),
       );
       return { did: "replied", ...(options.links ? { mailed } : {}) };
     }
@@ -2718,12 +2731,12 @@ export function createApp(options: AppOptions) {
         if (!signer) throw new HttpError(400, "This request has no verified signer.");
         const note = (body.get("note") ?? "").trim();
         if (note.length > 500) throw new HttpError(400, "Give a reason in up to 500 characters.");
-        await service.replyToAsk(docId, r, note || "Please contact the sender directly if you need to discuss the terms.", "declined");
+        await service.replyToAsk(docId, r, note || "Please contact the sender directly if you need to discuss the terms.", "declined", state.head.hash);
         const sent = await mailBill({ ...doc, signers: [signer] }, docId, `Change request on ${doc.title}`,
-          ["declined your change request. The terms are unchanged.", note]);
+          ["declined your change request. The terms are unchanged.", note], undefined, replyDelivery(state, r));
         return redirect(ctx, `/business/d/${docId}?did=${sent ? "declined#asks" : "declined-unmailed#delivery-status"}`);
       }
-      const { did, mailed } = await answerAsk(docId, r, how, body.get("note") ?? "");
+      const { did, mailed } = await answerAsk(docId, r, how, body.get("note") ?? "", state.head.hash);
       if (did === "replied") return redirect(ctx, `/business/d/${docId}?did=${mailed === false ? "replied-unmailed#delivery-status" : "replied#asks"}`);
       redirect(ctx, `/business/d/${docId}?did=${mailed === undefined ? did : mailed ? `${did}-mailed` : `${did}-unmailed`}`);
     } catch (problem) {
