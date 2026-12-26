@@ -26,8 +26,10 @@ body:has(> #root.pdf.fc) { background:transparent; }
 .fc .control.fold { position:absolute; right:8px; top:8px; background:#eff5ebdb; border-radius:50%; width:32px; min-height:32px; }
 .fc .control > svg { width:17px; height:17px; flex:none; }
 .fc .layout { display:grid; grid-template-columns:31% minmax(0,1fr); gap:23px; align-items:center; }
-.fc .control.thumb { display:grid; grid-template-columns:100%; justify-items:center; width:100%; background:var(--panel); border:1px solid var(--rule); position:relative; padding:14px 0; }
-.fc .thumb > svg { position:absolute; right:6px; bottom:6px; color:white; background:#1a1a1adb; border-radius:50%; padding:6px; width:28px; height:28px; }
+.fc .thumb { border-radius:12px; display:grid; grid-template-columns:100%; justify-items:center; width:100%; background:var(--panel); border:1px solid var(--rule); position:relative; padding:14px 0; }
+.fc .control.enlarge { position:absolute; inset:0; width:100%; height:100%; min-height:0; border-radius:inherit; }
+.fc .control.enlarge:focus-visible { outline-offset:-3px; }
+.fc .thumb .enlarge > svg { position:absolute; right:6px; bottom:6px; color:white; background:#1a1a1adb; border-radius:50%; padding:6px; width:28px; height:28px; }
 .fc .paper { margin:0 auto; position:relative; background:white; width:100%; overflow:hidden; container-type:inline-size; }
 .fc .thumb .paper { width:70%; box-shadow:0 4px 10px #0002; }
 .fc .original .paper { width:62%; transform:rotate(-4deg); box-shadow:3px 4px 0 #fafaf5,5px 6px 0 #b9c1b6,0 6px 12px #0003; }
@@ -78,11 +80,10 @@ body:has(> #root.pdf.fc) { background:transparent; }
   .fc .layout { gap:14px; }
   .fc .thumb .paper { width:83%; }
   .fc .original .paper { width:73%; }
-  .fc .control.thumb { padding:10px 0; }
+  .fc .thumb { padding:10px 0; }
   .fc .value { font-size:14px; }
   .fc .soft,.fc .hint { font-size:12px; }
   .fc .control { font-size:13px; padding:5px; }
-  .fc .control.crop { padding:0; }
   .fc .control.primary { padding:8px 13px; }
   .fc .inside h2 { font-size:17px; }
   .fc .split { gap:5px; }
@@ -112,7 +113,7 @@ body:has(> #root.pdf.fc) { background:transparent; }
 .fc.branded .brand b { background:var(--accent); color:var(--on-accent); }
 .fc.branded .brand { font-family:var(--heading); }
 .fc.branded .control.fold { background:var(--stock); color:var(--print); }
-.fc.branded .control.thumb { border-radius:6px; }
+.fc.branded .thumb { border-radius:6px; }
 .fc.branded .control.primary {
   border-radius:5px; letter-spacing:.075em; text-transform:uppercase; font-size:clamp(10px,2.8vw,12px);
   color:light-dark(var(--on-accent),var(--print)); background:light-dark(var(--accent),var(--stock));
@@ -404,8 +405,12 @@ export const FORM_CARD_SCRIPT = String.raw`
     }
     function draft(body) {
       var tile = el("div","layout"), data = el("div","data");
-      var thumb = button("Enlarge PDF",function () { inspect(0); },delivery ? "thumb" : "thumb original","expand",true);
-      thumb.prepend(paper(f.pages[0],340));
+      var thumb = el("div",delivery ? "thumb" : "thumb original");
+      // These scaled previews illustrate the button. The viewer and field
+      // list expose the entries without reading them as the control name.
+      var thumbnail = paper(f.pages[0],340);
+      thumbnail.setAttribute("aria-hidden","true");
+      thumb.append(thumbnail,button("Enlarge PDF",function () { inspect(0); },"enlarge","expand",true));
       var count = f.places.length, pages = f.pages.length + (f.pages.length === 1 ? " page" : " pages");
       if (!delivery) {
         data.append(pair("Original PDF", pages + (f.signers.length ? " · " + f.signers.length + (f.signers.length === 1 ? " role" : " roles") : "")),
@@ -477,13 +482,15 @@ export const FORM_CARD_SCRIPT = String.raw`
       body.appendChild(summary);
       if (signature && !state.missing.size) {
         var pg = f.pages[signature.page-1];
-        var crop = button("Inspect page " + pg.page,function () { inspect(pg.page-1); },"crop",null,true);
+        var crop = el("div","crop");
         var height = Math.min(pg.height,Math.max(pg.width*.15,signature.h+46));
         var top = Math.max(0,Math.min(pg.height-height,pg.height-signature.y-(height+signature.h)/2));
         crop.style.aspectRatio = pg.width + "/" + height;
         var sheet = paper(pg,Math.max(650,root.clientWidth));
+        sheet.setAttribute("aria-hidden","true");
         sheet.style.top = (-100*top/height) + "%";
-        crop.appendChild(sheet); body.appendChild(crop);
+        crop.append(sheet,button("Inspect page " + pg.page,function () { inspect(pg.page-1); },"enlarge",null,true));
+        body.appendChild(crop);
       }
       var all = el("details");
       all.append(el("summary","","Fields and entries"),el("p","soft",p.blocks[0] && p.blocks[0].text));

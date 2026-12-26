@@ -2571,6 +2571,8 @@ test("a realtor's form: the assistant uploads the PDF from the chat, proposes wh
   const reviewPath = new URL(proposed.structuredContent.reviewUrl).pathname;
   const review = await (await get(reviewPath, "business")).text();
   assert.match(review, /The form they sign/);
+  assert.match(review, /class="form-pages"[^>]+tabindex="0"/);
+  assert.match(review, /role="region" aria-label="PDF pages"/);
   assert.match(review, new RegExp(`data-form="${reviewPath}/form.pdf"`));
   assert.match(await (await get("/static/pdfjs/pdf.min.mjs")).text(), /getDocument/);
   const marked = await get(`${reviewPath}/form.pdf`, "business");

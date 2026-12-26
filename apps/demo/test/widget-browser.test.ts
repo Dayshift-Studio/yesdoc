@@ -442,6 +442,9 @@ test("saved PDF in chat: open, inspect, correct the signer, review, send once an
   await deliver(draft);
   await button("Review draft").waitFor();
   await fits();
+  await button("Enlarge PDF").waitFor();
+  assert.equal(await app.locator(".thumb .paper").getAttribute("aria-hidden"), "true");
+  assert.equal(await button("Enlarge PDF").innerText(), "", "field labels are separate from the preview button");
   await button("View PDF").click();
   await button("Signature").click();
   await app.locator(".viewer canvas").waitFor();
@@ -457,6 +460,9 @@ test("saved PDF in chat: open, inspect, correct the signer, review, send once an
   await deliver(draft); // Replaying old globals cannot restore the earlier address.
   await button("Review draft").click();
   await app.locator(".crop canvas").waitFor();
+  await button("Inspect page 2").waitFor();
+  assert.equal(await app.locator(".crop .paper").getAttribute("aria-hidden"), "true");
+  assert.equal(await button("Inspect page 2").innerText(), "");
   assert.match(await app.locator(".inside").innerText(), /owner@example.com[\s\S]*tom@example.com[\s\S]*\$100,000/);
   await fits();
   assert.equal(mailer.sent.length, 0);
