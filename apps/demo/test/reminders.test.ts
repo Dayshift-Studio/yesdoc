@@ -349,6 +349,46 @@ test("a slow reminder in chat blocks duplicates from chat, the page and the sche
   assert.match(k.reminders()[0]!.idempotencyKey!, /^[a-f0-9]{64}$/);
 });
 
+test("a second signer sees the price selected while the first reminder was going out", async t => {
+  const extra = { kind: "lines", id: "extra", items: [
+    { id: "rail", kind: "optional", text: "Add railing", unitCents: 60000, qty: 1 },
+  ] };
+  const k = await setup(t, undefined, [extra], [samSigner, kitSigner]);
+  await k.set(2);
+  k.to(day(12));
+  const send = k.mailer.send.bind(k.mailer);
+  k.mailer.send = async mail => {
+    await send(mail);
+    if (mail.to === samSigner.email) await k.service.freeze(k.documentId, 1, { on: { rail: true } });
+  };
+  await k.run();
+  const [first, second] = k.reminders();
+  assert.match(first!.text, /Starting total: \$4,200\.00/);
+  assert.match(second!.text, /Total: \$4,800\.00/);
+  assert.match(second!.html!, /\$4,800\.00/);
+  assert.doesNotMatch(second!.html! + second!.text, /\$4,200|Starting total/);
+});
+
+test("cancelling while a new price loads stops the remaining reminders", async t => {
+  const k = await setup(t, undefined, [], [samSigner, kitSigner]);
+  await k.set(2);
+  k.to(day(12));
+  const send = k.mailer.send.bind(k.mailer);
+  k.mailer.send = async mail => {
+    await send(mail);
+    if (mail.to !== samSigner.email) return;
+    await k.service.freeze(k.documentId, 1);
+    const version = k.service.version.bind(k.service);
+    k.service.version = async (...args) => {
+      await k.set(0);
+      return version(...args);
+    };
+  };
+  await k.run();
+  assert.deepEqual(k.reminders().map(mail => mail.to), [samSigner.email]);
+  assert.equal(await k.docs.reminders(k.documentId), undefined);
+});
+
 test("turning reminders off mid-send stops the remaining recipients", async t => {
   const k = await setup(t, undefined, [], [samSigner, kitSigner]);
   await k.set(2);

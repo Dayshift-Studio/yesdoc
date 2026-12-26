@@ -1175,7 +1175,10 @@ export function createApp(options: AppOptions) {
 
   /** An agreement email: the same letter as HTML in the agreement's look, and as plain text. */
   async function letter(sha: string | undefined, from: string, write: Letter) {
-    const dressed = await mailLook(sha, from);
+    return renderLetter(await mailLook(sha, from), write);
+  }
+
+  function renderLetter(dressed: Awaited<ReturnType<typeof mailLook>>, write: Letter) {
     return { from: dressed.from ?? options.links!.from, text: letterText(write), html: letterHtml(dressed.look, { footHref: publicUrl, ...write }) };
   }
 
@@ -1234,10 +1237,14 @@ export function createApp(options: AppOptions) {
     const title = oneLine(draft.title);
     const from = oneLine(draft.from.name);
     const link = linkOf(docId);
-    const frozen = state.status === "frozen" && state.version ? await frozenOf(docId, state.version.n) : undefined;
-    const total = frozen ? (frozen.totalCents ? money(frozen.totalCents, frozen.currency) : undefined)
-      : totalOf(draft);
-    const hasOptions = !frozen && draft.parts?.some(p => p.kind === "choice" || p.kind === "lines" && p.items.some(i => i.qtyRange || (i.kind && i.kind !== "fixed")));
+    const hasOptions = draft.parts?.some(p => p.kind === "choice" || p.kind === "lines" && p.items.some(i => i.qtyRange || (i.kind && i.kind !== "fixed")));
+    const startingTotal = change || state.version ? undefined : totalOf(draft);
+    let frozen = !change && state.version ? await frozenOf(docId, state.version.n) : undefined;
+    const currentForMail = async () => {
+      if (attempt?.scheduled && !sameReminder(await docs.reminders(docId), attempt.scheduled)) return;
+      const latest = await service.state(docId, { fresh: true });
+      return current(latest) ? latest : undefined;
+    };
     const others = (signer: Doc["signers"][number]) => draft.signers.filter((one) => one.id !== signer.id).map((one) => oneLine(one.name));
     const failed: string[] = [];
     const attempted: string[] = [];
@@ -1268,7 +1275,7 @@ export function createApp(options: AppOptions) {
                   ? `${from} revised this agreement. ${oneLine(revisedNote)}`
                   : `${from} sent you this agreement to read and sign.`,
           ],
-          card: { title, from, ...(total && !change ? { total, totalLabel: hasOptions ? "Starting total" : "Total" } : {}) },
+          card: { title, from },
           button: { label: change ? "See the change" : "Open the agreement", href: signerLink },
           note: change
             ? "The signed terms stay in effect until everyone signs the change."
@@ -1278,13 +1285,23 @@ export function createApp(options: AppOptions) {
           foot: "Sent with YesDoc. Keep this link private. Anyone with it can open the agreement.",
         };
         const replyTo = replyToOf(draft.from.email);
-        const message = await letter(draft.brand, from, write);
-        // An earlier provider call may have taken long enough for the
-        // business to replace a signer, or for the signer to finish.
-        if (attempt?.scheduled && !sameReminder(await docs.reminders(docId), attempt.scheduled)) break;
-        const latest = await service.state(docId, { fresh: true });
-        if (!current(latest)) break;
+        const dressed = await mailLook(draft.brand, from);
+        // An earlier signer may have picked extras or finished during the
+        // last provider call. Check the price before each handoff too.
+        let latest = await currentForMail();
+        if (!latest) break;
+        if (!change && latest.version && latest.version.n !== frozen?.n) {
+          frozen = await frozenOf(docId, latest.version.n);
+          latest = await currentForMail();
+          if (!latest) break;
+        }
         if (!ready(latest).some(one => one.id === signer.id)) continue;
+        // If the picks moved again while loading, leave the amount on the page.
+        if (!change && latest.version?.n === frozen?.n) {
+          const total = frozen ? (frozen.totalCents ? money(frozen.totalCents, frozen.currency) : undefined) : startingTotal;
+          if (total) write.card = { title, from, total, totalLabel: !frozen && hasOptions ? "Starting total" : "Total" };
+        }
+        const message = renderLetter(dressed, write);
         attempted.push(signer.id);
         await options.links.mailer.send({
           to: signer.email,
@@ -1331,7 +1348,7 @@ export function createApp(options: AppOptions) {
       rev: revision, attempted, failed,
       ...(external.size ? { acceptedAt: now().toISOString() } : {}),
       // Every accepted signing email counts here, whoever it went to.
-      ...(attempted.length > failed.length ? { mailedAt: now().toISOString() } : {}),
+      ...(attempted.some(id => !failed.includes(id)) ? { mailedAt: now().toISOString() } : {}),
     });
     return failed.length === 0 && attempted.length === recipients.length;
   }
