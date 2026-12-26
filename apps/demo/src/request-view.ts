@@ -1,7 +1,7 @@
 import { maskEmail, pendingSignerAsk, readyToSign, stillToSign, type Doc, type DocState, type ShownDoc } from "@yesdoc/core";
 import { html, paragraphs } from "./html.ts";
 import { anchorsOf } from "./notes.ts";
-import type { RequestFields } from "./request-proof.ts";
+import type { CodePrompt, RequestFields } from "./request-proof.ts";
 
 /** Said to the asker when the business was not reached: the request is kept, but someone has to tell them. */
 export const notTold = (from: string) => `We couldn’t confirm an email to ${from}. Let them know directly. Your request is already on the agreement.`;
@@ -88,8 +88,24 @@ export function requestPanel(o: {
   return { paused, body };
 }
 
+/** Keep the action first for Enter. Resending also works without JavaScript. */
+export function codeControls(proof: CodePrompt, action: string, back: string) {
+  return html`<input type="hidden" name="challenge" value="${proof.challenge}">
+    ${proof.error ? html`<p class="notice error" role="alert" id="code-error">${proof.error}</p>` : ""}
+    ${proof.demoCode ? html`<p>Demo code <strong class="code">${proof.demoCode}</strong></p>` : ""}
+    ${proof.challenge ? html`<label class="field"><span>Verification code</span>
+      <input name="code" inputmode="numeric" autocomplete="one-time-code" autofocus required maxlength="6" pattern="[0-9]{6}"
+        aria-describedby="code-hint${proof.error ? " code-error" : ""}"></label>
+      <p id="code-hint" class="hint">Sent to <strong>${proof.to}</strong>. Codes last 10 minutes.</p>` : ""}
+    <div class="actions code-controls">
+      ${proof.challenge ? html`<button>${action}</button>` : ""}
+      <button class="${proof.challenge ? "link" : ""}" type="submit" name="resend" value="1" formnovalidate>Send a new code</button>
+    </div>
+    <a class="code-back" href="${back}">Back to agreement</a>`;
+}
+
 export function confirmRequest(o: {
-  doc: Doc; fields: RequestFields; to: string; challenge: string; demoCode?: string; error?: string;
+  doc: Doc; fields: RequestFields; proof: CodePrompt;
 }) {
   const { doc, fields } = o;
   const label = anchorsOf(doc).find((a) => a.id === fields.about)?.label;
@@ -97,16 +113,9 @@ export function confirmRequest(o: {
     <h1>${fields.withdraw ? "Withdraw your request" : "Review your request"}</h1>
     <p>${doc.title}${label ? ` · ${label}` : ""}</p>
     ${fields.withdraw ? html`<p>The terms will stay the same.</p>` : html`<blockquote>${paragraphs(fields.text)}</blockquote>`}
-    <p>Enter the verification code sent to <strong>${o.to}</strong>. It expires in 10 minutes.</p>
-    ${o.error ? html`<p class="notice error" role="alert">${o.error}</p>` : ""}
-    ${o.demoCode ? html`<p>Demo code <strong class="code">${o.demoCode}</strong></p>` : ""}
     <form method="post" action="/d/${doc.id}/request">
       ${Object.entries(fields).map(([name, value]) => html`<input type="hidden" name="${name}" value="${value}">`)}
-      <input type="hidden" name="challenge" value="${o.challenge}">
-      <label class="field"><span>Verification code</span><input name="code" inputmode="numeric" autocomplete="one-time-code" autofocus required maxlength="6" pattern="[0-9]{6}"></label>
-      <div class="actions"><button>${fields.withdraw ? "Withdraw request" : "Send request"}</button>
-        <a href="/d/${doc.id}?as=${encodeURIComponent(fields.signer)}#asks">Back to agreement</a></div>
-      <p class="hint">This does not sign anything.</p>
+      ${codeControls(o.proof, fields.withdraw ? "Withdraw request" : "Send request", `/d/${doc.id}?as=${encodeURIComponent(fields.signer)}#asks`)}
     </form>
   </article>`;
 }

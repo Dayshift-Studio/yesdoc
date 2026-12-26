@@ -1492,7 +1492,12 @@ details.assistant.fallback[open] > summary { margin-bottom: .6rem; }
 .request-panel blockquote, .request-confirm blockquote { margin: 1rem 0; padding: .1rem 1rem; border-left: 3px solid #dfb632; }
 .request-panel blockquote p, .request-confirm blockquote p { margin: .3rem 0; }
 .request-answer p:last-child, .request-wait p:last-child { margin-bottom: 0; }
-.request-confirm input[name=code] { max-width: 14rem; letter-spacing: .28em; font-variant-numeric: tabular-nums; }
+#code-hint { margin: -.25rem 0 .8rem; overflow-wrap: anywhere; }
+.code-controls { margin-bottom: 0; }
+.code-controls button.link, .code-back { display: inline-flex; align-items: center; min-height: 2.75rem; }
+.code-controls .link { color: var(--ink); }
+.code-back { color: var(--soft); font-size: .92rem; margin-top: .5rem; }
+.term-review input[name=code], .request-confirm input[name=code] { max-width: 14rem; letter-spacing: .28em; font-variant-numeric: tabular-nums; }
 .request-panel .hint a { display: inline-block; margin-right: .5rem; }
 @media print { .request-panel, .request-history { display: none; } }
 

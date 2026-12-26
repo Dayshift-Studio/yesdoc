@@ -130,6 +130,10 @@ test("a mobile signer can request another time and a withdrawn offer cannot be a
   assert.ok(await panel.isVisible());
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
   await panel.getByRole("button", { name: "Ask for another time" }).click();
+  const first = await page.locator('[name="challenge"]').inputValue();
+  await page.getByRole("button", { name: "Send a new code" }).click();
+  assert.notEqual(await page.locator('[name="challenge"]').inputValue(), first);
+  assert.equal((await read())[0].status, "pending");
   await page.getByLabel("Verification code").fill(code());
   await page.getByRole("button", { name: "Ask for another time" }).click();
   await panel.getByText("Another time requested").waitFor();
@@ -175,6 +179,11 @@ test("a mobile signer gives notice, the owner is notified and the original PDF r
   assert.equal(foreign.status, 403);
   await page.getByRole("button", { name: "Email me a code" }).click();
   await page.locator("[name=code]").waitFor();
+  const issued = await page.locator("[name=challenge]").inputValue();
+  await page.getByLabel("Verification code").fill(code());
+  await page.getByRole("button", { name: "Send a new code" }).click();
+  assert.notEqual(await page.locator("[name=challenge]").inputValue(), issued);
+  assert.equal((await call("get_document")).structuredContent.term.status, "Renews");
   await page.locator("[name=code]").fill(code());
   await page.getByRole("button", { name: "Confirm notice", exact: true }).click();
   await page.locator(".term-current").waitFor();

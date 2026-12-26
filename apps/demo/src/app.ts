@@ -104,8 +104,8 @@ import { privacyPage, supportPage, termsPage, trustPage } from "./legal.ts";
 import { isPersonalPdf, LOCAL_PDF_BYTES, localPdfTransfer } from "./local-pdf.ts";
 import { dayIn, termAct, termNews, termReviews, termSaid, zoneSays } from "@yesdoc/core";
 import { slotKey, slotTime, scheduleTitle, verifySchedule } from "./schedule-view.ts";
-import { requestProof, type RequestFields } from "./request-proof.ts";
-import { requestPanel, confirmRequest } from "./request-view.ts";
+import { requestProof, type RequestFields, type CodePrompt, type ProofFields } from "./request-proof.ts";
+import { requestPanel, confirmRequest, codeControls } from "./request-view.ts";
 import * as asksView from "./asks-view.ts";
 import { cents, docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, sampleDoc, sampleFields, withSampleClients, type Fields } from "./draft-form.ts";
 import { pdfApproval } from "./pdf-approval.ts";
@@ -2267,6 +2267,28 @@ export function createApp(options: AppOptions) {
     await fileRecipients(docId, doc, at);
   }
 
+  // Leave the reviewed content on the page after a failed delivery or
+  // expired code. A resend is never approval, even from a known browser
+  // or when autofill has supplied a valid code alongside it.
+  async function codePrompt(doc: Doc, signer: Doc["signers"][number], fields: ProofFields, body: URLSearchParams, verified: boolean): Promise<CodePrompt | undefined> {
+    const challenge = body.get("challenge");
+    const to = maskEmail(signer.email);
+    if (!body.has("resend")) {
+      if (challenge !== null) {
+        if (await proof.confirm(doc, signer, fields, challenge, body.get("code") ?? "")) return;
+        return { challenge, to, error: "That code didn’t work. Try again or get a new code." };
+      }
+      if (verified) return;
+    }
+    try {
+      await limit(doc.id, "request.code", CODES_PER_HOUR);
+      return await proof.issue(doc, signer, fields);
+    } catch (error) {
+      if (!(error instanceof YesdocError) || (error.code !== "no_mail" && error.code !== "slow_down")) throw error;
+      return { challenge: challenge ?? "", to, error: error.message };
+    }
+  }
+
   async function reviewTerm(ctx: Ctx, docId: string, token: string, business: boolean) {
     const { doc, state } = await service.doc(docId);
     const term = (await service.signedTerms(state))?.due?.term;
@@ -2279,7 +2301,8 @@ export function createApp(options: AppOptions) {
     const fields = { term: token, summary: option.summary, head: state.signed!.fingerprint };
     const signer = doc.signers[0]!;
     const effect = views.termEffect((await service.signedTerms(state))?.due, await service.termOutcome(state, side, token), option, doc.currency);
-    const render = (verify?: { challenge: string; to: string; demoCode?: string; error?: string }) =>
+    const confirm = option.action === "notice" ? "Confirm notice" : `Confirm · ${option.label}`;
+    const render = (verify?: CodePrompt) =>
       show(ctx, verify?.error ? 400 : 200, { title: option.label, side: business ? "business" : "signer",
         body: html`<section class="card term-review"><p>${doc.from.name} · ${doc.title}</p><h1>${option.label}</h1>
           <p>${business ? doc.from.name : signer.name}${term.timeZone ? ` · Days are counted in ${zoneSays(term.timeZone)}` : ""}</p>
@@ -2291,12 +2314,9 @@ export function createApp(options: AppOptions) {
           <p class="hint">We’ll try to email the other party. Check your agreement for any other notice requirements.</p>
           <form method="post" action="${option.path}">
             <input type="hidden" name="head" value="${fields.head}">
-            ${verify ? html`<input type="hidden" name="challenge" value="${verify.challenge}">
-              <label>Code sent to ${verify.to}<input name="code" autocomplete="one-time-code" inputmode="numeric" required></label>
-              ${verify.demoCode ? html`<p>Demo code: ${verify.demoCode}</p>` : ""}
-              ${verify.error ? html`<p role="alert">${verify.error}</p>` : ""}` : ""}
-            <div class="actions"><button>${business || verify ? (option.action === "notice" ? "Confirm notice" : `Confirm · ${option.label}`) : "Email me a code"}</button>
-              <a href="${back}">Back to agreement</a></div>
+            ${verify ? codeControls(verify, confirm, back)
+              : html`<div class="actions"><button>${business ? confirm : "Email me a code"}</button>
+                <a href="${back}">Back to agreement</a></div>`}
           </form></section>` });
     if (ctx.req.method === "GET") return render();
     // The site's no-referrer policy can give native forms a null Origin.
@@ -2306,13 +2326,10 @@ export function createApp(options: AppOptions) {
     const body = await form(ctx);
     if (fields.head !== body.get("head")) throw new HttpError(409, "The agreement changed. Review the term again.");
     if (!business) {
-      const challenge = body.get("challenge");
-      if (!challenge) {
-        await limit(docId, "request.code", CODES_PER_HOUR);
-        return render(await proof.issue(doc, signer, fields));
-      }
-      if (!await proof.confirm(doc, signer, fields, challenge, body.get("code") ?? ""))
-        return render({ challenge, to: maskEmail(signer.email), error: "Check your code or start again." });
+      const prompt = await codePrompt(doc, signer, fields, body, false);
+      if (prompt) return render(prompt);
+    } else if (body.has("resend")) {
+      throw new HttpError(400, "Review the term before confirming.");
     }
     const event = await service.confirmTerm(docId, side, token, state.head.hash);
     if (!business) await tellSender(docId);
@@ -2360,17 +2377,10 @@ export function createApp(options: AppOptions) {
     // Even a forwarded agreement can never answer for the signer. Bind the
     // verification code to the exact slot and the choice on the review page.
     const fields = { slot: slotKey(rule), answer, time: slotTime(rule) } as const;
-    const challenge = body.get("challenge");
-    const review = (data: { challenge: string; to: string; demoCode?: string; error?: string }) =>
-      show(ctx, data.error ? 400 : 200, { title: "Verify your response", side: "signer",
-        body: verifySchedule(docId, rule, answer, data) });
-    if (challenge !== null) {
-      if (!await proof.confirm(doc, signer, fields, challenge, body.get("code") ?? ""))
-        return review({ challenge, to: maskEmail(signer.email), error: "Check your code or return to the agreement to start again." });
-    } else if (normalEmail(rememberedOf(ctx.req)?.email ?? "") !== normalEmail(signer.email)) {
-      await limit(docId, "request.code", CODES_PER_HOUR);
-      return review(await proof.issue(doc, signer, fields));
-    }
+    const known = normalEmail(rememberedOf(ctx.req)?.email ?? "") === normalEmail(signer.email);
+    const prompt = await codePrompt(doc, signer, fields, body, known);
+    if (prompt) return show(ctx, prompt.error ? 400 : 200, { title: "Verify your response", side: "signer",
+      body: verifySchedule(docId, rule, answer, prompt) });
 
     await service.answerSchedule(docId, { id: rule.id, eventId: rule.eventId, signerId: signer.id, answer });
     try {
@@ -2416,17 +2426,9 @@ export function createApp(options: AppOptions) {
         throw new HttpError(400, "Describe the changes in up to 2,000 characters and select a section on this agreement.");
       if (fields.wanted) await service.wanted(docId, fields.wanted);
     }
-    const review = (data: { challenge: string; to: string; demoCode?: string; error?: string }) =>
-      show(ctx, data.error ? 400 : 200, { title: "Confirm your request", side: "signer", brand: undefined,
-        body: confirmRequest({ doc, fields, ...data }) });
-    const challenge = body.get("challenge");
-    if (challenge !== null) {
-      if (!(await proof.confirm(doc, signer, fields, challenge, body.get("code") ?? "")))
-        return review({ challenge, to: maskEmail(signer.email), error: "That code didn’t work. Check it or go back and ask for a new code." });
-    } else if (requester(ctx, doc) !== signer.id) {
-      await limit(docId, "request.code", CODES_PER_HOUR);
-      return review(await proof.issue(doc, signer, fields));
-    }
+    const prompt = await codePrompt(doc, signer, fields, body, requester(ctx, doc) === signer.id);
+    if (prompt) return show(ctx, prompt.error ? 400 : 200, { title: "Confirm your request", side: "signer",
+      body: confirmRequest({ doc, fields, proof: prompt }) });
     let untold = "";
     if (fields.withdraw) {
       await service.withdrawAsk(docId, fields.withdraw, signer.id);
@@ -2435,7 +2437,7 @@ export function createApp(options: AppOptions) {
         wanted: fields.wanted || undefined, signerId: signer.id, baseRev: fields.rev });
       if (!await tellOfAsk(docId, r)) untold = `&untold=${r}`;
     }
-    return redirect(ctx, `/d/${docId}?as=${encodeURIComponent(signer.id)}${untold}#asks`, challenge ? { "Set-Cookie": proof.cookie(docId, signer) } : {});
+    return redirect(ctx, `/d/${docId}?as=${encodeURIComponent(signer.id)}${untold}#asks`, body.has("challenge") ? { "Set-Cookie": proof.cookie(docId, signer) } : {});
   }
 
   /** Older clients can submit a non-blocking note, never a signer-specific hold. */

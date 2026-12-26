@@ -83,6 +83,59 @@ async function start(t: { after(fn: () => unknown): void }, options: { businessE
 const doc = (): DocInput => sampleDoc("2026-12-01");
 const htmlOf = async (response: Response) => (await response.text()).replace(/\s+/g, " ");
 
+test("a new verification code keeps the clause and request without sending it", async (t) => {
+  const { send, browser, service, lastCode, mailer, clock } = await start(t);
+  const id = await send(doc());
+  const reader = browser(), path = `/d/${id}/request`;
+  const fields = { rev: "1", signer: "s1", text: "Could we move this to Saturday?", about: "photos" };
+  const issue = async (extra: Record<string, string> = {}) => {
+    const body = await htmlOf(await reader.post(path, { ...fields, ...extra }));
+    assert.match(body, /name="about" value="photos"/);
+    assert.match(body, /Could we move this to Saturday\?/);
+    assert.match(body, /Send a new code/);
+    return /name="challenge" value="([^"]+)"/.exec(body)![1]!;
+  };
+  const challenge = await issue();
+  const code = lastCode();
+  clock.t += 11 * 60_000;
+  const expired = await reader.post(path, { ...fields, challenge, code });
+  assert.equal(expired.status, 400);
+  assert.match(await expired.text(), /Send a new code/);
+  const fresh = await issue({ challenge, resend: "1" });
+  assert.notEqual(fresh, challenge);
+  assert.equal(mailer.sent.filter(m => m.subject.includes("change request code")).length, 2);
+  // A resend can carry a valid code. It must still only email a code.
+  const next = await issue({ challenge: fresh, code: lastCode(), resend: "1" });
+  assert.equal((await service.state(id)).asks.length, 0);
+  const result = await reader.post(path, { ...fields, challenge: next, code: lastCode() });
+  assert.equal(result.status, 303);
+  const { asks } = await service.state(id);
+  assert.equal(asks.length, 1);
+  assert.equal(asks[0]!.about, "photos");
+  assert.equal(asks[0]!.text, fields.text);
+});
+
+test("an unavailable code email leaves the request available to retry", async (t) => {
+  const { send, browser, service, mailer, lastCode } = await start(t);
+  const id = await send(doc());
+  const reader = browser(), path = `/d/${id}/request`;
+  const fields = { rev: "1", signer: "s1", text: "Could we move this to Saturday?", about: "photos" };
+  const deliver = mailer.send.bind(mailer);
+  mailer.send = async () => { throw new Error("offline"); };
+  const failed = await reader.post(path, fields);
+  assert.equal(failed.status, 400);
+  const page = await htmlOf(failed);
+  assert.match(page, /Could we move this to Saturday\?/);
+  assert.match(page, /name="about" value="photos"/);
+  assert.doesNotMatch(page, /name="code"|>Send request</);
+  assert.match(page, /Send a new code/);
+  mailer.send = deliver;
+  const retry = await htmlOf(await reader.post(path, { ...fields, challenge: "", resend: "1" }));
+  const challenge = /name="challenge" value="([^"]+)"/.exec(retry)![1]!;
+  assert.equal((await service.state(id)).asks.length, 0);
+  assert.equal((await reader.post(path, { ...fields, challenge, code: lastCode() })).status, 303);
+});
+
 test("a change request needs its own code and only its verified signer can withdraw it", async (t) => {
   const { send, browser, sender, service, lastCode, mailer } = await start(t);
   const id = await send(doc());

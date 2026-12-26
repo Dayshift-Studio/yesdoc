@@ -6,7 +6,8 @@ import { letterHtml, plainLook } from "./email.ts";
 
 type Signer = Doc["signers"][number];
 export type RequestFields = { signer: string; rev: number; text: string; about: string; wanted: string; withdraw: number };
-type ProofFields = RequestFields | { term: string; summary: string; head: string } | { slot: string; answer: "confirmed" | "reschedule"; time: string };
+export type CodePrompt = { challenge: string; to: string; demoCode?: string; error?: string };
+export type ProofFields = RequestFields | { term: string; summary: string; head: string } | { slot: string; answer: "confirmed" | "reschedule"; time: string };
 const hour = 3600_000;
 
 export function requestProof(options: {
