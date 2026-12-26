@@ -1664,7 +1664,7 @@ test("the client requests a wider gate and signs Meridian’s revised terms on t
   const browser = await chromium.launch();
   t.after(() => browser.close());
   for (const width of [390, 1366]) {
-    const page = await browser.newPage({ viewport: { width, height: 844 }, reducedMotion: "reduce" });
+    const page = await browser.newPage({ viewport: { width, height: 844 }, reducedMotion: width === 390 ? "reduce" : "no-preference" });
     const writes: string[] = [];
     page.on("request", (req: any) => { if (req.method() !== "GET") writes.push(req.url()); });
     page.setDefaultTimeout(4500);
@@ -1673,8 +1673,30 @@ test("the client requests a wider gate and signs Meridian’s revised terms on t
     const card = page.frameLocator("#inline iframe");
     await card.getByText(/Client view · Erin McLeod/).waitFor();
     if (width === 1366) {
+      // A visible control inside a sandboxed frame can still be clipped by
+      // its parent. Check the very first frame of the transition to signing.
+      await page.waitForFunction(() => document.getElementById("inline")!.style.height === "auto");
+      const preview = page.locator("#inline iframe");
+      const startX = (await preview.boundingBox())!.x;
+      await page.evaluate(() => {
+        const tray = document.getElementById("inline")!;
+        const frame = tray.querySelector("iframe")!;
+        const old = frame.height;
+        const observer = new MutationObserver(() => {
+          if (frame.height === old) return;
+          observer.disconnect();
+          tray.dataset.clipped = String(frame.getBoundingClientRect().bottom > tray.getBoundingClientRect().bottom + 1);
+        });
+        observer.observe(frame, { attributes: true, attributeFilter: ["height"] });
+      });
       await card.getByRole("button", { name: "Sign here" }).click();
-      await card.getByRole("button", { name: "Change my answers" }).click();
+      await page.waitForFunction(() => document.querySelector("#inline[data-clipped]"));
+      assert.equal(await page.locator("#inline").getAttribute("data-clipped"), "false");
+      const back = card.getByRole("button", { name: "Change my answers" });
+      await back.waitFor();
+      assert.equal(await card.locator("[data-name-confirm]").isVisible(), false);
+      assert.equal((await preview.boundingBox())!.x, startX);
+      await back.click({ delay: 120 });
     }
     assert.equal(await card.getByText(/No email or payment/).count(), 0);
     await page.getByRole("button", { name: "Client’s AI notes" }).click();

@@ -371,7 +371,10 @@ function mountCard() {
     if (reason === "close") dest = scrollStart;
     if (reason === "sign") dest = Math.max(start, end);
     if (reason === "reset") dest = Math.min(start, Math.max(top - 8, end));
-    const duration = still.matches ? 0 : reason === "open" ? 720 : reason === "close" || reason === "follow" ? 500 : 340;
+    // The frame has already drawn its next controls. Growing the clipping
+    // tray behind it leaves those buttons outside the hit area mid-click.
+    const immediate = still.matches || reason === "sign" || reason === "reset";
+    const duration = immediate ? 0 : reason === "open" ? 720 : reason === "close" || reason === "follow" ? 500 : 340;
     const then = performance.now();
     function tick(now) {
       const t = duration ? Math.min(1, Math.max(0, (now - then) / duration)) : 1;
