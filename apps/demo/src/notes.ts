@@ -586,7 +586,9 @@ export function createReaderNotes(options: ReaderNotesOptions) {
     // Use one signed version for the PDF, balances, dates and review links.
     const due = signed ? (await service.signedTerms(state))?.due : undefined;
     const plan = frozen && !frozen.form && !frozen.change ? retainerSnapshot(due, frozen.totalCents) : undefined;
-    const next = due?.next ? nextSays(due.next, doc.currency) : undefined;
+    // Term dates have their own rows. For an instalment, keep the name,
+    // date and unpaid portion together without parsing a display sentence.
+    const next = plan ? plan.next : due?.next?.part === due?.term?.id ? undefined : due?.next;
     const invoices = signed && frozen && state.invoices.some(i => !i.voided)
       ? invoiceBalance(state, frozen.parts.some(p => p.kind === "lines") ? due?.agreedCents ?? frozen.totalCents : undefined)
       : undefined;
@@ -600,8 +602,10 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       ...(plan ? {
         paid: money(plan.paid, frozen.currency), total: money(plan.total, frozen.currency),
         progress: plan.paid / plan.total,
-        ...(plan.next ? { payment: { amount: money(plan.next.leftCents!, frozen.currency), date: plan.next.date!, status: plan.next.status } } : {}),
-      } : next ? { next } : {}),
+      } : {}),
+      ...(next?.date && next.leftCents ? {
+        payment: { label: next.text, amount: money(next.leftCents, frozen.currency), date: next.date, status: next.status },
+      } : next ? { next: nextSays(next, frozen.currency) } : {}),
       ...(due?.term ? { term: {
         ends: due.term.ends, status: due.term.status, noticeBy: due.term.noticeBy,
         ...(due.term.noticeEnds !== due.term.ends ? { noticeEnds: due.term.noticeEnds } : {}),

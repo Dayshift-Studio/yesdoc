@@ -193,6 +193,23 @@ test("a mobile signer gives notice, the owner is notified and the original PDF r
   assert.ok(original.equals(await pdf()));
 });
 
+test("the compact signed card names the next instalment and shows only its unpaid amount", async t => {
+  const { call, service, documentId } = await setup(t, [
+    { kind: "lines", id: "pricing", items: [{ id: "base", text: "Window care", qty: 1, unitCents: 40000 }] },
+    { kind: "schedule", id: "instalments", steps: [
+      { id: "deposit", text: "Deposit", cents: 10000, due: { date: "2027-05-14" } },
+      { id: "balance", text: "Balance", rest: true, due: { date: "2027-05-31" } },
+    ] },
+  ]);
+  const receipt = async () => (await call("get_document")).structuredContent.view.receipt;
+  await service.payStep(documentId, "deposit", { amountCents: 8000, method: "cash" });
+  assert.deepEqual((await receipt()).payment, { label: "Deposit", amount: "$20.00", date: "2027-05-14", status: "today" });
+  await service.payStep(documentId, "deposit", { amountCents: 2000, method: "cash" });
+  assert.deepEqual((await receipt()).payment, { label: "Balance", amount: "$300.00", date: "2027-05-31", status: "upcoming" });
+  await service.payStep(documentId, "balance", { method: "cash" });
+  assert.equal((await receipt()).payment, undefined);
+});
+
 test("a signed retainer keeps its card, payment progress and scroll position on host replays", async t => {
   const engine = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright").catch(() => null);
   if (!engine) return t.skip("Chromium unavailable");
@@ -213,6 +230,8 @@ test("a signed retainer keeps its card, payment progress and scroll position on 
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_agreement", arguments: { link } } }) });
   const reader = (await response.json() as any).result.structuredContent;
   assert.ok(sender.view.sender && reader.view.review);
+  assert.equal(sender.view.receipt.payment.label, "Month 2");
+  assert.deepEqual(reader.view.receipt.payment, sender.view.receipt.payment);
   assert.equal(sender.view.receipt.term.actions[0].url, sender.term.actions[0].reviewUrl);
   assert.equal(reader.view.receipt.term.actions[0].url, reader.agreement.term.actions[0].reviewUrl);
   assert.notEqual(reader.view.receipt.term.actions[0].url, sender.view.receipt.term.actions[0].url);
@@ -232,6 +251,9 @@ test("a signed retainer keeps its card, payment progress and scroll position on 
     assert.equal(await page.locator(".receipt input").count(), 0);
     assert.ok(await page.getByText("Sample only. No payment is owed.").isVisible());
     assert.match(await page.locator(".standing").innerText(), /\$850\.00.*\$5,100\.00/s);
+    const next = page.locator(".standing .instalment");
+    assert.match(await next.innerText(), /Month 2.*Jun 14, 2027.*\$850\.00/s);
+    assert.equal(await next.locator("time").getAttribute("datetime"), "2027-06-14");
     assert.equal(await page.locator("progress").evaluate((p: HTMLProgressElement) => p.value), 1/6);
     assert.equal(await page.locator("body").evaluate((n: HTMLElement) => n.scrollWidth <= innerWidth), true);
     await page.getByText("Agreement details").click();

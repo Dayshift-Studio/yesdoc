@@ -41,7 +41,7 @@ export type AgreementView = {
   receipt?: {
     date: string; currency: string; paid?: string; total?: string; progress?: number; next?: string;
     balance?: { label: string; amount: string };
-    payment?: { amount: string; date: string; status: string };
+    payment?: { label?: string; amount: string; date: string; status: string };
     term?: { ends: string; status: string; noticeBy?: string; noticeEnds?: string; zone?: string; passed: boolean; notice?: string; pending?: string;
       actions: { label: string; url: string }[] };
   };
@@ -392,6 +392,10 @@ body:has(.recipient) { padding: 0; background: transparent; }
 .receipt .facts { font-variant-numeric: tabular-nums; margin: 0; }
 .receipt .facts .row { align-items: baseline; flex-wrap: wrap; gap: 2px 8px; }
 .receipt .facts dd { margin: 0 0 0 auto; text-align: right; font-weight: 620; }
+.receipt .instalment dt { flex: 1 1 9rem; min-width: 0; font-weight: 600; }
+.receipt .instalment time { display: block; margin-top: 2px; font-size: 13px; font-weight: 450; }
+.receipt .instalment dd { font-size: 16px; }
+.receipt .instalment dd span { font-weight: 500; font-size: 12px; }
 .receipt .facts .late { color: light-dark(#a23b1d,#ffb094); }
 .receipt .full summary { font-weight: 600; cursor: pointer; padding: 12px 0; }
 .receipt .foot { margin: 0; border-top: 1px solid var(--rule); padding: 14px 0 0; gap: 10px; }
@@ -1463,7 +1467,18 @@ const SCRIPT = `
       facts.appendChild(line);
     }
     if (info.balance) row(info.balance.label, info.balance.amount);
-    if (payment) row(payment.status === "overdue" ? "Overdue" : payment.status === "today" ? "Due today" : "Next payment",
+    if (payment && payment.label) {
+      var line = el("div", "row instalment"), what = el("dt", "", payment.label);
+      var late = payment.status === "overdue";
+      var prefix = late ? "Overdue · " : payment.status === "today" ? "Due today · " : "Due ";
+      var date = el("time", late ? "late" : "soft", prefix + calendarDay(payment.date));
+      date.dateTime = payment.date;
+      what.appendChild(date);
+      var amount = el("dd", "", payment.amount);
+      if (!info.total) amount.appendChild(el("span", "soft", " " + info.currency));
+      line.append(what, amount);
+      facts.appendChild(line);
+    } else if (payment) row(payment.status === "overdue" ? "Overdue" : payment.status === "today" ? "Due today" : "Next payment",
       payment.amount + " · " + calendarDay(payment.date), payment.status === "overdue");
     else if (info.next) row("Next", inWords(info.next));
     if (term) {
