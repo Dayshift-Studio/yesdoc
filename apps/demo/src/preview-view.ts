@@ -377,9 +377,12 @@ const SCRIPT = `
     async function renderPage(pg, width) {
       var doc = await pdf();
       var page = await doc.getPage(pg.page);
-      var ref = page.getViewport({ scale: 1 });
+      // Original-only views honour /Rotate. The editor and its overlays
+      // share the unrotated coordinates used by the PDF stamping code.
+      var rotation = f.card && !f.card.delivery ? page.rotate : 0;
+      var ref = page.getViewport({ scale: 1, rotation: rotation });
       var scale = Math.min(width * Math.min(window.devicePixelRatio || 1, 2) / ref.width, 3000 / Math.max(ref.width, ref.height));
-      var view = page.getViewport({ scale: scale });
+      var view = page.getViewport({ scale: scale, rotation: rotation });
       var canvas = document.createElement("canvas");
       canvas.width = Math.floor(view.width);
       canvas.height = Math.floor(view.height);

@@ -620,9 +620,10 @@ test("long PDF in chat keeps the original clean, brands the right sender and det
   const w = await widget(t, true, false, true);
   if (!w) return;
   const { app, button, call, deliver, fits, mailer, service } = w;
-  const { PDFDocument } = await import("pdf-lib");
+  const { degrees, PDFDocument } = await import("pdf-lib");
   const file = await PDFDocument.create();
   for (let page = 1; page <= 11; page++) file.addPage([612, 792]).drawText("Residential purchase agreement, page " + page);
+  file.getPage(8).setRotation(degrees(90));
   const source = await file.save();
   const { pdf } = await service.upload(source);
   const template = "Purchase contract";
@@ -657,6 +658,8 @@ test("long PDF in chat keeps the original clean, brands the right sender and det
   await deliver(opened);
   await app.locator(".viewer canvas").waitFor();
   assert.equal(await picker.inputValue(), "9 / 11");
+  const isLandscape = () => app.locator(".viewer canvas").evaluate((c: HTMLCanvasElement) => c.width > c.height);
+  assert.ok(await isLandscape(), "view a saved original with its native rotation");
   assert.equal(await app.locator(".viewer .place").count(), 0);
   await fits();
   await button("Done").click();
@@ -681,6 +684,7 @@ test("long PDF in chat keeps the original clean, brands the right sender and det
   await button("Signature").click();
   await app.locator(".viewer canvas").waitFor();
   assert.equal(await picker.inputValue(), "9 / 11");
+  assert.equal(await isLandscape(), false, "the page and signature rectangles use the same unrotated crop box");
   assert.equal(await app.locator(".viewer .place").count(), 2);
   await button("Done").click();
   await button(/18 signing fields/).click();

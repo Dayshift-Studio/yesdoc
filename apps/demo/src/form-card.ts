@@ -336,6 +336,7 @@ export const FORM_CARD_SCRIPT = String.raw`
         state.missing.delete(pg.page);
         loading.remove();
         wrap.classList.remove("pending");
+        if (!delivery) wrap.style.aspectRatio = canvas.width + "/" + canvas.height;
         wrap.prepend(canvas);
         size();
         var confirm = area.querySelector(".confirm");

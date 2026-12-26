@@ -1462,7 +1462,10 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
         const page = await doc.getPage(sheetObj.pg.page);
         const width = Math.max(sheetObj.node.clientWidth || 640, 320);
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const view = page.getViewport({ scale: (width / page.getViewport({ scale: 1 }).width) * dpr });
+        // Edits and PDF stamps use the unrotated crop box. Applying the
+        // viewer's /Rotate here would put a click on a different line.
+        const ref = page.getViewport({ scale: 1, rotation: 0 });
+        const view = page.getViewport({ rotation: 0, scale: Math.min(width * dpr / ref.width, 4096 / ref.height) });
         const canvas = document.createElement("canvas");
         canvas.width = Math.floor(view.width);
         canvas.height = Math.floor(view.height);

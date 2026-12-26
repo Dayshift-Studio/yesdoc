@@ -255,8 +255,13 @@ if (holder) {
       : null;
     for (const [index, page] of pages.entries()) {
       const n = index + 1;
-      const base = page.getViewport({ scale: 1 });
-      const view = page.getViewport({ scale: Math.min((width / base.width) * dpr, 4096 / base.height) });
+      // Overlay positions are in raw crop-box units, exactly as stamped.
+      // Leave the native orientation alone on pages without overlays.
+      const rotation = allPlaces.some(p => p.page === n) ? 0 : page.rotate;
+      const unit = page.userUnit || 1;
+      const base = page.getViewport({ scale: 1 / unit, rotation });
+      const scale = Math.min((width / base.width) * dpr, 4096 / base.height);
+      const view = page.getViewport({ scale: scale / unit, rotation });
       const wrap = document.createElement("figure");
       wrap.className = "form-sheet";
       const canvasWrap = document.createElement("div");

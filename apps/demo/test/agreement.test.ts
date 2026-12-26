@@ -10,7 +10,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { PDFDocument, rgb } from "pdf-lib";
+import { degrees, PDFDocument, PDFName, PDFNumber, rgb } from "pdf-lib";
 
 import { fileSealKey, freezeDoc, memoryMailer, mailCodeSender, sampleListingPdf, sha256, SigningService, SqliteStore, stampForm, type DocInput } from "@yesdoc/core";
 
@@ -104,6 +104,12 @@ test("PDF guide on a phone reaches the last page immediately, keeps fields and n
   const { page, service, base } = client;
   const file = await PDFDocument.create();
   for (let i = 1; i <= 18; i++) file.addPage([612, 792]).drawText(`Sample page ${i}`, { x: 24, y: 730 });
+  // A scan with non-default display metadata. Its printed box and the
+  // interactive field must agree in the same units as the eventual stamp.
+  const scan = file.getPage(17);
+  scan.setRotation(degrees(90));
+  scan.node.set(PDFName.of("UserUnit"), PDFNumber.of(2));
+  scan.drawRectangle({ x: 148, y: 504, width: 324, height: 29, color: rgb(0, 1, 0) });
   const { pdf } = await service.upload(await file.save());
   const signer = "guest";
   const { docId } = await service.create({
@@ -145,6 +151,15 @@ test("PDF guide on a phone reaches the last page immediately, keeps fields and n
   await last.click();
   await page.waitForFunction(() => document.querySelector(".form-sheet:last-child .form-canvas-wrap:not([aria-busy])"));
   assert.equal(await field.inputValue(), "Suite 14");
+  assert.ok(await field.evaluate((input: HTMLInputElement) => {
+    const canvas = input.parentElement!.querySelector("canvas")!;
+    const image = canvas.getBoundingClientRect();
+    const box = input.getBoundingClientRect();
+    const x = (box.x + box.width / 2 - image.x) * canvas.width / image.width;
+    const y = (box.y + box.height / 2 - image.y) * canvas.height / image.height;
+    const [r, g, b] = canvas.getContext("2d")!.getImageData(x, y, 1, 1).data;
+    return g! > 144 && r! < 100 && b! < 100;
+  }), "the editable field is over the printed box");
   assert.ok(await page.locator('#sign-form [data-pdf-field][type="checkbox"]').isChecked());
   assert.ok(await pages.evaluate((el: HTMLElement) => Array.from(el.querySelectorAll("canvas")).filter(c => c.width).length < 10));
   await page.locator(".field-locate").last().click();
@@ -348,6 +363,7 @@ test("Form Studio restores the correct filename and PDF after undoing a same-cli
   const first = Buffer.from(await sampleListingPdf());
   const revision = await stampForm(first, [], []);
   revision.getPage(0).drawText("Revised", { x: 50, y: 760, size: 10 });
+  revision.getPage(0).setRotation(degrees(270));
   const updated = Buffer.from(await revision.save());
   const preview = async (name: string, bytes: Buffer, select: () => Promise<void>) => {
     const [drawn] = await Promise.all([page.waitForResponse(base + "/form/" + sha256(bytes) + ".pdf"), select()]);
@@ -366,6 +382,9 @@ test("Form Studio restores the correct filename and PDF after undoing a same-cli
   await preview("Updated.pdf", updated, replace);
   await preview("First.pdf", first, () => page.getByRole("button", { name: "Undo" }).click());
   await preview("Updated.pdf", updated, replace);
+  const paper = revision.getPage(0).getCropBox();
+  const ratio = await page.locator(".fe-sheet canvas").first().evaluate((c: HTMLCanvasElement) => c.width / c.height);
+  assert.ok(Math.abs(ratio - paper.width / paper.height) < 0.01, "place marks in the original crop box");
   assert.match([await swap.innerText(), await swap.getAttribute("title")].join(" "), /same client/i);
   assert.equal(studio.sends(), 0);
 });
