@@ -1,4 +1,4 @@
-import { amountWithCurrency } from "./amount.ts";
+import { amountWithCurrency, invoiceBalance } from "./amount.ts";
 import { retainerOverview, retainerSnapshot } from "./retainer.ts";
 import { schedulePanel } from "./schedule-view.ts";
 // The page bodies. Nothing here decides anything: each function draws what
@@ -232,8 +232,7 @@ export function billing(state: DocState, currency: string, options: { business?:
   // What it comes to today, which a renewal or an early end can move from what was signed.
   const total = options.agreedTotal ?? options.signedTotal;
   const moved = total !== options.signedTotal;
-  const { overcommittedCents, collectibleCents, netStepCents, owedBackCents } = billingLimits(state, total);
-  const owing = state.invoicedCents - state.paidCents - overcommittedCents;
+  const { overcommittedCents, collectibleCents, netStepCents, owedBackCents, owingCents: owing } = invoiceBalance(state, total);
   let balanceNotice: Html | undefined;
   if (owedBackCents) {
     balanceNotice = html`<p class="notice info" role="status"><strong>${cash(owedBackCents)} is owed back to the client.</strong>

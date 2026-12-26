@@ -1145,12 +1145,24 @@ test("signed changes separate the tax-inclusive price, credit and remaining bala
 });
 
 test("payment emails follow the signed price cut even while the original invoice remains open", async t => {
-  const { bill, get, path, service, job, id, sign, mailer } = await signedRepair(t);
+  const { base, bill, get, path, service, job, id, sign, mailer } = await signedRepair(t);
+  const tool = senderTool(base);
+  const checkBalance = async (cents: number, amount: string) => {
+    const owner = (await tool("get_document", { documentId: id })).structuredContent;
+    const reader = (await tool("read_agreement", { link: `/d/${id}` })).structuredContent;
+    assert.equal(owner.billing.owingCents, cents);
+    assert.equal(reader.agreement.billing.owingCents, cents);
+    for (const result of [owner, reader]) {
+      assert.deepEqual(result.view.receipt.balance, { label: "Invoice balance", amount });
+    }
+  };
   await bill(path + "/invoice", { amount: "105" });
   job.parts.find(p => p.kind === "lines")!.items[0]!.unitCents = 5000;
   await sign((await service.proposeChange(id, job, "Reduced scope")).rev);
   const pay = (amount: string) => bill(path + "/invoice/1/paid", { amount });
+  await checkBalance(5250, "$52.50 CAD");
   await pay("20");
+  await checkBalance(3250, "$32.50 CAD");
   const partial = mailer.sent.at(-1)!;
   assert.match(partial.text, /\$32\.50 remains payable across the agreement/);
   assert.doesNotMatch(partial.text, /\$85\.00/);
@@ -1163,6 +1175,22 @@ test("payment emails follow the signed price cut even while the original invoice
   assert.doesNotMatch(page, /The invoice is paid in full/);
   assert.match(mailer.sent.at(-1)!.text, /No further payment is due/);
   assert.doesNotMatch(mailer.sent.at(-1)!.text, /still owing|paid in full/);
+  await checkBalance(0, "$0.00 CAD");
+});
+
+test("the chat receipt separates a credit from an outstanding invoice or a price still to be set", async t => {
+  const k = await signedRepair(t);
+  const read = async ({ base, id }: typeof k) =>
+    (await senderTool(base)("read_agreement", { link: `/d/${id}` })).structuredContent.view.receipt;
+  assert.equal((await read(k)).balance, undefined);
+  await k.bill(k.path + "/invoice", { amount: "105" });
+  await k.bill(k.path + "/invoice/1/paid", { amount: "105" });
+  k.job.parts.find(p => p.kind === "lines")!.items[0]!.unitCents = 5000;
+  await k.sign((await k.service.proposeChange(k.id, k.job, "Shorter session")).rev);
+  assert.deepEqual((await read(k)).balance, { label: "Owed back to client", amount: "$52.50 CAD" });
+  const separate = await signedRepair(t, { unpriced: true });
+  await separate.bill(separate.path + "/invoice", { amount: "30" });
+  assert.deepEqual((await read(separate)).balance, { label: "Invoice balance", amount: "$30.00 CAD" });
 });
 
 test("after signing, the business invoices and records the payment, and the same link shows each stage", async (t) => {

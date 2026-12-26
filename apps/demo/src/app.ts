@@ -113,6 +113,7 @@ import { escape, html, page, setStaticVersions, staticVersion, type PageOptions,
 import { letterHtml, letterText, plainLook, type Letter, type Link, type Look } from "./email.ts";
 import { completedLetter, dayOf, paymentLetter, senderSubject, stepLine, type Signature } from "./completed-email.ts";
 import { copyAction, copyPanel, copyRecipients, recordCopy } from "./copy-delivery.ts";
+import { invoiceBalance } from "./amount.ts";
 import { currentReminders, reminderAudience, sameReminderTargets } from "./reminder-consent.ts";
 import { reserveReminder, type ReminderAttempt } from "./delivery.ts";
 import { allPaid, nextPayRun, owedNow, payRound, payTiming, PAY_WHEN, type PayReminders } from "./pay-reminders.ts";
@@ -2912,7 +2913,7 @@ export function createApp(options: AppOptions) {
     const { doc, state } = snapshot ?? await service.doc(docId);
     const { frozen: signedVersion, due } = await service.signedTerms(state) ?? {};
     const billedVersion = state.invoices.length ? signedVersion : undefined;
-    const { overcommittedCents, owedBackCents } = billingLimits(state, billedVersion?.parts.some(p => p.kind === "lines") ? due?.agreedCents ?? billedVersion.totalCents : undefined);
+    const { overcommittedCents, owedBackCents, owingCents } = invoiceBalance(state, billedVersion?.parts.some(p => p.kind === "lines") ? due?.agreedCents ?? billedVersion.totalCents : undefined);
     const since = from ?? Math.max(1, state.rev - 1);
     const changed = await service.changes(docId, since, state.rev);
     // Copy recipients are delivery instructions for the sender. A shared
@@ -3061,7 +3062,7 @@ export function createApp(options: AppOptions) {
             billing: {
               invoicedCents: state.invoicedCents,
               receivedCents: state.paidCents,
-              owingCents: state.invoicedCents - state.paidCents - overcommittedCents,
+              owingCents,
               ...(overcommittedCents ? { overcommittedCents } : {}),
               ...(owedBackCents ? { owedBackCents } : {}),
               invoices: state.invoices.map((invoice) => ({

@@ -39,6 +39,7 @@ export type AgreementView = {
   closedState?: "Withdrawn" | "Expired";
   receipt?: {
     date: string; currency: string; paid?: string; total?: string; progress?: number; next?: string;
+    balance?: { label: string; amount: string };
     payment?: { amount: string; date: string; status: string };
     term?: { ends: string; status: string; noticeBy?: string; noticeEnds?: string; zone?: string; passed: boolean; notice?: string; pending?: string;
       actions: { label: string; url: string }[] };
@@ -1460,6 +1461,7 @@ const SCRIPT = `
       line.append(el("dt", late ? "late" : "soft", label), el("dd", "", value));
       facts.appendChild(line);
     }
+    if (info.balance) row(info.balance.label, info.balance.amount);
     if (payment) row(payment.status === "overdue" ? "Overdue" : payment.status === "today" ? "Due today" : "Next payment",
       payment.amount + " · " + calendarDay(payment.date), payment.status === "overdue");
     else if (info.next) row("Next", inWords(info.next));
