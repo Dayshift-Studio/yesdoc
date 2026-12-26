@@ -1510,6 +1510,50 @@ test("an agent finds what this install is, the schema at its address, and a samp
   assert.equal((await fetch(`${base}/api/send`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status, 404);
 });
 
+test("direct email and trial links cannot ask someone to approve a PDF without seeing its pages", async (t) => {
+  const { appOptions, get, post, base, mailer } = await start(t, { openSend: true });
+  const owner = "source@example.test";
+  const signer = { id: "s1", name: "Recipient", email: "reader@example.test" };
+  const document = {
+    yesdoc: 1, title: "Fictional form", date: "2026-12-01", currency: "CAD",
+    from: { name: "Studio", email: owner }, to: { name: "Recipient" }, signers: [signer], parts: [{ kind: "text", id: "terms", text: "Fictional summary" }],
+    form: { pdf: "a".repeat(64), places: [{ kind: "signature", signer: "s1", page: 1, x: 55, y: 55, w: 110, h: 28 }] },
+  };
+  assert.deepEqual(check({ ...document, id: "form" }), []);
+  for (const email of [signer.email, owner]) {
+    const response = await fetch(base + "/api/send", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ document: { ...document, signers: [{ ...signer, email }] } }),
+    });
+    assert.equal(response.status, 400);
+    const { problems } = await response.json();
+    assert.equal(problems[0].at, "form");
+    assert.match(problems[0].problem, /upload/i);
+  }
+  const trial = await post("/try", { document: JSON.stringify(document), email: owner });
+  assert.equal(trial.status, 400);
+  const page = await trial.text();
+  assert.match(page, /href="\/business\/upload">Upload the PDF/i);
+  assert.doesNotMatch(page, /Email me the agreement|<textarea/);
+  assert.equal(mailer.sent.length, 0);
+  assert.equal(await appOptions.openSend!.sends.countSince("2020-01-01"), 0);
+
+  // A confirmation generated before the change cannot bypass the review.
+  const token = randomBytes(16).toString("base64url");
+  const status = randomBytes(16).toString("base64url");
+  await appOptions.openSend!.sends.add({
+    statusHash: createHash("sha256").update(status).digest("hex"),
+    confirmHash: createHash("sha256").update(token).digest("hex"),
+    input: JSON.stringify(document), senderEmail: owner, createdAt: "2026-12-01T17:00:00Z", expiresAt: "2026-12-02T17:00:00Z",
+  });
+  assert.equal((await get("/confirm/" + token)).status, 409);
+  assert.equal((await post("/confirm/" + token, {})).status, 409);
+  const oldStatus = await get("/api/send/" + status);
+  assert.equal(oldStatus.status, 404);
+  assert.equal((await oldStatus.json()).status, "gone");
+  assert.equal(mailer.sent.length, 0);
+});
+
 test("the examples all pass the checker, can be sent as they are, and the skill in the repo is the one served", async (t) => {
   const { base, get } = await start(t, { openSend: true });
   const list = (await (await get("/examples.json")).json()) as { examples: { slug: string; title: string; about: string; document: string }[] };
@@ -2051,7 +2095,7 @@ test("trying it on yourself: a send to your own address goes out at once, from a
   broken.parts[2].items[0].unitCents = "450";
   const told = await post("/try", { document: JSON.stringify(broken), email: "lee@example.com" });
   assert.equal(told.status, 400);
-  assert.match(await told.text(), /Paste these back to it[\s\S]*parts\[2\]\.items\[0\]\.unitCents/);
+  assert.match(await told.text(), /Paste these details back into your chat[\s\S]*parts\[2\]\.items\[0\]\.unitCents/);
   assert.equal((await post("/try", { document: "hello", email: "lee@example.com" })).status, 400);
   assert.equal((await post("/try", { document: JSON.stringify(doc), email: "nope" })).status, 400);
   assert.equal(mailer.sent.length, before + 1);

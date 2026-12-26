@@ -162,7 +162,7 @@ ${
 
 They can [preview a sample](${publicUrl}/#try) without email or create a fictional agreement for their own kind of work.
 
-- For a test email, confirm the person's own address and use fictional terms with no CC recipients. Send only on explicit request. With HTTP access, \`POST ${publicUrl}/api/send\` with \`from.email\` and every signer's \`email\` set to their address. A send to the sender's own address goes out at once: the answer is \`201\` with the \`page\` link, and a \`mailed\` field telling you whether the mailer accepted the link. Give them the page link if email is unavailable. See [/agents.md](${publicUrl}/agents.md#send-it).
+- For a test email, confirm the person's own address and use fictional terms with no CC recipients. Send only on explicit request. With HTTP access, \`POST ${publicUrl}/api/send\` with \`from.email\` and the single signer's \`email\` set to their address. A send to the sender's own address goes out at once: the answer is \`201\` with the \`page\` link, and a \`mailed\` field telling you whether the mailer accepted the link. Give them the page link if email is unavailable. See [/agents.md](${publicUrl}/agents.md#send-it).
 - The person opens the link, reviews the agreement as the client and signs it themselves. Keep signing codes private.
 - For a fictional sample, prefer ${publicUrl}/try?example=fence. Only with fictional data, you can also use \`${publicUrl}/try?d=\` followed by the URL-encoded JSON.
 
@@ -203,6 +203,8 @@ Content-Type: application/json
 { "document": { ...the document... } }
 \`\`\`
 
+For PDFs, use the connected upload or the [PDF page](${publicUrl}/business/upload) to review the pages before sending. Direct email and the trial page cannot accept a \`form\` reference.
+
 Set \`document.from.email\` to the sender's address. For a send to another person, \`202\` means sender confirmation is pending.
 
 \`\`\`json
@@ -224,7 +226,7 @@ If the document has something to fix, the answer is \`400\` with every problem a
 { "problems": [{ "at": "parts[2].items[0].unitCents", "problem": "\\"unitCents\\" must be a whole number of cents: 24000 for $240.00." }] }
 \`\`\`
 
-**To the sender's own address.** For a test, use fictional terms, no CC recipients and only the sender's email for every signer. Get permission first. When every signer shares the sender's address, \`201\` creates the agreement immediately. Give the sender the \`page\` link. Check \`mailed\` before reporting mail acceptance. Without HTTP access, give the person the JSON to paste at ${publicUrl}/try.
+**To the sender's own address.** For a test, use fictional terms, no CC recipients and a single signer. Get permission first. When the signer shares the sender's address, \`201\` creates the agreement immediately. Give the sender the \`page\` link. Check \`mailed\` before reporting mail acceptance. Without HTTP access, give the person the JSON to paste at ${publicUrl}/try.
 
 Each sender address can initiate up to 5 sends an hour. The confirmation expires after 48 hours or when the offer expires, whichever comes first. This endpoint creates new agreements. For revisions, change orders or invoices, use the existing agreement in the business account.
 `
@@ -459,7 +461,7 @@ ${sendApproval}
     : ""
 }${
     openSend
-      ? `Only for an explicitly requested HTTP integration, confirm the document, recipients and total with the sender. This route needs no prior signup. Delivery can create a YesDoc account for the sender.
+      ? `Only for an explicitly requested HTTP integration, confirm the document, recipients and total with the sender. This route needs no prior signup. Delivery can create a YesDoc account for the sender. For PDFs, use the connected upload or the [PDF page](${publicUrl}/business/upload). Direct email cannot review PDF references.
 
 \`\`\`http
 POST ${publicUrl}/api/send
@@ -470,7 +472,7 @@ Content-Type: application/json
 
 - \`400\` lists problems to fix before trying again.
 - \`202\` means sender confirmation is pending. Give the sender the next step from the response. No invitation goes to the signer until the sender presses **Send it**. Check \`statusUrl\` for the agreement's \`page\` link.
-- \`201\` means YesDoc created the agreement immediately for the sender's own address. For a test, use only that address, fictional terms and no CC recipients.
+- \`201\` means YesDoc created the agreement immediately for the sender's own address. For a test, use one signer at that address, fictional terms and no CC recipients.
 - When sent, check \`mailed\`. True means mail provider acceptance, not inbox delivery. False or null means delivery is incomplete or unconfirmed. Check the existing agreement before resending.`
       : `With no connector, guide the business through the parts editor. ${pasteDocument(publicUrl)}`
   }

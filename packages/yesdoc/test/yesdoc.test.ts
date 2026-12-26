@@ -37,6 +37,24 @@ test("checkDraft passes a good draft with no id and says what to fix in a bad on
   assert.equal(checkDraft("nope")[0]!.at, "(document)");
 });
 
+test("a draft that cannot be approved by direct email stays local", async () => {
+  const install = fakeInstall(() => [201, {}]);
+  const client = createClient({ fetch: install.fetch });
+  const self = toSelf(draft(), "owner@example.test");
+  const tests: [Draft, string][] = [
+    [{ ...draft(), from: { name: "Studio" } }, "from.email"],
+    [{ ...draft(), expiresAt: "2000-01-01T00:00:00Z" }, "expiresAt"],
+    [{ ...self, cc: [{ email: "copies@example.test" }] }, "cc"],
+    [{ ...self, signers: [...self.signers, { id: "s2", name: "Second", email: "OWNER@example.test" }] }, "signers[1].email"],
+    [{ ...draft(), parts: [{ kind: "text", id: "terms", text: "Fictional summary" }], form: { pdf: "a".repeat(64), places: [{ kind: "signature", signer: "s1", page: 1, x: 55, y: 55, w: 110, h: 28 }] } }, "form"],
+  ];
+  for (const [input, at] of tests) {
+    assert.ok(checkDraft(input).some(problem => problem.at === at), at);
+    assert.equal((await client.send(input)).status, "problems");
+  }
+  assert.equal(install.asked.length, 0);
+});
+
 test("toSelf makes the sender and every signer one address, and tryLink carries the draft", () => {
   const mine = toSelf({ ...draft(), cc: [{ email: "observer@example.com" }] }, "me@example.com");
   assert.ok(!("cc" in mine));

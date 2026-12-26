@@ -527,6 +527,17 @@ export function confirmSend(o: { input: Omit<Doc, "id">; token: string; shown: S
 }
 
 /** Try it on yourself: paste what an assistant wrote, get it in your own inbox, and sign it. */
+export function reviewPdfFirst(): Html {
+  return html`<section class="entry-intro">
+    <h1>Review the original PDF.</h1>
+    <p>This draft only includes a file reference. Upload the PDF to check the pages and signature fields.</p>
+  </section>
+  <section class="entry-panel">
+    <a class="entry-action" href="/business/upload">Upload the PDF</a>
+    <p class="hint"><a href="/try">Try a different agreement</a></p>
+  </section>`;
+}
+
 export function tryIt(o: { text: string; email: string; problems?: Problem[]; error?: string; ready?: Pick<Doc, "title" | "from" | "parts" | "currency">; sentTo?: string; link?: string; open?: { claude: string; chatgpt: string }; mailed?: boolean; title?: string; demo?: boolean; byEmail?: boolean }): Html {
   if (o.sentTo)
     return html`<section class="entry-intro">
@@ -548,7 +559,7 @@ export function tryIt(o: { text: string; email: string; problems?: Problem[]; er
   <section class="entry-panel">
     ${notice("error", o.error)}
     ${o.problems?.length
-      ? html`<div class="notice error" role="alert"><p>Your assistant needs to fix a few details. Paste these back to it.</p><ul>${o.problems.map((one) => html`<li><code>${one.at}</code> · ${one.problem}</li>`)}</ul></div>`
+      ? html`<div class="notice error" role="alert"><p>Paste these details back into your chat.</p><ul>${o.problems.map((one) => html`<li><code>${one.at}</code> · ${one.problem}</li>`)}</ul></div>`
       : ""}
     ${o.ready ? html`<h2>${o.ready.title}</h2><p class="sub">From ${o.ready.from.name}</p>
       <details class="entry-preview"><summary>Read it over first</summary>

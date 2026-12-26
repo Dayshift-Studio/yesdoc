@@ -78,7 +78,7 @@ If `send_document` is available, first read back the signers' names and emails, 
 - Pass either `proposalId` or `draftId` with the approved `rev` from `read_draft`. Get fresh approval if any terms or recipients change.
 - Check the result. A page link alone does not confirm email delivery. A true `mailed` means the mail service accepted the invitation, not that it reached an inbox. If delivery is uncertain, check the existing agreement before trying again.
 
-Only for an explicitly requested HTTP integration, confirm the document, recipients and total with the sender. This route needs no prior signup. Delivery can create a YesDoc account for the sender.
+Only for an explicitly requested HTTP integration, confirm the document, recipients and total with the sender. This route needs no prior signup. Delivery can create a YesDoc account for the sender. For PDFs, use the connected upload or the [PDF page](https://yesdoc.app/business/upload). Direct email cannot review PDF references.
 
 ```http
 POST https://yesdoc.app/api/send
@@ -89,7 +89,7 @@ Content-Type: application/json
 
 - `400` lists problems to fix before trying again.
 - `202` means sender confirmation is pending. Give the sender the next step from the response. No invitation goes to the signer until the sender presses **Send it**. Check `statusUrl` for the agreement's `page` link.
-- `201` means YesDoc created the agreement immediately for the sender's own address. For a test, use only that address, fictional terms and no CC recipients.
+- `201` means YesDoc created the agreement immediately for the sender's own address. For a test, use one signer at that address, fictional terms and no CC recipients.
 - When sent, check `mailed`. True means mail provider acceptance, not inbox delivery. False or null means delivery is incomplete or unconfirmed. Check the existing agreement before resending.
 
 ## Follow it afterwards

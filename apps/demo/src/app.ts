@@ -5037,11 +5037,15 @@ export function createApp(options: AppOptions) {
   const previewOf = (input: DocInput) => previewDoc({ ...input, id: "waiting" });
 
   /** A posted document as the service takes it, or the problems with it. The id is the document's address, which the service sets. */
-  function postedDoc(posted: unknown): { input: DocInput } | { problems: Problem[] } {
+  // A PDF id alone supplies no reviewable pages on direct email or trial
+  // confirmations. In-person imports have their own authorized PDF upload.
+  const directPdf = "Upload the PDF in YesDoc or use upload_form with a connected account to review the pages before sending.";
+  function postedDoc(posted: unknown, source: "in-person" | "email"): { input: DocInput } | { problems: Problem[] } {
     if (!posted || typeof posted !== "object" || Array.isArray(posted))
       return { problems: [{ at: "document", problem: 'Put the document under "document": { "document": { "yesdoc": 1, ... } }. See /agents.md.' }] };
     const { id: _id, ...rest } = posted as Record<string, unknown>;
     const input = { parts: [], ...rest } as unknown as DocInput;
+    if (source === "email" && input.form) return { problems: [{ at: "form", problem: directPdf }] };
     try {
       checkDoc({ ...input, id: "waiting" });
     } catch (problem) {
@@ -5180,7 +5184,7 @@ export function createApp(options: AppOptions) {
     };
     if ((await docs.ownerOf(docId)) === owner) return done();
     if (typeof body.pdf !== "string" || !body.pdf) return json(ctx, 400, { error: '"pdf" is the signed agreement as a PDF, base64 encoded.' });
-    const posted = postedDoc(body.document);
+    const posted = postedDoc(body.document, "in-person");
     if ("problems" in posted) return json(ctx, 400, { problems: posted.problems });
     try {
       await sendRoom(owner);
@@ -5218,7 +5222,7 @@ export function createApp(options: AppOptions) {
     } catch (problem) {
       return json(ctx, 400, { problems: [{ at: "(body)", problem: `This is not JSON yet: ${(problem as Error).message}` }] });
     }
-    const checked = postedDoc((body as { document?: unknown } | null)?.document);
+    const checked = postedDoc((body as { document?: unknown } | null)?.document, "email");
     if ("problems" in checked) return json(ctx, 400, { problems: checked.problems });
     const { input } = checked;
     if (isExpired(input, now())) return json(ctx, 400, { problems: [{ at: expiredOffer.field, problem: expiredOffer.error }] });
@@ -5334,14 +5338,16 @@ export function createApp(options: AppOptions) {
     const toName = (posted.to as { name?: unknown } | undefined)?.name;
     const signers = Array.isArray(posted.signers) && posted.signers.length ? (posted.signers as Record<string, unknown>[]) : [{ id: "s1", name: typeof toName === "string" ? toName : "You" }];
     const { cc: _copies, ...trial } = posted;
-    return postedDoc({ ...trial, from: { ...from, email }, signers: signers.map((one) => ({ ...one, email })) });
+    return postedDoc({ ...trial, from: { ...from, email }, signers: signers.map((one) => ({ ...one, email })) }, "email");
   }
 
   /** Try it on yourself: a document from any assistant, even one that can only write text, emailed to your own address to sign. */
   async function tryPage(ctx: Ctx) {
     const sends = options.openSend?.sends;
     if (!sends) throw new HttpError(404, "This install does not take documents from outside.");
-    const render = (status: number, o: Parameters<typeof views.tryIt>[0]) => show(ctx, status, { title: "Try the client view", side: "public", body: views.tryIt({ ...o, demo: options.demo, byEmail: Boolean(options.accounts) }) });
+    const render = (status: number, o: Parameters<typeof views.tryIt>[0]) => o.problems?.some(one => one.at === "form")
+      ? show(ctx, status, { title: "Review the PDF", side: "public", body: views.reviewPdfFirst() })
+      : show(ctx, status, { title: "Try the client view", side: "public", body: views.tryIt({ ...o, demo: options.demo, byEmail: Boolean(options.accounts) }) });
     if (ctx.req.method !== "POST") {
       const receipt = ctx.url.searchParams.get("sent");
       if (receipt !== null) {
@@ -5373,8 +5379,8 @@ export function createApp(options: AppOptions) {
     if ("problem" in read_) return render(400, { text, email, error: read_.problem });
     const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
     const checked = forSelf(read_.posted, emailValid ? email : "you@example.com");
-    if (!emailValid) return render(400, { text, email, ready: "input" in checked ? checked.input : undefined, error: "Enter your email address to try this agreement." });
     if ("problems" in checked) return render(400, { text, email, problems: checked.problems });
+    if (!emailValid) return render(400, { text, email, ready: checked.input, error: "Enter your email address to try this agreement." });
     if (isExpired(checked.input, now())) return render(400, { text, email, error: expiredOffer.error });
     if (!(await openSendRoom(sends, email))) return render(429, { text, email, ready: checked.input, error: "Too many tries from this address in the last hour. Wait a while, then try again." });
     const sent = await sendToSelf(sends, checked.input, email, trialOrigins.browser);
@@ -5386,6 +5392,7 @@ export function createApp(options: AppOptions) {
     if (waiting?.docId) return json(ctx, 200, { status: "sent", mailed: waiting.mailed ?? null, page: linkOf(waiting.docId), data: `${linkOf(waiting.docId)}/doc.json` });
     if (!waiting || waiting.expiresAt < now().toISOString())
       return json(ctx, 404, { status: "gone", error: "There is no send waiting here. It may have run out before the sender confirmed it." });
+    if ((JSON.parse(waiting.input) as DocInput).form) return json(ctx, 404, { status: "gone", error: directPdf });
     json(ctx, 200, { status: "awaiting_sender", confirmSentTo: maskEmail(waiting.senderEmail), expiresAt: waiting.expiresAt });
   }
 
@@ -5397,6 +5404,7 @@ export function createApp(options: AppOptions) {
     if (!sends || !waiting || (!waiting.docId && waiting.expiresAt < now().toISOString()))
       throw new HttpError(404, "There is nothing to confirm at this address. The link may have run out: ask for the document to be written again.");
     const input = JSON.parse(waiting.input) as DocInput;
+    if (!waiting.docId && input.form) return show(ctx, 409, { title: "Review the PDF", side: "public", body: views.reviewPdfFirst() });
     if (!waiting.docId && isExpired(input, now()))
       throw new HttpError(404, "This agreement expired. Ask the sender for an updated agreement.");
     if (waiting.docId) {

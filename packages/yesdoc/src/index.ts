@@ -1,6 +1,6 @@
 // yesdoc: write an agreement as data, check it, and send it as one link the
-// reader answers and signs. The checker is the same one the server runs, so a
-// document that passes here is accepted there. No dependencies: it runs in
+// reader answers and signs. The CLI checks the schema and direct send rules
+// before contacting the server. No dependencies: it runs in
 // Node, a browser, a worker or an agent's sandbox (anywhere with fetch).
 
 import { check, type Doc } from "../../schema/src/index.ts";
@@ -43,15 +43,28 @@ export interface ClientOptions {
   fetch?: typeof fetch;
 }
 
-/** Checks a draft the way the server will, with a placeholder id. An empty list means it can be sent. */
+/** Check a direct email draft locally. The server also checks totals, expiry at send time and limits. */
 export function checkDraft(draft: unknown): Problem[] {
   if (!draft || typeof draft !== "object" || Array.isArray(draft)) return [{ at: "(document)", problem: "A document is one JSON object." }];
-  return check({ yesdoc: 1, id: "draft", ...(draft as object) }).filter((p) => p.at !== "id");
+  const doc = { yesdoc: 1, ...draft, id: "draft" } as Doc;
+  const problems = check(doc);
+  if (problems.length) return problems;
+
+  if (doc.form) problems.push({ at: "form", problem: "Upload the PDF in YesDoc or use upload_form with a connected account to review the pages before sending." });
+  if (doc.expiresAt && Date.parse(doc.expiresAt) < Date.now()) problems.push({ at: "expiresAt", problem: "This agreement has expired. Check the deadline before sending." });
+  const sender = doc.from.email?.trim().toLowerCase();
+  if (!sender) problems.push({ at: "from.email", problem: "Add the sender’s email address to confirm delivery." });
+  const emails = doc.signers.map(s => s.email.trim().toLowerCase());
+  const twice = emails.findIndex((email, i) => emails.indexOf(email) !== i);
+  if (twice >= 0) problems.push({ at: `signers[${twice}].email`, problem: "Each signer needs a different email address. Use one signer for a self-test." });
+  if (doc.cc?.length && emails.every(email => email === sender))
+    problems.push({ at: "cc", problem: "Remove CC recipients before sending a test to yourself." });
+  return problems;
 }
 
 /**
- * The same draft addressed to one person, to try it on themselves: it comes
- * from them and every signer is them. A send like this goes out at once.
+ * Point every address at the same person and drop all copies. Direct self-tests
+ * require one signer. Never silently delete roles from a multi-signer draft.
  */
 export function toSelf<T extends object>(draft: T, email: string): Omit<T, "cc"> {
   const d = draft as Record<string, unknown>;

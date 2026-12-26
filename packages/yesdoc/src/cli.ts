@@ -11,7 +11,7 @@ const HELP = `yesdoc: agreements people answer and sign, as one link.
   yesdoc check <file>              Check a document. Lists what to fix, or says it is ready.
   yesdoc send <file>               Send it. To anyone but you, you confirm from your inbox first.
   yesdoc send <file> --to-me <email>
-                                   Send it to yourself to answer and sign, at once. The way to try it.
+                                   Send a one-signer draft to yourself immediately. Removes CCs.
   yesdoc status <statusUrl>        Where a send stands.
   yesdoc read <link or id>         A sent document as data: parts, status, history.
   yesdoc examples                  The example agreements.
