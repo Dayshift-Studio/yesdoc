@@ -957,7 +957,8 @@ export function account(o: AccountView): Html {
       <span class="acct-avatar" aria-hidden="true">${initial}</span>
       <div class="acct-id">
         <strong>${o.email ?? "This install's owner"}</strong>
-        <span>${o.email ? "You sign in with a code sent to this address." : "Signed in with the install's business key."}</span>
+        ${o.reference ? html`<span>Account reference <code>${o.reference}</code></span>`
+          : html`<span>${o.email ? "Signed in by email" : "Signed in with the install's business key."}</span>`}
       </div>
       <form method="post" action="/business/signout"><button class="quiet small">Sign out</button></form>
     </section>
@@ -965,29 +966,28 @@ export function account(o: AccountView): Html {
       o.mcpUrl
         ? html`<section class="acct-section" id="ai" aria-labelledby="ai-h">
             <div class="acct-section-head">
-              <h2 id="ai-h">Your AI</h2>
-              <p>Use this connection to draft agreements and changes, check their status, or review an agreement you received. Paste the link into your chat and select YesDoc for private notes.</p>
+              <h2 id="ai-h">AI connections</h2>
+              <p>Connected apps can read and send agreements and record payments.</p>
             </div>
-            ${notice("ok", o.done ? "This connection was removed. Other connections keep their access." : null)}
-            ${o.reference ? html`<p class="hint">Account reference <code>${o.reference}</code></p>
-              <p><a class="button" href="/connect">${o.grants.length ? "Connect another AI" : "Connect your AI"}</a></p>` : ""}
-            <details><summary>Manual setup</summary><div class="connect-address">
-              <code data-copy-text>${o.mcpUrl}</code>
-              <button type="button" class="quiet small" data-copy-button>Copy</button>
-            </div></details>
+            ${notice("ok", o.done ? "Connection removed." : null)}
             ${
               o.grants.length
                 ? html`<ul class="rows grants">
                     ${o.grants.map(
-                      (row) => html`<li class="grant">
+                      (row, i) => html`<li class="grant">
                         <span class="grant-icon" aria-hidden="true">${row.clientName.trim().charAt(0).toUpperCase()}</span>
-                        <span class="row-main"><strong>${row.clientName}</strong><span class="row-sub">Connected ${ago(row.since)} · ${row.since.slice(0, 16).replace("T", " ")} UTC · ${row.grant.slice(-5)}</span></span>
-                        <form method="post" action="/business/assistants/${row.grant}/disconnect"><button class="quiet small">Disconnect</button></form>
+                        <span class="row-main" id="grant-${i}"><strong>${row.clientName}</strong><span class="row-sub">Connected <time datetime="${row.since}" data-local>${row.since.slice(0, 16).replace("T", " ")} UTC</time> · <code>ID ${row.grant.slice(-5)}</code></span></span>
+                        <form method="post" action="/business/assistants/${row.grant}/disconnect"><button class="quiet small" aria-describedby="grant-${i}">Disconnect</button></form>
                       </li>`,
                     )}
                   </ul>`
-                : html`<p class="rows-none grants-none">No AI is connected yet. Approve access as ${o.email} to get started.</p>`
+                : html`<p class="hint">No apps connected.</p>`
             }
+            ${o.reference ? html`<p><a class="button" href="/connect">${o.grants.length ? "Connect another AI" : "Connect your AI"}</a></p>` : ""}
+            <details><summary>Manual setup</summary><div class="connect-address">
+              <code data-copy-text>${o.mcpUrl}</code>
+              <button type="button" class="quiet small" data-copy-button>Copy</button>
+            </div></details>
           </section>`
         : o.connectorKey
           ? html`<section class="acct-section" id="ai" aria-labelledby="ai-h"><div class="acct-section-head"><h2 id="ai-h">Your AI</h2><p>An AI holding this install's connector key can read your agreements and write new ones at <code>/mcp</code>.</p></div></section>`

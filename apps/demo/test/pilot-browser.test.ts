@@ -165,6 +165,26 @@ test("two origins, one account: a second assistant opens the original draft and 
   const history = await page.locator("#copies").textContent();
   assert.ok(history.includes(email) && history.includes("Mail service accepted"));
   await recipient.close();
+
+  // Two authorizations from the same app must stay distinguishable on a
+  // phone, even when the clock shows the same minute for both of them.
+  await connect("ChatGPT", false);
+  await page.goto(base + "/business/account");
+  await page.setViewportSize({ width: 320, height: 700 });
+  const grants = page.locator(".grant").filter({ has: page.getByText("ChatGPT", { exact: true }) });
+  assert.equal(await grants.count(), 2);
+  await page.locator(".acct-section details summary").click();
+  await fits();
+  const fields = page.locator(".acct-id strong, .grant .row-sub, .connect-address code");
+  assert.ok(await fields.evaluateAll((els: HTMLElement[]) =>
+    els.length >= 5 && els.every(el => el.scrollWidth <= el.clientWidth + 1)), "show the address, service URL and session details in full");
+  const sessions = await grants.locator(".row-sub").allTextContents();
+  assert.notEqual(sessions[0], sessions[1]);
+  await grants.first().getByRole("button", { name: "Disconnect" }).click();
+  await page.waitForURL(base + "/business/account?did=disconnected");
+  assert.equal(await grants.count(), 1);
+  assert.equal((await two("get_schema")).connection.reference, reference, "the other session keeps access");
+  assert.equal((await one("get_schema")).connection.reference, reference);
 });
 
 test("guided setup checks the selected provider, handles a failed check and keeps the task", async t => {

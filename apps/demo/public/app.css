@@ -332,24 +332,35 @@ body.biz .search-bar button, .tabs a { min-height: 2.65rem; }
 /* Account */
 .acct-who { display: flex; align-items: center; gap: 1rem; padding: 1.15rem 1.25rem; background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 1px 2px rgba(0, 0, 0, .03); }
 .acct-id { flex: 1; min-width: 0; display: grid; gap: .15rem; }
-.acct-id strong { font-size: 1.05rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-id strong { font-size: 1.05rem; overflow-wrap: anywhere; line-height: 1.35; }
 .acct-id span { color: var(--soft); font-size: .9rem; }
 .acct-who form, .grant form { margin: 0; }
 .acct-section { margin: 2.6rem 0 0; display: grid; gap: 1rem; }
 .acct-section-head h2 { font-size: 1.2rem; margin: 0 0 .35rem; }
 .acct-section-head p { margin: 0; color: var(--soft); font-size: .95rem; max-width: 40rem; }
-.acct-section > .notice { margin: 0; }
+.acct-section > :is(.notice, p) { margin: 0; }
 .connect-address, .link-box { display: flex; align-items: center; gap: .5rem; min-width: 0; padding: .35rem .35rem .35rem 1rem; background: var(--hover); border: 1px solid var(--line); border-radius: 999px; }
-.acct-section .connect-address { background: #fff; }
-.connect-address code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .85rem; }
+.acct-section .connect-address { background: #fff; border-radius: 12px; }
+.connect-address code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: .85rem; }
 .grant { display: flex; align-items: center; gap: .9rem; padding: .85rem 1rem .85rem 1.1rem; }
 .grant .row-main { flex: 1; min-width: 0; display: grid; gap: .1rem; }
 .grant-icon { flex: none; display: grid; place-content: center; width: 2.2rem; height: 2.2rem; border-radius: 10px; background: var(--mark); color: var(--ink); font: 700 .95rem/1 var(--sans); }
-.grants-none { padding: 1.4rem 1rem; }
+.grant .row-main strong, .grant .row-sub { white-space: normal; overflow-wrap: anywhere; }
+.grant .row-main strong { font: 650 1rem/1.35 var(--sans); }
+.grant .row-sub code { white-space: nowrap; color: var(--ink); }
 @media (max-width: 560px) {
+  .grant { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .25rem .6rem; padding: .85rem 1rem; }
+  .grant .row-main { display: contents; }
+  .grant .row-sub { grid-column: 1 / -1; grid-row: 2; }
+  .grant form { grid-column: 2; grid-row: 1; }
+  .grant-icon { display: none; }
   .acct-who { flex-wrap: wrap; }
   .acct-who form { width: 100%; }
   body.biz .acct-who form button { width: 100%; }
+}
+@media (max-width: 400px) {
+  .acct-who .acct-avatar { display: none; }
+  .acct-id strong { font-size: 1rem; }
 }
 
 /* ── One agreement ─────────────────────────────────────────── */
@@ -690,7 +701,6 @@ body.biz .start-prompt button:hover { background: #ffdc31; }
 .build-connect p { margin: 0; font: 450 1rem/1.47 var(--sans); color: var(--soft); }
 .build-connect .hint { font-size: .9rem; }
 .build-connect .connect-address, .start-example { margin: .8rem 0 1rem; border-radius: 11px; background: #f6f6f2; }
-.build-connect .connect-address code { white-space: normal; overflow-wrap: anywhere; }
 .start-example { padding: .8rem; line-height: 1.45; }
 .start-example button { flex-shrink: 0; }
 .start-other { display:flex; align-items:center; flex-wrap:wrap; gap: .5rem 1.45rem; margin-block: 1.25rem; }
