@@ -1,3 +1,4 @@
+import { amountWithCurrency } from "./amount.ts";
 import { retainerOverview, retainerSnapshot } from "./retainer.ts";
 import { schedulePanel } from "./schedule-view.ts";
 // The page bodies. Nothing here decides anything: each function draws what
@@ -122,14 +123,14 @@ function termControls(id: string, version: number, term: NonNullable<Obligations
       ${term.history.length ? html`<details><summary>Term history</summary>${term.history.map(event => html`<p>${longDate(dayIn(event.at, term.timeZone ?? "UTC"))} · ${event.side === "sender" ? "Sender" : "Signer"} confirmed “${event.summary}”</p>`)}</details>` : ""}`;
 }
 
-export function obligationsList(state: DocState, due: Obligations | undefined, currency: string, options: { business?: boolean; canInvoiceCents?: number; signedTotal?: number; from?: string; checkout?: CheckoutView } = {}): Html {
+export function obligationsList(state: DocState, due: Obligations | undefined, currency: string, options: { business?: boolean; summarized?: boolean; canInvoiceCents?: number; signedTotal?: number; from?: string; checkout?: CheckoutView } = {}): Html {
   if (!due?.steps.length) return html``;
   const id = state.docId;
   const next = due.next;
   return html`<section class="${options.business ? "card " : ""}due" id="due">
-    <h2>${next || due.owedBackCents ? "What happens next" : "Everything in the schedule is done"}</h2>
-    ${due.owedBackCents ? html`<p class="due-next">${money(due.owedBackCents, currency)} is owed back to the client.</p>` : ""}
-    ${next ? html`<p class="due-next ${next.status}"><strong>Next:</strong> ${nextSays(next, currency)}</p>` : ""}
+    ${options.summarized ? "" : html`<h2>${next || due.owedBackCents ? "What happens next" : "Everything in the schedule is done"}</h2>
+      ${due.owedBackCents ? html`<p class="due-next">${money(due.owedBackCents, currency)} is owed back to the client.</p>` : ""}
+      ${next ? html`<p class="due-next ${next.status}"><strong>Next:</strong> ${nextSays(next, currency)}</p>` : ""}`}
     ${options.checkout ? checkoutPanel(id, options.checkout, currency, !!options.business) : ""}
     ${options.business && options.checkout?.hold ? html`<form action="/business/d/${id}/checkout/close" method="post" class="due-act">
       <input type="hidden" name="hold" value="${options.checkout.hold}">
@@ -411,20 +412,27 @@ export function termEffect(before: Obligations | undefined, after: Obligations |
   ${action.intent === "renew" && !adds.length ? html`<p class="hint">The agreement lists its payments one by one, so renewing adds none. To add them, propose a change.</p>` : ""}`;
 }
 
-/** Where the money stands, in two or three words for the slim line beside "Signed": "Deposit paid", "Balance due", "Paid in full". */
-export function payStanding(due: Obligations | undefined): { says: string; settled: boolean; late: boolean } | undefined {
-  if (due?.owedBackCents) return { says: "Refund due", settled: false, late: false };
-  const priced = due?.steps.filter((step) => step.cents !== undefined && step.cents > 0) ?? [];
-  const pays = priced.filter((step) => step.status !== "stopped");
-  if (!pays.length) return priced.length ? { says: "Nothing due", settled: true, late: false } : undefined;
-  const open = pays.filter((step) => !settledStatus(step.status));
-  if (!open.length && pays.some((step) => step.status === "refunded")) return { says: "Nothing due", settled: true, late: false };
-  if (!open.length) return { says: pays.length > 1 ? "Paid in full" : `${pays[0]!.text} paid`, settled: true, late: false };
-  const first = open[0]!;
-  if (first.status === "overdue") return { says: `${first.text} overdue`, settled: false, late: true };
-  if (first.refundedCents) return { says: `${first.text} due`, settled: false, late: false };
-  const paid = pays.filter((step) => step.status === "paid").at(-1);
-  return paid ? { says: `${paid.text} paid`, settled: true, late: false } : { says: `${first.text} due`, settled: false, late: false };
+/** Use the same earliest open step and remaining amount as the schedule.
+ * The signed total stays on the document, even after a partial payment. */
+function signedNext(due: Obligations | undefined, currency: string): Html {
+  if (!due) return html``;
+  const step = due.next;
+  const refund = due.owedBackCents ? html`<div class="signed-next"><span>Refund due</span>
+    <strong>${amountWithCurrency(due.owedBackCents, currency)}</strong></div>` : "";
+  if (!step) {
+    if (refund || !due.steps.length) return html`${refund}`;
+    const prices = due.steps.filter(item => item.cents);
+    const paid = prices.length && prices.every(item => item.status === "paid" && !item.heldCents);
+    return html`<div class="signed-next complete">${paid ? "Paid in full" : "Schedule complete"}</div>`;
+  }
+  const timing = step.status === "today" ? "Due today"
+    : step.date ? `${step.status === "overdue" ? "Overdue since" : "Due"} ${longDate(step.date)}`
+    : step.due || "No date set";
+  const left = step.leftCents;
+  return html`${refund}<div class="signed-next ${step.status}">
+    <span>${step.text}<small>${timing}</small></span>
+    ${left === undefined ? "" : html`<strong>${amountWithCurrency(left, currency)}${step.cents && left < step.cents ? " left" : ""}</strong>`}
+  </div>`;
 }
 
 /** Refunds by notice as the reader sees them: a bar per step, filled to what comes back, with the last day each holds once the date is known. The step that holds today is lit. */
@@ -2633,19 +2641,18 @@ export function signedPage(options: { setup?: boolean; frozen: FrozenDoc; state:
       <p class="sig-pdf"><a href="${pdf}">View signed PDF</a> · <a href="/d/${state.docId}/record">Signing record</a></p>
     </article>`;
   }
-  const head = options.justSigned ? "Signed. Thank you." : frozen.change ? `Change order ${frozen.change.k} is signed.` : "Signed";
+  const head = options.justSigned ? "Signed. Thank you." : frozen.change ? `Change order ${frozen.change.k} signed` : "Signed";
   const entries = options.signatures?.length
     ? options.signatures
     : (options.signedBy?.length ? options.signedBy : frozen.signers.map((one) => one.name)).map((name) => ({ name, at: signed.at, mark: undefined as Mark | undefined, expectedName: undefined as string | undefined }));
   const by = entries.map((one) => one.name);
-  const pay = payStanding(options.due);
   const latest = options.testPayments ? state.stepPayments.at(-1) : undefined;
   const lastTest = latest?.source === "stripe" ? latest : undefined;
   const signatures = html`<section class="signed-by">
       <div class="sig-blocks">${entries.map(
               (entry) => html`<div class="sig-block">${entry.mark ? signatureSvg(entry.mark, entry.name) : ""}<p class="sig">${entry.name}</p><p class="sig-who"><b>${entry.name}</b>${entry.expectedName && !sameSignerName(entry.name, entry.expectedName) ? html`<br>Sent to ${entry.expectedName}` : ""}<br>Signed ${localWhen(entry.at)}</p></div>`,
             )}<div class="sig-block sent"><p class="sig-who"><b>Sent by ${frozen.from.name}</b>${frozen.from.email ? html`<br>${frozen.from.email}` : ""}</p></div></div>
-      <p class="sig-pdf"><a href="${pdf}">Sealed PDF, version ${signed.n}</a> · <a href="/d/${state.docId}/record">The record</a></p>
+      <p class="sig-pdf"><a href="/d/${state.docId}/record">Signing record</a> · Signed version ${signed.n}</p>
       ${
         frozen.change
           ? html`<div class="agreed-change">
@@ -2693,9 +2700,18 @@ export function signedPage(options: { setup?: boolean; frozen: FrozenDoc; state:
       <details class="signed-activity"><summary>History and receipts</summary>${strip(state.nodes, state.docId, state.invoices)}</details>
     </article>`;
   }
-  return html`<article class="paper">
+  const summarized = !options.checkout && !lastTest;
+  return html`<article class="paper signed-document">
     ${docHeader(frozen, "")}
-    <p class="signed-line"><span class="tick" aria-hidden="true"></span><strong>${head}</strong>${by.length && !options.justSigned ? html` by ${inList(by)}` : ""} <span class="at">${by.length && !options.justSigned ? "· " : ""}${localWhen(signed.at)}</span>${pay && !options.checkout && !lastTest ? html` <span class="pay-standing${pay.settled ? " settled" : ""}${pay.late ? " late" : ""}">· ${pay.says}</span>` : ""}${frozen.change ? html` <span class="at">· replaces version ${frozen.change.since}</span>` : ""} <a href="${pdf}?download=1">Download PDF</a></p>
+    <section class="signed-summary" aria-label="Signed agreement">
+      <div class="completion">
+        <p class="signed-line"><span><span class="tick" aria-hidden="true"></span><strong>${head}</strong>${by.length && !options.justSigned ? html` by ${inList(by)}` : ""}</span>
+          <span class="at">${localWhen(signed.at)}${frozen.change ? html` · replaces version ${frozen.change.since}` : ""}</span>
+        </p>
+        <a class="button" href="${pdf}?download=1">Download signed PDF</a>
+      </div>
+      ${summarized ? signedNext(options.due, frozen.currency) : ""}
+    </section>
     ${schedulePanel(state, frozen.signers)}
     ${options.checkout || lastTest ? html`<section id="checkout" aria-label="Test payments">
       ${lastTest ? html`<p class="stripe-confirmation hint" role="status">
@@ -2708,7 +2724,7 @@ export function signedPage(options: { setup?: boolean; frozen: FrozenDoc; state:
     ${frozen.form ? formBlock({ form: frozen.form, signers: frozen.signers, href: pdf, signed: true }) : ""}
     ${settled(frozen, undefined, [], options.due ? { due: options.due, from: frozen.from.name } : undefined)}
     ${signatures}
-    ${obligationsList(state, options.due, frozen.currency, { from: frozen.from.name, ...(hasLines(frozen) ? { signedTotal: frozen.totalCents } : {}) })}
+    ${obligationsList(state, options.due, frozen.currency, { summarized, from: frozen.from.name, ...(hasLines(frozen) ? { signedTotal: frozen.totalCents } : {}) })}
     ${options.asks ?? ""}
     ${
       state.invoices.length
@@ -2718,13 +2734,11 @@ export function signedPage(options: { setup?: boolean; frozen: FrozenDoc; state:
           </section>`
         : ""
     }
-    <p class="hint">The sealed PDF is a printout of this document with a signature page. Keep a copy: any change to the file after sealing shows as a broken seal.</p>
-    <p class="actions">
-      <a class="button" href="${pdf}?download=1">Download the sealed PDF</a>
-    </p>
-    ${options.justSigned ? html`<p class="hint">Send quotes, bookings or agreements of your own? <a href="${options.setup ? "/connect" : "/"}">${options.setup ? "Create your own agreement" : "Try YesDoc"}</a>.</p>` : ""}
-    <h2>Where it has been</h2>
-    ${strip(state.nodes, state.docId, state.invoices)}
+    <details class="signed-activity"><summary>History and receipts</summary>
+      <p class="hint">Each signed PDF has a seal. <a href="/check">Check a copy</a> for changes.</p>
+      ${strip(state.nodes, state.docId, state.invoices)}
+    </details>
+    ${options.justSigned ? html`<p class="hint"><a href="${options.setup ? "/connect" : "/"}">${options.setup ? "Create your own agreement" : "Try YesDoc"}</a></p>` : ""}
   </article>`;
 }
 

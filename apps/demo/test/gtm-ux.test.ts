@@ -343,7 +343,8 @@ test("UX polish: ETag 304 on static assets, local-time on /record, singular unit
   const signedHtml = await (await fetch(`${base}${signedRes.headers.get("location")!}`)).text();
   assert.match(signedHtml, /class="sig sig-drawn"/);
   assert.match(signedHtml, /<svg viewBox="0 0 1000 300"[^>]*aria-label="Signature of Sam Rivera"/);
-  assert.match(signedHtml, />Download PDF<\/a>/);
+  assert.match(signedHtml, />Download signed PDF<\/a>/);
+  assert.equal(signedHtml.match(/\?download=1/g)?.length, 1);
   assert.match(signedHtml, /<span class="due-mark" aria-hidden="true">1<\/span>/);
   assert.match(signedHtml, /<span class="due-mark" aria-hidden="true">2<\/span>/);
 });

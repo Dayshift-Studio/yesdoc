@@ -176,7 +176,7 @@ test("a signer can withdraw a change request, receive a decline on another, and 
   assert.equal((await service.state(id)).status, "frozen");
   await sign.getByLabel("Code", { exact: true }).fill(latestCode());
   await sign.getByRole("button", { name: "Sign", exact: true }).click();
-  await signer.getByRole("link", { name: "Download the sealed PDF" }).waitFor();
+  await signer.getByRole("link", { name: "Download signed PDF", exact: true }).waitFor();
   const { state, doc: signed } = await service.doc(id);
   assert.equal(state.status, "signed");
   assert.equal(state.rev, 1);

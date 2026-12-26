@@ -180,7 +180,6 @@ input[type="checkbox"], input[type="radio"] { width: 1.15rem; height: 1.15rem; a
 .personal-ready .signed-line { margin: -.45rem 0 1.4rem; }
 .personal-ready .form-block h2 { overflow-wrap: anywhere; }
 .signed-line .tick { width: .5rem; height: .5rem; border-radius: 50%; background: #1f7a4d; flex: none; }
-.signed-line a { margin-left: auto; color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--line); font-weight: 500; }
 .notice.ok { background: var(--yes-bg); border-color: #b9dcc9; color: #0f4a33; }
 .notice.error { background: var(--warn-bg); border-color: #f1c4ae; color: var(--warn); }
 .notice.info { background: var(--info-bg); border-color: #e2e1dc; }
@@ -578,9 +577,19 @@ dl.facts dd { margin: 0; }
 .sched-step.today .step-standing { color: var(--ink); font-weight: 600; }
 .sched-step.refunded::before { content: "↺"; }
 .sched-owed { font-size: .9rem; color: #a3361f; }
-.signed-line .pay-standing { color: var(--soft); }
-.signed-line .pay-standing.settled { color: #1f6b47; font-weight: 500; }
-.signed-line .pay-standing.late { color: #a3361f; font-weight: 600; }
+.signed-summary { margin: -1rem 0 2rem; font: .95rem/1.45 var(--sans); overflow-wrap: anywhere; }
+.signed-summary .completion, .signed-next { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .8rem; }
+.signed-summary .signed-line { display: grid; margin: 0; flex: 1 1 14rem; min-width: 0; }
+.signed-summary .tick { display: inline-block; margin-right: .45rem; vertical-align: .1em; }
+.signed-summary .completion .button { text-align: center; min-height: 44px; }
+.signed-next { margin-top: 1rem; padding: .8rem 1rem; background: color-mix(in srgb, var(--ink) 4%, transparent); border-radius: .75rem; gap: .35rem .75rem; }
+.signed-next > span { flex: 1 1 7rem; }
+.signed-next small { display: block; }
+.signed-next strong { margin-left: auto; font-variant-numeric: tabular-nums; }
+.signed-next.overdue small { color: var(--warn); font-weight: 600; }
+.signed-next.complete { color: var(--yes); font-weight: 600; }
+@media (max-width: 36rem) { .signed-summary .completion .button { width: 100%; } }
+@media print { .signed-summary .completion .button { display: none; } }
 .tax-number { font-weight: 400; color: var(--soft); }
 .pay-record { display: block; }
 .pay-record summary { cursor: pointer; font-size: .88rem; font-weight: 600; }
@@ -1547,8 +1556,16 @@ details.assistant.fallback[open] > summary { margin-bottom: .6rem; }
 .retainer-summary .actions { gap: .6rem; margin: 0; }
 .retainer-summary .button { font-size: .9rem; padding: .65rem .9rem; }
 .signed-retainer .request-panel, .signed-retainer .ask-new { margin: 0; }
-.signed-retainer details > summary { padding: .85rem 0; font: 550 .94rem/1.5 var(--sans); margin: 0; color: var(--ink); }
-.signed-retainer .signed-original, .signed-retainer .signed-activity { border-top: 1px solid var(--line); margin: 0; }
+.signed-document .due { margin: 1.25rem 0 0; }
+.signed-document :is(.request-panel,.due-details,.request-history,.ask-new) { margin: 0; }
+.signed-document :is(.due-details,.ask-new,.request-history) > summary {
+  border-top: 1px solid var(--line); padding: .85rem 0; margin: 0; color: var(--ink); font: 550 .94rem/1.5 var(--sans);
+}
+.signed-document .signed-activity { border-bottom: 1px solid var(--line); margin-bottom: 1.25rem; }
+.signed-document .signed-by .sig-pdf { margin-block: 1rem; font: .875rem/1.5 var(--sans); color: var(--soft); }
+
+.signed-retainer details > summary, .signed-activity > summary { padding: .85rem 0; font: 550 .94rem/1.5 var(--sans); margin: 0; color: var(--ink); }
+.signed-retainer .signed-original, .signed-activity { border-top: 1px solid var(--line); margin: 0; }
 .signed-original[open] > summary { margin-bottom: 1.25rem; }
 .sign-here .sign-pdf { font: .88rem/1.4 var(--sans); }
 @media (max-width: 36rem) {
@@ -1558,5 +1575,5 @@ details.assistant.fallback[open] > summary { margin-bottom: .6rem; }
 }
 @media print {
   .signed-retainer .completion a, .retainer-summary .actions { display: none; }
-  .signed-original::details-content { content-visibility: visible; }
+  .signed-original::details-content, .signed-activity::details-content { content-visibility: visible; }
 }

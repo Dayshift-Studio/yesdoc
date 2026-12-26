@@ -839,7 +839,7 @@ test("after signing, the business proposes a change and the signer signs it on t
   step = await signVersion(2);
   assert.equal(step.headers.get("location"), `/d/${docId}?signed=1`);
   page = await (await get(`/d/${docId}`)).text();
-  assert.match(page, /Change order 2 is signed\.<\/strong>[\s\S]*?· replaces version 1</);
+  assert.match(page, /Change order 2 signed<\/strong> by [\s\S]*?· replaces version 1</);
   assert.match(page, /Change order 2 signed, version 2/);
   assert.match(page, new RegExp(`/d/${docId}/signed/1\\.pdf">Sealed PDF of version 1`));
   const second = new Uint8Array(await (await get(`/d/${docId}/sealed.pdf`)).arrayBuffer());
@@ -2342,15 +2342,19 @@ test("after signing, the link says what is next in the schedule, and the busines
 
   // The reader: what is next, and every step with where it stands. No buttons.
   let page = await flat(`/d/${docId}`);
-  assert.match(page, /What happens next/);
-  assert.match(page, /<strong>Next:<\/strong> Deposit, which holds the date, \$1,140\.00, due today\./);
+  const summary = (s: string) => /<section class="signed-summary"[^>]*>(.*?)<\/section>/.exec(s)?.[1] ?? "";
+  assert.equal(page.match(/signed\/1\.pdf\?download=1/g)?.length, 1);
+  assert.match(summary(page), /Download signed PDF/);
+  assert.match(summary(page), /Deposit, which holds the date.*Due today.*\$1,140\.00 USD/);
+  assert.match(page, /<summary>History and receipts<\/summary>/);
+  assert.match(page, />Signing record<\/a>/);
   assert.match(page, /2027-05-29 · Due in 179 days/);
   assert.doesNotMatch(page, /Mark done|\/step\//);
 
-  // On the agreement itself, each payment line says when it is due, and the slim line says what is owed now.
+  // Each payment line remains on the agreement. The summary follows the earliest open step.
   assert.match(page, /<span class="step-standing today">Due today<\/span>/);
   assert.match(page, /<span class="step-standing upcoming">Due 2027-05-29<\/span>/);
-  assert.match(page, /class="pay-standing">· Deposit, which holds the date due</);
+  assert.doesNotMatch(summary(page), /Balance/);
 
   // The business records an e-Transfer on the deposit line: part, then the rest.
   let mine = await flat(`/business/d/${docId}`, "business");
@@ -2364,14 +2368,16 @@ test("after signing, the link says what is next in the schedule, and the busines
   assert.match(mailer.sent.at(-1)!.text, /\/receipt\/1\.pdf/);
   page = await flat(`/d/${docId}`);
   assert.match(page, /<span class="step-standing today">\$1,000\.00 left, due today<\/span>/);
+  assert.match(summary(page), /Due today.*\$1,000\.00 USD left/);
   await bill(`/business/d/${docId}/step/deposit/paid`, { method: "e-transfer" });
   page = await flat(`/d/${docId}`);
-  assert.match(page, /<strong>Next:<\/strong> Balance, \$2,660\.00, due 2027-05-29 \(in 179 days\)\./);
+  assert.match(summary(page), /Balance.*Due May 29, 2027.*\$2,660\.00 USD/);
+  assert.doesNotMatch(summary(page), /Deposit|Due today/);
   assert.match(page, /class="due-step paid"/);
   assert.match(page, /<small class="paid-stamp">Paid<\/small>/);
   assert.match(page, /<details class="due-details">/);
   assert.match(page, /<span class="step-standing paid">Paid 2026-12-01 by e-Transfer, recorded by Half Light Photo<\/span>/);
-  assert.match(page, /class="pay-standing settled">· Deposit, which holds the date paid</);
+  assert.match(page, /<a class="as-it-stood"[^>]*receipt\/2\.pdf">Sealed receipt/);
   assert.equal((await get(`/d/${docId}/receipt/2.pdf`)).status, 200);
 
   // A delivery is done when the business says so. The reader is told, and sees it.

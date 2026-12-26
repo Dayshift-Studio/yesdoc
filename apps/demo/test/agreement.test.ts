@@ -480,7 +480,7 @@ test("on a phone, changes update the terms, a failed refresh can be retried, and
   await page.getByLabel("Code", { exact: true }).fill(code);
   await agree.check();
   await sign.click();
-  const download = page.getByRole("link", { name: "Download the sealed PDF" });
+  const download = page.getByRole("link", { name: "Download signed PDF", exact: true });
   await download.waitFor();
   assert.equal(await download.getAttribute("href"), `/d/${id}/signed/1.pdf?download=1`);
   assert.equal((await service.state(id)).status, "signed");
@@ -1000,7 +1000,7 @@ test("Erin pastes just a link, drafts a wider gate, reopens the approved revisio
   await page.mouse.move(box.x + 60, box.y + 40, { steps: 5 });
   await page.mouse.up();
   await page.getByRole("button", { name: "Sign", exact: true }).click();
-  await page.getByRole("link", { name: "Download the sealed PDF" }).waitFor();
+  await page.getByRole("link", { name: "Download signed PDF", exact: true }).waitFor();
   const signed = await reader("read_agreement", { link });
   await show(signed);
   assert.equal(await page.getByRole("button", { name: "Suggest a change" }).count(), 0);

@@ -1,4 +1,5 @@
 import { money, type Obligation, type Obligations } from "@yesdoc/core";
+import { amountWithCurrency } from "./amount.ts";
 import { html, type Html } from "./html.ts";
 
 const month = new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
@@ -53,7 +54,7 @@ export function retainerOverview(due: Obligations | undefined, currency: string)
   const steps = repeating.length ? repeating : payments;
   const cents = steps[0]?.cents;
   if (!cents || !(repeating.length || monthly(steps))) return;
-  const amount = money(cents, currency) + (currency === "CAD" || currency === "USD" ? " " + currency : "");
+  const amount = amountWithCurrency(cents, currency);
   return html`<section class="retainer" aria-label="Monthly payments">
     <h3>Monthly payments${steps.every(s => s.cents === cents) ? ` · ${amount} each` : ""}</h3>
     <ol role="list">${steps.map(step => {
