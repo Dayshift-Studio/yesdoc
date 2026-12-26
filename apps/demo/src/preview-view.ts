@@ -72,10 +72,10 @@ export type FormView = {
   /** pdf.js and its worker, from the same install. */
   pdfjs: string;
   worker: string;
-  pages: { page: number; width: number; height: number }[];
+  pages: { page: number; width: number; height: number; rotate?: 90 | 180 | 270 }[];
   signers: { id: string; name: string; order?: number }[];
   fills?: ({ page: number; x: number; y: number; w: number; h: number } & (
-    { kind: "check" } | { kind: "text"; text: string; size: number; lines: string[] }
+    { kind: "check" } | { kind: "text"; text: string; size: number; lines: string[]; /** The words run along a long, narrow box on a page shown on its side. */ along?: true }
   ))[];
   places: { signer: string; kind: "signature" | "initials" | "date" | "name" | "text" | "check"; id?: string; label?: string; required?: boolean; page: number; x: number; y: number; w: number; h: number }[];
   spots: { id: string; kind: "signature" | "initials" | "date" | "name" | "text" | "check"; label: string; page: number; x: number; y: number; w: number; h: number; field?: string; suggested?: true }[];
@@ -254,7 +254,7 @@ const SCRIPT = `
       root.appendChild(changes);
     }
     drawBody(p, root);
-    if (p.form && typeof p.form === "object" && Array.isArray(p.form.pages)) drawForm(p.form, root);
+    if (p.form && typeof p.form === "object" && Array.isArray(p.form.pages)) drawForm(asRead(p.form), root);
     var foot = el("div", "foot");
     if (p.footer) foot.appendChild(el("span", "soft", p.footer));
     if (p.liveUrl) foot.appendChild(openDraft(p));
@@ -356,6 +356,31 @@ const SCRIPT = `
   var SIZES = { signature: [170, 26], initials: [44, 18], date: [90, 16], name: [150, 16] };
   var formState = null;
 
+  /** A box on a page once it is turned clockwise. The rest of the circle turns it back. */
+  function turned(b, width, height, turn) {
+    var round = function (n) { return Math.max(0, Math.round(n * 100) / 100); };
+    return Object.assign({}, b, turn === 90 ? { x: b.y, y: round(width - b.x - b.w), w: b.h, h: b.w }
+      : turn === 180 ? { x: round(width - b.x - b.w), y: round(height - b.y - b.h) }
+      : turn === 270 ? { x: round(height - b.y - b.h), y: b.x, w: b.h, h: b.w } : {});
+  }
+  /** Places come in the PDF's own coordinates. Lay every page out the way it is read. */
+  function asRead(f) {
+    if (!f.pages.some(function (pg) { return pg.rotate; })) return f;
+    var own = {};
+    f.pages.forEach(function (pg) { own[pg.page] = pg; });
+    var turn = function (b) { var pg = own[b.page]; return pg && pg.rotate ? turned(b, pg.width, pg.height, pg.rotate) : b; };
+    return Object.assign({}, f, {
+      pages: f.pages.map(function (pg) { return pg.rotate === 90 || pg.rotate === 270 ? Object.assign({}, pg, { width: pg.height, height: pg.width }) : pg; }),
+      places: f.places.map(turn), spots: f.spots.map(turn), fills: f.fills && f.fills.map(turn),
+    });
+  }
+  /** Back to the PDF's own coordinates, for the server. */
+  function asStored(f, places) {
+    return places.map(function (p) {
+      var pg = f.pages.find(function (one) { return one.page === p.page; });
+      return pg && pg.rotate ? turned(p, pg.width, pg.height, 360 - pg.rotate) : p;
+    });
+  }
   /** Unfilled signature fields show assignments only. With a proposal, taps change the places. */
   function drawForm(f, into, readOnly) {
     var box = el("div", "form");
@@ -377,9 +402,8 @@ const SCRIPT = `
     async function renderPage(pg, width) {
       var doc = await pdf();
       var page = await doc.getPage(pg.page);
-      // Original-only views honour /Rotate. The editor and its overlays
-      // share the unrotated coordinates used by the PDF stamping code.
-      var rotation = f.card && !f.card.delivery ? page.rotate : 0;
+      // A card made before pages said how they turn has places for the unturned page.
+      var rotation = pg.rotate || (f.card && !f.card.delivery ? page.rotate : 0);
       var ref = page.getViewport({ scale: 1, rotation: rotation });
       var scale = Math.min(width * Math.min(window.devicePixelRatio || 1, 2) / ref.width, 3000 / Math.max(ref.width, ref.height));
       var view = page.getViewport({ scale: scale, rotation: rotation });
@@ -502,17 +526,24 @@ const SCRIPT = `
           rect.setAttribute("fill-opacity", "0.65");
           group.appendChild(rect);
           var checked = entry.kind === "check";
+          var turn = f.pages[pg.page - 1].rotate;
+          var along = entry.along && (turn === 90 || turn === 270);
+          var box = along ? { x: 0, top: 0, h: entry.w } : { x: entry.x, top: top, h: entry.h };
+          var words = svg("g");
+          if (along) words.setAttribute("transform", turn === 90 ? "translate(" + (entry.x + entry.w) + " " + top + ") rotate(90)"
+            : "translate(" + entry.x + " " + (top + entry.h) + ") rotate(-90)");
           var size = checked ? Math.min(entry.w, entry.h) * 0.8 : entry.size;
           var lines = checked ? ["✓"] : entry.lines;
           var leading = size * 1.25;
           lines.forEach(function (line, i) {
             var text = svg("text");
             text.setAttribute("font-size", size);
-            text.setAttribute("x", entry.x + (checked ? entry.w * 0.1 : 2));
-            text.setAttribute("y", top + (entry.h - lines.length * leading) / 2 + size + i * leading);
+            text.setAttribute("x", box.x + (checked ? entry.w * 0.1 : 2));
+            text.setAttribute("y", box.top + (box.h - lines.length * leading) / 2 + size + i * leading);
             text.textContent = line;
-            group.appendChild(text);
+            words.appendChild(text);
           });
+          group.appendChild(words);
           overlay.appendChild(group);
         });
         sheet.appendChild(overlay);
@@ -556,7 +587,7 @@ const SCRIPT = `
         // A save replaces the proposal. Don't let a second edit race the first one.
         state.saving = save.disabled = people.inert = add.inert = pages.inert = true;
         said.textContent = "Saving…";
-        var args = { proposalId: f.proposalId, places: state.places.slice() };
+        var args = { proposalId: f.proposalId, places: asStored(f, state.places) };
         if (state.emails) args.signerEmails = state.emails.slice();
         var reply = await request("tools/call", { name: "set_places", arguments: args }).catch(function () { return null; });
         if (formState !== state || !box.isConnected) return;

@@ -44,6 +44,7 @@ import {
   FormTextError,
   fillForm,
   markForm,
+  pageSizes,
   readForm,
   stampForm,
   sampleListingPdf,
@@ -3698,7 +3699,7 @@ export function createApp(options: AppOptions) {
       pdf: got.pdf,
       proof: uploadProof(ctx, got.pdf),
       pageCount: got.pages.length,
-      pages: got.pages.map(({ page, width, height }) => ({ page, width, height })),
+      pages: pageSizes(got.pages),
       spots: got.spots,
       pdfUrl: `/form/${got.pdf}.pdf`,
     };
@@ -3844,7 +3845,7 @@ export function createApp(options: AppOptions) {
       reply(200, {
         pdf: got.pdf,
         pageCount: got.pages.length,
-        pages: got.pages.map(({ page, width, height }) => ({ page, width, height })),
+        pages: pageSizes(got.pages),
         spots: got.spots,
         pdfUrl: `/form/${got.pdf}.pdf`,
       });
@@ -3872,7 +3873,7 @@ export function createApp(options: AppOptions) {
       reply(200, {
         pdf: got.pdf,
         pageCount: got.pages.length,
-        pages: got.pages.map(({ page, width, height }) => ({ page, width, height })),
+        pages: pageSizes(got.pages),
         spots: got.spots,
         pdfUrl: `/form/${got.pdf}.pdf`,
       });
@@ -3967,7 +3968,7 @@ export function createApp(options: AppOptions) {
       return reply(404, { error: "The uploaded PDF for this agreement could not be loaded." });
     }
     const info = await readForm(bytes);
-    const pages = info.pages.map(({ page, width, height }) => ({ page, width, height }));
+    const pages = pageSizes(info.pages);
     if (mode === "from") {
       // Even before any signatures or fills, the PDF itself can contain a customer's details.
       return reply(200, {
@@ -5973,7 +5974,7 @@ export function createApp(options: AppOptions) {
             pdf: got.pdf,
             fileName: "Exclusive-Seller-Listing-Agreement.pdf",
             pageCount: got.pages.length,
-            pages: got.pages.map(({ page, width, height }) => ({ page, width, height })),
+            pages: pageSizes(got.pages),
             spots: got.spots,
             pdfUrl: `/form/${got.pdf}.pdf`,
           }),

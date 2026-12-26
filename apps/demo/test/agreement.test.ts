@@ -4,15 +4,16 @@
 // here, and signing stays on the page.
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { degrees, PDFDocument, PDFName, PDFNumber, rgb } from "pdf-lib";
+import { concatTransformationMatrix, degrees, PDFDocument, PDFName, PDFNumber, rgb } from "pdf-lib";
 
-import { fileSealKey, freezeDoc, memoryMailer, mailCodeSender, sampleListingPdf, sha256, SigningService, SqliteStore, stampForm, type DocInput } from "@yesdoc/core";
+import { fileSealKey, freezeDoc, memoryMailer, mailCodeSender, sampleListingPdf, sha256, SigningService, SqliteStore, stampForm, turned, type DocInput } from "@yesdoc/core";
 
 import { verifyPdf } from "@yesdoc/verify";
 import { memoryAccounts, OWNER } from "../src/accounts.ts";
@@ -95,7 +96,7 @@ async function formStudio(t: TestContext) {
     return route.continue();
   });
   await page.goto(base + "/business/upload");
-  return { base, page, mailer, sends: () => sends };
+  return { base, page, mailer, service: client.service, sends: () => sends };
 }
 
 test("PDF guide on a phone reaches the last page immediately, keeps fields and never implies a signature", async (t) => {
@@ -388,9 +389,50 @@ test("Form Studio restores the correct filename and PDF after undoing a same-cli
   await preview("Updated.pdf", updated, replace);
   const paper = revision.getPage(0).getCropBox();
   const ratio = await page.locator(".fe-sheet canvas").first().evaluate((c: HTMLCanvasElement) => c.width / c.height);
-  assert.ok(Math.abs(ratio - paper.width / paper.height) < 0.01, "place marks in the original crop box");
+  assert.ok(Math.abs(ratio - paper.height / paper.width) < 0.01, "a turned page is laid out the way it reads");
   assert.match([await swap.innerText(), await swap.getAttribute("title")].join(" "), /same client/i);
   assert.equal(studio.sends(), 0);
+});
+
+test("a sideways scan is placed, signed and printed the right way up", async (t) => {
+  const studio = await formStudio(t);
+  if (!studio) return;
+  const { page, service } = studio;
+  for (const turn of [90, 270]) {
+    await page.goto(studio.base + "/business/upload");
+    const file = await PDFDocument.create();
+    const scan = file.addPage([792, 612]);
+    scan.setRotation(degrees(turn));
+    // The scanner stored the sheet on its side. It reads as an upright letter page.
+    scan.pushOperators(concatTransformationMatrix(...(turn === 90 ? [0, 1, -1, 0, 792, 0] : [0, -1, 1, 0, 0, 612]) as [number, number, number, number, number, number]));
+    scan.drawText("ROOF REPAIR", { x: 60, y: 720, size: 20 });
+    scan.drawRectangle({ x: 100, y: 300, width: 170, height: 24, color: rgb(0, 1, 0) });
+    await page.locator('[data-upload] input[type=file]').setInputFiles({ name: "Scan.pdf", mimeType: "application/pdf", buffer: Buffer.from(await file.save()) });
+    await page.getByRole("button", { name: /Upload and find signature spots/ }).click();
+    const canvas = page.locator(".fe-sheet canvas");
+    await canvas.waitFor();
+    const box = (await canvas.boundingBox())!;
+    assert.ok(box.height > box.width, "the editor shows the page upright");
+    await page.locator(".fe-sheet").click({ position: { x: 185 / 612 * box.width, y: (1 - 312 / 792) * box.height } });
+    await page.locator(".fe-place.placed.signature").waitFor();
+    await page.getByLabel("Your business", { exact: true }).fill("Hilltop Roofing");
+    await page.getByLabel("Signer 1 full name").fill("Pat Olson");
+    await page.getByLabel("Signer 1 email").fill("pat@example.com");
+    await page.getByRole("button", { name: "Review and send" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Send for signing" }).click();
+    await page.waitForURL(/\/business\/d\/[\w-]{22}/);
+    const docId = /\/d\/([\w-]{22})/.exec(page.url())![1]!;
+    const { form } = (await service.doc(docId)).doc;
+    const [place] = form!.places;
+    // Stored in the scan's own points, on the green box, and as tall there as it is wide to the reader.
+    const { x, y, w, h } = turned(place!, { width: 792, height: 612 }, turn);
+    assert.ok(Math.abs(x - 100) < 3 && Math.abs(y - 300) < 3, `${x},${y}`);
+    assert.deepEqual([w, h], [170, 24]);
+    const signed = await stampForm(await service.formPdf(form!.pdf), form!.places, [{ signer: place!.signer, typedName: "Pat Olson", signedAt: "2026-12-02T18:00:00Z", mark: [[[0, 150], [300, 0], [600, 150], [1000, 60]]] as never }]);
+    const bytes = await signed.save();
+    const [, x1, y1, x2, y2] = /xMin="([^"]+)" yMin="([^"]+)" xMax="([^"]+)" yMax="([^"]+)">signed</.exec(execFileSync("pdftotext", ["-bbox", "-", "-"], { input: bytes, encoding: "utf8" }))!.map(Number);
+    assert.ok(x2! - x1! > y2! - y1! && x1! > 100 && x2! < 270 && y1! > 792 - 324 && y2! < 792 - 298, "the signature reads across, inside the box");
+  }
 });
 
 test("Form Studio confirms unassigned spots before sending and reuses only the layout for a new client", async (t) => {

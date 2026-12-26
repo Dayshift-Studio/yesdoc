@@ -684,7 +684,7 @@ test("long PDF in chat keeps the original clean, brands the right sender and det
   await button("Signature").click();
   await app.locator(".viewer canvas").waitFor();
   assert.equal(await picker.inputValue(), "9 / 11");
-  assert.equal(await isLandscape(), false, "the page and signature rectangles use the same unrotated crop box");
+  assert.ok(await isLandscape(), "a turned page reads upright under its fields");
   assert.equal(await app.locator(".viewer .place").count(), 2);
   await button("Done").click();
   await button(/18 signing fields/).click();

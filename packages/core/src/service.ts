@@ -1183,7 +1183,7 @@ export class SigningService {
       throw new YesdocError("revised", `The business sent revision ${state.rev}. Read it before signing.`, { rev: state.rev });
     if (state.version?.signatures.length)
       throw new YesdocError("signing_started", `Version ${state.version.n} already has a signature, so its answers stay as they are. Sign it as it reads, or ask the business for a change.`, { n: state.version.n });
-    checkStoredFormText(doc.form);
+    checkStoredFormText(doc.form, [], await this.turnsOf(doc.form));
     const wrong = checkAnswers(doc, answers);
     if (wrong.length) throw new YesdocError("bad_pick", wrong[0]!.problem, { problems: wrong });
     const todo = checkAnswers(doc, answers, { complete: true });
@@ -1230,7 +1230,7 @@ export class SigningService {
     const version = this.waiting(state, n);
     const now = this.now();
     const frozen = await this.versionToSign(state, version, now);
-    checkStoredFormText(frozen.form, version.signatures);
+    checkStoredFormText(frozen.form, version.signatures, await this.turnsOf(frozen.form));
     const ready = readyToSign(frozen.signers, version);
     const signer = signerId
       ? frozen.signers.find((one) => one.id === signerId)
@@ -1299,10 +1299,10 @@ export class SigningService {
     const now = this.now();
     const frozen = await this.versionToSign(state, version, now);
     // Validate signer-filled form fields before consuming the one-time code so a missing required field never burns the code.
-    checkStoredFormText(frozen.form, version.signatures);
+    checkStoredFormText(frozen.form, version.signatures, await this.turnsOf(frozen.form));
     const expectedSignerId = state.codeFor[input.challengeId] ?? frozen.signers[0]?.id;
     if (expectedSignerId) checkPendingAsk(state, expectedSignerId);
-    if (expectedSignerId) validateSignerFields(frozen.form, expectedSignerId, input.fields);
+    if (expectedSignerId) validateSignerFields(frozen.form, expectedSignerId, input.fields, await this.turnsOf(frozen.form));
     const expectedSigner = expectedSignerId ? frozen.signers.find((one) => one.id === expectedSignerId) : undefined;
     if (expectedSigner) checkTypedName(typedName, expectedSigner.name, input.confirmName);
     const result = await this.store.consumeChallenge(input.challengeId, codeHash(input.challengeId, String(input.code ?? "")), now.getTime(), Boolean(this.store.commitEvent));
@@ -1325,7 +1325,7 @@ export class SigningService {
     const ready = readyToSign(frozen.signers, version);
     if (!ready.some((one) => one.id === signer.id))
       throw new YesdocError("waiting_turn", `Waiting on ${ready.map((one) => one.name).join(" and ")} to sign first.`);
-    const fields = validateSignerFields(frozen.form, signer.id, input.fields);
+    const fields = validateSignerFields(frozen.form, signer.id, input.fields, await this.turnsOf(frozen.form));
     return this.sealSignature(state, version, frozen, signer, {
       typedName,
       mark,
@@ -1372,8 +1372,8 @@ export class SigningService {
     if (!signer) throw new YesdocError("not_confirmed", "This browser confirmed a different email. Send a code instead.");
     checkPendingAsk(state, signer.id);
     checkTypedName(typedName, signer.name, input.confirmName);
-    checkStoredFormText(frozen.form, version.signatures);
-    const fields = validateSignerFields(frozen.form, signer.id, input.fields);
+    checkStoredFormText(frozen.form, version.signatures, await this.turnsOf(frozen.form));
+    const fields = validateSignerFields(frozen.form, signer.id, input.fields, await this.turnsOf(frozen.form));
     const day = at.toISOString().slice(0, 10);
     return this.sealSignature(state, version, frozen, signer, {
       typedName,
@@ -1580,6 +1580,18 @@ export class SigningService {
 
   // Helpers.
 
+  /** The turned pages of a form that prints typed words: which way a page is shown decides how much fits. */
+  private async turnsOf(form: FrozenDoc["form"]): Promise<Turns> {
+    const turns: Turns = new Map();
+    if (!form || form.signedOnPaper || ![...form.places, ...(form.fills ?? [])].some((one) => one.kind === "text")) return turns;
+    const pages = (await PDFDocument.load(await this.blob(form.pdf), { updateMetadata: false })).getPages();
+    pages.forEach((page, i) => {
+      const angle = ((page.getRotation().angle % 360) + 360) % 360;
+      if (angle) turns.set(i + 1, angle);
+    });
+    return turns;
+  }
+
   /** A document on a form must name a form that was uploaded, with every place and fill on a page of it. */
   async checkForm(doc: Doc) {
     if (!doc.form) return;
@@ -1601,7 +1613,7 @@ export class SigningService {
       if (fill.x + fill.w > width + 1 || fill.y + fill.h > height + 1)
         problems.push({ at: `form.fills[${i}]`, problem: `The filled field runs off page ${fill.page}, which is ${Math.round(width)} by ${Math.round(height)} points.` });
       if (fill.kind === "text") {
-        const problem = formTextProblem(fill.text, fill);
+        const problem = formTextProblem(fill.text, fill, ((page.getRotation().angle % 360) + 360) % 360);
         if (problem) problems.push({ at: `form.fills[${i}].text`, problem });
       }
     });
@@ -2190,20 +2202,23 @@ export function isExpired(doc: { expiresAt?: string }, now: Date = new Date()): 
   return !Number.isNaN(deadline) && now.getTime() > deadline;
 }
 
+/** How far each page of a form is shown turned, by page number. Upright pages are left out. */
+type Turns = Map<number, number>;
+
 /** Old drafts and partial signatures may predate fit checks. Require a revision
  * if an earlier value cannot be printed. Never regenerate a stored sealed copy. */
-function checkStoredFormText(form: FrozenDoc["form"], signatures: Signature[] = []) {
+function checkStoredFormText(form: FrozenDoc["form"], signatures: Signature[], turns: Turns) {
   if (!form || form.signedOnPaper) return;
   const check = (problem: string | undefined) => {
     if (problem) throw new YesdocError("bad_draft", `Ask the sender to revise this form before signing. ${problem}`);
   };
   for (const fill of form.fills ?? []) {
-    if (fill.kind === "text") check(formTextProblem(fill.text, fill));
+    if (fill.kind === "text") check(formTextProblem(fill.text, fill, turns.get(fill.page)));
   }
   if (signatures.length) form.places.forEach((place, index) => {
     if (place.kind !== "text") return;
     const value = signatures.find((sig) => sig.signer === place.signer)?.fields?.[placeKey(place, index)];
-    if (typeof value === "string" && value.trim()) check(formTextProblem(value, place));
+    if (typeof value === "string" && value.trim()) check(formTextProblem(value, place, turns.get(place.page)));
   });
 }
 
@@ -2212,6 +2227,7 @@ export function validateSignerFields(
   form: FrozenDoc["form"],
   signerId: string,
   raw: Record<string, string | boolean> | undefined,
+  turns: Turns = new Map(),
 ): Record<string, string | boolean> | undefined {
   if (!form) return undefined;
   const out: Record<string, string | boolean> = {};
@@ -2233,7 +2249,7 @@ export function validateSignerFields(
         throw new YesdocError("field_invalid", `"${name}" holds characters people can't see. Remove them before signing.`, { field: key });
       }
       if (text) {
-        const problem = formTextProblem(text, place);
+        const problem = formTextProblem(text, place, turns.get(place.page));
         if (problem) throw new YesdocError("field_invalid", `Check "${name}". ${problem}`, { field: key });
         out[key] = text;
         hasAny = true;

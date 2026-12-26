@@ -8,7 +8,7 @@
 // mark, initials, name or the date are drawn at their places on a copy of
 // the original pages: `stampForm`. Nothing else on the pages is touched.
 
-import { LineCapStyle, PDFDocument, rgb, StandardFontEmbedder, StandardFonts, type PDFFont, type PDFPage } from "pdf-lib";
+import { concatTransformationMatrix, LineCapStyle, PDFDocument, popGraphicsState, pushGraphicsState, rgb, StandardFontEmbedder, StandardFonts, type PDFFont, type PDFPage } from "pdf-lib";
 import type { FormFill } from "@yesdoc/schema";
 
 import { colour, drawSmoothMark, type Mark } from "./pdf.ts";
@@ -58,7 +58,30 @@ export type Spot = {
   sure?: number;
 };
 
-export type FormPage = { page: number; width: number; height: number; text: string };
+/** `rotate`: the page is shown turned clockwise by this much, as phone scans and landscape pages often are.
+ * Its size, and every place on it, are in the page's own unturned points. */
+export type FormPage = { page: number; width: number; height: number; rotate?: Turn; text: string };
+
+export type Turn = 90 | 180 | 270;
+type Area = { x: number; y: number; w: number; h: number };
+
+const turnOf = (degrees: number): Turn | undefined => ((((Math.round(degrees / 90) * 90) % 360) + 360) % 360 || undefined) as Turn | undefined;
+
+/** A box on a page, as it lies once the page is turned clockwise. Turning by the rest of the circle undoes it. */
+export function turned(box: Area, page: { width: number; height: number }, turn: number | undefined): Area {
+  const { x, y, w, h } = box;
+  if (turn === 90) return { x: y, y: page.width - x - w, w: h, h: w };
+  if (turn === 180) return { x: page.width - x - w, y: page.height - y - h, w, h };
+  if (turn === 270) return { x: page.height - y - h, y: x, w: h, h: w };
+  return { x, y, w, h };
+}
+
+/** Words go the right way up for whoever reads the page. A long, narrow place on a page shown on its side
+ * was drawn along the page's own lines, before turned pages could be laid out upright: they still run along it. */
+export function runsAlong(place: { kind?: PlaceKind; w: number; h: number }, turn: number | undefined): boolean {
+  if ((turn !== 90 && turn !== 270) || place.kind === "check") return false;
+  return place.w > place.h * (place.kind === "text" ? 3 : 1.5);
+}
 
 export type ReadForm = { pages: FormPage[]; spots: Spot[]; /** What said which lines are places: our own reading of the labels, or a decision model. */ decidedBy: "rules" | "model" };
 
@@ -101,6 +124,10 @@ export function pdfjs() {
   return loading;
 }
 
+/** What an editor needs to lay places on the pages. */
+export const pageSizes = (pages: FormPage[]) =>
+  pages.map(({ page, width, height, rotate }) => ({ page, width, height, ...(rotate ? { rotate } : {}) }));
+
 /** Reads a form's text and finds where people sign, initial and date. */
 export async function readForm(bytes: Uint8Array, options: { decide?: Decide } = {}): Promise<ReadForm> {
   if (bytes.length > FORM_BYTES) throw new Error(`A form is up to ${FORM_BYTES / 1024 / 1024} MB.`);
@@ -136,19 +163,25 @@ export async function readForm(bytes: Uint8Array, options: { decide?: Decide } =
     for (let n = 1; n <= doc.numPages; n += 1) {
       const page = await doc.getPage(n);
       const [x0, y0, x1, y1] = page.view as [number, number, number, number];
-      const width = x1 - x0;
-      const height = y1 - y0;
+      // Read the page the way a person sees it, then give its places in the page's own points.
+      const turn = turnOf(page.rotate);
+      const own = { width: x1 - x0, height: y1 - y0 };
+      const side = turn === 90 || turn === 270;
+      const width = side ? own.height : own.width;
+      const height = side ? own.width : own.height;
+      const seen = seenFrom([x0, y0, x1, y1], turn);
       const items: Line[] = [];
       for (const item of (await page.getTextContent()).items) {
         if (!("str" in item) || !item.str.trim()) continue;
         const [, , , d, e, f] = item.transform as number[];
-        items.push({ text: item.str, x: e! - x0, y: f! - y0, w: item.width, h: Math.abs(item.height || d!) || 8 });
+        const [x, y] = apply(seen, e!, f!);
+        items.push({ text: item.str, x, y, w: item.width, h: Math.abs(item.height || d!) || 8 });
       }
       const lines = joinLines(items);
       // Fillable fields first: a form made to be signed says exactly where, by name or by the words printed beside it.
-      const { rules, boxes } = drawnShapes(lib, await page.getOperatorList(), x0, y0);
+      const { rules, boxes } = drawnShapes(lib, await page.getOperatorList(), seen);
       rules.push(...underscores(items));
-      const fields = fieldSpots(n, await page.getAnnotations({ intent: "display" }), x0, y0, items, rules);
+      const fields = fieldSpots(n, await page.getAnnotations({ intent: "display" }), seen, items, rules);
       const drawn = [...spotsOn(n, rules, items, width), ...boxSpots(n, boxes, items)].filter((spot) => !fields.some((field) => overlap(field, spot)));
       const text = lines.map((line) => line.text).join("\n");
       let candidates = [...fields, ...drawn];
@@ -161,11 +194,14 @@ export async function readForm(bytes: Uint8Array, options: { decide?: Decide } =
         }
       }
       const found: Spot[] = candidates.filter((one): one is Candidate & { kind: PlaceKind } => Boolean(one.kind)).map(({ shape: _shape, words: _words, ...spot }, at) => ({ ...spot, id: `p${n}-${at + 1}` }));
-      spots.push(...found);
       // Initials on every page are usual on contracts. Where the page has no place for them, suggest the bottom right.
       if (!found.some((spot) => spot.kind === "initials"))
-        spots.push({ id: `p${n}-initials`, page: n, kind: "initials", label: "Bottom right of the page (suggested, nothing printed there)", x: round(width - 150), y: 30, w: 110, h: 22, suggested: true });
-      pages.push({ page: n, width: round(width), height: round(height), text });
+        found.push({ id: `p${n}-initials`, page: n, kind: "initials", label: "Bottom right of the page (suggested, nothing printed there)", x: round(width - 150), y: 30, w: 110, h: 22, suggested: true });
+      spots.push(...(turn ? found.map((spot) => {
+        const { x, y, w, h } = turned(spot, { width, height }, 360 - turn);
+        return { ...spot, x: round(Math.max(0, x)), y: round(Math.max(0, y)), w: round(w), h: round(h) };
+      }) : found));
+      pages.push({ page: n, width: round(own.width), height: round(own.height), ...(turn ? { rotate: turn } : {}), text });
       page.cleanup();
     }
     // A model that failed part way: read every page by the rules, so one form is not read two ways.
@@ -238,13 +274,14 @@ function fieldKind(type: string | undefined, words: string): PlaceKind | undefin
 }
 
 /** Signature, initials, name and date fields of a fillable PDF, as spots. A field already filled in is left out. */
-function fieldSpots(page: number, annotations: unknown[], x0: number, y0: number, items: Line[], rules: Rule[]): Candidate[] {
+function fieldSpots(page: number, annotations: unknown[], seen: Matrix, items: Line[], rules: Rule[]): Candidate[] {
   const spots: Candidate[] = [];
   const widgets = (annotations as (Annotation & { fieldValue?: unknown })[]).filter((one) => one.subtype === "Widget" && one.rect?.length === 4 && !one.hidden);
   const sorted = widgets
     .map((one) => {
-      const [a, b, c, d] = one.rect as [number, number, number, number];
-      return { one, x: Math.min(a, c) - x0, y: Math.min(b, d) - y0, w: Math.abs(c - a), h: Math.abs(d - b) };
+      const [a, b] = apply(seen, one.rect![0]!, one.rect![1]!);
+      const [c, d] = apply(seen, one.rect![2]!, one.rect![3]!);
+      return { one, x: Math.min(a, c), y: Math.min(b, d), w: Math.abs(c - a), h: Math.abs(d - b) };
     })
     .sort((m, n) => n.y - m.y || m.x - n.x);
   let last: { kind: PlaceKind; x: number; y: number; w: number; named: boolean } | undefined;
@@ -337,21 +374,29 @@ const times = (m: Matrix, n: Matrix): Matrix => [
 ];
 const apply = (m: Matrix, x: number, y: number) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]] as const;
 
+/** From a page's own coordinates to its lower left corner as a person sees it, turned clockwise. */
+function seenFrom([x0, y0, x1, y1]: [number, number, number, number], turn: number | undefined): Matrix {
+  if (turn === 90) return [0, -1, 1, 0, -y0, x1];
+  if (turn === 180) return [-1, 0, 0, -1, x1, y1];
+  if (turn === 270) return [0, 1, -1, 0, y1, -x0];
+  return [1, 0, 0, 1, -x0, -y0];
+}
+
 type Box = { x: number; y: number; w: number; h: number };
 
 /** Thin horizontal lines drawn on the page, as rules, and the small boxes people initial in. */
-function drawnShapes(lib: { OPS: Record<string, number> }, list: { fnArray: number[]; argsArray: unknown[] }, x0: number, y0: number): { rules: Rule[]; boxes: Box[] } {
+function drawnShapes(lib: { OPS: Record<string, number> }, list: { fnArray: number[]; argsArray: unknown[] }, seen: Matrix): { rules: Rule[]; boxes: Box[] } {
   const { OPS } = lib;
   const rules: Rule[] = [];
   const boxes: Box[] = [];
   const dashes: Rule[] = [];
-  let ctm: Matrix = [1, 0, 0, 1, 0, 0];
+  let ctm: Matrix = seen;
   const stack: Matrix[] = [];
   for (let i = 0; i < list.fnArray.length; i += 1) {
     const fn = list.fnArray[i];
     const args = list.argsArray[i] as unknown[] | null;
     if (fn === OPS.save) stack.push(ctm);
-    else if (fn === OPS.restore) ctm = stack.pop() ?? [1, 0, 0, 1, 0, 0];
+    else if (fn === OPS.restore) ctm = stack.pop() ?? seen;
     else if (fn === OPS.transform && args) ctm = times(args.map(Number) as Matrix, ctm);
     else if (fn === OPS.constructPath && args) {
       // The last argument is the path's bounds, before the current transform.
@@ -361,10 +406,10 @@ function drawnShapes(lib: { OPS: Record<string, number> }, list: { fnArray: numb
       const [bx, by] = apply(ctm, bounds[2]!, bounds[3]!);
       const w = Math.abs(bx - ax);
       const h = Math.abs(by - ay);
-      if (w < 40 && w >= 1 && h <= 2.5) dashes.push({ x: Math.min(ax, bx) - x0, y: Math.min(ay, by) - y0, w });
-      else if (w >= 40 && h <= 2.5) rules.push({ x: Math.min(ax, bx) - x0, y: Math.min(ay, by) - y0, w });
+      if (w < 40 && w >= 1 && h <= 2.5) dashes.push({ x: Math.min(ax, bx), y: Math.min(ay, by), w });
+      else if (w >= 40 && h <= 2.5) rules.push({ x: Math.min(ax, bx), y: Math.min(ay, by), w });
       // Smaller than this is a tick box; larger is a table cell or a frame.
-      else if (w >= 16 && w <= 90 && h >= 12 && h <= 40) boxes.push({ x: Math.min(ax, bx) - x0, y: Math.min(ay, by) - y0, w, h });
+      else if (w >= 16 && w <= 90 && h >= 12 && h <= 40) boxes.push({ x: Math.min(ax, bx), y: Math.min(ay, by), w, h });
     }
   }
   // A dashed or dotted rule is drawn as many short strokes in a row.
@@ -519,43 +564,44 @@ export async function stampForm(original: Uint8Array, places: Place[], signature
       if (place.signer !== signature.signer) return;
       const page = pages[place.page - 1];
       if (!page) throw new Error(`Page ${place.page} is not in the form.`);
-      const { x, y } = origin(page, place);
-      switch (place.kind) {
-        case "signature": {
-          // Keep the full attribution line right-aligned inside the box, scaling slightly on narrow lines so it never overflows left.
-          const note = winAnsi(`${signature.typedName} · signed with yesdoc`);
-          let noteSize = 4.5;
-          while (noteSize > 3.2 && fonts.roman.widthOfTextAtSize(note, noteSize) > place.w - 4) noteSize -= 0.25;
-          const noteW = fonts.roman.widthOfTextAtSize(note, noteSize);
-          const roomForSig = place.w - noteW - 8;
-          const sigW = roomForSig >= place.w * 0.45 ? Math.min(place.w * 0.7, roomForSig) : Math.max(24, place.w * 0.65);
-          drawMark(page, signature.mark, { x: x + 2, y: y + 1, w: sigW, h: Math.max(place.h, 14) });
-          tiny(page, fonts.roman, note, Math.max(x + 2, x + place.w - noteW - 1), y + 1.5, noteSize);
-          break;
-        }
-        case "initials":
-          fit(page, fonts.italic, initialsOf(signature.typedName), x, y, place.w, Math.min(place.h, 15), INK, { center: true, h: place.h });
-          break;
-        case "date":
-          fit(page, fonts.roman, dateOf(signature.signedAt, options.timeZone), x + 2, y, place.w - 4, Math.min(place.h, 10), INK, { h: place.h });
-          break;
-        case "name":
-          fit(page, fonts.roman, signature.typedName, x + 2, y, place.w - 4, Math.min(place.h, 10), INK, { h: place.h });
-          break;
-        case "text": {
-          const val = signature.fields?.[placeKey(place, idx)];
-          if (typeof val === "string" && val.trim()) {
-            drawFillText(page, fonts.roman, val, place);
+      onPage(page, place, ({ x, y, w, h }) => {
+        switch (place.kind) {
+          case "signature": {
+            // Keep the full attribution line right-aligned inside the box, scaling slightly on narrow lines so it never overflows left.
+            const note = winAnsi(`${signature.typedName} · signed with yesdoc`);
+            let noteSize = 4.5;
+            while (noteSize > 3.2 && fonts.roman.widthOfTextAtSize(note, noteSize) > w - 4) noteSize -= 0.25;
+            const noteW = fonts.roman.widthOfTextAtSize(note, noteSize);
+            const roomForSig = w - noteW - 8;
+            const sigW = roomForSig >= w * 0.45 ? Math.min(w * 0.7, roomForSig) : Math.max(24, w * 0.65);
+            drawMark(page, signature.mark, { x: x + 2, y: y + 1, w: sigW, h: Math.max(h, 14) });
+            tiny(page, fonts.roman, note, Math.max(x + 2, x + w - noteW - 1), y + 1.5, noteSize);
+            break;
           }
-          break;
-        }
-        case "check": {
-          if (signature.fields?.[placeKey(place, idx)] === true) {
-            drawCheck(page, x, y, place.w, place.h);
+          case "initials":
+            fit(page, fonts.italic, initialsOf(signature.typedName), x, y, w, Math.min(h, 15), INK, { center: true, h });
+            break;
+          case "date":
+            fit(page, fonts.roman, dateOf(signature.signedAt, options.timeZone), x + 2, y, w - 4, Math.min(h, 10), INK, { h: h });
+            break;
+          case "name":
+            fit(page, fonts.roman, signature.typedName, x + 2, y, w - 4, Math.min(h, 10), INK, { h: h });
+            break;
+          case "text": {
+            const val = signature.fields?.[placeKey(place, idx)];
+            if (typeof val === "string" && val.trim()) {
+              drawFillText(page, fonts.roman, val, { x, y, w, h, page: place.page });
+            }
+            break;
           }
-          break;
+          case "check": {
+            if (signature.fields?.[placeKey(place, idx)] === true) {
+              drawCheck(page, x, y, w, h);
+            }
+            break;
+          }
         }
-      }
+      });
     });
   }
   return doc;
@@ -584,17 +630,21 @@ export async function fillForm(original: Uint8Array, fills: FormFill[]): Promise
   for (const fill of fills) {
     const page = pages[fill.page - 1];
     if (!page) throw new Error(`Page ${fill.page} is not in the form.`);
-    const { x, y } = origin(page, fill);
-    if (fill.kind === "check") {
-      drawCheck(page, x, y, fill.w, fill.h);
-    } else {
-      drawFillText(page, font, fill.text, fill);
-    }
+    onPage(page, fill, (at) => {
+      if (fill.kind === "check") drawCheck(page, at.x, at.y, at.w, at.h);
+      else drawFillText(page, font, fill.text, { ...at, page: fill.page });
+    });
   }
   return doc.save({ useObjectStreams: false });
 }
 
 type TextBox = Pick<Place, "x" | "y" | "w" | "h" | "page">;
+
+/** The room a text box has, along its words. */
+export function textBox(box: TextBox, turn: number | undefined): TextBox {
+  const side = (turn === 90 || turn === 270) && !runsAlong({ ...box, kind: "text" }, turn);
+  return side ? { ...box, w: box.h, h: box.w } : box;
+}
 // Keep pdf-lib lazy in the cloud bundle. Only text fields need these metrics.
 let fillMetrics: StandardFontEmbedder | undefined;
 
@@ -652,15 +702,16 @@ export function layoutFillText(raw: string, box: TextBox): { size: number; lines
   return { problem: `The full text does not fit in the field on page ${box.page}. Use shorter wording or a larger field.` };
 }
 
-export function formTextProblem(raw: string, box: TextBox): string | undefined {
-  const layout = layoutFillText(raw, box);
+/** `turn`: how far the page is shown turned, which decides the way the words run in the box. */
+export function formTextProblem(raw: string, box: TextBox, turn?: number): string | undefined {
+  const layout = layoutFillText(raw, textBox(box, turn));
   return "problem" in layout ? layout.problem : undefined;
 }
 
 function drawFillText(page: PDFPage, font: PDFFont, raw: string, box: TextBox) {
   const layout = layoutFillText(raw, box);
   if ("problem" in layout) throw new FormTextError(layout.problem);
-  const { x, y } = origin(page, box);
+  const { x, y } = box;
   const { lines, size } = layout;
   const leading = size * 1.25;
   const baseline = y + box.h - (box.h - lines.length * leading) / 2 - size;
@@ -777,31 +828,33 @@ export async function markForm(original: Uint8Array, places: Place[], names: Rec
   };
   if (options.unsigned) {
     for (const page of pages) {
-      const box = page.getCropBox();
-      fit(page, font, "Not signed yet", box.x + 12, box.y + box.height - 16, Math.max(72, box.width - 24), 9, colour(0.55, 0.2, 0.15));
+      const { width, height } = page.getCropBox();
+      onPage(page, { x: 0, y: 0, w: width, h: height, kind: "check" }, ({ x, y, w, h }) =>
+        fit(page, font, "Not signed yet", x + 12, y + h - 16, Math.max(72, w - 24), 9, colour(0.55, 0.2, 0.15)));
     }
   }
   for (const place of places) {
     const page = pages[place.page - 1];
     if (!page) continue;
-    const { x, y } = origin(page, place);
     const { fill, text } = colorOf(place.signer);
-    page.drawRectangle({ x, y, width: place.w, height: place.h, color: fill, opacity: 0.14, borderColor: fill, borderWidth: 0.9, borderOpacity: 0.85 });
-    const name = names[place.signer] ?? place.signer;
-    const customLabel = place.label?.trim();
-    // A narrow place (initials or checkbox) is named just above it so it stays readable.
-    if (place.w < 90) {
-      const caption = customLabel ? `${initialsOf(name)} ${customLabel}` : `${initialsOf(name)} ${say[place.kind]}`;
-      fit(page, font, caption, x, y + place.h + 3, Math.max(place.w, 48), 6, text);
-    } else {
-      const caption =
-        place.kind === "signature"
-          ? `${name} signs here`
-          : customLabel
-            ? `${name}: ${customLabel}`
-            : `${name} (${say[place.kind]})`;
-      fit(page, font, caption, x + 2, y + 2, place.w - 4, 7, text);
-    }
+    onPage(page, place, ({ x, y, w, h }) => {
+      page.drawRectangle({ x, y, width: w, height: h, color: fill, opacity: 0.14, borderColor: fill, borderWidth: 0.9, borderOpacity: 0.85 });
+      const name = names[place.signer] ?? place.signer;
+      const customLabel = place.label?.trim();
+      // A narrow place (initials or checkbox) is named just above it so it stays readable.
+      if (w < 90) {
+        const caption = customLabel ? `${initialsOf(name)} ${customLabel}` : `${initialsOf(name)} ${say[place.kind]}`;
+        fit(page, font, caption, x, y + h + 3, Math.max(w, 48), 6, text);
+      } else {
+        const caption =
+          place.kind === "signature"
+            ? `${name} signs here`
+            : customLabel
+              ? `${name}: ${customLabel}`
+              : `${name} (${say[place.kind]})`;
+        fit(page, font, caption, x + 2, y + 2, w - 4, 7, text);
+      }
+    });
   }
   return doc.save({ useObjectStreams: false });
 }
@@ -810,6 +863,18 @@ export async function markForm(original: Uint8Array, places: Place[], names: Rec
 function origin(page: PDFPage, place: { x: number; y: number }) {
   const box = page.getCropBox();
   return { x: box.x + place.x, y: box.y + place.y };
+}
+
+/** Draws at a place the way the page is seen: a turned page gets a turned pen, so `draw` always works upright. */
+function onPage(page: PDFPage, place: Area & { kind?: PlaceKind }, draw: (at: Area) => void) {
+  const crop = page.getCropBox();
+  const turn = turnOf(page.getRotation().angle);
+  if (!turn || runsAlong(place, turn)) return draw({ ...origin(page, place), w: place.w, h: place.h });
+  const [left, bottom, right, top] = [crop.x, crop.y, crop.x + crop.width, crop.y + crop.height];
+  const pen: Matrix = turn === 90 ? [0, 1, -1, 0, right, bottom] : turn === 180 ? [-1, 0, 0, -1, right, top] : [0, -1, 1, 0, left, top];
+  page.pushOperators(pushGraphicsState(), concatTransformationMatrix(...pen));
+  draw(turned(place, crop, turn));
+  page.pushOperators(popGraphicsState());
 }
 
 function drawMark(page: PDFPage, mark: Mark, box: { x: number; y: number; w: number; h: number }) {
