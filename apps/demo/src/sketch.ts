@@ -779,6 +779,19 @@ export function stillToCome(sketch: Sketch, input: DraftInput): Sketch {
   return { ...sketch, sections: sketch.sections.filter((section) => !covered(section)) };
 }
 
+/** Check the resulting draft, including when none of the suggested moves fit. */
+export function taxQuestion({ values }: Sketch, { tax }: DraftInput): string | undefined {
+  const applied = tax && (tax.bps * 100 + (tax.bpsHundredths ?? 0));
+  const { taxRate: rate, taxLabel: label, taxSaid, taxOff, taxReview } = values;
+  if (taxOff && tax) return `Confirm whether to remove ${taxOff}.`;
+  if (typeof taxReview === "string") return taxReview;
+  if (typeof taxSaid === "string" && (!tax || (taxSaid !== "tax" && tax.label?.toUpperCase() !== taxSaid)))
+    return `Confirm the ${taxSaid} rate before sending.`;
+  if (typeof rate === "number" && rate > 0 &&
+    (applied !== Math.round(rate * 10_000) || tax?.label !== label))
+    return `Confirm ${rate}% ${label} before sending.`;
+}
+
 /** The tax rate they said, where the draft has none and there is a price for it to go on. */
 function taxOf({ values, sections }: Sketch, input: DraftInput) {
   if (input.tax || typeof values.taxRate !== "number" || values.taxRate <= 0) return {};

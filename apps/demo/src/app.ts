@@ -90,9 +90,9 @@ import { createConnector } from "./connector.ts";
 import { privateDocumentPages, DocCursorError, type DocIndex, type IndexedDoc } from "./docs.ts";
 import { matchesDraft, memoryProposals, type Proposal, type Proposals } from "./proposals.ts";
 import { GUEST, isGuest } from "./accounts.ts";
-import { draftFrom, MAX_DRAFTS_A_DAY, memoryDrafts, type Draft, type Drafts } from "./drafts.ts";
+import { draftFrom, MAX_DRAFTS_A_DAY, memoryDrafts, reviewDraft, type Draft, type Drafts } from "./drafts.ts";
 import type { createAssistant } from "./assemble.ts";
-import { seedMoves, sketchNote, stillToCome, type Sketcher } from "./sketch.ts";
+import { seedMoves, sketchNote, stillToCome, taxQuestion, type Sketcher } from "./sketch.ts";
 
 type Assistant = ReturnType<typeof createAssistant>;
 import { aimedText, applyMoves, draftShape, unhide } from "@yesdoc/schema";
@@ -1610,7 +1610,7 @@ export function createApp(options: AppOptions) {
         body: views.message(`${signed.title} is signed`, `This was the draft. The signed agreement is at the link in the email you were sent. If you sent it, sign in to open it.`, { href: `/business/build/${id}`, label: "Sign in to open it" }),
       });
     }
-    const shape = draftShape(draft.input, { date: today(), id });
+    const shape = reviewDraft(draft, { date: today(), id });
     const answers = q.get("picked") === "1" ? answersFrom(shape.doc, q) : draft.answers;
     const payments = draft.revises && draft.owner === await docs.ownerOf(draft.revises.docId)
       ? (await service.state(draft.revises.docId)).stepPayments : [];
@@ -1658,7 +1658,7 @@ export function createApp(options: AppOptions) {
     if (signed) return redirect(ctx, `/business/d/${signed.docId}`);
     const linked = draft.proposalId ? await proposals.get(draft.proposalId) : undefined;
     const proposalId = linked && linked.status !== "dismissed" && matchesDraft(draft, linked) ? linked.id : undefined;
-    const left = draftShape(draft.input, { date: today() }).problems.length;
+    const left = reviewDraft(draft, { date: today() }).problems.length;
     const original = draft.revises ? await service.state(draft.revises.docId) : undefined;
     const revises = draft.revises && original && {
       docId: draft.revises.docId, title: draft.revises.title, signed: original.status === "signed",
@@ -1760,9 +1760,10 @@ export function createApp(options: AppOptions) {
     } else if (options.sketcher && said.get("sketch") === "1" && fresh) {
       const sketch = await options.sketcher.read(text);
       const moves = seedMoves(sketch, (said.get("dismissed") ?? "").split(",").filter(Boolean));
-      const got = moves.length ? applyMoves(draft.input, moves) : undefined;
-      if (got && "draft" in got) {
-        const seeded: Draft = { ...draft, rev: draft.rev + 1, input: got.draft, lit: changes(draftShape(draft.input, { date: today() }).doc, draftShape(got.draft, { date: today() }).doc) };
+      const got = moves.length ? applyMoves(draft.input, moves) : { draft: draft.input };
+      const taxCheck = taxQuestion(sketch, "draft" in got ? got.draft : draft.input) ?? draft.taxCheck;
+      if ("draft" in got && (moves.length || taxCheck !== draft.taxCheck)) {
+        const seeded: Draft = { ...draft, rev: draft.rev + 1, input: got.draft, taxCheck, lit: changes(draftShape(draft.input, { date: today() }).doc, draftShape(got.draft, { date: today() }).doc) };
         if (await drafts.save(draft.rev, seeded)) {
           start = seeded;
           note = sketchNote(sketch, (got.draft.parts ?? []).map((part) => (part as { id: string }).id));
@@ -1786,7 +1787,7 @@ export function createApp(options: AppOptions) {
       return fail(why, 502);
     }
     if (!wantsJson) return redirect(ctx, `/business/build/${id}`);
-    const left = draftShape(turn.draft.input, { date: today() }).problems.length;
+    const left = reviewDraft(turn.draft, { date: today() }).problems.length;
     return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ reply: turn.reply, rev: turn.draft.rev, changed: turn.changed.map((one) => one.say), ready: left === 0, left, title: turn.draft.input.title ?? "" }));
   }
   // What the words so far lay out, while the person is still typing. Nothing is kept: the draft only changes when they press Enter.

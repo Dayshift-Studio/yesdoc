@@ -3041,6 +3041,26 @@ test("while the person types, the studio sketches the agreement; on Enter the sk
   assert.doesNotMatch(await (await get(at, "business")).text(), /data-sketch=/);
 });
 
+test("a tax question in the website sketch stays open even if the wording model makes no edits", async t => {
+  const { createAssistant } = await import("../src/assemble.ts");
+  const { createSketcher } = await import("../src/sketch.ts");
+  const gateway = async () => Response.json({ choices: [{ message: { content: "Please confirm the tax." } }] });
+  const { get, post, signIn } = await start(t, {
+    assistant: createAssistant({ apiKey: "k", fetch: gateway }), sketcher: createSketcher(),
+  });
+  await signIn();
+  for (const [text, prompt] of [
+    ["Install flooring for $900 plus GST", /GST rate/],
+    ["Labour $1,000, paint $200, 5% GST on labour only", /whole quote/],
+  ] as const) {
+    const at = (await post("/business/build", {}, "business")).headers.get("location")!;
+    const id = at.split("/").at(-1);
+    assert.equal((await post(`${at}/say`, { text, sketch: "1" }, "business")).status, 303);
+    assert.match(await (await get(`/live/${id}`)).text(), prompt);
+    assert.notEqual((await post(`${at}/propose`, {}, "business")).status, 303);
+  }
+});
+
 test("without a model, the chat page says what it needs and the draft can still be built from a connected assistant", async (t) => {
   const { get, post, signIn } = await start(t);
   await signIn();
@@ -3399,6 +3419,53 @@ test("the screen listens to the call and sketches what's still to come; the agen
   const screens = memoryScreens();
   await screens.open({ token: "s".repeat(22), code: "222222", at: "2026-12-04T00:00:00Z" }, "2026-12-03T23:30:00Z");
   assert.deepEqual([await screens.tally("s".repeat(22), 2), await screens.tally("s".repeat(22), 2), await screens.tally("s".repeat(22), 2)], [true, true, false]);
+});
+
+test("a tax question survives a chat refresh and unrelated edits until the sender resolves it", async t => {
+  const { createSketcher } = await import("../src/sketch.ts");
+  const { base, mailer } = await start(t, { sketcher: createSketcher() });
+  const tool = senderTool(base);
+  const fields = { title: "Painting", currency: "CAD", from: { name: "Studio" }, to: { name: "Client" },
+    signers: [{ id: "recipient", name: "Client", email: "client@example.test" }] };
+  const { draftId } = (await tool("start_draft", { fields })).structuredContent;
+  const add = (said: string) => tool("add_from_words", { draftId, said });
+  const edit = (changes: unknown) => tool("edit_draft", { draftId, moves: [{ op: "set_doc", fields: changes }] });
+  const first = await add("Labour $1,000, paint $200, 5% GST on labour only");
+  assert.equal(first.structuredContent.totalCents, 120000);
+  const read = await tool("read_draft", { draftId });
+  const changed = await edit({ title: "Repainting" });
+  const { rev } = changed.structuredContent;
+  const preview = await tool("preview_draft", { draftId, rev });
+  for (const result of [first, read, changed, preview]) {
+    assert.equal(result.structuredContent.preview.draft.ready, false);
+    assert.match(result.structuredContent.preview.needs[0], /GST/);
+  }
+  assert.equal(read.structuredContent.ready, false);
+  assert.match(read.content[0].text, /whole quote/);
+  const page = await (await fetch(`${base}/live/${draftId}`)).text();
+  assert.match(page, /whole quote/);
+  assert.doesNotMatch(page, /action="[^"]+\/propose"/);
+  assert.ok((await tool("propose_document", { draftId, rev })).isError);
+  assert.ok((await tool("send_document", { draftId, rev, totalCents: 120000, to: ["client@example.test"] })).isError);
+  assert.equal(mailer.sent.length, 0);
+  // The sender confirms one rate on the whole quote.
+  const decided = (await edit({ tax: { label: "GST", bps: 500 } })).structuredContent;
+  assert.equal(decided.ready, true);
+  assert.equal(decided.totalCents, 126000);
+  // A correction alone has no price lines to add. It is still an edit
+  // to the decision and must invalidate approval of the previous draft.
+  const correction = await add("Remove GST.");
+  assert.match(correction.content[0].text, /Tax needs confirmation/);
+  const question = correction.structuredContent;
+  assert.ok(question.rev > decided.rev);
+  assert.equal(question.ready, false);
+  assert.equal((await tool("read_draft", { draftId })).structuredContent.ready, false);
+  assert.ok((await tool("propose_document", { draftId, rev: decided.rev })).isError);
+  const cleared = (await edit({ tax: null })).structuredContent;
+  assert.equal(cleared.ready, true);
+  assert.equal(cleared.totalCents, 120000);
+  assert.ok((await tool("propose_document", { draftId, rev: cleared.rev })).structuredContent.proposalId);
+  assert.equal(mailer.sent.length, 0);
 });
 
 test("add_from_words reports uncertain tax beside the actual total, even when a price matches the rate", async t => {
