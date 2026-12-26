@@ -130,12 +130,32 @@ async function widget(t: TestContext, native = false, compact = false, listing =
   return { page, app, button, total, fits, calls, read, call, host, draftId, initial, deliver, mailer, proposals, service };
 }
 
+test("draft controls include their visible labels and keep keyboard focus after cancel and apply", async t => {
+  const c = await widget(t);
+  if (!c) return;
+  const { button, app, total, calls } = c;
+  const title = app.locator("h1 .touch");
+  await title.press("Enter");
+  await app.getByLabel("Title").press("Escape");
+  assert.ok(await title.evaluate((el: HTMLElement) => el === document.activeElement));
+  assert.ok(await button(/Edit title.*Backyard fence/).isVisible());
+  const line = button(/Edit Red cedar.*4,600/);
+  await line.press("Enter");
+  const price = app.getByLabel(/Unit price/);
+  await price.fill("60");
+  await price.press("Enter");
+  await total("$5,150.00");
+  const edited = button(/Edit Red cedar.*4,800/);
+  assert.ok(await edited.evaluate((el: HTMLElement) => el === document.activeElement));
+  assert.deepEqual(calls.map(item => item.name), ["preview_draft"]);
+});
+
 test("in chat the sender can stage price and scope together, try the client's options and prepare exactly the saved draft", async t => {
   const card = await widget(t);
   if (!card) return;
   const { app, button, total, fits, calls, read, mailer, proposals, deliver, initial } = card;
   await fits();
-  await button("Edit Red cedar").click();
+  await button(/^Edit Red cedar(?:,|$)/).click();
   const price = app.getByLabel(/Unit price/);
   await price.fill("60.005");
   await button("Apply").click();
@@ -223,7 +243,7 @@ test("native host replays, a lost save receipt and concurrent edits cannot overw
   const card = await widget(t, true);
   if (!card) return;
   const { page, app, button, read, call, host, draftId, initial, total, fits } = card;
-  await button("Edit Gate").click();
+  await button(/^Edit Gate(?:,|$)/).click();
   const qty = app.getByLabel("Starting qty");
   await qty.fill("4");
   await button("Apply").click();
@@ -260,7 +280,7 @@ test("native host replays, a lost save receipt and concurrent edits cannot overw
   await app.getByText(/Latest draft loaded/).waitFor();
   assert.equal((await read()).rev, 2);
   await total("$5,400.00");
-  await button("Edit title").click();
+  await button(/^Edit title(?:,|$)/).click();
   await app.getByLabel("Title").fill("My local wording");
   await call("edit_draft", { draftId, rev: 2, moves: [{ op: "set_doc", fields: { title: "Newer from chat" } }] });
   await button("Apply").click();
@@ -297,7 +317,7 @@ test("a compact card stays small across revisions and opens the latest saved agr
   if (!card) return;
   const { app, page, button, call, draftId, deliver, initial, calls, fits, host } = card;
   const heights = () => page.evaluate(() => (window as any).heights as number[]);
-  assert.equal(await button("Edit title").count(), 0);
+  assert.equal(await button(/^Edit title(?:,|$)/).count(), 0);
   assert.equal(calls.length, 0);
   const latest = await call("edit_draft", { draftId, rev: 1, moves: [
     { op: "set_doc", fields: { title: "Revised agreement" } },
@@ -320,7 +340,7 @@ test("a compact card stays small across revisions and opens the latest saved agr
   await app.getByText("Another revision", { exact: true }).waitFor();
   const root = app.locator("#root");
   assert.ok(await root.evaluate((n: HTMLElement) => n.clientHeight > 520 && n.scrollHeight <= n.clientHeight + 1));
-  await button("Edit title").click();
+  await button(/^Edit title(?:,|$)/).click();
   await app.getByLabel("Title").fill("My unsaved title");
   await button("Apply").click();
   await button("Collapse").click();
@@ -348,11 +368,11 @@ test("trial choices revert on a failed calculation and clearing staged edits res
   const card = await widget(t);
   if (!card) return;
   const { app, button, total, calls, host, read, fits } = card;
-  await button("Edit title").click();
+  await button(/^Edit title(?:,|$)/).click();
   await app.getByLabel("Title").fill("Cedar fence with options");
   await button("Apply").click();
   await app.getByText("Cedar fence with options", { exact: true }).first().waitFor();
-  await button("Edit Red cedar").click();
+  await button(/^Edit Red cedar(?:,|$)/).click();
   await app.getByLabel(/Unit price/).fill("0");
   await button("Apply").click();
   await total("$350.00");

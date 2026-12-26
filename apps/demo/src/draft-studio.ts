@@ -122,6 +122,7 @@ export const DRAFT_SCRIPT = String.raw`
       into.replaceChildren(el("del", "", old), el("span", "", next));
     }
     function staged(id) { return moves.some(function (m) { return m.id === id; }); }
+    function editKey(id) { return id === undefined ? "title" : "part-" + id; }
     function place(into, entry, before, id, line) {
       if (editing && editing.id === id) {
         into.appendChild(editor(entry, before, id));
@@ -134,9 +135,8 @@ export const DRAFT_SCRIPT = String.raw`
         focus.focus({ preventScroll: true });
         if (line) focus.select();
       });
-      touch.setAttribute("aria-label", id === undefined ? "Edit title" : "Edit " + entry.text);
-      if (id === undefined) touch.setAttribute("aria-description", entry.text);
-      if (line) touch.setAttribute("aria-description", [entry.amount, entry.detail].concat(entry.tags || []).filter(Boolean).join(". "));
+      touch.dataset.editKey = editKey(id);
+      var label = (id === undefined ? "Edit title, " : "Edit ") + entry.text;
       touch.disabled = !!editing;
       var text = el("span", "", entry.text);
       if (before && entry.text !== before.text) delta(text, before.text, entry.text);
@@ -144,9 +144,17 @@ export const DRAFT_SCRIPT = String.raw`
       if (line) {
         var detail = [entry.detail].concat(entry.tags || []).filter(Boolean).join(" · ");
         if (detail) text.appendChild(el("span", "price-detail", detail));
+        label = [label, detail, entry.amount].filter(Boolean).join(", ");
         var amount = el("span", "amount", entry.amount);
         if (before) delta(amount, before.amount, entry.amount);
         touch.appendChild(amount);
+      }
+      touch.setAttribute("aria-label", label);
+      if (before) {
+        var prior = [];
+        if (before.text !== entry.text) prior.push(before.text);
+        if (line && before.amount !== entry.amount) prior.push(before.amount);
+        if (prior.length) touch.setAttribute("aria-description", "Previously " + prior.join(", "));
       }
       touch.appendChild(pencil());
       into.appendChild(touch);
@@ -199,14 +207,19 @@ export const DRAFT_SCRIPT = String.raw`
         form.appendChild(pair);
         if (range) form.appendChild(el("p", "hint soft", "Your client can choose " + range.min + " to " + range.max + "."));
       }
-      function cancel() { editing = null; paint(); }
+      function finish() {
+        editing = null;
+        paint();
+        var edited = Array.from(root.querySelectorAll("[data-edit-key]")).find(function (node) { return node.dataset.editKey === editKey(id); });
+        if (edited) edited.focus({ preventScroll: true });
+      }
       var bar = el("div", "actions");
       var apply = el("button", "primary", "Apply");
       apply.type = "button";
-      bar.append(button("Cancel", "secondary", cancel), apply);
+      bar.append(button("Cancel", "secondary", finish), apply);
       form.append(warn, bar);
       form.addEventListener("keydown", function (e) {
-        if (e.key === "Escape" && !busy) cancel();
+        if (e.key === "Escape" && !busy && !e.isComposing) { e.preventDefault(); finish(); }
         if (e.key === "Enter" && !e.isComposing && e.target.tagName === "INPUT") { e.preventDefault(); apply.click(); }
       });
       function invalid(input, text) {
@@ -236,8 +249,7 @@ export const DRAFT_SCRIPT = String.raw`
         if (!checked) return;
         moves = next;
         current = checked.preview;
-        editing = null;
-        paint();
+        finish();
       });
       return form;
     }

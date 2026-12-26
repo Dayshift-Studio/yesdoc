@@ -1496,7 +1496,7 @@ const SCRIPT = `
       demoMode = true;
       v.parts.forEach(function (part) { if (part.kind === "ack") acks[part.id] = true; });
     }
-    var focused = document.activeElement && document.activeElement.name;
+    var focused = sameRevision && document.hasFocus() && document.activeElement && document.activeElement.name;
     // Beside the chat the card is its own page, so a redraw keeps the reader's place.
     var place = sameRevision ? document.documentElement.scrollTop : 0;
     root.textContent = "";
@@ -1683,7 +1683,7 @@ const SCRIPT = `
     if (pendingAnswers || invalidQty.size) holdActions();
     if (focused) {
       var again = root.querySelector('[name="' + focused.replace(/"/g, "") + '"]');
-      if (again && again.type !== "radio" && again.type !== "checkbox") again.focus();
+      if (again && !again.disabled) again.focus({ preventScroll: true });
     }
     if (roomy() && document.body.scrollHeight > LONG) {
       var wider = el("button", "plain wider", "Open beside the chat");

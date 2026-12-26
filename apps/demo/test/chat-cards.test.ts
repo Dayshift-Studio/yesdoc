@@ -273,11 +273,13 @@ test("hosted review recovers from a failed price refresh before handing off to s
   const c = await reviewWithChoice(t);
   if (!c) return;
   c.host.override = () => ({ isError: true, content: [{ type: "text", text: "Couldn’t update the total." }] });
-  await c.album.check();
+  await c.album.press("Space");
+  await c.page.waitForFunction(() => (window as any).lastReply === "try_answers");
   await c.app.locator("#root:not(.busy)").waitFor();
   assert.equal(await c.app.getByRole("alert").count(), 1);
   assert.equal(await c.album.isChecked(), false);
   assert.equal(await c.button("Continue to sign").isEnabled(), true);
+  assert.ok(await c.album.evaluate((el: HTMLElement) => document.activeElement === el));
   c.host.override = undefined;
   await c.album.check();
   await c.app.getByText("$4,950.00", { exact: true }).first().waitFor();
@@ -290,8 +292,9 @@ test("hosted review recovers from a failed price refresh before handing off to s
 test("a replay of the hosted review never resets a choice or an open change draft", async t => {
   const c = await reviewWithChoice(t);
   if (!c) return;
-  await c.album.check();
+  await c.album.press("Space");
   await c.app.getByText("$4,950.00", { exact: true }).first().waitFor();
+  assert.ok(await c.album.evaluate((el: HTMLElement) => document.activeElement === el));
   await c.button("Suggest a change").click();
   const field = c.app.locator("textarea");
   await field.fill("Can we move the session?");
