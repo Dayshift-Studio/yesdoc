@@ -666,13 +666,17 @@ test("a document written as parts: the signer answers in place, and the answers 
     picked: "1", rev: "1", "group.Package": "pkg-premium", "on.staging": "1", "qty.staging": "3",
     "choice.open-house": "no", "field.list-date": "2026-12-10", "field.keys": "2", "field.notes": "The dog is friendly.", "ack.ack-costs": "1",
   };
-  page = await (await get(`/d/${docId}?${new URLSearchParams({ ...answers, "field.keys": "9" })}`)).text();
+  page = await (await post(`/d/${docId}`, { ...answers, "field.keys": "9" })).text();
   assert.match(page, /whole number of 1 or more and 5 or less/);
   assert.match(page, /1 thing left to answer/);
   assert.match(page, /The dog is friendly\./);
 
   // Answered in full: 450 + 1200 + 3 x 300 = 2550, plus 5%.
+  // A link can fill the prices in, but the reader must tick the statement on the page.
   page = await (await get(`/d/${docId}?${new URLSearchParams(answers)}`)).text();
+  assert.match(page, /1 thing left to answer/);
+  assert.match(page, /\$2,677\.50/);
+  page = await (await post(`/d/${docId}`, answers)).text();
   assert.match(page, /Everything is answered/);
   assert.match(page, /\$2,677\.50/);
   step = await post(`/d/${docId}/freeze`, answers);

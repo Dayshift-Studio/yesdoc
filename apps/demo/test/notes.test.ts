@@ -262,7 +262,7 @@ test("an assistant reads what its person was sent and leaves notes only they see
   assert.equal((await reader.get(privatePath)).headers.get("location"), `/d/${docId}?edit=1`);
   // The live page still works with the notes on it: answers update, and the notes stay.
   const answers = { picked: "1", rev: "1", "group.Package": "pkg-premium", "choice.open-house": "no", "field.list-date": "2026-12-10", "field.keys": "2", "ack.ack-costs": "1" };
-  page = await (await reader.get(`/d/${docId}?${new URLSearchParams(answers)}`)).text();
+  page = await (await reader.post(`/d/${docId}`, answers)).text();
   assert.match(page, /Everything is answered/);
   assert.ok(page.includes(SECRET));
 
