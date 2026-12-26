@@ -296,7 +296,9 @@ export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
     root.removeAttribute("aria-busy");
     snapshot = key;
     var desk = null;
-    var caption = p.reviewUrl ? "For review" : p.liveUrl ? "Draft" : "Preview";
+    // This is the snapshot in the conversation. The live draft may already
+    // have advanced, so describe its contents without claiming delivery.
+    var caption = p.reviewUrl ? "For review" : p.liveUrl ? (p.omitted || (p.needs && p.needs.length) ? "Incomplete draft" : "Draft") : "Preview";
     var body = el("section", "sheet-body");
     body.id = "document-details";
     body.setAttribute("aria-label", "Document details");

@@ -86,7 +86,8 @@ test("in a browser, the card draws the agreement as the model writes it, then th
   } } });
   await app.getByText("Cedar fence").waitFor();
   const draft = await app.locator("body").innerText();
-  assert.match(draft, /Draft · Not sent/i);
+  assert.equal(await app.locator(".letter-state").innerText(), "Incomplete draft");
+  assert.doesNotMatch(draft, /Not sent|Signed/i);
   assert.match(draft, /Signer name and email/);
   assert.match(draft, /1 section omitted/);
   assert.match(draft, /80 ft × \$57.50/);
