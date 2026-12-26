@@ -26,7 +26,7 @@
 import { createHmac, randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
-import { type Doc, type SigningService, termNews, YesdocError } from "@yesdoc/core";
+import { type Doc, type DocState, isExpired, pendingSignerAsk, readyToSign, type SigningService, stillToSign, termNews, YesdocError } from "@yesdoc/core";
 import { unhide } from "@yesdoc/schema";
 
 import { isGuest, normalEmail, type Accounts } from "./accounts.ts";
@@ -217,6 +217,20 @@ export function createDesk(options: DeskOptions) {
   // predate revision tracking are safe to display only on the original.
   const atRevision = (ask: DeskAsk, rev: number) => (ask.rev ?? 1) === rev;
 
+  // An invitation isn't always a prompt to sign. Use the same turn and
+  // request checks as the signing page, including multiple roles per address.
+  function receivedStatus(doc: Doc, state: DocState, email: string) {
+    if (state.status === "signed") return "signed";
+    if (state.status === "withdrawn") return "withdrawn by the sender: nothing to do";
+    if (isExpired(doc, now())) return "expired";
+    const mine = (signer: Doc["signers"][number]) => normalEmail(signer.email ?? "") === email;
+    const ready = readyToSign(doc.signers, state.version).filter(mine);
+    if (ready.some(one => !pendingSignerAsk(state, one.id))) return "waiting for your person";
+    if (ready.length) return "waiting for the sender";
+    if (stillToSign(doc.signers, state.version).some(mine)) return "waiting for earlier signers";
+    return "you signed · waiting for others";
+  }
+
   /** The agent this account connected, if any, and when it last checked. */
   async function agentOf(account: string, email: string): Promise<DeskAgent | undefined> {
     const grants = await options.grants?.(account);
@@ -384,7 +398,7 @@ export function createDesk(options: DeskOptions) {
           title: doc.title,
           from: doc.from.name,
           sentAt: one.at,
-          status: state.status === "signed" ? "signed" : state.status === "withdrawn" ? "withdrawn by the sender: nothing to do" : "waiting for your person",
+          status: receivedStatus(doc, state, email),
           link: notes.linkOf(one.docId, key),
           yourNotes: set?.leftAt ? (set.rev !== undefined && set.rev !== state.rev ? "left, but the agreement was revised since: read it again" : "left") : "none yet",
           openQuestions: state.withdrawn ? 0 : asks.filter((ask) => ask.docId === one.docId && atRevision(ask, state.rev)).length,
@@ -403,7 +417,7 @@ export function createDesk(options: DeskOptions) {
         if (!(problem instanceof YesdocError)) throw problem;
       }
     }
-    const todo = agreements.filter((one) => one.yourNotes !== "left" && !one.status.startsWith("withdrawn")).length;
+    const todo = agreements.filter((one) => one.yourNotes !== "left" && one.status !== "expired" && !one.status.startsWith("withdrawn")).length;
     const waiting = sentByYourPerson.filter((one) => one.news.some((news) => news.waiting)).length;
     const lines = [
       ...(sentByYourPerson.length
@@ -423,16 +437,17 @@ export function createDesk(options: DeskOptions) {
         };
       }),
       ...agreements.map((one): DeskRow => {
-        const signed = one.status === "signed", over = one.status.startsWith("withdrawn");
+        const withdrawn = one.status.startsWith("withdrawn"), ready = one.status === "waiting for your person";
+        const tone = one.status === "signed" ? "done" : withdrawn || one.status === "expired" ? "off" : ready ? "needs" : "wait";
         return {
           title: one.title, who: `From ${one.from}`, at: one.sentAt, url: one.link,
-          state: signed ? "signed" : over ? "withdrawn by them" : "waiting for you",
-          tone: signed ? "done" : over ? "off" : "needs", ...(signed || over ? {} : { verb: "Read" }),
+          state: withdrawn ? "withdrawn" : ready ? "waiting for you" : one.status,
+          tone, ...(ready ? { verb: "Read" } : {}),
           say: `Show me “${one.title}” from ${one.from}.`, about: `The person pressed the agreement sent to them at ${one.link}. Open it with read_agreement. The link is private to them.`,
         };
       }),
       ...questions.map((one): DeskRow => ({
-        title: one.question, who: one.agreement, state: "you asked your AI", at: one.askedAt, tone: "needs", verb: "Answer", url: one.link,
+        title: one.question, who: one.agreement, state: "private question", at: one.askedAt, tone: "needs", verb: "Answer", url: one.link,
         say: `Answer my question about “${one.agreement}”: ${one.question}`, about: `This is question ${one.id} from inbox. Read the agreement at ${one.link} first, then save the answer with answer_question.`,
       })),
     ];

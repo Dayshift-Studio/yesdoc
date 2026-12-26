@@ -4075,6 +4075,53 @@ async function bothAgents(t: Parameters<typeof start>[0], renews: boolean) {
   return { ...ctx, id, press, as, sender: await agentOf("office@example.test"), client: await agentOf("sam@example.test"), stranger: await agentOf("other@example.test") };
 }
 
+test("the recipient inbox only asks the signer whose turn it is, through a request and both signatures", async t => {
+  const { id, as, service, client, stranger, lastCode } = await bothAgents(t, true);
+  const { doc } = await service.doc(id);
+  const job = { ...doc, title: "Joint project", signers: [
+    { ...doc.signers[0]!, order: 1 }, { id: "second", name: "Next signer", email: "other@example.test", order: 2 },
+  ] };
+  const fresh = docIdOf(await as("office", "/business/new", { json: JSON.stringify(job), send: "1" }));
+  const expect = async (who: typeof client, status: string, tone: string) => {
+    const inbox = await who("inbox");
+    const listed = inbox.structuredContent.agreements.find((one: any) => one.link.includes(fresh));
+    const row = inbox._meta["yesdoc/card"].rows.find((one: any) => one.title === job.title);
+    assert.equal(listed.status, status);
+    assert.equal(row.state, status === "waiting for your person" ? "waiting for you" : status);
+    assert.equal(row.tone, tone);
+  };
+  await expect(stranger, "waiting for earlier signers", "wait");
+  await expect(client, "waiting for your person", "needs");
+  const { r } = await service.ask(fresh, { signerId: "client", text: "Does this include travel?" });
+  await expect(client, "waiting for the sender", "wait");
+  await service.replyToAsk(fresh, r, "Yes, travel is included.");
+  await expect(client, "waiting for your person", "needs");
+  const { n } = await service.freeze(fresh, 1);
+  for (const signer of job.signers) {
+    const { challengeId } = await service.requestCode(fresh, n, signer.id);
+    await service.sign(fresh, { challengeId, code: lastCode(), typedName: signer.name, mark: JSON.parse(mark), agree: true });
+    if (signer.order === 1) {
+      await expect(client, "you signed · waiting for others", "wait");
+      await expect(stranger, "waiting for your person", "needs");
+    }
+  }
+  await expect(client, "signed", "done");
+  await expect(stranger, "signed", "done");
+});
+
+test("an expired invitation stops asking the recipient to act", async t => {
+  const { id, as, service, clock, client } = await bothAgents(t, false);
+  const { doc } = await service.doc(id);
+  const job = { ...doc, title: "Time limited", expiresAt: new Date(clock.t + 60000).toISOString() };
+  const fresh = docIdOf(await as("office", "/business/new", { json: JSON.stringify(job), send: "1" }));
+  clock.t += 61000;
+  const inbox = await client("inbox");
+  assert.equal(inbox.structuredContent.agreements.find((one: any) => one.link.includes(fresh)).status, "expired");
+  const row = inbox._meta["yesdoc/card"].rows.find((one: any) => one.title === job.title);
+  assert.equal(row.tone, "off");
+  assert.equal(row.state, "expired");
+});
+
 test("a change of signer updates the right inbox and never transfers a private question", async t => {
   const { id, as, service, client, stranger } = await bothAgents(t, true);
   const { doc } = await service.doc(id);
