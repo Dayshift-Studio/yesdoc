@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,7 +11,8 @@ import { check, type Doc } from "@yesdoc/schema";
 import { freeze, PickError, type Draft, type Picks } from "../src/model.ts";
 import { sha256 } from "../src/canonical.ts";
 import { answersOf, draftToDoc, freezeDoc, picksToAnswers, previewDoc } from "../src/parts.ts";
-import { drawVersion } from "../src/pdf.ts";
+import type { PdfLook } from "../src/brand.ts";
+import { drawStatement, drawVersion } from "../src/pdf.ts";
 import { checkDoc } from "../src/service.ts";
 
 const draft: Draft = {
@@ -143,6 +144,109 @@ test("the answers behind a frozen version can be read back", () => {
   const back = answersOf(listing, frozen);
   assert.deepEqual(back, { on: { staging: true }, group: {}, qty: { staging: 3 }, choice: { "open-house": "no", sign: "yes" }, field: { "list-date": "2026-12-15" }, ack: { "ack-fee": true } });
   assert.equal(freezeDoc(listing, back, 1).fingerprint, fingerprint);
+});
+
+// Test the glyph positions in the file, not just the text the signer can copy.
+function checkPrintArea(pdf: Uint8Array) {
+  const bbox = execFileSync("pdftotext", ["-bbox", "-", "-"], { input: pdf, encoding: "utf8" });
+  assert.match(bbox, /<page /);
+  for (const [, body] of bbox.matchAll(/<page [^>]*>([\s\S]*?)<\/page>/g)) {
+    const words = [...body!.matchAll(/<word xMin="([^"]+)" yMin="([^"]+)" xMax="([^"]+)" yMax="([^"]+)">([^<]*)<\/word>/g)]
+      .map(([, x, y, right, bottom, value]) => ({ x: Number(x), y: Number(y), right: Number(right), bottom: Number(bottom), value }));
+    assert.ok(words.length);
+    for (const [i, word] of words.entries()) {
+      assert.ok(word.x >= 53 && word.right <= 559, `Outside the print area: ${word.value}`);
+      for (const other of words.slice(0, i)) {
+        const overlap = Math.min(word.right, other.right) - Math.max(word.x, other.x);
+        const height = Math.min(word.bottom, other.bottom) - Math.max(word.y, other.y);
+        assert.ok(overlap < 1 || height < 4, `Overlapping text: ${word.value} and ${other.value}`);
+      }
+    }
+  }
+  return execFileSync("pdftotext", ["-layout", "-", "-"], { input: pdf, encoding: "utf8" });
+}
+
+test("printed quantities and headings never cover descriptions, and long references survive wrapping", async () => {
+  const reference = "https://files.example.test/" + "asset-release-".repeat(10) + "final.pdf";
+  const { frozen, fingerprint } = freezeDoc({ ...listing, currency: "USD", parts: [
+    { kind: "lines", id: "scope", title: "On-site production, creative editing and transfer of all final files for the studio and its partners", items: [
+      { id: "report", text: "Production reporting and publishing with two rounds of revisions", qty: 6, unit: "month", unitCents: 85000 },
+      { id: "edit", text: "Audio restoration, transcription and final editing for distribution", qty: 12, unit: "studio sessions", unitCents: 9000 },
+    ] },
+    { kind: "text", id: "delivery", text: reference },
+  ] }, {}, 1);
+  const printed = checkPrintArea(await drawVersion(frozen, fingerprint));
+  assert.ok(printed.replace(/\s/g, "").includes(reference));
+  assert.match(printed, /6\s+months/);
+  assert.match(printed, /\$1,080\.00/);
+  assert.match(printed, /Total\s+\$[\d,]+\.\d\d USD\b/);
+  assert.ok(frozen.parts[0]?.kind === "lines");
+  assert.equal(frozen.parts[0].lines[0]!.unit, "month");
+});
+
+test("a multi-page table keeps long labels, prices and page numbers in the print area", async () => {
+  const items = Array.from({ length: 10 }, (_, index) => ({
+    id: `line-${index}`, text: `Item${index}` + "bx0123456789".repeat(36) + "EndOfLine", qty: 1, unitCents: 2150,
+  }));
+  const { frozen, fingerprint } = freezeDoc({ ...listing, parts: [
+    { kind: "lines", id: "scope", items },
+  ] }, {}, 1);
+  const printed = checkPrintArea(await drawVersion(frozen, fingerprint));
+  assert.match(printed, /page 1 of [2-9]/);
+  const lines = [...printed.matchAll(/Item\d[\s\S]*?EndOfLine/g)];
+  assert.deepEqual(lines.map(([value]) => value.replace(/\s+\d\s+\$21\.50\s+\$21\.50/, "").replace(/\s/g, "")), items.map(item => item.text));
+  assert.match(printed, /\$215\.00/);
+});
+
+test("branded copies keep long contact details separate from the name or wordmark", async () => {
+  const from = {
+    name: "Example Architecture and Urban Planning Services Limited",
+    address: "100 Example Boulevard, Suite 204, Second Street Professional Building, Vancouver, BC V0M 0A0",
+    email: "estimating.projectmanagement+agreement@urban-planning-services.example.test", phone: "604 555 0100",
+  };
+  const { frozen, fingerprint } = freezeDoc({ ...listing, from, parts: [{ kind: "text", id: "session", text: "Studio booking" }] }, {}, 1);
+  const look: PdfLook = { name: from.name, accent: [0.1, 0.2, 0.3], ink: [0.1, 0.1, 0.1], serif: false, band: [0.1, 0.2, 0.3] };
+  const mark = { text: "Example Architecture and Planning", color: look.ink, bold: true };
+  for (const design of [look, { ...look, band: undefined, serif: true }, { ...look, wordmark: [mark] }]) {
+    const pdf = await drawVersion(frozen, fingerprint, undefined, design);
+    const printed = checkPrintArea(pdf);
+    if (design.wordmark) {
+      // Typed marks and the contact block beneath them sit on white paper even for a dark brand.
+      const xml = execFileSync("pdftohtml", ["-i", "-xml", "-stdout", "-", "-"], { input: pdf, encoding: "utf8" });
+      assert.match(xml, /<fontspec /);
+      assert.doesNotMatch(xml, /color="#ffffff"/i);
+    }
+    assert.ok(printed.includes(from.email));
+    assert.ok(printed.replace(/\s/g, "").includes(from.address.replace(/\s/g, "")));
+    assert.ok(printed.includes(from.phone));
+  }
+});
+
+test("the invoice labels the amount due with its currency exactly once", async () => {
+  for (const currency of ["CAD", "USD", "AUD"]) {
+    const invoice = await drawStatement({
+      kind: "invoice", i: 1, title: "Studio rental", version: { n: 1, signedAt: "2026-12-01T12:15:00Z", fingerprint: "a".repeat(64) },
+      from: listing.from, to: listing.to, currency, at: "2026-12-01T13:00:00Z", amountCents: 15050,
+      invoicedCents: 15050, paidCents: 0, logHead: "b".repeat(64), logLength: 5, sealedBy: "Example Studio",
+    });
+    const printed = checkPrintArea(await invoice.save());
+    assert.equal(printed.split("\n").find(line => line.startsWith("Amount due"))?.replace(/\s+/g, " ").trim(), `Amount due $150.50 ${currency}`);
+  }
+});
+
+test("a receipt fits a long bank reference and keeps its page number", async () => {
+  const reference = "AB12CD34".repeat(14);
+  const sheet = await drawStatement({
+    kind: "receipt", i: 1, title: "Studio rental and equipment for the production team, including September and October. ".repeat(2),
+    version: { n: 1, signedAt: "2026-12-01T12:15:00Z", fingerprint: "a".repeat(64) },
+    from: listing.from, to: listing.to, currency: "CAD", at: "2026-12-01T13:00:00Z", amountCents: 5000,
+    step: { text: "Deposit", cents: 5000, paidCents: 5000, paidOn: "2026-12-01", method: "Bank transfer", reference, source: "recorded" },
+    invoicedCents: 0, paidCents: 5000, logHead: "b".repeat(64), logLength: 5, sealedBy: "Example Studio",
+  });
+  const printed = checkPrintArea(await sheet.save());
+  assert.ok(printed.replace(/\s/g, "").includes(reference));
+  assert.match(printed, /page 1 of 1/);
+  assert.match(printed, /Payment received\s+\$50\.00 CAD\b/);
 });
 
 test("every kind of part is drawn on the PDF", async () => {

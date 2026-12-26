@@ -22,6 +22,7 @@ import { SENDER_SCRIPT, SENDER_STYLE } from "./sender-card.ts";
 import { REQUEST_SCRIPT, REQUEST_STYLE } from "./request-card.ts";
 import { CARD_ART, CARD_STYLE, LETTER_SCRIPT } from "./document-card.ts";
 
+import { unitWord } from "@yesdoc/schema";
 import { money, refundSays, zoneSays, type Answers, type BrandLook, type Doc, type Problem, type ShownDoc } from "@yesdoc/core";
 
 
@@ -34,12 +35,18 @@ export type AgreementView = {
   sub: string;
   /** Public suggestions only. Verified private requests stay on the signing page. */
   review?: { revision: number; waiting: number; currency: string; changes?: string[] };
+  /** One or more signatures fix the choices even when signing happens on the page. */
+  progress?: { signed: number; total: number };
+  senderRevision?: number;
   /** Set when there is nothing to answer here, e.g. "Signed." */
   closed?: string;
+  closedState?: "Withdrawn" | "Expired";
   receipt?: {
     date: string; currency: string; paid?: string; total?: string; progress?: number; next?: string;
-    payment?: { amount: string; date: string; status: string };
-    term?: { ends: string; status: string; noticeBy?: string; noticeEnds?: string; zone?: string; passed: boolean; notice?: string; pending?: string;
+    currentTotal?: string;
+    balance?: { label: string; amount: string };
+    payment?: { label?: string; amount: string; date: string; status: string };
+    term?: { ends: string; status: string; noticeBy?: string; noticeEnds?: string; zone?: string; passed: boolean; notice?: string; pending?: string; yourTurn?: boolean;
       actions: { label: string; url: string }[] };
   };
   /** Set when the sender lets the reader's own assistant sign, within a permission they signed. */
@@ -93,7 +100,7 @@ export type ViewPart = Hidden &
   );
 
 /** The view of a document for these answers, from the server's own preview. */
-export function agreementView(o: { receipt?: AgreementView["receipt"]; currentTerm?: import("@yesdoc/core").CurrentTerm; doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; review?: AgreementView["review"]; notes?: AgreementView["notes"]; problems: Problem[]; link: string; signUrl: string; closed?: string; agent?: string; sign?: AgreementView["sign"]; demoFill?: true; signedBy?: AgreementView["signedBy"]; form?: AgreementView["form"]; pdfUrl?: string; previousPdf?: AgreementView["previousPdf"]; look?: BrandLook }): AgreementView {
+export function agreementView(o: { progress?: AgreementView["progress"]; senderRevision?: number; receipt?: AgreementView["receipt"]; currentTerm?: import("@yesdoc/core").CurrentTerm; doc: Doc; shown: ShownDoc; answers: Answers; todo: Problem[]; toTick: number; sender?: true; review?: AgreementView["review"]; notes?: AgreementView["notes"]; problems: Problem[]; link: string; signUrl: string; closed?: string; closedState?: AgreementView["closedState"]; agent?: string; sign?: AgreementView["sign"]; demoFill?: true; signedBy?: AgreementView["signedBy"]; form?: AgreementView["form"]; pdfUrl?: string; previousPdf?: AgreementView["previousPdf"]; look?: BrandLook }): AgreementView {
   const { doc, shown, answers } = o;
   const cash = (cents: number) => money(cents, doc.currency);
   const drawn = new Map(shown.parts.map((part) => [part.id, part]));
@@ -117,12 +124,12 @@ export function agreementView(o: { receipt?: AgreementView["receipt"]; currentTe
             return {
               id: item.id,
               text: item.text,
-              ...(qty === 1 && !item.unit && !item.qtyRange ? {} : { detail: `${qty}${item.unit ? ` ${item.unit === "month" && qty !== 1 ? "months" : item.unit}` : ""} × ${cash(item.unitCents)}` }),
+              ...(qty === 1 && !item.unit && !item.qtyRange ? {} : { detail: `${qty}${item.unit ? ` ${unitWord(qty, item.unit)}` : ""} × ${cash(item.unitCents)}` }),
               amount: cash(line ? line.cents : qty * item.unitCents),
               on: Boolean(line),
               pick: kind === "optional" ? ("tick" as const) : kind === "choice" ? ("one" as const) : ("none" as const),
               ...(item.group ? { group: item.group } : {}),
-              ...(item.qtyRange ? { qty: { ...item.qtyRange, value: qty, ...(item.unit ? { unit: item.unit } : {}) } } : {}),
+              ...(item.qtyRange ? { qty: { ...item.qtyRange, value: qty, ...(item.unit ? { unit: unitWord(qty, item.unit) } : {}) } } : {}),
               ...(item.features?.length ? { features: item.features } : {}),
             };
           }),
@@ -205,10 +212,13 @@ export function agreementView(o: { receipt?: AgreementView["receipt"]; currentTe
   return {
     link: o.link,
     ...(o.review ? { review: o.review } : {}),
+    ...(o.progress ? { progress: o.progress } : {}),
+    ...(o.senderRevision ? { senderRevision: o.senderRevision } : {}),
     title: doc.title,
     from: doc.from.name,
     sub: `for ${doc.to.name} · ${doc.date}`,
     ...(o.closed ? { closed: o.closed } : {}),
+    ...(o.closedState ? { closedState: o.closedState } : {}),
     ...(o.receipt ? { receipt: o.receipt } : {}),
     ...(o.agent ? { agent: o.agent } : {}),
     ...(o.look ? { look: o.look } : {}),
@@ -238,6 +248,12 @@ export function agreementView(o: { receipt?: AgreementView["receipt"]; currentTe
   };
 }
 
+export function fixedChoices(view: AgreementView): string | undefined {
+  if (!view.progress) return;
+  const total = view.totals?.find(row => row.total)?.value;
+  return "Someone has already signed. The choices are fixed for this version." + (total ? ` The total is ${total}.` : "");
+}
+
 const STYLE = `
 :root { color-scheme: light dark; }
 * { box-sizing: border-box; }
@@ -246,7 +262,7 @@ body { margin: 0; padding: 16px; font: 14px/1.5 var(--font-sans, system-ui, sans
 .from { font-weight: 600; margin: 0; }
 h1 { font: 500 24px/1.15 var(--font-serif, "Iowan Old Style", "Palatino Linotype", Georgia, serif); letter-spacing: -.005em; margin: 0 0 4px; }
 h2 { font: 500 17px/1.3 var(--font-serif, "Iowan Old Style", "Palatino Linotype", Georgia, serif); margin: 20px 0 6px; }
-h3 { font-size: 13px; margin: 14px 0 4px; }
+.section-label { font: 650 13px/1.5 var(--font-sans, system-ui, sans-serif); margin: 14px 0 4px; }
 p { margin: 0 0 8px; white-space: pre-wrap; }
 /* The signer's ink: what the client picks, answers and signs is in it; the sender's print stays near-black. */
 :root { --hand: light-dark(#2433a0, #a9b3f5); --on-hand: light-dark(#ffffff, #14172a); --hand-wash: light-dark(#eef0fb, #23263d); }
@@ -367,6 +383,9 @@ body:has(.recipient) { padding: 0; background: transparent; }
 .recipient .letter h1 { font-weight: 690; }
 .recipient .letter-state { white-space: nowrap; }
 .recipient .row { padding-block: 10px; }
+.recipient:not(.branded) .main > h2 { font: 650 15px/1.4 var(--font-sans, system-ui, sans-serif); }
+.recipient .row .off { color: var(--muted); opacity: 1; }
+.recipient :is(.block:has(+ .foot.review-actions), .terms .block:last-child) .main > div:last-child > .row:last-child { border: 0; padding-bottom: 0; }
 .recipient .totals { margin-block: 12px 16px; }
 .recipient .totals .total { border-top-width: 1px; align-items: baseline; }
 .recipient .totals .total span:last-child { font-size: 20px; letter-spacing: -.025em; }
@@ -385,6 +404,11 @@ body:has(.recipient) { padding: 0; background: transparent; }
 .receipt .facts { font-variant-numeric: tabular-nums; margin: 0; }
 .receipt .facts .row { align-items: baseline; flex-wrap: wrap; gap: 2px 8px; }
 .receipt .facts dd { margin: 0 0 0 auto; text-align: right; font-weight: 620; }
+.receipt .facts .detail { display: block; font-weight: 450; font-size: 13px; text-wrap: balance; }
+.receipt .instalment dt { flex: 1 1 9rem; min-width: 0; font-weight: 600; }
+.receipt .instalment time { display: block; margin-top: 2px; font-size: 13px; font-weight: 450; }
+.receipt .instalment dd { font-size: 16px; }
+.receipt .instalment dd span { font-weight: 500; font-size: 12px; }
 .receipt .facts .late { color: light-dark(#a23b1d,#ffb094); }
 .receipt .full summary { font-weight: 600; cursor: pointer; padding: 12px 0; }
 .receipt .foot { margin: 0; border-top: 1px solid var(--rule); padding: 14px 0 0; gap: 10px; }
@@ -396,7 +420,10 @@ body:has(.recipient) { padding: 0; background: transparent; }
   .receipt .facts { font-size: 13px; }
   .receipt .foot button { padding-inline: 12px; flex: 1 1 auto; }
 }
-.recipient .closed { background: light-dark(#eaf6ec,#1e382a); margin-top: 12px; }
+.recipient .closed { background: var(--color-background-tertiary); margin-top: 12px; }
+.recipient:has(> .letter:only-child) { padding-bottom: 0; }
+.recipient > .letter:only-child { margin-bottom: 0; border-bottom: 0; }
+.receipt .terms { padding-bottom: 12px; }
 .recipient .foot button { border-radius: 22px; min-height: 42px; }
 .recipient .foot button:not(.plain) { background: #ffe360; color: #1b1a12; }
 .recipient .foot button:not(.plain):hover { background: #ffda35; }
@@ -413,7 +440,7 @@ body:has(.recipient) { padding: 0; background: transparent; }
 .thanks { margin: 14px 0 0; font-weight: 600; }
 /* Signing: the signature block at the foot of the agreement, as on paper. */
 .signing { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--color-border-secondary, light-dark(#d9d4c7, #45453f)); max-width: 480px; }
-.signing .agree { display: flex; gap: 10px; align-items: baseline; margin: 0 0 6px; font: 15px/1.5 var(--font-serif, "Iowan Old Style", "Palatino Linotype", Georgia, serif); cursor: pointer; }
+.signing .agree:not([hidden]) { display: flex; gap: 10px; align-items: baseline; margin: 0 0 6px; font: 15px/1.5 var(--font-serif, "Iowan Old Style", "Palatino Linotype", Georgia, serif); cursor: pointer; }
 .signing .agree input { flex: none; width: 15px; height: 15px; margin: 0; position: relative; top: 2px; }
 .signing .who { border: 0; padding: 0; margin: 10px 0 0; }
 .signing .who legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
@@ -463,7 +490,8 @@ const SCRIPT = `
   var pending = {};
   var nextId = 1;
   var view = null;
-  var asking = 0;
+  var asking = 0, readerSession = 0, fieldGeneration = 0;
+  var lastDelivery = "";
   var pendingAnswers = null;
   // Only valid quantities reach the server. Keep unfinished corrections local
   // when a different answer redraws the same version.
@@ -506,20 +534,41 @@ const SCRIPT = `
     });
   }
   function callTool(name, args) {
+    var session = readerSession;
     var straight = direct !== false && view && !view.sender && typeof fetch === "function" && /^https?:\\/\\//.test(view.link);
-    function serverTool() { return serverRequest("tools/call", { name: name, arguments: args }); }
-    function hostTool() { direct = false; return viaHost(name, args); }
+    function serverTool() {
+      if (readerSession !== session) return {};
+      return serverRequest("tools/call", { name: name, arguments: args });
+    }
+    function hostTool() {
+      if (readerSession !== session) return {};
+      direct = false;
+      return viaHost(name, args);
+    }
     var call;
     if (!straight) call = viaHost(name, args);
     else if (direct === true) call = serverTool();
-    else if (name === "try_answers") call = serverTool().then(function (result) { direct = true; return result; }, hostTool);
+    else if (name === "try_answers") call = serverTool().then(function (result) { if (readerSession === session) direct = true; return result; }, hostTool);
     // On the first write, test the connection with a ping. Losing the reply
     // to a signature or code request must never send it a second time.
-    else call = serverRequest("ping", {}).then(function () { direct = true; return serverTool(); }, hostTool);
+    else call = serverRequest("ping", {}).then(function () { if (readerSession === session) direct = true; return serverTool(); }, hostTool);
     return call.then(function (result) {
-      keep(result && result._meta);
+      if (session === readerSession && !withdrawn(result && result.structuredContent)) keep(result && result._meta);
       return result || {};
     });
+  }
+  // A price reply belongs to the view that requested it, including when
+  // the host reuses this frame for another agreement or a request card.
+  function stopReader() {
+    readerSession++;
+    asking++;
+    pendingAnswers = null;
+    sending(false);
+    direct = null;
+    pass = null;
+    signing = null;
+    thanks = "";
+    lastDelivery = "";
   }
   function keep(meta) {
     if (meta && typeof meta["yesdoc/pass"] === "string") pass = meta["yesdoc/pass"];
@@ -800,24 +849,35 @@ const SCRIPT = `
     holdActions();
     callTool("try_answers", { link: view.link, answers: answers, perspective: view.sender ? undefined : "reader" }).then(function (result) {
       if (mine !== asking) return;
-      pendingAnswers = null;
-      root.classList.remove("busy");
       var data = result && result.structuredContent;
-      if (data && data.view) draw(data.view);
-      else fail(result && result.isError ? wordsOf(result) : "That answer did not go through. Try again, or open the page.");
-    }, function (problem) {
-      if (mine !== asking) return;
+      if (result.isError || !data || !data.view) return failed(result.isError ? wordsOf(result) : "");
       pendingAnswers = null;
       root.classList.remove("busy");
-      fail(((problem && problem.message) || "That answer did not go through.") + " Try again, or open the page.");
-    });
+      draw(data.view);
+    }, failed);
+    // Hosted builds omit all signing code. Recovering a preview must work
+    // independently of signing, with the choices and handoff in sync.
+    function failed(problem) {
+      if (mine !== asking) return;
+      root.classList.remove("busy");
+      // The field's change/blur handler will submit both edits together.
+      if (document.activeElement && document.activeElement.dataset.editing) return;
+      pendingAnswers = null;
+      draw(view);
+      var detail = typeof problem === "string" ? problem : problem && problem.message;
+      var issue = el("p", "problems", detail ? detail + " Try again, or open the page." : "Couldn’t update the agreement. Previous choices restored. Try again.");
+      issue.setAttribute("role", "alert");
+      root.insertBefore(issue, root.querySelector(".foot"));
+      floatNotes();
+      size();
+    }
   }
   function lines(part) {
     var box = el("div");
-    if (part.title) box.appendChild(el("h3", "soft", part.title));
+    if (part.title) box.appendChild(el("h2", "section-label soft", part.title));
     var groups = {};
     part.items.forEach(function (item) {
-      if (view.receipt && view.closed) {
+      if (view.progress || (view.receipt && view.closed)) {
         var line = el("div", "row");
         var what = el("div", "", item.text);
         if (item.on && item.detail) what.appendChild(el("span", "detail soft", item.detail));
@@ -925,7 +985,7 @@ const SCRIPT = `
   }
   function ask(part) {
     var closed = Boolean(view.closed);
-    if (closed && view.receipt && part.kind !== "ack") {
+    if ((view.progress || (closed && view.receipt)) && part.kind !== "ack") {
       var selected = part.kind === "choice" ? part.options.find(function (o) { return o.id === part.picked; }) : null;
       var fixed = el("div", "row");
       fixed.append(el("span", "", part.ask), el("strong", "", selected ? selected.text : part.value == null ? "—" : part.value));
@@ -977,15 +1037,20 @@ const SCRIPT = `
     return box;
   }
   function editField(field, commit) {
+    // Replacing a focused input can fire change/blur synchronously. Never
+    // submit a removed field (or its error) against the next agreement.
+    var generation = fieldGeneration;
+    function save() {
+      delete field.dataset.editing;
+      if (view && generation === fieldGeneration) commit();
+    }
     field.addEventListener("input", function () { field.dataset.editing = "1"; });
-    field.addEventListener("change", function () { delete field.dataset.editing; commit(); });
-    field.addEventListener("blur", function () {
-      if (field.dataset.editing) { delete field.dataset.editing; commit(); }
-    });
+    field.addEventListener("change", save);
+    field.addEventListener("blur", function () { if (field.dataset.editing) save(); });
   }
   function schedule(part) {
-    var box = el("div");
-    box.appendChild(el("h3", "soft", part.title));
+    var box = el("div", "schedule-steps");
+    box.appendChild(el("h2", "section-label soft", part.title));
     part.steps.forEach(function (step) {
       var line = el("div", "row");
       var what = el("div");
@@ -1007,8 +1072,8 @@ const SCRIPT = `
     view.parts.forEach(function (part) { if (part.kind === "ack" && !part.hidden && acks[part.id]) answers.ack[part.id] = true; });
     sending(true);
     callTool("card_start_signing", { link: view.link, pass: pass, rev: view.sign.rev, answers: answers }).then(function (result) {
-      sending(false);
       if (view !== reading) return;
+      sending(false);
       var data = result.structuredContent;
       if (result.isError || !data || !data.signing) {
         if (data && data.code === "review_frozen" && data.view) {
@@ -1026,7 +1091,7 @@ const SCRIPT = `
       if (signing.signers.length === 1) signing.signer = signing.signers[0].id;
       draw(data.signing.view || view);
       if (data.signing.fill) fillSigning(signing, data.signing.fill);
-    }, function () { sending(false); fail("That did not work. Try again, or open the page."); });
+    }, function () { if (view !== reading) return; sending(false); fail("That did not work. Try again, or open the page."); });
   }
   // The front page's sample only: the card types the name, draws a signature
   // and asks for the code by itself, so the viewer just watches and presses Sign.
@@ -1076,7 +1141,7 @@ const SCRIPT = `
   /* signing in the card */
   function refreshSigning(result) {
     var data = result && result.structuredContent;
-    if (!data || !/^(revised|not_frozen|superseded|code_superseded|signed|signing_started|already_signed)$/.test(data.code || "")) return false;
+    if (!data || !/^(expired|revised|not_frozen|superseded|code_superseded|signed|signing_started|already_signed)$/.test(data.code || "")) return false;
     signing = null;
     acks = {};
     thanks = wordsOf(result) + " Review the agreement again before signing.";
@@ -1090,8 +1155,8 @@ const SCRIPT = `
     var which = signing;
     sending(true);
     callTool("card_send_code", { link: view.link, pass: pass, n: signing.n, signer: signing.signer || undefined }).then(function (result) {
-      sending(false);
       if (signing !== which) return;
+      sending(false);
       var data = result.structuredContent;
       if (result.isError || !data || !data.challenge) { if (!refreshSigning(result)) fail(wordsOf(result)); return; }
       signing.challenge = data.challenge;
@@ -1101,7 +1166,7 @@ const SCRIPT = `
       signing.error = "";
       draw(view);
       if (signing.demoCode) fillDemoCode(signing, String(signing.demoCode));
-    }, function () { sending(false); fail("The code could not be sent. Try again."); });
+    }, function () { if (signing !== which) return; sending(false); fail("The code could not be sent. Try again."); });
   }
   // In demo mode nothing is emailed, so the card types the code in itself, a
   // moment later, the way a phone fills a code from a text.
@@ -1141,8 +1206,8 @@ const SCRIPT = `
     var which = signing;
     sending(true);
     callTool("card_sign", { link: view.link, pass: pass, challenge: signing.challenge, code: signing.code, name: signing.name, mark: signing.strokes, agree: true, confirmName: Boolean(signing.confirmName) }).then(function (result) {
-      sending(false);
       if (signing !== which) return;
+      sending(false);
       var data = result.structuredContent;
       if (result.isError || !data || !data.signed) {
         if (data && data.code === "name_mismatch") signing.confirmName = false;
@@ -1162,7 +1227,7 @@ const SCRIPT = `
       if (!window.openai) request("ui/update-model-context", { content: [{ type: "text", text: "Your person signed this agreement themselves, in the card." }] });
       if (data.view) draw(data.view);
       thanks = "";
-    }, function () { sending(false); fail("The signature could not be confirmed. Open your agreement page to check its status."); });
+    }, function () { if (signing !== which) return; sending(false); fail("The signature could not be confirmed. Open your agreement page to check its status."); });
   }
   /* end of signing in the card */
   /** The signature as it lands on the signed agreement. */
@@ -1265,7 +1330,7 @@ const SCRIPT = `
         var pick = input("radio", "signer");
         pick.checked = signing.signer === one.id;
         pick.disabled = Boolean(signing.challenge);
-        pick.addEventListener("change", function () { signing.signer = one.id; });
+        pick.addEventListener("change", function () { signing.signer = one.id; resetConfirmation(); });
         label.appendChild(pick);
         label.appendChild(el("span", "", one.name));
         who.appendChild(label);
@@ -1291,7 +1356,7 @@ const SCRIPT = `
     name.maxLength = 200;
     name.autocomplete = demoMode ? "off" : "name";
     name.readOnly = demoMode;
-    name.addEventListener("input", function () { signing.name = name.value; signing.confirmName = false; ready(); drawNameWarning(); });
+    name.addEventListener("input", function () { signing.name = name.value; resetConfirmation(); ready(); });
     under.appendChild(name);
     under.appendChild(el("span", "date", new Date().toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })));
     box.appendChild(under);
@@ -1308,6 +1373,11 @@ const SCRIPT = `
     confirm.appendChild(confirmTick);
     confirm.appendChild(el("span", "", "Sign as the name I typed, even though it is different."));
     box.appendChild(confirm);
+    function resetConfirmation() {
+      signing.confirmName = false;
+      confirmTick.checked = false;
+      drawNameWarning();
+    }
     function drawNameWarning() {
       var want = expectedSignerName();
       var typed = signing.name.trim();
@@ -1409,20 +1479,35 @@ const SCRIPT = `
       panel.appendChild(balance);
     }
     var facts = el("dl", "facts");
-    function row(label, value, late) {
-      var line = el("div", "row");
-      line.append(el("dt", late ? "late" : "soft", label), el("dd", "", value));
+    function row(label, value, late, detail, zone) {
+      var line = el("div", "row"), what = el("dt", late ? "late" : "soft", label), data = el("dd", "", value);
+      if (zone) what.appendChild(el("span", "detail", zone));
+      if (detail) data.appendChild(el("span", "detail soft", detail));
+      line.append(what, data);
       facts.appendChild(line);
     }
-    if (payment) row(payment.status === "overdue" ? "Overdue" : payment.status === "today" ? "Due today" : "Next payment",
+    if (info.currentTotal) row("Current total", info.currentTotal);
+    if (info.balance) row(info.balance.label, info.balance.amount);
+    if (payment && payment.label) {
+      var line = el("div", "row instalment"), what = el("dt", "", payment.label);
+      var late = payment.status === "overdue";
+      var prefix = late ? "Overdue · " : payment.status === "today" ? "Due today · " : "Due ";
+      var date = el("time", late ? "late" : "soft", prefix + calendarDay(payment.date));
+      date.dateTime = payment.date;
+      what.appendChild(date);
+      var amount = el("dd", "", payment.amount);
+      if (!info.total) amount.appendChild(el("span", "soft", " " + info.currency));
+      line.append(what, amount);
+      facts.appendChild(line);
+    } else if (payment) row(payment.status === "overdue" ? "Overdue" : payment.status === "today" ? "Due today" : "Next payment",
       payment.amount + " · " + calendarDay(payment.date), payment.status === "overdue");
     else if (info.next) row("Next", inWords(info.next));
     if (term) {
-      if (term.noticeBy) row(term.passed ? "Notice deadline passed" : "Give notice by", calendarDay(term.noticeBy) + (term.zone ? " (" + term.zone + ")" : "") +
-        (term.noticeEnds && !term.passed ? " to end " + calendarDay(term.noticeEnds) : ""));
+      if (term.noticeBy) row(term.passed ? "Notice deadline passed" : "Give notice by", calendarDay(term.noticeBy), false,
+        term.noticeEnds && !term.passed ? "to end " + calendarDay(term.noticeEnds) : "", term.zone);
       if (term.notice) row("Notice given", calendarDay(term.notice));
       row(term.status === "Renews" ? "Auto-renews after" : term.status, calendarDay(term.ends));
-      if (term.pending) row("Awaiting approval", term.pending);
+      if (term.pending) row(term.yourTurn ? "For your approval" : "Awaiting approval", inWords(term.pending));
     }
     panel.appendChild(facts);
     if (term && term.actions.length) {
@@ -1442,18 +1527,20 @@ const SCRIPT = `
     if (!v || typeof v !== "object" || !Array.isArray(v.parts)) return;
     senderSession = null;
     root.classList.remove("sender-card","review-actions","request-card");
-    var sameRevision = view && view.link === v.link && (view.review && view.review.revision) === (v.review && v.review.revision) && (view.sign && view.sign.rev) === (v.sign && v.sign.rev);
+    var locked = v.progress || (v.sign && v.sign.locked);
+    var sameRevision = view && view.link === v.link && view.senderRevision === v.senderRevision && (view.review && view.review.revision) === (v.review && v.review.revision) && (view.sign && view.sign.rev) === (v.sign && v.sign.rev);
     // A recorded payment changes the summary, not the signed version underneath.
     var previousDetails = sameRevision && v.receipt && v.pdfUrl && view.pdfUrl === v.pdfUrl && view.sender === v.sender
       ? root.querySelector(".full[open] .terms") : null;
-    if (!sameRevision || v.closed) draft = null;
+    var firstSignature = locked && !(view && (view.progress || (view.sign && view.sign.locked)));
+    if (!sameRevision || v.closed || firstSignature) draft = null;
     if (sameRevision && v.review && !v.review.changes && view.review.changes)
       v = Object.assign({}, v, { review: Object.assign({}, v.review, { changes: view.review.changes }) });
-    if (!sameRevision) acks = {};
-    if (!sameRevision || v.closed || (v.sign && v.sign.locked)) invalidQty.clear();
+    if (!sameRevision || firstSignature) acks = {};
+    if (!sameRevision || v.closed || locked) invalidQty.clear();
     // An older preview may arrive while the reader is still typing. Keep the
     // native control alive until its change is submitted and acknowledged.
-    if (sameRevision && !signing && !v.closed && !(v.sign && v.sign.locked) &&
+    if (sameRevision && !signing && !v.closed && !locked &&
         document.activeElement && document.activeElement.dataset.editing) { view = v; return; }
     view = v;
     if (v.demoFill && !demoTicked) {
@@ -1461,9 +1548,10 @@ const SCRIPT = `
       demoMode = true;
       v.parts.forEach(function (part) { if (part.kind === "ack") acks[part.id] = true; });
     }
-    var focused = document.activeElement && document.activeElement.name;
+    var focused = sameRevision && document.hasFocus() && document.activeElement && document.activeElement.name;
     // Beside the chat the card is its own page, so a redraw keeps the reader's place.
     var place = sameRevision ? document.documentElement.scrollTop : 0;
+    fieldGeneration++;
     root.textContent = "";
     var look = v.look && typeof v.look === "object" ? v.look : null;
     root.classList.remove("branded", "spined", "dark-spine");
@@ -1489,18 +1577,20 @@ const SCRIPT = `
       if (!look.logoWide) letterhead.appendChild(el("span", "", v.from));
       head.appendChild(letterhead);
     } else head.appendChild(el("p", "from", v.from));
-    if (v.sender && !v.closed) head.appendChild(el("p", "soft", "Client preview · Trying choices here won’t change the agreement."));
+    if (v.sender && !v.closed && !locked) head.appendChild(el("p", "soft", "Client preview · Trying choices here won’t change the agreement."));
     head.appendChild(el("h1", "", v.title));
     var revision = v.review && v.review.revision > 1 ? "Revision " + v.review.revision : "";
     var receipt = v.closed && !demoMode && v.receipt;
+    var progress = v.progress ? v.progress.signed + " of " + v.progress.total + " signed" : "";
     var standard = !!receipt || !!(v.closed && !demoMode) || !!(v.review && !look && !v.sign);
     root.classList.toggle("receipt", !!receipt);
     root.classList.toggle("recipient", standard);
     if (standard) {
       var detail = inWords(v.sub).replace(/^for /, "For ");
       if (receipt) detail = v.sub.replace(/^for /, "For ").replace(/ · \\d{4}-\\d\\d-\\d\\d$/, "") + " · " + calendarDay(receipt.date);
-      head = letter(v, v.closed ? "Signed" : revision || "For review", false, null, detail);
-    } else head.appendChild(el("p", "soft", inWords(v.sub).replace(/^for /, "For ") + (revision ? " · " + revision : "")));
+      if (progress && revision) detail += " · " + revision;
+      head = letter(v, v.closedState || (v.closed ? "Signed" : progress || revision || "For review"), false, null, detail);
+    } else head.appendChild(el("p", "soft", [inWords(v.sub).replace(/^for /, "For "), revision, progress].filter(Boolean).join(" · ")));
     root.appendChild(head);
     if (v.closed && !receipt) root.appendChild(el("p", "closed", v.closed));
     var contents = receipt ? el("div", "terms") : root;
@@ -1583,7 +1673,7 @@ const SCRIPT = `
     }
     // Notes with only a summary: the label and the summary above the parts' end, where the column would start.
     if (notesHead) { var lone = el("div", "notes-lone"); lone.appendChild(notesHead); contents.prepend(lone); notesHead = null; }
-    if (v.closed || (v.sign && v.sign.locked)) {
+    if (v.closed || locked) {
       Array.prototype.forEach.call(root.querySelectorAll("input"), function (node) {
         if (v.closed || !node.name.startsWith("ack.")) node.disabled = true;
       });
@@ -1592,7 +1682,7 @@ const SCRIPT = `
     if (thanks) root.appendChild(el("p", "thanks", thanks));
     var foot = el("div", "foot");
     var left = Array.isArray(v.todo) ? v.todo.length : 0;
-    var canOpen = typeof v.signUrl === "string" && /^https?:\\/\\//.test(v.signUrl);
+    var canOpen = v.closedState !== "Withdrawn" && typeof v.signUrl === "string" && /^https?:\\/\\//.test(v.signUrl);
     function opener(label, plain) {
       var open = el("button", plain ? "plain" : "", label);
       open.type = "button";
@@ -1621,7 +1711,7 @@ const SCRIPT = `
     } else
   /* end of signing in the card */
     if (v.review && !v.closed && canOpen) {
-      var hint = left ? left + (left === 1 ? " question left." : " questions left.") + " Your answers carry over to YesDoc." : "Review and sign on YesDoc. You’ll verify your email there.";
+      var hint = left ? left + (left === 1 ? " question left." : " questions left.") + " Your answers carry over to YesDoc." : "You’ll verify your email on YesDoc.";
       reviewActions(foot, v, opener(left ? "Finish on YesDoc" : "Continue to sign"), hint);
     } else {
       var ticks = v.toTick ? " There " + (v.toTick === 1 ? "is 1 statement" : "are " + v.toTick + " statements") + " to tick on the page." : "";
@@ -1631,11 +1721,11 @@ const SCRIPT = `
       if (said) foot.appendChild(el("span", "soft", said));
       if (canOpen) foot.appendChild(opener(v.closed ? "Open agreement" : v.sender ? "Open the client’s page with these choices" : left ? "Open the page with these answers" : "Continue to sign", !!v.closed));
     }
-    var pdf = v.closed ? v.pdfUrl : v.previousPdf && v.previousPdf.url;
+    var pdf = v.pdfUrl || (v.previousPdf && v.previousPdf.url);
     if (typeof pdf === "string" && (demoMode ? pdf.startsWith("/tour/pdf?") : /^https?:\\/\\//.test(pdf))) {
-      var label = v.closed ? (demoMode ? "See the signed PDF" : "Download signed PDF")
+      var label = v.pdfUrl ? (demoMode ? "See the signed PDF" : "Download signed PDF")
         : "Download last signed PDF (v" + v.previousPdf.version + ")";
-      var paper = el("button", v.closed ? "" : "plain", label);
+      var paper = el("button", v.pdfUrl ? "" : "plain", label);
       paper.type = "button";
       paper.addEventListener("click", function () { openUrl(pdf); });
       foot.appendChild(paper);
@@ -1648,7 +1738,7 @@ const SCRIPT = `
     if (pendingAnswers || invalidQty.size) holdActions();
     if (focused) {
       var again = root.querySelector('[name="' + focused.replace(/"/g, "") + '"]');
-      if (again && again.type !== "radio" && again.type !== "checkbox") again.focus();
+      if (again && !again.disabled) again.focus({ preventScroll: true });
     }
     if (roomy() && document.body.scrollHeight > LONG) {
       var wider = el("button", "plain wider", "Open beside the chat");
@@ -1700,6 +1790,28 @@ const SCRIPT = `
   ${HOST_SCRIPT}
   ${REQUEST_SCRIPT}
   ${SENDER_SCRIPT}
+  // Once the server has withdrawn this link, a replay of the original
+  // reader result must not put its terms or signing controls back on screen.
+  var retiredLinks = new Set();
+  function publicLink(link) { return (link || "").split("/notes/")[0]; }
+  function withdrawn(data) {
+    if (!data || data.code !== "withdrawn" || !data.withdrawn) return false;
+    var link = activeRequest ? activeRequest.link : view && view.link;
+    if (link) retiredLinks.add(publicLink(link));
+    stopRequest();
+    stopReader();
+    view = null;
+    senderSession = null;
+    draft = null;
+    folds = null;
+    root.className = "recipient";
+    root.style.minHeight = "";
+    var header = letter(data.withdrawn, "Withdrawn", false, null, data.withdrawn.reason);
+    header.setAttribute("role", "status");
+    root.replaceChildren(header);
+    size();
+    return true;
+  }
   function unavailable(data) {
     if (view || senderSession) return;
     root.textContent = "";
@@ -1711,21 +1823,38 @@ const SCRIPT = `
   }
   function result(params) {
     var data = params && params.structuredContent;
+    if (withdrawn(data)) return;
     if (params && params.isError) return unavailable(data);
     if (senderCard(data)) return;
     if (data && data.request) return showRequest(data.request);
     if (activeRequest) return;
-    // A host may deliver a new preview while a signature is being drawn.
-    // Keep the frozen version pinned, or discard its credentials on a switch.
-    if (signing && data && data.view) {
-      if (!data.view.closed && data.view.link === view.link && data.view.sign && data.view.sign.rev === view.sign.rev) return;
-      signing = null;
-      acks = {};
+    var next = data && data.view;
+    if (!next || !Array.isArray(next.parts)) return;
+    if (!next.sender && retiredLinks.has(publicLink(next.link))) return;
+    var same = view && next.link === view.link && next.sender === view.sender;
+    if (same && view.closedState === "Withdrawn" && next.closedState !== "Withdrawn") return;
+    if (view && next.sender === view.sender && publicLink(next.link) === publicLink(view.link)) {
+      var priorRev = view.review ? view.review.revision : view.senderRevision;
+      var nextRev = next.review ? next.review.revision : next.senderRevision;
+      if (nextRev < priorRev) return;
+      if (nextRev === priorRev && !next.closed &&
+          (view.closed || (view.progress && (!next.progress || next.progress.signed < view.progress.signed)))) return;
     }
-    keep(params && params._meta);
-    // Preserve the reader’s scroll and disclosure state on duplicate host deliveries.
-    if (view && view.receipt && data && data.view && JSON.stringify(view) === JSON.stringify(data.view)) return;
-    if (data && data.view) draw(data.view);
+    // A host may deliver the original tool result on resize or focus, long
+    // after a choice changed the total. Compare it with the last delivery,
+    // not just the current preview. A late pass can enable the current view.
+    var incoming = contentKey(next);
+    if (same && (incoming === lastDelivery || incoming === contentKey(view))) {
+      var had = pass;
+      keep(params._meta);
+      if (!had && here() && !pendingAnswers) draw(view);
+      return;
+    }
+    if (signing && same && !next.closed && next.sign && next.sign.rev === view.sign.rev) return;
+    stopReader();
+    lastDelivery = incoming;
+    keep(params._meta);
+    draw(next);
   }
   var last = "";
   var ready = false;
@@ -1734,13 +1863,15 @@ const SCRIPT = `
   function size() {
     // The host may keep an iframe hidden until it receives the initial height.
     // Animation frames can be suspended while it waits.
-    if (!last && !nativeHeight) return reportSize();
     if (sizing) return;
     sizing = true;
-    (window.requestAnimationFrame || setTimeout)(function () {
+    function settled() {
       sizing = false;
       reportSize();
-    });
+    }
+    // First draw adds the document and then the signing controls synchronously.
+    if (!last && !nativeHeight) queueMicrotask(settled);
+    else (window.requestAnimationFrame || setTimeout)(settled);
   }
   function reportSize() {
     if (root.querySelector("#waiting")) return;
@@ -1775,27 +1906,15 @@ const SCRIPT = `
     }
   });
   if (typeof ResizeObserver === "function") new ResizeObserver(size).observe(document.body);
-  var given = window.openai && window.openai.toolOutput;
-  keep(window.openai && window.openai.toolResponseMetadata);
-  if (given && !senderCard(given)) {
-    if (given.request) showRequest(given.request);
-    else if (given.view) draw(given.view);
-    else if (given.code || given.ok === false) unavailable();
+  function nativeResult() {
+    var host = window.openai;
+    if (!host) return;
+    if (host.displayMode) display(host.displayMode);
+    var now = host.toolOutput;
+    if (now) result({ structuredContent: now, _meta: host.toolResponseMetadata, isError: now.code || now.ok === false });
   }
-  if (window.openai && window.openai.displayMode) display(window.openai.displayMode);
-  window.addEventListener("openai:set_globals", function () {
-    if (window.openai && window.openai.displayMode) display(window.openai.displayMode);
-    var now = window.openai && window.openai.toolOutput;
-    var had = pass;
-    keep(window.openai && window.openai.toolResponseMetadata);
-    if (senderCard(now)) return;
-    if (now && now.request) return showRequest(now.request);
-    if (activeRequest) return;
-    if (now && now.view && (!view || (!had && pass))) draw(now.view);
-    else if (now && now.view && view && view.receipt && now.view.receipt && view.link === now.view.link &&
-      view.pdfUrl === now.view.pdfUrl && JSON.stringify(view) !== JSON.stringify(now.view)) draw(now.view);
-    else if (now && (now.code || now.ok === false)) unavailable();
-  });
+  nativeResult();
+  window.addEventListener("openai:set_globals", nativeResult);
   request("ui/initialize", { appInfo: { name: "YesDoc agreement", version: "0.1.0" }, appCapabilities: ${CARD_CAPABILITIES}, protocolVersion: "2026-01-26" }).then(function (reply) {
     if (reply.result) context(reply.result.hostContext);
     post({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} });
@@ -1817,7 +1936,7 @@ export function agreementCardHTML(extraScript = "", extraStyle = "") {
 </head>
 <body>
 ${CARD_ART}
-<div id="root"><p id="waiting" class="soft">Waiting for the agreement.</p></div>
+<main id="root"><p id="waiting" class="soft">Waiting for the agreement.</p></main>
 <script>${(extraScript + "\n" + SCRIPT).replace(/<\/script/gi, "<\\/script")}</script>
 </body>
 </html>`;

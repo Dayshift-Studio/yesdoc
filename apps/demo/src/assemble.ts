@@ -12,7 +12,7 @@ import { applyMoves, changes, draftShape, MOVE_OPS, type Change, type DraftInput
 
 import { nameClient } from "./usuals.ts";
 
-import type { Draft, Drafts } from "./drafts.ts";
+import { reviewDraft, taxAfterEdit, type Draft, type Drafts } from "./drafts.ts";
 
 export const CHAT_URL = "https://ai-gateway.vercel.sh/v1/chat/completions";
 /** Cheap and quick, and good at tools. YESDOC_CHAT_MODEL picks another. */
@@ -79,12 +79,13 @@ const TOOL = {
 
 /** The draft as the model reads it each round. */
 function stateOf(draft: Draft, today: string) {
-  const shape = draftShape(draft.input, { date: today });
+  const shape = reviewDraft(draft, { date: today });
   return JSON.stringify({
     ...(draft.revises ? { changing: `This draft is "${draft.revises.title}", already sent to the client. Change only what the person asks; the client is shown what changed.` } : {}),
     revision: draft.rev,
     draft: draft.input,
     stillMissing: shape.problems,
+    ...(draft.taxCheck ? { taxCheck: "Ask the sender how to handle tax. Only set tax with set_doc once confirmed. Use null for no added tax." } : {}),
     leftOffThePage: shape.left,
     tried: draft.answers,
   });
@@ -146,7 +147,7 @@ export function createAssistant(options: AssistantOptions) {
         }
         // From a usual: once the client is known, their name goes where the usual left a place for it.
         const got = draft.usual && !draft.usual.tweak ? { ...moved, draft: nameClient(moved.draft, draft.usual.name) } : moved;
-        const next: Draft = { ...draft, rev: draft.rev + 1, input: got.draft, lit: changes(draftShape(draft.input, { date: today }).doc, draftShape(got.draft, { date: today }).doc) };
+        const next: Draft = { ...draft, rev: draft.rev + 1, input: got.draft, taxCheck: taxAfterEdit(draft, args.moves), lit: changes(draftShape(draft.input, { date: today }).doc, draftShape(got.draft, { date: today }).doc) };
         if (!(await drafts.save(draft.rev, next))) {
           // Someone else (another tab, a connected assistant) moved it: read it again and carry on from there.
           const fresh = await drafts.get(draft.id);
@@ -156,7 +157,7 @@ export function createAssistant(options: AssistantOptions) {
         }
         draft = next;
         onSaved?.(draft);
-        const shape = draftShape(draft.input, { date: today });
+        const shape = reviewDraft(draft, { date: today });
         messages.push({
           role: "tool",
           tool_call_id: one.id,

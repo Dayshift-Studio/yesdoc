@@ -98,6 +98,35 @@ test("one-time work is paid once with the first month, and the parts add up to t
   assert.equal(row(on(odd, "2027-06-01").due, "monthly.7").cents, 3500);
 });
 
+test("an early end removes only the unpaid share of a month partly covered by the advance", () => {
+  const price: Part = { kind: "lines", id: "price", items: [{ id: "care", text: "Care", qty: 6, unit: "month", unitCents: 10000 }] };
+  const stop = (agreement: Doc) => {
+    const request = confirm(on(agreement, "2027-03-10").due.term!, "signer", "end");
+    const pending = on(agreement, "2027-03-11", { termEvents: [request] }).due;
+    return on(agreement, "2027-03-20", { termEvents: [request, confirm(pending.term!, "sender", "accept")] }).due;
+  };
+  const advance = stop(doc(price, fixed, { kind: "schedule", id: "pay", steps: [
+    { id: "upfront", text: "On signing", cents: 50000 },
+    { id: "monthly", text: "Monthly payment", every: "month" },
+  ] }));
+  // The advance already covers $80 of the $105 May instalment. Only $25 of it stops.
+  assert.deepEqual([advance.agreedCents, advance.agreedTaxCents], [50000, 2381]);
+});
+
+test("rounding cannot turn a small final instalment into a credit against the renewal", () => {
+  const agreement = doc({ kind: "lines", id: "price", items: [{ id: "care", text: "Storage", qty: 48, unit: "month", unitCents: 10 }] },
+    { kind: "term", id: "term", months: 48, renews: true, renewMonths: 1, noticeDays: 0 }, monthly);
+  // $4.80 + 24 cents of tax. Each renewal month costs 11 cents.
+  const start = on(agreement, SIGNED);
+  const dates = months(start.due);
+  assert.equal(dates.length, 48);
+  assert.equal(start.frozen.totalCents, 504);
+  assert.ok(dates.every((step) => step.cents === 10 || step.cents === 11));
+  assert.equal(dates.reduce((sum, step) => sum + step.cents!, 0), 504);
+  const renewed = on(agreement, "2031-01-01").due;
+  assert.deepEqual([row(renewed, "monthly.49").cents, renewed.agreedCents, renewed.agreedTaxCents], [11, 515, 25]);
+});
+
 test("renewing a fixed term adds its months once both sides have agreed", () => {
   const agreement = doc(lines, fixed, monthly);
   const request = confirm(on(agreement, "2027-06-10").due.term!, "sender", "renew");

@@ -89,10 +89,10 @@ function monthlyRows(part: SchedulePart, repeat: Step, doc: Doc, total: number, 
 export type DueStep = SettledStep & {
   /** The monthly payment this is one month of. */
   repeats?: string;
-  /** What this month came to in the total that was signed: nothing for a month a renewal added. */
+  /** What this month came to in the signed total. Absent on months added by renewal. */
   signedCents?: number;
-  /** The tax in it, for a month a renewal added or an early end stopped. */
-  taxCents?: number;
+  /** Tax on a new month added by renewal, outside the signed total. */
+  renewalTaxCents?: number;
   /** The agreement ended before this month began. */
   stopped?: true;
 };
@@ -114,10 +114,22 @@ export function dueSteps(part: SchedulePart, doc: Doc, total: number, answers: A
     // A month with money on it stays listed, so the money can be given back.
     const listed = Math.max(running, monthly.months, ...paid.map((one) => Number(one.step.slice(row.id.length + 1)) || 0));
     let off = Math.max(0, -once);
+    // Leave any odd cent on the last instalment. On long, low-priced
+    // terms we may run out of rounded tax earlier. The difference must
+    // never become a negative charge or carry over into a renewal.
+    const net = monthly.cents - monthly.taxCents;
+    let taxLeft = monthly.termCents - net * monthly.months;
     const months = Array.from({ length: listed }, (_, i): DueStep => {
       const id = `${row.id}.${i + 1}`;
       const date = first.date && addMonths(first.date, i);
-      const full = i + 1 === monthly.months ? monthly.termCents - monthly.cents * i : monthly.cents;
+      const signed = i < monthly.months;
+      let tax = monthly.taxCents;
+      if (signed) {
+        if (i + 1 === monthly.months) tax = taxLeft;
+        else if (tax > 0) tax = Math.min(tax, taxLeft);
+        taxLeft -= tax;
+      }
+      const full = net + tax;
       const less = Math.min(off, full);
       off -= less;
       return {
@@ -126,8 +138,7 @@ export function dueSteps(part: SchedulePart, doc: Doc, total: number, answers: A
         // A month paid in full keeps what it was paid at, whatever a later change does to the price.
         cents: paid.findLast((one) => one.step === id && one.settles !== undefined)?.settles ?? full - less,
         repeats: row.id,
-        signedCents: i < monthly.months ? full - less : 0,
-        taxCents: monthly.taxCents,
+        ...(signed ? { signedCents: full - less } : { renewalTaxCents: tax }),
         ...(date ? { date, due: date } : { due: first.says }),
         ...(i < running ? {} : { stopped: true as const }),
       };

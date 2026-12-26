@@ -24,17 +24,31 @@ test("agreement emails keep long job references, quoted links, totals and action
   const letter: Letter = {
     lead: ["Hi Max,", "Please review your agreement."],
     quote: "Have a look at the job photos here\n" + href,
-    card: { title, from: "North End Painting", total, totalLabel: "As it starts" },
+    card: {
+      title, from: "North End Painting", total, totalLabel: "As it starts",
+      rows: [
+        { label: "Left on this step", value: "$123,456.78 CAD" },
+        { label: "Next", value: "Balance, $708.75 CAD, due Jan 9, 2027" },
+      ],
+    },
     sections: [{ title: "Work", items: [title] }],
     button,
     chips: { intro: "Want your own AI to read it first?", links: [{ label: "Open in Claude", href }] },
     after: [{ link: { label: href, href } }],
   };
-  for (const width of [320, 390, 1024]) {
+  for (const width of [320, 360, 390, 1024]) {
     await page.setViewportSize({ width, height: 800 });
     await page.setContent(letterHtml(plainLook(), letter));
     const renderedWidth = await page.evaluate(() => document.documentElement.scrollWidth);
     assert.equal(renderedWidth, width, `email is ${renderedWidth}px on a ${width}px screen`);
+    for (const label of ["Next", "$123,456.78 CAD"]) {
+      const lines = await page.getByText(label, { exact: true }).evaluate((el: HTMLElement) => {
+        const text = document.createRange();
+        text.selectNodeContents(el);
+        return text.getClientRects().length;
+      });
+      assert.equal(lines, 1, `${label} split across lines at ${width}px`);
+    }
     const price = await page.getByText(total, { exact: true }).boundingBox();
     assert.ok(price && price.x >= 0 && price.x + price.width <= width);
     assert.equal(await page.getByRole("link", { name: button.label }).getAttribute("href"), href);

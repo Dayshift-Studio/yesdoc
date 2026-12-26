@@ -158,6 +158,14 @@ test("one request reads a log from Convex once, a write drops it, and stored byt
     const second = await appendLog(store, "d1", { kind: "frozen", data: { n: 1, fingerprint: sha("v1") }, at });
     assert.deepEqual(await store.readLog("d1"), [first, second]);
   });
+  // A recipient can change in a different request while the first email is on its way.
+  await oneRequest(async () => {
+    const before = await store.readLog("d1");
+    const changed = await oneRequest(() => appendLog(store, "d1", { kind: "revised", at }));
+    assert.deepEqual(await store.readLog("d1"), before);
+    assert.deepEqual(await store.readLog("d1", { fresh: true }), [...before, changed]);
+    assert.deepEqual(await store.logHead("d1"), changed);
+  });
   // Outside a request, every read goes to Convex.
   asked.length = 0;
   await store.readLog("d1");
@@ -396,7 +404,7 @@ test("documents and proposals are listed per business, and waiting sends are kep
 
   const sends = store.waitingSends();
   const send = { statusHash: sha("s"), confirmHash: sha("c"), input: JSON.stringify(input), senderEmail: "dana@example.com", createdAt: "2026-12-01T10:00:00.000Z", expiresAt: "2026-12-03T10:00:00.000Z" };
-  await sends.add(send);
+  await Promise.all([sends.add(send), sends.add(send)]);
   await sends.add({ ...send, statusHash: sha("s2"), confirmHash: sha("c2"), senderEmail: "lee@example.com", createdAt: "2026-12-01T10:30:00.000Z", expiresAt: "2026-12-03T10:30:00.000Z" });
   assert.deepEqual(await sends.byStatus(sha("s")), send);
   assert.deepEqual(await sends.byConfirm(sha("c")), send);
@@ -412,6 +420,7 @@ test("documents and proposals are listed per business, and waiting sends are kep
   await sends.recordMail(sha("c"), "10:05", true);
   assert.equal((await sends.byStatus(sha("s")))!.mailed, undefined);
   await sends.recordMail(sha("c"), "10:11", false);
+  await sends.add(send); // a replay cannot clear a recorded delivery
   assert.equal((await sends.byStatus(sha("s")))!.mailed, false);
   assert.equal((await sends.byStatus(sha("s")))!.docId, "d1");
   // A send that ran out is forgotten, unless it became a document.

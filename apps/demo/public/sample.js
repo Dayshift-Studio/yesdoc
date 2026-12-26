@@ -29,7 +29,7 @@ function decorateAgreement(root, u, el, send) {
   // These examples have no tax or fees. A second identical subtotal adds noise.
   const total = totals.querySelector(".total");
   totals.replaceChildren(total);
-  const [deposit, balance] = root.querySelector("h3.soft").parentElement.querySelectorAll(".row");
+  const [deposit, balance] = root.querySelectorAll(".schedule-steps > .row");
   balance.querySelector(".due").textContent = "Due " + u.deadline + ", 2027";
   if (phase === "review") {
     if (!u.gate || date) return;

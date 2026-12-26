@@ -130,12 +130,40 @@ async function widget(t: TestContext, native = false, compact = false, listing =
   return { page, app, button, total, fits, calls, read, call, host, draftId, initial, deliver, mailer, proposals, service };
 }
 
+test("draft controls include their visible labels and keep keyboard focus after cancel and apply", async t => {
+  const c = await widget(t);
+  if (!c) return;
+  const { button, app, total, calls } = c;
+  const title = app.locator("h1 .touch");
+  await title.press("Enter");
+  await app.getByLabel("Title").press("Escape");
+  assert.ok(await title.evaluate((el: HTMLElement) => el === document.activeElement));
+  assert.ok(await button(/Edit title.*Backyard fence/).isVisible());
+  const main = app.getByRole("main");
+  const optional = main.getByRole("button", { name: /Edit Staining.*Optional.*excluded.*480/ });
+  assert.match(await optional.textContent(), /Staining\s+Optional .*excluded\s+\$480/);
+  assert.ok(await main.locator(".actions").evaluate((el: HTMLElement) => {
+    const style = getComputedStyle(el);
+    return style.borderBottomRightRadius === getComputedStyle(el.parentElement!).borderBottomRightRadius;
+  }));
+  const line = button(/Edit Red cedar.*4,600/);
+  await line.press("Enter");
+  const price = app.getByLabel(/Unit price/);
+  await price.fill("60");
+  await price.press("Enter");
+  await total("$5,150.00");
+  const edited = button(/Edit Red cedar.*4,800/);
+  assert.ok(await edited.evaluate((el: HTMLElement) => el === document.activeElement));
+  assert.match(await edited.getAttribute("aria-description"), /Previously .*4,600/);
+  assert.deepEqual(calls.map(item => item.name), ["preview_draft"]);
+});
+
 test("in chat the sender can stage price and scope together, try the client's options and prepare exactly the saved draft", async t => {
   const card = await widget(t);
   if (!card) return;
   const { app, button, total, fits, calls, read, mailer, proposals, deliver, initial } = card;
   await fits();
-  await button("Edit Red cedar").click();
+  await button(/^Edit Red cedar(?:,|$)/).click();
   const price = app.getByLabel(/Unit price/);
   await price.fill("60.005");
   await button("Apply").click();
@@ -186,20 +214,44 @@ test("in chat the sender can stage price and scope together, try the client's op
   await prepare.click();
   await button("Review and send").waitFor();
   assert.equal(await button(/Edit Red cedar|Prepare for review/).count(), 0);
-  assert.equal(calls.at(-1).args.rev, saved.rev);
+  assert.equal(calls.find(c => c.name === "propose_document").args.rev, saved.rev);
   const final = await read();
   assert.equal((await proposals.get(final.proposalId))?.input.parts[0]?.kind, "text");
   await deliver(initial);
-  await button("Review and send").waitFor();
+  await button("Review and send").click();
+  await app.getByText("barb@example.test").waitFor();
+  assert.equal(calls.filter(c => c.name === "card_form_status").length, 2);
   assert.equal(mailer.sent.length, 0);
   assert.equal(calls.some(c => c.name === "send_document"), false);
+});
+
+test("the compact draft keeps its amount during loading and review never grows a progress row", async t => {
+  const w = await widget(t, false, true);
+  if (!w) return;
+  const { app, button, host, call, mailer } = w;
+  const root = app.locator("#root");
+  for (const [action, pending] of [["View latest draft", /Loading/], ["Prepare for review", /Preparing/]] as const) {
+    const height = () => root.evaluate((e: HTMLElement) => e.getBoundingClientRect().height);
+    const before = await height();
+    let resume!: () => void;
+    const gate = new Promise<void>(resolve => { resume = resolve; });
+    host.override = async (name, args) => { await gate; return call(name, args); };
+    try {
+      await button(action).click();
+      await app.getByText(pending).first().waitFor();
+      assert.equal(await height(), before);
+      assert.match(await root.innerText(), /\$4,950\.00/);
+    } finally { resume(); }
+    await button(action === "View latest draft" ? "Prepare for review" : "Review and send").waitFor();
+  }
+  assert.equal(mailer.sent.length, 0);
 });
 
 test("native host replays, a lost save receipt and concurrent edits cannot overwrite a newer quote", async t => {
   const card = await widget(t, true);
   if (!card) return;
   const { page, app, button, read, call, host, draftId, initial, total, fits } = card;
-  await button("Edit Gate").click();
+  await button(/^Edit Gate(?:,|$)/).click();
   const qty = app.getByLabel("Starting qty");
   await qty.fill("4");
   await button("Apply").click();
@@ -236,7 +288,7 @@ test("native host replays, a lost save receipt and concurrent edits cannot overw
   await app.getByText(/Latest draft loaded/).waitFor();
   assert.equal((await read()).rev, 2);
   await total("$5,400.00");
-  await button("Edit title").click();
+  await button(/^Edit title(?:,|$)/).click();
   await app.getByLabel("Title").fill("My local wording");
   await call("edit_draft", { draftId, rev: 2, moves: [{ op: "set_doc", fields: { title: "Newer from chat" } }] });
   await button("Apply").click();
@@ -273,7 +325,7 @@ test("a compact card stays small across revisions and opens the latest saved agr
   if (!card) return;
   const { app, page, button, call, draftId, deliver, initial, calls, fits, host } = card;
   const heights = () => page.evaluate(() => (window as any).heights as number[]);
-  assert.equal(await button("Edit title").count(), 0);
+  assert.equal(await button(/^Edit title(?:,|$)/).count(), 0);
   assert.equal(calls.length, 0);
   const latest = await call("edit_draft", { draftId, rev: 1, moves: [
     { op: "set_doc", fields: { title: "Revised agreement" } },
@@ -296,7 +348,7 @@ test("a compact card stays small across revisions and opens the latest saved agr
   await app.getByText("Another revision", { exact: true }).waitFor();
   const root = app.locator("#root");
   assert.ok(await root.evaluate((n: HTMLElement) => n.clientHeight > 520 && n.scrollHeight <= n.clientHeight + 1));
-  await button("Edit title").click();
+  await button(/^Edit title(?:,|$)/).click();
   await app.getByLabel("Title").fill("My unsaved title");
   await button("Apply").click();
   await button("Collapse").click();
@@ -324,11 +376,11 @@ test("trial choices revert on a failed calculation and clearing staged edits res
   const card = await widget(t);
   if (!card) return;
   const { app, button, total, calls, host, read, fits } = card;
-  await button("Edit title").click();
+  await button(/^Edit title(?:,|$)/).click();
   await app.getByLabel("Title").fill("Cedar fence with options");
   await button("Apply").click();
   await app.getByText("Cedar fence with options", { exact: true }).first().waitFor();
-  await button("Edit Red cedar").click();
+  await button(/^Edit Red cedar(?:,|$)/).click();
   await app.getByLabel(/Unit price/).fill("0");
   await button("Apply").click();
   await total("$350.00");
@@ -390,6 +442,9 @@ test("saved PDF in chat: open, inspect, correct the signer, review, send once an
   await deliver(draft);
   await button("Review draft").waitFor();
   await fits();
+  await button("Enlarge PDF").waitFor();
+  assert.equal(await app.locator(".thumb .paper").getAttribute("aria-hidden"), "true");
+  assert.equal(await button("Enlarge PDF").innerText(), "", "field labels are separate from the preview button");
   await button("View PDF").click();
   await button("Signature").click();
   await app.locator(".viewer canvas").waitFor();
@@ -405,6 +460,9 @@ test("saved PDF in chat: open, inspect, correct the signer, review, send once an
   await deliver(draft); // Replaying old globals cannot restore the earlier address.
   await button("Review draft").click();
   await app.locator(".crop canvas").waitFor();
+  await button("Inspect page 2").waitFor();
+  assert.equal(await app.locator(".crop .paper").getAttribute("aria-hidden"), "true");
+  assert.equal(await button("Inspect page 2").innerText(), "");
   assert.match(await app.locator(".inside").innerText(), /owner@example.com[\s\S]*tom@example.com[\s\S]*\$100,000/);
   await fits();
   assert.equal(mailer.sent.length, 0);
@@ -420,8 +478,18 @@ test("saved PDF in chat: open, inspect, correct the signer, review, send once an
   assert.equal(replay.mailed, true);
   assert.equal((await call("card_form_status", { proposalId: args.proposalId })).structuredContent.mailed, true);
   assert.equal(mailer.sent.filter(m => m.to === "owner@example.com").length, 1);
+  // Slow reads keep progress inside the existing action. Neither starting
+  // the check nor receiving the same status should nudge the chat scroll.
+  await page.evaluate(() => { (window as any).heights.length = 0; });
+  w.host.override = async (name, args) => {
+    await new Promise(resolve => setTimeout(resolve, 120));
+    return call(name, args);
+  };
   await button("Check status").click();
   await app.getByText(/Awaiting signature/).waitFor();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
+  assert.deepEqual(await page.evaluate(() => (window as any).heights), []);
+  delete w.host.override;
   const docId = (await proposals.get(args.proposalId))!.sentDocId!;
   const frozen = await w.service.freeze(docId, 1);
   const { challengeId } = await w.service.requestCode(docId, frozen.n, "owner");
@@ -431,10 +499,49 @@ test("saved PDF in chat: open, inspect, correct the signer, review, send once an
   const { verifyPdf } = await import("@yesdoc/verify");
   assert.equal((await verifyPdf(await w.service.sealedPdf(docId))).status, "intact");
   await button("Check status").click();
-  await app.locator(".inside > p").filter({ hasText: /^Signed$/ }).waitFor();
+  await app.locator(".banner > p").filter({ hasText: /^Signed$/ }).waitFor();
   const clean = await call("upload_form", { template: listingArgs.template });
   assert.doesNotMatch(JSON.stringify(clean.structuredContent), /owner@example|erin@example|Erin McLeod/);
   assert.equal(clean.structuredContent.preview.form.fills, undefined);
+});
+
+test("an old PDF receipt follows the signing order without crediting the next person early", async t => {
+  const w = await widget(t, true, false, true);
+  if (!w) return;
+  const { app, button, call, deliver, service, mailer, fits } = w;
+  const [owner] = listingArgs.document.signers;
+  const other = { id: "other", name: "Jordan Kim", email: "jordan@example.com" };
+  const roles = [{ id: "owner", order: 1 }, { id: "other", order: 2 }];
+  const places = roles.map(({ id }, index) => ({ signer: id, kind: "signature", page: 2, x: 50, y: 520 - index * 50, w: 220, h: 26 }));
+  const template = listingArgs.template;
+  const edit = await call("edit_template", { template, layout: { roles, places } });
+  assert.ok(!edit.isError);
+  const result = await call("propose_document", { ...listingArgs, document: { ...listingArgs.document, signers: [owner, other] } });
+  const { proposalId } = result.structuredContent;
+  const sent = await call("send_document", { proposalId, totalCents: 0, to: [owner!.email, other.email] });
+  const id = sent.structuredContent.documentId;
+  assert.deepEqual(mailer.sent.map(m => m.to), [owner!.email]);
+  await deliver(result);
+  await app.getByText("Sent to Erin McLeod").waitFor();
+  assert.doesNotMatch(await app.locator(".inside").innerText(), /Waiting for Erin McLeod, Jordan Kim/);
+  const frozen = await service.freeze(id, 1);
+  for (const signer of [owner!, other]) {
+    const { challengeId } = await service.requestCode(id, frozen.n, signer.id);
+    const code = /^\s{4}(\d{6})$/m.exec(mailer.sent.at(-1)!.text)![1]!;
+    await service.sign(id, { challengeId, code, typedName: signer.name, mark: [[[10,10],[200,120],[400,40]]], agree: true });
+    await button("Check status").click();
+    if (signer === owner) {
+      await app.getByText("Waiting for Jordan Kim", { exact: true }).waitFor();
+      assert.match(await app.locator(".inside").innerText(), /1 of 2 signed/);
+    } else {
+      await app.locator(".banner > p").filter({ hasText: /^Signed$/ }).waitFor();
+      assert.match(await app.locator(".inside").innerText(), /2 of 2 signed/);
+      assert.doesNotMatch(await app.locator(".inside").innerText(), /Waiting for/);
+    }
+    assert.doesNotMatch(await app.locator(".inside").innerText(), /Sent to Erin/);
+    assert.equal(await button("Send for signature").count(), 0);
+    await fits();
+  }
 });
 
 test("PDF native host: no private metadata falls back, a lost send reply never retries automatically", async t => {
@@ -464,13 +571,59 @@ test("PDF native host: no private metadata falls back, a lost send reply never r
   assert.equal(mailer.sent.filter(m => m.to === "erin@example.com").length, 1);
 });
 
+test("an old PDF card recovers a send from another chat without relying on device state", async t => {
+  const w = await widget(t, false, false, true);
+  if (!w) return;
+  const { app, button, call, deliver, calls, mailer, host } = w;
+  const draft = await call("propose_document", listingArgs);
+  const proposalId = draft.structuredContent.proposalId;
+  const sent = await call("send_document", { proposalId, to: ["erin@example.com"], totalCents: 0 });
+  assert.ok(!sent.isError, sent.content[0].text);
+  assert.equal(calls.length, 0); // no status traffic on the saved, reusable original
+  await deliver(draft);
+  await app.getByText("Sent to Erin McLeod").waitFor();
+  await deliver(draft);
+  assert.equal(await button("Review draft").count(), 0);
+  host.override = () => ({ isError: true });
+  await button("Check status").click();
+  await app.getByText(/last known status/).waitFor();
+  assert.equal(await button("Send for signature").count(), 0);
+  assert.deepEqual(calls.map(c => c.name), ["card_form_status", "card_form_status"]);
+  assert.equal(mailer.sent.filter(m => m.to === "erin@example.com").length, 1);
+});
+
+test("a PDF checks a proposal again on review and can recover from a wrong status without resending", async t => {
+  const w = await widget(t, true, false, true);
+  if (!w) return;
+  const { app, button, call, deliver, calls, mailer, host } = w;
+  const draft = await call("propose_document", listingArgs);
+  await deliver(draft);
+  await button("Review draft").waitFor();
+  host.override = () => ({ structuredContent: { proposalId: "other", status: "waiting", sent: false } });
+  await button("Review draft").click();
+  await button("Check status").waitFor();
+  assert.equal(await button("Send for signature").count(), 0);
+  delete host.override;
+  await button("Check status").click();
+  await button("Review draft").waitFor();
+  const proposalId = draft.structuredContent.proposalId;
+  const sent = await call("send_document", { proposalId, to: ["erin@example.com"], totalCents: 0 });
+  assert.ok(!sent.isError, sent.content[0].text);
+  await button("Review draft").click();
+  await app.getByText("Sent to Erin McLeod").waitFor();
+  assert.equal(await button("Send for signature").count(), 0);
+  assert.equal(calls.every(c => c.name === "card_form_status"), true);
+  assert.equal(mailer.sent.filter(m => m.to === "erin@example.com").length, 1);
+});
+
 test("long PDF in chat keeps the original clean, brands the right sender and detects changed layouts", async t => {
   const w = await widget(t, true, false, true);
   if (!w) return;
   const { app, button, call, deliver, fits, mailer, service } = w;
-  const { PDFDocument } = await import("pdf-lib");
+  const { degrees, PDFDocument } = await import("pdf-lib");
   const file = await PDFDocument.create();
   for (let page = 1; page <= 11; page++) file.addPage([612, 792]).drawText("Residential purchase agreement, page " + page);
+  file.getPage(8).setRotation(degrees(90));
   const source = await file.save();
   const { pdf } = await service.upload(source);
   const template = "Purchase contract";
@@ -505,6 +658,8 @@ test("long PDF in chat keeps the original clean, brands the right sender and det
   await deliver(opened);
   await app.locator(".viewer canvas").waitFor();
   assert.equal(await picker.inputValue(), "9 / 11");
+  const isLandscape = () => app.locator(".viewer canvas").evaluate((c: HTMLCanvasElement) => c.width > c.height);
+  assert.ok(await isLandscape(), "view a saved original with its native rotation");
   assert.equal(await app.locator(".viewer .place").count(), 0);
   await fits();
   await button("Done").click();
@@ -529,6 +684,7 @@ test("long PDF in chat keeps the original clean, brands the right sender and det
   await button("Signature").click();
   await app.locator(".viewer canvas").waitFor();
   assert.equal(await picker.inputValue(), "9 / 11");
+  assert.equal(await isLandscape(), false, "the page and signature rectangles use the same unrotated crop box");
   assert.equal(await app.locator(".viewer .place").count(), 2);
   await button("Done").click();
   await button(/18 signing fields/).click();
@@ -551,6 +707,70 @@ test("long PDF in chat keeps the original clean, brands the right sender and det
   await button("Review in YesDoc").waitFor();
   assert.equal(await button("Send for signature").count(), 0);
   assert.deepEqual(Buffer.from(await service.formPdf(pdf)), Buffer.from(source));
+  assert.equal(mailer.sent.length, 0);
+});
+
+test("a blocked PDF still needs the missing page before review can resume in chat", async t => {
+  const w = await widget(t, false, false, true);
+  if (!w) return;
+  const { app, button, call, deliver, mailer, page, fits } = w;
+  const proposal = await call("propose_document", listingArgs);
+  let blocked = true;
+  await page.route(proposal.structuredContent.preview.form.pdfUrl, (route: any) => blocked ? route.abort() : route.continue());
+  await deliver(proposal);
+  await app.getByText("PDF unavailable").waitFor();
+  await button("Review draft").click();
+  await button("Review in YesDoc").waitFor();
+  assert.equal(await button("Send for signature").count(), 0);
+
+  // Page two loads, but page one was never visible. Keep approval off.
+  await button("View PDF").click();
+  await button("Retry page").waitFor();
+  blocked = false;
+  await button("Next page").click();
+  await app.locator(".viewer canvas").waitFor();
+  await button("Done").click();
+  assert.equal(await button("Send for signature").count(), 0);
+
+  // Now page one really did load. Return to review, with a fresh crop.
+  await button("View PDF").click();
+  await app.locator(".viewer canvas").waitFor();
+  await button("Close PDF").click();
+  assert.equal(await button("Send for signature").count(), 1);
+  await app.locator(".crop canvas").waitFor();
+  assert.equal(await button("Send for signature").isEnabled(), true);
+  await fits();
+  assert.equal(mailer.sent.length, 0);
+});
+
+test("recovering after the PDF field editor was offline retains entries in the viewer and the review", async t => {
+  const w = await widget(t, false, false, true);
+  if (!w) return;
+  const { app, button, call, deliver, mailer, page } = w;
+  const proposal = await call("propose_document", listingArgs);
+  let offline = true;
+  await page.route(proposal.structuredContent.preview.form.pdfUrl, (route: any) => offline ? route.abort() : route.continue());
+  await deliver(proposal);
+  await app.getByText("PDF unavailable").waitFor();
+  await button(/3 signing fields/).click();
+  await app.locator(".editor .sheet.unavailable").nth(1).waitFor();
+  // A failed image must not destroy the PDF entries used by the other views.
+  assert.equal(await app.locator(".editor .entries text").count(), 1);
+  offline = false;
+  await button("Retry page 2").click();
+  await app.locator(".editor .sheet canvas").waitFor();
+  await button("Retry page 1").click();
+  await app.locator(".editor .sheet canvas").nth(1).waitFor();
+  await button("Back to draft").click();
+  await button("View PDF").click();
+  await button("Signature").click();
+  await app.locator(".viewer canvas").waitFor();
+  assert.equal(await app.locator(".viewer .entries text").textContent(), "40 Sample Avenue");
+  await button("Done").click();
+  await button("Review draft").click();
+  await app.locator(".crop canvas").waitFor();
+  assert.equal(await app.locator(".crop .entries text").textContent(), "40 Sample Avenue");
+  assert.equal(await button("Send for signature").isEnabled(), true);
   assert.equal(mailer.sent.length, 0);
 });
 
@@ -589,6 +809,15 @@ test("a direct upload stays compact through blocked PDF requests, retry and repl
   await app.getByLabel("PDF page").selectOption({ label: "11 / 11" });
   await app.locator(".viewer canvas").waitFor();
   assert.equal(await app.locator("canvas").count(), 1);
+  const book = app.getByLabel("PDF page");
+  const selected = await book.inputValue();
+  await book.evaluate((_: Element, data: any) => {
+    data.preview.form = Object.fromEntries(Object.entries(data.preview.form).reverse());
+    (window as any).openai.toolOutput = data;
+    window.dispatchEvent(new Event("openai:set_globals"));
+  }, raw.structuredContent);
+  assert.equal(await book.isVisible(), true);
+  assert.equal(await book.inputValue(), selected);
   await button("Done").click();
   assert.ok(await height() <= 100);
   const old = structuredClone(raw);
@@ -604,12 +833,23 @@ test("a direct upload stays compact through blocked PDF requests, retry and repl
   const native = await page.context().browser().newPage();
   await native.setViewportSize({ width: 535, height: 900 });
   await native.evaluate((data: any) => {
-    (window as any).openai = { toolOutput: data, notifyIntrinsicHeight: (height: number) => { (window as any).reported = height; } };
+    (window as any).openai = { theme: "dark", toolOutput: data, notifyIntrinsicHeight: (height: number) => { (window as any).reported = height; } };
   }, old.structuredContent);
   await native.setContent(PREVIEW_HTML);
   await native.getByText("Uploaded PDF").waitFor();
   const reported = await native.evaluate(() => (window as any).reported);
   assert.ok(reported > 0 && reported <= 100);
+  // The chat can have a different theme from the browser underneath it.
+  const surface = () => native.evaluate(() => getComputedStyle(document.querySelector("#root")!).backgroundColor);
+  const dark = await surface();
+  assert.equal(await native.evaluate(() => getComputedStyle(document.documentElement).colorScheme), "dark");
+  await native.evaluate(() => {
+    (window as any).openai.theme = "light";
+    window.dispatchEvent(new CustomEvent("openai:set_globals", { detail: { globals: { theme: "light" } } }));
+  });
+  assert.notEqual(await surface(), dark);
+  assert.equal(await native.evaluate(() => getComputedStyle(document.documentElement).colorScheme), "light");
+  assert.equal(await native.evaluate(() => (window as any).reported), reported);
   await native.close();
 });
 
@@ -652,7 +892,8 @@ test("standalone checks and proposals share a compact card and only the matching
   assert.equal(proposal.structuredContent.sent, false, proposal.content[0].text);
   await show(proposal);
   assert.equal(await root.locator(".custom").count(), 1);
-  assert.match(await root.innerText(), /For review · Not sent/);
+  assert.match(await root.innerText(), /For review/);
+  assert.doesNotMatch(await root.innerText(), /Not sent/); // a host without status metadata
   for (const width of [306, 720]) {
     await page.setViewportSize({ width, height: 750 });
     await page.emulateMedia({ colorScheme: width === 306 ? "light" : "dark" });

@@ -7,7 +7,7 @@
 
 import type { DatabaseSync } from "node:sqlite";
 
-import type { Answers, Change, Doc, DraftInput } from "@yesdoc/schema";
+import { draftShape, type Answers, type Change, type Doc, type DraftInput } from "@yesdoc/schema";
 
 export type Draft = {
   /** Its address, which is also the key to see it: 22 characters, unguessable. */
@@ -15,6 +15,8 @@ export type Draft = {
   owner: string;
   rev: number;
   input: DraftInput;
+  /** An unresolved rate or scope belongs to the draft, never to the signer’s copy. */
+  taxCheck?: string;
   /** What the last moves changed, said for people and marked on the page. */
   lit: Change[];
   /** What the person tried on the live page, last first. */
@@ -33,6 +35,20 @@ export type Draft = {
   /** The conversation it was built in, when it was built in YesDoc's own chat. */
   chat?: { role: "person" | "assistant"; text: string; at: string }[];
 };
+
+/** A valid document can still omit a tax instruction from the sender. */
+export function reviewDraft(draft: Draft, defaults: { date: string; id?: string }) {
+  const shape = draftShape(draft.input, defaults);
+  if (draft.taxCheck) shape.problems.unshift({ at: "tax", problem: draft.taxCheck });
+  return shape;
+}
+
+/** Only an explicit tax edit (including tax: null) resolves the question.
+ * The caller has already checked these moves with applyMoves. */
+export function taxAfterEdit(draft: Draft, moves: unknown) {
+  return Array.isArray(moves) && moves.some(m => m.op === "set_doc" && Object.hasOwn(m.fields, "tax"))
+    ? undefined : draft.taxCheck;
+}
 
 export interface Drafts {
   get(id: string): Promise<Draft | undefined>;

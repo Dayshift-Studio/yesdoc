@@ -5,22 +5,31 @@ for (const button of document.querySelectorAll("[data-copy-button]")) {
   const source = button.parentElement?.querySelector("[data-copy-text]");
   if (!source) continue;
   const label = button.textContent;
+  const accessible = button.getAttribute("aria-label");
+  const fallback = source.hidden;
   let reset = 0;
   button.addEventListener("click", async () => {
     const text = "value" in source ? source.value : source.textContent;
     clearTimeout(reset);
     try {
       await navigator.clipboard.writeText(text.trim());
+      if (fallback) source.hidden = true;
       button.textContent = "Copied";
       button.classList.add("copied");
     } catch {
       // No clipboard here: select it so it can be copied by hand.
-      if ("select" in source) source.select();
-      else getSelection()?.selectAllChildren(source);
+      if ("select" in source) {
+        if (fallback) source.hidden = false;
+        source.focus({ preventScroll: true });
+        source.select();
+        if (fallback) source.scrollIntoView({ block: "nearest" });
+      } else getSelection()?.selectAllChildren(source);
       button.textContent = "Selected";
     }
+    if (accessible) button.removeAttribute("aria-label");
     reset = setTimeout(() => {
       button.textContent = label;
+      if (accessible) button.setAttribute("aria-label", accessible);
       button.classList.remove("copied");
     }, 1800);
   });
@@ -110,9 +119,11 @@ for (const row of document.querySelectorAll("[data-line-row]")) {
 
 const menu = document.querySelector(".app-menu");
 if (menu) {
-  document.addEventListener("click", (event) => {
+  const closeOutside = (event) => {
     if (menu.open && !menu.contains(event.target)) menu.open = false;
-  });
+  };
+  document.addEventListener("click", closeOutside);
+  document.addEventListener("focusin", closeOutside);
   for (const link of menu.querySelectorAll("a")) link.addEventListener("click", () => (menu.open = false));
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && menu.open) {
@@ -123,7 +134,7 @@ if (menu) {
 }
 
 // Guard POST forms against accidental double-submits; restore on Back navigation.
-for (const form of document.querySelectorAll('form[method="post"]')) {
+for (const form of document.querySelectorAll('form[method="post"]:not([data-live])')) {
   form.addEventListener("submit", (event) => {
     if (event.defaultPrevented) return;
     const submitter = event.submitter instanceof HTMLButtonElement ? event.submitter : form.querySelector("button:not([type=button])");
@@ -151,6 +162,53 @@ window.addEventListener("pageshow", () => {
   for (const mirror of document.querySelectorAll("input[data-submit-mirror]")) mirror.remove();
 });
 
+// Waiting for the code: opening the email's link in another tab of this
+// browser signs this one in too, so the person carries on where they were.
+const waiting = document.querySelector("form[data-wait-for-link]");
+if (waiting) {
+  const then = waiting.getAttribute("data-wait-for-link") || "/business";
+  const started = Date.now();
+  let timer = 0;
+  let checking = false;
+  let leaving = false;
+  // A successful code submission can set the cookie while its destination
+  // is still loading. A link check must not start a second navigation.
+  const stop = () => {
+    leaving = true;
+    clearTimeout(timer);
+  };
+  waiting.addEventListener("submit", (event) => {
+    if (!event.defaultPrevented) stop();
+  });
+  const check = async () => {
+    clearTimeout(timer);
+    if (leaving || checking || Date.now() - started > 15 * 60_000) return;
+    checking = true;
+    try {
+      const response = await fetch("/business/signin/check", { cache: "no-store", credentials: "same-origin" });
+      if (response.ok && (await response.json()).signedIn && !leaving) {
+        stop();
+        return location.assign(then);
+      }
+    } catch {
+      // Offline for a moment: try again shortly.
+    } finally {
+      checking = false;
+    }
+    if (!leaving) timer = setTimeout(check, document.hidden ? 6000 : 2500);
+  };
+  timer = setTimeout(check, 2500);
+  // Coming back to this tab after clicking the link: look at once.
+  document.addEventListener("visibilitychange", () => !document.hidden && check());
+  window.addEventListener("focus", check);
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) {
+      leaving = false;
+      check();
+    }
+  });
+}
+
 // The emailed code. However it arrives (typed, pasted on its own or with the
 // email's words around it, or filled in by the phone from Mail), the box keeps
 // the six digits, and the sign-in carries on by itself once it has them.
@@ -175,28 +233,4 @@ for (const box of document.querySelectorAll("input[data-code]")) {
   box.form?.addEventListener("submit", () => (sent = true));
   window.addEventListener("pageshow", () => (sent = false));
   if (box.value) tidy();
-}
-
-// Waiting for the code: opening the email's link in another tab of this
-// browser signs this one in too, so the person carries on where they were.
-const waiting = document.querySelector("form[data-wait-for-link]");
-if (waiting) {
-  const then = waiting.getAttribute("data-wait-for-link") || "/business";
-  const started = Date.now();
-  let timer = 0;
-  const check = async () => {
-    clearTimeout(timer);
-    if (Date.now() - started > 15 * 60_000) return;
-    try {
-      const response = await fetch("/business/signin/check", { cache: "no-store", credentials: "same-origin" });
-      if (response.ok && (await response.json()).signedIn) return location.assign(then);
-    } catch {
-      // Offline for a moment: try again shortly.
-    }
-    timer = setTimeout(check, document.hidden ? 6000 : 2500);
-  };
-  timer = setTimeout(check, 2500);
-  // Coming back to this tab after clicking the link: look at once.
-  document.addEventListener("visibilitychange", () => !document.hidden && check());
-  window.addEventListener("focus", check);
 }

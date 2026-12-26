@@ -8,6 +8,7 @@ export const CARD_ART = `
 <template id="letter-art">${LETTER_ART}</template>`;
 
 export const CARD_STYLE = `
+body:has(> #root:is(.document,.studio)) { background:transparent; }
 #root:is(.document,.studio) {
   --surface:light-dark(#fff,#242529); --text:light-dark(#191a1e,#faf9f5);
   --muted:light-dark(#646568,#bdbec4); --rule:light-dark(#e5e3dc,#404146);
@@ -18,6 +19,9 @@ export const CARD_STYLE = `
 }
 #root.document, #root.studio.compact { padding:0; box-shadow:inset 0 0 0 1px var(--rule); }
 #root.document { display:flex; flex-direction:column; overflow:hidden; }
+button.working { position:relative; }
+button.working > [aria-hidden] { visibility:hidden; }
+button.working > [role=status] { position:absolute; inset:0; display:grid; place-items:center; }
 .letter {
   position:relative; isolation:isolate; overflow:hidden; flex:none;
   background:var(--cover,transparent);
@@ -105,14 +109,26 @@ export const CARD_STYLE = `
   .card-amount small:first-child { grid-column:1/-1; }
   .card-amount strong { font-size:16px; }
   .card-actions button,.studio .card-actions button { padding-inline:12px; }
-  .card-actions:has(#review) .card-amount { width:100%; display:flex; }
-  .card-actions:has(#review) strong { margin-left:auto; }
+  .card-actions:has(#review,.receipt-action) .card-amount { width:100%; display:flex; }
+  .card-actions:has(#review,.receipt-action) strong { margin-left:auto; }
+  .document .card-actions .card-amount + .disclose-off { margin-left:0; }
   .send-panel { padding-inline:13px; }
   .document .lines .tag { display:table; margin:4px 0 0; }
 }
 `;
 
 export const LETTER_SCRIPT = String.raw`
+  // Keep the original button footprint, even when the actions wrap in a narrow chat.
+  function progressLabel(button, text) {
+    var label = button.textContent;
+    var hidden = el("span", "", label);
+    hidden.setAttribute("aria-hidden", "true");
+    var working = el("span", "", text);
+    working.setAttribute("role", "status");
+    button.classList.add("working");
+    button.replaceChildren(hidden, working);
+    return function () { button.classList.remove("working"); button.textContent = label; };
+  }
   function letter(p, caption, short, title, detail) {
     var look = p.look;
     var head = el("header", "letter" + (short ? " short" : "") + (look ? " custom" : ""));
@@ -159,13 +175,18 @@ export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
   // beside the drawn result, where the assistant can't see them.
   var sending = null;
   function sendDesk(p, ui) {
-    var s = sending, stage = "", busy = false, sent = null;
+    var s = sending, stage = "", busy = false, sent = null, checked = false, unavailable = false;
     var panel = el("section", "send-panel");
     panel.setAttribute("aria-label", "Send");
     var status = el("p", "send-said");
     status.setAttribute("role", "status");
+    function unconfirmed() {
+      return sent.deliveryFailed || (sent.mailed === false && !sent.signedSoFar);
+    }
+    var route = s.to.slice().sort(function (a, b) { return (a.step || 1) - (b.step || 1); });
+    var ordered = route.some(function (one) { return one.step > 1; });
     function names() {
-      var all = s.to.map(function (one) { return one.name; });
+      var all = route.map(function (one) { return one.name; });
       return all.length < 3 ? all.join(" and ") : all[0] + " and " + (all.length - 1) + " others";
     }
     function row(label, value) {
@@ -188,51 +209,63 @@ export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
       if (capabilities.updateModelContext) request("ui/update-model-context", { content: [{ type: "text", text:
         "The person sent YesDoc proposal " + s.proposalId + " themselves, from the card. It is now agreement " + id + ". Do not send it again. Use get_document for where it stands." }] }).catch(function () {});
     }
-    async function ask(send) {
+    async function ask(send, review) {
       if (busy) return;
       busy = true;
       ui.lock(true);
-      status.textContent = send ? "Sending…" : "Checking…";
+      // Put progress in the existing button. A temporary line under the
+      // recipients moves the very control the sender just pressed.
+      var finish = ui.progress(send ? "Sending…" : "Checking…", stage === "sent");
       if (send) remember();
       var args = { proposalId: s.proposalId };
       if (send) Object.assign(args, { pass: s.pass, confirmed: true, to: s.to.map(function (one) { return one.email; }),
         cc: s.cc, senderEmail: s.senderEmail || "", totalCents: s.totalCents });
       var reply = await request("tools/call", { name: send ? "card_send_form" : "card_form_status", arguments: args }).catch(function () { return null; });
-      busy = false;
-      ui.lock(false);
       if (!panel.isConnected) return;
+      busy = false;
+      if (finish) finish();
+      ui.lock(false);
       var out = reply && !reply.error && reply.result, data = out && (out.structuredContent || out);
-      if (data && !out.isError && data.proposalId === s.proposalId && data.sent === true && typeof data.documentId === "string") {
-        sent = Object.assign({}, sent, data);
+      var current = data && !out.isError && data.proposalId === s.proposalId;
+      unavailable = false;
+      if (current && data.sent === true && typeof data.documentId === "string" && data.documentId) {
+        sent = data;
         stage = "sent";
         if (send) tell(data.documentId);
-      } else if (!send && data && !out.isError && data.proposalId === s.proposalId && data.status === "waiting") {
-        stage = "review";
-      } else if (!send && data && data.status === "dismissed") stage = "replaced";
+      } else if (sent) {
+        // A failed refresh must never turn a receipt back into a send button.
+        unavailable = true;
+      } else if (!send && current && data.sent === false && data.status === "waiting") {
+        checked = true;
+        stage = review ? "review" : "";
+      } else if (!send && current && data.status === "dismissed") stage = "replaced";
       else if (send && out && out.isError && data && (data.sent === false || data.code === "review_required" || data.code === "outdated")) stage = data.reviewUrl ? "confirm" : "refused";
       else stage = "unsure";
       ui.paint();
+      if (stage === "review") openUp(false, function () { if (stage === "review") { stage = ""; ui.fold(); } });
     }
     return {
       stage: function () { return stage; },
-      start: function () { stage = "review"; ui.paint(); },
-      back: function () { stage = ""; ui.fold(); },
-      check: function () { stage = "unsure"; ask(false); },
-      // A chat opened again draws the old result. Never call something "Not sent" that went out since.
-      settle: function () {
-        var issued = parseInt(s.pass, 10) - 6 * 3600000;
-        if (!(Date.now() - issued > 60000)) return;
-        request("tools/call", { name: "card_form_status", arguments: { proposalId: s.proposalId } }).then(function (reply) {
-          var out = reply && !reply.error && reply.result, data = out && !out.isError && out.structuredContent;
-          if (busy || stage || !panel.isConnected || !data || data.proposalId !== s.proposalId) return;
-          if (data.sent === true && typeof data.documentId === "string") { sent = data; stage = "sent"; }
-          else if (data.status === "dismissed") stage = "replaced";
-          else return;
-          ui.paint();
-        }, function () {});
+      summary: function () {
+        if (!sent) return;
+        if (sent.revision > 1) return "Version " + sent.revision + " · Original proposal";
+        if (sent.stage === "Awaiting signature" && sent.waiting && sent.waiting.length)
+          return "Waiting for " + sent.waiting.join(", ");
+        if (ordered && !sent.stage && !sent.alreadySent && sent.mailed === true)
+          return "Waiting for " + route.filter(function (one) { return one.step === 1; }).map(function (one) { return one.name; }).join(", ");
       },
+      // Chat history contains a snapshot. Even a brand-new proposal can already
+      // have gone out elsewhere. Recheck on a press if it sat open in this tab.
+      check: function () { return ask(false); },
+      start: function () { return ask(false, true); },
       caption: function () {
-        return stage !== "sent" ? null : sent.stage === "Signed" ? "Signed" : sent.mailed === false || sent.deliveryFailed ? "Check the email" : "Sent";
+        if (stage === "unsure") return "Status unavailable";
+        if (stage === "replaced") return "Replaced";
+        if (stage === "refused" || stage === "confirm") return "Review required";
+        if (!sent) return checked ? "For review" : "Checking…";
+        if (sent.stage && sent.stage !== "Awaiting signature") return sent.stage;
+        if (unconfirmed()) return "Check delivery";
+        return sent.signedSoFar > 0 && sent.signers > sent.signedSoFar ? sent.signedSoFar + " of " + sent.signers + " signed" : "Sent";
       },
       node: panel,
       paint: function (actions) {
@@ -240,29 +273,34 @@ export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
         status.textContent = "";
         panel.hidden = !stage;
         if (!stage) return false;
-        if (stage === "review" || stage === "sent") {
-          s.to.forEach(function (one) { panel.append(row(one.name, one.email)); });
-          if (s.cc.length) panel.append(row("Copy to", s.cc.join(", ")));
-          if (stage === "review" && s.senderEmail) panel.append(row("Replies to", s.senderEmail));
-          else if (stage === "review" && s.accountCopy) panel.append(row("Signed copy to", "Your YesDoc email"));
+        if (stage === "review") {
+          route.forEach(function (one) { panel.append(row(ordered ? "Step " + one.step + " · " + one.name : one.name, one.email)); });
+          if (s.cc.length) panel.append(row("Signed copy", s.cc.join(", ")));
+          if (s.senderEmail) panel.append(row("Replies to", s.senderEmail));
+          else if (s.accountCopy) panel.append(row("Signed copy to", "Your YesDoc email"));
+          panel.append(status);
+          actions.append(press("Back", "disclose-off", function () { stage = ""; ui.fold(); }), press(ordered ? "Send in order" : "Send to " + names(), "", function () { ask(true); }));
+          return true;
         }
         panel.append(status);
-        if (stage === "review") {
-          actions.append(press("Back", "disclose-off", function () { stage = ""; ui.fold(); }), press("Send to " + names(), "", function () { ask(true); }));
-          return true;
-        }
         if (stage === "sent") {
-          if (sent.stage && sent.stage !== "Signed" && sent.waiting && sent.waiting.length) status.textContent = "Waiting for " + sent.waiting.join(", ") + ".";
-          if (sent.mailed === false || sent.deliveryFailed) status.textContent = "The email didn’t go to everyone. Check the address, or give them the link yourself.";
-          actions.append(press("Where it stands", "disclose-off", function () { ask(false); }));
-          if (sent.page || sent.link) actions.append(press("Open the agreement", "", function () { openUrl(sent.page || sent.link); }));
+          if (unavailable) status.textContent = "Couldn’t refresh. Showing the last known status.";
+          else if (unconfirmed() && (!sent.stage || sent.stage === "Awaiting signature"))
+            status.textContent = "An invitation may not have arrived. Check delivery in YesDoc.";
+          else panel.hidden = true;
+          // Retain the original quote only while it still describes the
+          // invitation. A later signature or revision can change the amount.
+          if (!sent.stage || (sent.stage === "Awaiting signature" && sent.revision === 1 && !sent.frozen)) cardAmount(p, actions);
+          actions.append(press("Refresh", "disclose-off", function () { ask(false); }));
+          if (sent.page || sent.link) actions.append(press("Open the agreement", "receipt-action", function () { openUrl(sent.page || sent.link); }));
           return true;
         }
-        status.textContent = stage === "unsure" ? "Couldn’t confirm it went. Check before sending again."
-          : stage === "confirm" ? "Confirm your email in YesDoc for the first send."
-          : stage === "replaced" ? "This was replaced by a newer version in the chat."
-          : "Not sent. Something changed since this was drawn. Ask for the latest in the chat.";
-        if (stage === "unsure") actions.append(press("Check", "", function () { ask(false); }));
+        status.textContent = stage === "unsure" ? "Check whether this was sent before trying again."
+          : stage === "confirm" ? "Confirm your email in YesDoc to send."
+          : stage === "replaced" ? "Use the latest proposal in this chat."
+          : "This review is out of date. Ask for the latest proposal.";
+        if (stage === "unsure") actions.append(press("Open in YesDoc", "disclose-off", function () { openUrl(p.reviewUrl); }),
+          press("Check status", "", function () { ask(false); }));
         if (stage === "confirm") actions.append(press("Open YesDoc", "", function () { openUrl(p.reviewUrl); }));
         return true;
       },
@@ -271,14 +309,19 @@ export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
 
   var snapshot;
   function documentCard(p, meta) {
-    var key = JSON.stringify(p);
+    var key = contentKey(p);
     var given = meta && meta["yesdoc/send"];
-    var fresh = given && Array.isArray(given.to) && Array.isArray(given.cc) && given.pass && (!sending || sending.proposalId !== given.proposalId);
+    var fresh = given && p.reviewUrl && p.reviewUrl.endsWith("/" + given.proposalId) &&
+      Array.isArray(given.to) && Array.isArray(given.cc) && given.pass && (!sending || sending.proposalId !== given.proposalId);
     if (snapshot === key && !fresh && root.querySelector(".reader")) return;
     if (fresh) sending = given;
+    else if (snapshot !== key) sending = null;
+    root.removeAttribute("aria-busy");
     snapshot = key;
     var desk = null;
-    var caption = p.reviewUrl ? "For review · Not sent" : p.liveUrl ? "Draft · Not sent" : "Preview";
+    // This is the snapshot in the conversation. The live draft may already
+    // have advanced, so describe its contents without claiming delivery.
+    var caption = p.reviewUrl ? "For review" : p.liveUrl ? (p.omitted || (p.needs && p.needs.length) ? "Incomplete draft" : "Draft") : "Preview";
     var body = el("section", "sheet-body");
     body.id = "document-details";
     body.setAttribute("aria-label", "Document details");
@@ -302,7 +345,14 @@ export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
     if (sending && p.reviewUrl && p.reviewUrl.endsWith("/" + sending.proposalId)) desk = sendDesk(p, {
       paint: function () { paint(); size(); },
       fold: function () { expanded = noted; paint(); size(); },
-      lock: function (on) { actions.inert = on; root.setAttribute("aria-busy", String(on)); },
+      lock: function (on) {
+        actions.inert = on;
+        root.setAttribute("aria-busy", String(on));
+      },
+      progress: function (label, refreshing) {
+        var button = actions.querySelector(refreshing ? ".disclose-off" : "button:last-child");
+        if (button) return progressLabel(button, refreshing ? "Wait…" : label);
+      },
     });
     else addReview(p, actions);
     var idle = Array.from(actions.childNodes);
@@ -310,7 +360,7 @@ export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
     if (desk) {
       sendButton.type = "button";
       sendButton.id = "review";
-      sendButton.onclick = function () { desk.start(); openUp(false, function () { if (desk.stage() === "review") desk.back(); }); };
+      sendButton.onclick = desk.start;
       idle.push(sendButton);
     }
     // Keep any warnings and proposed changes visible on the first read.
@@ -321,8 +371,9 @@ export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
       actions.replaceChildren.apply(actions, idle);
       var stage = desk ? desk.stage() : "";
       if (stage === "review") expanded = true;
-      if (stage === "sent") expanded = false;
-      var next = letter(p, desk && desk.caption() || caption, !expanded);
+      if (stage && stage !== "review") expanded = false;
+      note.hidden = !!stage && stage !== "review";
+      var next = letter(p, desk && desk.caption() || caption, !expanded, null, desk && desk.summary());
       if (head) head.replaceWith(next);
       head = next;
       body.hidden = !expanded;
@@ -334,7 +385,6 @@ export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
       if (stage) {
         actions.replaceChildren();
         desk.paint(actions);
-        if (stage !== "sent") cardAmount(p, actions);
       } else if (desk) desk.paint(actions);
     }
     toggle.onclick = function () {
@@ -349,9 +399,7 @@ export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
     reader.append(head, note, body);
     if (desk) reader.append(desk.node);
     root.replaceChildren(reader, actions);
-    var kept = window.openai && window.openai.widgetState;
-    if (desk && kept && kept.sentProposal === sending.proposalId) desk.check();
-    else if (desk) desk.settle();
+    if (desk) checkOnMount(desk.check);
     size();
   }
 `;

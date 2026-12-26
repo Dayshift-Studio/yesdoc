@@ -6,6 +6,9 @@ export const REQUEST_STYLE = `
 .request-card .comparison span { color:var(--muted); font-size:13px; }
 .request-card .comparison b { display:block; font-size:17px; line-height:1.3; letter-spacing:-.025em; margin-top:4px; }
 .request-card .comparison div:last-child b { color:light-dark(#126349,#9be3b9); }
+.request-card .comparison.wording { grid-template-columns:minmax(0,1fr); }
+.request-card .comparison.wording > span { display:none; }
+.request-card .comparison.wording b { font-size:15px; font-weight:500; line-height:1.45; white-space:pre-wrap; letter-spacing:normal; }
 .request-card .body { padding:16px 0; white-space:pre-wrap; font-size:15px; line-height:1.45; }
 .request-card .soft { margin:0 0 12px; line-height:1.45; font-size:13px; }
 .request-card .go { margin:0; }
@@ -31,12 +34,11 @@ export const REQUEST_SCRIPT = String.raw`
   function showRequest(data) {
     var send = data.send;
     if (!send || !send.requestId || !send.link || !send.text) return unavailable();
-    if (reviewedRequest === send.requestId || (activeRequest && activeRequest.key === send.requestId)) return;
+    if (retiredLinks.has(publicLink(send.link)) || reviewedRequest === send.requestId || (activeRequest && activeRequest.key === send.requestId)) return;
     stopRequest();
+    stopReader();
     view = null;
-    signing = null;
-    pass = null;
-    var state = { key:send.requestId, stop:stop };
+    var state = { key:send.requestId, link:send.link, stop:stop };
     activeRequest = state;
     var timer, observer, visible = false, checks = 0, busy = false, done = false;
     var number, message = send.text;
@@ -53,6 +55,8 @@ export const REQUEST_SCRIPT = String.raw`
     root.replaceChildren(head);
     if (data.pair) {
       var compare = el("div","comparison");
+      if ([data.pair.before,data.pair.after].some(function (s) { return s.length > 40 || s.includes("\n"); }))
+        compare.classList.add("wording");
       function side(label, text) {
         var node = el("div");
         node.append(el("span","",label), el("b","",text));
@@ -104,11 +108,12 @@ export const REQUEST_SCRIPT = String.raw`
     function approve() {
       if (busy || number || activeRequest !== state) return;
       busy = true;
-      controls.replaceChildren();
-      status.textContent = "Sending to " + data.from + "…";
+      controls.querySelectorAll("button").forEach(function (b) { b.disabled = true; });
+      progressLabel(controls.querySelector("button:not(.plain)"),"Sending…");
       viaHost("ask_sender", Object.assign({}, send, {text:message})).then(function (result) {
         if (activeRequest !== state) return;
         var receipt = result && result.structuredContent;
+        if (withdrawn(receipt)) return;
         if (!receipt || !receipt.sent || !Number.isInteger(receipt.ask) || result.isError) {
           if (!result || !result.isError) throw Error();
           busy = false;
@@ -170,6 +175,7 @@ export const REQUEST_SCRIPT = String.raw`
         var result = await viaHost("read_agreement",{link:send.link});
         if (activeRequest !== state) return;
         var body = result.structuredContent;
+        if (withdrawn(body)) return;
         var latest = body.view;
         var ask = (body.yourPersonAsked || []).find(function (a) { return a.number === number; });
         if (result.isError || !latest.review || !ask || latest.review.revision < send.baseRevision) throw Error();
@@ -185,11 +191,12 @@ export const REQUEST_SCRIPT = String.raw`
         // A text reply can precede the actual revision. Keep the remaining
         // checks, without rebuilding unchanged controls under the reader.
         else if (auto && badge.textContent === "Answered") return;
-        badge.textContent = latest.closed ? "Signed" : updated ? "Revision " + latest.review.revision : "Answered";
-        feedback.replaceChildren(el("p","confirmed", latest.closed ? "Agreement signed" : updated ?
+        badge.textContent = latest.closedState || (latest.closed ? "Signed" : updated ? "Revision " + latest.review.revision : "Answered");
+        if (latest.closedState) feedback.replaceChildren();
+        else feedback.replaceChildren(el("p","confirmed", latest.closed ? "Agreement signed" : updated ?
           data.from + " updated the agreement." : "Reply from " + data.from));
         if (reply) feedback.append(el("p","reply",reply));
-        status.textContent = latest.closed ? "Your copy is ready." : updated ?
+        status.textContent = latest.closedState ? latest.closed : latest.closed ? "Your copy is ready." : updated ?
           (ask.answer === "waiting" ? "Your request is still open." : "Review the latest terms before signing.") : "The agreement is unchanged.";
         controls.replaceChildren();
         if (!done) button("Check for updates",function () { check(false); });

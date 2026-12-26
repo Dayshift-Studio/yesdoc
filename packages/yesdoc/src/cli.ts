@@ -11,7 +11,7 @@ const HELP = `yesdoc: agreements people answer and sign, as one link.
   yesdoc check <file>              Check a document. Lists what to fix, or says it is ready.
   yesdoc send <file>               Send it. To anyone but you, you confirm from your inbox first.
   yesdoc send <file> --to-me <email>
-                                   Send it to yourself to answer and sign, at once. The way to try it.
+                                   Send a one-signer draft to yourself immediately. Removes CCs.
   yesdoc status <statusUrl>        Where a send stands.
   yesdoc read <link or id>         A sent document as data: parts, status, history.
   yesdoc examples                  The example agreements.
@@ -25,19 +25,56 @@ const HELP = `yesdoc: agreements people answer and sign, as one link.
 
 Docs for agents: ${DEFAULT_BASE}/llms.txt`;
 
-export async function main(argv: string[], io = { out: (s: string) => console.log(s), err: (s: string) => console.error(s), stdin: () => readFileSync(0, "utf8") }): Promise<number> {
-  const flags = new Map<string, string | true>();
+// A misspelled safety flag must never fall through to a real send.
+function parseCommand(argv: string[]) {
   const args: string[] = [];
+  const flags = new Map<string, string | true>();
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
-    if (a === "--fictional" || a === "--json" || a === "-h" || a === "--help") flags.set(a, true);
-    else if (a === "--base" || a === "--to-me") flags.set(a, argv[++i] ?? "");
-    else args.push(a);
+    if (a === "-" || !a.startsWith("-")) args.push(a);
+    else if (a === "--fictional" || a === "--json") flags.set(a, true);
+    else {
+      const eq = a.indexOf("=");
+      const key = eq < 0 ? a : a.slice(0, eq);
+      if (key === "--dry-run") throw new Usage("Use yesdoc check <file> to validate a draft without sending.");
+      if (key !== "--base" && key !== "--to-me") throw new Usage("Unknown option. Run yesdoc --help to see the available options.");
+      if (flags.has(key)) throw new Usage(`Give ${key} only once.`);
+      const value = (eq < 0 ? argv[++i] : a.slice(eq + 1))?.trim();
+      if (!value || value.startsWith("-")) throw new Usage(`${key} needs a value.`);
+      flags.set(key, value);
+    }
   }
-  const json = flags.has("--json");
-  const base = String(flags.get("--base") || process.env.YESDOC_URL || DEFAULT_BASE);
-  const client = createClient({ base });
   const [command, first, second] = args;
+  if (flags.has("--fictional") && command !== "try") throw new Usage("--fictional only applies to yesdoc try.");
+  const me = flags.get("--to-me");
+  if (me !== undefined) {
+    if (command !== "send") throw new Usage("--to-me only applies to yesdoc send.");
+    if (typeof me !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(me)) throw new Usage("--to-me needs your email address.");
+  }
+  const limit = command === "example" ? 2 : ["help", "examples", "schema"].includes(command ?? "") ? 0 : 1;
+  if (args.length > limit + 1) throw new Usage("Too many arguments. Run yesdoc --help to check the command.");
+  const base = String(flags.get("--base") ?? process.env.YESDOC_URL ?? DEFAULT_BASE).trim();
+  let url: URL;
+  try { url = new URL(base); } catch { throw new Usage("Give a valid YesDoc install URL."); }
+  if (!/^https?:\/\//i.test(base) || url.username || url.password || /[?#]/.test(base))
+    throw new Usage("Use an HTTP or HTTPS install URL without credentials, query or fragment.");
+  return { command, first, second, me, base, json: flags.has("--json"), fictional: flags.has("--fictional") };
+}
+
+export async function main(argv: string[], io = { out: (s: string) => console.log(s), err: (s: string) => console.error(s), stdin: () => readFileSync(0, "utf8") }): Promise<number> {
+  if (argv.includes("-h") || argv.includes("--help")) {
+    io.out(HELP);
+    return 0;
+  }
+  let parsed: ReturnType<typeof parseCommand>;
+  try {
+    parsed = parseCommand(argv);
+  } catch (problem) {
+    if (!(problem instanceof Usage)) throw problem;
+    io.err(problem.message);
+    return 2;
+  }
+  const { command, first, second, me, base, json, fictional } = parsed;
 
   const readDraft = (file: string | undefined): Draft => {
     if (!file) throw new Usage("Give the document's file, or - for standard input.");
@@ -56,6 +93,7 @@ export async function main(argv: string[], io = { out: (s: string) => console.lo
   };
 
   try {
+    const client = createClient({ base });
     switch (command) {
       case undefined:
       case "help":
@@ -71,11 +109,7 @@ export async function main(argv: string[], io = { out: (s: string) => console.lo
 
       case "send": {
         let draft = readDraft(first);
-        const me = flags.get("--to-me");
-        if (me !== undefined) {
-          if (typeof me !== "string" || !me.includes("@")) throw new Usage("--to-me needs your email address.");
-          draft = toSelf(draft, me);
-        }
+        if (me) draft = toSelf(draft, me);
         const result = await client.send(draft);
         if (result.status === "problems") return showProblems(result.problems);
         if (json) {
@@ -121,14 +155,14 @@ export async function main(argv: string[], io = { out: (s: string) => console.lo
         if (!first) throw new Usage("Give the example's slug. yesdoc examples lists them.");
         const doc = JSON.stringify(await client.example(first), null, 2);
         if (second) {
-          writeFileSync(second, doc + "\n");
+          saveNew(second, doc + "\n");
           io.out(`Saved ${second}. Change it, then: yesdoc check ${second}`);
         } else io.out(doc);
         return 0;
       }
 
       case "try": {
-        if (!flags.has("--fictional")) throw new Usage(`A prefilled URL includes the entire draft. Use --fictional for made-up examples only, or open ${base}/try and paste the draft there.`);
+        if (!fictional) throw new Usage(`A prefilled URL includes the entire draft. Use --fictional for made-up examples only, or open ${base}/try and paste the draft there.`);
         io.out(client.tryLink(readDraft(first), { fictional: true }));
         return 0;
       }
@@ -136,9 +170,8 @@ export async function main(argv: string[], io = { out: (s: string) => console.lo
       case "skill": {
         const dir = first ?? join(".claude", "skills", "yesdoc");
         const target = join(dir, "SKILL.md");
-        if (existsSync(target)) throw new Usage(`${target} is already there. Remove it first to replace it.`);
         mkdirSync(dirname(target), { recursive: true });
-        writeFileSync(target, skillText());
+        saveNew(target, skillText());
         io.out(`Saved ${target}.`);
         return 0;
       }
@@ -158,6 +191,16 @@ export async function main(argv: string[], io = { out: (s: string) => console.lo
 }
 
 class Usage extends Error {}
+
+// Creation must be exclusive even if another process writes to the same path.
+function saveNew(target: string, content: string) {
+  try {
+    writeFileSync(target, content, { flag: "wx" });
+  } catch (problem) {
+    if ((problem as NodeJS.ErrnoException).code === "EEXIST") throw new Usage(`${target} is already there. Choose a new file or directory.`);
+    throw problem;
+  }
+}
 
 /** The Agent Skill: beside the built command, or in the repo's skills folder. */
 function skillText(): string {

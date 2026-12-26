@@ -76,7 +76,7 @@ test("only the sender sees per-recipient results for a completed version", async
   const cc = mailer.sent[1]!;
   assert.match(cc.text, /for your records/i);
   assert.match(cc.html!, /No signature or payment is requested/);
-  assert.doesNotMatch(cc.text + cc.html, /You agreed to|What happens next|Next: Deposit/i);
+  assert.doesNotMatch(cc.text + cc.html, /You agreed to|What happens next|Next: Deposit|Next · Deposit|Schedule:/i);
   assert.ok(cc.text.includes("/d/" + docId) && cc.attachments?.length === 1);
   const page = await sender();
   assert.match(page, /Signed copies/);

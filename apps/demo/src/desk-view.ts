@@ -43,7 +43,7 @@ export type DeskRow = {
   /** The label at the end of a row that needs the person. */
   verb?: string;
   /** Signers who can be emailed again now. */
-  remind?: { documentId: string; rev: number; who: string };
+  remind?: { documentId: string; rev: number; signerIds: string[]; who: string };
 };
 
 export type DeskCard =
@@ -95,7 +95,7 @@ html.beside #root.document { border-radius: 0; box-shadow: none; min-height: 100
 .desk-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; padding: 15px 20px 11px; }
 .desk-head h1 { font-size: 19px; line-height: 1.2; letter-spacing: -.035em; font-weight: 680; }
 .desk-head p { color: var(--muted); font-size: 13px; }
-.desk-tabs { display: flex; gap: 4px; padding: 0 16px 10px; }
+.desk-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 16px 10px; }
 .desk-tabs button { min-height: 32px; padding: 4px 11px; border-radius: 99px; font-size: 13px; font-weight: 550; color: var(--muted); }
 .desk-tabs button[aria-pressed=true] { background: var(--color-background-tertiary); color: var(--text); }
 .desk-tabs .n { font-variant-numeric: tabular-nums; font-weight: 450; margin-left: 3px; }
@@ -121,7 +121,7 @@ li.needs .leaf span { background: #ffe360; color: #1b1a12; }
 .sheet-ink { stroke: light-dark(#2433a0, #a9b3f5); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; fill: none; }
 .sheet-tab { fill: #ffde46; }
 .off svg { opacity: .55; }
-.nudge { flex: none; align-self: center; margin-right: 14px; min-height: 36px; padding: 6px 12px; border-radius: 99px; font-size: 13px; font-weight: 580; box-shadow: inset 0 0 0 1px var(--rule); }
+.nudge { flex: none; max-width: 46%; overflow-wrap: anywhere; align-self: center; margin-right: 14px; min-height: 36px; padding: 6px 12px; border-radius: 99px; font-size: 13px; font-weight: 580; box-shadow: inset 0 0 0 1px var(--rule); }
 .nudge:hover { background: var(--color-background-tertiary); }
 .nudge.sure { background: #ffe360; color: #1b1a12; box-shadow: none; }
 .nudge:disabled { box-shadow: none; background: none; color: var(--muted); cursor: default; padding-inline: 4px; }
@@ -234,8 +234,8 @@ const SCRIPT = String.raw`
     return node;
   }
 
-  var card = null, tab = "", all = false, busy = false, note = "", reminded = {};
-  function matches(row) { return !tab || row.tone === tab || (tab === "wait" && row.tone === "off"); }
+  var card = null, delivered = "", tab = "", all = false, busy = false, note = "", reminded = {};
+  function matches(row) { return !tab || row.tone === tab; }
   function go(row) {
     if (busy) return;
     if (!row.say) return openUrl(row.url);
@@ -251,16 +251,24 @@ const SCRIPT = String.raw`
   function nudge(row) {
     var r = row.remind, key = r.documentId + ":" + r.rev, was = reminded[key];
     var b = press("nudge" + (was === "sure" ? " sure" : ""), was === "sure" ? "Email " + r.who + "?" : was || "Remind", function () {
+      if (was === "Refresh list") return refresh();
       if (reminded[key] !== "sure") { reminded[key] = "sure"; return paint(key); }
-      reminded[key] = "Sending…";
+      var attempts = reminded;
+      attempts[key] = "Sending…";
       paint();
-      request("tools/call", { name: "send_reminder", arguments: { documentId: r.documentId, revision: r.rev, confirmed: true } }).then(function (reply) {
+      request("tools/call", { name: "send_reminder", arguments: { documentId: r.documentId, revision: r.rev, signerIds: r.signerIds, confirmed: true } }).then(function (reply) {
         var out = reply && !reply.error && reply.result, data = out && out.structuredContent;
-        reminded[key] = data && !out.isError && data.reminded ? "Reminded" : data && data.code === "too_soon" ? "Emailed today" : "Not sent";
-      }, function () { reminded[key] = "Check later"; }).then(function () { paint(); });
+        // A reservation isn't a delivery receipt. Only claim success when
+        // the server actually confirms it, including after a lost reply.
+        if (attempts === reminded && data && data.code === "changed") note = "Signers changed. Nothing sent.";
+        attempts[key] = data && !out.isError && data.reminded === true ? "Reminded"
+          : data && data.code === "changed" ? "Refresh list"
+          : data && data.code === "too_soon" ? "Recent attempt"
+          : data && out.isError && data.reminded === false ? "Not sent" : "Unconfirmed";
+      }, function () { attempts[key] = "Unconfirmed"; }).then(function () { if (attempts === reminded) paint(); });
     });
     b.dataset.key = key;
-    b.disabled = Boolean(was && was !== "sure");
+    b.disabled = Boolean(was && was !== "sure" && was !== "Refresh list");
     if (!was) b.setAttribute("aria-label", "Remind " + r.who + " about " + row.title);
     return b;
   }
@@ -286,16 +294,22 @@ const SCRIPT = String.raw`
   function refresh() {
     if (busy || !card.again) return;
     busy = true;
+    var source = card;
     note = "Checking…";
     paint();
     request("tools/call", { name: card.again.tool, arguments: card.again.args }).then(function (reply) {
+      if (card !== source) return;
       var out = reply && !reply.error && reply.result;
       var next = out && !out.isError && cardOf(out._meta);
       busy = false;
-      note = next ? "" : "Couldn’t refresh. Ask in the chat.";
-      if (next) { card = next; reminded = {}; }
-      paint();
-    }, function () { busy = false; note = "Couldn’t refresh. Ask in the chat."; paint(); });
+      if (next && next.kind === "list" && contentKey(next.again) === contentKey(source.again)) {
+        note = ""; card = next; reminded = {};
+      } else note = "Couldn’t refresh. Last view shown.";
+      paint("refresh");
+    }, function () {
+      if (card !== source) return;
+      busy = false; note = "Couldn’t refresh. Last view shown."; paint("refresh");
+    });
   }
   function drawList() {
     var rows = card.rows, count = { needs: 0, wait: 0, done: 0, off: 0 };
@@ -304,8 +318,7 @@ const SCRIPT = String.raw`
     head.appendChild(el("h1", "", card.title));
     var parts = [];
     if (card.sub) parts.push(card.sub);
-    else if (count.needs) parts.push(count.needs + (count.needs === 1 ? " needs you" : " need you"));
-    if (card.tabs && !count.needs && rows.length) parts.push("Nothing needs you");
+    else if (count.needs) parts.push(count.needs + " to review");
     if (parts.length) head.appendChild(el("p", "", parts.join(" · ")));
     root.appendChild(head);
     if (!rows.length) {
@@ -313,13 +326,15 @@ const SCRIPT = String.raw`
       none.appendChild(el("p", "", card.empty.line));
       if (card.empty.say) none.appendChild(press("", card.empty.verb, function () { go(card.empty); }));
       root.appendChild(none);
-      return;
+      if (!card.again) return;
     }
+    // A refresh can remove the active category or all of the tabs.
+    if (!card.tabs || rows.length <= INLINE || !count[tab]) tab = "";
     if (card.tabs && rows.length > INLINE) {
       var tabs = el("div", "desk-tabs");
       tabs.setAttribute("role", "group");
       tabs.setAttribute("aria-label", "Show");
-      [["", "All", rows.length], ["needs", "Needs you", count.needs], ["wait", "Waiting", count.wait + count.off], ["done", "Signed", count.done]].forEach(function (one) {
+      [["", "All", rows.length], ["needs", "Needs you", count.needs], ["wait", "Waiting", count.wait], ["done", "Signed", count.done], ["off", "Closed", count.off]].forEach(function (one) {
         if (one[0] && !one[2]) return;
         var b = press("", one[1], function () { tab = one[0]; paint(); });
         b.appendChild(el("span", "n", one[2]));
@@ -331,7 +346,7 @@ const SCRIPT = String.raw`
     var mine = rows.filter(matches), open = all || beside() || mine.length <= INLINE + 1;
     var list = el("ul", "desk-rows");
     (open ? mine : mine.slice(0, INLINE)).forEach(function (row) { list.appendChild(drawRow(row)); });
-    root.appendChild(list);
+    if (mine.length) root.appendChild(list);
     var foot = el("div", "desk-foot");
     var left = el("span");
     left.setAttribute("role", "status");
@@ -347,7 +362,11 @@ const SCRIPT = String.raw`
       if (!roomy()) { all = true; return paint(); }
       widen().then(function (wide) { if (!wide) all = true; paint(); });
     }));
-    else if (card.again) foot.appendChild(press("", "Refresh", refresh));
+    else if (card.again) {
+      var check = press("", "Refresh", refresh);
+      check.dataset.key = "refresh";
+      foot.appendChild(check);
+    }
     if (left.textContent || foot.children.length > 1) root.appendChild(foot);
   }
   function drawDone() {
@@ -402,8 +421,12 @@ const SCRIPT = String.raw`
     root.removeAttribute("aria-busy");
     if (next) {
       // Hosts deliver the same result again on layout changes. Keep the tab and the press in progress.
-      if (card && JSON.stringify(card) === JSON.stringify(next)) return;
+      var key = contentKey(next);
+      if (key === delivered || (card && contentKey(card) === key)) return;
+      // A replay of the initial result must not undo an in-card refresh.
+      delivered = key;
       card = next;
+      busy = all = false;
       tab = ""; note = ""; reminded = {};
       return paint();
     }
@@ -413,7 +436,12 @@ const SCRIPT = String.raw`
     size();
   }
   var last = "", ready = false, nativeHeight = 0;
+  // Give an immediate result one turn to replace the skeleton. A slow
+  // host still gets a height even when animation frames are suspended.
+  var loading = true;
+  setTimeout(function () { loading = false; if (!card) size(); }, 180);
   function size() {
+    if (loading && root.hasAttribute("aria-busy")) return;
     var width = Math.ceil(document.documentElement.getBoundingClientRect().width);
     var height = Math.ceil(document.body.getBoundingClientRect().height);
     if (!ready) {
@@ -469,7 +497,7 @@ export const DESK_HTML = `<!doctype html>
 <style>${CARD_STYLE}${STYLE}${HOST_STYLE}</style>
 </head>
 <body>
-<div id="root" class="document" aria-busy="true"><div class="ghost"></div><div class="ghost"></div><div class="ghost"></div></div>
+<main id="root" class="document" aria-busy="true"><div class="ghost"></div><div class="ghost"></div><div class="ghost"></div></main>
 ${CARD_ART}
 <script>${SCRIPT.replace(/<\/script/gi, "<\\/script")}</script>
 </body>

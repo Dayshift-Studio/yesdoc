@@ -14,7 +14,7 @@ import { memoryDocIndex } from "../src/docs.ts";
 import { memoryProposals } from "../src/proposals.ts";
 
 // The cards for sending, listing and reminding, from the tool call to the press.
-async function setup(t: TestContext) {
+async function setup(t: TestContext, mcpSigning?: "page") {
   const dir = mkdtempSync(join(tmpdir(), "yesdoc-cards-"));
   const store = new SqliteStore(":memory:");
   const server = createServer();
@@ -28,7 +28,7 @@ async function setup(t: TestContext) {
   const from = "Office <office@example.test>";
   const service = new SigningService({ store, now, sealKey: fileSealKey({ dir }), sender: mailCodeSender(mailer, { from }) });
   const connectorKey = "a-secret-just-for-this-local-test";
-  server.on("request", createApp({ service, store, demo: false, docs: memoryDocIndex(), businessKey: "a-local-business-key", connectorKey, publicUrl, now, links: { mailer, from }, proposals: memoryProposals() }));
+  server.on("request", createApp({ service, store, mcpSigning, demo: false, docs: memoryDocIndex(), businessKey: "a-local-business-key", connectorKey, publicUrl, now, links: { mailer, from }, proposals: memoryProposals() }));
   let id = 0;
   const rpc = async (method: string, params: object = {}) => {
     const response = await fetch(publicUrl + "/mcp", {
@@ -87,14 +87,33 @@ async function draw(t: TestContext, { rpc, call }: Awaited<ReturnType<typeof set
   await page.evaluate(({ html, result }: any) => {
     const w = window as any, frame = document.querySelector("iframe")!;
     const post = (data: object) => frame.contentWindow!.postMessage({ jsonrpc: "2.0", ...data }, "*");
+    w.heights = [];
+    // A posted message is async. Resolve only after the card has consumed it.
+    const deliver = (message: any) => new Promise<void>(resolve => {
+      const received = ({ data }: MessageEvent) => {
+        if (data.id !== message.id || data.method !== message.method) return;
+        frame.contentWindow!.removeEventListener("message", received);
+        resolve();
+      };
+      frame.contentWindow!.addEventListener("message", received);
+      post(message);
+    });
+    w.deliver = (data = result) => deliver({ method: "ui/notifications/tool-result", params: data });
+    // A host can round-trip through another JSON encoder when restoring a chat.
+    w.replay = () => w.deliver(JSON.parse(JSON.stringify(result, (_key, value) =>
+      value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).reverse()) : value)));
     window.addEventListener("message", async ({ data: m }) => {
       if (m.method === "ui/initialize") post({ id: m.id, result: { hostContext: { displayMode: "inline", availableDisplayModes: ["inline", "fullscreen"] }, hostCapabilities: { message: { text: {} }, updateModelContext: { text: {} } } } });
-      else if (m.method === "ui/notifications/initialized") post({ method: "ui/notifications/tool-result", params: result });
-      else if (m.method === "tools/call") post({ id: m.id, result: await w.tool(m.params.name, m.params.arguments) });
+      else if (m.method === "ui/notifications/initialized") w.deliver();
+      else if (m.method === "ui/notifications/size-changed") w.heights.push(m.params.height);
+      else if (m.method === "tools/call") {
+        await deliver({ id: m.id, result: await w.tool(m.params.name, m.params.arguments) });
+        w.lastReply = m.params.name;
+      }
       else if (m.method === "ui/request-display-mode") {
         w.mode = m.params.mode;
         post({ id: m.id, result: { mode: m.params.mode } });
-      } else if (m.id) { await w.said(m.method, m.params); post({ id: m.id, result: {} }); }
+      } else if (m.id) { await w.said(m.method, m.params); w.lastAction = m.method; post({ id: m.id, result: {} }); }
     });
     frame.srcdoc = html;
   }, { html, result });
@@ -127,6 +146,8 @@ test("a person sends an agreement from the card, and pressing again never sends 
   if (!card) return;
   await card.button("Review and send").click();
   await card.app.getByText("sam@example.test").waitFor();
+  await card.page.evaluate(() => (window as any).replay());
+  assert.equal(await card.button("Send to Sam Okafor").isVisible(), true);
   assert.equal(kit.mailer.sent.length, 0);
   // The answer is lost after the email went: the card checks instead of sending again.
   card.host.override = async (name, args) => {
@@ -138,22 +159,45 @@ test("a person sends an agreement from the card, and pressing again never sends 
   await card.button("Check").click();
   await card.button("Open the agreement").waitFor();
   await card.app.getByText("Sent", { exact: true }).waitFor();
-  assert.deepEqual(card.calls, ["card_send_form", "card_form_status"]);
+  assert.deepEqual(card.calls, ["card_form_status", "card_form_status", "card_send_form", "card_form_status"]);
   assert.equal(kit.mailer.sent.length, 1);
 });
 
-test("a card drawn again in an old chat says what became of its proposal", async t => {
+test("an open proposal checks again before review and a failed refresh can’t turn a receipt back into a send", async t => {
   const kit = await setup(t);
-  kit.later(-1);
   const old = await kit.propose("Wedding day coverage");
-  const { proposalId } = old.structuredContent;
-  assert.ok(!(await kit.call("send_document", { proposalId, to: ["sam@example.test"], totalCents: 420000 })).isError);
   const card = await draw(t, kit, "propose_document", old);
   if (!card) return;
+  await card.button("Review and send").waitFor();
+  const { proposalId } = old.structuredContent;
+  assert.ok(!(await kit.call("send_document", { proposalId, to: ["sam@example.test"], totalCents: 420000 })).isError);
+  await card.button("Review and send").click();
   await card.app.getByText("Sent", { exact: true }).waitFor();
-  assert.equal(await card.button("Review and send").count(), 0);
-  assert.deepEqual(card.calls, ["card_form_status"]);
+  card.host.override = () => ({ isError: true });
+  await card.button("Refresh").click();
+  await card.app.getByText(/last known status/).waitFor();
+  assert.equal(await card.button(/Review and send|Send to/).count(), 0);
+  assert.deepEqual(card.calls, ["card_form_status", "card_form_status", "card_form_status"]);
   assert.equal(kit.mailer.sent.length, 1);
+});
+
+test("a delayed or mismatched status never approves a proposal and retry only reads", async t => {
+  const kit = await setup(t);
+  const proposal = await kit.propose("Wedding day coverage");
+  const card = await draw(t, kit, "propose_document", proposal);
+  if (!card) return;
+  await card.button("Review and send").waitFor();
+  card.host.override = () => ({ structuredContent: { proposalId: "different", sent: false, status: "waiting" } });
+  await card.button("Review and send").click();
+  await card.button("Check status").waitFor();
+  assert.equal(await card.button("Send to Sam Okafor").count(), 0);
+  assert.doesNotMatch(await card.app.locator("body").innerText(), /Not sent/);
+  delete card.host.override;
+  await card.button("Check status").click();
+  await card.button("Review and send").waitFor();
+  assert.equal(await card.button("Send to Sam Okafor").count(), 0);
+  assert.equal(kit.mailer.sent.length, 0);
+  assert.deepEqual(card.calls, ["card_form_status", "card_form_status", "card_form_status"]);
 });
 
 test("a reminder goes only to a waiting signer, on a yes, for the version read, once a day", async t => {
@@ -196,6 +240,431 @@ test("the list shows what is out, reminds on the second press and picks one up i
   await rows.nth(6).locator(".desk-row").click();
   for (let i = 0; i < 40 && card.said.length < 2; i++) await card.page.waitForTimeout(50);
   assert.deepEqual(card.said.map(([method]) => method), ["ui/update-model-context", "ui/message"]);
+});
+
+test("the send confirmation and receipt follow signing order, including ties, defaults and copy-only recipients", async t => {
+  const kit = await setup(t, "page");
+  const signers = [
+    { id: "last", name: "Director", email: "office@example.test", order: 7 },
+    { id: "one", name: "Photographer", email: "photo@example.test" },
+    { id: "two", name: "Producer", email: "producer@example.test", order: 1 },
+  ];
+  const proposed = await kit.call("propose_document", { document: {
+    yesdoc: 1, title: "Photo session", from: { name: "Example Studio" }, to: { name: "Example Client" },
+    signers, cc: [{ email: "records@example.test" }], date: "2026-12-13", currency: "CAD",
+    parts: [{ kind: "lines", id: "work", items: [{ id: "day", text: "Portraits", qty: 1, unitCents: 9000 }] }],
+  } });
+  assert.ok(!proposed.isError, proposed.content[0].text);
+  const card = await draw(t, kit, "propose_document", proposed);
+  if (!card) return;
+  await card.button("Review and send").click();
+  await card.app.getByText("records@example.test").waitFor();
+  const panel = await card.app.locator(".send-panel").innerText();
+  assert.match(panel, /Step 1 · Photographer[\s\S]*Step 1 · Producer[\s\S]*Step 2 · Director[\s\S]*Signed copy[\s\S]*records@example\.test/);
+  assert.match(proposed.content[0].text, /photo@example\.test.*producer@example\.test.*then.*office@example\.test/);
+  assert.equal(kit.mailer.sent.length, 0);
+  await card.button("Send in order").click();
+  await card.button("Open the agreement").waitFor();
+  assert.match(await card.app.locator(".letter").innerText(), /Waiting for Photographer, Producer/);
+  assert.deepEqual(kit.mailer.sent.map(m => m.to).sort(), ["photo@example.test", "producer@example.test"]);
+  await card.button("Refresh").click();
+  await card.app.getByText("Waiting for Photographer, Producer", { exact: true }).waitFor();
+  assert.equal(kit.mailer.sent.length, 2);
+});
+
+test("an old proposal shows the current signing turn and drops its starting amount once choices are frozen", async t => {
+  const kit = await setup(t);
+  const signers = [
+    { id: "one", name: "First signer", email: "first@example.test", order: 1 },
+    { id: "two", name: "Second signer", email: "second@example.test", order: 2 },
+  ];
+  const old = await kit.call("propose_document", { document: {
+    yesdoc: 1, title: "Hourly rental", from: { name: "Example Studio" }, to: { name: "Example Client" }, signers,
+    date: "2026-12-13", currency: "CAD", parts: [{ kind: "lines", id: "work", items: [
+      { id: "hours", text: "Studio", qty: 1, qtyRange: { min: 1, max: 2 }, unitCents: 9000 },
+    ] }],
+  } });
+  const sent = await kit.call("send_document", { proposalId: old.structuredContent.proposalId, to: signers.map(s => s.email), totalCents: 9000 });
+  assert.ok(!sent.isError, sent.content[0].text);
+  const id = sent.structuredContent.documentId;
+  const card = await draw(t, kit, "propose_document", old);
+  if (!card) return;
+  await card.app.getByText("Waiting for First signer", { exact: true }).waitFor();
+  assert.match(await card.app.locator(".card-amount").innerText(), /90\.00/);
+  const { n } = await kit.service.freeze(id, 1, { qty: { hours: 2 } });
+  await card.button("Refresh").click();
+  await card.app.locator(".card-amount").waitFor({ state: "detached" });
+  const { challengeId } = await kit.service.requestCode(id, n, "one");
+  const code = /\b\d{6}\b/.exec(kit.mailer.sent.at(-1)!.text)![0]!;
+  await kit.service.sign(id, { challengeId, code, typedName: "First signer", mark: [[[10, 10], [200, 120]]], agree: true });
+  await card.button("Refresh").click();
+  await card.app.getByText("Waiting for Second signer", { exact: true }).waitFor();
+  assert.match(await card.app.locator(".letter").innerText(), /1 of 2 signed/);
+  assert.equal(await card.app.locator(".card-amount").count(), 0);
+});
+
+test("after a first signature, a hosted review and its assistant keep the agreed price through changes and old results", async t => {
+  const kit = await setup(t, "page");
+  const signers = [
+    { id: "one", name: "First signer", email: "first@example.test", order: 1 },
+    { id: "two", name: "Second signer", email: "second@example.test", order: 2 },
+  ];
+  const proposal = await kit.call("propose_document", { document: {
+    yesdoc: 1, title: "Studio rental", from: { name: "Example Studio" }, to: { name: "Group" }, signers,
+    date: "2026-12-13", currency: "CAD", parts: [{ kind: "lines", id: "work", items: [
+      { id: "hours", text: "Studio", qty: 1, qtyRange: { min: 1, max: 3 }, unitCents: 9000 },
+      { id: "kit", text: "Lighting", kind: "optional", qty: 1, unitCents: 2000 },
+    ] }],
+  } });
+  const sent = await kit.call("send_document", { proposalId: proposal.structuredContent.proposalId, to: signers.map(s => s.email), totalCents: 9000 });
+  assert.ok(!sent.isError, sent.content[0].text);
+  const id = sent.structuredContent.documentId;
+  const link = "/d/" + id;
+  const old = await kit.call("read_agreement", { link });
+  const card = await draw(t, kit, "read_agreement", old);
+  if (!card) return;
+  await card.app.getByRole("spinbutton").fill("8");
+  assert.equal(await card.button("Continue to sign").isDisabled(), true);
+  const { n } = await kit.service.freeze(id, 1, { qty: { hours: 2 }, on: { kit: true } });
+  const { challengeId } = await kit.service.requestCode(id, n, "one");
+  const code = /\b\d{6}\b/.exec(kit.mailer.sent.at(-1)!.text)![0]!;
+  await kit.service.sign(id, { challengeId, code, typedName: "First signer", mark: [[[10, 10], [200, 120]]], agree: true });
+  const locked = await kit.call("read_agreement", { link });
+  const { agreement, view } = locked.structuredContent;
+  assert.equal(view.sign, undefined);
+  assert.equal(new URL(view.signUrl).search, "");
+  assert.equal(agreement.signingProgress.totalCents, 20000);
+  assert.equal(agreement.asItStarts.totalCents, 9000);
+  assert.match(locked.content[0].text, /"totalCents": 20000/);
+  assert.doesNotMatch(locked.content[0].text, /first@example.test|second@example.test/);
+  for (const perspective of ["reader", "sender"]) {
+    const attempted = await kit.call("try_answers", { link, perspective, answers: { qty: { hours: 3 }, on: { kit: false } } });
+    assert.match(attempted.content[0].text, /fixed.*\$200.00/);
+    assert.doesNotMatch(attempted.content[0].text, /With these answers/);
+    if (perspective === "reader") assert.match(attempted.structuredContent.spoken.say, /fixed.*\$200.00/);
+  }
+  await card.page.evaluate((v: unknown) => (window as any).deliver(v), locked);
+  await card.app.getByText("1 of 2 signed", { exact: true }).waitFor();
+  // The host can replay the pre-signature result when the frame resizes.
+  await card.page.evaluate(() => (window as any).deliver());
+  await card.button("Continue to sign").click();
+  await card.page.waitForFunction(() => (window as any).lastAction === "ui/open-link");
+  assert.equal(card.said.find(([m]) => m === "ui/open-link")[1].url, view.signUrl);
+  assert.equal(await card.app.locator("input").count(), 0);
+  assert.match(await card.app.locator("body").innerText(), /2 × \$90\.00[\s\S]*Lighting[\s\S]*\$200\.00/);
+  assert.ok(await card.button("Suggest a change").isEnabled());
+  assert.deepEqual(card.calls, []);
+  const second = await kit.service.requestCode(id, n, "two");
+  const nextCode = /\b\d{6}\b/.exec(kit.mailer.sent.at(-1)!.text)![0]!;
+  await kit.service.sign(id, { challengeId: second.challengeId, code: nextCode, typedName: "Second signer", mark: [[[12, 20], [100, 90]]], agree: true });
+  const completed = await kit.call("read_agreement", { link });
+  assert.equal(completed.structuredContent.agreement.signed.totalCents, 20000);
+  assert.equal(completed.structuredContent.agreement.signingProgress, undefined);
+  await card.page.evaluate((v: unknown) => (window as any).deliver(v), completed);
+  await card.app.getByText("Signed", { exact: true }).first().waitFor();
+  await card.page.evaluate((v: unknown) => (window as any).deliver(v), locked);
+  await card.button("Download signed PDF").waitFor();
+  assert.equal(await card.button("Continue to sign").count(), 0);
+});
+
+test("refreshing a changed reminder in chat asks again before emailing the next signer", async t => {
+  const kit = await setup(t);
+  const signers = [
+    { id: "one", name: "First signer", email: "first@example.test", order: 1 },
+    { id: "two", name: "Second signer", email: "second@example.test", order: 2 },
+  ];
+  const proposed = await kit.call("propose_document", { document: {
+    yesdoc: 1, title: "Two signatures", from: { name: "Example Studio" }, to: { name: "Example Client" }, signers,
+    date: "2026-12-13", currency: "CAD", parts: [{ kind: "text", id: "work", text: "A one-day session." }],
+  } });
+  const sent = await kit.call("send_document", { proposalId: proposed.structuredContent.proposalId, to: signers.map(s => s.email), totalCents: 0 });
+  assert.ok(!sent.isError, sent.content[0].text);
+  const id = sent.structuredContent.documentId;
+  kit.later(25);
+  const card = await draw(t, kit, "list_documents", await kit.call("list_documents"));
+  if (!card) return;
+  await card.button("Remind First signer about Two signatures").click();
+  const { n } = await kit.service.freeze(id, 1);
+  const { challengeId } = await kit.service.requestCode(id, n, "one");
+  const code = /\b\d{6}\b/.exec(kit.mailer.sent.at(-1)!.text)![0]!;
+  await kit.service.sign(id, { challengeId, code, typedName: "First signer", mark: [[[10, 10], [200, 120]]], agree: true });
+  kit.later(25);
+  const count = kit.mailer.sent.length;
+  await card.button("Email First signer?").click();
+  await card.app.getByText("Signers changed. Nothing sent.").waitFor();
+  await card.button("Refresh list").click();
+  await card.button("Remind Second signer about Two signatures").click();
+  assert.equal(kit.mailer.sent.length, count);
+  await card.button("Email Second signer?").click();
+  await card.button("Reminded").waitFor();
+  assert.deepEqual(kit.mailer.sent.slice(count).map(m => m.to), [signers[1]!.email]);
+  assert.deepEqual(card.calls, ["send_reminder", "list_documents", "send_reminder"]);
+});
+
+test("a hosted agreement reports its first complete layout, including the signing handoff", async t => {
+  const kit = await setup(t, "page");
+  const { documentId } = (await kit.send("Photography")).structuredContent;
+  const data = await kit.call("read_agreement", { link: "/d/" + documentId });
+  const c = await draw(t, kit, "read_agreement", data);
+  if (!c) return;
+  await c.button("Continue to sign").waitFor();
+  await c.page.waitForFunction(() => (window as any).heights.length > 0);
+  const full = await c.app.locator("body").evaluate((el: HTMLElement) => Math.ceil(el.getBoundingClientRect().height));
+  assert.deepEqual(await c.page.evaluate(() => (window as any).heights), [full]);
+});
+
+async function reviewWithChoice(t: TestContext, expiresAt?: string) {
+  const kit = await setup(t, "page");
+  const proposal = await kit.call("propose_document", { document: {
+    yesdoc: 1, title: "Original shoot", expiresAt, date: "2026-12-13", from: { name: "Studio" }, to: { name: "Sam" }, currency: "CAD",
+    signers: [{ id: "sam", name: "Sam", email: "sam@example.test" }],
+    parts: [{ kind: "lines", id: "work", items: [
+      { id: "day", text: "Photography", qty: 1, unitCents: 420000 },
+      { id: "album", text: "Album", qty: 1, unitCents: 75000, kind: "optional" },
+    ] }],
+  } });
+  const sent = await kit.call("send_document", { proposalId: proposal.structuredContent.proposalId, to: ["sam@example.test"], totalCents: 420000 });
+  const data = await kit.call("read_agreement", { link: "/d/" + sent.structuredContent.documentId });
+  const card = await draw(t, kit, "read_agreement", data);
+  if (!card) return;
+  await card.page.route("**/mcp/reader", (route: any) => route.abort());
+  const album = card.app.locator('input[name="on.album"]');
+  await album.waitFor();
+  return { ...card, kit, album, data, id: sent.structuredContent.documentId };
+}
+
+test("hosted review recovers from a failed price refresh before handing off to sign", async t => {
+  const c = await reviewWithChoice(t);
+  if (!c) return;
+  c.host.override = () => ({ isError: true, content: [{ type: "text", text: "Couldn’t update the total." }] });
+  await c.album.press("Space");
+  await c.page.waitForFunction(() => (window as any).lastReply === "try_answers");
+  await c.app.locator("#root:not(.busy)").waitFor();
+  assert.equal(await c.app.getByRole("alert").count(), 1);
+  assert.equal(await c.album.isChecked(), false);
+  assert.equal(await c.button("Continue to sign").isEnabled(), true);
+  assert.ok(await c.album.evaluate((el: HTMLElement) => document.activeElement === el));
+  c.host.override = undefined;
+  await c.album.check();
+  await c.app.getByText("$4,950.00", { exact: true }).first().waitFor();
+  assert.equal(await c.app.getByRole("alert").count(), 0);
+  await c.button("Continue to sign").click();
+  await c.page.waitForFunction(() => (window as any).lastAction === "ui/open-link");
+  assert.equal(new URL(c.said.find(([m]) => m === "ui/open-link")[1].url).searchParams.get("on.album"), "1");
+});
+
+test("a replay of the hosted review never resets a choice or an open change draft", async t => {
+  const c = await reviewWithChoice(t);
+  if (!c) return;
+  await c.album.press("Space");
+  await c.app.getByText("$4,950.00", { exact: true }).first().waitFor();
+  assert.ok(await c.album.evaluate((el: HTMLElement) => document.activeElement === el));
+  await c.button("Suggest a change").click();
+  const field = c.app.locator("textarea");
+  await field.fill("Can we move the session?");
+  await c.page.evaluate(() => (window as any).deliver());
+  await c.page.evaluate(() => (window as any).replay());
+  assert.equal(await c.album.isChecked(), true);
+  assert.equal(await field.inputValue(), "Can we move the session?");
+  assert.ok(await field.evaluate((el: HTMLElement) => document.activeElement === el));
+  assert.deepEqual(c.calls, ["try_answers"]);
+});
+
+test("a slow price refresh cannot replace another agreement delivered in the same frame", async t => {
+  const c = await reviewWithChoice(t);
+  if (!c) return;
+  const { documentId } = (await c.kit.send("Second shoot")).structuredContent;
+  const second = await c.kit.call("read_agreement", { link: "/d/" + documentId });
+  let resume!: () => void;
+  const gate = new Promise<void>(resolve => { resume = resolve; });
+  c.host.override = async (name, args) => { const response = await c.kit.call(name, args); await gate; return response; };
+  try {
+    await c.album.check();
+    await c.app.locator("#root.busy").waitFor();
+    await c.page.evaluate((v: unknown) => (window as any).deliver(v), second);
+    await c.app.getByText("Second shoot").first().waitFor();
+    assert.equal(await c.button("Continue to sign").isEnabled(), true);
+  } finally { resume(); }
+  await c.page.waitForFunction(() => (window as any).lastReply === "try_answers");
+  assert.equal(await c.app.getByText("Second shoot").count(), 1);
+  assert.equal(await c.album.count(), 0);
+});
+
+test("a withdrawal closes the hosted reader on the next price check, even after replay", async t => {
+  const c = await reviewWithChoice(t);
+  if (!c) return;
+  await c.kit.service.withdraw(c.id);
+  await c.album.check();
+  await c.page.waitForFunction(() => (window as any).lastReply === "try_answers");
+  await c.page.evaluate(() => (window as any).deliver());
+  assert.equal(await c.app.locator(".letter-state").textContent(), "Withdrawn");
+  assert.equal(await c.app.locator("input,button").count(), 0);
+  assert.doesNotMatch(await c.app.locator("#root").innerText(), /Photography|Album|4,200|signed/i);
+});
+
+test("the sender can still see history after withdrawal without a Signed badge", async t => {
+  const kit = await setup(t, "page");
+  const { documentId } = (await kit.send("Studio rental")).structuredContent;
+  await kit.service.withdraw(documentId);
+  const data = await kit.call("get_document", { documentId });
+  const c = await draw(t, kit, "get_document", data);
+  if (!c) return;
+  await c.app.getByText("Studio rental").first().waitFor();
+  assert.equal(await c.app.locator(".letter-state").textContent(), "Withdrawn");
+  assert.ok(await c.app.getByText("Photography").count());
+  assert.equal(await c.button(/sign|download|client/i).count(), 0);
+});
+
+test("a withdrawn agreement retires a pending request in chat", async t => {
+  const kit = await setup(t, "page");
+  const { documentId } = (await kit.send("Photo session")).structuredContent;
+  const link = "/d/" + documentId;
+  const draft = await kit.call("write_out_change", { link, text: "Please change the date." });
+  const c = await draw(t, kit, "write_out_change", draft);
+  if (!c) return;
+  await c.button("Approve & send").click();
+  await c.button("Check for updates").waitFor();
+  await kit.service.withdraw(documentId);
+  await c.button("Check for updates").click();
+  await c.page.waitForFunction(() => (window as any).lastReply === "read_agreement");
+  await c.page.evaluate(() => (window as any).deliver());
+  assert.equal(await c.app.locator(".letter-state").textContent(), "Withdrawn");
+  assert.equal(await c.app.locator("button").count(), 0);
+  assert.deepEqual(c.calls, ["ask_sender", "read_agreement"]);
+});
+
+test("the signing deadline closes an open review on the next refresh and still permits reading", async t => {
+  const c = await reviewWithChoice(t, new Date(Date.now() + 3600_000).toISOString());
+  if (!c) return;
+  await c.button("Continue to sign").waitFor();
+  c.kit.later(2);
+  await c.album.check();
+  await c.page.waitForFunction(() => (window as any).lastReply === "try_answers");
+  await c.page.evaluate(() => (window as any).deliver());
+  assert.equal(await c.app.locator(".letter-state").textContent(), "Expired");
+  assert.equal(await c.button(/sign|suggest/i).count(), 0);
+  assert.equal(await c.album.isDisabled(), true);
+  assert.ok(await c.button("Open agreement").isEnabled());
+  const read = await c.kit.call("read_agreement", { link: "/d/" + c.id });
+  assert.equal(read.structuredContent.agreement.expired, true);
+  assert.match(read.structuredContent.agreement.about, /expired/i);
+  const sender = await c.kit.call("get_document", { documentId: c.id });
+  assert.equal(sender.structuredContent.expired, true);
+  assert.match(sender.structuredContent.view.closed, /expired/i);
+  assert.equal((await c.kit.service.state(c.id)).status, "open");
+});
+
+test("a fresh reader of an expired offer has no signing controls or pass", async t => {
+  const kit = await setup(t);
+  const { documentId } = (await kit.send("Photo session")).structuredContent;
+  const original = await kit.service.doc(documentId);
+  await kit.service.revise(documentId, { ...original.doc, expiresAt: new Date(Date.now() + 3600_000).toISOString() }, "Closes today");
+  kit.later(2);
+  const link = "/d/" + documentId;
+  for (const name of ["read_agreement", "try_answers"]) {
+    const result = await kit.call(name, { link, perspective: "reader" });
+    assert.match(result.structuredContent.view.closed ?? "", /expired/i);
+    assert.equal(result._meta?.["yesdoc/pass"], undefined);
+    assert.equal(result.structuredContent.view.sign, undefined);
+  }
+});
+
+test("the reader and the sender both keep their layout until their change is confirmed", async t => {
+  const kit = await setup(t, "page");
+  const { documentId } = (await kit.send("Photography")).structuredContent;
+  const link = "/d/" + documentId;
+  const wanted = structuredClone((await kit.service.doc(documentId)).doc);
+  const part = wanted.parts[0]!;
+  assert.equal(part.kind, "lines");
+  part.items[0]!.text = "Studio photography";
+  const change = await kit.call("write_out_change", { link, wanted, text: "Can we specify the studio?" });
+  async function pending(c: Exclude<Awaited<ReturnType<typeof draw>>, void>, label: RegExp) {
+    const root = c.app.locator("#root");
+    const height = () => root.evaluate((e: HTMLElement) => e.getBoundingClientRect().height);
+    const before = await height();
+    let resume!: () => void;
+    const gate = new Promise<void>(resolve => { resume = resolve; });
+    c.host.override = async () => { await gate; };
+    try {
+      await c.button(label).click();
+      await c.app.getByText(/Sending/).first().waitFor();
+      assert.equal(await height(), before);
+    } finally { resume(); }
+  }
+  const reader = await draw(t, kit, "write_out_change", change);
+  if (!reader) return;
+  await reader.button("Approve & send").waitFor();
+  await pending(reader, /Approve & send/);
+  await reader.button("Check for updates").waitFor();
+  const sender = await draw(t, kit, "get_document", await kit.call("get_document", { documentId }));
+  if (!sender) return;
+  await sender.button("Review changes").click();
+  await sender.button("Review revision").click();
+  await pending(sender, /^Send .*revision/);
+  await sender.app.getByText(/Revision saved/).waitFor();
+  assert.equal((await kit.service.state(documentId)).rev, 2);
+  assert.deepEqual(reader.calls, ["ask_sender"]);
+  assert.deepEqual(sender.calls, ["answer_ask"]);
+});
+
+test("an empty desk can refresh, stays current on host replay and reports one initial size", async t => {
+  const kit = await setup(t);
+  const card = await draw(t, kit, "list_documents", await kit.call("list_documents"));
+  if (!card) return;
+  await card.app.locator(".desk-empty").waitFor();
+  assert.equal(await card.button("Refresh").count(), 1);
+  await card.page.waitForFunction(() => (window as any).heights.length > 0);
+  assert.equal(await card.page.evaluate(() => (window as any).heights.length), 1);
+  await kit.send("New agreement");
+  await card.button("Refresh").click();
+  const item = card.app.locator(".desk-row").filter({ hasText: "New agreement" });
+  await item.waitFor();
+  await card.page.evaluate(() => (window as any).deliver());
+  await card.page.evaluate(() => (window as any).replay());
+  await card.page.waitForTimeout(100);
+  assert.equal(await item.isVisible(), true);
+  card.host.override = () => ({ isError: true });
+  await card.button("Refresh").click();
+  await card.app.getByText(/Couldn’t refresh/).waitFor();
+  assert.equal(await item.isVisible(), true);
+});
+
+test("refreshing after the last filtered result disappears leaves a usable list", async t => {
+  const kit = await setup(t);
+  for (const title of ["One", "Two", "Three", "Four", "Five", "Six"]) await kit.send(title);
+  const old = await kit.call("list_documents");
+  // One item needs attention, one is closed and the rest are waiting.
+  const rows = old._meta["yesdoc/card"].rows;
+  Object.assign(rows[0], { tone: "needs", state: "question", verb: "Reply" });
+  Object.assign(rows[1], { tone: "off", state: "expired" });
+  const card = await draw(t, kit, "list_documents", old);
+  if (!card) return;
+  await card.button(/Needs you/).click();
+  assert.equal(await card.app.locator(".desk-row").count(), 1);
+  assert.match(await card.button(/Waiting/).innerText(), /4/);
+  await card.button("Refresh").click();
+  await card.app.locator(".desk-foot").getByText(/As of/).waitFor();
+  assert.equal(await card.app.locator(".desk-row").count(), 6);
+  assert.ok(await card.app.locator("body").evaluate((body: HTMLElement) => body.scrollWidth <= body.clientWidth));
+});
+
+test("an uncertain email is not shown as definitely sent or definitely unsent", async t => {
+  const kit = await setup(t);
+  await kit.send("First");
+  await kit.send("Second");
+  kit.later(25);
+  const card = await draw(t, kit, "list_documents", await kit.call("list_documents"));
+  if (!card) return;
+  card.host.override = () => ({ structuredContent: { reminded: false } });
+  await card.button("Remind Sam Okafor about First").click();
+  await card.button("Email Sam Okafor?").click();
+  await card.button("Sending…").waitFor({state:"detached"});
+  assert.equal(await card.button("Unconfirmed").count(), 1);
+  card.host.override = () => ({ isError: true, structuredContent: { code: "too_soon", reminded: false } });
+  await card.button("Remind Sam Okafor about Second").click();
+  await card.button("Email Sam Okafor?").click();
+  await card.button("Recent attempt").waitFor();
+  assert.deepEqual(card.calls, ["send_reminder", "send_reminder"]);
 });
 
 test("an edit that can't be right is refused, so nothing the person sees disappears from the draft", async t => {
@@ -312,4 +781,18 @@ test("what is coming up is drawn by date, and pressing one opens its agreement",
   await card.button(/Expires unsigned/).click();
   for (let n = 0; n < 40 && card.said.length < 2; n++) await card.page.waitForTimeout(50);
   assert.match(JSON.stringify(card.said), /Show me “Studio rental” for Sam Okafor/);
+});
+
+for (const hours of [0, 1]) test(`a chat reopened ${hours ? "an hour" : "seconds"} after sending elsewhere recovers the receipt`, async t => {
+  const kit = await setup(t);
+  kit.later(-hours);
+  const old = await kit.propose("Wedding day coverage");
+  const { proposalId } = old.structuredContent;
+  assert.ok(!(await kit.call("send_document", { proposalId, to: ["sam@example.test"], totalCents: 420000 })).isError);
+  const card = await draw(t, kit, "propose_document", old);
+  if (!card) return;
+  await card.app.getByText("Sent", { exact: true }).waitFor();
+  assert.deepEqual(card.calls, ["card_form_status"]);
+  assert.equal(await card.button("Review and send").count(), 0);
+  assert.equal(kit.mailer.sent.length, 1);
 });

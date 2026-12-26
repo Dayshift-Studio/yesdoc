@@ -41,7 +41,7 @@ If \`send_document\` is available, first read back the signers' names and emails
 - Check the result. A page link alone does not confirm email delivery. A true \`mailed\` means the mail service accepted the invitation, not that it reached an inbox. If delivery is uncertain, check the existing agreement before trying again.`;
 
 const billing = "Businesses can include payment schedules with deposits and balances. For signed jobs without scheduled payment amounts, they can issue invoices instead. Businesses record deposits, payments and refunds made elsewhere. Clients see receipts and the remaining balance. YesDoc does not process payments.";
-const reminders = "Where email is enabled, the sender can send a signature reminder from the page, or have their AI send one with `send_reminder` once they say yes. It goes to whoever signs next, at most once a day. They can also have YesDoc keep reminding every few days until it is signed, on the page or with `set_reminders`. Once it is signed, they can turn on payment reminders on the page or with `set_payment_reminders`: the client is emailed 3 days before each payment is due, and 1 and 7 days after if it is not recorded as paid. `coming_up` lists what falls due next across every agreement: payments, steps, notice days, renewals, ends and booked times.";
+const reminders = "Where email is enabled, the sender can send a signature reminder from the page, or have their AI send one with `send_reminder` once they say yes. It goes to whoever signs next, at most once a day. Pass the `signerIds` marked “up next” by `list_documents`. If the turn changes, confirm the new recipients first. They can also have YesDoc keep reminding every few days until it is signed, on the page or with `set_reminders`. Once it is signed, they can turn on payment reminders on the page or with `set_payment_reminders`: the client is emailed 3 days before each payment is due, and 1 and 7 days after if it is not recorded as paid. A recipient change stops automatic reminders. Confirm the addresses again before restarting and pass the current revision. `coming_up` lists what falls due next across every agreement: payments, steps, notice days, renewals, ends and booked times.";
 
 const savedForms = `## Saved forms and outstanding signatures
 
@@ -162,7 +162,7 @@ ${
 
 They can [preview a sample](${publicUrl}/#try) without email or create a fictional agreement for their own kind of work.
 
-- For a test email, confirm the person's own address and use fictional terms with no CC recipients. Send only on explicit request. With HTTP access, \`POST ${publicUrl}/api/send\` with \`from.email\` and every signer's \`email\` set to their address. A send to the sender's own address goes out at once: the answer is \`201\` with the \`page\` link, and a \`mailed\` field telling you whether the mailer accepted the link. Give them the page link if email is unavailable. See [/agents.md](${publicUrl}/agents.md#send-it).
+- For a test email, confirm the person's own address and use fictional terms with no CC recipients. Send only on explicit request. With HTTP access, \`POST ${publicUrl}/api/send\` with \`from.email\` and the single signer's \`email\` set to their address. A send to the sender's own address goes out at once: the answer is \`201\` with the \`page\` link, and a \`mailed\` field telling you whether the mailer accepted the link. Give them the page link if email is unavailable. See [/agents.md](${publicUrl}/agents.md#send-it).
 - The person opens the link, reviews the agreement as the client and signs it themselves. Keep signing codes private.
 - For a fictional sample, prefer ${publicUrl}/try?example=fence. Only with fictional data, you can also use \`${publicUrl}/try?d=\` followed by the URL-encoded JSON.
 
@@ -203,6 +203,8 @@ Content-Type: application/json
 { "document": { ...the document... } }
 \`\`\`
 
+For PDFs, use the connected upload or the [PDF page](${publicUrl}/business/upload) to review the pages before sending. Direct email and the trial page cannot accept a \`form\` reference.
+
 Set \`document.from.email\` to the sender's address. For a send to another person, \`202\` means sender confirmation is pending.
 
 \`\`\`json
@@ -216,7 +218,7 @@ Set \`document.from.email\` to the sender's address. For a send to another perso
 
 Nothing has gone to the signer yet. ${demo ? "If the response includes `demoConfirm`, give that review link to the sender instead of asking them to check email." : "YesDoc emailed a review link to the sender."} The sender reviews the document and presses **Send it** to send the link to the signer.
 
-\`GET statusUrl\` answers \`{ "status": "awaiting_sender" }\` until then, and after it \`{ "status": "sent", "page": "${publicUrl}/d/<id>", "data": "${publicUrl}/d/<id>/doc.json" }\`. Give the person the \`page\` link. The response also includes \`mailed\`. True means the mailer accepted every signer’s link, false means delivery was unavailable or incomplete, and null means delivery is unconfirmed.
+\`GET statusUrl\` answers \`{ "status": "awaiting_sender" }\` until then, and after it \`{ "status": "sent", "page": "${publicUrl}/d/<id>", "data": "${publicUrl}/d/<id>/doc.json" }\`. Give the person the \`page\` link. The response also includes \`mailed\`. True means the mailer accepted invitations for the first signing step. Later signers receive their links in turn. False means delivery was unavailable or incomplete, and null means delivery is unconfirmed.
 
 If the document has something to fix, the answer is \`400\` with every problem and where it is. Fix them and post again:
 
@@ -224,7 +226,7 @@ If the document has something to fix, the answer is \`400\` with every problem a
 { "problems": [{ "at": "parts[2].items[0].unitCents", "problem": "\\"unitCents\\" must be a whole number of cents: 24000 for $240.00." }] }
 \`\`\`
 
-**To the sender's own address.** For a test, use fictional terms, no CC recipients and only the sender's email for every signer. Get permission first. When every signer shares the sender's address, \`201\` creates the agreement immediately. Give the sender the \`page\` link. Check \`mailed\` before reporting mail acceptance. Without HTTP access, give the person the JSON to paste at ${publicUrl}/try.
+**To the sender's own address.** For a test, use fictional terms, no CC recipients and a single signer. Get permission first. When the signer shares the sender's address, \`201\` creates the agreement immediately. Give the sender the \`page\` link. Check \`mailed\` before reporting mail acceptance. Without HTTP access, give the person the JSON to paste at ${publicUrl}/try.
 
 Each sender address can initiate up to 5 sends an hour. The confirmation expires after 48 hours or when the offer expires, whichever comes first. This endpoint creates new agreements. For revisions, change orders or invoices, use the existing agreement in the business account.
 `
@@ -310,7 +312,8 @@ ${selfSign(publicUrl)}
 
 - \`status\`: \`open\`, \`frozen\` (the reader is at the signing step) or \`signed\`.
 - \`document\`: the parts in force, with the signer's address masked.
-- \`asItStarts\`: the totals before the reader changes anything, and what is still to answer.
+- \`asItStarts\`: the starting defaults only. Once someone signs, choices are fixed for that version.
+- \`signingProgress\`: how many have signed and the total to sign while others are still to sign. After completion, \`signed.totalCents\` is the price signed before later term decisions.
 - \`changed\`: what the last revision changed, as plain sentences. Add \`?since=<revision>\` to compare from an earlier one.
 - \`history\`: sent, revised, signed, change orders, invoices and payments, in order.
 - \`signed\`, \`changeOrder\` and \`billing\` when there is one, with links to the sealed PDFs.
@@ -458,7 +461,7 @@ ${sendApproval}
     : ""
 }${
     openSend
-      ? `Only for an explicitly requested HTTP integration, confirm the document, recipients and total with the sender. This route needs no prior signup. Delivery can create a YesDoc account for the sender.
+      ? `Only for an explicitly requested HTTP integration, confirm the document, recipients and total with the sender. This route needs no prior signup. Delivery can create a YesDoc account for the sender. For PDFs, use the connected upload or the [PDF page](${publicUrl}/business/upload). Direct email cannot review PDF references.
 
 \`\`\`http
 POST ${publicUrl}/api/send
@@ -469,7 +472,7 @@ Content-Type: application/json
 
 - \`400\` lists problems to fix before trying again.
 - \`202\` means sender confirmation is pending. Give the sender the next step from the response. No invitation goes to the signer until the sender presses **Send it**. Check \`statusUrl\` for the agreement's \`page\` link.
-- \`201\` means YesDoc created the agreement immediately for the sender's own address. For a test, use only that address, fictional terms and no CC recipients.
+- \`201\` means YesDoc created the agreement immediately for the sender's own address. For a test, use one signer at that address, fictional terms and no CC recipients.
 - When sent, check \`mailed\`. True means mail provider acceptance, not inbox delivery. False or null means delivery is incomplete or unconfirmed. Check the existing agreement before resending.`
       : `With no connector, guide the business through the parts editor. ${pasteDocument(publicUrl)}`
   }

@@ -24,12 +24,16 @@ The last command prints the agreement link and reports whether the mailer accept
 | --- | --- |
 | `yesdoc check <file>` | Checks a document. Each problem says where it is and how to fix it. |
 | `yesdoc send <file>` | Uses the direct API without prior signup. Confirm other recipients from your inbox. Delivery can create or reuse an account. |
-| `yesdoc send <file> --to-me <email>` | Sends only to you, immediately. Removes all CCs from the trial. |
+| `yesdoc send <file> --to-me <email>` | Sends a single-signer draft only to you, immediately. Removes all CCs from the trial. |
 | `yesdoc status <statusUrl>` | Shows where a send stands. |
 | `yesdoc read <link or id>` | Prints a sent document as data: its parts, status and history. |
-| `yesdoc examples` / `yesdoc example <slug> [file]` | Lists the example agreements, or saves one to start from. |
+| `yesdoc examples` / `yesdoc example <slug> [file]` | Lists example agreements or saves one to a new file. Existing files stay untouched. |
 | `yesdoc try <file> --fictional` | Embeds the entire example in a browser URL. Use fictional data only. For real drafts use guided setup. |
 | `yesdoc skill [dir]` | Saves the Agent Skill, by default to `.claude/skills/yesdoc/SKILL.md`. |
+
+For an existing PDF, use `upload_form` in a connected chat or [upload the PDF](https://yesdoc.app/business/upload) to review its pages and fields. Direct email accepts agreements written as YesDoc parts.
+
+Use `yesdoc check` for a local check without sending. `--help` never sends. An unknown option, extra file or repeated destination stops the command before it reads the draft.
 
 `<file>` can be `-` to read standard input. `--json` prints answers as JSON. `--base <url>` or `YESDOC_URL` points at another install.
 
@@ -63,6 +67,8 @@ const result = await yesdoc.send(draft);
 // { status: "sent", page }: sent at once, as when it goes to the sender's own address (toSelf)
 // { status: "problems", problems }: nothing was sent
 ```
+
+If a send loses its response, look for the agreement and check the sender’s inbox before trying again. The CLI and SDK never retry a send automatically.
 
 Every type and helper from the schema is exported too: `Doc`, `Part`, `check`, `changes`, `checkAnswers` and the rest. The JSON Schema itself is `@yesdoc/cli/schema.json`, and its permanent address is `https://yesdoc.dev/schema/v1.json`.
 

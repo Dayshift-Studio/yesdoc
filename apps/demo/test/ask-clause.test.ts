@@ -172,6 +172,7 @@ test("asking about a clause, with and without a connected AI", async (t) => {
   assert.equal(await page.locator("#next-total strong").innerText(), "$230.00", "asking leaves the choices alone");
   const [kept] = await desk.asks("sam@example.com");
   assert.equal(kept!.at, "stop");
+  assert.equal(kept!.rev, 1);
   assert.equal(kept!.text, "Can I stop by text message?");
 
   // The answer arrives when they come back to the page. Another clause doesn't show it; the whole agreement does.
@@ -250,11 +251,26 @@ test("asking about a clause, with and without a connected AI", async (t) => {
   const sheet = (await small.locator("#ask-panel").boundingBox())!;
   assert.deepEqual([sheet.x, sheet.width, Math.round(sheet.y + sheet.height)], [0, 390, 844]);
   assert.equal(await small.evaluate(() => document.documentElement.scrollWidth), 390);
+
+  // The floating question must never cover a focused signing or change control.
+  const questionPanel = small.locator("#ask-panel");
+  const mobileQuestion = questionPanel.locator("textarea");
+  await mobileQuestion.fill("Is a deposit refundable?");
+  await small.keyboard.press("Shift+Tab");
+  assert.equal(await questionPanel.locator("[data-ask-close]:focus").count(), 1);
+  await small.keyboard.press("Shift+Tab");
+  assert.equal(await questionPanel.isVisible(), false, "leaving backwards uncovers the signing button");
+  assert.equal(await small.getByRole("button", { name: "Continue to sign" }).evaluate((button: HTMLElement) => document.activeElement === button), true);
+  const questionIcon = small.locator("#ask-stop > .ask-dot");
+  await questionIcon.focus();
+  await small.keyboard.press("Enter");
+  assert.equal(await mobileQuestion.inputValue(), "Is a deposit refundable?");
+  await questionPanel.locator("a:visible").last().focus();
+  await small.keyboard.press("Tab");
+  assert.equal(await questionPanel.isVisible(), false, "leaving forwards uncovers the rest of the page");
+
   // On a sender's branded sheet each part is its own box, space above included. The icon still sits level with the words.
-  await small.evaluate(() => {
-    document.getElementById("ask-panel")!.hidePopover();
-    document.body.classList.add("branded");
-  });
+  await small.evaluate(() => document.body.classList.add("branded"));
   await small.waitForFunction(() => {
     const top = (selector: string) => document.querySelector(selector)!.getBoundingClientRect().top;
     return Math.abs(top("#ask-stop > h2") - top("#ask-stop > .ask-dot")) < 12;

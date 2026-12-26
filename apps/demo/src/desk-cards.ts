@@ -41,12 +41,13 @@ const names = (list: string[]) => (list.length < 3 ? inList(list) : `${list.slic
 export function agreementRow(one: {
   documentId: string; title: string; to: string; at: string; page: string;
   standing: "withdrawn" | "expired" | "signed" | "change" | "out";
-  outstanding: { name: string; status: string; deliveryFailed?: boolean }[];
+  outstanding: { id: string; name: string; status: string; deliveryFailed?: boolean }[];
   signedSoFar: number; signers: number; asks: number; term?: { what: string; waiting?: boolean };
   focus?: string; balance?: string; total?: string; remind?: { rev: number }; reminding?: boolean;
 }): DeskRow {
   const failed = one.outstanding.filter((s) => s.deliveryFailed).map((s) => s.name);
-  const next = one.outstanding.filter((s) => s.status === "up next").map((s) => s.name);
+  const targets = one.outstanding.filter((s) => s.status === "up next");
+  const next = targets.map((s) => s.name);
   const needs: [string, string] | undefined =
     one.asks ? [one.asks === 1 ? "asked for something" : `${one.asks} requests waiting`, "Reply"]
     : one.term?.waiting ? [lower(one.term.what), "Decide"]
@@ -71,7 +72,7 @@ export function agreementRow(one: {
     ...(needs ? { verb: needs[1] } : {}),
     ...openIt(one.documentId, one.title, one.to),
     url: one.page,
-    ...(!needs && one.remind && next.length ? { remind: { documentId: one.documentId, rev: one.remind.rev, who: names(next) } } : {}),
+    ...(!needs && one.remind && next.length ? { remind: { documentId: one.documentId, rev: one.remind.rev, signerIds: targets.map(s => s.id), who: inList(next) } } : {}),
   };
 }
 
@@ -84,9 +85,10 @@ export const METHOD_SAYS: Record<PaymentMethod, string> = {
 
 export function sentCard(o: {
   title: string; from?: string; look?: BrandLook; did: "sent" | "revised" | "proposed"; again?: boolean;
-  to: { name: string; email: string }[]; cc: string[]; total?: string; mailed?: boolean; later?: string[]; documentId: string; page: string;
+  to: { name: string; email: string; step?: number }[]; cc: string[]; total?: string; mailed?: boolean; later?: string[]; documentId: string; page: string;
 }): DeskCard {
-  const who = names(o.to.map((one) => one.name));
+  const route = o.to.slice().sort((a, b) => (a.step ?? 1) - (b.step ?? 1));
+  const who = names(route.filter(one => !one.step || one.step === 1).map(one => one.name));
   return {
     kind: "done",
     stage: o.again ? "Already sent" : o.did === "sent" ? "Sent" : o.did === "revised" ? "Revision sent" : "Change sent",
@@ -96,8 +98,8 @@ export function sentCard(o: {
     ...(o.look ? { look: o.look } : {}),
     ...(o.later?.length ? { line: `${inList(o.later)} ${o.later.length === 1 ? "is" : "are"} emailed when it’s their turn to sign.` } : {}),
     facts: [
-      ...o.to.map((one) => ({ label: one.name, value: one.email })),
-      ...(o.cc.length ? [{ label: "Copy to", value: o.cc.join(", ") }] : []),
+      ...route.map((one) => ({ label: one.step ? `Step ${one.step} · ${one.name}` : one.name, value: one.email })),
+      ...(o.cc.length ? [{ label: "Signed copy", value: o.cc.join(", ") }] : []),
       ...(o.total ? [{ label: "Total", value: o.total, strong: true as const }] : []),
     ],
     ...(o.mailed === false ? { warn: `The email didn’t go to everyone. Check the address, or give ${who} the link yourself.` } : {}),

@@ -239,7 +239,13 @@ for (const input of document.querySelectorAll("input[name=name][data-expected-na
     if (mismatch) warning.textContent = `You typed “${typed}”, but this agreement was sent to ${expected}. Check the name, or confirm you want to sign as “${typed}”.`;
     else if (box) box.checked = false;
   };
-  input.addEventListener("input", show);
+  // A different spelling needs its own confirmation, even when both differ
+  // from the invitation. Keep the same choice on a code retry.
+  input.addEventListener("input", () => {
+    if (box) box.checked = false;
+    show();
+  });
+  if (box && input.value !== input.defaultValue) box.checked = false;
   show();
 }
 

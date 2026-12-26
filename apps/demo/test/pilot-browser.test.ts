@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { fileSealKey, mailCodeSender, memoryMailer, SigningService, SqliteStore } from "@yesdoc/core";
+import { contrast, fileSealKey, mailCodeSender, memoryMailer, SigningService, SqliteStore } from "@yesdoc/core";
 import { memoryAccounts } from "../src/accounts.ts";
 import { createApp } from "../src/app.ts";
 import { memoryDocIndex } from "../src/docs.ts";
@@ -58,7 +58,19 @@ test("two origins, one account: a second assistant opens the original draft and 
   const { page, base, connectorUrl, mailer, fits } = site;
   const redirect = "https://assistant.example/callback";
   await page.route(redirect + "**", (route: any) => route.fulfill({ body: "Connected" }));
-  const email = "erin@example.test";
+  const email = "agreements+studio.management@example.test";
+  const checkApproval = async (button: any) => {
+    await fits();
+    assert.equal(await page.locator(".app-new, .app-nav").count(), 0);
+    const words = await page.locator("main").innerText();
+    for (const term of [email, "assistant.example", "record payments or refunds", "cannot sign"]) assert.ok(words.includes(term), term);
+    const bottom = await button.evaluate((b: HTMLElement) => b.getBoundingClientRect().bottom + scrollY);
+    assert.ok(bottom <= 800, "Approval below the first screen at " + bottom);
+    await page.setViewportSize({ width: 320, height: 640 });
+    await fits();
+    await page.setViewportSize({ width: 360, height: 800 });
+  };
+  await page.setViewportSize({ width: 360, height: 800 });
   const connect = async (client_name: string, first: boolean) => {
     const registered = await page.request.post(connectorUrl + "/oauth/register", {
       data: { client_name, redirect_uris: [redirect], token_endpoint_auth_method: "none" },
@@ -75,12 +87,16 @@ test("two origins, one account: a second assistant opens the original draft and 
       await page.locator('input[name=email]').first().fill(email);
       await page.getByRole("button", { name: "Email me a code" }).click();
       await page.locator("[data-code]").fill(mailer.sent.at(-1)!.subject.slice(0, 6));
-      await fits();
-      await page.getByRole("button", { name: "Connect " + client_name }).click();
+      const approve = page.getByRole("button", { name: "Connect " + client_name });
+      await checkApproval(approve);
+      await approve.click();
     } else {
       assert.ok(await page.getByText(email, { exact: true }).isVisible());
-      await fits();
-      await page.locator('button[value=allow]').click();
+      const allow = page.locator('button[value=allow]');
+      await checkApproval(allow);
+      assert.ok(await page.locator('button[value=deny]').isVisible());
+      assert.ok(await page.locator('button[value=switch]').isVisible());
+      await allow.click();
     }
     await page.waitForURL(redirect + "**");
     const back = new URL(page.url()).searchParams;
@@ -149,6 +165,26 @@ test("two origins, one account: a second assistant opens the original draft and 
   const history = await page.locator("#copies").textContent();
   assert.ok(history.includes(email) && history.includes("Mail service accepted"));
   await recipient.close();
+
+  // Two authorizations from the same app must stay distinguishable on a
+  // phone, even when the clock shows the same minute for both of them.
+  await connect("ChatGPT", false);
+  await page.goto(base + "/business/account");
+  await page.setViewportSize({ width: 320, height: 700 });
+  const grants = page.locator(".grant").filter({ has: page.getByText("ChatGPT", { exact: true }) });
+  assert.equal(await grants.count(), 2);
+  await page.locator(".acct-section details summary").click();
+  await fits();
+  const fields = page.locator(".acct-id strong, .grant .row-sub, .connect-address code");
+  assert.ok(await fields.evaluateAll((els: HTMLElement[]) =>
+    els.length >= 5 && els.every(el => el.scrollWidth <= el.clientWidth + 1)), "show the address, service URL and session details in full");
+  const sessions = await grants.locator(".row-sub").allTextContents();
+  assert.notEqual(sessions[0], sessions[1]);
+  await grants.first().getByRole("button", { name: "Disconnect" }).click();
+  await page.waitForURL(base + "/business/account?did=disconnected");
+  assert.equal(await grants.count(), 1);
+  assert.equal((await two("get_schema")).connection.reference, reference, "the other session keeps access");
+  assert.equal((await one("get_schema")).connection.reference, reference);
 });
 
 test("guided setup checks the selected provider, handles a failed check and keeps the task", async t => {
@@ -175,6 +211,13 @@ test("guided setup checks the selected provider, handles a failed check and keep
   await host.getByText(/ChatGPT authorized/).waitFor({timeout: 10000});
   assert.equal(checks, 2);
   await fits();
+  // Reopening the instructions should confirm the new grant again, not
+  // tell the same person to wait for another connection.
+  await host.locator("summary").click();
+  await host.locator("[data-connect-wait]:empty").waitFor({ state: "attached" });
+  await host.locator("summary").click();
+  await host.getByText(/ChatGPT authorized/).waitFor({ timeout: 6000 });
+  assert.equal(checks, 3);
   await page.getByRole("button", { name: "Use another account" }).click();
   await page.waitForURL(base + "/business/signin");
   assert.ok((await page.context().cookies()).some((c: { value: string }) => decodeURIComponent(c.value) === "/connect?task=pdf"));
@@ -321,12 +364,29 @@ test("on mobile, See pricing and Solo lead to a verified pilot signup and the se
   assert.ok((await confirmation.innerText()).includes(email));
   await confirmation.getByRole("link", { name: "Connect your AI" }).click();
   await page.waitForURL(base + "/connect");
+  await page.setViewportSize({ width: 320, height: 710 });
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+    configurable: true, value: { writeText: async () => { throw Error("Unavailable"); } },
+  }));
   for (const provider of ["ChatGPT", "Claude", "Claude Code", "Grok", "Another AI"]) {
     await page.locator(".connect-pick summary").filter({ hasText: new RegExp(provider + "$") }).click();
-    const field = page.locator(".connect-pick [open] input");
-    assert.ok((await field.inputValue()).includes(base + "/mcp"));
+    const field = page.locator(".connect-pick [open] :is(input, textarea)");
+    const command = provider === "Claude Code" ? "claude mcp add --transport http yesdoc " : "";
+    assert.equal(await field.inputValue(), command + base + "/mcp");
+    assert.ok(await field.evaluate((el: HTMLTextAreaElement) =>
+      el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1), provider + " shows the full address");
+    await page.locator(".connect-pick [open] [data-copy]").click();
+    assert.equal(await field.evaluate((el: HTMLTextAreaElement) =>
+      el === document.activeElement && el.selectionStart === 0 && el.selectionEnd === el.value.length), true);
     await fits();
   }
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+    configurable: true, value: { writeText: async (text: string) => { document.body.dataset.copied = text; } },
+  }));
+  const starter = page.locator(".connect-next");
+  await starter.getByRole("button", { name: "Copy" }).click();
+  await starter.getByRole("button", { name: "Copied" }).waitFor();
+  assert.equal(await page.locator("body").getAttribute("data-copied"), await starter.locator("textarea").inputValue());
   await page.getByRole("link", { name: "Continue in your browser" }).click();
   await page.waitForURL(base + "/business/build");
   assert.equal(await page.locator("#first-job").count(), 0, "an install without a model only offers the connector and manual paths");
@@ -339,6 +399,22 @@ test("on mobile, See pricing and Solo lead to a verified pilot signup and the se
   await page.getByRole("link", { name: "Use the proposal form" }).click();
   assert.equal(page.url(), base + "/business/new?form=1");
   assert.ok(await page.getByRole("heading", { name: "Write it yourself" }).isVisible());
+  await page.setViewportSize({ width: 320, height: 680 });
+  for (const [path, name] of [["/business/new?form=1", "title"], ["/business/bookkeeping", "month"], ["/business/brand", "site"]]) {
+    await page.goto(base + path);
+    await fits();
+    const size = await page.locator(`input[name="${name}"]`).first().evaluate((el: HTMLElement) => parseFloat(getComputedStyle(el).fontSize));
+    assert.ok(size >= 16, name + " has full-size text on a phone");
+  }
+  const preview = page.locator(".brand-preview .preview");
+  for (const selector of [".item.off .amount", ".badge"]) {
+    const colour = await preview.locator(selector).first().evaluate((el: HTMLElement) => {
+      const ctx = document.createElement("canvas").getContext("2d")!;
+      ctx.fillStyle = getComputedStyle(el).color;
+      return ctx.fillStyle;
+    });
+    assert.ok(contrast(colour, "#ffffff") >= 4.5, selector + " readable on white");
+  }
   const login = await page.request.post(base + "/business/signin", {
     form: { key: "pilot-local-only-test" }, headers: { origin: base }, maxRedirects: 0,
   });

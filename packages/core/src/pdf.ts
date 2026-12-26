@@ -6,10 +6,10 @@ import fontkit from "@pdf-lib/fontkit";
 import { LineCapStyle, PDFDocument, type ColorTypes, type PDFFont, type PDFPage, type RGB, rgb } from "pdf-lib";
 
 import { sameSignerName } from "./codes.ts";
-import { money } from "./model.ts";
+import { amountWithCurrency, money } from "./model.ts";
 import type { FrozenDoc } from "./parts.ts";
-import { rateSays, refundSays, type Party } from "@yesdoc/schema";
-import type { PdfLook } from "./brand.ts";
+import { rateSays, refundSays, unitWord, type Party } from "@yesdoc/schema";
+import { textOn, toHex, type PdfLook } from "./brand.ts";
 import { INSTRUMENT, INSTRUMENT_SEMIBOLD, NEWSREADER_TEXT, NEWSREADER_TITLE } from "./pdf-fonts.ts";
 
 const bytesOf = (b64: string) => Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
@@ -124,10 +124,28 @@ function wrap(font: PDFFont, text: string, size: number, width: number) {
     let line = "";
     for (const word of safe(font, para).split(/\s+/).filter(Boolean)) {
       const next = line ? `${line} ${word}` : word;
-      if (font.widthOfTextAtSize(next, size) <= width || !line) line = next;
-      else {
-        lines.push(line);
-        line = word;
+      if (font.widthOfTextAtSize(next, size) <= width) {
+        line = next;
+        continue;
+      }
+      if (line) lines.push(line);
+      line = word;
+      // A URL, project code or receipt reference may have no spaces. Split
+      // only where needed. Don't insert hyphens into the reference itself.
+      if (font.widthOfTextAtSize(word, size) > width) {
+        const chars = [...word];
+        for (let start = 0; start < chars.length;) {
+          let low = start + 1;
+          let high = Math.min(chars.length, start + Math.ceil(width));
+          while (low < high) {
+            const mid = Math.ceil((low + high) / 2);
+            if (font.widthOfTextAtSize(chars.slice(start, mid).join(""), size) <= width) low = mid;
+            else high = mid - 1;
+          }
+          line = chars.slice(start, low).join("");
+          if (low < chars.length) lines.push(line);
+          start = low;
+        }
       }
     }
     lines.push(line);
@@ -171,10 +189,63 @@ function rule(pen: Pen, gap = 8) {
   pen.y -= gap;
 }
 
-function right(pen: Pen, value: string, x: number, size = 10, bold = false, color = INK, serif = false) {
-  const font = serif ? pen.serif : bold ? pen.bold : pen.regular;
-  const s = safe(font, value);
-  pen.page.drawText(s, { x: x - font.widthOfTextAtSize(s, size), y: pen.y - size, size, font, color });
+const PRINT_WIDTH = LETTER[0] - 2 * MARGIN;
+const GUTTER = 12;
+type Column = { text: string; width: number; size?: number };
+
+function labelWidth(columns: Column[]) {
+  return PRINT_WIDTH - columns.reduce((sum, column) => sum + column.width + GUTTER, 0);
+}
+
+/** Reserve the numeric columns first. Both the description and the values
+ * can wrap. Advance once per printed line so adjacent cells never overlap
+ * and multi-page rows don't paint on the footer. */
+function tableRow(pen: Pen, label: string, values: Column[], style: {
+  size?: number; font?: PDFFont; color?: RGB; gap?: number; strike?: boolean; rightLabel?: boolean;
+} = {}) {
+  const size = style.size ?? 10, font = style.font ?? pen.regular, color = style.color ?? INK;
+  const width = labelWidth(values);
+  let x = MARGIN;
+  const cells = [{ text: label, width }, ...values].map((cell: Column, i) => {
+    const points = cell.size ?? size;
+    const box = { start: x, end: x + cell.width, points, right: i > 0 || style.rightLabel,
+      lines: wrap(font, cell.text, points, cell.width) };
+    x += cell.width + GUTTER;
+    return box;
+  });
+  const count = Math.max(...cells.map(cell => cell.lines.length)), height = size * 1.4;
+  const gap = style.gap ?? 4;
+  if (count * height + gap < LETTER[1] - 2 * MARGIN - 24) room(pen, count * height + gap);
+  // Allocate rows by line, then draw each cell in reading order. PDF
+  // readers should never insert dates or prices into a wrapped sentence.
+  const rows = Array.from({ length: count }, () => {
+    room(pen, height);
+    const row = { page: pen.page, top: pen.y };
+    pen.y -= height;
+    return row;
+  });
+  for (const cell of cells) {
+    for (const [i, value] of cell.lines.entries()) {
+      if (!value) continue;
+      const { page, top } = rows[i]!;
+      const length = font.widthOfTextAtSize(value, cell.points);
+      const left = cell.right ? cell.end - length : cell.start;
+      page.drawText(value, { x: left, y: top - cell.points, size: cell.points, font, color });
+      if (style.strike && !cell.right) {
+        const y = top - cell.points * .65;
+        page.drawLine({ start: { x: left, y }, end: { x: left + length, y }, thickness: .6, color });
+      }
+    }
+  }
+  pen.y -= gap;
+}
+
+function tableHead(pen: Pen, title: string, columns: Column[]) {
+  const heading = wrap(pen.bold, title, 8, labelWidth(columns));
+  room(pen, 16 + heading.length * 8 * 1.4 + 8 + 18);
+  rule(pen);
+  tableRow(pen, title, columns, { size: 8, font: pen.bold, color: SOFT, gap: 0 });
+  rule(pen, 4);
 }
 
 /** Numbers the pages from `first` on. Pages before it are left as they are. */
@@ -182,8 +253,12 @@ function footers(pen: Pen, first = 0) {
   const pages = pen.doc.getPages();
   pages.forEach((page, i) => {
     if (i < first) return;
-    const label = safe(pen.regular, `${pen.footer} · page ${i + 1} of ${pages.length}`);
-    page.drawText(label, { x: MARGIN, y: MARGIN - 20, size: 7, font: pen.regular, color: SOFT });
+    const lines = wrap(pen.regular, `${pen.footer} · page ${i + 1} of ${pages.length}`, 7, PRINT_WIDTH);
+    // Keep page and version details visible even for an unusually long title.
+    const shown = lines.length <= 3 ? lines : [lines[0]!, "…", lines.at(-1)!];
+    shown.forEach((line, j) => page.drawText(line, {
+      x: MARGIN, y: MARGIN - 20 + (shown.length - j - 1) * 10, size: 7, font: pen.regular, color: SOFT,
+    }));
   });
 }
 
@@ -258,12 +333,13 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string,
     text(pen, `The whole document as changed (version ${frozen.n})`, { size: 8, bold: true, color: SOFT, gap: 4 });
   }
 
-  const col = { qty: 380, unit: 460, total: LETTER[0] - MARGIN };
+  const cash = (cents: number) => money(cents, frozen.currency);
+  const amountWidth = (cents: number) => Math.ceil(pen.regular.widthOfTextAtSize(cash(cents), 10));
   const sum = (label: string, cents: number, bold = false) => {
-    room(pen, 16);
-    right(pen, label, col.unit, bold ? 12 : 10, bold, INK, bold);
-    right(pen, money(cents, frozen.currency), col.total, bold ? 12 : 10, bold, INK, bold);
-    pen.y -= bold ? 18 : 16;
+    const font = bold ? pen.serif : pen.regular, size = bold ? 12 : 10;
+    const value = bold ? amountWithCurrency(cents, frozen.currency) : cash(cents);
+    const width = Math.max(86, Math.ceil(font.widthOfTextAtSize(value, size)));
+    tableRow(pen, label, [{ text: value, width }], { font, size, rightLabel: true, gap: 2 });
   };
   const label = (value: string) => text(pen, value, { size: 8, bold: true, color: SOFT });
   /** An answer, set in from a green rule as on the page. The rule is left off if the answer runs over a page. */
@@ -295,39 +371,21 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string,
         text(pen, part.text, { size: 12, bold: true });
         break;
       case "lines": {
-        rule(pen);
-        room(pen, 14);
-        text(pen, part.title ?? "Item", { size: 8, bold: true, color: SOFT, gap: -8 * 1.4 });
-        right(pen, "Qty", col.qty, 8, true);
-        right(pen, "Each", col.unit, 8, true);
-        right(pen, "Amount", col.total, 8, true);
-        pen.y -= 8 * 1.4;
-        rule(pen, 4);
-        for (const line of part.lines) {
-          const lines = wrap(pen.regular, line.text, 10, 300);
-          room(pen, lines.length * 14 + 4);
-          const top = pen.y;
-          right(pen, `${line.qty}${line.unit ? ` ${line.unit}` : ""}`, col.qty);
-          right(pen, money(line.unitCents, frozen.currency), col.unit);
-          right(pen, money(line.cents, frozen.currency), col.total);
-          pen.y = top;
-          text(pen, line.text, { width: 300, gap: line.features?.length ? 0 : 4 });
-          // What the line includes, as the page lists it.
+        const quantities = part.lines.map(line => `${line.qty}${line.unit ? ` ${unitWord(line.qty, line.unit)}` : ""}`);
+        const qty = Math.min(100, Math.max(22, ...quantities.map(q => Math.ceil(pen.regular.widthOfTextAtSize(safe(pen.regular, q), 10)))));
+        const each = Math.max(68, ...part.lines.map(line => amountWidth(line.unitCents)));
+        const amount = Math.max(86, ...part.lines.map(line => amountWidth(line.cents)));
+        const columns = (a: string, b: string, c: string) => [{ text: a, width: qty }, { text: b, width: each }, { text: c, width: amount }];
+        tableHead(pen, part.title ?? "Item", columns("Qty", "Each", "Amount"));
+        for (const [i, line] of part.lines.entries()) {
+          tableRow(pen, line.text, columns(quantities[i]!, cash(line.unitCents), cash(line.cents)), { gap: line.features?.length ? 0 : 4 });
           for (const point of line.features ?? []) text(pen, `- ${point}`, { size: 8.5, x: MARGIN + 10, width: 290, color: SOFT });
           if (line.features?.length) pen.y -= 4;
         }
-        // A line the signer did not take stays where it was offered, struck through, as on the page.
-        for (const item of part.left) {
-          const lines = wrap(pen.regular, item.text, 10, 300);
-          room(pen, lines.length * 14 + 4);
-          const top = pen.y;
-          right(pen, "not taken", col.total, 10, false, OFF);
-          lines.forEach((line, i) => {
-            const y = top - i * 14 - 6.5;
-            pen.page.drawLine({ start: { x: MARGIN, y }, end: { x: MARGIN + pen.regular.widthOfTextAtSize(line, 10), y }, thickness: 0.6, color: OFF });
-          });
-          text(pen, item.text, { width: 300, gap: 4, color: OFF });
-        }
+        // A line the signer did not take stays next to the ones they accepted.
+        for (const item of part.left)
+          tableRow(pen, item.text, columns("", "", "not taken"), { strike: true, color: OFF });
+        if (part === lastLines) room(pen, 8 + 16 + (frozen.taxBps > 0 || frozen.taxLabel ? 16 : 0) + 19);
         rule(pen, 4);
         if (part === lastLines) {
           sum("Subtotal", frozen.subtotalCents);
@@ -353,51 +411,27 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string,
         });
         break;
       case "schedule": {
-        rule(pen);
-        room(pen, 14);
-        text(pen, part.title ?? "Schedule", { size: 8, bold: true, color: SOFT, gap: -8 * 1.4 });
-        right(pen, "Due", col.unit, 8, true);
-        right(pen, "Amount", col.total, 8, true);
-        pen.y -= 8 * 1.4;
-        rule(pen, 4);
+        const amount = Math.max(86, ...part.steps.map(step => amountWidth(step.cents ?? 0)));
+        tableHead(pen, part.title ?? "Schedule", [{ text: "Due", width: 164 }, { text: "Amount", width: amount }]);
         for (const step of part.steps) {
-          const lines = wrap(pen.regular, step.text, 10, 230);
-          const when = step.date ?? step.due ?? "";
-          const whenLines = when ? wrap(pen.regular, when, 9, 170) : [];
-          room(pen, Math.max(lines.length, whenLines.length) * 14 + 4);
-          const top = pen.y;
-          whenLines.forEach((line, i) => {
-            pen.y = top - i * 12.6;
-            right(pen, line, col.unit, 9);
-          });
-          pen.y = top;
-          if (step.cents !== undefined) right(pen, money(step.cents, frozen.currency), col.total);
-          text(pen, step.text, { width: 230 });
-          // The rule behind a worked-out date, so the page says how it was reached.
-          if (step.date && step.due && step.due !== step.date) text(pen, step.due, { size: 8, color: SOFT, width: 230 });
-          pen.y = Math.min(pen.y, top - whenLines.length * 12.6) - 4;
+          const dueRule = step.date && step.due && step.due !== step.date ? step.due : undefined;
+          tableRow(pen, step.text, [
+            { text: step.date ?? step.due ?? "", width: 164, size: 9 },
+            { text: step.cents === undefined ? "" : cash(step.cents), width: amount },
+          ], { gap: dueRule ? 0 : 4 });
+          if (dueRule) text(pen, dueRule, { size: 8, color: SOFT, width: 230, gap: 4 });
         }
         rule(pen, 4);
         pen.y -= 6;
         break;
       }
       case "ladder": {
-        // Refunds by notice: each step, with the last day it holds once the date was given.
-        rule(pen);
-        room(pen, 14);
-        text(pen, part.title ?? "Cancelling", { size: 8, bold: true, color: SOFT, gap: -8 * 1.4 });
-        right(pen, "Cancel by", col.unit, 8, true);
-        right(pen, "Refund", col.total, 8, true);
-        pen.y -= 8 * 1.4;
-        rule(pen, 4);
+        tableHead(pen, part.title ?? "Cancelling", [{ text: "Cancel by", width: 164 }, { text: "Refund", width: 86 }]);
         for (const rung of part.rungs) {
-          const lines = wrap(pen.regular, rung.span, 10, 230);
-          room(pen, lines.length * 14 + 4);
-          const top = pen.y;
-          if (rung.until) right(pen, rung.until, col.unit, 9);
-          right(pen, refundSays(rung.percent), col.total);
-          pen.y = top;
-          text(pen, rung.span, { width: 230, gap: 4 });
+          tableRow(pen, rung.span, [
+            { text: rung.until ?? "", width: 164, size: 9 },
+            { text: refundSays(rung.percent), width: 86 },
+          ]);
         }
         rule(pen, 4);
         pen.y -= 6;
@@ -429,63 +463,59 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string,
   return pen.doc.save({ useObjectStreams: false });
 }
 
-/**
- * A sample's signature, drawn under the agreement as on paper. Only for samples:
- * a real signed copy keeps the version's bytes untouched and adds a signature page.
- */
-/** The sender's letterhead: their logo (or their name in their colour), with how to reach them beside it. */
+/** The sender's name, mark and contact details share one measured area.
+ * Long contacts move below the mark rather than losing part of an address. */
 async function letterhead(pen: Pen, from: Party, look: PdfLook) {
-  const top = pen.y;
-  const contact = [from.address, from.phone, from.email].filter((one): one is string => Boolean(one));
-  const bandPad = look.band ? 12 : 0;
-  let height = 0;
-  let nameShown = false;
-  if (look.image) {
-    const art = look.image.png ? await pen.doc.embedPng(look.image.bytes) : await pen.doc.embedJpg(look.image.bytes);
-    // A wordmark up to 190 wide and 46 tall; a square mark 40 tall, with the name beside it.
-    const h = look.image.wide ? Math.min(46, (190 * look.image.h) / look.image.w) : 40;
-    const w = (h * look.image.w) / look.image.h;
-    height = h;
-    if (look.band) pen.page.drawRectangle({ x: MARGIN, y: top - h - bandPad * 2, width: LETTER[0] - MARGIN * 2, height: h + bandPad * 2, color: rgb(...look.band) });
-    pen.page.drawImage(art, { x: MARGIN + bandPad, y: top - h - bandPad, width: w, height: h });
-    if (!look.image.wide) {
-      const name = safe(pen.bold, from.name);
-      pen.page.drawText(name, { x: MARGIN + bandPad + w + 10, y: top - bandPad - h / 2 - 5, size: 13, font: pen.serif === pen.bold ? pen.bold : pen.serif, color: look.band ? bandText(look.band) : rgb(...look.ink) });
-      nameShown = true;
-    } else nameShown = true;
-  } else if (look.wordmark) {
-    // A wordmark is type: drawn as its runs, each in its colour, heavy runs bold.
-    let x = MARGIN;
-    for (const run of look.wordmark) {
-      const font = run.bold ? pen.bold : pen.regular;
-      const s = safe(font, run.text);
-      pen.page.drawText(s, { x, y: top - 18, size: 20, font, color: rgb(...run.color) });
-      x += font.widthOfTextAtSize(s, 20);
+  const image = look.image;
+  // Typed wordmarks come in colours chosen for white paper.
+  const mark = image ? undefined : look.wordmark;
+  const band = mark ? undefined : look.band;
+  const pad = band ? 12 : 0, inner = PRINT_WIDTH - 2 * pad;
+  const onBand = band && (textOn(toHex([band[0] * 255, band[1] * 255, band[2] * 255])) === "#ffffff"
+    ? rgb(1, 1, 1) : rgb(0.067, 0.067, 0.067));
+  const contact = [from.address, from.phone, from.email].filter((line): line is string => Boolean(line));
+  const side = contact.flatMap(line => wrap(pen.regular, line, 8.5, PRINT_WIDTH));
+  const sideWidth = Math.max(0, ...side.map(line => pen.regular.widthOfTextAtSize(line, 8.5)));
+  // A wide logo is the whole mark. A square one sits beside the company name.
+  const h = !image ? 0 : image.wide ? Math.min(46, 190 * image.h / image.w) : 40;
+  const w = image ? h * image.w / image.h : 0;
+  const runs = mark?.map(run => {
+    const font = run.bold ? pen.bold : pen.regular;
+    return { font, text: safe(font, run.text), color: rgb(...run.color) };
+  });
+  const markWidth = runs?.reduce((total, run) => total + run.font.widthOfTextAtSize(run.text, 20), 0) ?? 0;
+  const below = side.length > 4 || sideWidth > 220 || (side.length > 0 && markWidth + GUTTER + sideWidth > inner);
+  const width = inner - (below || !side.length ? 0 : sideWidth + GUTTER);
+  const size = image ? 13 : 16, offset = image ? w + 10 : 0;
+  const name = runs || image?.wide ? [] : wrap(pen.serif, from.name.replace(/\s+/g, " "), size, width - offset);
+  const nameHeight = name.length * size * 1.3;
+  const height = Math.max(22, h, nameHeight, below ? 0 : side.length * 12);
+  const x = MARGIN + pad, top = pen.y - pad;
+  if (band) pen.page.drawRectangle({ x: MARGIN, y: top - height - pad, width: PRINT_WIDTH, height: height + 2 * pad, color: rgb(...band) });
+  if (image) {
+    const art = image.png ? await pen.doc.embedPng(image.bytes) : await pen.doc.embedJpg(image.bytes);
+    pen.page.drawImage(art, { x, y: top - (height + h) / 2, width: w, height: h });
+  }
+  if (runs) {
+    let left = x;
+    const points = 20 * Math.min(1, width / markWidth);
+    for (const run of runs) {
+      pen.page.drawText(run.text, { x: left, y: top - height / 2 - points * 0.35, size: points, font: run.font, color: run.color });
+      left += run.font.widthOfTextAtSize(run.text, points);
     }
-    height = 22;
-    nameShown = true;
-  } else {
-    if (look.band) pen.page.drawRectangle({ x: MARGIN, y: top - 22 - bandPad * 2, width: LETTER[0] - MARGIN * 2, height: 22 + bandPad * 2, color: rgb(...look.band) });
-    pen.page.drawText(safe(pen.bold, from.name), { x: MARGIN + bandPad, y: top - 17 - bandPad, size: 16, font: pen.serif, color: look.band ? bandText(look.band) : rgb(...look.accent) });
-    height = 22;
-    nameShown = true;
   }
-  // How to reach them, set right, in the band's height or under it.
-  let y = top - bandPad - 2;
-  const side = look.band ? bandText(look.band) : SOFT;
-  for (const line of contact.slice(0, 3)) {
-    const s = safe(pen.regular, line).slice(0, 70);
-    pen.page.drawText(s, { x: LETTER[0] - MARGIN - bandPad - pen.regular.widthOfTextAtSize(s, 8.5), y: y - 8.5, size: 8.5, font: pen.regular, color: side });
-    y -= 12;
-  }
-  pen.y = Math.min(top - height - bandPad * 2, y) - 8;
-  // The legal name always reads in the PDF, even when the logo says it.
-  if (nameShown && (look.image?.wide || look.wordmark)) text(pen, from.name, { size: 9, color: SOFT });
-}
-
-function bandText(band: [number, number, number]) {
-  const lum = 0.2126 * band[0] + 0.7152 * band[1] + 0.0722 * band[2];
-  return lum > 0.55 ? INK : rgb(1, 1, 1);
+  name.forEach((line, i) => pen.page.drawText(line, {
+    x: x + offset, y: top - (height - nameHeight) / 2 - size - i * size * 1.3,
+    size, font: pen.serif, color: onBand ?? rgb(...(image ? look.ink : look.accent)),
+  }));
+  if (!below) side.forEach((line, i) => pen.page.drawText(line, {
+    x: x + inner - pen.regular.widthOfTextAtSize(line, 8.5), y: top - (height - side.length * 12) / 2 - 8.5 - i * 12,
+    size: 8.5, font: pen.regular, color: onBand ?? SOFT,
+  }));
+  pen.y = top - height - pad - 8;
+  if (image?.wide || mark) text(pen, from.name, { size: 9, color: SOFT });
+  if (below) for (const line of contact) text(pen, line, { size: 8.5, color: SOFT });
+  if (below || image?.wide || mark) pen.y -= 4;
 }
 
 export type InkedSample = { name: string; on: string; mark: Mark; note?: string };
@@ -753,9 +783,9 @@ export async function drawStatement(facts: StatementFacts): Promise<PDFDocument>
   rule(pen);
 
   const row = (label: string, value: string, bold = false) => {
-    room(pen, 16);
-    right(pen, value, LETTER[0] - MARGIN, bold ? 12 : 10, bold);
-    text(pen, label, { size: bold ? 12 : 10, bold, width: 320, gap: 3 });
+    tableRow(pen, label, [{ text: value, width: 220 }], {
+      font: bold ? pen.bold : pen.regular, size: bold ? 12 : 10, gap: 3,
+    });
   };
   if (facts.tax) {
     const { label, cents, number: registration } = facts.tax;
@@ -770,10 +800,10 @@ export async function drawStatement(facts: StatementFacts): Promise<PDFDocument>
     if (registration) text(pen, `${label} registration no. ${registration}`, { size: 9, color: SOFT, gap: 4 });
   }
   if (facts.kind === "invoice") {
-    row("Amount due", cash(facts.amountCents), true);
+    row("Amount due", amountWithCurrency(facts.amountCents, facts.currency), true);
     if (facts.due) row("Due", facts.due);
   } else {
-    row(facts.step?.heldBy ? `Held in trust by ${facts.step.heldBy}` : "Payment received", cash(facts.amountCents), true);
+    row(facts.step?.heldBy ? `Held in trust by ${facts.step.heldBy}` : "Payment received", amountWithCurrency(facts.amountCents, facts.currency), true);
     if (facts.step) {
       row("Paid on", facts.step.paidOn);
       if (facts.step.method) row("How", facts.step.method);

@@ -1,6 +1,7 @@
 // Sender-only PDF workspace, embedded in the preview resource. The artwork is
 // static. All names, PDF text and tool results enter the DOM as text nodes.
 export const FORM_CARD_STYLE = `
+body:has(> #root.pdf.fc) { background:transparent; }
 #root.pdf.fc { padding:0; --rule:var(--color-border-secondary,light-dark(#deded9,#454544)); --panel:light-dark(#f3f3ef,#373736); background:light-dark(white,#282827); color:light-dark(#1e211e,#f7f7f5); border-radius:18px; overflow:hidden; }
 .fc .upload > div { display:flex; align-items:center; gap:12px; }
 .fc .upload .file { padding:7px 6px; background:var(--panel); border:1px solid var(--rule); border-radius:6px; font:bold 11px/1.6 system-ui; }
@@ -25,8 +26,10 @@ export const FORM_CARD_STYLE = `
 .fc .control.fold { position:absolute; right:8px; top:8px; background:#eff5ebdb; border-radius:50%; width:32px; min-height:32px; }
 .fc .control > svg { width:17px; height:17px; flex:none; }
 .fc .layout { display:grid; grid-template-columns:31% minmax(0,1fr); gap:23px; align-items:center; }
-.fc .control.thumb { display:grid; grid-template-columns:100%; justify-items:center; width:100%; background:var(--panel); border:1px solid var(--rule); position:relative; padding:14px 0; }
-.fc .thumb > svg { position:absolute; right:6px; bottom:6px; color:white; background:#1a1a1adb; border-radius:50%; padding:6px; width:28px; height:28px; }
+.fc .thumb { border-radius:12px; display:grid; grid-template-columns:100%; justify-items:center; width:100%; background:var(--panel); border:1px solid var(--rule); position:relative; padding:14px 0; }
+.fc .control.enlarge { position:absolute; inset:0; width:100%; height:100%; min-height:0; border-radius:inherit; }
+.fc .control.enlarge:focus-visible { outline-offset:-3px; }
+.fc .thumb .enlarge > svg { position:absolute; right:6px; bottom:6px; color:white; background:#1a1a1adb; border-radius:50%; padding:6px; width:28px; height:28px; }
 .fc .paper { margin:0 auto; position:relative; background:white; width:100%; overflow:hidden; container-type:inline-size; }
 .fc .thumb .paper { width:70%; box-shadow:0 4px 10px #0002; }
 .fc .original .paper { width:62%; transform:rotate(-4deg); box-shadow:3px 4px 0 #fafaf5,5px 6px 0 #b9c1b6,0 6px 12px #0003; }
@@ -77,11 +80,10 @@ export const FORM_CARD_STYLE = `
   .fc .layout { gap:14px; }
   .fc .thumb .paper { width:83%; }
   .fc .original .paper { width:73%; }
-  .fc .control.thumb { padding:10px 0; }
+  .fc .thumb { padding:10px 0; }
   .fc .value { font-size:14px; }
   .fc .soft,.fc .hint { font-size:12px; }
   .fc .control { font-size:13px; padding:5px; }
-  .fc .control.crop { padding:0; }
   .fc .control.primary { padding:8px 13px; }
   .fc .inside h2 { font-size:17px; }
   .fc .split { gap:5px; }
@@ -111,7 +113,7 @@ export const FORM_CARD_STYLE = `
 .fc.branded .brand b { background:var(--accent); color:var(--on-accent); }
 .fc.branded .brand { font-family:var(--heading); }
 .fc.branded .control.fold { background:var(--stock); color:var(--print); }
-.fc.branded .control.thumb { border-radius:6px; }
+.fc.branded .thumb { border-radius:6px; }
 .fc.branded .control.primary {
   border-radius:5px; letter-spacing:.075em; text-transform:uppercase; font-size:clamp(10px,2.8vw,12px);
   color:light-dark(var(--on-accent),var(--print)); background:light-dark(var(--accent),var(--stock));
@@ -176,7 +178,7 @@ export const FORM_CARD_SCRIPT = String.raw`
     var look = info.look;
     var pass = meta && meta["yesdoc/formPass"];
     var folded = false, mode = "draft", previous = "draft", pageIndex = 0, zoom = 1;
-    var busy = false, sent = null, failed = false, uncertain = false, unavailable = false;
+    var busy = false, sent = null, uncertain = false, unavailable = false;
     var paths = {
       down:"m5 9 7 7 7-7", up:"m5 15 7-7 7 7", prev:"m15 6-6 6 6 6", next:"m9 6 6 6-6 6",
       expand:"M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5", arrow:"M4 12h15m-6-6 6 6-6 6",
@@ -225,7 +227,7 @@ export const FORM_CARD_SCRIPT = String.raw`
     function change(next) { mode = next; paint(); }
     function goBack() {
       if (state.saving) return;
-      if (state.dirty) state.discard();
+      if (state.dirty || state.editing) state.discard();
       change("draft");
     }
     function inspect(n) {
@@ -234,7 +236,7 @@ export const FORM_CARD_SCRIPT = String.raw`
       zoom = 1;
       change("pdf");
     }
-    function viewPDF() { return button("View PDF",function () { inspect(0); },"","expand"); }
+    function viewPDF() { return button("View PDF",function () { inspect((state.missing.values().next().value || 1)-1); },"","expand"); }
     var editor = el("div","editor"), area = el("section"), notice = el("p","alert");
     root.classList.add("fc");
     if (look) {
@@ -263,20 +265,21 @@ export const FORM_CARD_SCRIPT = String.raw`
       if (busy || sent || uncertain || state.saving) return true;
       // Hosts replay tool results during layout and theme updates. Keep the
       // selected page, zoom and collapsed state of an unchanged saved PDF.
-      if (!delivery && next && !next.proposalId && JSON.stringify(next) === JSON.stringify(f)) return true;
+      if (!delivery && next && !next.proposalId && contentKey(next) === contentKey(f)) return true;
       if (next && f.proposalId && next.proposalId === f.proposalId) {
         if (!pass && metadata && metadata["yesdoc/formPass"]) {
           pass = metadata["yesdoc/formPass"];
-          if (mode === "review") paint();
+          if (mode === "review") submit(false,"review");
+          else if (mode === "draft" && !state.dirty) submit(false,"mount");
         }
         return true;
       }
       return false;
     };
     function receiptLabel() {
-      if (sent.stage === "Signed") return "Signed agreement";
-      if (sent.deliveryFailed || sent.mailed === false) return "Check delivery";
-      return sent.mailed ? "Sent for signature" : "Invitation created";
+      if (sent.stage && sent.stage !== "Awaiting signature") return sent.stage;
+      if (sent.deliveryFailed || (sent.mailed === false && !sent.signedSoFar)) return "Check delivery";
+      return sent.stage || (sent.mailed ? "Sent for signature" : "Invitation created");
     }
     function header() {
       var top = el("div","banner");
@@ -298,7 +301,7 @@ export const FORM_CARD_SCRIPT = String.raw`
       } else {
         brand.append(el("b","",source.charAt(0).toUpperCase()),name);
       }
-      top.append(brand,el("h1","",p.title),el("p","",sent ? receiptLabel() : delivery ? "Draft · " + (info.date || p.sub || "Not sent") : "Saved form" + (info.folder ? " · " + info.folder : "")));
+      top.append(brand,el("h1","",p.title),el("p","",sent ? receiptLabel() : delivery ? "For review · " + (info.date || p.sub || "PDF") : "Saved form" + (info.folder ? " · " + info.folder : "")));
       top.appendChild(button("Collapse form",function () { folded = true; paint(); },"fold","up",true));
       return top;
     }
@@ -330,24 +333,26 @@ export const FORM_CARD_SCRIPT = String.raw`
       });
       state.raster(pg,width).then(function (canvas) {
         if (!wrap.isConnected) return;
+        state.missing.delete(pg.page);
         loading.remove();
         wrap.classList.remove("pending");
+        if (!delivery) wrap.style.aspectRatio = canvas.width + "/" + canvas.height;
         wrap.prepend(canvas);
         size();
         var confirm = area.querySelector(".confirm");
         if (confirm && wrap.closest(".crop")) confirm.disabled = false;
       }).catch(function () {
         if (!active() || !wrap.isConnected) return;
-        failed = true;
+        state.missing.add(pg.page);
         wrap.replaceChildren(el("span","", "PDF unavailable"));
         wrap.classList.remove("pending");
         wrap.classList.add("unavailable");
-        if (mode === "review") paint();
+        if (mode === "review") { paint(); return; }
         if (mode === "pdf") {
           notice.replaceChildren(button("Retry page",paint,"","next"));
           notice.hidden = false;
           size();
-        } else warn(delivery ? "The PDF couldn’t load here. Review the original in YesDoc." : "Open the original to retry.");
+        } else warn(delivery ? "Open the PDF to retry." : "Open the original to retry.");
       });
       return wrap;
     }
@@ -401,8 +406,12 @@ export const FORM_CARD_SCRIPT = String.raw`
     }
     function draft(body) {
       var tile = el("div","layout"), data = el("div","data");
-      var thumb = button("Enlarge PDF",function () { inspect(0); },delivery ? "thumb" : "thumb original","expand",true);
-      thumb.prepend(paper(f.pages[0],340));
+      var thumb = el("div",delivery ? "thumb" : "thumb original");
+      // These scaled previews illustrate the button. The viewer and field
+      // list expose the entries without reading them as the control name.
+      var thumbnail = paper(f.pages[0],340);
+      thumbnail.setAttribute("aria-hidden","true");
+      thumb.append(thumbnail,button("Enlarge PDF",function () { inspect(0); },"enlarge","expand",true));
       var count = f.places.length, pages = f.pages.length + (f.pages.length === 1 ? " page" : " pages");
       if (!delivery) {
         data.append(pair("Original PDF", pages + (f.signers.length ? " · " + f.signers.length + (f.signers.length === 1 ? " role" : " roles") : "")),
@@ -429,7 +438,10 @@ export const FORM_CARD_SCRIPT = String.raw`
         data.appendChild(places);
       }
       tile.append(thumb,data); body.appendChild(tile);
-      if (delivery) body.appendChild(actions(viewPDF(),button("Review draft",function () { change("review"); },"primary","arrow")));
+      if (delivery) body.appendChild(actions(viewPDF(),button("Review draft",function () {
+        if (pass && delivery.canSend) submit(false,"review");
+        else change("review");
+      },"primary","arrow")));
     }
     function emailEditor(body) {
       body.appendChild(el("h2","","Signing addresses"));
@@ -452,37 +464,43 @@ export const FORM_CARD_SCRIPT = String.raw`
       },"primary","check")));
     }
     function review(body) {
-      delivery.to.forEach(function (one,i) {
-        var id = f.signers[i].id;
+      // Sort the display only. A field still belongs to its original signer.
+      delivery.to.map(function (_,i) { return i; }).sort(function (a,b) {
+        return (f.signers[a].order || 1) - (f.signers[b].order || 1);
+      }).forEach(function (i) {
+        var one = delivery.to[i], id = f.signers[i].id;
         var own = f.places.filter(function (spot) { return spot.signer === id; });
         var person = el("div","personLine");
         var initials = one.name.trim().split(/\s+/).slice(0,2).map(function (w) { return w.charAt(0); }).join("").toUpperCase();
-        person.append(el("b","",initials),pair(one.name,one.email + " · " + pageList(own) + (f.signers[i].order ? " · Signing order " + f.signers[i].order : "")));
+        person.append(el("b","",initials),pair(one.name,one.email + " · " + pageList(own) + (one.step ? " · Signing order " + one.step : "")));
         body.appendChild(person);
       });
       var summary = el("div","summary");
       var copy = el("div","copy");
       copy.append(el("span","soft","Sender"),el("b","",p.from + (delivery.senderEmail ? " · " + delivery.senderEmail : delivery.accountCopy ? " · Signed copy to your YesDoc account email" : "")));
-      copy.append(el("span","soft","CC"),el("b","",delivery.cc.join(", ") || "None"));
+      if (delivery.cc.length) copy.append(el("span","soft","Signed copy"),el("b","",delivery.cc.join(", ")));
       summary.appendChild(copy);
       // First block is the generated placement inventory. Keep the actual
       // human-readable terms (including money on a PDF) visible for review.
       drawBody({ blocks:p.blocks.slice(1) },summary);
       body.appendChild(summary);
-      if (signature && !failed) {
+      if (signature && !state.missing.size) {
         var pg = f.pages[signature.page-1];
-        var crop = button("Inspect page " + pg.page,function () { inspect(pg.page-1); },"crop",null,true);
+        var crop = el("div","crop");
         var height = Math.min(pg.height,Math.max(pg.width*.15,signature.h+46));
         var top = Math.max(0,Math.min(pg.height-height,pg.height-signature.y-(height+signature.h)/2));
         crop.style.aspectRatio = pg.width + "/" + height;
         var sheet = paper(pg,Math.max(650,root.clientWidth));
+        sheet.setAttribute("aria-hidden","true");
         sheet.style.top = (-100*top/height) + "%";
-        crop.appendChild(sheet); body.appendChild(crop);
+        crop.append(sheet,button("Inspect page " + pg.page,function () { inspect(pg.page-1); },"enlarge",null,true));
+        body.appendChild(crop);
       }
       var all = el("details");
       all.append(el("summary","","Fields and entries"),el("p","soft",p.blocks[0] && p.blocks[0].text));
-      body.append(row(all,viewPDF()),el("p","soft","Check the amounts on the PDF. Everyone listed can receive the signed PDF, live link and later updates."));
-      var canSend = signature && pass && delivery.canSend && !failed && !unavailable;
+      body.append(row(all,viewPDF()),el("p","soft","Check the amounts on the PDF. Everyone listed can receive the signed copy, link and updates."));
+      if (state.missing.size) body.appendChild(el("p","soft","Page " + state.missing.values().next().value + " couldn’t load. Use View PDF to retry."));
+      var canSend = signature && pass && delivery.canSend && !state.missing.size && !unavailable;
       var approve = canSend ? button("Send for signature",function () { submit(true); },"primary confirm","send") : external();
       if (canSend) approve.disabled = true; // The actual page must render before approval.
       body.appendChild(actions(button("Back to draft",goBack),approve));
@@ -494,29 +512,38 @@ export const FORM_CARD_SCRIPT = String.raw`
       var now = delivery.to.filter(function (_,i) { return turn(i) === first; });
       var later = delivery.to.filter(function (_,i) { return turn(i) !== first; }).map(function (one) { return one.name; });
       var names = now.map(function (one) { return one.name; }).join(", ");
-      var emailed = sent.mailed === true && !sent.deliveryFailed;
-      var headline = emailed ? "Sent to " + names : "Invitation for " + names;
-      var outcome = el("div","personLine");
-      if (emailed) outcome.appendChild(el("b","delivered","✓"));
-      outcome.appendChild(pair(headline,now.map(function (one) { return one.email; }).join(", ")));
-      body.appendChild(outcome);
-      if (later.length && sent.stage !== "Signed") body.appendChild(el("p","soft",later.join(", ") + (later.length === 1 ? " gets" : " get") + " an email when it’s their turn."));
-      var steps = el("div","steps");
       var signed = sent.stage === "Signed";
-      steps.append(el("span","done","Created"),el("span",emailed || signed ? "done" : "soft","Sent"),el("span",signed ? "done" : "soft","Signed"));
-      body.appendChild(steps);
-      if (sent.deliveryFailed) body.appendChild(el("p","","At least one email failed. Check delivery in YesDoc."));
-      else if (sent.mailed === false) body.appendChild(el("p","","Email delivery wasn’t confirmed for everyone. Check delivery before sharing the link."));
-      if (sent.stage) {
-        body.appendChild(el("p","",sent.stage + (sent.waiting.length ? " · " + sent.waiting.join(", ") : "")));
-        if (sent.revision > 1) body.appendChild(el("p","soft","The agreement has changed. This preview shows the original invitation."));
-      } else body.appendChild(el("p","soft","Check the latest status to see who still needs to sign."));
-      if (sent.mailed === false && sent.link) {
+      var open = !sent.stage || sent.stage === "Awaiting signature";
+      var progressed = sent.signedSoFar > 0 && sent.signers >= sent.signedSoFar;
+      var emailed = sent.mailed === true && !sent.deliveryFailed;
+      var outcome = el("div","personLine");
+      if (progressed && sent.signers > 1 && (open || signed)) {
+        if (signed) outcome.appendChild(el("b","delivered","✓"));
+        var waiting = open && sent.waiting && sent.waiting.length ? "Waiting for " + sent.waiting.join(", ") : "";
+        outcome.appendChild(pair(sent.signedSoFar + " of " + sent.signers + " signed",waiting));
+        body.appendChild(outcome);
+      } else if (open && !(sent.revision > 1)) {
+        if (emailed) outcome.appendChild(el("b","delivered","✓"));
+        outcome.appendChild(pair((emailed ? "Sent to " : "Invitation for ") + names,now.map(function (one) { return one.email; }).join(", ")));
+        body.appendChild(outcome);
+        if (later.length) body.appendChild(el("p","soft",later.join(", ") + (later.length === 1 ? " gets" : " get") + " an email when it’s their turn."));
+      } else if (open && sent.waiting && sent.waiting.length) {
+        body.appendChild(el("p","","Waiting for " + sent.waiting.join(", ")));
+      }
+      if (open || signed) {
+        var steps = el("div","steps");
+        steps.append(el("span","done","Created"),el("span",emailed || signed || progressed ? "done" : "soft","Sent"),el("span",signed ? "done" : "soft","Signed"));
+        body.appendChild(steps);
+      }
+      if (open && sent.deliveryFailed) body.appendChild(el("p","","An invitation may not have arrived. Check delivery in YesDoc."));
+      else if (open && sent.mailed === false && !progressed) body.appendChild(el("p","","Email delivery wasn’t confirmed for everyone. Check delivery before sharing the link."));
+      if (sent.revision > 1) body.appendChild(el("p","soft","The agreement has changed. This preview shows the original invitation."));
+      if (open && !progressed && sent.mailed === false && sent.link) {
         var link = el("input"); link.readOnly = true; link.value = sent.link;
         link.setAttribute("aria-label","Private link for the signers"); link.onfocus = function () { link.select(); };
         body.appendChild(link);
       }
-      body.appendChild(actions(viewPDF(),button("Check status",function () { submit(false); },"","next")));
+      body.appendChild(actions(button("View original",function () { inspect(0); },"","expand"),button("Check status",function () { submit(false); },"","next")));
     }
     // Persist only a hint, never approval or a capability. A remounted card
     // must ask the server what happened even if the send reply was lost.
@@ -526,48 +553,61 @@ export const FORM_CARD_SCRIPT = String.raw`
         Promise.resolve(window.openai.setWidgetState({ sentProposal:f.proposalId })).catch(function () {});
       } catch (_) {}
     }
-    async function submit(send) {
+    async function submit(send, reason) {
       if (!active() || busy || state.dirty || !delivery || !delivery.canSend) return;
-      if (send && (sent || uncertain || failed || mode !== "review" || !pass || unavailable)) return;
+      if (send && (sent || uncertain || state.missing.size || mode !== "review" || !pass || unavailable)) return;
       var args = { proposalId:f.proposalId };
       if (send) Object.assign(args,{ pass:pass, confirmed:true, cc:delivery.cc, senderEmail:delivery.senderEmail || "",
         to:delivery.to.map(function (one) { return one.email; }) });
       busy = area.inert = true;
-      if (send) rememberAttempt();
-      warn(send ? "Sending for signature…" : "Checking status…");
+      if (send) { attempted = true; rememberAttempt(); }
+      area.setAttribute("aria-busy","true");
+      // A transient alert used to grow the host frame by a whole row on
+      // every check. Keep progress inside the existing action’s footprint.
+      var button = area.querySelector(".actions > button:last-child");
+      if (reason !== "mount" && button) {
+        button.style.minWidth = button.getBoundingClientRect().width + "px";
+        button.textContent = send ? "Sending…" : "Checking…";
+      }
       var reply = await request("tools/call",{ name:send ? "card_send_form" : "card_form_status", arguments:args }).catch(function () { return null; });
       if (!active()) return;
       busy = area.inert = false;
+      area.removeAttribute("aria-busy");
       var result = reply && !reply.error && reply.result;
       var data = result && (result.structuredContent || result);
-      if (data && !result.isError && data.proposalId === f.proposalId && data.sent === true && typeof data.documentId === "string") {
-        sent = Object.assign({},sent,data);
+      var current = data && !result.isError && data.proposalId === f.proposalId;
+      if (current && data.sent === true && typeof data.documentId === "string" && data.documentId) {
+        sent = data;
         uncertain = false;
         if (send && capabilities.updateModelContext) request("ui/update-model-context", { content:[{ type:"text",text:
           "YesDoc proposal " + f.proposalId + " is now document " + sent.documentId + ". Do not send again. Use get_document for the current status." }] }).catch(function () {});
         change("receipt");
+      } else if (sent) {
+        paint();
+        warn("Couldn’t refresh. Showing the last known status.");
       } else if (send && result && result.isError && data && (data.sent === false || data.code === "review_required")) {
         unavailable = true;
         paint();
         warn(data.reviewUrl ? "Confirm your email in YesDoc to complete the first send." :
           "This card couldn’t send. Check the latest proposal in YesDoc before continuing.");
-      } else if (!send && data && data.proposalId === f.proposalId && data.status === "dismissed") {
+      } else if (!send && current && data.status === "dismissed") {
         uncertain = false;
         unavailable = true;
         area.replaceChildren(el("div","inside","This draft was replaced. Use the latest proposal in chat."));
         warn("");
-      } else if (!send && data && !result.isError && data.proposalId === f.proposalId && data.status === "waiting" && !sent) {
+      } else if (!send && current && data.status === "waiting" && data.sent === false) {
         uncertain = false;
-        change("review");
-        warn("This proposal is still waiting. Check the details before sending.");
+        // Leave the current thumbnail in place. Re-rendering the PDF here
+        // would flash, reset the viewer and repeat a potentially large fetch.
+        if (reason !== "mount") change(reason === "review" ? "review" : "draft");
       } else {
-        if (send) uncertain = true;
+        uncertain = true;
         paint();
-        warn("Couldn’t confirm the current status. Check it before trying anything else.");
       }
     }
     function paint() {
-      warn("");
+      notice.textContent = "";
+      notice.hidden = true;
       area.replaceChildren();
       editor.hidden = mode !== "places";
       if (mode === "pdf") { viewer(); size(); return; }
@@ -593,7 +633,7 @@ export const FORM_CARD_SCRIPT = String.raw`
       }
       area.appendChild(header());
       var body = el("div","inside"); area.appendChild(body);
-      if (uncertain) body.appendChild(row(el("b","","Send unconfirmed"),button("Check status",function () { submit(false); },"primary")));
+      if (uncertain) body.appendChild(row(el("b","",attempted ? "Send unconfirmed" : "Status unavailable"),button("Check status",function () { submit(false); },"primary")));
       else if (sent) receipt(body);
       else if (mode === "email") emailEditor(body);
       else if (mode === "review") review(body);
@@ -601,10 +641,11 @@ export const FORM_CARD_SCRIPT = String.raw`
       size();
     }
     var saved = window.openai && window.openai.widgetState;
-    if (delivery && delivery.canSend && saved && saved.sentProposal === f.proposalId) {
-      uncertain = true;
-      paint();
-      submit(false);
+    var attempted = saved && saved.sentProposal === f.proposalId;
+    // A sender can use another device, another chat or the review link.
+    // The local hint alone can never tell us that a PDF is still a draft.
+    if (delivery && delivery.canSend && (pass || attempted)) {
+      checkOnMount(function () { paint(); return submit(false,"mount"); });
     } else paint();
   }
 `;

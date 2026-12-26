@@ -80,8 +80,8 @@ export interface Store {
    * no longer usable, returns false without changing the log or the seal.
    * Stores providing this method must support deferUse in consumeChallenge. */
   commitEvent?(line: LogLine, record: EventRecord): Promise<boolean>;
-  /** The whole log of a document, oldest first. */
-  readLog(docId: string): Promise<LogLine[]>;
+  /** The whole log, oldest first. A fresh read bypasses any request cache before an external action. */
+  readLog(docId: string, options?: { fresh?: boolean }): Promise<LogLine[]>;
   /** The newest line, or undefined for an empty log. */
   logHead(docId: string): Promise<LogLine | undefined>;
 

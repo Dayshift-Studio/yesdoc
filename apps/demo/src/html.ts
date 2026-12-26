@@ -66,6 +66,8 @@ export type PageOptions = {
   /** Which side of the link this page is on. */
   side: "business" | "signer" | "public";
   signedIn?: boolean;
+  /** Keep the permission step in the same layout as email verification. */
+  connecting?: boolean;
   scripts?: string[];
   wide?: boolean;
   /** The same page as data, for an agent to read. */
@@ -157,7 +159,7 @@ export function staticUrl(src: string): string {
 export function page(options: PageOptions): string {
   if (options.brand && options.side === "signer") options = { ...options, body: sheeted(options.body) };
   const onCheck = options.path === "/check";
-  const entry = onCheck || options.path === "/try" || options.path === "/business/signin" || options.path?.startsWith("/business/signin/");
+  const entry = options.connecting || onCheck || options.path === "/try" || options.path?.startsWith("/confirm/") || options.path === "/business/signin" || options.path?.startsWith("/business/signin/");
   const business = options.side === "business" && !options.bare;
   const reader = options.side === "signer" && !options.brand && !options.bare;
   const app = business && !entry;
@@ -181,7 +183,7 @@ ${app ? html`<link rel="stylesheet" href="${staticUrl("/static/app.css")}">` : "
 ${options.brand ? html`<link rel="stylesheet" href="/brand/${options.brand}.css">` : ""}
 ${options.data ? html`<link rel="alternate" type="application/json" href="${options.data}">` : ""}
 </head>
-<body class="${[options.bare ? "bare" : "", entry ? "entry" : "", reader ? "reader" : "", app ? "biz" : "", shell ? "in" : "", options.brand ? (options.side === "signer" ? "branded" : "branded-doc") : ""].filter(Boolean).join(" ")}">
+<body class="${[options.bare ? "bare" : "", entry ? "entry" : "", options.connecting ? "connecting" : "", reader ? "reader" : "", app ? "biz" : "", shell ? "in" : "", options.brand ? (options.side === "signer" ? "branded" : "branded-doc") : ""].filter(Boolean).join(" ")}">
 ${
   options.demo && !options.bare
     ? html`<p class="demo-banner" role="note"><strong>Demo mode.</strong> Codes are shown on screen instead of being emailed, so a signature made here carries no proof of who signed.</p>`
@@ -189,7 +191,7 @@ ${
 }
 ${shell ? appShell(options) : options.bare || (options.brand && options.side === "signer") ? "" : html`<header class="top">
   <a class="brand" href="${options.side === "business" && options.signedIn ? "/business" : "/"}" aria-label="YesDoc home">YesDoc</a>
-  ${options.side === "signer" ? "" : nav}
+  ${options.side === "signer" || options.connecting ? "" : nav}
 </header>`}
 ${shell ? "" : html`<main class="${options.wide ? "wide" : ""}">
 ${options.body}

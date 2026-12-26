@@ -133,3 +133,21 @@ test("changes to a schedule are told step by step", () => {
     'New step in the schedule: "Walk-through", on 2027-01-10.',
   ]);
 });
+
+test("quantity changes read naturally without changing custom units or the sender's data", () => {
+  const versions = (qty: number): Doc => ({
+    ...before, parts: [{ kind: "lines", id: "work", items: [
+      { id: "studio", text: "Studio time", qty, unit: "hour", unitCents: 5000 },
+      { id: "retainer", text: "Retainer", qty, unit: "months", unitCents: 25000 },
+      { id: "raw", text: "Code", qty, unit: "SMS", unitCents: 500 },
+    ] }],
+  });
+  const original = versions(2), proposal = versions(1);
+  assert.deepEqual(changes(original, proposal).map(c => c.say), [
+    '"Studio time" is now 1 hour, was 2 hours.',
+    '"Retainer" is now 1 month, was 2 months.',
+    '"Code" is now 1 SMS, was 2 SMS.',
+  ]);
+  assert.deepEqual(original, versions(2));
+  assert.deepEqual(proposal, versions(1));
+});

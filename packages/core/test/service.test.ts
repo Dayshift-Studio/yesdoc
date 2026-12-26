@@ -16,6 +16,7 @@ import { sha256 } from "../src/canonical.ts";
 import { CODE_TRIES, CODE_TTL_MS, CODES_PER_VERSION, demoFromEnv, maskEmail, type CodeMessage } from "../src/codes.ts";
 import { fileSealKey } from "../src/seal-key.ts";
 import { nextSays, standingSays } from "../src/obligations.ts";
+import { termReviews } from "../src/term-actions.ts";
 import { SigningService, YesdocError, type DocInput, type DraftInput, type ServiceOptions } from "../src/service.ts";
 import { SqliteStore } from "../src/store-sqlite.ts";
 import { GENESIS, LogConflict, type Store } from "../src/store.ts";
@@ -1474,6 +1475,43 @@ test("an invoice and a direct receipt allocate each tax cent once, even with par
     assert.equal(stepPayments[0]!.taxCents! + tax[0]! + tax[1]!, 1);
     assert.equal(invoices[0]!.taxCents, tax[0]! + tax[1]!);
   }
+});
+
+test("ending a retainer rounds the retained tax once, matching the preview and sealed receipts", async () => {
+  const { service, lastCode, clock } = setup();
+  const { docId } = await service.create({
+    yesdoc: 1, title: "Monthly service", from: draft.from, to: draft.to, date: draft.date, currency: "CAD", signers: draft.signers,
+    tax: { bps: 500, label: "GST" }, parts: [
+      { kind: "lines", id: "price", items: [{ id: "care", text: "Service", qty: 6, unit: "month", unitCents: 3333 }] },
+      { kind: "term", id: "term", months: 6 },
+      { kind: "schedule", id: "pay", steps: [{ id: "monthly", text: "Monthly payment", every: "month" }] },
+    ],
+  });
+  const { n } = await service.freeze(docId, 1);
+  const { challengeId } = await service.requestCode(docId, n);
+  await service.sign(docId, { challengeId, code: lastCode(), typedName: "Sam Rivera", mark, agree: true });
+  const signed = await service.sealedPdf(docId);
+  const pay = (month: number) => service.payStep(docId, `monthly.${month}`, { method: "wire" });
+  const first = await pay(1);
+  const receipt = await service.statementPdf(docId, "receipt", first.p);
+  clock.t = Date.parse("2027-01-01T18:00:00Z");
+  await pay(2);
+  clock.t = Date.parse("2027-02-10T18:00:00Z");
+  for (const side of ["signer", "sender"] as const) {
+    const state = await service.state(docId);
+    const due = (await service.obligations(docId))!;
+    assert.equal(due.agreedCents, 20998);
+    const { token } = termReviews(docId, n, due.term!, side).find(o => o.action === (side === "signer" ? "end" : "accept"))!;
+    const preview = (await service.termOutcome(state, side, token))!;
+    assert.deepEqual([preview.agreedCents, preview.agreedTaxCents], [10500, 500]);
+    await service.confirmTerm(docId, side, token, state.head.hash);
+  }
+  const last = await pay(3);
+  assert.deepEqual((await service.state(docId)).stepPayments.map(p => p.taxCents), [167, 166, 167]);
+  assert.match(await text(await service.statementPdf(docId, "receipt", last.p)), /GST \(5%\) share of signed price\s+\$1\.67/);
+  assert.deepEqual(await service.statementPdf(docId, "receipt", first.p), receipt);
+  assert.deepEqual(await service.sealedPdf(docId), signed);
+  assert.equal((await service.audit(docId)).check.ok, true);
 });
 
 test("a partial schedule receipt carries only its share of tax and a refund reverses its share", async () => {

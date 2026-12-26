@@ -32,7 +32,10 @@ test("the next one is counted from the last email and never set in the past", ()
   assert.equal(nextDue(new Date("2026-12-10T09:00:00Z"), 3, "2026-11-01T00:00:00Z"), "2026-12-10T15:00:00.000Z");
 });
 
-async function setup(t: TestContext, scheduleKey?: string, parts: object[] = []) {
+const samSigner = { id: "sam", name: "Sam Okafor", email: "sam@example.test" };
+const kitSigner = { id: "kit", name: "Kit Wells", email: "kit@example.test" };
+
+async function setup(t: TestContext, scheduleKey?: string, parts: object[] = [], signers: (typeof samSigner & { order?: number })[] = [samSigner]) {
   const dir = mkdtempSync(join(tmpdir(), "yesdoc-reminders-"));
   const store = new SqliteStore(":memory:");
   const server = createServer();
@@ -58,10 +61,10 @@ async function setup(t: TestContext, scheduleKey?: string, parts: object[] = [])
     return (await response.json() as any).result;
   };
   const document = { yesdoc: 1 as const, title: "Deck repair", date: "2026-12-10", from: { name: "Half Light" }, to: { name: "Sam Okafor" }, currency: "CAD",
-    signers: [{ id: "sam", name: "Sam Okafor", email: "sam@example.test" }],
+    signers,
     parts: [{ kind: "lines" as const, id: "work", items: [{ id: "deck", text: "Deck", qty: 1, unitCents: 420000 }] }, ...parts] };
   const { proposalId } = (await call("propose_document", { document })).structuredContent;
-  const { documentId } = (await call("send_document", { proposalId, to: ["sam@example.test"], totalCents: 420000 })).structuredContent;
+  const { documentId } = (await call("send_document", { proposalId, to: signers.map(s => s.email), totalCents: 420000 })).structuredContent;
   return {
     call, documentId, docs, service, mailer, publicUrl,
     set: (everyDays: number, more: object = {}) => call("set_reminders", { documentId, everyDays, confirmed: true, ...more }),
@@ -97,11 +100,38 @@ test("reminders go out on the chosen days, once each, five at most", async (t) =
   assert.equal(await docs.reminders(documentId), undefined);
 });
 
+test("automatic reminders still stop after five if the worker stops after sending", async t => {
+  const k = await setup(t);
+  await k.set(2);
+  const settle = k.docs.settleReminders.bind(k.docs);
+  let atStart = 0, activeAfterFive: boolean | undefined;
+  // Model stopping after the mail service accepted a round. The worker
+  // cannot undo that email or rely on any more local writes that day.
+  k.docs.settleReminders = async (...args) => {
+    if (k.reminders().length !== atStart) throw new Error("worker stopped after sending");
+    return settle(...args);
+  };
+  for (let n = 12; n <= 30; n++) {
+    k.to(day(n));
+    atStart = k.reminders().length;
+    await k.run();
+    if (k.reminders().length === 5 && activeAfterFive === undefined) {
+      const view = await k.call("get_document", { documentId: k.documentId });
+      activeAfterFive = view.structuredContent.reminders.on;
+    }
+  }
+  assert.equal(k.reminders().length, 5);
+  assert.equal(activeAfterFive, false);
+  assert.equal(await k.docs.reminders(k.documentId), undefined);
+});
+
 test("a reminder the sender sends themselves moves the next one, and off means off", async (t) => {
   const { set, run, to, reminders, call, documentId } = await setup(t);
   await set(3);
   to(day(12));
   assert.equal((await call("send_reminder", { documentId, revision: 1, confirmed: true })).structuredContent.reminded, true);
+  assert.equal((await call("get_document", { documentId })).structuredContent.reminders.next, "2026-12-15");
+  assert.match((await call("list_documents")).content[0].text, /"next": "2026-12-15"/);
   for (const n of [13, 14]) { to(day(n)); await run(); }
   assert.equal(reminders().length, 1);
   to(day(15));
@@ -216,7 +246,7 @@ test("missed days are caught up in one email, and off means off", async (t) => {
   const { sign, pay, days, mails } = await signedSetup(t);
   await sign();
   await pay();
-  assert.deepEqual(await days(19, 20), [[19, "Half Light: Payment overdue, $4,200.00"]]);
+  assert.deepEqual(await days(19, 20), [[19, "Half Light: Payment overdue, $1,000.00"]]);
   assert.match(mails()[0]!.text, /Deposit: .*was due Dec 14[\s\S]*Balance: \$3,200\.00, due Dec 20/);
   await pay({ on: false });
   assert.deepEqual(await days(21, 28), []);
@@ -257,4 +287,343 @@ test("the sender turns payment reminders on and off on the page", async (t) => {
   assert.match(await read(), /Payment reminders are on[\s\S]*Next Dec 11, 2026/);
   assert.equal((await post("0")).status, 303);
   assert.equal(await docs.payReminders.get(documentId), undefined);
+});
+
+test("a combined reminder cannot call the future balance overdue", async t => {
+  const parts = structuredClone(PAYMENTS);
+  parts[0]!.steps[1]!.due.date = "2026-12-24";
+  const k = await signedSetup(t, parts);
+  await k.sign();
+  await k.pay();
+  const sent = await k.days(11, 21);
+  const subjects = sent.filter(([n]) => n === 21).map(([, subject]) => subject);
+  assert.deepEqual(subjects, ["Half Light: Payment overdue, $1,000.00"]);
+  assert.match(k.mails().at(-1)!.text, /Deposit: .*was due Dec 14[\s\S]*Balance: \$3,200.00, due Dec 24/);
+});
+
+test("previewing an active payment reminder plan reports its real status", async t => {
+  const k = await signedSetup(t);
+  await k.sign();
+  await k.pay();
+  const before = await k.docs.payReminders.get(k.documentId);
+  const active = await k.pay({ confirmed: false });
+  assert.deepEqual(active.structuredContent.paymentReminders, { on: true, next: "2026-12-11" });
+  assert.doesNotMatch(JSON.stringify(active), /Turn them on|Not on yet/);
+  assert.deepEqual(await k.docs.payReminders.get(k.documentId), before);
+  await k.days(11, 27);
+  const preview = await k.pay({ confirmed: false });
+  const again = await k.pay();
+  for (const result of [preview, again, await k.call("get_document", { documentId: k.documentId })]) {
+    assert.deepEqual(result.structuredContent.paymentReminders, { on: true, exhausted: true });
+  }
+  assert.match(preview.content[0].text, /No more reminders/);
+  assert.equal(preview.structuredContent.overdue.length, 2);
+  assert.equal((await k.days(28, 31)).length, 0);
+});
+
+test("a slow reminder in chat blocks duplicates from chat, the page and the scheduler", async t => {
+  const k = await setup(t);
+  await k.set(2);
+  k.to(day(13));
+  const headers = { origin: k.publicUrl, "content-type": "application/x-www-form-urlencoded" };
+  const login = await fetch(k.publicUrl + "/business/signin", { method: "POST", redirect: "manual", headers, body: "key=a-local-business-key" });
+  const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+  const send = k.mailer.send.bind(k.mailer);
+  const ready = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  k.mailer.send = async mail => { ready.resolve(); await finish.promise; return send(mail); };
+  const press = () => k.call("send_reminder", { documentId: k.documentId, revision: 1, confirmed: true });
+  const first = press();
+  await ready.promise;
+  // No provider acknowledgement yet, just a reservation.
+  k.mailer.send = send;
+  try {
+    const [again, page] = await Promise.all([press(), fetch(`${k.publicUrl}/business/d/${k.documentId}/send`, {
+      method: "POST", headers: { ...headers, cookie }, redirect: "manual", body: "rev=1",
+    }), k.run()]);
+    assert.equal(again.structuredContent.code, "too_soon");
+    assert.match(page.headers.get("location")!, /reminder-wait/);
+    assert.equal(k.reminders().length, 0);
+  } finally { finish.resolve(); }
+  assert.equal((await first).structuredContent.reminded, true);
+  assert.equal(k.reminders().length, 1);
+  assert.match(k.reminders()[0]!.idempotencyKey!, /^[a-f0-9]{64}$/);
+});
+
+test("a second signer sees the price selected while the first reminder was going out", async t => {
+  const extra = { kind: "lines", id: "extra", items: [
+    { id: "rail", kind: "optional", text: "Add railing", unitCents: 60000, qty: 1 },
+  ] };
+  const k = await setup(t, undefined, [extra], [samSigner, kitSigner]);
+  await k.set(2);
+  k.to(day(12));
+  const send = k.mailer.send.bind(k.mailer);
+  k.mailer.send = async mail => {
+    await send(mail);
+    if (mail.to === samSigner.email) await k.service.freeze(k.documentId, 1, { on: { rail: true } });
+  };
+  await k.run();
+  const [first, second] = k.reminders();
+  assert.match(first!.text, /Starting total: \$4,200\.00/);
+  assert.match(second!.text, /Total: \$4,800\.00/);
+  assert.match(second!.html!, /\$4,800\.00/);
+  assert.doesNotMatch(second!.html! + second!.text, /\$4,200|Starting total/);
+});
+
+test("cancelling while a new price loads stops the remaining reminders", async t => {
+  const k = await setup(t, undefined, [], [samSigner, kitSigner]);
+  await k.set(2);
+  k.to(day(12));
+  const send = k.mailer.send.bind(k.mailer);
+  k.mailer.send = async mail => {
+    await send(mail);
+    if (mail.to !== samSigner.email) return;
+    await k.service.freeze(k.documentId, 1);
+    const version = k.service.version.bind(k.service);
+    k.service.version = async (...args) => {
+      await k.set(0);
+      return version(...args);
+    };
+  };
+  await k.run();
+  assert.deepEqual(k.reminders().map(mail => mail.to), [samSigner.email]);
+  assert.equal(await k.docs.reminders(k.documentId), undefined);
+});
+
+test("turning reminders off mid-send stops the remaining recipients", async t => {
+  const k = await setup(t, undefined, [], [samSigner, kitSigner]);
+  await k.set(2);
+  k.to(day(13));
+  const send = k.mailer.send.bind(k.mailer);
+  k.mailer.send = async mail => { await send(mail); await k.set(0); };
+  await k.run();
+  assert.deepEqual(k.reminders().map(m => m.to), [samSigner.email]);
+  assert.equal(await k.docs.reminders(k.documentId), undefined);
+});
+
+test("disabling reminders after the batch is claimed stops unsent mail", async t => {
+  const k = await setup(t);
+  await k.set(2);
+  k.to(day(13));
+  const claim = k.docs.claimReminders.bind(k.docs);
+  k.docs.claimReminders = async (...args) => {
+    const rows = await claim(...args);
+    if (rows.length) await k.set(0);
+    return rows;
+  };
+  await k.run();
+  assert.equal(await k.docs.reminders(k.documentId), undefined);
+  assert.equal(k.reminders().length, 0);
+});
+
+async function businessPage(k: Awaited<ReturnType<typeof setup>>) {
+  const headers = { origin: k.publicUrl, "content-type": "application/x-www-form-urlencoded" };
+  const login = await fetch(k.publicUrl + "/business/signin", { method: "POST", redirect: "manual", headers, body: "key=a-local-business-key" });
+  const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+  const page = `${k.publicUrl}/business/d/${k.documentId}`;
+  return {
+    read: async () => (await fetch(page, { headers: { cookie } })).text(),
+    post: (action: string, body: string) => fetch(page + "/" + action, { method: "POST", headers: { ...headers, cookie }, redirect: "manual", body }),
+  };
+}
+
+test("scheduled signing reminders pause on a change of recipient", async t => {
+  const k = await setup(t);
+  await k.set(2);
+  const { doc } = await k.service.doc(k.documentId);
+  const page = await businessPage(k);
+  assert.match(await page.read(), /name="rev" value="1"/);
+  await k.service.revise(k.documentId, { ...doc, signers: [kitSigner] }, "New signer");
+  assert.equal((await page.post("reminders", "every=3&rev=1")).status, 409);
+  assert.match(await page.read(), /Signing reminders[\s\S]*To kit@example.test/);
+  for (const more of [{}, { revision: 1 }]) assert.equal((await k.set(2, more)).structuredContent.code, "changed");
+  assert.equal((await k.call("get_document", { documentId: k.documentId })).structuredContent.reminders.on, false);
+  assert.doesNotMatch((await k.call("list_documents")).content[0].text, /"reminders":/);
+  k.to(day(13));
+  await k.run();
+  assert.deepEqual(k.reminders().map(m => m.to), []);
+  assert.equal(await k.docs.reminders(k.documentId), undefined);
+  assert.equal((await k.set(2, { revision: 2 })).structuredContent.reminders.on, true);
+  k.to(day(15));
+  await k.run();
+  assert.deepEqual(k.reminders().map(m => m.to), [kitSigner.email]);
+});
+
+test("a signing reminder plan ends with the proposed change, even if the next one has the same signer", async t => {
+  const k = await signedSetup(t);
+  await k.sign();
+  const { doc } = await k.service.doc(k.documentId);
+  const id = k.documentId;
+  await k.service.proposeChange(id, { ...doc, title: "First option" }, "Later start");
+  await k.set(2, { revision: 2 });
+  await k.service.revise(id, { ...doc, title: "First option, revised" }, "Clarified the date");
+  const status = async () => (await k.call("get_document", { documentId: id })).structuredContent.reminders.on;
+  assert.equal(await status(), true, "editing the same change keeps the approved schedule");
+  await k.service.withdrawChange(id);
+  await k.service.proposeChange(id, { ...doc, title: "Different option" }, "Different work");
+  k.to(day(13));
+  const inherited = await status();
+  await k.run();
+  assert.deepEqual({ inherited, emails: k.reminders().length }, { inherited: false, emails: 0 });
+  await k.set(2, { revision: 4 });
+  k.to(day(15));
+  await k.run();
+  assert.equal(k.reminders().length, 1, "the new change can have reminders of its own");
+});
+
+test("an old sender tab cannot withdraw a newer change or discard a newly reviewed version", async t => {
+  const k = await signedSetup(t);
+  await k.sign();
+  const { service, documentId: id } = k;
+  const { doc, state } = await service.doc(id);
+  const page = await businessPage(k);
+  await service.proposeChange(id, { ...doc, title: "First option" }, "Later start");
+  const first = (await service.state(id)).head.hash;
+  await service.withdrawChange(id);
+  await service.proposeChange(id, { ...doc, title: "Second option" }, "Different work");
+  const second = (await service.state(id)).head.hash;
+  const stale = await page.post("withdraw", "changeHead=" + first);
+  assert.equal(stale.status, 409);
+  assert.match(await stale.text(), /Second option/);
+  assert.equal((await page.post("withdraw", "")).status, 409);
+  assert.equal((await service.state(id)).head.hash, second);
+  await service.freeze(id, 3);
+  assert.equal((await page.post("withdraw", "changeHead=" + second)).status, 409);
+  const open = await service.state(id);
+  assert.equal(open.change?.k, 2);
+  assert.ok((await page.read()).includes(`name="changeHead" value="${open.head.hash}"`));
+  assert.equal((await page.post("withdraw", "changeHead=" + open.head.hash)).status, 303);
+  const restored = await service.state(id);
+  assert.equal(restored.change, undefined);
+  assert.equal(restored.signed?.sealed, state.signed?.sealed);
+});
+
+test("payment reminders need fresh consent for a new audience", async t => {
+  const k = await signedSetup(t);
+  await k.sign();
+  await k.pay();
+  const { doc } = await k.service.doc(k.documentId);
+  const page = await businessPage(k);
+  await k.service.proposeChange(k.documentId, { ...doc, signers: [kitSigner] }, "New signer");
+  assert.equal((await k.pay({ confirmed: false })).structuredContent.code, "pending");
+  assert.match(await page.read(), /Payment reminders are paused/);
+  const { n } = await k.service.freeze(k.documentId, 2);
+  const { challengeId } = await k.service.requestCode(k.documentId, n);
+  const code = /\b\d{6}\b/.exec(k.mailer.sent.at(-1)!.text)![0]!;
+  await k.service.sign(k.documentId, { challengeId, code, typedName: "Kit Wells", mark: [[[10, 10], [200, 120]]], agree: true });
+  assert.equal((await page.post("payment-reminders", "on=1&rev=1")).status, 409);
+  assert.match(await page.read(), /Emails kit@example.test/);
+  assert.equal((await k.pay({ revision: 1 })).structuredContent.code, "changed");
+  const preview = (await k.pay({ confirmed: false })).structuredContent;
+  assert.equal(preview.paymentReminders.on, false);
+  assert.equal(preview.revision, 2);
+  assert.deepEqual(preview.recipients, [kitSigner.email]);
+  await k.days(11, 11);
+  assert.deepEqual(k.mails().map(m => m.to), []);
+  assert.equal((await k.pay({ revision: preview.revision })).structuredContent.paymentReminders.on, true);
+  await k.days(12, 12);
+  assert.deepEqual(k.mails().map(m => m.to), [kitSigner.email]);
+});
+
+for (const surface of ["chat", "page"] as const) {
+  test(`a ${surface} reminder approved for the first signer cannot follow the turn to the second`, async t => {
+    const k = await setup(t, undefined, [], [{ ...samSigner, order: 1 }, { ...kitSigner, order: 2 }]);
+    k.to(day(12));
+    const page = await businessPage(k);
+    const original = await page.read();
+    const listed = await k.call("list_documents");
+    const { n } = await k.service.freeze(k.documentId, 1);
+    const { challengeId } = await k.service.requestCode(k.documentId, n, samSigner.id);
+    const code = /\b\d{6}\b/.exec(k.mailer.sent.at(-1)!.text)![0]!;
+    await k.service.sign(k.documentId, { challengeId, code, typedName: samSigner.name, mark: [[[10, 10], [200, 120]]], agree: true });
+    // Leave the original view open until the new invitation's cooldown expires.
+    k.to(day(14));
+    const remind = (signerIds?: string[]) => k.call("send_reminder", { documentId: k.documentId, revision: 1, confirmed: true, signerIds });
+    if (surface === "chat") {
+      const result = await remind([samSigner.id]);
+      assert.deepEqual(k.reminders().map(mail => mail.to), []);
+      assert.equal(result.structuredContent.code, "changed");
+      assert.equal((await remind()).isError, true);
+      assert.equal((await remind([kitSigner.id, kitSigner.id])).isError, true);
+      assert.equal((await remind([kitSigner.id])).structuredContent.reminded, true);
+      assert.deepEqual(listed._meta["yesdoc/card"].rows[0].remind.signerIds, [samSigner.id]);
+    } else {
+      const result = await page.post("send", "rev=1&signer=sam");
+      assert.deepEqual(k.reminders().map(mail => mail.to), []);
+      assert.equal(result.status, 409);
+      assert.match(original, /name="signer" value="sam"/);
+      assert.match(await page.read(), /name="signer" value="kit"/);
+      assert.equal((await page.post("send", "rev=1&signer=kit")).status, 303);
+    }
+    assert.deepEqual(k.reminders().map(mail => mail.to), [kitSigner.email]);
+  });
+}
+
+test("reminders follow the agreed order and repeating the same instruction does not refill the plan", async t => {
+  const k = await setup(t, undefined, [], [{ ...samSigner, order: 1 }, { ...kitSigner, order: 2 }]);
+  const result = await k.set(2);
+  assert.deepEqual(result.structuredContent.who, [samSigner.name, kitSigner.name]);
+  k.to(day(13));
+  await k.run();
+  const plan = await k.docs.reminders(k.documentId);
+  assert.equal(plan?.left, 4);
+  await k.set(2);
+  assert.deepEqual(await k.docs.reminders(k.documentId), plan);
+  const { n } = await k.service.freeze(k.documentId, 1);
+  const { challengeId } = await k.service.requestCode(k.documentId, n, samSigner.id);
+  const code = /\b\d{6}\b/.exec(k.mailer.sent.at(-1)!.text)![0]!;
+  await k.service.sign(k.documentId, { challengeId, code, typedName: samSigner.name, mark: [[[10, 10], [200, 120]]], agree: true });
+  k.to(day(15));
+  await k.run();
+  assert.deepEqual(k.reminders().map(m => m.to), [samSigner.email, kitSigner.email]);
+});
+
+test("reminders do not send from an old schedule without a known audience", async t => {
+  const k = await setup(t);
+  await k.docs.setReminders(k.documentId, { dueAt: day(11), every: 3, after: 0, left: 5 });
+  k.to(day(13));
+  await k.run();
+  assert.equal(await k.docs.reminders(k.documentId), undefined);
+  assert.equal(k.reminders().length, 0);
+  const p = await signedSetup(t);
+  await p.sign();
+  await p.docs.payReminders.set(p.documentId, { dueAt: day(11), sent: {} });
+  assert.deepEqual(await p.days(11, 14), []);
+  assert.equal(await p.docs.payReminders.get(p.documentId), undefined);
+});
+
+test("after claiming a payment email, recheck both permission and the amount before dispatch", async t => {
+  for (const change of ["off", "paid", "replacement"]) {
+    const k = await signedSetup(t);
+    await k.sign();
+    await k.pay();
+    const settle = k.docs.payReminders.settle.bind(k.docs.payReminders);
+    k.docs.payReminders.settle = async (...args) => {
+      const saved = await settle(...args);
+      if (saved) {
+        k.docs.payReminders.settle = settle;
+        if (change === "off") await k.pay({ on: false });
+        if (change === "paid") await k.service.payStep(k.documentId, "deposit", { method: "e-transfer", paidOn: "2026-12-11" });
+        if (change === "replacement") {
+          const { doc } = await k.service.doc(k.documentId);
+          await k.service.proposeChange(k.documentId, { ...doc, signers: [kitSigner] }, "New signer");
+        }
+      }
+      return saved;
+    };
+    assert.deepEqual(await k.days(11, 12), [], change);
+    if (change === "off") assert.equal(await k.docs.payReminders.get(k.documentId), undefined);
+  }
+});
+
+test("a partial provider failure cannot give the other recipient a sixth email", async t => {
+  const k = await setup(t, undefined, [], [samSigner, kitSigner]);
+  const send = k.mailer.send.bind(k.mailer);
+  k.mailer.send = async mail => {
+    if (mail.to === kitSigner.email) throw new Error("provider timeout");
+    await send(mail);
+  };
+  await k.set(2);
+  for (let n = 12; n < 30; n++) { k.to(day(n)); await k.run(); }
+  assert.deepEqual(k.reminders().map(m => m.to), Array(5).fill(samSigner.email));
+  assert.equal(await k.docs.reminders(k.documentId), undefined);
 });

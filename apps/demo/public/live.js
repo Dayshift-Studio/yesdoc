@@ -9,11 +9,12 @@ if (form) {
 
   async function refresh() {
     const mine = ++latest;
-    const query = new URLSearchParams(new FormData(form));
-    const url = `${form.action}?${query}`;
+    const body = new URLSearchParams(new FormData(form));
     let next;
     try {
-      const response = await fetch(url, { headers: { Accept: "text/html" } });
+      const response = await fetch(form.action, { method: "POST", body, headers: { Accept: "text/html" } });
+      if (mine !== latest) return;
+      if (response.status === 410) return location.replace(form.action);
       if (!response.ok) throw new Error();
       next = new DOMParser().parseFromString(await response.text(), "text/html");
     } catch {
@@ -26,17 +27,18 @@ if (form) {
     if (error) error.hidden = true;
     if (manual) manual.hidden = true;
 
-    // Revisions, validation errors and a document signed in another window
-    // need the whole new page, with its notices and controls.
-    if (
-      next.querySelector(".notice.error:not([hidden]), .problem") ||
-      document.querySelector(".problem") ||
-      next.querySelector('form[data-live] input[name="rev"]')?.value !== form.elements.rev.value
-    ) return location.assign(url);
+    // Never transfer answers to changed terms or leave an old signing
+    // button on a document that was paused, frozen or signed elsewhere.
+    const freshForm = next.querySelector("form[data-live]");
+    if (!freshForm || freshForm.elements.rev.value !== form.elements.rev.value || freshForm.dataset.review !== form.dataset.review)
+      return location.replace(form.action);
+    // Full validation notices need the page. Submit only the preview form,
+    // never the separate Continue to sign action.
+    if (next.querySelector(".notice.error:not([hidden]), .problem") || document.querySelector(".problem")) return form.submit();
 
     for (const box of form.querySelectorAll(".when[id]")) {
       const fresh = next.getElementById(box.id);
-      if (!fresh) return location.assign(url);
+      if (!fresh) return form.submit();
       if (box.hidden !== fresh.hidden) {
         // Restoring a question also restores the answer used for this
         // preview. An old, hidden input must not disagree with the terms.
@@ -45,7 +47,7 @@ if (form) {
     }
     for (const output of form.querySelectorAll("[data-live-output]")) {
       const fresh = next.getElementById(output.id);
-      if (!fresh) return location.assign(url);
+      if (!fresh) return form.submit();
       const changed = output.textContent !== fresh.textContent;
       output.className = fresh.className;
       output.replaceChildren(...fresh.childNodes);
@@ -68,7 +70,7 @@ if (form) {
   const inputs = () => [...form.elements].filter((el) => (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && mine(el));
   const ticks = (input) => input.type === "checkbox" || input.type === "radio";
   const startedAs = JSON.stringify([
-    form.elements.rev.value, form.elements.as?.value ?? "",
+    form.elements.rev.value, form.dataset.review, form.elements.as?.value ?? "",
     ...inputs().map((input) => [input.name, input.value && ticks(input) ? `${input.value}:${input.defaultChecked}` : input.defaultValue]),
   ]);
   function keep() {
@@ -127,6 +129,9 @@ if (form) {
 
   // Prevent accidental double-submits when continuing to sign.
   form.addEventListener("submit", (event) => {
+    // A late preview response must not take over the next page.
+    ++latest;
+    clearTimeout(timer);
     const submitter = event.submitter;
     if (!(submitter instanceof HTMLButtonElement) || submitter.formMethod !== "post") return;
     if (submitter.disabled) return event.preventDefault();

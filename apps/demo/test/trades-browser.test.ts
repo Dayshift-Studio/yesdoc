@@ -42,8 +42,8 @@ test("a contractor saves tax settings, downloads monthly and job records and edi
 
   const { docId } = await service.create({
     yesdoc: 1, title: "Interior painting", date: "2026-12-09", currency: "CAD",
-    from: { name: "West End Painting" }, to: { name: "Lee Martin" },
-    signers: [{ id: "client", name: "Lee Martin", email: "lee@example.test" }],
+    from: { name: "West End Painting" }, to: { name: "Lee Martin-Santiago de Villanueva" },
+    signers: [{ id: "client", name: "Lee Martin-Santiago de Villanueva", email: "lee@example.test" }],
     tax: { bps: 500, label: "GST", number: "000000000 RT0001" },
     parts: [
       { kind: "lines", id: "work", items: [{ id: "paint", text: "Paint four bedrooms", qty: 4, unitCents: 50000 }] },
@@ -57,7 +57,7 @@ test("a contractor saves tax settings, downloads monthly and job records and edi
   const { n } = await service.freeze(docId, 1);
   const { challengeId } = await service.requestCode(docId, n);
   const code = /^\s{4}(\d{6})$/m.exec(mailer.sent.at(-1)!.text)![1]!;
-  const signed = await service.sign(docId, { challengeId, code, agree: true, typedName: "Lee Martin", mark: [[[5, 9], [110, 70], [250, 25]]] });
+  const signed = await service.sign(docId, { challengeId, code, agree: true, typedName: "Lee Martin-Santiago de Villanueva", mark: [[[5, 9], [110, 70], [250, 25]]] });
   const deposit = await service.payStep(docId, "deposit", { method: "e-transfer" });
   const mailCount = mailer.sent.length;
 
@@ -89,7 +89,26 @@ test("a contractor saves tax settings, downloads monthly and job records and edi
   await input("key").fill(businessKey);
   await button("Sign in").click();
   await page.waitForURL(base + "/business");
-  await page.locator(".app-menu summary").click();
+  // The account link must be reachable on a phone turned sideways.
+  await page.setViewportSize({ width: 640, height: 320 });
+  const toggle = page.locator(".app-menu summary");
+  await toggle.focus();
+  await page.keyboard.press("Enter");
+  const menu = page.locator(".app-nav-phone");
+  assert.ok(await menu.evaluate((el: HTMLElement) => el.getBoundingClientRect().bottom <= innerHeight));
+  for (let i = 0; i < await menu.locator("a").count(); i++) await page.keyboard.press("Tab");
+  await menu.locator(".app-account:focus").waitFor();
+  assert.ok(await menu.locator(".app-account").evaluate((el: HTMLElement) => {
+    const box = el.getBoundingClientRect();
+    return box.top >= 0 && box.bottom <= innerHeight;
+  }));
+  await page.keyboard.press("Tab");
+  assert.equal(await menu.isVisible(), false, "the menu closes when focus moves back to the page");
+  await page.setViewportSize(mobile);
+  await toggle.click();
+  await page.keyboard.press("Escape");
+  assert.equal(await menu.isVisible(), false);
+  await toggle.click();
   await link("Bookkeeping").click();
   await page.waitForURL(base + "/business/bookkeeping");
   await input("business").fill("West End Painting Ltd.");
@@ -221,6 +240,16 @@ test("a contractor saves tax settings, downloads monthly and job records and edi
   await page.getByText(/Mail service accepted/).first().waitFor();
   await page.getByText("Record a paper handoff", { exact: true }).click();
   await inspect("copy-history");
+  await page.setViewportSize({ width: 320, height: 800 });
+  const controls = await page.evaluate(() => {
+    const copies = document.querySelector("#copies")!.getBoundingClientRect();
+    const resend = document.querySelector("#copies [value=resend]")!.getBoundingClientRect();
+    const help = document.querySelector('a[href="/support#privacy-help"]')!.getBoundingClientRect();
+    return { fits: resend.left >= copies.left && resend.right <= copies.right, tapHeight: help.height };
+  });
+  assert.ok(controls.fits, "A long signer name must fit inside Signed copies");
+  assert.ok(controls.tapHeight >= 24, "The wrong-recipient help link needs space to tap");
+  await page.setViewportSize(mobile);
 
   await link("Propose a change").click();
   await input("description").fill("Paint the hallway trim");

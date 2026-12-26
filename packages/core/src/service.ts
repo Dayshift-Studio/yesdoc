@@ -964,8 +964,9 @@ export class SigningService {
   }
 
   /** The business takes an unsigned change order back. The signed version stands as it did. */
-  async withdrawChange(docId: string): Promise<void> {
+  async withdrawChange(docId: string, reviewedHead?: string): Promise<void> {
     const state = await this.state(docId);
+    checkReview(state, reviewedHead);
     if (!state.change) throw new YesdocError("no_change", "There is no change order waiting.");
     await this.append(state, "change.withdrawn", { k: state.change.k, ...(state.version ? { discards: state.version.n } : {}), ...await this.requestChanges(state) });
   }
@@ -1111,8 +1112,8 @@ export class SigningService {
     return this.blob(found.sealed!);
   }
 
-  private async snapshot(docId: string) {
-    const lines = await this.store.readLog(docId);
+  private async snapshot(docId: string, options?: { fresh?: boolean }) {
+    const lines = await this.store.readLog(docId, options);
     if (lines.length === 0) throw new YesdocError("not_found", `No document ${docId}`);
     const state = fold(docId, lines);
     // Expiry needs no scheduled write. Once a later event observes the
@@ -1122,8 +1123,8 @@ export class SigningService {
   }
 
   /** Where the document stands, worked out from its log. */
-  async state(docId: string): Promise<DocState> {
-    return (await this.snapshot(docId)).state;
+  async state(docId: string, options?: { fresh?: boolean }): Promise<DocState> {
+    return (await this.snapshot(docId, options)).state;
   }
 
   /** The document in force. */

@@ -26,6 +26,8 @@ export const DRAFT_STYLE = String.raw`
   margin-inline: calc(-1 * var(--inset));
   border-top: 1px solid var(--line); padding: 14px var(--inset);
   background: var(--surface);
+  border-bottom-left-radius: inherit;
+  border-bottom-right-radius: inherit;
 }
 #root.studio:not(.compact) > .actions:empty { margin-top: 16px; }
 .studio .fold { position: sticky; top: 0; z-index: 1; background: var(--color-background-primary, light-dark(#fff, #1c1c1c)); display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--quiet); font-size: 12px; }
@@ -122,6 +124,7 @@ export const DRAFT_SCRIPT = String.raw`
       into.replaceChildren(el("del", "", old), el("span", "", next));
     }
     function staged(id) { return moves.some(function (m) { return m.id === id; }); }
+    function editKey(id) { return id === undefined ? "title" : "part-" + id; }
     function place(into, entry, before, id, line) {
       if (editing && editing.id === id) {
         into.appendChild(editor(entry, before, id));
@@ -134,19 +137,26 @@ export const DRAFT_SCRIPT = String.raw`
         focus.focus({ preventScroll: true });
         if (line) focus.select();
       });
-      touch.setAttribute("aria-label", id === undefined ? "Edit title" : "Edit " + entry.text);
-      if (id === undefined) touch.setAttribute("aria-description", entry.text);
-      if (line) touch.setAttribute("aria-description", [entry.amount, entry.detail].concat(entry.tags || []).filter(Boolean).join(". "));
+      touch.dataset.editKey = editKey(id);
+      var label = (id === undefined ? "Edit title, " : "Edit ") + entry.text;
       touch.disabled = !!editing;
       var text = el("span", "", entry.text);
       if (before && entry.text !== before.text) delta(text, before.text, entry.text);
       touch.appendChild(text);
       if (line) {
         var detail = [entry.detail].concat(entry.tags || []).filter(Boolean).join(" · ");
-        if (detail) text.appendChild(el("span", "price-detail", detail));
+        if (detail) text.append(" ", el("span", "price-detail", detail));
+        label = [label, detail, entry.amount].filter(Boolean).join(", ");
         var amount = el("span", "amount", entry.amount);
         if (before) delta(amount, before.amount, entry.amount);
-        touch.appendChild(amount);
+        touch.append(" ", amount);
+      }
+      touch.setAttribute("aria-label", label);
+      if (before) {
+        var prior = [];
+        if (before.text !== entry.text) prior.push(before.text);
+        if (line && before.amount !== entry.amount) prior.push(before.amount);
+        if (prior.length) touch.setAttribute("aria-description", "Previously " + prior.join(", "));
       }
       touch.appendChild(pencil());
       into.appendChild(touch);
@@ -199,14 +209,19 @@ export const DRAFT_SCRIPT = String.raw`
         form.appendChild(pair);
         if (range) form.appendChild(el("p", "hint soft", "Your client can choose " + range.min + " to " + range.max + "."));
       }
-      function cancel() { editing = null; paint(); }
+      function finish() {
+        editing = null;
+        paint();
+        var edited = Array.from(root.querySelectorAll("[data-edit-key]")).find(function (node) { return node.dataset.editKey === editKey(id); });
+        if (edited) edited.focus({ preventScroll: true });
+      }
       var bar = el("div", "actions");
       var apply = el("button", "primary", "Apply");
       apply.type = "button";
-      bar.append(button("Cancel", "secondary", cancel), apply);
+      bar.append(button("Cancel", "secondary", finish), apply);
       form.append(warn, bar);
       form.addEventListener("keydown", function (e) {
-        if (e.key === "Escape" && !busy) cancel();
+        if (e.key === "Escape" && !busy && !e.isComposing) { e.preventDefault(); finish(); }
         if (e.key === "Enter" && !e.isComposing && e.target.tagName === "INPUT") { e.preventDefault(); apply.click(); }
       });
       function invalid(input, text) {
@@ -236,8 +251,7 @@ export const DRAFT_SCRIPT = String.raw`
         if (!checked) return;
         moves = next;
         current = checked.preview;
-        editing = null;
-        paint();
+        finish();
       });
       return form;
     }
@@ -264,14 +278,29 @@ export const DRAFT_SCRIPT = String.raw`
         });
       });
     }
-    function lock(value, text) {
+    var restoreLabel;
+    function lock(value, method) {
       busy = value;
       root.setAttribute("aria-busy", String(value));
       content.inert = value;
       actions.inert = value;
-      if (collapsed && !stale) {
-        actions.firstChild.textContent = value ? "Loading…" : "View latest draft";
-      } else status.textContent = text || "";
+      if (!value) {
+        if (restoreLabel) restoreLabel();
+        restoreLabel = null;
+        return;
+      }
+      var action, text;
+      if (method === "preview_draft") {
+        action = content.querySelector(editing ? ".editor button.primary" : ".tabs .client-tab");
+        text = editing ? "…" : "Updating…";
+      } else if (method === "read_draft") {
+        action = actions.querySelector(".reload") || actions.querySelector(".primary");
+        text = "Loading…";
+      } else {
+        action = actions.querySelector(".save, .primary");
+        text = method === "edit_draft" ? "Saving…" : "Preparing…";
+      }
+      if (action) restoreLabel = progressLabel(action, text);
     }
     function conflict() {
       stale = true;
@@ -286,13 +315,16 @@ export const DRAFT_SCRIPT = String.raw`
       var args = Object.assign({ draftId: saved.draft.id }, extras);
       if (method !== "read_draft") args.rev = saved.draft.rev;
       var saving = method === "edit_draft", preparing = method === "propose_document";
-      lock(true, saving ? "Saving…" : preparing ? "Preparing review…" : "Updating…");
+      lock(true, method);
       var reply = await request("tools/call", { name: method, arguments: args }).catch(function () { return null; });
       lock(false);
       var body = reply && !reply.error && reply.result;
       var result = body && (body.structuredContent || body);
       if (result && result.code === "stale_draft") { conflict(); return; }
-      if (body && !body.isError && valid(result, method, args)) return result;
+      // Keep the card-only approval alongside the validated preview. Dropping
+      // it here would force senders out of the chat after editing a draft.
+      if (body && !body.isError && valid(result, method, args))
+        return preparing ? { preview: result.preview, rev: result.rev, meta: body._meta } : result;
       var reason = result && result.problems && result.problems[0];
       var feedback = warn || issue;
       feedback.textContent = reason && typeof reason.problem === "string" ? reason.problem
@@ -341,7 +373,7 @@ export const DRAFT_SCRIPT = String.raw`
       if (!result) return;
       frozen = true;
       inform(result.rev, true);
-      draw(result.preview);
+      draw(result.preview, result.meta);
     }
     async function tryAnswers(answers, focusKey) {
       var extras = { answers: answers };
@@ -430,7 +462,7 @@ export const DRAFT_SCRIPT = String.raw`
       content.appendChild(letter(current, moves.length ? "Unsaved changes" : d.revises ? "Draft change · Not sent" : "Draft · Not sent", false, holder));
       var tabs = el("div", "tabs");
       var editTab = button("Edit draft", "", function () { if (trial) { trial = null; paint(); } });
-      var previewTab = button("Client preview", "", function () { if (!trial) tryAnswers({}); });
+      var previewTab = button("Client preview", "client-tab", function () { if (!trial) tryAnswers({}); });
       editTab.setAttribute("aria-pressed", String(!trial));
       previewTab.setAttribute("aria-pressed", String(!!trial));
       previewTab.disabled = !!editing || !current.blocks.length;

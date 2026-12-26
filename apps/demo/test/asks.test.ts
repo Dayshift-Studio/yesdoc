@@ -83,6 +83,59 @@ async function start(t: { after(fn: () => unknown): void }, options: { businessE
 const doc = (): DocInput => sampleDoc("2026-12-01");
 const htmlOf = async (response: Response) => (await response.text()).replace(/\s+/g, " ");
 
+test("a new verification code keeps the clause and request without sending it", async (t) => {
+  const { send, browser, service, lastCode, mailer, clock } = await start(t);
+  const id = await send(doc());
+  const reader = browser(), path = `/d/${id}/request`;
+  const fields = { rev: "1", signer: "s1", text: "Could we move this to Saturday?", about: "photos" };
+  const issue = async (extra: Record<string, string> = {}) => {
+    const body = await htmlOf(await reader.post(path, { ...fields, ...extra }));
+    assert.match(body, /name="about" value="photos"/);
+    assert.match(body, /Could we move this to Saturday\?/);
+    assert.match(body, /Send a new code/);
+    return /name="challenge" value="([^"]+)"/.exec(body)![1]!;
+  };
+  const challenge = await issue();
+  const code = lastCode();
+  clock.t += 11 * 60_000;
+  const expired = await reader.post(path, { ...fields, challenge, code });
+  assert.equal(expired.status, 400);
+  assert.match(await expired.text(), /Send a new code/);
+  const fresh = await issue({ challenge, resend: "1" });
+  assert.notEqual(fresh, challenge);
+  assert.equal(mailer.sent.filter(m => m.subject.includes("change request code")).length, 2);
+  // A resend can carry a valid code. It must still only email a code.
+  const next = await issue({ challenge: fresh, code: lastCode(), resend: "1" });
+  assert.equal((await service.state(id)).asks.length, 0);
+  const result = await reader.post(path, { ...fields, challenge: next, code: lastCode() });
+  assert.equal(result.status, 303);
+  const { asks } = await service.state(id);
+  assert.equal(asks.length, 1);
+  assert.equal(asks[0]!.about, "photos");
+  assert.equal(asks[0]!.text, fields.text);
+});
+
+test("an unavailable code email leaves the request available to retry", async (t) => {
+  const { send, browser, service, mailer, lastCode } = await start(t);
+  const id = await send(doc());
+  const reader = browser(), path = `/d/${id}/request`;
+  const fields = { rev: "1", signer: "s1", text: "Could we move this to Saturday?", about: "photos" };
+  const deliver = mailer.send.bind(mailer);
+  mailer.send = async () => { throw new Error("offline"); };
+  const failed = await reader.post(path, fields);
+  assert.equal(failed.status, 400);
+  const page = await htmlOf(failed);
+  assert.match(page, /Could we move this to Saturday\?/);
+  assert.match(page, /name="about" value="photos"/);
+  assert.doesNotMatch(page, /name="code"|>Send request</);
+  assert.match(page, /Send a new code/);
+  mailer.send = deliver;
+  const retry = await htmlOf(await reader.post(path, { ...fields, challenge: "", resend: "1" }));
+  const challenge = /name="challenge" value="([^"]+)"/.exec(retry)![1]!;
+  assert.equal((await service.state(id)).asks.length, 0);
+  assert.equal((await reader.post(path, { ...fields, challenge, code: lastCode() })).status, 303);
+});
+
 test("a change request needs its own code and only its verified signer can withdraw it", async (t) => {
   const { send, browser, sender, service, lastCode, mailer } = await start(t);
   const id = await send(doc());
@@ -228,6 +281,50 @@ test("a signer waiting on a change cannot hide a second signer's code on a share
   assert.doesNotMatch(await htmlOf(await reader.get(path)), /declined the change|The terms are unchanged/);
 });
 
+test("replacing a signer as a reply is saved never forwards that request to a new address", async (t) => {
+  for (const action of ["reply", "decline"]) {
+    const { service, mailer, sender, send } = await start(t);
+    const id = await send(doc());
+    await service.ask(id, { text: "Move the appointment to Saturday", signerId: "s1", baseRev: 1 });
+    // Emulate a second sender tab committing after the answer and before
+    // the provider call. The replacement has the same on-form signer id.
+    const reply = service.replyToAsk.bind(service);
+    service.replyToAsk = async (...args) => {
+      await reply(...args);
+      const next = doc();
+      next.signers[0]!.email = "replacement@example.test";
+      await service.revise(id, next, "Changed recipient");
+    };
+    const count = mailer.sent.length;
+    const saved = await sender.post(`/business/d/${id}/ask/1/${action}`, { rev: "1", note: "We are closed on Saturday." });
+    assert.equal(saved.status, 303);
+    assert.equal((await service.state(id)).rev, 2);
+    assert.equal((await service.state(id)).asks[0]?.answered?.how, action === "reply" ? "replied" : "declined");
+    assert.equal(mailer.sent.length, count, `${action} should stay on record without sending to a changed list`);
+    assert.match(saved.headers.get("location")!, /-unmailed/);
+  }
+});
+
+test("a shared reply rechecks the recipients between deliveries", async (t) => {
+  const { service, mailer, sender, send } = await start(t);
+  const original = doc();
+  original.signers.push({ id: "s2", name: "Second reader", email: "second@example.test" });
+  const id = await send(original);
+  await service.ask(id, { text: "Are weekends available?", baseRev: 1 });
+  const sent = mailer.sent.length;
+  const deliver = mailer.send.bind(mailer);
+  mailer.send = async (message) => {
+    await deliver(message);
+    if (mailer.sent.length === sent + 1) await service.revise(id, doc(), "One recipient now");
+  };
+  const saved = await sender.post(`/business/d/${id}/ask/1/reply`, { rev: "1", note: "Only Sundays." });
+  assert.equal(saved.status, 303);
+  assert.match(saved.headers.get("location")!, /replied-unmailed/);
+  assert.equal(mailer.sent.length, sent + 1);
+  assert.equal(mailer.sent.at(-1)?.to, original.signers[0]!.email);
+  assert.equal((await service.state(id)).rev, 2);
+});
+
 test("the reader asks in words; the business replies, and the reader sees the answer", async (t) => {
   const { send, browser, sender, mailer } = await start(t);
   const id = await send(doc());
@@ -347,6 +444,9 @@ test("when the reader says send it, their assistant sends the ask from the chat,
   const one = await tool("write_out_change", { link: `/d/${id}`, text: "Could this read differently?", wanted: { parts: [whole.parts[at]] } });
   assert.equal(one.structuredContent.change, full.structuredContent.change, one.content[0].text);
   assert.equal(one.structuredContent.outside.length, 1);
+  assert.deepEqual(one.structuredContent.request.pair, {
+    before: read.structuredContent.agreement.document.parts[at].text, after: whole.parts[at].text,
+  });
 
   // The reader said "send it": the assistant sends it, and the business can make it with one press.
   const sent = await tool("ask_sender", { link: `/d/${id}`, text: "Could we add a cancellation clause? Also, what is your overtime rate?", change: written.structuredContent.change });

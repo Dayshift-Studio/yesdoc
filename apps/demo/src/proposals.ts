@@ -52,7 +52,7 @@ export const MAX_WAITING = 50;
 
 /** A linked proposal is a snapshot. Older drafts can still point at one they have since edited. */
 export function matchesDraft(draft: Draft, proposal: Proposal): boolean {
-  return (proposal.owner ?? OWNER) === draft.owner && proposal.docId === draft.revises?.docId &&
+  return !draft.taxCheck && (proposal.owner ?? OWNER) === draft.owner && proposal.docId === draft.revises?.docId &&
     isDeepStrictEqual({ yesdoc: 1, parts: [], date: proposal.input.date, ...draft.input }, proposal.input);
 }
 

@@ -78,7 +78,7 @@ If `send_document` is available, first read back the signers' names and emails, 
 - Pass either `proposalId` or `draftId` with the approved `rev` from `read_draft`. Get fresh approval if any terms or recipients change.
 - Check the result. A page link alone does not confirm email delivery. A true `mailed` means the mail service accepted the invitation, not that it reached an inbox. If delivery is uncertain, check the existing agreement before trying again.
 
-Only for an explicitly requested HTTP integration, confirm the document, recipients and total with the sender. This route needs no prior signup. Delivery can create a YesDoc account for the sender.
+Only for an explicitly requested HTTP integration, confirm the document, recipients and total with the sender. This route needs no prior signup. Delivery can create a YesDoc account for the sender. For PDFs, use the connected upload or the [PDF page](https://yesdoc.app/business/upload). Direct email cannot review PDF references.
 
 ```http
 POST https://yesdoc.app/api/send
@@ -89,14 +89,14 @@ Content-Type: application/json
 
 - `400` lists problems to fix before trying again.
 - `202` means sender confirmation is pending. Give the sender the next step from the response. No invitation goes to the signer until the sender presses **Send it**. Check `statusUrl` for the agreement's `page` link.
-- `201` means YesDoc created the agreement immediately for the sender's own address. For a test, use only that address, fictional terms and no CC recipients.
+- `201` means YesDoc created the agreement immediately for the sender's own address. For a test, use one signer at that address, fictional terms and no CC recipients.
 - When sent, check `mailed`. True means mail provider acceptance, not inbox delivery. False or null means delivery is incomplete or unconfirmed. Check the existing agreement before resending.
 
 ## Follow it afterwards
 
 The existing agreement stands until all required signers sign the change order. Each signed version keeps its own sealed PDF.
 
-Businesses can include payment schedules with deposits and balances. For signed jobs without scheduled payment amounts, they can issue invoices instead. Businesses record deposits, payments and refunds made elsewhere. Clients see receipts and the remaining balance. YesDoc does not process payments. Where email is enabled, the sender can send a signature reminder from the page, or have their AI send one with `send_reminder` once they say yes. It goes to whoever signs next, at most once a day. They can also have YesDoc keep reminding every few days until it is signed, on the page or with `set_reminders`. Once it is signed, they can turn on payment reminders on the page or with `set_payment_reminders`: the client is emailed 3 days before each payment is due, and 1 and 7 days after if it is not recorded as paid. `coming_up` lists what falls due next across every agreement: payments, steps, notice days, renewals, ends and booked times.
+Businesses can include payment schedules with deposits and balances. For signed jobs without scheduled payment amounts, they can issue invoices instead. Businesses record deposits, payments and refunds made elsewhere. Clients see receipts and the remaining balance. YesDoc does not process payments. Where email is enabled, the sender can send a signature reminder from the page, or have their AI send one with `send_reminder` once they say yes. It goes to whoever signs next, at most once a day. Pass the `signerIds` marked “up next” by `list_documents`. If the turn changes, confirm the new recipients first. They can also have YesDoc keep reminding every few days until it is signed, on the page or with `set_reminders`. Once it is signed, they can turn on payment reminders on the page or with `set_payment_reminders`: the client is emailed 3 days before each payment is due, and 1 and 7 days after if it is not recorded as paid. A recipient change stops automatic reminders. Confirm the addresses again before restarting and pass the current revision. `coming_up` lists what falls due next across every agreement: payments, steps, notice days, renewals, ends and booked times.
 
 ### A fixed monthly retainer
 

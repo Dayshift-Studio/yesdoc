@@ -74,7 +74,7 @@ def inventory(path, original_tables=None):
                         # Keep every original mapping and compare every data row.
                         if (table == "_tables" and original_tables is not None
                                 and row["name"] not in original_tables
-                                and row["name"] in ("sealTerms", "sealReservations", "usageDays")):
+                                and row["name"] in ("sealTerms", "sealReservations", "usageDays", "hostPayReminders")):
                             continue
                         normalized = json.dumps(row, sort_keys=True, separators=(",", ":"))
                         digests.append(hashlib.sha256(normalized.encode()).digest())
@@ -128,11 +128,16 @@ def ready(port, instance):
 @contextmanager
 def deployment(tmp, backend):
     cloud = tmp / "apps/cloud"
-    for path in ("cloud/package.json", "cloud/convex/schema.ts", "cloud/convex/store.ts",
-                 "demo/src/delivery.ts"):
-        target = tmp / "apps" / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / "apps" / path, target)
+    # Stage the backend together with its shared TypeScript sources. A list
+    # of individual imports silently gets out of date as the store evolves.
+    # Never copy a configured deployment, credentials or local environment.
+    for source in ("cloud/convex", "demo/src"):
+        target = tmp / "apps" / source
+        target.mkdir(parents=True, exist_ok=True)
+        for path in (ROOT / "apps" / source).glob("*.ts"):
+            if path.is_file() and not path.is_symlink():
+                shutil.copyfile(path, target / path.name)
+    shutil.copyfile(ROOT / "apps/cloud/package.json", cloud / "package.json")
     (tmp / "node_modules").symlink_to(ROOT / "node_modules", target_is_directory=True)
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp), "TMPDIR": str(tmp), "CI": "1"}
     instance = "rehearsal-" + secrets.token_hex(8)
@@ -146,8 +151,25 @@ def deployment(tmp, backend):
     command = [backend, "--interface", HOST, "--port", str(port), "--site-proxy-port",
                str(proxy), "--disable-beacon", "--control-plane-url", local, *identity,
                "--local-storage", str(tmp / "files"), str(tmp / "db.sqlite3")]
+    # The backend also starts a Node worker. Give this rehearsal its own
+    # process group so shutdown cannot leave a worker behind or stop a
+    # second local deployment running in the same terminal.
+    private_group = os.name == "posix"
     process = subprocess.Popen(command, cwd=tmp, env=env, stdin=subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               start_new_session=private_group)
+
+    def stop(force=False):
+        if private_group:
+            try:
+                os.killpg(process.pid, signal.SIGKILL if force else signal.SIGTERM)
+            except ProcessLookupError:
+                pass  # The server and its workers have already exited.
+        elif force:
+            process.kill()
+        else:
+            process.terminate()
+
     try:
         deadline = time.monotonic() + 30
         while not ready(port, instance):
@@ -164,11 +186,11 @@ def deployment(tmp, backend):
 
         yield cli, dict(env, CONVEX_URL=local, YESDOC_STORE_KEY=secrets.token_hex(32))
     finally:
-        process.terminate()
+        stop()
         try:
             process.wait(timeout=10)
         except subprocess.TimeoutExpired:
-            process.kill()
+            stop(force=True)
             process.wait()
 
 

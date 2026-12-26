@@ -429,6 +429,64 @@ test("a minimum and then month to month becomes one term, paid monthly", async (
   assert.ok(!(await parts("Bookkeeping, $900 a month, 12 month term that renews, invoices net 15")).some(p => p.kind === "schedule"));
 });
 
+test("a monthly rate does not override different billing instructions", async () => {
+  const read = (billing: string) => createSketcher().read(`Six-month bookkeeping retainer at $850 a month, ${billing}.`);
+  for (const billing of [
+    "billed quarterly", "paid every two months", "two payments", "paid at the end of each month",
+    "billed on the 15th", "first payment due January 15", "monthly billing, first month due 20 days after signing",
+    "invoiced quarterly", "paid in advance every three months", "monthly payments in arrears",
+    "no monthly payments", "pay half now and half on completion",
+  ]) {
+    const sketch = await read(billing);
+    for (const moves of [seedMoves(sketch), movesFrom(sketch, {}).moves]) {
+      const parts = moves.flatMap(move => move.op === "add_part" ? [move.part] : []);
+      assert.deepEqual(parts.map(p => p.kind), ["lines", "term"], billing);
+      const price = parts.find(p => p.kind === "lines");
+      assert.ok(price?.kind === "lines");
+      assert.deepEqual(price.items.map(item => [item.qty, item.unitCents]), [[6, 85000]], billing);
+    }
+    assert.match(sketchNote(sketch, ["price", "when"]), /Confirm the payment dates/, billing);
+  }
+  const words = "Six-month bookkeeping retainer at $850 a month, billed quarterly.";
+  const guess = sketchFrom(words, { ...readByRule(words), pay: { choice: "upfront", probability: 1 } }, true);
+  assert.ok(!movesFrom(guess, {}).keys.includes("pay"), "a model's choice cannot override the billing instruction");
+  for (const billing of ["paid monthly", "paid each month", "monthly payments", "billed monthly", "includes quarterly reviews"]) {
+    const sketch = await read(billing);
+    assert.ok(movesFrom(sketch, {}).keys.includes("pay"), billing);
+    assert.doesNotMatch(sketchNote(sketch, []), /Confirm the payment dates/);
+  }
+  for (const billing of ["invoices net 15", "paid up front", "a 20% deposit", "on completion"]) {
+    const sketch = await read(billing);
+    assert.ok(sketch.sections.some(s => s.key === "pay"), billing);
+    assert.doesNotMatch(sketchNote(sketch, []), /Confirm the payment dates/);
+  }
+});
+
+test("the monthly plan survives in chat only where it fits the draft", async () => {
+  const said = "Six-month website retainer at $850/month. Then month to month with 30 days’ notice.";
+  const sketch = await createSketcher().read(said);
+  const fresh = movesFrom(sketch, { parts: [] });
+  assert.ok(fresh.keys.includes("pay"));
+  assert.deepEqual(fresh.moves, seedMoves(sketch));
+  const built = applyMoves({ parts: [] }, fresh.moves);
+  assert.ok("draft" in built);
+  assert.deepEqual(movesFrom(sketch, built.draft).moves, []);
+  const hasPlan = (moves: typeof fresh.moves) =>
+    moves.some(move => move.op === "add_part" && move.part.kind === "schedule");
+  assert.ok(hasPlan(fresh.moves));
+  assert.ok(!hasPlan(seedMoves(sketch, ["pay"])));
+  for (const part of [
+    { kind: "text", id: "pay", text: "Invoiced separately." },
+    { kind: "schedule", id: "billing", steps: [{ id: "balance", text: "All on signing", rest: true }] },
+  ]) {
+    const existing = movesFrom(sketch, { parts: [part] });
+    assert.ok(!hasPlan(existing.moves));
+    assert.ok(existing.keys.includes("price") && existing.keys.includes("when"));
+  }
+  const net = await createSketcher().read(said + " Invoices net 15.");
+  assert.ok(!hasPlan(movesFrom(net, { parts: [] }).moves));
+});
+
 test("work said piece by piece becomes a line for each, and a stated tax rate is set", async () => {
   const built = async (words: string) => {
     const { moves } = movesFrom(await createSketcher().read(words), { parts: [] } as unknown as DraftInput);
@@ -442,6 +500,12 @@ test("work said piece by piece becomes a line for each, and a stated tax rate is
   assert.deepEqual(first.lines, [[1, "Logo design", 150000], [3, "Social templates", 12000]]);
   assert.deepEqual(notYetIn(logo, first.draft), []);
   assert.deepEqual((await built("Kitchen and bath tile $2,000, demo $500")).lines, [[1, "Kitchen and bath tile", 200000], [1, "Demo", 50000]]);
+  for (const [amount, cents] of [["$0.01", 1], ["$4.5", 450], ["$5", 500], ["$9.99", 999], ["$10", 1000]] as const) {
+    const words = `Labour $1,000, paint ${amount}, 5% GST`;
+    const { draft, lines } = await built(words);
+    assert.deepEqual(lines, [[1, "Labour", 100000], [1, "Paint", cents]], words);
+    assert.deepEqual(notYetIn(words, draft), []);
+  }
   const taxed = await built("$1,200 for labour and $300 for materials, 14.975% tax");
   assert.deepEqual([taxed.lines, taxed.draft.tax], [[[1, "Labour", 120000], [1, "Materials", 30000]], { label: "Tax", bps: 1497, bpsHundredths: 50 }]);
   assert.deepEqual(notYetIn("14.975% tax", taxed.draft), []);
@@ -452,4 +516,32 @@ test("work said piece by piece becomes a line for each, and a stated tax rate is
     assert.deepEqual(lines, [[1, "The work", 0]], words);
     assert.ok(notYetIn(words, draft).length, words);
   }
+});
+
+test("restricted, included, multiple and malformed tax rates never become whole-quote charges", async () => {
+  const cases = [
+    "no 5% GST", "do not add 5% GST", "don't charge 5% GST", "without 5% GST",
+    "5% GST on labour only", "5% GST on paint", "5% GST already in the price", "5% GST included",
+    "add 5% GST to labour only", "5% GST except on paint", "5% GST and 6% PST",
+    "105% GST", "0.12345% tax", "5% GST?", "5% GST if applicable",
+  ];
+  for (const phrase of cases) {
+    const words = "Labour $1,000, paint $200, " + phrase;
+    const input = { parts: [] };
+    const sketch = await createSketcher().read(words);
+    const got = applyMoves(input, movesFrom(sketch, input).moves);
+    assert.ok("draft" in got);
+    assert.equal(got.draft.tax, undefined, phrase);
+    assert.ok(sketch.values.taxReview || sketch.values.taxOff, phrase);
+    assert.deepEqual(draftShape(got.draft, { date: "2026-12-01" }).doc.parts.flatMap(p =>
+      p.kind === "lines" ? p.items.map(i => i.unitCents) : []), [100000, 20000], phrase);
+  }
+  for (const words of ["Bookkeeping for Sam: GST filing and personal tax return, $450", "GST/PST filing for $300", "Tax prep and tax planning, $900"])
+    assert.equal(factsOf(words).values.taxReview, undefined, words);
+  assert.equal(factsOf("Tax prep for Lee $300, plus GST").values.taxSaid, "GST");
+  assert.equal(factsOf("Tax return for Lee $300 plus 5% GST").values.taxRate, 5);
+  assert.ok(factsOf("Tax return for Lee $300 plus 5% GST and 6% PST").values.taxReview);
+  assert.equal(factsOf("Labour $1,000 plus 5% GST, paint $200").values.taxRate, undefined);
+  assert.equal(factsOf("Draft a proposal $400 plus 5% GST").values.taxRate, 5);
+  assert.equal(factsOf("Labour $1,000, paint $200. Add 5% GST on the total.").values.taxRate, 5);
 });

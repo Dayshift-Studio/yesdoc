@@ -10,7 +10,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { PDFDocument, rgb } from "pdf-lib";
+import { degrees, PDFDocument, PDFName, PDFNumber, rgb } from "pdf-lib";
 
 import { fileSealKey, freezeDoc, memoryMailer, mailCodeSender, sampleListingPdf, sha256, SigningService, SqliteStore, stampForm, type DocInput } from "@yesdoc/core";
 
@@ -64,7 +64,7 @@ async function start(t: { after(fn: () => unknown): void }, connector: "/mcp/rea
   return { base, cookie, send, rpc, tool, service, mailer };
 }
 
-async function formStudio(t: TestContext) {
+async function formBrowser(t: TestContext) {
   let chromium;
   try {
     const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
@@ -73,11 +73,18 @@ async function formStudio(t: TestContext) {
     t.skip("no browser here");
     return;
   }
-  const { base, cookie, mailer } = await start(t);
+  const { base, cookie, mailer, service } = await start(t);
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ reducedMotion: "reduce" });
   page.setDefaultTimeout(6000);
+  return { base, cookie, mailer, service, page };
+}
+
+async function formStudio(t: TestContext) {
+  const client = await formBrowser(t);
+  if (!client) return;
+  const { base, cookie, mailer, page } = client;
   const [name, value] = cookie.split("=");
   await page.context().addCookies([{ url: base, name, value }]);
   let sends = 0;
@@ -90,6 +97,91 @@ async function formStudio(t: TestContext) {
   await page.goto(base + "/business/upload");
   return { base, page, mailer, sends: () => sends };
 }
+
+test("PDF guide on a phone reaches the last page immediately, keeps fields and never implies a signature", async (t) => {
+  const client = await formBrowser(t);
+  if (!client) return;
+  const { page, service, base } = client;
+  const file = await PDFDocument.create();
+  for (let i = 1; i <= 18; i++) file.addPage([612, 792]).drawText(`Sample page ${i}`, { x: 24, y: 730 });
+  // A scan with non-default display metadata. Its printed box and the
+  // interactive field must agree in the same units as the eventual stamp.
+  const scan = file.getPage(17);
+  scan.setRotation(degrees(90));
+  scan.node.set(PDFName.of("UserUnit"), PDFNumber.of(2));
+  scan.drawRectangle({ x: 148, y: 504, width: 324, height: 29, color: rgb(0, 1, 0) });
+  const { pdf } = await service.upload(await file.save());
+  const signer = "guest";
+  const { docId } = await service.create({
+    yesdoc: 1, title: "Practice form", date: "2026-12-01", currency: "CAD", from: { name: "Studio" }, to: { name: "Recipient" },
+    signers: [{ id: signer, name: "Recipient", email: "recipient@example.com" }],
+    parts: [{ kind: "text", id: "summary", text: "No booking or payment." }],
+    form: { pdf, places: [
+      { signer, kind: "initials", page: 1, x: 539, y: 24, w: 51, h: 25 },
+      { signer, kind: "text", label: "Office", required: true, page: 18, x: 148, y: 504, w: 324, h: 29 },
+      { signer, kind: "check", label: "Details correct", page: 18, x: 44, y: 410, w: 24, h: 24 },
+      { signer, kind: "signature", page: 18, x: 16, y: 266, w: 303, h: 33 },
+    ] },
+  });
+  const { n } = await service.freeze(docId, 1);
+  const { challengeId } = await service.requestCode(docId, n, signer);
+  await page.setViewportSize({ width: 320, height: 652 });
+  await page.goto(`${base}/d/${docId}?c=${challengeId}#sign`);
+  const last = page.getByRole("button", { name: "Page 18", exact: true }).and(page.locator(".form-jump"));
+  await last.evaluate((el: HTMLButtonElement) => el.click());
+  const pages = page.getByRole("region", { name: "PDF pages" });
+  assert.ok(await pages.evaluate((el: HTMLElement) => el.scrollTop > el.clientHeight * 5));
+  assert.doesNotMatch(await pages.innerText(), /signed here/i);
+  const next = page.locator(".form-guide-btn:not(.quiet)");
+  await next.click();
+  const bounds = await pages.boundingBox();
+  const label = await pages.locator(".form-spot-tag").boundingBox();
+  assert.ok(label.x >= bounds.x && label.x + label.width <= bounds.x + bounds.width);
+  assert.ok((await page.locator(".form-toolbar").boundingBox()).y >= 0);
+  await next.click();
+  const field = page.getByRole("textbox", { name: "Office", exact: true }).and(pages.locator("input"));
+  await field.fill("Suite 12");
+  const linked = page.locator('#sign-form [data-pdf-field][type="text"]');
+  assert.equal(await linked.inputValue(), "Suite 12");
+  await linked.fill("Suite 14");
+  await page.locator(".field-locate").last().click();
+  await pages.getByRole("checkbox", { name: "Details correct" }).check();
+  await page.locator(".form-jump").first().click();
+  await page.waitForFunction(() => document.querySelector(".form-sheet:first-child .form-canvas-wrap:not([aria-busy])"));
+  await last.click();
+  await page.waitForFunction(() => document.querySelector(".form-sheet:last-child .form-canvas-wrap:not([aria-busy])"));
+  assert.equal(await field.inputValue(), "Suite 14");
+  assert.ok(await field.evaluate((input: HTMLInputElement) => {
+    const canvas = input.parentElement!.querySelector("canvas")!;
+    const image = canvas.getBoundingClientRect();
+    const box = input.getBoundingClientRect();
+    const x = (box.x + box.width / 2 - image.x) * canvas.width / image.width;
+    const y = (box.y + box.height / 2 - image.y) * canvas.height / image.height;
+    const [r, g, b] = canvas.getContext("2d")!.getImageData(x, y, 1, 1).data;
+    return g! > 144 && r! < 100 && b! < 100;
+  }), "the editable field is over the printed box");
+  assert.ok(await field.evaluate((input: HTMLInputElement) => {
+    const page = input.parentElement!.getBoundingClientRect(), box = input.getBoundingClientRect();
+    return page.width > page.height && box.height > box.width;
+  }), "a rotated scan reads upright, with its field turned along with it");
+  assert.ok(await page.locator('#sign-form [data-pdf-field][type="checkbox"]').isChecked());
+  assert.ok(await pages.evaluate((el: HTMLElement) => Array.from(el.querySelectorAll("canvas")).filter(c => c.width).length < 10));
+  await page.locator(".field-locate").last().click();
+  await next.click();
+  await next.click();
+  const agree = page.locator('#sign-form [name="agree"]');
+  assert.ok(await agree.evaluate((el: HTMLInputElement) => document.activeElement === el && !el.checked));
+
+  // Without a working inline preview, keep the downloadable form and the
+  // normal input controls, but don't display dead page/field shortcuts.
+  await page.route("**/static/pdfjs/pdf.min.mjs", (route: any) => route.abort());
+  await page.reload();
+  await pages.getByText(/preview unavailable/i).waitFor();
+  assert.ok(await page.locator(".field-locate").first().isHidden());
+  assert.ok(await linked.isEditable());
+  const download = page.getByRole("link", { name: "Open the form (PDF)" });
+  assert.equal(await download.getAttribute("href"), `/d/${docId}/form.pdf`);
+});
 
 // The sender and the customer share each baseline in a two-column invoice.
 // Reading in plain text order would put the wrong address into the invitation.
@@ -275,6 +367,7 @@ test("Form Studio restores the correct filename and PDF after undoing a same-cli
   const first = Buffer.from(await sampleListingPdf());
   const revision = await stampForm(first, [], []);
   revision.getPage(0).drawText("Revised", { x: 50, y: 760, size: 10 });
+  revision.getPage(0).setRotation(degrees(270));
   const updated = Buffer.from(await revision.save());
   const preview = async (name: string, bytes: Buffer, select: () => Promise<void>) => {
     const [drawn] = await Promise.all([page.waitForResponse(base + "/form/" + sha256(bytes) + ".pdf"), select()]);
@@ -293,6 +386,9 @@ test("Form Studio restores the correct filename and PDF after undoing a same-cli
   await preview("Updated.pdf", updated, replace);
   await preview("First.pdf", first, () => page.getByRole("button", { name: "Undo" }).click());
   await preview("Updated.pdf", updated, replace);
+  const paper = revision.getPage(0).getCropBox();
+  const ratio = await page.locator(".fe-sheet canvas").first().evaluate((c: HTMLCanvasElement) => c.width / c.height);
+  assert.ok(Math.abs(ratio - paper.width / paper.height) < 0.01, "place marks in the original crop box");
   assert.match([await swap.innerText(), await swap.getAttribute("title")].join(" "), /same client/i);
   assert.equal(studio.sends(), 0);
 });
@@ -437,7 +533,7 @@ test("on a phone, changes update the terms, a failed refresh can be retried, and
   await page.locator("#s-refunds").getByText("2027-05-13").waitFor();
   await page.locator("#s-term").getByText("2028-06-11").waitFor();
 
-  const refreshUrl = `**/d/${id}?*`;
+  const refreshUrl = `${base}/d/${id}`;
   await page.route(refreshUrl, (route: any) => route.abort());
   await date.fill("2027-07-14");
   await date.blur();
@@ -447,6 +543,7 @@ test("on a phone, changes update the terms, a failed refresh can be retried, and
   await page.unroute(refreshUrl);
   await retry.click();
   await page.locator("#s-refunds").getByText("2027-06-14").waitFor();
+  assert.equal(page.url(), refreshUrl);
   await page.locator("#s-term").getByText("2028-07-13").waitFor();
   await page.locator("#s-payments").getByText("2027-06-30").waitFor();
   await page.getByLabel("Where is it?", { exact: true }).fill("The Old Mill");
@@ -459,7 +556,15 @@ test("on a phone, changes update the terms, a failed refresh can be retried, and
   await page.getByRole("button", { name: "Send me a code" }).click();
   const code = /\b(\d{6})\b/.exec(mailer.sent.at(-1)!.text)![1]!;
   await page.getByLabel("Code", { exact: true }).fill(code === "000000" ? "111111" : "000000");
-  await page.getByLabel("Your full name").fill("Alex Kim");
+  const fullName = page.getByLabel("Your full name");
+  const nameConfirm = page.locator('input[name="confirm_name"]');
+  assert.equal(await nameConfirm.isVisible(), false);
+  await fullName.fill("Alexander Kim");
+  await nameConfirm.check();
+  await fullName.fill("Another Person");
+  assert.equal(await nameConfirm.isChecked(), false, "confirmation only applies to the spelling just reviewed");
+  await fullName.fill("Alex Kim");
+  assert.equal(await nameConfirm.isVisible(), false);
   const agree = page.locator('input[name="agree"]');
   const sign = page.getByRole("button", { name: "Sign", exact: true });
   await agree.check();
@@ -480,7 +585,7 @@ test("on a phone, changes update the terms, a failed refresh can be retried, and
   await page.getByLabel("Code", { exact: true }).fill(code);
   await agree.check();
   await sign.click();
-  const download = page.getByRole("link", { name: "Download the sealed PDF" });
+  const download = page.getByRole("link", { name: "Download signed PDF", exact: true });
   await download.waitFor();
   assert.equal(await download.getAttribute("href"), `/d/${id}/signed/1.pdf?download=1`);
   assert.equal((await service.state(id)).status, "signed");
@@ -575,6 +680,7 @@ test("trying answers works out the total, the schedule, what appears and what is
   // The link carries the answers to the page, without the tick.
   const sign = new URL(view.signUrl);
   assert.equal(sign.pathname, `/d/${id}`);
+  assert.equal(sign.searchParams.get("rev"), "1");
   assert.equal(sign.searchParams.get("group.Coverage"), "pkg-half");
   assert.equal(sign.searchParams.get("qty.extra-hours"), "2");
   assert.equal(sign.searchParams.get("field.wedding-date"), "2027-06-12");
@@ -583,6 +689,12 @@ test("trying answers works out the total, the schedule, what appears and what is
   const page = await (await fetch(view.signUrl, { headers: { accept: "text/html" } })).text();
   assert.match(page, /\$3,650\.00/);
   assert.match(page, />The Old Mill</);
+
+  // The handoff can carry preferences, never a tick on the reader's behalf.
+  sign.searchParams.set("ack.ack-cancel", "1");
+  const linked = await (await fetch(sign, { headers: { accept: "text/html" } })).text();
+  assert.match(linked, /name="ack\.ack-cancel"/);
+  assert.doesNotMatch(linked, /name="ack\.ack-cancel"[^>]*checked/);
 
   // An answer the sender does not allow is set aside and said, and the rest stand.
   const wrong = (await tool("try_answers", { link, answers: { qty: { "extra-hours": 9 }, on: { second: true } } })).structuredContent.view;
@@ -594,6 +706,17 @@ test("trying answers works out the total, the schedule, what appears and what is
   assert.equal(state.status, "open");
   assert.equal(state.lastN, 0);
   assert.equal((await service.audit(id)).lines.length, 1);
+
+  // A choice or field name may be reused in a new revision.
+  await service.revise(id, { ...booking(), title: "Revised booking" }, "Review the new booking");
+  const latest = await (await fetch(view.signUrl, { headers: { accept: "text/html" } })).text();
+  assert.match(latest, /Revised booking/);
+  assert.doesNotMatch(latest, />The Old Mill</);
+  sign.searchParams.delete("rev");
+  assert.doesNotMatch(await (await fetch(sign, { headers: { accept: "text/html" } })).text(), />The Old Mill</);
+  const current = (await tool("try_answers", { link, answers: { field: { venue: "New Studio" } } })).structuredContent.view;
+  assert.equal(new URL(current.signUrl).searchParams.get("rev"), "2");
+  assert.match(await (await fetch(current.signUrl, { headers: { accept: "text/html" } })).text(), />New Studio</);
 });
 
 test("the first read draws the agreement and optional saved notes follow to the page with the answers", async (t) => {
@@ -1000,7 +1123,7 @@ test("Erin pastes just a link, drafts a wider gate, reopens the approved revisio
   await page.mouse.move(box.x + 60, box.y + 40, { steps: 5 });
   await page.mouse.up();
   await page.getByRole("button", { name: "Sign", exact: true }).click();
-  await page.getByRole("link", { name: "Download the sealed PDF" }).waitFor();
+  await page.getByRole("link", { name: "Download signed PDF", exact: true }).waitFor();
   const signed = await reader("read_agreement", { link });
   await show(signed);
   assert.equal(await page.getByRole("button", { name: "Suggest a change" }).count(), 0);
@@ -1190,6 +1313,7 @@ test("in a browser, the page draws the agreement, asks the host for new totals o
   assert.equal(opened.length, 1);
   const sign = new URL(opened[0]);
   assert.equal(sign.searchParams.get("on.album"), "1");
+  assert.equal(sign.searchParams.get("rev"), "1");
   assert.equal(sign.searchParams.get("group.Coverage"), "pkg-half");
   assert.equal(sign.searchParams.get("field.wedding-date"), "2027-06-12");
   assert.equal(sign.searchParams.get("field.venue"), "A new venue");
@@ -1363,8 +1487,9 @@ test("in a browser, a second signer reviews the first signer's frozen terms and 
   await app.locator('input[name="ack.ack-cancel"]').check();
   await app.getByRole("button", { name: "Sign here" }).click();
   await app.getByText(/Another signer has signed this version/).waitFor();
-  assert.equal(await app.getByLabel("Where is it?").inputValue(), "The Lakeside Hall");
-  assert.equal(await app.getByLabel("Where is it?").isDisabled(), true);
+  assert.match(await app.locator("body").innerText(), /Where is it\?\s*The Lakeside Hall/);
+  assert.equal(await app.getByLabel("Where is it?").count(), 0);
+  assert.match(await app.locator("body").innerText(), /1 of 2 signed/);
   assert.equal(await app.locator('input[name="ack.ack-cancel"]').isChecked(), false);
   assert.equal(await app.locator('input[name="agree"]').count(), 0);
   await app.locator('input[name="ack.ack-cancel"]').check();
@@ -1373,7 +1498,15 @@ test("in a browser, a second signer reviews the first signer's frozen terms and 
   await app.getByRole("button", { name: "Review PDF · version 1" }).click();
   await page.waitForFunction(() => (window as any).opened.length === 1);
   await app.locator('input[name="agree"]').check();
-  await app.locator('input[name="name"]').fill("Alex Kim");
+  const nameInput = app.locator('input[name="name"]');
+  const nameConfirm = app.locator('input[name="confirmName"]');
+  assert.equal(await nameConfirm.isVisible(), false, "no mismatch on a blank signature line");
+  await nameInput.fill("Alexander Kim");
+  await nameConfirm.check();
+  await nameInput.fill("Another Person");
+  assert.equal(await nameConfirm.isChecked(), false);
+  await nameInput.fill("Alex Kim");
+  assert.equal(await nameConfirm.isVisible(), false);
   const box = (await app.locator("canvas.pad").boundingBox())!;
   await page.mouse.move(box.x + 30, box.y + box.height / 2);
   await page.mouse.down();
@@ -1562,6 +1695,7 @@ test("the homepage contract stays local, with a paid receipt and a separate chan
     for (const path of ["/contractors", "/photographers", "/agencies", "/pdf", "/developers", "/ai", "/pricing"]) {
       await page.goto(base + path);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), path + " must fit the viewport");
+      if (path === "/developers") assert.ok(await page.locator(".call pre").evaluate((p: HTMLElement) => p.scrollWidth <= p.clientWidth + 1), "the request fits without scrolling sideways");
     }
     assert.deepEqual(issues, []);
     await page.close();
@@ -1648,7 +1782,7 @@ test("the client requests a wider gate and signs Meridian’s revised terms on t
   const browser = await chromium.launch();
   t.after(() => browser.close());
   for (const width of [390, 1366]) {
-    const page = await browser.newPage({ viewport: { width, height: 844 }, reducedMotion: "reduce" });
+    const page = await browser.newPage({ viewport: { width, height: 844 }, reducedMotion: width === 390 ? "reduce" : "no-preference" });
     const writes: string[] = [];
     page.on("request", (req: any) => { if (req.method() !== "GET") writes.push(req.url()); });
     page.setDefaultTimeout(4500);
@@ -1657,8 +1791,30 @@ test("the client requests a wider gate and signs Meridian’s revised terms on t
     const card = page.frameLocator("#inline iframe");
     await card.getByText(/Client view · Erin McLeod/).waitFor();
     if (width === 1366) {
+      // A visible control inside a sandboxed frame can still be clipped by
+      // its parent. Check the very first frame of the transition to signing.
+      await page.waitForFunction(() => document.getElementById("inline")!.style.height === "auto");
+      const preview = page.locator("#inline iframe");
+      const startX = (await preview.boundingBox())!.x;
+      await page.evaluate(() => {
+        const tray = document.getElementById("inline")!;
+        const frame = tray.querySelector("iframe")!;
+        const old = frame.height;
+        const observer = new MutationObserver(() => {
+          if (frame.height === old) return;
+          observer.disconnect();
+          tray.dataset.clipped = String(frame.getBoundingClientRect().bottom > tray.getBoundingClientRect().bottom + 1);
+        });
+        observer.observe(frame, { attributes: true, attributeFilter: ["height"] });
+      });
       await card.getByRole("button", { name: "Sign here" }).click();
-      await card.getByRole("button", { name: "Change my answers" }).click();
+      await page.waitForFunction(() => document.querySelector("#inline[data-clipped]"));
+      assert.equal(await page.locator("#inline").getAttribute("data-clipped"), "false");
+      const back = card.getByRole("button", { name: "Change my answers" });
+      await back.waitFor();
+      assert.equal(await card.locator("[data-name-confirm]").isVisible(), false);
+      assert.equal((await preview.boundingBox())!.x, startX);
+      await back.click({ delay: 120 });
     }
     assert.equal(await card.getByText(/No email or payment/).count(), 0);
     await page.getByRole("button", { name: "Client’s AI notes" }).click();

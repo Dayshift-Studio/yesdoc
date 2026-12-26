@@ -1,18 +1,21 @@
-import { retainerOverview, retainerSnapshot } from "./retainer.ts";
+import { amountWithCurrency, invoiceBalance } from "./amount.ts";
+import { currentRetainer, paymentAfterDeadline, paymentLabel, retainerOverview } from "./retainer.ts";
 import { schedulePanel } from "./schedule-view.ts";
 // The page bodies. Nothing here decides anything: each function draws what
 // the handlers in app.ts hand it.
 
-import { rateSays, dayIn, termReviews, zoneSays, billingLimits, stepRefundLimits, pendingSignerAsk, byWords, maskEmail, methodSays, money, paidSays, settledStatus, placeKey, readyToSign, sameSignerName, stillToSign, type RecordActor, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Mark, type Obligation, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
+import { unitWord } from "@yesdoc/schema";
+import { rateSays, dayIn, termReviews, termSaid, zoneSays, billingLimits, stepRefundLimits, pendingSignerAsk, byWords, maskEmail, methodSays, money, paidSays, settledStatus, placeKey, readyToSign, sameSignerName, stillToSign, type RecordActor, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Mark, type Obligation, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
 
 import { SAMPLE_PDF_SHA256, SAMPLE_PDF_URL } from "./sample-proof.ts";
 import { sealFingerprints, type SealCertificates } from "./legal.ts";
 import { dollars, draftFields, type Fields } from "./draft-form.ts";
 import type { Proposal } from "./proposals.ts";
 import { html, paragraphs, when, type Html, inList } from "./html.ts";
+import { signingOrder } from "./signing-order.ts";
 import type { AgentMark } from "./desk.ts";
 import { dayOf } from "./completed-email.ts";
-import { PAY_WHEN } from "./pay-reminders.ts";
+import { noPayDate, PAY_WHEN } from "./pay-reminders.ts";
 import type { Reminders } from "./reminders.ts";
 import { clausesOf, type Clause } from "./clauses.ts";
 import { agentMark } from "./marks.ts";
@@ -116,20 +119,56 @@ function checkoutPanel(id: string, offer: CheckoutView, currency: string, busine
 }
 
 function termControls(id: string, version: number, term: NonNullable<Obligations["term"]>, side: "sender" | "signer"): Html {
-  return html`${term.pending ? html`<p>${term.pending.side === "sender" ? "Sender" : "Signer"} requested ${term.pending.intent === "renew" ? `renewal through ${term.pending.ends}` : "an early end"}. Waiting for approval.</p>` : ""}
+  const describe = (event: (typeof term.history)[number]) =>
+    termSaid(event, event.side === "signer" ? "The signer" : side === "sender" ? "You" : "The sender")
+      .replace(/\b\d{4}-\d\d-\d\d\b/g, longDate);
+  return html`${term.pending ? html`<p>${describe(term.pending)}${term.pending.side === side ? " Awaiting approval." : ""}</p>` : ""}
       <div class="actions">${termReviews(id, version, term, side).map(option =>
         html`<a class="button quiet" href="${option.path}">${option.label}</a>`)}</div>
-      ${term.history.length ? html`<details><summary>Term history</summary>${term.history.map(event => html`<p>${longDate(dayIn(event.at, term.timeZone ?? "UTC"))} · ${event.side === "sender" ? "Sender" : "Signer"} confirmed “${event.summary}”</p>`)}</details>` : ""}`;
+      ${term.history.length ? html`<details><summary>Term history</summary>${term.history.map(event => html`<p>${longDate(dayIn(event.at, term.timeZone ?? "UTC"))} · ${describe(event)}</p>`)}</details>` : ""}`;
 }
 
-export function obligationsList(state: DocState, due: Obligations | undefined, currency: string, options: { business?: boolean; canInvoiceCents?: number; signedTotal?: number; from?: string; checkout?: CheckoutView } = {}): Html {
+function retainerSummary(id: string, version: number, plan: NonNullable<ReturnType<typeof currentRetainer>>, currency: string, side: "sender" | "signer", signedTotal?: number) {
+  const { next, paid, total, term } = plan;
+  const cash = (cents: number) => money(cents, currency);
+  const recorded = term.history.findLast(event => event.action === "notice");
+  return html`<section class="retainer-summary"${side === "signer" ? html` id="due"` : ""} aria-label="Current agreement">
+    <div class="paid-total">
+      <span>${paid === total ? "Paid in full" : "Paid to date"}</span>
+      <strong>${cash(paid)}</strong> <span class="paid-of">of ${cash(total)} ${currency}</span>
+      <progress value="${paid}" max="${total}" aria-label="Payment progress"></progress>
+    </div>
+    <dl>
+      ${next ? html`<div class="${next.status}"><dt>${next.status === "overdue" ? "Overdue" : next.status === "today" ? "Due today" : "Next payment"}</dt>
+        <dd>${cash(next.leftCents!)} · ${longDate(next.date!)}</dd></div>` : ""}
+      ${term.noticeBy ? html`<div><dt>${term.noticeBy < term.today ? "Notice deadline passed" : "Give notice by"}${term.timeZone ? html`<small>${zoneSays(term.timeZone)}</small>` : ""}</dt><dd>${longDate(term.noticeBy)}${term.noticeEnds && term.noticeEnds !== term.ends && term.noticeBy >= term.today ? html`<small>to end ${longDate(term.noticeEnds)}</small>` : ""}</dd></div>` : ""}
+      ${recorded && term.status !== "Renews" ? html`<div><dt>Notice given</dt><dd>${localWhen(recorded.at)}</dd></div>` : ""}
+      <div><dt>${term.status === "Renews" ? "Auto-renews after" : term.status}</dt><dd>${longDate(term.ends)}</dd></div>
+      ${signedTotal !== undefined && signedTotal !== total ? html`<div><dt>Signed total</dt><dd>${amountWithCurrency(signedTotal, currency)}</dd></div>` : ""}
+    </dl>
+    ${termControls(id, version, term, side)}
+  </section>`;
+}
+
+type ScheduleOptions = { business?: boolean; summarized?: boolean; canInvoiceCents?: number; signedTotal?: number; from?: string; checkout?: CheckoutView };
+
+export function obligationsList(state: DocState, due: Obligations | undefined, currency: string, options: ScheduleOptions = {}): Html {
   if (!due?.steps.length) return html``;
   const id = state.docId;
   const next = due.next;
+  const plan = options.business && !options.checkout && options.signedTotal !== undefined
+    ? currentRetainer(due, options.signedTotal) : undefined;
+  if (plan && state.signed) {
+    return html`<section class="card due" id="due">
+      ${retainerSummary(id, state.signed.n, plan, currency, "sender", options.signedTotal)}
+      ${retainerOverview(due, currency)}
+      ${scheduleDetails(state, due, currency, { ...options, summarized: true })}
+    </section>`;
+  }
   return html`<section class="${options.business ? "card " : ""}due" id="due">
-    <h2>${next || due.owedBackCents ? "What happens next" : "Everything in the schedule is done"}</h2>
-    ${due.owedBackCents ? html`<p class="due-next">${money(due.owedBackCents, currency)} is owed back to the client.</p>` : ""}
-    ${next ? html`<p class="due-next ${next.status}"><strong>Next:</strong> ${nextSays(next, currency)}</p>` : ""}
+    ${options.summarized ? "" : html`<h2>${next || due.owedBackCents ? "What happens next" : "Everything in the schedule is done"}</h2>
+      ${due.owedBackCents ? html`<p class="due-next">${money(due.owedBackCents, currency)} is owed back to the client.</p>` : ""}
+      ${next ? html`<p class="due-next ${next.status}"><strong>Next:</strong> ${nextSays(next, currency)}</p>` : ""}`}
     ${options.checkout ? checkoutPanel(id, options.checkout, currency, !!options.business) : ""}
     ${options.business && options.checkout?.hold ? html`<form action="/business/d/${id}/checkout/close" method="post" class="due-act">
       <input type="hidden" name="hold" value="${options.checkout.hold}">
@@ -143,9 +182,22 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
       ${termControls(id, state.signed.n, due.term, options.business ? "sender" : "signer")}
     </div>` : ""}
     ${retainerOverview(due, currency)}
-    ${options.business ? "" : html`<details class="due-details"><summary>View schedule details</summary>`}
-    <ol class="due-steps">
-      ${due.steps.map((step, index) => {
+    ${scheduleDetails(state, due, currency, options)}
+  </section>`;
+}
+
+function scheduleDetails(state: DocState, due: Obligations, currency: string, options: ScheduleOptions): Html {
+  const id = state.docId;
+  const next = due.next;
+  // Keep the next payment above a long run of settled months. Leave
+  // refunds, held money and anything owed back in the full schedule.
+  const paid = new Set(options.business && !due.owedBackCents ? due.steps.filter(step =>
+    step.repeats && step.status === "paid" && step.cents && step.paidCents === step.cents &&
+    step.payments?.every(p => p.kind === "payment" && p.source === "recorded" && p.method !== "trust") &&
+    step.id !== options.checkout?.step) : []);
+  if (paid.size < 3) paid.clear();
+  const list = (steps: Obligation[]) => !steps.length ? "" : html`<ol class="due-steps">
+      ${steps.map((step, index) => {
         const settled = settledStatus(step.status);
         const { receivedCents, heldCents, unallocatedCents, processorCents } = stepRefundLimits(step.payments ?? []);
         const blocked = options.checkout?.step === step.id && (options.checkout.state !== "ready" || options.checkout.reserved);
@@ -153,8 +205,11 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
         return html`<li class="due-step ${step.status}${step === next ? " due-now" : ""}">
           <span class="due-mark" aria-hidden="true">${settled ? "✓" : String(index + 1)}</span>
           <div class="due-what">
-            <span class="due-text">${step.text}</span>
-            <span class="due-when">${step.date && !settled ? html`${step.date} · ` : ""}${standingSays(step, currency, options.from)}</span>
+            <div class="due-label">
+              <span class="due-text">${step.text}</span>
+              ${step.cents !== undefined ? html`<span class="due-amount">${money(step.cents, currency)}</span>` : ""}
+            </div>
+            <span class="due-when">${step.date && !settled ? html`<time datetime="${step.date}">${longDate(step.date)}</time> · ` : ""}${standingSays(step, currency, options.from)}</span>
             ${
               options.business && step.part !== due.term?.id && !settled && step.cents === undefined
                 ? html`<form class="due-act" method="post" action="/business/d/${id}/step/${step.id}/done">
@@ -172,15 +227,15 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
               options.business && available > 0 && !blocked
                 ? html`<details class="due-act pay-record">
                     <summary>Record a payment</summary>
-                    <p class="hint">Record money you’ve already received or hold in trust. Anyone with the agreement link can see the reference. Leave out bank and card details.</p>
+                    <p class="hint">Only record money received or held in trust. Anyone with the link can see the reference. Omit bank and card details.</p>
                     <form method="post" action="/business/d/${id}/step/${step.id}/paid">
                       <label><span>Amount</span><input name="amount" inputmode="decimal" value="${dollars(available)}" required></label>
                       <label><span>How</span><select name="method">
                         ${PAY_METHODS.map(([value, label]) => html`<option value="${value}">${label}</option>`)}
                       </select></label>
-                      <label><span>Paid on</span><input type="date" name="paidOn" aria-describedby="paid-on-${step.id}"></label><span class="hint" id="paid-on-${step.id}">Today in Edmonton, unless you pick a day</span>
+                      <label><span>Paid on</span><input type="date" name="paidOn" aria-describedby="paid-on-${step.id}"></label><span class="hint" id="paid-on-${step.id}">Defaults to today in Edmonton.</span>
                       <label><span>Reference</span><input name="reference" maxlength="80" placeholder="Optional"></label>
-                      <label><span>Held by</span><input name="heldBy" maxlength="120" placeholder="Only for money held in trust"></label>
+                      <label><span>Held by (trust only)</span><input name="heldBy" maxlength="120"></label>
                       <input type="hidden" name="billingHead" value="${state.head.hash}">
                       <button class="quiet">Record payment</button>
                     </form>
@@ -204,7 +259,7 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
                       <label><span>How</span><select name="method">
                         ${PAY_METHODS.filter(([value]) => value === "trust" ? heldCents > 0 : receivedCents > 0).map(([value, label]) => html`<option value="${value}">${value === "trust" ? "Returned from trust" : label}</option>`)}
                       </select></label>
-                      <label><span>Why</span><input name="note" maxlength="200" placeholder="A line for the client (optional)"></label>
+                      <label><span>Reason shown to the client</span><input name="note" maxlength="200" placeholder="Optional"></label>
                       <input type="hidden" name="billingHead" value="${state.head.hash}">
                       <button class="quiet">Record the refund</button>
                     </form>
@@ -212,13 +267,15 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
                 : ""
             }
           </div>
-          <span class="due-amount">${step.cents !== undefined ? money(step.cents, currency) : ""}</span>
         </li>`;
       })}
-    </ol>
-    ${options.business ? "" : html`</details>`}
-    ${options.business ? html`<p class="hint">Record money that came by e-Transfer, cheque, cash or wire, or a deposit held in trust. Your client sees it on the line, marked as recorded by you, with a sealed receipt.</p>` : ""}
-  </section>`;
+    </ol>`;
+  if (!options.business) return html`<details class="due-details"><summary>View schedule details</summary>${list(due.steps)}</details>`;
+  // The term summary above already gives the renewal and notice dates.
+  const remaining = due.steps.filter(step => !paid.has(step) && (!options.summarized || step.part !== due.term?.id));
+  return html`${list(remaining)}
+    ${paid.size ? html`<details class="paid-months"><summary>${paid.size} paid months</summary>${list([...paid])}</details>` : ""}
+    ${due.steps.some(step => step.cents !== undefined) ? html`<p class="hint">Each payment you record creates a sealed receipt for the client.</p>` : ""}`;
 }
 
 // The landing and sign-in pages.
@@ -231,29 +288,29 @@ export function billing(state: DocState, currency: string, options: { business?:
   // What it comes to today, which a renewal or an early end can move from what was signed.
   const total = options.agreedTotal ?? options.signedTotal;
   const moved = total !== options.signedTotal;
-  const { overcommittedCents, collectibleCents, netStepCents, owedBackCents } = billingLimits(state, total);
-  const owing = state.invoicedCents - state.paidCents - overcommittedCents;
+  const { overcommittedCents, collectibleCents, netStepCents, owedBackCents, owingCents: owing } = invoiceBalance(state, total);
   let balanceNotice: Html | undefined;
   if (owedBackCents) {
     balanceNotice = html`<p class="notice info" role="status"><strong>${cash(owedBackCents)} is owed back to the client.</strong>
-      Recorded payments and credits exceed the signed total.
+      Payments and credits exceed the current total.
       ${options.business ? "Check your records and arrange the return with the client." : "Contact the business to confirm the return."}
       YesDoc does not move money.</p>`;
   } else if (overcommittedCents) {
     balanceNotice = html`<p class="notice info" role="status">
       <strong>${owing ? `${cash(owing)} remains payable across the agreement.` : "No further payment is due."}</strong>
-      The original invoice balances exceed the current balance by ${cash(overcommittedCents)}.
-      ${options.business ? "Reconcile the invoices against the signed total." : "Use the current balance when checking your payments."}</p>`;
+      The open invoices show ${cash(overcommittedCents)} more than is due.
+      ${options.business ? "Check the invoices against the current terms." : ""}</p>`;
   }
-  const summary = [
-    total === undefined ? `${cash(state.invoicedCents)} is invoiced.`
-      : balanceNotice ? `${moved ? "Agreed" : "Signed"} total ${cash(total)}. Invoiced ${cash(state.invoicedCents)}.`
-      : `${cash(state.invoicedCents)} of the ${cash(total)} ${moved ? "agreed" : "signed"} is invoiced.`,
-    `${cash(state.paidCents)} is received${netStepCents ? " on invoices" : ""}.`,
-    netStepCents ? `${cash(netStepCents)} is credited separately on the schedule.` : "",
-  ];
-  if (!balanceNotice && state.invoicedCents > 0) summary.push(owing > 0 ? `${cash(owing)} is owing.` : "Nothing is owing.");
-  return html`${balanceNotice}<p class="bill-sum">${summary.filter(Boolean).join(" ")}</p>
+  const row = (label: string, cents: number) =>
+    html`<div><dt>${label}</dt><dd>${amountWithCurrency(cents, currency)}</dd></div>`;
+  return html`<dl class="amounts bill-sum">
+      ${total === undefined ? "" : row(moved ? "Agreed to date" : "Signed total", total)}
+      ${row("Invoiced", state.invoicedCents)}
+      ${row(netStepCents ? "Paid on invoices" : "Received", state.paidCents)}
+      ${netStepCents ? row("Schedule credit", netStepCents) : ""}
+      ${!balanceNotice && state.invoicedCents > 0 ? row("Invoice balance", owing) : ""}
+    </dl>
+    ${balanceNotice}
     <ol class="bill">
       ${state.invoices.map((invoice) => {
         const left = invoice.amountCents - invoice.paidCents;
@@ -268,7 +325,7 @@ export function billing(state: DocState, currency: string, options: { business?:
             <span class="bill-amount">${cash(invoice.amountCents)}</span>
             <span class="badge ${status}">${badge}</span>
           </p>
-          <p class="hint">Sent ${when(invoice.at)}${invoice.due ? html` · due ${invoice.due}` : ""} · <a href="/d/${id}/invoice/${invoice.i}.pdf">Sealed invoice</a></p>
+          <p class="hint">Sent ${when(invoice.at)}${invoice.due ? html` · due ${dayOf(invoice.due)}` : ""} · <a href="/d/${id}/invoice/${invoice.i}.pdf">Sealed invoice</a></p>
           ${invoice.note ? html`<p>${invoice.note}</p>` : ""}
           ${invoice.voided ? html`<p class="hint">Voided ${when(invoice.voided.at)}: ${invoice.voided.note}</p>` : ""}
           ${invoice.payments.map(
@@ -300,14 +357,6 @@ export function billing(state: DocState, currency: string, options: { business?:
     </ol>`;
 }
 
-/** Inflect familiar units only. Preserve other sender-provided labels. */
-function unitWord(qty: number, unit?: string): string {
-  if (!unit) return "";
-  if (qty !== 1 && /^(hour|day|week|month|year|post)$/i.test(unit)) return `${unit}s`;
-  if (qty === 1 && /[a-rt-z]s$/i.test(unit) && !/(ss|us|is|pcs)$/i.test(unit)) return unit.slice(0, -1);
-  return unit;
-}
-
 /** One part in plain words, for the sender reading it over. */
 function readOver(part: Doc["parts"][number], currency: string): Html {
   switch (part.kind) {
@@ -318,13 +367,18 @@ function readOver(part: Doc["parts"][number], currency: string): Html {
     case "notice":
       return html`<div class="notice">${paragraphs(part.text)}</div>`;
     case "lines":
-      return html`${part.title ? html`<h3>${part.title}</h3>` : ""}
-        <ul>${part.items.map((item) => {
-          const kind = item.kind ?? "fixed";
-          const how = kind === "optional" ? `optional, starts ${item.on ? "on" : "off"}` : kind === "choice" ? `one of "${item.group}"${item.on ? ", picked to start" : ""}` : "";
-          const range = item.qtyRange ? `the reader may change the quantity from ${item.qtyRange.min} to ${item.qtyRange.max}` : "";
+      return html`${part.title ? html`<h2>${part.title}</h2>` : ""}
+        <ul class="entry-lines">${part.items.map((item) => {
+          const how = item.kind === "optional" ? `Optional · ${item.on ? "included" : "excluded"}`
+            : item.kind === "choice" ? `Pick one · ${item.group}${item.on ? " · selected" : ""}` : "";
+          const range = item.qtyRange ? `Choose ${item.qtyRange.min}–${item.qtyRange.max}` : "";
+          const rate = money(item.unitCents, currency);
           const unit = unitWord(item.qty, item.unit);
-          return html`<li>${item.text}: ${item.qty}${unit ? ` ${unit}` : ""} at ${money(item.unitCents, currency)}${[how, range].filter(Boolean).map((note) => html` <span class="hint">(${note})</span>`)}</li>`;
+          const qty = item.qty !== 1 || unit || range ? `${item.qty}${unit ? ` ${unit}` : ""} × ${rate}` : "";
+          const detail = [qty, range, how].filter(Boolean).join(" · ");
+          return html`<li><div>${item.text}${detail ? html`<small>${detail}</small>` : ""}
+            ${item.features?.length ? html`<ul>${item.features.map(point => html`<li>${point}</li>`)}</ul>` : ""}
+          </div><strong>${money(item.qty * item.unitCents, currency)}</strong></li>`;
         })}</ul>`;
     case "choice":
       return html`<p>${part.ask} <span class="hint">(the reader picks one)</span></p><ul>${part.options.map((option) => html`<li>${option.text}</li>`)}</ul>`;
@@ -333,11 +387,11 @@ function readOver(part: Doc["parts"][number], currency: string): Html {
     case "acknowledge":
       return html`<p>${part.text} <span class="hint">(the reader ticks this before signing)</span></p>`;
     case "schedule":
-      return html`<h3>${part.title ?? "Schedule"}</h3><ul>${part.steps.map((step) => html`<li>${stepSays(step, currency)}</li>`)}</ul>`;
+      return html`<h2>${part.title ?? "Schedule"}</h2><ul>${part.steps.map((step) => html`<li>${stepSays(step, currency)}</li>`)}</ul>`;
     case "ladder":
-      return html`<h3>${part.title ?? "Cancelling"}</h3><p>${ladderSays(part)}<span class="hint">${part.from ? " (counted back from the date the reader gives)" : ""}</span></p>`;
+      return html`<h2>${part.title ?? "Cancelling"}</h2><p>${ladderSays(part)}<span class="hint">${part.from ? " (counted back from the date the reader gives)" : ""}</span></p>`;
     case "term":
-      return html`<h3>${part.title ?? "Term"}</h3><p>${termSays(part)}</p>`;
+      return html`<h2>${part.title ?? "Term"}</h2><p>${termSays(part)}</p>`;
   }
 }
 
@@ -353,7 +407,7 @@ function scheduleTable(title: string | undefined, steps: SettledStep[], currency
     const next = months.find((one) => !settledStatus(one.status));
     return [`${months.filter((one) => one.status === "paid").length} of ${months.length} paid`, next ? `${next.text}: ${lineSays(next, currency, standing!.from).toLowerCase()}` : ""].filter(Boolean).join(" · ");
   };
-  return html`<h3 class="lines-title">${title ?? "Schedule"}</h3>
+  return html`<h2 class="lines-title">${title ?? "Schedule"}</h2>
     <ol class="sched">
       ${steps.map((settledStep) => {
         const at = now(settledStep.id);
@@ -392,8 +446,12 @@ export function termEffect(before: Obligations | undefined, after: Obligations |
   if (!before || !after || !pays(after).length || action.action === "withdraw" || action.action === "decline") return html``;
   const was = new Map(pays(before).map((step) => [step.id, step.status]));
   const list = (steps: Obligation[]) => {
-    const total = money(steps.reduce((sum, step) => sum + (step.cents ?? 0), 0), currency);
-    return steps.length > 3 ? `${steps.length} payments, ${total} in all, from ${steps[0]!.text} to ${steps.at(-1)!.text}` : steps.map((step) => `${step.text}, ${money(step.cents!, currency)}`).join("; ");
+    const total = amountWithCurrency(steps.reduce((sum, step) => sum + (step.cents ?? 0), 0), currency);
+    const label = (step: Obligation) => step.date ? longDate(step.date) : step.text;
+    const details = steps.length > 3
+      ? [`${steps.length} payments · ${label(steps[0]!)} to ${label(steps.at(-1)!)}`]
+      : steps.map(step => steps.length === 1 ? step.text : `${step.text} · ${money(step.cents!, currency)}`);
+    return html`${total}${details.map(line => html`<span>${line}</span>`)}`;
   };
   // A month nobody has paid that no longer begins isn't listed after an end, so it is found from before.
   const now = new Map(pays(after).map((step) => [step.id, step.status]));
@@ -405,26 +463,41 @@ export function termEffect(before: Obligations | undefined, after: Obligations |
   return html`<dl class="facts">
     ${stops.length ? html`<dt>No longer due</dt><dd>${list(stops)}</dd>` : ""}
     ${adds.length ? html`<dt>Adds</dt><dd>${list(adds)}</dd>` : ""}
-    <dt>${asked ? "Left to pay if agreed today" : "Left to pay"}</dt><dd>${left ? money(left, currency) : "Nothing"}</dd>
-    ${after.owedBackCents ? html`<dt>Owed back to the client</dt><dd>${money(after.owedBackCents, currency)}</dd>` : ""}
+    <dt>${asked ? "Left to pay if agreed today" : "Left to pay"}</dt><dd>${left ? amountWithCurrency(left, currency) : "Nothing"}</dd>
+    ${after.owedBackCents ? html`<dt>Owed back to the client</dt><dd>${amountWithCurrency(after.owedBackCents, currency)}</dd>` : ""}
   </dl>${stops.length ? html`<p class="hint">To settle on a different amount, propose a change to the agreement first.</p>` : ""}
   ${action.intent === "renew" && !adds.length ? html`<p class="hint">The agreement lists its payments one by one, so renewing adds none. To add them, propose a change.</p>` : ""}`;
 }
 
-/** Where the money stands, in two or three words for the slim line beside "Signed": "Deposit paid", "Balance due", "Paid in full". */
-export function payStanding(due: Obligations | undefined): { says: string; settled: boolean; late: boolean } | undefined {
-  if (due?.owedBackCents) return { says: "Refund due", settled: false, late: false };
-  const priced = due?.steps.filter((step) => step.cents !== undefined && step.cents > 0) ?? [];
-  const pays = priced.filter((step) => step.status !== "stopped");
-  if (!pays.length) return priced.length ? { says: "Nothing due", settled: true, late: false } : undefined;
-  const open = pays.filter((step) => !settledStatus(step.status));
-  if (!open.length && pays.some((step) => step.status === "refunded")) return { says: "Nothing due", settled: true, late: false };
-  if (!open.length) return { says: pays.length > 1 ? "Paid in full" : `${pays[0]!.text} paid`, settled: true, late: false };
-  const first = open[0]!;
-  if (first.status === "overdue") return { says: `${first.text} overdue`, settled: false, late: true };
-  if (first.refundedCents) return { says: `${first.text} due`, settled: false, late: false };
-  const paid = pays.filter((step) => step.status === "paid").at(-1);
-  return paid ? { says: `${paid.text} paid`, settled: true, late: false } : { says: `${first.text} due`, settled: false, late: false };
+/** Use the same earliest open step and remaining amount as the schedule.
+ * The signed total stays on the document, even after a partial payment. */
+function signedNext(due: Obligations | undefined, frozen: FrozenDoc): Html {
+  if (!due) return html``;
+  const { currency, totalCents: signedTotal } = frozen;
+  const amounts = html`
+    ${due.term && due.agreedCents !== undefined && due.agreedCents !== signedTotal ? html`<div class="signed-next"><span>Current total</span>
+      <strong>${amountWithCurrency(due.agreedCents, currency)}</strong></div>` : ""}
+    ${due.owedBackCents ? html`<div class="signed-next"><span>Refund due</span>
+      <strong>${amountWithCurrency(due.owedBackCents, currency)}</strong></div>` : ""}`;
+  if (!due.next) {
+    if (due.owedBackCents || !due.steps.length) return amounts;
+    const prices = due.steps.filter(item => item.cents);
+    const paid = prices.length && prices.every(item => item.status === "paid" && !item.heldCents);
+    return html`${amounts}<div class="signed-next complete">${paid ? "Paid in full" : "Schedule complete"}</div>`;
+  }
+  const row = (step: Obligation) => {
+    const timing = step.part === due.term?.id && step.date ? longDate(step.date)
+      : step.status === "today" ? "Due today"
+      : step.date ? `${step.status === "overdue" ? "Overdue since" : "Due"} ${longDate(step.date)}`
+      : step.due || "No date set";
+    const left = step.leftCents;
+    return html`<div class="signed-next ${step.status}">
+      <span>${paymentLabel(step, frozen)}<small>${timing}</small></span>
+      ${left === undefined ? "" : html`<strong>${amountWithCurrency(left, currency)}${step.cents && left < step.cents ? " left" : ""}</strong>`}
+    </div>`;
+  };
+  const payment = paymentAfterDeadline(due);
+  return html`${amounts}${row(due.next)}${payment ? row(payment) : ""}`;
 }
 
 /** Refunds by notice as the reader sees them: a bar per step, filled to what comes back, with the last day each holds once the date is known. The step that holds today is lit. */
@@ -433,7 +506,7 @@ function ladderView(title: string | undefined, rungs: SettledRung[], mark: (id: 
   // Today's step: the first whose last day hasn't passed, or the last step once they all have.
   const now = dated ? (rungs.find((rung) => rung.until && rung.until >= today) ?? rungs.at(-1))?.id : undefined;
   const back = refundSays;
-  return html`<h3 class="lines-title">${title ?? "Cancelling"}</h3>
+  return html`<h2 class="lines-title">${title ?? "Cancelling"}</h2>
     <ol class="ladder">
       ${rungs.map(
         (rung) => html`<li class="rung ${rung.id === now ? "now" : ""}">
@@ -452,7 +525,7 @@ function termView(title: string | undefined, term: SettledTerm, mark: (id: strin
   const runs = (months: number) => months % 12 === 0 ? `${months / 12} ${months === 12 ? "year" : "years"}` : `${months} ${months === 1 ? "month" : "months"}`;
   const length = runs(term.months);
   const again = term.renewMonths ?? term.months;
-  return html`<h3 class="lines-title">${title ?? "Term"}${mark(id)}</h3>
+  return html`<h2 class="lines-title">${title ?? "Term"}${mark(id)}</h2>
     <dl class="term">
       <div><dt>Runs for</dt><dd>${length}</dd></div>
       <div><dt>Starts</dt><dd>${term.starts ?? term.startsSays}</dd></div>
@@ -467,28 +540,48 @@ function onlyIf(part: Doc["parts"][number], doc: Pick<Doc, "parts">): Html {
 }
 
 /** The sender reads over a document an assistant wrote for them, before it goes anywhere. */
-export function confirmSend(o: { input: Pick<Doc, "title" | "from" | "to" | "signers" | "currency" | "parts">; token: string; totalCents: number; priced: boolean }): Html {
-  const signer = { name: inList(o.input.signers.map((one) => one.name)) };
-  const asks = o.input.parts.filter((part) => part.kind !== "heading" && part.kind !== "text" && part.kind !== "notice").length;
-  return html`<section class="card narrow">
-    <h1>Send “${o.input.title}”?</h1>
-    <p>This document was written for you and names you, ${o.input.from.name}, as the sender.</p>
-    <dl class="facts">
-      <dt>To</dt><dd>${o.input.to.name}</dd>
-      <dt>Signs</dt><dd>${o.input.signers.map((one) => `${one.name} (${one.email})`).join("; ")}</dd>
-      ${o.priced ? html`<dt>Total as it starts</dt><dd>${money(o.totalCents, o.input.currency)}</dd>` : ""}
-      <dt>In it</dt><dd>${o.input.parts.length} ${o.input.parts.length === 1 ? "part" : "parts"}, ${asks} for the reader to answer</dd>
+export function confirmSend(o: { input: Omit<Doc, "id">; token: string; shown: ShownDoc }): Html {
+  const { input, shown } = o;
+  const { groups } = signingOrder(input.signers);
+  const who = (name: string | undefined, email: string | undefined) => html`<div>${name ? html`<strong>${name}</strong>` : ""}<span>${email}</span></div>`;
+  return html`<section class="send-review">
+    <p class="eyebrow">Review before sending</p>
+    <h1>${input.title}</h1>
+    <p class="sub">For ${input.to.name} · ${input.date}${input.expiresAt ? html`<br>Expires ${when(input.expiresAt)}` : ""}</p>
+    <dl class="send-people">
+      <dt>From</dt><dd>${who(input.from.name, input.from.email)}</dd>
+      ${groups.map((group, i) => html`<dt>${groups.length > 1 ? `Step ${i + 1}` : "Signs"}</dt><dd>${group.map(one => who(one.name, one.email))}</dd>`)}
+      ${input.cc?.length ? html`<dt>Signed copy</dt><dd>${input.cc.map(one => who(one.name, one.email))}</dd>` : ""}
     </dl>
-    <details open><summary>What the reader will see</summary>${o.input.parts.map((part) => html`${onlyIf(part, o.input)}${readOver(part, o.input.currency)}`)}</details>
+    <details class="entry-preview" open>
+      <summary>Agreement details</summary>
+      ${input.parts.map(part => html`${onlyIf(part, input)}${readOver(part, input.currency)}`)}
+    </details>
+    ${input.parts.some(part => part.kind === "lines") ? html`<dl class="send-prices">
+      ${input.tax ? html`<dt>Subtotal</dt><dd>${money(shown.subtotalCents, input.currency)}</dd>
+        <dt>${input.tax.label || "Tax"}</dt><dd>${money(shown.taxCents, input.currency)}</dd>` : ""}
+      <dt>Starting total</dt><dd>${amountWithCurrency(shown.totalCents, input.currency)}</dd>
+    </dl>` : ""}
+    <p class="hint">${groups.length > 1 ? "Each signer gets an email when it’s their turn." : "Signing links go out by email."} All listed addresses receive the signed PDF and a link to future updates.</p>
     <form method="post" action="/confirm/${o.token}">
-      <p><button>Send it</button></p>
+      <button class="entry-action">Send it</button>
     </form>
-    <p class="hint">Sending emails ${signer.name} a link to read, answer and sign. If something is wrong, close this page and have the document written again.</p>
+  </section>`;
+}
+
+export function reviewPdfFirst(): Html {
+  return html`<section class="entry-intro">
+    <h1>Review the original PDF.</h1>
+    <p>This draft only includes a file reference. Upload the PDF to check the pages and signature fields.</p>
+  </section>
+  <section class="entry-panel">
+    <a class="entry-action" href="/business/upload">Upload the PDF</a>
+    <p class="hint"><a href="/try">Try a different agreement</a></p>
   </section>`;
 }
 
 /** Try it on yourself: paste what an assistant wrote, get it in your own inbox, and sign it. */
-export function tryIt(o: { text: string; email: string; problems?: Problem[]; error?: string; ready?: Pick<Doc, "title" | "from" | "parts" | "currency">; sentTo?: string; link?: string; open?: { claude: string; chatgpt: string }; mailed?: boolean; title?: string; demo?: boolean; byEmail?: boolean }): Html {
+export function tryIt(o: { text: string; email: string; submission?: string; problems?: Problem[]; error?: string; ready?: Pick<Doc, "title" | "from" | "parts" | "currency">; sentTo?: string; link?: string; open?: { claude: string; chatgpt: string }; mailed?: boolean; title?: string; demo?: boolean; byEmail?: boolean }): Html {
   if (o.sentTo)
     return html`<section class="entry-intro">
       <h1>Now be the client.</h1>
@@ -509,13 +602,14 @@ export function tryIt(o: { text: string; email: string; problems?: Problem[]; er
   <section class="entry-panel">
     ${notice("error", o.error)}
     ${o.problems?.length
-      ? html`<div class="notice error" role="alert"><p>Your assistant needs to fix a few details. Paste these back to it.</p><ul>${o.problems.map((one) => html`<li><code>${one.at}</code> · ${one.problem}</li>`)}</ul></div>`
+      ? html`<div class="notice error" role="alert"><p>Paste these details back into your chat.</p><ul>${o.problems.map((one) => html`<li><code>${one.at}</code> · ${one.problem}</li>`)}</ul></div>`
       : ""}
     ${o.ready ? html`<h2>${o.ready.title}</h2><p class="sub">From ${o.ready.from.name}</p>
       <details class="entry-preview"><summary>Read it over first</summary>
         ${o.ready.parts.map((part) => html`${onlyIf(part, o.ready!)}${readOver(part, o.ready!.currency)}`)}
       </details>` : ""}
     <form method="post" action="/try">
+      ${o.submission ? html`<input type="hidden" name="submission" value="${o.submission}">` : ""}
       ${o.ready
         ? html`<input type="hidden" name="document" value="${o.text}">`
         : html`<label class="field"><span>Your agreement</span>
@@ -528,16 +622,24 @@ export function tryIt(o: { text: string; email: string; problems?: Problem[]; er
   </section>`;
 }
 
-export function confirmSent(o: { input: Pick<Doc, "title" | "signers">; link: string; mailed?: boolean; canRetry: boolean; pending: boolean }): Html {
-  const signer = { name: inList(o.input.signers.map((one) => one.name)) };
-  return html`<section class="card narrow">
-    <h1>${o.mailed ? "Sent." : "Your agreement is ready."}</h1>
-    ${notice(o.mailed ? "ok" : "info", o.mailed ? `We emailed the agreement link to ${signer.name}.` : `Share the link below with ${signer.name}. Email delivery is unconfirmed.`)}
-    <p>“${o.input.title}” lives at this link. It shows where the document stands, now and after it is signed:</p>
+export function confirmSent(o: { input: Pick<Doc, "title" | "signers">; link: string; mailed?: boolean; retry?: Doc["signers"]; pending: boolean }): Html {
+  const { groups } = signingOrder(o.input.signers);
+  const first = inList(groups[0]!.map(one => one.name));
+  const later = groups.slice(1).flat();
+  return html`<section class="send-review">
+    <p class="eyebrow">${o.input.title}</p>
+    <h1>${o.mailed ? "Sent." : o.pending ? "Sending…" : "Check delivery"}</h1>
+    <p>${o.mailed ? `We emailed the agreement link to ${first}.` : o.pending ? "" : "Email delivery is unconfirmed."}</p>
+    ${later.length && o.mailed ? html`<p>${inList(later.map(one => one.name))} ${later.length === 1 ? "gets" : "get"} an email when it’s their turn.</p>` : ""}
+    ${o.pending ? html`<p class="hint">An email attempt is in progress. Refresh this page to check delivery.</p>` : o.retry?.length ? html`
+      <form method="post">
+        ${o.retry.map(one => html`<input type="hidden" name="signer" value="${one.id}">`)}
+        <p>${o.retry.map(one => one.email).join(", ")}</p>
+        <button class="entry-action" name="retryEmail" value="1">Retry for ${inList(o.retry.map(one => one.name))}</button>
+      </form>` : ""}
     <div class="link-box"><input class="copy" readonly value="${o.link}" aria-label="Agreement link" data-copy-text><button type="button" class="quiet small" data-copy-button>Copy</button></div>
-    <p><a href="${o.link}">Open the agreement</a></p>
-    ${o.pending ? html`<p class="hint">An email attempt is in progress. Refresh this page to check delivery.</p>` : o.canRetry ? html`<form method="post"><button name="retryEmail" value="1">Email the link to all signers again</button></form>` : ""}
-    <p class="hint">Anyone with the link can read the document, so pass it only to people who should see it. Only ${signer.name} should sign.</p>
+    <p class="hint">Anyone with the link can read the agreement.</p>
+    <p><a class="send-open" href="${o.link}">Open the agreement</a></p>
   </section>`;
 }
 
@@ -563,7 +665,7 @@ export function signIn(
   const setup = options.then?.startsWith("/connect");
   const building = options.then === "/business/build";
   const heading = c ? html`Connect ${c.name} to YesDoc` : setup ? "Connect your AI" : options.sending ? "Confirm your email to send" : "Sign in to YesDoc.";
-  const lead = c ? html`Enter your YesDoc email. New here? Confirming your email creates your account.`
+  const lead = c ? html`Use your YesDoc email. We’ll create an account if you’re new.`
     : setup ? "Use the same YesDoc email for each assistant. Once you sign in, choose your AI and approve access."
     : options.sending ? "Confirm your address to return to the agreement and send it."
     : building ? "Create your first draft. You’ll review it before anyone else sees it."
@@ -582,7 +684,7 @@ export function signIn(
         <input type="hidden" name="email" value="${options.sentTo}">
         ${allowing}
         <label class="field"><span>Verification code</span><input class="code-box" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="64" required autofocus placeholder="123456" data-code ${c ? "" : "data-code-submit"}></label>
-        ${c?.backTo ? html`<p class="hint">Connecting gives ${c.name} access and sends you back to <strong>${c.backTo}</strong>.</p>`
+        ${c?.backTo ? html`<p class="hint">Allowing access sends you back to <strong>${c.backTo}</strong>.</p>`
           : c ? html`<p class="hint">Only connect your own assistant. Its drafts will move to this account. Nothing will be sent.</p>` : ""}
         <button class="entry-action">${c ? html`Connect ${c.name}` : "Continue"}</button>
       </form>
@@ -658,33 +760,36 @@ export function connectPage(o: {
   connections?: { name: string; mark: AgentMark; id: string }[];
   back?: { href: string; title: string }; routine: string; events?: boolean; prompt?: string; pdf?: boolean;
 }): Html {
-  const copy = (value: string, label: string) => html`<div class="copy-row"><input readonly value="${value}" aria-label="${label}"><button type="button" class="quiet" data-copy="${value}">Copy</button></div>`;
+  const copy = (value: string, label: string, prompt = false) => html`<div class="copy-row">
+    <textarea readonly spellcheck="false" rows="${prompt ? 3 : 2}" class="${prompt ? "say-this" : "copy-address"}" aria-label="${label}">${value}</textarea>
+    <button type="button" class="quiet" data-copy="${value}" aria-live="polite">Copy</button>
+  </div>`;
   const link = o.back ? new URL(o.back.href.split(/[?#]|\/notes\//, 1)[0]!, o.publicUrl).href : undefined;
   const connections = o.connections ?? [];
   const names = [...new Set(connections.map(g => g.name))];
   const prompt = o.prompt ?? "Use YesDoc to draft a quote. Ask me about the work and the price first. Show me the draft before sending.";
   const manual = copy(o.address, "YesDoc’s connector address");
-  return html`<section class="card narrow connect" data-setup data-reference="${o.reference}" data-known="${connections.map(g => g.id).join(",")}">
+  return html`<section class="narrow connect" data-setup data-reference="${o.reference}" data-known="${connections.map(g => g.id).join(",")}">
     <h1>${connections.length ? "Your AI connections" : "Connect your AI"}</h1>
     <form class="connect-account" method="post" action="/business/signout">
       <strong>${o.email}</strong><button class="link" name="setup" value="${o.here ?? "/connect"}">Use another account</button>
     </form>
     ${names.length ? html`<p class="connect-grants">${names.join(" · ")} <a href="/business/account#ai">Manage access</a></p>` : ""}
-    <h2>${connections.length ? "Connect another AI" : "Choose your AI"}</h2>
+    ${connections.length ? html`<h2>Connect another AI</h2>` : ""}
     <div class="connect-pick">
       <details name="ai" data-provider="chatgpt">
         <summary>${agentMark("chatgpt", 20)} ChatGPT</summary>
         <div class="connect-steps">
-          <p>Already connected? Type <strong>@</strong> in your chat and select YesDoc.</p>
+          <p>Choose YesDoc in Plugins. If you’re connected, type <strong>@YesDoc</strong> in chat.</p>
           <p><a class="button" href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">Open ChatGPT plugins</a></p>
-          <p>Choose YesDoc if available. If your workspace offers <strong>Add custom MCP server</strong>, you can use this address instead.</p>
+          <p>For manual setup, choose <strong>Add custom MCP server</strong> if your workspace offers it.</p>
           ${manual}
         </div>
       </details>
       <details name="ai" data-provider="claude">
         <summary>${agentMark("claude", 20)} Claude</summary>
         <div class="connect-steps">
-          <p>Find YesDoc in Connectors. If it’s already there, select it and connect. Otherwise choose <strong>Add custom connector</strong> and paste this address.</p>
+          <p>Choose YesDoc in Connectors. If it’s missing, select <strong>Add custom connector</strong> and paste this address.</p>
           ${manual}
           <p><a class="button" href="https://claude.ai/settings/connectors" target="_blank" rel="noopener noreferrer">Open Claude connectors</a></p>
         </div>
@@ -692,28 +797,28 @@ export function connectPage(o: {
       <details name="ai" data-provider="claude">
         <summary>${agentMark("claude", 20)} Claude Code</summary>
         <div class="connect-steps">
-          <p>Run <code>/mcp</code> first. If YesDoc is listed, select it and authenticate.</p>
-          <p>For a new connection, run this in your terminal, then open Claude Code and use <code>/mcp</code>.</p>
+          <p>Run <code>/mcp</code>. If YesDoc is listed, select it and sign in.</p>
+          <p>Otherwise, run this in your terminal, then use <code>/mcp</code> in Claude Code.</p>
           ${copy("claude mcp add --transport http yesdoc " + o.address, "Claude Code command")}
         </div>
       </details>
       <details name="ai" data-provider="grok">
         <summary>${agentMark("grok", 20)} Grok</summary>
-        <div class="connect-steps"><p>In your private bot, use an existing YesDoc connection or add this remote MCP server if supported. Choose OAuth and approve access. Scheduled checks are separate.</p>${manual}</div>
+        <div class="connect-steps"><p>In your private bot, select YesDoc or add this remote MCP server with OAuth if supported. Set up scheduled checks separately.</p>${manual}</div>
       </details>
       <details name="ai" data-provider="other">
         <summary>${agentMark("other", 20)} Another AI</summary>
-        <div class="connect-steps"><p>Add YesDoc as a remote MCP server with OAuth. If your AI already has YesDoc, sign in through that connection.</p>${manual}</div>
+        <div class="connect-steps"><p>Select YesDoc if it’s listed. Otherwise, add this remote MCP server with OAuth.</p>${manual}</div>
       </details>
     </div>
-    <p class="hint">Approve access on YesDoc as <strong>${o.email}</strong>. Enter your code only on YesDoc.</p>
+    <p class="hint">Approve access and enter your code only on YesDoc.</p>
     <div class="connect-status" aria-live="polite"><span data-connect-wait></span> <button type="button" class="link" data-retry hidden>Try again</button></div>
     <div class="connect-next">
       <h2>${link ? "Review this agreement" : o.pdf ? "Prepare a PDF" : "Start in your chat"}</h2>
-      ${link ? html`<p>Paste just this link into your chat with YesDoc selected.</p>${copy(link, "Agreement link")}`
-        : o.pdf ? html`<p>Ask your AI to find a saved YesDoc form, or attach a blank PDF if your AI supports file uploads. Check the signer and fields before sending.</p>`
-        : html`<p>Tell your AI what to draft, or paste your agreement link to review it.</p>
-          <div class="copy-row say"><textarea class="say-this" rows="3" readonly aria-label="Draft prompt">${prompt}</textarea><button type="button" class="quiet" data-copy="${prompt}">Copy</button></div>`}
+      ${link ? html`<p>Select YesDoc in chat and paste this link.</p>${copy(link, "Agreement link")}`
+        : o.pdf ? html`<p>Ask for a saved form or attach a blank PDF if your chat supports uploads. Check the signer and fields before sending.</p>`
+        : html`<p>Describe the work or paste your agreement link.</p>
+          ${copy(prompt, "Draft prompt", true)}`}
       <p><a href="${o.back?.href ?? (o.pdf ? "/business/upload" : "/business/build")}">${o.back ? "Back to " + o.back.title : "Continue in your browser"} →</a></p>
     </div>
     <details><summary>Check your connection</summary>
@@ -723,7 +828,7 @@ export function connectPage(o: {
     <details><summary>${o.events ? "Hear when a client does something" : "Optional daily inbox check"}</summary>
       ${o.events ? html`<p class="hint">ChatGPT can tell you as it happens. Ask it to alert you when a client gives notice or asks for something in YesDoc. With any other AI, use the daily check.</p>` : ""}
       <p class="hint">If your assistant supports scheduled tasks, ask it to check your YesDoc inbox.</p>
-      <div class="copy-row say"><textarea class="say-this" rows="3" readonly aria-label="Daily inbox prompt">${o.routine}</textarea><button type="button" class="quiet" data-copy="${o.routine}">Copy</button></div>
+      ${copy(o.routine, "Daily inbox prompt", true)}
     </details>
   </section>`;
 }
@@ -754,23 +859,30 @@ export type WaitingRow = { id: string; kind: string; title: string; at: string }
 export type DraftRow = { id: string; title: string; to: string; at: string; href: string; revises?: boolean };
 
 function assistantPermissions(): Html {
-  return html`<p>This assistant can read your sent and received agreements, draft changes for you to review, leave notes and answer questions.</p>
-    <p>It can <strong>send agreements</strong>, reply to requests and <strong>record payments or refunds</strong>. This may email clients. It cannot sign for you.</p>
-    <p class="hint">Disconnect in Account. <a href="/privacy#ai" target="_blank" rel="noopener">What AI services receive</a></p>`;
+  return html`<div class="permissions">
+    <p>This assistant can read sent and received agreements, draft changes for you to review, leave notes and answer questions.</p>
+    <p>It can <strong>send agreements</strong>, reply to requests and <strong>record payments or refunds</strong>. This may email recipients. It cannot sign for you.</p>
+    <p class="hint">Disconnect in Account. <a href="/privacy#ai" target="_blank" rel="noopener">What’s shared</a></p>
+  </div>`;
 }
 
 /** The page where a business allows an assistant to connect. `fields` go back with the answer. */
 export function connectAssistant(options: { name: string; backTo: string; as?: string; stale?: boolean; fields: [string, string][] }): Html {
-  return html`<section class="card narrow">
+  return html`<section class="entry-intro">
     <h1>Connect ${options.name} to YesDoc</h1>
+    <p>${options.as ? html`Signed in as <strong>${options.as}</strong>` : "Access to this YesDoc install’s documents"}</p>
+  </section>
+  <section class="entry-panel">
     ${notice("error", options.stale ? "The account or request changed, or this approval expired. Check the details and approve again." : null)}
-    <p><strong>${options.name}</strong> is asking to work with ${options.as ? html`the YesDoc account of <strong>${options.as}</strong>` : "this YesDoc install's documents"}.</p>
     ${assistantPermissions()}
-    <p class="hint">You will be sent back to <strong>${options.backTo}</strong>. Only allow this if you started it from your own assistant.</p>
+    <p class="hint">Only allow a request you started. You’ll return to <strong>${options.backTo}</strong>.</p>
     <form method="post" action="/oauth/authorize">
       ${options.fields.map(([name, value]) => html`<input type="hidden" name="${name}" value="${value}">`)}
-      <p><button name="answer" value="allow">Allow</button> <button class="quiet" name="answer" value="deny">Don't allow</button></p>
-      <button class="link" name="answer" value="switch">Use another account</button>
+      <div class="consent-actions">
+        <button class="entry-action" name="answer" value="allow">Allow</button>
+        <button class="entry-action quiet" name="answer" value="deny">Don't allow</button>
+      </div>
+      <div class="code-options"><button name="answer" value="switch">Use another account</button></div>
     </form>
   </section>`;
 }
@@ -946,7 +1058,8 @@ export function account(o: AccountView): Html {
       <span class="acct-avatar" aria-hidden="true">${initial}</span>
       <div class="acct-id">
         <strong>${o.email ?? "This install's owner"}</strong>
-        <span>${o.email ? "You sign in with a code sent to this address." : "Signed in with the install's business key."}</span>
+        ${o.reference ? html`<span>Account reference <code>${o.reference}</code></span>`
+          : html`<span>${o.email ? "Signed in by email" : "Signed in with the install's business key."}</span>`}
       </div>
       <form method="post" action="/business/signout"><button class="quiet small">Sign out</button></form>
     </section>
@@ -954,29 +1067,28 @@ export function account(o: AccountView): Html {
       o.mcpUrl
         ? html`<section class="acct-section" id="ai" aria-labelledby="ai-h">
             <div class="acct-section-head">
-              <h2 id="ai-h">Your AI</h2>
-              <p>Use this connection to draft agreements and changes, check their status, or review an agreement you received. Paste the link into your chat and select YesDoc for private notes.</p>
+              <h2 id="ai-h">AI connections</h2>
+              <p>Connected apps can read and send agreements and record payments.</p>
             </div>
-            ${notice("ok", o.done ? "This connection was removed. Other connections keep their access." : null)}
-            ${o.reference ? html`<p class="hint">Account reference <code>${o.reference}</code></p>
-              <p><a class="button" href="/connect">${o.grants.length ? "Connect another AI" : "Connect your AI"}</a></p>` : ""}
-            <details><summary>Manual setup</summary><div class="connect-address">
-              <code data-copy-text>${o.mcpUrl}</code>
-              <button type="button" class="quiet small" data-copy-button>Copy</button>
-            </div></details>
+            ${notice("ok", o.done ? "Connection removed." : null)}
             ${
               o.grants.length
                 ? html`<ul class="rows grants">
                     ${o.grants.map(
-                      (row) => html`<li class="grant">
+                      (row, i) => html`<li class="grant">
                         <span class="grant-icon" aria-hidden="true">${row.clientName.trim().charAt(0).toUpperCase()}</span>
-                        <span class="row-main"><strong>${row.clientName}</strong><span class="row-sub">Connected ${ago(row.since)} · ${row.since.slice(0, 16).replace("T", " ")} UTC · ${row.grant.slice(-5)}</span></span>
-                        <form method="post" action="/business/assistants/${row.grant}/disconnect"><button class="quiet small">Disconnect</button></form>
+                        <span class="row-main" id="grant-${i}"><strong>${row.clientName}</strong><span class="row-sub">Connected <time datetime="${row.since}" data-local>${row.since.slice(0, 16).replace("T", " ")} UTC</time> · <code>ID ${row.grant.slice(-5)}</code></span></span>
+                        <form method="post" action="/business/assistants/${row.grant}/disconnect"><button class="quiet small" aria-describedby="grant-${i}">Disconnect</button></form>
                       </li>`,
                     )}
                   </ul>`
-                : html`<p class="rows-none grants-none">No AI is connected yet. Approve access as ${o.email} to get started.</p>`
+                : html`<p class="hint">No apps connected.</p>`
             }
+            ${o.reference ? html`<p><a class="button" href="/connect">${o.grants.length ? "Connect another AI" : "Connect your AI"}</a></p>` : ""}
+            <details><summary>Manual setup</summary><div class="connect-address">
+              <code data-copy-text>${o.mcpUrl}</code>
+              <button type="button" class="quiet small" data-copy-button>Copy</button>
+            </div></details>
           </section>`
         : o.connectorKey
           ? html`<section class="acct-section" id="ai" aria-labelledby="ai-h"><div class="acct-section-head"><h2 id="ai-h">Your AI</h2><p>An AI holding this install's connector key can read your agreements and write new ones at <code>/mcp</code>.</p></div></section>`
@@ -1013,7 +1125,7 @@ function preview(doc: Doc, shown: ShownDoc, lead: Html = html``): Html {
         case "notice":
           return html`<div class="notice info">${paragraphs(part.text)}</div>`;
         case "lines":
-          return html`${part.title ? html`<h3 class="lines-title">${part.title}</h3>` : ""}
+          return html`${part.title ? html`<h2 class="lines-title">${part.title}</h2>` : ""}
             <ul class="items">
               ${part.items.map(
                 (item) => html`<li class="item${item.kind === "optional" && !item.on ? " off" : ""}">
@@ -1067,6 +1179,7 @@ export function proposedPage(options: {
   plainRead?: string;
 }): Html {
   const { proposal, doc, view, changed } = options;
+  const steps = signingOrder(doc?.signers ?? []).groups;
   const what = { new: "a new agreement", revise: "a revision", change: "a change order" }[proposal.kind];
   const send = { new: "Send to the client", revise: "Send the revision", change: "Send the change order" }[proposal.kind];
   const waiting = proposal.status === "waiting";
@@ -1077,10 +1190,10 @@ export function proposedPage(options: {
         <p class="eyebrow"><span class="pill ${proposal.status === "waiting" ? "waiting" : proposal.status === "sent" ? "signed" : "open"}">${{ waiting: "Waiting for you", sent: "Sent", dismissed: "Dismissed" }[proposal.status]}</span><span>Draft of ${what} · ${ago(proposal.at)}${waiting && proposal.kind === "change" ? ". The signed version stands until the client signs the change." : proposal.status === "dismissed" ? ". Dismissed." : ""}</span></p>
         <h1>${proposal.input.title}</h1>
         ${waiting && doc && options.mails ? html`
-          <p class="hint"><strong>Signers</strong> ${doc.signers.map(one => `${one.order ? one.order + ". " : ""}${one.name} <${one.email}>`).join(", ")}</p>
+          ${steps.map((group, index) => html`<p class="hint"><strong>${steps.length > 1 ? `Step ${index + 1}` : "Signers"}</strong> ${group.map(one => `${one.name} <${one.email}>`).join(", ")}</p>`)}
           ${doc.from.email ? html`<p class="hint"><strong>Sender</strong> ${doc.from.email}</p>`
             : options.accountCopy ? html`<p class="hint"><strong>Your signed copy</strong> ${options.accountCopy} · Account email</p>` : ""}
-          ${doc.cc?.length ? html`<p class="hint"><strong>CC</strong> ${doc.cc.map(one => one.email).join(", ")}</p>` : ""}
+          ${doc.cc?.length ? html`<p class="hint"><strong>Signed copy</strong> ${doc.cc.map(one => one.email).join(", ")}</p>` : ""}
           <p class="hint">After signing, everyone listed here can receive the PDF and the live link, including future updates.</p>` : ""}
       </div>
       ${
@@ -1275,8 +1388,10 @@ export function businessDoc(options: {
   draft: Pick<Doc, "title" | "from" | "to" | "signers" | "currency" | "cc" | "expiresAt" | "form">;
   state: DocState;
   link: string;
-  /** The total in words, e.g. "$4,200.00 as it starts". */
+  /** The signed price, or the price being reviewed before signing. */
   amount: string;
+  /** Separate from the binding price until the last signature. */
+  proposedTotal?: string;
   /** The currency in force, including during a proposed change. */
   currency: string;
   /** The signed total, when the document is signed and has priced lines. */
@@ -1287,10 +1402,11 @@ export function businessDoc(options: {
   lines: LogLine[];
   check: LogCheck;
   mails: boolean;
-  failed?: string[];
+  failed?: Doc["signers"];
+  waitToRemind?: boolean;
   reminders?: Reminders;
   /** Payment reminders, while the signed agreement has something left to pay. */
-  payReminders?: { on: boolean; next?: string; failed?: boolean };
+  payReminders?: { on: boolean; next?: string; failed?: boolean; exhausted?: boolean; paused?: boolean; enabled?: boolean };
   /** The withdraw form was sent back: what they had typed. */
   withdrawing?: { note: string };
   /** What the signer asked to change. */
@@ -1309,23 +1425,36 @@ export function businessDoc(options: {
   const currencyMismatch = currency !== draft.currency;
   const { unbilledCents } = billingLimits(state, options.agreedTotal ?? options.signedTotal);
   const id = state.docId;
-  const signers = inList(draft.signers.map((one) => one.name));
+  const route = signingOrder(draft.signers);
+  const signers = inList(route.groups.flat().map(one => one.name));
   // Single-signer records keep the typed name only on the final log line.
   const signedNames = inList(lines.filter(line => (line.kind === "signature" || line.kind === "signed") && line.data.n === state.signed?.n)
     .map(line => line.data.typedName).filter(name => typeof name === "string"));
-  const hasOrder = draft.signers.some((one) => (one.order ?? 1) > 1);
+  const hasOrder = route.groups.length > 1;
   const { withdrawn } = state;
   const signedSoFar = (state.version?.signatures ?? []).map((one) => draft.signers.find((s) => s.id === one.signer)?.name ?? one.signer);
   const doneIds = new Set(state.status === "signed" ? draft.signers.map((one) => one.id) : (state.version?.signatures ?? []).map((one) => one.signer));
   const pendingDecision = state.asks.some((a) => a.signerId && !a.answered);
-  const readyIds = new Set(state.status === "signed" || withdrawn ? [] : readyToSign(draft.signers, state.version).map((one) => one.id));
-  const nextSigners = draft.signers.filter((one) => readyIds.has(one.id));
-  const smsWho = nextSigners.length ? nextSigners.map((one) => one.name.split(" ")[0]).join(" & ") : draft.to.name;
-  const smsLink = nextSigners.length === 1 && draft.signers.length > 1 ? `${options.link}?as=${encodeURIComponent(nextSigners[0]!.id)}` : options.link;
-  const smsText = `Hi ${smsWho}, please review and sign "${draft.title}": ${smsLink}`;
+  const nextSigners = state.status === "signed" || withdrawn ? []
+    : readyToSign(draft.signers, state.version).filter(one => !pendingSignerAsk(state, one.id));
+  const reminderTargets = options.failed?.length ? options.failed : nextSigners;
+  const copyFor = (name: string, link: string, kind: "link" | "sms") => {
+    const first = name.trim().split(/\s+/)[0] || name;
+    const message = kind === "sms";
+    const text = message ? `Hi ${first}, please review and sign "${draft.title}": ${link}` : link;
+    const label = message ? "Copy SMS" : html`Copy ${first}'s link`;
+    return html`<span class="sms-copy-wrap">
+      <textarea hidden readonly rows="6" aria-label="${message ? "Text message" : "Signing link"} for ${name}" data-copy-text>${text}</textarea>
+      <button type="button" class="${draft.signers.length > 1 ? "link route-copy" : "quiet small"}" data-copy-button aria-live="polite"
+        aria-label="${message ? `Copy SMS for ${name}` : html`${label} (${name})`}">${label}</button>
+    </span>`;
+  };
   // The agreement leads: one slim bar above it (where you are, where it stands, what to do), everything else beside or below it.
+  const inProgress = state.status === "frozen" && signedSoFar.length > 0;
   const notes = state.change && state.signed
-    ? notice("info", `Change order ${state.change.k} is waiting for the signer. Version ${state.signed.n} stands until they sign it.`)
+    ? notice("info", inProgress
+      ? `Change order ${state.change.k}. ${options.proposedTotal ? `Proposed total ${options.proposedTotal}. ` : ""}Version ${state.signed.n} stands until everyone signs.`
+      : `Change order ${state.change.k} is waiting for the signer. Version ${state.signed.n} stands until they sign it.`)
     : "";
   return html`<header class="doc-bar">
       <p class="crumb"><a class="back" href="/business">${backArrow} Agreements</a><span class="crumb-title">${draft.title}</span></p>
@@ -1334,7 +1463,7 @@ export function businessDoc(options: {
         ${state.signed ? html`<a class="button quiet small" href="/d/${id}/signed/${state.signed.n}.pdf">Sealed PDF</a><a class="button quiet small" href="/business/d/${id}/records.zip" download>Download job records</a>` : ""}
         ${(state.status === "frozen" || withdrawn) && state.version?.signatures.length ? html`<a class="button quiet small" href="/d/${id}/v/${state.version.n}.pdf?download=1">In-progress PDF</a>` : ""}
         ${draft.form && !options.personalPdf && !withdrawn ? html`<a class="button quiet small" href="/business/upload?from=${id}">Use for a new client</a>` : ""}
-        ${state.change ? html`<form method="post" action="/business/d/${id}/withdraw"><button class="quiet small">Withdraw the change</button></form>` : ""}
+        ${state.change ? html`<form method="post" action="/business/d/${id}/withdraw"><input type="hidden" name="changeHead" value="${state.head.hash}"><button class="quiet small">Withdraw the change</button></form>` : ""}
         ${withdrawn ? html`<form method="post" action="/business/build"><input type="hidden" name="from" value="${id}"><button class="small">Start a new one from this</button></form>` :
           options.canAddWork && !options.expired ? html`<a class="button small" href="/business/d/${id}/extra">Propose a change</a>` :
           html`<form method="post" action="/business/build"><input type="hidden" name="from" value="${id}"><button class="small">${state.status !== "signed" ? (state.change ? "Revise the change" : "Revise") : "Propose a change"}</button></form>`}
@@ -1347,7 +1476,7 @@ export function businessDoc(options: {
       <div class="doc-main">
         ${schedulePanel(state, draft.signers, true)}
         ${pendingDecision ? options.asks : ""}
-        ${options.agreement ? html`<section class="the-agreement" aria-label="${state.signed ? `The agreement as signed, version ${state.signed.n}` : "The agreement as it starts"}">${options.agreement}</section>` : ""}
+        ${options.agreement ? html`<section class="the-agreement" aria-label="${state.signed ? `The agreement as signed, version ${state.signed.n}` : inProgress ? "The version being signed" : "The agreement as it starts"}">${options.agreement}</section>` : ""}
         ${pendingDecision ? "" : options.asks}
         ${obligationsList(state, options.due, currency, { business: true, from: draft.from.name, canInvoiceCents: unbilledCents, signedTotal: options.signedTotal, checkout: options.checkout })}
         ${
@@ -1389,6 +1518,7 @@ export function businessDoc(options: {
           <p class="sum-label">${state.signed ? "Signed for" : "For"} ${options.signedFor ?? draft.to.name}${state.signed ? `, version ${state.signed.n}` : state.rev > 1 ? `, revision ${state.rev}` : ""}</p>
           <p class="sum-amount">${options.amount}</p>
           <div class="deal-meta">
+            ${inProgress ? html`<span class="deal-meta-pill">${state.change ? "Change · " : ""}${signedSoFar.length} of ${draft.signers.length} signed</span>` : ""}
             ${
               draft.expiresAt && state.status !== "signed" && !withdrawn
                 ? options.expired
@@ -1407,23 +1537,23 @@ export function businessDoc(options: {
         </section>` : html`<section class="card link-card" id="delivery">
           <h2>${draft.signers.length > 1 ? "The signers' link" : "The signer's link"}</h2>
           <div class="link-box"><input class="copy" readonly value="${options.link}" aria-label="Link for ${signers}" data-copy-text><button type="button" class="quiet small" data-copy-button>Copy</button></div>
-          ${state.status === "signed" ? html`<p class="hint">${signedNames ? `Signed by ${signedNames}.` : "Signed."} Anyone with this link can see the agreement and payment updates.</p>` : html`<p class="hint">Anyone with it can read and answer. ${inList(draft.signers.map((one) => `${one.name} (${one.email})`))} ${draft.signers.length > 1 ? "must each review and sign" : "must review and sign"}.</p>`}
+          ${state.status === "signed" ? html`<p class="hint">${signedNames ? `Signed by ${signedNames}.` : "Signed."} Anyone with this link can see the agreement and payment updates.</p>` : html`<p class="hint">Anyone with the link can read the agreement.${draft.signers.length === 1 ? ` For ${draft.signers[0]!.name} (${draft.signers[0]!.email}) to sign.` : ""}</p>`}
           ${
             hasOrder || draft.signers.length > 1
-              ? html`<ul class="signer-route">${draft.signers.map((one) => {
+              ? html`<ul class="signer-route">${route.groups.flat().map((one) => {
                   const isDone = doneIds.has(one.id);
-                  const isUp = readyIds.has(one.id);
-                  const statusLabel = isDone ? "Signed" : isUp ? "Up next" : `Waiting for step ${Math.min(...stillToSign(draft.signers, state.version).map((s) => s.order ?? 1))}`;
+                  const isUp = !options.expired && !currencyMismatch && nextSigners.includes(one);
+                  const statusLabel = isDone ? "Signed" : options.expired ? "Expired" : currencyMismatch ? "On hold"
+                    : pendingSignerAsk(state, one.id) ? "Needs a reply" : isUp ? "Up next" : `Waiting for step ${Math.min(...stillToSign(draft.signers, state.version).map(route.step))}`;
                   const personalLink = `${options.link}?as=${encodeURIComponent(one.id)}`;
-                  const firstName = one.name.split(" ")[0] || one.name;
-                  const personalSms = `Hi ${firstName}, please review and sign "${draft.title}": ${personalLink}`;
                   return html`<li>
-                    <div class="route-row"><span>${hasOrder ? html`<span class="step-tag">Step ${one.order ?? 1}</span>` : ""}${one.name}</span><span class="route-status${isDone ? " done" : isUp ? " up" : ""}">${statusLabel}</span></div>
+                    <div class="route-row"><span>${hasOrder ? html`<span class="step-tag">Step ${route.step(one)}</span>` : ""}${one.name}</span><span class="route-status${isDone ? " done" : isUp ? " up" : ""}">${statusLabel}</span></div>
+                    <span class="route-email">${one.email}</span>
                     ${
                       !isDone && !options.expired && !currencyMismatch
                         ? html`<div class="route-actions">
-                            <span class="sms-copy-wrap"><textarea class="visually-hidden" readonly data-copy-text>${personalLink}</textarea><button type="button" class="link route-copy" data-copy-button>Copy ${firstName}'s link</button></span>
-                            <span class="sms-copy-wrap"><textarea class="visually-hidden" readonly data-copy-text>${personalSms}</textarea><button type="button" class="link route-copy" data-copy-button>Copy SMS</button></span>
+                            ${copyFor(one.name, personalLink, "link")}
+                            ${isUp ? copyFor(one.name, personalLink, "sms") : ""}
                           </div>`
                         : ""
                     }
@@ -1436,23 +1566,20 @@ export function businessDoc(options: {
               ? html`<p class="hint">The completed PDF and live link also go to ${draft.cc.map((one) => (one.name ? `${one.name} (${one.email})` : one.email)).join(", ")}.</p>`
               : ""
           }
-          ${
-            state.status === "frozen" && state.version?.signatures.length
-              ? html`<p class="notice info">Signed so far by ${state.version.signatures.map((one) => draft.signers.find((s) => s.id === one.signer)?.name ?? one.signer).join(", ")}. Still to sign: ${stillToSign(draft.signers, state.version).map((one) => one.name).join(", ")}.</p>`
-              : ""
-          }
           ${options.failed?.length && state.status !== "signed" && !options.expired
-            ? html`<p class="notice error">Email delivery unconfirmed for ${options.failed.join(", ")}. Check the address and ask if it arrived before retrying.</p>` : ""}
+            ? html`<p class="notice error">Email delivery unconfirmed for ${options.failed.map(s => s.name).join(", ")}. Check the address and ask if it arrived before retrying.</p>` : ""}
           <div class="actions">
             <a class="button quiet small" href="/d/${id}" target="_blank" rel="noopener">Open as ${draft.signers.length > 1 ? "a signer" : "the signer"}</a>
             ${
-              state.status !== "signed" && !options.expired && !currencyMismatch
-                ? html`<span class="sms-copy-wrap"><textarea class="visually-hidden" readonly data-copy-text>${smsText}</textarea><button type="button" class="quiet small" data-copy-button>Copy SMS</button></span>`
+              draft.signers.length === 1 && nextSigners[0] && !options.expired && !currencyMismatch
+                ? copyFor(nextSigners[0].name, options.link, "sms")
                 : ""
             }
             ${
-              options.mails && nextSigners.some(s => !state.asks.some(a => a.signerId === s.id && !a.answered)) && !options.expired && !currencyMismatch
-                ? html`<form method="post" action="/business/d/${id}/send">${options.failed?.length
+              options.mails && !options.waitToRemind && reminderTargets.length > 0 && !options.expired && !currencyMismatch
+                ? html`<form method="post" action="/business/d/${id}/send">
+                  ${reminderTargets.map(s => html`<input type="hidden" name="signer" value="${s.id}">`)}
+                  ${options.failed?.length
                     ? html`<button name="retry" value="${state.rev}" class="quiet small">Retry failed emails</button>`
                     : html`<button name="rev" value="${state.rev}" class="quiet small">Email reminder</button>`}</form>`
                 : ""
@@ -1460,21 +1587,29 @@ export function businessDoc(options: {
           </div>
           ${options.mails && state.status !== "signed" && !options.expired && !currencyMismatch
             ? html`<form class="remind-every" method="post" action="/business/d/${id}/reminders">
-                <label for="remind-every">Keep reminding</label>
+                <input type="hidden" name="rev" value="${state.rev}">
+                <label for="remind-every">Signing reminders</label>
                 <select id="remind-every" name="every">${[...new Set([0, 2, 3, 7, options.reminders?.every ?? 0])].sort((a, b) => a - b).map((days) =>
                   html`<option value="${days}" ${days === (options.reminders?.every ?? 0) ? html`selected` : ""}>${days === 7 ? "Every week" : days ? `Every ${days} days` : "Never"}</option>`)}</select>
                 <button class="quiet small">Save</button>
                 ${options.reminders ? html`<p class="hint">Next ${dayOf(options.reminders.dueAt)}, until it’s signed. ${options.reminders.left} left.</p>` : ""}
+                ${state.rev > 1 ? html`<p class="hint">To ${inList(stillToSign(draft.signers, state.version).map(s => s.email))}</p>` : ""}
               </form>` : ""}
           ${options.payReminders ? html`<form class="remind-every" id="payment-reminders" method="post" action="/business/d/${id}/payment-reminders">
+                <input type="hidden" name="rev" value="${state.rev}">
+                ${options.payReminders.paused ? html`
+                  <p class="hint">Payment reminders are paused while a recipient change is pending.</p>
+                  ${options.payReminders.enabled ? html`<button name="on" value="0" class="quiet small">Turn off</button>` : ""}
+                ` : html`
                 <span>${options.payReminders.on ? "Payment reminders are on" : "Remind about payments"}</span>
                 <button name="on" value="${options.payReminders.on ? "0" : "1"}" class="quiet small">Turn ${options.payReminders.on ? "off" : "on"}</button>
                 <p class="hint">${options.payReminders.on
-                  ? options.payReminders.next ? `Next ${dayOf(`${options.payReminders.next}T00:00:00Z`)}, unless you record the payment first.` : "Nothing with a due date is waiting."
-                  : `Emails ${signers} ${PAY_WHEN}. Record payments here so nobody is reminded about one you have.`}</p>
+                  ? options.payReminders.next ? `Next ${dayOf(`${options.payReminders.next}T00:00:00Z`)}, unless you record the payment first.` : noPayDate(options.payReminders.exhausted)
+                  : `Emails ${inList(draft.signers.map(s => s.email))} ${PAY_WHEN}.`}</p>
                 ${options.payReminders.on && options.payReminders.failed ? html`<p class="notice error">The last payment reminder couldn’t be confirmed. Check with ${signers} directly.</p>` : ""}
+                `}
               </form>` : ""}
-          ${options.mails ? html`<p class="hint"><a href="/support#privacy-help">Sent to the wrong person?</a></p>` : ""}
+          ${options.mails ? html`<p class="hint"><a class="delivery-help" href="/support#privacy-help">Sent to the wrong person?</a></p>` : ""}
           ${state.signed ? "" : html`<details class="withdraw" ${options.withdrawing ? html`open` : ""}>
             <summary>Withdraw agreement</summary>
             <form method="post" action="/business/d/${id}/withdraw">
@@ -1492,7 +1627,7 @@ export function businessDoc(options: {
           ${strip(state.nodes, state.docId, state.invoices)}
           ${
             state.status === "frozen" && state.version
-              ? html`<p class="hint">The signer is at the sign step with <a href="/d/${id}/v/${state.version.n}.pdf">version ${state.version.n}</a>. Revising now throws that version away.</p>`
+              ? html`<p class="hint">Review <a href="/d/${id}/v/${state.version.n}.pdf">version ${state.version.n}</a>. ${inProgress ? "Revising requires everyone to sign again." : "Revising replaces this version."}</p>`
               : ""
           }
           ${state.signed ? html`<p class="hint">Sealed file <code class="hash">${state.signed.sealed}</code></p>` : ""}
@@ -1530,7 +1665,7 @@ export function businessAgreement(
     form && o.formHref
       ? formBlock({ form, signers, href: o.formHref, who: "business", signed: o.signed, signedIds: o.signedIds })
       : html``;
-  if (o.frozen) return html`<article class="paper agreement">${docHeader(doc, "")}${formHtml}${settled(o.frozen, undefined, [], o.due ? { due: o.due, from: o.frozen.from.name } : undefined)}</article>`;
+  if (o.frozen) return html`<article class="paper agreement">${docHeader(o.frozen, "")}${formHtml}${settled(o.frozen, undefined, [], o.due ? { due: o.due, from: o.frozen.from.name } : undefined)}</article>`;
   return o.shown ? preview(doc, o.shown, formHtml) : html``;
 }
 
@@ -1576,16 +1711,12 @@ export function formBlock(o: {
         }));
   return html`<section class="form-block" id="form">
     <h2>${o.personalTitle ?? (o.form.signedOnPaper ? "The signed agreement" : o.signed ? "The signed form" : o.readOnly ? "The form" : o.who === "business" ? "The form they sign" : "The form you sign")}</h2>
-    <p>${!o.personalTitle && o.form.name ? html`<strong>${o.form.name}</strong>. ` : ""}${
-      o.personalTitle ? "Includes your signed pages and a signing certificate."
-      : o.form.signedOnPaper
-        ? "Signed in ink, in person. These are its pages as they were signed, sealed, followed by the signing certificate."
-        : o.signed
-        ? "These are the sealed pages with every signature, initial, date and filled field drawn where marked, followed by the signing certificate."
-        : doneSet.size
-          ? `Signatures already completed are stamped onto the pages below. Remaining signers' spots are still marked on ${pages.length === 1 ? `page ${pages[0]}` : `pages ${pages.join(", ")}`}.`
-          : `This is the agreement: its own pages, unchanged. Signing puts each person's signature, initials, date and filled fields where they are marked on ${pages.length === 1 ? `page ${pages[0]}` : `pages ${pages.join(", ")}`}, and adds a signing certificate at the end.`
-    }</p>
+    ${!o.personalTitle && o.form.name ? html`<p><strong>${o.form.name}</strong></p>` : ""}
+    ${o.form.signedOnPaper
+      ? html`<p>Signed in ink, in person. The certificate follows the signed pages.</p>`
+      : o.signed
+        ? html`<p>The signing certificate follows the signed pages.</p>`
+        : ""}
     ${
       o.signed
         ? ""
@@ -1594,9 +1725,9 @@ export function formBlock(o: {
               html`<li><span class="signer-dot c${i % 6}" aria-hidden="true"></span>${signer.name}: ${count(signer.id)} ${count(signer.id) === 1 ? "place" : "places"}${doneSet.has(signer.id) ? html` <span class="signer-done">signed</span>` : ""}</li>`,
           )}</ul>`
     }
-    <div class="form-pages" data-form="${o.href}" data-mark-pages="${pages.join(",")}"${o.signed ? html` data-signed="1"` : ""}${guidePlaces.length && o.who !== "business" ? html` data-places="${JSON.stringify(guidePlaces)}"` : ""}${o.activeSigner ? html` data-active-signer="${o.activeSigner}"` : ""}${o.timeZone ? html` data-time-zone="${o.timeZone}"` : ""} aria-label="The form's pages"><noscript><p><a href="${o.href}">Open the form</a> to read it.</p></noscript></div>
+    <div class="form-pages" role="region" aria-label="PDF pages" tabindex="0" data-form="${o.href}" data-mark-pages="${pages.join(",")}"${o.signed ? html` data-signed="1"` : ""}${guidePlaces.length && o.who !== "business" ? html` data-places="${JSON.stringify(guidePlaces)}"` : ""}${o.activeSigner ? html` data-active-signer="${o.activeSigner}"` : ""}${o.timeZone ? html` data-time-zone="${o.timeZone}"` : ""}><noscript><p><a href="${o.href}">Open the form</a> to read it.</p></noscript></div>
     <p><a class="button quiet" href="${o.href}" target="_blank" rel="noopener">${o.signed ? "Open the sealed PDF" : "Open the form (PDF)"}</a></p>
-    ${o.who === "business" || o.signed || o.readOnly ? "" : html`<p class="hint">Below, ${"in plain words"}: what the sender says the form agrees to. If the two ever differ, the form is what you sign.</p>`}
+    ${o.who === "business" || o.signed || o.readOnly ? "" : html`<p class="hint">You sign the PDF. The sender’s summary is below.</p>`}
   </section>`;
 }
 
@@ -1656,7 +1787,7 @@ function askIcon(agent: PageAgent, clause: Clause): Html {
 
 /** The one private question field on the page. ask.js opens it at a clause; it stays outside the signing form.
  * Asking opens the reader's AI with the question written out. A connected one can put its answer back at the clause. */
-function askPanel(agent: PageAgent): Html {
+function askPanel(agent: PageAgent, rev: number): Html {
   const { me } = agent;
   const chats = [
     { mark: "chatgpt", name: "ChatGPT", at: "https://chatgpt.com/?q=" },
@@ -1668,7 +1799,7 @@ function askPanel(agent: PageAgent): Html {
   const shown = connected.length || other ? connected : chats;
   return html`<section class="ask-panel" id="ask-panel" popover role="dialog" aria-label="Private question" data-link="${agent.link}">
     <header><p data-ask-about></p><button type="button" class="ask-close" data-ask-close aria-label="Close">×</button></header>
-    ${me ? html`<div class="ai-threads" data-ask-threads data-save="${agent.action}" aria-live="polite">${privateThreads(me.asks)}</div>` : ""}
+    ${me ? html`<div class="ai-threads" data-ask-threads data-rev="${rev}" data-save="${agent.action}" aria-live="polite">${privateThreads(me.asks)}</div>` : ""}
     <div class="ai-compose">
       <textarea rows="3" maxlength="400" placeholder="Ask privately…" aria-label="Private question"></textarea>
       <div class="ask-go">
@@ -1977,6 +2108,29 @@ export function draftStatus(o: { id: string; rev: number; problems: Problem[]; p
 
 export type Shown = { shown: ShownDoc; answers: Answers; problems: Problem[]; todo: Problem[] };
 
+/** A replacement signer may be seeing this agreement for the first time.
+ * Keep the comparison in the same place when the answers are frozen. */
+function changeReview(change: {
+  id: string; k: number; since: number; from: string; notes: string[]; changes: (Change | string)[];
+  currency: string; was?: number; proposed?: number; expired?: boolean; live?: boolean; paused?: boolean;
+}): Html {
+  const { id, k, since, currency, was, proposed, expired, live } = change;
+  return html`<section class="agree-change" id="change" aria-label="Change order ${k}">
+    <strong>Proposed by ${change.from}</strong>
+    ${change.notes.map(note => html`<p>${note}</p>`)}
+    ${change.changes.length ? html`<ul class="changes">${change.changes.map(c =>
+      typeof c === "string" ? html`<li>${c}</li>` : html`<li class="${c.change}">${c.say}</li>`)}</ul>` : ""}
+    ${was !== undefined || proposed !== undefined ? html`<dl class="amounts"${live ? html` id="change-total" data-live-output` : ""}>
+      ${was !== undefined ? html`<div><dt>Signed total</dt><dd>${amountWithCurrency(was, currency)}</dd></div>` : ""}
+      <div><dt>Proposed total</dt><dd>${proposed === undefined ? "No price listed" : amountWithCurrency(proposed, currency)}</dd></div>
+    </dl>` : ""}
+    <div class="agree-row">
+      <p>${expired ? html`<strong>This change has expired.</strong> ` : ""}<a href="/d/${id}/signed/${since}.pdf">Version ${since}</a> stays in effect${expired ? "." : " until everyone signs."}</p>
+      ${live && !expired && !change.paused ? html`<button formmethod="post" formaction="/d/${id}/freeze">Continue to sign</button>` : ""}
+    </div>
+  </section>`;
+}
+
 export function livePage(options: {
   doc: Doc;
   /** The zone days are counted in when the agreement names none. */
@@ -1986,7 +2140,7 @@ export function livePage(options: {
   /** What changed since the revision the reader last read, when there is one. */
   changed?: { from: number; to: number; changes: Change[]; notes: { rev: number; at: string; note: string }[]; returning: boolean };
   /** A change order to the signed version, waiting for the reader. */
-  order?: { k: number; since: number; changes: Change[]; notes: { rev: number; at: string; note: string }[]; wasTotalCents?: number };
+  order?: { k: number; since: number; changes: Change[]; notes: { rev: number; at: string; note: string }[]; wasTotalCents?: number; agreedTotal?: number };
   /** Where this document is served as data. */
   dataUrl?: string;
   /** Optional signer id from a direct ?as= link, preserved when advancing to #sign. */
@@ -2116,7 +2270,7 @@ export function livePage(options: {
       case "notice":
         return html`<p class="required-notice" id="t-${part.id}">${part.text}${mark(part.id)}</p>`;
       case "lines":
-        return html`${part.title ? html`<h3 class="lines-title">${part.title}</h3>` : ""}
+        return html`${part.title ? html`<h2 class="lines-title">${part.title}</h2>` : ""}
           <ul class="items" id="t-${part.id}">${part.items.map(row)}</ul>
           ${part === lastLines ? totals : ""}`;
       case "choice": {
@@ -2200,22 +2354,12 @@ export function livePage(options: {
   // A change order asks for its signature right under the last thing it changes: the same document, the change marked in place, one button.
   const touched = (part: Doc["parts"][number]) => marks.has(part.id) || (part.kind === "lines" && part.items.some((item) => marks.has(item.id)));
   const agreeAt = order ? doc.parts.findLastIndex(touched) : -1;
-  const agree = order
-    ? html`<section class="agree-change" id="change" aria-label="Change order ${order.k}">
-        <p><strong>${doc.from.name} is asking to change what you signed.</strong> ${order.notes.map((n) => n.note).join(" ")}</p>
-        ${
-          order.changes.length
-            ? html`<ul class="changes">${order.changes.map((c) => html`<li class="${c.change}">${c.say}</li>`)}</ul>`
-            : html`<p>Nothing in the document itself reads differently.</p>`
-        }
-        ${hasLines(doc) ? html`<p id="change-total" data-live-output>${order.wasTotalCents === undefined ? "Proposed total" : html`The total you signed was <strong>${money(order.wasTotalCents, currency)}</strong>. With the change it is`} <strong>${money(shown.totalCents, currency)}</strong>.</p>` : ""}
-        <div class="agree-row">
-          <p>Nothing changes unless you agree. Until then, <a href="/d/${state.docId}/signed/${order.since}.pdf">version ${order.since}, which you signed</a>, stands.</p>
-          ${options.paused ? "" : html`<button formmethod="post" formaction="/d/${state.docId}/freeze">Agree and sign</button>`}
-        </div>
-      </section>`
-    : html``;
-  if (order) laid.splice(agreeAt + 1, 0, agree);
+  if (order) laid.splice(agreeAt + 1, 0, changeReview({
+    id: state.docId, k: order.k, since: order.since, from: doc.from.name,
+    notes: order.notes.map(n => n.note), changes: order.changes, currency,
+    was: order.wasTotalCents, proposed: hasLines(doc) ? shown.totalCents : undefined,
+    expired: options.expired, paused: options.paused, live: true,
+  }));
   const canPick = allItems.some((item) => (item.kind ?? "fixed") !== "fixed" || item.qtyRange);
   const asks = doc.parts.filter((part) => part.kind === "choice" || part.kind === "field" || part.kind === "acknowledge").length;
   const todo = view.todo.length;
@@ -2224,7 +2368,7 @@ export function livePage(options: {
   const liveLater = doc.signers.filter((one) => !liveReady.some((r) => r.id === one.id));
 
   return html`<article class="paper ${noted.some(Boolean) ? "has-notes" : ""}">
-    ${docHeader(doc, draft ? `live draft, revision ${draft.rev}` : order ? `change order ${order.k}` : options.expired ? "expired" : state.rev > 1 ? `revision ${state.rev}` : "not signed yet", doc.expiresAt && !draft && !options.expired ? doc.expiresAt : undefined)}
+    ${docHeader(doc, draft ? `live draft, revision ${draft.rev}` : order ? `change order ${order.k}${options.expired ? ", expired" : ""}` : options.expired ? "expired" : state.rev > 1 ? `revision ${state.rev}` : "not signed yet", doc.expiresAt && !draft && !options.expired ? doc.expiresAt : undefined)}
     <div class="review-tools">
       ${options.agent && options.assistant?.open ? aiControl(options.agent, options.assistant.open, state.docId, Boolean(options.assistant.panel)) : ""}
       ${asideLinks({ notes: noted.some(Boolean), assistant: Boolean(options.assistant?.panel), plainRead: Boolean(options.plainRead) })}
@@ -2245,7 +2389,8 @@ export function livePage(options: {
         : ""
     }
     ${notice("info", options.info)}${notice("error", options.error)}
-    <form method="get" action="${draft?.action ?? `/d/${state.docId}`}" id="picks" data-live>
+    <form method="post" action="${draft?.action ?? `/d/${state.docId}`}" id="picks" data-live
+      data-review="${state.version?.n ?? 0}-${options.paused ? "paused" : options.expired ? "expired" : "open"}">
       <input type="hidden" name="picked" value="1">
       <input type="hidden" name="rev" value="${state.rev}">
       ${options.asSigner ? html`<input type="hidden" name="as" value="${options.asSigner}">` : ""}
@@ -2275,7 +2420,7 @@ export function livePage(options: {
       </div>`
       }
     </form>
-    ${asking && clauses ? askPanel(asking) : ""}
+    ${asking && clauses ? askPanel(asking, state.rev) : ""}
     ${draft?.status ?? ""}
     ${options.asks ?? ""}
     ${
@@ -2287,7 +2432,7 @@ export function livePage(options: {
       state.invoices.length
         ? html`<section class="billing">
             <h2>Invoices and payments</h2>
-            ${billing(state, doc.currency, { signedTotal: order?.wasTotalCents })}
+            ${billing(state, doc.currency, { signedTotal: order?.wasTotalCents, agreedTotal: order?.agreedTotal })}
           </section>`
         : ""
     }
@@ -2320,7 +2465,7 @@ function settled(frozen: FrozenDoc, changeHref?: string, changes: Change[] = [],
       case "notice":
         return html`<p class="required-notice">${part.text}${mark(part.id)}</p>`;
       case "lines":
-        return html`${part.title ? html`<h3 class="lines-title">${part.title}</h3>` : ""}
+        return html`${part.title ? html`<h2 class="lines-title">${part.title}</h2>` : ""}
           <ul class="items">
             ${part.lines.map(
               (line) => html`<li class="item">
@@ -2384,7 +2529,7 @@ function sigUnder(name: string, expected = "", confirm = false): Html {
     <span class="sig-date" data-today>${today}</span>
   </div>
   <p class="notice error" role="alert" data-name-warning ${mismatch ? "" : "hidden"}>You typed “${typed}”, but this agreement was sent to ${expected}. Check the name, or confirm you want to sign as “${typed}”.</p>
-  <label class="check name-confirm" data-name-confirm ${mismatch || confirm ? "" : "hidden"}><input type="checkbox" name="confirm_name" value="1"${confirm ? html` checked` : ""}> <span>Sign as the name I typed, even though it is different.</span></label>`;
+  <label class="check name-confirm" data-name-confirm ${mismatch ? "" : "hidden"}><input type="checkbox" name="confirm_name" value="1"${mismatch && confirm ? html` checked` : ""}> <span>Sign as the name I typed, even though it is different.</span></label>`;
 }
 
 export function signPage(options: {
@@ -2458,20 +2603,20 @@ export function signPage(options: {
       : [];
   const fieldsHtml = signerFields.length
     ? html`<fieldset class="signer-fields">
-        <legend>Fill in your form fields</legend>
-        <p class="hint">You can fill these here or directly on the form pages above — both stay in sync and are stamped into the sealed PDF.</p>
+        <legend>Form fields</legend>
+        <p class="hint">Fill these in here or on the PDF.</p>
         ${signerFields.map(({ place, key }) => {
           const title = place.label?.trim() || (place.kind === "check" ? `Checkbox (page ${place.page})` : `Field (page ${place.page})`);
           const saved = options.fields?.[key];
           if (place.kind === "check") {
             return html`<div class="signer-field-row">
               <label class="check"><input type="checkbox" name="field_c_${key}" value="1" data-pdf-field="${key}"${saved === true ? html` checked` : ""}${place.required ? html` required` : ""}> <span>${title}${place.required ? html` <em class="req-tag">required</em>` : ""}</span></label>
-              <button type="button" class="link field-locate" data-jump-spot="${key}">Page ${place.page}</button>
+              <button type="button" class="link field-locate" data-jump-spot="${key}" aria-label="Page ${place.page}, ${title}" hidden>Page ${place.page}</button>
             </div>`;
           }
           return html`<div class="signer-field-row">
             <label class="field"><span>${title}${place.required ? html` <em class="req-tag">required</em>` : ""}</span><input type="text" name="field_t_${key}" value="${typeof saved === "string" ? saved : ""}" maxlength="500" data-pdf-field="${key}"${place.required ? html` required` : ""}></label>
-            <button type="button" class="link field-locate" data-jump-spot="${key}">Page ${place.page}</button>
+            <button type="button" class="link field-locate" data-jump-spot="${key}" aria-label="Page ${place.page}, ${title}" hidden>Page ${place.page}</button>
           </div>`;
         })}
       </fieldset>`
@@ -2485,25 +2630,20 @@ export function signPage(options: {
     ${frozen.form ? formBlock({ form: frozen.form, signers: frozen.signers, href: `/d/${id}/form.pdf`, signedIds: done.map((one) => one.signer), activeSigner: activeSigner?.id, timeZone: frozen.timeZone ?? options.timeZone, readOnly: waiting || options.expired }) : ""}
     ${settled(frozen, done.length || options.expired ? undefined : `/d/${id}?edit=1`, options.changes)}
     <section class="sign-here" id="sign">
-      <h2>${waiting ? "Signing progress" : order ? `Sign change order ${order.k}` : "Sign"}</h2>
+      <h2>${options.expired ? (order ? `Change order ${order.k}` : "Signing closed") : waiting ? "Signing progress" : order ? `Sign change order ${order.k}` : "Sign"}</h2>
       <p class="sign-pdf"><a href="${pdf}" target="_blank" rel="noopener">View PDF</a> · Version ${n}</p>
       ${options.assistant ?? ""}
-      ${
-        order
-          ? html`<div class="agree-change">
-              <p><strong>${frozen.from.name} is asking to change what you signed.</strong> ${order.note}</p>
-              ${order.changes.length ? html`<ul class="changes">${order.changes.map((say) => html`<li>${say}</li>`)}</ul>` : html`<p>Nothing in the document itself reads differently.</p>`}
-              ${hasLines(frozen) ? html`<p>${order.wasUnpriced ? "Proposed total" : html`The total you signed was <strong>${money(order.wasTotalCents, frozen.currency)}</strong>. With the change it is`} <strong>${money(frozen.totalCents, frozen.currency)}</strong>.</p>` : ""}
-              <p>The change takes effect when everyone signs. Until then, <a href="/d/${id}/signed/${order.since}.pdf">version ${order.since}</a> stands.</p>
-            </div>`
-          : ""
-      }
+      ${order ? changeReview({
+        id, k: order.k, since: order.since, from: frozen.from.name, notes: [order.note],
+        changes: order.changes, currency: frozen.currency, was: order.wasUnpriced ? undefined : order.wasTotalCents,
+        proposed: hasLines(frozen) ? frozen.totalCents : undefined, expired: options.expired,
+      }) : ""}
       ${notice("info", options.info ?? (completed ? `${nameOf(completed.signer)} has already signed this ${order ? "change order" : "agreement"}.` : undefined))}${notice("error", options.error)}
       ${
         done.length
-          ? html`<ul class="signed-so-far">${done.map((one) => html`<li><strong>${nameOf(one.signer)}</strong> signed ${when(one.at)}.</li>`)}</ul>
-              <p>Still to sign: ${pending.map((one) => one.name).join(", ")}. Everyone signs the document exactly as it reads above.</p>`
-          : several
+          ? html`<ul class="signed-so-far">${done.map((one) => html`<li><strong>${nameOf(one.signer)}</strong> signed ${when(one.at)}</li>`)}</ul>
+              ${options.expired ? "" : html`<p>Still to sign: ${inList(pending.map((one) => one.name))}</p>`}`
+          : several && !options.expired
             ? html`<p>${frozen.signers.length} people sign this: ${frozen.signers.map((one) => one.name).join(", ")}. Each reviews and signs the same document.</p>`
             : ""
       }
@@ -2514,7 +2654,7 @@ export function signPage(options: {
       }
       ${
         options.expired
-          ? html`<p class="notice error" role="alert">This agreement expired ${frozen.expiresAt ? when(frozen.expiresAt) : ""} and can no longer be signed. Ask ${frozen.from.name} to send a new copy.</p>`
+          ? order ? "" : html`<p class="notice error" role="alert">This agreement expired ${frozen.expiresAt ? when(frozen.expiresAt) : ""} and can no longer be signed. Ask ${frozen.from.name} to send a new copy.</p>`
           : waiting ? html`<p class="hint"><a href="/d/${id}#sign">Open as another signer</a></p>`
           : options.paused ? ""
           : challengeId
@@ -2617,19 +2757,18 @@ export function signedPage(options: { setup?: boolean; frozen: FrozenDoc; state:
       <p class="sig-pdf"><a href="${pdf}">View signed PDF</a> · <a href="/d/${state.docId}/record">Signing record</a></p>
     </article>`;
   }
-  const head = options.justSigned ? "Signed. Thank you." : frozen.change ? `Change order ${frozen.change.k} is signed.` : "Signed";
+  const head = options.justSigned ? "Signed. Thank you." : frozen.change ? `Change order ${frozen.change.k} signed` : "Signed";
   const entries = options.signatures?.length
     ? options.signatures
     : (options.signedBy?.length ? options.signedBy : frozen.signers.map((one) => one.name)).map((name) => ({ name, at: signed.at, mark: undefined as Mark | undefined, expectedName: undefined as string | undefined }));
   const by = entries.map((one) => one.name);
-  const pay = payStanding(options.due);
   const latest = options.testPayments ? state.stepPayments.at(-1) : undefined;
   const lastTest = latest?.source === "stripe" ? latest : undefined;
   const signatures = html`<section class="signed-by">
       <div class="sig-blocks">${entries.map(
               (entry) => html`<div class="sig-block">${entry.mark ? signatureSvg(entry.mark, entry.name) : ""}<p class="sig">${entry.name}</p><p class="sig-who"><b>${entry.name}</b>${entry.expectedName && !sameSignerName(entry.name, entry.expectedName) ? html`<br>Sent to ${entry.expectedName}` : ""}<br>Signed ${localWhen(entry.at)}</p></div>`,
             )}<div class="sig-block sent"><p class="sig-who"><b>Sent by ${frozen.from.name}</b>${frozen.from.email ? html`<br>${frozen.from.email}` : ""}</p></div></div>
-      <p class="sig-pdf"><a href="${pdf}">Sealed PDF, version ${signed.n}</a> · <a href="/d/${state.docId}/record">The record</a></p>
+      <p class="sig-pdf"><a href="/d/${state.docId}/record">Signing record</a> · Signed version ${signed.n}</p>
       ${
         frozen.change
           ? html`<div class="agreed-change">
@@ -2641,45 +2780,39 @@ export function signedPage(options: { setup?: boolean; frozen: FrozenDoc; state:
       }
     </section>`;
   const plan = !frozen.form && !frozen.change && !options.checkout && !lastTest
-    ? retainerSnapshot(options.due, frozen.totalCents) : undefined;
+    ? currentRetainer(options.due, frozen.totalCents) : undefined;
   if (plan) {
-    const { next, paid, total, term } = plan;
-    const cash = (cents: number) => money(cents, frozen.currency);
-    const recorded = term.history.findLast(event => event.action === "notice");
+    const { total } = plan;
     return html`<article class="paper signed-retainer">
-      ${docHeader(frozen, "signed", undefined, html`Signed by <strong>${inList(by)}</strong> · ${localWhen(signed.at)}`)}
+      ${docHeader(frozen, "signed", undefined, html`Signed by <strong>${inList(by)}</strong><span class="signed-separator"> ·</span> ${localWhen(signed.at)}`)}
       <div class="completion">
         <a class="button" href="${pdf}?download=1">Download signed PDF</a>
       </div>
       ${frozen.parts.map(part => part.kind === "notice" ? html`<p class="required-notice">${part.text}</p>` : "")}
       ${schedulePanel(state, frozen.signers)}
-      <section class="retainer-summary" id="due" aria-label="Current agreement">
-        <div class="paid-total">
-          <span>${paid === total ? "Paid in full" : "Paid to date"}</span>
-          <strong>${cash(paid)}</strong> of ${cash(total)} ${frozen.currency}
-          <progress value="${paid}" max="${total}" aria-label="Payment progress"></progress>
-        </div>
-        <dl>
-          ${next ? html`<div class="${next.status}"><dt>${next.status === "overdue" ? "Overdue" : next.status === "today" ? "Due today" : "Next payment"}</dt>
-            <dd>${cash(next.leftCents!)} · ${longDate(next.date!)}</dd></div>` : ""}
-          ${term.noticeBy ? html`<div><dt>${term.noticeBy < term.today ? "Notice deadline passed" : "Give notice by"}</dt><dd>${longDate(term.noticeBy)}${term.timeZone ? ` (${zoneSays(term.timeZone)})` : ""}${term.noticeEnds && term.noticeEnds !== term.ends && term.noticeBy >= term.today ? ` to end ${longDate(term.noticeEnds)}` : ""}</dd></div>` : ""}
-          ${recorded && term.status !== "Renews" ? html`<div><dt>Notice given</dt><dd>${localWhen(recorded.at)}</dd></div>` : ""}
-          <div><dt>${term.status === "Renews" ? "Auto-renews after" : term.status}</dt><dd>${longDate(term.ends)}</dd></div>
-        </dl>
-        ${termControls(state.docId, signed.n, term, "signer")}
-      </section>
+      ${retainerSummary(state.docId, signed.n, plan, frozen.currency, "signer")}
       ${options.asks ?? ""}
       <details class="signed-original" open><summary>Signed agreement and schedule</summary>
         ${settled(frozen, undefined, [], { due: options.due!, from: frozen.from.name })}
         ${signatures}
       </details>
-      ${state.invoices.length ? html`<section class="billing"><h2>Invoices and payments</h2>${billing(state, frozen.currency, { signedTotal: frozen.totalCents })}</section>` : ""}
+      ${total !== frozen.totalCents ? scheduleDetails(state, options.due!, frozen.currency, { from: frozen.from.name }) : ""}
+      ${state.invoices.length ? html`<section class="billing"><h2>Invoices and payments</h2>${billing(state, frozen.currency, { signedTotal: frozen.totalCents, agreedTotal: total })}</section>` : ""}
       <details class="signed-activity"><summary>History and receipts</summary>${strip(state.nodes, state.docId, state.invoices)}</details>
     </article>`;
   }
-  return html`<article class="paper">
+  const summarized = !options.checkout && !lastTest;
+  return html`<article class="paper signed-document">
     ${docHeader(frozen, "")}
-    <p class="signed-line"><span class="tick" aria-hidden="true"></span><strong>${head}</strong>${by.length && !options.justSigned ? html` by ${inList(by)}` : ""} <span class="at">${by.length && !options.justSigned ? "· " : ""}${localWhen(signed.at)}</span>${pay && !options.checkout && !lastTest ? html` <span class="pay-standing${pay.settled ? " settled" : ""}${pay.late ? " late" : ""}">· ${pay.says}</span>` : ""}${frozen.change ? html` <span class="at">· replaces version ${frozen.change.since}</span>` : ""} <a href="${pdf}?download=1">Download PDF</a></p>
+    <section class="signed-summary" aria-label="Signed agreement">
+      <div class="completion">
+        <p class="signed-line"><span><span class="tick" aria-hidden="true"></span><strong>${head}</strong>${by.length && !options.justSigned ? html` by ${inList(by)}` : ""}</span>
+          <span class="at">${localWhen(signed.at)}${frozen.change ? html` · replaces version ${frozen.change.since}` : ""}</span>
+        </p>
+        <a class="button" href="${pdf}?download=1">Download signed PDF</a>
+      </div>
+      ${summarized ? signedNext(options.due, frozen) : ""}
+    </section>
     ${schedulePanel(state, frozen.signers)}
     ${options.checkout || lastTest ? html`<section id="checkout" aria-label="Test payments">
       ${lastTest ? html`<p class="stripe-confirmation hint" role="status">
@@ -2692,7 +2825,7 @@ export function signedPage(options: { setup?: boolean; frozen: FrozenDoc; state:
     ${frozen.form ? formBlock({ form: frozen.form, signers: frozen.signers, href: pdf, signed: true }) : ""}
     ${settled(frozen, undefined, [], options.due ? { due: options.due, from: frozen.from.name } : undefined)}
     ${signatures}
-    ${obligationsList(state, options.due, frozen.currency, { from: frozen.from.name, ...(hasLines(frozen) ? { signedTotal: frozen.totalCents } : {}) })}
+    ${obligationsList(state, options.due, frozen.currency, { summarized, from: frozen.from.name, ...(hasLines(frozen) ? { signedTotal: frozen.totalCents } : {}) })}
     ${options.asks ?? ""}
     ${
       state.invoices.length
@@ -2702,13 +2835,11 @@ export function signedPage(options: { setup?: boolean; frozen: FrozenDoc; state:
           </section>`
         : ""
     }
-    <p class="hint">The sealed PDF is a printout of this document with a signature page. Keep a copy: any change to the file after sealing shows as a broken seal.</p>
-    <p class="actions">
-      <a class="button" href="${pdf}?download=1">Download the sealed PDF</a>
-    </p>
-    ${options.justSigned ? html`<p class="hint">Send quotes, bookings or agreements of your own? <a href="${options.setup ? "/connect" : "/"}">${options.setup ? "Create your own agreement" : "Try YesDoc"}</a>.</p>` : ""}
-    <h2>Where it has been</h2>
-    ${strip(state.nodes, state.docId, state.invoices)}
+    <details class="signed-activity"><summary>History and receipts</summary>
+      <p class="hint">Each signed PDF has a seal. <a href="/check">Check a copy</a> for changes.</p>
+      ${strip(state.nodes, state.docId, state.invoices)}
+    </details>
+    ${options.justSigned ? html`<p class="hint"><a href="${options.setup ? "/connect" : "/"}">${options.setup ? "Create your own agreement" : "Try YesDoc"}</a></p>` : ""}
   </article>`;
 }
 

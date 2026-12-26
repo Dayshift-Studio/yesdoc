@@ -201,3 +201,8 @@ export function money(cents: number, currency = "CAD") {
   const whole = Math.floor(abs / 100).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   return `${sign}$${whole}.${String(abs % 100).padStart(2, "0")}${currency === "CAD" || currency === "USD" ? "" : ` ${currency}`}`;
 }
+
+/** A standalone amount must distinguish Canadian and US dollars. */
+export function amountWithCurrency(cents: number, currency: string): string {
+  return money(cents, currency) + (currency === "CAD" || currency === "USD" ? " " + currency : "");
+}

@@ -18,13 +18,14 @@ export type WaitingSend = {
   expiresAt: string;
   /** Set once the sender confirmed and the document exists. */
   docId?: string;
-  /** True once the mailer accepted every signer's link. Older sends have no delivery record. */
+  /** True once the mailer accepted the first signing group's invitations. Older sends have no delivery record. */
   mailed?: boolean;
   /** An active mail attempt may finish until this time. */
   mailUntil?: string;
 };
 
 export interface WaitingSends {
+  /** Replaying the same receipt must preserve the first row and its delivery state. */
   add(send: WaitingSend): Promise<void>;
   byStatus(statusHash: string): Promise<WaitingSend | undefined>;
   byConfirm(confirmHash: string): Promise<WaitingSend | undefined>;
@@ -41,7 +42,9 @@ export interface WaitingSends {
 export function memoryWaitingSends(): WaitingSends {
   let all: WaitingSend[] = [];
   return {
-    add: async (send) => void all.push({ ...send }),
+    async add(send) {
+      if (!all.some(one => one.statusHash === send.statusHash)) all.push({ ...send });
+    },
     byStatus: async (hash) => all.find((send) => send.statusHash === hash),
     byConfirm: async (hash) => all.find((send) => send.confirmHash === hash),
     async sent(hash, docId) {
@@ -101,7 +104,7 @@ export function sqliteWaitingSends(db: DatabaseSync): WaitingSends {
     };
   return {
     async add(send) {
-      db.prepare("INSERT INTO host_waiting_sends (status_hash, confirm_hash, input, sender_email, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)").run(
+      db.prepare("INSERT INTO host_waiting_sends (status_hash, confirm_hash, input, sender_email, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(status_hash) DO NOTHING").run(
         send.statusHash,
         send.confirmHash,
         send.input,

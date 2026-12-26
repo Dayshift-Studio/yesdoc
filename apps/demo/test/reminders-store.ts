@@ -27,6 +27,40 @@ export async function holdsReminders(docs: DocIndex) {
   assert.deepEqual(await docs.reminders("due"), next);
   await docs.settleReminders("due", next);
   assert.equal(await docs.reminders("due"), undefined);
+
+  // A second opt-in may look just like the cancelled one. A stale worker must
+  // neither reserve an email nor overwrite the new preference.
+  const consent = { ...row(until), audience: "current", generation: "new" };
+  const stale = { ...consent, generation: "old" };
+  await docs.setReminders("due", consent);
+  await docs.settleReminders("due", stale);
+  assert.equal(await docs.reserveReminder("due", { rev: 1, at, scheduled: stale }), false);
+  assert.deepEqual(await docs.reminders("due"), consent);
+
+  // The scheduler, web page and connector share a reservation. A lost provider
+  // response should not trigger a duplicate or count as a successful invitation.
+  await docs.recordDelivery("due", { rev: 1, attempted: ["first"], failed: ["first"] });
+  const race = await Promise.all([consent, undefined, undefined].map(scheduled =>
+    docs.reserveReminder("due", { rev: 2, at, ...(scheduled && { scheduled }) })));
+  assert.equal(race.filter(Boolean).length, 1);
+  assert.deepEqual(await docs.delivery("due"), { rev: 2, failed: [], reminderAt: at, sending: true });
+  assert.equal(await docs.reserveReminder("due", { rev: 1, at: until }), false);
+  assert.equal(await docs.reserveReminder("due", { rev: 2, at: until, scheduled: consent }), true);
+  await docs.recordDelivery("due", { rev: 2, attempted: ["second"], failed: [] });
+  assert.equal(await docs.reserveReminder("due", { rev: 2, at: until, retry: true }), false);
+
+  // A retry that also failed can be tried again at once. While its outcome is
+  // unknown, only a few minutes pass before another. Reminders keep their day.
+  const after = (minutes: number) => new Date(Date.parse(until) + minutes * 60_000).toISOString();
+  const retry = (minutes: number) => docs.reserveReminder("due", { rev: 2, at: after(minutes), retry: true });
+  const unsent = () => docs.recordDelivery("due", { rev: 2, attempted: ["third"], failed: ["third"] });
+  await unsent();
+  assert.deepEqual(await Promise.all([retry(1), retry(1)]), [true, false]);
+  await unsent();
+  assert.equal(await retry(2), true);
+  assert.equal(await retry(6), false);
+  assert.equal(await retry(7), true);
+  assert.equal(await docs.reserveReminder("due", { rev: 2, at: after(60) }), false);
 }
 
 /** The same for the payment reminders. */

@@ -28,14 +28,15 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
-import { retainerSnapshot } from "./retainer.ts";
-import { dayIn, zoneSays, termReviews, money, actAs, actor, answersOf, sayWhere, changes, consent, freezeDoc, maskEmail, maskSigner, nextSays, PickError, previewDoc, stillToSign, YesdocError, type Answers, type BrandLook, type Doc, type DocState, type FrozenDoc, type Problem, type SigningService } from "@yesdoc/core";
+import { amountWithCurrency, invoiceBalance } from "./amount.ts";
+import { currentRetainer, paymentAfterDeadline, paymentLabel } from "./retainer.ts";
+import { dayIn, zoneSays, termReviews, money, actAs, actor, answersOf, isExpired, sayWhere, changes, consent, freezeDoc, maskEmail, maskSigner, nextSays, PickError, previewDoc, stillToSign, YesdocError, type Answers, type BrandLook, type Doc, type DocState, type FrozenDoc, type Problem, type SigningService } from "@yesdoc/core";
 import { aimedAtAssistant, room, unhide } from "@yesdoc/schema";
 
 export { aimedAtAssistant };
 
 import { cardFrame } from "./card-frame.ts";
-import { AGREEMENT_HTML, AGREEMENT_PAGE_HTML, AGREEMENT_URI, agreementView, isAgreementUri, type AgreementView } from "./agreement-view.ts";
+import { AGREEMENT_HTML, AGREEMENT_PAGE_HTML, AGREEMENT_URI, agreementView, isAgreementUri, fixedChoices, type AgreementView } from "./agreement-view.ts";
 import { jsonRpc, RpcError, type ToolResult } from "./rpc.ts";
 import { inList } from "./html.ts";
 
@@ -525,8 +526,8 @@ export function createReaderNotes(options: ReaderNotesOptions) {
   }
 
   /** The reader's page with these answers made, for a link. */
-  function answersLink(docId: string, doc: Doc, answers: Answers): string {
-    const q = new URLSearchParams({ picked: "1" });
+  function answersLink(docId: string, doc: Doc, rev: number, answers: Answers): string {
+    const q = new URLSearchParams({ picked: "1", rev: String(rev) });
     for (const part of doc.parts) {
       if (part.kind === "lines") {
         for (const item of part.items) {
@@ -560,7 +561,8 @@ export function createReaderNotes(options: ReaderNotesOptions) {
   async function tried(docId: string, answers: Answers = {}, side: "reader" | "sender" = "reader", key?: string, review?: { doc: Doc; state: DocState; frozen?: FrozenDoc }): Promise<AgreementView> {
     const { doc, state } = review ?? await service.doc(docId);
     const signed = state.status === "signed" && state.signed && !state.change ? state.signed : undefined;
-    const over = signed ?? state.withdrawn;
+    const expired = !signed && !state.withdrawn && isExpired(doc, now());
+    const over = signed || state.withdrawn || expired;
     // A newer draft, or even a partially signed change, has no completed PDF.
     // Pin the download to the signed event so an old chat keeps the same file.
     const completed = state.signed && {
@@ -583,23 +585,39 @@ export function createReaderNotes(options: ReaderNotesOptions) {
     const page = noted?.left && key ? linkOf(docId, key) : undefined;
     // Use one signed version for the PDF, balances, dates and review links.
     const due = signed ? (await service.signedTerms(state))?.due : undefined;
-    const plan = frozen && !frozen.form && !frozen.change ? retainerSnapshot(due, frozen.totalCents) : undefined;
-    const next = due?.next ? nextSays(due.next, doc.currency) : undefined;
+    const changedTotal = due?.term && due.agreedCents !== frozen?.totalCents ? due.agreedCents : undefined;
+    const plan = frozen && !frozen.form && !frozen.change ? currentRetainer(due, frozen.totalCents) : undefined;
+    // Term dates have their own rows. For an instalment, keep the name,
+    // date and unpaid portion together without parsing a display sentence.
+    const next = plan ? plan.next : due?.term && due.next?.part === due.term.id ? paymentAfterDeadline(due) : due?.next;
+    const invoices = signed && frozen && state.invoices.some(i => !i.voided)
+      ? invoiceBalance(state, frozen.parts.some(p => p.kind === "lines") ? due?.agreedCents ?? frozen.totalCents : undefined)
+      : undefined;
+    // A deposit can exceed a newly signed price even if no invoice was issued.
+    const owedBack = due?.owedBackCents ?? invoices?.owedBackCents;
     const receipt: AgreementView["receipt"] = signed && frozen ? {
       date: dayIn(signed.at, due?.term?.timeZone ?? "UTC"),
       currency: frozen.currency,
+      ...(owedBack ? { balance: { label: "Owed back to client", amount: amountWithCurrency(owedBack, frozen.currency) } }
+        : invoices ? { balance: { label: "Invoice balance", amount: amountWithCurrency(invoices.owingCents, frozen.currency) } } : {}),
+      ...(changedTotal !== undefined && !plan ? { currentTotal: amountWithCurrency(changedTotal, frozen.currency) } : {}),
       ...(plan ? {
         paid: money(plan.paid, frozen.currency), total: money(plan.total, frozen.currency),
         progress: plan.paid / plan.total,
-        ...(plan.next ? { payment: { amount: money(plan.next.leftCents!, frozen.currency), date: plan.next.date!, status: plan.next.status } } : {}),
-      } : next ? { next } : {}),
+      } : {}),
+      ...(next?.date && next.leftCents ? {
+        payment: { label: paymentLabel(next, frozen), amount: money(next.leftCents, frozen.currency), date: next.date, status: next.status },
+      } : next ? { next: nextSays(next, frozen.currency) } : {}),
       ...(due?.term ? { term: {
         ends: due.term.ends, status: due.term.status, noticeBy: due.term.noticeBy,
         ...(due.term.noticeEnds !== due.term.ends ? { noticeEnds: due.term.noticeEnds } : {}),
         ...(due.term.timeZone ? { zone: zoneSays(due.term.timeZone) } : {}),
         passed: !!due.term.noticeBy && due.term.noticeBy < due.term.today,
         notice: due.term.history.filter(event => event.action === "notice").map(event => dayIn(event.at, due.term!.timeZone ?? "UTC")).at(-1),
-        pending: due.term.pending?.summary,
+        ...(due.term.pending ? {
+          pending: due.term.pending.intent === "renew" ? `Renew through ${due.term.pending.ends}` : "End on approval",
+          yourTurn: due.term.pending.side !== (side === "sender" ? "sender" : "signer"),
+        } : {}),
         actions: termReviews(docId, signed.n, due.term, side === "sender" ? "sender" : "signer")
           .map(({ label, path }) => ({ label, url: publicUrl + path })),
       } } : {}),
@@ -617,14 +635,15 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       answers: view.answers,
       todo: over ? [] : view.todo.filter((p) => !p.at.startsWith("ack.")),
       toTick: over ? 0 : ticks.length,
-      ...(side === "sender" ? { sender: true as const } : {}),
+      ...(side === "sender" ? { sender: true as const, senderRevision: state.rev } : {}),
+      ...(begun && !over ? { progress: { signed: begun.signatures.length, total: doc.signers.length } } : {}),
       problems: over ? [] : view.problems,
       ...(noted?.left && ((!noted.behind && noted.summary) || Object.keys(at).length) ? { notes: { ...(!noted.behind && noted.summary ? { summary: noted.summary } : {}), at } } : {}),
       link: page ?? `${publicUrl}/d/${docId}`,
       // A form is signed on its own pages, which only the page shows.
       ...(card && side === "reader" && !over && !doc.form ? { sign: { rev: state.rev, ...(begun ? { locked: true as const } : {}) } } : {}),
       // With notes, the page is opened through the private link, so the notes are beside the parts there too.
-      signUrl: signed ? (page ?? `${publicUrl}/d/${docId}`) : page ? answersLink(docId, doc, view.answers).replace(`${publicUrl}/d/${docId}?`, `${page}?`) : answersLink(docId, doc, view.answers),
+      signUrl: fixed ? (page ?? `${publicUrl}/d/${docId}`) : page ? answersLink(docId, doc, state.rev, view.answers).replace(`${publicUrl}/d/${docId}?`, `${page}?`) : answersLink(docId, doc, state.rev, view.answers),
       ...(await (async () => {
         const look = await options.look?.(doc.brand);
         return look ? { look } : {};
@@ -635,7 +654,10 @@ export function createReaderNotes(options: ReaderNotesOptions) {
         pdfjs: `${publicUrl}/static/pdfjs/pdf.min.mjs`, worker: `${publicUrl}/static/pdfjs/pdf.worker.min.mjs`,
       } } : {}),
       ...(state.change && completed ? { previousPdf: completed } : {}),
-      ...(state.withdrawn ? { closed: "This agreement was withdrawn. Nobody can sign it." } : {}),
+      ...(expired ? { closedState: "Expired", closed: side === "sender"
+        ? "This offer has expired. Update the deadline before sending it again."
+        : "This offer has expired. Ask the sender for a new copy." } : {}),
+      ...(state.withdrawn ? { closedState: "Withdrawn", closed: "This agreement was withdrawn. Nobody can sign it." } : {}),
       ...(signed && completed ? { pdfUrl: completed.url, closed: `This agreement is signed.${next ? ` Next: ${next}` : ""}` } : {}),
     });
   }
@@ -716,7 +738,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
    * sender already allows comes back as answers on a link; the rest is kept
    * for the person to read and, if they choose, ask the sender for. */
   async function writeOut(docId: string, body: Record<string, unknown>): Promise<{ problems: Problem[] } | { fits: true; link: string; answers: Answers; outside: string[] } | { fits: false; link: string; change: string; partly?: string; outside: string[] }> {
-    const { doc } = await service.doc(docId);
+    const { doc, state } = await service.doc(docId);
     const text = typeof body.text === "string" ? body.text.trim() : "";
     if (!text || text.length > 2000) return { problems: [{ at: "text", problem: "Give your person's ask in their words, up to 2,000 characters." }] };
     const about = typeof body.about === "string" && body.about ? body.about : undefined;
@@ -729,7 +751,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
     } catch {
       return { problems: [{ at: "wanted", problem: "That is not an agreement in the shape read_agreement gave. Change that one and send it whole." }] };
     }
-    if (split.fits) return { fits: true, link: answersLink(docId, doc, split.answers), answers: split.answers, outside: [] };
+    if (split.fits) return { fits: true, link: answersLink(docId, doc, state.rev, split.answers), answers: split.answers, outside: [] };
     let sha: string;
     try {
       sha = await service.keepWanted(docId, want);
@@ -743,7 +765,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       fits: false,
       link: `${publicUrl}/d/${docId}/ask?${q}`,
       change: sha,
-      ...(Object.keys(split.answers).length ? { partly: answersLink(docId, doc, split.answers) } : {}),
+      ...(Object.keys(split.answers).length ? { partly: answersLink(docId, doc, state.rev, split.answers) } : {}),
       outside: split.outside.map((change) => change.say),
     };
   }
@@ -1043,6 +1065,8 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       const snapshot = await service.doc(at.docId);
       const view = await tried(at.docId, given, "reader", at.key, snapshot);
       if (view.closed) return said(view.closed, { ok: true, view });
+      const fixed = fixedChoices(view);
+      if (fixed) return said(fixed, { ok: true, view, spoken: { say: fixed, stillOpen: 0 } });
       const total = view.totals?.find((row) => row.total)?.value;
       // On a voice call nobody sees the card: what to say, worked out from the agreement, so the numbers heard are the page's.
       const voice = sayWhere(snapshot.doc, view.answers, [], { hasPayments: Boolean(snapshot.state.stepPayments.length || snapshot.state.paidCents) });
@@ -1083,8 +1107,13 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       const kept = out && await service.wanted(at.docId, out.change);
       const edits = kept?.changes ?? [];
       const id = edits.length === 1 ? edits[0]!.at : about;
-      const line = (d: Doc) => d.parts.flatMap(p => p.kind === "lines" ? p.items : []).find(item => item.id === id);
-      const before = line(doc), after = kept && line(kept.wanted);
+      const wording = (d: Doc) => {
+        if (!id) return;
+        const part = d.parts.find(p => p.id === id);
+        if (part && "text" in part && typeof part.text === "string") return part;
+        return d.parts.flatMap(p => p.kind === "lines" ? p.items : []).find(item => item.id === id);
+      };
+      const before = wording(doc), after = kept && wording(kept.wanted);
       const pair = edits.length === 1 && before && after && before.text !== after.text && JSON.stringify({...before,text:after.text}) === JSON.stringify(after)
         ? { before: before.text, after: after.text } : undefined;
       const reviewUrl = out?.link ?? link;

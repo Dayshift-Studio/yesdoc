@@ -3,20 +3,25 @@ for (const button of document.querySelectorAll("[data-copy]")) {
   let reset = 0;
   button.addEventListener("click", async () => {
     clearTimeout(reset);
+    const field = button.previousElementSibling;
     try {
       await navigator.clipboard.writeText(button.dataset.copy);
       button.textContent = "Copied";
       button.classList.add("copied");
-      reset = setTimeout(() => {
-        button.textContent = "Copy";
-        button.classList.remove("copied");
-      }, 1800);
     } catch {
-      button.previousElementSibling?.select();
+      // A browser can deny clipboard access. Leave the full text selected
+      // and ready for a manual copy without claiming it was copied.
+      field.focus();
+      field.select();
+      button.textContent = "Selected";
     }
+    reset = setTimeout(() => {
+      button.textContent = "Copy";
+      button.classList.remove("copied");
+    }, 1800);
   });
 }
-for (const input of document.querySelectorAll(".copy-row input[readonly]")) input.addEventListener("focus", () => input.select());
+for (const field of document.querySelectorAll(".copy-row textarea")) field.addEventListener("focus", () => field.select());
 const setup = document.querySelector("[data-setup]");
 if (setup) {
   const wait = setup.querySelector("[data-connect-wait]");
@@ -46,7 +51,8 @@ if (setup) {
         }
         const added = result.connections.find(g => !known.has(g.id) && (provider === "other" || g.mark === provider));
         if (added) {
-          known.add(added.id);
+          // Compare to the grants present on arrival. Reopening this panel
+          // should recheck the same grant, including whether it was revoked.
           wait.textContent = added.name + " authorized. Return to your chat and select YesDoc.";
           return;
         }

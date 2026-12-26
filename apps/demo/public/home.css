@@ -103,7 +103,9 @@ body main{display:block}
 .tourNext :is(button,a){font-size:14px;font-weight:640;padding:10px 15px;border-radius:40px;background:var(--yellow);color:var(--ink)}
 .tourNext button svg{transform:rotate(90deg)}
 .tourNext :is(button,a):hover{background:#ffdb28}
-@media(min-width:1030px){.composer.withNotes{transform:translateX(-158px)}}
+/* Leave room for notes while the sample is open. Switching from review to
+   signing should never move the agreement sideways under the pointer. */
+@media(min-width:1030px){.opening.unfolded .composer{transform:translateX(min(0px, 50vw - 670px))}}
 @media(max-width:1029px){
  .assistant{left:auto;right:8px;width:min(335px,calc(100% - 16px));padding:19px;transform:translateX(24px);box-shadow:0 12px 48px #1e1e1a33}
  .withNotes iframe{opacity:.32}

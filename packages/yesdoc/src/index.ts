@@ -1,6 +1,6 @@
 // yesdoc: write an agreement as data, check it, and send it as one link the
-// reader answers and signs. The checker is the same one the server runs, so a
-// document that passes here is accepted there. No dependencies: it runs in
+// reader answers and signs. The CLI checks the schema and direct send rules
+// before contacting the server. No dependencies: it runs in
 // Node, a browser, a worker or an agent's sandbox (anywhere with fetch).
 
 import { check, type Doc } from "../../schema/src/index.ts";
@@ -43,15 +43,28 @@ export interface ClientOptions {
   fetch?: typeof fetch;
 }
 
-/** Checks a draft the way the server will, with a placeholder id. An empty list means it can be sent. */
+/** Check a direct email draft locally. The server also checks totals, expiry at send time and limits. */
 export function checkDraft(draft: unknown): Problem[] {
   if (!draft || typeof draft !== "object" || Array.isArray(draft)) return [{ at: "(document)", problem: "A document is one JSON object." }];
-  return check({ yesdoc: 1, id: "draft", ...(draft as object) }).filter((p) => p.at !== "id");
+  const doc = { yesdoc: 1, ...draft, id: "draft" } as Doc;
+  const problems = check(doc);
+  if (problems.length) return problems;
+
+  if (doc.form) problems.push({ at: "form", problem: "Upload the PDF in YesDoc or use upload_form with a connected account to review the pages before sending." });
+  if (doc.expiresAt && Date.parse(doc.expiresAt) < Date.now()) problems.push({ at: "expiresAt", problem: "This agreement has expired. Check the deadline before sending." });
+  const sender = doc.from.email?.trim().toLowerCase();
+  if (!sender) problems.push({ at: "from.email", problem: "Add the sender’s email address to confirm delivery." });
+  const emails = doc.signers.map(s => s.email.trim().toLowerCase());
+  const twice = emails.findIndex((email, i) => emails.indexOf(email) !== i);
+  if (twice >= 0) problems.push({ at: `signers[${twice}].email`, problem: "Each signer needs a different email address. Use one signer for a self-test." });
+  if (doc.cc?.length && emails.every(email => email === sender))
+    problems.push({ at: "cc", problem: "Remove CC recipients before sending a test to yourself." });
+  return problems;
 }
 
 /**
- * The same draft addressed to one person, to try it on themselves: it comes
- * from them and every signer is them. A send like this goes out at once.
+ * Point every address at the same person and drop all copies. Direct self-tests
+ * require one signer. Never silently delete roles from a multi-signer draft.
  */
 export function toSelf<T extends object>(draft: T, email: string): Omit<T, "cc"> {
   const d = draft as Record<string, unknown>;
@@ -67,6 +80,33 @@ export function tryLink(draft: unknown, base: string = DEFAULT_BASE, options?: {
   if (options?.fictional !== true) throw new Error("A prefilled URL includes all draft data. Pass { fictional: true } only for fictional examples.");
   const document = draft && typeof draft === "object" && !Array.isArray(draft) ? { yesdoc: 1, ...draft } : draft;
   return `${trim(base)}/try?d=${encodeURIComponent(JSON.stringify(document))}`;
+}
+
+/** Only the document path and an optional revision belong in a public read.
+ * In particular, don't put answers, signer hints or private notes in the request. */
+function dataLink(base: string, linkOrId: string): string {
+  const link = linkOrId.trim();
+  if (/^[A-Za-z0-9_-]+$/.test(link)) return `${base}/d/${link}/doc.json`;
+  const invalid = new Error("Give a YesDoc agreement link or document id.");
+  if (!/^(?:https?:\/\/|\/?d\/)/i.test(link)) throw invalid;
+  let url: URL;
+  try { url = new URL(link, `${base}/`); } catch { throw invalid; }
+  if (url.username || url.password || !/\/d\/[A-Za-z0-9_-]+(?:\/doc\.json)?\/*$/.test(url.pathname)) throw invalid;
+  url.pathname = url.pathname.replace(/(?:\/doc\.json)?\/*$/, "/doc.json");
+  const since = url.searchParams.get("since");
+  url.search = since && /^\d+$/.test(since) && Number.isSafeInteger(Number(since)) ? `?since=${since}` : "";
+  url.hash = "";
+  return url.href;
+}
+
+function sent(body: Record<string, unknown>) {
+  return body.status === "sent" && typeof body.page === "string" && !!body.page &&
+    typeof body.data === "string" && (body.mailed == null || typeof body.mailed === "boolean");
+}
+
+function pending(body: Record<string, unknown>) {
+  return body.status === "awaiting_sender" && typeof body.confirmSentTo === "string" && !!body.confirmSentTo &&
+    typeof body.expiresAt === "string" && !!body.expiresAt;
 }
 
 /** A client for one install. */
@@ -91,21 +131,32 @@ export function createClient(options: ClientOptions = {}) {
     async send(draft: Draft): Promise<SendResult> {
       const problems = checkDraft(draft);
       if (problems.length) return { status: "problems", problems };
-      const res = await go(`${base}/api/send`, {
-        method: "POST",
-        headers: { "content-type": "application/json", accept: "application/json" },
-        body: JSON.stringify({ document: { ...draft, yesdoc: draft.yesdoc ?? 1 } }),
-      });
-      const body = await bodyOf(res);
+      // A lost reply can follow a successful delivery. Don't present it as a
+      // refusal, invent a receipt, or retry on the person's behalf.
+      const unconfirmed = new Error("Delivery is unconfirmed. Check YesDoc and the sender’s inbox before trying again.");
+      const payload = JSON.stringify({ document: { ...draft, yesdoc: draft.yesdoc ?? 1 } });
+      let res: Response, body: Record<string, unknown>;
+      try {
+        res = await go(`${base}/api/send`, {
+          method: "POST",
+          headers: { "content-type": "application/json", accept: "application/json" },
+          body: payload,
+        });
+        body = await bodyOf(res);
+      } catch { throw unconfirmed; }
       if (res.status === 400 && Array.isArray(body.problems)) return { status: "problems", problems: body.problems as Problem[] };
-      if (res.status === 201 || res.status === 202) return body as unknown as SendResult;
-      return { status: "refused", httpStatus: res.status, error: String(body.error ?? `The install answered ${res.status}.`) };
+      if ((res.status === 201 && sent(body)) ||
+          (res.status === 202 && pending(body) && typeof body.statusUrl === "string" && body.statusUrl))
+        return body as unknown as SendResult;
+      if (res.status >= 400 && res.status < 500)
+        return { status: "refused", httpStatus: res.status, error: String(body.error ?? `The install answered ${res.status}.`) };
+      throw unconfirmed;
     },
 
     /** Where a send stands, from the `statusUrl` that `send` gave back. */
     async status(statusUrl: string): Promise<SendStatus> {
       const { httpStatus, body } = await getJson(statusUrl);
-      if (!(httpStatus === 200 && (body.status === "sent" || body.status === "awaiting_sender")) && !(httpStatus === 404 && body.status === "gone")) {
+      if (!(httpStatus === 200 && (sent(body) || pending(body))) && !(httpStatus === 404 && body.status === "gone" && typeof body.error === "string")) {
         throw new Error(String(body.error ?? `Could not read this send's status (HTTP ${httpStatus}).`));
       }
       return body as unknown as SendStatus;
@@ -113,22 +164,26 @@ export function createClient(options: ClientOptions = {}) {
 
     /** A sent document as data: its parts, status, history and what changed. Takes the page link or the document id. */
     async read(linkOrId: string): Promise<Record<string, unknown>> {
-      const page = linkOrId.includes("/") ? linkOrId.replace(/\/doc\.json$/, "").replace(/\/+$/, "") : `${base}/d/${linkOrId}`;
-      const { httpStatus, body } = await getJson(`${page}/doc.json`);
-      if (httpStatus !== 200) throw new Error(String(body.error ?? `No document there (${httpStatus}).`));
+      const { httpStatus, body } = await getJson(dataLink(base, linkOrId));
+      if (httpStatus !== 200 || "error" in body || !Object.keys(body).length) throw new Error(String(body.error ?? `No document there (${httpStatus}).`));
       return body;
     },
 
     /** The example agreements to start from. */
     async examples(): Promise<{ slug: string; title: string; about: string; document: string }[]> {
-      const { body } = await getJson(`${base}/examples.json`);
-      return (body.examples as { slug: string; title: string; about: string; document: string }[]) ?? [];
+      const { httpStatus, body } = await getJson(`${base}/examples.json`);
+      if (httpStatus !== 200 || !Array.isArray(body.examples) ||
+          !body.examples.every(item => item && ["slug", "title", "about", "document"].every(key => typeof item[key] === "string")))
+        throw new Error("Could not load the list of examples.");
+      return body.examples;
     },
 
     /** One example agreement, ready to change and send. */
     async example(slug: string): Promise<Draft> {
       const { httpStatus, body } = await getJson(`${base}/examples/${encodeURIComponent(slug)}.json`);
-      if (httpStatus !== 200) throw new Error(`There is no example called "${slug}".`);
+      if (httpStatus === 404) throw new Error(`There is no example called "${slug}".`);
+      if (httpStatus !== 200 || check({ yesdoc: 1, ...body, id: "example" }).length)
+        throw new Error("Could not load a valid example agreement.");
       return body as unknown as Draft;
     },
 
@@ -146,8 +201,8 @@ async function bodyOf(res: Response): Promise<Record<string, unknown>> {
   const text = await res.text();
   try {
     const parsed = JSON.parse(text);
-    return parsed && typeof parsed === "object" ? parsed : { error: text };
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : { error: "Expected a JSON object from YesDoc." };
   } catch {
-    return { error: text.slice(0, 300) || `The install answered ${res.status}.` };
+    return { error: `YesDoc did not return JSON (HTTP ${res.status}).` };
   }
 }

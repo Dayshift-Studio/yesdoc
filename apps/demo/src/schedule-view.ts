@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import type { DocState, ScheduleRule, Signer } from "@yesdoc/core";
 import { html } from "./html.ts";
+import type { CodePrompt } from "./request-proof.ts";
+import { codeControls } from "./request-view.ts";
 
 // Keep supplier identifiers and event payloads off the shared page. This value
 // detects a stale tab, it never authenticates the person submitting an answer.
@@ -43,21 +45,15 @@ export function schedulePanel(state: DocState, signers: Pick<Signer, "id" | "nam
 }
 
 export function verifySchedule(docId: string, rule: ScheduleRule, answer: "confirmed" | "reschedule",
-  proof: { challenge: string; to: string; demoCode?: string; error?: string }) {
+  proof: CodePrompt) {
   const action = answer === "confirmed" ? "Confirm this time" : "Ask for another time";
   return html`<article class="card narrow request-confirm">
     <h1>${action}</h1>
     <p>${scheduleTitle(rule)} · ${slotTime(rule)}</p>
-    <p>Enter the code sent to <strong>${proof.to}</strong>. It expires in 10 minutes.</p>
-    ${proof.error ? html`<p role="alert" class="notice error">${proof.error}</p>` : ""}
-    ${proof.demoCode ? html`<p>Demo code ${proof.demoCode}</p>` : ""}
     <form method="post" action="/d/${docId}/schedule">
       <input type="hidden" name="slot" value="${slotKey(rule)}">
       <input type="hidden" name="answer" value="${answer}">
-      <input type="hidden" name="challenge" value="${proof.challenge}">
-      <label class="field"><span>Verification code</span>
-        <input name="code" inputmode="numeric" autocomplete="one-time-code" autofocus required maxlength="6" pattern="[0-9]{6}"></label>
-      <div class="actions"><button>${action}</button><a href="/d/${docId}#schedule">Back to agreement</a></div>
+      ${codeControls(proof, action, `/d/${docId}#schedule`)}
     </form>
     <p class="hint">This only sends your answer. Your signed terms stay the same.</p>
   </article>`;

@@ -61,7 +61,7 @@ export type FormView = {
     look?: BrandLook;
     date?: string;
     delivery?: {
-      to: { name: string; email: string }[];
+      to: { name: string; email: string; step?: number }[];
       cc: string[];
       senderEmail?: string;
       accountCopy?: boolean;
@@ -105,7 +105,7 @@ html.beside #root.document > .reader { flex: 1; }
 .stage::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #edbb24; margin-right: 6px; vertical-align: 1px; }
 h1 { font-size: clamp(19px, 4.6vw, 24px); line-height: 1.2; letter-spacing: -.035em; margin: 10px 0 4px; }
 h2 { font-size: 15px; margin: 18px 0 6px; }
-h3 { font-size: 13px; margin: 12px 0 4px; }
+.section-label { font-size: 13px; margin: 12px 0 4px; }
 p { margin: 0 0 8px; white-space: pre-wrap; }
 .head { padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--color-border-secondary, light-dark(#dee0e5, #444)); }
 .head p { margin: 0; font-size: 13px; }
@@ -192,7 +192,7 @@ const SCRIPT = `
       var timer;
       function finish(reply) { clearTimeout(timer); resolve(reply); }
       if (method === "tools/call" || method === "ui/update-model-context") {
-        timer = setTimeout(function () { delete pending[id]; reject(new Error("No reply from the host")); }, 30000);
+        timer = setTimeout(function () { delete pending[id]; reject(new Error("No reply from the host")); }, params.name === "card_form_status" ? 8000 : 30000);
         if (method === "tools/call" && window.openai && typeof window.openai.callTool === "function") {
           Promise.resolve().then(function () { return window.openai.callTool(params.name, params.arguments); })
             .then(function (result) { finish({ result: result }); }, function () { finish({ error: true }); });
@@ -242,7 +242,7 @@ const SCRIPT = `
       return;
     }
     if (p.drafting) root.classList.add("drafting");
-    var caption = p.writing ? (p.drafting ? "Draft" : "Preview") : p.reviewUrl ? "For review · Not sent" : p.liveUrl ? "Draft · Not sent" : "Preview";
+    var caption = p.writing ? (p.drafting ? "Draft" : "Preview") : p.reviewUrl ? "For review" : p.liveUrl ? "Draft" : "Preview";
     root.appendChild(letter(p, caption, p.writing));
     if (p.status) root.appendChild(el("p", "status", p.status));
     drawNeeds(p, root);
@@ -304,7 +304,7 @@ const SCRIPT = `
       else if (block.kind === "text") root.appendChild(el("p", "", block.text));
       else if (block.kind === "notice") root.appendChild(el("p", "notice", block.text));
       else if (block.kind === "lines") {
-        if (block.title) root.appendChild(el("h3", "", block.title));
+        if (block.title) root.appendChild(el("h2", "section-label", block.title));
         var table = el("table", "lines");
         (block.items || []).forEach(function (item, i) {
           var original = before && before.items && before.items[i];
@@ -362,7 +362,7 @@ const SCRIPT = `
     into.appendChild(box);
     var editable = typeof f.proposalId === "string" && f.signers.length > 0;
     formState = { f: f, places: f.places.slice(), brush: { signer: f.signers[0] && f.signers[0].id, kind: "signature" }, sheets: {}, open: {}, dirty: false,
-      container: box, replaced: formState ? formState.replaced : [] };
+      container: box, missing: new Set(), replaced: formState ? formState.replaced : [] };
     var state = formState;
     // Share a lazy PDF loader across the thumbnail, viewer and editor.
     var loading = null;
@@ -377,9 +377,12 @@ const SCRIPT = `
     async function renderPage(pg, width) {
       var doc = await pdf();
       var page = await doc.getPage(pg.page);
-      var ref = page.getViewport({ scale: 1 });
+      // Original-only views honour /Rotate. The editor and its overlays
+      // share the unrotated coordinates used by the PDF stamping code.
+      var rotation = f.card && !f.card.delivery ? page.rotate : 0;
+      var ref = page.getViewport({ scale: 1, rotation: rotation });
       var scale = Math.min(width * Math.min(window.devicePixelRatio || 1, 2) / ref.width, 3000 / Math.max(ref.width, ref.height));
-      var view = page.getViewport({ scale: scale });
+      var view = page.getViewport({ scale: scale, rotation: rotation });
       var canvas = document.createElement("canvas");
       canvas.width = Math.floor(view.width);
       canvas.height = Math.floor(view.height);
@@ -666,10 +669,12 @@ const SCRIPT = `
           changed();
         });
       });
-      if (save) { save.hidden = !state.dirty; save.disabled = !!state.saving || !!(f.card && failed && state.editing); }
+      if (save) { save.hidden = !state.dirty; save.disabled = !!state.saving || !!(f.card && state.editing && pages.querySelector(".unavailable")); }
       var review = document.getElementById("review");
       if (review) review.hidden = state.dirty;
-      size();
+      // The placement editor is seeded off screen for the PDF card. Its
+      // empty interim height is not the widget’s height.
+      if (!f.card || state.editing) size();
     }
 
     var failed = false;
@@ -679,16 +684,34 @@ const SCRIPT = `
       state.raster(s.pg, s.node.clientWidth || 600).then(function (canvas) {
         var blank = s.node.querySelector(".blank");
         if (blank) blank.replaceWith(canvas);
+        if (f.card && state.editing) state.missing.delete(s.pg.page);
+        if (s.node.classList.contains("unavailable")) {
+          s.node.classList.remove("unavailable");
+          refresh();
+        }
         size();
       }).catch(function () {
         if (f.card) {
-          s.node.replaceChildren(el("p", "soft", "Page unavailable"));
+          // The later PDF review copies the sender's entries from here.
+          // Replace only the loader, never the entries or field positions.
+          if (state.editing) state.missing.add(s.pg.page);
+          var blank = s.node.querySelector(".blank");
+          var retry = el("button", "control", "Retry page " + s.pg.page);
+          retry.type = "button";
+          retry.onclick = function () {
+            retry.replaceWith(blank);
+            s.drawn = false;
+            render(s);
+          };
+          blank.replaceWith(retry);
           s.node.classList.add("unavailable");
+          refresh();
+          return;
         }
         if (failed) return;
         failed = true;
         refresh();
-        box.insertBefore(el("p", "soft hint", f.card ? "This page couldn’t load. Go back to the draft and review in YesDoc." : "The form's pages can't be drawn in this chat, so only the places show. Open the review page to see them on the form."), pages);
+        box.insertBefore(el("p", "soft hint", "The form's pages can't be drawn in this chat, so only the places show. Open the review page to see them on the form."), pages);
         size();
       });
     }
@@ -820,7 +843,22 @@ const SCRIPT = `
     queued = next;
     if (first) (window.requestAnimationFrame || setTimeout)(function () { var p = queued; queued = null; if (!answered) draw(p); });
   }
-  var last = "", nativeHeight = 0;
+  var last = "", nativeHeight = 0, awaitingReceipt;
+  // A cached proposal often turns into a shorter receipt as soon as the host
+  // replies. Give a fast read one chance to settle before sizing the iframe.
+  // Never make the first height depend on the host replying or showing us.
+  function checkOnMount(work) {
+    if (last || nativeHeight) return work();
+    function release() {
+      clearTimeout(timer);
+      if (awaitingReceipt !== release) return;
+      awaitingReceipt = null;
+      size();
+    }
+    awaitingReceipt = release;
+    var timer = setTimeout(release, 200);
+    work().then(release, release);
+  }
   var ready = false;
   // Layout may change several times in a single tool result. Send only the settled size.
   var sizing = false;
@@ -836,12 +874,14 @@ const SCRIPT = `
     });
   }
   function reportSize() {
+    if (awaitingReceipt) return;
     if (beside()) { last = ""; return; }
     // Skip the temporary "Waiting" line, including when the host remounts a card.
     if (!answered && !root.classList.contains("writing")) return;
     var box = document.documentElement.getBoundingClientRect();
     var width = Math.ceil(box.width);
     var height = Math.ceil(document.body.getBoundingClientRect().height);
+    if (!height) return;
     // A native-only host can deliver a result without replying to ui/initialize.
     if (!ready) {
       if (height && height !== nativeHeight && window.openai && typeof window.openai.notifyIntrinsicHeight === "function") {
@@ -902,7 +942,7 @@ export const PREVIEW_HTML = `<!doctype html>
 <style>${STYLE}${FORM_CARD_STYLE}${DRAFT_STYLE}${DRAFT_TRIAL_STYLE}${CARD_STYLE}${HOST_STYLE}</style>
 </head>
 <body>
-<div id="root"><p class="soft">Waiting for the document.</p></div>
+<main id="root"><p class="soft">Waiting for the document.</p></main>
 ${CARD_ART}
 <template id="listing-art">${HOUSE}</template>
 <script>${SCRIPT.replace(/<\/script/gi, "<\\/script")}</script>

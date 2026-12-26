@@ -510,7 +510,10 @@ mark.hl.blue { background: none; border-bottom: 2px dotted rgb(47 69 200 / .5); 
 .section .lede p.address-line { margin: 24px 0 0; font-size: 14px; overflow-wrap: anywhere; }
 .section.try { background: #f8f7f1; }
 .section.try h2,.section.try p.lede { text-align: center; }
-.section .call pre { margin-top: .65rem; }
+.section .call pre { margin-top: .65rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 30rem) {
+  .section .call pre { padding: 1rem; font-size: .78rem; line-height: 1.55; }
+}
 @media (min-width:60rem) {
   #main>.section.chat:first-child h1 { font-size: min(4.45vw,64px); }
 }
