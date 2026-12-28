@@ -195,7 +195,7 @@ const said = (text: string, structured?: Record<string, unknown>): ToolResult =>
 const refused = (text: string, structured?: Record<string, unknown>): ToolResult => ({ ...said(text, structured), isError: true });
 
 export const DESK_INSTRUCTIONS =
-  "Call inbox for what clients did and what your person was sent. sentByYourPerson lists agreements they sent where the client signed, gave notice, asked to renew or end early, or asked for a change. Tell your person what happened and when, and what still waits on them (waiting: true). Call get_document for the details, what it does to payments and the review link. Only your person can approve or decline. Agreements sent TO your person come here too, with the questions your person asked you from an agreement's page. Listing the inbox does not require opening agreements or saving anything. Use read_agreement to review a selected link. Only save notes or reply when requested, including in a routine the reader has set up. Use answer_question for a requested answer: one to three plain sentences, about the part it names, for your person (what it means for them, what to check). When your person brings a question here from the page, answer it in the chat, then use answer_question only if the agreement, clause and question match a pending question in inbox. If there is no clear match, just answer in chat. Never say anything is agreed: only the agreement's own words bind. Your answers appear beside the clause they are about on the agreement page, for your person only. Notes appear beside the relevant parts. When your person first connects, offer a routine if your app can schedule one: each morning, check the YesDoc inbox, tell them what clients did on agreements they sent, and leave notes on anything new they were sent. On a routine, only report what is new since the last run and what still waits.";
+  "Call inbox for what clients did and what your person was sent. sentByYourPerson lists agreements they sent where the client signed, gave notice, asked to renew or end early, or asked for a change. Tell your person what happened and when, and what still waits on them (waiting: true). Call get_document for the details, what it does to payments and the review link. Only your person can approve or decline. Agreements sent TO your person come here too, with the questions your person asked you from an agreement's page. Listing the inbox does not require opening agreements or saving anything. Use read_agreement to review a selected link. Only save notes or reply when requested, including in a routine the reader has set up. Use answer_question for a requested answer: one to three plain sentences, about the part it names, for your person (what it means for them, what to check). Read the agreement first. You are not their lawyer: where real money or rights are at stake, say a professional should look. When your person brings a question here from the page, answer it in the chat, then use answer_question only if the agreement, clause and question match a pending question in inbox. If there is no clear match, just answer in chat. Never say anything is agreed: only the agreement's own words bind. Your answers appear beside the clause they are about on the agreement page, for your person only. Notes appear beside the relevant parts. When your person first connects, offer a routine if your app can schedule one: each morning, check the YesDoc inbox, tell them what clients did on agreements they sent, and leave notes on anything new they were sent. On a routine, only report what is new since the last run and what still waits.";
 
 export function createDesk(options: DeskOptions) {
   const { store, service, notes } = options;
@@ -278,8 +278,7 @@ export function createDesk(options: DeskOptions) {
     {
       name: "inbox",
       title: "Your person's inbox: from clients and sent to them",
-      description:
-        "What clients did on the agreements your person sent (notice, a renewal or early end request, a change or question), the agreements sent to your person's email, newest first, and the questions they asked you from an agreement's page. Call it when they ask what clients want or what they were sent, and on a routine. List only. Open an agreement or answer a question only when asked.",
+      description: "Shows what clients did on the agreements the person sent (notice, a renewal or early end request, a change or question), the agreements sent to the person's email, newest first, and the questions they asked their assistant from an agreement's page. A list only: opening or answering is separate.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       _meta: { ui: { resourceUri: DESK_URI }, "ui/resourceUri": DESK_URI, "openai/outputTemplate": DESK_URI, "openai/widgetAccessible": true },
@@ -287,10 +286,10 @@ export function createDesk(options: DeskOptions) {
     {
       name: "answer_question",
       title: "Answer your person's question",
-      description: `Answers a question your person asked you from an agreement's page (from inbox). One to three plain sentences, up to ${MAX_ANSWER} characters, about the part it names. It appears beside that clause on the agreement page, for your person only. Read the agreement first if you haven't. You are not their lawyer: where real money or rights are at stake, say a professional should look.`,
+      description: `Answers a question the person asked from an agreement's page. One to three plain sentences, up to ${MAX_ANSWER} characters, about the part it names. The answer appears beside that clause on the agreement page, for the person only.`,
       inputSchema: {
         type: "object",
-        properties: { id: { type: "string", description: "The question's id, from inbox." }, answer: { type: "string", description: "Plain text." } },
+        properties: { id: { type: "string", description: "The question's id." }, answer: { type: "string", description: "Plain text." } },
         required: ["id", "answer"],
         additionalProperties: false,
       },
