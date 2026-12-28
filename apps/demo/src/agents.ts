@@ -489,6 +489,7 @@ ${afterSigning(connector)}
  * The skill in the plugin listed in Anthropic's directory (plugins/yesdoc). It works only through
  * the plugin's declared connector: it never has Claude fetch instructions from a server, call an
  * HTTP API, upload to another address or install anything. Links are only for the person to open.
+ * Reading the schema first is left to the connector, whose own instructions already ask for it.
  */
 export function pluginSkillMd({ publicUrl }: { publicUrl: string }): string {
   return `---
@@ -500,7 +501,7 @@ description: Draft a quote, proposal, estimate, booking, retainer, order or chan
 
 ${agentFirst}
 
-This skill uses the YesDoc connector that comes with this plugin. Use its tools only. If a tool you need is missing, ask the user to reconnect YesDoc.
+This skill uses the YesDoc connector in this plugin.
 
 ## When to use it
 
@@ -512,11 +513,10 @@ Nobody signs through the connector. The person signs themselves, on the agreemen
 
 ## Draft and send
 
-1. Call \`get_schema\` once before drafting.
-2. Call \`start_draft\` from what the user described. Ask for any price or quantity they haven't given; never put in zero.
-3. Make the changes they ask for with \`edit_draft\` or \`add_from_words\`, using the latest revision.
-4. Before proposing, call \`read_draft\` and go over any edits the user made themselves. Then call \`propose_document\` with that \`draftId\` and \`rev\`.
-5. Sending needs the user's word. Read back the signers' names and emails, the total and every CC address, and say that the signed PDF and live link go to all of them. Only after they agree, call \`send_document\`. If anything changes, ask again. If they press Send on the card instead, don't send it again.
+1. Call \`start_draft\` from what the user described. Ask for any price or quantity they haven't given; never put in zero.
+2. Make the changes they ask for with \`edit_draft\` or \`add_from_words\`, using the latest revision.
+3. Before proposing, call \`read_draft\` and go over any edits the user made themselves. Then call \`propose_document\` with that \`draftId\` and \`rev\`.
+4. Sending needs the user's word. Read back the signers' names and emails, the total and every CC address, and say that the signed PDF and live link go to all of them. Only after they agree, call \`send_document\`. If anything changes, ask again. If they press Send on the card instead, don't send it again.
 
 To revise a sent agreement or propose a change order after signing, use \`propose_revision\`. For a PDF the user wants signed on its own pages, pass the chat attachment to \`upload_form\`.
 

@@ -1599,6 +1599,8 @@ test("the examples all pass the checker, can be sent as they are, and the skill 
   assert.doesNotMatch(pluginSkill, /POST |GET |curl|npx|agents\.md|examples\.json|skill\.md|llms\.txt|uploadUrl|\/mcp|yesdoc\.dev/);
   const listed = new Set(["start_draft", "edit_draft", "read_draft", "preview_draft", "add_from_words", "send_document", "show_on_screen", "upload_form", "set_places", "get_schema", "validate_document", "check_document", "propose_document", "propose_revision", "show_proposal", "list_templates", "save_template", "edit_template", "remove_template", "list_usuals", "list_documents", "coming_up", "answer_ask", "send_reminder", "set_reminders", "set_payment_reminders", "withdraw_document", "record_payment", "get_document", "try_answers", "set_brand", "read_agreement", "leave_notes", "write_out_change", "ask_sender"]);
   for (const [, name] of pluginSkill.matchAll(/`([a-z]+_[a-z_]+)`/g)) assert.ok(listed.has(name!), `the plugin skill names ${name}, which the connector has`);
+  // Its README gives no commands to run and no steps that install something.
+  assert.doesNotMatch(readFileSync(new URL("../../../plugins/yesdoc/README.md", import.meta.url), "utf8"), /```|\/plugin |npx|curl|\binstall/i);
   assert.deepEqual(JSON.parse(readFileSync(new URL("../../../plugins/yesdoc/.mcp.json", import.meta.url), "utf8")), { mcpServers: { yesdoc: { type: "http", url: "https://yesdoc.dev/mcp" } } });
   const llms = await (await get("/llms.txt")).text();
   assert.ok(llms.includes(`${base}/examples.json`) && llms.includes(`${base}/skill.md`));
