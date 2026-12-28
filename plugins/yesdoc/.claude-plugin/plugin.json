@@ -1,7 +1,7 @@
 {
   "name": "yesdoc",
   "displayName": "YesDoc",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Agreements that stay alive: draft a quote, proposal or contract with your AI and send one link the client reads, answers and signs. Or paste a YesDoc link you received and get private notes beside the terms.",
   "author": {
     "name": "Dayshift Studio",
