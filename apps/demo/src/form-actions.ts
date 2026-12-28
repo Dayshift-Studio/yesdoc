@@ -15,7 +15,7 @@ const emails = { type: "array", items: { type: "string" } };
 export const FORM_ACTIONS = [
   {
     name: "card_send_form", title: "Send the reviewed agreement",
-    description: "Only from the card, after the sender reviews this proposal and presses Send.",
+    description: "Sends this proposal from the card, once the sender has reviewed it and pressed Send. Used only by the card.",
     inputSchema: {
       type: "object", additionalProperties: false,
       properties: {
@@ -30,7 +30,7 @@ export const FORM_ACTIONS = [
   },
   {
     name: "card_form_status", title: "Check what was sent",
-    description: "Read the current status of the sender's proposal. Never sends or resends an email.",
+    description: "Reads the current status of the sender's proposal. No email is sent or resent.",
     inputSchema: { type: "object", additionalProperties: false, properties: { proposalId }, required: ["proposalId"] },
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     _meta: privateTool,

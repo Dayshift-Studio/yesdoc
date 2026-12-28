@@ -2207,7 +2207,21 @@ test("a send nobody confirms runs out, and demo mode hands the confirm link back
 
 /** Check the tool catalogue that clients receive, including card-only actions. */
 function meetsDirectoryRules(tools: any[]) {
+  // The directory asks that descriptions say what a tool does, and hold no instructions
+  // about the assistant's behaviour or about other tools. Those live in the connector's instructions.
+  const names = tools.map((tool) => tool.name);
+  const told = /\b(never|always|you|your|you're|don't|do not|read back|wait for|call (it|this)|prefer|ignore)\b/i;
+  const words = (value: any, at: string): [string, string][] =>
+    value && typeof value === "object"
+      ? Object.entries(value).flatMap(([key, one]) => (key === "description" && typeof one === "string" ? [[at, one] as [string, string]] : words(one, `${at}.${key}`)))
+      : [];
+  const coaching: string[] = [];
   for (const tool of tools) {
+    assert.equal(tool.annotations?.title, tool.title, `${tool.name} repeats its title in its annotations`);
+    for (const [at, text] of [[tool.name, tool.description] as [string, string], ...words(tool.inputSchema, tool.name)]) {
+      if (told.test(text)) coaching.push(`${at}: ${told.exec(text)![0]}`);
+      for (const other of names) if (new RegExp(`\\b${other}\\b`).test(text)) coaching.push(`${at} names ${other}`);
+    }
     assert.ok(tool.name.length <= 64, tool.name);
     assert.ok(typeof tool.title === "string" && tool.title.length > 0, `${tool.name} has a title`);
     assert.equal(typeof tool.annotations?.readOnlyHint, "boolean", `${tool.name} says whether it only reads`);
@@ -2223,6 +2237,7 @@ function meetsDirectoryRules(tools: any[]) {
       assert.equal(tool.annotations.destructiveHint, true, tool.name);
     }
   }
+  assert.deepEqual(coaching, []);
 }
 
 test("the connector: an assistant reads and proposes over MCP, and sends only on a person's word", async (t) => {

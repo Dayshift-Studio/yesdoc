@@ -181,7 +181,8 @@ test("a host with a cached tool list can discover signing and time approvals thr
   const { tool } = await setup({ scheduling: { enable: unused, offer: unused, cancel: unused }, localPdfUpload: unused });
   const reply = await tool("get_schema");
   const workflows = reply.structuredContent.workflows;
-  assert.equal(workflows.guide, "https://yesdoc.test/agents.md");
+  // The directory refuses tools that send an assistant to another address for its instructions.
+  assert.doesNotMatch(JSON.stringify(workflows), /agents\.md/);
   assert.match(workflows.signMyPdf, /selfSign.*localSha256/);
   assert.match(workflows.signMyPdf, /https:\/\/yesdoc.test\/business\/upload\?self=1/);
   assert.match(workflows.timeRequests, /enable_schedule.*offer_schedule.*get_document/);
