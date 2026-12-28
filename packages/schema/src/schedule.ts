@@ -4,6 +4,7 @@
 // The page shows the amounts and dates move as the reader picks.
 
 import { money } from "./changes.ts";
+import { longDate } from "./terms.ts";
 import type { Answers, Doc, Due, SchedulePart, Step } from "./types.ts";
 
 /** A step as it stands for a total and a set of answers. */
@@ -71,9 +72,15 @@ export function settleSchedule(part: SchedulePart, doc: Doc, totalCents: number,
   });
 }
 
+/** What a step asks for and when, each in a few words. */
+export function stepParts(step: Step, currency: string): { pay: string; due: string } {
+  const pay = step.every ? `${step.cents !== undefined ? money(step.cents, currency) : "the lines priced by the month"}, every month` : step.rest ? "the rest of the total" : step.percent !== undefined ? `${(step.percent / 100).toFixed(2).replace(/\.?0+$/, "")}% of the total` : step.cents !== undefined ? money(step.cents, currency) : "";
+  const due = !step.due ? "" : "date" in step.due ? `on ${longDate(step.due.date)}` : "afterSigning" in step.due ? (step.due.afterSigning === 0 ? "on signing" : `${days(step.due.afterSigning)} after signing`) : `${step.due.days === 0 ? "on" : `${days(step.due.days)} ${step.due.days < 0 ? "before" : "after"}`} a date you give`;
+  return { pay, due: due && step.every ? `first ${due}` : due };
+}
+
 /** A step in a sentence, for "what changed" and for an assistant. */
 export function stepSays(step: Step, currency: string): string {
-  const pay = step.every ? `${step.cents !== undefined ? money(step.cents, currency) : "the lines priced by the month"}, every month` : step.rest ? "the rest of the total" : step.percent !== undefined ? `${(step.percent / 100).toFixed(2).replace(/\.?0+$/, "")}% of the total` : step.cents !== undefined ? money(step.cents, currency) : "";
-  const due = !step.due ? "" : "date" in step.due ? `on ${step.due.date}` : "afterSigning" in step.due ? (step.due.afterSigning === 0 ? "on signing" : `${days(step.due.afterSigning)} after signing`) : `${step.due.days === 0 ? "on" : `${days(step.due.days)} ${step.due.days < 0 ? "before" : "after"}`} a date you give`;
-  return [`"${step.text}"`, pay, due && step.every ? `first ${due}` : due].filter(Boolean).join(", ");
+  const { pay, due } = stepParts(step, currency);
+  return [`"${step.text}"`, pay, due].filter(Boolean).join(", ");
 }

@@ -37,7 +37,7 @@ import {
   PickError,
   changes,
   checkDoc,
-  checkPayments,
+  warningsFor,
   checkMark,
   type Mark,
   consent,
@@ -91,6 +91,7 @@ import { clauseAt } from "./clauses.ts";
 import { createConnector } from "./connector.ts";
 import { privateDocumentPages, DocCursorError, type DocIndex, type IndexedDoc } from "./docs.ts";
 import { matchesDraft, memoryProposals, type Proposal, type Proposals } from "./proposals.ts";
+import { plainProblem, plainProblems } from "./plain-problem.ts";
 import { GUEST, isGuest } from "./accounts.ts";
 import { draftFrom, MAX_DRAFTS_A_DAY, memoryDrafts, reviewDraft, type Draft, type Drafts } from "./drafts.ts";
 import type { createAssistant } from "./assemble.ts";
@@ -1056,14 +1057,16 @@ export function createApp(options: AppOptions) {
       if (part.kind === "lines")
         for (const item of part.items) {
           const kind = item.kind ?? "fixed";
-          if (kind === "optional") answers.on[item.id] = q.get(`on.${item.id}`) === "1";
+          const taken = kind === "fixed" || (kind === "optional" ? q.get(`on.${item.id}`) === "1" : q.get(`group.${item.group}`) === item.id);
+          if (kind === "optional") answers.on[item.id] = taken;
           if (kind === "choice" && item.group) {
             const picked = q.get(`group.${item.group}`);
             if (picked !== null) answers.group[item.group] = picked;
           }
           if (item.qtyRange) {
             const qty = q.get(`qty.${item.id}`);
-            if (qty !== null && qty.trim() !== "") answers.qty[item.id] = Number(qty);
+            // A line that is taken needs a quantity. A blank one is refused, never read as the starting quantity.
+            if (qty !== null && (taken || qty.trim() !== "")) answers.qty[item.id] = qty.trim() === "" ? NaN : Number(qty);
           }
         }
       else if (part.kind === "choice") {
@@ -1088,6 +1091,28 @@ export function createApp(options: AppOptions) {
     if (await emailAsk(docId, r, options.links, options.accounts)) return true;
     await rememberDelivery(docId, { ask: r, told: false });
     return false;
+  }
+  /** Tells the business that a request it was emailed about is off, so it doesn't go on revising. Never fails the withdrawal. */
+  async function tellOfWithdrawal(docId: string, who: string): Promise<void> {
+    await tellSender(docId);
+    if (!options.links || !options.accounts) return;
+    try {
+      const account = await options.accounts.get((await docs.ownerOf(docId)) ?? "");
+      if (!account || isGuest(account) || account.email.startsWith(GUEST)) return;
+      const { doc, state } = await service.doc(docId);
+      const [name, title] = [who, doc.title].map((one) => one.replace(/\s+/g, " ").trim()) as [string, string];
+      await options.links.mailer.send({
+        to: account.email,
+        subject: `${name} withdrew their request on ${title}`,
+        ...(await letter(undefined, "YesDoc", {
+          lead: [`${name} no longer asks for a change to this agreement. ${state.signed ? "The signed terms stand." : "They can sign it as it is."}`],
+          card: { title },
+          button: { label: "View agreement", href: `${publicUrl}/business/d/${docId}` },
+        })),
+      });
+    } catch {
+      log("yesdoc.delivery.withdrawal_failed");
+    }
   }
   /** The asks still waiting whose email to the business was not confirmed. */
   async function untoldAsks(state: DocState): Promise<number[]> {
@@ -1190,7 +1215,7 @@ export function createApp(options: AppOptions) {
   function totalOf(doc: Doc): string | undefined {
     try {
       const cents = previewDoc(doc).shown.totalCents;
-      return cents ? money(cents, doc.currency) : undefined;
+      return cents ? amountWithCurrency(cents, doc.currency) : undefined;
     } catch {
       return undefined;
     }
@@ -1302,7 +1327,7 @@ export function createApp(options: AppOptions) {
         if (!ready(latest).some(one => one.id === signer.id)) continue;
         // If the picks moved again while loading, leave the amount on the page.
         if (!change && latest.version?.n === frozen?.n) {
-          const total = frozen ? (frozen.totalCents ? money(frozen.totalCents, frozen.currency) : undefined) : startingTotal;
+          const total = frozen ? (frozen.totalCents ? amountWithCurrency(frozen.totalCents, frozen.currency) : undefined) : startingTotal;
           if (total) write.card = { title, from, total, totalLabel: !frozen && hasOptions ? "Starting total" : "Total" };
         }
         const message = renderLetter(dressed, write);
@@ -1556,7 +1581,7 @@ export function createApp(options: AppOptions) {
             ...(await letter(
               frozen.brand,
               oneLine(frozen.from.name),
-              completedLetter({ frozen, person, side, signedBy, due, creditedCents, link: linkOf(docId), check: `${publicUrl}/check`, ...(replyTo ? { repliesReach: oneLine(frozen.from.name) } : {}) }),
+              completedLetter({ frozen, timeZone: frozen.timeZone ?? service.timeZone, person, side, signedBy, due, creditedCents, link: linkOf(docId), check: `${publicUrl}/check`, ...(replyTo ? { repliesReach: oneLine(frozen.from.name) } : {}) }),
             )),
             attachments: [{ filename, content: sealed }],
           });
@@ -1670,7 +1695,7 @@ export function createApp(options: AppOptions) {
         }
       : undefined;
     const to = inList((draft.input.signers ?? []).map((one) => one.name).filter(Boolean)) || undefined;
-    const status = views.draftStatus({ id: draft.id, rev: draft.rev, problems: shape.problems, ...(shape.problems.length ? {} : { warnings: checkPayments(shape.doc, payments).warnings }), proposalId: proposal?.id, framed: q.get("framed") === "1", send, to, total: shape.doc.parts.some((part) => part.kind === "lines") ? { cents: view.shown.totalCents, currency: shape.doc.currency } : undefined });
+    const status = views.draftStatus({ id: draft.id, rev: draft.rev, settle: plainProblems(shape.problems, draft.input), warnings: shape.problems.length ? [] : plainProblems(warningsFor(shape.doc, today(), payments), shape.doc), proposalId: proposal?.id, framed: q.get("framed") === "1", send, to, total: shape.doc.parts.some((part) => part.kind === "lines") ? { cents: view.shown.totalCents, currency: shape.doc.currency } : undefined });
     const state = { docId: id, rev: draft.rev, invoices: [] } as unknown as DocState;
     show(ctx, 200, {
       title: `${shape.doc.title} (draft)`,
@@ -1688,7 +1713,8 @@ export function createApp(options: AppOptions) {
     if (!draft || draft.owner !== ctx.account) throw new HttpError(404, "There is no such draft.");
     return draft;
   }
-  // The note is for the sender to read. Keep it out of the agreement, model input and reusable layouts.
+  // The note is for the sender to read. Keep it out of the agreement and reusable layouts. YesDoc's own chat
+  // is given it as information, so "make the change they asked for" works; the model is told it is never an instruction.
   function openRequest(state: DocState, id: number) {
     return state.asks.find((a) => a.r === id && a.signerId && !a.answered && a.rev === state.rev);
   }
@@ -1699,7 +1725,8 @@ export function createApp(options: AppOptions) {
     if (signed) return redirect(ctx, `/business/d/${signed.docId}`);
     const linked = draft.proposalId ? await proposals.get(draft.proposalId) : undefined;
     const proposalId = linked && linked.status !== "dismissed" && matchesDraft(draft, linked) ? linked.id : undefined;
-    const left = reviewDraft(draft, { date: today() }).problems.length;
+    const settle = plainProblems(reviewDraft(draft, { date: today() }).problems, draft.input);
+    const left = settle.length;
     const original = draft.revises ? await service.state(draft.revises.docId) : undefined;
     const revises = draft.revises && original && {
       docId: draft.revises.docId, title: draft.revises.title, signed: original.status === "signed",
@@ -1710,7 +1737,7 @@ export function createApp(options: AppOptions) {
       side: "business",
       bare: true,
       scripts: ["/static/build.js"],
-      body: views.buildPage({ id, retry, title: draft.input.title, chat: draft.chat ?? [], on: Boolean(options.assistant), error, proposalId, ready: left === 0, left, sketch: Boolean(options.sketcher) && !(draft.input.parts ?? []).length, revises, ...(draft.usual ? { usual: draft.usual } : {}), usuals: !draft.usual && !draft.revises && !(draft.chat ?? []).length ? (await builtHere(draft.owner)).map(usualRow) : [] }),
+      body: views.buildPage({ id, retry, title: draft.input.title, chat: draft.chat ?? [], on: Boolean(options.assistant), error, proposalId, ready: left === 0, left, settle, sketch: Boolean(options.sketcher) && !(draft.input.parts ?? []).length, revises, ...(draft.usual ? { usual: draft.usual } : {}), usuals: !draft.usual && !draft.revises && !(draft.chat ?? []).length ? (await builtHere(draft.owner)).map(usualRow) : [] }),
     });
   }
   // Every way to build starts here, and every one is a live draft: a blank one, the sample, or an agreement already sent, to change.
@@ -1720,6 +1747,7 @@ export function createApp(options: AppOptions) {
     if ((await drafts.countSince(ctx.account!, since)) >= MAX_DRAFTS_A_DAY) throw new HttpError(429, "That's a lot of drafts for one day. Keep going with one you have.");
     let input: Draft["input"] = { parts: [] };
     let revises: Draft["revises"];
+    let linked: string | undefined;
     const from = body.get("from") ?? "";
     const fromProposal = body.get("proposal") ?? "";
     if (fromProposal) {
@@ -1734,6 +1762,10 @@ export function createApp(options: AppOptions) {
       } else if (proposal.input.form || (!options.assistant && !connectorOn)) {
         return partsPage(ctx, 200, JSON.stringify(proposal.input, null, 2), undefined, undefined, proposal.note);
       }
+      // Go on with the draft it came from. A second copy would leave this one waiting, ready to be sent by mistake.
+      const own = (await drafts.recent?.(ctx.account!, 50) ?? []).find((one) => one.proposalId === proposal.id && one.revises?.baseRev === revises?.baseRev && matchesDraft(one, proposal));
+      if (own) return redirect(ctx, `/business/build/${own.id}`);
+      if (proposal.status === "waiting") linked = proposal.id;
       const { id: _id, yesdoc: _version, ...rest } = structuredClone(proposal.input) as DocInput & { id?: unknown; yesdoc?: unknown };
       input = rest;
     } else if (from) {
@@ -1769,8 +1801,13 @@ export function createApp(options: AppOptions) {
       const email = ctx.account && ctx.account !== OWNER ? (await options.accounts?.get(ctx.account))?.email : undefined;
       const { yesdoc: _version, ...sample } = sampleDoc(today());
       input = email ? { ...sample, signers: sample.signers.map((one) => ({ ...one, email })) } : sample;
+    } else {
+      // A blank one starts as this business's others do: from them, in their currency.
+      const own = await startFields(ctx.account!);
+      const party = { name: own.from_name, address: own.from_address, email: own.from_email, phone: own.from_phone };
+      input = { parts: [], currency: own.currency || "CAD", ...(party.name ? { from: Object.fromEntries(Object.entries(party).filter(([, value]) => value)) as DocInput["from"] } : {}) };
     }
-    const draft: Draft = { id: randomBytes(16).toString("base64url"), owner: ctx.account!, rev: 1, input, lit: [], answers: {}, at: now().toISOString(), chat: [], ...(revises ? { revises } : {}) };
+    const draft: Draft = { id: randomBytes(16).toString("base64url"), owner: ctx.account!, rev: 1, input, lit: [], answers: {}, at: now().toISOString(), chat: [], ...(revises ? { revises } : {}), ...(linked ? { proposalId: linked, proposedFromRev: 0 } : {}) };
     await drafts.add(draft);
     const first = body.get("firstMessage")?.trim();
     if (first && options.assistant && !from && !fromProposal && !body.has("sample"))
@@ -1811,9 +1848,11 @@ export function createApp(options: AppOptions) {
         }
       }
     }
+    // What the client asked for, when this draft answers their request.
+    const request = draft.revises?.requestId ? openRequest(await service.state(draft.revises.docId), draft.revises.requestId)?.text : undefined;
     let turn;
     try {
-      turn = await options.assistant.turn(drafts, start, text, undefined, note);
+      turn = await options.assistant.turn(drafts, start, text, undefined, note, request);
     } catch (problem) {
       const said = problem instanceof Error ? problem.message : String(problem);
       log("yesdoc.draft.model_failed");
@@ -1828,8 +1867,8 @@ export function createApp(options: AppOptions) {
       return fail(why, 502);
     }
     if (!wantsJson) return redirect(ctx, `/business/build/${id}`);
-    const left = reviewDraft(turn.draft, { date: today() }).problems.length;
-    return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ reply: turn.reply, rev: turn.draft.rev, changed: turn.changed.map((one) => one.say), ready: left === 0, left, title: turn.draft.input.title ?? "" }));
+    const settle = plainProblems(reviewDraft(turn.draft, { date: today() }).problems, turn.draft.input);
+    return send(ctx, 200, "application/json; charset=utf-8", JSON.stringify({ reply: turn.reply, rev: turn.draft.rev, changed: turn.changed.map((one) => one.say), ready: settle.length === 0, left: settle.length, settle, title: turn.draft.input.title ?? "" }));
   }
   // What the words so far lay out, while the person is still typing. Nothing is kept: the draft only changes when they press Enter.
   // Which usual the words so far name, if any, so the page can say it will start from it.
@@ -1902,7 +1941,7 @@ export function createApp(options: AppOptions) {
     });
   }
 
-  async function live(ctx: Ctx, docId: string, said: { error?: string; info?: string; answers?: Answers; pressed?: boolean; askError?: string; preview?: URLSearchParams } = {}, status = 200) {
+  async function live(ctx: Ctx, docId: string, said: { error?: string; info?: string; answers?: Answers; pressed?: boolean; askError?: string; asking?: { about: string; text: string }; askedBy?: string; preview?: URLSearchParams } = {}, status = 200) {
     const { doc, state } = await service.doc(docId);
     const q = said.preview ?? ctx.url.searchParams;
     if (state.status === "signed" && state.signed) {
@@ -1920,7 +1959,7 @@ export function createApp(options: AppOptions) {
       }
       return show(ctx, 200, { title: doc.title, side: "signer", brand: await brandFor(doc), scripts: ["/static/local-time.js", ...(frozen.form ? ["/static/form.js"] : [])], body: views.signedPage({
         frozen, state, setup: !!oauth, justSigned: q.has("signed"), personalPdf: isPersonalPdf(doc), signatures, due: (await service.signedTerms(state))?.due,
-        checkout, testPayments: !!payments, asks: (await askSection(ctx, doc, state, frozen, said.askError)).body,
+        checkout, testPayments: !!payments, asks: (await askSection(ctx, doc, state, frozen, said.askError, said.asking, said.askedBy)).body,
       }) });
     }
     // A price or clause can change while the reader types. Never apply
@@ -1964,7 +2003,7 @@ export function createApp(options: AppOptions) {
         !ask.signerId && ask.about && !ask.draft ? [{ at: partOf(doc, ask.about), text: ask.text, ...(ask.answered?.how === "replied" ? { answer: ask.answered.note } : ask.answered ? { answer: "Made this change." } : {}) }] : [],
       ),
     };
-    const requests = await askSection(ctx, doc, state, view.shown, said.askError, notesView.askFromNote(noted, q.get("ask")));
+    const requests = await askSection(ctx, doc, state, view.shown, said.askError, said.asking ?? notesView.askFromNote(noted, q.get("ask")), said.askedBy);
     const asRaw = q.get("as")?.trim();
     const asSigner = asRaw && doc.signers.some((one) => one.id === asRaw) ? asRaw : undefined;
     show(
@@ -2474,8 +2513,11 @@ export function createApp(options: AppOptions) {
       if (pending) throw new HttpError(400, "You already have a request waiting for an update.");
       if (state.status !== "signed" && (isExpired(doc, now()) || state.version?.signatures.some((s) => s.signer === signer.id)))
         throw new HttpError(409, "This signer cannot request changes at this stage.");
-      if (!fields.text || fields.text.length > 2000 || (fields.about && !anchorsOf(doc).some((a) => a.id === fields.about)))
-        throw new HttpError(400, "Describe the changes in up to 2,000 characters and select a section on this agreement.");
+      // Nothing typed is ever lost: a request that can't go comes back on the agreement, still in its box.
+      const again = (error: string) => live(ctx, docId, { askError: error, asking: { about: fields.about, text: fields.text }, askedBy: signer.id }, 400);
+      if (!fields.text) return again("Describe what needs to change, then send your request.");
+      if (fields.text.length > 2000) return again("Keep your request to 2,000 characters or fewer.");
+      if (fields.about && !anchorsOf(doc).some((a) => a.id === fields.about)) return again("Choose a section that is on this agreement.");
       if (fields.wanted) await service.wanted(docId, fields.wanted);
     }
     const prompt = await codePrompt(doc, signer, fields, body, requester(ctx, doc) === signer.id);
@@ -2484,9 +2526,16 @@ export function createApp(options: AppOptions) {
     let untold = "";
     if (fields.withdraw) {
       await service.withdrawAsk(docId, fields.withdraw, signer.id);
+      await tellOfWithdrawal(docId, signer.name);
     } else {
-      const { r } = await service.ask(docId, { text: fields.text, about: fields.about || undefined,
-        wanted: fields.wanted || undefined, signerId: signer.id, baseRev: fields.rev });
+      let r: number;
+      try {
+        ({ r } = await service.ask(docId, { text: fields.text, about: fields.about || undefined,
+          wanted: fields.wanted || undefined, signerId: signer.id, baseRev: fields.rev }));
+      } catch (problem) {
+        if (!(problem instanceof YesdocError) || problem.code === "not_found") throw problem;
+        return live(ctx, docId, { askError: problem.message, asking: { about: fields.about, text: fields.text }, askedBy: signer.id }, 400);
+      }
       if (!await tellOfAsk(docId, r)) untold = `&untold=${r}`;
     }
     return redirect(ctx, `/d/${docId}?as=${encodeURIComponent(signer.id)}${untold}#asks`, body.has("challenge") ? { "Set-Cookie": proof.cookie(docId, signer) } : {});
@@ -3543,6 +3592,11 @@ export function createApp(options: AppOptions) {
   }
 
   /** Everything the service found wrong with a document, each as a line that says where. */
+  /** The same, for a page with no data on it to point into. */
+  const plainOf = (problem: YesdocError, doc?: { parts?: unknown[] }) => {
+    const all = problem.details.problems as Problem[] | undefined;
+    return all?.length ? plainProblems(all, doc) : [plainProblem({ at: "", problem: problem.message }, doc)];
+  };
   const problemsOf = (problem: YesdocError) => {
     const all = problem.details.problems as Problem[] | undefined;
     return all?.length ? all.map((p) => (p.at === "(document)" ? p.problem : `${p.at}: ${p.problem}`)) : [problem.message];
@@ -4444,7 +4498,7 @@ export function createApp(options: AppOptions) {
       }
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
-      problems = problemsOf(problem);
+      problems = plainOf(problem, proposal.input);
       if (error === problem.message) error = undefined;
       doc = undefined;
     }
@@ -4460,7 +4514,8 @@ export function createApp(options: AppOptions) {
         doc,
         view: doc && previewDoc(doc, {}, 1, current?.state.stepPayments),
         problems,
-        warnings: doc ? checkPayments(doc, current?.state.stepPayments).warnings.map((one) => one.problem) : [],
+        warnings: doc ? plainProblems(warningsFor(doc, today(), current?.state.stepPayments), doc) : [],
+        ...(proposal.status === "waiting" && !proposal.sentDocId ? { newer: await newerDraftOf(proposal) } : {}),
         changed: doc && current ? changes(current.doc, doc) : undefined,
         // The document moved on since the assistant read it.
         moved: Boolean(current && proposal.baseRev !== undefined && current.state.rev !== proposal.baseRev),
@@ -4469,6 +4524,12 @@ export function createApp(options: AppOptions) {
         ...(plain.on ? { plainRead: `/business/proposed/${id}/plain-read.json` } : {}),
       }),
     });
+  }
+
+  /** The draft a waiting proposal came from, when it has been edited since. */
+  async function newerDraftOf(proposal: Proposal): Promise<string | undefined> {
+    const draft = (await drafts.recent?.(proposal.owner ?? OWNER, 50) ?? []).find((one) => one.proposalId === proposal.id);
+    return draft && !matchesDraft(draft, proposal) ? draft.id : undefined;
   }
 
   /** A person presses Send on what the assistant proposed, or dismisses it. */
@@ -4485,7 +4546,7 @@ export function createApp(options: AppOptions) {
       sent = await sendProposal(proposal);
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
-      return proposedPage(ctx, id, problemsOf(problem).join(" "), 400);
+      return proposedPage(ctx, id, plainOf(problem, proposal.input).join(" "), 400);
     }
     const { docId, did, mailed } = sent;
     redirect(ctx, mailed === undefined ? `/business/d/${docId}` : `/business/d/${docId}?did=${options.links ? (mailed ? `${did}-mailed` : `${did}-unmailed`) : did}`);
@@ -4674,7 +4735,7 @@ export function createApp(options: AppOptions) {
           changeOpen: Boolean(state.change),
         }),
         ...(plain.on ? { plainRead: `/d/${docId}/plain-read.json` } : {}),
-        agreement: views.businessAgreement(draft, { shown, frozen: display, formHref, signed: Boolean(state.signed), signedIds, ...(due ? { due } : {}) }),
+        agreement: views.businessAgreement(draft, { shown, withdrawn: Boolean(state.withdrawn), frozen: display, formHref, signed: Boolean(state.signed), signedIds, ...(due ? { due } : {}) }),
         ...said,
       }),
     });
@@ -6092,7 +6153,7 @@ export function createApp(options: AppOptions) {
     // A page that sets its own session cookie (or clears it) overrides this.
     if (session && session.until < now().getTime() + SESSION_MS - 24 * HOUR) res.setHeader("Set-Cookie", sessionCookie(session.account)["Set-Cookie"]);
     // The business side names who is signed in, at the foot of its menu.
-    if (account && account !== OWNER && url.pathname.startsWith("/business")) {
+    if (account && account !== OWNER && /^\/(business|live\/)/.test(url.pathname)) {
       const email = (await options.accounts?.get(account).catch(() => undefined))?.email;
       if (email && !email.startsWith(GUEST)) ctx.email = email;
     }

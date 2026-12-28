@@ -22,7 +22,7 @@ import { CARD_SEND, FORM_ACTIONS, FORM_PASS, formPasses, type CardSend } from ".
 import { inTurns } from "./in-turns.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { amountWithCurrency, dayIn, layoutFillText, pageSizes, runsAlong, textBox, isExpired, pendingSignerAsk, readyToSign, stillToSign, FORM_BYTES, changes, checkDoc, checkPayments, money, previewDoc, sayBuilt, spokenMoney, stepSays, ladderSays, refundSays, termNews, termSays, whenSays, LogConflict, YesdocError, PAYMENT_METHODS, type PaymentMethod, type BrandLook, type Answers, type Doc, type DocInput, type DocState, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
+import { amountWithCurrency, dayIn, layoutFillText, pageSizes, runsAlong, textBox, isExpired, pendingSignerAsk, readyToSign, stillToSign, FORM_BYTES, changes, checkDoc, warningsFor, money, previewDoc, sayBuilt, spokenMoney, stepSays, ladderSays, refundSays, termNews, termSays, whenSays, LogConflict, YesdocError, PAYMENT_METHODS, type PaymentMethod, type BrandLook, type Answers, type Doc, type DocInput, type DocState, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
 
 import type { StepPayment, EnableSchedule, OfferSchedule, ScheduleRule } from "@yesdoc/core";
 import { OWNER } from "./accounts.ts";
@@ -1094,7 +1094,7 @@ export function createConnector(options: ConnectorOptions) {
       ...(draft.lit.length ? { changes: draft.lit.map((change) => change.say) } : {}),
       liveUrl: liveUrl(draft.id),
     });
-    return { shape, shown, todo, payments, preview, warnings: shape.problems.length ? [] : checkPayments(shape.doc, payments).warnings };
+    return { shape, shown, todo, payments, preview, warnings: shape.problems.length ? [] : warningsFor(shape.doc, today(), payments) };
   }
 
   /** A draft as the assistant reads it back: where it stands, what is missing, and what the person tried on the page. */
@@ -1165,7 +1165,7 @@ export function createConnector(options: ConnectorOptions) {
     const { shown, todo } = previewDoc(got.doc, {}, 1, state.stepPayments);
     const audience = await deliveryFor(owner, got.doc);
     const what = kind === "change" ? "change order" : state.change ? `revision of change order ${state.change.k}` : "revision";
-    const { warnings } = checkPayments(got.doc, state.stepPayments);
+    const warnings = warningsFor(got.doc, today(), state.stepPayments);
     return sendable(said(
       [
         `Saved as a ${what}. A Send button is now on the live page the person has open (${liveUrl(from.id)}); the same proposal is also at ${reviewUrl(kept.id)}.`,
@@ -1285,7 +1285,14 @@ export function createConnector(options: ConnectorOptions) {
   }
 
   async function linkDraft(from: Draft, proposal: Proposal) {
-    if (await drafts.save(from.rev, { ...from, rev: from.rev + 1, proposalId: proposal.id, proposedFromRev: from.rev, lit: [] })) return true;
+    if (await drafts.save(from.rev, { ...from, rev: from.rev + 1, proposalId: proposal.id, proposedFromRev: from.rev, lit: [] })) {
+      // The version this one replaces is no longer the one to send.
+      if (from.proposalId && from.proposalId !== proposal.id) {
+        const earlier = await proposals.get(from.proposalId);
+        if (earlier?.status === "waiting" && !earlier.sentDocId) await proposals.settle(earlier.id, "dismissed");
+      }
+      return true;
+    }
     const fresh = await drafts.get(from.id);
     if (fresh?.proposalId === proposal.id && matchesDraft(fresh, proposal)) return true;
     await proposals.settle(proposal.id, "dismissed");
@@ -1418,7 +1425,7 @@ export function createConnector(options: ConnectorOptions) {
       return refused("The agreement changed after this was prepared, so it can't be sent. Start a new change from the current version with start_draft and its documentId.", { code: "outdated", proposalId: proposal.id });
     const { shown, todo } = previewDoc(got.doc, {}, 1, state?.stepPayments);
     const audience = await deliveryFor(owner, got.doc);
-    const { warnings } = checkPayments(got.doc, state?.stepPayments);
+    const warnings = warningsFor(got.doc, today(), state?.stepPayments);
     const changed = proposal.docId ? changes((await service.doc(proposal.docId)).doc, got.doc) : [];
     return sendable(said(`Waiting to be sent. ${audience.text} The person can press Send on the card or tell you to. Get their approval before send_document.\n${[...toCheck(warnings), "", outline(got.doc, shown, todo)].join("\n")}`, {
       proposalId: proposal.id, ...audience.fields, sent: false, reviewUrl: reviewUrl(proposal.id), totalCents: shown.totalCents, currency: got.doc.currency,
@@ -1453,7 +1460,7 @@ export function createConnector(options: ConnectorOptions) {
     if (from && !(await linkDraft(from, kept))) return staleDraft(await draftOf(from.id, owner));
     const { shown, todo } = previewDoc(got.doc);
     const audience = await deliveryFor(owner, got.doc);
-    const { warnings } = checkPayments(got.doc);
+    const warnings = warningsFor(got.doc, today());
     const summary = [audience.text, ...toCheck(warnings), "", outline(got.doc, shown, todo)].join("\n");
     return sendable(said(
       from
@@ -2018,7 +2025,7 @@ export function createConnector(options: ConnectorOptions) {
         const { shown, todo } = previewDoc(got.doc);
         const text = outline(got.doc, shown, todo);
         const audience = await deliveryFor(owner, got.doc);
-        const { warnings } = checkPayments(got.doc);
+        const warnings = warningsFor(got.doc, today());
         return said(`Document structure checked. ${audience.text}${toCheck(warnings).map((line) => `\n${line}`).join("")}\n\nThis is what the client would see:\n\n${text}`, {
           ok: true,
           ...audience.fields,
@@ -2111,7 +2118,7 @@ export function createConnector(options: ConnectorOptions) {
         const { shown, todo } = previewDoc(got.doc, {}, 1, state.stepPayments);
         const audience = await deliveryFor(owner, got.doc);
         const what = kind === "change" ? "change order" : state.change ? `revision of change order ${state.change.k}` : "revision";
-        const { warnings } = checkPayments(got.doc, state.stepPayments);
+        const warnings = warningsFor(got.doc, today(), state.stepPayments);
         return sendable(said(
           [
             `Saved as a ${what}. A person at the business reviews it and presses Send here: ${reviewUrl(kept.id)}`,

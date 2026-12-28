@@ -2142,7 +2142,7 @@ test("trying it on yourself: a send to your own address goes out at once, from a
   assert.match(mailer.sent[0]!.text, /Claude: https:\/\/claude\.ai\/new\?q=[\s\S]*ChatGPT: https:\/\/chatgpt\.com\/\?q=[\s\S]*\/business/);
   // It reads as a letter: the agreement as a card with its total, one button, the AIs as small links, no addresses written out.
   const own = mailer.sent[0]!.html!;
-  assert.match(own, /As it starts<\/td><td[^>]*>\$[\d,]+\.\d\d</);
+  assert.match(own, /As it starts<\/td><td[^>]*>\$[\d,]+\.\d\d CAD</);
   assert.match(own, new RegExp(`<a href="${sent.page.replace(/[.?]/g, "\\$&")}"[^>]*>Open the agreement</a>`));
   assert.match(own, />Open in Claude<\/a>[\s\S]*>Open in ChatGPT<\/a>/);
   assert.doesNotMatch(own, />https?:\/\//);
@@ -3531,8 +3531,10 @@ test("YesDoc's own chat builds the draft beside it, a tool call at a time, and t
     body: new URLSearchParams({ text: "Dog walking for Lee Park, 20 weekday walks at $25" }),
   });
   const answer = (await said.json()) as any;
-  assert.equal(answer.reply, "Done: 20 weekday walks at $25. Anything else?");
+  // Nobody named a currency, so YesDoc says which one the price is in.
+  assert.equal(answer.reply, "Done: 20 weekday walks at $25. Anything else? Prices are in CAD. Say if it should be another currency.");
   assert.equal(answer.ready, true);
+  assert.deepEqual(answer.settle, []);
   assert.ok(answer.changed.some((one: string) => /Weekday walks/.test(one)));
   // The model saw the draft and the tool; a refused move was told back to it, not saved.
   assert.equal(asked[0].tools[0].function.name, "edit_draft");

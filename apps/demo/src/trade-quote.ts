@@ -29,10 +29,13 @@ export function quoteOf(fields: Fields): DocInput {
       throw new FormError(`Describe the work on line ${i + 1} or clear its price.`);
   }
   const draft = readDraft(fields);
+  for (const item of draft.items)
+    if (item.qty === 0) throw new FormError(`Line "${item.text.slice(0, 40)}": enter a quantity above 0, or clear the line.`);
   const { start, finish, balance } = fields;
   const site = fields.site?.trim();
   if (!site || site.length > 200 || !date(start) || !date(finish) || finish! < start!)
     throw new FormError("Enter a job address and valid start and completion dates in order.");
+  if (start! < draft.date) throw new FormError("The start date is before the quote date. Check the year, or change the quote date.");
   if (!draft.items.some(item => item.unitCents > 0 && (!item.kind || item.kind === "fixed")))
     throw new FormError("Enter a price for the main work before reviewing the quote.");
   const deposit = fields.deposit?.trim() || "0";

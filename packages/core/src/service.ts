@@ -1700,6 +1700,7 @@ export class SigningService {
     const { taxCents, ...statement } = facts;
     const doc = await drawStatement({
       ...statement,
+      timeZone: version.timeZone ?? this.timeZone,
       netStepCents: receivedOnSteps(state.stepPayments),
       title: version.title,
       from: version.from,
@@ -1806,6 +1807,7 @@ export class SigningService {
     const plainRead = await this.plainRead?.(docId, version.rev).catch(() => undefined);
     const doc = await addSignaturePage(pages, {
       ...(plainRead ? { plainRead } : {}),
+      timeZone: frozen.timeZone ?? this.timeZone,
       title: frozen.title,
       n: version.n,
       versionFingerprint: version.fingerprint,
@@ -2358,7 +2360,7 @@ function supersedeRequests(asks: Ask[], line: LogLine, rev: number) {
 
 /** The ids an ask can be about: parts, and the lines inside them. */
 function anchorIds(doc: Doc): Set<string> {
-  return new Set(doc.parts.flatMap((part) => [part.id, ...(part.kind === "lines" ? part.items.map((item) => item.id) : [])]));
+  return new Set(doc.parts.flatMap((part) => [part.id, ...(part.kind === "lines" ? part.items : part.kind === "schedule" ? part.steps : []).map((one) => one.id)]));
 }
 
 function oneLine(value: unknown): string | undefined {

@@ -789,7 +789,7 @@ body.bare:has(.studio) { overflow: hidden; background: #f4f3ef; }
 .studio :focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
 .studio-chat { display: flex; flex-direction: column; min-height: 0; background: #fff; border-right: 1px solid var(--line); }
 .studio-top { display: flex; align-items: center; gap: .9rem; padding: 1.1rem 1.4rem; }
-.studio-top .brand { font-size: 1.5rem; letter-spacing: -.06em; }
+.studio-top .brand { flex: none; white-space: nowrap; font-size: 1.5rem; letter-spacing: -.06em; }
 .studio-from { font-size: .82rem; color: var(--soft, #5f5d58); margin-left: auto; white-space: nowrap; flex: none; }
 .studio-title { color: var(--soft); font-size: .92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: .9rem; border-left: 1px solid #e2e1dc; }
 .studio-said { flex: 1; overflow-y: auto; padding: .5rem 1.4rem 1.4rem; scroll-behavior: smooth; }
@@ -833,6 +833,22 @@ body.bare:has(.studio) { overflow: hidden; background: #f4f3ef; }
 .studio-spacer { flex: 1; }
 .studio-state { font-size: .85rem; white-space: nowrap; }
 .studio-state.ready { color: var(--yes); font-weight: 650; }
+details.studio-state { position: relative; margin: 0; }
+details.studio-state > summary { cursor: pointer; }
+details.studio-state.ready > summary { cursor: default; list-style: none; pointer-events: none; }
+details.studio-state > ul { position: absolute; right: 0; top: calc(100% + .6rem); z-index: 6; width: min(22rem, 80vw); margin: 0; padding: .8rem 1rem .8rem 2rem; background: #fff; border-radius: 10px; box-shadow: 0 0 0 1px var(--line), 0 16px 32px -16px rgba(21, 23, 28, .35); white-space: normal; line-height: 1.45; font-weight: 400; color: var(--ink); }
+details.studio-state > ul:empty { display: none; }
+details.studio-state > ul li + li { margin-top: .4rem; }
+/* What a client's own choices need to say: a quantity that can't be used, and choices a new revision reset. */
+.qty-wrong { flex-basis: 100%; color: #a3261c; font-weight: 550; }
+.detail input[aria-invalid] { border-color: #a3261c; }
+.next .kept { position: absolute; left: 50%; bottom: calc(100% + .75rem); transform: translateX(-50%); width: min(34rem, calc(100% - 2rem)); display: flex; align-items: center; gap: .6rem 1rem; padding: .75rem 1rem; background: #fff; border-radius: 10px; box-shadow: 0 0 0 1px var(--line), 0 16px 32px -16px rgba(21, 23, 28, .4); }
+.next .kept[hidden] { display: none; }
+.paper .next .kept p { flex: 1 1 12rem; margin: 0; color: var(--ink); font-size: .85rem; line-height: 1.4; text-align: left; }
+.next .kept button.quiet, body.branded .paper .next .kept button.quiet { flex: none; width: auto; padding: .5rem .8rem; background: #fff; color: var(--ink); border: 1px solid var(--line); }
+@media (min-width: 40.01rem) {
+  body.branded .paper .next .kept { order: -1; position: static; transform: none; width: auto; flex-direction: column; align-items: stretch; }
+}
 .studio-go { font: 650 .9rem var(--sans); color: #fff; background: var(--ink); border: 0; border-radius: 999px; padding: .55rem 1.15rem; text-decoration: none; cursor: pointer; white-space: nowrap; }
 .studio-go:hover:not(:disabled) { background: var(--blue); }
 .studio-go:disabled { background: transparent; color: #8a877f; box-shadow: inset 0 0 0 1.5px #e2e1dc; cursor: default; }

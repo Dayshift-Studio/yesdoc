@@ -7,8 +7,42 @@ if (form) {
   if (manual) manual.hidden = true;
   let latest = 0;
 
+  // A quantity that can't be used gives no price. Say so beside it, and take
+  // the old amounts away, so they are never read as the price of what was typed.
+  function badQuantities() {
+    let bad = false;
+    for (const input of form.querySelectorAll('input[type="number"][name^="qty."]')) {
+      const wrong = input.willValidate && !input.checkValidity();
+      let says = input.closest(".detail")?.querySelector(".qty-wrong");
+      if (wrong && !says) {
+        says = document.createElement("span");
+        says.className = "qty-wrong";
+        says.id = `wrong-${input.name}`;
+        says.setAttribute("role", "alert");
+        says.textContent = `Enter a whole number from ${input.min} to ${input.max}.`;
+        input.closest(".detail")?.append(says);
+        input.setAttribute("aria-describedby", says.id);
+      }
+      if (!wrong) {
+        says?.remove();
+        input.removeAttribute("aria-describedby");
+      }
+      if (wrong) input.setAttribute("aria-invalid", "true");
+      else input.removeAttribute("aria-invalid");
+      if (wrong) {
+        bad = true;
+        const amount = document.getElementById(`amount-${input.name.slice(4)}`);
+        if (amount) amount.textContent = "—";
+      }
+    }
+    if (bad)
+      for (const sum of form.querySelectorAll("#totals dd, #next-total strong, #change-total div:last-child dd, .schedule[data-live-output] .amount")) sum.textContent = "—";
+    return bad;
+  }
+
   async function refresh() {
     const mine = ++latest;
+    if (badQuantities()) return;
     const body = new URLSearchParams(new FormData(form));
     let next;
     try {
@@ -65,25 +99,31 @@ if (form) {
   // puts the price and the answers back to how they started. It is kept out of
   // the address, which people share. It comes back only over the same starting
   // page: a new revision, or answers settled elsewhere, start clean.
-  const spot = `yesdoc:picks:${location.pathname}`;
+  // A request that comes back with an error is shown at its own address, so
+  // the agreement's address names the spot.
+  const spot = `yesdoc:picks:${new URL(form.action).pathname}`;
   const mine = (input) => input.name && input.type !== "hidden" && !input.name.startsWith("q.") && !/^(submit|button)$/.test(input.type);
   const inputs = () => [...form.elements].filter((el) => (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && mine(el));
   const ticks = (input) => input.type === "checkbox" || input.type === "radio";
+  // Waiting on a request, or opening the link as a named signer, changes
+  // nothing about the terms, so neither is part of the starting page.
   const startedAs = JSON.stringify([
-    form.elements.rev.value, form.dataset.review, form.elements.as?.value ?? "",
+    form.elements.rev.value, form.dataset.review.split("-")[0],
     ...inputs().map((input) => [input.name, input.value && ticks(input) ? `${input.value}:${input.defaultChecked}` : input.defaultValue]),
   ]);
+  const notice = form.querySelector("[data-kept]");
+  const rev = form.elements.rev.value;
+  /** Choices made on an earlier revision, until the reader takes them back or moves on. */
+  let earlier;
   function keep() {
     const now = inputs().map((input) => [input.name, ticks(input) ? input.value : null, ticks(input) ? input.checked : input.value]);
-    try { sessionStorage.setItem(spot, JSON.stringify({ startedAs, now })); } catch { /* Storage is off: the page still works. */ }
+    try { sessionStorage.setItem(spot, JSON.stringify({ startedAs, rev, now, ...(earlier ? { earlier } : {}) })); } catch { /* Storage is off: the page still works. */ }
   }
-  function restore() {
-    let kept;
-    try { kept = JSON.parse(sessionStorage.getItem(spot)); } catch { return; }
-    if (kept?.startedAs !== startedAs || !Array.isArray(kept.now)) return;
+  const keptFor = (input, rows) => rows.find(([name, value]) => name === input.name && (value === null || value === input.value));
+  function put(rows, only = () => true) {
     let moved = false;
     for (const input of inputs()) {
-      const was = kept.now.find(([name, value]) => name === input.name && (value === null || value === input.value));
+      const was = only(input) && keptFor(input, rows);
       if (!was) continue;
       const key = ticks(input) ? "checked" : "value";
       input[key] = was[2];
@@ -91,6 +131,48 @@ if (form) {
       if (input[key] !== input[ticks(input) ? "defaultChecked" : "defaultValue"]) moved = true;
     }
     if (moved) refresh();
+  }
+  // A new revision starts clean, and says what that undid. Statements are
+  // about the terms as they stood, so those are always ticked again.
+  const carries = (input) => !input.name.startsWith("ack.");
+  const nameOf = (input) => {
+    const said = /^(on|qty)\./.test(input.name) ? input.closest(".card-pick, .item")?.querySelector(".text")
+      : input.name.startsWith("field.") ? input.closest("label")?.querySelector("span") : input.closest("fieldset")?.querySelector("legend");
+    return said?.firstChild?.textContent.replace(/[:?]?\s*(pick one)?\s*$/, "").trim();
+  };
+  function offerEarlier() {
+    const lost = earlier ? inputs().filter((input) => {
+      const was = carries(input) && keptFor(input, earlier);
+      return was && was[2] !== (ticks(input) ? input.checked : input.value) && !(input.type === "radio" && !was[2]);
+    }) : [];
+    const names = [...new Set(lost.map(nameOf).filter(Boolean))];
+    if (!notice || !names.length) {
+      earlier = undefined;
+      return;
+    }
+    notice.querySelector("[data-kept-list]").textContent = names.length > 4 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ");
+    notice.hidden = false;
+    notice.querySelector("button").addEventListener("click", () => {
+      const rows = earlier;
+      earlier = undefined;
+      notice.hidden = true;
+      put(rows, carries);
+      refresh();
+      keep();
+    }, { once: true });
+  }
+  function restore() {
+    let kept;
+    try { kept = JSON.parse(sessionStorage.getItem(spot)); } catch { return; }
+    if (!Array.isArray(kept?.now)) return;
+    if (kept.startedAs === startedAs) {
+      earlier = kept.earlier;
+      put(kept.now);
+    } else if (kept.rev !== undefined && kept.rev !== rev) earlier = kept.earlier ?? kept.now;
+    if (earlier) {
+      offerEarlier();
+      if (earlier) keep();
+    }
   }
   form.addEventListener("input", keep);
   form.addEventListener("change", keep);
@@ -101,6 +183,7 @@ if (form) {
     const input = event.target;
     if (!(input instanceof HTMLInputElement) || input.type !== "number") return;
     clearTimeout(timer);
+    if (input.name.startsWith("qty.") && badQuantities()) return void ++latest;
     if (input.value === "" || !input.checkValidity()) return;
     timer = setTimeout(refresh, 250);
   });
@@ -108,7 +191,15 @@ if (form) {
   form.addEventListener("change", (event) => {
     clearTimeout(timer);
     const input = event.target;
-    if (input instanceof HTMLInputElement && (input.type === "number" || input.type === "date") && input.value !== "" && !input.checkValidity()) return input.reportValidity();
+    // A line that is left out needs no quantity: an unusable one goes back to where it started.
+    if (input instanceof HTMLInputElement && input.name.startsWith("on.") && !input.checked) {
+      const qty = form.elements[`qty.${input.name.slice(3)}`];
+      if (qty instanceof HTMLInputElement && !qty.checkValidity()) {
+        qty.value = qty.defaultValue;
+        keep();
+      }
+    }
+    if (input instanceof HTMLInputElement && (input.type === "number" || input.type === "date") && !input.name.startsWith("qty.") && input.value !== "" && !input.checkValidity()) return input.reportValidity();
     refresh();
   });
 

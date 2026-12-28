@@ -18,6 +18,8 @@ export type Signature = { name: string; at: string };
 
 export type CompletedInput = {
   frozen: FrozenDoc;
+  /** Where the agreement's days are counted: a signature in the evening belongs to that evening's date. */
+  timeZone?: string;
   /** Who this copy goes to, and which side they are on. */
   person: { name: string; email: string };
   side: "signer" | "sender" | "copy";
@@ -39,10 +41,10 @@ const clip = (text: string, max = 160) => {
   const flat = oneLine(text);
   return flat.length <= max ? flat : `${flat.slice(0, max - 1).replace(/\s+\S*$/, "")}…`;
 };
-/** "Dec 8, 2026": the day only, in UTC like every time YesDoc writes. */
-export const dayOf = (iso: string) => {
+/** "Dec 8, 2026": the day only, in UTC unless a time zone is given. */
+export const dayOf = (iso: string, timeZone = "UTC") => {
   const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso.slice(0, 10) : date.toLocaleDateString("en-US", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
+  return Number.isNaN(date.getTime()) ? iso.slice(0, 10) : date.toLocaleDateString("en-US", { timeZone, day: "numeric", month: "short", year: "numeric" });
 };
 
 /** A step of the schedule in a few words: "Deposit, $1,455.00, due Dec 15, 2026". */
@@ -201,7 +203,7 @@ export function completedLetter(input: CompletedInput): Letter {
         "YesDoc hasn’t sent it to the original sender. To send it back, attach the PDF to your reply.",
       ],
       card: {
-        kicker: `Signed${last ? ` ${dayOf(last)}` : ""}`,
+        kicker: `Signed${last ? ` ${dayOf(last, input.timeZone)}` : ""}`,
         title: title === "Document to sign" ? "Your signed PDF" : title,
         signed: `Signed by ${inList(names)}`,
       },
@@ -223,7 +225,7 @@ export function completedLetter(input: CompletedInput): Letter {
       preview: `${inList(names)} signed · PDF attached`,
       lead: ["Your signed PDF is attached."],
       card: {
-        kicker: last ? `Signed ${dayOf(last)}` : "Signed",
+        kicker: last ? `Signed ${dayOf(last, input.timeZone)}` : "Signed",
         title,
         ...(side === "sender" ? {} : { from: business }),
         signed: `Signed by ${inList(names)}`,
@@ -292,7 +294,7 @@ export function completedLetter(input: CompletedInput): Letter {
     preview: side === "sender" ? `${clip(order, 85)} · Sealed PDF attached` : side === "copy" ? "Signed PDF attached for your records. No action needed." : `${inList(names)} signed. Your signed PDF is attached.`,
     lead,
     card: {
-      kicker: `${side === "sender" ? "Fully signed" : "Signed"}${last ? ` ${dayOf(last)}` : ""}`,
+      kicker: `${side === "sender" ? "Fully signed" : "Signed"}${last ? ` ${dayOf(last, input.timeZone)}` : ""}`,
       title: order,
       ...(side === "sender" ? {} : { from: business }),
       ...(frozen.totalCents || frozen.parts.some(p => p.kind === "lines") ? { total: amountWithCurrency(frozen.totalCents, frozen.currency) } : {}),

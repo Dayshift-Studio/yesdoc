@@ -633,6 +633,12 @@ body.biz button.fe-page-op:disabled { opacity: .38; cursor: default; }
 .fe-place.placed.date .fe-place-text { font-size: clamp(5px, 13.5cqw, 12px); text-overflow: clip; }
 .fe-place.placed.initials { justify-content: center; align-items: center; padding: 0 2px; min-width: 22px; }
 .fe-place.fill { --ink: #161a24; color: #161a24; background: rgba(255, 255, 255, .92); border: 1px solid rgba(22, 26, 36, .45); cursor: grab; overflow: visible; align-items: center; font: 500 11.5px/1.2 var(--sans); }
+/* Typed text as the PDF prints it: the same type, size and line breaks. */
+.fe-place.fill.text { container-type: inline-size; padding: 0; }
+.fe-place.fill.text .fe-place-text { padding: 0 2px; }
+.fe-place.fill.text .fe-place-text.printed { font: 400 calc(var(--size) * 1cqw)/1.25 Helvetica, Arial, sans-serif; white-space: pre; overflow: visible; text-overflow: clip; }
+.fe-place.fill.too-long { border-color: #a3261c; }
+.fe-place.fill.too-long .fe-place-text { white-space: normal; overflow: visible; background: rgba(255, 255, 255, .92); }
 .fe-place.fill.check { justify-content: center; padding: 0; font: 700 13px/1 var(--sans); min-width: 16px; }
 .fe-place.fill.empty .fe-place-text { color: var(--soft); font-style: italic; }
 body.biz .fe-fill-input { width: 100%; height: 100%; min-height: 0; border: 0; padding: 0 2px; margin: 0; background: #fff; color: #161a24; font: 500 11.5px/1.2 var(--sans); outline: none; box-shadow: none; }

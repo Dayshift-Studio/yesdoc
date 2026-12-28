@@ -5,7 +5,9 @@
 
 import { randomBytes } from "node:crypto";
 
-import { canonical, draftToDoc, rateSays, type Doc, type DocInput, type Draft, type DraftInput, type Item } from "@yesdoc/core";
+import { canonical, draftToDoc, money, rateSays, type Doc, type DocInput, type Draft, type DraftInput, type Item } from "@yesdoc/core";
+
+import { unitWord } from "@yesdoc/schema";
 
 import { html, type Html } from "./html.ts";
 
@@ -53,6 +55,7 @@ export function readDraft(fields: Fields): DraftInput {
   const get = (name: string) => (fields[name] ?? "").trim();
   const optional = (name: string) => get(name) || undefined;
 
+  const currency = (get("currency") || "CAD").toUpperCase();
   const items: Item[] = [];
   for (let k = 0; k < rowCount(fields); k++) {
     const text = get(`i${k}_text`);
@@ -60,14 +63,21 @@ export function readDraft(fields: Fields): DraftInput {
     const label = `Line "${text.slice(0, 40)}"`;
     const kind = get(`i${k}_kind`) || "fixed";
     if (kind !== "fixed" && kind !== "optional" && kind !== "choice") throw new FormError(`${label}: pick a kind`);
+    const asked = get(`i${k}_qty`) || "1";
+    const part = /^\d{0,6}\.\d{1,2}$/.test(asked) && Number(asked) % 1 !== 0 && !get(`i${k}_min`) && !get(`i${k}_max`);
     const item: Item = {
       id: get(`i${k}_id`) || `l${randomBytes(4).toString("hex")}`,
       text,
-      qty: whole(get(`i${k}_qty`) || "1", `${label}: quantity`),
+      qty: part ? 1 : whole(asked.replace(/\.0+$/, ""), `${label}: quantity`),
       unitCents: cents(get(`i${k}_price`) || "0", `${label}: price`),
     };
     const unit = get(`i${k}_unit`);
-    if (unit) item.unit = unit;
+    if (part) {
+      // Quantities are whole numbers. 2.5 hours at $60.00 is one line of $150.00 that says how it was worked out.
+      const count = Number(asked);
+      item.text = `${text} (${count}${unit ? ` ${unitWord(2, unit)}` : ""} at ${money(item.unitCents, currency)} each)`;
+      item.unitCents = Math.round((item.unitCents * Math.round(count * 100)) / 100);
+    } else if (unit) item.unit = unit;
     if (kind !== "fixed") {
       item.kind = kind;
       item.on = fields[`i${k}_on`] === "1";
@@ -113,7 +123,7 @@ export function readDraft(fields: Fields): DraftInput {
     items,
     taxBps: Number(tax[1]) * 100 + Number((tax[2] ?? "").padEnd(4, "0").slice(0, 2)),
     ...(Number((tax[2] ?? "").slice(2).padEnd(2, "0")) ? { taxBpsHundredths: Number(tax[2]!.slice(2).padEnd(2, "0")) } : {}),
-    currency: (get("currency") || "CAD").toUpperCase(),
+    currency,
     signers: [{ id: "s1", name: get("signer_name") || get("to_name"), email: get("signer_email") }],
   };
   const intro = optional("intro");
@@ -231,7 +241,7 @@ export function lineRow(fields: Fields, k: number, layout: "proposal" | "quote" 
     <legend>Line ${k + 1}</legend>
     <input type="hidden" name="i${k}_id" value="${fields[`i${k}_id`] ?? ""}">
     <label class="field grow"><span>${quote ? "Description" : "What"}</span><input name="i${k}_text" value="${fields[`i${k}_text`] ?? ""}" placeholder="${quote && !k ? "e.g. Replace 80 ft of cedar fence" : ""}"></label>
-    <label class="field num"><span>Quantity</span><input name="i${k}_qty" inputmode="numeric" value="${fields[`i${k}_qty`] ?? ""}" placeholder="1"></label>
+    <label class="field num"><span>Quantity</span><input name="i${k}_qty" inputmode="decimal" value="${fields[`i${k}_qty`] ?? ""}" placeholder="1"></label>
     <label class="field unit"><span>Unit</span><input name="i${k}_unit" value="${fields[`i${k}_unit`] ?? ""}" placeholder="${quote ? "e.g. ft" : "hours"}"></label>
     <label class="field num"><span>Price each</span><input name="i${k}_price" inputmode="decimal" value="${fields[`i${k}_price`] ?? ""}" placeholder="0.00"></label>
     ${quote ? html`<details class="quote-choices"${kind !== "fixed" || hasRange ? html` open` : ""}>

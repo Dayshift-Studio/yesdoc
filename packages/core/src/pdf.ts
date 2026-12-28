@@ -8,7 +8,7 @@ import { LineCapStyle, PDFDocument, type ColorTypes, type PDFFont, type PDFPage,
 import { sameSignerName } from "./codes.ts";
 import { amountWithCurrency, money } from "./model.ts";
 import type { FrozenDoc } from "./parts.ts";
-import { rateSays, refundSays, unitWord, type Party } from "@yesdoc/schema";
+import { dayIn, rateSays, refundSays, unitWord, type Party } from "@yesdoc/schema";
 import { textOn, toHex, type PdfLook } from "./brand.ts";
 import { INSTRUMENT, INSTRUMENT_SEMIBOLD, NEWSREADER_TEXT, NEWSREADER_TITLE } from "./pdf-fonts.ts";
 
@@ -617,6 +617,8 @@ export type SignatureMark = {
 export type PlainReadFact = { sha256: string; notes: number; model: string };
 
 export type SignatureFacts = {
+  /** Where the agreement's days are counted. Signing times are shown there, beside the exact time in UTC. */
+  timeZone?: string;
   /** Set when both sides were shown YesDoc's plain read of this version. */
   plainRead?: PlainReadFact;
   title: string;
@@ -688,7 +690,7 @@ export async function addSignaturePage(shown: Uint8Array, facts: SignatureFacts)
     else pen.page.drawText(safe(pen.regular, "Signed in ink on the pages before"), { x: box.x + 10, y: top - box.h / 2 - 4, size: 10, font: pen.regular, color: SOFT });
     pen.y = top - box.h - 14;
     fact(one.mark ? "Confirmed by" : "How it was signed", one.proof);
-    fact("Signed at", one.signedAt);
+    fact("Signed at", signedWhen(one.signedAt, facts.timeZone));
     if (one.fields?.length) {
       text(pen, "Filled in on the form", { size: 8, bold: true, color: SOFT });
       for (const entry of one.fields) {
@@ -720,6 +722,8 @@ export async function addSignaturePage(shown: Uint8Array, facts: SignatureFacts)
 /** What an invoice or a receipt says. Neither is signed by anyone: the
  * business issues it, and the install seals it. */
 export type StatementFacts = {
+  /** Where the agreement's days are counted. */
+  timeZone?: string;
   kind: "invoice" | "receipt";
   /** The invoice's number within the document. */
   i: number;
@@ -760,6 +764,15 @@ export type StatementFacts = {
   verifyUrl?: string;
 };
 
+/** "December 27, 2026 at 8:14 PM MST (2026-12-28T03:14:00.000Z)": the time where it was signed, then the exact one. */
+function signedWhen(iso: string, timeZone?: string): string {
+  if (!timeZone || timeZone === "UTC") return iso;
+  const at = new Date(iso);
+  const day = at.toLocaleDateString("en-US", { timeZone, dateStyle: "long" });
+  const time = at.toLocaleTimeString("en-US", { timeZone, hour: "numeric", minute: "2-digit", timeZoneName: "short" }).replace(/\u202f/g, " ");
+  return `${day} at ${time} (${iso})`;
+}
+
 /** One page: an invoice under a signed agreement, or the receipt for a payment on one. */
 export async function drawStatement(facts: StatementFacts): Promise<PDFDocument> {
   const number = facts.number ?? facts.i;
@@ -769,7 +782,7 @@ export async function drawStatement(facts: StatementFacts): Promise<PDFDocument>
   const cash = (cents: number) => money(cents, facts.currency);
 
   text(pen, name, { size: 18, bold: true, gap: 2 });
-  text(pen, `${facts.title}, version ${facts.version.n}, signed ${facts.version.signedAt.slice(0, 10)}`, { color: SOFT, gap: 10 });
+  text(pen, `${facts.title}, version ${facts.version.n}, signed ${dayIn(new Date(facts.version.signedAt), facts.timeZone ?? "UTC")}`, { color: SOFT, gap: 10 });
 
   const party = (label: string, who: Party) => {
     text(pen, label, { size: 8, bold: true, color: SOFT });

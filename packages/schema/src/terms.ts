@@ -13,6 +13,15 @@ const days = (n: number) => `${n} ${n === 1 ? "day" : "days"}`;
 const months = (n: number) => (n % 12 === 0 ? `${n / 12} ${n === 12 ? "year" : "years"}` : `${n} ${n === 1 ? "month" : "months"}`);
 const isDate = (value: unknown): value is string => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
 
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/** "January 5, 2027", from 2027-01-05. */
+export function longDate(date: string): string {
+  if (!isDate(date)) return date;
+  const [y, m, d] = date.split("-").map(Number) as [number, number, number];
+  return MONTHS[m - 1] ? `${MONTHS[m - 1]} ${d}, ${y}` : date;
+}
+
 /** A date `n` months after `date`, kept to the last day of a shorter month. */
 export function addMonths(date: string, n: number): string {
   const [y, m, d] = date.split("-").map(Number) as [number, number, number];
