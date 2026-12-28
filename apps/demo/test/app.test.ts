@@ -21,7 +21,7 @@ import { verifyPdf } from "@yesdoc/verify";
 
 import { BINARY, CODES_PER_HOUR, createApp, readAssets, OPEN_SENDS_PER_SENDER_PER_HOUR, STATIC, type AppOptions } from "../src/app.ts";
 import { copyAction } from "../src/copy-delivery.ts";
-import { SCHEMA_ID, skillMd } from "../src/agents.ts";
+import { pluginSkillMd, SCHEMA_ID, skillMd } from "../src/agents.ts";
 import { createOAuth, memoryOAuth } from "../src/oauth.ts";
 import { memoryAccounts } from "../src/accounts.ts";
 import { examples } from "../src/examples.ts";
@@ -1591,8 +1591,14 @@ test("the examples all pass the checker, can be sent as they are, and the skill 
   assert.match(skill, /^---\nname: yesdoc\ndescription: .{80,1024}\n---\n/);
   assert.ok(skill.includes(`${base}/examples.json`) && skill.includes(`POST ${base}/api/send`));
   assert.equal(readFileSync(new URL("../../../skills/yesdoc/SKILL.md", import.meta.url), "utf8"), skillMd({ publicUrl: "https://yesdoc.app", connectorUrl: "https://yesdoc.dev", openSend: true, connector: true, mcpSigning: "page" }));
-  // The plugin listed in Anthropic's directory carries the same skill, and points at the same connector.
-  assert.equal(readFileSync(new URL("../../../plugins/yesdoc/skills/yesdoc/SKILL.md", import.meta.url), "utf8"), readFileSync(new URL("../../../skills/yesdoc/SKILL.md", import.meta.url), "utf8"));
+  // The plugin listed in Anthropic's directory carries its own connector-only skill: no fetched
+  // instructions, no HTTP API, no uploads elsewhere, only tools its connector really has.
+  const pluginSkill = readFileSync(new URL("../../../plugins/yesdoc/skills/yesdoc/SKILL.md", import.meta.url), "utf8");
+  assert.equal(pluginSkill, pluginSkillMd({ publicUrl: "https://yesdoc.app" }));
+  assert.match(pluginSkill, /^---\nname: yesdoc\ndescription: .{80,1024}\n---\n/);
+  assert.doesNotMatch(pluginSkill, /POST |GET |curl|npx|agents\.md|examples\.json|skill\.md|llms\.txt|uploadUrl|\/mcp|yesdoc\.dev/);
+  const listed = new Set(["start_draft", "edit_draft", "read_draft", "preview_draft", "add_from_words", "send_document", "show_on_screen", "upload_form", "set_places", "get_schema", "validate_document", "check_document", "propose_document", "propose_revision", "show_proposal", "list_templates", "save_template", "edit_template", "remove_template", "list_usuals", "list_documents", "coming_up", "answer_ask", "send_reminder", "set_reminders", "set_payment_reminders", "withdraw_document", "record_payment", "get_document", "try_answers", "set_brand", "read_agreement", "leave_notes", "write_out_change", "ask_sender"]);
+  for (const [, name] of pluginSkill.matchAll(/`([a-z]+_[a-z_]+)`/g)) assert.ok(listed.has(name!), `the plugin skill names ${name}, which the connector has`);
   assert.deepEqual(JSON.parse(readFileSync(new URL("../../../plugins/yesdoc/.mcp.json", import.meta.url), "utf8")), { mcpServers: { yesdoc: { type: "http", url: "https://yesdoc.dev/mcp" } } });
   const llms = await (await get("/llms.txt")).text();
   assert.ok(llms.includes(`${base}/examples.json`) && llms.includes(`${base}/skill.md`));
