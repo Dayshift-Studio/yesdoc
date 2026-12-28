@@ -9,7 +9,7 @@ People always sign themselves. Your AI drafts, reads, previews and asks; it neve
 ## What's in this plugin
 
 - **The YesDoc connector** (`.mcp.json`): the hosted MCP server at `https://yesdoc.dev/mcp`. It draws the agreement right in the chat where your Claude app can, so you can edit it, try the client's choices and send it without leaving the conversation.
-- **The YesDoc skill** (`skills/yesdoc/SKILL.md`): tells Claude when to reach for YesDoc and the short way through it, for senders and for people who received an agreement.
+- **The YesDoc skill** (`skills/yesdoc/SKILL.md`): tells Claude when to reach for YesDoc and which connector tools to use, for senders and for people who received an agreement.
 
 ## Install
 
@@ -30,9 +30,9 @@ Connect with the email you use for YesDoc. If prompted, enter the code on the Ye
 
 ## What it runs and sends
 
-The plugin runs no local code and installs no packages. It holds one skill file and the address of the YesDoc connector.
+The plugin runs no local code and installs nothing. It holds one skill file and the address of the YesDoc connector. The skill works only through that connector's tools: it never has Claude fetch instructions from a website, call another API or upload files anywhere else.
 
-When you use the connector, the content of the agreements you draft, read or send goes to YesDoc's servers (yesdoc.dev and yesdoc.app), along with any file you ask it to prepare for signing. Signers' names and emails go to YesDoc so it can deliver the link and the signed copy. Sign-in uses OAuth with your YesDoc account. YesDoc does not read your chat history, memory or other files.
+When you use the connector, the agreements you draft, read or send go to YesDoc at yesdoc.dev, along with any file you ask it to prepare for signing. Signers' names and emails go to YesDoc so it can deliver the link and the signed copy. The links people open to read and sign are on yesdoc.app, the same service. Sign-in uses OAuth with your YesDoc account. YesDoc does not read your chat history, memory or other files.
 
 - Privacy policy: https://yesdoc.app/privacy
 - Terms: https://yesdoc.app/terms
