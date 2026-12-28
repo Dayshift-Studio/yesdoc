@@ -1,6 +1,8 @@
-import { taxOn } from "@yesdoc/schema";
+import { money, taxOn } from "@yesdoc/schema";
 
 import { fingerprint } from "./canonical.ts";
+
+export { money };
 
 /** A line on the document. Money is in cents.
  *  - "fixed": always on.
@@ -195,12 +197,6 @@ export function freeze(draft: Draft, picks: Picks, n: number): { frozen: Frozen;
   return { frozen, fingerprint: fingerprint(frozen) };
 }
 
-export function money(cents: number, currency = "CAD") {
-  const sign = cents < 0 ? "-" : "";
-  const abs = Math.abs(cents);
-  const whole = Math.floor(abs / 100).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return `${sign}$${whole}.${String(abs % 100).padStart(2, "0")}${currency === "CAD" || currency === "USD" ? "" : ` ${currency}`}`;
-}
 
 /** A standalone amount must distinguish Canadian and US dollars. */
 export function amountWithCurrency(cents: number, currency: string): string {

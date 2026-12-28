@@ -100,7 +100,11 @@ test("wording, quantities and who signs", () => {
 test("money is written from whole cents", () => {
   assert.equal(money(123456), "$1,234.56");
   assert.equal(money(-500, "USD"), "-$5.00");
-  assert.equal(money(100, "EUR"), "$1.00 EUR");
+  assert.equal(money(125050, "EUR"), "€1,250.50");
+  assert.equal(money(-100, "GBP"), "-£1.00");
+  assert.equal(money(100, "AUD"), "$1.00 AUD");
+  assert.equal(money(500000, "JPY"), "5,000 JPY");
+  assert.equal(money(500050, "CHF"), "5,000.50 CHF");
 });
 
 test("the order keys were written in is not a change", () => {
@@ -129,8 +133,8 @@ test("changes to a schedule are told step by step", () => {
   pay.steps.push({ id: "walk", text: "Walk-through", due: { date: "2027-01-10" } });
   assert.deepEqual(changes(before, first).map((c) => c.say), ['New schedule: "the schedule".']);
   assert.deepEqual(changes(first, second).map((c) => c.say), [
-    'A step in the schedule is now: "Deposit", 20% of the total, on signing. It was: "Deposit", 30% of the total, on signing.',
-    'New step in the schedule: "Walk-through", on 2027-01-10.',
+    '"Deposit" is now 20% of the total, was 30% of the total.',
+    'New step in the schedule: "Walk-through", on January 10, 2027.',
   ]);
 });
 

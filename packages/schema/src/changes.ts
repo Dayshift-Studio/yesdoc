@@ -2,8 +2,8 @@
 // revision is a list of changed parts, not a new file to compare by eye.
 
 import type { Doc, Item, Part } from "./types.ts";
-import { stepSays } from "./schedule.ts";
-import { ladderSays, termSays } from "./terms.ts";
+import { stepParts, stepSays } from "./schedule.ts";
+import { ladderSays, longDate, termSays } from "./terms.ts";
 import { rateSays } from "./tax.ts";
 import { whenSays } from "./when.ts";
 import { zoneSays } from "./zones.ts";
@@ -14,12 +14,22 @@ const capital = (text: string) => text.replace(/^"?(.)/, (m) => m.toUpperCase())
  * of a top-level key such as "title". `say` is a sentence for the reader. */
 export type Change = { at: string; change: "added" | "removed" | "changed"; say: string };
 
-/** "$1,250.50", from whole cents. */
+/** Currencies written with a dollar sign. Their code follows the amount, except for CAD and USD. */
+const DOLLARS = new Set(["AUD", "BBD", "BMD", "BSD", "BZD", "CAD", "FJD", "GYD", "HKD", "JMD", "KYD", "LRD", "NAD", "NZD", "SBD", "SGD", "SRD", "TTD", "TWD", "USD", "XCD"]);
+/** Currencies whose own sign says which one it is. */
+const SIGNS: Record<string, string> = { EUR: "€", GBP: "£" };
+/** Currencies with no smaller unit in use: whole amounts are written without decimals. */
+const WHOLE = new Set(["CLP", "ISK", "JPY", "KRW", "PYG", "UGX", "VND", "XAF", "XOF", "XPF"]);
+
+/** "$1,250.50", from hundredths. Every currency gets its own sign or its code, never another's: "€1,250.50", "$1,250.50 AUD", "1,250.50 CHF". */
 export function money(cents: number, currency = "CAD"): string {
-  const sign = cents < 0 ? "-" : "";
+  const minus = cents < 0 ? "-" : "";
   const abs = Math.abs(cents);
   const whole = Math.floor(abs / 100).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return `${sign}$${whole}.${String(abs % 100).padStart(2, "0")}${currency === "CAD" || currency === "USD" ? "" : ` ${currency}`}`;
+  const amount = WHOLE.has(currency) && abs % 100 === 0 ? whole : `${whole}.${String(abs % 100).padStart(2, "0")}`;
+  const own = SIGNS[currency];
+  if (own) return `${minus}${own}${amount}`;
+  return `${minus}${DOLLARS.has(currency) ? "$" : ""}${amount}${currency === "CAD" || currency === "USD" ? "" : ` ${currency}`}`;
 }
 
 const short = (text: string, max = 80) => {
@@ -132,7 +142,14 @@ function partChanges(before: Part, after: Part, out: Change[], doc: Doc) {
       for (const step of after.steps) {
         const prior = old.get(step.id);
         if (!prior) say(`New step in the schedule: ${stepSays(step, doc.currency)}.`);
-        else if (!same(prior, step)) say(`A step in the schedule is now: ${stepSays(step, doc.currency)}. It was: ${stepSays(prior, doc.currency)}.`);
+        else if (!same(prior, step)) {
+          // Say only what moved, so a new amount doesn't read as a new date too.
+          const [then, next] = [stepParts(prior, doc.currency), stepParts(step, doc.currency)];
+          const name = q(step.text);
+          if (prior.text !== step.text) say(`${q(prior.text)} in the schedule now reads ${name}.`);
+          if (then.pay !== next.pay) say(next.pay ? `${name} is now ${next.pay}${then.pay ? `, was ${then.pay}` : ""}.` : `${name} no longer has a payment.`);
+          if (then.due !== next.due) say(next.due ? `${name} is now due ${next.due}${then.due ? `, was ${then.due}` : ""}.` : `${name} no longer has a date.`);
+        }
       }
       for (const step of was.steps) if (!now.has(step.id)) say(`Removed from the schedule: ${q(step.text)}.`);
       break;
@@ -172,7 +189,7 @@ export function changes(before: Doc, after: Doc): Change[] {
   const out: Change[] = [];
   const top = (at: string, text: string) => out.push({ at, change: "changed", say: text });
   if (before.title !== after.title) top("title", `The title is now ${q(after.title)}, was ${q(before.title)}.`);
-  if (before.date !== after.date) top("date", `The date is now ${after.date}, was ${before.date}.`);
+  if (before.date !== after.date) top("date", `The date is now ${longDate(after.date)}, was ${longDate(before.date)}.`);
   if (!same(before.from, after.from)) top("from", `The details of ${after.from.name} changed.`);
   if (!same(before.to, after.to)) top("to", before.to.name !== after.to.name ? `It is now for ${after.to.name}, was for ${before.to.name}.` : `The details of ${after.to.name} changed.`);
   if (before.currency !== after.currency) top("currency", `Prices are now in ${after.currency}, were in ${before.currency}.`);

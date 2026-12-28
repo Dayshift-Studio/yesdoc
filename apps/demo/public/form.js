@@ -239,11 +239,20 @@ if (holder) {
       });
     }
 
+    /** Top to bottom, then left to right, as the pages are shown. The list of fields beside the PDF follows. */
+    const inOrder = () => {
+      allPlaces.sort((a, b) => a.page - b.page || b.y + b.h - (a.y + a.h) || a.x - b.x);
+      for (const { key } of allPlaces) {
+        const row = key && document.querySelector(`[data-jump-spot="${CSS.escape(key)}"]`)?.closest(".signer-field-row");
+        row?.parentElement.append(row);
+      }
+    };
     const width = Math.max(holder.clientWidth - 24, 280);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const interactiveSigner = holder.dataset.activeSigner || "";
     const dateSigner = interactiveSigner || (signerIds.size === 1 ? allPlaces[0].signer : "");
     const today = dateHere(holder.dataset.timeZone);
+    let turned = false;
     // Keep inputs and page geometry alive, but only allocate pixel buffers
     // for the pages in and near the PDF viewport. A 60-page upload can
     // otherwise require hundreds of MB on a phone.
@@ -266,6 +275,8 @@ if (holder) {
         const [x1, y1, x2, y2] = base.convertToViewportRectangle([left + p.x, bottom + p.y, left + p.x + p.w, bottom + p.y + p.h]);
         Object.assign(p, { x: Math.min(x1, x2), y: base.height - Math.max(y1, y2), w: Math.abs(x2 - x1), h: Math.abs(y2 - y1) });
       }
+      // They came in the order of the unturned page. "Next field" follows the page as it is read.
+      if (page.rotate) turned = true;
       // Words read upright, except along a long, narrow place (runsAlong, where they are printed).
       const wayOf = (p) => page.rotate % 180 === 0 || p.h <= p.w * (p.kind === "text" ? 3 : 1.5) ? "" : page.rotate === 90 ? "vertical-rl" : "sideways-lr";
       const wrap = document.createElement("figure");
@@ -383,5 +394,6 @@ if (holder) {
         }
       }
     }
+    if (turned) inOrder();
   })().catch(() => say("Preview unavailable. Open the PDF below to review the form."));
 }

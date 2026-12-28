@@ -1895,6 +1895,43 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     return node;
   }
 
+  // The PDF is printed in Helvetica from 10.5 points down to 7.5, on as many
+  // lines as the box holds. Draw typed text the same way, so what is seen here
+  // is what prints, and never a line cut off with dots.
+  const ruler = document.createElement("canvas").getContext("2d");
+  ruler.font = "100px Helvetica, Arial, sans-serif";
+  function layoutText(text, box) {
+    const width = (words) => [...words].reduce((sum, char) => sum + ruler.measureText(char).width / 100, 0);
+    sizes: for (let size = 10.5; size >= 7.5; size -= 0.5) {
+      const room = (box.w - 4) / size;
+      const lines = [];
+      for (const paragraph of text.split("\n")) {
+        let line = "";
+        for (const word of paragraph.split(" ")) {
+          if (width(word) > room) continue sizes;
+          const longer = line ? `${line} ${word}` : word;
+          if (line && width(longer) > room) {
+            lines.push(line);
+            line = word;
+          } else line = longer;
+        }
+        lines.push(line);
+      }
+      if (lines.length * size * 1.25 <= box.h) return { size, lines };
+    }
+    return undefined;
+  }
+  /** Makes room for typed text: wider first, up to the edge of the page, then deeper. */
+  function growToFit(fill, pg) {
+    if (fill.kind !== "text" || !fill.text.trim()) return;
+    const text = fill.text.trim();
+    while (!layoutText(text, fill) && fill.x + fill.w < pg.width - 12) fill.w = Math.min(Math.round(pg.width - 12 - fill.x), fill.w + 10);
+    while (!layoutText(text, fill) && fill.y > 12 && fill.h < 200) {
+      fill.y -= 1;
+      fill.h += 1;
+    }
+  }
+
   function attachBoxInteractions({ node, box, sheetObj, rm, type, idx, minW = 18, minH = 12, onSimpleClick }) {
     const handle = el("span", "fe-place-resize");
     handle.title = "Drag to resize";
@@ -2074,7 +2111,9 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
           refreshToolbarAndStatus();
         });
         const commit = () => {
+          if (state.editingFillIdx !== idx) return;
           state.editingFillIdx = -1;
+          growToFit(f, s.pg);
           refresh();
         };
         input.addEventListener("keydown", (e) => {
@@ -2090,7 +2129,17 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
           input.select();
         });
       } else {
-        node.append(el("span", "fe-place-text", f.text.trim() || (state.preview ? "" : "Type text…")));
+        const words = el("span", "fe-place-text", f.text.trim() || (state.preview ? "" : "Type text…"));
+        const laid = f.text.trim() && layoutText(f.text.trim(), f);
+        if (laid) {
+          words.classList.add("printed");
+          words.textContent = laid.lines.join("\n");
+          words.style.setProperty("--size", String((laid.size / f.w) * 100));
+        } else if (f.text.trim()) {
+          node.classList.add("too-long");
+          node.title = "This text doesn’t fit. Make the box larger or shorten the words.";
+        }
+        node.append(words);
         node.addEventListener("dblclick", (e) => {
           if (state.preview) return;
           e.stopPropagation();

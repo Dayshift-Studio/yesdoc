@@ -14,6 +14,10 @@ const ID = /^[A-Za-z0-9._-]{1,64}$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const CURRENCY = /^[A-Z]{3}$/;
+/** The currencies this runtime knows. One that can't list them lets any three letters pass. */
+const CURRENCIES = new Set(typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("currency") : []);
+/** What a document's lines can add up to, in cents, so every total and tax stays exact. */
+const MOST_CENTS = 900_000_000_000;
 const MAX_TEXT = 20000;
 const MAX_LINE = 500;
 
@@ -346,6 +350,8 @@ export function check(value: unknown): Problem[] {
     w.say("timeZone", `"timeZone" must name the time zone the business works in, such as "America/Edmonton" or "Europe/London".`);
   if (w.has(doc, "currency") && (typeof doc.currency !== "string" || !CURRENCY.test(doc.currency)))
     w.say("currency", `"currency" must be three capital letters, such as CAD or USD.`);
+  else if (typeof doc.currency === "string" && CURRENCIES.size && !CURRENCIES.has(doc.currency))
+    w.say("currency", `"${doc.currency}" isn't a currency. Use a three-letter code such as CAD, USD, EUR or GBP.`);
   if (w.has(doc, "tax")) {
     const t = w.rec(doc.tax, "tax", `"tax"`, ["bps"], ["bpsHundredths", "label", "number"]);
     if (t) {
@@ -493,6 +499,8 @@ function across(w: Walk, parts: unknown[]) {
     else ids.set(id, at);
   };
   const groupOn = new Map<string, string>();
+  const groupNames = new Map<string, string>();
+  let most = 0;
   // What a "when" may point at: lines and questions above it.
   const linesAbove = new Set<string>();
   const questionsAbove = new Map<string, Set<string>>();
@@ -533,6 +541,18 @@ function across(w: Walk, parts: unknown[]) {
       const at = `parts[${i}].items[${j}]`;
       claim(it.id, at);
       if (typeof it.id === "string") linesAbove.add(it.id);
+      const qty = isRec(it.qtyRange) && isInt(it.qtyRange.max) ? it.qtyRange.max : it.qty;
+      if (isInt(qty) && isInt(it.unitCents) && most <= MOST_CENTS) {
+        most += Math.abs(qty * it.unitCents);
+        if (most > MOST_CENTS) w.say(at, `The lines come to more than an agreement can hold. Check the quantity and the price of this one.`);
+      }
+      // "Package" and "package " would quietly become two questions, each with one answer.
+      if (it.kind === "choice" && typeof it.group === "string") {
+        const plain = it.group.trim().replace(/\s+/g, " ").toLowerCase();
+        const named = groupNames.get(plain);
+        if (named === undefined) groupNames.set(plain, it.group);
+        else if (named !== it.group) w.say(`${at}.group`, `The groups "${named}" and "${it.group}" differ only in capitals or spaces, so the client would have to pick from each. Give both the same name.`);
+      }
       if (it.kind === "choice" && typeof it.group === "string" && it.on === true) {
         const first = groupOn.get(it.group);
         if (first) w.say(`${at}.on`, `The group "${it.group}" already starts with ${first} picked. Only one line of a group can have "on": true.`);

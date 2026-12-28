@@ -179,12 +179,14 @@ if (box && form) {
       else said("theirs", answer.reply);
       if (typeof answer.title === "string" && answer.title) {
         box.querySelector("#title").textContent = answer.title;
-        document.title = `${answer.title} (draft) · yesdoc`;
+        document.title = `${answer.title} (draft) · YesDoc`;
       }
       const state = box.querySelector("#state");
       const propose = box.querySelector("#propose");
       if (state && typeof answer.ready === "boolean") {
-        state.textContent = answer.ready ? "Ready to review" : `${answer.left} ${answer.left === 1 ? "thing" : "things"} to settle`;
+        state.querySelector("summary").textContent = answer.ready ? "Ready to review" : `${answer.left} ${answer.left === 1 ? "thing" : "things"} to settle`;
+        state.querySelector("ul").replaceChildren(...(answer.settle ?? []).map((words) => Object.assign(document.createElement("li"), { textContent: words })));
+        if (answer.ready) state.open = false;
         state.classList.toggle("ready", answer.ready);
         if (propose) propose.disabled = !answer.ready;
       }

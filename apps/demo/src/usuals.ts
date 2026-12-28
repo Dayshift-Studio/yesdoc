@@ -380,7 +380,9 @@ function nameOf(titles: string[], formName?: string): string {
     const split = real.map((title) => title.split(/\s+/));
     let n = 0;
     while (split.every((words) => words[n] && words[n]!.toLowerCase().replace(/\W+$/, "") === split[0]![n]!.toLowerCase().replace(/\W+$/, ""))) n += 1;
-    if (n) return split[split.length - 1]!.slice(0, n).join(" ").replace(/[\s,;:–—-]+$/, "");
+    // What the titles share has to read as a name. "TEST ONLY 1" and "TEST ONLY 2" share words, "RT 12" and "RT 14" share initials: neither says what the job is.
+    const shared = split[split.length - 1]!.slice(0, n).join(" ").replace(/[\s,;:–—-]+$/, "");
+    if (/\p{L}*\p{Ll}{2}\p{L}*/u.test(shared) && /\p{L}{4}/u.test(shared)) return shared;
   }
   const tally = new Map<string, { n: number; last: string }>();
   for (const title of real) {

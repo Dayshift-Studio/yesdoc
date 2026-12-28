@@ -167,8 +167,8 @@ test("PDF guide on a phone reaches the last page immediately, keeps fields and n
   }), "a rotated scan reads upright, with its field turned along with it");
   assert.ok(await page.locator('#sign-form [data-pdf-field][type="checkbox"]').isChecked());
   assert.ok(await pages.evaluate((el: HTMLElement) => Array.from(el.querySelectorAll("canvas")).filter(c => c.width).length < 10));
+  // The page is turned, so its last field to read is the last one listed, and signing comes next.
   await page.locator(".field-locate").last().click();
-  await next.click();
   await next.click();
   const agree = page.locator('#sign-form [name="agree"]');
   assert.ok(await agree.evaluate((el: HTMLInputElement) => document.activeElement === el && !el.checked));

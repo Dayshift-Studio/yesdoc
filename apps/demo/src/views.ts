@@ -931,9 +931,11 @@ function ago(iso: string, now = new Date()): Html {
 }
 
 /** Where an agreement stands, as a dot and a word. */
-const pill = (status: DocState["status"], change = false, expired = false) =>
+const pill = (status: DocState["status"], change = false, expired = false, asked = false) =>
   expired && status !== "signed" && status !== "withdrawn"
     ? html`<span class="pill expired">Expired</span>`
+    : asked && status !== "withdrawn"
+      ? html`<span class="pill focus">Review request</span>`
     : change
       ? html`<span class="pill change">Change order out</span>`
       : html`<span class="pill ${status}">${{ open: "Out for signing", frozen: "Signing now", signed: "Signed", withdrawn: "Withdrawn" }[status]}</span>`;
@@ -1098,11 +1100,14 @@ export function account(o: AccountView): Html {
 
 /** A document as its sender wrote it, to read before sending: what the
  * client will see and what they will be asked. */
-function preview(doc: Doc, shown: ShownDoc, lead: Html = html``): Html {
+function preview(doc: Doc, shown: ShownDoc, lead: Html = html``, withdrawn = false): Html {
+  // With nothing marked, the first of a group is where the client starts.
+  const lines = doc.parts.flatMap((part) => (part.kind === "lines" ? part.items : []));
+  const starts = (item: (typeof lines)[number]) => (lines.find((one) => one.group === item.group && one.on) ?? lines.find((one) => one.group === item.group)) === item;
   const cash = (amount: number) => money(amount, doc.currency);
   const asked = (text: string) => html`<p class="asked"><span class="badge">The client answers</span> ${text}</p>`;
   return html`<article class="paper preview">
-    ${docHeader(doc, `for ${inList(doc.signers.map((signer) => signer.name))} to sign`, doc.expiresAt)}
+    ${withdrawn ? docHeader(doc, "withdrawn") : docHeader(doc, `for ${inList(doc.signers.map((signer) => signer.name))} to sign`, doc.expiresAt)}
     ${lead}
     ${doc.parts.map((part) => html`${onlyIf(part, doc)}${previewPart(part)}`)}
     ${
@@ -1134,7 +1139,7 @@ function preview(doc: Doc, shown: ShownDoc, lead: Html = html``): Html {
                     <span class="detail">
                       ${item.qty === 1 && !item.unit ? "" : html`<span>${item.qty}${item.unit ? ` ${unitWord(item.qty, item.unit)}` : ""} at ${cash(item.unitCents)}</span>`}
                       ${item.kind === "optional" ? html`<span class="badge">Optional, starts ${item.on ? "on" : "off"}</span>` : ""}
-                      ${item.kind === "choice" ? html`<span class="badge">One of ${item.group}${item.on ? ", picked to start" : ""}</span>` : ""}
+                      ${item.kind === "choice" ? html`<span class="badge">One of ${item.group}${starts(item) ? ", picked to start" : ""}</span>` : ""}
                       ${item.qtyRange ? html`<span class="badge">Client sets ${item.qtyRange.min} to ${item.qtyRange.max}</span>` : ""}
                     </span>
                   </span>
@@ -1173,6 +1178,8 @@ export function proposedPage(options: {
   problems: string[];
   /** Allowed, but maybe not meant: the sender reads it before sending. */
   warnings?: string[];
+  /** The draft this came from, when it has been edited since: that is the one to send. */
+  newer?: string;
   changed?: Change[];
   moved: boolean;
   mails: boolean;
@@ -1201,14 +1208,16 @@ export function proposedPage(options: {
       ${
         waiting
           ? html`<div class="actions">
-              ${blocked ? "" : html`<form method="post" action="/business/proposed/${proposal.id}/send"><button>${proposal.sentDocId ? "Finish sending" : send}</button></form>`}
-              ${!proposal.sentDocId && !proposal.input.form ? html`<form method="post" action="/business/build"><input type="hidden" name="proposal" value="${proposal.id}"><button class="${blocked ? "" : "quiet"}">${blocked ? "Open as a draft to fix" : "Edit as a draft"}</button></form>` : ""}
+              ${options.newer ? html`<a class="button" href="/business/build/${options.newer}">Review the latest draft</a>` : ""}
+              ${blocked ? "" : html`<form method="post" action="/business/proposed/${proposal.id}/send"><button class="${options.newer ? "quiet" : ""}">${proposal.sentDocId ? "Finish sending" : options.newer ? "Send this earlier version" : send}</button></form>`}
+              ${!options.newer && !proposal.sentDocId && !proposal.input.form ? html`<form method="post" action="/business/build"><input type="hidden" name="proposal" value="${proposal.id}"><button class="${blocked ? "" : "quiet"}">${blocked ? "Open as a draft to fix" : "Edit as a draft"}</button></form>` : ""}
               ${proposal.sentDocId ? "" : html`<form method="post" action="/business/proposed/${proposal.id}/dismiss"><button class="quiet">Dismiss</button></form>`}
             </div>`
           : ""
       }
     </header>
     ${notice("error", options.error)}
+    ${waiting && options.newer ? html`<p class="notice info">You changed this draft after it was prepared here. This page still shows the earlier version.</p>` : ""}
     ${options.problems.length ? html`<div class="notice error"><strong>It can't be sent as it is:</strong><ul>${options.problems.map((problem) => html`<li>${problem}</li>`)}</ul></div>` : ""}
     ${options.moved && waiting && !proposal.sentDocId ? notice("error", "The agreement changed after this proposal was prepared. Start a new proposal from the current agreement.") : ""}
     ${proposal.status === "sent" ? html`<p class="notice ok">This was sent. <a href="/business/d/${proposal.sentDocId ?? proposal.docId}">See where it stands</a>.</p>` : ""}
@@ -1218,7 +1227,7 @@ export function proposedPage(options: {
         ${doc && view ? html`${preview(doc, view.shown)}<p class="hint">${view.todo.length ? `The client has ${view.todo.length} ${view.todo.length === 1 ? "thing" : "things"} to answer before they can sign.` : "The client can sign without answering anything."}</p>` : ""}
       </div>
       <aside class="doc-rail">
-        ${waiting && options.warnings?.length ? html`<section class="card"><h2>Check the payments</h2>${options.warnings.map((line) => html`<p>${line}</p>`)}</section>` : ""}
+        ${waiting && options.warnings?.length ? html`<section class="card"><h2>Check before sending</h2>${options.warnings.map((line) => html`<p>${line}</p>`)}</section>` : ""}
         ${
           changed
             ? html`<section class="card">
@@ -1462,7 +1471,7 @@ export function businessDoc(options: {
   return html`<header class="doc-bar">
       <p class="crumb"><a class="back" href="/business">${backArrow} Agreements</a><span class="crumb-title">${draft.title}</span></p>
       <div class="actions">
-        ${pill(state.status, Boolean(state.change), options.expired)}
+        ${pill(state.status, Boolean(state.change), options.expired, pendingDecision)}
         ${state.signed ? html`<a class="button quiet small" href="/d/${id}/signed/${state.signed.n}.pdf">Sealed PDF</a><a class="button quiet small" href="/business/d/${id}/records.zip" download>Download job records</a>` : ""}
         ${(state.status === "frozen" || withdrawn) && state.version?.signatures.length ? html`<a class="button quiet small" href="/d/${id}/v/${state.version.n}.pdf?download=1">In-progress PDF</a>` : ""}
         ${draft.form && !options.personalPdf && !withdrawn ? html`<a class="button quiet small" href="/business/upload?from=${id}">Use for a new client</a>` : ""}
@@ -1660,7 +1669,7 @@ const backArrow = html`<svg viewBox="0 0 20 20" width="16" height="16" aria-hidd
 /** The agreement itself on the business's page: as it starts, or as it was signed. */
 export function businessAgreement(
   doc: Doc,
-  o: { shown?: ShownDoc; frozen?: FrozenDoc; formHref?: string; signed?: boolean; signedIds?: string[]; due?: Obligations },
+  o: { shown?: ShownDoc; withdrawn?: boolean; frozen?: FrozenDoc; formHref?: string; signed?: boolean; signedIds?: string[]; due?: Obligations },
 ): Html {
   const form = o.frozen?.form ?? doc.form;
   const signers = o.frozen?.signers ?? doc.signers;
@@ -1669,7 +1678,7 @@ export function businessAgreement(
       ? formBlock({ form, signers, href: o.formHref, who: "business", signed: o.signed, signedIds: o.signedIds })
       : html``;
   if (o.frozen) return html`<article class="paper agreement">${docHeader(o.frozen, "")}${formHtml}${settled(o.frozen, undefined, [], o.due ? { due: o.due, from: o.frozen.from.name } : undefined)}</article>`;
-  return o.shown ? preview(doc, o.shown, formHtml) : html``;
+  return o.shown ? preview(doc, o.shown, formHtml, o.withdrawn) : html``;
 }
 
 // The signer's side.
@@ -1988,14 +1997,14 @@ const STARTERS = [
 ];
 
 /** YesDoc's own chat beside a draft: the conversation on one side, the agreement on the other. */
-export function buildPage(o: { id: string; retry?: string; title?: string; chat: { role: "person" | "assistant"; text: string }[]; on: boolean; error?: string; proposalId?: string; ready: boolean; left: number; sketch?: boolean; revises?: { docId: string; title: string; signed: boolean; requestText?: string }; usual?: { key: string; name: string; tweak?: boolean }; usuals?: UsualRow[] }): Html {
+export function buildPage(o: { id: string; retry?: string; title?: string; chat: { role: "person" | "assistant"; text: string }[]; on: boolean; error?: string; proposalId?: string; ready: boolean; left: number; settle: string[]; sketch?: boolean; revises?: { docId: string; title: string; signed: boolean; requestText?: string }; usual?: { key: string; name: string; tweak?: boolean }; usuals?: UsualRow[] }): Html {
   const what = o.revises ? (o.revises.signed ? "change order" : "revision") : "agreement";
   const said = o.chat.map((one) => html`<li class="msg ${one.role === "person" ? "mine" : "theirs"}"><p>${one.text}</p></li>`);
   const status = o.usual?.tweak
     ? html`<span class="studio-state ready" id="state">Your usual</span><a class="studio-go" href="/business/usual">Done</a>`
     : o.proposalId
     ? html`<a class="studio-go" href="/business/proposed/${o.proposalId}">Review and send</a>`
-    : html`<span class="studio-state ${o.ready ? "ready" : ""}" id="state">${o.ready ? "Ready to review" : o.left ? `${o.left} ${o.left === 1 ? "thing" : "things"} to settle` : "Just started"}</span>
+    : html`<details class="studio-state ${o.ready ? "ready" : ""}" id="state"><summary>${o.ready ? "Ready to review" : `${o.left} ${o.left === 1 ? "thing" : "things"} to settle`}</summary><ul>${o.settle.map((one) => html`<li>${one}</li>`)}</ul></details>
       <form method="post" action="/business/build/${o.id}/propose"><button class="studio-go" id="propose" ${o.ready ? "" : html`disabled`}>Review it</button></form>`;
   // Before anything is said, the agreement is sketched beside the chat as the person types.
   const sketch = o.on && o.sketch && !o.chat.length ? html` data-sketch="/business/build/${o.id}/sketch"` : "";
@@ -2036,7 +2045,7 @@ export function buildPage(o: { id: string; retry?: string; title?: string; chat:
               : o.title
                 ? html`<div class="studio-hello" id="hello">
                     <h1>Make it <mark>yours</mark></h1>
-                    <p>Ask for any change and watch it redraw on the right, or try the choices there yourself. When it's right, press Review it, then Send.</p>
+                    <p>Ask for any change and watch it redraw on the right, or try the choices there yourself. When it's right, press Review it, then Send.${o.settle.includes("Add the signer's email address.") ? " Your client's email address isn't carried over, so give it again." : ""}</p>
                   </div>`
               : html`<div class="studio-hello" id="hello">
                 <h1>What are we putting in writing?</h1>
@@ -2083,26 +2092,26 @@ export function buildPage(o: { id: string; retry?: string; title?: string; chat:
 export type DraftSend = { proposalId: string; to: string; mine: boolean; sentDocId?: string; sent?: boolean; kind?: "new" | "revise" | "change" };
 
 /** A draft's dock: where the signer's page has its total and Sign, the draft has its total and Send. Nothing sits above the agreement. */
-export function draftStatus(o: { id: string; rev: number; problems: Problem[]; warnings?: Problem[]; proposalId?: string; framed?: boolean; send?: DraftSend; to?: string; total?: { cents: number; currency: string } }): Html {
-  const left = o.problems.length;
+export function draftStatus(o: { id: string; rev: number; settle: string[]; warnings: string[]; proposalId?: string; framed?: boolean; send?: DraftSend; to?: string; total?: { cents: number; currency: string } }): Html {
+  const left = o.settle.length;
   // Inside YesDoc's own chat the bar above says all this; the dock stays for draft.js to read.
   if (o.framed) return html`<section class="live-draft" data-draft="${o.id}" data-rev="${o.rev}" hidden></section>`;
   const to = o.send?.to ?? o.to;
   const say = (line: Html) => html`<div class="next-say"><p>${line}</p></div>`;
   const forWhom = to ? html`For <strong>${to}</strong>` : html``;
-  const check = o.warnings?.length && !o.send?.sent ? html`<details><summary><strong>Check the payments</strong></summary>${o.warnings.map((p) => html`<p>${p.problem}</p>`)}</details>` : "";
+  const check = o.warnings.length && !o.send?.sent ? html`<details><summary><strong>Check before sending</strong></summary>${o.warnings.map((line) => html`<p>${line}</p>`)}</details>` : "";
   const body = o.send?.sentDocId
     ? html`${say(html`Sent to <strong>${o.send.to}</strong>.`)}<a class="button" href="/business/d/${o.send.sentDocId}">See where it stands</a>`
     : o.send?.sent
     ? say(html`Sent to <strong>${o.send.to}</strong>.`)
+    : left
+      ? say(html`<details><summary><strong>${left} ${left === 1 ? "thing" : "things"} to settle</strong> before it can go out</summary><ul>${o.settle.map((line) => html`<li>${line}</li>`)}</ul></details>`)
     : o.send?.mine
       ? html`${say(html`${forWhom}. <a href="/business/proposed/${o.send.proposalId}">Look it over first</a>${check}`)}
           <button form="draft-send">${o.send.kind === "change" ? "Send the change" : o.send.kind === "revise" ? "Send the revision" : "Send it"}</button>
           <form id="draft-send" method="post" action="/business/proposed/${o.send.proposalId}/send" hidden></form>`
       : o.proposalId
         ? html`${say(html`${forWhom}. You confirm your email with a code first.${check}`)}<a class="button" href="/business/proposed/${o.proposalId}">Send it</a>`
-        : left
-          ? say(html`<details><summary><strong>${left} ${left === 1 ? "thing" : "things"} to settle</strong> before it can go out</summary><ul>${o.problems.map((p) => html`<li>${p.problem}</li>`)}</ul></details>`)
           : html`${say(html`${forWhom}${check}`)}<button form="draft-send">Send it</button><form id="draft-send" method="post" action="/live/${o.id}/propose" hidden></form>`;
   return html`<section class="next draft-next" aria-label="Send" data-draft="${o.id}" data-rev="${o.rev}" aria-live="polite">
     ${o.total ? html`<p class="next-total"><span>Total</span> <strong>${money(o.total.cents, o.total.currency)}</strong></p>` : ""}
@@ -2173,6 +2182,12 @@ export function livePage(options: {
   const { order } = options;
   // A change order is always set against the signed version, whatever the reader last saw.
   const changed = order ? undefined : options.changed;
+  // A revision sent without a note is given one made of its changes. The list right below already says those.
+  const listed = (changed?.changes ?? []).map((one) => one.say.replace(/\.$/, ""));
+  const told = (changed?.notes ?? []).filter(({ note }) => {
+    const rest = listed.reduce((text, say) => text.replace(say, ""), note);
+    return /\p{L}/u.test(rest.replace(/, and \d+ more changes?/, ""));
+  });
   const marks = new Map<string, "New" | "Changed">();
   for (const change of (order ?? changed)?.changes ?? draft?.lit ?? [])
     if (change.change !== "removed" && marks.get(change.at) !== "New") marks.set(change.at, change.change === "added" ? "New" : "Changed");
@@ -2202,7 +2217,7 @@ export function livePage(options: {
     const each = `${money(item.unitCents, currency)} each`;
     if (item.qtyRange)
       return html`<span class="detail"><label>${item.unit ? html`How many ${unitWord(item.qtyRange.max, item.unit)}` : "Quantity"}
-        <input type="number" name="qty.${item.id}" value="${qty}" min="${item.qtyRange.min}" max="${item.qtyRange.max}" step="1" inputmode="numeric"></label>
+        <input type="number" name="qty.${item.id}" value="${qty}" min="${item.qtyRange.min}" max="${item.qtyRange.max}" step="1" inputmode="numeric" required></label>
         <span>${item.qtyRange.min} to ${item.qtyRange.max}, ${each}</span>${wrong(`qty.${item.id}`, "")}</span>`;
     return item.qty === 1 && !item.unit ? html`` : html`<span class="detail">${item.qty}${item.unit ? ` ${unitWord(item.qty, item.unit)}` : ""} × ${money(item.unitCents, currency)}</span>`;
   };
@@ -2382,8 +2397,8 @@ export function livePage(options: {
       changed
         ? html`<section class="notice info whats-new" aria-label="What changed">
             <p><strong>${changed.returning ? "This changed since you last looked." : html`Revised ${when(changed.notes.at(-1)?.at ?? state.head.at)}.`}</strong>
-              ${changed.notes.length === 1 ? html`${doc.from.name} says: ${changed.notes[0]!.note}` : ""}</p>
-            ${changed.notes.length > 1 ? html`<p>${doc.from.name} says:</p><ul class="said">${changed.notes.map((n) => html`<li>${n.note}</li>`)}</ul>` : ""}
+              ${told.length === 1 ? html`${doc.from.name} says: ${told[0]!.note}` : ""}</p>
+            ${told.length > 1 ? html`<p>${doc.from.name} says:</p><ul class="said">${told.map((n) => html`<li>${n.note}</li>`)}</ul>` : ""}
             ${
               changed.changes.length
                 ? html`<ul class="changes">${changed.changes.map((c) => html`<li class="${c.change}">${c.say}</li>`)}</ul>`
@@ -2407,6 +2422,7 @@ export function livePage(options: {
         order || draft
           ? ""
           : html`<div class="next">
+        <div class="kept" data-kept hidden><p>This agreement was updated, so your earlier choices were reset: <span data-kept-list></span>.</p><button type="button" class="quiet">Use my earlier choices</button></div>
         ${hasLines(doc) ? html`<p class="next-total" id="next-total" data-live-output><span>Total</span> <strong>${money(shown.totalCents, currency)}</strong></p>` : ""}
         ${options.paused ? "" : html`<div class="next-say">
           <p id="todo" aria-live="polite" data-live-output>${
