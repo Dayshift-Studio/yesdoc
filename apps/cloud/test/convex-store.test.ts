@@ -549,7 +549,7 @@ test("paid seal meter counts provider operations, including a signing failure, a
     if (n === 3) await assert.rejects(call, /provider timeout/);
     else assert.equal((await call)[0], n);
   }
-  await assert.rejects((await key.identity({ docId:"6", head:GENESIS })).sign!(new Uint8Array()), /try again/i);
+  await assert.rejects((await key.identity({ docId:"6", head:GENESIS })).sign!(new Uint8Array()), /allowance is used up/);
   assert.equal(operations, 5);
   assert.deepEqual(await store.sealTerm(start), { attempted: 5, returned: 4, errors: 1 });
   assert.equal(messages.length, 2);
