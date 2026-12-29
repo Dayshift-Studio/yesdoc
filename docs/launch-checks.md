@@ -77,7 +77,7 @@ Convex checks the current agreement log head and reserves that revision for up t
 
 Track the provider's annual term independently of the 365-day view. Record the authorized UTC start, renewal date, credential expiry and limit privately. Prepare renewal before expiry. Activate the next term at the provider boundary without overlap. Never advance the start date to restore capacity. Convex refuses overlapping, future or expired terms even on an unlimited plan.
 
-Finite allowances trigger best-effort founder alerts at 80%, 95% and 100% of attempts. Review remaining capacity and provider totals at 80%. Confirm the next action by 95%. At the cap, affected completions wait for a retry. Raise the limit only with confirmed authorization, keeping the same start for a change within the term. Verify the existing agreement status and provider outcome before asking anyone to sign again.
+Finite allowances trigger best-effort founder alerts at 80%, 95% and 100% of attempts. Review remaining capacity and provider totals at 80%. Confirm the next action by 95%. At the cap, or when the provider fails, completions still sign with the standard seal, the log line records `sealUsed: "standard"` and the founder gets an email. Raise the limit only with confirmed authorization, keeping the same start for a change within the term. Verify the existing agreement status and provider outcome before asking anyone to sign again.
 
 ## Public checks and alerts
 

@@ -392,6 +392,10 @@ export type ServiceOptions = {
   finalSealKey?: SealKey;
   /** Restrict the separate key to eligible documents. Errors stop signing. */
   useFinalSeal?: (docId: string) => Promise<boolean>;
+  /** Told when the separate key couldn't seal a final copy (allowance used up,
+   * provider down) and the standard seal was used instead. The person still
+   * signs; the record says which seal was used. */
+  onFinalSealFallback?: (info: { docId: string; n: number; title: string; reason: string }) => Promise<void>;
   /** Delivers codes. Needed unless demo is on. */
   sender?: CodeSender;
   /** Show codes on screen and mark every signature page as carrying no
@@ -418,6 +422,7 @@ export class SigningService {
   private readonly sealKey: SealKey;
   private readonly finalSealKey?: SealKey;
   private readonly useFinalSeal?: ServiceOptions["useFinalSeal"];
+  private readonly onFinalSealFallback?: ServiceOptions["onFinalSealFallback"];
   private readonly sender?: CodeSender;
   private readonly demo: boolean;
   private readonly sealedBy: string;
@@ -435,6 +440,7 @@ export class SigningService {
     this.sealKey = options.sealKey;
     this.finalSealKey = options.finalSealKey;
     this.useFinalSeal = options.useFinalSeal;
+    this.onFinalSealFallback = options.onFinalSealFallback;
     this.sender = options.sender;
     this.demo = options.demo ?? false;
     this.sealedBy = options.sealedBy ?? "this yesdoc install";
@@ -1826,13 +1832,33 @@ export class SigningService {
     const what = frozen.change ? `${frozen.title}, change order ${frozen.change.k}, version ${version.n}` : `${frozen.title}, version ${version.n}`;
     const finalKey = this.finalSealKey && !waiting.length && !frozen.form?.signedOnPaper &&
       (!this.useFinalSeal || await this.useFinalSeal(docId)) ? this.finalSealKey : undefined;
-    const identity = finalKey ? await finalKey.identity({ docId, head: state.head.hash }) : await this.sealKey.identity();
-    const sealed = await saveSealedPdf(doc, identity, {
+    const sealOptions = {
       name: this.sealedBy,
       reason: waiting.length ? `${what}, signed by ${signer.name}` : `${what}, signed`,
       signingTime: now,
       timestampUrl: this.timestampUrl,
-    });
+    };
+    let sealed: Uint8Array;
+    let usedFinal = Boolean(finalKey);
+    let fallback: string | undefined;
+    if (finalKey) {
+      // Sealing marks the document, so keep the unsealed bytes for a second try.
+      const unsealed = await doc.save({ useObjectStreams: false });
+      try {
+        sealed = await saveSealedPdf(doc, await finalKey.identity({ docId, head: state.head.hash }), sealOptions);
+      } catch (error) {
+        // Someone else is signing or the agreement moved: that stops this signature.
+        for (let cause: unknown = error; cause; cause = (cause as { cause?: unknown }).cause)
+          if (cause instanceof YesdocError && cause.code === "seal_in_progress") throw cause;
+        // Otherwise the person still signs, under the standard seal, and the record says so.
+        usedFinal = false;
+        fallback = (error as Error)?.message ?? String(error);
+        console.error(`yesdoc.seal.final_fallback ${docId}: ${fallback}`);
+        sealed = await saveSealedPdf(await PDFDocument.load(unsealed, { updateMetadata: false }), await this.sealKey.identity(), sealOptions);
+      }
+    } else {
+      sealed = await saveSealedPdf(doc, await this.sealKey.identity(), sealOptions);
+    }
     const sha = await this.store.putBlob(sealed);
     // Keep each drawn mark so multi-signer forms can redraw and the signed page can show what was drawn.
     const several = frozen.signers.length > 1 || Boolean(frozen.form);
@@ -1852,10 +1878,15 @@ export class SigningService {
       ...(frozen.change ? { change: frozen.change.k } : {}),
       // Terms and due dates count from this day. Later settings can't move it.
       ...(waiting.length || state.signed ? {} : { timeZone: frozen.timeZone ?? this.timeZone }),
+      // The completed-copy key was meant to seal this one and couldn't: it carries the standard seal.
+      ...(fallback ? { sealUsed: "standard" } : {}),
     }, now, {
-      seal: { sha256: sha, docId, n: version.n, sealedAt: signedAt, ...(finalKey ? { final: true } : {}) },
+      seal: { sha256: sha, docId, n: version.n, sealedAt: signedAt, ...(usedFinal ? { final: true } : {}) },
       ...(sig.challenge ? { consume: sig.challenge } : {}),
     });
+    if (fallback)
+      await this.onFinalSealFallback?.({ docId, n: version.n, title: frozen.title, reason: fallback }).catch((error) =>
+        console.warn(`After a standard seal on ${docId}: ${(error as Error)?.message ?? error}`));
     if (!waiting.length) {
       // Everyone has signed. Telling people is best effort: the link and the
       // sealed PDF are the record, and a failed email never undoes a signature.

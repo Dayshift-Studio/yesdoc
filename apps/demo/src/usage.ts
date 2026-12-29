@@ -26,7 +26,7 @@ export function usagePage({ totals, month, first, term, pdfStorage }: Activity, 
     <h2>Annual certificate allowance</h2>
     ${term ? html`
       <p>From ${term.start} until ${end!.toISOString().slice(0, 10)} UTC</p>
-      ${Date.now() < Date.parse(term.start) || Date.now() >= +end! ? html`<p class="notice">Paid signing is paused outside the configured period. Check the provider’s dates before enabling it.</p>` : ""}
+      ${Date.now() < Date.parse(term.start) || Date.now() >= +end! ? html`<p class="notice">Outside the configured period, completed copies use the standard seal. Check the provider’s dates.</p>` : ""}
       <p><strong>${number(term.attempted)}${term.limit ? " of " + number(term.limit) : ""} attempts</strong>
       · ${term.limit ? number(Math.max(0, term.limit - term.attempted)) + " attempts left" : "Unlimited"}</p>
       <p>${number(term.returned)} successful · ${number(term.errors)} errors · ${number(term.attempted - term.returned - term.errors)} unresolved</p>

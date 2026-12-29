@@ -58,7 +58,7 @@ Choose one provider and keep credentials in the deployment secret manager.
 
 The cloud host rejects both providers configured together, eSigner sandbox mode, a managed key without a final seal policy, or a policy without its required settings. Migrate a legacy installation explicitly before promotion. Preserve the old signing evidence, verify both fingerprints and confirm which accounts qualify. Never remove a managed setting to get past a startup failure.
 
-Each managed attempt reserves capacity before signing, including attempts that time out or fail to produce a saved copy. An exhausted or expired allowance blocks affected signatures. Renew on the provider's schedule without overlapping terms. Reconcile [usage and provider errors](../../docs/launch-checks.md#seal-usage-and-renewal) before retrying.
+Each managed attempt reserves capacity before signing, including attempts that time out or fail to produce a saved copy. When the allowance is used up or expired, or the provider fails, the person still signs: the copy gets the standard seal, its log line says `sealUsed: "standard"`, and the founder gets an email. Renew on the provider's schedule without overlapping terms. Reconcile [usage and provider errors](../../docs/launch-checks.md#seal-usage-and-renewal) before retrying.
 
 An intact PDF can show an unknown issuer in Acrobat when the installation uses its own certificate. Verify certificate eligibility, issuer trust and key storage requirements with the provider before switching. Test the complete chain in the readers your clients use.
 
